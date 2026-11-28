@@ -3,6 +3,7 @@
 namespace App\Jobs;
 
 use App\Enums\SyncRunPhase;
+use App\Logging\AlertsHandler;
 use App\Models\Category;
 use App\Models\Channel;
 use App\Models\Group;
@@ -51,6 +52,8 @@ class FetchTmdbIds implements ShouldQueue
     protected const EPISODE_RECHECK_DAYS = 7;
 
     public int $batchChunkSize = self::BATCH_CHUNK_SIZE;
+
+    protected int $seriesBatchChunkSize = self::BATCH_CHUNK_SIZE;
 
     public $tries = 1;
 
@@ -132,6 +135,11 @@ class FetchTmdbIds implements ShouldQueue
 
         $this->settings = app(GeneralSettings::class);
         $this->autoCreateGroups = (bool) $this->settings->tmdb_auto_create_groups;
+        $this->seriesBatchChunkSize = max(1, min(
+            $this->batchChunkSize,
+            self::BATCH_CHUNK_SIZE,
+            $this->settings->tmdb_series_batch_size ?? self::BATCH_CHUNK_SIZE,
+        ));
 
         if (! $tmdb->isConfigured()) {
             Log::warning('FetchTmdbIds: TMDB API key not configured');
@@ -195,7 +203,8 @@ class FetchTmdbIds implements ShouldQueue
      */
     protected function shouldRunAsBatchedChunks(): bool
     {
-        return $this->getTargetCount() > $this->batchChunkSize;
+        return $this->getTargetCount() > $this->batchChunkSize
+            || ($this->buildSeriesQuery()?->count() ?? 0) > $this->seriesBatchChunkSize;
     }
 
     /**
@@ -236,12 +245,27 @@ class FetchTmdbIds implements ShouldQueue
             ->onQueue('import')
             ->allowFailures()
             ->finally(function (Batch $batch) use ($userId, $postCompletionJobs, $syncRunId, $completionPhase, $vodPlaylistIds, $seriesPlaylistIds): void {
+                $stats = self::readBatchStats($batch->id);
+                $failedJobs = $batch->failedJobs;
+
+                if ($failedJobs > 0) {
+                    Log::error(__('TMDB metadata batch failed'), [
+                        'batch_id' => $batch->id,
+                        'batch_name' => $batch->name,
+                        'failed_chunks' => $failedJobs,
+                        'total_chunks' => $batch->totalJobs,
+                        'completed_chunk_stats' => $stats,
+                        'vod_playlist_ids' => $vodPlaylistIds,
+                        'series_playlist_ids' => $seriesPlaylistIds,
+                    ]);
+                }
+
+                self::clearBatchStats($batch->id);
+
                 if ($userId) {
                     $user = User::find($userId);
 
                     if ($user) {
-                        $stats = self::readBatchStats($batch->id);
-                        $failedJobs = $batch->failedJobs;
                         $total = $stats['found'] + $stats['not_found'] + $stats['skipped'] + $stats['errors'];
 
                         $body = sprintf(
@@ -270,7 +294,6 @@ class FetchTmdbIds implements ShouldQueue
                             ->broadcast($user)
                             ->sendToDatabase($user);
 
-                        self::clearBatchStats($batch->id);
                     }
                 }
 
@@ -342,7 +365,7 @@ class FetchTmdbIds implements ShouldQueue
 
         $query->select('id')
             ->orderBy('id')
-            ->chunkById($this->batchChunkSize, function (Collection $seriesChunk) use ($jobs): void {
+            ->chunkById($this->seriesBatchChunkSize, function (Collection $seriesChunk) use ($jobs): void {
                 $ids = $seriesChunk->pluck('id')->all();
 
                 if (empty($ids)) {
@@ -1802,13 +1825,24 @@ class FetchTmdbIds implements ShouldQueue
      */
     public function failed(\Throwable $exception): void
     {
+        $batchedChunk = $this->isChunkJob && $this->batchId !== null;
+
         Log::error('FetchTmdbIds job failed', [
             'error' => $exception->getMessage(),
             'vod_playlist_id' => $this->vodPlaylistId,
             'series_playlist_id' => $this->seriesPlaylistId,
             'all_vod_playlists' => $this->allVodPlaylists,
             'all_series_playlists' => $this->allSeriesPlaylists,
+            'batch_id' => $this->batchId,
+            'job_id' => $this->job?->uuid(),
+            'vod_count' => count($this->vodChannelIds ?? []),
+            'series_count' => count($this->seriesIds ?? []),
+            AlertsHandler::SKIP_CONTEXT_KEY => $batchedChunk,
         ]);
+
+        if ($batchedChunk) {
+            return;
+        }
 
         $this->notifyUser(
             'TMDB Metadata Fetch Failed',

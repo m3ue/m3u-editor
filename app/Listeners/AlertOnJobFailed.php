@@ -2,6 +2,7 @@
 
 namespace App\Listeners;
 
+use App\Jobs\FetchTmdbIds;
 use App\Services\AlertService;
 use App\Settings\GeneralSettings;
 use Illuminate\Queue\Events\JobFailed;
@@ -28,6 +29,11 @@ class AlertOnJobFailed
         // A failed alert delivery must never generate another alert,
         // otherwise a misconfigured channel would loop forever.
         if (AlertService::isDeliveryJob($jobName)) {
+            return;
+        }
+
+        // TMDB chunk failures are logged individually and alerted once by the batch.
+        if ($jobName === FetchTmdbIds::class && data_get($event->job->payload(), 'data.batchId')) {
             return;
         }
 

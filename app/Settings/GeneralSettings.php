@@ -275,6 +275,8 @@ class GeneralSettings extends Settings
 
     public ?int $tmdb_rate_limit = 40;
 
+    public ?int $tmdb_series_batch_size = 100;
+
     // AIOStreams integration settings
     public ?int $aiostreams_rate_limit = 20;
 
