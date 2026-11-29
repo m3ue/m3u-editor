@@ -35,7 +35,9 @@ beforeEach(function () {
 /**
  * MediaServer mock whose library lists three items and which deletes the
  * integration (and, through its deleting hook, the playlist) while the
- * first item is being synced.
+ * first item is being synced. That item then fails, as it would on a real
+ * server, without issuing an insert: on Postgres a rejected foreign key
+ * insert would abort the test's wrapping transaction.
  */
 function deletedTargetFakeMediaServer(MediaServerIntegration $integration, string $fetchMethod): MediaServer
 {
@@ -50,7 +52,7 @@ function deletedTargetFakeMediaServer(MediaServerIntegration $integration, strin
     $service->shouldReceive('extractGenres')->once()->andReturnUsing(function () use ($integration) {
         $integration->delete();
 
-        return ['Action'];
+        throw new RuntimeException('Connection lost');
     });
     $service->shouldIgnoreMissing();
 
@@ -67,7 +69,7 @@ it('stops syncing movies once the integration is deleted mid-sync', function () 
 
     expect(Playlist::whereKey($this->playlist->id)->exists())->toBeFalse()
         ->and((new ReflectionProperty($this->job, 'syncTargetDeleted'))->getValue($this->job))->toBeTrue()
-        ->and(count($stats['errors']))->toBeLessThanOrEqual(1);
+        ->and($stats['errors'])->toHaveCount(1);
 });
 
 it('stops syncing series once the integration is deleted mid-sync', function () {
@@ -79,7 +81,7 @@ it('stops syncing series once the integration is deleted mid-sync', function () 
     $stats = (new ReflectionProperty($this->job, 'stats'))->getValue($this->job);
 
     expect((new ReflectionProperty($this->job, 'syncTargetDeleted'))->getValue($this->job))->toBeTrue()
-        ->and(count($stats['errors']))->toBeLessThanOrEqual(1);
+        ->and($stats['errors'])->toHaveCount(1);
 });
 
 it('keeps syncing when the integration and playlist still exist', function () {

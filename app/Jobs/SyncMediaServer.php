@@ -43,9 +43,9 @@ class SyncMediaServer implements ShouldBeUnique, ShouldQueue
     public int $tries = 1;
 
     /**
-     * Timeout in seconds (30 minutes for large libraries).
+     * Timeout in seconds, from MEDIA_SERVER_SYNC_TIMEOUT (set in the constructor).
      */
-    public int $timeout = 1800;
+    public int $timeout = 7200;
 
     /**
      * Sync statistics.
@@ -77,8 +77,18 @@ class SyncMediaServer implements ShouldBeUnique, ShouldQueue
 
     /**
      * The number of seconds after which the job's unique lock will be released.
+     * Matches the job timeout (set in the constructor).
      */
-    public int $uniqueFor = 1800;
+    public int $uniqueFor = 7200;
+
+    /**
+     * Movies and series that failed to sync this run. Their existing records
+     * keep the previous batch number, so stale cleanup is skipped for that
+     * content type rather than deleting items that are still on the server.
+     */
+    protected int $failedMovies = 0;
+
+    protected int $failedSeries = 0;
 
     /**
      * Create a new job instance.
@@ -87,6 +97,8 @@ class SyncMediaServer implements ShouldBeUnique, ShouldQueue
         public int $integrationId,
     ) {
         $this->batchNo = Str::orderedUuid()->toString();
+        $this->timeout = (int) config('dev.media_server_sync_timeout', 7200);
+        $this->uniqueFor = $this->timeout;
     }
 
     /**
@@ -375,6 +387,7 @@ class SyncMediaServer implements ShouldBeUnique, ShouldQueue
                 $syncFraction = $totalMovies > 0 ? ($index + 1) / $totalMovies : 1;
                 $integration->update(['movie_progress' => 40 + (int) ($syncFraction * 60)]);
             } catch (Exception $e) {
+                $this->failedMovies++;
                 $this->stats['errors'][] = "Movie '{$movie['Name']}': {$e->getMessage()}";
                 Log::warning('SyncMediaServer: Failed to sync movie', [
                     'movie' => $movie['Name'] ?? 'Unknown',
@@ -731,6 +744,7 @@ class SyncMediaServer implements ShouldBeUnique, ShouldQueue
                 $this->syncOneSeries($integration, $playlist, $service, $seriesData);
                 $this->stats['series_synced']++;
             } catch (Exception $e) {
+                $this->failedSeries++;
                 $this->stats['errors'][] = "Series '{$seriesData['Name']}': {$e->getMessage()}";
                 Log::warning('SyncMediaServer: Failed to sync series', [
                     'series' => $seriesData['Name'] ?? 'Unknown',
@@ -1052,6 +1066,22 @@ class SyncMediaServer implements ShouldBeUnique, ShouldQueue
     }
 
     /**
+     * Log when stale cleanup is skipped because some items failed to sync.
+     */
+    protected function logSkippedCleanup(MediaServerIntegration $integration): void
+    {
+        if ($this->failedMovies === 0 && $this->failedSeries === 0) {
+            return;
+        }
+
+        Log::warning('SyncMediaServer: Skipping stale cleanup for content that failed to sync', [
+            'integration_id' => $integration->id,
+            'failed_movies' => $this->failedMovies,
+            'failed_series' => $this->failedSeries,
+        ]);
+    }
+
+    /**
      * Remove stale records that were not touched during this sync.
      *
      * Any record with an import_batch_no different from the current batch
@@ -1061,8 +1091,10 @@ class SyncMediaServer implements ShouldBeUnique, ShouldQueue
         MediaServerIntegration $integration,
         Playlist $playlist
     ): void {
+        $this->logSkippedCleanup($integration);
+
         // Remove stale episodes (must be deleted before seasons/series to avoid FK issues)
-        if ($integration->import_series) {
+        if ($integration->import_series && $this->failedSeries === 0) {
             $staleEpisodes = Episode::where('playlist_id', $playlist->id)
                 ->where('is_custom', false)
                 ->where('import_batch_no', '!=', $this->batchNo);
@@ -1092,7 +1124,7 @@ class SyncMediaServer implements ShouldBeUnique, ShouldQueue
         }
 
         // Remove stale channels (movies)
-        if ($integration->import_movies) {
+        if ($integration->import_movies && $this->failedMovies === 0) {
             $staleChannels = Channel::where('playlist_id', $playlist->id)
                 ->where('is_custom', false)
                 ->where('import_batch_no', '!=', $this->batchNo);
