@@ -203,8 +203,11 @@ class FetchTmdbIds implements ShouldQueue
      */
     protected function shouldRunAsBatchedChunks(): bool
     {
-        return $this->getTargetCount() > $this->batchChunkSize
-            || ($this->buildSeriesQuery()?->count() ?? 0) > $this->seriesBatchChunkSize;
+        $vodCount = $this->buildVodQuery()?->count() ?? 0;
+        $seriesCount = $this->buildSeriesQuery()?->count() ?? 0;
+
+        return ($vodCount + $seriesCount) > $this->batchChunkSize
+            || $seriesCount > $this->seriesBatchChunkSize;
     }
 
     /**
@@ -249,7 +252,7 @@ class FetchTmdbIds implements ShouldQueue
                 $failedJobs = $batch->failedJobs;
 
                 if ($failedJobs > 0) {
-                    Log::error(__('TMDB metadata batch failed'), [
+                    Log::error('TMDB metadata batch failed', [
                         'batch_id' => $batch->id,
                         'batch_name' => $batch->name,
                         'failed_chunks' => $failedJobs,
@@ -484,26 +487,6 @@ class FetchTmdbIds implements ShouldQueue
         // to be retryable on subsequent runs.
 
         return $query;
-    }
-
-    /**
-     * Get count of records targeted by this lookup request.
-     */
-    protected function getTargetCount(): int
-    {
-        $count = 0;
-
-        $vodQuery = $this->buildVodQuery();
-        if ($vodQuery) {
-            $count += (clone $vodQuery)->count();
-        }
-
-        $seriesQuery = $this->buildSeriesQuery();
-        if ($seriesQuery) {
-            $count += (clone $seriesQuery)->count();
-        }
-
-        return $count;
     }
 
     /**
