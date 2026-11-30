@@ -74,6 +74,14 @@ class TvClientSettings
                 ],
                 'app_default' => 'rich',
             ],
+            'mobile_home_spotlight' => [
+                'group' => 'home',
+                'type' => self::TYPE_BOOL,
+                'label' => __('Mobile spotlight'),
+                'helper' => __('Swipe through featured titles at the top of Home.'),
+                'app_default' => false,
+                'platforms' => __('Phones and tablets only'),
+            ],
             'live_tv_layout' => [
                 'group' => 'live',
                 'type' => self::TYPE_ENUM,
@@ -129,6 +137,18 @@ class TvClientSettings
                     10 => __(':count seconds', ['count' => 10]),
                 ],
                 'app_default' => 5,
+            ],
+            'guide_sync_indicator' => [
+                'group' => 'live',
+                'type' => self::TYPE_ENUM,
+                'label' => __('Guide sync progress'),
+                'helper' => __('How the app shows the program guide loading in the background.'),
+                'options' => [
+                    'full' => __('Full notification'),
+                    'compact' => __('Compact'),
+                    'off' => __('Off'),
+                ],
+                'app_default' => 'compact',
             ],
             'remember_media_sort' => [
                 'group' => 'sorting',
@@ -224,11 +244,66 @@ class TvClientSettings
                 'label' => __('Show playback diagnostics'),
                 'app_default' => false,
             ],
+            'hide_overlay_on_start' => [
+                'group' => 'playback',
+                'type' => self::TYPE_BOOL,
+                'label' => __('Hide player overlay on start'),
+                'app_default' => false,
+            ],
+            'back_minimizes_player' => [
+                'group' => 'playback',
+                'type' => self::TYPE_BOOL,
+                'label' => __('Back minimizes the player'),
+                'app_default' => false,
+                'platforms' => __('TV and desktop only'),
+            ],
+            'background_audio' => [
+                'group' => 'playback',
+                'type' => self::TYPE_BOOL,
+                'label' => __('Background audio'),
+                'app_default' => true,
+                'platforms' => __('Phones and tablets only'),
+            ],
             'navigation_sound_enabled' => [
                 'group' => 'interface',
                 'type' => self::TYPE_BOOL,
                 'label' => __('Navigation sound'),
                 'app_default' => true,
+            ],
+            'color_palette' => [
+                'group' => 'interface',
+                'type' => self::TYPE_ENUM,
+                'label' => __('Color theme'),
+                'options' => [
+                    'tv' => __('M3U TV'),
+                    'editor' => __('M3U Editor'),
+                    'proxy' => __('M3U Proxy'),
+                    'oled' => __('OLED Black'),
+                    'dracula' => __('Dracula'),
+                    'cyberpunk' => __('Cyberpunk'),
+                ],
+                'app_default' => 'tv',
+            ],
+            'android_home_watch_next' => [
+                'group' => 'android_home',
+                'type' => self::TYPE_BOOL,
+                'label' => __('Continue Watching'),
+                'app_default' => true,
+                'platforms' => __('Android TV only'),
+            ],
+            'android_home_on_now' => [
+                'group' => 'android_home',
+                'type' => self::TYPE_BOOL,
+                'label' => __('On Now channel'),
+                'app_default' => true,
+                'platforms' => __('Android TV only'),
+            ],
+            'android_home_sports' => [
+                'group' => 'android_home',
+                'type' => self::TYPE_BOOL,
+                'label' => __('Sports channel'),
+                'app_default' => true,
+                'platforms' => __('Android TV only'),
             ],
         ];
     }
@@ -244,6 +319,7 @@ class TvClientSettings
             'sorting' => __('Sorting'),
             'playback' => __('Playback'),
             'interface' => __('Interface'),
+            'android_home' => __('Android TV home screen'),
         ];
     }
 

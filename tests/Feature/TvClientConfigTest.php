@@ -251,3 +251,18 @@ it('keeps Settings Profiles admin-only, like the rest of the Devices cluster', f
 
     expect(TvClientProfileResource::canAccess())->toBeFalse();
 });
+
+it('normalizes the settings added after profiles first shipped', function () {
+    expect(TvClientSettings::normalize([
+        'guide_sync_indicator' => ['mode' => 'enforced', 'value' => 'off'],
+        'background_audio' => ['mode' => 'default', 'value' => '0'],
+        'android_home_on_now' => ['mode' => 'enforced', 'value' => true],
+        'mobile_home_spotlight' => ['mode' => 'default', 'value' => 'sideways'],
+        'color_palette' => ['mode' => 'default', 'value' => 'dracula'],
+    ]))->toBe([
+        'guide_sync_indicator' => ['mode' => 'enforced', 'value' => 'off'],
+        'background_audio' => ['mode' => 'default', 'value' => false],
+        'color_palette' => ['mode' => 'default', 'value' => 'dracula'],
+        'android_home_on_now' => ['mode' => 'enforced', 'value' => true],
+    ]);
+});
