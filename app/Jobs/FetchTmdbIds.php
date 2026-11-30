@@ -1340,7 +1340,7 @@ class FetchTmdbIds implements ShouldQueue
         // Specials (season 0) are skipped.
         $seasonRecords = $series->seasons()->orderBy('id')->get()->unique('season_number')->keyBy('season_number');
         $seasonNumbers = $seasonRecords->keys()
-            ->merge($series->episodes()->distinct()->pluck('season'))
+            ->merge($series->episodes()->reorder()->distinct()->pluck('season'))
             ->map(fn ($number) => (int) $number)
             ->filter(fn (int $number) => $number > 0)
             ->unique()
