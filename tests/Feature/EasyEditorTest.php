@@ -106,6 +106,7 @@ it('renders the reused channel columns', function () {
         'contentType' => 'live',
         'selectedGroupId' => $this->groupA->id,
     ])
+        ->toggleAllTableColumns()
         ->assertCanRenderTableColumn('enabled')
         ->assertCanRenderTableColumn('tvg_shift')
         ->assertCanRenderTableColumn('url_custom')

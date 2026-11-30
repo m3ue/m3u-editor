@@ -121,7 +121,7 @@ class WebDavMediaService implements MediaServer
     {
         $verify = $this->integration->ssl && ! $this->integration->skip_ssl_verify;
 
-        $client = Http::timeout(30)
+        $client = Http::timeout((int) config('dev.media_server_request_timeout', 30))
             ->withOptions(['verify' => $verify]);
 
         $username = $this->integration->webdav_username;

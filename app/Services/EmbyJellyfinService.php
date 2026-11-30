@@ -22,6 +22,13 @@ use Throwable;
  */
 class EmbyJellyfinService implements MediaServer
 {
+    /**
+     * Items fetched per /Items request when listing a library. Paging keeps
+     * each response small enough for slow or remote servers to answer within
+     * the request timeout, instead of returning a whole library at once.
+     */
+    protected const LIBRARY_PAGE_SIZE = 200;
+
     protected MediaServerIntegration $integration;
 
     protected string $baseUrl;
@@ -214,7 +221,7 @@ class EmbyJellyfinService implements MediaServer
     protected function client(bool $withoutRedirecting = false): PendingRequest
     {
         $client = Http::baseUrl($this->baseUrl)
-            ->timeout(30)
+            ->timeout((int) config('dev.media_server_request_timeout', 30))
             ->withHeaders(array_merge($this->authHeaders(), [
                 'Accept' => 'application/json',
             ]));
@@ -702,56 +709,13 @@ class EmbyJellyfinService implements MediaServer
      */
     public function fetchMovies(): Collection
     {
-        try {
-            $params = [
-                'IncludeItemTypes' => 'Movie',
-                'Recursive' => 'true',
-                'Fields' => 'Genres,Path,MediaSources,Overview,CommunityRating,OfficialRating,ProductionYear,RunTimeTicks,People,OriginalTitle,PremiereDate,ProductionLocations,Studios,ProviderIds,DateCreated',
-                'EnableImages' => 'true',
-                'ImageTypeLimit' => 1,
-            ];
-
-            // Filter by selected libraries if specified
-            $importLibraryIds = $this->integration->getImportLibraryIdsForType('movies');
-            if ($importLibraryIds !== null) {
-                // For multiple libraries, we need to fetch from each and merge
-                $allMovies = collect();
-                foreach ($importLibraryIds as $libraryId) {
-                    $params['ParentId'] = $libraryId;
-                    $response = $this->client()->get('/Items', $this->userScopedParams($params));
-
-                    if ($response->successful()) {
-                        $data = $response->json();
-                        $allMovies = $allMovies->concat(collect($data['Items'] ?? []));
-                    }
-                }
-
-                return $allMovies;
-            }
-
-            // No library filter - fetch all movies
-            $response = $this->client()->get('/Items', $this->userScopedParams($params));
-
-            if ($response->successful()) {
-                $data = $response->json();
-
-                return collect($data['Items'] ?? []);
-            }
-
-            Log::warning('EmbyJellyfinService: Failed to fetch movies', [
-                'integration_id' => $this->integration->id,
-                'status' => $response->status(),
-            ]);
-
-            return collect();
-        } catch (Exception $e) {
-            Log::error('EmbyJellyfinService: Error fetching movies', [
-                'integration_id' => $this->integration->id,
-                'error' => $e->getMessage(),
-            ]);
-
-            return collect();
-        }
+        return $this->fetchLibraryItems([
+            'IncludeItemTypes' => 'Movie',
+            'Recursive' => 'true',
+            'Fields' => 'Genres,Path,MediaSources,Overview,CommunityRating,OfficialRating,ProductionYear,RunTimeTicks,People,OriginalTitle,PremiereDate,ProductionLocations,Studios,ProviderIds,DateCreated',
+            'EnableImages' => 'true',
+            'ImageTypeLimit' => 1,
+        ], $this->integration->getImportLibraryIdsForType('movies'), 'movies');
     }
 
     /**
@@ -762,56 +726,72 @@ class EmbyJellyfinService implements MediaServer
      */
     public function fetchSeries(): Collection
     {
-        try {
-            $params = [
-                'IncludeItemTypes' => 'Series',
-                'Recursive' => 'true',
-                'Fields' => 'Genres,Overview,CommunityRating,OfficialRating,ProductionYear',
-                'EnableImages' => 'true',
-                'ImageTypeLimit' => 1,
-            ];
+        return $this->fetchLibraryItems([
+            'IncludeItemTypes' => 'Series',
+            'Recursive' => 'true',
+            'Fields' => 'Genres,Overview,CommunityRating,OfficialRating,ProductionYear',
+            'EnableImages' => 'true',
+            'ImageTypeLimit' => 1,
+        ], $this->integration->getImportLibraryIdsForType('tvshows'), 'series');
+    }
 
-            // Filter by selected libraries if specified
-            $importLibraryIds = $this->integration->getImportLibraryIdsForType('tvshows');
-            if ($importLibraryIds !== null) {
-                // For multiple libraries, we need to fetch from each and merge
-                $allSeries = collect();
-                foreach ($importLibraryIds as $libraryId) {
-                    $params['ParentId'] = $libraryId;
-                    $response = $this->client()->get('/Items', $this->userScopedParams($params));
+    /**
+     * Fetch every item matching $params, page by page, from each selected
+     * library (or the whole server when no libraries are selected).
+     *
+     * Throws instead of returning a partial list: the sync treats anything
+     * missing from this list as removed from the server and deletes it.
+     *
+     * @param  array<string, mixed>  $params
+     * @param  array<int, string>|null  $libraryIds
+     * @return Collection<int, array>
+     *
+     * @throws RuntimeException
+     */
+    protected function fetchLibraryItems(array $params, ?array $libraryIds, string $label): Collection
+    {
+        $items = collect();
 
-                    if ($response->successful()) {
-                        $data = $response->json();
-                        $allSeries = $allSeries->concat(collect($data['Items'] ?? []));
-                    }
+        foreach ($libraryIds ?? [null] as $libraryId) {
+            $libraryParams = $libraryId === null ? $params : [...$params, 'ParentId' => $libraryId];
+            $startIndex = 0;
+
+            do {
+                $error = null;
+
+                try {
+                    $response = $this->client()->get('/Items', $this->userScopedParams([
+                        ...$libraryParams,
+                        'StartIndex' => $startIndex,
+                        'Limit' => self::LIBRARY_PAGE_SIZE,
+                    ]));
+                } catch (Exception $e) {
+                    $response = null;
+                    $error = $e->getMessage();
                 }
 
-                return $allSeries;
-            }
+                if (! $response?->successful()) {
+                    $error ??= 'HTTP '.$response?->status();
 
-            // No library filter - fetch all series
-            $response = $this->client()->get('/Items', $this->userScopedParams($params));
+                    Log::error("EmbyJellyfinService: Failed to fetch {$label}", [
+                        'integration_id' => $this->integration->id,
+                        'library_id' => $libraryId,
+                        'start_index' => $startIndex,
+                        'error' => $error,
+                    ]);
 
-            if ($response->successful()) {
+                    throw new RuntimeException("Failed to fetch {$label} from the media server: {$error}");
+                }
+
                 $data = $response->json();
-
-                return collect($data['Items'] ?? []);
-            }
-
-            Log::warning('EmbyJellyfinService: Failed to fetch series', [
-                'integration_id' => $this->integration->id,
-                'status' => $response->status(),
-            ]);
-
-            return collect();
-        } catch (Exception $e) {
-            Log::error('EmbyJellyfinService: Error fetching series', [
-                'integration_id' => $this->integration->id,
-                'error' => $e->getMessage(),
-            ]);
-
-            return collect();
+                $page = $data['Items'] ?? [];
+                $items = $items->concat($page);
+                $startIndex += count($page);
+                $total = (int) ($data['TotalRecordCount'] ?? 0);
+            } while (count($page) === self::LIBRARY_PAGE_SIZE && $startIndex < $total);
         }
+
+        return $items;
     }
 
     /**
@@ -892,7 +872,7 @@ class EmbyJellyfinService implements MediaServer
                 return collect($data['Items'] ?? []);
             }
 
-            return collect();
+            throw new RuntimeException('HTTP '.$response->status());
         } catch (Exception $e) {
             Log::error('MediaServerService: Error fetching seasons', [
                 'integration_id' => $this->integration->id,
@@ -900,7 +880,7 @@ class EmbyJellyfinService implements MediaServer
                 'error' => $e->getMessage(),
             ]);
 
-            return collect();
+            throw new RuntimeException("Failed to fetch seasons from the media server: {$e->getMessage()}", previous: $e);
         }
     }
 
@@ -930,7 +910,7 @@ class EmbyJellyfinService implements MediaServer
                 return collect($data['Items'] ?? []);
             }
 
-            return collect();
+            throw new RuntimeException('HTTP '.$response->status());
         } catch (Exception $e) {
             Log::error('MediaServerService: Error fetching episodes', [
                 'integration_id' => $this->integration->id,
@@ -939,7 +919,7 @@ class EmbyJellyfinService implements MediaServer
                 'error' => $e->getMessage(),
             ]);
 
-            return collect();
+            throw new RuntimeException("Failed to fetch episodes from the media server: {$e->getMessage()}", previous: $e);
         }
     }
 

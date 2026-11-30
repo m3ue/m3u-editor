@@ -12,6 +12,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use RuntimeException;
 use Throwable;
 
 class PlexService implements MediaServer
@@ -39,7 +40,7 @@ class PlexService implements MediaServer
     protected function client(): PendingRequest
     {
         return Http::baseUrl($this->baseUrl)
-            ->timeout(30)
+            ->timeout((int) config('dev.media_server_request_timeout', 30))
             ->retry(2, 1000)
             ->withHeaders([
                 'X-Plex-Token' => $this->apiKey,
@@ -177,6 +178,8 @@ class PlexService implements MediaServer
                     $items = collect($data['MediaContainer']['Metadata'] ?? [])
                         ->map(fn ($item) => $this->normalizeItem($item));
                     $movies = $movies->concat($items);
+                } else {
+                    throw new RuntimeException('HTTP '.$response->status());
                 }
             } catch (Exception $e) {
                 Log::error('PlexService: Error fetching movies from library', [
@@ -184,6 +187,9 @@ class PlexService implements MediaServer
                     'library_id' => $library['key'],
                     'error' => $e->getMessage(),
                 ]);
+
+                // A partial list would make the sync delete everything missing from it.
+                throw new RuntimeException("Failed to fetch movies from the media server: {$e->getMessage()}", previous: $e);
             }
         }
 
@@ -206,6 +212,8 @@ class PlexService implements MediaServer
                     $items = collect($data['MediaContainer']['Metadata'] ?? [])
                         ->map(fn ($item) => $this->normalizeItem($item));
                     $series = $series->concat($items);
+                } else {
+                    throw new RuntimeException('HTTP '.$response->status());
                 }
             } catch (Exception $e) {
                 Log::error('PlexService: Error fetching series from library', [
@@ -213,6 +221,9 @@ class PlexService implements MediaServer
                     'library_id' => $library['key'],
                     'error' => $e->getMessage(),
                 ]);
+
+                // A partial list would make the sync delete everything missing from it.
+                throw new RuntimeException("Failed to fetch series from the media server: {$e->getMessage()}", previous: $e);
             }
         }
 
@@ -406,7 +417,7 @@ class PlexService implements MediaServer
                     ->map(fn ($item) => $this->normalizeItem($item));
             }
 
-            return collect();
+            throw new RuntimeException('HTTP '.$response->status());
         } catch (Exception $e) {
             Log::error('PlexService: Error fetching seasons', [
                 'integration_id' => $this->integration->id,
@@ -414,7 +425,7 @@ class PlexService implements MediaServer
                 'error' => $e->getMessage(),
             ]);
 
-            return collect();
+            throw new RuntimeException("Failed to fetch seasons from the media server: {$e->getMessage()}", previous: $e);
         }
     }
 
@@ -436,7 +447,7 @@ class PlexService implements MediaServer
                     ->map(fn ($item) => $this->normalizeItem($item));
             }
 
-            return collect();
+            throw new RuntimeException('HTTP '.$response->status());
         } catch (Exception $e) {
             Log::error('PlexService: Error fetching episodes', [
                 'integration_id' => $this->integration->id,
@@ -445,7 +456,7 @@ class PlexService implements MediaServer
                 'error' => $e->getMessage(),
             ]);
 
-            return collect();
+            throw new RuntimeException("Failed to fetch episodes from the media server: {$e->getMessage()}", previous: $e);
         }
     }
 

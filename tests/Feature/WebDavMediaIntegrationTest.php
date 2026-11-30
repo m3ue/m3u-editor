@@ -324,7 +324,8 @@ it('implements ShouldBeUnique to prevent concurrent sync jobs', function () {
 
     expect($job)->toBeInstanceOf(ShouldBeUnique::class);
     expect($job->uniqueId())->toBe('sync-media-server-1');
-    expect($job->uniqueFor)->toBe(1800);
+    expect($job->uniqueFor)->toBe(7200)
+        ->and($job->timeout)->toBe(7200);
 });
 
 it('generates different unique IDs for different integrations', function () {

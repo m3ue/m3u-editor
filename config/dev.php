@@ -44,4 +44,13 @@ return [
     // transfer; this covers the whole request (connect + transfer), not just the connect phase.
     'playlist_download_timeout' => env('PLAYLIST_DOWNLOAD_TIMEOUT', 900),
     'epg_download_timeout' => env('EPG_DOWNLOAD_TIMEOUT', 900),
+
+    // Timeout (seconds) for a whole media server sync job (Emby, Jellyfin, Plex, Local, WebDAV).
+    // Capped at 7500, the default Horizon supervisor job timeout in config/horizon.php, which must
+    // stay below the queue retry_after in config/queue.php so a running sync is never handed to a
+    // second worker.
+    'media_server_sync_timeout' => min((int) env('MEDIA_SERVER_SYNC_TIMEOUT', 7200), 60 * 125),
+
+    // Timeout (seconds) for each request a media server sync makes. Raise for slow or remote servers.
+    'media_server_request_timeout' => (int) env('MEDIA_SERVER_REQUEST_TIMEOUT', 30),
 ];
