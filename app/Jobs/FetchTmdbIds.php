@@ -39,6 +39,13 @@ class FetchTmdbIds implements ShouldQueue
 
     public const BATCH_CHUNK_SIZE = 100;
 
+    /**
+     * Series cost far more per item than movies (one TMDB lookup per series plus its
+     * season and episode data), so they are split into smaller chunks to stay well
+     * inside the per-job timeout.
+     */
+    public const SERIES_BATCH_CHUNK_SIZE = 50;
+
     protected bool $autoCreateGroups = false;
 
     protected GeneralSettings $settings;
@@ -52,8 +59,6 @@ class FetchTmdbIds implements ShouldQueue
     protected const EPISODE_RECHECK_DAYS = 7;
 
     public int $batchChunkSize = self::BATCH_CHUNK_SIZE;
-
-    protected int $seriesBatchChunkSize = self::BATCH_CHUNK_SIZE;
 
     public $tries = 1;
 
@@ -135,11 +140,6 @@ class FetchTmdbIds implements ShouldQueue
 
         $this->settings = app(GeneralSettings::class);
         $this->autoCreateGroups = (bool) $this->settings->tmdb_auto_create_groups;
-        $this->seriesBatchChunkSize = max(1, min(
-            $this->batchChunkSize,
-            self::BATCH_CHUNK_SIZE,
-            $this->settings->tmdb_series_batch_size ?? self::BATCH_CHUNK_SIZE,
-        ));
 
         if (! $tmdb->isConfigured()) {
             Log::warning('FetchTmdbIds: TMDB API key not configured');
@@ -207,7 +207,15 @@ class FetchTmdbIds implements ShouldQueue
         $seriesCount = $this->buildSeriesQuery()?->count() ?? 0;
 
         return ($vodCount + $seriesCount) > $this->batchChunkSize
-            || $seriesCount > $this->seriesBatchChunkSize;
+            || $seriesCount > $this->seriesChunkSize();
+    }
+
+    /**
+     * Maximum number of series per chunk job, never more than the overall chunk size.
+     */
+    protected function seriesChunkSize(): int
+    {
+        return min($this->batchChunkSize, self::SERIES_BATCH_CHUNK_SIZE);
     }
 
     /**
@@ -368,7 +376,7 @@ class FetchTmdbIds implements ShouldQueue
 
         $query->select('id')
             ->orderBy('id')
-            ->chunkById($this->seriesBatchChunkSize, function (Collection $seriesChunk) use ($jobs): void {
+            ->chunkById($this->seriesChunkSize(), function (Collection $seriesChunk) use ($jobs): void {
                 $ids = $seriesChunk->pluck('id')->all();
 
                 if (empty($ids)) {
@@ -1328,43 +1336,35 @@ class FetchTmdbIds implements ShouldQueue
             'tmdb_id' => $tmdbId,
         ]);
 
-        // Get all seasons from TMDB (null when the lookup failed)
-        $seasons = $tmdb->getAllSeasons($tmdbId, nullOnError: true);
+        // Only seasons that exist locally can be enriched, so only those are looked up.
+        // Specials (season 0) are skipped.
+        $seasonRecords = $series->seasons()->orderBy('id')->get()->unique('season_number')->keyBy('season_number');
+        $seasonNumbers = $seasonRecords->keys()
+            ->merge($series->episodes()->distinct()->pluck('season'))
+            ->map(fn ($number) => (int) $number)
+            ->filter(fn (int $number) => $number > 0)
+            ->unique()
+            ->sort()
+            ->values()
+            ->all();
 
-        if ($seasons === null) {
-            return;
-        }
-
-        if ($seasons === []) {
-            Log::debug('FetchTmdbIds: No seasons found for series', [
-                'series_id' => $series->id,
-                'tmdb_id' => $tmdbId,
-            ]);
-
-            // TMDB verifiably has no seasons, so there is nothing to look up until the
-            // weekly re-check or new episodes arrive.
+        if ($seasonNumbers === []) {
             $this->markSeriesEpisodesChecked($series);
 
             return;
         }
+
+        // Seasons TMDB does not list for this series are left out of the results.
+        $seasonResults = $tmdb->getSeasonDetailsResults($tmdbId, $seasonNumbers);
 
         $episodeCount = 0;
         // A failed season fetch must not mark the series as checked, or it would be
         // skipped until new episodes arrive or the weekly re-check comes round.
         $allSeasonsFetched = true;
 
-        foreach ($seasons as $season) {
-            $seasonNumber = $season['season_number'] ?? 0;
-
-            // Skip specials (season 0) unless explicitly needed
-            if ($seasonNumber === 0) {
-                continue;
-            }
-
-            // Fetch detailed season data with episodes. A season TMDB lists but verifiably
-            // has no entry for counts as checked; only a failed lookup is retried.
-            $seasonResult = $tmdb->getSeasonDetailsResult($tmdbId, $seasonNumber);
-
+        foreach ($seasonResults as $seasonNumber => $seasonResult) {
+            // A season TMDB lists but verifiably has no entry for counts as checked;
+            // only a failed lookup is retried.
             if ($seasonResult['status'] === 'error') {
                 $allSeasonsFetched = false;
 
@@ -1377,9 +1377,7 @@ class FetchTmdbIds implements ShouldQueue
                 continue;
             }
 
-            $seasonRecord = $series->seasons()
-                ->where('season_number', $seasonNumber)
-                ->first();
+            $seasonRecord = $seasonRecords->get($seasonNumber);
 
             if ($seasonRecord) {
                 $seasonUpdateData = [];
@@ -1405,14 +1403,18 @@ class FetchTmdbIds implements ShouldQueue
                 }
             }
 
+            // Load the season's episodes once rather than querying for each TMDB episode.
+            $seasonEpisodes = $series->episodes()
+                ->where('season', $seasonNumber)
+                ->orderBy('id')
+                ->get()
+                ->unique('episode_num')
+                ->keyBy('episode_num');
+
             foreach ($seasonDetails['episodes'] as $episodeData) {
                 $episodeNumber = $episodeData['episode_number'] ?? 0;
 
-                // Find matching episode in database
-                $episode = $series->episodes()
-                    ->where('season', $seasonNumber)
-                    ->where('episode_num', $episodeNumber)
-                    ->first();
+                $episode = $seasonEpisodes->get($episodeNumber);
 
                 if ($episode) {
                     // Build update data - only update if field is empty or we're overwriting

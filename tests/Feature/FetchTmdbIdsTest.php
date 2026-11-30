@@ -2658,13 +2658,12 @@ it('looks up unmatched episodes again only when new episodes arrive or a week ha
     $calls = 0;
     $tmdb = Mockery::mock(TmdbService::class);
     $tmdb->shouldReceive('isConfigured')->andReturn(true);
-    $tmdb->shouldReceive('getAllSeasons')->andReturnUsing(function () use (&$calls) {
+    // TMDB has nothing for this episode, so it stays without a tmdb_id.
+    $tmdb->shouldReceive('getSeasonDetailsResults')->andReturnUsing(function () use (&$calls) {
         $calls++;
 
-        return [['season_number' => 1]];
+        return [1 => ['status' => 'found', 'payload' => ['episodes' => [['episode_number' => 99, 'id' => 1]]]]];
     });
-    // TMDB has nothing for this episode, so it stays without a tmdb_id.
-    $tmdb->shouldReceive('getSeasonDetailsResult')->andReturn(['status' => 'found', 'payload' => ['episodes' => [['episode_number' => 99, 'id' => 1]]]]);
     $run = fn () => (new TestableFetchTmdbIds(seriesIds: [$series->id], overwriteExisting: false, user: $this->user))->handle($tmdb);
 
     $run();
@@ -2684,7 +2683,7 @@ it('looks up unmatched episodes again only when new episodes arrive or a week ha
     expect($calls)->toBe(3);
 });
 
-it('looks up episodes again on the next run when a TMDB season lookup failed', function (?array $seasons, array $seasonDetails) {
+it('looks up episodes again on the next run when a TMDB season lookup failed', function () {
     $series = Series::factory()->create([
         'playlist_id' => $this->playlist->id,
         'user_id' => $this->user->id,
@@ -2714,22 +2713,16 @@ it('looks up episodes again on the next run when a TMDB season lookup failed', f
 
     $tmdb = Mockery::mock(TmdbService::class);
     $tmdb->shouldReceive('isConfigured')->andReturn(true);
-    // getAllSeasons(nullOnError: true) returns null on a failed request, and
-    // getSeasonDetailsResult() an error status.
-    $tmdb->shouldReceive('getAllSeasons')->twice()->andReturn($seasons);
-    $tmdb->shouldReceive('getSeasonDetailsResult')->andReturn($seasonDetails);
+    $tmdb->shouldReceive('getSeasonDetailsResults')->twice()->andReturn([1 => ['status' => 'error']]);
 
     foreach ([1, 2] as $run) {
         (new TestableFetchTmdbIds(seriesIds: [$series->id], overwriteExisting: false, user: $this->user))->handle($tmdb);
     }
 
     expect($series->fresh()->metadata)->not->toHaveKey('tmdb_episodes_checked_at');
-})->with([
-    'seasons request failed' => [null, ['status' => 'error']],
-    'season details request failed' => [[['season_number' => 1]], ['status' => 'error']],
-]);
+});
 
-it('does not look up episodes again when TMDB verifiably has no season data', function (array $seasons, array $seasonDetails) {
+it('does not look up episodes again when TMDB verifiably has no season data', function (array $seasonResults) {
     $series = Series::factory()->create([
         'playlist_id' => $this->playlist->id,
         'user_id' => $this->user->id,
@@ -2759,8 +2752,8 @@ it('does not look up episodes again when TMDB verifiably has no season data', fu
 
     $tmdb = Mockery::mock(TmdbService::class);
     $tmdb->shouldReceive('isConfigured')->andReturn(true);
-    $tmdb->shouldReceive('getAllSeasons')->once()->andReturn($seasons);
-    $tmdb->shouldReceive('getSeasonDetailsResult')->andReturn($seasonDetails);
+    // Seasons TMDB does not list are left out of the results.
+    $tmdb->shouldReceive('getSeasonDetailsResults')->once()->andReturn($seasonResults);
 
     foreach ([1, 2] as $run) {
         (new TestableFetchTmdbIds(seriesIds: [$series->id], overwriteExisting: false, user: $this->user))->handle($tmdb);
@@ -2768,8 +2761,8 @@ it('does not look up episodes again when TMDB verifiably has no season data', fu
 
     expect($series->fresh()->metadata)->toHaveKey('tmdb_episodes_checked_at');
 })->with([
-    'no seasons on TMDB' => [[], ['status' => 'error']],
-    'season not found on TMDB' => [[['season_number' => 1]], ['status' => 'not_found']],
+    'no seasons on TMDB' => [[]],
+    'season not found on TMDB' => [[1 => ['status' => 'not_found']]],
 ]);
 
 it('treats only a TMDB "resource not found" as no seasons when asked for failures', function () {
@@ -2783,6 +2776,120 @@ it('treats only a TMDB "resource not found" as no seasons when asked for failure
     expect($tmdb->getAllSeasons(404404, nullOnError: true))->toBe([])
         ->and($tmdb->getAllSeasons(500500, nullOnError: true))->toBeNull()
         ->and($tmdb->getAllSeasons(500500))->toBe([]);
+});
+
+it('looks up several seasons and their trailers in one TMDB request', function () {
+    Http::fake([
+        'https://api.themoviedb.org/3/tv/7001?*' => Http::response([
+            'id' => 7001,
+            'seasons' => [
+                ['id' => 501, 'season_number' => 1],
+                ['id' => 502, 'season_number' => 2],
+            ],
+            'season/1' => [
+                '_id' => 'abc',
+                'season_number' => 1,
+                'poster_path' => '/s1.jpg',
+                'episodes' => [['id' => 9001, 'episode_number' => 1, 'name' => 'Pilot', 'runtime' => 42]],
+            ],
+            'season/1/videos' => ['results' => [['site' => 'YouTube', 'type' => 'Trailer', 'key' => 'trailer1']]],
+            'season/2' => [
+                '_id' => 'def',
+                'season_number' => 2,
+                'episodes' => [],
+            ],
+        ]),
+    ]);
+
+    $tmdb = app(TmdbService::class);
+    $results = $tmdb->getSeasonDetailsResults(7001, [1, 2, 3]);
+
+    expect($results)->toHaveKeys([1, 2])
+        ->not->toHaveKey(3)
+        ->and($results[1]['status'])->toBe('found')
+        ->and($results[1]['payload']['season_id'])->toBe(501)
+        ->and($results[1]['payload']['poster_path'])->toBe('/s1.jpg')
+        ->and($results[1]['payload']['youtube_trailer'])->toBe('https://www.youtube.com/watch?v=trailer1')
+        ->and($results[1]['payload']['episodes'][0]['runtime'])->toBe(42)
+        ->and($results[2]['status'])->toBe('found');
+
+    Http::assertSentCount(1);
+    Http::assertSent(fn ($request) => $request['append_to_response'] === 'season/1,season/1/videos,season/2,season/2/videos,season/3,season/3/videos');
+
+    // The per-season cache is shared with getSeasonDetailsResult().
+    expect($tmdb->getSeasonDetailsResult(7001, 1))->toBe($results[1]);
+    Http::assertSentCount(1);
+});
+
+it('splits season lookups into requests of ten seasons', function () {
+    Http::fake([
+        'https://api.themoviedb.org/3/tv/7002?*' => Http::response(['id' => 7002, 'seasons' => []]),
+    ]);
+
+    expect(app(TmdbService::class)->getSeasonDetailsResults(7002, range(1, 11)))->toBe([]);
+
+    Http::assertSentCount(2);
+});
+
+it('looks up a listed season directly when TMDB leaves it out of the append', function () {
+    Http::fake([
+        'https://api.themoviedb.org/3/tv/7003/season/1*' => Http::response(['status_code' => 34, 'status_message' => 'Not found.'], 404),
+        'https://api.themoviedb.org/3/tv/7003?*' => Http::response([
+            'id' => 7003,
+            'seasons' => [['id' => 601, 'season_number' => 1]],
+        ]),
+    ]);
+
+    expect(app(TmdbService::class)->getSeasonDetailsResults(7003, [1]))->toBe([1 => ['status' => 'not_found']]);
+
+    Http::assertSentCount(2);
+});
+
+it('reports failed season lookups as errors and a missing series as no seasons', function () {
+    Http::fake([
+        'https://api.themoviedb.org/3/tv/404404?*' => Http::response(['status_code' => 34, 'status_message' => 'Not found.'], 404),
+        'https://api.themoviedb.org/3/tv/500500?*' => Http::response([], 500),
+    ]);
+
+    $tmdb = app(TmdbService::class);
+
+    expect($tmdb->getSeasonDetailsResults(404404, [1, 2]))->toBe([])
+        ->and($tmdb->getSeasonDetailsResults(500500, [1, 2]))->toBe([1 => ['status' => 'error'], 2 => ['status' => 'error']]);
+});
+
+it('looks up only the seasons a series has locally and skips specials', function () {
+    $series = Series::factory()->create([
+        'playlist_id' => $this->playlist->id,
+        'user_id' => $this->user->id,
+        'tmdb_id' => 900106,
+        'metadata' => ['tmdb_id' => 900106],
+    ]);
+    foreach ([[0, 1], [2, 1], [2, 2], [4, 1]] as [$seasonNumber, $episodeNumber]) {
+        Episode::factory()->create([
+            'series_id' => $series->id,
+            'playlist_id' => $this->playlist->id,
+            'user_id' => $this->user->id,
+            'season' => $seasonNumber,
+            'episode_num' => $episodeNumber,
+            'tmdb_id' => null,
+            'info' => [],
+        ]);
+    }
+
+    $tmdb = Mockery::mock(TmdbService::class);
+    $tmdb->shouldReceive('getSeasonDetailsResults')->once()->with(900106, [2, 4])->andReturn([
+        2 => ['status' => 'found', 'payload' => ['episodes' => [
+            ['id' => 8001, 'episode_number' => 1, 'name' => 'One'],
+            ['id' => 8002, 'episode_number' => 2, 'name' => 'Two'],
+        ]]],
+    ]);
+
+    (new TestableFetchTmdbIds(seriesIds: [$series->id], user: $this->user))
+        ->callProcessSeriesEpisodes($tmdb, $series, 900106);
+
+    expect($series->episodes()->where('season', 2)->orderBy('episode_num')->pluck('tmdb_id')->all())->toBe([8001, 8002])
+        ->and($series->episodes()->where('season', 4)->value('tmdb_id'))->toBeNull()
+        ->and($series->fresh()->metadata)->toHaveKey('tmdb_episodes_checked_at');
 });
 
 it('keeps the TMDB lookup markers through a provider metadata refresh', function () {
@@ -2873,5 +2980,10 @@ class TestableFetchTmdbIds extends FetchTmdbIds
     public function initSettings(GeneralSettings $settings): void
     {
         $this->settings = $settings;
+    }
+
+    public function callProcessSeriesEpisodes(TmdbService $tmdb, Series $series, int $tmdbId): void
+    {
+        $this->processSeriesEpisodes($tmdb, $series, $tmdbId);
     }
 }

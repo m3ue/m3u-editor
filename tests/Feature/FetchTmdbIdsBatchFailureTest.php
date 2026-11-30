@@ -33,15 +33,13 @@ beforeEach(function () {
     $this->playlist = Playlist::factory()->for($this->user)->create();
     $settings = app(GeneralSettings::class);
     $settings->alerts_on_job_failed = true;
-    $settings->tmdb_series_batch_size = 5;
     app()->instance(GeneralSettings::class, $settings);
 
     $this->tmdb = Mockery::mock(TmdbService::class);
     $this->tmdb->shouldReceive('isConfigured')->andReturn(true);
 });
 
-it('uses the configured series batch size and preserves the lookup options', function (int $seriesCount, int $vodCount, int $limit, ?int $configuredLimit, int $expectedSeriesLimit) {
-    app(GeneralSettings::class)->tmdb_series_batch_size = $configuredLimit;
+it('splits series into smaller chunks than movies and preserves the lookup options', function (int $seriesCount, int $vodCount, int $limit, int $expectedSeriesLimit) {
     $series = Series::factory()->count($seriesCount)->for($this->user)->for($this->playlist)->create();
     $channels = Channel::factory()->count($vodCount)->for($this->user)->for($this->playlist)->create(['is_vod' => true]);
     $job = new FetchTmdbIds(
@@ -82,16 +80,11 @@ it('uses the configured series batch size and preserves the lookup options', fun
         return true;
     });
 })->with([
-    'ten per job' => [11, 0, 100, 10, 10],
-    'twenty-five per job' => [51, 0, 100, 25, 25],
-    'original default of one hundred' => [101, 0, 100, 100, 100],
-    'one per job' => [2, 0, 100, 1, 1],
-    'mixed series and movies' => [6, 3, 100, 5, 5],
-    'caller supplied smaller chunks' => [3, 0, 2, 25, 2],
-    'movies retain their existing chunk size' => [0, 101, 100, 25, 25],
-    'invalid zero is bounded safely' => [2, 0, 100, 0, 1],
-    'invalid large value is bounded safely' => [101, 0, 100, 1000, 100],
-    'null retains the original default' => [101, 0, 100, null, 100],
+    'series past the series chunk size' => [51, 0, 100, 50],
+    'series at the original movie chunk size' => [100, 0, 100, 50],
+    'mixed series and movies' => [51, 3, 100, 50],
+    'caller supplied smaller chunks' => [3, 0, 2, 2],
+    'movies retain their existing chunk size' => [0, 101, 100, 50],
 ]);
 
 it('keeps a single series inline rather than creating a batch', function () {
@@ -114,6 +107,7 @@ it('sends one batch failure alert and advances the pipeline without a UI recipie
         syncRunId: 123,
         completionPhase: SyncRunPhase::SeriesTmdb,
     );
+    $root->batchChunkSize = 5;
     $root->handle($this->tmdb);
 
     $pending = null;

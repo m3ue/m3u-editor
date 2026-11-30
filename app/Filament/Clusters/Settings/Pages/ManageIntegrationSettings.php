@@ -202,14 +202,6 @@ class ManageIntegrationSettings extends BaseSettingsPage
                                             ->maxValue(50)
                                             ->default(40)
                                             ->helperText(__('Maximum TMDB API requests per second. TMDB allows ~40 req/s for free accounts.')),
-                                        TextInput::make('tmdb_series_batch_size')
-                                            ->label(__('Series per TMDB job'))
-                                            ->integer()
-                                            ->required()
-                                            ->minValue(1)
-                                            ->maxValue(100)
-                                            ->default(100)
-                                            ->helperText(__('Maximum number of series per TMDB metadata job. Lower this if lookups time out. Applies to newly queued lookups.')),
                                         TextInput::make('tmdb_confidence_threshold')
                                             ->label(__('Match Confidence Threshold (%)'))
                                             ->placeholder(__('80'))
