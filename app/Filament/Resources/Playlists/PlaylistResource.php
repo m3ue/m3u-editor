@@ -3448,7 +3448,7 @@ class PlaylistResource extends Resource implements CopilotResource
                         ->helperText(__('The starting channel number.'))
                         ->columnSpan(1)
                         ->rules(['min:1'])
-                        ->type('number')
+                        ->integer()
                         ->hidden(fn (Get $get): bool => ! $get('auto_channel_increment'))
                         ->required(),
                     Toggle::make('sort_by_channel_number')
@@ -3502,7 +3502,7 @@ class PlaylistResource extends Resource implements CopilotResource
                             tooltip: __('Enter 0 to use to use provider defined value. This value is also used when generating the Xtream API user info response.')
                         )
                         ->rules(['min:0'])
-                        ->type('number')
+                        ->integer()
                         ->default(0) // Default to 0 streams (unlimited)
                         ->required(),
                     TextInput::make('server_timezone')
@@ -3542,7 +3542,7 @@ class PlaylistResource extends Resource implements CopilotResource
                                 ->helperText(__('Maximum proxy streams allowed. Applies regardless of Provider Profiles - set to 0 for unlimited. When Provider Profiles are enabled, this is the authoritative proxy-level limit while provider limits control routing.'))
                                 ->columnSpan(1)
                                 ->rules(['min:0'])
-                                ->type('number')
+                                ->integer()
                                 ->default(0) // Default to 0 streams (for unlimited)
                                 ->required(),
                             Toggle::make('strict_live_ts')
@@ -3692,14 +3692,14 @@ class PlaylistResource extends Resource implements CopilotResource
                                 ->label(__('Dummy program length (in minutes)'))
                                 ->columnSpan(1)
                                 ->rules(['min:1'])
-                                ->type('number')
+                                ->integer()
                                 ->default(120)
                                 ->hidden(fn (Get $get): bool => ! $get('dummy_epg')),
                             TextInput::make('dummy_epg_days')
                                 ->label(__('Dummy EPG length (in days)'))
                                 ->columnSpan(1)
                                 ->rules(['min:1', 'max:14'])
-                                ->type('number')
+                                ->integer()
                                 ->default(5)
                                 ->helperText(__('How many days of dummy EPG data to generate. AED profiles can override this per profile.'))
                                 ->hidden(fn (Get $get): bool => ! $get('dummy_epg')),

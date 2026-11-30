@@ -1245,7 +1245,7 @@ class PlaylistAliasResource extends Resource implements CopilotResource
                                             tooltip: __('Enter 0 to use to use provider defined value. This value is also used when generating the Xtream API user info response.')
                                         )
                                         ->rules(['min:0'])
-                                        ->type('number')
+                                        ->integer()
                                         ->default(0) // Default to 0 streams (unlimited)
                                         ->required(),
                                     Grid::make()
@@ -1256,8 +1256,8 @@ class PlaylistAliasResource extends Resource implements CopilotResource
                                                 ->hint(__('Set to 0 for unlimited streams.'))
                                                 ->helperText(__('Number of streams available for this provider. If set to a value other than 0, will prevent any streams from starting if the number of active streams exceeds this value.'))
                                                 ->columnSpan(1)
-                                                ->rules(['min:1'])
-                                                ->type('number')
+                                                ->rules(['min:0'])
+                                                ->integer()
                                                 ->default(0) // Default to 0 streams (for unlimted)
                                                 ->required(),
                                             Forms\Components\Toggle::make('strict_live_ts')

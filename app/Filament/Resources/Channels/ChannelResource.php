@@ -959,7 +959,7 @@ class ChannelResource extends Resource implements CopilotResource
                         TextInput::make('shift')
                             ->label(__('Timeshift value'))
                             ->helperText(__('Set the timeshift (in hours) for the selected channels. Use 0 to disable catch-up.'))
-                            ->type('number')
+                            ->integer()
                             ->rules(['integer', 'min:0'])
                             ->default(0)
                             ->required(),
@@ -987,7 +987,7 @@ class ChannelResource extends Resource implements CopilotResource
                         TextInput::make('tvg_shift')
                             ->label(__('EPG Shift value'))
                             ->helperText(__('Shift the EPG time for the selected channels by this many hours. Use values like -2, -1, 0, 1, 2, etc. Use 0 to reset.'))
-                            ->type('number')
+                            ->numeric()
                             ->rules(['required', 'numeric'])
                             ->default(0)
                             ->required(),
@@ -1862,7 +1862,7 @@ class ChannelResource extends Resource implements CopilotResource
                         )
                         ->columnSpan(1)
                         ->helperText(__('Gracenote station ID'))
-                        ->type('number')
+                        ->numeric()
                         ->rules(['numeric', 'min:0']),
                     TextInput::make('channel')
                         ->label(__('Channel No.'))
@@ -1871,7 +1871,8 @@ class ChannelResource extends Resource implements CopilotResource
                         ->columnSpan(1)
                         ->rules(['nullable', 'regex:'.ChannelNumber::PATTERN])
                         ->validationMessages(['regex' => __('Use a whole number, or a sub-channel like 5.1.')])
-                        ->formatStateUsing(fn ($state, ?Channel $record): int|string|null => ChannelNumber::format($state, $record?->channel_minor))
+                        // Free-text field (accepts "5.1"), so hand Filament a string, not the integer major number.
+                        ->formatStateUsing(fn ($state, ?Channel $record): ?string => ($formatted = ChannelNumber::format($state, $record?->channel_minor)) === null ? null : (string) $formatted)
                         ->dehydrateStateUsing(fn ($state): ?int => ChannelNumber::parse($state)[0]),
                     // The sub-channel part of the number above ("5.1" => 1), saved alongside it.
                     Hidden::make('channel_minor')
@@ -1883,7 +1884,7 @@ class ChannelResource extends Resource implements CopilotResource
                             'heroicon-m-question-mark-circle',
                             tooltip: __('Time-shift is features that enable you to access content that has already been broadcast or is currently being broadcast, but at a different time than the original schedule. Time-shift allows you to pause, rewind, or fast-forward live TV, giving you more control over your viewing experience. Your provider must support this feature for it to work.')
                         )
-                        ->type('number')
+                        ->integer()
                         ->placeholder(0)
                         ->columnSpan(1)
                         ->rules(['numeric', 'min:0']),
@@ -2159,7 +2160,7 @@ class ChannelResource extends Resource implements CopilotResource
                         )
                         ->columnSpan(1)
                         ->placeholder(__('0'))
-                        ->type('number')
+                        ->numeric()
                         ->helperText(__('Indicates the shift of the program schedule, use the values -2,-1,0,1,2,.. and so on.'))
                         ->rules(['nullable', 'numeric']),
                     Select::make('aed_profile_id')

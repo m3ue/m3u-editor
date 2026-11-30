@@ -310,7 +310,7 @@ class MergedPlaylistResource extends Resource implements CopilotResource
                                 ->helperText(__('The starting channel number.'))
                                 ->columnSpan(1)
                                 ->rules(['min:1'])
-                                ->type('number')
+                                ->integer()
                                 ->hidden(fn (Get $get): bool => ! $get('auto_channel_increment'))
                                 ->required(),
                             Toggle::make('sort_by_channel_number')
@@ -356,7 +356,7 @@ class MergedPlaylistResource extends Resource implements CopilotResource
                         ->label(__('Dummy program length (in minutes)'))
                         ->columnSpan(1)
                         ->rules(['min:1'])
-                        ->type('number')
+                        ->integer()
                         ->default(120)
                         ->hidden(fn (Get $get): bool => ! $get('dummy_epg'))
                         ->required(),
@@ -364,7 +364,7 @@ class MergedPlaylistResource extends Resource implements CopilotResource
                         ->label(__('Dummy EPG length (in days)'))
                         ->columnSpan(2)
                         ->rules(['min:1', 'max:14'])
-                        ->type('number')
+                        ->integer()
                         ->default(5)
                         ->helperText(__('How many days of dummy EPG data to generate. AED profiles can override this per profile.'))
                         ->hidden(fn (Get $get): bool => ! $get('dummy_epg')),
@@ -423,7 +423,7 @@ class MergedPlaylistResource extends Resource implements CopilotResource
                             tooltip: __('This value is also used when generating the Xtream API user info response.')
                         )
                         ->rules(['min:1'])
-                        ->type('number')
+                        ->integer()
                         ->default(1) // Default to 1 stream
                         ->required(),
                     Grid::make()
@@ -434,8 +434,8 @@ class MergedPlaylistResource extends Resource implements CopilotResource
                                 ->hint(__('Set to 0 for unlimited streams.'))
                                 ->helperText(__('Number of streams available for this provider. If set to a value other than 0, will prevent any streams from starting if the number of active streams exceeds this value.'))
                                 ->columnSpan(1)
-                                ->rules(['min:1'])
-                                ->type('number')
+                                ->rules(['min:0'])
+                                ->integer()
                                 ->default(0) // Default to 0 streams (for unlimted)
                                 ->required(),
                             Toggle::make('strict_live_ts')

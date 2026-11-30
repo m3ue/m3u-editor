@@ -87,12 +87,12 @@ class ManageBackupSettings extends BaseSettingsPage
                                     }),
                                 TextInput::make('auto_backup_database_max_backups')
                                     ->label(__('Max Backups'))
-                                    ->type('number')
+                                    ->integer()
                                     ->minValue(0)
                                     ->helperText(__('Specify the maximum number of backups to keep. Enter 0 for no limit.')),
                                 TextInput::make('auto_backup_database_delete_after_days')
                                     ->label(__('Delete Backups After (Days)'))
-                                    ->type('number')
+                                    ->integer()
                                     ->minValue(0)
                                     ->helperText(__('Automatically delete backups older than this many days. Enter 0 for no limit.')),
                             ])->hidden(fn ($get) => ! $get('auto_backup_database')),
