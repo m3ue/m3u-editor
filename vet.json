@@ -106,52 +106,52 @@
             "hash": "tree-v2:5bf08ea1a28ca2559ae1b79a9e99cb3bfd5c33cf13a4b8ce7cc943461473e4e3"
         },
         "filament/actions": {
-            "version": "v5.12.0",
-            "hash": "tree-v2:c19c62399afdfda978d074228f4f68a46f50e94b578ff4a4b08e9482a63eb2ea"
+            "version": "v5.12.2",
+            "hash": "tree-v2:3f8bf89fcaf0c113882f21dd080ba2b3a089f335e45a2ad1524dfe07a5cfd777"
         },
         "filament/filament": {
-            "version": "v5.12.0",
-            "hash": "tree-v2:bd2e98abfb65b4c3dda2273d77f5fd3e7094663880e4839c3cf915ef7273a986"
+            "version": "v5.12.2",
+            "hash": "tree-v2:41b5d80bf2ce50702f99b4ebfff8485572712f530b7d42734687d02d18b82480"
         },
         "filament/forms": {
-            "version": "v5.12.0",
-            "hash": "tree-v2:ace17d3a681d87180a129efe28663f5c789a3cf90c619221694a8f422575fd70"
+            "version": "v5.12.2",
+            "hash": "tree-v2:00064e00e0f1eff72be4bf5363e49237321c994d28c8c1aa6ed407363ea88202"
         },
         "filament/infolists": {
-            "version": "v5.12.0",
-            "hash": "tree-v2:8da6bc0f607e221b8dc1b1451cbc8e728f6c561df71c58d8d8e27f45b212d880"
+            "version": "v5.12.2",
+            "hash": "tree-v2:7acee9e02a91d68f0f84940bf6ef52cbd869dc58af92f636a3e25b8a5e6f0fa2"
         },
         "filament/notifications": {
-            "version": "v5.12.0",
-            "hash": "tree-v2:c5c4aa83a701c0b00be44562e6d99110767ea923c505aec66222e3677038711b"
+            "version": "v5.12.2",
+            "hash": "tree-v2:15004fd510f98c2fc7722b8f5126e160e62b451b405c78b0c4a52d1a512f55a3"
         },
         "filament/query-builder": {
-            "version": "v5.12.0",
-            "hash": "tree-v2:112a03d92e06750701495e76ff428a457d3194e1f3886460a40f0090885675e6"
+            "version": "v5.12.2",
+            "hash": "tree-v2:82647a772fe3e5ae329e95001ae022448eba00b1790fdab025520851ed1f0d88"
         },
         "filament/schemas": {
-            "version": "v5.12.0",
-            "hash": "tree-v2:e67e85d69d229d18e2713ac3fcbc0b2f54e1e298c100e996c98bc158e7e2ce4c"
+            "version": "v5.12.2",
+            "hash": "tree-v2:5abec917e25be7c07482a8fcc54f0a8b99a14de7024d3c8187e5b4b79b26322a"
         },
         "filament/spatie-laravel-settings-plugin": {
-            "version": "v5.12.0",
-            "hash": "tree-v2:184a8cc09f23ff7f144231da3890997b171eb077140580d10287259a8766e6e6"
+            "version": "v5.12.2",
+            "hash": "tree-v2:2f0b936d6830af8ddbca8a7ebb3029e6962c27575baa6b59f197fe2e03b0939e"
         },
         "filament/spatie-laravel-tags-plugin": {
             "version": "v5.11.4",
             "hash": "tree-v2:f6dc7e7c49686393da080292f8550c075dddd6b372cc5f34e40367f05c0ec813"
         },
         "filament/support": {
-            "version": "v5.12.0",
-            "hash": "tree-v2:986abb1dc1b4162e63dea2cf6095fba60251ac0adc91428ff7d2c4165047aed8"
+            "version": "v5.12.2",
+            "hash": "tree-v2:2fb6b3ba2879a4046849a471483bd8f9e10d5850576c4a31dd4274cf18551b57"
         },
         "filament/tables": {
-            "version": "v5.12.0",
-            "hash": "tree-v2:3a99c5f7643cdadcc503ba353db328898ac979536548b584368a835e13c36a99"
+            "version": "v5.12.2",
+            "hash": "tree-v2:ff47358e4fa5ced47aa3516dcfb7bd0a1d8b59712ac6bf95ea50e1347346a54c"
         },
         "filament/widgets": {
-            "version": "v5.12.0",
-            "hash": "tree-v2:a8143ae53a9a1bf56f925fc67e4070291dc4e5bec5f1d0e489fbe19adb32a237"
+            "version": "v5.12.2",
+            "hash": "tree-v2:bc6f052a3e50c63db43d8c25def5cacfacfc7d4e3a33ee8606eb8f8212f22274"
         },
         "firebase/php-jwt": {
             "version": "v7.1.0",
