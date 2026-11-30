@@ -3,6 +3,7 @@
 namespace App\Jobs;
 
 use App\Enums\SyncRunPhase;
+use App\Logging\AlertsHandler;
 use App\Models\Category;
 use App\Models\Channel;
 use App\Models\Group;
@@ -37,6 +38,13 @@ class FetchTmdbIds implements ShouldQueue
     use Batchable, Queueable;
 
     public const BATCH_CHUNK_SIZE = 100;
+
+    /**
+     * Series cost far more per item than movies (one TMDB lookup per series plus its
+     * season and episode data), so they are split into smaller chunks to stay well
+     * inside the per-job timeout.
+     */
+    public const SERIES_BATCH_CHUNK_SIZE = 50;
 
     protected bool $autoCreateGroups = false;
 
@@ -195,7 +203,19 @@ class FetchTmdbIds implements ShouldQueue
      */
     protected function shouldRunAsBatchedChunks(): bool
     {
-        return $this->getTargetCount() > $this->batchChunkSize;
+        $vodCount = $this->buildVodQuery()?->count() ?? 0;
+        $seriesCount = $this->buildSeriesQuery()?->count() ?? 0;
+
+        return ($vodCount + $seriesCount) > $this->batchChunkSize
+            || $seriesCount > $this->seriesChunkSize();
+    }
+
+    /**
+     * Maximum number of series per chunk job, never more than the overall chunk size.
+     */
+    protected function seriesChunkSize(): int
+    {
+        return min($this->batchChunkSize, self::SERIES_BATCH_CHUNK_SIZE);
     }
 
     /**
@@ -236,12 +256,27 @@ class FetchTmdbIds implements ShouldQueue
             ->onQueue('import')
             ->allowFailures()
             ->finally(function (Batch $batch) use ($userId, $postCompletionJobs, $syncRunId, $completionPhase, $vodPlaylistIds, $seriesPlaylistIds): void {
+                $stats = self::readBatchStats($batch->id);
+                $failedJobs = $batch->failedJobs;
+
+                if ($failedJobs > 0) {
+                    Log::error('TMDB metadata batch failed', [
+                        'batch_id' => $batch->id,
+                        'batch_name' => $batch->name,
+                        'failed_chunks' => $failedJobs,
+                        'total_chunks' => $batch->totalJobs,
+                        'completed_chunk_stats' => $stats,
+                        'vod_playlist_ids' => $vodPlaylistIds,
+                        'series_playlist_ids' => $seriesPlaylistIds,
+                    ]);
+                }
+
+                self::clearBatchStats($batch->id);
+
                 if ($userId) {
                     $user = User::find($userId);
 
                     if ($user) {
-                        $stats = self::readBatchStats($batch->id);
-                        $failedJobs = $batch->failedJobs;
                         $total = $stats['found'] + $stats['not_found'] + $stats['skipped'] + $stats['errors'];
 
                         $body = sprintf(
@@ -270,7 +305,6 @@ class FetchTmdbIds implements ShouldQueue
                             ->broadcast($user)
                             ->sendToDatabase($user);
 
-                        self::clearBatchStats($batch->id);
                     }
                 }
 
@@ -342,7 +376,7 @@ class FetchTmdbIds implements ShouldQueue
 
         $query->select('id')
             ->orderBy('id')
-            ->chunkById($this->batchChunkSize, function (Collection $seriesChunk) use ($jobs): void {
+            ->chunkById($this->seriesChunkSize(), function (Collection $seriesChunk) use ($jobs): void {
                 $ids = $seriesChunk->pluck('id')->all();
 
                 if (empty($ids)) {
@@ -461,26 +495,6 @@ class FetchTmdbIds implements ShouldQueue
         // to be retryable on subsequent runs.
 
         return $query;
-    }
-
-    /**
-     * Get count of records targeted by this lookup request.
-     */
-    protected function getTargetCount(): int
-    {
-        $count = 0;
-
-        $vodQuery = $this->buildVodQuery();
-        if ($vodQuery) {
-            $count += (clone $vodQuery)->count();
-        }
-
-        $seriesQuery = $this->buildSeriesQuery();
-        if ($seriesQuery) {
-            $count += (clone $seriesQuery)->count();
-        }
-
-        return $count;
     }
 
     /**
@@ -1322,43 +1336,35 @@ class FetchTmdbIds implements ShouldQueue
             'tmdb_id' => $tmdbId,
         ]);
 
-        // Get all seasons from TMDB (null when the lookup failed)
-        $seasons = $tmdb->getAllSeasons($tmdbId, nullOnError: true);
+        // Only seasons that exist locally can be enriched, so only those are looked up.
+        // Specials (season 0) are skipped.
+        $seasonRecords = $series->seasons()->orderBy('id')->get()->unique('season_number')->keyBy('season_number');
+        $seasonNumbers = $seasonRecords->keys()
+            ->merge($series->episodes()->reorder()->distinct()->pluck('season'))
+            ->map(fn ($number) => (int) $number)
+            ->filter(fn (int $number) => $number > 0)
+            ->unique()
+            ->sort()
+            ->values()
+            ->all();
 
-        if ($seasons === null) {
-            return;
-        }
-
-        if ($seasons === []) {
-            Log::debug('FetchTmdbIds: No seasons found for series', [
-                'series_id' => $series->id,
-                'tmdb_id' => $tmdbId,
-            ]);
-
-            // TMDB verifiably has no seasons, so there is nothing to look up until the
-            // weekly re-check or new episodes arrive.
+        if ($seasonNumbers === []) {
             $this->markSeriesEpisodesChecked($series);
 
             return;
         }
+
+        // Seasons TMDB does not list for this series are left out of the results.
+        $seasonResults = $tmdb->getSeasonDetailsResults($tmdbId, $seasonNumbers);
 
         $episodeCount = 0;
         // A failed season fetch must not mark the series as checked, or it would be
         // skipped until new episodes arrive or the weekly re-check comes round.
         $allSeasonsFetched = true;
 
-        foreach ($seasons as $season) {
-            $seasonNumber = $season['season_number'] ?? 0;
-
-            // Skip specials (season 0) unless explicitly needed
-            if ($seasonNumber === 0) {
-                continue;
-            }
-
-            // Fetch detailed season data with episodes. A season TMDB lists but verifiably
-            // has no entry for counts as checked; only a failed lookup is retried.
-            $seasonResult = $tmdb->getSeasonDetailsResult($tmdbId, $seasonNumber);
-
+        foreach ($seasonResults as $seasonNumber => $seasonResult) {
+            // A season TMDB lists but verifiably has no entry for counts as checked;
+            // only a failed lookup is retried.
             if ($seasonResult['status'] === 'error') {
                 $allSeasonsFetched = false;
 
@@ -1371,9 +1377,7 @@ class FetchTmdbIds implements ShouldQueue
                 continue;
             }
 
-            $seasonRecord = $series->seasons()
-                ->where('season_number', $seasonNumber)
-                ->first();
+            $seasonRecord = $seasonRecords->get($seasonNumber);
 
             if ($seasonRecord) {
                 $seasonUpdateData = [];
@@ -1399,14 +1403,18 @@ class FetchTmdbIds implements ShouldQueue
                 }
             }
 
+            // Load the season's episodes once rather than querying for each TMDB episode.
+            $seasonEpisodes = $series->episodes()
+                ->where('season', $seasonNumber)
+                ->orderBy('id')
+                ->get()
+                ->unique('episode_num')
+                ->keyBy('episode_num');
+
             foreach ($seasonDetails['episodes'] as $episodeData) {
                 $episodeNumber = $episodeData['episode_number'] ?? 0;
 
-                // Find matching episode in database
-                $episode = $series->episodes()
-                    ->where('season', $seasonNumber)
-                    ->where('episode_num', $episodeNumber)
-                    ->first();
+                $episode = $seasonEpisodes->get($episodeNumber);
 
                 if ($episode) {
                     // Build update data - only update if field is empty or we're overwriting
@@ -1802,13 +1810,24 @@ class FetchTmdbIds implements ShouldQueue
      */
     public function failed(\Throwable $exception): void
     {
+        $batchedChunk = $this->isChunkJob && $this->batchId !== null;
+
         Log::error('FetchTmdbIds job failed', [
             'error' => $exception->getMessage(),
             'vod_playlist_id' => $this->vodPlaylistId,
             'series_playlist_id' => $this->seriesPlaylistId,
             'all_vod_playlists' => $this->allVodPlaylists,
             'all_series_playlists' => $this->allSeriesPlaylists,
+            'batch_id' => $this->batchId,
+            'job_id' => $this->job?->uuid(),
+            'vod_count' => count($this->vodChannelIds ?? []),
+            'series_count' => count($this->seriesIds ?? []),
+            AlertsHandler::SKIP_CONTEXT_KEY => $batchedChunk,
         ]);
+
+        if ($batchedChunk) {
+            return;
+        }
 
         $this->notifyUser(
             'TMDB Metadata Fetch Failed',

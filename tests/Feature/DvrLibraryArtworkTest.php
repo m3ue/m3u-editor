@@ -466,10 +466,9 @@ function lateMatchTmdb(int $tmdbId): TmdbService
     $tmdb->allows('searchMovie')->andReturn(['tmdb_id' => $tmdbId]);
     $tmdb->allows('getTvSeriesDetails')->andReturn($details);
     $tmdb->allows('getMovieDetailsWithTvFallback')->andReturn([...$details, 'media_type' => 'movie']);
-    $tmdb->allows('getAllSeasons')->andReturn([['season_number' => 6]]);
-    $tmdb->allows('getSeasonDetailsResult')->andReturn(['status' => 'ok', 'payload' => ['episodes' => [
+    $tmdb->allows('getSeasonDetailsResults')->andReturn([6 => ['status' => 'found', 'payload' => ['episodes' => [
         ['id' => 99, 'episode_number' => 7, 'name' => 'Episode Seven', 'overview' => 'TMDB episode overview.', 'still_path' => '/still.jpg'],
-    ]]]);
+    ]]]]);
 
     return $tmdb;
 }

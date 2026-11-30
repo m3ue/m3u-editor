@@ -40,16 +40,9 @@ class FakeTmdbService extends TmdbService
         ];
     }
 
-    public function getAllSeasons(int $tmdbId, array $withEpisodesFor = [], bool $nullOnError = false): ?array
+    public function getSeasonDetailsResults(int $tmdbId, array $seasonNumbers): array
     {
-        return [
-            ['season_number' => 1],
-        ];
-    }
-
-    public function getSeasonDetailsResult(int $tmdbId, int $seasonNumber): array
-    {
-        return ['status' => 'found', 'payload' => [
+        return [1 => ['status' => 'found', 'payload' => [
             'poster_path' => '/poster.jpg',
             'youtube_trailer' => 'https://www.youtube.com/watch?v=season1',
             'episodes' => [
@@ -63,7 +56,7 @@ class FakeTmdbService extends TmdbService
                     'vote_average' => 8.2,
                 ],
             ],
-        ]];
+        ]]];
     }
 }
 

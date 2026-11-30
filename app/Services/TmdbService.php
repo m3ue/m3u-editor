@@ -2370,7 +2370,7 @@ class TmdbService
             return ['status' => 'error'];
         }
 
-        $cacheKey = "tmdb_season_result_v1_{$tmdbId}_{$seasonNumber}_{$this->language}";
+        $cacheKey = $this->seasonResultCacheKey($tmdbId, $seasonNumber);
         $cached = Cache::get($cacheKey);
         if (is_array($cached)) {
             /** @var array{status: 'found'|'not_found', payload?: array<string, mixed>} $cached */
@@ -2408,6 +2408,126 @@ class TmdbService
 
             return ['status' => 'error'];
         }
+    }
+
+    /**
+     * Look up several seasons of one series, appending them (and their videos) to
+     * the series request instead of making one request per season.
+     *
+     * Each season gets the same result as getSeasonDetailsResult(), and shares its
+     * cache. A season TMDB does not list for the series is left out of the result.
+     * TMDB caps appends at 20 per request, so each request covers 10 seasons.
+     *
+     * @param  array<int, int>  $seasonNumbers
+     * @return array<int, array{status: 'found'|'not_found'|'error', payload?: array<string, mixed>}> keyed by season number
+     */
+    public function getSeasonDetailsResults(int $tmdbId, array $seasonNumbers): array
+    {
+        $seasonNumbers = array_values(array_unique(array_filter($seasonNumbers, fn ($number) => $number >= 0)));
+
+        if ($tmdbId < 1 || ! $this->isConfigured()) {
+            return array_fill_keys($seasonNumbers, ['status' => 'error']);
+        }
+
+        $results = [];
+        $pending = [];
+
+        foreach ($seasonNumbers as $seasonNumber) {
+            $cached = Cache::get($this->seasonResultCacheKey($tmdbId, $seasonNumber));
+
+            if (is_array($cached)) {
+                $results[$seasonNumber] = $cached;
+            } else {
+                $pending[] = $seasonNumber;
+            }
+        }
+
+        foreach (array_chunk($pending, 10) as $group) {
+            $this->waitForRateLimit();
+
+            try {
+                $response = Http::timeout(15)->get(self::BASE_URL."/tv/{$tmdbId}", [
+                    'api_key' => $this->apiKey,
+                    'language' => $this->language,
+                    'append_to_response' => collect($group)
+                        ->flatMap(fn (int $number) => ["season/{$number}", "season/{$number}/videos"])
+                        ->implode(','),
+                ]);
+            } catch (\Throwable $e) {
+                Log::error('TMDB get seasons error', [
+                    'tmdb_id' => $tmdbId,
+                    'seasons' => $group,
+                    'error' => $e->getMessage(),
+                ]);
+
+                $results += array_fill_keys($group, ['status' => 'error']);
+
+                continue;
+            }
+
+            if ($response->status() === 404 && $this->isTmdbResourceNotFound($response->json())) {
+                // TMDB has no such series, so it lists none of these seasons.
+                continue;
+            }
+
+            $data = $response->json();
+
+            if (! $response->successful() || ! is_array($data['seasons'] ?? null)) {
+                Log::warning('TMDB: Failed to get seasons', [
+                    'tmdb_id' => $tmdbId,
+                    'seasons' => $group,
+                    'status' => $response->status(),
+                ]);
+
+                $results += array_fill_keys($group, ['status' => 'error']);
+
+                continue;
+            }
+
+            $listedSeasons = collect($data['seasons'])
+                ->filter(fn ($season) => is_array($season) && isset($season['season_number']))
+                ->keyBy('season_number');
+
+            foreach ($group as $seasonNumber) {
+                $listedSeason = $listedSeasons->get($seasonNumber);
+
+                if ($listedSeason === null) {
+                    continue;
+                }
+
+                $season = $data["season/{$seasonNumber}"] ?? null;
+
+                if (! is_array($season)) {
+                    // TMDB lists the season but left it out of the append, so ask for it
+                    // directly to tell a missing season apart from a failed lookup.
+                    $results[$seasonNumber] = $this->getSeasonDetailsResult($tmdbId, $seasonNumber);
+
+                    continue;
+                }
+
+                // Appended seasons carry `_id` rather than `id`; the season list has the real ID.
+                $season['id'] ??= $listedSeason['id'] ?? null;
+                $season['videos'] = $data["season/{$seasonNumber}/videos"] ?? [];
+
+                if (! $this->isValidSeasonDetails($season, $seasonNumber)) {
+                    $this->logSeasonDetailsFailure($tmdbId, $seasonNumber, $response->status());
+                    $results[$seasonNumber] = ['status' => 'error'];
+
+                    continue;
+                }
+
+                $result = ['status' => 'found', 'payload' => $this->mapSeasonDetails($season, $seasonNumber)];
+                Cache::put($this->seasonResultCacheKey($tmdbId, $seasonNumber), $result, now()->addHour());
+                $results[$seasonNumber] = $result;
+            }
+        }
+
+        return $results;
+    }
+
+    private function seasonResultCacheKey(int $tmdbId, int $seasonNumber): string
+    {
+        return "tmdb_season_result_v1_{$tmdbId}_{$seasonNumber}_{$this->language}";
     }
 
     private function requestSeasonDetails(int $tmdbId, int $seasonNumber): Response
