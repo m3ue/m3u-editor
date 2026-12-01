@@ -739,9 +739,17 @@
             "version": "v3.0.0",
             "hash": "tree-v2:49f1c99167659adb6f9f9bf1aa7abca02fcd773f3c19041f7983dd50b83d85e7"
         },
+        "iamcal/sql-parser": {
+            "version": "v0.7",
+            "hash": "tree-v2:dfed6e9a73363430e5e2f3f5dc5c2f55aea51cc86c0b7e2215c935aba5b7ca60"
+        },
         "jean85/pretty-package-versions": {
             "version": "2.1.1",
             "hash": "tree-v2:5cc304e8a530449d8c745eaec902384554d1740d4e083032d5f9ce3ac1cf25e3"
+        },
+        "larastan/larastan": {
+            "version": "v3.12.0",
+            "hash": "tree-v2:0a8c023e376e1a66b92e2933e1089f83deb5379dc88c3b0bffc0589dc7df1ac7"
         },
         "laravel-shift/blueprint": {
             "version": "v2.13.0",

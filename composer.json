@@ -47,6 +47,7 @@
         "andreapollastri/checkpoint": "^1.1",
         "fakerphp/faker": "^1.23",
         "filament/upgrade": "^5.0",
+        "larastan/larastan": "^3.0",
         "laravel-shift/blueprint": "^2.10",
         "laravel/boost": "^2.0",
         "laravel/pail": "^1.1",

@@ -73,6 +73,11 @@ jobs:
       - name: Check code style with Pint
         run: vendor/bin/pint --test
 
+      # No result cache on purpose: a warm PHPStan result cache reports a few
+      # spurious errors (trait/enum types) that a cold run does not.
+      - name: Static analysis with Larastan
+        run: vendor/bin/phpstan analyse --no-progress --memory-limit=2G --error-format=github
+
   security:
     name: Security Scan
     runs-on: ubuntu-latest

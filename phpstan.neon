@@ -1,0 +1,18 @@
+includes:
+    - vendor/larastan/larastan/extension.neon
+    - phpstan-baseline.neon
+
+parameters:
+    paths:
+        - app/
+
+    # Start at level 5 with a baseline so only new code is checked.
+    # Raise the level over time and regenerate the baseline when doing so:
+    #   vendor/bin/phpstan analyse --generate-baseline --memory-limit=2G
+    level: 5
+
+    tmpDir: storage/framework/cache/phpstan
+
+    # Fail when a baseline entry no longer matches, so fixed errors get
+    # removed from the baseline instead of hiding new ones.
+    reportUnmatchedIgnoredErrors: true
