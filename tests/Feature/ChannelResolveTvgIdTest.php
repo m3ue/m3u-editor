@@ -10,7 +10,7 @@ beforeEach(function () {
     $this->playlist = Playlist::factory()->for($this->user)->createQuietly();
 });
 
-it('prefers the user-edited stream ID over the internally generated source ID for the default TVG ID mode', function () {
+it('prefers the user-edited stream ID over the provider TVG ID and source ID for the default TVG ID mode', function () {
     $channel = Channel::factory()->for($this->playlist)->create([
         'source_id' => 'b75ee65fc008712a36285e4e6db0e43c',
         'stream_id_custom' => 'KOMO-DT',
@@ -20,24 +20,24 @@ it('prefers the user-edited stream ID over the internally generated source ID fo
     expect($channel->resolveTvgId(PlaylistChannelId::TvgId))->toBe('KOMO-DT');
 });
 
-it('falls back to the source ID when no custom stream ID is set', function () {
+it('prefers the provider TVG ID over the internal source ID when no custom stream ID is set', function () {
+    $channel = Channel::factory()->for($this->playlist)->create([
+        'source_id' => '356630',
+        'stream_id_custom' => null,
+        'stream_id' => 'ard.de',
+    ]);
+
+    expect($channel->resolveTvgId(PlaylistChannelId::TvgId))->toBe('ard.de');
+});
+
+it('falls back to the source ID when the channel has no TVG ID', function () {
     $channel = Channel::factory()->for($this->playlist)->create([
         'source_id' => '76704',
         'stream_id_custom' => null,
-        'stream_id' => 'ignored-fallback',
+        'stream_id' => null,
     ]);
 
     expect($channel->resolveTvgId(PlaylistChannelId::TvgId))->toBe('76704');
-});
-
-it('falls back to the raw stream ID when neither custom nor source ID is set', function () {
-    $channel = Channel::factory()->for($this->playlist)->create([
-        'source_id' => null,
-        'stream_id_custom' => null,
-        'stream_id' => 'raw-stream-id',
-    ]);
-
-    expect($channel->resolveTvgId(PlaylistChannelId::TvgId))->toBe('raw-stream-id');
 });
 
 it('uses the channel number for the Number mode', function () {

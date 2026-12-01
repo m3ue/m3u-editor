@@ -156,6 +156,10 @@ class EpgGenerateController extends Controller
         // Track network channels for programme output later
         $networkChannelIds = [];
 
+        // Channel variants (e.g. HD/SD feeds) can share a TVG ID, which players use to group
+        // them as alternate sources. Emit each ID's <channel> and programmes only once.
+        $emittedTvgIds = [];
+
         // Generate `<channel>` tags for each channel
         foreach ($channels->cursor() as $channel) {
             // Track network channels for special programme handling
@@ -177,6 +181,10 @@ class EpgGenerateController extends Controller
             // Make sure TVG ID only contains characters and numbers
             $tvgId = preg_replace(config('dev.tvgid.regex'), '', $tvgId);
 
+            if (isset($emittedTvgIds[$tvgId])) {
+                continue;
+            }
+
             // Output the <channel> tag
             $title = $channel->title_custom ?? $channel->title;
             $title = $this->escapeXml($title);
@@ -190,6 +198,8 @@ class EpgGenerateController extends Controller
 
             // Output the <channel> tag
             if ($epgData && ! $hasAedOverride) {
+                $emittedTvgIds[$tvgId] = true;
+
                 // Keep track of which EPGs have which channels mapped
                 // Need this to output the <programme> tags later
                 if (! array_key_exists($epgData->epg_id, $epgChannels)) {
@@ -230,6 +240,8 @@ class EpgGenerateController extends Controller
                 }
                 echo PHP_EOL.'  </channel>'.PHP_EOL;
             } elseif ($dummyEpgEnabled || $aedProfileId) {
+                $emittedTvgIds[$tvgId] = true;
+
                 // Get the icon
                 $icon = $channel->logo ?? $channel->logo_internal ?? '';
                 if (empty($icon)) {
@@ -248,7 +260,7 @@ class EpgGenerateController extends Controller
                     $dummyTitle = match ($fallbackMethod) {
                         'title' => $channel->title_custom ?? $channel->title,
                         'name' => $channel->name_custom ?? $channel->name,
-                        'stream_id' => $channel->stream_id_custom ?? $channel->source_id ?? $channel->stream_id,
+                        'stream_id' => $channel->stream_id_custom ?? $channel->stream_id ?? $channel->source_id,
                         'number' => $channelNo ? (string) $channelNo : '',
                         default => null,
                     };

@@ -430,7 +430,7 @@ class EpgApiController extends Controller
                         $dummyTitle = match ($fallbackMethod) {
                             'title' => $channel->title_custom ?? $channel->title,
                             'name' => $channel->name_custom ?? $channel->name,
-                            'stream_id' => $channel->stream_id_custom ?? $channel->source_id ?? $channel->stream_id,
+                            'stream_id' => $channel->stream_id_custom ?? $channel->stream_id ?? $channel->source_id,
                             'number' => $channelNo ? (string) $channelNo : '',
                             default => null,
                         };

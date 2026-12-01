@@ -1252,3 +1252,35 @@ test('compressed epg is streamed and cached as a valid gzip file', function () {
 
     expect(gzdecode($cachedResponse->streamedContent()))->toBe($streamedXml);
 });
+
+test('channels sharing a tvg id are emitted once so players can group them as alternate sources', function () {
+    $user = User::factory()->create();
+    $playlist = Playlist::factory()->for($user)->create([
+        'dummy_epg' => true,
+        'dummy_epg_length' => 7200,
+    ]);
+
+    foreach (['DE: Das Erste HD (720p)' => '356630', 'DE: Das Erste HD (low bit)' => '4678'] as $title => $sourceId) {
+        Channel::factory()->for($user)->for($playlist)->create([
+            'enabled' => true,
+            'is_vod' => false,
+            'stream_id' => 'ard.de',
+            'source_id' => $sourceId,
+            'title' => $title,
+            'aed_profile_id' => null,
+        ]);
+    }
+
+    $response = $this->get("/{$playlist->uuid}/epg.xml.gz");
+
+    $response->assertOk();
+
+    $document = new DOMDocument;
+    expect($document->loadXML(gzdecode($response->streamedContent())))->toBeTrue();
+
+    $xpath = new DOMXPath($document);
+
+    expect($xpath->query('//channel[@id="ard.de"]'))->toHaveCount(1)
+        ->and($xpath->query('//programme[@channel="ard.de"]'))->toHaveCount(1)
+        ->and($xpath->query('//channel[@id="356630"] | //channel[@id="4678"]'))->toHaveCount(0);
+});

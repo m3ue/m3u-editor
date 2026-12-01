@@ -448,7 +448,7 @@ class Channel extends Model
             PlaylistChannelId::Number => $channelNumber,
             PlaylistChannelId::Name => $this->name_custom ?? $this->name,
             PlaylistChannelId::Title => $this->title_custom ?? $this->title,
-            default => $this->stream_id_custom ?? $this->source_id ?? $this->stream_id,
+            default => $this->stream_id_custom ?? $this->stream_id ?? $this->source_id,
         };
     }
 
