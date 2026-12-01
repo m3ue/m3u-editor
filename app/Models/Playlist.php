@@ -122,6 +122,8 @@ class Playlist extends Model
         'auto_resync_retries' => 'integer',
         'resync_attempt' => 'integer',
         'share_cache_across_playlists' => 'boolean',
+        'cache_prefetch_episodes' => 'integer',
+        'cache_prefetch_keep_days' => 'integer',
     ];
 
     protected static function booted(): void

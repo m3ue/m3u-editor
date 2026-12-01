@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\CachedContentFiles;
 
 use App\Enums\CachedContentFileStatus;
+use App\Enums\CachedContentManagedBy;
 use App\Filament\Resources\CachedContentFiles\Pages\ListCachedContentFiles;
 use App\Filament\Resources\CachedContentFiles\Widgets\CachedContentStatsOverview;
 use App\Livewire\ArrQueueMonitor;
@@ -163,7 +164,11 @@ class CachedContentFileResource extends Resource
                         ->label(__('Dynamic Groups'))
                         ->badge()
                         ->columnSpanFull()
-                        ->hidden(fn (CachedContentFile $record): bool => $record->managed_by === null),
+                        ->hidden(fn (CachedContentFile $record): bool => $record->managed_by !== CachedContentManagedBy::DynamicGroup),
+                    TextEntry::make('last_played_at')
+                        ->label(__('Last played'))
+                        ->dateTime()
+                        ->placeholder(__('Never')),
                 ]),
 
             Section::make(__('File'))
@@ -294,9 +299,11 @@ class CachedContentFileResource extends Resource
                     ->badge()
                     ->state(fn (CachedContentFile $record): string => $record->managed_by === null ? __('Manual') : __('Auto'))
                     ->color(fn (CachedContentFile $record): string => $record->managed_by === null ? 'gray' : 'warning')
-                    ->tooltip(fn (CachedContentFile $record): ?string => $record->managed_by === null
-                        ? null
-                        : __('Cached by a dynamic group. Removed after it leaves the group unless you keep it.')),
+                    ->tooltip(fn (CachedContentFile $record): ?string => match ($record->managed_by) {
+                        CachedContentManagedBy::DynamicGroup => __('Cached by a dynamic group. Removed after it leaves the group unless you keep it.'),
+                        CachedContentManagedBy::PlaybackPrefetch => __('Prefetched ahead of playback. Removed after the playlist\'s prefetch keep days without playback unless you keep it.'),
+                        default => null,
+                    }),
                 TextColumn::make('status')
                     ->label(__('Status'))
                     ->badge()

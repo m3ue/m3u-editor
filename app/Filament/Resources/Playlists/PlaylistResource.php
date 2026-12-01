@@ -3649,6 +3649,23 @@ class PlaylistResource extends Resource implements CopilotResource
                                 ?? ManageCacheSettings::cacheRetentionOptions()['automatic'],
                         ]))
                         ->helperText(__('Overrides the global retention mode for this playlist. Leave empty to use the global setting.')),
+                    TextInput::make('cache_prefetch_episodes')
+                        ->label(__('Prefetch next episodes'))
+                        ->integer()
+                        ->minValue(0)
+                        ->maxValue(10)
+                        ->default(0)
+                        ->live(onBlur: true)
+                        ->helperText(__('When an episode starts playing, download this many of the episodes after it in the background. 0 turns prefetch off.')),
+                    TextInput::make('cache_prefetch_keep_days')
+                        ->label(__('Prefetch keep days'))
+                        ->integer()
+                        ->minValue(1)
+                        ->maxValue(365)
+                        ->default(3)
+                        ->suffix(__('days'))
+                        ->hidden(fn (Get $get): bool => (int) $get('cache_prefetch_episodes') < 1)
+                        ->helperText(__('Prefetched episodes are removed after this many days without playback. Use Keep on Cached Downloads to hold one.')),
                 ]),
             Section::make(__('EPG Output'))
                 ->description(__('EPG output options'))

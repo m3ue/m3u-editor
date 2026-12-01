@@ -9,4 +9,9 @@ namespace App\Enums;
 enum CachedContentManagedBy: string
 {
     case DynamicGroup = 'dynamic_group';
+
+    /**
+     * Queued ahead of playback by the playlist's episode prefetch.
+     */
+    case PlaybackPrefetch = 'playback_prefetch';
 }
