@@ -139,7 +139,10 @@ class SeriesFindAndReplace implements ShouldQueue
                 $newValue = str_ireplace($find, $replace, $valueToModify);
             }
 
-            if ($newValue && $newValue !== $valueToModify) {
+            // Compare against null, not truthiness: an empty string ("Leave empty to
+            // remove") and the literal "0" are valid replacements. preg_replace
+            // returns null on error.
+            if ($newValue !== null && $newValue !== $valueToModify) {
                 $updatesMap[$s->id] = $newValue;
             }
         }

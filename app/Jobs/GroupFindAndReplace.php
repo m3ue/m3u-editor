@@ -105,7 +105,9 @@ class GroupFindAndReplace implements ShouldQueue
                 $newValue = str_ireplace($find, $replace, $valueToModify);
             }
 
-            if ($newValue && $newValue !== $valueToModify) {
+            // Allow the literal "0" but never blank out a name: an empty name
+            // would break sync matching. preg_replace returns null on error.
+            if ($newValue !== null && $newValue !== '' && $newValue !== $valueToModify) {
                 $updatesMap[$group->id] = $newValue;
             }
         }
