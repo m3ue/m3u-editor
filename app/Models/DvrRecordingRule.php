@@ -16,6 +16,10 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
+/**
+ * @property DvrMatchMode|null $match_mode
+ * @property DvrSeriesMode|null $series_mode
+ */
 class DvrRecordingRule extends Model
 {
     use HasFactory;

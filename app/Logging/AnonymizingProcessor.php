@@ -35,7 +35,7 @@ class AnonymizingProcessor implements ProcessorInterface
 
     public function __construct()
     {
-        $this->enabled = (bool) env('LOG_ANONYMIZE', true);
+        $this->enabled = (bool) config('logging.anonymize', true);
     }
 
     public function __invoke(LogRecord $record): LogRecord

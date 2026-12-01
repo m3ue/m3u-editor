@@ -690,7 +690,7 @@ class EpgGenerateController extends Controller
         // Ensure cache directory exists
         $cacheDir = dirname($cacheFilePath);
         if (! $disk->exists($cacheDir)) {
-            $disk->makeDirectory($cacheDir, 0755, true);
+            $disk->makeDirectory($cacheDir);
         }
 
         $filename = Str::slug($playlist->name).($compressed ? '.xml.gz' : '.xml');

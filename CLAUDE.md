@@ -432,11 +432,12 @@ rewrites content inside <laravel-boost-guidelines>...</laravel-boost-guidelines>
 
 ## Pre-PR Checklist (project-specific, not covered by Boost)
 
-Before opening or finalizing a pull request in `m3u-editor`, both of the following are **required**, not optional:
+Before opening or finalizing a pull request in `m3u-editor`, all of the following are **required**, not optional:
 
 1. **Security scan** — run `composer security:scan` (runs `composer audit`, `vendor/bin/vet`, `npm audit --audit-level=high --omit=dev`, and `php artisan checkpoint:scan`) and resolve or explicitly note any findings in the PR description. Do not open a PR with unaddressed high/critical findings.
 2. **Dependency trust file (Laravel Vet)** — if the change adds, removes, or updates any Composer package, run `vendor/bin/vet <package>` for each affected package to review its diff and record it in `vet.json` (or `vendor/bin/vet --init` to re-baseline everything), then commit the updated `vet.json` alongside `composer.json`/`composer.lock`. `composer install`/`update` already fails automatically (via the `laravel/vet` plugin hooks) if `vet.json` doesn't cover what's in `vendor/`, so an out-of-date trust file will break CI for every job, not just this check.
 3. **Language files** — if the change adds, removes, or edits any user-facing string (Blade views, Filament labels/notifications, validation messages, mail, etc.), update `lang/en/*.php` and `lang/en.json` accordingly. Then run `php artisan lang:merge-conflicts` before committing — lang files are alphabetically ordered, so any new key is likely to collide with concurrent PRs, and this command resolves and re-sorts them automatically. Run it even if you don't think you have a conflict yet; it's cheap and avoids a rebase headache later.
+4. **Static analysis (Larastan)** - run `vendor/bin/phpstan analyse --memory-limit=2G` and fix any new errors. CI runs the same check. Don't add new entries to `phpstan-baseline.neon` to silence errors in code you wrote; the baseline only holds pre-existing errors. If you fix a baselined error, regenerate it with `vendor/bin/phpstan analyse --generate-baseline --memory-limit=2G` (the run fails on stale baseline entries).
 
 **EPG matching changes:** if the change touches `app/Services/SimilaritySearchService.php` or `app/Jobs/MapPlaylistChannelsToEpg*.php`, run `php artisan epg:benchmark-mapping --json=base.json` on `dev`, then `php artisan epg:benchmark-mapping --compare=base.json` on the branch, and paste the comparison into the PR description. Tests don't catch matcher slowdowns: #1302 passed all of them, including the bounded-query ones, and still turned minutes of mapping into hours.
 

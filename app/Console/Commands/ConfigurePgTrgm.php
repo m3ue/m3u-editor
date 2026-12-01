@@ -41,7 +41,7 @@ class ConfigurePgTrgm extends Command
             $connectionConfig['password'] = $this->option('password') ?: $this->secret('Password for '.$connectionConfig['username']);
         }
 
-        $threshold = $this->option('threshold') ?: env('TRGM_THRESHOLD', 0.35);
+        $threshold = $this->option('threshold') ?: config('dev.trgm_threshold', 0.35);
 
         config(['database.connections.'.self::CONNECTION_NAME => $connectionConfig]);
         $connection = DB::connection(self::CONNECTION_NAME);

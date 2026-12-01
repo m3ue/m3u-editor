@@ -213,7 +213,7 @@ trait AppliesTmdbSelection
             $info['tmdb_certification'] = $details['certification'] ?? null;
             $info['studios'] = ($details['studios'] ?? []) ?: ($info['studios'] ?? []);
 
-            if (! empty($details['runtime']) && (empty($info['duration_secs']) || ($info['duration_secs'] ?? 0) === 0)) {
+            if (! empty($details['runtime']) && empty($info['duration_secs'])) {
                 $runtimeMinutes = (int) $details['runtime'];
                 $runtimeSeconds = $runtimeMinutes * 60;
                 $info['duration_secs'] = $runtimeSeconds;

@@ -308,9 +308,11 @@ class XtreamService
         return $this->call($this->makeUrl('get_live_categories')) ?? [];
     }
 
-    public function getLiveStreams(string $catId): array
+    public function getLiveStreams(?string $catId = null): array
     {
-        return $this->call($this->makeUrl('get_live_streams', ['category_id' => $catId])) ?? [];
+        $extra = $catId !== null ? ['category_id' => $catId] : [];
+
+        return $this->call($this->makeUrl('get_live_streams', $extra)) ?? [];
     }
 
     public function getVodCategories(): array

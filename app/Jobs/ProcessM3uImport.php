@@ -479,7 +479,7 @@ class ProcessM3uImport implements ShouldQueue
                 $liveFp = Storage::disk('local')->path("{$playlist->folder_path}/live_streams.json");
 
                 // Make sure the folder exists
-                Storage::disk('local')->makeDirectory($playlist->folder_path, 0755, true);
+                Storage::disk('local')->makeDirectory($playlist->folder_path);
 
                 // Delete the file if it already exists so we can start fresh
                 if (Storage::disk('local')->exists($liveFp)) {
@@ -552,7 +552,7 @@ class ProcessM3uImport implements ShouldQueue
                 $vodFp = Storage::disk('local')->path("{$playlist->folder_path}/vod_streams.json");
 
                 // Make sure the folder exists
-                Storage::disk('local')->makeDirectory($playlist->folder_path, 0755, true);
+                Storage::disk('local')->makeDirectory($playlist->folder_path);
 
                 // Delete the file if it already exists so we can start fresh
                 if (Storage::disk('local')->exists($vodFp)) {

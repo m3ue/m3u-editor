@@ -19,12 +19,12 @@ class GitInfoService
         }
 
         // Fallback to environment variables
-        if (env('GIT_BRANCH') || env('GIT_COMMIT') || env('GIT_TAG')) {
+        if (config('dev.git.branch') || config('dev.git.commit') || config('dev.git.tag')) {
             return [
                 'source' => 'environment',
-                'branch' => env('GIT_BRANCH'),
-                'commit' => env('GIT_COMMIT'),
-                'tag' => env('GIT_TAG'),
+                'branch' => config('dev.git.branch'),
+                'commit' => config('dev.git.commit'),
+                'tag' => config('dev.git.tag'),
                 'build_date' => null,
             ];
         }

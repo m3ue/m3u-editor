@@ -14,6 +14,13 @@ return [
     'paypal' => 'https://www.paypal.com/donate/?hosted_button_id=ULJRPVWJNBSSG',
     'kofi' => 'https://ko-fi.com/sparkison',
     'admin_emails' => ['admin@test.com'],
+    'git' => [
+        // Build info fallback when no .git-info file exists (set by the Docker build args)
+        'branch' => env('GIT_BRANCH'),
+        'commit' => env('GIT_COMMIT'),
+        'tag' => env('GIT_TAG'),
+    ],
+    'trgm_threshold' => env('TRGM_THRESHOLD', 0.35), // Default pg_trgm similarity threshold for the app:configure-pg-trgm command
     'tvgid' => [
         'regex' => env('TVGID_REGEX', '/[^a-zA-Z0-9_\-\.]/'),
     ],

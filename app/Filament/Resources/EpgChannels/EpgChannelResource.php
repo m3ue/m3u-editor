@@ -94,7 +94,7 @@ class EpgChannelResource extends Resource implements CopilotResource
                 ImageColumn::make('logo')
                     ->label(__('Logo'))
                     ->checkFileExistence(false)
-                    ->size('inherit', 'inherit')
+                    ->size('inherit')
                     ->extraImgAttributes(fn ($record): array => [
                         'style' => 'height:2.5rem !important; width:auto !important; border-radius:4px;', // Live channel style
                     ])

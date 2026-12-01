@@ -24,6 +24,18 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Anonymize Logs
+    |--------------------------------------------------------------------------
+    |
+    | When enabled, channels tapped with AddAnonymizingProcessor redact
+    | secrets, tokens and URLs from log messages and context.
+    |
+    */
+
+    'anonymize' => env('LOG_ANONYMIZE', true),
+
+    /*
+    |--------------------------------------------------------------------------
     | Deprecations Log Channel
     |--------------------------------------------------------------------------
     |

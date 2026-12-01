@@ -55,12 +55,6 @@ parameters:
 			path: app/Console/Commands/CompareVersion.php
 
 		-
-			message: '#^Called ''env'' outside of the config directory which returns null when the config is cached, use ''config''\.$#'
-			identifier: larastan.noEnvCallsOutsideOfConfig
-			count: 1
-			path: app/Console/Commands/ConfigurePgTrgm.php
-
-		-
 			message: '#^If condition is always true\.$#'
 			identifier: if.alwaysTrue
 			count: 1
@@ -77,12 +71,6 @@ parameters:
 			identifier: property.notFound
 			count: 1
 			path: app/Console/Commands/FixEmbySeriesLibraryId.php
-
-		-
-			message: '#^Called ''env'' outside of the config directory which returns null when the config is cached, use ''config''\.$#'
-			identifier: larastan.noEnvCallsOutsideOfConfig
-			count: 6
-			path: app/Console/Commands/GitInfo.php
 
 		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$name\.$#'
@@ -177,12 +165,6 @@ parameters:
 		-
 			message: '#^Match expression does not handle remaining value\: string$#'
 			identifier: match.unhandled
-			count: 1
-			path: app/Console/Commands/TestXtream.php
-
-		-
-			message: '#^Method App\\Services\\XtreamService\:\:getLiveStreams\(\) invoked with 0 parameters, 1 required\.$#'
-			identifier: arguments.count
 			count: 1
 			path: app/Console/Commands/TestXtream.php
 
@@ -459,7 +441,7 @@ parameters:
 		-
 			message: '#^Cannot call method getLabel\(\) on string\.$#'
 			identifier: method.nonObject
-			count: 2
+			count: 1
 			path: app/Filament/CopilotTools/DvrOverviewTool.php
 
 		-
@@ -853,18 +835,6 @@ parameters:
 			path: app/Filament/GuestPanel/Resources/DvrRules/GuestDvrRuleResource.php
 
 		-
-			message: '#^Match arm comparison between App\\Enums\\DvrMatchMode\:\:Contains\|string and App\\Enums\\DvrMatchMode\:\:Exact is always false\.$#'
-			identifier: match.alwaysFalse
-			count: 1
-			path: app/Filament/GuestPanel/Resources/DvrRules/GuestDvrRuleResource.php
-
-		-
-			message: '#^Match arm comparison between App\\Enums\\DvrMatchMode\:\:Contains\|string and App\\Enums\\DvrMatchMode\:\:StartsWith is always false\.$#'
-			identifier: match.alwaysFalse
-			count: 1
-			path: app/Filament/GuestPanel/Resources/DvrRules/GuestDvrRuleResource.php
-
-		-
 			message: '#^Match arm comparison between string and App\\Enums\\DvrRuleType\:\:Manual is always false\.$#'
 			identifier: match.alwaysFalse
 			count: 1
@@ -897,18 +867,6 @@ parameters:
 		-
 			message: '#^Parameter \#2 \$date of method App\\Models\\DvrRecordingRule\:\:sportsAlreadyScheduled\(\) expects DateTimeInterface, string given\.$#'
 			identifier: argument.type
-			count: 1
-			path: app/Filament/GuestPanel/Resources/DvrRules/GuestDvrRuleResource.php
-
-		-
-			message: '#^Strict comparison using \=\=\= between App\\Enums\\DvrMatchMode\:\:Contains\|string and App\\Enums\\DvrMatchMode\:\:Tmdb will always evaluate to false\.$#'
-			identifier: identical.alwaysFalse
-			count: 1
-			path: app/Filament/GuestPanel/Resources/DvrRules/GuestDvrRuleResource.php
-
-		-
-			message: '#^Strict comparison using \=\=\= between string and App\\Enums\\DvrSeriesMode\:\:NewFlag will always evaluate to false\.$#'
-			identifier: identical.alwaysFalse
 			count: 1
 			path: app/Filament/GuestPanel/Resources/DvrRules/GuestDvrRuleResource.php
 
@@ -1453,12 +1411,6 @@ parameters:
 			path: app/Filament/Resources/Categories/RelationManagers/SeriesRelationManager.php
 
 		-
-			message: '#^Offset ''duration_secs'' on non\-empty\-array on left side of \?\? always exists and is not nullable\.$#'
-			identifier: nullCoalesce.offset
-			count: 1
-			path: app/Filament/Resources/Categories/RelationManagers/SeriesRelationManager.php
-
-		-
 			message: '#^Offset ''genre'' on non\-empty\-array on left side of \?\? always exists and is not nullable\.$#'
 			identifier: nullCoalesce.offset
 			count: 1
@@ -1570,12 +1522,6 @@ parameters:
 			message: '#^Called ''pluck'' on Laravel collection, but could have been retrieved as a query\.$#'
 			identifier: larastan.noUnnecessaryCollectionCall
 			count: 5
-			path: app/Filament/Resources/Channels/ChannelResource.php
-
-		-
-			message: '#^Method Filament\\Tables\\Columns\\ImageColumn\:\:size\(\) invoked with 2 parameters, 1 required\.$#'
-			identifier: arguments.count
-			count: 1
 			path: app/Filament/Resources/Channels/ChannelResource.php
 
 		-
@@ -1719,12 +1665,6 @@ parameters:
 		-
 			message: '#^Offset ''request_enabled'' on non\-empty\-array\<string, mixed\> on left side of \?\? always exists and is not nullable\.$#'
 			identifier: nullCoalesce.offset
-			count: 1
-			path: app/Filament/Resources/CustomPlaylists/Pages/EditCustomPlaylist.php
-
-		-
-			message: '#^Strict comparison using \!\=\= between mixed and null will always evaluate to true\.$#'
-			identifier: notIdentical.alwaysTrue
 			count: 1
 			path: app/Filament/Resources/CustomPlaylists/Pages/EditCustomPlaylist.php
 
@@ -1969,12 +1909,6 @@ parameters:
 			path: app/Filament/Resources/CustomPlaylists/RelationManagers/SeriesRelationManager.php
 
 		-
-			message: '#^Offset ''duration_secs'' on non\-empty\-array on left side of \?\? always exists and is not nullable\.$#'
-			identifier: nullCoalesce.offset
-			count: 1
-			path: app/Filament/Resources/CustomPlaylists/RelationManagers/SeriesRelationManager.php
-
-		-
 			message: '#^Offset ''genre'' on non\-empty\-array on left side of \?\? always exists and is not nullable\.$#'
 			identifier: nullCoalesce.offset
 			count: 1
@@ -2079,12 +2013,6 @@ parameters:
 		-
 			message: '#^Method App\\Filament\\Resources\\CustomPlaylists\\RelationManagers\\VodRelationManager\:\:getCustomPlaylistPivotSortSlots\(\) should return Illuminate\\Support\\Collection\<int, float\|int\> but returns Illuminate\\Support\\Collection\<int, int\<0, max\>\>\.$#'
 			identifier: return.type
-			count: 1
-			path: app/Filament/Resources/CustomPlaylists/RelationManagers/VodRelationManager.php
-
-		-
-			message: '#^Offset ''duration_secs'' on non\-empty\-array on left side of \?\? always exists and is not nullable\.$#'
-			identifier: nullCoalesce.offset
 			count: 1
 			path: app/Filament/Resources/CustomPlaylists/RelationManagers/VodRelationManager.php
 
@@ -2659,12 +2587,6 @@ parameters:
 			path: app/Filament/Resources/DynamicGroups/RelationManagers/SeriesRelationManager.php
 
 		-
-			message: '#^Method Filament\\Tables\\Columns\\ImageColumn\:\:size\(\) invoked with 2 parameters, 1 required\.$#'
-			identifier: arguments.count
-			count: 1
-			path: app/Filament/Resources/EpgChannels/EpgChannelResource.php
-
-		-
 			message: '#^Called ''pluck'' on Laravel collection, but could have been retrieved as a query\.$#'
 			identifier: larastan.noUnnecessaryCollectionCall
 			count: 2
@@ -2944,12 +2866,6 @@ parameters:
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$id\.$#'
 			identifier: property.notFound
 			count: 2
-			path: app/Filament/Resources/Groups/RelationManagers/VodRelationManager.php
-
-		-
-			message: '#^Offset ''duration_secs'' on non\-empty\-array on left side of \?\? always exists and is not nullable\.$#'
-			identifier: nullCoalesce.offset
-			count: 1
 			path: app/Filament/Resources/Groups/RelationManagers/VodRelationManager.php
 
 		-
@@ -3277,12 +3193,6 @@ parameters:
 			path: app/Filament/Resources/MediaServerIntegrations/RelationManagers/MoviesRelationManager.php
 
 		-
-			message: '#^Offset ''duration_secs'' on non\-empty\-array on left side of \?\? always exists and is not nullable\.$#'
-			identifier: nullCoalesce.offset
-			count: 1
-			path: app/Filament/Resources/MediaServerIntegrations/RelationManagers/MoviesRelationManager.php
-
-		-
 			message: '#^Offset ''genre'' on non\-empty\-array on left side of \?\? always exists and is not nullable\.$#'
 			identifier: nullCoalesce.offset
 			count: 1
@@ -3301,20 +3211,8 @@ parameters:
 			path: app/Filament/Resources/MediaServerIntegrations/RelationManagers/SeriesRelationManager.php
 
 		-
-			message: '#^Offset ''duration_secs'' on non\-empty\-array on left side of \?\? always exists and is not nullable\.$#'
-			identifier: nullCoalesce.offset
-			count: 1
-			path: app/Filament/Resources/MediaServerIntegrations/RelationManagers/SeriesRelationManager.php
-
-		-
 			message: '#^Offset ''genre'' on non\-empty\-array on left side of \?\? always exists and is not nullable\.$#'
 			identifier: nullCoalesce.offset
-			count: 1
-			path: app/Filament/Resources/MediaServerIntegrations/RelationManagers/SeriesRelationManager.php
-
-		-
-			message: '#^Strict comparison using \=\=\= between mixed and 0 will always evaluate to false\.$#'
-			identifier: identical.alwaysFalse
 			count: 1
 			path: app/Filament/Resources/MediaServerIntegrations/RelationManagers/SeriesRelationManager.php
 
@@ -3471,12 +3369,6 @@ parameters:
 		-
 			message: '#^Method App\\Filament\\Resources\\Networks\\NetworkResource\:\:generateScheduleModalSchema\(\) should return array\<int, Filament\\Forms\\Components\\Component\> but returns array\<int, Filament\\Forms\\Components\\Radio\>\.$#'
 			identifier: return.type
-			count: 1
-			path: app/Filament/Resources/Networks/NetworkResource.php
-
-		-
-			message: '#^Method Filament\\Tables\\Columns\\ImageColumn\:\:size\(\) invoked with 2 parameters, 1 required\.$#'
-			identifier: arguments.count
 			count: 1
 			path: app/Filament/Resources/Networks/NetworkResource.php
 
@@ -4621,12 +4513,6 @@ parameters:
 			path: app/Filament/Resources/Series/Pages/ListSeries.php
 
 		-
-			message: '#^Offset ''duration_secs'' on non\-empty\-array on left side of \?\? always exists and is not nullable\.$#'
-			identifier: nullCoalesce.offset
-			count: 1
-			path: app/Filament/Resources/Series/Pages/ListSeries.php
-
-		-
 			message: '#^Offset ''genre'' on non\-empty\-array on left side of \?\? always exists and is not nullable\.$#'
 			identifier: nullCoalesce.offset
 			count: 1
@@ -4663,22 +4549,10 @@ parameters:
 			path: app/Filament/Resources/Series/Pages/ViewSeries.php
 
 		-
-			message: '#^Offset ''duration_secs'' on non\-empty\-array on left side of \?\? always exists and is not nullable\.$#'
-			identifier: nullCoalesce.offset
-			count: 1
-			path: app/Filament/Resources/Series/Pages/ViewSeries.php
-
-		-
 			message: '#^Offset ''genre'' on non\-empty\-array on left side of \?\? always exists and is not nullable\.$#'
 			identifier: nullCoalesce.offset
 			count: 1
 			path: app/Filament/Resources/Series/Pages/ViewSeries.php
-
-		-
-			message: '#^Method Filament\\Infolists\\Components\\ImageEntry\:\:size\(\) invoked with 2 parameters, 1 required\.$#'
-			identifier: arguments.count
-			count: 1
-			path: app/Filament/Resources/Series/RelationManagers/EpisodesRelationManager.php
 
 		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$name\.$#'
@@ -4975,12 +4849,6 @@ parameters:
 			path: app/Filament/Resources/VodGroups/RelationManagers/VodRelationManager.php
 
 		-
-			message: '#^Offset ''duration_secs'' on non\-empty\-array on left side of \?\? always exists and is not nullable\.$#'
-			identifier: nullCoalesce.offset
-			count: 1
-			path: app/Filament/Resources/VodGroups/RelationManagers/VodRelationManager.php
-
-		-
 			message: '#^Offset ''genre'' on non\-empty\-array on left side of \?\? always exists and is not nullable\.$#'
 			identifier: nullCoalesce.offset
 			count: 1
@@ -5077,12 +4945,6 @@ parameters:
 			path: app/Filament/Resources/Vods/Pages/ListVod.php
 
 		-
-			message: '#^Offset ''duration_secs'' on non\-empty\-array on left side of \?\? always exists and is not nullable\.$#'
-			identifier: nullCoalesce.offset
-			count: 1
-			path: app/Filament/Resources/Vods/Pages/ListVod.php
-
-		-
 			message: '#^Offset ''genre'' on non\-empty\-array on left side of \?\? always exists and is not nullable\.$#'
 			identifier: nullCoalesce.offset
 			count: 1
@@ -5116,12 +4978,6 @@ parameters:
 			message: '#^Cannot call method getFloatingPlayerAttributes\(\) on Illuminate\\Database\\Eloquent\\Model\|int\|string\.$#'
 			identifier: method.nonObject
 			count: 2
-			path: app/Filament/Resources/Vods/Pages/ViewVod.php
-
-		-
-			message: '#^Offset ''duration_secs'' on non\-empty\-array on left side of \?\? always exists and is not nullable\.$#'
-			identifier: nullCoalesce.offset
-			count: 1
 			path: app/Filament/Resources/Vods/Pages/ViewVod.php
 
 		-
@@ -5869,12 +5725,6 @@ parameters:
 			path: app/Http/Controllers/EpgGenerateController.php
 
 		-
-			message: '#^Method Illuminate\\Filesystem\\FilesystemAdapter\:\:makeDirectory\(\) invoked with 3 parameters, 1 required\.$#'
-			identifier: arguments.count
-			count: 1
-			path: app/Http/Controllers/EpgGenerateController.php
-
-		-
 			message: '#^Negated boolean expression is always false\.$#'
 			identifier: booleanNot.alwaysFalse
 			count: 1
@@ -6423,7 +6273,7 @@ parameters:
 		-
 			message: '#^Cannot access property \$value on string\.$#'
 			identifier: property.nonObject
-			count: 5
+			count: 3
 			path: app/Http/Controllers/XtreamApiController.php
 
 		-
@@ -6609,18 +6459,6 @@ parameters:
 		-
 			message: '#^Parameter \#2 \$series of method App\\Jobs\\FetchTmdbIds\:\:processSingleSeries\(\) expects App\\Models\\Series, Illuminate\\Database\\Eloquent\\Model given\.$#'
 			identifier: argument.type
-			count: 1
-			path: app/Http/Controllers/XtreamApiController.php
-
-		-
-			message: '#^Property App\\Models\\DvrRecordingRule\:\:\$match_mode \(string\) does not accept App\\Enums\\DvrMatchMode\.$#'
-			identifier: assign.propertyType
-			count: 1
-			path: app/Http/Controllers/XtreamApiController.php
-
-		-
-			message: '#^Property App\\Models\\DvrRecordingRule\:\:\$series_mode \(string\) does not accept App\\Enums\\DvrSeriesMode\.$#'
-			identifier: assign.propertyType
 			count: 1
 			path: app/Http/Controllers/XtreamApiController.php
 
@@ -7041,18 +6879,6 @@ parameters:
 		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$epgChannel\.$#'
 			identifier: property.notFound
-			count: 1
-			path: app/Http/Resources/Dvr/SeriesRuleResource.php
-
-		-
-			message: '#^Strict comparison using \=\=\= between string and App\\Enums\\DvrMatchMode\:\:Exact will always evaluate to false\.$#'
-			identifier: identical.alwaysFalse
-			count: 1
-			path: app/Http/Resources/Dvr/SeriesRuleResource.php
-
-		-
-			message: '#^Strict comparison using \=\=\= between string and App\\Enums\\DvrSeriesMode\:\:NewFlag will always evaluate to false\.$#'
-			identifier: identical.alwaysFalse
 			count: 1
 			path: app/Http/Resources/Dvr/SeriesRuleResource.php
 
@@ -7648,12 +7474,6 @@ parameters:
 			message: '#^If condition is always true\.$#'
 			identifier: if.alwaysTrue
 			count: 1
-			path: app/Jobs/ProcessM3uImport.php
-
-		-
-			message: '#^Method Illuminate\\Filesystem\\FilesystemAdapter\:\:makeDirectory\(\) invoked with 3 parameters, 1 required\.$#'
-			identifier: arguments.count
-			count: 2
 			path: app/Jobs/ProcessM3uImport.php
 
 		-
@@ -8695,12 +8515,6 @@ parameters:
 			path: app/Livewire/XtreamDnsStatus.php
 
 		-
-			message: '#^Called ''env'' outside of the config directory which returns null when the config is cached, use ''config''\.$#'
-			identifier: larastan.noEnvCallsOutsideOfConfig
-			count: 1
-			path: app/Logging/AnonymizingProcessor.php
-
-		-
 			message: '#^PHPDoc type array\<int, string\> of property App\\Models\\ArrIntegration\:\:\$hidden is not covariant with PHPDoc type list\<string\> of overridden property Illuminate\\Database\\Eloquent\\Model\:\:\$hidden\.$#'
 			identifier: property.phpDocType
 			count: 1
@@ -9199,39 +9013,15 @@ parameters:
 			path: app/Models/DvrRecordingRule.php
 
 		-
-			message: '#^Property App\\Models\\DvrRecordingRule\:\:\$series_mode \(string\) does not accept App\\Enums\\DvrSeriesMode\:\:All\.$#'
-			identifier: assign.propertyType
-			count: 1
-			path: app/Models/DvrRecordingRule.php
-
-		-
-			message: '#^Property App\\Models\\DvrRecordingRule\:\:\$series_mode \(string\) does not accept App\\Enums\\DvrSeriesMode\:\:NewFlag\.$#'
-			identifier: assign.propertyType
-			count: 1
-			path: app/Models/DvrRecordingRule.php
-
-		-
 			message: '#^Result of && is always false\.$#'
 			identifier: booleanAnd.alwaysFalse
-			count: 3
-			path: app/Models/DvrRecordingRule.php
-
-		-
-			message: '#^Strict comparison using \!\=\= between string and App\\Enums\\DvrSeriesMode\:\:NewFlag will always evaluate to true\.$#'
-			identifier: notIdentical.alwaysTrue
-			count: 1
+			count: 2
 			path: app/Models/DvrRecordingRule.php
 
 		-
 			message: '#^Strict comparison using \=\=\= between string and App\\Enums\\DvrRuleType\:\:Series will always evaluate to false\.$#'
 			identifier: identical.alwaysFalse
 			count: 1
-			path: app/Models/DvrRecordingRule.php
-
-		-
-			message: '#^Strict comparison using \=\=\= between string and App\\Enums\\DvrSeriesMode\:\:NewFlag will always evaluate to false\.$#'
-			identifier: identical.alwaysFalse
-			count: 2
 			path: app/Models/DvrRecordingRule.php
 
 		-
@@ -11215,18 +11005,6 @@ parameters:
 			path: app/Services/DvrSchedulerService.php
 
 		-
-			message: '#^Match arm comparison between App\\Enums\\DvrMatchMode\:\:Contains\|string and App\\Enums\\DvrMatchMode\:\:Exact is always false\.$#'
-			identifier: match.alwaysFalse
-			count: 1
-			path: app/Services/DvrSchedulerService.php
-
-		-
-			message: '#^Match arm comparison between App\\Enums\\DvrMatchMode\:\:Contains\|string and App\\Enums\\DvrMatchMode\:\:StartsWith is always false\.$#'
-			identifier: match.alwaysFalse
-			count: 1
-			path: app/Services/DvrSchedulerService.php
-
-		-
 			message: '#^Match arm comparison between string and App\\Enums\\DvrRuleType\:\:Manual is always false\.$#'
 			identifier: match.alwaysFalse
 			count: 1
@@ -11301,24 +11079,6 @@ parameters:
 		-
 			message: '#^Parameter \#5 \$setting of method App\\Services\\DvrSchedulerService\:\:isProgrammeUserCancelled\(\) expects App\\Models\\DvrSetting, Illuminate\\Database\\Eloquent\\Model given\.$#'
 			identifier: argument.type
-			count: 1
-			path: app/Services/DvrSchedulerService.php
-
-		-
-			message: '#^Strict comparison using \=\=\= between App\\Enums\\DvrMatchMode\:\:Contains\|string and App\\Enums\\DvrMatchMode\:\:Tmdb will always evaluate to false\.$#'
-			identifier: identical.alwaysFalse
-			count: 1
-			path: app/Services/DvrSchedulerService.php
-
-		-
-			message: '#^Strict comparison using \=\=\= between string and App\\Enums\\DvrSeriesMode\:\:All will always evaluate to false\.$#'
-			identifier: identical.alwaysFalse
-			count: 1
-			path: app/Services/DvrSchedulerService.php
-
-		-
-			message: '#^Strict comparison using \=\=\= between string and App\\Enums\\DvrSeriesMode\:\:NewFlag will always evaluate to false\.$#'
-			identifier: identical.alwaysFalse
 			count: 1
 			path: app/Services/DvrSchedulerService.php
 
@@ -11777,12 +11537,6 @@ parameters:
 			identifier: larastan.noUnnecessaryCollectionCall
 			count: 2
 			path: app/Services/FindReplaceService.php
-
-		-
-			message: '#^Called ''env'' outside of the config directory which returns null when the config is cached, use ''config''\.$#'
-			identifier: larastan.noEnvCallsOutsideOfConfig
-			count: 6
-			path: app/Services/GitInfoService.php
 
 		-
 			message: '#^Method App\\Services\\LocalMediaService\:\:fetchLibraries\(\) should return Illuminate\\Support\\Collection\<int, array\{id\: string, name\: string, type\: string, item_count\: int, path\: string\}\> but returns Illuminate\\Support\\Collection\<int, array\{id\: string, name\: mixed, type\: mixed, item_count\: int, path\: mixed\}\>\.$#'

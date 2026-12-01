@@ -923,7 +923,7 @@ class NetworkResource extends Resource implements CopilotResource
                 ImageColumn::make('logo')
                     ->label(__('Logo'))
                     ->checkFileExistence(false)
-                    ->size('inherit', 'inherit')
+                    ->size('inherit')
                     ->extraImgAttributes(fn (): array => [
                         'style' => 'height:2.5rem !important; width:auto !important; border-radius:4px;',
                     ])

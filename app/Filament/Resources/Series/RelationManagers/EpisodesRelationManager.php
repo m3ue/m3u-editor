@@ -388,7 +388,7 @@ class EpisodesRelationManager extends RelationManager
                     ->schema([
                         ImageEntry::make('info.movie_image')
                             ->label(__('Episode Image'))
-                            ->size(200, 300)
+                            ->size(200)
                             ->columnSpan(1)
                             ->getStateUsing(function ($record) {
                                 $info = $record->info ?? [];

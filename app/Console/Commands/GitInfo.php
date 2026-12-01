@@ -45,13 +45,13 @@ class GitInfo extends Command
             }
         }
         // Fallback to environment variables
-        elseif (env('GIT_BRANCH') || env('GIT_COMMIT') || env('GIT_TAG')) {
+        elseif (config('dev.git.branch') || config('dev.git.commit') || config('dev.git.tag')) {
             $this->line('Source: Environment variables');
             $this->line('');
 
-            $this->line(sprintf('  <info>Git Branch:</info> %s', env('GIT_BRANCH', 'N/A')));
-            $this->line(sprintf('  <info>Git Commit:</info> %s', env('GIT_COMMIT', 'N/A')));
-            $this->line(sprintf('  <info>Git Tag:</info> %s', env('GIT_TAG', 'N/A')));
+            $this->line(sprintf('  <info>Git Branch:</info> %s', config('dev.git.branch') ?? 'N/A'));
+            $this->line(sprintf('  <info>Git Commit:</info> %s', config('dev.git.commit') ?? 'N/A'));
+            $this->line(sprintf('  <info>Git Tag:</info> %s', config('dev.git.tag') ?? 'N/A'));
         }
         // Try to get from git commands (if .git directory exists)
         elseif (is_dir(base_path('.git'))) {

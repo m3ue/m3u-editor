@@ -52,3 +52,19 @@ it('attaches redaction before every configured log handler', function () {
             ->toContain(AddAnonymizingProcessor::class);
     });
 });
+
+it('reads the anonymize toggle from config so it survives config caching', function (bool $enabled, string $expected) {
+    config(['logging.anonymize' => $enabled]);
+
+    $record = new LogRecord(
+        datetime: now()->toDateTimeImmutable(),
+        channel: 'test',
+        level: Level::Info,
+        message: 'Connected with username=alice',
+    );
+
+    expect((new AnonymizingProcessor)($record)->message)->toBe($expected);
+})->with([
+    'enabled' => [true, 'Connected with username=[REDACTED]'],
+    'disabled' => [false, 'Connected with username=alice'],
+]);
