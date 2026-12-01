@@ -77,13 +77,14 @@ class CachedContentDispatchService
     /**
      * Queue a download for one channel or episode.
      *
-     * `$automatic` is the dynamic-group auto-cache: new rows are marked
-     * group-managed, and Failed rows are left alone (the download job
-     * already retried for a day). A manual call on a group-managed row
-     * makes it manual, so group retention never deletes it.
+     * `$automatic` is an automatic cache (dynamic group or playback
+     * prefetch): new rows are owned by `$owner`, and Failed rows are left
+     * alone (the download job already retried for a day). A manual call on
+     * an automatic row makes it manual, so automatic retention never
+     * deletes it.
      *
      * `$viaArr` false keeps the provider even when a caching Radarr/Sonarr
-     * is set up. `$owner` is the feature that owns new automatic rows.
+     * is set up.
      */
     public function dispatch(
         Channel|Episode $item,

@@ -433,7 +433,7 @@ class CachedContentFileResource extends Resource
                             Notification::make()
                                 ->success()
                                 ->title(__('Kept'))
-                                ->body(__('Dynamic group cleanup will no longer remove this file.'))
+                                ->body(__('Automatic cleanup will no longer remove this file.'))
                                 ->send();
                         }),
 
@@ -478,7 +478,7 @@ class CachedContentFileResource extends Resource
                             Notification::make()
                                 ->success()
                                 ->title($kept === 1 ? __('Kept 1 file') : __('Kept :count files', ['count' => $kept]))
-                                ->body(__('Dynamic group cleanup will no longer remove these files.'))
+                                ->body(__('Automatic cleanup will no longer remove these files.'))
                                 ->send();
                         }),
 
