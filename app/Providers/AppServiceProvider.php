@@ -1197,7 +1197,19 @@ class AppServiceProvider extends ServiceProvider
             }
 
             if (! empty($settings->copilot_url) && CopilotProvider::supportsCustomUrl($settings->copilot_provider)) {
-                config(["ai.providers.{$settings->copilot_provider}.url" => $settings->copilot_url]);
+                config(["ai.providers.{$settings->copilot_provider}.url" => CopilotProvider::normalizeUrl($settings->copilot_provider, $settings->copilot_url)]);
+            }
+
+            // The Copilot stream request carries its conversation ID, which doubles as
+            // a stable per-conversation session ID for providers that require one.
+            $conversationId = request()->input('conversation_id');
+            $headers = CopilotProvider::requestHeaders(
+                $settings->copilot_provider,
+                is_string($conversationId) ? $conversationId : null,
+            );
+
+            if ($headers !== []) {
+                config(["ai.providers.{$settings->copilot_provider}.headers" => $headers]);
             }
         } catch (Throwable) {
             // Settings may not be available during fresh installs / migrations

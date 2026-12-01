@@ -315,7 +315,7 @@ class AdminPanelProvider extends DeferrablePanelProvider
             // Custom base URL is only the API root. The selected gateway appends
             // /responses or /chat/completions depending on the provider driver.
             if (! empty($s['copilot_url']) && CopilotProvider::supportsCustomUrl($provider)) {
-                config(["ai.providers.{$provider}.url" => $s['copilot_url']]);
+                config(["ai.providers.{$provider}.url" => CopilotProvider::normalizeUrl($provider, $s['copilot_url'])]);
             }
 
             $defaultPrompt = $this->defaultCopilotSystemPrompt();

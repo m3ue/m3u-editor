@@ -79,7 +79,7 @@ return [
         'opencode_go' => [
             'driver' => 'deepseek',
             'key' => env('OPENCODE_GO_API_KEY'),
-            'url' => env('OPENCODE_GO_URL', CopilotProvider::OPENCODE_URL),
+            'url' => env('OPENCODE_GO_URL', CopilotProvider::OPENCODE_GO_URL),
         ],
 
         'eleven' => [

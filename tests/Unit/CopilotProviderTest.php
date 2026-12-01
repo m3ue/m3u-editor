@@ -10,8 +10,8 @@ it('defines OpenCode provider aliases with the correct defaults', function (): v
     expect(CopilotProvider::defaultUrl('opencode_zen'))->toBe(CopilotProvider::OPENCODE_URL)
         ->and(CopilotProvider::defaultModel('opencode_zen'))->toBe('gpt-5.4-mini');
 
-    expect(CopilotProvider::defaultUrl('opencode_go'))->toBe(CopilotProvider::OPENCODE_URL)
-        ->and(CopilotProvider::defaultModel('opencode_go'))->toBe('deepseek-v4-flash');
+    expect(CopilotProvider::defaultUrl('opencode_go'))->toBe(CopilotProvider::OPENCODE_GO_URL)
+        ->and(CopilotProvider::defaultModel('opencode_go'))->toBe('deepseek-v4.1-flash');
 });
 
 it('lists providers whose base URL can be overridden in Copilot settings', function (): void {
@@ -24,7 +24,22 @@ it('registers OpenCode aliases in Laravel AI config with endpoint root URLs', fu
     expect(config('ai.providers.opencode_zen.driver'))->toBe('openai')
         ->and(config('ai.providers.opencode_zen.url'))->toBe(CopilotProvider::OPENCODE_URL)
         ->and(config('ai.providers.opencode_go.driver'))->toBe('deepseek')
-        ->and(config('ai.providers.opencode_go.url'))->toBe(CopilotProvider::OPENCODE_URL);
+        ->and(config('ai.providers.opencode_go.url'))->toBe(CopilotProvider::OPENCODE_GO_URL);
+});
+
+it('expands the documented OpenCode Go base URL to its chat completions root', function (): void {
+    expect(CopilotProvider::normalizeUrl('opencode_go', 'https://opencode.ai/inference/go'))->toBe(CopilotProvider::OPENCODE_GO_URL)
+        ->and(CopilotProvider::normalizeUrl('opencode_go', 'https://opencode.ai/inference/go/'))->toBe(CopilotProvider::OPENCODE_GO_URL)
+        ->and(CopilotProvider::normalizeUrl('opencode_go', CopilotProvider::OPENCODE_GO_URL))->toBe(CopilotProvider::OPENCODE_GO_URL)
+        ->and(CopilotProvider::normalizeUrl('opencode_go', 'https://proxy.example.com/v1'))->toBe('https://proxy.example.com/v1')
+        ->and(CopilotProvider::normalizeUrl('openai', 'https://opencode.ai/inference/go'))->toBe('https://opencode.ai/inference/go');
+});
+
+it('sends a stable x-opencode-session header only for OpenCode Go', function (): void {
+    expect(CopilotProvider::requestHeaders('opencode_go', 'conversation-123'))->toBe(['x-opencode-session' => 'conversation-123'])
+        ->and(CopilotProvider::requestHeaders('opencode_go')['x-opencode-session'])->not->toBeEmpty()
+        ->and(CopilotProvider::requestHeaders('opencode_zen', 'conversation-123'))->toBe([])
+        ->and(CopilotProvider::requestHeaders('openai', 'conversation-123'))->toBe([]);
 });
 
 it('defines the local Unsloth Studio provider with the correct defaults', function (): void {
