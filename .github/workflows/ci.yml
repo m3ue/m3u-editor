@@ -73,6 +73,13 @@ jobs:
       - name: Check code style with Pint
         run: vendor/bin/pint --test
 
+      # Larastan boots the app, which needs a Reverb secret and an app key.
+      - name: Prepare .env for Larastan
+        run: |
+          cp .env.example .env
+          echo "REVERB_APP_SECRET=123" >> .env
+          php artisan key:generate
+
       - name: Static analysis with Larastan
         run: vendor/bin/phpstan analyse --no-progress --memory-limit=2G --error-format=github
 
