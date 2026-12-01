@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Http\Controllers\Api\M3uProxyApiController;
+use App\Jobs\QueueEpisodePrefetch;
 use App\Models\CachedContentFile;
 use App\Models\Channel;
 use App\Models\CustomPlaylist;
@@ -409,6 +410,11 @@ class XtreamStreamController extends Controller
         $format = $format ?? 'mp4'; // Default to 'mp4' if no format provided
         [$playlist, $episode, $playlistAuth] = $this->findAuthenticatedPlaylistAndStreamModel($username, $password, $streamId, 'episode');
         if ($episode instanceof Episode) {
+            // Only plain playlists serve cached files, so only they prefetch.
+            if ($playlist instanceof Playlist) {
+                QueueEpisodePrefetch::dispatchForPlayback($episode);
+            }
+
             // Serve a locally cached copy when one is available (see resolveCacheHit()).
             if ($cacheRedirect = $this->resolveCacheHit($episode, $playlist, $username, $password, $format)) {
                 return $cacheRedirect;
@@ -679,6 +685,8 @@ class XtreamStreamController extends Controller
         ) {
             return null;
         }
+
+        $cached->markPlayed();
 
         return Redirect::to(PlaylistUrlService::credentialRoute('cached-content.stream', [
             'username' => $username,

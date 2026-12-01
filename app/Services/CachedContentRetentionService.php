@@ -168,6 +168,47 @@ class CachedContentRetentionService
     }
 
     /**
+     * Playback-prefetch retention: delete prefetched files that went the
+     * playlist's `cache_prefetch_keep_days` without a cache hit (or since
+     * they finished, if never played). Covers both watched episodes and
+     * prefetches nobody got to. Kept files are manual and never match.
+     *
+     * @return int Number of cached files deleted.
+     */
+    public function releasePlaybackPrefetchCaches(): int
+    {
+        $prefetched = fn (): Builder => CachedContentFile::query()
+            ->where('managed_by', CachedContentManagedBy::PlaybackPrefetch->value)
+            ->whereIn('status', [
+                CachedContentFileStatus::Completed->value,
+                CachedContentFileStatus::Failed->value,
+            ]);
+
+        $deleted = 0;
+
+        Playlist::query()
+            ->whereIn('id', $prefetched()->select('playlist_id'))
+            ->select(['id', 'cache_prefetch_keep_days'])
+            ->cursor()
+            ->each(function (Playlist $playlist) use ($prefetched, &$deleted): void {
+                $cutoff = now()->subDays(max(1, (int) $playlist->cache_prefetch_keep_days));
+
+                $ids = $prefetched()
+                    ->where('playlist_id', $playlist->id)
+                    ->where(fn (Builder $q) => $q
+                        ->where('last_played_at', '<', $cutoff)
+                        ->orWhere(fn (Builder $never) => $never
+                            ->whereNull('last_played_at')
+                            ->where('updated_at', '<', $cutoff)))
+                    ->pluck('id');
+
+                $deleted += $this->deleteIds($ids);
+            });
+
+        return $deleted;
+    }
+
+    /**
      * A file is in scope while its channel, or its episode's series, is one
      * of the group's cache members and (for episodes) in the latest season.
      * A group whose rule is gone was removed or renamed and not re-synced

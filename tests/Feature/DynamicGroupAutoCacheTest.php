@@ -261,6 +261,22 @@ it('does not link a manual cached file', function () {
         ->and($file->fresh()->managed_by)->toBeNull();
 });
 
+it('takes over a playback-prefetched file and links the group', function () {
+    [$playlist, $group] = dgacPlaylistWithGroup('vod', ['cache_enabled' => true]);
+    $channel = dgacChannel($playlist, 1);
+    $file = CachedContentFile::factory()->completed()->forItem($channel)->create([
+        'managed_by' => CachedContentManagedBy::PlaybackPrefetch,
+    ]);
+    Storage::disk(CachedContentFile::DISK)->put($file->file_path, 'bytes');
+    dgacAttachMember($group, $channel, 0);
+
+    dgacDispatch($group);
+
+    expect($file->fresh()->managed_by)->toBe(CachedContentManagedBy::DynamicGroup)
+        ->and(dgacDroppedAt($file, $group))->toBeNull()
+        ->and(DB::table('cached_content_file_dynamic_groups')->count())->toBe(1);
+});
+
 it('clears dropped_at when a member returns to the group', function () {
     [$playlist, $group] = dgacPlaylistWithGroup('vod', ['cache_enabled' => true, 'cache_keep_days' => 7]);
     $channel = dgacChannel($playlist, 1);

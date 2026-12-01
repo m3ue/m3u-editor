@@ -35,6 +35,9 @@ class CacheContentCleanupCommand extends Command
             // evaluate() sweep below shouldn't also try to process.
             $released = $service->releaseDynamicGroupCaches();
             $this->info("Released {$released} dynamic-group cached files.");
+
+            $prefetched = $service->releasePlaybackPrefetchCaches();
+            $this->info("Released {$prefetched} prefetched cached files.");
         }
 
         $removedMovies = $arrCleanup->sweep($isDryRun);

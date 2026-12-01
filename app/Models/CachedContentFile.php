@@ -88,6 +88,7 @@ class CachedContentFile extends Model
         'bytes_expected',
         'bytes_per_second',
         'last_progress_at',
+        'last_played_at',
         'status',
         'last_verified_at',
         'last_failed_at',
@@ -117,6 +118,7 @@ class CachedContentFile extends Model
             'last_verified_at' => 'datetime',
             'last_failed_at' => 'datetime',
             'last_progress_at' => 'datetime',
+            'last_played_at' => 'datetime',
             'file_size_bytes' => 'integer',
             'bytes_downloaded' => 'integer',
             'bytes_expected' => 'integer',
@@ -385,13 +387,17 @@ class CachedContentFile extends Model
 
     /**
      * Row attributes derived from the cacheable item itself: morph keys,
-     * identity, fingerprint, display title, and group management. Callers
-     * add the playlist, status, and source columns.
+     * identity, fingerprint, display title, and automatic ownership
+     * (`$owner`, used only when `$automatic`). Callers add the playlist,
+     * status, and source columns.
      *
      * @return array<string, mixed>
      */
-    public static function buildAttributes(Channel|Episode $item, bool $automatic = false): array
-    {
+    public static function buildAttributes(
+        Channel|Episode $item,
+        bool $automatic = false,
+        CachedContentManagedBy $owner = CachedContentManagedBy::DynamicGroup,
+    ): array {
         return [
             'cacheable_type' => $item->getMorphClass(),
             'cacheable_id' => $item->getKey(),
@@ -402,7 +408,7 @@ class CachedContentFile extends Model
             'episode_number' => $item instanceof Episode ? $item->episode_num : null,
             'content_fingerprint' => $item->cacheFingerprint(),
             'title' => static::resolveTitle($item),
-            'managed_by' => $automatic ? CachedContentManagedBy::DynamicGroup : null,
+            'managed_by' => $automatic ? $owner : null,
         ];
     }
 
@@ -433,6 +439,19 @@ class CachedContentFile extends Model
         }
 
         return $title === '' ? null : mb_substr($title, 0, 500);
+    }
+
+    /**
+     * Record a cache hit. Written at most once an hour per file, since
+     * retention only compares it against whole days.
+     */
+    public function markPlayed(): void
+    {
+        if ($this->last_played_at?->isAfter(now()->subHour())) {
+            return;
+        }
+
+        $this->forceFill(['last_played_at' => now()])->saveQuietly();
     }
 
     /**

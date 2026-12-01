@@ -273,34 +273,37 @@ class Episode extends Model
      */
     public function nextInSeries(): ?Episode
     {
+        return $this->upcomingInSeries()?->with('series')->first();
+    }
+
+    /**
+     * Enabled episodes after this one in the same series, in playback order
+     * (see nextInSeries()). Null when the episode has no series.
+     */
+    public function upcomingInSeries(): ?Builder
+    {
         if ($this->series_id === null) {
             return null;
         }
 
-        $base = static::query()
-            ->with('series')
+        return static::query()
             ->where('series_id', $this->series_id)
-            ->where('enabled', true);
+            ->where('enabled', true)
+            ->where(function (Builder $query): void {
+                if ($this->season === null) {
+                    $query->where('season', '>', 0);
 
-        $nextInSeason = $this->season === null
-            ? null
-            : (clone $base)
-                ->where('season', $this->season)
-                ->where('episode_num', '>', $this->episode_num)
-                ->orderBy('episode_num')
-                ->orderBy('id')
-                ->first();
+                    return;
+                }
 
-        if ($nextInSeason !== null) {
-            return $nextInSeason;
-        }
-
-        return (clone $base)
-            ->where('season', '>', $this->season ?? 0)
+                $query->where(fn (Builder $sameSeason) => $sameSeason
+                    ->where('season', $this->season)
+                    ->where('episode_num', '>', $this->episode_num))
+                    ->orWhere('season', '>', $this->season);
+            })
             ->orderBy('season')
             ->orderBy('episode_num')
-            ->orderBy('id')
-            ->first();
+            ->orderBy('id');
     }
 
     /**

@@ -77,16 +77,21 @@ class CachedContentDispatchService
     /**
      * Queue a download for one channel or episode.
      *
-     * `$automatic` is the dynamic-group auto-cache: new rows are marked
-     * group-managed, and Failed rows are left alone (the download job
-     * already retried for a day). A manual call on a group-managed row
-     * makes it manual, so group retention never deletes it.
+     * `$automatic` is an automatic cache (dynamic group or playback
+     * prefetch): new rows are owned by `$owner`, and Failed rows are left
+     * alone (the download job already retried for a day). A manual call on
+     * an automatic row makes it manual, so automatic retention never
+     * deletes it.
      *
      * `$viaArr` false keeps the provider even when a caching Radarr/Sonarr
      * is set up.
      */
-    public function dispatch(Channel|Episode $item, bool $automatic = false, bool $viaArr = true): CacheDispatchResult
-    {
+    public function dispatch(
+        Channel|Episode $item,
+        bool $automatic = false,
+        bool $viaArr = true,
+        CachedContentManagedBy $owner = CachedContentManagedBy::DynamicGroup,
+    ): CacheDispatchResult {
         if (! $this->isEnabled()) {
             return CacheDispatchResult::Disabled;
         }
@@ -147,7 +152,7 @@ class CachedContentDispatchService
             $file = CachedContentFile::create([
                 'user_id' => $playlist->user_id,
                 'playlist_id' => $playlist->id,
-                ...CachedContentFile::buildAttributes($item, $automatic),
+                ...CachedContentFile::buildAttributes($item, $automatic, $owner),
                 'status' => CachedContentFileStatus::Pending,
             ]);
         } catch (UniqueConstraintViolationException) {
@@ -320,6 +325,13 @@ class CachedContentDispatchService
         $counts[$this->dispatch($item, automatic: true)->value]++;
 
         $file = $item->cachedContentFile()->first();
+
+        // A group rule outlives a playback prefetch, so the group takes over
+        // the file instead of leaving it to the prefetch keep days.
+        if ($file?->managed_by === CachedContentManagedBy::PlaybackPrefetch) {
+            $file->update(['managed_by' => CachedContentManagedBy::DynamicGroup]);
+        }
+
         if ($file?->managed_by !== CachedContentManagedBy::DynamicGroup) {
             return;
         }
@@ -331,6 +343,41 @@ class CachedContentDispatchService
         }
 
         $file->dynamicGroups()->syncWithoutDetaching([$group->id => ['dropped_at' => null]]);
+    }
+
+    /**
+     * Playback prefetch: queue the next `cache_prefetch_episodes` episodes
+     * after `$episode` on its playlist. New rows are owned by the prefetch
+     * (released after the playlist's keep days without playback); existing
+     * manual, group, or shared copies are left as they are. Episodes with a
+     * media-server match are skipped, like dynamic-group auto-cache.
+     *
+     * @return array<string, int> keyed by CacheDispatchResult value
+     */
+    public function prefetchUpcomingEpisodes(Episode $episode): array
+    {
+        $counts = $this->emptyCounts();
+        $playlist = $episode->playlist;
+        $limit = (int) ($playlist?->cache_prefetch_episodes ?? 0);
+
+        if ($limit < 1 || ! $this->isEnabled()) {
+            return $counts;
+        }
+
+        $upcoming = $episode->upcomingInSeries()?->with('series')->limit($limit)->get() ?? collect();
+
+        foreach ($upcoming as $next) {
+            $next->setRelation('playlist', $playlist);
+
+            if (app(MediaSourcePreferenceService::class)->hasEligibleMatch($next)) {
+                continue;
+            }
+
+            $result = $this->dispatch($next, automatic: true, viaArr: false, owner: CachedContentManagedBy::PlaybackPrefetch);
+            $counts[$result->value]++;
+        }
+
+        return $counts;
     }
 
     /**
