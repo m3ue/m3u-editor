@@ -5,6 +5,7 @@ use laravel::console::{Console, command};
 use serde_json::json;
 
 use crate::playlist_import::chunks::{self, Finished};
+use crate::playlist_import::m3u;
 use crate::playlist_import::xtream::{self, Outcome};
 
 /// Run an Xtream playlist import now, without queueing: both Rust phases back to back,
@@ -73,6 +74,67 @@ pub async fn import(
             "Staged in {staged_in:.2?}, upserted {channels} channels in {:.2?} ({} series categories to import).",
             chunks_started.elapsed(),
             series_categories.len(),
+        ));
+    }
+    Ok(())
+}
+
+/// Run an M3U playlist import now, without queueing (for local testing and benchmarks). The
+/// options are the JSON the editor sends as `playlist.import-m3u`'s `options`.
+#[command("playlist:import-m3u")]
+pub async fn import_m3u(
+    /// A JSON file of the import's options.
+    options: PathBuf,
+    console: &mut Console,
+) -> laravel::Result<()> {
+    // The options, plus the `chunk_options` the editor sends in the job's context
+    let raw: serde_json::Value = serde_json::from_slice(&std::fs::read(&options)?)?;
+    let flag = |name: &str| raw["chunk_options"][name].as_bool().unwrap_or(true);
+    let options: m3u::Options = serde_json::from_value(raw.clone())?;
+
+    let started = Instant::now();
+    let outcome = match m3u::stage(&options).await {
+        Ok(outcome) => outcome,
+        Err(failure) => {
+            console.error(format!("Import failed: {failure:?}"));
+            return Ok(());
+        }
+    };
+    let staged_in = started.elapsed();
+    let m3u::Outcome::Staged {
+        stage_file,
+        live_chunks,
+        max_hit,
+        parse_errors,
+        ..
+    } = outcome
+    else {
+        console.success(format!("Preprocessed in {staged_in:.2?}."));
+        return Ok(());
+    };
+
+    let chunks_started = Instant::now();
+    let finished = chunks::import(&chunks::Options {
+        playlist_id: options.playlist_id,
+        user_id: options.user_id,
+        batch_no: options.batch_no.clone(),
+        stage_file,
+        live_chunks,
+        vod_chunks: 0,
+        auto_sort: options.auto_sort,
+        can_merge_enabled: flag("can_merge_enabled"),
+        epg_map_enabled: flag("epg_map_enabled"),
+        probe_enabled: flag("probe_enabled"),
+        timezone: options.timezone.clone(),
+        queued_at: None,
+    })
+    .await?;
+
+    if let Finished::Imported { channels } = finished {
+        console.success(format!(
+            "Staged in {staged_in:.2?}, upserted {channels} channels in {:.2?} ({} parse errors, max hit: {max_hit}).",
+            chunks_started.elapsed(),
+            parse_errors.len(),
         ));
     }
     Ok(())

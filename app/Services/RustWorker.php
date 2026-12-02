@@ -109,6 +109,22 @@ class RustWorker
     }
 
     /**
+     * Queue the Rust M3U import in place of ProcessM3uImport::processM3uPlus() once the batch
+     * is numbered. App\Jobs\RustWorker\PlaylistImportStaged (or PlaylistImportFailed) gets
+     * $context back.
+     *
+     * @param  array<string, mixed>  $options  from ProcessM3uImport::m3uImportOptions()
+     * @param  array<string, mixed>  $context
+     */
+    public function importM3uPlaylist(Playlist $playlist, array $options, array $context): string
+    {
+        return $this->push('playlist.import-m3u', [
+            'options' => $options,
+            'context' => $context,
+        ]);
+    }
+
+    /**
      * Queue the Rust upsert of an import's staged channel rows, in place of the
      * ProcessM3uImportChunk and ProcessM3uVodImportChunk jobs.
      *

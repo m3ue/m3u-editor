@@ -33,6 +33,22 @@ class PlaylistChannelsImported
             return;
         }
 
+        if (($context['mode'] ?? null) === 'm3u') {
+            // The M3U import's chain ends with the completion job alone
+            ProcessM3uImport::dispatchImportChain($playlist, [new ProcessM3uImportComplete(
+                userId: $playlist->user_id,
+                playlistId: $playlist->id,
+                batchNo: $data['batch_no'],
+                start: Carbon::createFromTimestamp($context['started_at']),
+                maxHit: $context['max_hit'],
+                isNew: $context['is_new'],
+                syncRunId: $context['sync_run_id'],
+            )], $context['sync_run_id'], $guard);
+            $job->delete();
+
+            return;
+        }
+
         $seriesCategories = $context['series_categories'] ?? [];
         $jobs = [
             ...ProcessM3uImport::seriesChunkJobs($seriesCategories, $playlist->id, $data['batch_no']),

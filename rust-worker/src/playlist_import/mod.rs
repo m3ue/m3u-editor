@@ -2,6 +2,9 @@
 //! playlists: [`xtream::stage()`] fetches and stages, [`chunks::import()`] upserts.
 
 pub mod chunks;
+pub mod collision;
+pub mod m3u;
+pub mod m3u_parser;
 pub mod provider;
 pub mod rules;
 pub mod sql;
@@ -53,11 +56,47 @@ pub struct ChannelRow {
     pub source_added_at: Cell,
     pub source_id: Cell,
     pub sort: Option<i64>,
+    // M3U-only columns (`#EXTINF` attributes and `#EXTVLCOPT`/`#KODIPROP` JSON)
+    #[serde(default)]
+    pub station_id: Cell,
+    #[serde(default)]
+    pub lang: Cell,
+    #[serde(default)]
+    pub country: Cell,
+    #[serde(default)]
+    pub catchup_source: Cell,
+    #[serde(default)]
+    pub tvg_shift: Cell,
+    #[serde(default)]
+    pub extvlcopt: Cell,
+    #[serde(default)]
+    pub kodidrop: Cell,
+    /// The M3U pre-hash key (title, name and group), consumed by `collision::assign()`.
+    #[serde(skip)]
+    pub source_key: Option<String>,
+}
+
+impl ChannelRow {
+    /// Only Xtream imports stage VOD rows, and they never go through collision hashing.
+    pub fn is_vod(&self) -> bool {
+        false
+    }
+}
+
+/// Which import built the rows: their column sets differ, as PHP's row arrays do.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Format {
+    #[default]
+    Xtream,
+    M3u,
 }
 
 /// One staged `Job` row of the PHP import: up to 50 channels of one group.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StagedChunk {
+    #[serde(default)]
+    pub format: Format,
     pub kind: Kind,
     pub group_id: i64,
     pub group_name: String,

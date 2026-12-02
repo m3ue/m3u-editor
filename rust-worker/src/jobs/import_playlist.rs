@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 
 use crate::php_queue;
 use crate::playlist_import::chunks::{self, Finished};
+use crate::playlist_import::m3u;
 use crate::playlist_import::xtream::{self, Failure};
 
 /// Queued by the editor's `ProcessM3uImport` for an Xtream API playlist (when
@@ -65,6 +66,67 @@ impl ImportXtreamPlaylist {
             ),
         )
         .await
+    }
+}
+
+/// Queued by the editor's `ProcessM3uImport` for an M3U playlist (when
+/// `RUST_WORKER_ENABLED=true`): downloads or opens the file, parses it like
+/// `sparkison/m3u-parser`, syncs the groups and stages the rows. The editor's
+/// `PlaylistImportStaged` then queues `playlist.import-chunks`.
+#[derive(Queueable)]
+pub struct ImportM3uPlaylist {
+    pub options: m3u::Options,
+    #[serde(default)]
+    pub context: Value,
+}
+
+#[job(name = "playlist.import-m3u", tries = 1, timeout = 60.minutes())]
+impl ImportM3uPlaylist {
+    async fn handle(self) -> laravel::Result<()> {
+        let started = std::time::Instant::now();
+        let (job, result) = match m3u::stage(&self.options).await {
+            Ok(outcome) => {
+                tracing::info!(
+                    playlist_id = self.options.playlist_id,
+                    "staged M3U playlist import in {:.2?}",
+                    started.elapsed()
+                );
+                ("App\\Jobs\\RustWorker\\PlaylistImportStaged@handle", json!(outcome))
+            }
+            Err(failure) => {
+                tracing::warn!(
+                    playlist_id = self.options.playlist_id,
+                    "M3U playlist import failed: {failure:?}"
+                );
+                ("App\\Jobs\\RustWorker\\PlaylistImportFailed@handle", json!(failure))
+            }
+        };
+
+        php_queue::push("import", job, self.callback_data(result)).await
+    }
+
+    async fn failed(self, error: &laravel::Error) -> laravel::Result<()> {
+        let failure = m3u::M3uFailure::M3uException {
+            message: error.to_string(),
+        };
+        php_queue::push(
+            "import",
+            "App\\Jobs\\RustWorker\\PlaylistImportFailed@handle",
+            self.callback_data(json!(failure)),
+        )
+        .await
+    }
+}
+
+impl ImportM3uPlaylist {
+    fn callback_data(&self, result: Value) -> Value {
+        json!({
+            "playlist_id": self.options.playlist_id,
+            "batch_no": self.options.batch_no,
+            "deferred": {},
+            "result": result,
+            "context": self.context,
+        })
     }
 }
 

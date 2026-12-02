@@ -407,6 +407,151 @@ class ProcessM3uImport implements ShouldQueue
     }
 
     /**
+     * Fail an M3U import whose file couldn't be downloaded or read.
+     */
+    public static function reportInvalidPlaylistFile(Playlist $playlist): void
+    {
+        // Log the exception
+        logger()->error("Error processing \"{$playlist->name}\"");
+
+        // Send notification
+        $error = 'Invalid playlist file. Unable to read or download your playlist file. Please check the URL or uploaded file and try again.';
+        Notification::make()
+            ->danger()
+            ->title("Error processing \"{$playlist->name}\"")
+            ->body('Please view your notifications for details.')
+            ->broadcast($playlist->user);
+        Notification::make()
+            ->danger()
+            ->title("Error processing \"{$playlist->name}\"")
+            ->body($error)
+            ->sendToDatabase($playlist->user);
+
+        // Update the Playlist
+        $playlist->update([
+            'status' => Status::Failed,
+            'channels' => 0, // not using...
+            'synced' => now(),
+            'errors' => $error,
+            'progress' => 100,
+            'processing' => [
+                ...$playlist->processing ?? [],
+                'live_processing' => false,
+                'vod_processing' => false,
+            ],
+        ]);
+
+        // Fire the playlist synced event
+        event(new SyncCompleted($playlist));
+    }
+
+    /**
+     * Fail an M3U import after an exception, as processM3uPlus() reports it.
+     */
+    public static function reportM3uException(Playlist $playlist, string $message, ?int $syncRunId): void
+    {
+        // Log the exception
+        logger()->error("Error processing \"{$playlist->name}\": {$message}");
+
+        // Send notification
+        Notification::make()
+            ->danger()
+            ->title("Error processing \"{$playlist->name}\"")
+            ->body('Please view your notifications for details.')
+            ->broadcast($playlist->user);
+        Notification::make()
+            ->danger()
+            ->title("Error processing \"{$playlist->name}\"")
+            ->body($message)
+            ->sendToDatabase($playlist->user);
+
+        // Update the playlist
+        $playlist->update([
+            'status' => Status::Failed,
+            'synced' => now(),
+            'errors' => $message,
+            'progress' => 100,
+            'processing' => [
+                ...$playlist->processing ?? [],
+                'live_processing' => false,
+                'vod_processing' => false,
+            ],
+        ]);
+
+        // Fire the playlist synced event
+        event(new SyncCompleted($playlist));
+        self::failSyncRunIfPresent($syncRunId, $message);
+    }
+
+    /**
+     * The playlist file to read when it isn't downloaded: the upload, else a local `url`.
+     */
+    private function localPlaylistFile(Playlist $playlist): ?string
+    {
+        // Get uploaded file contents
+        if ($playlist->uploads && Storage::disk('local')->exists($playlist->uploads)) {
+            // Get the contents and the path
+            return Storage::disk('local')->path($playlist->uploads);
+        }
+
+        return $playlist->url ?: null;
+    }
+
+    /**
+     * The Rust worker's `playlist.import-m3u` options: where to read the playlist from, and
+     * the settings and snapshots this job took when it was queued.
+     *
+     * @return array<string, mixed>
+     */
+    private function m3uImportOptions(Playlist $playlist, string $batchNo): array
+    {
+        $settings = app(GeneralSettings::class);
+
+        if ($playlist->url && str_starts_with($playlist->url, 'http')) {
+            $source = [
+                'type' => 'download',
+                'url' => str($playlist->url)->replace(' ', '%20')->toString(),
+                'timeout_seconds' => (int) config('dev.playlist_download_timeout', 900),
+            ];
+        } else {
+            $path = $this->localPlaylistFile($playlist);
+            $source = $path !== null ? ['type' => 'file', 'path' => $path] : ['type' => 'missing'];
+        }
+
+        return [
+            'playlist_id' => $playlist->id,
+            'user_id' => $playlist->user_id,
+            'batch_no' => $batchNo,
+            'source' => $source,
+            'file' => Storage::disk('local')->path($playlist->file_path),
+            'folder' => Storage::disk('local')->path($playlist->folder_path),
+            'user_agent' => empty($playlist->user_agent) ? $this->userAgent : $playlist->user_agent,
+            'verify_tls' => ! $playlist->disable_ssl_verification,
+            'ignored_file_types' => array_values($playlist->import_prefs['ignored_file_types'] ?? []),
+            'max_items' => (int) $this->maxItems,
+            'preprocess' => $this->preprocess,
+            'use_regex' => $this->useRegex,
+            'selected_groups' => array_values($this->selectedGroups),
+            'included_group_prefixes' => array_values($this->includedGroupPrefixes),
+            'enabled_groups' => $this->enabledGroups->values()->all(),
+            'url_rules' => $this->urlFindReplaceRules->map(fn (array $rule): array => [
+                'find' => (string) $rule['find'],
+                'replace_with' => $rule['replace_with'] ?? null,
+                'use_regex' => (bool) ($rule['use_regex'] ?? false),
+            ])->values()->all(),
+            'enable_channels' => (bool) ($playlist->enable_channels ?? false),
+            'auto_sort' => (bool) $playlist->auto_sort,
+            'auto_sort_groups' => (bool) $playlist->auto_sort_groups,
+            'timezone' => date_default_timezone_get(),
+            'throttle' => [
+                'enabled' => (bool) $settings->enable_provider_request_delay,
+                'delay_ms' => (int) ($settings->provider_request_delay_ms ?? 0),
+                'max_concurrent' => (int) ($settings->provider_max_concurrent_requests ?? 2),
+            ],
+        ];
+    }
+
+    /**
      * The Rust worker's `playlist.import-xtream` options: the playlist's settings and the
      * selections and enabled-group snapshots this job took when it was queued.
      *
@@ -969,6 +1114,27 @@ class ProcessM3uImport implements ShouldQueue
             $autoSort = $playlist->auto_sort;
             $batchNo = Str::orderedUuid()->toString();
 
+            // The Rust worker runs the rest of the import when it's enabled
+            $rustWorker = app(RustWorker::class);
+            if ($rustWorker->isEnabled()) {
+                $rustWorker->importM3uPlaylist($playlist, $this->m3uImportOptions($playlist, $batchNo), [
+                    'mode' => 'm3u',
+                    'started_at' => (float) $start->format('U.u'),
+                    'queued_at' => $this->queuedAt,
+                    'is_new' => (bool) $this->isNew,
+                    'sync_run_id' => $this->syncRunId,
+                    'backup' => ! $this->isNew && $playlist->backup_before_sync,
+                    'chunk_options' => [
+                        'auto_sort' => (bool) $playlist->auto_sort,
+                        'can_merge_enabled' => $this->canMergeEnabled,
+                        'epg_map_enabled' => $this->epgMapEnabled,
+                        'probe_enabled' => $this->probeEnabled,
+                    ],
+                ]);
+
+                return;
+            }
+
             $filePath = null;
             if ($playlist->url && str_starts_with($playlist->url, 'http')) {
                 // Normalize the playlist url and get the filename
@@ -996,13 +1162,7 @@ class ProcessM3uImport implements ShouldQueue
                     $filePath = Storage::disk('local')->path($playlist->file_path);
                 }
             } else {
-                // Get uploaded file contents
-                if ($playlist->uploads && Storage::disk('local')->exists($playlist->uploads)) {
-                    // Get the contents and the path
-                    $filePath = Storage::disk('local')->path($playlist->uploads);
-                } elseif ($playlist->url) {
-                    $filePath = $playlist->url;
-                }
+                $filePath = $this->localPlaylistFile($playlist);
             }
 
             // Update progress
@@ -1266,73 +1426,12 @@ class ProcessM3uImport implements ShouldQueue
                 });
                 $this->processChannelCollection($collection, $playlist, $batchNo, $userId, $start);
             } else {
-                // Log the exception
-                logger()->error("Error processing \"{$playlist->name}\"");
-
-                // Send notification
-                $error = 'Invalid playlist file. Unable to read or download your playlist file. Please check the URL or uploaded file and try again.';
-                Notification::make()
-                    ->danger()
-                    ->title("Error processing \"{$playlist->name}\"")
-                    ->body('Please view your notifications for details.')
-                    ->broadcast($playlist->user);
-                Notification::make()
-                    ->danger()
-                    ->title("Error processing \"{$playlist->name}\"")
-                    ->body($error)
-                    ->sendToDatabase($playlist->user);
-
-                // Update the Playlist
-                $playlist->update([
-                    'status' => Status::Failed,
-                    'channels' => 0, // not using...
-                    'synced' => now(),
-                    'errors' => $error,
-                    'progress' => 100,
-                    'processing' => [
-                        ...$playlist->processing ?? [],
-                        'live_processing' => false,
-                        'vod_processing' => false,
-                    ],
-                ]);
-
-                // Fire the playlist synced event
-                event(new SyncCompleted($this->playlist));
+                self::reportInvalidPlaylistFile($playlist);
 
                 return;
             }
         } catch (Exception $e) {
-            // Log the exception
-            logger()->error("Error processing \"{$this->playlist->name}\": {$e->getMessage()}");
-
-            // Send notification
-            Notification::make()
-                ->danger()
-                ->title("Error processing \"{$this->playlist->name}\"")
-                ->body('Please view your notifications for details.')
-                ->broadcast($this->playlist->user);
-            Notification::make()
-                ->danger()
-                ->title("Error processing \"{$this->playlist->name}\"")
-                ->body($e->getMessage())
-                ->sendToDatabase($this->playlist->user);
-
-            // Update the playlist
-            $this->playlist->update([
-                'status' => Status::Failed,
-                'synced' => now(),
-                'errors' => $e->getMessage(),
-                'progress' => 100,
-                'processing' => [
-                    ...$this->playlist->processing ?? [],
-                    'live_processing' => false,
-                    'vod_processing' => false,
-                ],
-            ]);
-
-            // Fire the playlist synced event
-            event(new SyncCompleted($this->playlist));
-            self::failSyncRunIfPresent($this->syncRunId, $e->getMessage());
+            self::reportM3uException($this->playlist, $e->getMessage(), $this->syncRunId);
         }
 
     }
@@ -2914,6 +3013,14 @@ class ProcessM3uImport implements ShouldQueue
      */
     public function failed(Throwable $exception): void
     {
+        self::sendImportFailedAlert($this->playlist, $exception->getMessage());
+    }
+
+    /**
+     * The import-failed alert, when alerts are on.
+     */
+    public static function sendImportFailedAlert(Playlist $playlist, string $message): void
+    {
         try {
             /** @var GeneralSettings $settings */
             $settings = app(GeneralSettings::class);
@@ -2929,12 +3036,12 @@ class ProcessM3uImport implements ShouldQueue
                 return;
             }
 
-            $playlistName = $this->playlist->name ?? "ID:{$this->playlist->id}";
-            $context = ['playlist' => $playlistName, 'playlist_id' => $this->playlist->id];
+            $playlistName = $playlist->name ?? "ID:{$playlist->id}";
+            $context = ['playlist' => $playlistName, 'playlist_id' => $playlist->id];
             $encoded = json_encode($context, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
-            $message = "[IMPORT FAILED] Playlist \"{$playlistName}\" failed to sync: {$exception->getMessage()}\n```\n{$encoded}\n```";
+            $alert = "[IMPORT FAILED] Playlist \"{$playlistName}\" failed to sync: {$message}\n```\n{$encoded}\n```";
 
-            $alertService->send($message);
+            $alertService->send($alert);
         } catch (Throwable) {
             // Silently ignore.
         }

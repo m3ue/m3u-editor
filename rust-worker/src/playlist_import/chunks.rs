@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use super::sql::{self, Cell, Column, column};
 use super::xtream::{loose_insert, wall_clock};
-use super::{ChannelRow, Kind, StagedChunk, staging};
+use super::{ChannelRow, Format, Kind, StagedChunk, staging};
 use crate::{php_time, sync_reset};
 
 /// The shared columns of every staged row, as `$channelFields` sets them.
@@ -50,7 +50,7 @@ pub enum Finished {
 }
 
 /// The columns of a staged row's upsert, in `ChannelRow` order plus the shared ones.
-const ROW_COLUMNS: [Column; 33] = [
+const ROW_COLUMNS: [Column; 36] = [
     column("title", "text"),
     column("name", "text"),
     column("url", "text"),
@@ -84,7 +84,18 @@ const ROW_COLUMNS: [Column; 33] = [
     column("epg_map_enabled", "boolean"),
     column("probe_enabled", "boolean"),
     column("group_id", "bigint"),
+    column("station_id", "text"),
+    column("extvlcopt", "jsonb"),
+    column("kodidrop", "jsonb"),
 ];
+
+/// Whether a column is in the format's rows: PHP's Xtream and M3U row arrays differ.
+fn in_format(format: Format, name: &str) -> bool {
+    match format {
+        Format::Xtream => !matches!(name, "station_id" | "extvlcopt" | "kodidrop"),
+        Format::M3u => !matches!(name, "year" | "rating" | "rating_5based" | "source_added_at"),
+    }
+}
 
 const LIVE_UPDATES: [&str; 19] = [
     "url",
@@ -215,7 +226,11 @@ async fn import_chunk(
 
     let rows = apply_provider_group_moves(pool, options, &chunk, rows, timezone).await?;
     let is_vod = chunk.kind == Kind::Vod;
-    let mut columns = ROW_COLUMNS.to_vec();
+    let format = chunk.format;
+    let mut columns: Vec<Column> = ROW_COLUMNS
+        .into_iter()
+        .filter(|column| in_format(format, column.name))
+        .collect();
     if options.auto_sort {
         columns.push(column("sort", "numeric"));
     }
@@ -239,7 +254,7 @@ async fn import_chunk(
 
     let cells = |row: &ChannelRow| -> Vec<Cell> {
         let timestamp = now(timezone);
-        let mut cells = vec![
+        let all = [
             row.title.clone(),
             row.name.clone(),
             row.url.clone(),
@@ -250,17 +265,17 @@ async fn import_chunk(
             sql::text(chunk.group_name.clone()),
             row.group_internal.clone(),
             row.stream_id.clone(),
-            None,
-            None,
+            row.lang.clone(),
+            row.country.clone(),
             sql::int(options.playlist_id),
             sql::int(options.user_id),
             sql::text(options.batch_no.clone()),
             sql::bool(true),
             sql::bool(row.enabled),
             row.catchup.clone(),
-            None,
+            row.catchup_source.clone(),
             sql::int(row.shift),
-            None,
+            row.tvg_shift.clone(),
             row.stream_type.clone(),
             sql::bool(is_vod),
             row.container_extension.clone(),
@@ -273,7 +288,16 @@ async fn import_chunk(
             sql::bool(options.epg_map_enabled),
             sql::bool(options.probe_enabled),
             sql::int(chunk.group_id),
+            row.station_id.clone(),
+            row.extvlcopt.clone(),
+            row.kodidrop.clone(),
         ];
+        let mut cells: Vec<Cell> = ROW_COLUMNS
+            .iter()
+            .zip(all)
+            .filter(|(column, _)| in_format(format, column.name))
+            .map(|(_, cell)| cell)
+            .collect();
         if options.auto_sort {
             cells.push(row.sort.map(|sort| sort.to_string()));
         }

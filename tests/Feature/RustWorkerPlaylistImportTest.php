@@ -265,3 +265,102 @@ it('reports a failed chunk import like the import chain catch', function () {
         ->and($playlist->errors)->toBe("Error processing \"{$playlist->name}\": database went away")
         ->and((float) $playlist->progress)->toEqual(100);
 });
+
+it('hands an M3U import to the Rust worker with where to read the playlist', function () {
+    $this->playlist->updateQuietly([
+        'xtream' => false,
+        'url' => 'http://provider.example.test/get.php?type=m3u plus',
+        'import_prefs' => ['ignored_file_types' => ['.mkv']],
+    ]);
+    $this->mock(RustWorker::class, function ($mock) {
+        $mock->shouldReceive('isEnabled')->andReturnTrue();
+        $mock->shouldReceive('importM3uPlaylist')->once()->withArgs(function (Playlist $playlist, array $options, array $context): bool {
+            return $playlist->is($this->playlist)
+                && $options['source'] === ['type' => 'download', 'url' => 'http://provider.example.test/get.php?type=m3u%20plus', 'timeout_seconds' => (int) config('dev.playlist_download_timeout', 900)]
+                && $options['file'] === Storage::disk('local')->path($this->playlist->file_path)
+                && $options['ignored_file_types'] === ['.mkv']
+                && $options['max_items'] === config('dev.max_channels') + 1
+                && $context['mode'] === 'm3u';
+        })->andReturn('job-id');
+    });
+
+    (new ProcessM3uImport($this->playlist->fresh(), force: true))->handle();
+
+    Bus::assertNotDispatched(ProcessM3uImportChunk::class);
+});
+
+it('reads an uploaded M3U file from local storage', function () {
+    Storage::disk('local')->put('uploads/list.m3u', "#EXTM3U\n");
+    $this->playlist->updateQuietly(['xtream' => false, 'url' => null, 'uploads' => 'uploads/list.m3u']);
+    $this->mock(RustWorker::class, function ($mock) {
+        $mock->shouldReceive('isEnabled')->andReturnTrue();
+        $mock->shouldReceive('importM3uPlaylist')->once()->withArgs(
+            fn (Playlist $playlist, array $options): bool => $options['source'] === ['type' => 'file', 'path' => Storage::disk('local')->path('uploads/list.m3u')]
+        )->andReturn('job-id');
+    });
+
+    (new ProcessM3uImport($this->playlist->fresh(), force: true))->handle();
+});
+
+it('warns about rejected M3U lines and hands the staged rows back', function () {
+    Notification::fake();
+    $this->mock(RustWorker::class, function ($mock) {
+        $mock->shouldReceive('importPlaylistChunks')->once()->withArgs(
+            fn (array $options, array $context): bool => $options['live_chunks'] === 2
+                && $options['vod_chunks'] === 0
+                && $context['mode'] === 'm3u'
+                && $context['max_hit'] === true
+        );
+    });
+
+    (new PlaylistImportStaged)->handle(($this->queueJob)(), [
+        'playlist_id' => $this->playlist->id,
+        'batch_no' => 'batch-1',
+        'deferred' => [],
+        'result' => ['outcome' => 'staged', 'mode' => 'm3u', 'stage_file' => '/tmp/stage.jsonl', 'live_chunks' => 2, 'max_hit' => true, 'parse_errors' => ['Line 3: bad']],
+        'context' => ($this->context)(['mode' => 'm3u']),
+    ]);
+
+    Notification::assertSentTo($this->user, DatabaseNotification::class, fn (DatabaseNotification $notification): bool => str_contains(json_encode($notification->data), 'Line 3: bad'));
+});
+
+it('queues only the completion job after an M3U import', function () {
+    (new PlaylistChannelsImported)->handle(($this->queueJob)(), [
+        'playlist_id' => $this->playlist->id,
+        'batch_no' => 'batch-1',
+        'context' => ($this->context)(['mode' => 'm3u', 'max_hit' => true]),
+    ]);
+
+    Bus::assertDispatched(ProcessM3uImportComplete::class, fn (ProcessM3uImportComplete $job): bool => $job->maxHit
+        && $job->batchNo === 'batch-1'
+        && $job->runningLiveImport
+        && $job->runningVodImport);
+    Bus::assertNotDispatched(ProcessM3uImportSeriesChunk::class);
+});
+
+it('reports an unreadable M3U file', function () {
+    Notification::fake();
+
+    (new PlaylistImportFailed)->handle(($this->queueJob)(), [
+        'playlist_id' => $this->playlist->id,
+        'batch_no' => 'batch-1',
+        'result' => ['kind' => 'invalid_file'],
+        'context' => ($this->context)(['mode' => 'm3u']),
+    ]);
+
+    $playlist = $this->playlist->fresh();
+    expect($playlist->status)->toBe(Status::Failed)
+        ->and($playlist->errors)->toStartWith('Invalid playlist file.')
+        ->and((float) $playlist->progress)->toEqual(100);
+});
+
+it('leaves the playlist alone when the M3U import dies like the PHP job would', function () {
+    (new PlaylistImportFailed)->handle(($this->queueJob)(), [
+        'playlist_id' => $this->playlist->id,
+        'batch_no' => 'batch-1',
+        'result' => ['kind' => 'fatal', 'message' => 'getPath(): Return value must be of type string, null returned'],
+        'context' => ($this->context)(['mode' => 'm3u']),
+    ]);
+
+    expect($this->playlist->fresh()->status)->toBe(Status::Processing);
+});

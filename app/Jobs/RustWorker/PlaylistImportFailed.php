@@ -15,7 +15,7 @@ use Illuminate\Support\Facades\Storage;
 class PlaylistImportFailed
 {
     /**
-     * @param  array{playlist_id: int, batch_no: string, deferred?: array<string, mixed>, result: array{kind: string, message: string, error?: string}, context: array<string, mixed>}  $data
+     * @param  array{playlist_id: int, batch_no: string, deferred?: array<string, mixed>, result: array{kind: string, message?: string, error?: string}, context: array<string, mixed>}  $data
      */
     public function handle(Job $job, array $data): void
     {
@@ -32,6 +32,10 @@ class PlaylistImportFailed
         $result = $data['result'];
         match ($result['kind']) {
             'send_error' => ProcessM3uImport::reportImportError($playlist, $result['message'], $result['error'] ?? ''),
+            'invalid_file' => ProcessM3uImport::reportInvalidPlaylistFile($playlist),
+            'm3u_exception' => ProcessM3uImport::reportM3uException($playlist, $result['message'], $data['context']['sync_run_id'] ?? null),
+            // The PHP job itself would have died here: only its failed() alert runs
+            'fatal' => ProcessM3uImport::sendImportFailedAlert($playlist, $result['message']),
             'chain' => ProcessM3uImport::handleImportChainFailure($playlist, $data['context']['sync_run_id'] ?? null, new Exception($result['message'])),
             default => ProcessM3uImport::reportXtreamException($playlist, $result['message']),
         };

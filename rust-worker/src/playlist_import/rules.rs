@@ -107,7 +107,7 @@ impl UrlRules {
 
     /// `applyUrlFindReplaceRules()`, in order.
     pub fn apply(&self, url: String) -> String {
-        if url.is_empty() || self.0.is_empty() {
+        if php::falsy(&url) || self.0.is_empty() {
             return url;
         }
 

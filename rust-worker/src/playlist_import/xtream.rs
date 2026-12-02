@@ -681,6 +681,7 @@ async fn import_collections(
             for rows in rows.chunks(50) {
                 stage
                     .write(&StagedChunk {
+                        format: super::Format::Xtream,
                         kind,
                         group_id: group.id,
                         group_name: group.name.clone(),
@@ -819,6 +820,14 @@ fn build_row(
         source_added_at: None,
         source_id: sql::cell(stream_id),
         sort: options.auto_sort.then_some(channel_no),
+        station_id: None,
+        lang: None,
+        country: None,
+        catchup_source: None,
+        tvg_shift: None,
+        extvlcopt: None,
+        kodidrop: None,
+        source_key: None,
     };
 
     match kind {
@@ -1393,7 +1402,7 @@ async fn upsert_category(
 }
 
 /// `clearPreviousNewFlags()`
-async fn clear_previous_new_flags(
+pub(super) async fn clear_previous_new_flags(
     pool: &PgPool,
     playlist_id: i64,
     batch_no: &str,
