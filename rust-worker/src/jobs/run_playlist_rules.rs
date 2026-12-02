@@ -1,17 +1,19 @@
 use laravel::queue::{Queueable, job};
 use serde_json::{Value, json};
 
-use crate::playlist_rules::{self, EnableRule, FindReplaceRule};
+use crate::playlist_rules::{self, EnableRule, FindReplaceRule, SortRule};
 use crate::{php_queue, php_time};
 
-/// Queued by the editor's sync pipeline for its Find & Replace phase, in place of
-/// `RunPlaylistFindReplaceRules`. The editor's `PlaylistRulesRun` sends the summary and
-/// continues the phase.
+/// Queued by the editor's sync pipeline for its Find & Replace / Sort phase, in place of
+/// `RunPlaylistFindReplaceRules` then `RunPlaylistSortAlpha`. The editor's `PlaylistRulesRun`
+/// sends their summaries and completes the phase.
 #[derive(Queueable)]
 pub struct RunFindReplaceRules {
     pub playlist_id: i64,
     pub user_id: i64,
     pub rules: Vec<FindReplaceRule>,
+    #[serde(default)]
+    pub sort_rules: Vec<SortRule>,
     #[serde(default)]
     pub timezone: Option<String>,
     #[serde(default)]
@@ -22,18 +24,30 @@ pub struct RunFindReplaceRules {
 impl RunFindReplaceRules {
     async fn handle(self) -> laravel::Result<()> {
         let timezone = php_time::timezone(self.timezone.as_deref());
-        match playlist_rules::find_replace(self.playlist_id, self.user_id, &self.rules, &timezone).await {
-            Ok(counts) => {
-                tracing::info!(
-                    playlist_id = self.playlist_id,
-                    "ran find & replace rules in {}s",
-                    counts.completed_in
-                );
+        let result = async {
+            // Each part runs when the playlist has an enabled rule for it, as the phase's chain does
+            let find_replace = if self.rules.iter().any(|rule| rule.enabled) {
+                Some(playlist_rules::find_replace(self.playlist_id, self.user_id, &self.rules, &timezone).await?)
+            } else {
+                None
+            };
+            let sort_alpha = if self.sort_rules.iter().any(|rule| rule.enabled) {
+                Some(playlist_rules::sort_alpha(self.playlist_id, &self.sort_rules, &timezone).await?)
+            } else {
+                None
+            };
+            Ok::<_, String>(json!({"find_replace": find_replace, "sort_alpha": sort_alpha}))
+        }
+        .await;
+
+        match result {
+            Ok(result) => {
+                tracing::info!(playlist_id = self.playlist_id, "ran find & replace and sort rules");
                 report(
                     self.playlist_id,
                     "find_replace",
                     "App\\Jobs\\RustWorker\\PlaylistRulesRun@handle",
-                    json!(counts),
+                    result,
                     self.context,
                 )
                 .await

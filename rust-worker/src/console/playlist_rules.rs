@@ -33,3 +33,14 @@ pub async fn enable_rules(playlist_id: i64, rules: PathBuf, console: &mut Consol
     }
     Ok(())
 }
+
+/// Run a playlist's sort rules now, without queueing (for local testing).
+#[command("playlist:sort-alpha")]
+pub async fn sort_alpha(playlist_id: i64, rules: PathBuf, console: &mut Console) -> laravel::Result<()> {
+    let rules: Vec<playlist_rules::SortRule> = serde_json::from_slice(&std::fs::read(rules)?)?;
+    match playlist_rules::sort_alpha(playlist_id, &rules, &php_time::timezone(None)).await {
+        Ok(counts) => console.success(json!(counts).to_string()),
+        Err(message) => console.error(message),
+    }
+    Ok(())
+}

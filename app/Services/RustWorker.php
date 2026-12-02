@@ -207,10 +207,11 @@ class RustWorker
     }
 
     /**
-     * Queue the Rust run of the playlist's saved find & replace rules, in place of
-     * RunPlaylistFindReplaceRules. App\Jobs\RustWorker\PlaylistRulesRun gets $context back.
+     * Queue the Rust run of the playlist's saved find & replace and sort rules, in place of
+     * RunPlaylistFindReplaceRules and RunPlaylistSortAlpha. App\Jobs\RustWorker\PlaylistRulesRun
+     * gets $context back.
      *
-     * @param  array{sync_run_id: int, sort_alpha: bool}  $context
+     * @param  array{sync_run_id: int}  $context
      */
     public function runFindReplaceRules(Playlist $playlist, array $context): string
     {
@@ -218,6 +219,7 @@ class RustWorker
             'playlist_id' => $playlist->id,
             'user_id' => $playlist->user_id,
             'rules' => array_values($playlist->find_replace_rules ?? []),
+            'sort_rules' => array_values($playlist->sort_alpha_config ?? []),
             'timezone' => date_default_timezone_get(),
             'context' => $context,
         ]);

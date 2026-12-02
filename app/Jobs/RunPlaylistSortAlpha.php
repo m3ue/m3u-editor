@@ -127,12 +127,28 @@ class RunPlaylistSortAlpha implements ShouldQueue
             }
         }
 
+        self::notifyCompleted($this->playlist, [
+            'live' => $liveRulesRun,
+            'vod' => $vodRulesRun,
+            'series' => $seriesRulesRun,
+        ], round($start->diffInSeconds(now()), 2));
+    }
+
+    /**
+     * Tell the user which sort rules ran (nothing when none did).
+     *
+     * @param  array{live: int, vod: int, series: int}  $counts
+     */
+    public static function notifyCompleted(Playlist $playlist, array $counts, float $completedIn): void
+    {
+        $liveRulesRun = $counts['live'];
+        $vodRulesRun = $counts['vod'];
+        $seriesRulesRun = $counts['series'];
         if (($liveRulesRun + $vodRulesRun + $seriesRulesRun) === 0) {
             return;
         }
 
-        $completedIn = round($start->diffInSeconds(now()), 2);
-        $user = User::find($this->playlist->user_id);
+        $user = User::find($playlist->user_id);
 
         $parts = [];
         if ($liveRulesRun > 0) {
@@ -149,7 +165,7 @@ class RunPlaylistSortAlpha implements ShouldQueue
         Notification::make()
             ->success()
             ->title('Sort Alpha completed')
-            ->body("Ran {$summary} for \"{$this->playlist->name}\" in {$completedIn}s.")
+            ->body("Ran {$summary} for \"{$playlist->name}\" in {$completedIn}s.")
             ->broadcast($user)
             ->sendToDatabase($user);
     }

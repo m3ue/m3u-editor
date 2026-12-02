@@ -407,11 +407,9 @@ class SyncPipelineService
     {
         // The Rust worker runs the saved rules; its callback continues the phase
         $rustWorker = app(RustWorker::class);
-        if ($rustWorker->isEnabled() && $this->hasEnabledRule($playlist->find_replace_rules)) {
-            $rustWorker->runFindReplaceRules($playlist, [
-                'sync_run_id' => $run->id,
-                'sort_alpha' => $this->hasEnabledRule($playlist->sort_alpha_config),
-            ]);
+        if ($rustWorker->isEnabled()
+            && ($this->hasEnabledRule($playlist->find_replace_rules) || $this->hasEnabledRule($playlist->sort_alpha_config))) {
+            $rustWorker->runFindReplaceRules($playlist, ['sync_run_id' => $run->id]);
 
             return;
         }

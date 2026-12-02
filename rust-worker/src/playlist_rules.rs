@@ -501,6 +501,295 @@ pub async fn channel_enable_rules(
     Ok(counts)
 }
 
+/// One of the playlist's `sort_alpha_config` rules.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SortRule {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub target: Option<String>,
+    #[serde(default)]
+    pub column: Option<String>,
+    #[serde(default)]
+    pub sort: Option<String>,
+    /// Group or category names (`name_internal`), or "all"; a single value is allowed.
+    #[serde(default)]
+    pub group: Option<Value>,
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct SortCounts {
+    pub live: u32,
+    pub vod: u32,
+    pub series: u32,
+    pub completed_in: f64,
+}
+
+/// `RunPlaylistSortAlpha::handle()`, issuing `SortService`'s PostgreSQL statements.
+pub async fn sort_alpha(playlist_id: i64, rules: &[SortRule], timezone: &TimeZone) -> Result<SortCounts, String> {
+    let pool = sql::pool().await.map_err(|error| error.to_string())?;
+    let started = Instant::now();
+    let mut counts = SortCounts::default();
+    let database = |error: sqlx::Error| error.to_string();
+
+    for rule in rules.iter().filter(|rule| rule.enabled) {
+        let target = rule.target.as_deref().unwrap_or("live_groups");
+        let column = rule.column.as_deref().unwrap_or("title");
+        // `strtoupper($order) === 'DESC'`
+        let direction = if rule.sort.as_deref().unwrap_or("ASC").eq_ignore_ascii_case("DESC") {
+            "DESC"
+        } else {
+            "ASC"
+        };
+        // `(array) ($rule['group'] ?? ['all'])`
+        let selected: Vec<String> = match &rule.group {
+            None | Some(Value::Null) => vec!["all".into()],
+            Some(Value::Array(items)) => items.iter().map(php::to_string).collect(),
+            Some(value) => vec![php::to_string(value)],
+        };
+        let all = selected.is_empty() || selected.iter().any(|name| name == "all");
+
+        match target {
+            "live_groups" => {
+                if column == "rating" {
+                    return Err(
+                        "Column 'rating' is not supported for target 'live_groups' (no rating source on live channels).".into(),
+                    );
+                }
+                for group in group_ids(&pool, playlist_id, "live", all, &selected)
+                    .await
+                    .map_err(database)?
+                {
+                    sort_group_channels(&pool, group, direction, column).await?;
+                }
+                counts.live += 1;
+            }
+            "vod_groups" => {
+                match column {
+                    "release_date" | "rating" if all => {
+                        sort_channels_by(&pool, column, ChannelScope::Playlist, playlist_id, direction)
+                            .await
+                            .map_err(database)?;
+                    }
+                    "release_date" | "rating" => {
+                        for group in group_ids(&pool, playlist_id, "vod", false, &selected)
+                            .await
+                            .map_err(database)?
+                        {
+                            sort_channels_by(&pool, column, ChannelScope::Group, group, direction)
+                                .await
+                                .map_err(database)?;
+                        }
+                    }
+                    _ => {
+                        for group in group_ids(&pool, playlist_id, "vod", all, &selected)
+                            .await
+                            .map_err(database)?
+                        {
+                            sort_group_channels(&pool, group, direction, column).await?;
+                        }
+                    }
+                }
+                counts.vod += 1;
+            }
+            "series_categories" => {
+                if matches!(column, "release_date" | "rating" | "recent_activity") {
+                    if all {
+                        sort_series_by(&pool, column, "playlist_id", playlist_id, direction, timezone)
+                            .await
+                            .map_err(database)?;
+                    } else {
+                        let categories: Vec<i64> = sqlx::query_scalar(
+                            "select \"id\" from \"categories\" where \"categories\".\"playlist_id\" = $1 \
+                             and \"categories\".\"playlist_id\" is not null and \"name_internal\" = any($2) order by \"id\" asc",
+                        )
+                        .bind(playlist_id)
+                        .bind(&selected)
+                        .fetch_all(&pool)
+                        .await
+                        .map_err(database)?;
+                        for category in categories {
+                            sort_series_by(&pool, column, "category_id", category, direction, timezone)
+                                .await
+                                .map_err(database)?;
+                        }
+                    }
+                }
+                counts.series += 1;
+            }
+            _ => {}
+        }
+    }
+
+    counts.completed_in = (started.elapsed().as_secs_f64() * 100.0).round() / 100.0;
+    Ok(counts)
+}
+
+/// The playlist's live or VOD groups (`liveGroups()`/`vodGroups()`, optionally limited to the
+/// selected provider names), in the id order `each()` walks them.
+async fn group_ids(
+    pool: &PgPool,
+    playlist_id: i64,
+    group_type: &str,
+    all: bool,
+    selected: &[String],
+) -> Result<Vec<i64>, sqlx::Error> {
+    let names = if all { "" } else { " and \"name_internal\" = any($3)" };
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "select \"id\" from \"groups\" where \"groups\".\"playlist_id\" = $1 and \"groups\".\"playlist_id\" is not null \
+         and \"type\" = $2{names} and \"groups\".\"deleted_at\" is null order by \"id\" asc"
+    )))
+    .bind(playlist_id)
+    .bind(group_type)
+    .bind(selected)
+    .fetch_all(pool)
+    .await
+}
+
+/// `SortService::bulkSortGroupChannels()`: natural sort by title, name, stream id or number.
+async fn sort_group_channels(pool: &PgPool, group_id: i64, direction: &str, column: &str) -> Result<(), String> {
+    let order_by = match column {
+        "title" => "COALESCE(title_custom, title)",
+        "name" => "COALESCE(name_custom, name)",
+        "stream_id" => "COALESCE(stream_id_custom, stream_id)",
+        "channel" => "channel",
+        _ => return Err("Invalid sort column provided.".into()),
+    };
+    // Sub-channels ("5.1", "5.2") follow their major number
+    let tiebreak = if column == "channel" {
+        format!(", COALESCE(channel_minor, 0) {direction}")
+    } else {
+        String::new()
+    };
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE channels SET sort = t.rn FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY m3u_natural_sort_key(({order_by})::text) {direction}{tiebreak}) AS rn \
+         FROM channels WHERE group_id = $1) t WHERE channels.id = t.id"
+    )))
+    .bind(group_id)
+    .execute(pool)
+    .await
+    .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+/// Which VOD channels a release date or rating sort renumbers.
+#[derive(Clone, Copy)]
+enum ChannelScope {
+    /// Every VOD channel of the playlist (`bulkSortPlaylistVodBy*()`).
+    Playlist,
+    /// One group's channels (`bulkSortGroupChannelsBy*()`).
+    Group,
+}
+
+/// `SortService`'s VOD release date and rating sorts.
+async fn sort_channels_by(
+    pool: &PgPool,
+    column: &str,
+    scope: ChannelScope,
+    id: i64,
+    direction: &str,
+) -> Result<(), sqlx::Error> {
+    let statement = if column == "release_date" {
+        let expression = "COALESCE(
+                NULLIF(info->>'release_date', ''),
+                NULLIF(info->>'releasedate', ''),
+                NULLIF(movie_data->>'release_date', ''),
+                NULLIF(movie_data->>'releasedate', ''),
+                year::text,
+                ''
+            )";
+        let scope = match scope {
+            ChannelScope::Playlist => "playlist_id = $1 AND is_vod = true",
+            ChannelScope::Group => "group_id = $1",
+        };
+        format!(
+            "UPDATE channels SET sort = t.rn FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY {expression} {direction}) AS rn FROM channels WHERE {scope}) t WHERE channels.id = t.id"
+        )
+    } else {
+        // TMDB's `info->rating`, else the provider's `rating`; unrated channels sink
+        let raw = "COALESCE(NULLIF(info->>'rating', ''), NULLIF(rating::text, ''))";
+        let scope = match scope {
+            ChannelScope::Playlist => "playlist_id = $1 AND is_vod IS TRUE",
+            ChannelScope::Group => "group_id = $1",
+        };
+        format!(
+            "UPDATE channels SET sort = t.rn FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY {raw} IS NULL ASC, COALESCE({raw}, '0')::numeric {direction}, id) AS rn \
+             FROM channels  WHERE {scope}) t WHERE channels.id = t.id"
+        )
+    };
+    sqlx::query(sqlx::AssertSqlSafe(statement))
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// The series sorts by release date, rating or most recent activity, for a category or the
+/// whole playlist (`scope_column` = `category_id` or `playlist_id`).
+async fn sort_series_by(
+    pool: &PgPool,
+    column: &str,
+    scope_column: &str,
+    id: i64,
+    direction: &str,
+    timezone: &TimeZone,
+) -> Result<(), sqlx::Error> {
+    match column {
+        "release_date" => {
+            let expression = "COALESCE(NULLIF(release_date, ''), '')";
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "UPDATE series SET sort = t.rn FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY {expression} {direction}) AS rn FROM series WHERE {scope_column} = $1) t WHERE series.id = t.id"
+            )))
+            .bind(id)
+            .execute(pool)
+            .await?;
+        }
+        "rating" => {
+            let raw = "NULLIF(rating, '')";
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "UPDATE series SET sort = t.rn FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY {raw} IS NULL ASC, COALESCE({raw}, '0')::numeric {direction}, id) AS rn \
+                 FROM series  WHERE {scope_column} = $1) t WHERE series.id = t.id"
+            )))
+            .bind(id)
+            .execute(pool)
+            .await?;
+        }
+        _ => {
+            // Most recent activity: the latest aired episode, else the series' own date
+            let today = Timestamp::now()
+                .to_zoned_datetime(timezone.clone())
+                .date()
+                .strftime("%Y-%m-%d")
+                .to_string();
+            let episode_date = "SUBSTR(COALESCE(
+                NULLIF(e.info->>'release_date', ''),
+                NULLIF(e.info->>'releasedate', ''),
+                e.aio_air_date::text
+            ), 1, 10)";
+            let series_date = "SUBSTR(NULLIF(s.release_date, ''), 1, 10)";
+            let activity = format!(
+                "COALESCE(MAX(CASE WHEN {episode_date} <= $1 THEN {episode_date} END), CASE WHEN {series_date} <= $2 THEN {series_date} END)"
+            );
+            let join = format!(
+                "LEFT JOIN (SELECT s.id AS series_id, {activity} AS latest_activity_date FROM series s LEFT JOIN episodes e ON e.series_id = s.id \
+                 WHERE s.{scope_column} = $3 GROUP BY s.id, s.release_date) series_activity ON series_activity.series_id = series.id"
+            );
+            let raw = "series_activity.latest_activity_date";
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "UPDATE series SET sort = t.rn FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY {raw} IS NULL ASC, {raw} {direction}, id) AS rn \
+                 FROM series {join} WHERE {scope_column} = $4) t WHERE series.id = t.id"
+            )))
+            .bind(&today)
+            .bind(&today)
+            .bind(id)
+            .bind(id)
+            .execute(pool)
+            .await?;
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

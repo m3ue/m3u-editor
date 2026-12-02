@@ -54,7 +54,7 @@ it('hands the Find & Replace phase to the Rust worker', function () {
         $mock->shouldReceive('isEnabled')->andReturnTrue();
         $mock->shouldReceive('runFindReplaceRules')->once()->withArgs(
             fn (Playlist $playlist, array $context): bool => $playlist->is($this->playlist)
-                && $context === ['sync_run_id' => $this->run->id, 'sort_alpha' => true]
+                && $context === ['sync_run_id' => $this->run->id]
         );
     });
 
@@ -83,31 +83,49 @@ it('keeps the PHP jobs when the worker is disabled', function () {
     Bus::assertChained([RunPlaylistFindReplaceRules::class, RunPlaylistSortAlpha::class, CompleteSyncPhase::class]);
 });
 
-it('summarizes the find & replace rules and continues with sorting', function () {
+it('hands a phase with only sort rules to the Rust worker', function () {
+    $this->playlist->updateQuietly(['find_replace_rules' => []]);
+    $this->mock(RustWorker::class, function ($mock) {
+        $mock->shouldReceive('isEnabled')->andReturnTrue();
+        $mock->shouldReceive('runFindReplaceRules')->once();
+    });
+
+    app(SyncPipelineService::class)->dispatchPhase($this->run, SyncRunPhase::FindReplace);
+
+    Bus::assertNotDispatched(RunPlaylistSortAlpha::class);
+});
+
+it('summarizes the find & replace and sort rules and completes the phase', function () {
     Notification::fake();
 
     (new PlaylistRulesRun)->handle(($this->queueJob)(), [
         'playlist_id' => $this->playlist->id,
         'kind' => 'find_replace',
-        'result' => ['live_channels' => 2, 'vod_channels' => 0, 'series' => 1, 'live_groups' => 0, 'vod_groups' => 0, 'categories' => 0, 'completed_in' => 0.4],
-        'context' => ['sync_run_id' => $this->run->id, 'sort_alpha' => true],
+        'result' => [
+            'find_replace' => ['live_channels' => 2, 'vod_channels' => 0, 'series' => 1, 'live_groups' => 0, 'vod_groups' => 0, 'categories' => 0, 'completed_in' => 0.4],
+            'sort_alpha' => ['live' => 1, 'vod' => 0, 'series' => 2, 'completed_in' => 0.2],
+        ],
+        'context' => ['sync_run_id' => $this->run->id],
     ]);
 
     Notification::assertSentTo($this->user, DatabaseNotification::class, fn (DatabaseNotification $notification): bool => str_contains(json_encode($notification->data), '2 live channel rules and 1 series rule'));
-    Bus::assertChained([RunPlaylistSortAlpha::class, CompleteSyncPhase::class]);
+    Notification::assertSentTo($this->user, DatabaseNotification::class, fn (DatabaseNotification $notification): bool => str_contains(json_encode($notification->data), '1 live rule and 2 Series rules'));
+    Bus::assertDispatched(CompleteSyncPhase::class, fn (CompleteSyncPhase $job): bool => $job->phase === SyncRunPhase::FindReplace);
+    Bus::assertNotDispatched(RunPlaylistSortAlpha::class);
 });
 
-it('completes the Find & Replace phase straight away without sort rules', function () {
+it('skips the notifications of rules that did not run', function () {
     Notification::fake();
 
     (new PlaylistRulesRun)->handle(($this->queueJob)(), [
         'playlist_id' => $this->playlist->id,
         'kind' => 'find_replace',
-        'result' => ['live_channels' => 1, 'vod_channels' => 0, 'series' => 0, 'live_groups' => 0, 'vod_groups' => 0, 'categories' => 0, 'completed_in' => 0.1],
-        'context' => ['sync_run_id' => $this->run->id, 'sort_alpha' => false],
+        'result' => ['find_replace' => null, 'sort_alpha' => null],
+        'context' => ['sync_run_id' => $this->run->id],
     ]);
 
-    Bus::assertDispatched(CompleteSyncPhase::class, fn (CompleteSyncPhase $job): bool => $job->phase === SyncRunPhase::FindReplace);
+    Notification::assertNothingSent();
+    Bus::assertDispatched(CompleteSyncPhase::class);
 });
 
 it('reports the enable/disable rules and completes their phase', function () {
