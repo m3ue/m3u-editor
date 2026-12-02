@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Epg;
+use App\Models\Playlist;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Redis;
@@ -89,6 +90,45 @@ class RustWorker
             'estimated_total' => $estimatedTotal,
             'context' => $context,
         ]);
+    }
+
+    /**
+     * Queue the Rust Xtream import in place of ProcessM3uImport::processXtreamApi() after the
+     * base URL is resolved. App\Jobs\RustWorker\PlaylistImportStaged (or PlaylistImportFailed)
+     * gets $context back and runs the editor-side steps.
+     *
+     * @param  array<string, mixed>  $options  from ProcessM3uImport::xtreamImportOptions()
+     * @param  array{started_at: float, queued_at: ?float, is_new: bool, sync_run_id: ?int, backup: bool, chunk_options: array<string, bool>}  $context
+     */
+    public function importXtreamPlaylist(Playlist $playlist, array $options, array $context): string
+    {
+        return $this->push('playlist.import-xtream', [
+            'options' => $options,
+            'context' => $context,
+        ]);
+    }
+
+    /**
+     * Queue the Rust upsert of an import's staged channel rows, in place of the
+     * ProcessM3uImportChunk and ProcessM3uVodImportChunk jobs.
+     *
+     * @param  array<string, mixed>  $options
+     * @param  array<string, mixed>  $context
+     */
+    public function importPlaylistChunks(array $options, array $context): string
+    {
+        return $this->push('playlist.import-chunks', [
+            'options' => $options,
+            'context' => $context,
+        ]);
+    }
+
+    /**
+     * Record a sync reset where the Rust worker's guard reads it (see SkipIfSyncReset).
+     */
+    public function recordReset(string $model, int|string $id, float $resetAt, int $ttlSeconds): void
+    {
+        Redis::connection('rust-worker')->command('set', ["sync-reset:{$model}:{$id}", (string) $resetAt, 'EX', $ttlSeconds]);
     }
 
     /**

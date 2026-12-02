@@ -19,6 +19,7 @@ use App\Models\SourceCategory;
 use App\Models\SourceGroup;
 use App\Models\SyncRun;
 use App\Services\AlertService;
+use App\Services\RustWorker;
 use App\Services\SyncPipelineService;
 use App\Services\XtreamHealthService;
 use App\Settings\GeneralSettings;
@@ -324,23 +325,31 @@ class ProcessM3uImport implements ShouldQueue
      */
     private function sendError($message, $error): void
     {
+        self::reportImportError($this->playlist, (string) $message, (string) $error);
+    }
+
+    /**
+     * Fail the import with a notification of the provider's answer (`sendError()`).
+     */
+    public static function reportImportError(Playlist $playlist, string $message, string $error): void
+    {
         // Log the exception
-        logger()->error("Error processing \"{$this->playlist->name}\": $error");
+        logger()->error("Error processing \"{$playlist->name}\": $error");
 
         // Send notification
         Notification::make()
             ->danger()
-            ->title("Error processing \"{$this->playlist->name}\"")
+            ->title("Error processing \"{$playlist->name}\"")
             ->body($message)
-            ->broadcast($this->playlist->user);
+            ->broadcast($playlist->user);
         Notification::make()
             ->danger()
-            ->title("Error processing \"{$this->playlist->name}\"")
+            ->title("Error processing \"{$playlist->name}\"")
             ->body($message)
-            ->sendToDatabase($this->playlist->user);
+            ->sendToDatabase($playlist->user);
 
         // Update the playlist
-        $this->playlist->update([
+        $playlist->update([
             'status' => Status::Failed,
             'synced' => now(),
             'errors' => $error,
@@ -348,7 +357,7 @@ class ProcessM3uImport implements ShouldQueue
             'vod_progress' => 0,
             'series_progress' => 0,
             'processing' => [
-                ...$this->playlist->processing ?? [],
+                ...$playlist->processing ?? [],
                 'live_processing' => false,
                 'vod_processing' => false,
                 'series_processing' => false,
@@ -356,7 +365,102 @@ class ProcessM3uImport implements ShouldQueue
         ]);
 
         // Fire the playlist synced event
-        event(new SyncCompleted($this->playlist));
+        event(new SyncCompleted($playlist));
+    }
+
+    /**
+     * Fail the Xtream import after an exception, as processXtreamApi() reports it.
+     */
+    public static function reportXtreamException(Playlist $playlist, string $message): void
+    {
+        // Log the exception
+        logger()->error("Error processing \"{$playlist->name}\": {$message}");
+
+        // Send notification
+        Notification::make()
+            ->danger()
+            ->title("Error processing \"{$playlist->name}\"")
+            ->body('Please view your notifications for details.')
+            ->broadcast($playlist->user);
+        Notification::make()
+            ->danger()
+            ->title("Error processing \"{$playlist->name}\"")
+            ->body($message)
+            ->sendToDatabase($playlist->user);
+
+        // Update the playlist
+        $playlist->update([
+            'status' => Status::Failed,
+            'synced' => now(),
+            'errors' => $message,
+            'progress' => 0,
+            'vod_progress' => 0,
+            'processing' => [
+                ...$playlist->processing ?? [],
+                'live_processing' => false,
+                'vod_processing' => false,
+            ],
+        ]);
+
+        // Fire the playlist synced event
+        event(new SyncCompleted($playlist));
+    }
+
+    /**
+     * The Rust worker's `playlist.import-xtream` options: the playlist's settings and the
+     * selections and enabled-group snapshots this job took when it was queued.
+     *
+     * @return array<string, mixed>
+     */
+    private function xtreamImportOptions(Playlist $playlist, string $baseUrl, string $batchNo): array
+    {
+        $settings = app(GeneralSettings::class);
+
+        return [
+            'playlist_id' => $playlist->id,
+            'user_id' => $playlist->user_id,
+            'batch_no' => $batchNo,
+            'base_url' => $baseUrl,
+            'username' => (string) $playlist->xtream_config['username'],
+            'password' => (string) $playlist->xtream_config['password'],
+            'output' => $playlist->xtream_config['output'] ?? 'ts',
+            'import_options' => array_values($playlist->xtream_config['import_options'] ?? []),
+            'user_agent' => empty($playlist->user_agent) ? $this->userAgent : $playlist->user_agent,
+            'verify_tls' => ! $playlist->disable_ssl_verification,
+            'import_via_category' => $this->importViaCategory,
+            'preprocess' => $this->preprocess,
+            'use_regex' => $this->useRegex,
+            'selected_groups' => array_values($this->selectedGroups),
+            'included_group_prefixes' => array_values($this->includedGroupPrefixes),
+            'selected_vod_groups' => array_values($this->selectedVodGroups),
+            'included_vod_group_prefixes' => array_values($this->includedVodGroupPrefixes),
+            'selected_categories' => array_values($this->selectedCategories),
+            'included_category_prefixes' => array_values($this->includedCategoryPrefixes),
+            'enabled_live_groups' => $this->enabledLiveGroups->values()->all(),
+            'enabled_vod_groups' => $this->enabledVodGroups->values()->all(),
+            'enabled_categories' => $this->enabledCategories->values()->all(),
+            'url_rules' => $this->urlFindReplaceRules->map(fn (array $rule): array => [
+                'find' => (string) $rule['find'],
+                'replace_with' => $rule['replace_with'] ?? null,
+                'use_regex' => (bool) ($rule['use_regex'] ?? false),
+            ])->values()->all(),
+            'epg_map_enabled' => $this->epgMapEnabled,
+            'can_merge_enabled' => $this->canMergeEnabled,
+            'probe_enabled' => $this->probeEnabled,
+            'enable_channels' => (bool) ($playlist->enable_channels ?? false),
+            'enable_vod_channels' => (bool) ($playlist->enable_vod_channels ?? false),
+            'enable_series' => (bool) $playlist->enable_series,
+            'auto_sort' => (bool) $playlist->auto_sort,
+            'auto_sort_groups' => (bool) $playlist->auto_sort_groups,
+            'auto_sort_categories' => (bool) $playlist->auto_sort_categories,
+            'folder' => Storage::disk('local')->path($playlist->folder_path),
+            'timezone' => date_default_timezone_get(),
+            'throttle' => [
+                'enabled' => (bool) $settings->enable_provider_request_delay,
+                'delay_ms' => (int) ($settings->provider_request_delay_ms ?? 0),
+                'max_concurrent' => (int) ($settings->provider_max_concurrent_requests ?? 2),
+            ],
+        ];
     }
 
     /**
@@ -421,6 +525,26 @@ class ProcessM3uImport implements ShouldQueue
 
             // Resolve the working base URL (with fallback support)
             $baseUrl = $this->resolveWorkingXtreamUrl($playlist);
+
+            // The Rust worker runs the rest of the import when it's enabled
+            $rustWorker = app(RustWorker::class);
+            if ($rustWorker->isEnabled()) {
+                $rustWorker->importXtreamPlaylist($playlist, $this->xtreamImportOptions($playlist, $baseUrl, $batchNo), [
+                    'started_at' => (float) $start->format('U.u'),
+                    'queued_at' => $this->queuedAt,
+                    'is_new' => (bool) $this->isNew,
+                    'sync_run_id' => $this->syncRunId,
+                    'backup' => ! $this->isNew && $playlist->backup_before_sync,
+                    'chunk_options' => [
+                        'auto_sort' => (bool) $playlist->auto_sort,
+                        'can_merge_enabled' => $this->canMergeEnabled,
+                        'epg_map_enabled' => $this->epgMapEnabled,
+                        'probe_enabled' => $this->probeEnabled,
+                    ],
+                ]);
+
+                return;
+            }
 
             // Setup the category and stream URLs
             $userInfo = "$baseUrl/player_api.php?username=$user&password=$password";
@@ -821,37 +945,7 @@ class ProcessM3uImport implements ShouldQueue
                 vodGroups: $vodGroups,
             );
         } catch (Exception $e) {
-            // Log the exception
-            logger()->error("Error processing \"{$this->playlist->name}\": {$e->getMessage()}");
-
-            // Send notification
-            Notification::make()
-                ->danger()
-                ->title("Error processing \"{$this->playlist->name}\"")
-                ->body('Please view your notifications for details.')
-                ->broadcast($this->playlist->user);
-            Notification::make()
-                ->danger()
-                ->title("Error processing \"{$this->playlist->name}\"")
-                ->body($e->getMessage())
-                ->sendToDatabase($this->playlist->user);
-
-            // Update the playlist
-            $this->playlist->update([
-                'status' => Status::Failed,
-                'synced' => now(),
-                'errors' => $e->getMessage(),
-                'progress' => 0,
-                'vod_progress' => 0,
-                'processing' => [
-                    ...$this->playlist->processing ?? [],
-                    'live_processing' => false,
-                    'vod_processing' => false,
-                ],
-            ]);
-
-            // Fire the playlist synced event
-            event(new SyncCompleted($this->playlist));
+            self::reportXtreamException($this->playlist, $e->getMessage());
         }
 
     }
@@ -1611,24 +1705,13 @@ class ProcessM3uImport implements ShouldQueue
                 ->values();
             $seriesCategoryCount = $seriesCategoriesToImport->count();
 
-            $seriesCategoriesToImport->each(function ($category, $index) use (&$jobs, $playlistId, $batchNo, $seriesCategoryCount) {
+            $jobs = [...$jobs, ...self::seriesChunkJobs($seriesCategoriesToImport->map(fn ($category): array => [
+                'category_id' => $category['category_id'],
+                'category_name' => $category['category_name'],
                 // Check if category is auto-enabled
-                $autoEnable = (bool) ($this->playlist->enable_series
-                    || $this->enabledCategories->contains($category['category_name'] ?? ''));
-
-                // Create a job for each series category
-                $jobs[] = new ProcessM3uImportSeriesChunk(
-                    [
-                        'categoryId' => $category['category_id'],
-                        'categoryName' => $category['category_name'],
-                        'playlistId' => $playlistId,
-                    ],
-                    $seriesCategoryCount,
-                    $batchNo,
-                    $index,
-                    $autoEnable
-                );
-            });
+                'auto_enable' => (bool) ($this->playlist->enable_series
+                    || $this->enabledCategories->contains($category['category_name'] ?? '')),
+            ])->all(), $playlistId, $batchNo)];
         }
 
         // Last job in the batch — builds and starts the SyncPipeline using the populated DB.
@@ -1655,56 +1738,7 @@ class ProcessM3uImport implements ShouldQueue
         // clause. Referencing $this here would serialize the entire ProcessM3uImport
         // job (including parsed channel collections) into the chain's catch handler
         // and OOM the worker during closure serialization.
-        $syncRunId = $this->syncRunId;
-        Bus::chain($this->syncResetGuard()->guard($jobs))
-            ->onConnection('redis') // force to use redis connection
-            ->onQueue('import')
-            ->catch(function (Throwable $e) use ($playlist, $syncRunId) {
-                $error = "Error processing \"{$playlist->name}\": {$e->getMessage()}";
-                Log::error($error);
-
-                Notification::make()
-                    ->danger()
-                    ->title("Error processing \"{$playlist->name}\"")
-                    ->body('Please view your notifications for details.')
-                    ->broadcast($playlist->user);
-
-                Notification::make()
-                    ->danger()
-                    ->title("Error processing \"{$playlist->name}\"")
-                    ->body($error)
-                    ->sendToDatabase($playlist->user);
-
-                $playlist->update([
-                    'status' => Status::Failed,
-                    'channels' => 0,
-                    'synced' => now(),
-                    'errors' => $error,
-                    'progress' => 100,
-                    'processing' => [
-                        ...$playlist->processing ?? [],
-                        'live_processing' => false,
-                        'vod_processing' => false,
-                        'series_processing' => false,
-                    ],
-                ]);
-
-                // Auto retry on HTTP 503
-                if (self::isHttp5xx($e)) {
-                    $playlist->update([
-                        'processing' => [
-                            ...$playlist->processing ?? [],
-                            'live_processing' => false,
-                            'vod_processing' => false,
-                            'series_processing' => false,
-                        ],
-                    ]);
-                    self::scheduleRetry5xx($playlist);
-                }
-
-                event(new SyncCompleted($playlist));
-                self::failSyncRunIfPresent($syncRunId, $error);
-            })->dispatch();
+        self::dispatchImportChain($playlist, $jobs, $this->syncRunId, $this->syncResetGuard());
     }
 
     /**
@@ -2549,56 +2583,99 @@ class ProcessM3uImport implements ShouldQueue
         // Start the chain!
         // NOTE: see comment on the other Bus::chain catch — capture scalars only,
         // never $this, or closure serialization will OOM the worker.
-        $syncRunId = $this->syncRunId;
-        Bus::chain($this->syncResetGuard()->guard($jobs))
+        self::dispatchImportChain($playlist, $jobs, $this->syncRunId, $this->syncResetGuard());
+    }
+
+    /**
+     * Start an import chain on the `import` queue, guarded against sync resets, with the
+     * failure handling every import chain shares.
+     *
+     * @param  array<int, object>  $jobs
+     */
+    public static function dispatchImportChain(Playlist $playlist, array $jobs, ?int $syncRunId, SkipIfSyncReset $guard): void
+    {
+        // Only capture scalars and the playlist in the catch closure: binding $this would
+        // serialize the whole import job into every chained job (see failSyncRunIfPresent()).
+        Bus::chain($guard->guard($jobs))
             ->onConnection('redis') // force to use redis connection
             ->onQueue('import')
             ->catch(function (Throwable $e) use ($playlist, $syncRunId) {
-                $error = "Error processing \"{$playlist->name}\": {$e->getMessage()}";
-                Log::error($error);
-
-                Notification::make()
-                    ->danger()
-                    ->title("Error processing \"{$playlist->name}\"")
-                    ->body('Please view your notifications for details.')
-                    ->broadcast($playlist->user);
-
-                Notification::make()
-                    ->danger()
-                    ->title("Error processing \"{$playlist->name}\"")
-                    ->body($error)
-                    ->sendToDatabase($playlist->user);
-
-                $playlist->update([
-                    'status' => Status::Failed,
-                    'channels' => 0,
-                    'synced' => now(),
-                    'errors' => $error,
-                    'progress' => 100,
-                    'processing' => [
-                        ...$playlist->processing ?? [],
-                        'live_processing' => false,
-                        'vod_processing' => false,
-                        'series_processing' => false,
-                    ],
-                ]);
-
-                // Auto retry on HTTP 503
-                if (self::isHttp5xx($e)) {
-                    $playlist->update([
-                        'processing' => [
-                            ...$playlist->processing ?? [],
-                            'live_processing' => false,
-                            'vod_processing' => false,
-                            'series_processing' => false,
-                        ],
-                    ]);
-                    self::scheduleRetry5xx($playlist);
-                }
-
-                event(new SyncCompleted($playlist));
-                self::failSyncRunIfPresent($syncRunId, $error);
+                self::handleImportChainFailure($playlist, $syncRunId, $e);
             })->dispatch();
+    }
+
+    /**
+     * Fail the playlist after a job of its import chain failed.
+     */
+    public static function handleImportChainFailure(Playlist $playlist, ?int $syncRunId, Throwable $e): void
+    {
+        $error = "Error processing \"{$playlist->name}\": {$e->getMessage()}";
+        Log::error($error);
+
+        Notification::make()
+            ->danger()
+            ->title("Error processing \"{$playlist->name}\"")
+            ->body('Please view your notifications for details.')
+            ->broadcast($playlist->user);
+
+        Notification::make()
+            ->danger()
+            ->title("Error processing \"{$playlist->name}\"")
+            ->body($error)
+            ->sendToDatabase($playlist->user);
+
+        $playlist->update([
+            'status' => Status::Failed,
+            'channels' => 0,
+            'synced' => now(),
+            'errors' => $error,
+            'progress' => 100,
+            'processing' => [
+                ...$playlist->processing ?? [],
+                'live_processing' => false,
+                'vod_processing' => false,
+                'series_processing' => false,
+            ],
+        ]);
+
+        // Auto retry on HTTP 503
+        if (self::isHttp5xx($e)) {
+            $playlist->update([
+                'processing' => [
+                    ...$playlist->processing ?? [],
+                    'live_processing' => false,
+                    'vod_processing' => false,
+                    'series_processing' => false,
+                ],
+            ]);
+            self::scheduleRetry5xx($playlist);
+        }
+
+        event(new SyncCompleted($playlist));
+        self::failSyncRunIfPresent($syncRunId, $error);
+    }
+
+    /**
+     * The series discovery jobs of an Xtream import, one per category to import.
+     *
+     * @param  list<array{category_id: mixed, category_name: mixed, auto_enable: bool}>  $categories
+     * @return list<ProcessM3uImportSeriesChunk>
+     */
+    public static function seriesChunkJobs(array $categories, int $playlistId, string $batchNo): array
+    {
+        $count = count($categories);
+
+        return array_map(fn (array $category, int $index) => new ProcessM3uImportSeriesChunk(
+            [
+                'categoryId' => $category['category_id'],
+                'categoryName' => $category['category_name'],
+                'playlistId' => $playlistId,
+            ],
+            $count,
+            $batchNo,
+            $index,
+            $category['auto_enable'],
+        ), $categories, array_keys($categories));
     }
 
     /**

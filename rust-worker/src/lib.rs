@@ -9,7 +9,10 @@ pub mod models;
 pub mod php;
 pub mod php_queue;
 pub mod php_time;
+pub mod playlist_import;
+pub mod preg;
 mod redis_lock;
+pub mod sync_reset;
 pub mod xmltv;
 
 pub use app::configure;

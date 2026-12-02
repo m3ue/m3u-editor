@@ -2,10 +2,12 @@
 
 namespace App\Traits;
 
+use App\Services\RustWorker;
 use App\Settings\GeneralSettings;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Redis;
 
 trait ProviderRequestDelay
 {
@@ -62,6 +64,11 @@ trait ProviderRequestDelay
 
         $maxConcurrent = $settings->provider_max_concurrent_requests ?? 2;
         $slotKey = self::$concurrencyKey.':slot:'.uniqid('', true);
+
+        // With the Rust worker, the slots are counted where it counts its own provider requests
+        if (app(RustWorker::class)->isEnabled()) {
+            return $this->acquireSharedProviderRequestSlot($slotKey, (int) $maxConcurrent);
+        }
         $countKey = self::$concurrencyKey.':count';
         $lockKey = self::$concurrencyKey.':lock';
         $maxWaitTime = 60; // Maximum wait time in seconds
@@ -110,6 +117,12 @@ trait ProviderRequestDelay
             return;
         }
 
+        if (app(RustWorker::class)->isEnabled()) {
+            $this->releaseSharedProviderRequestSlot();
+
+            return;
+        }
+
         $countKey = self::$concurrencyKey.':count';
         $lockKey = self::$concurrencyKey.':lock';
 
@@ -142,6 +155,54 @@ trait ProviderRequestDelay
      * @param  callable  $callback  The callback to execute
      * @return mixed The result of the callback
      */
+    /**
+     * acquireProviderRequestSlot() on the Rust worker's Redis connection (an unprefixed
+     * counter it shares with the worker's `playlist.import-xtream` job).
+     */
+    private function acquireSharedProviderRequestSlot(string $slotKey, int $maxConcurrent): ?string
+    {
+        $startTime = time();
+        while (true) {
+            $acquired = Redis::connection('rust-worker')->command('eval', [
+                <<<'LUA'
+                    local count = tonumber(redis.call('get', KEYS[1]) or '0')
+                    if count < tonumber(ARGV[1]) then
+                      redis.call('set', KEYS[1], count + 1, 'EX', ARGV[2]) return 1
+                    end return 0
+                    LUA,
+                1,
+                self::$concurrencyKey.':count',
+                $maxConcurrent,
+                self::$lockTtlSeconds,
+            ]);
+            if ((int) $acquired === 1) {
+                return $slotKey;
+            }
+
+            if ((time() - $startTime) >= 60) {
+                Log::warning('Provider request slot acquisition timed out after 60s. Proceeding anyway.');
+
+                return null;
+            }
+
+            usleep(100000);
+        }
+    }
+
+    private function releaseSharedProviderRequestSlot(): void
+    {
+        Redis::connection('rust-worker')->command('eval', [
+            <<<'LUA'
+                local count = tonumber(redis.call('get', KEYS[1]) or '0') - 1
+                if count < 0 then count = 0 end
+                redis.call('set', KEYS[1], count, 'EX', ARGV[1]) return count
+                LUA,
+            1,
+            self::$concurrencyKey.':count',
+            self::$lockTtlSeconds,
+        ]);
+    }
+
     protected function withProviderThrottling(callable $callback): mixed
     {
         // Acquire a slot (will wait if necessary)

@@ -2,6 +2,7 @@
 
 namespace App\Jobs\Middleware;
 
+use App\Services\RustWorker;
 use Closure;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Cache;
@@ -39,11 +40,18 @@ class SkipIfSyncReset
      */
     public static function recordReset(Model $model): void
     {
+        $resetAt = microtime(true);
         Cache::put(
             self::cacheKey($model::class, $model->getKey()),
-            microtime(true),
+            $resetAt,
             now()->addHours(self::RESET_TTL_HOURS),
         );
+
+        // Queued Rust worker jobs read resets from the worker's Redis connection
+        $rustWorker = app(RustWorker::class);
+        if ($rustWorker->isEnabled()) {
+            $rustWorker->recordReset(class_basename($model), $model->getKey(), $resetAt, self::RESET_TTL_HOURS * 3600);
+        }
     }
 
     /**

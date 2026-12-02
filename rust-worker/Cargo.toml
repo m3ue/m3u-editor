@@ -10,16 +10,18 @@ name = "app"
 
 [dependencies]
 flate2 = "1.1.11"
+futures-util = "0.3"
 # Pinned exactly while Laravel for Rust is pre-1.0 (releases may break APIs); upgrade deliberately.
 laravel-rust = { version = "=0.1.4", default-features = false, features = ["database-postgres", "redis"] }
 md-5 = "0.11.0"
 mimalloc = "0.1"
+pcre2 = "0.2"
 quick-xml = "0.42.0"
 regex = "1.13.2"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1.54.1", features = ["sync"] }
+tokio = { version = "1.54.1", features = ["fs", "io-util", "sync", "time"] }
 tracing = "0.1"
 
 [profile.release]

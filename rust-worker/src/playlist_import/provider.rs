@@ -1,0 +1,363 @@
+//! Requests to the playlist's provider, as the editor's `ProviderRequestDelay` trait sends
+//! them: an optional delay and a shared limit on concurrent provider requests (when the
+//! "provider request delay" setting is on), and up to three attempts on 429/5xx.
+
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use futures_util::StreamExt;
+use laravel::http::client::{self, Error, Response};
+use laravel::redis;
+use laravel::time::ToSpan;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use tokio::io::AsyncWriteExt;
+
+/// The General Settings that throttle provider requests, read by the editor at hand-off.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Throttle {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub delay_ms: u64,
+    #[serde(default = "default_max_concurrent")]
+    pub max_concurrent: i64,
+}
+
+fn default_max_concurrent() -> i64 {
+    2
+}
+
+/// Slot counter shared with the editor's PHP workers (`ProviderRequestDelay`, on the
+/// `rust-worker` Redis connection). Keys are unprefixed, like the queue's.
+const SLOT_COUNT_KEY: &str = "provider_concurrent_requests:count";
+const SLOT_TTL_SECONDS: i64 = 300;
+
+pub struct Provider {
+    pub user_agent: String,
+    pub verify_tls: bool,
+    pub throttle: Throttle,
+}
+
+/// A failed provider request, with the message PHP's exception would carry.
+#[derive(Debug)]
+pub struct RequestFailed {
+    pub message: String,
+    pub status: Option<u16>,
+}
+
+impl std::fmt::Display for RequestFailed {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.message)
+    }
+}
+
+impl Provider {
+    /// `Http::withUserAgent()->withOptions(['verify' => …])->timeout(…)->throw()->get($url)`.
+    pub async fn get(&self, url: &str, timeout_seconds: i64) -> Result<Response, RequestFailed> {
+        self.throttled(|| async {
+            let response = self
+                .request(url, timeout_seconds)
+                .send()
+                .await
+                .map_err(connection_failed)?;
+            ensure_successful(response)
+        })
+        .await
+    }
+
+    /// The same request with `->sink($path)`: the body streams to `path`, which is left with
+    /// the error body when the provider answers outside 2xx.
+    pub async fn download(&self, url: &str, path: &Path, timeout_seconds: i64) -> Result<u16, RequestFailed> {
+        self.throttled(|| async {
+            let response = self
+                .request(url, timeout_seconds)
+                .stream()
+                .await
+                .map_err(connection_failed)?;
+            let status = response.status().as_u16();
+            let mut file = tokio::fs::File::create(path).await.map_err(io_failed)?;
+            let mut body = Vec::new();
+            let mut chunks = response.chunks();
+            while let Some(chunk) = chunks.next().await {
+                let chunk = chunk.map_err(connection_failed)?;
+                if !(200..300).contains(&status) && body.len() < 4096 {
+                    body.extend_from_slice(&chunk);
+                }
+                file.write_all(&chunk).await.map_err(io_failed)?;
+            }
+            file.flush().await.map_err(io_failed)?;
+
+            if (200..300).contains(&status) {
+                Ok(status)
+            } else {
+                Err(status_failed(status, &body))
+            }
+        })
+        .await
+    }
+
+    fn request(&self, url: &str, timeout_seconds: i64) -> client::PendingRequest {
+        let verify = self.verify_tls;
+        client::get(url)
+            .user_agent(&self.user_agent)
+            .timeout(timeout_seconds.seconds())
+            .configure_transport(move |transport| transport.tls_danger_accept_invalid_certs(!verify))
+    }
+
+    /// `withProviderThrottling()`: a concurrency slot, the configured delay, then the request
+    /// with `callWithHttpRetry()`'s three attempts on 429/500/502/503/504.
+    async fn throttled<T, F, Fut>(&self, send: F) -> Result<T, RequestFailed>
+    where
+        F: Fn() -> Fut,
+        Fut: Future<Output = Result<T, RequestFailed>>,
+    {
+        let slot = self.acquire_slot().await;
+        if self.throttle.enabled && self.throttle.delay_ms > 0 {
+            tokio::time::sleep(Duration::from_millis(self.throttle.delay_ms)).await;
+        }
+
+        let mut attempt = 1;
+        let result = loop {
+            match send().await {
+                Err(failed) if attempt < 3 && matches!(failed.status, Some(429 | 500 | 502 | 503 | 504)) => {
+                    let wait = 1000 * 2u64.pow(attempt - 1);
+                    tracing::info!("HTTP {:?} on attempt {attempt}/3, retrying in {wait}ms", failed.status);
+                    tokio::time::sleep(Duration::from_millis(wait)).await;
+                    attempt += 1;
+                }
+                result => break result,
+            }
+        };
+
+        if slot {
+            self.release_slot().await;
+        }
+        result
+    }
+
+    /// Wait up to 60s for one of the shared provider request slots. Proceeds without one
+    /// when throttling is off, or after the wait, as PHP does.
+    async fn acquire_slot(&self) -> bool {
+        if !self.throttle.enabled {
+            return false;
+        }
+
+        let started = Instant::now();
+        loop {
+            let acquired: Result<i64, _> = async {
+                redis::default_connection()?
+                    .eval(
+                        "local count = tonumber(redis.call('get', KEYS[1]) or '0') \
+                         if count < tonumber(ARGV[1]) then \
+                           redis.call('set', KEYS[1], count + 1, 'EX', ARGV[2]) return 1 \
+                         end return 0",
+                    )
+                    .key(SLOT_COUNT_KEY)
+                    .arg(self.throttle.max_concurrent)
+                    .arg(SLOT_TTL_SECONDS)
+                    .await
+            }
+            .await;
+
+            match acquired {
+                Ok(1) => return true,
+                Ok(_) => {}
+                Err(error) => {
+                    let error: laravel::Error = error;
+                    tracing::warn!("provider request slot unavailable: {error}");
+                    return false;
+                }
+            }
+            if started.elapsed() >= Duration::from_secs(60) {
+                tracing::warn!("Provider request slot acquisition timed out after 60s. Proceeding anyway.");
+                return false;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
+    async fn release_slot(&self) {
+        let released: laravel::Result<i64> = async {
+            redis::default_connection()?
+                .eval(
+                    "local count = tonumber(redis.call('get', KEYS[1]) or '0') - 1 \
+                     if count < 0 then count = 0 end \
+                     redis.call('set', KEYS[1], count, 'EX', ARGV[1]) return count",
+                )
+                .key(SLOT_COUNT_KEY)
+                .arg(SLOT_TTL_SECONDS)
+                .await
+        }
+        .await;
+        if let Err(error) = released {
+            tracing::warn!("failed to release provider request slot: {error}");
+        }
+    }
+}
+
+/// `->throw()`: Laravel's `RequestException` for a response outside 2xx.
+fn ensure_successful(response: Response) -> Result<Response, RequestFailed> {
+    let status = response.status().as_u16();
+    if (200..300).contains(&status) {
+        Ok(response)
+    } else {
+        Err(status_failed(status, response.bytes()))
+    }
+}
+
+/// `RequestException::prepareMessage()` with Guzzle's 120-byte `bodySummary()`.
+fn status_failed(status: u16, body: &[u8]) -> RequestFailed {
+    let mut message = format!("HTTP request returned status code {status}");
+    if let Some(summary) = body_summary(body, 120) {
+        message.push_str(&format!(":\n{summary}\n"));
+    }
+    RequestFailed {
+        message,
+        status: Some(status),
+    }
+}
+
+/// Guzzle's `Message::bodySummary()`: the first bytes when they're printable UTF-8.
+fn body_summary(body: &[u8], truncate_at: usize) -> Option<String> {
+    if body.is_empty() {
+        return None;
+    }
+    let summary = std::str::from_utf8(&body[..body.len().min(truncate_at)]).ok()?;
+    let printable = summary
+        .chars()
+        .all(|character| matches!(character, '\n' | '\r' | '\t') || !character.is_control());
+    if !printable {
+        return None;
+    }
+    let mut summary = summary.to_string();
+    if body.len() > truncate_at {
+        summary.push_str(" (truncated...)");
+    }
+    Some(summary)
+}
+
+fn connection_failed(error: Error) -> RequestFailed {
+    match error {
+        Error::Status(response) => status_failed(response.status().as_u16(), response.bytes()),
+        error => RequestFailed {
+            message: error.to_string(),
+            status: None,
+        },
+    }
+}
+
+fn io_failed(error: std::io::Error) -> RequestFailed {
+    RequestFailed {
+        message: error.to_string(),
+        status: None,
+    }
+}
+
+/// `$response->json()`: the decoded body, or `null` when it isn't JSON.
+pub fn json(response: &Response) -> Value {
+    serde_json::from_slice(response.bytes()).unwrap_or(Value::Null)
+}
+
+/// Calls `on_item` for each element of a JSON file's top-level array (or each value of a
+/// top-level object), as json-machine's `Items::fromFile()` iterates, without loading the
+/// whole document. The callback's error stops the iteration and is returned.
+pub fn for_each_item(path: &Path, mut on_item: impl FnMut(Value) -> Result<(), String>) -> Result<(), String> {
+    use serde::de::{DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
+
+    struct Items<'a, F>(&'a mut F, &'a mut Option<String>);
+
+    impl<'de, F: FnMut(Value) -> Result<(), String>> Visitor<'de> for Items<'_, F> {
+        type Value = ();
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("a JSON array or object")
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
+            while let Some(item) = seq.next_element::<Value>()? {
+                if let Err(error) = (self.0)(item) {
+                    *self.1 = Some(error);
+                    return Err(serde::de::Error::custom("stopped"));
+                }
+            }
+            Ok(())
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+            while let Some((_, item)) = map.next_entry::<serde::de::IgnoredAny, Value>()? {
+                if let Err(error) = (self.0)(item) {
+                    *self.1 = Some(error);
+                    return Err(serde::de::Error::custom("stopped"));
+                }
+            }
+            Ok(())
+        }
+    }
+
+    impl<'de, F: FnMut(Value) -> Result<(), String>> DeserializeSeed<'de> for Items<'_, F> {
+        type Value = ();
+
+        fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
+            deserializer.deserialize_any(self)
+        }
+    }
+
+    let file = std::fs::File::open(path).map_err(|error| error.to_string())?;
+    let mut deserializer = serde_json::Deserializer::from_reader(std::io::BufReader::with_capacity(1 << 20, file));
+    let mut stopped = None;
+    let result = Items(&mut on_item, &mut stopped).deserialize(&mut deserializer);
+    if let Some(error) = stopped {
+        return Err(error);
+    }
+    result.map_err(|error| format!("Syntax error: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn summarizes_bodies_like_guzzle() {
+        assert_eq!(body_summary(b"", 120), None);
+        assert_eq!(body_summary(b"Forbidden", 120).as_deref(), Some("Forbidden"));
+        assert_eq!(body_summary(&[0xff, 0xfe], 120), None);
+        assert_eq!(body_summary(b"\x01bin", 120), None);
+        assert_eq!(
+            body_summary("x".repeat(130).as_bytes(), 120).unwrap(),
+            format!("{} (truncated...)", "x".repeat(120))
+        );
+    }
+
+    #[test]
+    fn iterates_arrays_and_objects() {
+        let dir = std::env::temp_dir().join(format!("m3ue-items-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("items.json");
+
+        std::fs::write(&path, r#"[{"a":1},{"a":2}]"#).unwrap();
+        let mut seen = Vec::new();
+        for_each_item(&path, |item| {
+            seen.push(item["a"].clone());
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(seen, vec![Value::from(1), Value::from(2)]);
+
+        std::fs::write(&path, r#"{"x":{"a":3}}"#).unwrap();
+        let mut count = 0;
+        for_each_item(&path, |_| {
+            count += 1;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(count, 1);
+
+        std::fs::write(&path, r#"[1,2,3]"#).unwrap();
+        let stopped = for_each_item(&path, |_| Err("boom".into()));
+        assert_eq!(stopped, Err("boom".into()));
+
+        std::fs::write(&path, "not json").unwrap();
+        assert!(for_each_item(&path, |_| Ok(())).is_err());
+    }
+}

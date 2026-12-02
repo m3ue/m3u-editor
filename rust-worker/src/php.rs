@@ -197,9 +197,213 @@ impl<V: Serialize> Array<V> {
     }
 }
 
+/// PHP's `(string)` of a float: `%.14G` (the `precision` ini), with `.0` added to a
+/// one-digit scientific mantissa (`1.0E+15`) and `-0` kept.
+pub fn float_to_string(value: f64) -> String {
+    if value.is_nan() {
+        return "NAN".into();
+    }
+    if value.is_infinite() {
+        return if value > 0.0 { "INF".into() } else { "-INF".into() };
+    }
+    if value == 0.0 {
+        return if value.is_sign_negative() {
+            "-0".into()
+        } else {
+            "0".into()
+        };
+    }
+
+    // 14 significant digits, then the exponent of the rounded value
+    let scientific = format!("{value:.13e}");
+    let (mantissa, exponent) = scientific.split_once('e').unwrap_or((&scientific, "0"));
+    let exponent: i32 = exponent.parse().unwrap_or(0);
+    let negative = mantissa.starts_with('-');
+    let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
+    let digits = digits.trim_end_matches('0');
+    let digits = if digits.is_empty() { "0" } else { digits };
+    let sign = if negative { "-" } else { "" };
+
+    if !(-4..14).contains(&exponent) {
+        let (first, rest) = digits.split_at(1);
+        let rest = if rest.is_empty() { "0" } else { rest };
+        let exponent_sign = if exponent < 0 { '-' } else { '+' };
+        return format!("{sign}{first}.{rest}E{exponent_sign}{}", exponent.abs());
+    }
+
+    if exponent < 0 {
+        let zeros = "0".repeat((-exponent - 1) as usize);
+        return format!("{sign}0.{zeros}{digits}");
+    }
+    let integer_len = exponent as usize + 1;
+    if digits.len() <= integer_len {
+        format!("{sign}{digits}{}", "0".repeat(integer_len - digits.len()))
+    } else {
+        format!("{sign}{}.{}", &digits[..integer_len], &digits[integer_len..])
+    }
+}
+
+/// PHP's `(string)` of a decoded JSON value: `null` and `false` are `""`, `true` is `"1"`,
+/// and arrays/objects are `"Array"` (PHP warns, but the value is what gets written).
+pub fn to_string(value: &serde_json::Value) -> String {
+    use serde_json::Value;
+    match value {
+        Value::Null | Value::Bool(false) => String::new(),
+        Value::Bool(true) => "1".into(),
+        Value::Number(number) => match (number.as_i64(), number.as_u64()) {
+            (Some(int), _) => int.to_string(),
+            (None, Some(uint)) => float_to_string(uint as f64),
+            _ => float_to_string(number.as_f64().unwrap_or(0.0)),
+        },
+        Value::String(string) => string.clone(),
+        Value::Array(_) | Value::Object(_) => "Array".into(),
+    }
+}
+
+/// A string PHP 8 treats as numeric (leading/trailing whitespace allowed), as a number.
+pub fn numeric(value: &str) -> Option<f64> {
+    let trimmed = value.trim_matches([' ', '\t', '\n', '\r', '\x0B', '\x0C']);
+    let body = trimmed.strip_prefix(['+', '-']).unwrap_or(trimmed);
+    let (mantissa, exponent) = match body.find(['e', 'E']) {
+        Some(at) => (&body[..at], Some(&body[at + 1..])),
+        None => (body, None),
+    };
+    let (integer, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let digits_ok = |part: &str| part.bytes().all(|byte| byte.is_ascii_digit());
+    if (integer.is_empty() && fraction.is_empty()) || !digits_ok(integer) || !digits_ok(fraction) {
+        return None;
+    }
+    if mantissa.ends_with('.') && integer.is_empty() {
+        return None;
+    }
+    if let Some(exponent) = exponent {
+        let exponent = exponent.strip_prefix(['+', '-']).unwrap_or(exponent);
+        if exponent.is_empty() || !digits_ok(exponent) {
+            return None;
+        }
+    }
+    trimmed.parse::<f64>().ok()
+}
+
+/// PHP 8's loose `==` between two decoded JSON values (as `Collection::firstWhere()` and
+/// `in_array()` compare them).
+pub fn loose_eq(left: &serde_json::Value, right: &serde_json::Value) -> bool {
+    use serde_json::Value;
+
+    let truthy = |value: &Value| match value {
+        Value::Null => false,
+        Value::Bool(bool) => *bool,
+        Value::Number(number) => number.as_f64().is_some_and(|float| float != 0.0),
+        Value::String(string) => !falsy(string),
+        Value::Array(items) => !items.is_empty(),
+        Value::Object(_) => true,
+    };
+    let number = |value: &Value| value.as_f64();
+
+    match (left, right) {
+        (Value::Bool(_), _) | (_, Value::Bool(_)) => truthy(left) == truthy(right),
+        (Value::Null, Value::Null) => true,
+        (Value::Null, Value::String(string)) | (Value::String(string), Value::Null) => string.is_empty(),
+        (Value::Null, other) | (other, Value::Null) => !truthy(other),
+        (Value::Number(_), Value::Number(_)) => number(left) == number(right),
+        (Value::Number(int), Value::String(string)) | (Value::String(string), Value::Number(int)) => {
+            match numeric(string) {
+                Some(float) => int.as_f64() == Some(float),
+                None => to_string(&Value::Number(int.clone())) == *string,
+            }
+        }
+        (Value::String(a), Value::String(b)) => match (numeric(a), numeric(b)) {
+            (Some(x), Some(y)) => x == y,
+            _ => a == b,
+        },
+        (Value::Array(a), Value::Array(b)) => a.len() == b.len() && a.iter().zip(b).all(|(x, y)| loose_eq(x, y)),
+        _ => false,
+    }
+}
+
+/// Laravel's `filled()` for a decoded JSON value: not null, and not a blank string or empty array.
+pub fn filled(value: &serde_json::Value) -> bool {
+    use serde_json::Value;
+    match value {
+        Value::Null => false,
+        Value::String(string) => !string.trim().is_empty(),
+        Value::Array(items) => !items.is_empty(),
+        Value::Object(map) => !map.is_empty(),
+        _ => true,
+    }
+}
+
+/// `str_ireplace($find, $replace, $subject)`: ASCII-only case folding, left to right.
+pub fn str_ireplace(find: &str, replace: &str, subject: &str) -> String {
+    if find.is_empty() {
+        return subject.to_string();
+    }
+    let haystack = subject.to_ascii_lowercase();
+    let needle = find.to_ascii_lowercase();
+    let mut result = String::with_capacity(subject.len());
+    let mut last = 0;
+    for (at, _) in haystack.match_indices(&needle) {
+        result.push_str(&subject[last..at]);
+        result.push_str(replace);
+        last = at + find.len();
+    }
+    result.push_str(&subject[last..]);
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn converts_floats_like_php_strings() {
+        // PHP 8.4: (string) $float with precision=14
+        for (value, expected) in [
+            (0.1 + 0.2, "0.3"),
+            (1e15, "1.0E+15"),
+            (1e14, "1.0E+14"),
+            (12345678901234.0, "12345678901234"),
+            (7.0, "7"),
+            (1e-5, "1.0E-5"),
+            (0.0001, "0.0001"),
+            (-0.0, "-0"),
+            (123456789012345678.0, "1.2345678901235E+17"),
+            (1.5e300, "1.5E+300"),
+            (7.25, "7.25"),
+            (-3.5, "-3.5"),
+            (3.3333333333333335, "3.3333333333333"),
+        ] {
+            assert_eq!(float_to_string(value), expected, "{value:?}");
+        }
+    }
+
+    #[test]
+    fn compares_loosely_like_php() {
+        use serde_json::json;
+        for (left, right, expected) in [
+            (json!("5"), json!(5), true),
+            (json!("05"), json!("5"), true),
+            (json!("5 "), json!(5), true),
+            (json!("abc"), json!(0), false),
+            (json!(null), json!(""), true),
+            (json!(null), json!("0"), false),
+            (json!(null), json!(0), true),
+            (json!("1e1"), json!("10"), true),
+            (json!("x"), json!("X"), false),
+            (json!(true), json!("a"), true),
+        ] {
+            assert_eq!(loose_eq(&left, &right), expected, "{left} == {right}");
+        }
+    }
+
+    #[test]
+    fn replaces_case_insensitively_like_php() {
+        assert_eq!(
+            str_ireplace("HTTP://", "https://", "http://a/HTTP://b"),
+            "https://a/https://b"
+        );
+        assert_eq!(str_ireplace("É", "x", "éÉ"), "éx");
+    }
 
     #[test]
     fn casts_strings_like_php_int() {
