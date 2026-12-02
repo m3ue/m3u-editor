@@ -1,6 +1,7 @@
 mod app;
 mod config;
 mod console;
+pub mod dvr_programmes;
 pub mod epg_cache;
 pub mod epg_import;
 pub mod jobs;

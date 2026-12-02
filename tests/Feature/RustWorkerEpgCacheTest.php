@@ -10,6 +10,7 @@ use App\Enums\Status;
 use App\Jobs\GenerateEpgCache;
 use App\Jobs\RustWorker\EpgCacheGenerated;
 use App\Jobs\RustWorker\EpgCacheGenerationFailed;
+use App\Jobs\RustWorker\EpgDvrProgrammesPopulated;
 use App\Models\Epg;
 use App\Models\User;
 use App\Services\EpgCacheService;
@@ -147,5 +148,56 @@ it('fails the cache like the PHP build when the worker reports a failure', funct
         ->and($epg->is_cached)->toBeFalse()
         ->and($epg->cache_progress)->toEqual(100)
         ->and($epg->processing_phase)->toBeNull();
+    Notification::assertSentTo($epg->user, DatabaseNotification::class);
+});
+
+it('sends the DVR programmes to the worker after finishing the cache metadata', function () {
+    Storage::disk('local')->put("{$this->cacheDir}/programmes.sqlite", 'store');
+    $this->epg->updateQuietly(['status' => Status::Processing, 'processing_phase' => 'cache', 'is_cached' => false]);
+    $context = ['has_dvr' => true, 'notify' => true, 'started_at' => microtime(true) - 3];
+    $this->mock(RustWorker::class, function ($mock) use ($context) {
+        $mock->shouldReceive('isEnabled')->andReturnTrue();
+        $mock->shouldReceive('populateDvrProgrammes')->once()->withArgs(
+            fn (Epg $epg, string $store, int $total, array $passed) => $epg->is($this->epg)
+                && $store === Storage::disk('local')->path("{$this->cacheDir}/programmes.sqlite")
+                && $total === 12
+                && $passed === $context
+        )->andReturn('job-id');
+    });
+    $job = Mockery::mock(QueueJob::class);
+    $job->shouldReceive('delete')->once();
+
+    (new EpgCacheGenerated)->handle($job, [
+        'epg_id' => $this->epg->id,
+        'stats' => ['channels' => 1, 'programmes' => 12, 'date_count' => 1, 'date_range' => ['min_date' => null, 'max_date' => null], 'duplicates_removed' => 0],
+        'context' => $context,
+    ]);
+
+    // Like cacheEpgData() between its parse and the DVR population
+    $epg = $this->epg->fresh();
+    expect($epg->is_cached)->toBeTrue()
+        ->and($epg->cache_progress)->toEqual(60)
+        ->and($epg->status)->toBe(Status::Processing)
+        ->and(Storage::disk('local')->exists("{$this->cacheDir}/metadata.json"))->toBeTrue();
+    Notification::assertNothingSent();
+});
+
+it('completes the cache once the worker has populated the DVR programmes', function () {
+    $this->epg->updateQuietly(['status' => Status::Processing, 'processing_phase' => 'cache', 'is_cached' => true, 'cache_progress' => 99]);
+    $job = Mockery::mock(QueueJob::class);
+    $job->shouldReceive('delete')->once();
+
+    (new EpgDvrProgrammesPopulated)->handle($job, [
+        'epg_id' => $this->epg->id,
+        'inserted' => 10,
+        'skipped' => 2,
+        'context' => ['has_dvr' => true, 'notify' => true, 'started_at' => microtime(true) - 5],
+    ]);
+
+    $epg = $this->epg->fresh();
+    expect($epg->status)->toBe(Status::Completed)
+        ->and($epg->cache_progress)->toEqual(100)
+        ->and($epg->processing_phase)->toBeNull()
+        ->and($epg->cache_time)->toBeGreaterThanOrEqual(5);
     Notification::assertSentTo($epg->user, DatabaseNotification::class);
 });

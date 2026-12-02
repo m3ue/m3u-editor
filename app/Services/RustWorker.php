@@ -74,6 +74,24 @@ class RustWorker
     }
 
     /**
+     * Queue the Rust DVR epg_programmes population in place of EpgCacheService::writeDvrProgrammes(),
+     * reading the EPG's freshly built programme store. App\Jobs\RustWorker\EpgDvrProgrammesPopulated
+     * (or EpgCacheGenerationFailed) gets $context back and finishes the cache.
+     *
+     * @param  array{has_dvr: bool, notify: bool, started_at: float}  $context
+     */
+    public function populateDvrProgrammes(Epg $epg, string $storePath, int $estimatedTotal, array $context): string
+    {
+        return $this->push('epg.populate-dvr', [
+            'epg_id' => $epg->id,
+            'store' => $storePath,
+            'timezone' => date_default_timezone_get(),
+            'estimated_total' => $estimatedTotal,
+            'context' => $context,
+        ]);
+    }
+
+    /**
      * Push a job onto the Rust worker's queue (Laravel for Rust queue payload version 1).
      *
      * @param  array<string, mixed>  $data  the Rust job struct's fields

@@ -255,8 +255,10 @@ class EpgCacheService
      * (App\Jobs\RustWorker\EpgCacheGenerated), which does the parse itself.
      *
      * @param  array{channels: int, programmes: int, date_range: array{min_date: ?string, max_date: ?string}}  $stats
+     * @param  bool  $populateDvr  false when the Rust worker populates the DVR rows instead
+     *                             (App\Jobs\RustWorker\EpgDvrProgrammesPopulated then calls finishDvrPopulation())
      */
-    public function finishCacheBuild(Epg $epg, array $stats, bool $hasDvr): void
+    public function finishCacheBuild(Epg $epg, array $stats, bool $hasDvr, bool $populateDvr = true): void
     {
         // Drop any read handle memoized before this rebuild so the freshly
         // swapped-in SQLite store (not the pre-rebuild file, or a cached
@@ -292,10 +294,25 @@ class EpgCacheService
         Log::debug('EPG cache generated successfully', $metadata);
 
         // Populate epg_programmes DB table for DVR-enabled playlists
-        if ($hasDvr) {
+        if ($hasDvr && $populateDvr) {
             $this->writeDvrProgrammes($epg, trackProgress: true, estimatedTotal: $stats['programmes']);
-            $epg->update(['cache_progress' => 100]);
+            $this->finishDvrPopulation($epg);
+
+            return;
         }
+
+        // Release the read handle opened while populating DVR so a long-lived
+        // service instance (a command caching several EPGs) does not hold one
+        // open PDO connection per EPG for the rest of its life.
+        $this->forgetProgrammeStore($epg);
+    }
+
+    /**
+     * Completes the cache progress once the DVR epg_programmes rows are written.
+     */
+    public function finishDvrPopulation(Epg $epg): void
+    {
+        $epg->update(['cache_progress' => 100]);
 
         // Release the read handle opened while populating DVR so a long-lived
         // service instance (a command caching several EPGs) does not hold one

@@ -2372,10 +2372,12 @@ dependencies = [
  "md-5",
  "mimalloc",
  "quick-xml",
+ "regex",
  "rusqlite",
  "serde",
  "serde_json",
  "sha2",
+ "tokio",
  "tracing",
 ]
 

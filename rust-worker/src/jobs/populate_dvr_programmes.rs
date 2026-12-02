@@ -1,0 +1,211 @@
+use std::path::PathBuf;
+
+use laravel::model::{row, update};
+use laravel::queue::{Queueable, job};
+use laravel::task;
+use laravel::time::Timestamp;
+use laravel::time::civil::DateTime;
+use laravel::time::tz::TimeZone;
+use serde_json::{Value, json};
+use tokio::sync::mpsc;
+
+use crate::dvr_programmes::{self, DvrRow};
+use crate::models::{Epg, EpgProgramme};
+use crate::{php_queue, php_time};
+
+/// Rows per insert, as `bufferDvrProgramme()` flushes them: a failed insert skips its batch.
+const BATCH_SIZE: usize = 500;
+
+/// `EpgCacheService::DVR_PROGRESS_START`: the DVR phase reports 60-99%.
+const PROGRESS_START: f64 = 60.0;
+
+/// Queued by the editor's `EpgCacheGenerated` handler when the EPG feeds a DVR-enabled
+/// playlist, in place of `writeDvrProgrammes()`. The editor then finishes the cache.
+#[derive(Queueable)]
+pub struct PopulateDvrProgrammes {
+    pub epg_id: i64,
+    /// The EPG's `programmes.sqlite`.
+    pub store: PathBuf,
+    /// The editor's `date_default_timezone_get()`.
+    pub timezone: String,
+    /// The cached programme count, the progress denominator.
+    pub estimated_total: i64,
+    /// Opaque state the editor needs back.
+    #[serde(default)]
+    pub context: Value,
+}
+
+struct Batch {
+    rows: Vec<DvrRow>,
+    processed: i64,
+    skipped: i64,
+}
+
+#[job(name = "epg.populate-dvr", timeout = 120.minutes(), tries = 1)]
+impl PopulateDvrProgrammes {
+    async fn handle(self) -> laravel::Result<()> {
+        let timezone = php_time::timezone(Some(&self.timezone));
+        let (inserted, skipped) = self.populate(&timezone).await?;
+
+        tracing::info!(
+            epg_id = self.epg_id,
+            inserted,
+            skipped,
+            "EPG programmes populated for DVR"
+        );
+
+        php_queue::push(
+            "import",
+            "App\\Jobs\\RustWorker\\EpgDvrProgrammesPopulated@handle",
+            json!({ "epg_id": self.epg_id, "inserted": inserted, "skipped": skipped, "context": self.context }),
+        )
+        .await
+    }
+
+    /// Fails the cache, as an exception from `writeDvrProgrammes()` fails `cacheEpgData()`.
+    async fn failed(self, error: &laravel::Error) -> laravel::Result<()> {
+        php_queue::push(
+            "import",
+            "App\\Jobs\\RustWorker\\EpgCacheGenerationFailed@handle",
+            json!({ "epg_id": self.epg_id, "error": error.to_string(), "context": self.context }),
+        )
+        .await
+    }
+}
+
+impl PopulateDvrProgrammes {
+    async fn populate(&self, timezone: &TimeZone) -> laravel::Result<(i64, i64)> {
+        // A clean refresh: this EPG's rows are rebuilt from the store
+        let started = std::time::Instant::now();
+        let deleted = EpgProgramme::query()
+            .filter(EpgProgramme::epg_id.eq(self.epg_id))
+            .delete()
+            .await?;
+        tracing::debug!(
+            epg_id = self.epg_id,
+            deleted,
+            "cleared DVR programmes in {:.2?}",
+            started.elapsed()
+        );
+
+        let (from, to) = dvr_programmes::window(Timestamp::now(), timezone);
+        let (sender, mut receiver) = mpsc::channel::<Batch>(4);
+        let reader = {
+            let (store, timezone) = (self.store.clone(), timezone.clone());
+            task::spawn_blocking(move || {
+                let mut batch = Batch {
+                    rows: Vec::with_capacity(BATCH_SIZE),
+                    processed: 0,
+                    skipped: 0,
+                };
+                dvr_programmes::read(&store, (&from, &to), &timezone, |row| {
+                    batch.processed += 1;
+                    match row {
+                        Some(row) => batch.rows.push(row),
+                        None => batch.skipped += 1,
+                    }
+                    if batch.rows.len() < BATCH_SIZE {
+                        return true;
+                    }
+                    let full = std::mem::replace(
+                        &mut batch,
+                        Batch {
+                            rows: Vec::with_capacity(BATCH_SIZE),
+                            processed: 0,
+                            skipped: 0,
+                        },
+                    );
+                    sender.blocking_send(full).is_ok()
+                })
+                .map_err(|error| laravel::Error::msg(error.to_string()))?;
+                let _ = sender.blocking_send(batch);
+                Ok::<_, laravel::Error>(())
+            })
+        };
+
+        let write = async {
+            let (mut inserted, mut skipped, mut processed, mut last_progress) = (0i64, 0i64, 0i64, 0i64);
+            while let Some(batch) = receiver.recv().await {
+                processed += batch.processed;
+                skipped += batch.skipped;
+                if batch.rows.is_empty() {
+                    continue;
+                }
+
+                let count = batch.rows.len() as i64;
+                match self.insert(batch.rows, timezone).await {
+                    Ok(()) => inserted += count,
+                    Err(error) => {
+                        tracing::error!("DVR programme batch insert failed (EPG {}): {error}", self.epg_id);
+                        skipped += count;
+                    }
+                }
+
+                if self.estimated_total > 0 && processed - last_progress >= 5000 {
+                    last_progress = processed;
+                    let progress = (PROGRESS_START
+                        + (processed as f64 / self.estimated_total as f64 * (99.0 - PROGRESS_START)).round())
+                    .min(99.0);
+                    let epg = Epg::query().filter(Epg::id.eq(self.epg_id));
+                    update!(epg {
+                        cache_progress: progress,
+                        updated_at: Some(php_time::now(timezone)),
+                    })
+                    .await?;
+                }
+            }
+            Ok::<_, laravel::Error>((inserted, skipped))
+        };
+
+        let started = std::time::Instant::now();
+        let (read, written) = task::join!(reader, write);
+        read??;
+        tracing::debug!(
+            epg_id = self.epg_id,
+            "wrote DVR programmes in {:.2?}",
+            started.elapsed()
+        );
+        written
+    }
+
+    async fn insert(&self, rows: Vec<DvrRow>, timezone: &TimeZone) -> laravel::Result<()> {
+        let now = Timestamp::from_second(php_time::now(timezone).as_second())?;
+        let rows = rows.into_iter().map(|row| {
+            row!(EpgProgramme {
+                epg_id: self.epg_id,
+                epg_channel_id: row.epg_channel_id,
+                title: row.title,
+                subtitle: row.subtitle,
+                description: row.description,
+                category: row.category,
+                start_time: stored_time(&row.start_time),
+                end_time: Some(stored_time(&row.end_time)),
+                episode_num: row.episode_num,
+                season: row.season.map(|season| season as i16),
+                episode: row.episode.map(|episode| episode as i16),
+                is_new: row.is_new,
+                previously_shown: row.previously_shown,
+                premiere: row.premiere,
+                icon: row.icon,
+                rating: row.rating,
+                created_at: Some(now),
+                updated_at: Some(now),
+            })
+        });
+
+        EpgProgramme::insert(rows).await?;
+        Ok(())
+    }
+}
+
+/// A `Y-m-d H:i:s` wall-clock time as the instant whose UTC reading it is, so it lands in the
+/// `timestamp without time zone` column unchanged.
+fn stored_time(wall_clock: &str) -> Timestamp {
+    wall_clock
+        .replacen(' ', "T", 1)
+        .parse::<DateTime>()
+        .ok()
+        .and_then(|local| local.to_zoned_datetime(TimeZone::UTC).ok())
+        .map(|utc| utc.timestamp())
+        .unwrap_or_default()
+}
