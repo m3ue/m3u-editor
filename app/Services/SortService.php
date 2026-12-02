@@ -254,7 +254,7 @@ class SortService
             CAST(year AS TEXT),
             ''
         )";
-        $ids = $record->channels()->orderByRaw("{$expression} {$direction}")->orderBy('id', $direction)->pluck('id')->all();
+        $ids = $record->channels()->orderByRaw("{$expression} {$direction}")->orderBy('id', strtolower($direction))->pluck('id')->all();
         if (empty($ids)) {
             return;
         }
@@ -301,7 +301,7 @@ class SortService
         }
 
         // Fallback: CASE update
-        $ids = $record->series()->orderByRaw("{$expression} {$direction}")->orderBy('id', $direction)->pluck('id')->all();
+        $ids = $record->series()->orderByRaw("{$expression} {$direction}")->orderBy('id', strtolower($direction))->pluck('id')->all();
         if (empty($ids)) {
             return;
         }
@@ -381,7 +381,7 @@ class SortService
         )";
         $ids = Channel::where('playlist_id', $playlist->id)
             ->where('is_vod', true)
-            ->orderByRaw("{$expression} {$direction}")->orderBy('id', $direction)
+            ->orderByRaw("{$expression} {$direction}")->orderBy('id', strtolower($direction))
             ->pluck('id')
             ->map(fn ($id) => (int) $id)
             ->all();
@@ -432,7 +432,7 @@ class SortService
 
         // Fallback: ORDER BY SELECT then CASE update
         $ids = Series::where('playlist_id', $playlist->id)
-            ->orderByRaw("{$expression} {$direction}")->orderBy('id', $direction)
+            ->orderByRaw("{$expression} {$direction}")->orderBy('id', strtolower($direction))
             ->pluck('id')
             ->map(fn ($id) => (int) $id)
             ->all();
