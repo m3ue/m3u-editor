@@ -223,3 +223,30 @@ it('rejects invalid column for custom playlist sort', function () {
 
     $this->service->bulkSortAlphaCustomPlaylistChannels($customPlaylist, $channels, 'ASC', 'created_at');
 })->throws(InvalidArgumentException::class, 'Invalid sort column provided.');
+
+it('orders channels with the same title by id, in the sort direction', function () {
+    $first = Channel::factory()->for($this->user)->for($this->playlist)->for($this->group)->create(['title' => 'Same', 'sort' => 9]);
+    $second = Channel::factory()->for($this->user)->for($this->playlist)->for($this->group)->create(['title' => 'Same', 'sort' => 8]);
+    $third = Channel::factory()->for($this->user)->for($this->playlist)->for($this->group)->create(['title' => 'Same', 'sort' => 7]);
+    $other = Channel::factory()->for($this->user)->for($this->playlist)->for($this->group)->create(['title' => 'Alpha', 'sort' => 6]);
+
+    $this->service->bulkSortGroupChannels($this->group, 'ASC', 'title');
+    expect($this->group->channels()->orderBy('sort')->pluck('id')->all())
+        ->toBe([$other->id, $first->id, $second->id, $third->id]);
+
+    $this->service->bulkSortGroupChannels($this->group, 'DESC', 'title');
+    expect($this->group->channels()->orderBy('sort')->pluck('id')->all())
+        ->toBe([$third->id, $second->id, $first->id, $other->id]);
+});
+
+it('orders VOD channels with the same release date by id', function () {
+    $vod = Group::factory()->for($this->playlist)->for($this->user)->create(['type' => 'vod']);
+    $first = Channel::factory()->for($this->user)->for($this->playlist)->for($vod)->create(['is_vod' => true, 'year' => 2020, 'sort' => 3]);
+    $second = Channel::factory()->for($this->user)->for($this->playlist)->for($vod)->create(['is_vod' => true, 'year' => 2020, 'sort' => 2]);
+    $newer = Channel::factory()->for($this->user)->for($this->playlist)->for($vod)->create(['is_vod' => true, 'year' => 2024, 'sort' => 1]);
+
+    $this->service->bulkSortGroupChannelsByReleaseDate($vod, 'ASC');
+
+    expect($vod->channels()->orderBy('sort')->pluck('id')->all())
+        ->toBe([$first->id, $second->id, $newer->id]);
+});

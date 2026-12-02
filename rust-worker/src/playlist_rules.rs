@@ -655,11 +655,11 @@ async fn sort_group_channels(pool: &PgPool, group_id: i64, direction: &str, colu
         "channel" => "channel",
         _ => return Err("Invalid sort column provided.".into()),
     };
-    // Sub-channels ("5.1", "5.2") follow their major number
+    // Sub-channels ("5.1", "5.2") follow their major number; the id then breaks any tie
     let tiebreak = if column == "channel" {
-        format!(", COALESCE(channel_minor, 0) {direction}")
+        format!(", COALESCE(channel_minor, 0) {direction}, id {direction}")
     } else {
-        String::new()
+        format!(", id {direction}")
     };
     sqlx::query(sqlx::AssertSqlSafe(format!(
         "UPDATE channels SET sort = t.rn FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY m3u_natural_sort_key(({order_by})::text) {direction}{tiebreak}) AS rn \
@@ -703,7 +703,7 @@ async fn sort_channels_by(
             ChannelScope::Group => "group_id = $1",
         };
         format!(
-            "UPDATE channels SET sort = t.rn FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY {expression} {direction}) AS rn FROM channels WHERE {scope}) t WHERE channels.id = t.id"
+            "UPDATE channels SET sort = t.rn FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY {expression} {direction}, id {direction}) AS rn FROM channels WHERE {scope}) t WHERE channels.id = t.id"
         )
     } else {
         // TMDB's `info->rating`, else the provider's `rating`; unrated channels sink
@@ -738,7 +738,7 @@ async fn sort_series_by(
         "release_date" => {
             let expression = "COALESCE(NULLIF(release_date, ''), '')";
             sqlx::query(sqlx::AssertSqlSafe(format!(
-                "UPDATE series SET sort = t.rn FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY {expression} {direction}) AS rn FROM series WHERE {scope_column} = $1) t WHERE series.id = t.id"
+                "UPDATE series SET sort = t.rn FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY {expression} {direction}, id {direction}) AS rn FROM series WHERE {scope_column} = $1) t WHERE series.id = t.id"
             )))
             .bind(id)
             .execute(pool)

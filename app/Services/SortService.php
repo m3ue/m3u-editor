@@ -103,8 +103,9 @@ class SortService
             default => throw new \InvalidArgumentException('Invalid sort column provided.'),
         };
 
-        // Sub-channels ("5.1", "5.2") follow their major number
-        $tiebreak = $column === 'channel' ? ", COALESCE(channel_minor, 0) {$direction}" : '';
+        // Sub-channels ("5.1", "5.2") follow their major number; the id then breaks any tie,
+        // in the sort's direction as naturalSortIds() does, so equal keys keep a stable order
+        $tiebreak = ($column === 'channel' ? ", COALESCE(channel_minor, 0) {$direction}" : '').", id {$direction}";
 
         // MySQL (8+)
         if ($driver === 'mysql') {
@@ -211,7 +212,7 @@ class SortService
                 CAST(year AS CHAR),
                 ''
             )";
-            DB::statement("UPDATE channels c JOIN (SELECT id, ROW_NUMBER() OVER (ORDER BY {$expression} {$direction}) AS rn FROM channels WHERE group_id = ?) t ON c.id = t.id SET c.sort = t.rn", [$record->id]);
+            DB::statement("UPDATE channels c JOIN (SELECT id, ROW_NUMBER() OVER (ORDER BY {$expression} {$direction}, id {$direction}) AS rn FROM channels WHERE group_id = ?) t ON c.id = t.id SET c.sort = t.rn", [$record->id]);
 
             return;
         }
@@ -225,7 +226,7 @@ class SortService
                 year::text,
                 ''
             )";
-            DB::statement("UPDATE channels SET sort = t.rn FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY {$expression} {$direction}) AS rn FROM channels WHERE group_id = ?) t WHERE channels.id = t.id", [$record->id]);
+            DB::statement("UPDATE channels SET sort = t.rn FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY {$expression} {$direction}, id {$direction}) AS rn FROM channels WHERE group_id = ?) t WHERE channels.id = t.id", [$record->id]);
 
             return;
         }
@@ -239,7 +240,7 @@ class SortService
                 CAST(year AS TEXT),
                 ''
             )";
-            DB::statement("WITH ranked AS (SELECT id, ROW_NUMBER() OVER (ORDER BY {$expression} {$direction}) AS rn FROM channels WHERE group_id = ?) UPDATE channels SET sort = (SELECT rn FROM ranked WHERE ranked.id = channels.id) WHERE group_id = ?", [$record->id, $record->id]);
+            DB::statement("WITH ranked AS (SELECT id, ROW_NUMBER() OVER (ORDER BY {$expression} {$direction}, id {$direction}) AS rn FROM channels WHERE group_id = ?) UPDATE channels SET sort = (SELECT rn FROM ranked WHERE ranked.id = channels.id) WHERE group_id = ?", [$record->id, $record->id]);
 
             return;
         }
@@ -253,7 +254,7 @@ class SortService
             CAST(year AS TEXT),
             ''
         )";
-        $ids = $record->channels()->orderByRaw("{$expression} {$direction}")->pluck('id')->all();
+        $ids = $record->channels()->orderByRaw("{$expression} {$direction}")->orderBy('id', $direction)->pluck('id')->all();
         if (empty($ids)) {
             return;
         }
@@ -282,25 +283,25 @@ class SortService
         $expression = "COALESCE(NULLIF(release_date, ''), '')";
 
         if ($driver === 'mysql' || $driver === 'mariadb') {
-            DB::statement("UPDATE series s JOIN (SELECT id, ROW_NUMBER() OVER (ORDER BY {$expression} {$direction}) AS rn FROM series WHERE category_id = ?) t ON s.id = t.id SET s.sort = t.rn", [$record->id]);
+            DB::statement("UPDATE series s JOIN (SELECT id, ROW_NUMBER() OVER (ORDER BY {$expression} {$direction}, id {$direction}) AS rn FROM series WHERE category_id = ?) t ON s.id = t.id SET s.sort = t.rn", [$record->id]);
 
             return;
         }
 
         if ($this->isPostgres($driver)) {
-            DB::statement("UPDATE series SET sort = t.rn FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY {$expression} {$direction}) AS rn FROM series WHERE category_id = ?) t WHERE series.id = t.id", [$record->id]);
+            DB::statement("UPDATE series SET sort = t.rn FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY {$expression} {$direction}, id {$direction}) AS rn FROM series WHERE category_id = ?) t WHERE series.id = t.id", [$record->id]);
 
             return;
         }
 
         if ($driver === 'sqlite') {
-            DB::statement("WITH ranked AS (SELECT id, ROW_NUMBER() OVER (ORDER BY {$expression} {$direction}) AS rn FROM series WHERE category_id = ?) UPDATE series SET sort = (SELECT rn FROM ranked WHERE ranked.id = series.id) WHERE category_id = ?", [$record->id, $record->id]);
+            DB::statement("WITH ranked AS (SELECT id, ROW_NUMBER() OVER (ORDER BY {$expression} {$direction}, id {$direction}) AS rn FROM series WHERE category_id = ?) UPDATE series SET sort = (SELECT rn FROM ranked WHERE ranked.id = series.id) WHERE category_id = ?", [$record->id, $record->id]);
 
             return;
         }
 
         // Fallback: CASE update
-        $ids = $record->series()->orderByRaw("{$expression} {$direction}")->pluck('id')->all();
+        $ids = $record->series()->orderByRaw("{$expression} {$direction}")->orderBy('id', $direction)->pluck('id')->all();
         if (empty($ids)) {
             return;
         }
@@ -336,7 +337,7 @@ class SortService
                 CAST(year AS CHAR),
                 ''
             )";
-            DB::statement("UPDATE channels c JOIN (SELECT id, ROW_NUMBER() OVER (ORDER BY {$expression} {$direction}) AS rn FROM channels WHERE playlist_id = ? AND is_vod = 1) t ON c.id = t.id SET c.sort = t.rn", [$playlist->id]);
+            DB::statement("UPDATE channels c JOIN (SELECT id, ROW_NUMBER() OVER (ORDER BY {$expression} {$direction}, id {$direction}) AS rn FROM channels WHERE playlist_id = ? AND is_vod = 1) t ON c.id = t.id SET c.sort = t.rn", [$playlist->id]);
 
             return;
         }
@@ -350,7 +351,7 @@ class SortService
                 year::text,
                 ''
             )";
-            DB::statement("UPDATE channels SET sort = t.rn FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY {$expression} {$direction}) AS rn FROM channels WHERE playlist_id = ? AND is_vod = true) t WHERE channels.id = t.id", [$playlist->id]);
+            DB::statement("UPDATE channels SET sort = t.rn FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY {$expression} {$direction}, id {$direction}) AS rn FROM channels WHERE playlist_id = ? AND is_vod = true) t WHERE channels.id = t.id", [$playlist->id]);
 
             return;
         }
@@ -364,7 +365,7 @@ class SortService
                 CAST(year AS TEXT),
                 ''
             )";
-            DB::statement("WITH ranked AS (SELECT id, ROW_NUMBER() OVER (ORDER BY {$expression} {$direction}) AS rn FROM channels WHERE playlist_id = ? AND is_vod = 1) UPDATE channels SET sort = (SELECT rn FROM ranked WHERE ranked.id = channels.id) WHERE playlist_id = ? AND is_vod = 1", [$playlist->id, $playlist->id]);
+            DB::statement("WITH ranked AS (SELECT id, ROW_NUMBER() OVER (ORDER BY {$expression} {$direction}, id {$direction}) AS rn FROM channels WHERE playlist_id = ? AND is_vod = 1) UPDATE channels SET sort = (SELECT rn FROM ranked WHERE ranked.id = channels.id) WHERE playlist_id = ? AND is_vod = 1", [$playlist->id, $playlist->id]);
 
             return;
         }
@@ -380,7 +381,7 @@ class SortService
         )";
         $ids = Channel::where('playlist_id', $playlist->id)
             ->where('is_vod', true)
-            ->orderByRaw("{$expression} {$direction}")
+            ->orderByRaw("{$expression} {$direction}")->orderBy('id', $direction)
             ->pluck('id')
             ->map(fn ($id) => (int) $id)
             ->all();
@@ -412,26 +413,26 @@ class SortService
         $expression = "COALESCE(NULLIF(release_date, ''), '')";
 
         if ($driver === 'mysql' || $driver === 'mariadb') {
-            DB::statement("UPDATE series s JOIN (SELECT id, ROW_NUMBER() OVER (ORDER BY {$expression} {$direction}) AS rn FROM series WHERE playlist_id = ?) t ON s.id = t.id SET s.sort = t.rn", [$playlist->id]);
+            DB::statement("UPDATE series s JOIN (SELECT id, ROW_NUMBER() OVER (ORDER BY {$expression} {$direction}, id {$direction}) AS rn FROM series WHERE playlist_id = ?) t ON s.id = t.id SET s.sort = t.rn", [$playlist->id]);
 
             return;
         }
 
         if ($this->isPostgres($driver)) {
-            DB::statement("UPDATE series SET sort = t.rn FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY {$expression} {$direction}) AS rn FROM series WHERE playlist_id = ?) t WHERE series.id = t.id", [$playlist->id]);
+            DB::statement("UPDATE series SET sort = t.rn FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY {$expression} {$direction}, id {$direction}) AS rn FROM series WHERE playlist_id = ?) t WHERE series.id = t.id", [$playlist->id]);
 
             return;
         }
 
         if ($driver === 'sqlite') {
-            DB::statement("WITH ranked AS (SELECT id, ROW_NUMBER() OVER (ORDER BY {$expression} {$direction}) AS rn FROM series WHERE playlist_id = ?) UPDATE series SET sort = (SELECT rn FROM ranked WHERE ranked.id = series.id) WHERE playlist_id = ?", [$playlist->id, $playlist->id]);
+            DB::statement("WITH ranked AS (SELECT id, ROW_NUMBER() OVER (ORDER BY {$expression} {$direction}, id {$direction}) AS rn FROM series WHERE playlist_id = ?) UPDATE series SET sort = (SELECT rn FROM ranked WHERE ranked.id = series.id) WHERE playlist_id = ?", [$playlist->id, $playlist->id]);
 
             return;
         }
 
         // Fallback: ORDER BY SELECT then CASE update
         $ids = Series::where('playlist_id', $playlist->id)
-            ->orderByRaw("{$expression} {$direction}")
+            ->orderByRaw("{$expression} {$direction}")->orderBy('id', $direction)
             ->pluck('id')
             ->map(fn ($id) => (int) $id)
             ->all();
@@ -912,9 +913,9 @@ class SortService
         };
 
         // Sub-channels follow their major number, taken from the same source as it
-        $tiebreak = $column === 'channel'
+        $tiebreak = ($column === 'channel'
             ? ", COALESCE(CASE WHEN ccp2.channel_number IS NOT NULL THEN ccp2.channel_minor ELSE c.channel_minor END, 0) {$direction}"
-            : '';
+            : '').", ccp2.channel_id {$direction}";
 
         $ids = $channels->pluck('id')->map(fn ($id) => (int) $id)->unique()->values()->all();
         if (empty($ids)) {
