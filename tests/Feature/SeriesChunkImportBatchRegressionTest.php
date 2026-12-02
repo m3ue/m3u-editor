@@ -19,6 +19,7 @@ use App\Models\Playlist;
 use App\Models\Series;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 
 uses(RefreshDatabase::class);
@@ -86,6 +87,24 @@ it('updates last_modified when the provider changes it', function () {
 
     $updated = Series::where('source_series_id', 300)->value('last_modified');
     expect($updated)->not->toBe($original);
+});
+
+it('leaves a series alone when the provider repeats its last_modified', function () {
+    runChunk($this->playlist, 1, 'Thriller', [
+        ['series_id' => 300, 'name' => 'Ticking Clock', 'last_modified' => 1700000000],
+    ]);
+    $writes = [];
+    DB::listen(function ($query) use (&$writes) {
+        if (str_contains($query->sql, '"last_modified" = ?')) {
+            $writes[] = $query->sql;
+        }
+    });
+
+    runChunk($this->playlist, 1, 'Thriller', [
+        ['series_id' => 300, 'name' => 'Ticking Clock', 'last_modified' => 1700000000],
+    ]);
+
+    expect($writes)->toBe([]);
 });
 
 it('imports new series and links them to the correct category', function () {

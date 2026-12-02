@@ -312,10 +312,10 @@ async fn import_category(
         Err(error) => return Err(Failed(format!("Syntax error: {error}"))),
     };
 
-    // source_series_id => (last_modified is set, cover)
-    let mut existing: HashMap<Key, Option<String>> = HashMap::new();
+    // source_series_id => (last_modified as `Y-m-d H:i:s`, cover)
+    let mut existing: HashMap<Key, (Option<String>, Option<String>)> = HashMap::new();
     for row in sqlx::query(
-        "select \"source_series_id\", \"cover\" from \"series\" where \"series\".\"playlist_id\" = $1 \
+        "select \"source_series_id\", to_char(\"last_modified\", 'YYYY-MM-DD HH24:MI:SS') as \"last_modified\", \"cover\" from \"series\" where \"series\".\"playlist_id\" = $1 \
          and \"series\".\"playlist_id\" is not null and \"source_category_id\" = $2::integer",
     )
     .bind(options.playlist_id)
@@ -324,7 +324,10 @@ async fn import_category(
     .await?
     {
         let id: Option<i64> = row.get("source_series_id");
-        existing.insert(id.map_or(Key::Str(String::new()), Key::Int), row.get("cover"));
+        existing.insert(
+            id.map_or(Key::Str(String::new()), Key::Int),
+            (row.get("last_modified"), row.get("cover")),
+        );
     }
 
     let mut buffer: Vec<Vec<Cell>> = Vec::new();
@@ -360,11 +363,11 @@ async fn import_category(
             .and_then(|value| Timestamp::from_second(php_int(value)).ok())
             .map(|timestamp| wall_clock(timestamp, timezone));
 
-        if let Some(stored_cover) = existing.get(&php_key(&series_id)) {
+        if let Some((stored_modified, stored_cover)) = existing.get(&php_key(&series_id)) {
             listed_existing.push(sql::cell(&series_id));
 
-            // The stored value is a Carbon instance by the time PHP compares it with the
-            // provider's string, so a set last_modified is always written back
+            // Only a changed last_modified or a refreshed provider cover is written
+            let last_modified = last_modified.filter(|modified| Some(modified) != stored_modified.as_ref());
             let cover = refreshed_cover(stored_cover.as_deref(), item.get("cover"));
             if last_modified.is_some() || cover.is_some() {
                 sqlx::query(

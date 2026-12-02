@@ -180,7 +180,8 @@ class ProcessM3uImportSeriesChunk implements ShouldQueue
 
                 // Already in DB - only update last_modified and the provider cover if they changed
                 $changes = [];
-                $storedModified = $existingSeriesIds->get($item->series_id);
+                // pluck() casts the stored value to a Carbon instance; compare its string form
+                $storedModified = $existingSeriesIds->get($item->series_id)?->toDateTimeString();
                 if ($lastModified && $lastModified !== $storedModified) {
                     $changes['last_modified'] = $lastModified;
                 }
