@@ -78,3 +78,6 @@ Thumbs.db
 # Build outputs (already built by multi-stage)
 public/build/*
 public/hot
+
+# Rust worker build output (built inside the image)
+rust-worker/target

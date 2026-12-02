@@ -165,6 +165,24 @@ RUN echo "@edge https://dl-cdn.alpinelinux.org/alpine/edge/main" >> /etc/apk/rep
     apk del builddeps ffmpeg-dev && rm -rf /var/cache/apk/* /tmp/*
 
 ########################################
+# Stage 3.6: Rust worker builder - the opt-in Laravel for Rust queue worker (rust-worker/)
+########################################
+FROM rust:1.100-alpine AS rust_worker_builder
+
+RUN apk add --no-cache build-base
+
+WORKDIR /build
+
+COPY rust-worker/Cargo.toml rust-worker/Cargo.lock ./
+COPY rust-worker/src ./src
+
+# A static musl binary, so the runtime stage needs no Rust toolchain or extra libraries
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/build/target \
+    cargo build --release --locked && \
+    cp target/release/m3ue-worker /usr/local/bin/m3ue-worker
+
+########################################
 # Stage 4: Runtime image
 ########################################
 FROM alpine:3.24.2 AS runtime
@@ -339,6 +357,9 @@ RUN if [ -f /opt/m3u-proxy/requirements.txt ]; then \
 COPY --from=comskip_builder /opt/comskip/comskip /usr/local/bin/comskip
 # Copy libargtable2.so* that comskip depends on at runtime (Alpine musl loader)
 COPY --from=comskip_builder /usr/local/lib/libargtable2.so.* /usr/lib/
+
+# Opt-in Rust worker (RUST_WORKER_ENABLED=true), started by docker/8.4/rust-worker.sh
+COPY --from=rust_worker_builder /usr/local/bin/m3ue-worker /usr/local/bin/m3ue-worker
 
 # Copy application code (changes more frequently)
 COPY --chown=${WWWUSER}:${WWWGROUP} . /var/www/html

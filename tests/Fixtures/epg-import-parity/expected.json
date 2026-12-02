@@ -1,0 +1,111 @@
+{
+    "epg_id": 7,
+    "user_id": 3,
+    "programme_count": 3,
+    "channels": [
+        {
+            "source_id": "337cd2904a4a2b9c5ea7f31a66d96205",
+            "channel_id": "dup.test",
+            "name": "Dup Three",
+            "display_name": "Dup Three",
+            "lang": "",
+            "icon": null,
+            "additional_display_names": null
+        },
+        {
+            "source_id": "4a9dd876af204b15b8b0e22739685165",
+            "channel_id": "dup.test",
+            "name": "Dup One",
+            "display_name": "Dup One",
+            "lang": "",
+            "icon": null,
+            "additional_display_names": null
+        },
+        {
+            "source_id": "72186af32653c76b62e357aece379b22",
+            "channel_id": "0",
+            "name": "Zero Real",
+            "display_name": "Zero Real",
+            "lang": "fr",
+            "icon": "",
+            "additional_display_names": null
+        },
+        {
+            "source_id": "88730f33dea1296e09bcd0bf36d409fc",
+            "channel_id": "icons.last",
+            "name": "Two Icons",
+            "display_name": "Two Icons",
+            "lang": "",
+            "icon": "http://img.test/b.png",
+            "additional_display_names": null
+        },
+        {
+            "source_id": "91083011f748f1d2ea0661b9754de5f3",
+            "channel_id": "cdata.test",
+            "name": "Movies <HD> & More",
+            "display_name": "Movies <HD> & More",
+            "lang": "en",
+            "icon": null,
+            "additional_display_names": null
+        },
+        {
+            "source_id": "b5a53fe7d365a8263c8aebea2e379d68",
+            "channel_id": "news.us",
+            "name": "News & Weather",
+            "display_name": "News & Weather",
+            "lang": "en",
+            "icon": "http://img.test/news.png?w=1&h=2",
+            "additional_display_names": [
+                "Noticias",
+                "News HD"
+            ]
+        },
+        {
+            "source_id": "bfee040c14b42dec95f48aa4f9c64ffa",
+            "channel_id": "long.name",
+            "name": "Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name",
+            "display_name": "Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name Long Name",
+            "lang": "",
+            "icon": null,
+            "additional_display_names": null
+        },
+        {
+            "source_id": "c59dddc7c2e74e06160c359fec123084",
+            "channel_id": "padded.id",
+            "name": "Padded Name",
+            "display_name": "Padded Name",
+            "lang": "",
+            "icon": null,
+            "additional_display_names": null
+        },
+        {
+            "source_id": "da53e1c946aa0b8925177b1c1ac24be0",
+            "channel_id": "dup.test",
+            "name": "Dup Two",
+            "display_name": "Dup Two",
+            "lang": "",
+            "icon": "http://img.test/dup.png",
+            "additional_display_names": null
+        },
+        {
+            "source_id": "ecb78eb29c28b0051133deedcd554b37",
+            "channel_id": "unicode.test",
+            "name": "日本テレビ",
+            "display_name": "日本テレビ",
+            "lang": "ja",
+            "icon": null,
+            "additional_display_names": [
+                "NTV"
+            ]
+        },
+        {
+            "source_id": "fc7f05e563255eb0da5fbae24226fbc4",
+            "channel_id": "char.refs",
+            "name": "Café ★ Télé",
+            "display_name": "Café ★ Télé",
+            "lang": "",
+            "icon": null,
+            "additional_display_names": null
+        }
+    ]
+}

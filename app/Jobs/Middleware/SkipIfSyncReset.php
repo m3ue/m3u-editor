@@ -63,11 +63,19 @@ class SkipIfSyncReset
         return $jobs;
     }
 
-    public function handle(object $job, Closure $next): mixed
+    /**
+     * Whether the model's sync was reset after this guard's job was queued.
+     */
+    public function wasReset(): bool
     {
         $resetAt = Cache::get(self::cacheKey($this->modelClass, $this->modelId));
 
-        if (is_numeric($resetAt) && (float) $resetAt > $this->queuedAt) {
+        return is_numeric($resetAt) && (float) $resetAt > $this->queuedAt;
+    }
+
+    public function handle(object $job, Closure $next): mixed
+    {
+        if ($this->wasReset()) {
             Log::info('Skipping sync job: its sync was reset after it was queued', [
                 'job' => $job::class,
                 'model' => class_basename($this->modelClass),

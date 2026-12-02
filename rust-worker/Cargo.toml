@@ -1,0 +1,31 @@
+[package]
+name = "m3ue-worker"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+
+[lib]
+name = "app"
+
+[dependencies]
+flate2 = "1.1.11"
+# Pinned exactly while Laravel for Rust is pre-1.0 (releases may break APIs); upgrade deliberately.
+laravel-rust = { version = "=0.1.4", default-features = false, features = ["database-postgres", "redis"] }
+md-5 = "0.11.0"
+mimalloc = "0.1"
+quick-xml = "0.42.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tracing = "0.1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

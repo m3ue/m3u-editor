@@ -236,6 +236,18 @@ return [
             'database' => env('REDIS_SESSION_DB', '5'),
         ],
 
+        // Rust worker queue (rust-worker/): the default connection's server and database without
+        // the key prefix, since Laravel for Rust's queue keys (queues:{rust}...) are unprefixed
+        'rust-worker' => [
+            'url' => env('REDIS_URL'),
+            'host' => env('REDIS_HOST', '127.0.0.1'),
+            'username' => env('REDIS_USERNAME'),
+            'password' => env('REDIS_PASSWORD'),
+            'port' => env('REDIS_SERVER_PORT', '36790'),
+            'database' => env('REDIS_DB', '0'),
+            'options' => ['prefix' => ''],
+        ],
+
     ],
 
     /*

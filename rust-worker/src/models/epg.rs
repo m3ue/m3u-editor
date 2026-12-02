@@ -1,0 +1,14 @@
+use laravel::model::model;
+use laravel::time::Timestamp;
+
+/// The editor's existing `epgs` table, limited to the columns the import reads or writes.
+#[model]
+pub struct Epg {
+    pub id: i64,
+    pub user_id: i64,
+    pub name: String,
+    pub url: Option<String>,
+    pub channel_count: i32,
+    pub programme_count: i32,
+    pub updated_at: Option<Timestamp>,
+}

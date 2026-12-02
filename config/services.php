@@ -91,6 +91,22 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Rust Worker (opt-in)
+    |--------------------------------------------------------------------------
+    |
+    | Hands supported jobs (currently the EPG channel import) to the Laravel for
+    | Rust worker in rust-worker/, which the Docker image runs when this is on.
+    | Off unless explicitly enabled. PostgreSQL only: other databases keep the
+    | PHP jobs. The queue name must match the worker's RUST_WORKER_QUEUE.
+    |
+    */
+    'rust_worker' => [
+        'enabled' => env('RUST_WORKER_ENABLED', false) === true,
+        'queue' => env('RUST_WORKER_QUEUE', 'rust'),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Watch History Trackers (Trakt, SIMKL, MDBList)
     |--------------------------------------------------------------------------
     |

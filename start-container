@@ -53,6 +53,15 @@ export POSTGRES_LOCAL_ENABLED="false"
 # When enabled, supervisor runs `php artisan network:broadcast` continuously
 export NETWORK_BROADCAST_ENABLED="${NETWORK_BROADCAST_ENABLED:-false}"
 
+# Rust Worker (opt-in)
+# Hands supported jobs (currently the EPG channel import) to the Laravel for Rust
+# worker. Supervisor runs docker/8.4/rust-worker.sh when enabled. PostgreSQL only.
+export RUST_WORKER_ENABLED="${RUST_WORKER_ENABLED:-false}"
+if [ "${RUST_WORKER_ENABLED}" = "true" ] && [ "${DB_CONNECTION}" != "pgsql" ]; then
+    echo "⚠️  RUST_WORKER_ENABLED=true needs PostgreSQL (DB_CONNECTION=pgsql); the Rust worker stays off."
+    export RUST_WORKER_ENABLED="false"
+fi
+
 # M3U Proxy configuration
 # If M3U_PROXY_ENABLED=true, enable embedded proxy
 # If M3U_PROXY_ENABLED=false/unset, disable embedded proxy

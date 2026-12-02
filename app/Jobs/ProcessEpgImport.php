@@ -11,6 +11,7 @@ use App\Jobs\Middleware\SkipIfSyncReset;
 use App\Models\Epg;
 use App\Models\EpgChannel;
 use App\Models\Job;
+use App\Services\RustWorker;
 use App\Services\SchedulesDirectService;
 use App\Traits\ProviderRequestDelay;
 use Carbon\Carbon;
@@ -273,6 +274,19 @@ class ProcessEpgImport implements ShouldQueue
 
             // Update progress
             $epg->update(['progress' => 5]); // set to 5% to start
+
+            // Opt-in: the Rust worker parses and upserts the channels, then queues the same
+            // completion (or failure) handling back onto the import queue
+            $rustWorker = app(RustWorker::class);
+            if ($filePath && $rustWorker->isEnabled()) {
+                $epg->update(['progress' => 10]);
+                $rustWorker->importEpgChannels($epg, $filePath, $downloadPath, $this->queuedAt ?? microtime(true), $start);
+
+                // The worker's completion now owns the download: it becomes the guide file or is dropped
+                $downloadPath = null;
+
+                return;
+            }
 
             // If we have XML data, let's process it
             if ($filePath) {
@@ -560,8 +574,9 @@ class ProcessEpgImport implements ShouldQueue
     /**
      * Mark the import as failed, notify the owner and queue a resync when the EPG allows it.
      * Chunk rows already queued for $batchNo are dropped, since no chain will process them.
+     * Also used by App\Jobs\RustWorker\EpgChannelsImportFailed for the Rust worker's import.
      */
-    private function failImport(string $error, ?string $batchNo = null): void
+    public function failImport(string $error, ?string $batchNo = null): void
     {
         logger()->error("Error processing \"{$this->epg->name}\": {$error}");
 
