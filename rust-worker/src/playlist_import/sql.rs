@@ -64,23 +64,7 @@ pub async fn upsert(
     }
 
     let quote = |name: &str| format!("\"{name}\"");
-    let names: Vec<String> = columns.iter().map(|column| quote(column.name)).collect();
-    let arrays: Vec<String> = (1..=columns.len()).map(|index| format!("${index}::text[]")).collect();
-    let aliases: Vec<String> = (0..columns.len()).map(|index| format!("c{index}")).collect();
-    let selects: Vec<String> = columns
-        .iter()
-        .enumerate()
-        .map(|(index, column)| format!("c{index}::{}", column.cast))
-        .collect();
-
-    let mut sql = format!(
-        "insert into {} ({}) select {} from unnest({}) with ordinality as t({}, ord) order by ord",
-        quote(table),
-        names.join(", "),
-        selects.join(", "),
-        arrays.join(", "),
-        aliases.join(", "),
-    );
+    let mut sql = insert_select(table, columns);
     if !unique_by.is_empty() {
         let conflict: Vec<String> = unique_by.iter().map(|name| quote(name)).collect();
         let updates: Vec<String> = update
@@ -101,4 +85,43 @@ pub async fn upsert(
     }
 
     Ok(query.execute(pool).await?.rows_affected())
+}
+
+/// `Model::insertOrIgnore($rows)` (no timestamps): `on conflict do nothing`, in row order.
+pub async fn insert_or_ignore<'e>(
+    executor: impl sqlx::Executor<'e, Database = Postgres>,
+    table: &str,
+    columns: &[Column],
+    rows: &[Vec<Cell>],
+) -> Result<u64, sqlx::Error> {
+    if rows.is_empty() {
+        return Ok(0);
+    }
+    let mut sql = insert_select(table, columns);
+    sql.push_str(" on conflict do nothing");
+    let mut query = sqlx::query(sqlx::AssertSqlSafe(sql));
+    for index in 0..columns.len() {
+        let values: Vec<Cell> = rows.iter().map(|row| row[index].clone()).collect();
+        query = query.bind(values);
+    }
+    Ok(query.execute(executor).await?.rows_affected())
+}
+
+/// `insert into … select … from unnest(…) with ordinality … order by ord`
+fn insert_select(table: &str, columns: &[Column]) -> String {
+    let names: Vec<String> = columns.iter().map(|column| format!("\"{}\"", column.name)).collect();
+    let arrays: Vec<String> = (1..=columns.len()).map(|index| format!("${index}::text[]")).collect();
+    let aliases: Vec<String> = (0..columns.len()).map(|index| format!("c{index}")).collect();
+    let selects: Vec<String> = columns
+        .iter()
+        .enumerate()
+        .map(|(index, column)| format!("c{index}::{}", column.cast))
+        .collect();
+    format!(
+        "insert into \"{table}\" ({}) select {} from unnest({}) with ordinality as t({}, ord) order by ord",
+        names.join(", "),
+        selects.join(", "),
+        arrays.join(", "),
+        aliases.join(", "),
+    )
 }

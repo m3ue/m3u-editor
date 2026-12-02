@@ -3,8 +3,8 @@ use serde_json::{Value, json};
 
 use crate::php_queue;
 use crate::playlist_import::chunks::{self, Finished};
-use crate::playlist_import::m3u;
 use crate::playlist_import::xtream::{self, Failure};
+use crate::playlist_import::{m3u, series};
 
 /// Queued by the editor's `ProcessM3uImport` for an Xtream API playlist (when
 /// `RUST_WORKER_ENABLED=true`): fetches the provider's streams, syncs source groups,
@@ -170,6 +170,74 @@ impl ImportPlaylistChunks {
     /// Stands in for the PHP import chain's `->catch()`.
     async fn failed(self, error: &laravel::Error) -> laravel::Result<()> {
         let _ = std::fs::remove_file(&self.options.stage_file);
+        php_queue::push(
+            "import",
+            "App\\Jobs\\RustWorker\\PlaylistImportFailed@handle",
+            json!({
+                "playlist_id": self.options.playlist_id,
+                "batch_no": self.options.batch_no,
+                "result": {"kind": "chain", "message": error.to_string()},
+                "context": self.context,
+            }),
+        )
+        .await
+    }
+}
+
+/// Queued by the editor's `PlaylistChannelsImported` in place of the import chain's
+/// `ProcessM3uImportSeriesChunk` jobs: imports every series category in turn. The editor's
+/// `PlaylistSeriesImported` then queues the completion job.
+#[derive(Queueable)]
+pub struct ImportPlaylistSeries {
+    pub options: series::Options,
+    #[serde(default)]
+    pub context: Value,
+}
+
+#[job(name = "playlist.import-series", tries = 1, timeout = 180.minutes())]
+impl ImportPlaylistSeries {
+    async fn handle(self) -> laravel::Result<()> {
+        let started = std::time::Instant::now();
+        let (job, result) = match series::import(&self.options).await {
+            Ok(series::Finished::Reset) => return Ok(()),
+            Ok(series::Finished::Imported { inserted, updated }) => {
+                tracing::info!(
+                    playlist_id = self.options.playlist_id,
+                    categories = self.options.categories.len(),
+                    inserted,
+                    updated,
+                    "imported playlist series in {:.2?}",
+                    started.elapsed()
+                );
+                ("App\\Jobs\\RustWorker\\PlaylistSeriesImported@handle", Value::Null)
+            }
+            Err(series::Failed(message)) => {
+                tracing::warn!(
+                    playlist_id = self.options.playlist_id,
+                    "series import failed: {message}"
+                );
+                (
+                    "App\\Jobs\\RustWorker\\PlaylistImportFailed@handle",
+                    json!({"kind": "chain", "message": message}),
+                )
+            }
+        };
+
+        php_queue::push(
+            "import",
+            job,
+            json!({
+                "playlist_id": self.options.playlist_id,
+                "batch_no": self.options.batch_no,
+                "result": result,
+                "context": self.context,
+            }),
+        )
+        .await
+    }
+
+    /// Stands in for the PHP import chain's `->catch()`.
+    async fn failed(self, error: &laravel::Error) -> laravel::Result<()> {
         php_queue::push(
             "import",
             "App\\Jobs\\RustWorker\\PlaylistImportFailed@handle",

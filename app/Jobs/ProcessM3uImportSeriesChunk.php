@@ -35,7 +35,9 @@ class ProcessM3uImportSeriesChunk implements ShouldQueue
     private const TMDB_IMAGE_HOST = 'image.tmdb.org';
 
     /** Default user agent used when the playlist has none configured. */
-    public string $userAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/115.0.0.0 Safari/537.36';
+    public const DEFAULT_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/115.0.0.0 Safari/537.36';
+
+    public string $userAgent = self::DEFAULT_USER_AGENT;
 
     /**
      * Create a new job instance.
@@ -71,22 +73,7 @@ class ProcessM3uImportSeriesChunk implements ShouldQueue
         // If this is the first chunk, reset the series progress and notify the user
         // This is to ensure that the series progress is reset for each import
         if ($this->index === 0) {
-            // Notify the user that series import is starting
-            Notification::make()
-                ->info()
-                ->title('Syncing Series')
-                ->body('Syncing series now. This may take a while depending on the number of series your provider offers.')
-                ->broadcast($playlist->user)
-                ->sendToDatabase($playlist->user);
-            $playlist->update([
-                'processing' => [
-                    ...$playlist->processing ?? [],
-                    'series_processing' => true,
-                ],
-                'status' => Status::Processing,
-                'errors' => null,
-                'series_progress' => 0,
-            ]);
+            self::announceSeriesSync($playlist);
         }
 
         // Setup the user agent and SSL verification
@@ -264,6 +251,29 @@ class ProcessM3uImportSeriesChunk implements ShouldQueue
         }
 
         $playlist->update($update);
+    }
+
+    /**
+     * Notify the user that the series sync is starting and reset its progress (the first
+     * category's job does this).
+     */
+    public static function announceSeriesSync(Playlist $playlist): void
+    {
+        Notification::make()
+            ->info()
+            ->title('Syncing Series')
+            ->body('Syncing series now. This may take a while depending on the number of series your provider offers.')
+            ->broadcast($playlist->user)
+            ->sendToDatabase($playlist->user);
+        $playlist->update([
+            'processing' => [
+                ...$playlist->processing ?? [],
+                'series_processing' => true,
+            ],
+            'status' => Status::Processing,
+            'errors' => null,
+            'series_progress' => 0,
+        ]);
     }
 
     /**

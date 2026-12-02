@@ -7,6 +7,7 @@ pub mod m3u;
 pub mod m3u_parser;
 pub mod provider;
 pub mod rules;
+pub mod series;
 pub mod sql;
 pub mod staging;
 pub mod xtream;

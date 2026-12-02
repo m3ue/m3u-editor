@@ -5,8 +5,8 @@ use laravel::console::{Console, command};
 use serde_json::json;
 
 use crate::playlist_import::chunks::{self, Finished};
-use crate::playlist_import::m3u;
 use crate::playlist_import::xtream::{self, Outcome};
+use crate::playlist_import::{m3u, series};
 
 /// Run an Xtream playlist import now, without queueing: both Rust phases back to back,
 /// skipping the editor-side steps (for local testing and benchmarks). The options are the
@@ -15,6 +15,9 @@ use crate::playlist_import::xtream::{self, Outcome};
 pub async fn import(
     /// A JSON file of the import's options.
     options: PathBuf,
+    /// Also import the series categories, as `playlist.import-series` does.
+    #[arg(long)]
+    series: bool,
     console: &mut Console,
 ) -> laravel::Result<()> {
     let options: xtream::Options = serde_json::from_slice(&std::fs::read(&options)?)?;
@@ -75,6 +78,33 @@ pub async fn import(
             chunks_started.elapsed(),
             series_categories.len(),
         ));
+    }
+
+    if series && !series_categories.is_empty() {
+        let series_started = Instant::now();
+        let imported = series::import(&series::Options {
+            playlist_id: options.playlist_id,
+            user_id: options.user_id,
+            batch_no: options.batch_no.clone(),
+            base_url: options.base_url.clone(),
+            username: options.username.clone(),
+            password: options.password.clone(),
+            user_agent: options.user_agent.clone(),
+            verify_tls: options.verify_tls,
+            throttle: options.throttle.clone(),
+            timezone: options.timezone.clone(),
+            queued_at: None,
+            categories: series_categories,
+        })
+        .await;
+        match imported {
+            Ok(series::Finished::Imported { inserted, updated }) => console.success(format!(
+                "Imported series in {:.2?} ({inserted} inserted, {updated} updated).",
+                series_started.elapsed()
+            )),
+            Ok(series::Finished::Reset) => {}
+            Err(series::Failed(message)) => console.error(format!("Series import failed: {message}")),
+        }
     }
     Ok(())
 }

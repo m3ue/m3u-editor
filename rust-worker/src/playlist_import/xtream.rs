@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 
 use super::provider::{self, Provider, RequestFailed, Throttle};
 use super::rules::{self, GroupFilter, UrlRule, UrlRules};
+use super::series::SeriesCategory;
 use super::sql::{self, Cell};
 use super::{ChannelRow, Kind, StagedChunk, staging};
 use crate::php::{self, Key};
@@ -129,14 +130,6 @@ pub enum Outcome {
         series_categories: Vec<SeriesCategory>,
         previous_series_batch_no: Option<String>,
     },
-}
-
-/// A series category to import, for `ProcessM3uImportSeriesChunk`.
-#[derive(Debug, Serialize)]
-pub struct SeriesCategory {
-    pub category_id: Value,
-    pub category_name: Value,
-    pub auto_enable: bool,
 }
 
 /// A failure the editor reports like `ProcessM3uImport` does: `sendError()` for a provider

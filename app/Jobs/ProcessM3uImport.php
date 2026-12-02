@@ -505,8 +505,6 @@ class ProcessM3uImport implements ShouldQueue
      */
     private function m3uImportOptions(Playlist $playlist, string $batchNo): array
     {
-        $settings = app(GeneralSettings::class);
-
         if ($playlist->url && str_starts_with($playlist->url, 'http')) {
             $source = [
                 'type' => 'download',
@@ -543,11 +541,7 @@ class ProcessM3uImport implements ShouldQueue
             'auto_sort' => (bool) $playlist->auto_sort,
             'auto_sort_groups' => (bool) $playlist->auto_sort_groups,
             'timezone' => date_default_timezone_get(),
-            'throttle' => [
-                'enabled' => (bool) $settings->enable_provider_request_delay,
-                'delay_ms' => (int) ($settings->provider_request_delay_ms ?? 0),
-                'max_concurrent' => (int) ($settings->provider_max_concurrent_requests ?? 2),
-            ],
+            'throttle' => RustWorker::providerThrottle(),
         ];
     }
 
@@ -559,8 +553,6 @@ class ProcessM3uImport implements ShouldQueue
      */
     private function xtreamImportOptions(Playlist $playlist, string $baseUrl, string $batchNo): array
     {
-        $settings = app(GeneralSettings::class);
-
         return [
             'playlist_id' => $playlist->id,
             'user_id' => $playlist->user_id,
@@ -600,11 +592,7 @@ class ProcessM3uImport implements ShouldQueue
             'auto_sort_categories' => (bool) $playlist->auto_sort_categories,
             'folder' => Storage::disk('local')->path($playlist->folder_path),
             'timezone' => date_default_timezone_get(),
-            'throttle' => [
-                'enabled' => (bool) $settings->enable_provider_request_delay,
-                'delay_ms' => (int) ($settings->provider_request_delay_ms ?? 0),
-                'max_concurrent' => (int) ($settings->provider_max_concurrent_requests ?? 2),
-            ],
+            'throttle' => RustWorker::providerThrottle(),
         ];
     }
 

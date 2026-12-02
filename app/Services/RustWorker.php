@@ -2,8 +2,10 @@
 
 namespace App\Services;
 
+use App\Jobs\ProcessM3uImportSeriesChunk;
 use App\Models\Epg;
 use App\Models\Playlist;
+use App\Settings\GeneralSettings;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Redis;
@@ -137,6 +139,53 @@ class RustWorker
             'options' => $options,
             'context' => $context,
         ]);
+    }
+
+    /**
+     * Queue the Rust series import in place of an import chain's ProcessM3uImportSeriesChunk
+     * jobs. App\Jobs\RustWorker\PlaylistSeriesImported (or PlaylistImportFailed) gets
+     * $context back.
+     *
+     * @param  list<array{category_id: mixed, category_name: mixed, auto_enable: bool}>  $categories
+     * @param  array<string, mixed>  $context
+     */
+    public function importPlaylistSeries(Playlist $playlist, string $batchNo, array $categories, array $context): string
+    {
+        $xtreamConfig = $playlist->xtream_config ?? [];
+
+        return $this->push('playlist.import-series', [
+            'options' => [
+                'playlist_id' => $playlist->id,
+                'user_id' => $playlist->user_id,
+                'batch_no' => $batchNo,
+                'base_url' => (string) ($xtreamConfig['url'] ?? ''),
+                'username' => (string) ($xtreamConfig['username'] ?? ''),
+                'password' => (string) ($xtreamConfig['password'] ?? ''),
+                'user_agent' => $playlist->user_agent ?: ProcessM3uImportSeriesChunk::DEFAULT_USER_AGENT,
+                'verify_tls' => ! $playlist->disable_ssl_verification,
+                'throttle' => self::providerThrottle(),
+                'timezone' => date_default_timezone_get(),
+                'queued_at' => $context['queued_at'] ?? null,
+                'categories' => $categories,
+            ],
+            'context' => $context,
+        ]);
+    }
+
+    /**
+     * The General Settings' provider request throttling, for the worker's provider requests.
+     *
+     * @return array{enabled: bool, delay_ms: int, max_concurrent: int}
+     */
+    public static function providerThrottle(): array
+    {
+        $settings = app(GeneralSettings::class);
+
+        return [
+            'enabled' => (bool) $settings->enable_provider_request_delay,
+            'delay_ms' => (int) ($settings->provider_request_delay_ms ?? 0),
+            'max_concurrent' => (int) ($settings->provider_max_concurrent_requests ?? 2),
+        ];
     }
 
     /**

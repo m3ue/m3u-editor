@@ -16,6 +16,7 @@ use App\Jobs\ProcessM3uImportSeriesChunk;
 use App\Jobs\RustWorker\PlaylistChannelsImported;
 use App\Jobs\RustWorker\PlaylistImportFailed;
 use App\Jobs\RustWorker\PlaylistImportStaged;
+use App\Jobs\RustWorker\PlaylistSeriesImported;
 use App\Jobs\RustWorker\StartRustPlaylistChunks;
 use App\Models\Bouquet;
 use App\Models\Group;
@@ -211,26 +212,74 @@ it('drops the import when the sync was reset after it was queued', function () {
     expect($this->playlist->fresh()->import_prefs['selected_groups'])->toBe(['News']);
 });
 
-it('queues the series discovery and completion once the channels are imported', function () {
+it('hands the series categories to the worker and announces the series sync', function () {
+    Notification::fake();
+    $categories = [
+        ['category_id' => '7', 'category_name' => 'Comedy', 'auto_enable' => true],
+        ['category_id' => '8', 'category_name' => 'Drama', 'auto_enable' => false],
+    ];
+    $this->mock(RustWorker::class, function ($mock) use ($categories) {
+        $mock->shouldReceive('isEnabled')->andReturnTrue();
+        $mock->shouldReceive('importPlaylistSeries')->once()->withArgs(
+            fn (Playlist $playlist, string $batchNo, array $sent, array $context): bool => $playlist->is($this->playlist)
+                && $batchNo === 'batch-1'
+                && $sent === $categories
+                && $context['previous_series_batch_no'] === 'batch-0'
+        );
+    });
+
     (new PlaylistChannelsImported)->handle(($this->queueJob)(), [
         'playlist_id' => $this->playlist->id,
         'batch_no' => 'batch-1',
         'context' => ($this->context)([
             'live_enabled' => true,
             'vod_enabled' => true,
-            'series_categories' => [
-                ['category_id' => '7', 'category_name' => 'Comedy', 'auto_enable' => true],
-                ['category_id' => '8', 'category_name' => 'Drama', 'auto_enable' => false],
-            ],
+            'series_categories' => $categories,
             'previous_series_batch_no' => 'batch-0',
         ]),
     ]);
 
-    Bus::assertChained([
-        ProcessM3uImportSeriesChunk::class,
-        ProcessM3uImportSeriesChunk::class,
-        ProcessM3uImportComplete::class,
+    Bus::assertNotDispatched(ProcessM3uImportSeriesChunk::class);
+    Bus::assertNotDispatched(ProcessM3uImportComplete::class);
+    $playlist = $this->playlist->fresh();
+    expect($playlist->processing['series_processing'])->toBeTrue()
+        ->and((float) $playlist->series_progress)->toEqual(0);
+    Notification::assertSentTo($this->user, DatabaseNotification::class);
+});
+
+it('queues the completion job once the series are imported', function () {
+    (new PlaylistSeriesImported)->handle(($this->queueJob)(), [
+        'playlist_id' => $this->playlist->id,
+        'batch_no' => 'batch-1',
+        'result' => null,
+        'context' => ($this->context)([
+            'live_enabled' => true,
+            'vod_enabled' => false,
+            'series_categories' => [['category_id' => '7', 'category_name' => 'Comedy', 'auto_enable' => false]],
+            'previous_series_batch_no' => 'batch-0',
+        ]),
     ]);
+
+    Bus::assertDispatched(ProcessM3uImportComplete::class, fn (ProcessM3uImportComplete $job): bool => $job->batchNo === 'batch-1'
+        && $job->runningLiveImport
+        && ! $job->runningVodImport
+        && $job->runningSeriesImport
+        && $job->previousSeriesBatchNo === 'batch-0');
+});
+
+it('queues the completion job straight away when there are no series to import', function () {
+    (new PlaylistChannelsImported)->handle(($this->queueJob)(), [
+        'playlist_id' => $this->playlist->id,
+        'batch_no' => 'batch-1',
+        'context' => ($this->context)([
+            'live_enabled' => true,
+            'vod_enabled' => true,
+            'series_categories' => [],
+            'previous_series_batch_no' => null,
+        ]),
+    ]);
+
+    Bus::assertDispatched(ProcessM3uImportComplete::class, fn (ProcessM3uImportComplete $job): bool => ! $job->runningSeriesImport);
 });
 
 it('reports a provider error like sendError()', function () {
