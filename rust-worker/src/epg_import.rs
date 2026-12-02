@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use laravel::db::Json;
 use laravel::model::{Columns, row, update};
 use laravel::time::Timestamp;
+use laravel::time::tz::TimeZone;
 use laravel::{str, task};
 
 use crate::models::{Epg, EpgChannel};
@@ -27,7 +28,7 @@ pub struct ImportedEpg {
     pub total: Duration,
 }
 
-pub async fn import(epg_id: i64, file: Option<PathBuf>) -> laravel::Result<ImportedEpg> {
+pub async fn import(epg_id: i64, file: Option<PathBuf>, timezone: &TimeZone) -> laravel::Result<ImportedEpg> {
     let started = Instant::now();
     let mut epg = Epg::find_or_fail(epg_id).await?;
     let path = file
@@ -65,7 +66,7 @@ pub async fn import(epg_id: i64, file: Option<PathBuf>) -> laravel::Result<Impor
         )));
     }
 
-    let now = php_time::now();
+    let now = php_time::now(timezone);
     update!(epg {
         channel_count: feed.channels.len() as i32,
         programme_count: feed.programme_count as i32,

@@ -37,10 +37,38 @@ class RustWorker
         return $this->push('epg.import-channels', [
             'epg_id' => $epg->id,
             'file' => $filePath,
+            'timezone' => date_default_timezone_get(),
             'context' => [
                 'download_path' => $downloadPath,
                 'queued_at' => $queuedAt,
                 'started_at' => (float) $startedAt->format('U.u'),
+            ],
+        ]);
+    }
+
+    /**
+     * Queue the Rust EPG cache build in place of EpgCacheService::cacheEpgData()'s parse. The
+     * worker writes channels.json and programmes.sqlite under $cacheRoot, then
+     * App\Jobs\RustWorker\EpgCacheGenerated (or EpgCacheGenerationFailed) finishes the job.
+     *
+     * @param  array{has_dvr: bool, progress_ceiling: int, total_channels: int, total_programmes: int}  $plan  from EpgCacheService::cacheBuildPlan()
+     */
+    public function generateEpgCache(Epg $epg, string $filePath, string $cacheRoot, array $plan, bool $notify, float $startedAt): string
+    {
+        return $this->push('epg.generate-cache', [
+            'epg_id' => $epg->id,
+            'uuid' => $epg->uuid,
+            'file' => $filePath,
+            'cache_root' => $cacheRoot,
+            // Per-day buckets follow the app timezone, which may come from the General Settings
+            'timezone' => date_default_timezone_get(),
+            'progress_ceiling' => $plan['progress_ceiling'],
+            'total_channels' => (int) $plan['total_channels'],
+            'total_programmes' => (int) $plan['total_programmes'],
+            'context' => [
+                'has_dvr' => $plan['has_dvr'],
+                'notify' => $notify,
+                'started_at' => $startedAt,
             ],
         ]);
     }

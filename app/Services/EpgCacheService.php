@@ -167,7 +167,44 @@ class EpgCacheService
      */
     public function cacheEpgData(Epg $epg): bool
     {
-        // Get the content
+        $filePath = $this->sourceFilePath($epg);
+        if ($filePath === null) {
+            return false;
+        }
+        try {
+            Log::debug("Starting EPG cache generation for {$epg->name}");
+            set_time_limit(60 * 120); // 120 minutes
+
+            $plan = $this->cacheBuildPlan($epg);
+
+            // Start by clearing existing cache
+            $this->clearCache($epg);
+            $cacheDir = $this->getCacheDir($epg);
+            Storage::disk('local')->makeDirectory($cacheDir);
+
+            // Parse and save channels and programmes in a single pass
+            Log::debug("Parsing EPG data for {$epg->name}");
+            $stats = $this->parseAndSaveEpgDataSinglePass($epg, $filePath, $plan['total_channels'], $plan['total_programmes'], $plan['progress_ceiling']);
+            Log::debug("Processed {$stats['channels']} channels and {$stats['programmes']} programmes across {$stats['date_count']} dates");
+
+            $this->finishCacheBuild($epg, $stats, $plan['has_dvr']);
+
+            return true;
+        } catch (\Throwable $e) {
+            // \Throwable, not Exception: a TypeError/Error mid-parse (or a failed
+            // store swap) must still leave the EPG flagged as a failed cache
+            // rather than propagating past a "success" metadata write.
+            Log::error("Failed to cache EPG data for {$epg->name}: {$e->getMessage()}");
+
+            return false;
+        }
+    }
+
+    /**
+     * The XMLTV file a cache build reads, or null (logged) when it is missing.
+     */
+    public function sourceFilePath(Epg $epg): ?string
+    {
         $filePath = null;
         if ($epg->source_type === EpgSourceType::SCHEDULES_DIRECT || ($epg->url && str_starts_with($epg->url, 'http'))) {
             $filePath = Storage::disk('local')->path($epg->file_path);
@@ -179,85 +216,91 @@ class EpgCacheService
         if (! file_exists($filePath)) {
             Log::error("EPG file not found: {$filePath}");
 
-            return false;
+            return null;
         }
-        try {
-            Log::debug("Starting EPG cache generation for {$epg->name}");
-            set_time_limit(60 * 120); // 120 minutes
 
-            // Get the channel count for progress tracking
-            $totalChannels = $epg->channel_count ?? $epg->channels()->count();
-            $totalProgrammes = $epg->programme_count ?? 150000; // Default estimate
+        return $filePath;
+    }
 
-            // When DVR is enabled on a consuming playlist, the epg_programmes
-            // population runs after parsing, so reserve part of the progress bar
-            // for it instead of reporting 100% before the job is actually done.
-            $hasDvr = $epg->hasDvrEnabled();
-            $parseProgressCeiling = $hasDvr ? self::DVR_PROGRESS_START : 99;
+    /**
+     * Progress tracking for a cache build. When DVR is enabled on a consuming playlist, the
+     * epg_programmes population runs after parsing, so part of the progress bar is reserved
+     * for it instead of reporting 100% before the job is actually done.
+     *
+     * @return array{has_dvr: bool, progress_ceiling: int, total_channels: int, total_programmes: int}
+     */
+    public function cacheBuildPlan(Epg $epg): array
+    {
+        $hasDvr = $epg->hasDvrEnabled();
 
-            // Start by clearing existing cache
-            $this->clearCache($epg);
-            $cacheDir = $this->getCacheDir($epg);
-            Storage::disk('local')->makeDirectory($cacheDir);
+        return [
+            'has_dvr' => $hasDvr,
+            'progress_ceiling' => $hasDvr ? self::DVR_PROGRESS_START : 99,
+            'total_channels' => $epg->channel_count ?? $epg->channels()->count(),
+            'total_programmes' => $epg->programme_count ?? 150000, // Default estimate
+        ];
+    }
 
-            // Parse and save channels and programmes in a single pass
-            Log::debug("Parsing EPG data for {$epg->name}");
-            $stats = $this->parseAndSaveEpgDataSinglePass($epg, $filePath, $totalChannels, $totalProgrammes, $parseProgressCeiling);
-            Log::debug("Processed {$stats['channels']} channels and {$stats['programmes']} programmes across {$stats['date_count']} dates");
+    /**
+     * Absolute path of an EPG's cache root (every version's directory lives under it).
+     */
+    public function cacheRootPath(Epg $epg): string
+    {
+        return Storage::disk('local')->path("epg-cache/{$epg->uuid}");
+    }
 
-            // Drop any read handle memoized before this rebuild so the freshly
-            // swapped-in SQLite store (not the pre-rebuild file, or a cached
-            // "no store, use JSONL" null) is what populateDvrProgrammes and
-            // later reads on this instance pick up.
-            $this->forgetProgrammeStore($epg);
+    /**
+     * Everything after the parse: metadata.json, the EPG's cache fields and counts, and the DVR
+     * epg_programmes population. Shared with the Rust worker's cache build
+     * (App\Jobs\RustWorker\EpgCacheGenerated), which does the parse itself.
+     *
+     * @param  array{channels: int, programmes: int, date_range: array{min_date: ?string, max_date: ?string}}  $stats
+     */
+    public function finishCacheBuild(Epg $epg, array $stats, bool $hasDvr): void
+    {
+        // Drop any read handle memoized before this rebuild so the freshly
+        // swapped-in SQLite store (not the pre-rebuild file, or a cached
+        // "no store, use JSONL" null) is what populateDvrProgrammes and
+        // later reads on this instance pick up.
+        $this->forgetProgrammeStore($epg);
 
-            // Save metadata
-            $metadata = [
-                'cache_created' => time(),
-                'cache_version' => self::CACHE_VERSION,
-                'epg_uuid' => $epg->uuid,
-                'total_channels' => $stats['channels'],
-                'total_programmes' => $stats['programmes'],
-                'programme_date_range' => $stats['date_range'],
-            ];
+        // Save metadata
+        $metadata = [
+            'cache_created' => time(),
+            'cache_version' => self::CACHE_VERSION,
+            'epg_uuid' => $epg->uuid,
+            'total_channels' => $stats['channels'],
+            'total_programmes' => $stats['programmes'],
+            'programme_date_range' => $stats['date_range'],
+        ];
 
-            Storage::disk('local')->put(
-                $this->getCacheFilePath($epg, self::METADATA_FILE),
-                json_encode($metadata, JSON_PRETTY_PRINT)
-            );
+        Storage::disk('local')->put(
+            $this->getCacheFilePath($epg, self::METADATA_FILE),
+            json_encode($metadata, JSON_PRETTY_PRINT)
+        );
 
-            // Flag EPG as cached
-            $epg->update([
-                'is_cached' => true,
-                'cache_progress' => $hasDvr ? self::DVR_PROGRESS_START : 100,
-                'cache_meta' => $metadata,
-                // Update counts
-                'channel_count' => $stats['channels'],
-                'programme_count' => $stats['programmes'],
-            ]);
+        // Flag EPG as cached
+        $epg->update([
+            'is_cached' => true,
+            'cache_progress' => $hasDvr ? self::DVR_PROGRESS_START : 100,
+            'cache_meta' => $metadata,
+            // Update counts
+            'channel_count' => $stats['channels'],
+            'programme_count' => $stats['programmes'],
+        ]);
 
-            Log::debug('EPG cache generated successfully', $metadata);
+        Log::debug('EPG cache generated successfully', $metadata);
 
-            // Populate epg_programmes DB table for DVR-enabled playlists
-            if ($hasDvr) {
-                $this->writeDvrProgrammes($epg, trackProgress: true, estimatedTotal: $stats['programmes']);
-                $epg->update(['cache_progress' => 100]);
-            }
-
-            // Release the read handle opened while populating DVR so a long-lived
-            // service instance (a command caching several EPGs) does not hold one
-            // open PDO connection per EPG for the rest of its life.
-            $this->forgetProgrammeStore($epg);
-
-            return true;
-        } catch (\Throwable $e) {
-            // \Throwable, not Exception: a TypeError/Error mid-parse (or a failed
-            // store swap) must still leave the EPG flagged as a failed cache
-            // rather than propagating past a "success" metadata write.
-            Log::error("Failed to cache EPG data for {$epg->name}: {$e->getMessage()}");
-
-            return false;
+        // Populate epg_programmes DB table for DVR-enabled playlists
+        if ($hasDvr) {
+            $this->writeDvrProgrammes($epg, trackProgress: true, estimatedTotal: $stats['programmes']);
+            $epg->update(['cache_progress' => 100]);
         }
+
+        // Release the read handle opened while populating DVR so a long-lived
+        // service instance (a command caching several EPGs) does not hold one
+        // open PDO connection per EPG for the rest of its life.
+        $this->forgetProgrammeStore($epg);
     }
 
     /**
@@ -1080,12 +1123,7 @@ class EpgCacheService
     public function clearCache(Epg $epg): bool
     {
         try {
-            // Flag EPG as not cached
-            $epg->update([
-                'is_cached' => false,
-                'cache_meta' => null,
-                'cache_progress' => 0,
-            ]);
+            $this->markCacheCleared($epg);
 
             // Delete current version directory
             Storage::disk('local')->deleteDirectory($this->getCacheDir($epg));
@@ -1104,6 +1142,19 @@ class EpgCacheService
 
             return false;
         }
+    }
+
+    /**
+     * Flag the EPG as not cached. clearCache()'s database half: the Rust worker deletes the
+     * cache files itself, under its per-EPG build lock.
+     */
+    public function markCacheCleared(Epg $epg): void
+    {
+        $epg->update([
+            'is_cached' => false,
+            'cache_meta' => null,
+            'cache_progress' => 0,
+        ]);
     }
 
     /**

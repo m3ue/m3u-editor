@@ -10,5 +10,6 @@ pub struct Epg {
     pub url: Option<String>,
     pub channel_count: i32,
     pub programme_count: i32,
+    pub cache_progress: f64,
     pub updated_at: Option<Timestamp>,
 }

@@ -15,6 +15,8 @@ use quick_xml::Reader;
 use quick_xml::escape::resolve_predefined_entity;
 use quick_xml::events::{BytesStart, Event};
 
+use crate::php;
+
 /// Matches `ProcessEpgImport::$maxItems`.
 pub const MAX_CHANNELS: usize = 50_000;
 
@@ -136,18 +138,18 @@ fn read_channel<R: BufRead>(
                 )));
             }
             Event::Start(element) if element.name().as_ref() == "display-name" => {
-                let lang = php_trim(&attribute(&element, "lang").unwrap_or_default()).to_string();
+                let lang = php::trim(&attribute(&element, "lang").unwrap_or_default()).to_string();
                 let element = element.into_owned();
                 buf.clear();
                 let text = read_text(reader, &element, buf)?;
                 add_display_name(&mut channel, text, lang);
             }
             Event::Empty(element) if element.name().as_ref() == "display-name" => {
-                let lang = php_trim(&attribute(&element, "lang").unwrap_or_default()).to_string();
+                let lang = php::trim(&attribute(&element, "lang").unwrap_or_default()).to_string();
                 add_display_name(&mut channel, String::new(), lang);
             }
             Event::Start(element) | Event::Empty(element) if element.name().as_ref() == "icon" => {
-                channel.icon = Some(php_trim(&attribute(&element, "src").unwrap_or_default()).to_string());
+                channel.icon = Some(php::trim(&attribute(&element, "src").unwrap_or_default()).to_string());
             }
             _ => {}
         }
@@ -156,10 +158,10 @@ fn read_channel<R: BufRead>(
 }
 
 fn add_display_name(channel: &mut RawChannel, raw: String, lang: String) {
-    let raw = php_trim(&raw);
+    let raw = php::trim(&raw);
 
     // PHP: `if (! $elementData['display_name'])`, so "" and "0" count as missing.
-    if channel.display_name.as_deref().is_none_or(php_falsy) {
+    if channel.display_name.as_deref().is_none_or(php::falsy) {
         channel.name = Some(sanitize_utf8(&php_str_limit(raw, NAME_LIMIT)));
         channel.display_name = Some(sanitize_utf8(raw));
         channel.lang = Some(lang);
@@ -204,7 +206,7 @@ fn read_text<R: BufRead>(
 }
 
 fn push_channel(feed: &mut ParsedFeed, seen: &mut HashMap<String, usize>, raw: RawChannel, epg_id: i64, user_id: i64) {
-    let channel_id = sanitize_utf8(php_trim(&raw.channel_id));
+    let channel_id = sanitize_utf8(php::trim(&raw.channel_id));
 
     // The XMLTV DTD allows any nonempty id, including "0", so only "" is invalid.
     if channel_id.is_empty() {
@@ -235,7 +237,7 @@ fn channel_id_of(start: &BytesStart<'_>) -> String {
     attribute(start, "id").unwrap_or_default()
 }
 
-fn attribute(element: &BytesStart<'_>, name: &str) -> Option<String> {
+pub(crate) fn attribute(element: &BytesStart<'_>, name: &str) -> Option<String> {
     element
         .attributes()
         .with_checks(false)
@@ -250,15 +252,6 @@ fn md5_hex(value: &str) -> String {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
-}
-
-/// PHP's default `trim()` character set: space, \t, \n, \r, \0 and \x0B.
-fn php_trim(value: &str) -> &str {
-    value.trim_matches([' ', '\t', '\n', '\r', '\0', '\x0B'])
-}
-
-fn php_falsy(value: &str) -> bool {
-    value.is_empty() || value == "0"
 }
 
 /// `Str::limit($value, $limit, '')`, measured in characters.

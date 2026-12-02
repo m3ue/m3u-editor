@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use laravel::queue::{Queueable, job};
 use serde_json::{Value, json};
 
-use crate::{epg_import, php_queue};
+use crate::{epg_import, php_queue, php_time};
 
 /// Queued by the editor's `ProcessEpgImport` (when `RUST_WORKER_ENABLED=true`) in place of
 /// its XMLTV parse and `ProcessEpgImportChunk` jobs. The outcome goes back to the editor's
@@ -13,15 +13,19 @@ pub struct ImportEpgChannels {
     pub epg_id: i64,
     /// The XMLTV file to read: the EPG's guide file, upload, or fresh download.
     pub file: PathBuf,
+    /// The editor's `date_default_timezone_get()`, for the timestamps it writes.
+    #[serde(default)]
+    pub timezone: Option<String>,
     /// Opaque state the editor needs back (its download path, queue time and start time).
     #[serde(default)]
     pub context: Value,
 }
 
-#[job(name = "epg.import-channels", tries = 1)]
+#[job(name = "epg.import-channels", tries = 1, timeout = 60.minutes())]
 impl ImportEpgChannels {
     async fn handle(self) -> laravel::Result<()> {
-        let imported = epg_import::import(self.epg_id, Some(self.file)).await?;
+        let timezone = php_time::timezone(self.timezone.as_deref());
+        let imported = epg_import::import(self.epg_id, Some(self.file), &timezone).await?;
 
         tracing::info!(
             epg_id = imported.epg_id,

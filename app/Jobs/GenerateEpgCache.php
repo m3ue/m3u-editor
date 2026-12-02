@@ -10,6 +10,7 @@ use App\Models\Playlist;
 use App\Models\PlaylistAlias;
 use App\Plugins\PluginHookDispatcher;
 use App\Services\EpgCacheService;
+use App\Services\RustWorker;
 use Filament\Notifications\Notification;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -88,62 +89,91 @@ class GenerateEpgCache implements ShouldBeUnique, ShouldQueue
             'processing_started_at' => now(),
             'processing_phase' => 'cache',
         ]);
+        // Opt-in: the Rust worker parses the XMLTV into the cache files, then queues the rest
+        // (cacheGenerated() or cacheFailed()) back onto the import queue
+        $rustWorker = app(RustWorker::class);
+        if ($rustWorker->isEnabled() && ($filePath = $cacheService->sourceFilePath($epg)) !== null) {
+            $plan = $cacheService->cacheBuildPlan($epg);
+            $cacheService->markCacheCleared($epg);
+            $rustWorker->generateEpgCache($epg, $filePath, $cacheService->cacheRootPath($epg), $plan, $this->notify, $start);
+
+            return;
+        }
+
         $result = $cacheService->cacheEpgData($epg);
         $duration = microtime(true) - $start;
         if ($result) {
-            $epg->update([
-                'status' => Status::Completed,
-                'is_cached' => true,
-                'cache_progress' => 100,
-                'cache_time' => $duration,
-                'processing_started_at' => null,
-                'processing_phase' => null,
-            ]);
-
-            $playlists = $epg->getAllPlaylists();
-
-            // Clear playlist EPG cache files AFTER new cache is generated
-            // This ensures users can still get cached EPG files during regeneration
-            foreach ($playlists as $playlist) {
-                EpgCacheService::clearPlaylistEpgCacheFile($playlist);
-            }
-
-            $this->dispatchDvrRescan($playlists);
-
-            if ($this->notify) {
-                $msg = 'Cache generated successfully in '.round($duration, 2).' seconds';
-                Notification::make()
-                    ->success()
-                    ->title("EPG cache created for \"{$epg->name}\"")
-                    ->body($msg)
-                    ->broadcast($epg->user)
-                    ->sendToDatabase($epg->user);
-            }
-
-            app(PluginHookDispatcher::class)->dispatch('epg.cache.generated', [
-                'epg_id' => $epg->id,
-                'playlist_ids' => $playlists->pluck('id')->all(),
-                'user_id' => $epg->user_id,
-            ], [
-                'user_id' => $epg->user_id,
-                'dry_run' => true,
-            ]);
+            $this->cacheGenerated($epg, $duration);
         } else {
-            $epg->update([
-                'status' => Status::Failed,
-                'is_cached' => false,
-                'cache_progress' => 100,
-                'processing_started_at' => null,
-                'processing_phase' => null,
-            ]);
-            $error = 'Failed to generate cache. You can try to run the cache generation again manually from the EPG management page.';
+            $this->cacheFailed($epg);
+        }
+    }
+
+    /**
+     * Mark the cache as generated and run its follow-ups. Also used by
+     * App\Jobs\RustWorker\EpgCacheGenerated for the Rust worker's build.
+     */
+    public function cacheGenerated(Epg $epg, float $duration): void
+    {
+        $epg->update([
+            'status' => Status::Completed,
+            'is_cached' => true,
+            'cache_progress' => 100,
+            'cache_time' => $duration,
+            'processing_started_at' => null,
+            'processing_phase' => null,
+        ]);
+
+        $playlists = $epg->getAllPlaylists();
+
+        // Clear playlist EPG cache files AFTER new cache is generated
+        // This ensures users can still get cached EPG files during regeneration
+        foreach ($playlists as $playlist) {
+            EpgCacheService::clearPlaylistEpgCacheFile($playlist);
+        }
+
+        $this->dispatchDvrRescan($playlists);
+
+        if ($this->notify) {
+            $msg = 'Cache generated successfully in '.round($duration, 2).' seconds';
             Notification::make()
-                ->danger()
-                ->title("Error creating cache for \"{$epg->name}\"")
-                ->body($error)
+                ->success()
+                ->title("EPG cache created for \"{$epg->name}\"")
+                ->body($msg)
                 ->broadcast($epg->user)
                 ->sendToDatabase($epg->user);
         }
+
+        app(PluginHookDispatcher::class)->dispatch('epg.cache.generated', [
+            'epg_id' => $epg->id,
+            'playlist_ids' => $playlists->pluck('id')->all(),
+            'user_id' => $epg->user_id,
+        ], [
+            'user_id' => $epg->user_id,
+            'dry_run' => true,
+        ]);
+    }
+
+    /**
+     * Mark the cache as failed and notify the owner. Also used by
+     * App\Jobs\RustWorker\EpgCacheGenerationFailed for the Rust worker's build.
+     */
+    public function cacheFailed(Epg $epg): void
+    {
+        $epg->update([
+            'status' => Status::Failed,
+            'is_cached' => false,
+            'cache_progress' => 100,
+            'processing_started_at' => null,
+            'processing_phase' => null,
+        ]);
+        $error = 'Failed to generate cache. You can try to run the cache generation again manually from the EPG management page.';
+        Notification::make()
+            ->danger()
+            ->title("Error creating cache for \"{$epg->name}\"")
+            ->body($error)
+            ->broadcast($epg->user)
+            ->sendToDatabase($epg->user);
     }
 
     /**

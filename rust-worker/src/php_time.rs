@@ -1,23 +1,32 @@
-//! Timestamps as the PHP editor writes them.
+//! Time as the PHP editor sees it.
 //!
-//! The editor stores `timestamp without time zone` columns in its `APP_TIMEZONE` (from `TZ`),
-//! while Laravel for Rust always writes UTC. Rows both sides write must agree, so the worker
-//! passes the editor's wall-clock time explicitly.
+//! The editor's app timezone comes from `TZ` or its General Settings, so it sends its
+//! `date_default_timezone_get()` with each job. It stores `timestamp without time zone`
+//! columns in that timezone, while Laravel for Rust always writes UTC, so rows both sides
+//! write need the editor's wall-clock time passed explicitly.
 
 use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
 
-pub fn now() -> Timestamp {
-    wall_clock(Timestamp::now(), &app_timezone())
-}
+/// The editor's timezone from a job payload, else `APP_TIMEZONE`/`TZ`, else UTC.
+pub fn timezone(name: Option<&str>) -> TimeZone {
+    let from_env = || {
+        ["APP_TIMEZONE", "TZ"]
+            .iter()
+            .filter_map(|variable| std::env::var(variable).ok())
+            .find(|name| !name.is_empty())
+    };
 
-fn app_timezone() -> TimeZone {
-    ["APP_TIMEZONE", "TZ"]
-        .iter()
-        .filter_map(|name| std::env::var(name).ok())
-        .find(|name| !name.is_empty())
+    name.map(str::to_string)
+        .filter(|name| !name.is_empty())
+        .or_else(from_env)
         .and_then(|name| TimeZone::get(&name).ok())
         .unwrap_or(TimeZone::UTC)
+}
+
+/// Now, as the editor would write it into a `timestamp without time zone` column.
+pub fn now(timezone: &TimeZone) -> Timestamp {
+    wall_clock(Timestamp::now(), timezone)
 }
 
 /// The instant whose UTC reading equals `at`'s wall-clock time in `zone`.
@@ -40,5 +49,14 @@ mod tests {
 
         assert_eq!(wall_clock(at, &denver).to_string(), "2026-12-02T11:04:49Z");
         assert_eq!(wall_clock(at, &TimeZone::UTC), at);
+    }
+
+    #[test]
+    fn prefers_the_payload_timezone() {
+        assert_eq!(
+            timezone(Some("America/Denver")),
+            TimeZone::get("America/Denver").unwrap()
+        );
+        assert_eq!(timezone(Some("Not/AZone")), TimeZone::UTC);
     }
 }
