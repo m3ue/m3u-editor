@@ -581,7 +581,6 @@ async fn insert_buffer(
         return Ok(0);
     }
 
-    // Series::insertOrIgnore(): no timestamps, as the query builder inserts them
     let columns = [
         column("enabled", "boolean"),
         column("name", "text"),
@@ -603,11 +602,17 @@ async fn insert_buffer(
         column("youtube_trailer", "varchar"),
         column("last_modified", "timestamp"),
         column("category_id", "bigint"),
+        column("created_at", "timestamp"),
+        column("updated_at", "timestamp"),
     ];
+    // Timestamped (insertOrIgnore() alone skips them): the completion finds added series by created_at
+    let timestamp = now(timezone);
     let rows: Vec<Vec<Cell>> = new_rows
         .into_iter()
         .map(|mut row| {
             row.push(sql::int(category_row_id));
+            row.push(sql::text(timestamp.clone()));
+            row.push(sql::text(timestamp.clone()));
             row
         })
         .collect();

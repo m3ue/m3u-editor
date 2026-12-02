@@ -408,8 +408,11 @@ class ProcessM3uImportSeriesChunk implements ShouldQueue
                 $rows = $this->adoptExistingSeries($rows, $playlist, $category, $sourceCategoryId);
 
                 if ($rows !== []) {
+                    // insertOrIgnore() skips Eloquent's timestamps, and ProcessM3uImportComplete
+                    // finds this sync's added series by created_at
+                    $now = now();
                     Series::insertOrIgnore(
-                        array_map(fn ($row) => $row + ['category_id' => $category->id], $rows)
+                        array_map(fn ($row) => $row + ['category_id' => $category->id, 'created_at' => $now, 'updated_at' => $now], $rows)
                     );
                 }
             }, 5);

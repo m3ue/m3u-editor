@@ -107,6 +107,18 @@ it('leaves a series alone when the provider repeats its last_modified', function
     expect($writes)->toBe([]);
 });
 
+it('timestamps new series so the sync log can count them as added', function () {
+    $this->travelTo(now()->startOfSecond());
+
+    runChunk($this->playlist, 1, 'Action', [
+        ['series_id' => 400, 'name' => 'Fresh Show'],
+    ]);
+
+    $series = Series::where('source_series_id', 400)->first();
+    expect($series->created_at?->toDateTimeString())->toBe(now()->toDateTimeString())
+        ->and($series->updated_at?->toDateTimeString())->toBe(now()->toDateTimeString());
+});
+
 it('imports new series and links them to the correct category', function () {
     runChunk($this->playlist, 1, 'Action', [
         ['series_id' => 100, 'name' => 'Show A', 'num' => 1],
