@@ -492,7 +492,7 @@ async fn import_channels(
     built: Built,
     parse_errors: Vec<String>,
 ) -> Result<Outcome, M3uFailure> {
-    let now = || wall_clock(php_time::now(timezone), timezone);
+    let now = || wall_clock(laravel::time::Timestamp::now(), timezone);
     let preprocessing = options.preprocess && filter.is_empty();
     let mut group_order = options.auto_sort_groups.then_some(1_i64);
 

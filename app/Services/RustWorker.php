@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Jobs\ProcessM3uImportComplete;
 use App\Jobs\ProcessM3uImportSeriesChunk;
 use App\Models\Epg;
 use App\Models\Playlist;
@@ -167,6 +168,39 @@ class RustWorker
                 'timezone' => date_default_timezone_get(),
                 'queued_at' => $context['queued_at'] ?? null,
                 'categories' => $categories,
+            ],
+            'context' => $context,
+        ]);
+    }
+
+    /**
+     * Queue the Rust half of ProcessM3uImportComplete (counts, invalidation, sync log and
+     * cleanup). App\Jobs\RustWorker\PlaylistImportCompleted (or PlaylistImportFailed) gets
+     * $context back and runs the rest of the job.
+     *
+     * @param  array<string, mixed>  $context
+     */
+    public function completeImport(ProcessM3uImportComplete $job, array $context): string
+    {
+        $playlist = Playlist::findOrFail($job->playlistId);
+
+        return $this->push('playlist.import-complete', [
+            'options' => [
+                'playlist_id' => $job->playlistId,
+                'user_id' => $job->userId,
+                'batch_no' => $job->batchNo,
+                'started_at' => (float) $job->start->format('U.u'),
+                'is_new' => $job->isNew,
+                'max_hit' => $job->maxHit,
+                'running_live_import' => $job->runningLiveImport,
+                'running_vod_import' => $job->runningVodImport,
+                'running_series_import' => $job->runningSeriesImport,
+                'previous_series_batch_no' => $job->previousSeriesBatchNo,
+                'invalidate' => $job->resolveInvalidation(app(GeneralSettings::class)),
+                'sync_logs_disabled' => ProcessM3uImportComplete::syncLogsDisabled($playlist),
+                'log_limit' => (int) config('dev.max_channels'),
+                'timezone' => date_default_timezone_get(),
+                'queued_at' => $context['queued_at'] ?? null,
             ],
             'context' => $context,
         ]);

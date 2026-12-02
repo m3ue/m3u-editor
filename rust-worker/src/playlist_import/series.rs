@@ -152,7 +152,7 @@ pub async fn import(options: &Options) -> Result<Finished, Failed> {
 }
 
 fn now(timezone: &TimeZone) -> String {
-    wall_clock(php_time::now(timezone), timezone)
+    wall_clock(laravel::time::Timestamp::now(), timezone)
 }
 
 /// A provider value as a PHP array key (`$collection->has($item->series_id)`).

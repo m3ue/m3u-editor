@@ -512,7 +512,7 @@ async fn import_collections(
     deferred: &mut Deferred,
 ) -> Result<Outcome, Failure> {
     let playlist_id = options.playlist_id;
-    let now = || wall_clock(php_time::now(timezone), timezone);
+    let now = || wall_clock(laravel::time::Timestamp::now(), timezone);
 
     // Source groups first, so renamed selections apply to this sync's channels
     let live_groups = if collections.live_enabled {
@@ -869,7 +869,7 @@ pub async fn set_progress(
         "update \"playlists\" set \"{column}\" = $1, \"updated_at\" = $2::timestamp where \"id\" = $3"
     )))
     .bind(value)
-    .bind(wall_clock(php_time::now(timezone), timezone))
+    .bind(wall_clock(laravel::time::Timestamp::now(), timezone))
     .bind(playlist_id)
     .execute(pool)
     .await?;

@@ -3,7 +3,6 @@
 namespace App\Jobs\RustWorker;
 
 use App\Jobs\Middleware\SkipIfSyncReset;
-use App\Jobs\ProcessM3uImport;
 use App\Jobs\ProcessM3uImportComplete;
 use App\Jobs\ProcessM3uImportSeriesChunk;
 use App\Models\Playlist;
@@ -16,7 +15,7 @@ use Illuminate\Support\Facades\Log;
  * Pushed onto the `import` queue by the Rust worker's `playlist.import-chunks` job once the
  * channels are upserted. Hands an Xtream import's series categories to the worker's
  * `playlist.import-series` job (announcing the series sync as the first series chunk job
- * did), or queues ProcessM3uImportComplete with the import chain's usual failure handling.
+ * did), or hands the completion to its `playlist.import-complete` job.
  */
 class PlaylistChannelsImported
 {
@@ -47,21 +46,34 @@ class PlaylistChannelsImported
             return;
         }
 
-        self::complete($playlist, $data['batch_no'], $context, $guard);
+        self::complete($playlist, $data['batch_no'], $context);
         $job->delete();
     }
 
     /**
-     * Queue ProcessM3uImportComplete, the last job of the import chain.
+     * Hand the import's completion to the Rust worker: its `playlist.import-complete` job does
+     * ProcessM3uImportComplete's counts, sync log and cleanup, then PlaylistImportCompleted
+     * runs the rest.
      *
      * @param  array<string, mixed>  $context
      */
-    public static function complete(Playlist $playlist, string $batchNo, array $context, SkipIfSyncReset $guard): void
+    public static function complete(Playlist $playlist, string $batchNo, array $context): void
     {
-        $start = Carbon::createFromTimestamp($context['started_at']);
+        app(RustWorker::class)->completeImport(self::completionJob($playlist, $batchNo, $context), $context);
+    }
+
+    /**
+     * The import chain's ProcessM3uImportComplete for this run.
+     *
+     * @param  array<string, mixed>  $context
+     */
+    public static function completionJob(Playlist $playlist, string $batchNo, array $context): ProcessM3uImportComplete
+    {
+        // In the app timezone, as the PHP import's now(): added categories are found by created_at
+        $start = Carbon::createFromTimestamp($context['started_at'], date_default_timezone_get());
 
         // The M3U import's chain ends with the completion job alone, with its defaults
-        $completion = ($context['mode'] ?? null) === 'm3u'
+        return ($context['mode'] ?? null) === 'm3u'
             ? new ProcessM3uImportComplete(
                 userId: $playlist->user_id,
                 playlistId: $playlist->id,
@@ -84,7 +96,5 @@ class PlaylistChannelsImported
                 syncRunId: $context['sync_run_id'],
                 previousSeriesBatchNo: $context['previous_series_batch_no'],
             );
-
-        ProcessM3uImport::dispatchImportChain($playlist, [$completion], $context['sync_run_id'], $guard);
     }
 }

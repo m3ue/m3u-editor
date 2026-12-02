@@ -193,7 +193,7 @@ pub async fn import(options: &Options) -> laravel::Result<Finished> {
 }
 
 fn now(timezone: &TimeZone) -> String {
-    wall_clock(php_time::now(timezone), timezone)
+    wall_clock(laravel::time::Timestamp::now(), timezone)
 }
 
 async fn import_chunk(

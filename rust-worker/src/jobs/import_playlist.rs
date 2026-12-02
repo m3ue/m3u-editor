@@ -4,7 +4,8 @@ use serde_json::{Value, json};
 use crate::php_queue;
 use crate::playlist_import::chunks::{self, Finished};
 use crate::playlist_import::xtream::{self, Failure};
-use crate::playlist_import::{m3u, series};
+use crate::playlist_import::{complete, m3u, series};
+use crate::sync_reset;
 
 /// Queued by the editor's `ProcessM3uImport` for an Xtream API playlist (when
 /// `RUST_WORKER_ENABLED=true`): fetches the provider's streams, syncs source groups,
@@ -230,6 +231,66 @@ impl ImportPlaylistSeries {
                 "playlist_id": self.options.playlist_id,
                 "batch_no": self.options.batch_no,
                 "result": result,
+                "context": self.context,
+            }),
+        )
+        .await
+    }
+
+    /// Stands in for the PHP import chain's `->catch()`.
+    async fn failed(self, error: &laravel::Error) -> laravel::Result<()> {
+        php_queue::push(
+            "import",
+            "App\\Jobs\\RustWorker\\PlaylistImportFailed@handle",
+            json!({
+                "playlist_id": self.options.playlist_id,
+                "batch_no": self.options.batch_no,
+                "result": {"kind": "chain", "message": error.to_string()},
+                "context": self.context,
+            }),
+        )
+        .await
+    }
+}
+
+/// Queued by the editor in place of the import chain's `ProcessM3uImportComplete`: the counts,
+/// sync invalidation, sync log and cleanup. The editor's `PlaylistImportCompleted` then runs
+/// the rest (provider EPG, status, notifications, the SyncPipeline hand-off).
+#[derive(Queueable)]
+pub struct CompletePlaylistImport {
+    pub options: complete::Options,
+    #[serde(default)]
+    pub context: Value,
+}
+
+#[job(name = "playlist.import-complete", tries = 1, timeout = 10.minutes())]
+impl CompletePlaylistImport {
+    async fn handle(self) -> laravel::Result<()> {
+        if let Some(queued_at) = self.options.queued_at
+            && sync_reset::was_reset("Playlist", self.options.playlist_id, queued_at).await?
+        {
+            tracing::info!(
+                playlist_id = self.options.playlist_id,
+                "skipping playlist import completion: its sync was reset"
+            );
+            return Ok(());
+        }
+
+        let started = std::time::Instant::now();
+        let outcome = complete::complete(&self.options).await?;
+        tracing::info!(
+            playlist_id = self.options.playlist_id,
+            "completed playlist import in {:.2?}",
+            started.elapsed()
+        );
+
+        php_queue::push(
+            "import",
+            "App\\Jobs\\RustWorker\\PlaylistImportCompleted@handle",
+            json!({
+                "playlist_id": self.options.playlist_id,
+                "batch_no": self.options.batch_no,
+                "result": outcome,
                 "context": self.context,
             }),
         )

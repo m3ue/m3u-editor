@@ -9,8 +9,7 @@ use Illuminate\Support\Facades\Log;
 
 /**
  * Pushed onto the `import` queue by the Rust worker's `playlist.import-series` job once every
- * series category is imported: queues ProcessM3uImportComplete, as the last series chunk job
- * of the PHP import chain would have.
+ * series category is imported: hands the completion to its `playlist.import-complete` job.
  */
 class PlaylistSeriesImported
 {
@@ -30,7 +29,7 @@ class PlaylistSeriesImported
             return;
         }
 
-        PlaylistChannelsImported::complete($playlist, $data['batch_no'], $context, $guard);
+        PlaylistChannelsImported::complete($playlist, $data['batch_no'], $context);
         $job->delete();
     }
 }

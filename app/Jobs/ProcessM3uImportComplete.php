@@ -95,13 +95,7 @@ class ProcessM3uImportComplete implements ShouldQueue
         $completedInRounded = round($completedIn, 2);
 
         // Check invalidation settings
-        if ($this->invalidateImport === null) {
-            // If not set via config, check the settings
-            $this->invalidateImport = $settings->invalidate_import ?? false;
-            $this->invalidateImportThreshold = $settings->invalidate_import_threshold ?? 100;
-            $this->invalidateImportGroupThreshold = $settings->invalidate_import_group_threshold ?? 50;
-            $this->invalidateImportSeriesThreshold = $settings->invalidate_import_series_threshold ?? 100;
-        }
+        $this->resolveInvalidation($settings);
 
         $user = User::find($this->userId);
         $playlist = $user->playlists()->find($this->playlistId);
@@ -215,10 +209,7 @@ class ProcessM3uImportComplete implements ShouldQueue
         }
 
         // See if sync logs are disabled
-        $syncLogsDisabled = config('dev.disable_sync_logs', false);
-        if (! $playlist->sync_logs_enabled) {
-            $syncLogsDisabled = true;
-        }
+        $syncLogsDisabled = self::syncLogsDisabled($playlist);
 
         // If not a new playlist create a new playlst sync status!
         if (! $this->isNew) {
@@ -333,6 +324,67 @@ class ProcessM3uImportComplete implements ShouldQueue
         // Clear out the jobs
         Job::where('batch_no', $this->batchNo)->delete();
 
+        $this->createProviderEpg($user, $playlist);
+
+        $this->markCompleted($playlist, $completedIn);
+
+        // Clean up old series/categories from previous imports to prevent orphaned data.
+        // This runs regardless of sync invalidation settings since it's a housekeeping step.
+        //
+        // Only run it when series import actually ran this sync (at least one series
+        // category was dispatched). If series import is disabled, or the provider's
+        // get_series_categories came back empty, skip cleanup entirely - deleting the
+        // user's whole series library on a disabled import or a provider blip is exactly
+        // the churn we want to avoid. A ProcessM3uImportSeriesChunk failure aborts the
+        // chain before this job runs, so a partial series import can never reach here.
+        if ($this->runningSeriesImport) {
+            $this->seriesCleanup($playlist);
+        } else {
+            Log::info('ProcessM3uImportComplete: skipping seriesCleanup (no series import ran this sync)', [
+                'playlist_id' => $playlist->id,
+            ]);
+        }
+
+        $this->handOffToPipeline($playlist, $settings);
+    }
+
+    /**
+     * Resolve the sync invalidation settings: the `dev` config when set, else the General
+     * Settings.
+     *
+     * @return array{enabled: bool, threshold: int, group_threshold: int, series_threshold: int}
+     */
+    public function resolveInvalidation(GeneralSettings $settings): array
+    {
+        if ($this->invalidateImport === null) {
+            // If not set via config, check the settings
+            $this->invalidateImport = $settings->invalidate_import ?? false;
+            $this->invalidateImportThreshold = $settings->invalidate_import_threshold ?? 100;
+            $this->invalidateImportGroupThreshold = $settings->invalidate_import_group_threshold ?? 50;
+            $this->invalidateImportSeriesThreshold = $settings->invalidate_import_series_threshold ?? 100;
+        }
+
+        return [
+            'enabled' => (bool) $this->invalidateImport,
+            'threshold' => (int) $this->invalidateImportThreshold,
+            'group_threshold' => (int) $this->invalidateImportGroupThreshold,
+            'series_threshold' => (int) $this->invalidateImportSeriesThreshold,
+        ];
+    }
+
+    /**
+     * Whether this playlist's syncs skip the sync status log.
+     */
+    public static function syncLogsDisabled(Playlist $playlist): bool
+    {
+        return config('dev.disable_sync_logs', false) || ! $playlist->sync_logs_enabled;
+    }
+
+    /**
+     * Create the provider's EPG (and its mapping) for an Xtream playlist that imports it.
+     */
+    public function createProviderEpg(User $user, Playlist $playlist): void
+    {
         // Check if creating EPG
         $createEpg = $playlist->xtream
             ? ($playlist->xtream_config['import_epg'] ?? false)
@@ -400,6 +452,14 @@ class ProcessM3uImportComplete implements ShouldQueue
                     ->sendToDatabase($playlist->user);
             }
         }
+    }
+
+    /**
+     * Mark the playlist synced and notify the user.
+     */
+    public function markCompleted(Playlist $playlist, float $completedIn): void
+    {
+        $completedInRounded = round($completedIn, 2);
 
         // Update the playlist
         $update = [
@@ -457,24 +517,13 @@ class ProcessM3uImportComplete implements ShouldQueue
 
         // Cleanup cached EPG files
         EpgCacheService::clearPlaylistEpgCacheFile($playlist);
+    }
 
-        // Clean up old series/categories from previous imports to prevent orphaned data.
-        // This runs regardless of sync invalidation settings since it's a housekeeping step.
-        //
-        // Only run it when series import actually ran this sync (at least one series
-        // category was dispatched). If series import is disabled, or the provider's
-        // get_series_categories came back empty, skip cleanup entirely - deleting the
-        // user's whole series library on a disabled import or a provider blip is exactly
-        // the churn we want to avoid. A ProcessM3uImportSeriesChunk failure aborts the
-        // chain before this job runs, so a partial series import can never reach here.
-        if ($this->runningSeriesImport) {
-            $this->seriesCleanup($playlist);
-        } else {
-            Log::info('ProcessM3uImportComplete: skipping seriesCleanup (no series import ran this sync)', [
-                'playlist_id' => $playlist->id,
-            ]);
-        }
-
+    /**
+     * Hand off to the SyncPipeline.
+     */
+    public function handOffToPipeline(Playlist $playlist, GeneralSettings $settings): void
+    {
         // Hand off to the SyncPipeline.
         //
         // Two paths:
@@ -539,6 +588,21 @@ class ProcessM3uImportComplete implements ShouldQueue
             $this->createSyncLogEntries($sync, $logQueries);
         }
 
+        $this->markCanceled($user, $playlist, $message, $reason, function () use ($logQueries) {
+            // Soft-delete this run's created/restored groups (restored ones return to the trash they
+            // came from), keeping any an existing channel was already moved into.
+            $logQueries['newChannels']->delete();
+            $logQueries['newGroups']->whereDoesntHave('channels')->delete();
+            Job::where('batch_no', $this->batchNo)->delete();
+        });
+    }
+
+    /**
+     * The editor-side steps of a canceled (invalidated) sync: fail its SyncRun and the
+     * playlist, run the cleanup, then notify and alert.
+     */
+    public function markCanceled(User $user, Playlist $playlist, string $message, string $reason, ?callable $cleanup = null): void
+    {
         // Terminate the correlated SyncRun so its status/timeline agree with the playlist and
         // log, which are already marked failed/canceled above. Without this the run is left
         // "running" with no finished_at and its elapsed duration keeps climbing indefinitely.
@@ -562,11 +626,9 @@ class ProcessM3uImportComplete implements ShouldQueue
             ],
         ]);
 
-        // Soft-delete this run's created/restored groups (restored ones return to the trash they
-        // came from), keeping any an existing channel was already moved into.
-        $logQueries['newChannels']->delete();
-        $logQueries['newGroups']->whereDoesntHave('channels')->delete();
-        Job::where('batch_no', $this->batchNo)->delete();
+        if ($cleanup !== null) {
+            $cleanup();
+        }
 
         Notification::make()
             ->danger()

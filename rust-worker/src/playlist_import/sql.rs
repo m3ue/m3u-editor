@@ -107,6 +107,24 @@ pub async fn insert_or_ignore<'e>(
     Ok(query.execute(executor).await?.rows_affected())
 }
 
+/// `Model::insert($rows)`: a plain multi-row insert, in row order.
+pub async fn insert_or_fail<'e>(
+    executor: impl sqlx::Executor<'e, Database = Postgres>,
+    table: &str,
+    columns: &[Column],
+    rows: &[Vec<Cell>],
+) -> Result<u64, sqlx::Error> {
+    if rows.is_empty() {
+        return Ok(0);
+    }
+    let mut query = sqlx::query(sqlx::AssertSqlSafe(insert_select(table, columns)));
+    for index in 0..columns.len() {
+        let values: Vec<Cell> = rows.iter().map(|row| row[index].clone()).collect();
+        query = query.bind(values);
+    }
+    Ok(query.execute(executor).await?.rows_affected())
+}
+
 /// `insert into … select … from unnest(…) with ordinality … order by ord`
 fn insert_select(table: &str, columns: &[Column]) -> String {
     let names: Vec<String> = columns.iter().map(|column| format!("\"{}\"", column.name)).collect();

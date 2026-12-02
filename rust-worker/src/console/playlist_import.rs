@@ -169,3 +169,19 @@ pub async fn import_m3u(
     }
     Ok(())
 }
+
+/// Run the Rust half of an import's completion now, without queueing (for local testing).
+/// The options are the JSON the editor sends as `playlist.import-complete`'s `options`.
+#[command("playlist:import-complete")]
+pub async fn import_complete(
+    /// A JSON file of the completion's options.
+    options: PathBuf,
+    console: &mut Console,
+) -> laravel::Result<()> {
+    let options: crate::playlist_import::complete::Options = serde_json::from_slice(&std::fs::read(&options)?)?;
+    let started = Instant::now();
+    let outcome = crate::playlist_import::complete::complete(&options).await?;
+    console.line(json!(outcome).to_string());
+    console.success(format!("Completed in {:.2?}.", started.elapsed()));
+    Ok(())
+}

@@ -14,6 +14,7 @@ use App\Jobs\ProcessM3uImportChunk;
 use App\Jobs\ProcessM3uImportComplete;
 use App\Jobs\ProcessM3uImportSeriesChunk;
 use App\Jobs\RustWorker\PlaylistChannelsImported;
+use App\Jobs\RustWorker\PlaylistImportCompleted;
 use App\Jobs\RustWorker\PlaylistImportFailed;
 use App\Jobs\RustWorker\PlaylistImportStaged;
 use App\Jobs\RustWorker\PlaylistSeriesImported;
@@ -21,6 +22,7 @@ use App\Jobs\RustWorker\StartRustPlaylistChunks;
 use App\Models\Bouquet;
 use App\Models\Group;
 use App\Models\Playlist;
+use App\Models\SyncRun;
 use App\Models\User;
 use App\Services\RustWorker;
 use Filament\Notifications\DatabaseNotification;
@@ -247,7 +249,20 @@ it('hands the series categories to the worker and announces the series sync', fu
     Notification::assertSentTo($this->user, DatabaseNotification::class);
 });
 
-it('queues the completion job once the series are imported', function () {
+it('hands the completion to the worker once the series are imported', function () {
+    $this->mock(RustWorker::class, function ($mock) {
+        $mock->shouldReceive('isEnabled')->andReturnTrue();
+        $mock->shouldReceive('recordReset')->zeroOrMoreTimes();
+        $mock->shouldReceive('completeImport')->once()->withArgs(
+            fn (ProcessM3uImportComplete $job, array $context): bool => $job->batchNo === 'batch-1'
+                && $job->runningLiveImport
+                && ! $job->runningVodImport
+                && $job->runningSeriesImport
+                && $job->previousSeriesBatchNo === 'batch-0'
+                && $job->start->tzName === date_default_timezone_get()
+        );
+    });
+
     (new PlaylistSeriesImported)->handle(($this->queueJob)(), [
         'playlist_id' => $this->playlist->id,
         'batch_no' => 'batch-1',
@@ -260,14 +275,16 @@ it('queues the completion job once the series are imported', function () {
         ]),
     ]);
 
-    Bus::assertDispatched(ProcessM3uImportComplete::class, fn (ProcessM3uImportComplete $job): bool => $job->batchNo === 'batch-1'
-        && $job->runningLiveImport
-        && ! $job->runningVodImport
-        && $job->runningSeriesImport
-        && $job->previousSeriesBatchNo === 'batch-0');
+    Bus::assertNotDispatched(ProcessM3uImportComplete::class);
 });
 
-it('queues the completion job straight away when there are no series to import', function () {
+it('hands the completion to the worker straight away when there are no series to import', function () {
+    $this->mock(RustWorker::class, function ($mock) {
+        $mock->shouldReceive('completeImport')->once()->withArgs(
+            fn (ProcessM3uImportComplete $job): bool => ! $job->runningSeriesImport
+        );
+    });
+
     (new PlaylistChannelsImported)->handle(($this->queueJob)(), [
         'playlist_id' => $this->playlist->id,
         'batch_no' => 'batch-1',
@@ -278,8 +295,54 @@ it('queues the completion job straight away when there are no series to import',
             'previous_series_batch_no' => null,
         ]),
     ]);
+});
 
-    Bus::assertDispatched(ProcessM3uImportComplete::class, fn (ProcessM3uImportComplete $job): bool => ! $job->runningSeriesImport);
+it('finishes a completed import: status, notification, auto-sync rules and the pipeline', function () {
+    Notification::fake();
+    $this->playlist->updateQuietly(['auto_sync_to_custom_config' => [
+        ['type' => 'series_categories', 'groups' => [5, 6]],
+    ]]);
+
+    (new PlaylistImportCompleted)->handle(($this->queueJob)(), [
+        'playlist_id' => $this->playlist->id,
+        'batch_no' => 'batch-1',
+        'result' => ['outcome' => 'completed', 'completed_in' => 12.5, 'removed_category_ids' => [5]],
+        'context' => ($this->context)([
+            'live_enabled' => true,
+            'vod_enabled' => false,
+            'series_categories' => [],
+            'previous_series_batch_no' => null,
+        ]),
+    ]);
+
+    $playlist = $this->playlist->fresh();
+    expect($playlist->status)->toBe(Status::Completed)
+        ->and((float) $playlist->sync_time)->toEqual(12.5)
+        ->and((float) $playlist->progress)->toEqual(100)
+        ->and($playlist->auto_sync_to_custom_config[0]['groups'])->toBe([6])
+        ->and(SyncRun::where('playlist_id', $playlist->id)->exists())->toBeTrue();
+    Notification::assertSentTo($this->user, DatabaseNotification::class);
+});
+
+it('fails an invalidated import', function () {
+    Notification::fake();
+
+    (new PlaylistImportCompleted)->handle(($this->queueJob)(), [
+        'playlist_id' => $this->playlist->id,
+        'batch_no' => 'batch-1',
+        'result' => ['outcome' => 'canceled', 'completed_in' => 3.0, 'reason' => 'too many removed', 'message' => 'Playlist Sync Invalidated: too many removed'],
+        'context' => ($this->context)([
+            'live_enabled' => true,
+            'vod_enabled' => true,
+            'series_categories' => [],
+            'previous_series_batch_no' => null,
+        ]),
+    ]);
+
+    $playlist = $this->playlist->fresh();
+    expect($playlist->status)->toBe(Status::Failed)
+        ->and($playlist->errors)->toBe('Playlist Sync Invalidated: too many removed');
+    Notification::assertSentTo($this->user, DatabaseNotification::class);
 });
 
 it('reports a provider error like sendError()', function () {
@@ -373,18 +436,22 @@ it('warns about rejected M3U lines and hands the staged rows back', function () 
     Notification::assertSentTo($this->user, DatabaseNotification::class, fn (DatabaseNotification $notification): bool => str_contains(json_encode($notification->data), 'Line 3: bad'));
 });
 
-it('queues only the completion job after an M3U import', function () {
+it('hands only the completion to the worker after an M3U import', function () {
+    $this->mock(RustWorker::class, function ($mock) {
+        $mock->shouldReceive('completeImport')->once()->withArgs(
+            fn (ProcessM3uImportComplete $job): bool => $job->maxHit
+                && $job->batchNo === 'batch-1'
+                && $job->runningLiveImport
+                && $job->runningVodImport
+        );
+        $mock->shouldNotReceive('importPlaylistSeries');
+    });
+
     (new PlaylistChannelsImported)->handle(($this->queueJob)(), [
         'playlist_id' => $this->playlist->id,
         'batch_no' => 'batch-1',
         'context' => ($this->context)(['mode' => 'm3u', 'max_hit' => true]),
     ]);
-
-    Bus::assertDispatched(ProcessM3uImportComplete::class, fn (ProcessM3uImportComplete $job): bool => $job->maxHit
-        && $job->batchNo === 'batch-1'
-        && $job->runningLiveImport
-        && $job->runningVodImport);
-    Bus::assertNotDispatched(ProcessM3uImportSeriesChunk::class);
 });
 
 it('reports an unreadable M3U file', function () {

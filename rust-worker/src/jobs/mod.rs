@@ -5,5 +5,7 @@ mod populate_dvr_programmes;
 
 pub use generate_epg_cache::GenerateEpgCache;
 pub use import_epg_channels::ImportEpgChannels;
-pub use import_playlist::{ImportM3uPlaylist, ImportPlaylistChunks, ImportPlaylistSeries, ImportXtreamPlaylist};
+pub use import_playlist::{
+    CompletePlaylistImport, ImportM3uPlaylist, ImportPlaylistChunks, ImportPlaylistSeries, ImportXtreamPlaylist,
+};
 pub use populate_dvr_programmes::PopulateDvrProgrammes;
