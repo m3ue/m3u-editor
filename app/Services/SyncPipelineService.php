@@ -405,6 +405,17 @@ class SyncPipelineService
 
     private function dispatchFindReplace(SyncRun $run, Playlist $playlist): void
     {
+        // The Rust worker runs the saved rules; its callback continues the phase
+        $rustWorker = app(RustWorker::class);
+        if ($rustWorker->isEnabled() && $this->hasEnabledRule($playlist->find_replace_rules)) {
+            $rustWorker->runFindReplaceRules($playlist, [
+                'sync_run_id' => $run->id,
+                'sort_alpha' => $this->hasEnabledRule($playlist->sort_alpha_config),
+            ]);
+
+            return;
+        }
+
         $jobs = [];
         if ($this->hasEnabledRule($playlist->find_replace_rules)) {
             $jobs[] = new RunPlaylistFindReplaceRules($playlist);
@@ -419,6 +430,13 @@ class SyncPipelineService
 
     private function dispatchChannelEnableRules(SyncRun $run, Playlist $playlist): void
     {
+        $rustWorker = app(RustWorker::class);
+        if ($rustWorker->isEnabled()) {
+            $rustWorker->runChannelEnableRules($playlist, ['sync_run_id' => $run->id]);
+
+            return;
+        }
+
         $this->chainOrDispatch([
             new RunPlaylistChannelEnableDisableRules($playlist),
             new CompleteSyncPhase($run->id, SyncRunPhase::ChannelEnableRules),
@@ -586,6 +604,17 @@ class SyncPipelineService
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────
+
+    /**
+     * Continue a phase the Rust worker started: queue its remaining jobs (ending with
+     * CompleteSyncPhase) as the phase would have.
+     *
+     * @param  array<int, object>  $jobs
+     */
+    public function continuePhase(array $jobs, ?SyncRun $run = null): void
+    {
+        $this->chainOrDispatch($jobs, $run);
+    }
 
     private function chainOrDispatch(array $jobs, ?SyncRun $run = null): void
     {

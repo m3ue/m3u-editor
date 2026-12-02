@@ -207,6 +207,39 @@ class RustWorker
     }
 
     /**
+     * Queue the Rust run of the playlist's saved find & replace rules, in place of
+     * RunPlaylistFindReplaceRules. App\Jobs\RustWorker\PlaylistRulesRun gets $context back.
+     *
+     * @param  array{sync_run_id: int, sort_alpha: bool}  $context
+     */
+    public function runFindReplaceRules(Playlist $playlist, array $context): string
+    {
+        return $this->push('playlist.find-replace-rules', [
+            'playlist_id' => $playlist->id,
+            'user_id' => $playlist->user_id,
+            'rules' => array_values($playlist->find_replace_rules ?? []),
+            'timezone' => date_default_timezone_get(),
+            'context' => $context,
+        ]);
+    }
+
+    /**
+     * Queue the Rust run of the playlist's channel enable/disable rules, in place of
+     * RunPlaylistChannelEnableDisableRules. App\Jobs\RustWorker\PlaylistRulesRun gets $context back.
+     *
+     * @param  array{sync_run_id: int}  $context
+     */
+    public function runChannelEnableRules(Playlist $playlist, array $context): string
+    {
+        return $this->push('playlist.channel-enable-rules', [
+            'playlist_id' => $playlist->id,
+            'rules' => array_values($playlist->channel_enable_rules ?? []),
+            'timezone' => date_default_timezone_get(),
+            'context' => $context,
+        ]);
+    }
+
+    /**
      * The General Settings' provider request throttling, for the worker's provider requests.
      *
      * @return array{enabled: bool, delay_ms: int, max_concurrent: int}

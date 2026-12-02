@@ -123,10 +123,19 @@ class RunPlaylistChannelEnableDisableRules implements ShouldQueue
             SyncPlexDvrJob::dispatchIfConfigured(trigger: 'channel_enable_rules');
         }
 
-        $completedIn = round($start->diffInSeconds(now()), 2);
-        $user = $this->playlist->user;
+        self::notifyCompleted($this->playlist, $enabledCount, $disabledCount, round($start->diffInSeconds(now()), 2), $invalidRules);
+    }
 
-        $body = "Enabled {$enabledCount} and disabled {$disabledCount} channels for \"{$this->playlist->name}\" in {$completedIn}s.";
+    /**
+     * Report the rules' result to the user, and sync Plex DVR lineups when channels changed.
+     *
+     * @param  list<string>  $invalidRules
+     */
+    public static function notifyCompleted(Playlist $playlist, int $enabledCount, int $disabledCount, float $completedIn, array $invalidRules): void
+    {
+        $user = $playlist->user;
+
+        $body = "Enabled {$enabledCount} and disabled {$disabledCount} channels for \"{$playlist->name}\" in {$completedIn}s.";
         if (! empty($invalidRules)) {
             $body .= ' Skipped invalid rules: '.implode(', ', $invalidRules).'.';
         }

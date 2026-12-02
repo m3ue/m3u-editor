@@ -1,0 +1,35 @@
+use std::path::PathBuf;
+
+use laravel::console::{Console, command};
+use serde_json::json;
+
+use crate::php_time;
+use crate::playlist_rules::{self, EnableRule, FindReplaceRule};
+
+/// Run a playlist's find & replace rules now, without queueing (for local testing). The rules
+/// file holds the playlist's `find_replace_rules` JSON.
+#[command("playlist:find-replace")]
+pub async fn find_replace(
+    playlist_id: i64,
+    user_id: i64,
+    rules: PathBuf,
+    console: &mut Console,
+) -> laravel::Result<()> {
+    let rules: Vec<FindReplaceRule> = serde_json::from_slice(&std::fs::read(rules)?)?;
+    match playlist_rules::find_replace(playlist_id, user_id, &rules, &php_time::timezone(None)).await {
+        Ok(counts) => console.success(json!(counts).to_string()),
+        Err(message) => console.error(message),
+    }
+    Ok(())
+}
+
+/// Run a playlist's channel enable/disable rules now, without queueing (for local testing).
+#[command("playlist:enable-rules")]
+pub async fn enable_rules(playlist_id: i64, rules: PathBuf, console: &mut Console) -> laravel::Result<()> {
+    let rules: Vec<EnableRule> = serde_json::from_slice(&std::fs::read(rules)?)?;
+    match playlist_rules::channel_enable_rules(playlist_id, &rules, &php_time::timezone(None)).await {
+        Ok(counts) => console.success(json!(counts).to_string()),
+        Err(message) => console.error(message),
+    }
+    Ok(())
+}

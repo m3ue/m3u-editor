@@ -128,8 +128,30 @@ class RunPlaylistFindReplaceRules implements ShouldQueue
             }
         }
 
-        $completedIn = round($start->diffInSeconds(now()), 2);
-        $user = User::find($this->playlist->user_id);
+        self::notifyCompleted($this->playlist, [
+            'live_channels' => $liveChannelRulesRun,
+            'vod_channels' => $vodChannelRulesRun,
+            'series' => $seriesRulesRun,
+            'live_groups' => $liveGroupRulesRun,
+            'vod_groups' => $vodGroupRulesRun,
+            'categories' => $categoryRulesRun,
+        ], round($start->diffInSeconds(now()), 2));
+    }
+
+    /**
+     * Tell the user which saved rules ran.
+     *
+     * @param  array{live_channels: int, vod_channels: int, series: int, live_groups: int, vod_groups: int, categories: int}  $counts
+     */
+    public static function notifyCompleted(Playlist $playlist, array $counts, float $completedIn): void
+    {
+        $liveChannelRulesRun = $counts['live_channels'];
+        $vodChannelRulesRun = $counts['vod_channels'];
+        $seriesRulesRun = $counts['series'];
+        $liveGroupRulesRun = $counts['live_groups'];
+        $vodGroupRulesRun = $counts['vod_groups'];
+        $categoryRulesRun = $counts['categories'];
+        $user = User::find($playlist->user_id);
 
         $parts = [];
         if ($liveChannelRulesRun > 0) {
@@ -155,7 +177,7 @@ class RunPlaylistFindReplaceRules implements ShouldQueue
         Notification::make()
             ->success()
             ->title('Saved Find & Replace rules completed')
-            ->body("Ran {$summary} for \"{$this->playlist->name}\" in {$completedIn}s.")
+            ->body("Ran {$summary} for \"{$playlist->name}\" in {$completedIn}s.")
             ->broadcast($user)
             ->sendToDatabase($user);
     }

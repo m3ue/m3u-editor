@@ -2,6 +2,7 @@ mod generate_epg_cache;
 mod import_epg_channels;
 mod import_playlist;
 mod populate_dvr_programmes;
+mod run_playlist_rules;
 
 pub use generate_epg_cache::GenerateEpgCache;
 pub use import_epg_channels::ImportEpgChannels;
@@ -9,3 +10,4 @@ pub use import_playlist::{
     CompletePlaylistImport, ImportM3uPlaylist, ImportPlaylistChunks, ImportPlaylistSeries, ImportXtreamPlaylist,
 };
 pub use populate_dvr_programmes::PopulateDvrProgrammes;
+pub use run_playlist_rules::{RunChannelEnableRules, RunFindReplaceRules};

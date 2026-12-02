@@ -1,0 +1,112 @@
+use laravel::queue::{Queueable, job};
+use serde_json::{Value, json};
+
+use crate::playlist_rules::{self, EnableRule, FindReplaceRule};
+use crate::{php_queue, php_time};
+
+/// Queued by the editor's sync pipeline for its Find & Replace phase, in place of
+/// `RunPlaylistFindReplaceRules`. The editor's `PlaylistRulesRun` sends the summary and
+/// continues the phase.
+#[derive(Queueable)]
+pub struct RunFindReplaceRules {
+    pub playlist_id: i64,
+    pub user_id: i64,
+    pub rules: Vec<FindReplaceRule>,
+    #[serde(default)]
+    pub timezone: Option<String>,
+    #[serde(default)]
+    pub context: Value,
+}
+
+#[job(name = "playlist.find-replace-rules", tries = 1, timeout = 30.minutes())]
+impl RunFindReplaceRules {
+    async fn handle(self) -> laravel::Result<()> {
+        let timezone = php_time::timezone(self.timezone.as_deref());
+        match playlist_rules::find_replace(self.playlist_id, self.user_id, &self.rules, &timezone).await {
+            Ok(counts) => {
+                tracing::info!(
+                    playlist_id = self.playlist_id,
+                    "ran find & replace rules in {}s",
+                    counts.completed_in
+                );
+                report(
+                    self.playlist_id,
+                    "find_replace",
+                    "App\\Jobs\\RustWorker\\PlaylistRulesRun@handle",
+                    json!(counts),
+                    self.context,
+                )
+                .await
+            }
+            Err(message) => failed(self.playlist_id, "find_replace", &message, self.context).await,
+        }
+    }
+
+    async fn failed(self, error: &laravel::Error) -> laravel::Result<()> {
+        failed(self.playlist_id, "find_replace", &error.to_string(), self.context).await
+    }
+}
+
+/// Queued by the editor's sync pipeline for its Channel Enable/Disable Rules phase, in place
+/// of `RunPlaylistChannelEnableDisableRules`.
+#[derive(Queueable)]
+pub struct RunChannelEnableRules {
+    pub playlist_id: i64,
+    pub rules: Vec<EnableRule>,
+    #[serde(default)]
+    pub timezone: Option<String>,
+    #[serde(default)]
+    pub context: Value,
+}
+
+#[job(name = "playlist.channel-enable-rules", tries = 1, timeout = 15.minutes())]
+impl RunChannelEnableRules {
+    async fn handle(self) -> laravel::Result<()> {
+        let timezone = php_time::timezone(self.timezone.as_deref());
+        match playlist_rules::channel_enable_rules(self.playlist_id, &self.rules, &timezone).await {
+            Ok(counts) => {
+                tracing::info!(
+                    playlist_id = self.playlist_id,
+                    enabled = counts.enabled,
+                    disabled = counts.disabled,
+                    "ran channel enable/disable rules in {}s",
+                    counts.completed_in
+                );
+                report(
+                    self.playlist_id,
+                    "channel_enable",
+                    "App\\Jobs\\RustWorker\\PlaylistRulesRun@handle",
+                    json!(counts),
+                    self.context,
+                )
+                .await
+            }
+            Err(message) => failed(self.playlist_id, "channel_enable", &message, self.context).await,
+        }
+    }
+
+    async fn failed(self, error: &laravel::Error) -> laravel::Result<()> {
+        failed(self.playlist_id, "channel_enable", &error.to_string(), self.context).await
+    }
+}
+
+async fn report(playlist_id: i64, kind: &str, job: &str, result: Value, context: Value) -> laravel::Result<()> {
+    php_queue::push(
+        "import",
+        job,
+        json!({"playlist_id": playlist_id, "kind": kind, "result": result, "context": context}),
+    )
+    .await
+}
+
+/// Stands in for the pipeline phase chain's `->catch()`.
+async fn failed(playlist_id: i64, kind: &str, message: &str, context: Value) -> laravel::Result<()> {
+    report(
+        playlist_id,
+        kind,
+        "App\\Jobs\\RustWorker\\PlaylistRulesFailed@handle",
+        json!({"message": message}),
+        context,
+    )
+    .await
+}
