@@ -13,6 +13,7 @@ pub struct Playlist {
     pub vod_progress: f64,
     pub series_progress: f64,
     pub preserve_vod_metadata: bool,
+    pub prefer_media_server_sources: bool,
     pub processing: Option<Value>,
     pub updated_at: Option<Timestamp>,
 }

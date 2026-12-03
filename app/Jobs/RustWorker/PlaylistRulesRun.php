@@ -6,6 +6,7 @@ use App\Enums\SyncRunPhase;
 use App\Jobs\AutoSyncGroupsToCustomPlaylist;
 use App\Jobs\CompleteSyncPhase;
 use App\Jobs\MergeChannels;
+use App\Jobs\MergeEpisodes;
 use App\Jobs\RunPlaylistChannelEnableDisableRules;
 use App\Jobs\RunPlaylistFindReplaceRules;
 use App\Jobs\RunPlaylistSortAlpha;
@@ -19,8 +20,9 @@ use Illuminate\Contracts\Queue\Job;
 /**
  * Pushed onto the `import` queue by the Rust worker once it ran a playlist's saved find &
  * replace and sort rules (`playlist.find-replace-rules`), channel enable/disable rules
- * (`playlist.channel-enable-rules`), channel merges (`playlist.channel-merge`) or one Custom
- * Playlist Sync rule (`playlist.custom-playlist-sync`) for a sync pipeline phase. Sends the
+ * (`playlist.channel-enable-rules`), channel merges (`playlist.channel-merge`), the series
+ * merge (`playlist.series-merge`) or one Custom Playlist Sync rule
+ * (`playlist.custom-playlist-sync`) for a sync pipeline phase. Sends the
  * PHP jobs' notifications and completes the phase (or hands over the next rule).
  */
 class PlaylistRulesRun
@@ -72,6 +74,18 @@ class PlaylistRulesRun
             }
 
             $jobs = [new CompleteSyncPhase($runId, SyncRunPhase::ChannelMerge)];
+        } elseif ($data['kind'] === 'series_merge') {
+            $user = $playlist !== null ? User::find($playlist->user_id) : null;
+            if ($user !== null) {
+                MergeEpisodes::notifyCompleted(
+                    $user,
+                    (int) $result['linked_series'],
+                    (int) $result['processed_episodes'],
+                    (int) $result['deactivated_episodes'],
+                );
+            }
+
+            $jobs = [new CompleteSyncPhase($runId, SyncRunPhase::SeriesMerge)];
         } else {
             if ($playlist !== null && $result['ran']) {
                 if ($result['enabled'] > 0 || $result['disabled'] > 0) {

@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Jobs\MergeChannels;
+use App\Jobs\MergeEpisodes;
 use App\Jobs\ProbeChannelStreams;
 use App\Jobs\ProbeStreams;
 use App\Jobs\ProcessM3uImportComplete;
@@ -258,6 +259,38 @@ class RustWorker
         return $this->push('playlist.channel-merge', [
             'playlist_id' => $playlist->id,
             'merges' => array_map(fn (MergeChannels $merge): array => $merge->rustOptions(), $merges),
+            'timezone' => date_default_timezone_get(),
+            'context' => $context,
+        ]);
+    }
+
+    /**
+     * Queue the Rust run of a sync's series merge, in place of its MergeEpisodes job.
+     * App\Jobs\RustWorker\PlaylistRulesRun gets $context back.
+     *
+     * @param  array{sync_run_id: int}  $context
+     */
+    public function mergeSeries(Playlist $playlist, MergeEpisodes $merge, array $context): string
+    {
+        return $this->push('playlist.series-merge', [
+            'playlist_id' => $playlist->id,
+            'merge' => $merge->rustOptions(),
+            'timezone' => date_default_timezone_get(),
+            'context' => $context,
+        ]);
+    }
+
+    /**
+     * Rebuild a playlist's media source matches for its Media Source Match phase, in place of
+     * MatchMediaServerSources (`playlist.media-source-match`).
+     * App\Jobs\RustWorker\MediaSourcesMatched gets $context back.
+     *
+     * @param  array{sync_run_id: int}  $context
+     */
+    public function matchMediaSources(Playlist $playlist, array $context): string
+    {
+        return $this->push('playlist.media-source-match', [
+            'playlist_id' => $playlist->id,
             'timezone' => date_default_timezone_get(),
             'context' => $context,
         ]);

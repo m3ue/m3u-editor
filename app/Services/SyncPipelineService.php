@@ -529,6 +529,13 @@ class SyncPipelineService
             return;
         }
 
+        $rustWorker = app(RustWorker::class);
+        if ($rustWorker->isEnabled()) {
+            $rustWorker->mergeSeries($playlist, $mergeJob, ['sync_run_id' => $run->id]);
+
+            return;
+        }
+
         $this->chainOrDispatch([
             $mergeJob,
             new CompleteSyncPhase($run->id, SyncRunPhase::SeriesMerge),
@@ -704,6 +711,14 @@ class SyncPipelineService
 
     private function dispatchMediaSourceMatch(SyncRun $run, Playlist $playlist): void
     {
+        $rustWorker = app(RustWorker::class);
+        if ($rustWorker->isEnabled()) {
+            // MediaSourcesMatched completes the phase whatever the Rust run's outcome
+            $rustWorker->matchMediaSources($playlist, ['sync_run_id' => $run->id]);
+
+            return;
+        }
+
         // MatchMediaServerSources is responsible for signalling completion itself
         // (handles the toggle-off / no-eligible-integration paths via its finally
         // block), mirroring SyncDynamicGroups's behaviour.

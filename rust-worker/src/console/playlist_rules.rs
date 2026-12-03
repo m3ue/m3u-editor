@@ -166,3 +166,22 @@ pub async fn fetch_tmdb_ids(options: PathBuf, console: &mut Console) -> laravel:
     }
     Ok(())
 }
+
+/// Merge series across playlists now, without queueing or callbacks (for local testing). The
+/// file holds `MergeEpisodes::rustOptions()`.
+#[command("playlist:series-merge")]
+pub async fn series_merge(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
+    let options: crate::series_merge::Options = serde_json::from_slice(&std::fs::read(options)?)?;
+    let counts = crate::series_merge::merge(&options, &php_time::timezone(None)).await?;
+    console.success(json!(counts).to_string());
+    Ok(())
+}
+
+/// Rebuild a playlist's media source matches now, without queueing or callbacks (for local
+/// testing).
+#[command("playlist:media-source-match")]
+pub async fn media_source_match(playlist_id: i64, console: &mut Console) -> laravel::Result<()> {
+    let rebuilt = crate::media_source_match::rebuild_for_playlist(playlist_id, &php_time::timezone(None)).await?;
+    console.success(json!(rebuilt).to_string());
+    Ok(())
+}

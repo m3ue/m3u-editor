@@ -70,15 +70,7 @@ class MergeEpisodes implements ShouldQueue
      */
     public function handle(): void
     {
-        $playlistIds = $this->playlists->map(function ($item) {
-            return is_array($item) ? $item['playlist_failover_id'] : $item;
-        })->values();
-
-        if ($this->playlistId) {
-            $playlistIds->prepend($this->playlistId);
-        }
-
-        $this->mergePlaylistIds = $playlistIds->filter()->map(fn (mixed $id): int => (int) $id)->unique()->values()->all();
+        $this->mergePlaylistIds = $this->resolveMergePlaylistIds();
         $this->playlistPriority = array_flip($this->mergePlaylistIds);
 
         if ($this->mergePlaylistIds !== []) {
@@ -93,21 +85,62 @@ class MergeEpisodes implements ShouldQueue
             $this->linkUngroupedEpisodesByTmdbId();
         }
 
+        self::notifyCompleted($this->user, $this->linkedSeriesCount, $this->processedEpisodeCount, $this->deactivatedEpisodeCount);
+    }
+
+    /**
+     * The merge's playlist IDs in priority order: the preferred playlist, then the others.
+     *
+     * @return array<int>
+     */
+    protected function resolveMergePlaylistIds(): array
+    {
+        $playlistIds = $this->playlists->map(function ($item) {
+            return is_array($item) ? $item['playlist_failover_id'] : $item;
+        })->values();
+
+        if ($this->playlistId) {
+            $playlistIds->prepend($this->playlistId);
+        }
+
+        return $playlistIds->filter()->map(fn (mixed $id): int => (int) $id)->unique()->values()->all();
+    }
+
+    /**
+     * The merge for the Rust worker's `playlist.series-merge` (see App\Services\RustWorker).
+     *
+     * @return array{user_id: int, playlist_ids: array<int>, deactivate_failover_episodes: bool, force_complete_remerge: bool}
+     */
+    public function rustOptions(): array
+    {
+        return [
+            'user_id' => $this->user->id,
+            'playlist_ids' => $this->resolveMergePlaylistIds(),
+            'deactivate_failover_episodes' => $this->deactivateFailoverEpisodes,
+            'force_complete_remerge' => $this->forceCompleteRemerge,
+        ];
+    }
+
+    /**
+     * The merge's completion notification (also sent for the Rust worker's runs).
+     */
+    public static function notifyCompleted(User $user, int $linkedSeries, int $processedEpisodes, int $deactivatedEpisodes): void
+    {
         $body = __(':series series linked, :episodes episode failover relationship(s) created or updated.', [
-            'series' => $this->linkedSeriesCount,
-            'episodes' => $this->processedEpisodeCount,
+            'series' => $linkedSeries,
+            'episodes' => $processedEpisodes,
         ]);
 
-        if ($this->deactivatedEpisodeCount > 0) {
-            $body .= ' '.__(':count failover episode(s) deactivated.', ['count' => $this->deactivatedEpisodeCount]);
+        if ($deactivatedEpisodes > 0) {
+            $body .= ' '.__(':count failover episode(s) deactivated.', ['count' => $deactivatedEpisodes]);
         }
 
         Notification::make()
             ->success()
             ->title(__('Series merge completed'))
             ->body($body)
-            ->broadcast($this->user)
-            ->sendToDatabase($this->user);
+            ->broadcast($user)
+            ->sendToDatabase($user);
     }
 
     /**

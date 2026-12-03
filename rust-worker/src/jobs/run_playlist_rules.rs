@@ -220,3 +220,91 @@ impl SyncCustomPlaylist {
         .await
     }
 }
+
+/// Queued by the editor's sync pipeline for its Series Merge phase, in place of the
+/// `MergeEpisodes` job `SyncListener::getSeriesMergeJob()` builds. The editor's
+/// `PlaylistRulesRun` sends its notification and completes the phase.
+#[derive(Queueable)]
+pub struct MergePlaylistSeries {
+    pub playlist_id: i64,
+    pub merge: crate::series_merge::Options,
+    #[serde(default)]
+    pub timezone: Option<String>,
+    #[serde(default)]
+    pub context: Value,
+}
+
+#[job(name = "playlist.series-merge", tries = 1, timeout = 60.minutes())]
+impl MergePlaylistSeries {
+    async fn handle(self) -> laravel::Result<()> {
+        let timezone = php_time::timezone(self.timezone.as_deref());
+        match crate::series_merge::merge(&self.merge, &timezone).await {
+            Ok(counts) => {
+                tracing::info!(
+                    playlist_id = self.playlist_id,
+                    linked_series = counts.linked_series,
+                    processed_episodes = counts.processed_episodes,
+                    "merged playlist series"
+                );
+                report(
+                    self.playlist_id,
+                    "series_merge",
+                    "App\\Jobs\\RustWorker\\PlaylistRulesRun@handle",
+                    json!(counts),
+                    self.context,
+                )
+                .await
+            }
+            Err(error) => failed(self.playlist_id, "series_merge", &error.to_string(), self.context).await,
+        }
+    }
+
+    async fn failed(self, error: &laravel::Error) -> laravel::Result<()> {
+        failed(self.playlist_id, "series_merge", &error.to_string(), self.context).await
+    }
+}
+
+/// Queued by the editor's sync pipeline for its Media Source Match phase, in place of
+/// `MatchMediaServerSources`. The editor's `MediaSourcesMatched` completes the phase whatever
+/// the outcome, as the PHP job's `finally` does.
+#[derive(Queueable)]
+pub struct MatchPlaylistMediaSources {
+    pub playlist_id: i64,
+    #[serde(default)]
+    pub timezone: Option<String>,
+    #[serde(default)]
+    pub context: Value,
+}
+
+#[job(name = "playlist.media-source-match", tries = 1, timeout = 15.minutes())]
+impl MatchPlaylistMediaSources {
+    async fn handle(self) -> laravel::Result<()> {
+        let timezone = php_time::timezone(self.timezone.as_deref());
+        let result = match crate::media_source_match::rebuild_for_playlist(self.playlist_id, &timezone).await {
+            Ok(rebuilt) => json!({"rebuilt": rebuilt}),
+            Err(error) => {
+                tracing::error!(playlist_id = self.playlist_id, %error, "MatchMediaServerSources: unhandled error");
+                json!({"error": error.to_string()})
+            }
+        };
+        report(
+            self.playlist_id,
+            "media_source_match",
+            "App\\Jobs\\RustWorker\\MediaSourcesMatched@handle",
+            result,
+            self.context,
+        )
+        .await
+    }
+
+    async fn failed(self, error: &laravel::Error) -> laravel::Result<()> {
+        report(
+            self.playlist_id,
+            "media_source_match",
+            "App\\Jobs\\RustWorker\\MediaSourcesMatched@handle",
+            json!({"error": error.to_string()}),
+            self.context,
+        )
+        .await
+    }
+}
