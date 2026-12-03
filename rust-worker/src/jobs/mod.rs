@@ -1,6 +1,7 @@
 mod dynamic_groups;
 mod fetch_tmdb_ids;
 mod fetch_vod_metadata;
+mod find_replace;
 mod generate_epg_cache;
 mod import_epg_channels;
 mod import_playlist;
@@ -10,6 +11,7 @@ mod run_playlist_rules;
 mod series_metadata;
 mod sync_strm;
 
+pub use find_replace::FindAndReplace;
 pub use generate_epg_cache::GenerateEpgCache;
 pub use import_epg_channels::ImportEpgChannels;
 pub use import_playlist::{

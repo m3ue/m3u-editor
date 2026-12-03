@@ -4,6 +4,7 @@ namespace App\Jobs;
 
 use App\Models\Channel;
 use App\Models\User;
+use App\Services\RustWorker;
 use Filament\Notifications\Notification;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Database\Eloquent\Collection;
@@ -33,6 +34,15 @@ class ChannelFindAndReplaceReset implements ShouldQueue
      */
     public function handle(): void
     {
+        // The Rust worker does the work; App\Jobs\RustWorker\FindReplaceRun sends the
+        // notification and resumes the chain
+        $rustWorker = app(RustWorker::class);
+        if ($rustWorker->canHandOff($this)) {
+            $rustWorker->findReplace(static::class, $this->rustOptions(), $this->user_id, true, $rustWorker->takeChain($this));
+
+            return;
+        }
+
         // Clock the time
         $start = now();
 
@@ -112,17 +122,45 @@ class ChannelFindAndReplaceReset implements ShouldQueue
         // Notify the user we're done!
         $completedIn = $start->diffInSeconds(now());
         $completedInRounded = round($completedIn, 2);
-        $user = User::find($this->user_id);
+
+        self::notifyCompleted($this->user_id, $totalUpdated, $completedInRounded);
+    }
+
+    /**
+     * The job for the Rust worker's `find-replace` (see App\Services\RustWorker).
+     *
+     * @return array<string, mixed>
+     */
+    public function rustOptions(): array
+    {
+        return [
+            'target' => 'channels',
+            'reset' => true,
+            'column' => $this->column,
+            'scope' => [
+                'ids' => $this->channel_ids ?? $this->channels?->modelKeys(),
+                'user_id' => $this->user_id,
+                'playlist_id' => ! $this->all_playlists && $this->playlist_id ? $this->playlist_id : null,
+            ],
+        ];
+    }
+
+    /**
+     * The completion notifications, also sent by App\Jobs\RustWorker\FindReplaceRun.
+     */
+    public static function notifyCompleted(int $userId, int $updated, float $completedIn): void
+    {
+        $user = User::find($userId);
 
         Notification::make()
             ->success()
             ->title('Find & Replace reset')
-            ->body("Channel find & replace reset has completed successfully. {$totalUpdated} channels updated.")
+            ->body("Channel find & replace reset has completed successfully. {$updated} channels updated.")
             ->broadcast($user);
         Notification::make()
             ->success()
             ->title('Find & Replace reset completed')
-            ->body("Channel find & replace reset has completed successfully. {$totalUpdated} channels updated in {$completedInRounded} seconds")
+            ->body("Channel find & replace reset has completed successfully. {$updated} channels updated in {$completedIn} seconds")
             ->sendToDatabase($user);
     }
 }

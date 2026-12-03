@@ -4,6 +4,7 @@ namespace App\Jobs;
 
 use App\Models\Group;
 use App\Models\User;
+use App\Services\RustWorker;
 use Filament\Notifications\Notification;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Database\Eloquent\Collection;
@@ -31,6 +32,15 @@ class GroupFindAndReplaceReset implements ShouldQueue
      */
     public function handle(): void
     {
+        // The Rust worker does the work; App\Jobs\RustWorker\FindReplaceRun sends the
+        // notification and resumes the chain
+        $rustWorker = app(RustWorker::class);
+        if ($rustWorker->canHandOff($this)) {
+            $rustWorker->findReplace(static::class, $this->rustOptions(), $this->user_id, true, $rustWorker->takeChain($this));
+
+            return;
+        }
+
         $start = now();
         $totalUpdated = 0;
 
@@ -76,17 +86,45 @@ class GroupFindAndReplaceReset implements ShouldQueue
         }
 
         $completedIn = round($start->diffInSeconds(now()), 2);
-        $user = User::find($this->user_id);
+
+        self::notifyCompleted($this->user_id, $totalUpdated, $completedIn);
+    }
+
+    /**
+     * The job for the Rust worker's `find-replace` (see App\Services\RustWorker).
+     *
+     * @return array<string, mixed>
+     */
+    public function rustOptions(): array
+    {
+        return [
+            'target' => 'groups',
+            'reset' => true,
+            'scope' => [
+                'ids' => $this->groups?->modelKeys(),
+                'user_id' => $this->user_id,
+                'playlist_id' => $this->playlist_id ?: null,
+                'group_type' => $this->group_type ?: null,
+            ],
+        ];
+    }
+
+    /**
+     * The completion notifications, also sent by App\Jobs\RustWorker\FindReplaceRun.
+     */
+    public static function notifyCompleted(int $userId, int $updated, float $completedIn): void
+    {
+        $user = User::find($userId);
 
         Notification::make()
             ->success()
             ->title('Find & Replace reset')
-            ->body("Group find & replace reset has completed successfully. {$totalUpdated} groups updated.")
+            ->body("Group find & replace reset has completed successfully. {$updated} groups updated.")
             ->broadcast($user);
         Notification::make()
             ->success()
             ->title('Find & Replace reset completed')
-            ->body("Group find & replace reset has completed successfully. {$totalUpdated} groups updated in {$completedIn} seconds.")
+            ->body("Group find & replace reset has completed successfully. {$updated} groups updated in {$completedIn} seconds.")
             ->sendToDatabase($user);
     }
 }

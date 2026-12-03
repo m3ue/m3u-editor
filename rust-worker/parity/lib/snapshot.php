@@ -8,6 +8,7 @@
  *   sync-logs        the latest sync status and its log entries
  *   vod-metadata     fetched VOD channels (info and movie_data hashed)
  *   series-metadata  fetched series, their seasons and episodes (JSON hashed)
+ *   find-replace     the columns Find & Replace edits: channels, series, groups, categories, EPG channels
  */
 
 use Illuminate\Support\Facades\DB;
@@ -67,5 +68,20 @@ if ($kind === 'import') {
     }
     foreach (DB::table('episodes')->where('playlist_id', $id)->orderBy('series_id')->orderBy('source_episode_id')->orderBy('id')->get(['id', 'series_id', 'season_id', 'source_episode_id', 'title', 'season', 'episode_num', 'container_extension', 'custom_sid', 'added', 'url', DB::raw('info::text as i')]) as $row) {
         echo "episode\t{$row->id}\t{$row->series_id}\t{$row->season_id}\t{$row->source_episode_id}\t{$row->title}\t{$row->season}\t{$row->episode_num}\t".var_export($row->container_extension, true)."\t".var_export($row->custom_sid, true)."\t{$row->added}\t".$hash($row->url)."\t".$hash($row->i)."\n";
+    }
+} elseif ($kind === 'find-replace') {
+    $tables = [
+        'channels' => ['id', 'is_vod', 'title_custom', 'name_custom', 'logo', 'url_custom', DB::raw('info::text as info')],
+        'series' => ['id', 'name', 'plot', 'genre'],
+        'groups' => ['id', 'type', 'name', 'name_internal'],
+        'categories' => ['id', 'name', 'name_internal'],
+    ];
+    foreach ($tables as $table => $columns) {
+        foreach (DB::table($table)->where('playlist_id', $id)->orderBy('id')->get($columns) as $row) {
+            echo $table, "\t", $json($row), "\n";
+        }
+    }
+    foreach (DB::table('epg_channels')->orderBy('id')->get(['id', 'name_custom', 'display_name_custom', 'icon_custom']) as $row) {
+        echo "epg_channels\t", $json($row), "\n";
     }
 }

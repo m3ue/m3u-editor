@@ -16,15 +16,12 @@ use laravel::time::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::models::{Category, Channel, Group, Series};
+use crate::find_replace::{self, Replacer, Scope};
+use crate::models::{Category, Channel, Group};
 use crate::php;
 use crate::php_time;
 use crate::playlist_import::sql;
-use crate::playlist_import::xtream::wall_clock;
 use crate::preg::Pattern;
-
-/// Rows read per chunk, as the PHP jobs' `chunkById(1000)`.
-const CHUNK: i64 = 1000;
 
 /// One of the playlist's `find_replace_rules`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -55,53 +52,6 @@ pub struct FindReplaceCounts {
     pub completed_in: f64,
 }
 
-/// The replacement a find & replace rule makes in one value, or `None` to leave it alone.
-struct Replacer {
-    find: String,
-    replace: String,
-    pattern: Option<Pattern>,
-}
-
-impl Replacer {
-    /// A rule's matcher. An invalid regex fails the job, as PHP's warning does.
-    fn new(find: &str, replace: &str, use_regex: bool) -> Result<Self, String> {
-        let pattern = if use_regex {
-            Some(Pattern::from_user_input(find, "ui").map_err(|error| format!("preg_match(): {error}"))?)
-        } else {
-            None
-        };
-        Ok(Self {
-            find: find.to_string(),
-            replace: replace.to_string(),
-            pattern,
-        })
-    }
-
-    /// `preg_match()` + `preg_replace()`, or `stristr()` + `str_ireplace()`. `None` when the
-    /// value doesn't match, the replacement fails, or nothing changes.
-    fn apply(&self, value: &str) -> Option<String> {
-        let replaced = match &self.pattern {
-            Some(pattern) => {
-                if !pattern.is_match(value) {
-                    return None;
-                }
-                pattern.replace_all(value, &self.replace)?
-            }
-            None => {
-                // `stristr()` returns the rest of the value from the match, and a rest of
-                // "0" is falsy, so PHP skips that value as if there were no match
-                let haystack = value.to_ascii_lowercase();
-                let at = haystack.find(&self.find.to_ascii_lowercase())?;
-                if php::falsy(&value[at..]) {
-                    return None;
-                }
-                php::str_ireplace(&self.find, &self.replace, value)
-            }
-        };
-        (replaced != value).then_some(replaced)
-    }
-}
-
 /// `RunPlaylistFindReplaceRules::handle()` for the playlist's enabled rules, in order.
 pub async fn find_replace(
     playlist_id: i64,
@@ -126,6 +76,8 @@ pub async fn find_replace(
         )?;
         let target = rule.target.as_deref().unwrap_or("channels");
 
+        let playlist = Scope::playlist(playlist_id, user_id);
+
         let result = match target {
             "channels" | "vod_channels" => {
                 let column = rule.column.as_deref().unwrap_or("title");
@@ -135,32 +87,16 @@ pub async fn find_replace(
                     &mut counts.vod_channels
                 };
                 *counted += 1;
-                channels(
-                    &pool,
-                    playlist_id,
-                    user_id,
-                    target == "vod_channels",
-                    column,
-                    &replacer,
-                    timezone,
-                )
-                .await
+                let scope = Scope {
+                    is_vod: Some(target == "vod_channels"),
+                    ..playlist
+                };
+                find_replace::channels(&pool, &scope, column, &replacer, timezone).await
             }
             "series" => {
                 counts.series += 1;
                 let column = rule.column.as_deref().unwrap_or("name");
-                names(
-                    &pool,
-                    "series",
-                    column,
-                    playlist_id,
-                    user_id,
-                    None,
-                    &replacer,
-                    true,
-                    timezone,
-                )
-                .await
+                find_replace::names(&pool, "series", column, &playlist, &replacer, true, timezone).await
             }
             "groups" | "vod_groups" => {
                 let group_type = if target == "groups" { "live" } else { "vod" };
@@ -170,33 +106,15 @@ pub async fn find_replace(
                     &mut counts.vod_groups
                 };
                 *counted += 1;
-                names(
-                    &pool,
-                    "groups",
-                    "name",
-                    playlist_id,
-                    user_id,
-                    Some(group_type),
-                    &replacer,
-                    false,
-                    timezone,
-                )
-                .await
+                let scope = Scope {
+                    group_type: Some(group_type.to_string()),
+                    ..playlist
+                };
+                find_replace::names(&pool, "groups", "name", &scope, &replacer, false, timezone).await
             }
             "categories" => {
                 counts.categories += 1;
-                names(
-                    &pool,
-                    "categories",
-                    "name",
-                    playlist_id,
-                    user_id,
-                    None,
-                    &replacer,
-                    false,
-                    timezone,
-                )
-                .await
+                find_replace::names(&pool, "categories", "name", &playlist, &replacer, false, timezone).await
             }
             _ => Ok(0),
         };
@@ -205,197 +123,6 @@ pub async fn find_replace(
 
     counts.completed_in = (started.elapsed().as_secs_f64() * 100.0).round() / 100.0;
     Ok(counts)
-}
-
-fn now(timezone: &TimeZone) -> String {
-    wall_clock(Timestamp::now(), timezone)
-}
-
-/// `ChannelFindAndReplace` for one playlist's live or VOD channels: read through the Channel
-/// model 1000 at a time by id, as `Channel::query()->chunkById(1000)` does.
-async fn channels(
-    pool: &PgPool,
-    playlist_id: i64,
-    user_id: i64,
-    is_vod: bool,
-    column: &str,
-    replacer: &Replacer,
-    timezone: &TimeZone,
-) -> Result<u64, String> {
-    // `logo` edits the user's override of the provider's `logo_internal`; the `info` keys edit
-    // the JSON in place; everything else edits its `_custom` override
-    let json_key = column.strip_prefix("info->");
-    let custom_column = match (column, json_key) {
-        ("logo", _) => "logo".to_string(),
-        (_, Some(_)) => column.to_string(),
-        _ => format!("{column}_custom"),
-    };
-
-    let mut updated = 0;
-    let mut pages = Channel::query()
-        .filter(
-            Channel::user_id.eq(user_id)
-                & Channel::playlist_id.eq(playlist_id)
-                & Channel::is_vod.eq(is_vod)
-                & Channel::is_aio_failover_clone.eq(false),
-        )
-        .chunk_by_id(CHUNK as u64);
-    while let Some(channels) = pages.try_next().await.map_err(|error| error.to_string())? {
-        let mut ids = Vec::new();
-        let mut values = Vec::new();
-        for channel in channels {
-            let value = match json_key {
-                // `$channel->info['description' or 'genre']`
-                Some(key) => {
-                    let key = if key == "description" { "description" } else { "genre" };
-                    channel
-                        .info
-                        .as_ref()
-                        .and_then(|info| info.get(key))
-                        .filter(|value| !value.is_null())
-                        .map(php::to_string)
-                }
-                None => {
-                    let (provider, custom) = channel_columns(&channel, column);
-                    custom.or(provider)
-                }
-            };
-            let Some(value) = value.filter(|value| !php::falsy(value)) else {
-                continue;
-            };
-            if let Some(replaced) = replacer.apply(&value) {
-                ids.push(channel.id);
-                values.push(replaced);
-            }
-        }
-        if !ids.is_empty() {
-            let set = match json_key {
-                Some(key) => format!(
-                    "\"info\" = jsonb_set(coalesce(\"info\", '{{}}'), '{{{}}}', to_jsonb(\"updates\".\"value\"))",
-                    key.replace('\'', "''")
-                ),
-                None => format!("\"{custom_column}\" = \"updates\".\"value\""),
-            };
-            updated += batch_update(pool, "channels", &set, &ids, &values, timezone)
-                .await
-                .map_err(|error| error.to_string())?;
-        }
-    }
-    Ok(updated)
-}
-
-/// A channel's provider value and its `_custom` override for a rule column.
-fn channel_columns(channel: &Channel, column: &str) -> (Option<String>, Option<String>) {
-    match column {
-        "title" => (channel.title.clone(), channel.title_custom.clone()),
-        "name" => (channel.name.clone(), channel.name_custom.clone()),
-        "logo" => (channel.logo_internal.clone(), channel.logo.clone()),
-        _ => (None, None),
-    }
-}
-
-/// `performBatchUpdate()`: one `UPDATE … SET column = CASE id …` per chunk, which PHP runs with
-/// `DB::statement()`; here the ids and values are bound instead of quoted into the SQL.
-async fn batch_update(
-    pool: &PgPool,
-    table: &str,
-    set: &str,
-    ids: &[i64],
-    values: &[String],
-    timezone: &TimeZone,
-) -> Result<u64, sqlx::Error> {
-    Ok(sqlx::query(sqlx::AssertSqlSafe(format!(
-        "update \"{table}\" set {set}, \"updated_at\" = $3::timestamp \
-         from unnest($1::bigint[], $2::text[]) as \"updates\"(\"id\", \"value\") where \"{table}\".\"id\" = \"updates\".\"id\""
-    )))
-    .bind(ids)
-    .bind(values)
-    .bind(now(timezone))
-    .execute(pool)
-    .await?
-    .rows_affected())
-}
-
-/// `SeriesFindAndReplace`, `GroupFindAndReplace` and `CategoryFindAndReplace`: the column
-/// edited in place, read through each model 1000 at a time by id. Group and category names are
-/// never blanked; a series value may be.
-#[allow(clippy::too_many_arguments)]
-async fn names(
-    pool: &PgPool,
-    table: &str,
-    column: &str,
-    playlist_id: i64,
-    user_id: i64,
-    group_type: Option<&str>,
-    replacer: &Replacer,
-    allow_empty: bool,
-    timezone: &TimeZone,
-) -> Result<u64, String> {
-    let error = |error: laravel::Error| error.to_string();
-    // (id, value) pages, as each model reads them
-    let mut rows: Vec<Vec<(i64, Option<String>)>> = Vec::new();
-    match table {
-        "series" => {
-            let mut pages = Series::query()
-                .filter(Series::user_id.eq(user_id) & Series::playlist_id.eq(playlist_id))
-                .chunk_by_id(CHUNK as u64);
-            while let Some(page) = pages.try_next().await.map_err(error)? {
-                rows.push(
-                    page.into_iter()
-                        .map(|series| {
-                            let value = match column {
-                                "genre" => series.genre,
-                                "plot" => series.plot,
-                                _ => series.name,
-                            };
-                            (series.id, value)
-                        })
-                        .collect(),
-                );
-            }
-        }
-        "groups" => {
-            let mut pages = Group::query()
-                .filter(Group::user_id.eq(user_id) & Group::playlist_id.eq(playlist_id) & Group::deleted_at.is_null())
-                .filter(Group::kind.eq(group_type.unwrap_or("live")))
-                .chunk_by_id(CHUNK as u64);
-            while let Some(page) = pages.try_next().await.map_err(error)? {
-                rows.push(page.into_iter().map(|group| (group.id, group.name)).collect());
-            }
-        }
-        _ => {
-            let mut pages = Category::query()
-                .filter(Category::user_id.eq(user_id) & Category::playlist_id.eq(playlist_id))
-                .chunk_by_id(CHUNK as u64);
-            while let Some(page) = pages.try_next().await.map_err(error)? {
-                rows.push(page.into_iter().map(|category| (category.id, category.name)).collect());
-            }
-        }
-    }
-
-    let mut updated = 0;
-    for page in rows {
-        let mut ids = Vec::new();
-        let mut values = Vec::new();
-        for (id, value) in page {
-            let Some(value) = value.filter(|value| !php::falsy(value)) else {
-                continue;
-            };
-            if let Some(replaced) = replacer.apply(&value)
-                && (allow_empty || !replaced.is_empty())
-            {
-                ids.push(id);
-                values.push(replaced);
-            }
-        }
-        if !ids.is_empty() {
-            let set = format!("\"{column}\" = \"updates\".\"value\"");
-            updated += batch_update(pool, table, &set, &ids, &values, timezone)
-                .await
-                .map_err(|error| error.to_string())?;
-        }
-    }
-    Ok(updated)
 }
 
 /// One of the playlist's `channel_enable_rules`.
@@ -804,28 +531,4 @@ async fn sort_series_by(
         }
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn replaces_like_the_php_jobs() {
-        let plain = Replacer::new("HD", "", false).unwrap();
-        assert_eq!(plain.apply("CNN hd").as_deref(), Some("CNN "));
-        assert_eq!(plain.apply("CNN"), None);
-
-        // stristr("Channel 10", "1") is "10": truthy, so it replaces
-        assert_eq!(
-            Replacer::new("1", "X", false).unwrap().apply("Channel 10").as_deref(),
-            Some("Channel X0")
-        );
-        // stristr("Channel 0", "0") is "0": falsy, so PHP skips the value
-        assert_eq!(Replacer::new("0", "X", false).unwrap().apply("Channel 0"), None);
-
-        let regex = Replacer::new("^US\\| ", "", true).unwrap();
-        assert_eq!(regex.apply("us| News").as_deref(), Some("News"));
-        assert!(Replacer::new("(", "", true).is_err());
-    }
 }

@@ -20,3 +20,19 @@ pub struct EpgChannel {
     pub created_at: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,
 }
+
+/// The same `epg_channels` rows as Find & Replace edits them: the provider values and the
+/// user's `*_custom` overrides (which `EpgChannel` leaves out so the import can't write them).
+#[model(table = "epg_channels")]
+pub struct EpgChannelCustom {
+    pub id: i64,
+    pub epg_id: i64,
+    pub user_id: i64,
+    pub name: String,
+    pub name_custom: Option<String>,
+    pub display_name: Option<String>,
+    pub display_name_custom: Option<String>,
+    pub icon: Option<String>,
+    pub icon_custom: Option<String>,
+    pub updated_at: Option<Timestamp>,
+}

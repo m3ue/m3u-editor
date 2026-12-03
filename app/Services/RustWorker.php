@@ -236,6 +236,23 @@ class RustWorker
     }
 
     /**
+     * Queue the Rust run of a Find & Replace job or its reset (one of FindReplaceRun::JOBS), in
+     * place of its PHP work. App\Jobs\RustWorker\FindReplaceRun sends the job's notification
+     * (when $notify) and resumes $chain.
+     *
+     * @param  class-string  $job
+     * @param  array<string, mixed>  $options  the job's rustOptions()
+     */
+    public function findReplace(string $job, array $options, int $userId, bool $notify, ?string $chain): string
+    {
+        return $this->push('find-replace', [
+            'options' => $options,
+            'timezone' => date_default_timezone_get(),
+            'context' => ['job' => $job, 'user_id' => $userId, 'notify' => $notify, 'chain' => $chain],
+        ]);
+    }
+
+    /**
      * Queue the Rust run of the playlist's channel enable/disable rules, in place of
      * RunPlaylistChannelEnableDisableRules. App\Jobs\RustWorker\PlaylistRulesRun gets $context back.
      *

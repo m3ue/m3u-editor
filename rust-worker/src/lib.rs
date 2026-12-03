@@ -6,6 +6,7 @@ pub mod custom_playlist_sync;
 pub mod dvr_programmes;
 pub mod epg_cache;
 pub mod epg_import;
+pub mod find_replace;
 pub mod jobs;
 pub mod media_source_match;
 pub mod models;

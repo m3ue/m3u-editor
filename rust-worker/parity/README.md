@@ -37,6 +37,7 @@ non-zero when any comparison differs, and keeps every snapshot in the directory 
 | `complete` | `ProcessM3uImportComplete` after a `changed` sync: removals, invalidation, the sync status and its log | completed, canceled (group threshold 1) |
 | `vod-metadata` | `ProcessVodChannels`' `get_vod_info` for 300 due movies | `base`, `faulty` (500s, the rate limit cancelling the batch) |
 | `series-metadata` | `ProcessM3uImportSeriesEpisodes`' `get_series_info` (seasons, episodes, removals), cumulative | `base`; `changed`; `changed` with overwrite outside the pipeline; `faulty` outside the pipeline (failures skipped) and in it (the first failure aborts) |
+| `find-replace` | The Find & Replace jobs and their resets (channels, VOD metadata JSON, series, groups, categories, EPG channels), cumulative: playlist and all-playlist filters, selections and collections, blanked values, an invalid regex | 26 cases after one Xtream import, with seeded VOD metadata, series plots, EPG channels, failover clones and trashed groups |
 
 ## Settings
 

@@ -185,3 +185,15 @@ pub async fn media_source_match(playlist_id: i64, console: &mut Console) -> lara
     console.success(json!(rebuilt).to_string());
     Ok(())
 }
+
+/// Run one Find & Replace job (or its reset) now, without queueing (for local testing). The
+/// file holds the options the editor's job sends (`FindReplaceJob::rustOptions()`).
+#[command("find-replace")]
+pub async fn find_replace_job(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
+    let options: crate::find_replace::Options = serde_json::from_slice(&std::fs::read(options)?)?;
+    match crate::find_replace::run(&options, &php_time::timezone(None)).await {
+        Ok(counts) => console.success(json!(counts).to_string()),
+        Err(message) => console.error(message),
+    }
+    Ok(())
+}

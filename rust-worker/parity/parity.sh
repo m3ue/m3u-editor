@@ -3,7 +3,7 @@
 # database, against the api-tester's parity provider, and compare the rows they leave.
 #
 # Usage: rust-worker/parity/parity.sh <suite>...   (suites: xtream m3u complete vod-metadata
-#        series-metadata, or all). See README.md for the settings.
+#        series-metadata find-replace, or all). See README.md for the settings.
 set -uo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -175,8 +175,26 @@ suite_series_metadata() {
     done
 }
 
+# The Find & Replace jobs and their resets, one after another on the same rows (each case reads
+# what the cases before it wrote)
+suite_find_replace() {
+    echo "### find-replace: Find & Replace jobs and resets (channels, VOD metadata, series, groups, categories, EPG channels)"
+    imported_db
+    copy_db "${PREFIX}_imported" "${PREFIX}_php"
+    php_on "${PREFIX}_php" find_replace.php setup "$XTREAM"
+    copy_db "${PREFIX}_php" "${PREFIX}_rust"
+    local case
+    for case in $(php_on "${PREFIX}_php" find_replace.php cases); do
+        echo "== $case"
+        php_on "${PREFIX}_php" find_replace.php php "$XTREAM" "$case"
+        php_on "${PREFIX}_rust" find_replace.php options "$XTREAM" "$case" "$OUT/find-replace.json"
+        worker "${PREFIX}_rust" find-replace "$OUT/find-replace.json" | cut -c1-200
+        compare find-replace "$XTREAM" "find-replace-$case"
+    done
+}
+
 [ $# -gt 0 ] || set -- all
-[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata
+[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace
 [ -x "$WORKER" ] || { echo "worker not built: $WORKER (cargo build --release, or set WORKER)"; exit 1; }
 
 FAILED=0
