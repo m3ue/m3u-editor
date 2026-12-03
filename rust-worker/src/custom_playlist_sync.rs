@@ -9,10 +9,11 @@
 
 use std::collections::{HashMap, HashSet};
 
-use laravel::db::sqlx::{self, PgPool, Row};
+use laravel::db::{self, col, values};
+use laravel::stream::TryStreamExt;
 use serde::{Deserialize, Serialize};
 
-use crate::playlist_import::sql::{self, column};
+use crate::models::{Channel, Series};
 use crate::preg::Pattern;
 
 /// The custom playlist's morph alias (`Relation::morphMap()`).
@@ -122,15 +123,19 @@ impl ChannelFilter {
 }
 
 /// `$item->title_custom ?? $item->title` and the same for the name.
-fn names(row: &sqlx::postgres::PgRow) -> [Option<String>; 2] {
+fn names(
+    title: &Option<String>,
+    title_custom: &Option<String>,
+    name: &Option<String>,
+    name_custom: &Option<String>,
+) -> [Option<String>; 2] {
     [
-        row.get::<Option<String>, _>("title_custom").or(row.get("title")),
-        row.get::<Option<String>, _>("name_custom").or(row.get("name")),
+        title_custom.clone().or(title.clone()),
+        name_custom.clone().or(name.clone()),
     ]
 }
 
 pub async fn sync(options: &Options) -> Result<Counts, String> {
-    let pool = sql::pool().await.map_err(|error| error.to_string())?;
     let filter = ChannelFilter {
         picked: options.channel_ids.iter().copied().collect(),
         patterns: options
@@ -141,209 +146,171 @@ pub async fn sync(options: &Options) -> Result<Counts, String> {
     };
     let has_channel_filter = !options.is_series && (!filter.picked.is_empty() || !filter.patterns.is_empty());
 
-    let mut counts = Counts::default();
-    for group in &options.groups {
-        counts.added += add_group(&pool, options, group, has_channel_filter.then_some(&filter))
-            .await
-            .map_err(|error| error.to_string())?;
-    }
-
-    if options.sync_mode == "full_sync" {
-        counts.removed = if has_channel_filter {
-            remove_stale_filtered_channels(&pool, options, &filter).await
-        } else {
-            remove_stale(&pool, options).await
+    let run = async {
+        let mut counts = Counts::default();
+        for group in &options.groups {
+            counts.added += add_group(options, group, has_channel_filter.then_some(&filter)).await?;
         }
-        .map_err(|error| error.to_string())?;
-        counts.detached_tags = detach_empty_tags(&pool, options)
-            .await
-            .map_err(|error| error.to_string())?;
-    }
-
-    Ok(counts)
+        if options.sync_mode == "full_sync" {
+            counts.removed = if has_channel_filter {
+                remove_stale_filtered_channels(options, &filter).await?
+            } else {
+                remove_stale(options).await?
+            };
+            counts.detached_tags = detach_empty_tags(options).await?;
+        }
+        Ok::<_, laravel::Error>(counts)
+    };
+    run.await.map_err(|error| error.to_string())
 }
 
-/// The group's items, by id in chunks of 1000 (`chunkById()`), into the pivot and retagged.
-async fn add_group(
-    pool: &PgPool,
-    options: &Options,
-    group: &GroupTag,
-    filter: Option<&ChannelFilter>,
-) -> Result<u64, sqlx::Error> {
-    let select = if options.is_series {
-        "select \"id\" from \"series\" where \"series\".\"category_id\" = $1 and \"series\".\"category_id\" is not null \
-         and \"id\" > $2 order by \"id\" asc limit 1000"
-    } else {
-        "select \"id\", \"title\", \"title_custom\", \"name\", \"name_custom\" from \"channels\" \
-         where \"channels\".\"group_id\" = $1 and \"channels\".\"group_id\" is not null \
-         and \"channels\".\"is_aio_failover_clone\" = false and \"id\" > $2 order by \"id\" asc limit 1000"
-    };
-
+/// `$group->channels()` / `$category->series()` by id in chunks of 1000 (`chunkById()`), into
+/// the pivot with `DB::table($pivot)->insertOrIgnore()` and retagged.
+async fn add_group(options: &Options, group: &GroupTag, filter: Option<&ChannelFilter>) -> laravel::Result<u64> {
     let mut added = 0;
-    let mut last_id = 0_i64;
-    loop {
-        let rows = sqlx::query(select).bind(group.id).bind(last_id).fetch_all(pool).await?;
-        let Some(last) = rows.last() else { break };
-        last_id = last.get("id");
-        let fetched = rows.len();
-
-        let ids: Vec<i64> = rows
-            .iter()
-            .filter(|row| {
-                filter.is_none_or(|filter| {
-                    let [title, name] = names(row);
-                    filter.matches(row.get("id"), [title.as_deref(), name.as_deref()])
-                })
-            })
-            .map(|row| row.get("id"))
-            .collect();
-
-        if !ids.is_empty() {
-            let pivot_rows: Vec<Vec<sql::Cell>> = ids
+    if options.is_series {
+        let mut pages = Series::query()
+            .filter(Series::category_id.eq(group.id))
+            .chunk_by_id(1000);
+        while let Some(page) = pages.try_next().await? {
+            let ids: Vec<i64> = page.iter().map(|series| series.id).collect();
+            added += add_items(options, group, &ids).await?;
+        }
+    } else {
+        let mut pages = Channel::query()
+            .filter(Channel::group_id.eq(group.id) & Channel::is_aio_failover_clone.eq(false))
+            .chunk_by_id(1000);
+        while let Some(page) = pages.try_next().await? {
+            let ids: Vec<i64> = page
                 .iter()
-                .map(|id| {
-                    vec![
-                        sql::int(options.custom_playlist_id),
-                        sql::int(*id),
-                        sql::int(options.playlist_id),
-                    ]
+                .filter(|channel| {
+                    filter.is_none_or(|filter| {
+                        let [title, name] = names(
+                            &channel.title,
+                            &channel.title_custom,
+                            &channel.name,
+                            &channel.name_custom,
+                        );
+                        filter.matches(channel.id, [title.as_deref(), name.as_deref()])
+                    })
                 })
+                .map(|channel| channel.id)
                 .collect();
-            let meta = options.meta();
-            let columns = [
-                column(meta.pivot_foreign_key, "bigint"),
-                column(meta.pivot_related_key, "bigint"),
-                column("auto_synced_playlist_id", "bigint"),
-            ];
-            added += sql::insert_or_ignore(pool, meta.pivot_table, &columns, &pivot_rows).await?;
+            added += add_items(options, group, &ids).await?;
+        }
+    }
+    Ok(added)
+}
 
-            if let Some(tag_id) = group.tag_id {
-                retag_items(pool, options, tag_id, &ids).await?;
+/// One chunk's pivot rows and tags.
+async fn add_items(options: &Options, group: &GroupTag, ids: &[i64]) -> laravel::Result<u64> {
+    if ids.is_empty() {
+        return Ok(0);
+    }
+    let meta = options.meta();
+    let rows: Vec<_> = ids
+        .iter()
+        .map(|id| {
+            if options.is_series {
+                values! { custom_playlist_id: options.custom_playlist_id, series_id: *id, auto_synced_playlist_id: options.playlist_id }
+            } else {
+                values! { custom_playlist_id: options.custom_playlist_id, channel_id: *id, auto_synced_playlist_id: options.playlist_id }
             }
-        }
-
-        if fetched < 1000 {
-            break;
-        }
+        })
+        .collect();
+    let added = db::table(meta.pivot_table).insert_or_ignore(rows).await?;
+    if let Some(tag_id) = group.tag_id {
+        retag_items(options, tag_id, ids).await?;
     }
     Ok(added)
 }
 
 /// `PlaylistService::retagItems()`: drop the items' other tags of this playlist's type, then
 /// tag them.
-async fn retag_items(pool: &PgPool, options: &Options, tag_id: i64, ids: &[i64]) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "delete from \"taggables\" where \"taggable_type\" = $1 and \"taggable_id\" = any($2) and \"tag_id\" = any($3)",
-    )
-    .bind(options.meta().item_model)
-    .bind(ids)
-    .bind(&options.playlist_tag_ids)
-    .execute(pool)
-    .await?;
-
-    let rows: Vec<Vec<sql::Cell>> = ids
+async fn retag_items(options: &Options, tag_id: i64, ids: &[i64]) -> laravel::Result<()> {
+    let item_model = options.meta().item_model;
+    db::table("taggables")
+        .filter(col("taggable_type").eq(item_model))
+        .filter(col("taggable_id").is_in(ids.iter().copied()))
+        .filter(col("tag_id").is_in(options.playlist_tag_ids.iter().copied()))
+        .delete()
+        .await?;
+    let rows: Vec<_> = ids
         .iter()
-        .map(|id| vec![sql::int(tag_id), sql::int(*id), sql::text(options.meta().item_model)])
+        .map(|id| values! { tag_id: tag_id, taggable_id: *id, taggable_type: item_model })
         .collect();
-    sql::insert_or_ignore(
-        pool,
-        "taggables",
-        &[
-            column("tag_id", "bigint"),
-            column("taggable_id", "bigint"),
-            column("taggable_type", "varchar"),
-        ],
-        &rows,
-    )
-    .await?;
+    db::table("taggables").insert_or_ignore(rows).await?;
     Ok(())
+}
+
+/// The rule's tracked pivot rows: `DB::table($pivot)->where($foreignKey)->where('auto_synced_playlist_id')`.
+fn tracked_rows(options: &Options) -> db::Builder {
+    let meta = options.meta();
+    db::table(meta.pivot_table)
+        .filter(col(meta.pivot_foreign_key).eq(options.custom_playlist_id))
+        .filter(col("auto_synced_playlist_id").eq(options.playlist_id))
 }
 
 /// Full sync without a channel filter: one delete of the rule's tracked rows whose item is
 /// no longer in an active source group.
-async fn remove_stale(pool: &PgPool, options: &Options) -> Result<u64, sqlx::Error> {
-    let Meta {
-        pivot_table: pivot,
-        pivot_foreign_key: foreign_key,
-        pivot_related_key: related_key,
-        item_table,
-        group_column,
-        ..
-    } = options.meta();
-
+async fn remove_stale(options: &Options) -> laravel::Result<u64> {
+    let meta = options.meta();
+    let mut query = tracked_rows(options);
     // Only items in this rule's own selected groups (soft-deleted ones included) or with no
     // group left, unless the rule owns every row the source playlist added
-    let own_groups = if options.owns_all_tracked_rows {
-        String::new()
-    } else {
-        format!(
-            " and \"{related_key}\" in (select \"id\" from \"{item_table}\" \
-             where (\"{group_column}\" = any($3) or \"{group_column}\" is null))"
-        )
-    };
-    let statement = format!(
-        "delete from \"{pivot}\" where \"{foreign_key}\" = $1 and \"auto_synced_playlist_id\" = $2{own_groups} \
-         and \"{related_key}\" not in (select \"id\" from \"{item_table}\" where \"{group_column}\" = any($4))"
-    );
-    Ok(sqlx::query(sqlx::AssertSqlSafe(statement))
-        .bind(options.custom_playlist_id)
-        .bind(options.playlist_id)
-        .bind(&options.group_ids)
-        .bind(&options.active_group_ids)
-        .execute(pool)
-        .await?
-        .rows_affected())
+    if !options.owns_all_tracked_rows {
+        let own_items = db::table(meta.item_table)
+            .select(["id"])
+            .filter(col(meta.group_column).is_in(options.group_ids.iter().copied()) | col(meta.group_column).is_null());
+        query = query.filter(col(meta.pivot_related_key).is_in(own_items));
+    }
+    let present = db::table(meta.item_table)
+        .select(["id"])
+        .filter(col(meta.group_column).is_in(options.active_group_ids.iter().copied()));
+    query
+        .filter(col(meta.pivot_related_key).is_not_in(present))
+        .delete()
+        .await
 }
 
-/// `removeStaleFilteredChannels()`: walk the rule's tracked rows by channel id, deleting
-/// those no longer in an active source group or no longer passing the channel filter.
-async fn remove_stale_filtered_channels(
-    pool: &PgPool,
-    options: &Options,
-    filter: &ChannelFilter,
-) -> Result<u64, sqlx::Error> {
+#[derive(db::FromRow)]
+struct TrackedChannel {
+    channel_id: i64,
+}
+
+#[derive(db::FromRow)]
+struct ChannelNames {
+    id: i64,
+    group_id: Option<i64>,
+    title: Option<String>,
+    title_custom: Option<String>,
+    name: Option<String>,
+    name_custom: Option<String>,
+}
+
+/// `removeStaleFilteredChannels()`: walk the rule's tracked rows by channel id
+/// (`chunkById(1000, …, $pivotRelatedKey)`), deleting those no longer in an active source
+/// group or no longer passing the channel filter.
+async fn remove_stale_filtered_channels(options: &Options, filter: &ChannelFilter) -> laravel::Result<u64> {
     let active: HashSet<i64> = options.active_group_ids.iter().copied().collect();
     let selected: HashSet<i64> = options.group_ids.iter().copied().collect();
     let siblings: HashSet<i64> = options.sibling_group_ids.iter().copied().collect();
-    let Meta {
-        pivot_table: pivot,
-        pivot_foreign_key: foreign_key,
-        pivot_related_key: related_key,
-        ..
-    } = options.meta();
-
-    let select = format!(
-        "select \"{related_key}\" from \"{pivot}\" where \"{foreign_key}\" = $1 and \"auto_synced_playlist_id\" = $2 \
-         and \"{related_key}\" > $3 order by \"{related_key}\" asc limit 1000"
-    );
-    let delete = format!(
-        "delete from \"{pivot}\" where \"{foreign_key}\" = $1 and \"auto_synced_playlist_id\" = $2 \
-         and \"{related_key}\" = any($3)"
-    );
 
     let mut removed = 0;
-    let mut last_id = 0_i64;
-    loop {
-        let channel_ids: Vec<i64> = sqlx::query_scalar(sqlx::AssertSqlSafe(select.clone()))
-            .bind(options.custom_playlist_id)
-            .bind(options.playlist_id)
-            .bind(last_id)
-            .fetch_all(pool)
-            .await?;
-        let Some(last) = channel_ids.last() else { break };
-        last_id = *last;
-        let fetched = channel_ids.len();
-
-        let channels: HashMap<i64, sqlx::postgres::PgRow> = sqlx::query(
-            "select \"id\", \"group_id\", \"title\", \"title_custom\", \"name\", \"name_custom\" from \"channels\" \
-             where \"id\" = any($1)",
-        )
-        .bind(&channel_ids)
-        .fetch_all(pool)
-        .await?
-        .into_iter()
-        .map(|row| (row.get("id"), row))
-        .collect();
+    let mut pages = tracked_rows(options)
+        .select(["channel_id"])
+        .chunk_by_id::<TrackedChannel>(1000, "channel_id");
+    while let Some(page) = pages.try_next().await? {
+        let channel_ids: Vec<i64> = page.iter().map(|row| row.channel_id).collect();
+        // `DB::table('channels')->whereIn('id', …)->get([...])`
+        let channels: HashMap<i64, ChannelNames> = db::table("channels")
+            .select(["id", "group_id", "title", "title_custom", "name", "name_custom"])
+            .filter(col("id").is_in(channel_ids.iter().copied()))
+            .get::<ChannelNames>()
+            .await?
+            .into_iter()
+            .map(|channel| (channel.id, channel))
+            .collect();
 
         let stale: Vec<i64> = channel_ids
             .iter()
@@ -352,8 +319,7 @@ async fn remove_stale_filtered_channels(
                 let Some(channel) = channels.get(channel_id) else {
                     return true;
                 };
-                let group_id: Option<i64> = channel.get("group_id");
-
+                let group_id = channel.group_id;
                 // Outside this rule's own groups: a sibling rule added it
                 if !options.owns_all_tracked_rows && group_id.is_some_and(|group_id| !selected.contains(&group_id)) {
                     return false;
@@ -365,68 +331,56 @@ async fn remove_stale_filtered_channels(
                 if siblings.contains(&group_id) {
                     return false;
                 }
-                let [title, name] = names(channel);
+                let [title, name] = names(
+                    &channel.title,
+                    &channel.title_custom,
+                    &channel.name,
+                    &channel.name_custom,
+                );
                 !filter.matches(*channel_id, [title.as_deref(), name.as_deref()])
             })
             .collect();
 
         if !stale.is_empty() {
-            removed += sqlx::query(sqlx::AssertSqlSafe(delete.clone()))
-                .bind(options.custom_playlist_id)
-                .bind(options.playlist_id)
-                .bind(&stale)
-                .execute(pool)
-                .await?
-                .rows_affected();
-        }
-
-        if fetched < 1000 {
-            break;
+            removed += tracked_rows(options)
+                .filter(col("channel_id").is_in(stale.iter().copied()))
+                .delete()
+                .await?;
         }
     }
     Ok(removed)
 }
 
 /// Detach the custom playlist's group tags that no longer tag any of its items, so removed
-/// channels leave no empty groups behind.
-async fn detach_empty_tags(pool: &PgPool, options: &Options) -> Result<u64, sqlx::Error> {
-    let tag_ids: Vec<i64> = sqlx::query_scalar(
-        "select \"tags\".\"id\" from \"tags\" inner join \"taggables\" on \"tags\".\"id\" = \"taggables\".\"tag_id\" \
-         where \"taggables\".\"taggable_id\" = $1 and \"taggables\".\"taggable_type\" = $2 and \"tags\".\"type\" = $3 \
-         order by \"tags\".\"order_column\" asc",
-    )
-    .bind(options.custom_playlist_id)
-    .bind(CUSTOM_PLAYLIST_MORPH)
-    .bind(&options.tag_type)
-    .fetch_all(pool)
-    .await?;
+/// channels leave no empty groups behind (`tagsWithType()`, then `detachTag()`).
+async fn detach_empty_tags(options: &Options) -> laravel::Result<u64> {
+    let tag_ids: Vec<i64> = db::table("tags")
+        .join("taggables", col("tags.id").eq(col("taggables.tag_id")))
+        .filter(col("taggables.taggable_id").eq(options.custom_playlist_id))
+        .filter(col("taggables.taggable_type").eq(CUSTOM_PLAYLIST_MORPH))
+        .filter(col("tags.type").eq(options.tag_type.as_str()))
+        .order_by(col("tags.order_column"))
+        .pluck::<i64>("tags.id")
+        .await?;
 
     let meta = options.meta();
-    let still_has_items = format!(
-        "select exists(select * from \"taggables\" where \"tag_id\" = $1 and \"taggable_type\" = $2 \
-         and \"taggable_id\" in (select \"{}\" from \"{}\" where \"{}\" = $3))",
-        meta.pivot_related_key, meta.pivot_table, meta.pivot_foreign_key
-    );
-
     let mut detached = 0;
     for tag_id in tag_ids {
-        let has_items: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(still_has_items.clone()))
-            .bind(tag_id)
-            .bind(meta.item_model)
-            .bind(options.custom_playlist_id)
-            .fetch_one(pool)
+        let items = db::table(meta.pivot_table)
+            .select([meta.pivot_related_key])
+            .filter(col(meta.pivot_foreign_key).eq(options.custom_playlist_id));
+        let still_has_items = db::table("taggables")
+            .filter(col("tag_id").eq(tag_id) & col("taggable_type").eq(meta.item_model))
+            .filter(col("taggable_id").is_in(items))
+            .exists()
             .await?;
-        if !has_items {
-            detached += sqlx::query(
-                "delete from \"taggables\" where \"taggables\".\"taggable_id\" = $1 \
-                 and \"taggables\".\"taggable_type\" = $2 and \"taggables\".\"tag_id\" in ($3)",
-            )
-            .bind(options.custom_playlist_id)
-            .bind(CUSTOM_PLAYLIST_MORPH)
-            .bind(tag_id)
-            .execute(pool)
-            .await?
-            .rows_affected();
+        if !still_has_items {
+            detached += db::table("taggables")
+                .filter(col("taggable_id").eq(options.custom_playlist_id))
+                .filter(col("taggable_type").eq(CUSTOM_PLAYLIST_MORPH))
+                .filter(col("tag_id").eq(tag_id))
+                .delete()
+                .await?;
         }
     }
     Ok(detached)
