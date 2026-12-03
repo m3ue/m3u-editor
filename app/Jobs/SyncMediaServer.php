@@ -3,6 +3,7 @@
 namespace App\Jobs;
 
 use App\Enums\Status;
+use App\Facades\ProxyFacade;
 use App\Interfaces\MediaServer;
 use App\Models\Category;
 use App\Models\Channel;
@@ -12,8 +13,10 @@ use App\Models\MediaServerIntegration;
 use App\Models\Playlist;
 use App\Models\Season;
 use App\Models\Series;
+use App\Services\EmbyJellyfinService;
 use App\Services\LocalMediaService;
 use App\Services\MediaServerService;
+use App\Services\RustWorker;
 use App\Services\TmdbService;
 use App\Support\ReleaseDate;
 use App\Support\TmdbEnrichment;
@@ -190,6 +193,19 @@ class SyncMediaServer implements ShouldBeUnique, ShouldQueue
 
             $integration->update(['progress' => 10]);
 
+            // Emby/Jellyfin: the Rust worker syncs the library from here;
+            // App\Jobs\RustWorker\MediaServerSynced finishes the sync
+            $rustWorker = app(RustWorker::class);
+            if ($service instanceof EmbyJellyfinService && $rustWorker->canHandOff($this)) {
+                $rustWorker->push('media-server.sync', [
+                    'options' => $this->rustOptions($integration, $playlist, $service),
+                    'timezone' => date_default_timezone_get(),
+                    'context' => ['integration_id' => $integration->id, 'playlist_id' => $playlist->id],
+                ]);
+
+                return;
+            }
+
             // Sync movies (as VOD channels)
             if ($integration->import_movies) {
                 $this->syncMovies($integration, $playlist, $service);
@@ -214,56 +230,7 @@ class SyncMediaServer implements ShouldBeUnique, ShouldQueue
             // Remove stale records no longer present on the media server
             $this->cleanupStaleRecords($integration, $playlist);
 
-            // Update integration with sync stats
-            $integration->update([
-                'status' => 'completed',
-                'progress' => 100,
-                'movie_progress' => 100,
-                'series_progress' => 100,
-                'last_synced_at' => now(),
-                'sync_stats' => $this->sanitizeForJson($this->stats),
-            ]);
-
-            // Update playlist status
-            $playlist->update([
-                'status' => Status::Completed,
-                'processing' => [],
-                'synced' => now(),
-            ]);
-
-            // Send success notification
-            $body = "Synced {$this->stats['movies_synced']} movies and {$this->stats['series_synced']} series from {$integration->name}";
-
-            if ($integration->usesLocalPathConfig() && $this->stats['series_synced'] === 0 && $service instanceof LocalMediaService) {
-                $flatWarnings = $service->getSeriesPathWarnings();
-
-                if (! empty($flatWarnings)) {
-                    $body .= '. Warning: '.implode(' ', $flatWarnings);
-                }
-            }
-
-            Notification::make()
-                ->success()
-                ->title('Media Server Sync Complete')
-                ->body($body)
-                ->broadcast($integration->user)
-                ->sendToDatabase($integration->user);
-
-            Log::info('SyncMediaServer: Sync completed', [
-                'integration_id' => $integration->id,
-                'stats' => $this->stats,
-            ]);
-
-            // Re-match provider playlists that prefer media server sources
-            // (Emby/Jellyfin/Plex only; local ids arrive later via FetchTmdbIds,
-            // which carries the matching job as postCompletionJobs).
-            if (! $integration->usesLocalPathConfig()) {
-                $this->dispatchSourceMatching($integration);
-            }
-
-            // Dispatch TMDB metadata lookup for local media integrations
-            $this->dispatchMetadataLookup($integration, $playlist);
-
+            $this->completed($integration, $playlist, $service);
         } catch (\Throwable $e) {
             if (isset($playlist) && $this->syncTargetWasDeleted($playlist)) {
                 $this->logSyncTargetDeleted($integration);
@@ -272,36 +239,157 @@ class SyncMediaServer implements ShouldBeUnique, ShouldQueue
             }
 
             $this->stats['errors'][] = $e->getMessage();
-
-            // Update integration with error
-            $integration->update([
-                'status' => 'failed',
-                'sync_stats' => $this->sanitizeForJson($this->stats),
-            ]);
-
-            // Update playlist status if it exists
-            if (isset($playlist)) {
-                $playlist->update([
-                    'status' => Status::Failed,
-                    'processing' => [],
-                    'errors' => $e->getMessage(),
-                ]);
-            }
-
-            // Send error notification
-            Notification::make()
-                ->danger()
-                ->title('Media Server Sync Failed')
-                ->body("Failed to sync {$integration->name}: {$e->getMessage()}")
-                ->broadcast($integration->user)
-                ->sendToDatabase($integration->user);
-
-            Log::error('SyncMediaServer: Sync failed', [
-                'integration_id' => $integration->id,
-                'error' => $e->getMessage(),
-                'trace' => $e->getTraceAsString(),
-            ]);
+            $this->syncFailed($integration, $playlist ?? null, $e->getMessage(), $e->getTraceAsString());
         }
+    }
+
+    /**
+     * The finished sync (also run by App\Jobs\RustWorker\MediaServerSynced): the statuses, the
+     * owner's notification and the follow-up matching and metadata jobs.
+     */
+    protected function completed(MediaServerIntegration $integration, Playlist $playlist, MediaServer $service): void
+    {
+        // Update integration with sync stats
+        $integration->update([
+            'status' => 'completed',
+            'progress' => 100,
+            'movie_progress' => 100,
+            'series_progress' => 100,
+            'last_synced_at' => now(),
+            'sync_stats' => $this->sanitizeForJson($this->stats),
+        ]);
+
+        // Update playlist status
+        $playlist->update([
+            'status' => Status::Completed,
+            'processing' => [],
+            'synced' => now(),
+        ]);
+
+        // Send success notification
+        $body = "Synced {$this->stats['movies_synced']} movies and {$this->stats['series_synced']} series from {$integration->name}";
+
+        if ($integration->usesLocalPathConfig() && $this->stats['series_synced'] === 0 && $service instanceof LocalMediaService) {
+            $flatWarnings = $service->getSeriesPathWarnings();
+
+            if (! empty($flatWarnings)) {
+                $body .= '. Warning: '.implode(' ', $flatWarnings);
+            }
+        }
+
+        Notification::make()
+            ->success()
+            ->title('Media Server Sync Complete')
+            ->body($body)
+            ->broadcast($integration->user)
+            ->sendToDatabase($integration->user);
+
+        Log::info('SyncMediaServer: Sync completed', [
+            'integration_id' => $integration->id,
+            'stats' => $this->stats,
+        ]);
+
+        // Re-match provider playlists that prefer media server sources
+        // (Emby/Jellyfin/Plex only; local ids arrive later via FetchTmdbIds,
+        // which carries the matching job as postCompletionJobs).
+        if (! $integration->usesLocalPathConfig()) {
+            $this->dispatchSourceMatching($integration);
+        }
+
+        // Dispatch TMDB metadata lookup for local media integrations
+        $this->dispatchMetadataLookup($integration, $playlist);
+    }
+
+    /**
+     * A failed sync (also run by App\Jobs\RustWorker\MediaServerSynced): the statuses with the
+     * errors so far, and the owner's notification.
+     */
+    protected function syncFailed(MediaServerIntegration $integration, ?Playlist $playlist, string $message, ?string $trace = null): void
+    {
+        $integration->update([
+            'status' => 'failed',
+            'sync_stats' => $this->sanitizeForJson($this->stats),
+        ]);
+
+        $playlist?->update([
+            'status' => Status::Failed,
+            'processing' => [],
+            'errors' => $message,
+        ]);
+
+        Notification::make()
+            ->danger()
+            ->title('Media Server Sync Failed')
+            ->body("Failed to sync {$integration->name}: {$message}")
+            ->broadcast($integration->user)
+            ->sendToDatabase($integration->user);
+
+        Log::error('SyncMediaServer: Sync failed', [
+            'integration_id' => $integration->id,
+            'error' => $message,
+            'trace' => $trace,
+        ]);
+    }
+
+    /**
+     * Finish a sync the Rust worker ran (App\Jobs\RustWorker\MediaServerSynced).
+     *
+     * @param  array{stats: array<string, mixed>, target_deleted: bool, error: ?string, enabled_changed: bool}  $outcome
+     */
+    public static function finishFromRust(int $integrationId, int $playlistId, array $outcome): void
+    {
+        $job = new self($integrationId);
+        $job->stats = $outcome['stats'];
+
+        // ChannelObserver::updated() on the channels the sync re-enabled (debounced by the job)
+        if ($outcome['enabled_changed']) {
+            SyncPlexDvrJob::dispatchIfConfigured(trigger: 'channel_observer');
+        }
+
+        $integration = MediaServerIntegration::find($integrationId);
+        $playlist = Playlist::find($playlistId);
+        if ($outcome['target_deleted'] || ! $integration || ! $playlist) {
+            Log::info('SyncMediaServer: Integration or playlist deleted during sync, stopping', [
+                'integration_id' => $integrationId,
+                'name' => $integration?->name,
+            ]);
+
+            return;
+        }
+
+        if ($outcome['error'] !== null) {
+            $job->syncFailed($integration, $playlist, $outcome['error']);
+
+            return;
+        }
+
+        $job->completed($integration, $playlist, MediaServerService::make($integration));
+    }
+
+    /**
+     * What the Rust worker syncs with: the integration's settings and the client's connection.
+     *
+     * @return array<string, mixed>
+     */
+    protected function rustOptions(MediaServerIntegration $integration, Playlist $playlist, EmbyJellyfinService $service): array
+    {
+        return [
+            'integration_id' => $integration->id,
+            'kind' => $integration->type,
+            'playlist_id' => $playlist->id,
+            'playlist_user_id' => $playlist->user_id,
+            ...$service->rustClientOptions(),
+            'genre_handling' => $integration->genre_handling,
+            'import_movies' => (bool) $integration->import_movies,
+            'import_series' => (bool) $integration->import_series,
+            'movie_library_ids' => $integration->getImportLibraryIdsForType('movies'),
+            'series_library_ids' => $integration->getImportLibraryIdsForType('tvshows'),
+            'uses_local_path_config' => $integration->usesLocalPathConfig(),
+            'batch_no' => $this->batchNo,
+            'proxy_base_url' => ProxyFacade::getBaseUrl(),
+            'url_version' => (int) config('proxy.media_server_url_version', 1),
+            'stats' => $this->stats,
+        ];
     }
 
     /**

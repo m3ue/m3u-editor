@@ -287,6 +287,16 @@ pub async fn duplicate_playlist(options: PathBuf, console: &mut Console) -> lara
     Ok(())
 }
 
+/// Sync an Emby/Jellyfin integration now, without queueing (for local testing). The file
+/// holds the options `SyncMediaServer` sends (and optionally `now`).
+#[command("media-server:sync")]
+pub async fn media_server_sync(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
+    let options: crate::media_server_sync::Options = serde_json::from_slice(&std::fs::read(options)?)?;
+    let outcome = crate::media_server_sync::sync(&options, &php_time::timezone(None)).await?;
+    console.success(json!(outcome).to_string());
+    Ok(())
+}
+
 /// Enforce the DVR retention policies now, without queueing (for local testing). The file
 /// holds the options `DvrRetentionCleanup` sends (and optionally `now`).
 #[command("dvr:retention")]

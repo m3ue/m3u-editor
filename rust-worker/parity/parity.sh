@@ -3,7 +3,7 @@
 # database, against the api-tester's parity provider, and compare the rows they leave.
 #
 # Usage: rust-worker/parity/parity.sh <suite>...   (suites: xtream m3u complete vod-metadata
-#        series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention, or all). See README.md for the settings.
+#        series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server, or all). See README.md for the settings.
 set -uo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -375,8 +375,25 @@ suite_dvr_retention() {
     done
 }
 
+# Emby and Jellyfin syncs against the parity media server, case after case on one database
+suite_media_server() {
+    echo "### media-server: SyncMediaServer (Emby/Jellyfin)"
+    copy_db "${PREFIX}_base" "${PREFIX}_php"
+    php_on "${PREFIX}_php" media_server.php setup "$PROVIDER" | grep -v "\] local\."
+    copy_db "${PREFIX}_php" "${PREFIX}_rust"
+    local case
+    for case in $(php_on "${PREFIX}_php" media_server.php cases | tail -1); do
+        echo "== $case"
+        php_on "${PREFIX}_php" media_server.php php "$case" | grep -v "\] local\."
+        php_on "${PREFIX}_rust" media_server.php options "$case" "$OUT/media-server.json" | grep -v "\] local\."
+        worker_log "${PREFIX}_rust" media-server:sync "$OUT/media-server.json.options" > "$OUT/media-server-out.txt"
+        php_on "${PREFIX}_rust" media_server.php callback "$OUT/media-server.json" "$OUT/media-server-out.txt" | grep -v "\] local\."
+        compare media-server 0 "media-server-$case"
+    done
+}
+
 [ $# -gt 0 ] || set -- all
-[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention
+[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server
 [ -x "$WORKER" ] || { echo "worker not built: $WORKER (cargo build --release, or set WORKER)"; exit 1; }
 
 FAILED=0

@@ -11,6 +11,8 @@ name = "app"
 [dependencies]
 flate2 = "1.1.11"
 futures-util = "0.3"
+hex = "0.4.3"
+hmac = "0.13.0"
 # Pinned exactly while Laravel for Rust is pre-1.0 (releases may break APIs); upgrade deliberately.
 laravel-rust = { version = "=0.1.4", default-features = false, features = ["database-postgres", "redis"] }
 md-5 = "0.11.0"

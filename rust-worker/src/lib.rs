@@ -16,6 +16,7 @@ pub mod epg_import;
 pub mod epg_mapping;
 pub mod find_replace;
 pub mod jobs;
+pub mod media_server_sync;
 pub mod media_source_match;
 pub mod models;
 pub mod network_schedule;

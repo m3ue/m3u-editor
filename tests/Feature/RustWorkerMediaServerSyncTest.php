@@ -1,0 +1,154 @@
+<?php
+
+/**
+ * Emby/Jellyfin syncs hand the library sync to the Rust worker once the connection and the
+ * selected libraries are checked; the worker's MediaServerSynced callback finishes the sync
+ * as the PHP job does. Other server types stay in PHP.
+ */
+
+use App\Jobs\RustWorker\MediaServerSynced;
+use App\Jobs\SyncMediaServer;
+use App\Jobs\SyncPlexDvrJob;
+use App\Models\MediaServerIntegration;
+use App\Models\Playlist;
+use App\Models\User;
+use App\Services\RustWorker;
+use Filament\Notifications\DatabaseNotification;
+use Illuminate\Contracts\Queue\Job as QueueJob;
+use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Notification;
+
+beforeEach(function () {
+    Bus::fake();
+    Notification::fake();
+    Http::preventStrayRequests();
+    $this->user = User::factory()->create();
+    $this->playlist = Playlist::factory()->create(['user_id' => $this->user->id]);
+});
+
+function rustMediaServerIntegration(User $user, Playlist $playlist, string $type): MediaServerIntegration
+{
+    return MediaServerIntegration::create([
+        'name' => 'Parity Server', 'type' => $type, 'host' => '10.0.0.2', 'port' => 8096, 'api_key' => 'secret-key',
+        'enabled' => true, 'ssl' => false, 'genre_handling' => 'primary', 'import_movies' => true, 'import_series' => false,
+        'user_id' => $user->id, 'playlist_id' => $playlist->id,
+    ]);
+}
+
+function rustMediaServerWorker(): RustWorker
+{
+    $worker = Mockery::mock(RustWorker::class)->makePartial();
+    $worker->shouldReceive('isEnabled')->andReturnTrue();
+    app()->instance(RustWorker::class, $worker);
+
+    return $worker;
+}
+
+function rustMediaServerOutcome(array $overrides = []): array
+{
+    return array_merge([
+        'stats' => ['movies_synced' => 12, 'series_synced' => 3, 'episodes_synced' => 30, 'groups_created' => 1, 'categories_created' => 0, 'movies_removed' => 0, 'series_removed' => 0, 'episodes_removed' => 0, 'seasons_removed' => 0, 'groups_removed' => 0, 'categories_removed' => 0, 'errors' => []],
+        'target_deleted' => false,
+        'error' => null,
+        'enabled_changed' => false,
+    ], $overrides);
+}
+
+it('hands an Emby sync to the Rust worker after checking the connection', function () {
+    Http::fake(['10.0.0.2:8096/System/Info/Public' => Http::response(['ServerName' => 'Emby', 'Version' => '4.9'])]);
+    $integration = rustMediaServerIntegration($this->user, $this->playlist, 'emby');
+
+    rustMediaServerWorker()->shouldReceive('push')->once()->withArgs(fn (string $name, array $data): bool => $name === 'media-server.sync'
+        && $data['options']['integration_id'] === $integration->id
+        && $data['options']['playlist_id'] === $this->playlist->id
+        && $data['options']['base_url'] === 'http://10.0.0.2:8096'
+        && $data['options']['headers'] === [['X-Emby-Token', 'secret-key']]
+        && $data['options']['genre_handling'] === 'primary'
+        && $data['options']['import_series'] === false
+        && $data['options']['movie_library_ids'] === null
+        && $data['context'] === ['integration_id' => $integration->id, 'playlist_id' => $this->playlist->id])
+        ->andReturn('id');
+
+    $job = new SyncMediaServer($integration->id);
+    $job->setJob(Mockery::mock(QueueJob::class));
+    $job->handle();
+
+    expect($integration->fresh())->status->toBe('processing')->progress->toBe(10);
+});
+
+it('keeps a Plex sync in PHP', function () {
+    Http::fake(['*' => Http::response([], 500)]);
+    $integration = rustMediaServerIntegration($this->user, $this->playlist, 'plex');
+    rustMediaServerWorker()->shouldNotReceive('push');
+
+    $job = new SyncMediaServer($integration->id);
+    $job->setJob(Mockery::mock(QueueJob::class));
+    $job->handle();
+
+    expect($integration->fresh()->status)->toBe('failed');
+});
+
+it('finishes the worker\'s sync as the PHP job does', function () {
+    $integration = rustMediaServerIntegration($this->user, $this->playlist, 'emby');
+    $queueJob = Mockery::mock(QueueJob::class);
+    $queueJob->shouldReceive('delete')->once();
+
+    (new MediaServerSynced)->handle($queueJob, [
+        'result' => rustMediaServerOutcome(['enabled_changed' => true]),
+        'context' => ['integration_id' => $integration->id, 'playlist_id' => $this->playlist->id],
+    ]);
+
+    expect($integration->fresh())
+        ->status->toBe('completed')
+        ->progress->toBe(100)
+        ->sync_stats->movies_synced->toBe(12);
+    Notification::assertSentTo($this->user, DatabaseNotification::class, fn (DatabaseNotification $notification): bool => $notification->data['body'] === 'Synced 12 movies and 3 series from Parity Server');
+});
+
+it('re-queues the Plex DVR sync when the worker re-enabled channels', function () {
+    $integration = rustMediaServerIntegration($this->user, $this->playlist, 'emby');
+    MediaServerIntegration::create([
+        'name' => 'Plex DVR', 'type' => 'plex', 'host' => '10.0.0.3', 'port' => 32400, 'api_key' => 'k', 'enabled' => true,
+        'ssl' => false, 'user_id' => $this->user->id, 'plex_management_enabled' => true, 'plex_dvr_id' => 'dvr-1', 'plex_dvr_tuners' => ['tuner-1'],
+    ]);
+    $queueJob = Mockery::mock(QueueJob::class);
+    $queueJob->shouldReceive('delete');
+
+    (new MediaServerSynced)->handle($queueJob, [
+        'result' => rustMediaServerOutcome(['enabled_changed' => true]),
+        'context' => ['integration_id' => $integration->id, 'playlist_id' => $this->playlist->id],
+    ]);
+
+    Bus::assertDispatched(SyncPlexDvrJob::class);
+});
+
+it('fails the sync with the worker\'s error and its stats', function () {
+    $integration = rustMediaServerIntegration($this->user, $this->playlist, 'emby');
+    $queueJob = Mockery::mock(QueueJob::class);
+    $queueJob->shouldReceive('delete')->once();
+    $message = 'Failed to fetch movies from the media server: HTTP request returned status code 500';
+
+    (new MediaServerSynced)->handle($queueJob, [
+        'result' => rustMediaServerOutcome(['error' => $message, 'stats' => [...rustMediaServerOutcome()['stats'], 'errors' => [$message]]]),
+        'context' => ['integration_id' => $integration->id, 'playlist_id' => $this->playlist->id],
+    ]);
+
+    expect($integration->fresh())->status->toBe('failed')->sync_stats->errors->toBe([$message])
+        ->and($this->playlist->fresh()->errors)->toBe($message);
+    Notification::assertSentTo($this->user, DatabaseNotification::class, fn (DatabaseNotification $notification): bool => $notification->data['body'] === "Failed to sync Parity Server: {$message}");
+});
+
+it('stops quietly when the integration was deleted mid-sync', function () {
+    $integration = rustMediaServerIntegration($this->user, $this->playlist, 'emby');
+    $queueJob = Mockery::mock(QueueJob::class);
+    $queueJob->shouldReceive('delete')->once();
+
+    (new MediaServerSynced)->handle($queueJob, [
+        'result' => rustMediaServerOutcome(['target_deleted' => true]),
+        'context' => ['integration_id' => $integration->id, 'playlist_id' => $this->playlist->id],
+    ]);
+
+    expect($integration->fresh()->status)->not->toBe('completed');
+    Notification::assertNothingSent();
+});

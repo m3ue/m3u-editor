@@ -2381,6 +2381,8 @@ version = "0.1.0"
 dependencies = [
  "flate2",
  "futures-util",
+ "hex",
+ "hmac",
  "laravel-rust",
  "md-5",
  "mimalloc",

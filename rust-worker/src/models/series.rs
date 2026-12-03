@@ -22,6 +22,7 @@ pub struct Series {
     pub genre: Option<String>,
     pub release_date: Option<String>,
     pub rating: Option<String>,
+    pub rating_5based: Option<f64>,
     pub cast: Option<String>,
     pub director: Option<String>,
     pub youtube_trailer: Option<String>,

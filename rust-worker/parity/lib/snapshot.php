@@ -20,6 +20,8 @@
  *   network-schedule every network programme, and the networks' generation stamps
  *   dvr-retention    DVR recordings' state, and the files left in the side's DVR disk
  *                    (PARITY_DVR_DIR/<database>)
+ *   media-server     the media server playlists' channels, groups, categories, series, seasons
+ *                    and episodes, the integrations' sync state and the playlists' status
  */
 
 use Illuminate\Support\Facades\DB;
@@ -224,5 +226,29 @@ if ($kind === 'import') {
     sort($listing);
     foreach ($listing as $entry) {
         echo "file\t{$entry}\n";
+    }
+} elseif ($kind === 'media-server') {
+    $playlists = DB::table('media_server_integrations')->orderBy('id')->pluck('playlist_id')->all();
+    foreach (['channels', 'groups', 'categories', 'series', 'seasons', 'episodes'] as $table) {
+        foreach (DB::table($table)->whereIn('playlist_id', $playlists)->orderBy('id')->get() as $row) {
+            $row = (array) $row;
+            // Random per side: compare that one was set
+            if (array_key_exists('uuid', $row)) {
+                $row['uuid'] = $row['uuid'] === null ? null : 'set';
+            }
+            foreach (['info', 'metadata', 'backdrop_path', 'movie_data'] as $column) {
+                if (isset($row[$column])) {
+                    $row[$column] = json_decode($row[$column], true);
+                }
+            }
+            echo "{$table}\t", $json($row), "\n";
+        }
+    }
+    foreach (DB::table('media_server_integrations')->orderBy('id')->get(['id', 'status', 'progress', 'movie_progress', 'series_progress', 'total_movies', 'total_series', 'last_synced_at', 'sync_stats']) as $row) {
+        $row->sync_stats = json_decode($row->sync_stats, true);
+        echo "integration\t", $json($row), "\n";
+    }
+    foreach (DB::table('playlists')->whereIn('id', $playlists)->orderBy('id')->get(['id', 'status', 'synced', 'errors', 'processing']) as $row) {
+        echo "playlist\t", $json($row), "\n";
     }
 }

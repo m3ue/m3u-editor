@@ -216,6 +216,23 @@ class EmbyJellyfinService implements MediaServer
     }
 
     /**
+     * How the Rust worker reaches the server for a sync (`media-server.sync`): the same base
+     * URL, auth headers, timeout and user scoping client() and userScopedParams() use.
+     *
+     * @return array{base_url: string, headers: list<array{0: string, 1: string}>, request_timeout: int, scoped_user_id: ?string, server_user_id: ?string}
+     */
+    public function rustClientOptions(): array
+    {
+        return [
+            'base_url' => $this->baseUrl,
+            'headers' => array_map(fn (string $name, string $value): array => [$name, $value], array_keys($this->authHeaders()), $this->authHeaders()),
+            'request_timeout' => (int) config('dev.media_server_request_timeout', 30),
+            'scoped_user_id' => $this->userScopedParams([])['UserId'] ?? null,
+            'server_user_id' => ! empty($this->integration->server_user_id) ? $this->integration->server_user_id : null,
+        ];
+    }
+
+    /**
      * Get a configured HTTP client for the media server.
      */
     protected function client(bool $withoutRedirecting = false): PendingRequest
