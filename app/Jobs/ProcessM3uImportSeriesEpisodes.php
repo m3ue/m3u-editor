@@ -299,9 +299,11 @@ class ProcessM3uImportSeriesEpisodes implements ShouldQueue
 
         // Process in smaller chunks for memory management
         foreach (array_chunk($seriesIds, 10) as $chunkIds) {
+            // In id order, so the rows a fetch creates get the same ids from run to run
             $seriesChunk = Series::query()
                 ->whereIn('id', $chunkIds)
                 ->with(['playlist'])
+                ->orderBy('id')
                 ->get();
 
             foreach ($seriesChunk as $series) {

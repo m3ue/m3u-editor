@@ -96,10 +96,11 @@ pub async fn sync(options: &Options, timezone: &TimeZone) -> laravel::Result<Out
         after_id = *last;
 
         for chunk in ids.chunks(10) {
-            // `whereIn()->get()`: no ORDER BY, and the same `in (…)` list PHP binds, so the
-            // planner returns the series in the order PHP gets them
+            // `whereIn()->orderBy('id')->get()`: in id order, so the rows a fetch creates get the
+            // same ids from run to run
             let rows = Series::query()
                 .filter(Series::id.is_in(chunk.iter().copied()))
+                .order_by(Series::id.asc())
                 .get()
                 .await?;
             for row in rows {
