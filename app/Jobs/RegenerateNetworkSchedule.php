@@ -4,7 +4,6 @@ namespace App\Jobs;
 
 use App\Models\Network;
 use App\Services\NetworkBroadcastService;
-use App\Services\NetworkScheduleService;
 use App\Services\RustWorker;
 use Filament\Notifications\Notification;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -24,7 +23,7 @@ class RegenerateNetworkSchedule implements ShouldQueue
     public int $tries = 1;
 
     /**
-     * @param  bool  $forceReset  Start the schedule fresh (see NetworkScheduleService::generateSchedule()).
+     * @param  bool  $forceReset  Start the schedule fresh, instead of continuing after the programme airing now.
      * @param  bool  $requested  Asked for by a user or command: runs whatever the network's auto-regenerate setting.
      * @param  bool  $notify  Notify the network's owner when the schedule is generated (or failed).
      * @param  bool  $restartBroadcast  Restart the network's broadcast once the schedule is generated.
@@ -37,7 +36,7 @@ class RegenerateNetworkSchedule implements ShouldQueue
         public readonly bool $restartBroadcast = false,
     ) {}
 
-    public function handle(NetworkScheduleService $scheduleService): void
+    public function handle(): void
     {
         $network = Network::find($this->networkId);
 
@@ -64,30 +63,16 @@ class RegenerateNetworkSchedule implements ShouldQueue
         // The Rust worker generates the schedule; App\Jobs\RustWorker\NetworkScheduleGenerated
         // finishes it (notifications, broadcast restart)
         $rustWorker = app(RustWorker::class);
-        if ($rustWorker->canHandOff($this)) {
-            $rustWorker->push('network.schedule', [
-                'options' => ['network_id' => $network->id, 'force_reset' => $this->forceReset],
-                'timezone' => date_default_timezone_get(),
-                'context' => [
-                    'network_id' => $network->id,
-                    'force_reset' => $this->forceReset,
-                    'notify' => $this->notify,
-                    'restart_broadcast' => $this->restartBroadcast,
-                ],
-            ]);
-
-            return;
-        }
-
-        try {
-            $programmes = $scheduleService->generateSchedule($network, forceReset: $this->forceReset);
-        } catch (Throwable $e) {
-            self::generationFailed($network, $e->getMessage(), $this->notify);
-
-            return;
-        }
-
-        self::generated($network, $programmes, $this->forceReset, $this->notify, $this->restartBroadcast);
+        $rustWorker->push('network.schedule', [
+            'options' => ['network_id' => $network->id, 'force_reset' => $this->forceReset],
+            'timezone' => date_default_timezone_get(),
+            'context' => [
+                'network_id' => $network->id,
+                'force_reset' => $this->forceReset,
+                'notify' => $this->notify,
+                'restart_broadcast' => $this->restartBroadcast,
+            ],
+        ]);
     }
 
     /**

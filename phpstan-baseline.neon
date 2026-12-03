@@ -6985,18 +6985,6 @@ parameters:
 			path: app/Jobs/BuildEpgMapCandidatesJob.php
 
 		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$name\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Jobs/CategoryFindAndReplaceReset.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$name_internal\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Jobs/CategoryFindAndReplaceReset.php
-
-		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$id\.$#'
 			identifier: property.notFound
 			count: 6
@@ -7051,48 +7039,6 @@ parameters:
 			path: app/Jobs/DuplicateCustomPlaylist.php
 
 		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$created_at\.$#'
-			identifier: property.notFound
-			count: 4
-			path: app/Jobs/DuplicatePlaylist.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$id\.$#'
-			identifier: property.notFound
-			count: 7
-			path: app/Jobs/DuplicatePlaylist.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$parent_id\.$#'
-			identifier: property.notFound
-			count: 4
-			path: app/Jobs/DuplicatePlaylist.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$playlist_id\.$#'
-			identifier: property.notFound
-			count: 4
-			path: app/Jobs/DuplicatePlaylist.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$updated_at\.$#'
-			identifier: property.notFound
-			count: 4
-			path: app/Jobs/DuplicatePlaylist.php
-
-		-
-			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Model\:\:channels\(\)\.$#'
-			identifier: method.notFound
-			count: 1
-			path: app/Jobs/DuplicatePlaylist.php
-
-		-
-			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Model\:\:series\(\)\.$#'
-			identifier: method.notFound
-			count: 1
-			path: app/Jobs/DuplicatePlaylist.php
-
-		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$generate_nfo_files\.$#'
 			identifier: property.notFound
 			count: 1
@@ -7133,24 +7079,6 @@ parameters:
 			identifier: property.notFound
 			count: 1
 			path: app/Jobs/GenerateDvrNfo.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$custom\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Jobs/GroupFindAndReplaceReset.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$name\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Jobs/GroupFindAndReplaceReset.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$name_internal\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Jobs/GroupFindAndReplaceReset.php
 
 		-
 			message: '#^Right side of && is always true\.$#'
@@ -7649,42 +7577,6 @@ parameters:
 			identifier: nullCoalesce.offset
 			count: 1
 			path: app/Jobs/ResolveAioStreamsEpisode.php
-
-		-
-			message: '#^Parameter \#1 \$record of static method App\\Facades\\SortFacade\:\:bulkSortCategorySeriesByRating\(\) expects App\\Models\\Category, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Jobs/RunPlaylistSortAlpha.php
-
-		-
-			message: '#^Parameter \#1 \$record of static method App\\Facades\\SortFacade\:\:bulkSortCategorySeriesByRecentActivity\(\) expects App\\Models\\Category, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Jobs/RunPlaylistSortAlpha.php
-
-		-
-			message: '#^Parameter \#1 \$record of static method App\\Facades\\SortFacade\:\:bulkSortCategorySeriesByReleaseDate\(\) expects App\\Models\\Category, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Jobs/RunPlaylistSortAlpha.php
-
-		-
-			message: '#^Parameter \#1 \$record of static method App\\Facades\\SortFacade\:\:bulkSortGroupChannels\(\) expects App\\Models\\Group, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 2
-			path: app/Jobs/RunPlaylistSortAlpha.php
-
-		-
-			message: '#^Parameter \#1 \$record of static method App\\Facades\\SortFacade\:\:bulkSortGroupChannelsByRating\(\) expects App\\Models\\Group, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Jobs/RunPlaylistSortAlpha.php
-
-		-
-			message: '#^Parameter \#1 \$record of static method App\\Facades\\SortFacade\:\:bulkSortGroupChannelsByReleaseDate\(\) expects App\\Models\\Group, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Jobs/RunPlaylistSortAlpha.php
 
 		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$added_categories\.$#'
@@ -11849,132 +11741,6 @@ parameters:
 			identifier: argument.type
 			count: 2
 			path: app/Services/NetworkEpgService.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$contentable_id\.$#'
-			identifier: property.notFound
-			count: 2
-			path: app/Services/NetworkScheduleService.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$contentable_type\.$#'
-			identifier: property.notFound
-			count: 2
-			path: app/Services/NetworkScheduleService.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$end_time\.$#'
-			identifier: property.notFound
-			count: 3
-			path: app/Services/NetworkScheduleService.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$id\.$#'
-			identifier: property.notFound
-			count: 5
-			path: app/Services/NetworkScheduleService.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$name\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Services/NetworkScheduleService.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$start_time\.$#'
-			identifier: property.notFound
-			count: 2
-			path: app/Services/NetworkScheduleService.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$title\.$#'
-			identifier: property.notFound
-			count: 3
-			path: app/Services/NetworkScheduleService.php
-
-		-
-			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Model\:\:isPinned\(\)\.$#'
-			identifier: method.notFound
-			count: 3
-			path: app/Services/NetworkScheduleService.php
-
-		-
-			message: '#^Expression on left side of \?\? is always null\.$#'
-			identifier: nullCoalesce.expr
-			count: 2
-			path: app/Services/NetworkScheduleService.php
-
-		-
-			message: '#^Instanceof between App\\Models\\Channel and App\\Models\\Channel will always evaluate to true\.$#'
-			identifier: instanceof.alwaysTrue
-			count: 4
-			path: app/Services/NetworkScheduleService.php
-
-		-
-			message: '#^Method App\\Services\\NetworkScheduleService\:\:getCurrentProgramme\(\) should return App\\Models\\NetworkProgramme\|null but returns Illuminate\\Database\\Eloquent\\Model\|null\.$#'
-			identifier: return.type
-			count: 1
-			path: app/Services/NetworkScheduleService.php
-
-		-
-			message: '#^Parameter \#1 \$callback of method Illuminate\\Support\\Collection\<\(int\|string\),mixed\>\:\:filter\(\) expects \(callable\(mixed, int\|string\)\: bool\)\|null, Closure\(App\\Models\\NetworkContent\)\: \(Illuminate\\Database\\Eloquent\\Model\|null\) given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Services/NetworkScheduleService.php
-
-		-
-			message: '#^Parameter \#1 \$callback of method Illuminate\\Support\\Collection\<int,Illuminate\\Database\\Eloquent\\Model\>\:\:first\(\) expects \(callable\(Illuminate\\Database\\Eloquent\\Model, int\)\: bool\)\|null, Closure\(App\\Models\\NetworkProgramme\)\: bool given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Services/NetworkScheduleService.php
-
-		-
-			message: '#^Parameter \#1 \$content of method App\\Services\\NetworkScheduleService\:\:getContentDescription\(\) expects App\\Models\\Channel\|App\\Models\\Episode, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Services/NetworkScheduleService.php
-
-		-
-			message: '#^Parameter \#1 \$content of method App\\Services\\NetworkScheduleService\:\:getContentDuration\(\) expects App\\Models\\Channel\|App\\Models\\Episode, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Services/NetworkScheduleService.php
-
-		-
-			message: '#^Parameter \#1 \$content of method App\\Services\\NetworkScheduleService\:\:getContentImage\(\) expects App\\Models\\Channel\|App\\Models\\Episode, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Services/NetworkScheduleService.php
-
-		-
-			message: '#^Parameter \#1 \$content of method App\\Services\\NetworkScheduleService\:\:getContentTitle\(\) expects App\\Models\\Channel\|App\\Models\\Episode, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Services/NetworkScheduleService.php
-
-		-
-			message: '#^Parameter \#2 \$pinnedItems of method App\\Services\\NetworkScheduleService\:\:prePlacePinnedOccurrences\(\) expects Illuminate\\Support\\Collection\<int, App\\Models\\NetworkContent\>, Illuminate\\Database\\Eloquent\\Collection\<int, Illuminate\\Database\\Eloquent\\Model\> given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Services/NetworkScheduleService.php
-
-		-
-			message: '#^Parameter \#2 \$programme of method App\\Services\\NetworkScheduleService\:\:findContentIndex\(\) expects App\\Models\\NetworkProgramme, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 2
-			path: app/Services/NetworkScheduleService.php
-
-		-
-			message: '#^Parameter \#5 \$protectedCurrent of method App\\Services\\NetworkScheduleService\:\:prePlacePinnedOccurrences\(\) expects App\\Models\\NetworkProgramme\|null, Illuminate\\Database\\Eloquent\\Model\|null given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Services/NetworkScheduleService.php
-
-		-
-			message: '#^Unreachable statement \- code above always terminates\.$#'
-			identifier: deadCode.unreachable
-			count: 3
-			path: app/Services/NetworkScheduleService.php
 
 		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$use_proxy\.$#'
