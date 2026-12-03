@@ -96,6 +96,7 @@ class AddGroupsToCustomPlaylist implements ShouldQueue
             completedTitle: __('Items added to custom playlist'),
             completedBody: __('The selected items have been added to the chosen custom playlist.'),
             failedTitle: __('Failed to add items to custom playlist'),
+            handOff: $this,
         );
     }
 

@@ -286,3 +286,12 @@ pub async fn duplicate_playlist(options: PathBuf, console: &mut Console) -> lara
     }
     Ok(())
 }
+
+/// Run custom playlist add/detach chunks now, without queueing (for local testing). The file
+/// holds the options the editor sends.
+#[command("custom-playlist:items")]
+pub async fn custom_playlist_items(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
+    let options: crate::custom_playlist_items::Options = serde_json::from_slice(&std::fs::read(options)?)?;
+    console.success(json!(crate::custom_playlist_items::run(&options).await).to_string());
+    Ok(())
+}

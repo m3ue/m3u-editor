@@ -60,6 +60,7 @@ class DetachItemsFromCustomPlaylist implements ShouldQueue
             completedTitle: __('Items detached from custom playlist'),
             completedBody: __('The selected items have been detached from the custom playlist.'),
             failedTitle: __('Failed to detach items from custom playlist'),
+            handOff: $this,
         );
     }
 

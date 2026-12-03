@@ -15,6 +15,7 @@
  *   xtream-account   the playlist's xtream_status, its profiles' provider info and its series
  *   unmerge          failover links and the enabled flags of the playlist's channels and episodes
  *   duplicate        the newest playlist and every row copied for it
+ *   custom-playlist  custom playlist pivots, tags and taggables
  */
 
 use Illuminate\Support\Facades\DB;
@@ -164,5 +165,18 @@ if ($kind === 'import') {
     }
     foreach (DB::table('channel_failovers')->whereIn('channel_id', DB::table('channels')->where('playlist_id', $copy)->select('id'))->orderBy('id')->get() as $copied) {
         echo "channel_failovers\t", $row($copied), "\n";
+    }
+} elseif ($kind === 'custom-playlist') {
+    foreach (DB::table('channel_custom_playlist')->orderBy('custom_playlist_id')->orderBy('channel_id')->get() as $row) {
+        echo "channel_custom_playlist\t", $json(array_diff_key((array) $row, ['id' => 1, 'created_at' => 1, 'updated_at' => 1])), "\n";
+    }
+    foreach (DB::table('series_custom_playlist')->orderBy('custom_playlist_id')->orderBy('series_id')->get() as $row) {
+        echo "series_custom_playlist\t", $json(array_diff_key((array) $row, ['id' => 1, 'created_at' => 1, 'updated_at' => 1])), "\n";
+    }
+    foreach (DB::table('tags')->orderBy('id')->get(['id', 'name', 'slug', 'type', 'order_column']) as $row) {
+        echo "tag\t", $json($row), "\n";
+    }
+    foreach (DB::table('taggables')->orderBy('taggable_type')->orderBy('taggable_id')->orderBy('tag_id')->get(['tag_id', 'taggable_type', 'taggable_id']) as $row) {
+        echo "taggable\t", $json($row), "\n";
     }
 }

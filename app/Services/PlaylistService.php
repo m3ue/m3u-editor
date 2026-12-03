@@ -1265,9 +1265,36 @@ class PlaylistService
         string $completedTitle,
         string $completedBody,
         string $failedTitle,
+        ?object $handOff = null,
     ): void {
         if ($chunkJobs === []) {
             self::notifyCustomPlaylistOperation($userId, true, $completedTitle, $completedBody);
+
+            return;
+        }
+
+        // The Rust worker runs the chunks in place of the batch (when $handOff, the job
+        // building them, runs on a queue worker); App\Jobs\RustWorker\CustomPlaylistItemsProcessed
+        // sends the batch's notification
+        $rustWorker = app(RustWorker::class);
+        if ($handOff !== null && $rustWorker->canHandOff($handOff)) {
+            $first = $chunkJobs[0];
+            $playlist = CustomPlaylist::find($first->customPlaylistId);
+            $meta = $playlist ? self::resolveCustomPlaylistRelationMeta($playlist, $first->type) : null;
+            $rustWorker->push('custom-playlist.items', [
+                'options' => [
+                    'chunks' => array_map(fn (AddItemsToCustomPlaylistChunk|DetachItemsFromCustomPlaylistChunk $chunk): array => [
+                        'kind' => $chunk instanceof DetachItemsFromCustomPlaylistChunk ? 'detach' : 'add',
+                        'custom_playlist_id' => $chunk->customPlaylistId,
+                        'item_ids' => array_values(array_map('intval', $chunk->itemIds)),
+                        'tag_id' => $chunk instanceof AddItemsToCustomPlaylistChunk ? $chunk->tagId : null,
+                        'type' => $chunk->type,
+                    ], $chunkJobs),
+                    'playlist_tag_ids' => $playlist && $meta ? $playlist->{$meta['tagFunction']}()->pluck('tags.id')->map(fn (mixed $id): int => (int) $id)->all() : [],
+                    'batch_concurrency' => (int) config('horizon.defaults.m3u-editor-queue.maxProcesses', 12),
+                ],
+                'context' => compact('userId', 'completedTitle', 'completedBody', 'failedTitle'),
+            ]);
 
             return;
         }
@@ -1279,25 +1306,32 @@ class PlaylistService
             ->catch(function (Batch $batch, Throwable $e): void {
                 Log::error("Custom playlist batch [{$batch->id}] chunk failed: {$e->getMessage()}");
             })
-            ->finally(function (Batch $batch) use ($userId, $completedTitle, $completedBody, $failedTitle): void {
-                if ($batch->failedJobs > 0) {
-                    self::notifyCustomPlaylistOperation(
-                        userId: $userId,
-                        success: false,
-                        title: $failedTitle,
-                        body: __('Please view your notifications for details.'),
-                        databaseBody: __(':failed of :total chunks failed to process. Check the logs for details.', [
-                            'failed' => $batch->failedJobs,
-                            'total' => $batch->totalJobs,
-                        ]),
-                    );
-
-                    return;
-                }
-
-                self::notifyCustomPlaylistOperation($userId, true, $completedTitle, $completedBody);
-            })
+            ->finally(fn (Batch $batch) => self::finishCustomPlaylistBatch($userId, $batch->failedJobs, $batch->totalJobs, $completedTitle, $completedBody, $failedTitle))
             ->dispatch();
+    }
+
+    /**
+     * The custom playlist batch's notification once every chunk ran (also sent by
+     * App\Jobs\RustWorker\CustomPlaylistItemsProcessed).
+     */
+    public static function finishCustomPlaylistBatch(int $userId, int $failed, int $total, string $completedTitle, string $completedBody, string $failedTitle): void
+    {
+        if ($failed > 0) {
+            self::notifyCustomPlaylistOperation(
+                userId: $userId,
+                success: false,
+                title: $failedTitle,
+                body: __('Please view your notifications for details.'),
+                databaseBody: __(':failed of :total chunks failed to process. Check the logs for details.', [
+                    'failed' => $failed,
+                    'total' => $total,
+                ]),
+            );
+
+            return;
+        }
+
+        self::notifyCustomPlaylistOperation($userId, true, $completedTitle, $completedBody);
     }
 
     /**
