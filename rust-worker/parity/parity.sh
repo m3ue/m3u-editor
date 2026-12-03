@@ -17,6 +17,12 @@ WORKER=${WORKER:-$EDITOR/rust-worker/target/release/m3ue-worker}
 PHP=${PHP:-php}
 OUT=${PARITY_OUT:-$(mktemp -d)}
 export PARITY_DB_PREFIX=$PREFIX
+# compare: run PHP and Rust and diff them. record: compare, and keep PHP's side (snapshots and
+# the databases PHP-only steps leave) in $GOLDEN. check: run only Rust, against $GOLDEN.
+MODE=${PARITY_MODE:-compare}
+GOLDEN=${PARITY_GOLDEN:-$HERE/golden}
+case $MODE in compare|record|check) ;; *) echo "PARITY_MODE must be compare, record or check"; exit 1 ;; esac
+[ "$MODE" = record ] && mkdir -p "$GOLDEN"
 
 dotenv() { grep "^$1=" "$EDITOR/.env" | head -1 | cut -d= -f2- | tr -d '"'; }
 export PGHOST=${PGHOST:-$(dotenv DB_HOST)} PGPORT=${PGPORT:-$(dotenv DB_PORT)}
@@ -24,6 +30,53 @@ export PGUSER=${PGUSER:-$(dotenv DB_USERNAME)} PGPASSWORD=${PGPASSWORD:-$(dotenv
 pg() { "${PG_BIN:+$PG_BIN/}$1" "${@:2}"; }
 
 php_on() { DB_DATABASE=$1 "$PHP" "$LIB/$2" "${@:3}"; }
+
+# A step that runs the editor's PHP implementation on the PHP copy: skipped in check mode
+php_side() { [ "$MODE" = check ] || php_on "${PREFIX}_php" "$@"; }
+
+# Keeps a database a PHP-only step produced (record), or restores it (check)
+golden_db() {
+    local action=$1 db=$2 name=$3
+    if [ "$action" = save ]; then
+        pg pg_dump -Fc -O -x -d "$db" -f "$GOLDEN/$name.dump"
+    else
+        [ -f "$GOLDEN/$name.dump" ] || { echo "no golden database $name in $GOLDEN (PARITY_MODE=record first)"; exit 1; }
+        pg dropdb --if-exists "$db" 2>/dev/null; pg createdb "$db"
+        pg pg_restore -O -x -d "$db" "$GOLDEN/$name.dump" || exit 1
+        (cd "$EDITOR" && DB_DATABASE="$db" CACHE_STORE=array "$PHP" artisan migrate --force --no-interaction > /dev/null) || exit 1
+    fi
+}
+
+# A suite's setup on the PHP copy (some run PHP jobs to build their fixtures), or its golden
+# result. Prints the setup's output.
+php_setup() {
+    local name=$1; shift
+    if [ "$MODE" = check ]; then
+        golden_db restore "${PREFIX}_php" "setup-$name"
+        cat "$GOLDEN/setup-$name.out"
+    else
+        php_on "${PREFIX}_php" "$@" > "$OUT/setup.out"
+        local status=$?
+        if [ "$MODE" = record ]; then
+            golden_db save "${PREFIX}_php" "setup-$name"
+            cp "$OUT/setup.out" "$GOLDEN/setup-$name.out"
+        fi
+        cat "$OUT/setup.out"
+        return $status
+    fi
+}
+
+# PHP's side of a comparison, or its golden copy
+php_snapshot() {
+    local label=$1; shift
+    if [ "$MODE" = check ]; then
+        gunzip -c "$GOLDEN/$label.txt.gz" > "$OUT/$label-php.txt" 2>/dev/null || { echo "no golden snapshot $label"; FAILED=1; return 1; }
+    else
+        "$@" > "$OUT/$label-php.txt"
+        [ "$MODE" = record ] && gzip -9c "$OUT/$label-php.txt" > "$GOLDEN/$label.txt.gz"
+    fi
+    return 0
+}
 
 # The worker reads .env from its working directory, so it runs from an empty one with only
 # the connection settings. worker_log keeps its whole output; worker prints the last line.
@@ -41,7 +94,7 @@ copy_db() { pg dropdb --if-exists "$2" 2>/dev/null; pg createdb -T "$1" "$2"; }
 
 compare() {
     local kind=$1 playlist=$2 label=${3:-$1}
-    php_on "${PREFIX}_php" snapshot.php "$kind" "$playlist" > "$OUT/$label-php.txt"
+    php_snapshot "$label" php_on "${PREFIX}_php" snapshot.php "$kind" "$playlist" || return
     php_on "${PREFIX}_rust" snapshot.php "$kind" "$playlist" > "$OUT/$label-rust.txt"
     python3 -I "$LIB/diff.py" "$OUT/$label-php.txt" "$OUT/$label-rust.txt" || FAILED=1
 }
@@ -71,8 +124,13 @@ make_base() {
 
 imported_db() {
     if [ -z "$IMPORTED" ]; then
-        copy_db "${PREFIX}_base" "${PREFIX}_imported"
-        php_on "${PREFIX}_imported" import.php "$XTREAM" | tail -1
+        if [ "$MODE" = check ]; then
+            golden_db restore "${PREFIX}_imported" imported
+        else
+            copy_db "${PREFIX}_base" "${PREFIX}_imported"
+            php_on "${PREFIX}_imported" import.php "$XTREAM" | tail -1
+            [ "$MODE" = record ] && golden_db save "${PREFIX}_imported" imported
+        fi
         IMPORTED=1
     fi
 }
@@ -82,32 +140,32 @@ on_both() { for db in "${PREFIX}_php" "${PREFIX}_rust"; do php_on "$db" "$@"; do
 suite_xtream() {
     echo "### xtream: live, VOD and series categories and streams (series listings included)"
     copy_db "${PREFIX}_base" "${PREFIX}_php"; copy_db "${PREFIX}_base" "${PREFIX}_rust"
-    local scenario
+    local scenario step=0
     for scenario in base base changed; do
         echo "== $scenario"
         on_both scenario.php "$scenario"
-        php_on "${PREFIX}_php" import.php "$XTREAM" --stop-before-complete | tail -1
+        php_side import.php "$XTREAM" --stop-before-complete | tail -1
         php_on "${PREFIX}_rust" start.php "$XTREAM"
         php_on "${PREFIX}_rust" options.php xtream "$XTREAM" "$OUT/xtream.json"
         worker_log "${PREFIX}_rust" playlist:import-xtream --series "$OUT/xtream.json" > "$OUT/xtream-out.txt"
         tail -1 "$OUT/xtream-out.txt" | cut -c1-200
         php_on "${PREFIX}_rust" deferred.php "$XTREAM" "$OUT/xtream-out.txt"
-        compare import "$XTREAM" "xtream-$scenario"
+        step=$((step + 1)); compare import "$XTREAM" "xtream-$step-$scenario"
     done
 }
 
 suite_m3u() {
     echo "### m3u: an m3u_plus playlist (parsing, collision source ids, groups)"
     copy_db "${PREFIX}_base" "${PREFIX}_php"; copy_db "${PREFIX}_base" "${PREFIX}_rust"
-    local scenario
+    local scenario step=0
     for scenario in base changed base; do
         echo "== $scenario"
         on_both scenario.php "$scenario"
-        php_on "${PREFIX}_php" import.php "$M3U" --stop-before-series | tail -1
+        php_side import.php "$M3U" --stop-before-series | tail -1
         php_on "${PREFIX}_rust" start.php "$M3U"
         php_on "${PREFIX}_rust" options.php m3u "$M3U" "$OUT/m3u.json"
         worker "${PREFIX}_rust" playlist:import-m3u "$OUT/m3u.json" | cut -c1-200
-        compare import "$M3U" "m3u-$scenario"
+        step=$((step + 1)); compare import "$M3U" "m3u-$step-$scenario"
     done
 }
 
@@ -122,11 +180,20 @@ suite_complete() {
         [ "$variant" = canceled ] && group_threshold=1
         export INVALIDATE_IMPORT=true INVALIDATE_IMPORT_THRESHOLD=100000 INVALIDATE_IMPORT_SERIES_THRESHOLD=100000
         export INVALIDATE_IMPORT_GROUP_THRESHOLD=$group_threshold
-        copy_db "${PREFIX}_imported" "${PREFIX}_php"
-        php_on "${PREFIX}_php" scenario.php changed
-        php_on "${PREFIX}_php" import.php "$XTREAM" "--stop-before-complete=$OUT/complete.ser" | tail -1
-        copy_db "${PREFIX}_php" "${PREFIX}_rust"
-        php_on "${PREFIX}_php" complete.php "$OUT/complete.ser"
+        if [ "$MODE" = check ]; then
+            golden_db restore "${PREFIX}_rust" "complete-$variant-staged"
+            cp "$GOLDEN/complete-$variant.ser" "$OUT/complete.ser"
+        else
+            copy_db "${PREFIX}_imported" "${PREFIX}_php"
+            php_on "${PREFIX}_php" scenario.php changed
+            php_on "${PREFIX}_php" import.php "$XTREAM" "--stop-before-complete=$OUT/complete.ser" | tail -1
+            copy_db "${PREFIX}_php" "${PREFIX}_rust"
+            if [ "$MODE" = record ]; then
+                golden_db save "${PREFIX}_rust" "complete-$variant-staged"
+                cp "$OUT/complete.ser" "$GOLDEN/complete-$variant.ser"
+            fi
+            php_on "${PREFIX}_php" complete.php "$OUT/complete.ser"
+        fi
         php_on "${PREFIX}_rust" options.php complete "$OUT/complete.ser" "$OUT/complete.json"
         worker_log "${PREFIX}_rust" playlist:import-complete "$OUT/complete.json" > "$OUT/complete-out.txt"
         tail -1 "$OUT/complete-out.txt" | cut -c1-200
@@ -150,7 +217,7 @@ suite_vod_metadata() {
             "update channels set last_metadata_fetch = now() where playlist_id = $XTREAM and is_vod" \
             "update channels set enabled = true, last_metadata_fetch = null where id in (select id from channels where playlist_id = $XTREAM and is_vod and source_id is not null order by id offset $offset limit 300) or (playlist_id = $XTREAM and is_vod and source_id = '100037')" \
             "update channels set year = null where playlist_id = $XTREAM and is_vod and id % 2 = 0"
-        php_on "${PREFIX}_php" metadata.php vod "$XTREAM"
+        php_side metadata.php vod "$XTREAM"
         php_on "${PREFIX}_rust" options.php vod-metadata "$XTREAM" "$OUT/vod.json"
         worker "${PREFIX}_rust" playlist:fetch-vod-metadata "$OUT/vod.json" > "$OUT/vod-out.txt"
         php_on "${PREFIX}_rust" metadata.php vod-callback "$XTREAM" "$OUT/vod-out.txt"
@@ -168,7 +235,7 @@ suite_series_metadata() {
         echo "== $scenario overwrite=$overwrite pipeline=$pipeline"
         on_both scenario.php "$scenario" \
             "update series set enabled = true, last_metadata_fetch = null where id in (select id from series where playlist_id = $XTREAM and source_series_id is not null order by id limit $count)"
-        php_on "${PREFIX}_php" metadata.php series "$XTREAM" "$overwrite" "$pipeline"
+        php_side metadata.php series "$XTREAM" "$overwrite" "$pipeline"
         php_on "${PREFIX}_rust" options.php series-metadata "$XTREAM" "$OUT/series.json" "$overwrite" "$pipeline"
         worker "${PREFIX}_rust" playlist:fetch-series-metadata "$OUT/series.json" | cut -c1-200
         compare series-metadata "$XTREAM" "series-$scenario-$overwrite-$pipeline"
@@ -181,12 +248,12 @@ suite_find_replace() {
     echo "### find-replace: Find & Replace jobs and resets (channels, VOD metadata, series, groups, categories, EPG channels)"
     imported_db
     copy_db "${PREFIX}_imported" "${PREFIX}_php"
-    php_on "${PREFIX}_php" find_replace.php setup "$XTREAM"
+    php_setup find-replace find_replace.php setup "$XTREAM"
     copy_db "${PREFIX}_php" "${PREFIX}_rust"
     local case
     for case in $(php_on "${PREFIX}_php" find_replace.php cases); do
         echo "== $case"
-        php_on "${PREFIX}_php" find_replace.php php "$XTREAM" "$case"
+        php_side find_replace.php php "$XTREAM" "$case"
         php_on "${PREFIX}_rust" find_replace.php options "$XTREAM" "$case" "$OUT/find-replace.json"
         worker "${PREFIX}_rust" find-replace "$OUT/find-replace.json" | cut -c1-200
         compare find-replace "$XTREAM" "find-replace-$case"
@@ -202,9 +269,9 @@ suite_scrubber() {
     for variant in http http-throttled ffprobe; do
         echo "== $variant"
         copy_db "${PREFIX}_imported" "${PREFIX}_php"
-        scrubber=$(php_on "${PREFIX}_php" scrubber.php setup "$XTREAM" "$variant" | tail -1)
+        scrubber=$(php_setup "scrubber-$variant" scrubber.php setup "$XTREAM" "$variant" | tail -1)
         copy_db "${PREFIX}_php" "${PREFIX}_rust"
-        php_on "${PREFIX}_php" scrubber.php php "$scrubber" | grep -v "\] local\.INFO"
+        php_side scrubber.php php "$scrubber" | grep -v "\] local\.INFO"
         php_on "${PREFIX}_rust" scrubber.php options "$scrubber" "$OUT/scrubber.json" | grep -v "\] local\.INFO"
         worker_log "${PREFIX}_rust" channel-scrubber:scan "$OUT/scrubber.json.options" > "$OUT/scrubber-out.txt"
         php_on "${PREFIX}_rust" scrubber.php callback "$OUT/scrubber.json" "$OUT/scrubber-out.txt" | grep -v "\] local\.INFO"
@@ -220,15 +287,15 @@ suite_epg_mapping() {
     for variant in default tuned merged; do
         echo "== $variant"
         copy_db "${PREFIX}_imported" "${PREFIX}_php"
-        php_on "${PREFIX}_php" epg_mapping.php setup "$XTREAM"
+        php_setup "epg-mapping-$variant" epg_mapping.php setup "$XTREAM"
         copy_db "${PREFIX}_php" "${PREFIX}_rust"
-        php_on "${PREFIX}_php" epg_mapping.php php "$XTREAM" "$variant" | grep -v "\] local\.INFO"
+        php_side epg_mapping.php php "$XTREAM" "$variant" | grep -v "\] local\.INFO"
         php_on "${PREFIX}_rust" epg_mapping.php options "$XTREAM" "$variant" "$OUT/epg-mapping.json" | grep -v "\] local\.INFO"
         worker_log "${PREFIX}_rust" epg:map-channels "$OUT/epg-mapping.json.options" > "$OUT/epg-mapping-out.txt"
         php_on "${PREFIX}_rust" epg_mapping.php callback "$OUT/epg-mapping.json" "$OUT/epg-mapping-out.txt" | grep -v "\] local\.INFO"
         compare epg-mapping "$XTREAM" "epg-mapping-$variant"
         # The review candidates for the channels the run left unmapped
-        php_on "${PREFIX}_php" epg_mapping.php candidates-php | grep -v "\] local\.INFO"
+        php_side epg_mapping.php candidates-php | grep -v "\] local\.INFO"
         php_on "${PREFIX}_rust" epg_mapping.php candidates-options "$OUT/epg-candidates.json" | grep -v "\] local\.INFO"
         worker_log "${PREFIX}_rust" epg:build-map-candidates "$OUT/epg-candidates.json.options" > "$OUT/epg-candidates-out.txt"
         php_on "${PREFIX}_rust" epg_mapping.php candidates-callback "$OUT/epg-candidates.json" "$OUT/epg-candidates-out.txt" | grep -v "\] local\.INFO"
@@ -244,9 +311,9 @@ suite_xtream_account() {
     for case in stats profiles series-selected series-all dns; do
         echo "== $case"
         copy_db "${PREFIX}_imported" "${PREFIX}_php"
-        php_on "${PREFIX}_php" xtream_account.php setup "$XTREAM"
+        php_setup "xtream-account-$case" xtream_account.php setup "$XTREAM"
         copy_db "${PREFIX}_php" "${PREFIX}_rust"
-        php_on "${PREFIX}_php" xtream_account.php php "$XTREAM" "$case" | grep -v "\] local\." | tee "$OUT/account-php-out.txt" | grep -v "^dns "
+        php_side xtream_account.php php "$XTREAM" "$case" | grep -v "\] local\." | tee "$OUT/account-php-out.txt" | grep -v "^dns "
         php_on "${PREFIX}_rust" xtream_account.php options "$XTREAM" "$case" "$OUT/account.json" | grep -v "\] local\."
         if [ "${case#series}" != "$case" ]; then
             worker_log "${PREFIX}_rust" xtream:sync-series "$OUT/account.json.options" > "$OUT/account-out.txt"
@@ -257,7 +324,7 @@ suite_xtream_account() {
         php_on "${PREFIX}_rust" xtream_account.php callback "$OUT/account.json" "$OUT/account-result.txt" | grep -v "\] local\." | tee "$OUT/account-rust-out.txt" | grep -v "^dns "
         if [ "$case" = dns ]; then
             # The checks are cached, not stored: compare what each side cached
-            grep "^dns " "$OUT/account-php-out.txt" > "$OUT/dns-checks-php.txt"
+            php_snapshot dns-checks grep "^dns " "$OUT/account-php-out.txt" || continue
             grep "^dns " "$OUT/account-rust-out.txt" > "$OUT/dns-checks-rust.txt"
             python3 -I "$LIB/diff.py" "$OUT/dns-checks-php.txt" "$OUT/dns-checks-rust.txt" || FAILED=1
         fi
@@ -273,9 +340,9 @@ suite_unmerge() {
     for case in channels-playlist channels-group channels-all episodes-playlist episodes-all; do
         echo "== $case"
         copy_db "${PREFIX}_imported" "${PREFIX}_php"
-        php_on "${PREFIX}_php" unmerge.php setup "$XTREAM"
+        php_setup "unmerge-$case" unmerge.php setup "$XTREAM"
         copy_db "${PREFIX}_php" "${PREFIX}_rust"
-        php_on "${PREFIX}_php" unmerge.php php "$XTREAM" "$case" | grep -v "\] local\."
+        php_side unmerge.php php "$XTREAM" "$case" | grep -v "\] local\."
         php_on "${PREFIX}_rust" unmerge.php options "$XTREAM" "$case" "$OUT/unmerge.json" | grep -v "\] local\."
         worker "${PREFIX}_rust" unmerge "$OUT/unmerge.json.options" > "$OUT/unmerge-out.txt"
         php_on "${PREFIX}_rust" unmerge.php callback "$OUT/unmerge.json" "$OUT/unmerge-out.txt" | grep -v "\] local\."
@@ -288,9 +355,9 @@ suite_duplicate() {
     echo "### duplicate: DuplicatePlaylist"
     imported_db
     copy_db "${PREFIX}_imported" "${PREFIX}_php"
-    php_on "${PREFIX}_php" duplicate.php setup "$XTREAM"
+    php_setup duplicate duplicate.php setup "$XTREAM"
     copy_db "${PREFIX}_php" "${PREFIX}_rust"
-    php_on "${PREFIX}_php" duplicate.php php "$XTREAM" | grep -v "\] local\."
+    php_side duplicate.php php "$XTREAM" | grep -v "\] local\."
     php_on "${PREFIX}_rust" duplicate.php options "$XTREAM" "$OUT/duplicate.json" | grep -v "\] local\."
     worker "${PREFIX}_rust" playlist:duplicate "$OUT/duplicate.json.options" | cut -c1-200
     compare duplicate "$XTREAM" duplicate
@@ -301,12 +368,12 @@ suite_custom_playlist() {
     echo "### custom-playlist: AddItemsToCustomPlaylist, AddGroupsToCustomPlaylist, DetachItemsFromCustomPlaylist"
     imported_db
     copy_db "${PREFIX}_imported" "${PREFIX}_php"
-    php_on "${PREFIX}_php" custom_playlist.php setup "$XTREAM"
+    php_setup custom-playlist custom_playlist.php setup "$XTREAM"
     copy_db "${PREFIX}_php" "${PREFIX}_rust"
     local case
     for case in $(php_on "${PREFIX}_php" custom_playlist.php cases | tail -1); do
         echo "== $case"
-        php_on "${PREFIX}_php" custom_playlist.php php "$XTREAM" "$case" | grep -v "\] local\."
+        php_side custom_playlist.php php "$XTREAM" "$case" | grep -v "\] local\."
         php_on "${PREFIX}_rust" custom_playlist.php options "$XTREAM" "$case" "$OUT/custom-playlist.json" | grep -v "\] local\."
         if [ "$case" = processing ]; then
             worker "${PREFIX}_rust" custom-playlist:processing "$OUT/custom-playlist.json" | cut -c1-200
@@ -327,9 +394,9 @@ suite_copy_attributes() {
     for case in overwrite create migration; do
         echo "== $case"
         copy_db "${PREFIX}_imported" "${PREFIX}_php"
-        php_on "${PREFIX}_php" copy_attributes.php setup "$XTREAM" > /dev/null
+        php_setup "copy-attributes-$case" copy_attributes.php setup "$XTREAM" > /dev/null
         copy_db "${PREFIX}_php" "${PREFIX}_rust"
-        php_on "${PREFIX}_php" copy_attributes.php php "$XTREAM" "$case" | grep -v "\] local\."
+        php_side copy_attributes.php php "$XTREAM" "$case" | grep -v "\] local\."
         php_on "${PREFIX}_rust" copy_attributes.php options "$XTREAM" "$case" "$OUT/copy-attributes.json" | grep -v "\] local\."
         worker_log "${PREFIX}_rust" playlist:copy-attributes "$OUT/copy-attributes.json.options" > "$OUT/copy-attributes-out.txt"
         php_on "${PREFIX}_rust" copy_attributes.php callback "$OUT/copy-attributes.json" "$OUT/copy-attributes-out.txt" | grep -v "\] local\."
@@ -343,12 +410,12 @@ suite_network_schedule() {
     echo "### network-schedule: RegenerateNetworkSchedule (NetworkScheduleService::generateSchedule)"
     imported_db
     copy_db "${PREFIX}_imported" "${PREFIX}_php"
-    php_on "${PREFIX}_php" network_schedule.php setup "$XTREAM" | grep -v "\] local\."
+    php_setup network-schedule network_schedule.php setup "$XTREAM" | grep -v "\] local\."
     copy_db "${PREFIX}_php" "${PREFIX}_rust"
     local case
     for case in $(php_on "${PREFIX}_php" network_schedule.php cases | tail -1); do
         echo "== $case"
-        php_on "${PREFIX}_php" network_schedule.php php "$case" | grep -v "\] local\."
+        php_side network_schedule.php php "$case" | grep -v "\] local\."
         php_on "${PREFIX}_rust" network_schedule.php options "$case" "$OUT/network-schedule.json" | grep -v "\] local\."
         worker "${PREFIX}_rust" network:schedule "$OUT/network-schedule.json" | cut -c1-200
         compare network-schedule 0 "network-schedule-$case"
@@ -368,7 +435,7 @@ suite_dvr_retention() {
     copy_db "${PREFIX}_php" "${PREFIX}_rust"
     for case in first later; do
         echo "== $case"
-        php_on "${PREFIX}_php" dvr_retention.php php "$case" "$php_root" | grep -v "\] local\."
+        php_side dvr_retention.php php "$case" "$php_root" | grep -v "\] local\."
         php_on "${PREFIX}_rust" dvr_retention.php options "$case" "$rust_root" "$OUT/dvr-retention.json" | grep -v "\] local\."
         worker "${PREFIX}_rust" dvr:retention "$OUT/dvr-retention.json" | cut -c1-200
         compare dvr-retention 0 "dvr-retention-$case"
@@ -379,12 +446,12 @@ suite_dvr_retention() {
 suite_media_server() {
     echo "### media-server: SyncMediaServer (Emby/Jellyfin)"
     copy_db "${PREFIX}_base" "${PREFIX}_php"
-    php_on "${PREFIX}_php" media_server.php setup "$PROVIDER" | grep -v "\] local\."
+    php_setup media-server media_server.php setup "$PROVIDER" | grep -v "\] local\."
     copy_db "${PREFIX}_php" "${PREFIX}_rust"
     local case
     for case in $(php_on "${PREFIX}_php" media_server.php cases | tail -1); do
         echo "== $case"
-        php_on "${PREFIX}_php" media_server.php php "$case" | grep -v "\] local\."
+        php_side media_server.php php "$case" | grep -v "\] local\."
         php_on "${PREFIX}_rust" media_server.php options "$case" "$OUT/media-server.json" | grep -v "\] local\."
         worker_log "${PREFIX}_rust" media-server:sync "$OUT/media-server.json.options" > "$OUT/media-server-out.txt"
         php_on "${PREFIX}_rust" media_server.php callback "$OUT/media-server.json" "$OUT/media-server-out.txt" | grep -v "\] local\."

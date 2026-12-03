@@ -42,6 +42,8 @@ $file = function (array $roots, string $path, int $bytes): void {
 };
 
 if ($mode === 'setup') {
+    // The rows' timestamps at the first case's clock, so they don't depend on when the run was
+    Carbon::setTestNow($t0);
     $user = (int) $argv[2];
     $roots = array_slice($argv, 3);
     $setting = DB::table('dvr_settings')->insertGetId(['user_id' => $user, 'enabled' => true, 'storage_disk' => 'dvr', 'global_disk_quota_gb' => 2, 'retention_days' => 30, 'created_at' => now(), 'updated_at' => now()]);

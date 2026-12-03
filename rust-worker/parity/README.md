@@ -50,6 +50,22 @@ non-zero when any comparison differs, and keeps every snapshot in the directory 
 | `dvr-retention` | `DvrRetentionCleanup` (`DvrRetentionService::runAll()`) with the clock frozen, each side deleting from its own copy of the recordings' files (compared with the rows) | keep-last per series key (two limits, an unlimited veto, a keyed-out rule), ghost rows, age, the disk quota with a shared file, a file a disabled setting uses and one that can't be deleted, files newly missing, missing within and past the grace period; eight days on, after a missing file returned |
 | `media-server` | `SyncMediaServer` for Emby and Jellyfin against the api-tester's parity media server (its API key `parity-{scenario}` picks the server's state), with the clock and batch number fixed per case, the PHP finish run on the worker's result | an Emby integration's selected movie and TV libraries (460 movies, paged): the base server; the changed server after TMDB enrichment, a disabled channel, a trashed genre group and a merged group named like a genre; a flaky server whose failing series keep their stale rows. A Jellyfin integration over the whole server (mixed library included) with primary genres, then changed |
 
+## Golden snapshots (after the PHP jobs are gone)
+
+The PHP implementations of the ported jobs are removed, so PHP's side of each comparison comes
+from golden copies instead. `PARITY_MODE=record` runs the suites as usual and keeps, in
+`parity/golden/` (gitignored): PHP's snapshots, the databases PHP-only steps leave (the imported
+playlist, each suite's setup, the staged completion) and their outputs. `PARITY_MODE=check` runs
+only the Rust side against them, and migrates the restored databases first.
+
+```bash
+PARITY_MODE=check rust-worker/parity/parity.sh            # the usual run from now on
+```
+
+To record the goldens again, check out the last commit that still had the PHP implementations
+(`git worktree add ../m3ue-golden <commit>`, see the commit that removed this suite's PHP job)
+and run `PARITY_MODE=record PARITY_GOLDEN=<this repository>/rust-worker/parity/golden` there.
+
 ## Settings
 
 | Variable | Default | |
@@ -61,6 +77,8 @@ non-zero when any comparison differs, and keeps every snapshot in the directory 
 | `WORKER` | `rust-worker/target/release/m3ue-worker` | the worker binary |
 | `PHP` | `php` | the PHP binary |
 | `PARITY_OUT` | a new temporary directory | where snapshots and worker output go |
+| `PARITY_MODE` | `compare` | `compare` (PHP and Rust), `record` (and keep PHP's side as goldens), `check` (Rust against the goldens) |
+| `PARITY_GOLDEN` | `rust-worker/parity/golden` | where goldens are kept |
 
 ## How a run works
 
