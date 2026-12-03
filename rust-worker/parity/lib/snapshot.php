@@ -16,6 +16,7 @@
  *   unmerge          failover links and the enabled flags of the playlist's channels and episodes
  *   duplicate        the newest playlist and every row copied for it
  *   custom-playlist  custom playlist pivots, tags and taggables
+ *   copy-attributes  the "Parity Target" playlist's channels and groups, custom playlist links and tags
  */
 
 use Illuminate\Support\Facades\DB;
@@ -182,6 +183,22 @@ if ($kind === 'import') {
         echo "tag\t", $json($row), "\n";
     }
     foreach (DB::table('taggables')->orderBy('taggable_type')->orderBy('taggable_id')->orderBy('tag_id')->get(['tag_id', 'taggable_type', 'taggable_id']) as $row) {
+        echo "taggable\t", $json($row), "\n";
+    }
+} elseif ($kind === 'copy-attributes') {
+    // The target ("Parity Target"): its channels and groups, and the custom playlist links
+    $target = (int) DB::table('playlists')->where('name', 'Parity Target')->value('id');
+    $skip = array_flip(['uuid', 'created_at', 'updated_at']);
+    foreach (DB::table('channels')->where('playlist_id', $target)->orderBy('id')->get() as $row) {
+        echo "channel\t", $json(array_diff_key((array) $row, $skip)), "\n";
+    }
+    foreach (DB::table('groups')->where('playlist_id', $target)->orderBy('id')->get(['id', 'name', 'sort_order', 'user_id', 'type', 'deleted_at']) as $row) {
+        echo "group\t", $json($row), "\n";
+    }
+    foreach (DB::table('channel_custom_playlist')->orderBy('custom_playlist_id')->orderBy('channel_id')->get() as $row) {
+        echo "custom\t", $json($row), "\n";
+    }
+    foreach (DB::table('taggables')->orderBy('taggable_id')->orderBy('tag_id')->get() as $row) {
         echo "taggable\t", $json($row), "\n";
     }
 }

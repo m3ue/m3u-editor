@@ -9,6 +9,7 @@ use App\Models\Group;
 use App\Models\Playlist;
 use App\Services\EpgCacheService;
 use App\Services\ProviderMigrationPlanner;
+use App\Services\RustWorker;
 use Filament\Notifications\Notification;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Database\Eloquent\Builder;
@@ -89,21 +90,29 @@ class CopyAttributesToPlaylist implements ShouldQueue
             }
         }
 
+        // The Rust worker makes the writes (a dry run stays here: its caller reads the report);
+        // App\Jobs\RustWorker\PlaylistAttributesCopied finishes the job
+        $rustWorker = app(RustWorker::class);
+        if (! $this->dryRun && $rustWorker->canHandOff($this)) {
+            try {
+                $rustWorker->push('playlist.copy-attributes', [
+                    'options' => $this->rustOptions($sourcePlaylist, $playlist),
+                    'timezone' => date_default_timezone_get(),
+                    'context' => ['source_id' => $sourcePlaylist->id, 'target_id' => $playlist->id, 'migration_mode' => $this->migrationMode],
+                ]);
+            } catch (\Exception $e) {
+                $this->notifyFailed($sourcePlaylist, $playlist, $e);
+            }
+
+            return 0;
+        }
+
         try {
             $results = $this->migrationMode
                 ? $this->migrateProviderChannels()
                 : $this->copyChannelAttributes();
         } catch (\Exception $e) {
-            // Log the error
-            Log::error('Error copying attributes to playlist: '.$e->getMessage());
-
-            // Notify the user of the failure
-            Notification::make()
-                ->danger()
-                ->title('Error copying playlist settings')
-                ->body("There was an error copying the \"{$sourcePlaylist->name}\" settings to \"{$playlist->name}\". Please try again.")
-                ->broadcast($sourcePlaylist->user)
-                ->sendToDatabase($sourcePlaylist->user);
+            $this->notifyFailed($sourcePlaylist, $playlist, $e);
 
             return 0;
         }
@@ -113,6 +122,92 @@ class CopyAttributesToPlaylist implements ShouldQueue
             return $results;
         }
 
+        $this->notifyCompleted($sourcePlaylist, $playlist, $results);
+
+        return $results;
+    }
+
+    /**
+     * The writes for the Rust worker's `playlist.copy-attributes`: the attribute mapping, the
+     * match attributes and, for a migration, its resolved pairs.
+     *
+     * @return array<string, mixed>
+     */
+    private function rustOptions(Playlist $sourcePlaylist, Playlist $playlist): array
+    {
+        $mapping = [];
+        foreach ($this->getAttributeMapping() as $source => $targets) {
+            $mapping[] = ['source' => $source, 'targets' => (array) $targets, 'fallback' => is_array($targets)];
+        }
+
+        return [
+            'source_id' => $sourcePlaylist->id,
+            'target_id' => $playlist->id,
+            'target_user_id' => $playlist->user_id,
+            'mapping' => $mapping,
+            'match_attributes' => array_values($this->channelMatchAttributes),
+            'create_if_missing' => $this->createIfMissing,
+            'overwrite' => $this->overwrite,
+            'migration' => $this->migrationMode ? [
+                'pairs' => $this->resolveMigrationPairs($sourcePlaylist, $playlist),
+                'preserve_epg' => $this->preserveEpg,
+                'disable_target_only' => $this->disableTargetOnly,
+                'migrate_custom_playlists' => $this->migrateCustomPlaylists,
+            ] : null,
+        ];
+    }
+
+    /**
+     * Finish a run the Rust worker wrote (App\Jobs\RustWorker\PlaylistAttributesCopied): the
+     * custom playlist group tags, the log lines, the EPG cache file and the notification.
+     *
+     * @param  array{results: int, updated: int, created: int, duplicate_match_keys: int, report: array<string, int>|null, tag_candidates: array<int, array{source_channel_id: int, target_channel_id: int, custom_playlist_id: int}>}  $outcome
+     */
+    public function finishFromRust(array $outcome): void
+    {
+        $sourcePlaylist = $this->source;
+        $playlist = Playlist::find($this->targetId);
+        if (! $playlist) {
+            return;
+        }
+
+        if ($this->migrationMode) {
+            $this->moveCustomPlaylistGroupTags($outcome['tag_candidates']);
+            $this->report = $outcome['report'] ?? [];
+            $report = $this->report;
+            Log::info("CopyAttributesToPlaylist[migration]: {$report['updated']} channels migrated from playlist {$sourcePlaylist->id} onto playlist {$playlist->id} (epg copied {$report['epg_copied']}, disabled {$report['disabled']}, custom playlist rows repointed {$report['custom_playlist_rows_repointed']}).");
+        } else {
+            if ($outcome['duplicate_match_keys'] > 0) {
+                Log::warning("CopyAttributesToPlaylist: {$outcome['duplicate_match_keys']} duplicate match keys were collapsed (last row wins) while copying from playlist {$sourcePlaylist->id} to playlist {$playlist->id}. Consider narrowing the match attributes.");
+            }
+            Log::info("CopyAttributesToPlaylist: Updated {$outcome['updated']} and created {$outcome['created']} channels from playlist {$sourcePlaylist->id} to playlist {$playlist->id}");
+        }
+
+        $this->notifyCompleted($sourcePlaylist, $playlist, (int) $outcome['results']);
+    }
+
+    /**
+     * The failure log and notification.
+     */
+    public function notifyFailed(Playlist $sourcePlaylist, Playlist $playlist, \Throwable $e): void
+    {
+        // Log the error
+        Log::error('Error copying attributes to playlist: '.$e->getMessage());
+
+        // Notify the user of the failure
+        Notification::make()
+            ->danger()
+            ->title('Error copying playlist settings')
+            ->body("There was an error copying the \"{$sourcePlaylist->name}\" settings to \"{$playlist->name}\". Please try again.")
+            ->broadcast($sourcePlaylist->user)
+            ->sendToDatabase($sourcePlaylist->user);
+    }
+
+    /**
+     * The EPG cache file and the completion notification.
+     */
+    private function notifyCompleted(Playlist $sourcePlaylist, Playlist $playlist, int $results): void
+    {
         // Bulk channel writes skip model events, so drop the target's generated
         // XMLTV/gzip guide; otherwise copied EPG mappings stay invisible until it expires.
         if ($results > 0) {
@@ -130,8 +225,6 @@ class CopyAttributesToPlaylist implements ShouldQueue
             ->body($body)
             ->broadcast($sourcePlaylist->user)
             ->sendToDatabase($sourcePlaylist->user);
-
-        return $results;
     }
 
     /**

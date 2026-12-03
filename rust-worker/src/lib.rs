@@ -3,6 +3,7 @@ pub mod channel_merge;
 pub mod channel_scrubber;
 mod config;
 mod console;
+pub mod copy_attributes;
 pub mod custom_playlist_items;
 pub mod custom_playlist_processing;
 pub mod custom_playlist_sync;

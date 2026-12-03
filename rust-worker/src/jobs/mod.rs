@@ -1,4 +1,5 @@
 mod channel_scrubber;
+mod copy_attributes;
 mod custom_playlist_items;
 mod custom_playlist_processing;
 mod duplicate;
@@ -20,6 +21,7 @@ mod unmerge;
 mod xtream_account;
 
 pub use channel_scrubber::ScrubChannels;
+pub use copy_attributes::CopyAttributesToPlaylist;
 pub use custom_playlist_items::ProcessCustomPlaylistItems;
 pub use custom_playlist_processing::RunCustomPlaylistProcessing;
 pub use duplicate::DuplicatePlaylist;

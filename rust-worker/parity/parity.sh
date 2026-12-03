@@ -3,7 +3,7 @@
 # database, against the api-tester's parity provider, and compare the rows they leave.
 #
 # Usage: rust-worker/parity/parity.sh <suite>...   (suites: xtream m3u complete vod-metadata
-#        series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist, or all). See README.md for the settings.
+#        series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes, or all). See README.md for the settings.
 set -uo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -319,8 +319,26 @@ suite_custom_playlist() {
     done
 }
 
+# Attributes copied from the imported playlist onto a changed duplicate of it
+suite_copy_attributes() {
+    echo "### copy-attributes: CopyAttributesToPlaylist (attribute copy, creating missing channels, provider migration)"
+    imported_db
+    local case
+    for case in overwrite create migration; do
+        echo "== $case"
+        copy_db "${PREFIX}_imported" "${PREFIX}_php"
+        php_on "${PREFIX}_php" copy_attributes.php setup "$XTREAM" > /dev/null
+        copy_db "${PREFIX}_php" "${PREFIX}_rust"
+        php_on "${PREFIX}_php" copy_attributes.php php "$XTREAM" "$case" | grep -v "\] local\."
+        php_on "${PREFIX}_rust" copy_attributes.php options "$XTREAM" "$case" "$OUT/copy-attributes.json" | grep -v "\] local\."
+        worker_log "${PREFIX}_rust" playlist:copy-attributes "$OUT/copy-attributes.json.options" > "$OUT/copy-attributes-out.txt"
+        php_on "${PREFIX}_rust" copy_attributes.php callback "$OUT/copy-attributes.json" "$OUT/copy-attributes-out.txt" | grep -v "\] local\."
+        compare copy-attributes "$XTREAM" "copy-attributes-$case"
+    done
+}
+
 [ $# -gt 0 ] || set -- all
-[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist
+[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes
 [ -x "$WORKER" ] || { echo "worker not built: $WORKER (cargo build --release, or set WORKER)"; exit 1; }
 
 FAILED=0

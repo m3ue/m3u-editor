@@ -317,3 +317,15 @@ pub async fn duplicate_custom_items(options: PathBuf, console: &mut Console) -> 
     }
     Ok(())
 }
+
+/// Copy playlist attributes now, without queueing (for local testing). The file holds the
+/// options `CopyAttributesToPlaylist` sends.
+#[command("playlist:copy-attributes")]
+pub async fn copy_attributes(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
+    let options: crate::copy_attributes::Options = serde_json::from_slice(&std::fs::read(options)?)?;
+    match crate::copy_attributes::run(&options, &php_time::timezone(None)).await {
+        Ok(outcome) => console.success(json!(outcome).to_string()),
+        Err(message) => console.error(message),
+    }
+    Ok(())
+}
