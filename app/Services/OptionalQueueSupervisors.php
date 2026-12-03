@@ -43,6 +43,12 @@ class OptionalQueueSupervisors
     private const START_REQUEST_SECONDS = 300;
 
     /**
+     * The supervisor every PHP Horizon master runs, which tells its masters apart from the
+     * Rust worker's.
+     */
+    private const MAIN_SUPERVISOR = 'm3u-editor-queue';
+
+    /**
      * Whether each optional supervisor's feature is in use, keyed by supervisor name
      * in config/horizon.php.
      *
@@ -130,6 +136,11 @@ class OptionalQueueSupervisors
 
         foreach ($masters as $master) {
             $running = $master->supervisors ?? [];
+
+            // The Rust worker's master shares the Horizon prefix but runs only its own queue
+            if (! in_array("{$master->name}:".self::MAIN_SUPERVISOR, $running, true)) {
+                continue;
+            }
 
             foreach ($needed as $supervisor) {
                 $name = "{$master->name}:{$supervisor}";

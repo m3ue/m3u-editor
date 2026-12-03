@@ -53,13 +53,13 @@ export POSTGRES_LOCAL_ENABLED="false"
 # When enabled, supervisor runs `php artisan network:broadcast` continuously
 export NETWORK_BROADCAST_ENABLED="${NETWORK_BROADCAST_ENABLED:-false}"
 
-# Rust Worker (opt-in)
-# Hands supported jobs (currently the EPG channel import) to the Laravel for Rust
-# worker. Supervisor runs docker/8.4/rust-worker.sh when enabled. PostgreSQL only.
-export RUST_WORKER_ENABLED="${RUST_WORKER_ENABLED:-false}"
-if [ "${RUST_WORKER_ENABLED}" = "true" ] && [ "${DB_CONNECTION}" != "pgsql" ]; then
-    echo "⚠️  RUST_WORKER_ENABLED=true needs PostgreSQL (DB_CONNECTION=pgsql); the Rust worker stays off."
-    export RUST_WORKER_ENABLED="false"
+# PostgreSQL only: the Rust worker runs the app's jobs, and it doesn't support SQLite. An
+# existing SQLite install moves over with SQLITE_MIGRATE=true (see the guide below).
+if [ "${DB_CONNECTION:-sqlite}" != "pgsql" ]; then
+    echo "❌ M3U Editor needs PostgreSQL (DB_CONNECTION=pgsql); SQLite is no longer supported."
+    echo "   Move an existing SQLite install over with SQLITE_MIGRATE=true:"
+    echo "   https://m3ue.sparkison.dev/docs/advanced/sqlite-to-postgres"
+    exit 1
 fi
 
 # M3U Proxy configuration
@@ -282,7 +282,8 @@ export SUPERVISOR_PHP_COMMAND="/usr/sbin/php-fpm84 -F -R"
 
 # The queue and websockets
 export QUEUE_PHP_COMMAND="/usr/bin/php /var/www/html/artisan horizon"
-export WEBSOCKET_PHP_COMMAND="/usr/bin/php /var/www/html/artisan reverb:start --host=0.0.0.0 --port=$REVERB_PORT --no-interaction --no-ansi"
+# Reverb runs in the Rust worker's binary (the wrapper passes it only the variables it reads)
+export WEBSOCKET_PHP_COMMAND="/bin/sh /var/www/html/docker/8.4/rust-worker.sh reverb:start --host=0.0.0.0 --port=$REVERB_PORT"
 
 # Make sure the laravel project is installed
 if [ ! -f "artisan" ]; then

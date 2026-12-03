@@ -198,11 +198,19 @@ it('starts a left-out supervisor once its feature is in use, with its normal con
 
 it('does not start a supervisor that is already running', function () {
     CachedContentFile::factory()->create();
-    optionalQueueFakeMasters([optionalQueueMaster(['host-ab12:cache-queue'])]);
+    optionalQueueFakeMasters([optionalQueueMaster(['host-ab12:m3u-editor-queue', 'host-ab12:cache-queue'])]);
     app()->instance(HorizonCommandQueue::class, Mockery::mock(HorizonCommandQueue::class)->shouldNotReceive('push')->getMock());
 
     expect(app(OptionalQueueSupervisors::class)->startNeededSupervisors())->toBe([])
         ->and(Cache::has('horizon:optional-supervisor-start:host-ab12:cache-queue'))->toBeFalse();
+});
+
+it('leaves the Rust worker\'s master alone', function () {
+    CachedContentFile::factory()->create();
+    optionalQueueFakeMasters([optionalQueueMaster(['host-ab12:rust-queue'])]);
+    app()->instance(HorizonCommandQueue::class, Mockery::mock(HorizonCommandQueue::class)->shouldNotReceive('push')->getMock());
+
+    expect(app(OptionalQueueSupervisors::class)->startNeededSupervisors())->toBe([]);
 });
 
 it('does nothing while Horizon is not running', function () {

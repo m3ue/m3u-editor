@@ -1,6 +1,6 @@
 #!/bin/sh
-# Starts the opt-in Rust worker (rust-worker/, RUST_WORKER_ENABLED=true) with only the variables
-# it reads. Laravel for Rust also reads DB_CONNECTION, CACHE_STORE, QUEUE_CONNECTION and more,
+# Runs the Rust worker's binary (rust-worker/) with only the variables it reads: `horizon` (the
+# Rust queue's master and its workers) and `reverb:start` (the websocket server). Laravel for Rust also reads DB_CONNECTION, CACHE_STORE, QUEUE_CONNECTION and more,
 # but expects different values than the PHP app does (postgres vs pgsql, memory vs array), so the
 # container's environment must not leak into it. Its config (rust-worker/src/config/) maps the
 # editor's DB_* and REDIS_* variables itself.
@@ -34,4 +34,15 @@ exec env -i \
     REDIS_DB="${REDIS_DB:-0}" \
     ${REDIS_PREFIX+REDIS_PREFIX="${REDIS_PREFIX}"} \
     RUST_WORKER_QUEUE="${RUST_WORKER_QUEUE:-rust}" \
-    "${RUST_WORKER_BIN:-/usr/local/bin/m3ue-worker}" queue:work --concurrency="${RUST_WORKER_CONCURRENCY:-2}" "$@"
+    RUST_WORKER_MAX_PROCESSES="${RUST_WORKER_MAX_PROCESSES:-2}" \
+    RUST_WORKER_MEMORY="${RUST_WORKER_MEMORY:-512}" \
+    APP_NAME="${APP_NAME:-M3U Editor}" \
+    ${HORIZON_PREFIX+HORIZON_PREFIX="${HORIZON_PREFIX}"} \
+    REVERB_APP_ID="${REVERB_APP_ID}" \
+    REVERB_APP_SECRET="${REVERB_APP_SECRET}" \
+    ${REVERB_APP_ALLOWED_ORIGINS+REVERB_APP_ALLOWED_ORIGINS="${REVERB_APP_ALLOWED_ORIGINS}"} \
+    ${REVERB_APP_PING_INTERVAL+REVERB_APP_PING_INTERVAL="${REVERB_APP_PING_INTERVAL}"} \
+    ${REVERB_APP_ACTIVITY_TIMEOUT+REVERB_APP_ACTIVITY_TIMEOUT="${REVERB_APP_ACTIVITY_TIMEOUT}"} \
+    ${REVERB_APP_MAX_MESSAGE_SIZE+REVERB_APP_MAX_MESSAGE_SIZE="${REVERB_APP_MAX_MESSAGE_SIZE}"} \
+    ${REVERB_MAX_REQUEST_SIZE+REVERB_MAX_REQUEST_SIZE="${REVERB_MAX_REQUEST_SIZE}"} \
+    "${RUST_WORKER_BIN:-/usr/local/bin/m3ue-worker}" "$@"

@@ -7,6 +7,16 @@ mod database;
 mod queue;
 mod redis;
 
+/// The queue the worker works (`RUST_WORKER_QUEUE`, as the editor pushes to).
+pub(crate) fn queue_name() -> String {
+    std::env::var("RUST_WORKER_QUEUE").unwrap_or_else(|_| queue::DEFAULT_QUEUE.into())
+}
+
+/// A whole-number setting from the environment, or `default` when unset or invalid.
+pub(crate) fn env_number<T: std::str::FromStr>(name: &str, default: T) -> T {
+    std::env::var(name).ok().and_then(|value| value.trim().parse().ok()).unwrap_or(default)
+}
+
 /// Percent-encodes a URL userinfo component, so passwords such as `p@ss` survive.
 pub(crate) fn encode_userinfo(value: &str) -> String {
     value

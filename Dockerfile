@@ -165,7 +165,7 @@ RUN echo "@edge https://dl-cdn.alpinelinux.org/alpine/edge/main" >> /etc/apk/rep
     apk del builddeps ffmpeg-dev && rm -rf /var/cache/apk/* /tmp/*
 
 ########################################
-# Stage 3.6: Rust worker builder - the opt-in Laravel for Rust queue worker (rust-worker/)
+# Stage 3.6: Rust worker builder - the Laravel for Rust worker (rust-worker/): jobs, Horizon, Reverb
 ########################################
 FROM rust:1.100-alpine AS rust_worker_builder
 
@@ -358,7 +358,7 @@ COPY --from=comskip_builder /opt/comskip/comskip /usr/local/bin/comskip
 # Copy libargtable2.so* that comskip depends on at runtime (Alpine musl loader)
 COPY --from=comskip_builder /usr/local/lib/libargtable2.so.* /usr/lib/
 
-# Opt-in Rust worker (RUST_WORKER_ENABLED=true), started by docker/8.4/rust-worker.sh
+# The Rust worker (Horizon for the Rust queue, and Reverb), started by docker/8.4/rust-worker.sh
 COPY --from=rust_worker_builder /usr/local/bin/m3ue-worker /usr/local/bin/m3ue-worker
 
 # Copy application code (changes more frequently)

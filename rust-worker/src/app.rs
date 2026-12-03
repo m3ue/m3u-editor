@@ -1,7 +1,44 @@
 use laravel::Application;
 use laravel::foundation::ApplicationBuilder;
+use laravel_horizon::{Balance, HorizonServiceProvider, SupervisorConfig};
 
-/// A queue worker only: the PHP editor owns the schema, routes, and UI.
+/// The key Laravel Echo connects with: fixed, since the editor's compiled `echo.js` carries it
+/// (as `config/broadcasting.php` and `config/reverb.php` do on the PHP side).
+pub const REVERB_APP_KEY: &str = "5e2a227aacd3bc04713e595428195896617947b8f5ec11db31029abd13b13538";
+
+/// The worker's application: its jobs, the `horizon` master that runs them, and the Reverb
+/// server (`reverb:start`).
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
+        .with_config(|config, _| {
+            for app in &mut config.reverb.apps {
+                app.key = REVERB_APP_KEY.into();
+            }
+        })
+        .with_providers(|providers| {
+            providers.add(HorizonServiceProvider::new().configure(supervisors));
+        })
+}
+
+/// `config/horizon.php` for the Rust queue: one auto-balanced supervisor, named apart from the
+/// PHP master's supervisors (the job monitor lists both masters under the same prefix).
+fn supervisors(horizon: &mut laravel_horizon::HorizonConfig) {
+    // The crate's stock `production` and `local` supervisors work `default`, the PHP queue
+    horizon.defaults.clear();
+    horizon.environments.clear();
+    horizon.environment(
+        "*",
+        [(
+            "rust-queue",
+            SupervisorConfig::new()
+                .connection("redis")
+                .queue([crate::config::queue_name()])
+                .balance(Balance::Auto)
+                .min_processes(1)
+                .max_processes(crate::config::env_number("RUST_WORKER_MAX_PROCESSES", 2))
+                .balance_max_shift(1)
+                .balance_cooldown(3)
+                .memory(crate::config::env_number("RUST_WORKER_MEMORY", 512)),
+        )],
+    );
 }
