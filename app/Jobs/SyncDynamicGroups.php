@@ -73,12 +73,16 @@ class SyncDynamicGroups implements ShouldBeUniqueUntilProcessing, ShouldQueue
      *                                   (EditPlaylist): rows are updated from the rules without calling
      *                                   TMDB, and the refresh from queueRefresh() fills in the members.
      *                                   See materializeRule().
+     * @param  array<int, array<int, string>>|null  $collectedTmdbIds  Each rule's TMDB ids by its
+     *                                                                 index, already collected by the
+     *                                                                 Rust worker (see rustRules()).
      */
     public function __construct(
         public int $playlistId,
         public ?int $syncRunId = null,
         public ?SyncRunPhase $completionPhase = null,
         public bool $refreshMembership = true,
+        public ?array $collectedTmdbIds = null,
     ) {}
 
     /**
@@ -199,6 +203,27 @@ class SyncDynamicGroups implements ShouldBeUniqueUntilProcessing, ShouldQueue
     }
 
     /**
+     * The rules runSync() would fetch from TMDB, for the Rust worker to collect their ids
+     * (`playlist.dynamic-group-ids`): the valid, enabled ones, by their index.
+     *
+     * @return array<int, array{index: int, type: string, source: string, params: array<string, mixed>}>
+     */
+    public static function rustRules(Playlist $playlist): array
+    {
+        $rules = [];
+        foreach (collect($playlist->dynamic_groups_config ?? [])->values() as $index => $rule) {
+            ['type' => $type, 'source' => $source, 'name' => $name] = DynamicGroup::ruleIdentity($rule);
+            if (! in_array($type, ['vod', 'series'], true) || $source === '' || $name === '' || ! ($rule['enabled'] ?? false)) {
+                continue;
+            }
+
+            $rules[] = ['index' => (int) $index, 'type' => $type, 'source' => $source, 'params' => (array) ($rule['tmdb_params'] ?? [])];
+        }
+
+        return $rules;
+    }
+
+    /**
      * Materialize one Dynamic Group rule into a DynamicGroup row + its
      * membership. Public so the create/edit actions on the VOD / Series
      * Dynamic Groups listing pages (DynamicGroupRuleActions) can call it
@@ -265,7 +290,9 @@ class SyncDynamicGroups implements ShouldBeUniqueUntilProcessing, ShouldQueue
             return $group;
         }
 
-        $tmdbIds = $this->collectTmdbIds($tmdb, $type, $source, $params);
+        $tmdbIds = $this->collectedTmdbIds !== null && array_key_exists($sortOrder, $this->collectedTmdbIds)
+            ? array_map('strval', $this->collectedTmdbIds[$sortOrder])
+            : $this->collectTmdbIds($tmdb, $type, $source, $params);
         $existingForTriple = DynamicGroup::where($identity)->first();
 
         if ($tmdbIds === []) {

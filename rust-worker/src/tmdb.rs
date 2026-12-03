@@ -1,0 +1,293 @@
+//! TMDB requests as the editor's `TmdbService` sends them, behind the rate limit both workers
+//! share: a per-second request counter on the worker's Redis connection, windowed by the Redis
+//! server's clock (`TmdbService::waitForRateLimit()` uses the same script when the worker is on).
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Mutex;
+use std::time::Duration;
+
+use laravel::http::client;
+use laravel::redis;
+use laravel::time::ToSpan;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::php;
+
+const BASE_URL: &str = "https://api.themoviedb.org/3";
+
+/// Unprefixed, like the queue's and the provider slot counter's keys.
+const RATE_LIMIT_KEY: &str = "tmdb_requests:window";
+
+/// Counts this request in the current second; 0 means go, otherwise the milliseconds until
+/// the next second's window opens.
+pub const RATE_LIMIT_SCRIPT: &str = "local now = redis.call('TIME') \
+     local key = KEYS[1] .. ':' .. now[1] \
+     local count = redis.call('INCR', key) \
+     if count == 1 then redis.call('EXPIRE', key, 2) end \
+     if count <= tonumber(ARGV[1]) then return 0 end \
+     return 1000 - math.floor(tonumber(now[2]) / 1000)";
+
+/// `MAX_DYNAMIC_GROUP_PAGES`
+const MAX_PAGES: i64 = 10;
+
+/// The General Settings' TMDB configuration, read by the editor at hand-off.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Config {
+    pub api_key: String,
+    #[serde(default = "default_language")]
+    pub language: String,
+    #[serde(default = "default_rate_limit")]
+    pub rate_limit: i64,
+    /// For local testing against a stand-in server; the editor never sends it.
+    #[serde(default)]
+    pub base_url: Option<String>,
+}
+
+fn default_language() -> String {
+    "en-US".into()
+}
+
+fn default_rate_limit() -> i64 {
+    40
+}
+
+/// Wait for a slot in the shared per-second TMDB budget. Proceeds when Redis is unavailable,
+/// as throttling is best-effort.
+pub async fn wait_for_rate_limit(limit: i64) {
+    loop {
+        let waited: laravel::Result<i64> = async {
+            redis::default_connection()?
+                .eval(RATE_LIMIT_SCRIPT)
+                .key(RATE_LIMIT_KEY)
+                .arg(limit.max(1))
+                .await
+        }
+        .await;
+        match waited {
+            Ok(0) => return,
+            Ok(milliseconds) => tokio::time::sleep(Duration::from_millis(milliseconds.clamp(1, 1000) as u64)).await,
+            Err(error) => {
+                tracing::warn!("TMDB rate limit unavailable: {error}");
+                return;
+            }
+        }
+    }
+}
+
+/// A TMDB client for one run: identical requests are answered once, as `Cache::remember()`
+/// answers them within a sync.
+pub struct Client {
+    config: Config,
+    memo: Mutex<HashMap<String, Value>>,
+}
+
+/// `urlencode()`
+fn urlencode(value: &str) -> String {
+    let mut encoded = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' => encoded.push(byte as char),
+            b' ' => encoded.push('+'),
+            other => encoded.push_str(&format!("%{other:02X}")),
+        }
+    }
+    encoded
+}
+
+impl Client {
+    pub fn new(config: Config) -> Self {
+        Self {
+            config,
+            memo: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// `Http::timeout(15)->get($url, $query)->json()`, or none when it fails.
+    async fn get(&self, path: &str, query: &[(&str, String)]) -> Option<Value> {
+        let mut parameters = vec![
+            ("api_key", self.config.api_key.clone()),
+            ("language", self.config.language.clone()),
+        ];
+        parameters.extend(query.iter().cloned());
+        let query: Vec<String> = parameters
+            .iter()
+            .map(|(name, value)| format!("{name}={}", urlencode(value)))
+            .collect();
+        let base = self.config.base_url.as_deref().unwrap_or(BASE_URL);
+        let url = format!("{base}{path}?{}", query.join("&"));
+
+        if let Some(cached) = self.memo.lock().unwrap().get(&url) {
+            return Some(cached.clone()).filter(|value| !value.is_null());
+        }
+        wait_for_rate_limit(self.config.rate_limit).await;
+        let body = match client::get(&url).timeout(15.seconds()).send().await {
+            Ok(response) if (200..300).contains(&response.status().as_u16()) => {
+                serde_json::from_slice::<Value>(response.bytes()).unwrap_or(Value::Null)
+            }
+            _ => Value::Null,
+        };
+        self.memo.lock().unwrap().insert(url, body.clone());
+        Some(body).filter(|value| !value.is_null())
+    }
+
+    /// A results page's TMDB ids (`normalizeDiscoverResult()` then `tmdb_id > 0`), with the
+    /// item's media type (trending lists mix movies and shows).
+    async fn page(&self, path: &str, query: &[(&str, String)], media_type: &str) -> (Vec<(i64, String)>, Option<i64>) {
+        let Some(json) = self.get(path, query).await else {
+            return (Vec::new(), Some(0));
+        };
+        let items = json
+            .get("results")
+            .and_then(Value::as_array)
+            .map(|results| {
+                results
+                    .iter()
+                    .map(|item| {
+                        let id = item.get("id").map(int_cast).unwrap_or(0);
+                        let kind = item
+                            .get("media_type")
+                            .filter(|kind| !kind.is_null())
+                            .map(php::to_string)
+                            .unwrap_or_else(|| media_type.into());
+                        (id, kind)
+                    })
+                    .filter(|(id, _)| *id > 0)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let total_pages = json.get("total_pages").filter(|total| !total.is_null()).map(int_cast);
+        (items, total_pages)
+    }
+
+    /// Pages 1..=`pages` of a list endpoint; trending keeps only movies and shows.
+    async fn pages(&self, path: &str, media_type: &str, pages: i64, movies_and_shows_only: bool) -> Vec<i64> {
+        let mut ids = Vec::new();
+        for page in 1..=pages {
+            let (items, _) = self.page(path, &[("page", page.to_string())], media_type).await;
+            ids.extend(
+                items
+                    .into_iter()
+                    .filter(|(_, kind)| !movies_and_shows_only || kind == "movie" || kind == "tv")
+                    .map(|(id, _)| id),
+            );
+        }
+        ids
+    }
+
+    /// `collectDiscoverPages()`: stop once TMDB reports no more pages.
+    async fn discover(&self, path: &str, params: &[(&str, String)], media_type: &str, max_pages: i64) -> Vec<i64> {
+        let mut all = Vec::new();
+        let mut total_pages = i64::MAX;
+        let mut page = 1;
+        while page <= max_pages && page <= total_pages {
+            let mut query = vec![("sort_by", "popularity.desc".to_string())];
+            // array_merge(): the rule's params override the default sort
+            for (name, value) in params {
+                query.retain(|(existing, _)| existing != name);
+                query.push((name, value.clone()));
+            }
+            query.push(("page", page.to_string()));
+            let (items, total) = self.page(path, &query, media_type).await;
+            all.extend(items.into_iter().map(|(id, _)| id));
+            total_pages = total.unwrap_or(1);
+            page += 1;
+        }
+        all
+    }
+
+    /// `TmdbService::collectDynamicGroupResults()`' TMDB ids, unique in first-seen order.
+    pub async fn dynamic_group_ids(&self, kind: &str, source: &str, params: &Value) -> Vec<String> {
+        let param = |name: &str| params.get(name).filter(|value| !value.is_null());
+        let pages = param("pages").map(int_cast).unwrap_or(3).clamp(1, MAX_PAGES);
+        let series = kind == "series";
+        let mut ids: Vec<i64> = Vec::new();
+
+        match source {
+            "trending" => {
+                let media_type = if series { "tv" } else { "movie" };
+                let window = param("time_window")
+                    .map(php::to_string)
+                    .unwrap_or_else(|| "week".into());
+                ids = self
+                    .pages(&format!("/trending/{media_type}/{window}"), media_type, pages, true)
+                    .await;
+            }
+            "popular" => {
+                let path = if series { "/tv/popular" } else { "/movie/popular" };
+                ids = self.pages(path, media(series), pages, false).await;
+            }
+            "now_playing" if !series => ids = self.pages("/movie/now_playing", "movie", pages, false).await,
+            "upcoming" if !series => ids = self.pages("/movie/upcoming", "movie", pages, false).await,
+            "top_genre" => {
+                let genre = param("genre_id").map(int_cast).unwrap_or(0);
+                if genre > 0 {
+                    let query = [
+                        ("with_genres", genre.to_string()),
+                        ("sort_by", "vote_average.desc".to_string()),
+                        ("vote_count.gte", "200".to_string()),
+                    ];
+                    ids = self.discover(discover_path(series), &query, media(series), pages).await;
+                }
+            }
+            "tmdb_network" if series => {
+                let network = param("network_id").map(int_cast).unwrap_or(0);
+                if network > 0 {
+                    ids = self
+                        .discover("/discover/tv", &[("with_networks", network.to_string())], "tv", pages)
+                        .await;
+                }
+            }
+            "provider" => {
+                let provider = param("provider_id").map(int_cast).unwrap_or(0);
+                if provider > 0 {
+                    let region = param("region")
+                        .map(php::to_string)
+                        .unwrap_or_else(|| "US".into())
+                        .to_uppercase();
+                    let query = [("with_watch_providers", provider.to_string()), ("watch_region", region)];
+                    ids = self.discover(discover_path(series), &query, media(series), pages).await;
+                }
+            }
+            _ => {}
+        }
+
+        let mut seen = HashSet::new();
+        ids.into_iter()
+            .filter(|id| seen.insert(*id))
+            .map(|id| id.to_string())
+            .collect()
+    }
+}
+
+fn discover_path(series: bool) -> &'static str {
+    if series { "/discover/tv" } else { "/discover/movie" }
+}
+
+fn media(series: bool) -> &'static str {
+    if series { "tv" } else { "movie" }
+}
+
+/// PHP's `(int)` of a decoded JSON value.
+fn int_cast(value: &Value) -> i64 {
+    match value {
+        Value::Number(number) => number.as_i64().unwrap_or_else(|| number.as_f64().unwrap_or(0.0) as i64),
+        Value::String(string) => php::int(string),
+        Value::Bool(bool) => i64::from(*bool),
+        Value::Array(items) => i64::from(!items.is_empty()),
+        Value::Object(map) => i64::from(!map.is_empty()),
+        Value::Null => 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn casts_like_php() {
+        assert_eq!(int_cast(&serde_json::json!("12abc")), 12);
+        assert_eq!(int_cast(&serde_json::json!(3.9)), 3);
+        assert_eq!(urlencode("en US"), "en+US");
+    }
+}

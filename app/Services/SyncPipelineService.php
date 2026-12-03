@@ -686,6 +686,15 @@ class SyncPipelineService
         // SyncDynamicGroups is responsible for signalling completion itself
         // (handles unconfigured TMDB / no rules paths via its finally block),
         // mirroring FetchTmdbIds's behaviour for the same early-return cases.
+        $rustWorker = app(RustWorker::class);
+        $tmdbConfig = app(TmdbService::class)->rustConfig();
+        $rules = SyncDynamicGroups::rustRules($playlist);
+        if ($rustWorker->isEnabled() && $tmdbConfig !== null && $rules !== []) {
+            $rustWorker->collectDynamicGroupIds($playlist, $tmdbConfig, $rules, ['sync_run_id' => $run->id]);
+
+            return;
+        }
+
         dispatch(new SyncDynamicGroups(
             playlistId: $playlist->id,
             syncRunId: $run->id,

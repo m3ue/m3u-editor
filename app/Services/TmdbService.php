@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Str;
 
 /**
@@ -1877,6 +1878,12 @@ class TmdbService
      */
     protected function waitForRateLimit(): void
     {
+        if (app(RustWorker::class)->isEnabled()) {
+            $this->waitForSharedRateLimit();
+
+            return;
+        }
+
         $key = 'tmdb-api-rate-limit';
 
         // Use Laravel's rate limiter to enforce a per-second limit.
@@ -1889,6 +1896,61 @@ class TmdbService
         }
 
         RateLimiter::hit($key, 1);
+    }
+
+    /**
+     * The per-second TMDB budget shared with the Rust worker (`tmdb::wait_for_rate_limit()`):
+     * a counter per second of Redis server time on the worker's unprefixed connection, so
+     * both workers' requests count against the one limit. Proceeds if Redis is unavailable.
+     */
+    protected function waitForSharedRateLimit(): void
+    {
+        while (true) {
+            try {
+                $waitMs = (int) Redis::connection('rust-worker')->command('eval', [
+                    <<<'LUA'
+                        local now = redis.call('TIME')
+                        local key = KEYS[1] .. ':' .. now[1]
+                        local count = redis.call('INCR', key)
+                        if count == 1 then redis.call('EXPIRE', key, 2) end
+                        if count <= tonumber(ARGV[1]) then return 0 end
+                        return 1000 - math.floor(tonumber(now[2]) / 1000)
+                        LUA,
+                    1,
+                    'tmdb_requests:window',
+                    max(1, $this->rateLimit),
+                ]);
+            } catch (\Throwable $e) {
+                Log::warning('TMDB shared rate limit unavailable: '.$e->getMessage());
+
+                return;
+            }
+
+            if ($waitMs <= 0) {
+                return;
+            }
+
+            usleep(min(1000, $waitMs) * 1000);
+        }
+    }
+
+    /**
+     * What the Rust worker needs for its TMDB requests (`tmdb::Config`), or null when TMDB
+     * isn't configured.
+     *
+     * @return array{api_key: string, language: string, rate_limit: int}|null
+     */
+    public function rustConfig(): ?array
+    {
+        if (! $this->isConfigured()) {
+            return null;
+        }
+
+        return [
+            'api_key' => (string) $this->apiKey,
+            'language' => $this->language,
+            'rate_limit' => $this->rateLimit,
+        ];
     }
 
     /**

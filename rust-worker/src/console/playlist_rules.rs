@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use laravel::console::{Console, command};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::php_time;
 use crate::playlist_rules::{self, EnableRule, FindReplaceRule};
@@ -123,5 +123,27 @@ pub async fn fetch_vod_metadata(options: PathBuf, console: &mut Console) -> lara
     let pool = crate::playlist_import::sql::pool().await?;
     let outcome = crate::vod_metadata::fetch(&pool, &options, &php_time::timezone(None)).await?;
     console.success(json!(outcome).to_string());
+    Ok(())
+}
+
+/// Collect Dynamic Group rules' TMDB ids now, without queueing or callbacks (for local
+/// testing). The file holds `{"tmdb": …, "rules": […]}` as the editor sends them.
+#[command("playlist:dynamic-group-ids")]
+pub async fn dynamic_group_ids(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
+    let options: Value = serde_json::from_slice(&std::fs::read(options)?)?;
+    let config: crate::tmdb::Config = serde_json::from_value(options["tmdb"].clone())?;
+    let client = crate::tmdb::Client::new(config);
+    let mut ids = serde_json::Map::new();
+    for rule in options["rules"].as_array().cloned().unwrap_or_default() {
+        let found = client
+            .dynamic_group_ids(
+                rule["type"].as_str().unwrap_or(""),
+                rule["source"].as_str().unwrap_or(""),
+                &rule["params"],
+            )
+            .await;
+        ids.insert(rule["index"].to_string(), json!(found));
+    }
+    console.success(Value::Object(ids).to_string());
     Ok(())
 }

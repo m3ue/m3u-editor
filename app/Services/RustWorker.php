@@ -365,6 +365,24 @@ class RustWorker
     }
 
     /**
+     * Collect a playlist's Dynamic Group rules' TMDB ids for its Dynamic Groups phase, behind
+     * the shared TMDB rate limit (`playlist.dynamic-group-ids`).
+     *
+     * @param  array{api_key: string, language: string, rate_limit: int}  $tmdb
+     * @param  array<int, array<string, mixed>>  $rules  SyncDynamicGroups::rustRules()
+     * @param  array<string, mixed>  $context
+     */
+    public function collectDynamicGroupIds(Playlist $playlist, array $tmdb, array $rules, array $context): string
+    {
+        return $this->push('playlist.dynamic-group-ids', [
+            'playlist_id' => $playlist->id,
+            'tmdb' => $tmdb,
+            'rules' => $rules,
+            'context' => $context,
+        ]);
+    }
+
+    /**
      * The General Settings' provider request throttling, for the worker's provider requests.
      *
      * @return array{enabled: bool, delay_ms: int, max_concurrent: int}
