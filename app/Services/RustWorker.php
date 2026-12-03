@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Jobs\MergeChannels;
 use App\Jobs\ProcessM3uImportComplete;
 use App\Jobs\ProcessM3uImportSeriesChunk;
 use App\Models\Epg;
@@ -236,6 +237,23 @@ class RustWorker
         return $this->push('playlist.channel-enable-rules', [
             'playlist_id' => $playlist->id,
             'rules' => array_values($playlist->channel_enable_rules ?? []),
+            'timezone' => date_default_timezone_get(),
+            'context' => $context,
+        ]);
+    }
+
+    /**
+     * Queue the Rust run of a sync's channel merges, in place of their MergeChannels jobs.
+     * App\Jobs\RustWorker\PlaylistRulesRun gets $context back.
+     *
+     * @param  list<MergeChannels>  $merges
+     * @param  array{sync_run_id: int}  $context
+     */
+    public function mergeChannels(Playlist $playlist, array $merges, array $context): string
+    {
+        return $this->push('playlist.channel-merge', [
+            'playlist_id' => $playlist->id,
+            'merges' => array_map(fn (MergeChannels $merge): array => $merge->rustOptions(), $merges),
             'timezone' => date_default_timezone_get(),
             'context' => $context,
         ]);

@@ -9,6 +9,7 @@
 use App\Enums\SyncRunPhase;
 use App\Enums\SyncRunStatus;
 use App\Jobs\CompleteSyncPhase;
+use App\Jobs\MergeChannels;
 use App\Jobs\RunPlaylistChannelEnableDisableRules;
 use App\Jobs\RunPlaylistFindReplaceRules;
 use App\Jobs\RunPlaylistSortAlpha;
@@ -36,7 +37,7 @@ beforeEach(function () {
     $this->run = SyncRun::factory()->create([
         'playlist_id' => $this->playlist->id,
         'status' => SyncRunStatus::Running->value,
-        'phases' => [SyncRunPhase::FindReplace->value, SyncRunPhase::ChannelEnableRules->value, SyncRunPhase::SyncCompleted->value],
+        'phases' => [SyncRunPhase::FindReplace->value, SyncRunPhase::ChannelEnableRules->value, SyncRunPhase::ChannelMerge->value, SyncRunPhase::SyncCompleted->value],
         'phase_statuses' => [],
         'context' => ['playlist_id' => $this->playlist->id],
         'finished_at' => null,
@@ -141,6 +142,51 @@ it('reports the enable/disable rules and completes their phase', function () {
     Notification::assertSentTo($this->user, DatabaseNotification::class, fn (DatabaseNotification $notification): bool => str_contains(json_encode($notification->data), 'Enabled 3 and disabled 2 channels')
         && str_contains(json_encode($notification->data), 'Skipped invalid rules: Broken.'));
     Bus::assertDispatched(CompleteSyncPhase::class, fn (CompleteSyncPhase $job): bool => $job->phase === SyncRunPhase::ChannelEnableRules);
+});
+
+it('hands the Channel Merge phase to the Rust worker with each merge job\'s settings', function () {
+    $this->playlist->updateQuietly([
+        'auto_merge_channels_enabled' => true,
+        'auto_merge_config' => ['merge_vod' => true, 'check_resolution' => true, 'regex_patterns' => ['/^US/i']],
+    ]);
+    $this->mock(RustWorker::class, function ($mock) {
+        $mock->shouldReceive('isEnabled')->andReturnTrue();
+        $mock->shouldReceive('mergeChannels')->once()->withArgs(function (Playlist $playlist, array $merges, array $context): bool {
+            [$live, $vod] = $merges;
+            $options = $live->rustOptions();
+
+            return $context === ['sync_run_id' => $this->run->id]
+                && count($merges) === 2
+                && $options['user_id'] === $this->user->id
+                && $options['playlist_id'] === $this->playlist->id
+                && $options['check_resolution'] === true
+                && $options['regex_patterns'] === ['/^US/i']
+                && $options['content_type'] === 'live'
+                && $vod->rustOptions()['content_type'] === 'vod';
+        });
+    });
+
+    app(SyncPipelineService::class)->dispatchPhase($this->run, SyncRunPhase::ChannelMerge);
+
+    Bus::assertNotDispatched(MergeChannels::class);
+});
+
+it('reports each merge and completes the Channel Merge phase', function () {
+    Notification::fake();
+
+    (new PlaylistRulesRun)->handle(($this->queueJob)(), [
+        'playlist_id' => $this->playlist->id,
+        'kind' => 'channel_merge',
+        'result' => ['merges' => [
+            ['processed' => 4, 'deactivated' => 2, 'enabled_changed' => true],
+            ['processed' => 0, 'deactivated' => 0, 'enabled_changed' => false],
+        ]],
+        'context' => ['sync_run_id' => $this->run->id],
+    ]);
+
+    Notification::assertSentTo($this->user, DatabaseNotification::class, fn (DatabaseNotification $notification): bool => str_contains(json_encode($notification->data), 'Merged 4 channels successfully. 2 failover channels were deactivated.'));
+    Notification::assertSentTo($this->user, DatabaseNotification::class, fn (DatabaseNotification $notification): bool => str_contains(json_encode($notification->data), 'No channels were merged.'));
+    Bus::assertDispatched(CompleteSyncPhase::class, fn (CompleteSyncPhase $job): bool => $job->phase === SyncRunPhase::ChannelMerge);
 });
 
 it('fails the run when the rules fail', function () {

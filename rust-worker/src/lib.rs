@@ -1,4 +1,5 @@
 mod app;
+pub mod channel_merge;
 mod config;
 mod console;
 pub mod dvr_programmes;

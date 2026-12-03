@@ -124,3 +124,47 @@ async fn failed(playlist_id: i64, kind: &str, message: &str, context: Value) -> 
     )
     .await
 }
+
+/// Queued by the editor's sync pipeline for its Channel Merge phase, in place of the
+/// `MergeChannels` jobs (live, then VOD) `SyncListener::getChannelMergeJobs()` builds. The
+/// editor's `PlaylistRulesRun` sends each merge's notification and completes the phase.
+#[derive(Queueable)]
+pub struct MergePlaylistChannels {
+    pub playlist_id: i64,
+    pub merges: Vec<crate::channel_merge::Options>,
+    #[serde(default)]
+    pub timezone: Option<String>,
+    #[serde(default)]
+    pub context: Value,
+}
+
+#[job(name = "playlist.channel-merge", tries = 1, timeout = 60.minutes())]
+impl MergePlaylistChannels {
+    async fn handle(self) -> laravel::Result<()> {
+        let timezone = php_time::timezone(self.timezone.as_deref());
+        let mut results = Vec::new();
+        for merge in &self.merges {
+            match crate::channel_merge::merge(merge, &timezone).await {
+                Ok(counts) => results.push(counts),
+                Err(error) => return failed(self.playlist_id, "channel_merge", &error.to_string(), self.context).await,
+            }
+        }
+        tracing::info!(
+            playlist_id = self.playlist_id,
+            merges = results.len(),
+            "merged playlist channels"
+        );
+        report(
+            self.playlist_id,
+            "channel_merge",
+            "App\\Jobs\\RustWorker\\PlaylistRulesRun@handle",
+            json!({"merges": results}),
+            self.context,
+        )
+        .await
+    }
+
+    async fn failed(self, error: &laravel::Error) -> laravel::Result<()> {
+        failed(self.playlist_id, "channel_merge", &error.to_string(), self.context).await
+    }
+}

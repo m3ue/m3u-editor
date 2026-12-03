@@ -21,19 +21,36 @@ impl Pattern {
         let bytes = pattern.as_bytes();
         let delimiter = *bytes.first().ok_or("preg_match(): Empty regular expression")?;
 
+        // Bracket-style delimiters close with their pair and may nest, as in PHP
+        let closing = match delimiter {
+            b'(' => b')',
+            b'[' => b']',
+            b'{' => b'}',
+            b'<' => b'>',
+            other => other,
+        };
         let mut end = None;
+        let mut depth = 1;
         let mut index = 1;
         while index < bytes.len() {
             match bytes[index] {
                 b'\\' if index + 1 < bytes.len() => index += 2,
-                byte if byte == delimiter => {
+                byte if byte == closing && closing != delimiter && depth > 1 => {
+                    depth -= 1;
+                    index += 1;
+                }
+                byte if byte == closing => {
                     end = Some(index);
                     break;
+                }
+                byte if byte == delimiter && closing != delimiter => {
+                    depth += 1;
+                    index += 1;
                 }
                 _ => index += 1,
             }
         }
-        let end = end.ok_or_else(|| format!("No ending delimiter '{}' found", delimiter as char))?;
+        let end = end.ok_or_else(|| format!("No ending delimiter '{}' found", closing as char))?;
 
         let mut builder = RegexBuilder::new();
         builder.jit_if_available(true);
@@ -162,6 +179,9 @@ mod tests {
         // '\/' is escaped again, so PHP's pattern ends early and 'b/' become modifiers
         assert!(Pattern::from_user_input("a\\/b", "u").is_err());
         assert!(Pattern::from_user_input("(unclosed", "u").is_err());
+        // Bracket delimiters, as saved merge patterns may use
+        assert!(Pattern::compile("{^US (\\w+)}i").unwrap().is_match("us news"));
+        assert!(Pattern::compile("#^UK#").unwrap().is_match("UK One"));
     }
 
     #[test]

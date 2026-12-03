@@ -4,19 +4,22 @@ namespace App\Jobs\RustWorker;
 
 use App\Enums\SyncRunPhase;
 use App\Jobs\CompleteSyncPhase;
+use App\Jobs\MergeChannels;
 use App\Jobs\RunPlaylistChannelEnableDisableRules;
 use App\Jobs\RunPlaylistFindReplaceRules;
 use App\Jobs\RunPlaylistSortAlpha;
 use App\Jobs\SyncPlexDvrJob;
 use App\Models\Playlist;
 use App\Models\SyncRun;
+use App\Models\User;
 use App\Services\SyncPipelineService;
 use Illuminate\Contracts\Queue\Job;
 
 /**
  * Pushed onto the `import` queue by the Rust worker once it ran a playlist's saved find &
- * replace and sort rules (`playlist.find-replace-rules`) or channel enable/disable rules
- * (`playlist.channel-enable-rules`) for a sync pipeline phase. Sends the PHP jobs'
+ * replace and sort rules (`playlist.find-replace-rules`), channel enable/disable rules
+ * (`playlist.channel-enable-rules`) or channel merges (`playlist.channel-merge`) for a sync
+ * pipeline phase. Sends the PHP jobs'
  * notifications and completes the phase.
  */
 class PlaylistRulesRun
@@ -40,6 +43,21 @@ class PlaylistRulesRun
             }
 
             $jobs = [new CompleteSyncPhase($runId, SyncRunPhase::FindReplace)];
+        } elseif ($data['kind'] === 'channel_merge') {
+            $user = $playlist !== null ? User::find($playlist->user_id) : null;
+            $enabledChanged = false;
+            foreach ($result['merges'] as $merge) {
+                if ($user !== null) {
+                    MergeChannels::notifyCompleted($user, (int) $merge['processed'], (int) $merge['deactivated']);
+                }
+                $enabledChanged = $enabledChanged || $merge['enabled_changed'];
+            }
+            // The Channel observer's sync for the channels the merge enabled or disabled
+            if ($enabledChanged) {
+                SyncPlexDvrJob::dispatchIfConfigured(trigger: 'channel_observer');
+            }
+
+            $jobs = [new CompleteSyncPhase($runId, SyncRunPhase::ChannelMerge)];
         } else {
             if ($playlist !== null && $result['ran']) {
                 if ($result['enabled'] > 0 || $result['disabled'] > 0) {

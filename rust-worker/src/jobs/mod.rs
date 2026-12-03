@@ -10,4 +10,4 @@ pub use import_playlist::{
     CompletePlaylistImport, ImportM3uPlaylist, ImportPlaylistChunks, ImportPlaylistSeries, ImportXtreamPlaylist,
 };
 pub use populate_dvr_programmes::PopulateDvrProgrammes;
-pub use run_playlist_rules::{RunChannelEnableRules, RunFindReplaceRules};
+pub use run_playlist_rules::{MergePlaylistChannels, RunChannelEnableRules, RunFindReplaceRules};

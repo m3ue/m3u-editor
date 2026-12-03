@@ -44,3 +44,13 @@ pub async fn sort_alpha(playlist_id: i64, rules: PathBuf, console: &mut Console)
     }
     Ok(())
 }
+
+/// Run a channel merge now, without queueing (for local testing). The file holds the
+/// `MergeChannels` job's properties, as the editor sends them.
+#[command("playlist:merge")]
+pub async fn merge(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
+    let options: crate::channel_merge::Options = serde_json::from_slice(&std::fs::read(options)?)?;
+    let counts = crate::channel_merge::merge(&options, &php_time::timezone(None)).await?;
+    console.success(json!(counts).to_string());
+    Ok(())
+}

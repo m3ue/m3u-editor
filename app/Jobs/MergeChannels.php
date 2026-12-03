@@ -972,7 +972,41 @@ class MergeChannels implements ShouldQueue
         return 0;
     }
 
+    /**
+     * This merge's settings for the Rust worker's `playlist.channel-merge` job.
+     *
+     * @return array<string, mixed>
+     */
+    public function rustOptions(): array
+    {
+        return [
+            'user_id' => $this->user->id,
+            'playlists' => $this->playlists->values()->all(),
+            'playlist_id' => $this->playlistId,
+            'check_resolution' => $this->checkResolution,
+            'deactivate_failover_channels' => $this->deactivateFailoverChannels,
+            'force_complete_remerge' => $this->forceCompleteRemerge,
+            'prefer_catchup_as_primary' => $this->preferCatchupAsPrimary,
+            'group_id' => $this->groupId,
+            'weighted_config' => $this->weightedConfig,
+            'new_channels_only' => $this->newChannelsOnly,
+            'regex_patterns' => $this->regexPatterns,
+            'fallback_merge_config' => $this->fallbackMergeConfig,
+            'content_type' => $this->contentType,
+            'merge_key' => $this->mergeKey,
+            'scrubber_aware_master_selection' => $this->scrubberAwareMasterSelection,
+        ];
+    }
+
     protected function sendCompletionNotification(int $processed, int $deactivatedCount = 0): void
+    {
+        self::notifyCompleted($this->user, $processed, $deactivatedCount);
+    }
+
+    /**
+     * Tell the user how many channels the merge linked.
+     */
+    public static function notifyCompleted(User $user, int $processed, int $deactivatedCount = 0): void
     {
         if ($processed > 0) {
             $body = "Merged {$processed} channels successfully.";
@@ -987,7 +1021,7 @@ class MergeChannels implements ShouldQueue
             ->title('Channel merge complete')
             ->body($body)
             ->success()
-            ->broadcast($this->user)
-            ->sendToDatabase($this->user);
+            ->broadcast($user)
+            ->sendToDatabase($user);
     }
 }

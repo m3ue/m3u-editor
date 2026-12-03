@@ -457,6 +457,13 @@ class SyncPipelineService
             return;
         }
 
+        $rustWorker = app(RustWorker::class);
+        if ($rustWorker->isEnabled()) {
+            $rustWorker->mergeChannels($playlist, $mergeJobs, ['sync_run_id' => $run->id]);
+
+            return;
+        }
+
         $this->chainOrDispatch([
             ...$mergeJobs,
             new CompleteSyncPhase($run->id, SyncRunPhase::ChannelMerge),
