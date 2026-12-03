@@ -3,7 +3,7 @@
 # database, against the api-tester's parity provider, and compare the rows they leave.
 #
 # Usage: rust-worker/parity/parity.sh <suite>...   (suites: xtream m3u complete vod-metadata
-#        series-metadata find-replace, or all). See README.md for the settings.
+#        series-metadata find-replace scrubber, or all). See README.md for the settings.
 set -uo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -193,8 +193,27 @@ suite_find_replace() {
     done
 }
 
+# A Channel Scrubber run against the provider's live streams (playing, 404, 500, redirected,
+# redirect loop, too slow for the 1-second timeout)
+suite_scrubber() {
+    echo "### scrubber: Channel Scrubber checks (HTTP parallel and throttled, ffprobe)"
+    imported_db
+    local variant scrubber
+    for variant in http http-throttled ffprobe; do
+        echo "== $variant"
+        copy_db "${PREFIX}_imported" "${PREFIX}_php"
+        scrubber=$(php_on "${PREFIX}_php" scrubber.php setup "$XTREAM" "$variant" | tail -1)
+        copy_db "${PREFIX}_php" "${PREFIX}_rust"
+        php_on "${PREFIX}_php" scrubber.php php "$scrubber" | grep -v "\] local\.INFO"
+        php_on "${PREFIX}_rust" scrubber.php options "$scrubber" "$OUT/scrubber.json" | grep -v "\] local\.INFO"
+        worker_log "${PREFIX}_rust" channel-scrubber:scan "$OUT/scrubber.json.options" > "$OUT/scrubber-out.txt"
+        php_on "${PREFIX}_rust" scrubber.php callback "$OUT/scrubber.json" "$OUT/scrubber-out.txt" | grep -v "\] local\.INFO"
+        compare scrubber "$XTREAM" "scrubber-$variant"
+    done
+}
+
 [ $# -gt 0 ] || set -- all
-[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace
+[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber
 [ -x "$WORKER" ] || { echo "worker not built: $WORKER (cargo build --release, or set WORKER)"; exit 1; }
 
 FAILED=0

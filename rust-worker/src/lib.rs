@@ -1,5 +1,6 @@
 mod app;
 pub mod channel_merge;
+pub mod channel_scrubber;
 mod config;
 mod console;
 pub mod custom_playlist_sync;

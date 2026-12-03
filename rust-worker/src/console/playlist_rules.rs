@@ -197,3 +197,13 @@ pub async fn find_replace_job(options: PathBuf, console: &mut Console) -> larave
     }
     Ok(())
 }
+
+/// Run a Channel Scrubber's checks now, without queueing (for local testing). The file holds
+/// the options `ProcessChannelScrubber` sends.
+#[command("channel-scrubber:scan")]
+pub async fn scrub_channels(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
+    let options: crate::channel_scrubber::Options = serde_json::from_slice(&std::fs::read(options)?)?;
+    let counts = crate::channel_scrubber::scrub(&options, &php_time::timezone(None)).await?;
+    console.success(json!(counts).to_string());
+    Ok(())
+}

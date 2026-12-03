@@ -9,6 +9,7 @@
  *   vod-metadata     fetched VOD channels (info and movie_data hashed)
  *   series-metadata  fetched series, their seasons and episodes (JSON hashed)
  *   find-replace     the columns Find & Replace edits: channels, series, groups, categories, EPG channels
+ *   scrubber         live channels' scrub state, the scrubbers, their logs and dead channels
  */
 
 use Illuminate\Support\Facades\DB;
@@ -83,5 +84,19 @@ if ($kind === 'import') {
     }
     foreach (DB::table('epg_channels')->orderBy('id')->get(['id', 'name_custom', 'display_name_custom', 'icon_custom']) as $row) {
         echo "epg_channels\t", $json($row), "\n";
+    }
+} elseif ($kind === 'scrubber') {
+    foreach (DB::table('channels')->where('playlist_id', $id)->where('is_vod', false)->orderBy('id')->get(['id', 'enabled', 'last_scrubber_live', DB::raw('last_scrubbed_at is not null as scrubbed')]) as $row) {
+        echo "channel\t", $json($row), "\n";
+    }
+    foreach (DB::table('channel_scrubbers')->orderBy('id')->get(['id', 'status', 'progress', 'processing', 'channel_count', 'dead_count', 'errors']) as $row) {
+        echo "scrubber\t", $json($row), "\n";
+    }
+    foreach (DB::table('channel_scrubber_logs')->orderBy('id')->get(['id', 'status', 'channel_count', 'dead_count', 'disabled_count', 'live_count']) as $row) {
+        echo "log\t", $json($row), "\n";
+    }
+    // Parallel chunks log their dead channels in any order
+    foreach (DB::table('channel_scrubber_log_channels')->orderBy('channel_scrubber_log_id')->orderBy('channel_id')->get(['channel_scrubber_log_id', 'channel_id', 'title', 'url']) as $row) {
+        echo "dead\t", $json($row), "\n";
     }
 }

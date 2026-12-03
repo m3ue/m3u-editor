@@ -10,6 +10,7 @@ use App\Jobs\ProcessM3uImportComplete;
 use App\Jobs\ProcessM3uImportSeriesChunk;
 use App\Jobs\SyncSeriesStrmFiles;
 use App\Jobs\SyncVodStrmFiles;
+use App\Models\ChannelScrubber;
 use App\Models\Epg;
 use App\Models\Playlist;
 use App\Settings\GeneralSettings;
@@ -249,6 +250,43 @@ class RustWorker
             'options' => $options,
             'timezone' => date_default_timezone_get(),
             'context' => ['job' => $job, 'user_id' => $userId, 'notify' => $notify, 'chain' => $chain],
+        ]);
+    }
+
+    /**
+     * Queue the Rust run of a Channel Scrubber's checks, in place of ProcessChannelScrubber's
+     * chunk jobs. App\Jobs\RustWorker\ChannelsScrubbed runs ProcessChannelScrubberComplete.
+     *
+     * @param  array<int>  $channelIds
+     */
+    public function scrubChannels(ChannelScrubber $scrubber, array $channelIds, int $logId, string $batchNo, int $totalChannels, CarbonInterface $start): string
+    {
+        $settings = app(GeneralSettings::class);
+
+        return $this->push('channel-scrubber.scan', [
+            'options' => [
+                'scrubber_id' => $scrubber->id,
+                'log_id' => $logId,
+                'batch_no' => $batchNo,
+                'channel_ids' => array_map('intval', $channelIds),
+                'check_method' => $scrubber->check_method,
+                'total_channels' => $totalChannels,
+                'probe_timeout' => (int) ($scrubber->probe_timeout ?? 10),
+                'disable_dead' => (bool) ($scrubber->disable_dead ?? true),
+                'enable_live' => (bool) ($scrubber->enable_live ?? false),
+                'protect_failover_channels' => (bool) ($scrubber->protect_failover_channels ?? true),
+                'use_batching' => (bool) $scrubber->use_batching,
+                'batch_concurrency' => (int) config('horizon.defaults.m3u-editor-queue.maxProcesses', 12),
+                'concurrency' => (int) ($settings->provider_max_concurrent_requests ?? 3),
+                'throttle' => self::providerThrottle(),
+            ],
+            'timezone' => date_default_timezone_get(),
+            'context' => [
+                'scrubber_id' => $scrubber->id,
+                'log_id' => $logId,
+                'batch_no' => $batchNo,
+                'start' => $start->format('Y-m-d\TH:i:s.uP'),
+            ],
         ]);
     }
 

@@ -5,6 +5,7 @@ namespace App\Jobs;
 use App\Enums\Status;
 use App\Models\ChannelScrubber;
 use App\Models\ChannelScrubberLog;
+use App\Services\RustWorker;
 use Carbon\Carbon;
 use Exception;
 use Filament\Notifications\Notification;
@@ -98,6 +99,14 @@ class ProcessChannelScrubber implements ShouldQueue
                 ->sendToDatabase($scrubber->user);
 
             $channelIds = $query->pluck('id')->toArray();
+
+            // The Rust worker runs the chunks; App\Jobs\RustWorker\ChannelsScrubbed completes the run
+            $rustWorker = app(RustWorker::class);
+            if ($rustWorker->canHandOff($this)) {
+                $rustWorker->scrubChannels($scrubber, $channelIds, $log->id, $batchNo, $channelCount, $start);
+
+                return;
+            }
 
             $chunkJobs = collect(array_chunk($channelIds, 50))
                 ->map(fn (array $chunk) => new ProcessChannelScrubberChunk(
@@ -220,7 +229,7 @@ class ProcessChannelScrubber implements ShouldQueue
      * Notify the scrubber owner of a failure and mark the scrubber as failed.
      * Safe for use inside closures where $this cannot be serialized.
      */
-    private static function handleScrubberFailure(int $scrubberId, Throwable $e): void
+    public static function handleScrubberFailure(int $scrubberId, Throwable $e): void
     {
         $scrubber = ChannelScrubber::find($scrubberId);
         if (! $scrubber) {

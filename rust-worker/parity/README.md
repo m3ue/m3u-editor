@@ -8,7 +8,8 @@ The provider is the **parity provider** of [m3u-api-tester](https://github.com/m
 (username `parity`, the password naming the scenario): a large, deterministic Xtream catalogue
 (3,000 live channels, 2,400 movies, 480 series) and an `m3u_plus` playlist, with a `changed`
 scenario (renames, removals, moves, additions, newer `last_modified`) and a `faulty` one
-(HTTP 500s and a rate-limited title). See its README.
+(HTTP 500s and a rate-limited title). Its live stream URLs answer channel checks by index. See
+its README.
 
 ## Requirements
 
@@ -38,6 +39,7 @@ non-zero when any comparison differs, and keeps every snapshot in the directory 
 | `vod-metadata` | `ProcessVodChannels`' `get_vod_info` for 300 due movies | `base`, `faulty` (500s, the rate limit cancelling the batch) |
 | `series-metadata` | `ProcessM3uImportSeriesEpisodes`' `get_series_info` (seasons, episodes, removals), cumulative | `base`; `changed`; `changed` with overwrite outside the pipeline; `faulty` outside the pipeline (failures skipped) and in it (the first failure aborts) |
 | `find-replace` | The Find & Replace jobs and their resets (channels, VOD metadata JSON, series, groups, categories, EPG channels), cumulative: playlist and all-playlist filters, selections and collections, blanked values, an invalid regex | 26 cases after one Xtream import, with seeded VOD metadata, series plots, EPG channels, failover clones and trashed groups |
+| `scrubber` | A Channel Scrubber run (`ProcessChannelScrubber`, its chunks and completion) against the provider's live streams, which answer by index: playing, 404, 500, redirected, a redirect loop, too slow for a 1-second timeout | HTTP checks in parallel (one chunk at a time), HTTP under the provider throttle (chunks in parallel), ffprobe |
 
 ## Settings
 

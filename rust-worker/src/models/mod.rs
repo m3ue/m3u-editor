@@ -1,6 +1,7 @@
 mod category;
 mod channel;
 mod channel_failover;
+mod channel_scrubber;
 mod dvr_recording;
 mod epg;
 mod epg_channel;
@@ -20,6 +21,7 @@ mod strm_file_mapping;
 pub use category::Category;
 pub use channel::Channel;
 pub use channel_failover::ChannelFailover;
+pub use channel_scrubber::{ChannelScrubber, ChannelScrubberLog, ChannelScrubberLogChannel};
 pub use dvr_recording::DvrRecording;
 pub use epg::Epg;
 pub use epg_channel::{EpgChannel, EpgChannelCustom};
