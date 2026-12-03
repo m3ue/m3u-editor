@@ -9,7 +9,9 @@
 use App\Jobs\AddItemsToCustomPlaylist;
 use App\Jobs\AddItemsToCustomPlaylistChunk;
 use App\Jobs\DetachItemsFromCustomPlaylist;
+use App\Jobs\DuplicateCustomPlaylist;
 use App\Jobs\RunCustomPlaylistProcessing;
+use App\Jobs\RustWorker\CustomPlaylistDuplicated;
 use App\Jobs\RustWorker\CustomPlaylistItemsProcessed;
 use App\Jobs\RustWorker\CustomPlaylistProcessed;
 use App\Models\CustomPlaylist;
@@ -98,4 +100,35 @@ it('hands a custom playlist\'s processing rules to the Rust worker and notifies 
     (new CustomPlaylistProcessed)->handle($queueJob, ['result' => ['sort_rules' => 0, 'renumber_rules' => 1, 'completed_in' => 0.2], 'context' => ['custom_playlist_id' => $this->custom->id]]);
 
     Notification::assertSentTo($this->user, DatabaseNotification::class, fn (DatabaseNotification $notification): bool => $notification->data['body'] === "Ran 1 renumber rule for \"{$this->custom->name}\" in 0.2s.");
+});
+
+it('hands a duplication\'s links to the Rust worker once the copy and its tags exist, and removes the copy when they failed', function () {
+    $tag = Tag::findOrCreate('News', $this->custom->uuid);
+    $this->custom->attachTag($tag);
+    $worker = Mockery::mock(RustWorker::class)->makePartial();
+    $worker->shouldReceive('isEnabled')->andReturnTrue();
+    $pushed = null;
+    $worker->shouldReceive('push')->once()->withArgs(function (string $name, array $data) use (&$pushed): bool {
+        $pushed = $data;
+
+        return $name === 'custom-playlist.duplicate-items';
+    })->andReturn('id');
+    app()->instance(RustWorker::class, $worker);
+
+    $job = new DuplicateCustomPlaylist($this->custom);
+    $job->setJob(Mockery::mock(QueueJob::class));
+    $job->handle();
+
+    $copy = CustomPlaylist::findOrFail($pushed['options']['copy_id']);
+    $copyTag = Tag::findFromString('News', $copy->uuid);
+    expect($pushed['options']['group_tags'])->toBe([[$tag->id, $copyTag->id]])
+        ->and($pushed['options']['source_uuid'])->toBe($this->custom->uuid);
+
+    $queueJob = Mockery::mock(QueueJob::class);
+    $queueJob->shouldReceive('delete')->once();
+    (new CustomPlaylistDuplicated)->failed($queueJob, ['result' => ['message' => 'boom'], 'context' => ['source_id' => $this->custom->id, 'copy_id' => $copy->id]]);
+
+    expect(CustomPlaylist::find($copy->id))->toBeNull()
+        ->and(Tag::find($copyTag->id))->toBeNull();
+    Notification::assertSentTo($this->user, DatabaseNotification::class, fn (DatabaseNotification $notification): bool => $notification->data['body'] === 'boom');
 });

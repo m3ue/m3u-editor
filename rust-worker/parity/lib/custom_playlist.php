@@ -15,6 +15,7 @@
 use App\Jobs\AddGroupsToCustomPlaylist;
 use App\Jobs\AddItemsToCustomPlaylist;
 use App\Jobs\DetachItemsFromCustomPlaylist;
+use App\Jobs\DuplicateCustomPlaylist;
 use App\Jobs\RunCustomPlaylistProcessing;
 use App\Models\CustomPlaylist;
 use App\Models\Playlist;
@@ -65,6 +66,8 @@ $cases = function (Playlist $playlist): array {
 
             return new RunCustomPlaylistProcessing($custom->fresh());
         },
+        // The custom playlist duplicated (its links and tags copied to the copy's tags)
+        'duplicate' => fn () => new DuplicateCustomPlaylist($custom->fresh()),
         // Channels and series detached again
         'detach-channels' => fn () => new DetachItemsFromCustomPlaylist($user, $live(1500, 1200), $custom->id),
         'detach-series' => fn () => new DetachItemsFromCustomPlaylist($user, DB::table('series')->where('playlist_id', $playlist->id)->orderBy('id')->limit(20)->pluck('id')->all(), $custom->id, 'series'),
@@ -72,7 +75,7 @@ $cases = function (Playlist $playlist): array {
 };
 
 if ($mode === 'cases') {
-    echo implode(' ', ['add-shared-tag', 'add-original', 'add-categories', 'add-series-untagged', 'processing', 'detach-channels', 'detach-series']), "\n";
+    echo implode(' ', ['add-shared-tag', 'add-original', 'add-categories', 'add-series-untagged', 'processing', 'duplicate', 'detach-channels', 'detach-series']), "\n";
 
     return;
 }

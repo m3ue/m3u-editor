@@ -306,3 +306,14 @@ pub async fn custom_playlist_processing(options: PathBuf, console: &mut Console)
     }
     Ok(())
 }
+
+/// Copy a custom playlist's items to its duplicate now, without queueing (for local testing).
+#[command("custom-playlist:duplicate-items")]
+pub async fn duplicate_custom_items(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
+    let options: crate::duplicate_custom::Options = serde_json::from_slice(&std::fs::read(options)?)?;
+    match crate::duplicate_custom::copy(&options).await {
+        Ok(counts) => console.success(json!(counts).to_string()),
+        Err(message) => console.error(message),
+    }
+    Ok(())
+}

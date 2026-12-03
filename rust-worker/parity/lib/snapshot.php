@@ -173,7 +173,12 @@ if ($kind === 'import') {
     foreach (DB::table('series_custom_playlist')->orderBy('custom_playlist_id')->orderBy('series_id')->get() as $row) {
         echo "series_custom_playlist\t", $json(array_diff_key((array) $row, ['id' => 1, 'created_at' => 1, 'updated_at' => 1])), "\n";
     }
+    // A duplicate's uuid differs by side: name tag types by their custom playlist instead
+    $uuids = DB::table('custom_playlists')->pluck('id', 'uuid')->all();
     foreach (DB::table('tags')->orderBy('id')->get(['id', 'name', 'slug', 'type', 'order_column']) as $row) {
+        foreach ($uuids as $uuid => $customId) {
+            $row->type = str_replace((string) $uuid, "custom:{$customId}", (string) $row->type);
+        }
         echo "tag\t", $json($row), "\n";
     }
     foreach (DB::table('taggables')->orderBy('taggable_type')->orderBy('taggable_id')->orderBy('tag_id')->get(['tag_id', 'taggable_type', 'taggable_id']) as $row) {

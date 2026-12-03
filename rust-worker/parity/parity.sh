@@ -310,6 +310,8 @@ suite_custom_playlist() {
         php_on "${PREFIX}_rust" custom_playlist.php options "$XTREAM" "$case" "$OUT/custom-playlist.json" | grep -v "\] local\."
         if [ "$case" = processing ]; then
             worker "${PREFIX}_rust" custom-playlist:processing "$OUT/custom-playlist.json" | cut -c1-200
+        elif [ "$case" = duplicate ]; then
+            worker "${PREFIX}_rust" custom-playlist:duplicate-items "$OUT/custom-playlist.json" | cut -c1-200
         else
             worker "${PREFIX}_rust" custom-playlist:items "$OUT/custom-playlist.json" | cut -c1-200
         fi
