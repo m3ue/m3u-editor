@@ -272,9 +272,11 @@ class NetworkScheduleService
 
         // No current programme - check for the most recently ended programme
         // This handles the case where we're between programmes
+        // reorder() replaces the relation's own orderBy('start_time'): chained after it, the
+        // end_time order only broke ties, which picked the earliest programme in history
         $lastProgramme = $network->programmes()
             ->where('end_time', '<=', $startFrom)
-            ->orderBy('end_time', 'desc')
+            ->reorder('end_time', 'desc')
             ->first();
 
         if ($lastProgramme) {
@@ -342,9 +344,12 @@ class NetworkScheduleService
 
         return match ($network->schedule_type) {
             'shuffle' => $this->shuffleContent($networkContent, $network, $forceReset),
-            'sequential' => $networkContent->sortBy('sort_order')->pluck('contentable')->filter(),
+            // Ties on sort_order go by id (the query's own order for them depends on the plan),
+            // and values() keeps the positions the rotation is read by free of gaps where an
+            // item's content no longer exists
+            'sequential' => $networkContent->sortBy([['sort_order', 'asc'], ['id', 'asc']])->pluck('contentable')->filter()->values(),
             'manual' => collect(), // Manual schedules are managed via Schedule Builder
-            default => $networkContent->sortBy('sort_order')->pluck('contentable')->filter(),
+            default => $networkContent->sortBy([['sort_order', 'asc'], ['id', 'asc']])->pluck('contentable')->filter()->values(),
         };
     }
 
@@ -372,8 +377,8 @@ class NetworkScheduleService
             'friday' => 5, 'saturday' => 6, 'sunday' => 0,
         ];
 
-        // Sort pinned items by sort_order so earlier ones win on collision
-        $sorted = $pinnedItems->sortBy('sort_order');
+        // Sort pinned items by sort_order (then id) so earlier ones win on collision
+        $sorted = $pinnedItems->sortBy([['sort_order', 'asc'], ['id', 'asc']]);
 
         // Collect occupied intervals to detect collisions: [start => end]. Seeded with the
         // protected currently-airing programme's interval so a pin landing inside it is

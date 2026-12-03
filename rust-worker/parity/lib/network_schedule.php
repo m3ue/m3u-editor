@@ -11,8 +11,8 @@
  *        DB_DATABASE=<copy> php network_schedule.php php <case>
  *        DB_DATABASE=<copy> php network_schedule.php options <case> <out.json>
  *
- * Networks: "Parity Sequential" (pins, one colliding, sort_order ties, durations in every
- * format the service reads), "Parity Shuffle" (weights, two chains, a missing item, a pin),
+ * Networks: "Parity Sequential" (pins, one colliding, sort_order ties, a missing item,
+ * durations in every format the service reads), "Parity Shuffle" (weights, two chains, a missing item, a pin),
  * "Parity Short" (no loop) and "Parity Pins" (pinned items only).
  */
 
@@ -112,6 +112,8 @@ if ($mode === 'setup') {
         $add($sequential, 'App\Models\Episode', $id, 20 + $index);
     }
     $add($sequential, 'App\Models\Channel', $live[0], 30);
+    // An item whose channel no longer exists, mid-rotation
+    $add($sequential, 'App\Models\Channel', 999999998, 3);
     $add($sequential, 'App\Models\Channel', $vod[14], 31, ['pin_day_of_week' => 'tuesday', 'pin_time_of_day' => '20:00']);
     $add($sequential, 'App\Models\Channel', $vod[15], 32, ['pin_day_of_week' => 'Tuesday', 'pin_time_of_day' => '20:30']);
     $add($sequential, 'App\Models\Episode', $episodes[6], 33, ['pin_day_of_week' => 'WEDNESDAY', 'pin_time_of_day' => '7:05']);

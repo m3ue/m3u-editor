@@ -78,9 +78,8 @@ impl Item {
     }
 }
 
-/// The rotation as PHP keys it: `$contentItems[$contentIndex]` reads by key, and a key can
-/// be missing where a contentable was filtered out.
-struct Rotation(Vec<(usize, Arc<Content>)>);
+/// The rotation, read by position as `$contentItems[$contentIndex]`.
+struct Rotation(Vec<Arc<Content>>);
 
 impl Rotation {
     fn count(&self) -> usize {
@@ -91,20 +90,15 @@ impl Rotation {
         self.0.is_empty()
     }
 
-    fn get(&self, key: usize) -> laravel::Result<&Arc<Content>> {
+    fn get(&self, index: usize) -> laravel::Result<&Arc<Content>> {
         self.0
-            .iter()
-            .find(|(item_key, _)| *item_key == key)
-            .map(|(_, content)| content)
-            .ok_or_else(|| laravel::Error::msg(format!("Undefined array key {key}")))
+            .get(index)
+            .ok_or_else(|| laravel::Error::msg(format!("Undefined array key {index}")))
     }
 
     /// `findContentIndex()`.
     fn index_of(&self, class: &str, id: i64) -> Option<usize> {
-        self.0
-            .iter()
-            .find(|(_, content)| content.is(class, id))
-            .map(|(key, _)| *key)
+        self.0.iter().position(|content| content.is(class, id))
     }
 }
 
@@ -369,16 +363,10 @@ fn ordered_content(
     Ok(match network.schedule_type.as_str() {
         "shuffle" => shuffle_content(&unpinned, network, force_reset, now),
         "manual" => Rotation(Vec::new()),
-        // sortBy('sort_order') (stable), pluck('contentable') (reindexed), filter() (keys kept)
+        // By sort_order then id, then the existing contentables by position
         _ => {
-            unpinned.sort_by_key(|item| item.row.sort_order);
-            Rotation(
-                unpinned
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(key, item)| item.content.clone().map(|content| (key, content)))
-                    .collect(),
-            )
+            unpinned.sort_by_key(|item| (item.row.sort_order, item.row.id));
+            Rotation(unpinned.iter().filter_map(|item| item.content.clone()).collect())
         }
     })
 }
@@ -430,7 +418,7 @@ fn shuffle_content(items: &[&Item], network: &Network, force_reset: bool, now: &
         weighted.swap(i, j);
     }
 
-    Rotation(weighted.into_iter().flatten().enumerate().collect())
+    Rotation(weighted.into_iter().flatten().collect())
 }
 
 /// `determineStartingContentIndex()`: the airing programme's item, else the item after the
@@ -451,10 +439,9 @@ async fn starting_content_index(
         return Ok(found);
     }
 
-    // The relation's own orderBy('start_time') comes first, as PHP's query orders it
+    // reorder('end_time', 'desc'): the most recently ended programme
     let last = NetworkProgramme::query()
         .filter(NetworkProgramme::network_id.eq(network.id) & NetworkProgramme::end_time.le(to_db(start_from)))
-        .order_by(NetworkProgramme::start_time.asc())
         .order_by(NetworkProgramme::end_time.desc())
         .first()
         .await?;
@@ -501,7 +488,7 @@ async fn pre_place_pinned(
     }
 
     let mut sorted = pinned.to_vec();
-    sorted.sort_by_key(|item| item.row.sort_order);
+    sorted.sort_by_key(|item| (item.row.sort_order, item.row.id));
 
     let mut occupied: Vec<(ZonedDateTime, ZonedDateTime)> = Vec::new();
     if let Some(current) = protected_current {

@@ -374,3 +374,60 @@ it('continues content sequence correctly after boundary programme', function () 
     expect($nextProgramme)->not->toBeNull()
         ->and($nextProgramme->contentable_id)->toBe($c3->id);
 });
+
+it('continues after the most recently ended programme, not the earliest one in history', function () {
+    Carbon::setTestNow($now = Carbon::parse('2026-01-21 11:00:00'));
+
+    $network = Network::factory()->create(['loop_content' => true, 'auto_regenerate_schedule' => false]);
+    $channels = Channel::factory()->count(4)->create(['info' => ['duration_secs' => 3600]]);
+    foreach ($channels as $index => $channel) {
+        NetworkContent::create(['network_id' => $network->id, 'contentable_type' => Channel::class, 'contentable_id' => $channel->id, 'sort_order' => $index, 'weight' => 1]);
+    }
+
+    // History: the first item aired at 07:00, the third at 09:00-10:00; nothing airs at 11:00
+    foreach ([[0, 7], [2, 9]] as [$index, $hour]) {
+        NetworkProgramme::create([
+            'network_id' => $network->id, 'title' => "Item {$index}", 'duration_seconds' => 3600,
+            'start_time' => $now->copy()->setTime($hour, 0), 'end_time' => $now->copy()->setTime($hour + 1, 0),
+            'contentable_type' => Channel::class, 'contentable_id' => $channels[$index]->id,
+        ]);
+    }
+
+    app(NetworkScheduleService::class)->generateSchedule($network);
+
+    // The fourth item follows the third, which ended last
+    expect($network->programmes()->where('start_time', '>=', $now)->first()->contentable_id)->toBe($channels[3]->id);
+});
+
+it('schedules a sequential network whose content includes a deleted item', function () {
+    Carbon::setTestNow(Carbon::parse('2026-01-21 11:00:00'));
+
+    $network = Network::factory()->create(['loop_content' => true, 'schedule_window_days' => 1, 'auto_regenerate_schedule' => false]);
+    $channels = Channel::factory()->count(3)->create(['info' => ['duration_secs' => 3600]]);
+    foreach ($channels as $index => $channel) {
+        NetworkContent::create(['network_id' => $network->id, 'contentable_type' => Channel::class, 'contentable_id' => $channel->id, 'sort_order' => $index, 'weight' => 1]);
+    }
+    $channels[1]->delete();
+
+    $generated = app(NetworkScheduleService::class)->generateSchedule($network);
+
+    // Before, the rotation's gap at key 1 threw "Undefined array key 1"
+    expect($generated)->toBe(24)
+        ->and($network->programmes()->pluck('contentable_id')->unique()->sort()->values()->all())->toBe([$channels[0]->id, $channels[2]->id]);
+});
+
+it('orders sequential items that share a sort order by id', function () {
+    Carbon::setTestNow(Carbon::parse('2026-01-21 11:00:00'));
+
+    $network = Network::factory()->create(['loop_content' => false, 'auto_regenerate_schedule' => false]);
+    $channels = Channel::factory()->count(3)->create(['info' => ['duration_secs' => 3600]]);
+    // Added newest first, all at the same position
+    foreach ($channels->reverse() as $channel) {
+        NetworkContent::create(['network_id' => $network->id, 'contentable_type' => Channel::class, 'contentable_id' => $channel->id, 'sort_order' => 1, 'weight' => 1]);
+    }
+    $contentIds = NetworkContent::where('network_id', $network->id)->orderBy('id')->pluck('contentable_id')->all();
+
+    app(NetworkScheduleService::class)->generateSchedule($network);
+
+    expect($network->programmes()->pluck('contentable_id')->all())->toBe($contentIds);
+});
