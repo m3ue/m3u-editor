@@ -167,7 +167,10 @@ class MergeChannels implements ShouldQueue
             ->when($this->newChannelsOnly, function ($query) {
                 // Filter to only include new channels when newChannelsOnly is provided
                 $query->where('new', true);
-            })->cursor();
+            })
+            // A fixed order, so new failover links get the same ids on every run
+            ->orderBy('id')
+            ->cursor();
 
         $groupedChannels = $allChannels
             ->filter(fn ($channel) => $this->getChannelMergeKey($channel) !== null)
@@ -339,6 +342,7 @@ class MergeChannels implements ShouldQueue
             ->select(['id', 'user_id', 'playlist_id', 'group_id', 'title', 'title_custom',
                 'name', 'name_custom', 'stream_id', 'stream_id_custom', 'url', 'url_custom', 'sort',
                 'catchup', 'enabled', 'stream_stats', 'last_scrubber_live'])
+            ->orderBy('id')
             ->cursor();
 
         $groupedChannels = $channels

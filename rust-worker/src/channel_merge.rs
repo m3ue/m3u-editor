@@ -267,7 +267,7 @@ impl Merge<'_> {
             && !options.force_complete_remerge
             && !options.deactivate_failover_channels;
 
-        // Pass 1: the stream id (or TMDB id) merge key (`->get()`, no ORDER BY)
+        // Pass 1: the stream id (or TMDB id) merge key, in id order so new links get stable ids
         let tmdb = self.uses_tmdb();
         let mut query = self.optional_filters(self.channels(), exclude_existing, &existing_failover_ids, true);
         if !tmdb {
@@ -275,7 +275,7 @@ impl Merge<'_> {
         }
         let mut groups: Vec<(String, Vec<Channel>)> = Vec::new();
         let mut index: HashMap<String, usize> = HashMap::new();
-        for model in query.get().await? {
+        for model in query.order_by(models::Channel::id.asc()).get().await? {
             let channel = Channel::from_model(model, true, tmdb);
             let Some(key) = self.merge_key(&channel) else { continue };
             let at = *index.entry(key.clone()).or_insert_with(|| {
@@ -300,7 +300,7 @@ impl Merge<'_> {
             let matcher = FallbackMatcher::new(config);
             let mut groups: Vec<(String, Vec<Channel>)> = Vec::new();
             let mut index: HashMap<String, usize> = HashMap::new();
-            for model in query.get().await? {
+            for model in query.order_by(models::Channel::id.asc()).get().await? {
                 let channel = Channel::from_model(model, true, false);
                 let Some(key) = matcher.key_for(&channel) else { continue };
                 let at = *index.entry(key.clone()).or_insert_with(|| {
