@@ -14,6 +14,7 @@
  *   epg-candidates   EPG maps' review candidates (alternatives JSON as stored)
  *   xtream-account   the playlist's xtream_status, its profiles' provider info and its series
  *   unmerge          failover links and the enabled flags of the playlist's channels and episodes
+ *   duplicate        the newest playlist and every row copied for it
  */
 
 use Illuminate\Support\Facades\DB;
@@ -149,5 +150,19 @@ if ($kind === 'import') {
     }
     foreach (DB::table('episodes')->where('playlist_id', $id)->orderBy('id')->get(['id', 'enabled']) as $row) {
         echo "episode\t", $json($row), "\n";
+    }
+} elseif ($kind === 'duplicate') {
+    // The copy: the newest playlist, and every row copied for it (uuids and timestamps aside)
+    $copy = (int) DB::table('playlists')->max('id');
+    $skip = array_flip(['uuid', 'created_at', 'updated_at']);
+    $row = fn (object $row): string => $json(array_diff_key((array) $row, $skip));
+    echo 'playlist ', $row(DB::table('playlists')->find($copy)), "\n";
+    foreach (['source_groups', 'source_categories', 'groups', 'channels', 'bouquets', 'categories', 'series', 'seasons', 'episodes'] as $table) {
+        foreach (DB::table($table)->where('playlist_id', $copy)->orderBy('id')->get() as $copied) {
+            echo "{$table}\t", $row($copied), "\n";
+        }
+    }
+    foreach (DB::table('channel_failovers')->whereIn('channel_id', DB::table('channels')->where('playlist_id', $copy)->select('id'))->orderBy('id')->get() as $copied) {
+        echo "channel_failovers\t", $row($copied), "\n";
     }
 }

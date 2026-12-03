@@ -274,3 +274,15 @@ pub async fn unmerge(options: PathBuf, console: &mut Console) -> laravel::Result
     console.success(json!({"reactivated": reactivated}).to_string());
     Ok(())
 }
+
+/// Duplicate a playlist now, without queueing (for local testing). The file holds the
+/// options `DuplicatePlaylist` sends.
+#[command("playlist:duplicate")]
+pub async fn duplicate_playlist(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
+    let options: crate::duplicate::Options = serde_json::from_slice(&std::fs::read(options)?)?;
+    match crate::duplicate::duplicate(&options, &php_time::timezone(None)).await {
+        Ok(copied) => console.success(json!(copied).to_string()),
+        Err(message) => console.error(message),
+    }
+    Ok(())
+}

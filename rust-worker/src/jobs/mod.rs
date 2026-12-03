@@ -1,4 +1,5 @@
 mod channel_scrubber;
+mod duplicate;
 mod dynamic_groups;
 mod epg_mapping;
 mod fetch_tmdb_ids;
@@ -16,6 +17,7 @@ mod unmerge;
 mod xtream_account;
 
 pub use channel_scrubber::ScrubChannels;
+pub use duplicate::DuplicatePlaylist;
 pub use epg_mapping::{BuildEpgMapCandidates, MapEpgChannels};
 pub use find_replace::FindAndReplace;
 pub use generate_epg_cache::GenerateEpgCache;

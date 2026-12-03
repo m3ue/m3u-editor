@@ -3,7 +3,7 @@
 # database, against the api-tester's parity provider, and compare the rows they leave.
 #
 # Usage: rust-worker/parity/parity.sh <suite>...   (suites: xtream m3u complete vod-metadata
-#        series-metadata find-replace scrubber epg-mapping xtream-account unmerge, or all). See README.md for the settings.
+#        series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate, or all). See README.md for the settings.
 set -uo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -283,8 +283,21 @@ suite_unmerge() {
     done
 }
 
+# A playlist duplicated with everything it carries
+suite_duplicate() {
+    echo "### duplicate: DuplicatePlaylist"
+    imported_db
+    copy_db "${PREFIX}_imported" "${PREFIX}_php"
+    php_on "${PREFIX}_php" duplicate.php setup "$XTREAM"
+    copy_db "${PREFIX}_php" "${PREFIX}_rust"
+    php_on "${PREFIX}_php" duplicate.php php "$XTREAM" | grep -v "\] local\."
+    php_on "${PREFIX}_rust" duplicate.php options "$XTREAM" "$OUT/duplicate.json" | grep -v "\] local\."
+    worker "${PREFIX}_rust" playlist:duplicate "$OUT/duplicate.json.options" | cut -c1-200
+    compare duplicate "$XTREAM" duplicate
+}
+
 [ $# -gt 0 ] || set -- all
-[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber epg-mapping xtream-account unmerge
+[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate
 [ -x "$WORKER" ] || { echo "worker not built: $WORKER (cargo build --release, or set WORKER)"; exit 1; }
 
 FAILED=0
