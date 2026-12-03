@@ -90,6 +90,48 @@ pub fn json_encode(value: &impl Serialize) -> String {
         .replace('\u{2029}', "\\u2029")
 }
 
+/// `json_encode($value)` with no flags, as Eloquent's `array` cast stores it: escaped `/`,
+/// and every non-ASCII character as `\uXXXX` (UTF-16, so astral characters as a pair).
+pub fn json_encode_ascii(value: &impl Serialize) -> String {
+    let encoded = serde_json::to_string(value).unwrap_or_else(|_| "{}".into());
+    let mut escaped = String::with_capacity(encoded.len());
+    for character in encoded.chars() {
+        match character {
+            '/' => escaped.push_str("\\/"),
+            character if character.is_ascii() => escaped.push(character),
+            character => {
+                let mut units = [0u16; 2];
+                for unit in character.encode_utf16(&mut units) {
+                    escaped.push_str(&format!("\\u{unit:04x}"));
+                }
+            }
+        }
+    }
+    escaped
+}
+
+/// `json_decode($json, true)` then back: what PHP holds after decoding into arrays. An empty
+/// object becomes `[]`, and an object keyed exactly "0".."n-1" in order becomes a list.
+pub fn decoded_as_array(value: serde_json::Value) -> serde_json::Value {
+    use serde_json::Value;
+    match value {
+        Value::Array(items) => Value::Array(items.into_iter().map(decoded_as_array).collect()),
+        Value::Object(map) => {
+            let is_list = map.keys().enumerate().all(|(index, key)| *key == index.to_string());
+            if is_list {
+                Value::Array(map.into_iter().map(|(_, item)| decoded_as_array(item)).collect())
+            } else {
+                Value::Object(
+                    map.into_iter()
+                        .map(|(key, item)| (key, decoded_as_array(item)))
+                        .collect(),
+                )
+            }
+        }
+        value => value,
+    }
+}
+
 /// A PHP array key: numeric-looking strings ("12", "-3", but not "012" or "-0") become ints.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Key {
@@ -354,6 +396,24 @@ pub fn str_ireplace(find: &str, replace: &str, subject: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn json_encode_ascii_escapes_like_php() {
+        let value = serde_json::json!({"a/b": "caf\u{e9} \u{1f600}", "n": [1, "x\ty"]});
+        assert_eq!(
+            json_encode_ascii(&value),
+            "{\"a\\/b\":\"caf\\u00e9 \\ud83d\\ude00\",\"n\":[1,\"x\\ty\"]}"
+        );
+    }
+
+    #[test]
+    fn decoded_as_array_turns_empty_and_list_objects_into_arrays() {
+        let value = serde_json::json!({"tags": {}, "list": {"0": "a", "1": "b"}, "map": {"1": "a"}});
+        assert_eq!(
+            decoded_as_array(value),
+            serde_json::json!({"tags": [], "list": ["a", "b"], "map": {"1": "a"}})
+        );
+    }
 
     #[test]
     fn converts_floats_like_php_strings() {

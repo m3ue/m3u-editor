@@ -8,11 +8,13 @@ use App\Models\Channel;
 use App\Models\Episode;
 use App\Models\Playlist;
 use App\Models\User;
+use App\Services\RustWorker;
 use App\Services\SyncPipelineService;
 use Filament\Notifications\Notification;
 use Illuminate\Bus\Batch;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Log;
@@ -64,13 +66,15 @@ class ProbeStreams implements ShouldQueue
             return;
         }
 
-        $probeTimeout = $playlist->probe_timeout ?? 15;
-        $useBatching = (bool) ($playlist->probe_use_batching ?? false);
-        $onlyUnprobed = $this->onlyUnprobed ?? (bool) ($playlist->auto_probe_vod_streams_only_unprobed ?? true);
-        $includeDisabled = $this->includeDisabled ?? (bool) ($playlist->auto_probe_vod_streams_include_disabled ?? false);
-        $retryFailedAfterDays = max(0, (int) ($playlist->auto_probe_vod_streams_retry_failed_days ?? 7));
-        $failureThreshold = (int) ($playlist->auto_probe_vod_streams_failure_threshold ?? 0);
-        $seriesScope = $playlist->auto_probe_series_scope ?? SeriesProbeScope::All;
+        [
+            'probeTimeout' => $probeTimeout,
+            'useBatching' => $useBatching,
+            'onlyUnprobed' => $onlyUnprobed,
+            'includeDisabled' => $includeDisabled,
+            'retryFailedAfterDays' => $retryFailedAfterDays,
+            'failureThreshold' => $failureThreshold,
+            'seriesScope' => $seriesScope,
+        ] = $this->settings($playlist);
         $probeRunKey = (string) Str::uuid();
 
         // The sync pipeline runs a VOD phase and a series phase back to back; each one probes
@@ -150,12 +154,7 @@ class ProbeStreams implements ShouldQueue
 
         $user = $playlist->user;
         if ($user) {
-            Notification::make()
-                ->info()
-                ->title(__('VOD stream probing started'))
-                ->body(__('Probing :total VOD channel(s) and episode(s). You will be notified when complete.', ['total' => $total]))
-                ->broadcast($user)
-                ->sendToDatabase($user);
+            self::notifyStarted($user, $total);
         }
 
         $chunkJobs = [];
@@ -207,6 +206,58 @@ class ProbeStreams implements ShouldQueue
             $this->notifyFailed($playlist, $e->getMessage());
             $this->completeProbePhaseIfTracked();
         }
+    }
+
+    /**
+     * The playlist's probe settings, with this job's overrides.
+     *
+     * @return array{probeTimeout: int, useBatching: bool, onlyUnprobed: bool, includeDisabled: bool, retryFailedAfterDays: int, failureThreshold: int, seriesScope: SeriesProbeScope}
+     */
+    private function settings(Playlist $playlist): array
+    {
+        return [
+            'probeTimeout' => (int) ($playlist->probe_timeout ?? 15),
+            'useBatching' => (bool) ($playlist->probe_use_batching ?? false),
+            'onlyUnprobed' => $this->onlyUnprobed ?? (bool) ($playlist->auto_probe_vod_streams_only_unprobed ?? true),
+            'includeDisabled' => $this->includeDisabled ?? (bool) ($playlist->auto_probe_vod_streams_include_disabled ?? false),
+            'retryFailedAfterDays' => max(0, (int) ($playlist->auto_probe_vod_streams_retry_failed_days ?? 7)),
+            'failureThreshold' => (int) ($playlist->auto_probe_vod_streams_failure_threshold ?? 0),
+            'seriesScope' => $playlist->auto_probe_series_scope ?? SeriesProbeScope::All,
+        ];
+    }
+
+    /**
+     * What the Rust worker needs to run this probe (`stream_probe::VodOptions`).
+     *
+     * @return array<string, mixed>
+     */
+    public function rustOptions(Playlist $playlist): array
+    {
+        $settings = $this->settings($playlist);
+
+        return [
+            'playlist_id' => $playlist->id,
+            'is_series_probe' => $this->isSeriesProbe,
+            'only_unprobed' => $settings['onlyUnprobed'],
+            'include_disabled' => $settings['includeDisabled'],
+            'retry_failed_after_days' => $settings['retryFailedAfterDays'],
+            'failure_threshold' => $settings['failureThreshold'],
+            'series_group_column' => $settings['seriesScope']->groupColumn(),
+            'probe_timeout' => $settings['probeTimeout'],
+            'use_batching' => $settings['useBatching'],
+            'batch_concurrency' => (int) config('horizon.defaults.m3u-editor-queue.maxProcesses', 12),
+            'throttle' => RustWorker::providerThrottle(),
+        ];
+    }
+
+    public static function notifyStarted(Model $user, int $total): void
+    {
+        Notification::make()
+            ->info()
+            ->title(__('VOD stream probing started'))
+            ->body(__('Probing :total VOD channel(s) and episode(s). You will be notified when complete.', ['total' => $total]))
+            ->broadcast($user)
+            ->sendToDatabase($user);
     }
 
     private function completeProbePhaseIfTracked(): void
@@ -365,7 +416,7 @@ class ProbeStreams implements ShouldQueue
         self::notifyUserOfFailure($playlist->user?->id, $message);
     }
 
-    private static function notifyUserOfFailure(?int $userId, string $message): void
+    public static function notifyUserOfFailure(?int $userId, string $message): void
     {
         if (! $userId) {
             return;

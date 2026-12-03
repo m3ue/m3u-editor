@@ -66,3 +66,29 @@ pub async fn custom_sync(options: PathBuf, console: &mut Console) -> laravel::Re
     }
     Ok(())
 }
+
+/// Probe a playlist's live channels now, without queueing or callbacks (for local testing).
+/// The file holds `ProbeChannelStreams::rustOptions()`.
+#[command("playlist:probe-live")]
+pub async fn probe_live(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
+    let options: crate::stream_probe::LiveOptions = serde_json::from_slice(&std::fs::read(options)?)?;
+    let timezone = php_time::timezone(None);
+    let pool = crate::playlist_import::sql::pool().await?;
+    let ids = crate::stream_probe::live_channel_ids(&pool, &options).await?;
+    crate::stream_probe::probe_live_channels(&pool, &options, &ids, &timezone).await?;
+    console.success(json!({"total": ids.len()}).to_string());
+    Ok(())
+}
+
+/// Probe a playlist's VOD channels or episodes now, without queueing or callbacks (for local
+/// testing). The file holds `ProbeStreams::rustOptions()`.
+#[command("playlist:probe-vod")]
+pub async fn probe_vod(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
+    let options: crate::stream_probe::VodOptions = serde_json::from_slice(&std::fs::read(options)?)?;
+    let timezone = php_time::timezone(None);
+    let pool = crate::playlist_import::sql::pool().await?;
+    let plan = crate::stream_probe::plan_vod(&pool, &options, &timezone).await?;
+    let run = crate::stream_probe::probe_vod(&pool, &options, plan, &timezone).await?;
+    console.success(json!(run).to_string());
+    Ok(())
+}

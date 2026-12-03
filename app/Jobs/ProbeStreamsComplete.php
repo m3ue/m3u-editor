@@ -35,6 +35,7 @@ class ProbeStreamsComplete implements ShouldQueue
         public bool $isSeriesProbe = false,
         public ?string $probeRunKey = null,
         public int $failureThreshold = 0,
+        public ?array $breakerSummary = null,
     ) {}
 
     public function handle(): void
@@ -58,7 +59,8 @@ class ProbeStreamsComplete implements ShouldQueue
         $failed = max(0, $this->total - $probed);
 
         $breaker = ProbeCircuitBreaker::forRun($this->probeRunKey, $this->failureThreshold);
-        $breakerSummary = $breaker?->summary();
+        // The Rust worker keeps its run's breaker in memory and reports its summary
+        $breakerSummary = $this->breakerSummary ?? $breaker?->summary();
         $breaker?->forget();
 
         Log::info("ProbeStreams: Completed. Probed: {$probed}, Failed: {$failed}, Inferred: {$inferred}, Total: {$this->total}, Paused: ".(($breakerSummary['tripped'] ?? false) ? 'yes' : 'no'));

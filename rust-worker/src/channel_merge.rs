@@ -8,18 +8,18 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
-use std::time::Duration;
 
 use laravel::db::sqlx::{self, PgPool, Row};
 use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::php;
 use crate::playlist_import::sql;
 use crate::playlist_import::xtream::wall_clock;
 use crate::preg::Pattern;
+use crate::stream_probe;
 
 const DEFAULT_PRIORITY_ORDER: [&str; 6] = [
     "playlist_priority",
@@ -911,16 +911,12 @@ impl Merge<'_> {
             }
         }
 
-        let stats = probe_stream_stats(channel).await;
+        let url = channel.url_custom.clone().or_else(|| channel.url.clone());
+        let title = channel.title.as_deref().unwrap_or("");
+        let stats = stream_probe::probe_stream_stats(url.as_deref(), "channel", title, true, 15).await;
         if !php_empty(&stats) {
-            let encoded = stats.to_string();
-            sqlx::query("update \"channels\" set \"stream_stats\" = $1::jsonb, \"stream_stats_probed_at\" = $2::timestamp where \"id\" = $3")
-                .bind(&encoded)
-                .bind(wall_clock(Timestamp::now(), &self.timezone))
-                .bind(channel.id)
-                .execute(&self.pool)
-                .await?;
-            self.probed.insert(channel.id, encoded);
+            stream_probe::save_channel_stats(&self.pool, channel.id, &stats, &self.timezone).await?;
+            self.probed.insert(channel.id, stats.to_string());
         }
         Ok(stats)
     }
@@ -1059,107 +1055,6 @@ fn php_int(value: Option<&Value>) -> i64 {
     }
 }
 
-/// `Channel::probeStreamStats()`: ffprobe's streams (and container format), or `[]` when it
-/// can't run or fails.
-async fn probe_stream_stats(channel: &Channel) -> Value {
-    let url = channel
-        .url_custom
-        .clone()
-        .or_else(|| channel.url.clone())
-        .unwrap_or_default();
-    if php::falsy(&url) {
-        return json!([]);
-    }
-
-    let child = tokio::process::Command::new("ffprobe")
-        .args([
-            "-v",
-            "quiet",
-            "-print_format",
-            "json",
-            "-show_streams",
-            "-show_format",
-            &url,
-        ])
-        .kill_on_drop(true)
-        .output();
-    let output = match tokio::time::timeout(Duration::from_secs(15), child).await {
-        Ok(Ok(output)) if output.status.success() => output,
-        Ok(Ok(output)) => {
-            tracing::warn!(
-                "Error running ffprobe for channel \"{}\": {}",
-                channel.title.as_deref().unwrap_or(""),
-                String::from_utf8_lossy(&output.stderr)
-            );
-            return json!([]);
-        }
-        Ok(Err(error)) => {
-            tracing::warn!(
-                "Error running ffprobe for channel \"{}\": {error}",
-                channel.title.as_deref().unwrap_or("")
-            );
-            return json!([]);
-        }
-        Err(_) => {
-            tracing::warn!(
-                "Error running ffprobe for channel \"{}\": timed out",
-                channel.title.as_deref().unwrap_or("")
-            );
-            return json!([]);
-        }
-    };
-
-    let json: Value = serde_json::from_slice(&output.stdout).unwrap_or(Value::Null);
-    let Some(streams) = json.get("streams").and_then(Value::as_array) else {
-        return json!([]);
-    };
-    let field = |stream: &Value, name: &str| stream.get(name).cloned().unwrap_or(Value::Null);
-    let mut stats: Vec<Value> = streams
-        .iter()
-        .filter(|stream| stream.get("codec_name").is_some_and(|name| !name.is_null()))
-        .map(|stream| {
-            json!({"stream": {
-                "codec_type": field(stream, "codec_type"),
-                "codec_name": field(stream, "codec_name"),
-                "codec_long_name": field(stream, "codec_long_name"),
-                "profile": field(stream, "profile"),
-                "level": field(stream, "level"),
-                "width": field(stream, "width"),
-                "height": field(stream, "height"),
-                "bit_rate": field(stream, "bit_rate"),
-                "avg_frame_rate": field(stream, "avg_frame_rate"),
-                "display_aspect_ratio": field(stream, "display_aspect_ratio"),
-                "sample_rate": field(stream, "sample_rate"),
-                "channels": field(stream, "channels"),
-                "channel_layout": field(stream, "channel_layout"),
-                "bits_per_raw_sample": field(stream, "bits_per_raw_sample"),
-                "refs": field(stream, "refs"),
-                "pix_fmt": field(stream, "pix_fmt"),
-                "color_transfer": field(stream, "color_transfer"),
-                "color_space": field(stream, "color_space"),
-                "color_primaries": field(stream, "color_primaries"),
-                "color_range": field(stream, "color_range"),
-                "codec_tag_string": field(stream, "codec_tag_string"),
-                "side_data_list": field(stream, "side_data_list"),
-                "tags": stream.get("tags").cloned().unwrap_or_else(|| json!([])),
-            }})
-        })
-        .collect();
-    let format = json.get("format");
-    let format_name = format
-        .and_then(|format| format.get("format_name"))
-        .cloned()
-        .unwrap_or(Value::Null);
-    let bit_rate = format
-        .and_then(|format| format.get("bit_rate"))
-        .cloned()
-        .unwrap_or(Value::Null);
-    if !format_name.is_null() || !bit_rate.is_null() {
-        stats.push(json!({"format": {"format_name": format_name, "bit_rate": bit_rate}}));
-    }
-    Value::Array(stats)
-}
-
 /// `ChannelMergeKeyService::fallbackKeyFor()`: a normalized name (or its alias group) for
 /// channels without a usable stream id.
 struct FallbackMatcher {
@@ -1287,6 +1182,7 @@ fn build_alias_map(rules: Option<&Value>) -> HashMap<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn normalizes_names_like_the_merge_key_service() {

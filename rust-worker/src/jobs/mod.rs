@@ -2,6 +2,7 @@ mod generate_epg_cache;
 mod import_epg_channels;
 mod import_playlist;
 mod populate_dvr_programmes;
+mod probe_streams;
 mod run_playlist_rules;
 
 pub use generate_epg_cache::GenerateEpgCache;

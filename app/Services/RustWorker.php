@@ -3,6 +3,8 @@
 namespace App\Services;
 
 use App\Jobs\MergeChannels;
+use App\Jobs\ProbeChannelStreams;
+use App\Jobs\ProbeStreams;
 use App\Jobs\ProcessM3uImportComplete;
 use App\Jobs\ProcessM3uImportSeriesChunk;
 use App\Models\Epg;
@@ -271,6 +273,36 @@ class RustWorker
         return $this->push('playlist.custom-playlist-sync', [
             'playlist_id' => $playlistId,
             'options' => $options,
+            'context' => $context,
+        ]);
+    }
+
+    /**
+     * Probe a playlist's live channels for its Live Probe phase, in place of
+     * ProbeChannelStreams (`playlist.probe-live-streams`).
+     *
+     * @param  array<string, mixed>  $context
+     */
+    public function probeLiveStreams(Playlist $playlist, ProbeChannelStreams $probe, array $context): string
+    {
+        return $this->push('playlist.probe-live-streams', [
+            'options' => $probe->rustOptions($playlist),
+            'timezone' => date_default_timezone_get(),
+            'context' => $context,
+        ]);
+    }
+
+    /**
+     * Probe a playlist's VOD channels or series episodes for its VOD / Series Probe phase, in
+     * place of ProbeStreams (`playlist.probe-vod-streams`).
+     *
+     * @param  array<string, mixed>  $context
+     */
+    public function probeVodStreams(Playlist $playlist, ProbeStreams $probe, array $context): string
+    {
+        return $this->push('playlist.probe-vod-streams', [
+            'options' => $probe->rustOptions($playlist),
+            'timezone' => date_default_timezone_get(),
             'context' => $context,
         ]);
     }

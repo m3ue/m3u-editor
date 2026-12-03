@@ -344,13 +344,22 @@ class SyncPipelineService
 
     private function dispatchProbe(SyncRun $run, Playlist $playlist, bool $isSeriesProbe): void
     {
-        dispatch(new ProbeStreams(
+        $probe = new ProbeStreams(
             playlistId: $playlist->id,
             onlyUnprobed: (bool) ($playlist->auto_probe_vod_streams_only_unprobed ?? true),
             includeDisabled: (bool) ($playlist->auto_probe_vod_streams_include_disabled ?? false),
             syncRunId: $run->id,
             isSeriesProbe: $isSeriesProbe,
-        ));
+        );
+
+        $rustWorker = app(RustWorker::class);
+        if ($rustWorker->isEnabled()) {
+            $rustWorker->probeVodStreams($playlist, $probe, ['sync_run_id' => $run->id]);
+
+            return;
+        }
+
+        dispatch($probe);
     }
 
     private function dispatchSeriesMetadata(SyncRun $run, Playlist $playlist): void
@@ -517,12 +526,21 @@ class SyncPipelineService
             return;
         }
 
-        dispatch(new ProbeChannelStreams(
+        $probe = new ProbeChannelStreams(
             playlistId: $playlist->id,
             onlyUnprobed: (bool) ($playlist->auto_probe_streams_only_unprobed ?? true),
             includeDisabled: (bool) ($playlist->auto_probe_streams_include_disabled ?? false),
             syncRunId: $run->id,
-        ));
+        );
+
+        $rustWorker = app(RustWorker::class);
+        if ($rustWorker->isEnabled()) {
+            $rustWorker->probeLiveStreams($playlist, $probe, ['sync_run_id' => $run->id]);
+
+            return;
+        }
+
+        dispatch($probe);
     }
 
     private function dispatchCustomPlaylistSync(SyncRun $run, Playlist $playlist): void

@@ -15,6 +15,7 @@ pub mod playlist_import;
 pub mod playlist_rules;
 pub mod preg;
 mod redis_lock;
+pub mod stream_probe;
 pub mod sync_reset;
 pub mod xmltv;
 

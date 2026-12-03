@@ -6,11 +6,13 @@ use App\Enums\SyncRunPhase;
 use App\Models\Channel;
 use App\Models\Playlist;
 use App\Models\User;
+use App\Services\RustWorker;
 use App\Services\SyncPipelineService;
 use Carbon\Carbon;
 use Filament\Notifications\Notification;
 use Illuminate\Bus\Batch;
 use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Log;
@@ -98,12 +100,7 @@ class ProbeChannelStreams implements ShouldQueue
         // Notify user that probing has started.
         $user = $playlist?->user;
         if ($user) {
-            Notification::make()
-                ->info()
-                ->title(__('Stream probing started'))
-                ->body(__('Probing :total channel(s). You will be notified when complete.', ['total' => $total]))
-                ->broadcast($user)
-                ->sendToDatabase($user);
+            self::notifyStarted($user, $total);
         }
 
         $chunkJobs = collect(array_chunk($channelIds, 50))
@@ -129,6 +126,34 @@ class ProbeChannelStreams implements ShouldQueue
             $this->notifyFailed($playlist, $e->getMessage());
             $this->completeLiveProbePhaseIfTracked();
         }
+    }
+
+    /**
+     * What the Rust worker needs to run this probe for a playlist (`stream_probe::LiveOptions`).
+     *
+     * @return array<string, mixed>
+     */
+    public function rustOptions(Playlist $playlist): array
+    {
+        return [
+            'playlist_id' => $playlist->id,
+            'only_unprobed' => $this->onlyUnprobed,
+            'include_disabled' => $this->includeDisabled,
+            'probe_timeout' => (int) ($playlist->probe_timeout ?? 15),
+            'use_batching' => (bool) ($playlist->probe_use_batching ?? false),
+            'batch_concurrency' => (int) config('horizon.defaults.m3u-editor-queue.maxProcesses', 12),
+            'throttle' => RustWorker::providerThrottle(),
+        ];
+    }
+
+    public static function notifyStarted(Model $user, int $total): void
+    {
+        Notification::make()
+            ->info()
+            ->title(__('Stream probing started'))
+            ->body(__('Probing :total channel(s). You will be notified when complete.', ['total' => $total]))
+            ->broadcast($user)
+            ->sendToDatabase($user);
     }
 
     /**
@@ -236,7 +261,7 @@ class ProbeChannelStreams implements ShouldQueue
      * Send a danger notification to a user by ID (safe for use inside closures
      * where $this cannot be serialized).
      */
-    private static function notifyUserOfFailure(?int $userId, string $message): void
+    public static function notifyUserOfFailure(?int $userId, string $message): void
     {
         if (! $userId) {
             return;

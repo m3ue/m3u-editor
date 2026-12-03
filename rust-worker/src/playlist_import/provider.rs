@@ -105,6 +105,24 @@ impl Provider {
             .configure_transport(move |transport| transport.tls_danger_accept_invalid_certs(!verify))
     }
 
+    /// `withProviderThrottling()` around work that is not an HTTP request (ffprobe): the slot
+    /// and delay, with no retries since it raises no `RequestException`.
+    pub async fn throttled_task<T, F, Fut>(&self, task: F) -> T
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = T>,
+    {
+        let slot = self.acquire_slot().await;
+        if self.throttle.enabled && self.throttle.delay_ms > 0 {
+            tokio::time::sleep(Duration::from_millis(self.throttle.delay_ms)).await;
+        }
+        let result = task().await;
+        if slot {
+            self.release_slot().await;
+        }
+        result
+    }
+
     /// `withProviderThrottling()`: a concurrency slot, the configured delay, then the request
     /// with `callWithHttpRetry()`'s three attempts on 429/500/502/503/504.
     async fn throttled<T, F, Fut>(&self, send: F) -> Result<T, RequestFailed>
