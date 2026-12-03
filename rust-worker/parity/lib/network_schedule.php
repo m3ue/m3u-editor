@@ -13,7 +13,7 @@
  *
  * Networks: "Parity Sequential" (pins, one colliding, sort_order ties, a missing item,
  * durations in every format the service reads), "Parity Shuffle" (weights, two chains, a missing item, a pin),
- * "Parity Short" (no loop) and "Parity Pins" (pinned items only).
+ * "Parity Short" (no loop), "Parity Pins" and "Parity Pins Shuffle" (pinned items only).
  */
 
 use App\Jobs\RegenerateNetworkSchedule;
@@ -145,6 +145,11 @@ if ($mode === 'setup') {
     $add($pins, 'App\Models\Channel', $vod[37], 1, ['pin_day_of_week' => 'monday', 'pin_time_of_day' => '21:00']);
     $add($pins, 'App\Models\Episode', $episodes[9], 2, ['pin_day_of_week' => 'saturday', 'pin_time_of_day' => '08:15']);
 
+    // Pinned items only, in shuffle mode
+    $pinsShuffle = $make('Parity Pins Shuffle', 'shuffle', true, 7);
+    $add($pinsShuffle, 'App\Models\Channel', $vod[38], 1, ['pin_day_of_week' => 'tuesday', 'pin_time_of_day' => '06:00']);
+    $add($pinsShuffle, 'App\Models\Channel', $vod[39], 2, ['pin_day_of_week' => 'friday', 'pin_time_of_day' => '23:30']);
+
     return;
 }
 
@@ -154,12 +159,21 @@ $cases = [
     'sequential-continue' => ['Parity Sequential', 5 * 3600 + 7 * 60, false],
     'sequential-between' => ['Parity Sequential', 9 * 3600, false],
     'sequential-reset' => ['Parity Sequential', 10 * 3600 + 0.25, true],
+    // Continued on Tuesday at 19:50, while a programme airs into the 20:00 pin's slot
+    'sequential-pin-airing' => ['Parity Sequential', 29 * 3600 + 26 * 60 + 14.321099, false],
     'shuffle' => ['Parity Shuffle', 0, false],
     'shuffle-continue' => ['Parity Shuffle', 27 * 3600, false],
     'shuffle-reset' => ['Parity Shuffle', 48 * 3600, true],
+    // The shuffle continued in later weeks (each week shuffles with its own seed)
+    'shuffle-week-2' => ['Parity Shuffle', 8 * 86400, false],
+    'shuffle-week-3' => ['Parity Shuffle', 15 * 86400 + 3600, false],
     'short' => ['Parity Short', 0, false],
     'short-continue' => ['Parity Short', 40 * 60, false],
+    // Continued later, during and after the rotation's last item (#1686)
+    'short-later' => ['Parity Short', 3 * 3600, false],
+    'short-end' => ['Parity Short', 6 * 3600, false],
     'pins' => ['Parity Pins', 0, false],
+    'pins-shuffle' => ['Parity Pins Shuffle', 0, false],
 ];
 
 if ($mode === 'cases') {
@@ -195,5 +209,5 @@ if ($mode === 'php') {
     });
     app()->instance(RustWorker::class, $worker);
     $job->setJob(Mockery::mock(Job::class));
-    $job->handle(app(NetworkScheduleService::class));
+    $job->handle();
 }
