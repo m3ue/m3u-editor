@@ -1,0 +1,77 @@
+# Rust worker parity suites
+
+The Rust worker replaces PHP jobs one at a time, and each port must leave exactly the rows the
+PHP job leaves. These suites check that: they run a job in PHP and in the worker on two copies
+of one database, against the same provider, and compare what each copy holds afterwards.
+
+The provider is the **parity provider** of [m3u-api-tester](https://github.com/m3ue/m3u-api-tester)
+(username `parity`, the password naming the scenario): a large, deterministic Xtream catalogue
+(3,000 live channels, 2,400 movies, 480 series) and an `m3u_plus` playlist, with a `changed`
+scenario (renames, removals, moves, additions, newer `last_modified`) and a `faulty` one
+(HTTP 500s and a rate-limited title). See its README.
+
+## Requirements
+
+- A checkout of `m3u-api-tester` with its virtualenv (`python -m venv .venv && .venv/bin/pip
+  install -r requirements.txt`), next to this repository or at `API_TESTER`.
+- The worker built in release mode: `cargo build --release` in `rust-worker/`.
+- PostgreSQL client tools (`createdb`, `dropdb`) on the `PATH` or in `PG_BIN`. The connection
+  comes from the editor's `.env`; the suites create and drop `m3ue_parity_*` databases there.
+- `php` on the `PATH` (or `PHP`), and `python3` and `curl`.
+
+## Running
+
+```bash
+rust-worker/parity/parity.sh                    # every suite
+rust-worker/parity/parity.sh xtream m3u         # some of them
+PG_BIN=/Library/PostgreSQL/18/bin rust-worker/parity/parity.sh complete
+```
+
+Each comparison prints `identical (<n> rows)`, or the first differing lines. The script exits
+non-zero when any comparison differs, and keeps every snapshot in the directory it prints last.
+
+| Suite | What it runs | Scenarios |
+|-------|--------------|-----------|
+| `xtream` | `ProcessM3uImport` for the Xtream playlist up to its completion: categories, groups, live/VOD channels, series listings | `base`, `base` again, `changed` |
+| `m3u` | `ProcessM3uImport` for the M3U playlist: parsing, collision source ids, groups, channels | `base`, `changed`, `base` |
+| `complete` | `ProcessM3uImportComplete` after a `changed` sync: removals, invalidation, the sync status and its log | completed, canceled (group threshold 1) |
+| `vod-metadata` | `ProcessVodChannels`' `get_vod_info` for 300 due movies | `base`, `faulty` (500s, the rate limit cancelling the batch) |
+| `series-metadata` | `ProcessM3uImportSeriesEpisodes`' `get_series_info` (seasons, episodes, removals), cumulative | `base`; `changed`; `changed` with overwrite outside the pipeline; `faulty` outside the pipeline (failures skipped) and in it (the first failure aborts) |
+
+## Settings
+
+| Variable | Default | |
+|----------|---------|-|
+| `API_TESTER` | `../m3u-api-tester` next to this repository | the api-tester checkout |
+| `PARITY_PORT` | `18780` | the port the provider is started on (and stopped after) |
+| `PARITY_DB_PREFIX` | `m3ue_parity` | database names: `<prefix>_base`, `_imported`, `_php`, `_rust` |
+| `PG_BIN` | (the `PATH`) | directory of the PostgreSQL client tools |
+| `WORKER` | `rust-worker/target/release/m3ue-worker` | the worker binary |
+| `PHP` | `php` | the PHP binary |
+| `PARITY_OUT` | a new temporary directory | where snapshots and worker output go |
+
+## How a run works
+
+1. Starts the provider, migrates `<prefix>_base` and seeds a user with an Xtream and an M3U
+   playlist pointed at it ([lib/seed.php](lib/seed.php)). Suites that need content first
+   import the Xtream playlist in PHP into `<prefix>_imported`.
+2. For each scenario: points the playlists at it ([lib/scenario.php](lib/scenario.php)), runs
+   the PHP job on `<prefix>_php` (the queue faked, each queued job run in order), writes the
+   options the editor would send the worker ([lib/options.php](lib/options.php)), runs the
+   worker's console command on `<prefix>_rust`, then the editor-side steps of its callback
+   where the snapshot depends on them ([lib/deferred.php](lib/deferred.php),
+   [lib/completed.php](lib/completed.php)).
+3. Snapshots both copies ([lib/snapshot.php](lib/snapshot.php)) and compares them
+   ([lib/diff.py](lib/diff.py)). Snapshots leave out what differs by the clock alone
+   (`created_at`, `updated_at`, batch numbers, `deleted_at` beyond whether it is set).
+
+The runners refuse any database whose name doesn't start with the parity prefix.
+
+## Adding a suite
+
+Add a `suite_<name>` function to `parity.sh` that copies a prepared database to
+`<prefix>_php` and `<prefix>_rust`, runs both sides, and calls `compare <snapshot kind>
+<playlist id> <label>`; add a snapshot kind to `lib/snapshot.php` when the job writes tables
+the existing ones don't cover. When the provider needs a new case, add it to the parity
+provider in `m3u-api-tester` (`app/parity.py`) rather than to a local mock, so the case stays
+reproducible.

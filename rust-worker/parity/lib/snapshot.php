@@ -1,0 +1,71 @@
+<?php
+
+/**
+ * Dumps what a parity suite compares, one row per line (ordered, timestamps of the run left out).
+ *
+ * Usage: DB_DATABASE=<copy> php snapshot.php <kind> <playlist_id>
+ *   import           channels, groups, categories, source groups/categories and series
+ *   sync-logs        the latest sync status and its log entries
+ *   vod-metadata     fetched VOD channels (info and movie_data hashed)
+ *   series-metadata  fetched series, their seasons and episodes (JSON hashed)
+ */
+
+use Illuminate\Support\Facades\DB;
+
+require __DIR__.'/bootstrap.php';
+
+[$_, $kind, $playlistId] = $argv;
+$id = (int) $playlistId;
+$hash = fn ($value) => $value === null ? 'NULL' : md5((string) $value);
+$json = fn ($value) => json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+
+if ($kind === 'import') {
+    $skip = array_flip(['created_at', 'updated_at', 'import_batch_no', 'uuid', 'last_metadata_fetch']);
+    foreach (['channels', 'groups', 'source_groups', 'categories', 'source_categories', 'series'] as $table) {
+        foreach (DB::table($table)->where('playlist_id', $id)->orderBy('id')->cursor() as $row) {
+            $row = array_diff_key((array) $row, $skip);
+            // Soft deletes stamp the run's clock time: compare whether a row is trashed
+            if (array_key_exists('deleted_at', $row)) {
+                $row['deleted_at'] = $row['deleted_at'] !== null;
+            }
+            echo $table, "\t", $json($row), "\n";
+        }
+    }
+    echo "playlist\t", $json(DB::table('playlists')->where('id', $id)->first(['import_prefs', 'progress', 'vod_progress', 'series_progress', 'processing'])), "\n";
+} elseif ($kind === 'sync-logs') {
+    $status = DB::table('playlist_sync_statuses')->where('playlist_id', $id)->orderByDesc('id')->first();
+    if (! $status) {
+        echo "no status\n";
+
+        return;
+    }
+    $stats = json_decode($status->sync_stats, true);
+    unset($stats['time'], $stats['time_rounded']);
+    ksort($stats);
+    echo 'status ', $status->name, ' ', $json($stats), "\n";
+    $rows = DB::table('playlist_sync_status_logs')->where('playlist_sync_status_id', $status->id)->get()
+        ->map(function ($log) use ($json) {
+            $meta = json_decode($log->meta, true);
+            ksort($meta);
+
+            return implode("\t", [$log->type, $log->status, $log->content_type, $log->name, $log->playlist_id, $log->user_id, $json($meta)]);
+        })->sort()->values();
+    echo implode("\n", $rows->all()), "\n";
+} elseif ($kind === 'vod-metadata') {
+    foreach (DB::table('channels')->where('playlist_id', $id)->where('is_vod', true)->whereNotNull('last_metadata_fetch')->orderBy('id')->get(['id', 'year', DB::raw('info::text as i'), DB::raw('movie_data::text as m')]) as $row) {
+        echo "{$row->id}\t".var_export($row->year, true)."\t".$hash($row->i)."\t".$hash($row->m)."\n";
+    }
+    echo 'vod_progress '.DB::table('playlists')->where('id', $id)->value('vod_progress')."\n";
+} elseif ($kind === 'series-metadata') {
+    foreach (DB::table('series')->where('playlist_id', $id)->whereNotNull('last_metadata_fetch')->orderBy('id')->get(['id', 'last_modified', DB::raw('metadata::text as m')]) as $row) {
+        // now()->addDay() for a series without last_modified differs by the seconds between runs
+        $modified = $row->last_modified > now()->addHours(12)->toDateTimeString() ? 'now+1d' : $row->last_modified;
+        echo "series\t{$row->id}\t{$modified}\t".$hash($row->m)."\n";
+    }
+    foreach (DB::table('seasons')->where('playlist_id', $id)->orderBy('series_id')->orderBy('season_number')->get(['id', 'series_id', 'season_number', 'name', 'source_season_id', 'episode_count', 'cover', 'category_id', 'new', DB::raw('metadata::text as m')]) as $row) {
+        echo "season\t{$row->id}\t{$row->series_id}\t{$row->season_number}\t{$row->name}\t".var_export($row->source_season_id, true)."\t{$row->episode_count}\t".var_export($row->cover, true)."\t{$row->category_id}\t".var_export($row->new, true)."\t".$hash($row->m)."\n";
+    }
+    foreach (DB::table('episodes')->where('playlist_id', $id)->orderBy('series_id')->orderBy('source_episode_id')->orderBy('id')->get(['id', 'series_id', 'season_id', 'source_episode_id', 'title', 'season', 'episode_num', 'container_extension', 'custom_sid', 'added', 'url', DB::raw('info::text as i')]) as $row) {
+        echo "episode\t{$row->id}\t{$row->series_id}\t{$row->season_id}\t{$row->source_episode_id}\t{$row->title}\t{$row->season}\t{$row->episode_num}\t".var_export($row->container_extension, true)."\t".var_export($row->custom_sid, true)."\t{$row->added}\t".$hash($row->url)."\t".$hash($row->i)."\n";
+    }
+}

@@ -1,0 +1,189 @@
+#!/usr/bin/env bash
+# Rust worker parity suites: run a job in PHP and in the Rust worker on two copies of one
+# database, against the api-tester's parity provider, and compare the rows they leave.
+#
+# Usage: rust-worker/parity/parity.sh <suite>...   (suites: xtream m3u complete vod-metadata
+#        series-metadata, or all). See README.md for the settings.
+set -uo pipefail
+
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+EDITOR=$(cd "$HERE/../.." && pwd)
+LIB=$HERE/lib
+API_TESTER=${API_TESTER:-$(cd "$EDITOR/.." && pwd)/m3u-api-tester}
+PORT=${PARITY_PORT:-18780}
+PROVIDER=http://127.0.0.1:$PORT
+PREFIX=${PARITY_DB_PREFIX:-m3ue_parity}
+WORKER=${WORKER:-$EDITOR/rust-worker/target/release/m3ue-worker}
+PHP=${PHP:-php}
+OUT=${PARITY_OUT:-$(mktemp -d)}
+export PARITY_DB_PREFIX=$PREFIX
+
+dotenv() { grep "^$1=" "$EDITOR/.env" | head -1 | cut -d= -f2- | tr -d '"'; }
+export PGHOST=${PGHOST:-$(dotenv DB_HOST)} PGPORT=${PGPORT:-$(dotenv DB_PORT)}
+export PGUSER=${PGUSER:-$(dotenv DB_USERNAME)} PGPASSWORD=${PGPASSWORD:-$(dotenv DB_PASSWORD)}
+pg() { "${PG_BIN:+$PG_BIN/}$1" "${@:2}"; }
+
+php_on() { DB_DATABASE=$1 "$PHP" "$LIB/$2" "${@:3}"; }
+
+# The worker reads .env from its working directory, so it runs from an empty one with only
+# the connection settings. worker_log keeps its whole output; worker prints the last line.
+worker_log() {
+    local db=$1 dir
+    dir=$(mktemp -d)
+    (cd "$dir" && env -i PATH=/usr/bin:/bin HOME="$HOME" TZ="$APP_TZ" \
+        DB_HOST="$PGHOST" DB_PORT="$PGPORT" DB_DATABASE="$db" DB_USERNAME="$PGUSER" DB_PASSWORD="$PGPASSWORD" \
+        REDIS_SERVER_PORT="$(dotenv REDIS_SERVER_PORT)" APP_KEY="$(dotenv APP_KEY)" \
+        "$WORKER" "${@:2}" 2>&1 | grep -v WARN)
+}
+worker() { worker_log "$@" | tail -1; }
+
+copy_db() { pg dropdb --if-exists "$2" 2>/dev/null; pg createdb -T "$1" "$2"; }
+
+compare() {
+    local kind=$1 playlist=$2 label=${3:-$1}
+    php_on "${PREFIX}_php" snapshot.php "$kind" "$playlist" > "$OUT/$label-php.txt"
+    php_on "${PREFIX}_rust" snapshot.php "$kind" "$playlist" > "$OUT/$label-rust.txt"
+    python3 -I "$LIB/diff.py" "$OUT/$label-php.txt" "$OUT/$label-rust.txt" || FAILED=1
+}
+
+start_provider() {
+    [ -x "$API_TESTER/.venv/bin/uvicorn" ] || { echo "api-tester not found at $API_TESTER (set API_TESTER)"; exit 1; }
+    (cd "$API_TESTER" && BASE_URL=$PROVIDER exec .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port "$PORT" --log-level warning) &
+    PROVIDER_PID=$!
+    trap 'kill $PROVIDER_PID 2>/dev/null' EXIT
+    for _ in $(seq 50); do curl -sf "$PROVIDER/health" > /dev/null && return; sleep 0.2; done
+    echo "parity provider did not start"; exit 1
+}
+
+# <prefix>_base: migrated and seeded; <prefix>_imported: base after a full PHP import of the
+# Xtream playlist (the starting point of the metadata suites)
+make_base() {
+    pg dropdb --if-exists "${PREFIX}_base" 2>/dev/null
+    pg createdb "${PREFIX}_base"
+    (cd "$EDITOR" && DB_DATABASE="${PREFIX}_base" CACHE_STORE=array "$PHP" artisan migrate --force --no-interaction > /dev/null) || exit 1
+    local ids
+    ids=$(php_on "${PREFIX}_base" seed.php "$PROVIDER") || exit 1
+    XTREAM=$(python3 -c "import json,sys;print(json.loads(sys.argv[1])['xtream'])" "$ids")
+    M3U=$(python3 -c "import json,sys;print(json.loads(sys.argv[1])['m3u'])" "$ids")
+    APP_TZ=$(php_on "${PREFIX}_base" options.php timezone)
+    IMPORTED=
+}
+
+imported_db() {
+    if [ -z "$IMPORTED" ]; then
+        copy_db "${PREFIX}_base" "${PREFIX}_imported"
+        php_on "${PREFIX}_imported" import.php "$XTREAM" | tail -1
+        IMPORTED=1
+    fi
+}
+
+on_both() { for db in "${PREFIX}_php" "${PREFIX}_rust"; do php_on "$db" "$@"; done; }
+
+suite_xtream() {
+    echo "### xtream: live, VOD and series categories and streams (series listings included)"
+    copy_db "${PREFIX}_base" "${PREFIX}_php"; copy_db "${PREFIX}_base" "${PREFIX}_rust"
+    local scenario
+    for scenario in base base changed; do
+        echo "== $scenario"
+        on_both scenario.php "$scenario"
+        php_on "${PREFIX}_php" import.php "$XTREAM" --stop-before-complete | tail -1
+        php_on "${PREFIX}_rust" start.php "$XTREAM"
+        php_on "${PREFIX}_rust" options.php xtream "$XTREAM" "$OUT/xtream.json"
+        worker_log "${PREFIX}_rust" playlist:import-xtream --series "$OUT/xtream.json" > "$OUT/xtream-out.txt"
+        tail -1 "$OUT/xtream-out.txt" | cut -c1-200
+        php_on "${PREFIX}_rust" deferred.php "$XTREAM" "$OUT/xtream-out.txt"
+        compare import "$XTREAM" "xtream-$scenario"
+    done
+}
+
+suite_m3u() {
+    echo "### m3u: an m3u_plus playlist (parsing, collision source ids, groups)"
+    copy_db "${PREFIX}_base" "${PREFIX}_php"; copy_db "${PREFIX}_base" "${PREFIX}_rust"
+    local scenario
+    for scenario in base changed base; do
+        echo "== $scenario"
+        on_both scenario.php "$scenario"
+        php_on "${PREFIX}_php" import.php "$M3U" --stop-before-series | tail -1
+        php_on "${PREFIX}_rust" start.php "$M3U"
+        php_on "${PREFIX}_rust" options.php m3u "$M3U" "$OUT/m3u.json"
+        worker "${PREFIX}_rust" playlist:import-m3u "$OUT/m3u.json" | cut -c1-200
+        compare import "$M3U" "m3u-$scenario"
+    done
+}
+
+# The completion after a changed sync: removals, the invalidation thresholds and the sync log
+suite_complete() {
+    echo "### complete: removals, invalidation and the sync log after a changed sync"
+    imported_db
+    local variant
+    for variant in completed canceled; do
+        echo "== $variant"
+        local group_threshold=100000
+        [ "$variant" = canceled ] && group_threshold=1
+        export INVALIDATE_IMPORT=true INVALIDATE_IMPORT_THRESHOLD=100000 INVALIDATE_IMPORT_SERIES_THRESHOLD=100000
+        export INVALIDATE_IMPORT_GROUP_THRESHOLD=$group_threshold
+        copy_db "${PREFIX}_imported" "${PREFIX}_php"
+        php_on "${PREFIX}_php" scenario.php changed
+        php_on "${PREFIX}_php" import.php "$XTREAM" "--stop-before-complete=$OUT/complete.ser" | tail -1
+        copy_db "${PREFIX}_php" "${PREFIX}_rust"
+        php_on "${PREFIX}_php" complete.php "$OUT/complete.ser"
+        php_on "${PREFIX}_rust" options.php complete "$OUT/complete.ser" "$OUT/complete.json"
+        worker_log "${PREFIX}_rust" playlist:import-complete "$OUT/complete.json" > "$OUT/complete-out.txt"
+        tail -1 "$OUT/complete-out.txt" | cut -c1-200
+        php_on "${PREFIX}_rust" completed.php "$OUT/complete.ser" "$OUT/complete-out.txt"
+        compare import "$XTREAM" "complete-$variant"
+        compare sync-logs "$XTREAM" "complete-$variant-logs"
+        unset INVALIDATE_IMPORT INVALIDATE_IMPORT_THRESHOLD INVALIDATE_IMPORT_SERIES_THRESHOLD INVALIDATE_IMPORT_GROUP_THRESHOLD
+    done
+}
+
+suite_vod_metadata() {
+    echo "### vod-metadata: get_vod_info for due movies (base, then failures and a rate limit)"
+    imported_db
+    local scenario offset
+    for scenario in base faulty; do
+        echo "== $scenario"
+        # A different window per scenario; the rate-limited title (stream 100037) is always due
+        offset=0; [ "$scenario" = faulty ] && offset=300
+        copy_db "${PREFIX}_imported" "${PREFIX}_php"; copy_db "${PREFIX}_imported" "${PREFIX}_rust"
+        on_both scenario.php "$scenario" \
+            "update channels set last_metadata_fetch = now() where playlist_id = $XTREAM and is_vod" \
+            "update channels set enabled = true, last_metadata_fetch = null where id in (select id from channels where playlist_id = $XTREAM and is_vod and source_id is not null order by id offset $offset limit 300) or (playlist_id = $XTREAM and is_vod and source_id = '100037')" \
+            "update channels set year = null where playlist_id = $XTREAM and is_vod and id % 2 = 0"
+        php_on "${PREFIX}_php" metadata.php vod "$XTREAM"
+        php_on "${PREFIX}_rust" options.php vod-metadata "$XTREAM" "$OUT/vod.json"
+        worker "${PREFIX}_rust" playlist:fetch-vod-metadata "$OUT/vod.json" > "$OUT/vod-out.txt"
+        php_on "${PREFIX}_rust" metadata.php vod-callback "$XTREAM" "$OUT/vod-out.txt"
+        compare vod-metadata "$XTREAM" "vod-$scenario"
+    done
+}
+
+suite_series_metadata() {
+    echo "### series-metadata: get_series_info (cumulative: base, changed, failures with and without the pipeline's abort)"
+    imported_db
+    copy_db "${PREFIX}_imported" "${PREFIX}_php"; copy_db "${PREFIX}_imported" "${PREFIX}_rust"
+    local step scenario overwrite pipeline count
+    for step in "base 0 1 120" "changed 0 1 60" "changed 1 0 0" "faulty 0 0 150" "faulty 0 1 480"; do
+        read -r scenario overwrite pipeline count <<< "$step"
+        echo "== $scenario overwrite=$overwrite pipeline=$pipeline"
+        on_both scenario.php "$scenario" \
+            "update series set enabled = true, last_metadata_fetch = null where id in (select id from series where playlist_id = $XTREAM and source_series_id is not null order by id limit $count)"
+        php_on "${PREFIX}_php" metadata.php series "$XTREAM" "$overwrite" "$pipeline"
+        php_on "${PREFIX}_rust" options.php series-metadata "$XTREAM" "$OUT/series.json" "$overwrite" "$pipeline"
+        worker "${PREFIX}_rust" playlist:fetch-series-metadata "$OUT/series.json" | cut -c1-200
+        compare series-metadata "$XTREAM" "series-$scenario-$overwrite-$pipeline"
+    done
+}
+
+[ $# -gt 0 ] || set -- all
+[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata
+[ -x "$WORKER" ] || { echo "worker not built: $WORKER (cargo build --release, or set WORKER)"; exit 1; }
+
+FAILED=0
+start_provider
+make_base
+for suite in "$@"; do
+    "suite_${suite//-/_}"
+done
+echo "snapshots in $OUT"
+exit $FAILED
