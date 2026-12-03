@@ -1,3 +1,4 @@
+mod fetch_vod_metadata;
 mod generate_epg_cache;
 mod import_epg_channels;
 mod import_playlist;

@@ -244,6 +244,40 @@ class XtreamService
      * same credentials as the primary, so a 429 on any of them means the
      * whole account is limited, not just that one host.
      */
+    /**
+     * The resolved connection, for the Rust worker's provider requests (`vod_metadata::Xtream`).
+     *
+     * @return array{server: string, username: string, password: string, fallback_urls: array<int, string>, user_agent: string, verify_tls: bool, retry_limit: int}
+     */
+    public function rustConnection(): array
+    {
+        return [
+            'server' => $this->server,
+            'username' => $this->user,
+            'password' => $this->pass,
+            'fallback_urls' => array_values($this->fallbackUrls),
+            'user_agent' => $this->userAgent ?: ($this->playlist !== null ? $this->playlist->user_agent : null) ?: self::DEFAULT_USER_AGENT,
+            'verify_tls' => ! ($this->disableSslVerification ?? ($this->playlist !== null ? $this->playlist->disable_ssl_verification : null) ?? false),
+            'retry_limit' => (int) $this->retryLimit,
+        ];
+    }
+
+    /**
+     * Whether the account is in a rate-limit cooldown (calls would throw XtreamRateLimitedException).
+     */
+    public function isRateLimited(): bool
+    {
+        return $this->activeRateLimitCooldownUntil() !== null;
+    }
+
+    /**
+     * Start the account's cooldown after the Rust worker got a 429, as a PHP call would.
+     */
+    public function startRateLimitCooldown(): void
+    {
+        $this->beginRateLimitCooldown();
+    }
+
     protected function rateLimitCacheKey(): string
     {
         return 'xtream-rate-limit:'.hash('sha256', mb_strtolower(trim($this->user)).'|'.$this->pass);

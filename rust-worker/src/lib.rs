@@ -18,6 +18,7 @@ mod redis_lock;
 pub mod stream_probe;
 pub mod strm_sync;
 pub mod sync_reset;
+pub mod vod_metadata;
 pub mod xmltv;
 
 pub use app::configure;

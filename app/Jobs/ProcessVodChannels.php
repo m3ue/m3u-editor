@@ -5,6 +5,7 @@ namespace App\Jobs;
 use App\Enums\Status;
 use App\Models\Channel;
 use App\Models\Playlist;
+use App\Services\RustWorker;
 use App\Services\XtreamService;
 use App\Traits\ProviderRequestDelay;
 use Filament\Notifications\Notification;
@@ -182,6 +183,17 @@ class ProcessVodChannels implements ShouldQueue
             );
             $chunkIndex++;
         });
+
+        $rustWorker = app(RustWorker::class);
+        if ($this->completionJob === null && $rustWorker->isEnabled()) {
+            $rustWorker->fetchVodMetadata(
+                $playlist,
+                array_map(fn (ProcessVodChannelsChunk $job): array => $job->channelIds, $jobs),
+                ['sync_run_id' => $this->syncRunId],
+            );
+
+            return;
+        }
 
         $completionJob = $this->completionJob;
         $syncRunId = $this->syncRunId;

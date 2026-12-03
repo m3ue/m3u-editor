@@ -340,6 +340,31 @@ class RustWorker
     }
 
     /**
+     * Fetch a playlist's VOD metadata from its Xtream provider, in place of ProcessVodChannels'
+     * batch of ProcessVodChannelsChunk jobs (`playlist.fetch-vod-metadata`).
+     *
+     * @param  array<int, array<int, int>>  $chunks
+     * @param  array<string, mixed>  $context
+     */
+    public function fetchVodMetadata(Playlist $playlist, array $chunks, array $context): string
+    {
+        $xtream = app(XtreamService::class)->init(playlist: $playlist, retryLimit: 5);
+
+        return $this->push('playlist.fetch-vod-metadata', [
+            'options' => [
+                'playlist_id' => $playlist->id,
+                'chunks' => $chunks,
+                'xtream' => $xtream ? $xtream->rustConnection() : null,
+                'rate_limited' => $xtream ? $xtream->isRateLimited() : false,
+                'throttle' => self::providerThrottle(),
+                'batch_concurrency' => (int) config('horizon.defaults.m3u-editor-queue.maxProcesses', 12),
+            ],
+            'timezone' => date_default_timezone_get(),
+            'context' => $context,
+        ]);
+    }
+
+    /**
      * The General Settings' provider request throttling, for the worker's provider requests.
      *
      * @return array{enabled: bool, delay_ms: int, max_concurrent: int}
