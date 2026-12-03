@@ -10,13 +10,17 @@
  *        DB_DATABASE=<copy> php xtream_account.php options <playlist_id> <case> <out.json>
  *        DB_DATABASE=<copy> php xtream_account.php callback <out.json> <worker_output>
  *
- * Cases: stats, profiles, series-selected, series-all. The series cases print the series
+ * Cases: stats, profiles, series-selected, series-all, dns (the playlist's URLs: the provider,
+ * a refused port and a 404 path; the cached results printed, timings and connection error text
+ * left out). The series cases print the series
  * whose episodes they queue.
  */
 
+use App\Jobs\CheckXtreamDnsHealth;
 use App\Jobs\ProcessM3uImportSeriesEpisodes;
 use App\Jobs\RefreshPlaylistProfiles;
 use App\Jobs\RustWorker\PlaylistProfilesRefreshed;
+use App\Jobs\RustWorker\XtreamDnsHealthChecked;
 use App\Jobs\RustWorker\XtreamSeriesSynced;
 use App\Jobs\RustWorker\XtreamStatsFetched;
 use App\Jobs\SyncXtreamSeries;
@@ -26,6 +30,7 @@ use App\Services\RustWorker;
 use App\Services\XtreamService;
 use Illuminate\Contracts\Queue\Job;
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
 require __DIR__.'/bootstrap.php';
@@ -53,6 +58,8 @@ if ($mode === 'setup') {
             'updated_at' => now(),
         ]);
     }
+    // URLs for the health check: one refusing connections, one answering 404
+    $playlist->updateQuietly(['xtream_fallback_urls' => ['http://127.0.0.1:9', rtrim($playlist->xtream_config['url'], '/').'/nope/']]);
     // Series the import will create again: every fifth one of the first category
     DB::statement("delete from series where playlist_id = {$playlist->id} and source_category_id = 2001 and (id % 5 = 0 or source_series_id in (300012, 300024))");
 
@@ -62,6 +69,7 @@ if ($mode === 'setup') {
 $job = function (Playlist $playlist, string $case): object {
     return match ($case) {
         'stats' => new UpdateXtreamStats($playlist),
+        'dns' => new CheckXtreamDnsHealth($playlist->id),
         'profiles' => new RefreshPlaylistProfiles(playlistId: $playlist->id),
         // Existing and removed series of category 2001, one the provider doesn't have, and one
         // that isn't an id at all
@@ -75,6 +83,13 @@ $job = function (Playlist $playlist, string $case): object {
     };
 };
 
+$printHealth = function (int $playlistId): void {
+    foreach (Cache::get("xtream_dns_health:{$playlistId}", []) as $check) {
+        $error = str_starts_with((string) $check['error'], 'HTTP ') ? $check['error'] : ($check['error'] === null ? 'none' : 'connection error');
+        echo 'dns ', $check['url'], ' ', var_export($check['reachable'], true), ' ', var_export($check['is_primary'], true), " {$error}\n";
+    }
+};
+
 $printQueued = function (): void {
     $ids = collect(Bus::dispatched(ProcessM3uImportSeriesEpisodes::class))->map(fn ($queued) => $queued->playlistSeries?->source_series_id)->all();
     echo '  episodes queued for ', count($ids), ' series: ', md5(implode(',', $ids)), "\n";
@@ -86,6 +101,9 @@ if ($mode === 'php') {
     $queued instanceof UpdateXtreamStats ? $queued->handle() : ($queued instanceof SyncXtreamSeries ? $queued->handle(app(XtreamService::class)) : $queued->handle());
     if (str_starts_with($argv[3], 'series')) {
         $printQueued();
+    }
+    if ($argv[3] === 'dns') {
+        $printHealth($playlist->id);
     }
 } elseif ($mode === 'options') {
     $playlist = Playlist::findOrFail((int) $argv[2]);
@@ -106,7 +124,8 @@ if ($mode === 'php') {
 } elseif ($mode === 'callback') {
     $pushed = json_decode(file_get_contents($argv[2]), true);
     $output = file_get_contents($argv[3]);
-    $result = json_decode(substr($output, strpos($output, '{')), true);
+    // The command's last line: an object, or the DNS checks' list
+    $result = json_decode(trim($output), true) ?? json_decode(substr($output, strpos($output, '{')), true);
     $queueJob = Mockery::mock(Job::class);
     $queueJob->shouldReceive('delete');
     $context = $pushed['data']['context'] ?? [];
@@ -114,7 +133,11 @@ if ($mode === 'php') {
         'xtream.stats' => (new XtreamStatsFetched)->handle($queueJob, ['result' => $result, 'context' => $context]),
         'xtream.refresh-profiles' => (new PlaylistProfilesRefreshed)->handle($queueJob, ['result' => $result, 'context' => $context]),
         'xtream.sync-series' => (new XtreamSeriesSynced)->handle($queueJob, ['result' => $result, 'context' => $context]),
+        'xtream.dns-health' => (new XtreamDnsHealthChecked)->handle($queueJob, ['result' => $result, 'context' => ['playlist_id' => $pushed['data']['playlist_id']]]),
     };
+    if ($pushed['job'] === 'xtream.dns-health') {
+        $printHealth($pushed['data']['playlist_id']);
+    }
     if ($pushed['job'] === 'xtream.sync-series') {
         $printQueued();
     }

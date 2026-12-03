@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 
 use crate::redis_lock::RedisLock;
 use crate::vod_metadata::Xtream;
-use crate::xtream_account::{self, ProfileCall, SeriesOptions};
+use crate::xtream_account::{self, DnsHealthOptions, ProfileCall, SeriesOptions};
 use crate::{php_queue, php_time};
 
 /// Queued by the editor's `UpdateXtreamStats` in place of its `userInfo()` call. The editor's
@@ -85,6 +85,32 @@ impl SyncXtreamSeries {
             "default",
             &format!("App\\Jobs\\RustWorker\\XtreamSeriesSynced@{method}"),
             json!({"result": result, "context": self.context}),
+        )
+        .await
+    }
+}
+
+/// Queued by the editor's `CheckXtreamDnsHealth` in place of `XtreamHealthService::checkAllUrls()`.
+/// The editor's `XtreamDnsHealthChecked` caches the results for the status panel. A second run
+/// for the same playlist while one is in flight is dropped, as the unique PHP job is.
+#[derive(Queueable)]
+pub struct CheckXtreamDnsHealth {
+    pub playlist_id: i64,
+    pub options: DnsHealthOptions,
+}
+
+#[job(name = "xtream.dns-health", tries = 1, timeout = 5.minutes())]
+impl CheckXtreamDnsHealth {
+    async fn handle(self) -> laravel::Result<()> {
+        let Some(lock) = RedisLock::acquire(format!("dns-health:{}", self.playlist_id), 300).await? else {
+            return Ok(());
+        };
+        let results = xtream_account::check_all_urls(&self.options).await;
+        lock.release().await?;
+        php_queue::push(
+            "default",
+            "App\\Jobs\\RustWorker\\XtreamDnsHealthChecked@handle",
+            json!({"result": results, "context": {"playlist_id": self.playlist_id}}),
         )
         .await
     }

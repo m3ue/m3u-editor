@@ -238,7 +238,7 @@ pub async fn sync_xtream_series(options: PathBuf, console: &mut Console) -> lara
     Ok(())
 }
 
-/// Run an `xtream.stats` or `xtream.refresh-profiles` job's calls now, without queueing or
+/// Run an `xtream.stats`, `xtream.refresh-profiles` or `xtream.dns-health` job's calls now, without queueing or
 /// callbacks (for local testing). The file holds `{"job": ..., "data": ...}` as the editor
 /// pushes it.
 #[command("xtream:account-calls")]
@@ -254,6 +254,10 @@ pub async fn xtream_account_calls(pushed: PathBuf, console: &mut Console) -> lar
             let profiles = serde_json::from_value(data["profiles"].clone())?;
             let pause = data["pause"].as_bool().unwrap_or(false);
             json!({"profiles": crate::xtream_account::refresh_profiles(profiles, pause).await})
+        }
+        Some("xtream.dns-health") => {
+            let options = serde_json::from_value(data["options"].clone())?;
+            json!(crate::xtream_account::check_all_urls(&options).await)
         }
         other => return Err(laravel::Error::msg(format!("not an account call job: {other:?}"))),
     };

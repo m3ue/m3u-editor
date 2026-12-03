@@ -6,9 +6,11 @@
  * what came back as the PHP jobs do.
  */
 
+use App\Jobs\CheckXtreamDnsHealth;
 use App\Jobs\ProcessM3uImportSeriesEpisodes;
 use App\Jobs\RefreshPlaylistProfiles;
 use App\Jobs\RustWorker\PlaylistProfilesRefreshed;
+use App\Jobs\RustWorker\XtreamDnsHealthChecked;
 use App\Jobs\RustWorker\XtreamSeriesSynced;
 use App\Jobs\RustWorker\XtreamStatsFetched;
 use App\Jobs\SyncXtreamSeries;
@@ -104,4 +106,17 @@ it('hands a category\'s series import to the Rust worker and queues the enabled 
     ]);
 
     Bus::assertDispatched(ProcessM3uImportSeriesEpisodes::class, fn (ProcessM3uImportSeriesEpisodes $job): bool => $job->playlistSeries?->is($series));
+});
+
+it('hands a URL health check to the Rust worker and caches the results', function () {
+    $this->playlist->updateQuietly(['xtream_fallback_urls' => ['http://backup.test/']]);
+    ($this->worker)('xtream.dns-health', fn (array $data): bool => $data['playlist_id'] === $this->playlist->id
+        && $data['options']['urls'] === ['http://provider.test', 'http://backup.test']
+        && $data['options']['primary_url'] === 'http://provider.test');
+    ($this->queued)(new CheckXtreamDnsHealth($this->playlist->id))->handle();
+
+    $results = [['reachable' => true, 'response_time_ms' => 12, 'error' => null, 'url' => 'http://provider.test', 'is_primary' => true]];
+    (new XtreamDnsHealthChecked)->handle(($this->callbackJob)(), ['result' => $results, 'context' => ['playlist_id' => $this->playlist->id]]);
+
+    expect(Cache::get("xtream_dns_health:{$this->playlist->id}"))->toBe($results);
 });

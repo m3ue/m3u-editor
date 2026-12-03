@@ -24,4 +24,4 @@ pub use import_playlist::{
 };
 pub use populate_dvr_programmes::PopulateDvrProgrammes;
 pub use run_playlist_rules::{MergePlaylistChannels, RunChannelEnableRules, RunFindReplaceRules};
-pub use xtream_account::{FetchXtreamStats, RefreshPlaylistProfiles, SyncXtreamSeries};
+pub use xtream_account::{CheckXtreamDnsHealth, FetchXtreamStats, RefreshPlaylistProfiles, SyncXtreamSeries};

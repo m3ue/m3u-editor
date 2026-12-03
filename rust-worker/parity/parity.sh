@@ -241,12 +241,12 @@ suite_xtream_account() {
     echo "### xtream-account: UpdateXtreamStats, RefreshPlaylistProfiles, SyncXtreamSeries"
     imported_db
     local case
-    for case in stats profiles series-selected series-all; do
+    for case in stats profiles series-selected series-all dns; do
         echo "== $case"
         copy_db "${PREFIX}_imported" "${PREFIX}_php"
         php_on "${PREFIX}_php" xtream_account.php setup "$XTREAM"
         copy_db "${PREFIX}_php" "${PREFIX}_rust"
-        php_on "${PREFIX}_php" xtream_account.php php "$XTREAM" "$case" | grep -v "\] local\."
+        php_on "${PREFIX}_php" xtream_account.php php "$XTREAM" "$case" | grep -v "\] local\." | tee "$OUT/account-php-out.txt" | grep -v "^dns "
         php_on "${PREFIX}_rust" xtream_account.php options "$XTREAM" "$case" "$OUT/account.json" | grep -v "\] local\."
         if [ "${case#series}" != "$case" ]; then
             worker_log "${PREFIX}_rust" xtream:sync-series "$OUT/account.json.options" > "$OUT/account-out.txt"
@@ -254,7 +254,13 @@ suite_xtream_account() {
             worker_log "${PREFIX}_rust" xtream:account-calls "$OUT/account.json" > "$OUT/account-out.txt"
         fi
         tail -1 "$OUT/account-out.txt" > "$OUT/account-result.txt"
-        php_on "${PREFIX}_rust" xtream_account.php callback "$OUT/account.json" "$OUT/account-result.txt" | grep -v "\] local\."
+        php_on "${PREFIX}_rust" xtream_account.php callback "$OUT/account.json" "$OUT/account-result.txt" | grep -v "\] local\." | tee "$OUT/account-rust-out.txt" | grep -v "^dns "
+        if [ "$case" = dns ]; then
+            # The checks are cached, not stored: compare what each side cached
+            grep "^dns " "$OUT/account-php-out.txt" > "$OUT/dns-checks-php.txt"
+            grep "^dns " "$OUT/account-rust-out.txt" > "$OUT/dns-checks-rust.txt"
+            python3 -I "$LIB/diff.py" "$OUT/dns-checks-php.txt" "$OUT/dns-checks-rust.txt" || FAILED=1
+        fi
         compare xtream-account "$XTREAM" "xtream-account-$case"
     done
 }

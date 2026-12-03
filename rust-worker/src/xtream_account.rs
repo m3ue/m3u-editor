@@ -3,6 +3,7 @@
 //! - `UpdateXtreamStats`: a playlist's (or alias's) `userInfo()`.
 //! - `RefreshPlaylistProfiles`: each profile's `userInfo()`, 3-5 seconds apart.
 //! - `SyncXtreamSeries`: a category's series added from `get_series_info` (or flagged seen).
+//! - `CheckXtreamDnsHealth`: every URL of a playlist's account timed (`XtreamHealthService`).
 //!
 //! The editor keeps what lives in PHP: the Laravel Cache entries (status cache, rate-limit
 //! cooldowns), model events and the queued follow-ups, applied from each job's callback.
@@ -314,6 +315,76 @@ fn leading_number(value: &str) -> f64 {
         }
     }
     value[..end].parse().unwrap_or(0.0)
+}
+
+/// `XtreamHealthService::checkAllUrls()`'s input: the account and its URLs in order.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DnsHealthOptions {
+    pub urls: Vec<String>,
+    pub primary_url: String,
+    pub username: String,
+    pub password: String,
+    pub user_agent: String,
+    #[serde(default = "default_verify")]
+    pub verify_tls: bool,
+}
+
+fn default_verify() -> bool {
+    true
+}
+
+/// `checkAllUrls()`: each URL's `checkUrl()` in turn, with whether it is the primary.
+pub async fn check_all_urls(options: &DnsHealthOptions) -> Vec<Value> {
+    let mut results = Vec::new();
+    for url in &options.urls {
+        let (reachable, elapsed, error) = check_url(url, options).await;
+        results.push(json!({
+            "reachable": reachable,
+            "response_time_ms": elapsed,
+            "error": error,
+            "url": url,
+            "is_primary": *url == options.primary_url,
+        }));
+    }
+    results
+}
+
+/// `checkUrl()`: `GET {url}/player_api.php?username=..&password=..` (5 second timeout);
+/// reachable on a 200, otherwise the status or the failure as the error.
+async fn check_url(url: &str, options: &DnsHealthOptions) -> (bool, i64, Option<String>) {
+    let started = std::time::Instant::now();
+    let verify = options.verify_tls;
+    let request = laravel::http::client::get(format!(
+        "{}/player_api.php?username={}&password={}",
+        url.trim_end_matches('/'),
+        rfc3986(&options.username),
+        rfc3986(&options.password)
+    ))
+    .user_agent(&options.user_agent)
+    .timeout(laravel::time::ToSpan::seconds(5))
+    .configure_transport(move |transport| transport.tls_danger_accept_invalid_certs(!verify));
+    let response = request.send().await;
+    let elapsed = (started.elapsed().as_secs_f64() * 1000.0).round() as i64;
+    match response {
+        Ok(response) if response.status().as_u16() == 200 => (true, elapsed, None),
+        Ok(response) => (false, elapsed, Some(format!("HTTP {}", response.status().as_u16()))),
+        Err(laravel::http::client::Error::Status(response)) => {
+            (false, elapsed, Some(format!("HTTP {}", response.status().as_u16())))
+        }
+        Err(error) => (false, elapsed, Some(error.to_string())),
+    }
+}
+
+/// Guzzle's query encoding (RFC 3986: spaces as `%20`).
+fn rfc3986(value: &str) -> String {
+    let mut encoded = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => encoded.push(byte as char),
+            other => encoded.push_str(&format!("%{other:02X}")),
+        }
+    }
+    encoded
 }
 
 #[cfg(test)]
