@@ -15,6 +15,7 @@
 use App\Jobs\AddGroupsToCustomPlaylist;
 use App\Jobs\AddItemsToCustomPlaylist;
 use App\Jobs\DetachItemsFromCustomPlaylist;
+use App\Jobs\RunCustomPlaylistProcessing;
 use App\Models\CustomPlaylist;
 use App\Models\Playlist;
 use App\Services\RustWorker;
@@ -52,6 +53,18 @@ $cases = function (Playlist $playlist): array {
         'add-categories' => fn () => new AddGroupsToCustomPlaylist($user, DB::table('categories')->where('playlist_id', $playlist->id)->orderBy('id')->limit(4)->pluck('id')->all(), $custom->id, ['mode' => 'original'], 'series'),
         // Untagged series added by selection
         'add-series-untagged' => fn () => new AddItemsToCustomPlaylist($user, DB::table('series')->where('playlist_id', $playlist->id)->orderBy('id')->offset(200)->limit(30)->pluck('id')->all(), $custom->id, ['mode' => 'select'], 'series'),
+        // Its processing rules: one tag's channels sorted by title (descending), every live
+        // channel sorted by number, then renumbered from 100
+        'processing' => function () use ($custom): RunCustomPlaylistProcessing {
+            $custom->updateQuietly(['processing_config' => [
+                ['enabled' => true, 'action' => 'sort_alpha', 'type' => 'all', 'groups' => ['Parity Favorites'], 'column' => 'title', 'sort' => 'DESC'],
+                ['enabled' => true, 'action' => 'sort_alpha', 'type' => 'live', 'groups' => ['all'], 'column' => 'channel', 'sort' => 'ASC'],
+                ['enabled' => false, 'action' => 'recount', 'type' => 'all', 'start' => 1],
+                ['enabled' => true, 'action' => 'recount', 'type' => 'live', 'groups' => ['all'], 'start' => 100],
+            ]]);
+
+            return new RunCustomPlaylistProcessing($custom->fresh());
+        },
         // Channels and series detached again
         'detach-channels' => fn () => new DetachItemsFromCustomPlaylist($user, $live(1500, 1200), $custom->id),
         'detach-series' => fn () => new DetachItemsFromCustomPlaylist($user, DB::table('series')->where('playlist_id', $playlist->id)->orderBy('id')->limit(20)->pluck('id')->all(), $custom->id, 'series'),
@@ -59,7 +72,7 @@ $cases = function (Playlist $playlist): array {
 };
 
 if ($mode === 'cases') {
-    echo implode(' ', ['add-shared-tag', 'add-original', 'add-categories', 'add-series-untagged', 'detach-channels', 'detach-series']), "\n";
+    echo implode(' ', ['add-shared-tag', 'add-original', 'add-categories', 'add-series-untagged', 'processing', 'detach-channels', 'detach-series']), "\n";
 
     return;
 }

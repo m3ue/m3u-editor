@@ -1,5 +1,6 @@
 mod channel_scrubber;
 mod custom_playlist_items;
+mod custom_playlist_processing;
 mod duplicate;
 mod dynamic_groups;
 mod epg_mapping;
@@ -19,6 +20,7 @@ mod xtream_account;
 
 pub use channel_scrubber::ScrubChannels;
 pub use custom_playlist_items::ProcessCustomPlaylistItems;
+pub use custom_playlist_processing::RunCustomPlaylistProcessing;
 pub use duplicate::DuplicatePlaylist;
 pub use epg_mapping::{BuildEpgMapCandidates, MapEpgChannels};
 pub use find_replace::FindAndReplace;

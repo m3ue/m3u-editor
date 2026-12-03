@@ -5,6 +5,7 @@ namespace App\Jobs;
 use App\Facades\SortFacade;
 use App\Models\CustomPlaylist;
 use App\Models\User;
+use App\Services\RustWorker;
 use Filament\Notifications\Notification;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
@@ -26,6 +27,21 @@ class RunCustomPlaylistProcessing implements ShouldQueue
         $rules = $this->customPlaylist->enabledProcessingRules();
 
         if ($rules->isEmpty()) {
+            return;
+        }
+
+        // The Rust worker runs the rules; App\Jobs\RustWorker\CustomPlaylistProcessed notifies
+        $rustWorker = app(RustWorker::class);
+        if ($rustWorker->canHandOff($this)) {
+            $rustWorker->push('custom-playlist.processing', [
+                'options' => [
+                    'custom_playlist_id' => $this->customPlaylist->id,
+                    'uuid' => $this->customPlaylist->uuid,
+                    'rules' => $rules->all(),
+                ],
+                'context' => ['custom_playlist_id' => $this->customPlaylist->id],
+            ]);
+
             return;
         }
 
@@ -81,7 +97,14 @@ class RunCustomPlaylistProcessing implements ShouldQueue
             return;
         }
 
-        $completedIn = round($start->diffInSeconds(now()), 2);
+        $this->notifyCompleted($sortRulesRun, $renumberRulesRun, round($start->diffInSeconds(now()), 2));
+    }
+
+    /**
+     * The completion notification (also sent by App\Jobs\RustWorker\CustomPlaylistProcessed).
+     */
+    public function notifyCompleted(int $sortRulesRun, int $renumberRulesRun, float $completedIn): void
+    {
         $user = User::find($this->customPlaylist->user_id);
 
         if (! $user) {
@@ -111,7 +134,7 @@ class RunCustomPlaylistProcessing implements ShouldQueue
         $this->notifyFailure();
     }
 
-    private function notifyFailure(): void
+    public function notifyFailure(): void
     {
         $user = User::find($this->customPlaylist->user_id);
 

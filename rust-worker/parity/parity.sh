@@ -308,7 +308,11 @@ suite_custom_playlist() {
         echo "== $case"
         php_on "${PREFIX}_php" custom_playlist.php php "$XTREAM" "$case" | grep -v "\] local\."
         php_on "${PREFIX}_rust" custom_playlist.php options "$XTREAM" "$case" "$OUT/custom-playlist.json" | grep -v "\] local\."
-        worker "${PREFIX}_rust" custom-playlist:items "$OUT/custom-playlist.json" | cut -c1-200
+        if [ "$case" = processing ]; then
+            worker "${PREFIX}_rust" custom-playlist:processing "$OUT/custom-playlist.json" | cut -c1-200
+        else
+            worker "${PREFIX}_rust" custom-playlist:items "$OUT/custom-playlist.json" | cut -c1-200
+        fi
         compare custom-playlist "$XTREAM" "custom-playlist-$case"
     done
 }

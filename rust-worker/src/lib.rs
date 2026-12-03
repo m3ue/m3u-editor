@@ -4,6 +4,7 @@ pub mod channel_scrubber;
 mod config;
 mod console;
 pub mod custom_playlist_items;
+pub mod custom_playlist_processing;
 pub mod custom_playlist_sync;
 pub mod duplicate;
 pub mod dvr_programmes;

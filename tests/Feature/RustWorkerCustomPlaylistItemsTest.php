@@ -9,7 +9,9 @@
 use App\Jobs\AddItemsToCustomPlaylist;
 use App\Jobs\AddItemsToCustomPlaylistChunk;
 use App\Jobs\DetachItemsFromCustomPlaylist;
+use App\Jobs\RunCustomPlaylistProcessing;
 use App\Jobs\RustWorker\CustomPlaylistItemsProcessed;
+use App\Jobs\RustWorker\CustomPlaylistProcessed;
 use App\Models\CustomPlaylist;
 use App\Models\User;
 use App\Services\RustWorker;
@@ -72,4 +74,28 @@ it('notifies with the failed chunk count', function () {
     ]);
 
     Notification::assertSentTo($this->user, DatabaseNotification::class, fn (DatabaseNotification $notification): bool => $notification->data['body'] === '1 of 3 chunks failed to process. Check the logs for details.');
+});
+
+it('hands a custom playlist\'s processing rules to the Rust worker and notifies when they ran', function () {
+    $this->custom->updateQuietly(['processing_config' => [
+        ['enabled' => true, 'action' => 'recount', 'type' => 'live', 'start' => 5],
+        ['enabled' => false, 'action' => 'sort_alpha'],
+    ]]);
+    $worker = Mockery::mock(RustWorker::class)->makePartial();
+    $worker->shouldReceive('isEnabled')->andReturnTrue();
+    $worker->shouldReceive('push')->once()->withArgs(fn (string $name, array $data): bool => $name === 'custom-playlist.processing'
+        && $data['options']['uuid'] === $this->custom->uuid
+        && $data['options']['rules'] === [['enabled' => true, 'action' => 'recount', 'type' => 'live', 'start' => 5]])
+        ->andReturn('id');
+    app()->instance(RustWorker::class, $worker);
+
+    $job = new RunCustomPlaylistProcessing($this->custom->fresh());
+    $job->setJob(Mockery::mock(QueueJob::class));
+    $job->handle();
+
+    $queueJob = Mockery::mock(QueueJob::class);
+    $queueJob->shouldReceive('delete')->once();
+    (new CustomPlaylistProcessed)->handle($queueJob, ['result' => ['sort_rules' => 0, 'renumber_rules' => 1, 'completed_in' => 0.2], 'context' => ['custom_playlist_id' => $this->custom->id]]);
+
+    Notification::assertSentTo($this->user, DatabaseNotification::class, fn (DatabaseNotification $notification): bool => $notification->data['body'] === "Ran 1 renumber rule for \"{$this->custom->name}\" in 0.2s.");
 });

@@ -295,3 +295,14 @@ pub async fn custom_playlist_items(options: PathBuf, console: &mut Console) -> l
     console.success(json!(crate::custom_playlist_items::run(&options).await).to_string());
     Ok(())
 }
+
+/// Run a custom playlist's processing rules now, without queueing (for local testing).
+#[command("custom-playlist:processing")]
+pub async fn custom_playlist_processing(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
+    let options: crate::custom_playlist_processing::Options = serde_json::from_slice(&std::fs::read(options)?)?;
+    match crate::custom_playlist_processing::run(&options).await {
+        Ok(counts) => console.success(json!(counts).to_string()),
+        Err(message) => console.error(message),
+    }
+    Ok(())
+}
