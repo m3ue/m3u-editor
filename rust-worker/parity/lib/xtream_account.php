@@ -10,7 +10,7 @@
  *        DB_DATABASE=<copy> php xtream_account.php options <playlist_id> <case> <out.json>
  *        DB_DATABASE=<copy> php xtream_account.php callback <out.json> <worker_output>
  *
- * Cases: stats, profiles, series-selected, series-all, dns (the playlist's URLs: the provider,
+ * Cases: stats, profiles, series-selected, series-all, series-rate-limited, dns (the playlist's URLs: the provider,
  * a refused port and a 404 path; the cached results printed, timings and connection error text
  * left out). The series cases print the series
  * whose episodes they queue.
@@ -80,6 +80,12 @@ $job = function (Playlist $playlist, string $case): object {
             series: [...DB::table('series')->where('playlist_id', $playlist->id)->where('source_category_id', 2001)->orderBy('id')->limit(6)->pluck('source_series_id')->all(), 300012, 300024, 300036, 999999, 'abc'],
         ),
         'series-all' => new SyncXtreamSeries(playlist: $playlist->id, catId: 2001, catName: 'Shows | Drama', series: [], importAll: true),
+        // The "limited" account answers 429 for series 300024: the batch stops there
+        'series-rate-limited' => (function () use ($playlist): SyncXtreamSeries {
+            $playlist->updateQuietly(['xtream_config' => [...$playlist->xtream_config, 'password' => 'limited']]);
+
+            return new SyncXtreamSeries(playlist: $playlist->id, catId: 2001, catName: 'Shows | Drama', series: [300006, 300012, 300024, 300036, 300048]);
+        })(),
     };
 };
 

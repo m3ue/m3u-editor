@@ -308,7 +308,7 @@ suite_xtream_account() {
     echo "### xtream-account: UpdateXtreamStats, RefreshPlaylistProfiles, SyncXtreamSeries"
     imported_db
     local case
-    for case in stats profiles series-selected series-all dns; do
+    for case in stats profiles series-selected series-all series-rate-limited dns; do
         echo "== $case"
         copy_db "${PREFIX}_imported" "${PREFIX}_php"
         php_setup "xtream-account-$case" xtream_account.php setup "$XTREAM"
