@@ -8,7 +8,7 @@
 
 use std::time::Instant;
 
-use laravel::db::sqlx::{self, PgPool, Row};
+use laravel::db::sqlx::{self, PgPool};
 use laravel::model::update;
 use laravel::stream::TryStreamExt;
 use laravel::time::Timestamp;
@@ -16,7 +16,7 @@ use laravel::time::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::models::Channel;
+use crate::models::{Category, Channel, Group, Series};
 use crate::php;
 use crate::php_time;
 use crate::playlist_import::sql;
@@ -200,7 +200,7 @@ pub async fn find_replace(
             }
             _ => Ok(0),
         };
-        result.map_err(|error| error.to_string())?;
+        result?;
     }
 
     counts.completed_in = (started.elapsed().as_secs_f64() * 100.0).round() / 100.0;
@@ -211,7 +211,8 @@ fn now(timezone: &TimeZone) -> String {
     wall_clock(Timestamp::now(), timezone)
 }
 
-/// `ChannelFindAndReplace` for one playlist's live or VOD channels.
+/// `ChannelFindAndReplace` for one playlist's live or VOD channels: read through the Channel
+/// model 1000 at a time by id, as `Channel::query()->chunkById(1000)` does.
 async fn channels(
     pool: &PgPool,
     playlist_id: i64,
@@ -220,54 +221,53 @@ async fn channels(
     column: &str,
     replacer: &Replacer,
     timezone: &TimeZone,
-) -> Result<u64, sqlx::Error> {
+) -> Result<u64, String> {
     // `logo` edits the user's override of the provider's `logo_internal`; the `info` keys edit
     // the JSON in place; everything else edits its `_custom` override
     let json_key = column.strip_prefix("info->");
-    let (provider_column, custom_column) = match (column, json_key) {
-        ("logo", _) => ("logo_internal".to_string(), "logo".to_string()),
-        (_, Some(_)) => (column.to_string(), column.to_string()),
-        _ => (column.to_string(), format!("{column}_custom")),
-    };
-    let select = match json_key {
-        Some(key) => format!(
-            "\"info\"->>'{}' as \"value\", null::text as \"custom\"",
-            key.replace('\'', "''")
-        ),
-        None => format!("\"{provider_column}\"::text as \"value\", \"{custom_column}\"::text as \"custom\""),
+    let custom_column = match (column, json_key) {
+        ("logo", _) => "logo".to_string(),
+        (_, Some(_)) => column.to_string(),
+        _ => format!("{column}_custom"),
     };
 
     let mut updated = 0;
-    let mut last_id = 0_i64;
-    loop {
-        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "select \"id\", {select} from \"channels\" where \"user_id\" = $1 and \"playlist_id\" = $2 and \"is_vod\" = $3 \
-             and \"id\" > $4 order by \"id\" asc limit {CHUNK}"
-        )))
-        .bind(user_id)
-        .bind(playlist_id)
-        .bind(is_vod)
-        .bind(last_id)
-        .fetch_all(pool)
-        .await?;
-        let Some(last) = rows.last() else { break };
-        last_id = last.get("id");
-        let fetched = rows.len() as i64;
-
+    let mut pages = Channel::query()
+        .filter(
+            Channel::user_id.eq(user_id)
+                & Channel::playlist_id.eq(playlist_id)
+                & Channel::is_vod.eq(is_vod)
+                & Channel::is_aio_failover_clone.eq(false),
+        )
+        .chunk_by_id(CHUNK as u64);
+    while let Some(channels) = pages.try_next().await.map_err(|error| error.to_string())? {
         let mut ids = Vec::new();
         let mut values = Vec::new();
-        for row in rows {
-            let custom: Option<String> = row.get("custom");
-            let provider: Option<String> = row.get("value");
-            let Some(value) = custom.or(provider).filter(|value| !php::falsy(value)) else {
+        for channel in channels {
+            let value = match json_key {
+                // `$channel->info['description' or 'genre']`
+                Some(key) => {
+                    let key = if key == "description" { "description" } else { "genre" };
+                    channel
+                        .info
+                        .as_ref()
+                        .and_then(|info| info.get(key))
+                        .filter(|value| !value.is_null())
+                        .map(php::to_string)
+                }
+                None => {
+                    let (provider, custom) = channel_columns(&channel, column);
+                    custom.or(provider)
+                }
+            };
+            let Some(value) = value.filter(|value| !php::falsy(value)) else {
                 continue;
             };
             if let Some(replaced) = replacer.apply(&value) {
-                ids.push(row.get::<i64, _>("id"));
+                ids.push(channel.id);
                 values.push(replaced);
             }
         }
-
         if !ids.is_empty() {
             let set = match json_key {
                 Some(key) => format!(
@@ -276,27 +276,49 @@ async fn channels(
                 ),
                 None => format!("\"{custom_column}\" = \"updates\".\"value\""),
             };
-            updated += sqlx::query(sqlx::AssertSqlSafe(format!(
-                "update \"channels\" set {set}, \"updated_at\" = $3::timestamp \
-                 from unnest($1::bigint[], $2::text[]) as \"updates\"(\"id\", \"value\") where \"channels\".\"id\" = \"updates\".\"id\""
-            )))
-            .bind(&ids)
-            .bind(&values)
-            .bind(now(timezone))
-            .execute(pool)
-            .await?
-            .rows_affected();
-        }
-
-        if fetched < CHUNK {
-            break;
+            updated += batch_update(pool, "channels", &set, &ids, &values, timezone)
+                .await
+                .map_err(|error| error.to_string())?;
         }
     }
     Ok(updated)
 }
 
+/// A channel's provider value and its `_custom` override for a rule column.
+fn channel_columns(channel: &Channel, column: &str) -> (Option<String>, Option<String>) {
+    match column {
+        "title" => (channel.title.clone(), channel.title_custom.clone()),
+        "name" => (channel.name.clone(), channel.name_custom.clone()),
+        "logo" => (channel.logo_internal.clone(), channel.logo.clone()),
+        _ => (None, None),
+    }
+}
+
+/// `performBatchUpdate()`: one `UPDATE … SET column = CASE id …` per chunk, which PHP runs with
+/// `DB::statement()`; here the ids and values are bound instead of quoted into the SQL.
+async fn batch_update(
+    pool: &PgPool,
+    table: &str,
+    set: &str,
+    ids: &[i64],
+    values: &[String],
+    timezone: &TimeZone,
+) -> Result<u64, sqlx::Error> {
+    Ok(sqlx::query(sqlx::AssertSqlSafe(format!(
+        "update \"{table}\" set {set}, \"updated_at\" = $3::timestamp \
+         from unnest($1::bigint[], $2::text[]) as \"updates\"(\"id\", \"value\") where \"{table}\".\"id\" = \"updates\".\"id\""
+    )))
+    .bind(ids)
+    .bind(values)
+    .bind(now(timezone))
+    .execute(pool)
+    .await?
+    .rows_affected())
+}
+
 /// `SeriesFindAndReplace`, `GroupFindAndReplace` and `CategoryFindAndReplace`: the column
-/// edited in place. Group and category names are never blanked; a series value may be.
+/// edited in place, read through each model 1000 at a time by id. Group and category names are
+/// never blanked; a series value may be.
 #[allow(clippy::too_many_arguments)]
 async fn names(
     pool: &PgPool,
@@ -308,61 +330,69 @@ async fn names(
     replacer: &Replacer,
     allow_empty: bool,
     timezone: &TimeZone,
-) -> Result<u64, sqlx::Error> {
-    let mut conditions = String::new();
-    if let Some(group_type) = group_type {
-        conditions.push_str(&format!(" and \"type\" = '{group_type}'"));
-    }
-    if table == "groups" {
-        conditions.push_str(" and \"groups\".\"deleted_at\" is null");
+) -> Result<u64, String> {
+    let error = |error: laravel::Error| error.to_string();
+    // (id, value) pages, as each model reads them
+    let mut rows: Vec<Vec<(i64, Option<String>)>> = Vec::new();
+    match table {
+        "series" => {
+            let mut pages = Series::query()
+                .filter(Series::user_id.eq(user_id) & Series::playlist_id.eq(playlist_id))
+                .chunk_by_id(CHUNK as u64);
+            while let Some(page) = pages.try_next().await.map_err(error)? {
+                rows.push(
+                    page.into_iter()
+                        .map(|series| {
+                            let value = match column {
+                                "genre" => series.genre,
+                                "plot" => series.plot,
+                                _ => series.name,
+                            };
+                            (series.id, value)
+                        })
+                        .collect(),
+                );
+            }
+        }
+        "groups" => {
+            let mut pages = Group::query()
+                .filter(Group::user_id.eq(user_id) & Group::playlist_id.eq(playlist_id) & Group::deleted_at.is_null())
+                .filter(Group::kind.eq(group_type.unwrap_or("live")))
+                .chunk_by_id(CHUNK as u64);
+            while let Some(page) = pages.try_next().await.map_err(error)? {
+                rows.push(page.into_iter().map(|group| (group.id, group.name)).collect());
+            }
+        }
+        _ => {
+            let mut pages = Category::query()
+                .filter(Category::user_id.eq(user_id) & Category::playlist_id.eq(playlist_id))
+                .chunk_by_id(CHUNK as u64);
+            while let Some(page) = pages.try_next().await.map_err(error)? {
+                rows.push(page.into_iter().map(|category| (category.id, category.name)).collect());
+            }
+        }
     }
 
     let mut updated = 0;
-    let mut last_id = 0_i64;
-    loop {
-        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "select \"id\", \"{column}\"::text as \"value\" from \"{table}\" where \"user_id\" = $1 and \"playlist_id\" = $2{conditions} \
-             and \"id\" > $3 order by \"id\" asc limit {CHUNK}"
-        )))
-        .bind(user_id)
-        .bind(playlist_id)
-        .bind(last_id)
-        .fetch_all(pool)
-        .await?;
-        let Some(last) = rows.last() else { break };
-        last_id = last.get("id");
-        let fetched = rows.len() as i64;
-
+    for page in rows {
         let mut ids = Vec::new();
         let mut values = Vec::new();
-        for row in rows {
-            let value: Option<String> = row.get("value");
+        for (id, value) in page {
             let Some(value) = value.filter(|value| !php::falsy(value)) else {
                 continue;
             };
             if let Some(replaced) = replacer.apply(&value)
                 && (allow_empty || !replaced.is_empty())
             {
-                ids.push(row.get::<i64, _>("id"));
+                ids.push(id);
                 values.push(replaced);
             }
         }
-
         if !ids.is_empty() {
-            updated += sqlx::query(sqlx::AssertSqlSafe(format!(
-                "update \"{table}\" set \"{column}\" = \"updates\".\"value\", \"updated_at\" = $3::timestamp \
-                 from unnest($1::bigint[], $2::text[]) as \"updates\"(\"id\", \"value\") where \"{table}\".\"id\" = \"updates\".\"id\""
-            )))
-            .bind(&ids)
-            .bind(&values)
-            .bind(now(timezone))
-            .execute(pool)
-            .await?
-            .rows_affected();
-        }
-
-        if fetched < CHUNK {
-            break;
+            let set = format!("\"{column}\" = \"updates\".\"value\"");
+            updated += batch_update(pool, table, &set, &ids, &values, timezone)
+                .await
+                .map_err(|error| error.to_string())?;
         }
     }
     Ok(updated)
@@ -546,9 +576,9 @@ pub async fn sort_alpha(playlist_id: i64, rules: &[SortRule], timezone: &TimeZon
                         "Column 'rating' is not supported for target 'live_groups' (no rating source on live channels).".into(),
                     );
                 }
-                for group in group_ids(&pool, playlist_id, "live", all, &selected)
+                for group in group_ids(playlist_id, "live", all, &selected)
                     .await
-                    .map_err(database)?
+                    .map_err(|error| error.to_string())?
                 {
                     sort_group_channels(&pool, group, direction, column).await?;
                 }
@@ -562,9 +592,9 @@ pub async fn sort_alpha(playlist_id: i64, rules: &[SortRule], timezone: &TimeZon
                             .map_err(database)?;
                     }
                     "release_date" | "rating" => {
-                        for group in group_ids(&pool, playlist_id, "vod", false, &selected)
+                        for group in group_ids(playlist_id, "vod", false, &selected)
                             .await
-                            .map_err(database)?
+                            .map_err(|error| error.to_string())?
                         {
                             sort_channels_by(&pool, column, ChannelScope::Group, group, direction)
                                 .await
@@ -572,9 +602,9 @@ pub async fn sort_alpha(playlist_id: i64, rules: &[SortRule], timezone: &TimeZon
                         }
                     }
                     _ => {
-                        for group in group_ids(&pool, playlist_id, "vod", all, &selected)
+                        for group in group_ids(playlist_id, "vod", all, &selected)
                             .await
-                            .map_err(database)?
+                            .map_err(|error| error.to_string())?
                         {
                             sort_group_channels(&pool, group, direction, column).await?;
                         }
@@ -589,15 +619,16 @@ pub async fn sort_alpha(playlist_id: i64, rules: &[SortRule], timezone: &TimeZon
                             .await
                             .map_err(database)?;
                     } else {
-                        let categories: Vec<i64> = sqlx::query_scalar(
-                            "select \"id\" from \"categories\" where \"categories\".\"playlist_id\" = $1 \
-                             and \"categories\".\"playlist_id\" is not null and \"name_internal\" = any($2) order by \"id\" asc",
-                        )
-                        .bind(playlist_id)
-                        .bind(&selected)
-                        .fetch_all(&pool)
-                        .await
-                        .map_err(database)?;
+                        // `$playlist->categories()->whereIn('name_internal', …)->each()`
+                        let categories = Category::query()
+                            .filter(
+                                Category::playlist_id.eq(playlist_id)
+                                    & Category::name_internal.is_in(selected.iter().cloned()),
+                            )
+                            .order_by(Category::id)
+                            .pluck(Category::id)
+                            .await
+                            .map_err(|error| error.to_string())?;
                         for category in categories {
                             sort_series_by(&pool, column, "category_id", category, direction, timezone)
                                 .await
@@ -618,22 +649,17 @@ pub async fn sort_alpha(playlist_id: i64, rules: &[SortRule], timezone: &TimeZon
 /// The playlist's live or VOD groups (`liveGroups()`/`vodGroups()`, optionally limited to the
 /// selected provider names), in the id order `each()` walks them.
 async fn group_ids(
-    pool: &PgPool,
     playlist_id: i64,
     group_type: &str,
     all: bool,
     selected: &[String],
-) -> Result<Vec<i64>, sqlx::Error> {
-    let names = if all { "" } else { " and \"name_internal\" = any($3)" };
-    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "select \"id\" from \"groups\" where \"groups\".\"playlist_id\" = $1 and \"groups\".\"playlist_id\" is not null \
-         and \"type\" = $2{names} and \"groups\".\"deleted_at\" is null order by \"id\" asc"
-    )))
-    .bind(playlist_id)
-    .bind(group_type)
-    .bind(selected)
-    .fetch_all(pool)
-    .await
+) -> Result<Vec<i64>, laravel::Error> {
+    let mut query = Group::query()
+        .filter(Group::playlist_id.eq(playlist_id) & Group::kind.eq(group_type) & Group::deleted_at.is_null());
+    if !all {
+        query = query.filter(Group::name_internal.is_in(selected.iter().cloned()));
+    }
+    query.order_by(Group::id).pluck(Group::id).await
 }
 
 /// `SortService::bulkSortGroupChannels()`: natural sort by title, name, stream id or number.
