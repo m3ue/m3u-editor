@@ -25,6 +25,10 @@ use crate::playlist_import::xtream::set_progress;
 use crate::vod_metadata::{RateLimited, Session, Xtream, blank, preserve_on_provider_refresh};
 
 const BATCH_SIZE: usize = 100;
+
+fn default_true() -> bool {
+    true
+}
 const JOBS_PER_CHAIN: usize = 10;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -40,6 +44,12 @@ pub struct Options {
     pub rate_limited: bool,
     #[serde(default)]
     pub preserve_series_metadata: bool,
+    /// `$overwrite_existing`: every series is fetched (`needsMetadataRefresh(true)`), fresh or not.
+    #[serde(default)]
+    pub overwrite_existing: bool,
+    /// A pipeline sync run aborts on the first failed series; outside it the batch moves on.
+    #[serde(default = "default_true")]
+    pub abort_on_failure: bool,
     #[serde(default)]
     pub throttle: Throttle,
 }
@@ -94,7 +104,7 @@ pub async fn sync(options: &Options, timezone: &TimeZone) -> laravel::Result<Out
                 .await?;
             for row in rows {
                 // fetchMetadataForSeries(): custom and fresh series are skipped up front
-                if row.is_custom.unwrap_or(false) || is_fresh(&row).await? {
+                if row.is_custom.unwrap_or(false) || (!options.overwrite_existing && is_fresh(&row).await?) {
                     outcome.processed += 1;
                     continue;
                 }
@@ -117,6 +127,8 @@ pub async fn sync(options: &Options, timezone: &TimeZone) -> laravel::Result<Out
                 };
                 match result {
                     Ok(()) => outcome.processed += 1,
+                    // `fetchMetadataForSeries()` only throws in a pipeline sync run
+                    Err(Stop::Failed) if !options.abort_on_failure => outcome.processed += 1,
                     Err(Stop::Failed) => {
                         outcome.failed_series = Some(FailedSeries {
                             id: series.id,
@@ -162,12 +174,14 @@ fn eligible_series(options: &Options) -> db::Builder<Series> {
         .filter(owner)
         .filter(Series::enabled.eq(true) | db::exists(failover))
         .filter(Series::playlist_id.eq(options.playlist_id))
-        .filter(
-            Series::last_metadata_fetch.is_null()
-                | Series::last_modified.is_null()
-                | col("last_metadata_fetch").lt(col("last_modified"))
-                | !db::exists(series_episodes()),
-        )
+        .when(!options.overwrite_existing, |query| {
+            query.filter(
+                Series::last_metadata_fetch.is_null()
+                    | Series::last_modified.is_null()
+                    | col("last_metadata_fetch").lt(col("last_modified"))
+                    | !db::exists(series_episodes()),
+            )
+        })
 }
 
 /// `$series->episodes()`, as a subquery correlated to the outer `series` row.

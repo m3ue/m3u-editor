@@ -164,7 +164,11 @@ async fn write_channel_stats(channel_id: i64, stats: Option<Value>, timezone: &T
 /// The settings `ProbeChannelStreams` reads from its constructor and the playlist.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LiveOptions {
+    /// 0 when the probe names its channels instead.
     pub playlist_id: i64,
+    /// `$channelIds`: probe exactly these channels (only `notAioManaged()` applies).
+    #[serde(default)]
+    pub channel_ids: Option<Vec<i64>>,
     #[serde(default = "default_true")]
     pub only_unprobed: bool,
     #[serde(default)]
@@ -210,6 +214,16 @@ pub struct ProbeRun {
 /// items are probed in the table's physical order, which decides which items a tripped
 /// circuit breaker leaves for the next run.
 pub async fn live_channel_ids(options: &LiveOptions) -> laravel::Result<Vec<i64>> {
+    if let Some(ids) = options.channel_ids.as_ref().filter(|ids| !ids.is_empty()) {
+        return Channel::query()
+            .filter(
+                Channel::aio_integration_id.is_null()
+                    & Channel::id.is_in(ids.iter().copied())
+                    & Channel::is_aio_failover_clone.eq(false),
+            )
+            .pluck(Channel::id)
+            .await;
+    }
     let mut query = Channel::query().filter(
         Channel::aio_integration_id.is_null()
             & Channel::playlist_id.eq(options.playlist_id)

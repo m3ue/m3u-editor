@@ -173,15 +173,21 @@ class ProcessM3uImportSeriesEpisodes implements ShouldQueue
         $jobsPerChain = CheckSeriesImportProgress::JOBS_PER_CHAIN;
         $totalChains = (int) ceil($totalBatches / $jobsPerChain);
 
-        // The sync pipeline's phase runs on the Rust worker when it's enabled
+        // A playlist's series run on the Rust worker when it's enabled: the sync pipeline's
+        // phase, or a run queued on its own (which, like the batch chain, finishes after
+        // handle() returns)
         $rustWorker = app(RustWorker::class);
-        if ($this->syncRunId !== null && $this->playlist_id !== null && $rustWorker->isEnabled()) {
+        $handOff = $this->syncRunId !== null ? $rustWorker->isEnabled() : $rustWorker->canHandOff($this);
+        if ($this->playlist_id !== null && ! $this->all_playlists && $handOff) {
             $playlist = Playlist::findOrFail($this->playlist_id);
             $rustWorker->fetchSeriesMetadata($playlist, [
                 'playlist_id' => $playlist->id,
                 'user_id' => $this->user_id,
                 'total' => $totalCount,
                 'preserve_series_metadata' => ! $this->overwrite_existing && (bool) $playlist->preserve_series_metadata,
+                'overwrite_existing' => $this->overwrite_existing,
+                // fetchMetadataForSeries() only throws (aborting the run) in a pipeline sync run
+                'abort_on_failure' => $this->syncRunId !== null,
             ], [
                 'sync_run_id' => $this->syncRunId,
                 'total' => $totalCount,

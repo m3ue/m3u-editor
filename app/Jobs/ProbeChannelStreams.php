@@ -81,6 +81,19 @@ class ProbeChannelStreams implements ShouldQueue
             return;
         }
 
+        // Queued outside the sync pipeline: the Rust worker probes, and its StreamProbeProgress
+        // notifies and runs ProbeChannelStreamsComplete. Like the chunk chain this job queues,
+        // the probe runs after handle() returns, so the rest of a chain isn't held back.
+        $rustWorker = app(RustWorker::class);
+        if ($rustWorker->canHandOff($this)) {
+            $rustWorker->probeLiveStreams($this->playlistId ? Playlist::find($this->playlistId) : null, $this, [
+                'sync_run_id' => $this->syncRunId,
+                'channel_ids' => $this->channelIds ?: null,
+            ]);
+
+            return;
+        }
+
         $channelIds = $query->pluck('id')->toArray();
         $total = count($channelIds);
 
@@ -133,10 +146,11 @@ class ProbeChannelStreams implements ShouldQueue
      *
      * @return array<string, mixed>
      */
-    public function rustOptions(Playlist $playlist): array
+    public function rustOptions(?Playlist $playlist): array
     {
         return [
-            'playlist_id' => $playlist->id,
+            'playlist_id' => $playlist->id ?? 0,
+            'channel_ids' => $this->channelIds ?: null,
             'only_unprobed' => $this->onlyUnprobed,
             'include_disabled' => $this->includeDisabled,
             'probe_timeout' => (int) ($playlist->probe_timeout ?? 15),

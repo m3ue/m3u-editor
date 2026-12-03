@@ -20,7 +20,7 @@ use RuntimeException;
 class SeriesMetadataFetched
 {
     /**
-     * @param  array{playlist_id: int, stage: string, result: array<string, mixed>, context: array{sync_run_id: int, total: int, notify: bool, overwrite_existing: bool, sync_stream_files: bool|null, started_at: float}}  $data
+     * @param  array{playlist_id: int, stage: string, result: array<string, mixed>, context: array{sync_run_id: ?int, total: int, notify: bool, overwrite_existing: bool, sync_stream_files: bool|null, started_at: float}}  $data
      */
     public function handle(Job $job, array $data): void
     {
@@ -32,7 +32,7 @@ class SeriesMetadataFetched
             playlist_id: $data['playlist_id'],
             overwrite_existing: (bool) $context['overwrite_existing'],
             user_id: $playlist?->user_id,
-            syncRunId: (int) $context['sync_run_id'],
+            syncRunId: $context['sync_run_id'] ?? null,
         );
 
         if ($playlist !== null && $data['stage'] === 'completed') {
@@ -66,7 +66,7 @@ class SeriesMetadataFetched
                 user_id: $playlist?->user_id,
                 sync_stream_files: $context['sync_stream_files'],
                 startedAt: (float) $context['started_at'],
-                syncRunId: (int) $context['sync_run_id'],
+                syncRunId: $context['sync_run_id'] ?? null,
             ))->handle(app(GeneralSettings::class));
         }
 

@@ -146,7 +146,11 @@ class CheckVodStrmProgress implements ShouldQueue
         Bus::chain($jobs)->dispatch();
     }
 
-    private function dispatchVodProbe(): void
+    /**
+     * The legacy (non-pipeline) path's VOD probe after a sync, also run by
+     * App\Jobs\RustWorker\StrmFilesSynced for the Rust worker's syncs.
+     */
+    public function dispatchVodProbe(): void
     {
         if ($this->playlist_id) {
             $playlist = Playlist::find($this->playlist_id);

@@ -5,6 +5,7 @@ namespace App\Jobs;
 use App\Enums\SyncRunPhase;
 use App\Models\Playlist;
 use App\Services\MediaSourceMatchService;
+use App\Services\RustWorker;
 use App\Services\SyncPipelineService;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -86,6 +87,16 @@ class MatchMediaServerSources implements ShouldBeUnique, ShouldQueue
      */
     public function handle(): void
     {
+        // An ad-hoc rebuild runs on the Rust worker when it's enabled (the pipeline's phase
+        // queues the worker directly); its MediaSourcesMatched queues the STRM refresh
+        $rustWorker = app(RustWorker::class);
+        $playlist = $this->syncRunId === null ? Playlist::find($this->playlistId) : null;
+        if ($playlist !== null && $rustWorker->canHandOff($this)) {
+            $rustWorker->matchMediaSources($playlist, ['sync_run_id' => null]);
+
+            return;
+        }
+
         try {
             $this->rebuild();
         } catch (Throwable $e) {

@@ -153,7 +153,11 @@ class CheckSeriesStrmProgress implements ShouldQueue
         Bus::chain($jobs)->dispatch();
     }
 
-    private function dispatchSeriesProbe(): void
+    /**
+     * The legacy (non-pipeline) path's series probe after a sync, also run by
+     * App\Jobs\RustWorker\StrmFilesSynced for the Rust worker's syncs.
+     */
+    public function dispatchSeriesProbe(): void
     {
         if ($this->playlist_id) {
             $playlist = Playlist::find($this->playlist_id);

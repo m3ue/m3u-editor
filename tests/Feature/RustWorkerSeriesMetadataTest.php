@@ -81,8 +81,8 @@ it('hands the series batches of a sync run to the Rust worker', function () {
     Bus::assertNotDispatched(ProcessM3uImportSeriesEpisodes::class);
 });
 
-it('keeps the PHP batches outside the sync pipeline', function () {
-    $this->mock(RustWorker::class, fn ($mock) => $mock->shouldReceive('isEnabled')->andReturnTrue());
+it('keeps the PHP batches of a run handled inline, outside the sync pipeline', function () {
+    $this->partialMock(RustWorker::class, fn ($mock) => $mock->shouldReceive('isEnabled')->andReturnTrue());
 
     (new ProcessM3uImportSeriesEpisodes(playlist_id: $this->playlist->id, user_id: $this->user->id))
         ->handle(app(GeneralSettings::class));

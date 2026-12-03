@@ -1,7 +1,9 @@
-use laravel::queue::{Queueable, job};
+use laravel::queue::{Attempt, Queueable, job};
+use laravel::time::ToSpan;
 use serde_json::{Value, json};
 
 use crate::playlist_rules::{self, EnableRule, FindReplaceRule, SortRule};
+use crate::redis_lock::RedisLock;
 use crate::{php_queue, php_time};
 
 /// Queued by the editor's sync pipeline for its Find & Replace / Sort phase, in place of
@@ -276,11 +278,18 @@ pub struct MatchPlaylistMediaSources {
     pub context: Value,
 }
 
-#[job(name = "playlist.media-source-match", tries = 1, timeout = 15.minutes())]
+#[job(name = "playlist.media-source-match", timeout = 15.minutes(), retry_for = 30.minutes(), max_errors = 1)]
 impl MatchPlaylistMediaSources {
-    async fn handle(self) -> laravel::Result<()> {
+    async fn handle(self, attempt: &Attempt) -> laravel::Result<()> {
+        // One rebuild per playlist (`WithoutOverlapping`): a colliding run waits its turn
+        let Some(lock) = RedisLock::acquire(format!("media-source-match:{}", self.playlist_id), 15 * 60).await? else {
+            attempt.release(15.seconds());
+            return Ok(());
+        };
         let timezone = php_time::timezone(self.timezone.as_deref());
-        let result = match crate::media_source_match::rebuild_for_playlist(self.playlist_id, &timezone).await {
+        let rebuilt = crate::media_source_match::rebuild_for_playlist(self.playlist_id, &timezone).await;
+        lock.release().await?;
+        let result = match rebuilt {
             Ok(rebuilt) => json!({"rebuilt": rebuilt}),
             Err(error) => {
                 tracing::error!(playlist_id = self.playlist_id, %error, "MatchMediaServerSources: unhandled error");

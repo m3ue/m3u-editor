@@ -322,7 +322,7 @@ class RustWorker
      *
      * @param  array<string, mixed>  $context
      */
-    public function probeLiveStreams(Playlist $playlist, ProbeChannelStreams $probe, array $context): string
+    public function probeLiveStreams(?Playlist $playlist, ProbeChannelStreams $probe, array $context): string
     {
         return $this->push('playlist.probe-live-streams', [
             'options' => $probe->rustOptions($playlist),

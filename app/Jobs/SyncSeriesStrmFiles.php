@@ -12,6 +12,7 @@ use App\Models\StrmFileMapping;
 use App\Models\User;
 use App\Services\NfoService;
 use App\Services\PlaylistService;
+use App\Services\RustWorker;
 use App\Services\SerieFileNameService;
 use App\Services\SyncPipelineService;
 use App\Settings\GeneralSettings;
@@ -96,6 +97,15 @@ class SyncSeriesStrmFiles implements ShouldQueue
             } elseif ($this->batchOffset !== null) {
                 // Batch processing mode
                 $this->processBatch($settings);
+            } elseif ($this->playlist_id !== null && $this->user_id !== null && ! $this->all_playlists && empty($this->series_ids) && app(RustWorker::class)->canHandOff($this)) {
+                // Initial dispatch of a whole playlist outside the sync pipeline: the Rust worker
+                // syncs, and its StrmFilesSynced runs this job's cleanup. Like the batch chain
+                // this job queues, the sync runs after handle() returns.
+                app(RustWorker::class)->syncSeriesStrmFiles($this, [
+                    'sync_run_id' => $this->syncRunId,
+                    'completion_phase' => $this->completionPhase?->value,
+                    'notify' => $this->notify,
+                ]);
             } else {
                 // Initial dispatch - calculate and dispatch batches
                 $this->dispatchBatches($settings);

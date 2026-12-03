@@ -11,6 +11,7 @@ use App\Models\StrmFileMapping;
 use App\Models\User;
 use App\Services\NfoService;
 use App\Services\PlaylistService;
+use App\Services\RustWorker;
 use App\Services\SyncPipelineService;
 use App\Services\VodFileNameService;
 use App\Settings\GeneralSettings;
@@ -115,6 +116,20 @@ class SyncVodStrmFiles implements ShouldQueue
             // Batch processing mode
             if ($this->batchOffset !== null) {
                 $this->processBatch($settings, $globalStreamFileSetting);
+
+                return;
+            }
+
+            // Initial dispatch of a whole playlist outside the sync pipeline: the Rust worker
+            // syncs, and its StrmFilesSynced runs this job's cleanup. Like the batch chain this
+            // job queues, the sync runs after handle() returns.
+            $rustWorker = app(RustWorker::class);
+            if ($this->resolvePlaylistId() !== null && ! $this->all_playlists && empty($this->channel_ids) && $rustWorker->canHandOff($this)) {
+                $rustWorker->syncVodStrmFiles($this, [
+                    'sync_run_id' => $this->syncRunId,
+                    'completion_phase' => $this->completionPhase?->value,
+                    'notify' => $this->notify,
+                ]);
 
                 return;
             }

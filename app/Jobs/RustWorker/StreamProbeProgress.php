@@ -21,7 +21,7 @@ use Illuminate\Contracts\Queue\Job;
 class StreamProbeProgress
 {
     /**
-     * @param  array{playlist_id: int, kind: string, stage: string, result: array<string, mixed>, context: array{sync_run_id?: int}}  $data
+     * @param  array{playlist_id: int, kind: string, stage: string, result: array<string, mixed>, context: array{sync_run_id?: ?int, channel_ids?: ?array<int>}}  $data
      */
     public function handle(Job $job, array $data): void
     {
@@ -37,7 +37,7 @@ class StreamProbeProgress
 
         match ($data['stage']) {
             'started' => $this->started($playlist, $isLive, (int) $result['total']),
-            'completed' => $this->completed($data['playlist_id'], $data['kind'], $result, $runId),
+            'completed' => $this->completed($data['playlist_id'], $data['kind'], $result, $runId, $data['context']['channel_ids'] ?? null),
             default => $this->finish($playlist, $isLive, $data['stage'] === 'failed' ? (string) $result['message'] : null, $phase, $runId),
         };
 
@@ -57,14 +57,15 @@ class StreamProbeProgress
     /**
      * @param  array<string, mixed>  $result
      */
-    private function completed(int $playlistId, string $kind, array $result, ?int $runId): void
+    private function completed(int $playlistId, string $kind, array $result, ?int $runId, ?array $channelIds): void
     {
         $start = Carbon::parse($result['start']);
 
         if ($kind === 'live') {
             (new ProbeChannelStreamsComplete(
-                playlistId: $playlistId,
-                channelIds: null,
+                // A probe of named channels has no playlist (sent as 0)
+                playlistId: $playlistId ?: null,
+                channelIds: $channelIds,
                 total: (int) $result['total'],
                 start: $start,
                 syncRunId: $runId,

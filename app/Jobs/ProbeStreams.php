@@ -66,6 +66,16 @@ class ProbeStreams implements ShouldQueue
             return;
         }
 
+        // Queued outside the sync pipeline: the Rust worker probes, and its StreamProbeProgress
+        // notifies and runs ProbeStreamsComplete. Like the chunk chain this job queues, the
+        // probe runs after handle() returns, so the rest of a chain isn't held back.
+        $rustWorker = app(RustWorker::class);
+        if ($rustWorker->canHandOff($this)) {
+            $rustWorker->probeVodStreams($playlist, $this, ['sync_run_id' => $this->syncRunId]);
+
+            return;
+        }
+
         [
             'probeTimeout' => $probeTimeout,
             'useBatching' => $useBatching,
