@@ -26,7 +26,6 @@ beforeEach(function () {
     DB::purge('jobs');
     (require database_path('migrations/2025_02_13_215803_create_jobs_table.php'))->up();
 
-    config(['services.rust_worker.enabled' => false]);
     Bus::fake();
 });
 

@@ -24,7 +24,7 @@ use Illuminate\Support\Str;
 use Throwable;
 
 /**
- * Hands jobs to the opt-in Laravel for Rust worker (rust-worker/).
+ * Hands jobs to the Laravel for Rust worker (rust-worker/).
  *
  * Jobs go onto the worker's Redis queue in Laravel for Rust's payload format. The worker
  * reports back by pushing plain `Class@method` jobs onto the editor's own queues (see
@@ -33,13 +33,12 @@ use Throwable;
 class RustWorker
 {
     /**
-     * Whether supported jobs should go to the Rust worker. It only speaks PostgreSQL,
-     * so other databases keep the PHP jobs even when the worker is enabled.
+     * Whether jobs go to the Rust worker: always, on the PostgreSQL the app requires (the
+     * SQLite test database keeps the PHP jobs until they're removed).
      */
     public function isEnabled(): bool
     {
-        return config('services.rust_worker.enabled') === true
-            && DB::connection()->getDriverName() === 'pgsql';
+        return DB::connection()->getDriverName() === 'pgsql';
     }
 
     /**

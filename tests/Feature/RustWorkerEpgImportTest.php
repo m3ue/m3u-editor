@@ -47,13 +47,7 @@ beforeEach(function () {
 });
 
 it('only enables the worker on PostgreSQL', function () {
-    config(['services.rust_worker.enabled' => true]);
-
     expect(app(RustWorker::class)->isEnabled())->toBeFalse(); // the test suite runs on SQLite
-
-    config(['services.rust_worker.enabled' => false]);
-
-    expect(app(RustWorker::class)->isEnabled())->toBeFalse();
 });
 
 it('pushes jobs in the Laravel for Rust queue format without the key prefix', function () {
