@@ -383,6 +383,29 @@ class RustWorker
     }
 
     /**
+     * Fetch a playlist's series metadata for its Series Metadata phase, in place of
+     * ProcessM3uImportSeriesEpisodes' chains of batches (`playlist.fetch-series-metadata`).
+     *
+     * @param  array<string, mixed>  $options
+     * @param  array<string, mixed>  $context
+     */
+    public function fetchSeriesMetadata(Playlist $playlist, array $options, array $context): string
+    {
+        $xtream = app(XtreamService::class)->init(playlist: $playlist, retryLimit: 5);
+
+        return $this->push('playlist.fetch-series-metadata', [
+            'options' => [
+                ...$options,
+                'xtream' => $xtream ? $xtream->rustConnection() : null,
+                'rate_limited' => $xtream ? $xtream->isRateLimited() : false,
+                'throttle' => self::providerThrottle(),
+            ],
+            'timezone' => date_default_timezone_get(),
+            'context' => $context,
+        ]);
+    }
+
+    /**
      * The General Settings' provider request throttling, for the worker's provider requests.
      *
      * @return array{enabled: bool, delay_ms: int, max_concurrent: int}

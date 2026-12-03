@@ -9,6 +9,7 @@ use App\Models\Playlist;
 use App\Models\Series;
 use App\Models\SyncRun;
 use App\Models\User;
+use App\Services\RustWorker;
 use App\Services\SyncPipelineService;
 use App\Settings\GeneralSettings;
 use App\Traits\ProviderRequestDelay;
@@ -172,6 +173,28 @@ class ProcessM3uImportSeriesEpisodes implements ShouldQueue
         $jobsPerChain = CheckSeriesImportProgress::JOBS_PER_CHAIN;
         $totalChains = (int) ceil($totalBatches / $jobsPerChain);
 
+        // The sync pipeline's phase runs on the Rust worker when it's enabled
+        $rustWorker = app(RustWorker::class);
+        if ($this->syncRunId !== null && $this->playlist_id !== null && $rustWorker->isEnabled()) {
+            $playlist = Playlist::findOrFail($this->playlist_id);
+            $rustWorker->fetchSeriesMetadata($playlist, [
+                'playlist_id' => $playlist->id,
+                'user_id' => $this->user_id,
+                'total' => $totalCount,
+                'preserve_series_metadata' => ! $this->overwrite_existing && (bool) $playlist->preserve_series_metadata,
+            ], [
+                'sync_run_id' => $this->syncRunId,
+                'total' => $totalCount,
+                'notify' => $this->notify,
+                'overwrite_existing' => $this->overwrite_existing,
+                'sync_stream_files' => $this->sync_stream_files,
+                'started_at' => microtime(true),
+            ]);
+            $this->notifySyncStarted($totalCount, $totalChains, $jobsPerChain);
+
+            return;
+        }
+
         Log::info('Series Sync: Starting chain-based dispatch', [
             'total_series' => $totalCount,
             'batch_size' => $batchSize,
@@ -226,7 +249,14 @@ class ProcessM3uImportSeriesEpisodes implements ShouldQueue
         // Dispatch the chain
         Bus::chain($jobs)->dispatch();
 
-        // Notify user that sync has started
+        $this->notifySyncStarted($totalCount, $totalChains, $jobsPerChain);
+    }
+
+    /**
+     * Notify user that sync has started.
+     */
+    private function notifySyncStarted(int $totalCount, int $totalChains, int $jobsPerChain): void
+    {
         if ($this->user_id) {
             $user = User::find($this->user_id);
             if ($user) {

@@ -147,3 +147,14 @@ pub async fn dynamic_group_ids(options: PathBuf, console: &mut Console) -> larav
     console.success(Value::Object(ids).to_string());
     Ok(())
 }
+
+/// Fetch a playlist's series metadata now, without queueing or callbacks (for local testing).
+/// The file holds the options `ProcessM3uImportSeriesEpisodes` sends.
+#[command("playlist:fetch-series-metadata")]
+pub async fn fetch_series_metadata(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
+    let options: crate::series_metadata::Options = serde_json::from_slice(&std::fs::read(options)?)?;
+    let pool = crate::playlist_import::sql::pool().await?;
+    let outcome = crate::series_metadata::sync(&pool, &options, &php_time::timezone(None)).await?;
+    console.success(json!(outcome).to_string());
+    Ok(())
+}

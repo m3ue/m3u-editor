@@ -84,18 +84,18 @@ pub struct Outcome {
 }
 
 /// `XtreamRateLimitedException`
-struct RateLimited;
+pub(crate) struct RateLimited;
 
 /// The run's shared provider state: the current server and fallbacks, which rotate when a
 /// fallback answers (`call()`), and the rate-limit flag that cancels the batch.
-struct Session {
+pub(crate) struct Session {
     xtream: Mutex<Xtream>,
-    provider: Provider,
-    rate_limited: AtomicBool,
+    pub(crate) provider: Provider,
+    pub(crate) rate_limited: AtomicBool,
     /// The batch was cancelled: chunks that haven't started return straight away.
     cancelled: AtomicBool,
-    promoted: Mutex<Option<String>>,
-    cooldown_started: AtomicBool,
+    pub(crate) promoted: Mutex<Option<String>>,
+    pub(crate) cooldown_started: AtomicBool,
 }
 
 /// `urlencode()`: RFC 1738, so spaces become `+`.
@@ -112,18 +112,52 @@ fn urlencode(value: &str) -> String {
 }
 
 impl Session {
-    /// `makeUrl('get_vod_info', ['vod_id' => $id])`
-    fn vod_info_url(&self, vod_id: &str) -> String {
+    pub(crate) fn new(xtream: Xtream, throttle: Throttle, rate_limited: bool) -> Self {
+        Self {
+            xtream: Mutex::new(xtream),
+            provider: Provider {
+                user_agent: String::new(),
+                verify_tls: true,
+                throttle,
+            },
+            rate_limited: AtomicBool::new(rate_limited),
+            cancelled: AtomicBool::new(false),
+            promoted: Mutex::new(None),
+            cooldown_started: AtomicBool::new(false),
+        }
+    }
+
+    /// `makeUrl($action, [$key => $id])`, prefixing the server with `http://` when it has no
+    /// scheme, as makeUrl() does to the service's server.
+    pub(crate) fn action_url(&self, action: &str, key: &str, id: &str) -> String {
         let mut xtream = self.xtream.lock().unwrap();
         if !xtream.server.starts_with("http://") && !xtream.server.starts_with("https://") {
             xtream.server = format!("http://{}", xtream.server);
         }
         format!(
-            "{}/player_api.php?username={}&password={}&action=get_vod_info&vod_id={}",
+            "{}/player_api.php?username={}&password={}&action={action}&{key}={}",
             xtream.server,
             urlencode(&xtream.username),
             urlencode(&xtream.password),
-            urlencode(vod_id)
+            urlencode(id)
+        )
+    }
+
+    fn vod_info_url(&self, vod_id: &str) -> String {
+        self.action_url("get_vod_info", "vod_id", vod_id)
+    }
+
+    /// `buildSeriesUrl($id, $ext)`: the current server, credentials as they are.
+    pub(crate) fn series_url(&self, id: &str, extension: &str) -> String {
+        let xtream = self.xtream.lock().unwrap();
+        let extension = if php::falsy(extension) {
+            String::new()
+        } else {
+            format!(".{extension}")
+        };
+        format!(
+            "{}/series/{}/{}/{id}{extension}",
+            xtream.server, xtream.username, xtream.password
         )
     }
 
@@ -167,7 +201,7 @@ impl Session {
     }
 
     /// `call()`: the primary, then each fallback, rotating the first that answers to primary.
-    async fn call(&self, url: &str, timeout: i64) -> Result<Result<Value, String>, RateLimited> {
+    pub(crate) async fn call(&self, url: &str, timeout: i64) -> Result<Result<Value, String>, RateLimited> {
         if self.rate_limited.load(Ordering::SeqCst) {
             return Err(RateLimited);
         }
@@ -212,18 +246,7 @@ pub async fn fetch(pool: &PgPool, options: &Options, timezone: &TimeZone) -> Res
         );
         return Ok(outcome);
     };
-    let session = Session {
-        xtream: Mutex::new(xtream),
-        provider: Provider {
-            user_agent: String::new(),
-            verify_tls: true,
-            throttle: options.throttle.clone(),
-        },
-        rate_limited: AtomicBool::new(options.rate_limited),
-        cancelled: AtomicBool::new(false),
-        promoted: Mutex::new(None),
-        cooldown_started: AtomicBool::new(false),
-    };
+    let session = Session::new(xtream, options.throttle.clone(), options.rate_limited);
     let attempted = AtomicU64::new(0);
     let failed = AtomicU64::new(0);
     let failed_chunks = AtomicU64::new(0);
@@ -440,7 +463,7 @@ fn decode_object(text: Option<String>) -> Map<String, Value> {
 }
 
 /// Laravel's `blank()`.
-fn blank(value: Option<&Value>) -> bool {
+pub(crate) fn blank(value: Option<&Value>) -> bool {
     match value {
         None | Some(Value::Null) => true,
         Some(Value::String(string)) => string.trim().is_empty(),
@@ -463,7 +486,7 @@ const TMDB_MARKER_KEYS: [&str; 2] = ["tmdb_genre_checked", "tmdb_episodes_checke
 const TMDB_FILLED_KEYS: [&str; 3] = ["plot", "cover", "cover_big"];
 
 /// `TmdbEnrichment::preserveOnProviderRefresh($existing, $incoming)` (no preferred keys).
-fn preserve_on_provider_refresh(
+pub(crate) fn preserve_on_provider_refresh(
     existing: Map<String, Value>,
     incoming: Option<Map<String, Value>>,
 ) -> Option<Map<String, Value>> {

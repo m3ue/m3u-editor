@@ -6,6 +6,7 @@ mod import_playlist;
 mod populate_dvr_programmes;
 mod probe_streams;
 mod run_playlist_rules;
+mod series_metadata;
 mod sync_strm;
 
 pub use generate_epg_cache::GenerateEpgCache;
