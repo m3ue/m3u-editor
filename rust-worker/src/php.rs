@@ -358,7 +358,28 @@ pub fn loose_eq(left: &serde_json::Value, right: &serde_json::Value) -> bool {
             (Some(x), Some(y)) => x == y,
             _ => a == b,
         },
-        (Value::Array(a), Value::Array(b)) => a.len() == b.len() && a.iter().zip(b).all(|(x, y)| loose_eq(x, y)),
+        // PHP arrays: the same keys (in any order) with loosely equal values; a list's keys
+        // are its indexes
+        (Value::Array(_) | Value::Object(_), Value::Array(_) | Value::Object(_)) => {
+            let entries = |value: &Value| -> Vec<(String, Value)> {
+                match value {
+                    Value::Array(items) => items
+                        .iter()
+                        .enumerate()
+                        .map(|(index, item)| (index.to_string(), item.clone()))
+                        .collect(),
+                    Value::Object(map) => map.iter().map(|(key, item)| (key.clone(), item.clone())).collect(),
+                    _ => Vec::new(),
+                }
+            };
+            let (a, b) = (entries(left), entries(right));
+            a.len() == b.len()
+                && a.iter().all(|(key, x)| {
+                    b.iter()
+                        .find(|(other, _)| other == key)
+                        .is_some_and(|(_, y)| loose_eq(x, y))
+                })
+        }
         _ => false,
     }
 }

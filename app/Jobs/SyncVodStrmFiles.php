@@ -635,6 +635,16 @@ class SyncVodStrmFiles implements ShouldQueue
             'duration_seconds' => $duration,
         ]);
 
+        $this->finishSync($settings);
+    }
+
+    /**
+     * The rest of the global cleanup once orphans are gone: refresh media servers, notify,
+     * fire the playlist's post-processes and advance the pipeline. Also run by the Rust
+     * worker's callback (StrmFilesSynced), which did the sync and cleanup.
+     */
+    public function finishSync(GeneralSettings $settings): void
+    {
         $this->dispatchMediaServerRefreshForBulk($settings);
 
         if ($this->notify && $this->resolveUserId()) {
@@ -663,6 +673,44 @@ class SyncVodStrmFiles implements ShouldQueue
         if ($this->syncRunId && $this->completionPhase) {
             app(SyncPipelineService::class)->completePhase($this->syncRunId, $this->completionPhase);
         }
+    }
+
+    /**
+     * What the Rust worker needs to sync this playlist's VOD STRM files
+     * (`strm_sync::VodOptions`): the settings and URLs that come from PHP services.
+     *
+     * @return array<string, mixed>
+     */
+    public function rustOptions(GeneralSettings $settings): array
+    {
+        $playlist = $this->playlist ?? Playlist::findOrFail($this->resolvePlaylistId());
+        $owner = User::findOrFail($playlist->user_id);
+
+        return [
+            'playlist_id' => $playlist->id,
+            'user_id' => $this->resolveUserId(),
+            'global_setting_id' => $settings->default_vod_stream_file_setting_id,
+            'stream_file_settings' => StreamFileSetting::all()
+                ->mapWithKeys(fn (StreamFileSetting $setting): array => [(string) $setting->id => $setting->toSyncSettings()])
+                ->all() ?: new \stdClass,
+            'legacy_settings' => [
+                'enabled' => $settings->vod_stream_file_sync_enabled ?? false,
+                'url_type' => 'proxy',
+                'include_season' => $settings->vod_stream_file_sync_include_season ?? true,
+                'path_structure' => $settings->vod_stream_file_sync_path_structure ?? ['group'],
+                'filename_metadata' => $settings->vod_stream_file_sync_filename_metadata ?? [],
+                'tmdb_id_format' => $settings->vod_stream_file_sync_tmdb_id_format ?? 'square',
+                'clean_special_chars' => $settings->vod_stream_file_sync_clean_special_chars ?? false,
+                'remove_consecutive_chars' => $settings->vod_stream_file_sync_remove_consecutive_chars ?? false,
+                'replace_char' => $settings->vod_stream_file_sync_replace_char ?? 'space',
+                'name_filter_enabled' => false,
+                'name_filter_patterns' => [],
+                'generate_nfo' => $settings->vod_stream_file_sync_generate_nfo ?? false,
+            ],
+            'legacy_sync_location' => $settings->vod_stream_file_sync_location ?? null,
+            'proxy_url_prefix' => PlaylistService::getBaseUrl("/movie/{$owner->name}/{$playlist->getInternalAuthPassword()}/"),
+            'prefer_media_server_sources' => (bool) $playlist->prefer_media_server_sources,
+        ];
     }
 
     /**

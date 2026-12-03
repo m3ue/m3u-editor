@@ -325,21 +325,39 @@ class SyncPipelineService
 
     private function dispatchVodStrm(SyncRun $run, Playlist $playlist): void
     {
-        dispatch(new SyncVodStrmFiles(
+        $sync = new SyncVodStrmFiles(
             playlist: $playlist,
             syncRunId: $run->id,
             completionPhase: SyncRunPhase::VodStrm,
-        ));
+        );
+
+        $rustWorker = app(RustWorker::class);
+        if ($rustWorker->isEnabled()) {
+            $rustWorker->syncVodStrmFiles($sync, ['sync_run_id' => $run->id, 'completion_phase' => SyncRunPhase::VodStrm->value, 'notify' => $sync->notify]);
+
+            return;
+        }
+
+        dispatch($sync);
     }
 
     private function dispatchVodStrmPostProbe(SyncRun $run, Playlist $playlist): void
     {
-        dispatch(new SyncVodStrmFiles(
+        $sync = new SyncVodStrmFiles(
             playlist: $playlist,
             notify: false,
             syncRunId: $run->id,
             completionPhase: SyncRunPhase::VodStrmPostProbe,
-        ));
+        );
+
+        $rustWorker = app(RustWorker::class);
+        if ($rustWorker->isEnabled()) {
+            $rustWorker->syncVodStrmFiles($sync, ['sync_run_id' => $run->id, 'completion_phase' => SyncRunPhase::VodStrmPostProbe->value, 'notify' => $sync->notify]);
+
+            return;
+        }
+
+        dispatch($sync);
     }
 
     private function dispatchProbe(SyncRun $run, Playlist $playlist, bool $isSeriesProbe): void

@@ -87,6 +87,24 @@ impl Pattern {
         self.0.is_match(subject.as_bytes()).unwrap_or(false)
     }
 
+    /// `preg_match($pattern, $subject, $matches)`: the named groups that took part in the
+    /// first match, or `None` when it doesn't match.
+    pub fn captures(&self, subject: &str) -> Option<std::collections::HashMap<String, String>> {
+        let captures = self.0.captures(subject.as_bytes()).ok()??;
+        Some(
+            self.0
+                .capture_names()
+                .iter()
+                .enumerate()
+                .filter_map(|(index, name)| {
+                    let name = name.as_ref()?;
+                    let matched = captures.get(index)?;
+                    Some((name.clone(), String::from_utf8_lossy(matched.as_bytes()).into_owned()))
+                })
+                .collect(),
+        )
+    }
+
     /// `preg_replace()` with PHP's replacement syntax (`\1`, `$1`, `${1}`; missing groups are
     /// empty). `None` when matching fails, as `preg_replace()` returns `null`.
     pub fn replace_all(&self, subject: &str, replacement: &str) -> Option<String> {

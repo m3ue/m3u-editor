@@ -7,6 +7,7 @@ use App\Jobs\ProbeChannelStreams;
 use App\Jobs\ProbeStreams;
 use App\Jobs\ProcessM3uImportComplete;
 use App\Jobs\ProcessM3uImportSeriesChunk;
+use App\Jobs\SyncVodStrmFiles;
 use App\Models\Epg;
 use App\Models\Playlist;
 use App\Settings\GeneralSettings;
@@ -302,6 +303,21 @@ class RustWorker
     {
         return $this->push('playlist.probe-vod-streams', [
             'options' => $probe->rustOptions($playlist),
+            'timezone' => date_default_timezone_get(),
+            'context' => $context,
+        ]);
+    }
+
+    /**
+     * Sync a playlist's VOD STRM files for its VOD STRM phases, in place of SyncVodStrmFiles'
+     * batch chain (`playlist.sync-vod-strm`).
+     *
+     * @param  array<string, mixed>  $context
+     */
+    public function syncVodStrmFiles(SyncVodStrmFiles $sync, array $context): string
+    {
+        return $this->push('playlist.sync-vod-strm', [
+            'options' => $sync->rustOptions(app(GeneralSettings::class)),
             'timezone' => date_default_timezone_get(),
             'context' => $context,
         ]);
