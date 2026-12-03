@@ -151,9 +151,7 @@ class AutoSyncGroupsToCustomPlaylist implements ShouldQueue
             // Channels belonging to soft-deleted groups still carry the old group_id value,
             // so without this filter they would be wrongly treated as "still present",
             // showing as "Uncategorized" in the playlist instead of being removed.
-            $activeGroupIds = $isSeries
-                ? Category::whereIn('id', $this->groupIds)->pluck('id')->all()
-                : Group::whereIn('id', $this->groupIds)->pluck('id')->all();
+            $activeGroupIds = $this->activeGroupIds($isSeries);
 
             ['ownsAllTrackedRows' => $ownsAllTrackedRows, 'siblingGroupIds' => $siblingGroupIds] = $this->siblingRuleScope($isSeries);
 
@@ -206,28 +204,162 @@ class AutoSyncGroupsToCustomPlaylist implements ShouldQueue
             });
 
             // Prune any group IDs from the source playlist's auto-sync config that are
-            // no longer active (soft-deleted). We do this here — after channels and tags
-            // are cleaned up — so the dispatch guard never sees empty groups and skips
+            // no longer active (soft-deleted). We do this here - after channels and tags
+            // are cleaned up - so the dispatch guard never sees empty groups and skips
             // this job before cleanup has a chance to run.
-            if (! $isSeries) {
-                $inactiveGroupIds = array_values(array_diff($this->groupIds, $activeGroupIds));
-                if (! empty($inactiveGroupIds)) {
-                    $sourcePlaylist = Playlist::find($this->playlistId);
-                    Group::withTrashed()
-                        ->whereIn('id', $inactiveGroupIds)
-                        ->get(['id', 'type'])
-                        ->groupBy('type')
-                        ->each(function ($groups, $groupType) use ($sourcePlaylist): void {
-                            $ruleType = $groupType === 'vod' ? 'vod_groups' : 'live_groups';
-                            $sourcePlaylist?->pruneAutoSyncGroupIds(
-                                $groups->pluck('id')->map(fn ($id) => (int) $id)->all(),
-                                $ruleType
-                            );
-                        });
-                }
-            }
+            $this->pruneInactiveGroups($isSeries, $activeGroupIds);
         }
 
+        $this->notifyCompleted($playlist, $user);
+    }
+
+    /**
+     * What the Rust worker needs to run this rule (`custom_playlist_sync::Options`). Resolves
+     * and attaches the custom playlist's tags first, as handle() does before its queries:
+     * Spatie's tags carry translated names, slugs and their own sort order.
+     *
+     * @return array<string, mixed>
+     */
+    public function rustOptions(): array
+    {
+        $playlist = CustomPlaylist::findOrFail($this->customPlaylistId);
+        User::findOrFail($this->userId);
+
+        $meta = PlaylistService::resolveCustomPlaylistRelationMeta($playlist, $this->type);
+        $isSeries = $meta['isSeries'];
+        $sharedTag = PlaylistService::resolveSharedTagForMode($playlist, $this->data, $meta['tagType']);
+        $mode = $this->data['mode'] ?? 'original';
+
+        $playlistTagIds = $playlist->{$meta['tagFunction']}()->pluck('tags.id')->all();
+
+        $groups = [];
+        foreach ($this->groupIds as $groupId) {
+            $group = $isSeries ? Category::find($groupId) : Group::find($groupId);
+            if (! $group) {
+                continue;
+            }
+
+            $tag = $sharedTag;
+            if ($mode === 'original') {
+                $originalName = $group->name ?? $group->name_internal ?? null;
+                if ($originalName === null || trim((string) $originalName) === '') {
+                    continue;
+                }
+                $tag = Tag::findOrCreate($originalName, $meta['tagType']);
+                $playlist->attachTag($tag);
+            }
+
+            $groups[] = ['id' => (int) $group->id, 'tag_id' => $tag?->id];
+        }
+
+        $options = [
+            'custom_playlist_id' => $this->customPlaylistId,
+            'playlist_id' => $this->playlistId,
+            'is_series' => $isSeries,
+            'tag_type' => $meta['tagType'],
+            'groups' => $groups,
+            'group_ids' => array_map('intval', $this->groupIds),
+            'playlist_tag_ids' => array_map('intval', $playlistTagIds),
+            'channel_ids' => $isSeries ? [] : array_map('intval', $this->channelIds),
+            'channel_name_patterns' => $isSeries ? [] : $this->compiledChannelPatterns(),
+            'sync_mode' => $this->syncMode,
+        ];
+
+        if ($this->syncMode === 'full_sync') {
+            $options['active_group_ids'] = $this->activeGroupIds($isSeries);
+            ['ownsAllTrackedRows' => $options['owns_all_tracked_rows'], 'siblingGroupIds' => $options['sibling_group_ids']] = $this->siblingRuleScope($isSeries);
+        }
+
+        return $options;
+    }
+
+    /**
+     * The constructor arguments, to queue the job again from them (fromArguments()).
+     *
+     * @return array<string, mixed>
+     */
+    public function arguments(): array
+    {
+        return [
+            'userId' => $this->userId,
+            'playlistId' => $this->playlistId,
+            'groupIds' => $this->groupIds,
+            'customPlaylistId' => $this->customPlaylistId,
+            'data' => $this->data,
+            'type' => $this->type,
+            'syncMode' => $this->syncMode,
+            'channelIds' => $this->channelIds,
+            'channelNamePatterns' => $this->channelNamePatterns,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $arguments  From arguments()
+     */
+    public static function fromArguments(array $arguments): self
+    {
+        return new self(...$arguments);
+    }
+
+    /**
+     * The rest of handle() once the Rust worker has synced the rule.
+     *
+     * @param  array<int>  $activeGroupIds
+     */
+    public function completeFromRust(array $activeGroupIds): void
+    {
+        $playlist = CustomPlaylist::findOrFail($this->customPlaylistId);
+        $user = User::findOrFail($this->userId);
+
+        if ($this->syncMode === 'full_sync') {
+            $this->pruneInactiveGroups($this->type === 'series', $activeGroupIds);
+        }
+
+        $this->notifyCompleted($playlist, $user);
+    }
+
+    /**
+     * The selected groups that still exist (not soft-deleted).
+     *
+     * @return array<int>
+     */
+    private function activeGroupIds(bool $isSeries): array
+    {
+        return $isSeries
+            ? Category::whereIn('id', $this->groupIds)->pluck('id')->all()
+            : Group::whereIn('id', $this->groupIds)->pluck('id')->all();
+    }
+
+    /**
+     * @param  array<int>  $activeGroupIds
+     */
+    private function pruneInactiveGroups(bool $isSeries, array $activeGroupIds): void
+    {
+        if ($isSeries) {
+            return;
+        }
+
+        $inactiveGroupIds = array_values(array_diff($this->groupIds, $activeGroupIds));
+        if (empty($inactiveGroupIds)) {
+            return;
+        }
+
+        $sourcePlaylist = Playlist::find($this->playlistId);
+        Group::withTrashed()
+            ->whereIn('id', $inactiveGroupIds)
+            ->get(['id', 'type'])
+            ->groupBy('type')
+            ->each(function ($groups, $groupType) use ($sourcePlaylist): void {
+                $ruleType = $groupType === 'vod' ? 'vod_groups' : 'live_groups';
+                $sourcePlaylist?->pruneAutoSyncGroupIds(
+                    $groups->pluck('id')->map(fn ($id) => (int) $id)->all(),
+                    $ruleType
+                );
+            });
+    }
+
+    private function notifyCompleted(CustomPlaylist $playlist, User $user): void
+    {
         $notification = Notification::make()
             ->success()
             ->title(__('Auto-sync to custom playlist completed'))

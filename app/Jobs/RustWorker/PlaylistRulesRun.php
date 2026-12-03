@@ -3,6 +3,7 @@
 namespace App\Jobs\RustWorker;
 
 use App\Enums\SyncRunPhase;
+use App\Jobs\AutoSyncGroupsToCustomPlaylist;
 use App\Jobs\CompleteSyncPhase;
 use App\Jobs\MergeChannels;
 use App\Jobs\RunPlaylistChannelEnableDisableRules;
@@ -18,14 +19,14 @@ use Illuminate\Contracts\Queue\Job;
 /**
  * Pushed onto the `import` queue by the Rust worker once it ran a playlist's saved find &
  * replace and sort rules (`playlist.find-replace-rules`), channel enable/disable rules
- * (`playlist.channel-enable-rules`) or channel merges (`playlist.channel-merge`) for a sync
- * pipeline phase. Sends the PHP jobs'
- * notifications and completes the phase.
+ * (`playlist.channel-enable-rules`), channel merges (`playlist.channel-merge`) or one Custom
+ * Playlist Sync rule (`playlist.custom-playlist-sync`) for a sync pipeline phase. Sends the
+ * PHP jobs' notifications and completes the phase (or hands over the next rule).
  */
 class PlaylistRulesRun
 {
     /**
-     * @param  array{playlist_id: int, kind: string, result: array<string, mixed>, context: array{sync_run_id: int}}  $data
+     * @param  array{playlist_id: int, kind: string, result: array<string, mixed>, context: array{sync_run_id: int, rule?: array<string, mixed>, pending?: array<int, array<string, mixed>>}}  $data
      */
     public function handle(Job $job, array $data): void
     {
@@ -33,6 +34,19 @@ class PlaylistRulesRun
         $result = $data['result'];
         $runId = $data['context']['sync_run_id'];
         $pipeline = app(SyncPipelineService::class);
+
+        if ($data['kind'] === 'custom_playlist_sync') {
+            AutoSyncGroupsToCustomPlaylist::fromArguments($data['context']['rule'])
+                ->completeFromRust(array_map('intval', $result['active_group_ids']));
+
+            $pipeline->syncNextCustomPlaylistRule($runId, array_map(
+                fn (array $arguments): AutoSyncGroupsToCustomPlaylist => AutoSyncGroupsToCustomPlaylist::fromArguments($arguments),
+                $data['context']['pending'],
+            ));
+            $job->delete();
+
+            return;
+        }
 
         if ($data['kind'] === 'find_replace') {
             if ($playlist !== null && $result['find_replace'] !== null) {

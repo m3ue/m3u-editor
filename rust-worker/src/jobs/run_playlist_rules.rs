@@ -168,3 +168,55 @@ impl MergePlaylistChannels {
         failed(self.playlist_id, "channel_merge", &error.to_string(), self.context).await
     }
 }
+
+/// Queued by the editor's sync pipeline for each of its Custom Playlist Sync rules in turn,
+/// in place of `AutoSyncGroupsToCustomPlaylist`. The editor resolves the rule's tags first,
+/// then (`PlaylistRulesRun`) sends its notification and queues the next rule.
+#[derive(Queueable)]
+pub struct SyncCustomPlaylist {
+    pub playlist_id: i64,
+    pub options: crate::custom_playlist_sync::Options,
+    #[serde(default)]
+    pub context: Value,
+}
+
+#[job(name = "playlist.custom-playlist-sync", tries = 1, timeout = 15.minutes())]
+impl SyncCustomPlaylist {
+    async fn handle(self) -> laravel::Result<()> {
+        match crate::custom_playlist_sync::sync(&self.options).await {
+            Ok(counts) => {
+                tracing::info!(
+                    playlist_id = self.playlist_id,
+                    custom_playlist_id = self.options.custom_playlist_id,
+                    added = counts.added,
+                    removed = counts.removed,
+                    "synced groups to custom playlist"
+                );
+                report(
+                    self.playlist_id,
+                    "custom_playlist_sync",
+                    "App\\Jobs\\RustWorker\\PlaylistRulesRun@handle",
+                    json!({
+                        "added": counts.added,
+                        "removed": counts.removed,
+                        "detached_tags": counts.detached_tags,
+                        "active_group_ids": self.options.active_group_ids,
+                    }),
+                    self.context,
+                )
+                .await
+            }
+            Err(message) => failed(self.playlist_id, "custom_playlist_sync", &message, self.context).await,
+        }
+    }
+
+    async fn failed(self, error: &laravel::Error) -> laravel::Result<()> {
+        failed(
+            self.playlist_id,
+            "custom_playlist_sync",
+            &error.to_string(),
+            self.context,
+        )
+        .await
+    }
+}

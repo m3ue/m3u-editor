@@ -260,6 +260,22 @@ class RustWorker
     }
 
     /**
+     * Sync one of a playlist's Custom Playlist Sync rules for its pipeline phase, in place of
+     * AutoSyncGroupsToCustomPlaylist (`playlist.custom-playlist-sync`).
+     *
+     * @param  array<string, mixed>  $options  AutoSyncGroupsToCustomPlaylist::rustOptions()
+     * @param  array<string, mixed>  $context
+     */
+    public function syncCustomPlaylist(int $playlistId, array $options, array $context): string
+    {
+        return $this->push('playlist.custom-playlist-sync', [
+            'playlist_id' => $playlistId,
+            'options' => $options,
+            'context' => $context,
+        ]);
+    }
+
+    /**
      * The General Settings' provider request throttling, for the worker's provider requests.
      *
      * @return array{enabled: bool, delay_ms: int, max_concurrent: int}

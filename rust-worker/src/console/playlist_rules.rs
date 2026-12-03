@@ -54,3 +54,15 @@ pub async fn merge(options: PathBuf, console: &mut Console) -> laravel::Result<(
     console.success(json!(counts).to_string());
     Ok(())
 }
+
+/// Sync one Custom Playlist Sync rule now, without queueing (for local testing). The file
+/// holds `AutoSyncGroupsToCustomPlaylist::rustOptions()`.
+#[command("playlist:custom-sync")]
+pub async fn custom_sync(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
+    let options: crate::custom_playlist_sync::Options = serde_json::from_slice(&std::fs::read(options)?)?;
+    match crate::custom_playlist_sync::sync(&options).await {
+        Ok(counts) => console.success(json!(counts).to_string()),
+        Err(message) => console.error(message),
+    }
+    Ok(())
+}

@@ -579,9 +579,52 @@ class SyncPipelineService
             );
         })->filter()->values()->all();
 
+        if ($jobs !== [] && app(RustWorker::class)->isEnabled()) {
+            $this->syncNextCustomPlaylistRule($run->id, $jobs);
+
+            return;
+        }
+
         $jobs[] = new CompleteSyncPhase($run->id, SyncRunPhase::CustomPlaylistSync);
 
         $this->chainOrDispatch($jobs, $run);
+    }
+
+    /**
+     * Hand the next Custom Playlist Sync rule to the Rust worker, which queues
+     * PlaylistRulesRun back to call this with the rest; complete the phase after the last.
+     * The rules run one at a time, as the phase's chain runs them: each resolves its tags
+     * and reads the source playlist's config after the previous one pruned it.
+     *
+     * @param  array<int, AutoSyncGroupsToCustomPlaylist>  $rules
+     */
+    public function syncNextCustomPlaylistRule(int $runId, array $rules): void
+    {
+        $run = SyncRun::find($runId);
+
+        $rule = array_shift($rules);
+        if ($rule === null) {
+            $this->continuePhase([new CompleteSyncPhase($runId, SyncRunPhase::CustomPlaylistSync)], $run);
+
+            return;
+        }
+
+        try {
+            $options = $rule->rustOptions();
+        } catch (Throwable $e) {
+            // As the chain's catch() does when the job fails
+            if ($run && $run->status === SyncRunStatus::Running->value) {
+                $this->fail($run, "Chain job failed: {$e->getMessage()}");
+            }
+
+            return;
+        }
+
+        app(RustWorker::class)->syncCustomPlaylist($rule->playlistId, $options, [
+            'sync_run_id' => $runId,
+            'rule' => $rule->arguments(),
+            'pending' => array_map(fn (AutoSyncGroupsToCustomPlaylist $pending): array => $pending->arguments(), $rules),
+        ]);
     }
 
     private function dispatchDynamicGroups(SyncRun $run, Playlist $playlist): void
