@@ -12,6 +12,7 @@ mod find_replace;
 mod generate_epg_cache;
 mod import_epg_channels;
 mod import_playlist;
+mod network_schedule;
 mod populate_dvr_programmes;
 mod probe_streams;
 mod run_playlist_rules;
@@ -33,6 +34,7 @@ pub use import_epg_channels::ImportEpgChannels;
 pub use import_playlist::{
     CompletePlaylistImport, ImportM3uPlaylist, ImportPlaylistChunks, ImportPlaylistSeries, ImportXtreamPlaylist,
 };
+pub use network_schedule::GenerateNetworkSchedule;
 pub use populate_dvr_programmes::PopulateDvrProgrammes;
 pub use run_playlist_rules::{MergePlaylistChannels, RunChannelEnableRules, RunFindReplaceRules};
 pub use unmerge::Unmerge;

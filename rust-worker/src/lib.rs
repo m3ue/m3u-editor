@@ -17,6 +17,7 @@ pub mod find_replace;
 pub mod jobs;
 pub mod media_source_match;
 pub mod models;
+pub mod network_schedule;
 pub mod php;
 pub mod php_queue;
 pub mod php_time;

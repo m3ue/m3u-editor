@@ -2,9 +2,9 @@
 
 namespace App\Console\Commands;
 
+use App\Jobs\RegenerateNetworkSchedule;
 use App\Models\Network;
 use App\Services\NetworkBroadcastService;
-use App\Services\NetworkScheduleService;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 
@@ -14,7 +14,7 @@ class NetworkBroadcastEnsure extends Command
 
     protected $description = 'Enable a network for broadcasting, generate schedule and start the broadcast';
 
-    public function handle(NetworkBroadcastService $broadcastService, NetworkScheduleService $scheduleService): int
+    public function handle(NetworkBroadcastService $broadcastService): int
     {
         $arg = $this->argument('network');
 
@@ -43,16 +43,18 @@ class NetworkBroadcastEnsure extends Command
             $this->info('Enabled broadcasting on network');
         }
 
-        // Generate schedule if missing
+        // Generate the schedule if missing: the queued generation restarts the broadcast once
+        // it's done. Manual schedules are built in the Schedule Builder, so there is nothing to
+        // generate and the restart below reports why it can't start.
         if ($network->programmes()->count() === 0) {
-            $this->info('Generating schedule...');
-            $generatedCount = $scheduleService->generateSchedule($network);
+            if ($network->schedule_type !== 'manual') {
+                RegenerateNetworkSchedule::dispatch($network->id, requested: true, restartBroadcast: true);
+                $this->info('Schedule generation queued; the broadcast starts once it is generated');
 
-            if ($generatedCount > 0) {
-                $this->info('Schedule generated');
-            } else {
-                $this->warn('Schedule generation produced no programmes');
+                return self::SUCCESS;
             }
+
+            $this->warn('Manual schedule has no programmes to broadcast');
         }
 
         // Attempt to restart broadcast (stop if running, then start)

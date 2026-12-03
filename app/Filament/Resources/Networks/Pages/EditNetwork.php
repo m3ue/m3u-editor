@@ -4,9 +4,9 @@ namespace App\Filament\Resources\Networks\Pages;
 
 use App\Filament\Resources\Networks\NetworkResource;
 use App\Filament\Resources\Playlists\PlaylistResource;
+use App\Jobs\RegenerateNetworkSchedule;
 use App\Models\Network;
 use App\Services\NetworkBroadcastService;
-use App\Services\NetworkScheduleService;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
 use Filament\Actions\DeleteAction;
@@ -118,16 +118,13 @@ class EditNetwork extends EditRecord
                     ->tooltip(fn (): ?string => $this->record->network_playlist_id === null ? 'Assign to a playlist first' : null)
                     ->visible(fn (): bool => $this->record->schedule_type !== 'manual')
                     ->action(function () {
-                        $service = app(NetworkScheduleService::class);
-                        $service->generateSchedule($this->record);
+                        RegenerateNetworkSchedule::dispatch($this->getRecord()->getKey(), requested: true, notify: true);
 
                         Notification::make()
-                            ->success()
-                            ->title(__('Schedule Generated'))
-                            ->body("Generated programme schedule for {$this->record->name}")
+                            ->info()
+                            ->title(__('Generating Schedule'))
+                            ->body(__('The schedule for :name is being generated. You will be notified when it is ready.', ['name' => $this->record->name]))
                             ->send();
-
-                        $this->refreshFormData(['schedule_generated_at']);
                     }),
 
                 Action::make('viewPlaylist')

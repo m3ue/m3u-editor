@@ -3,7 +3,7 @@
 # database, against the api-tester's parity provider, and compare the rows they leave.
 #
 # Usage: rust-worker/parity/parity.sh <suite>...   (suites: xtream m3u complete vod-metadata
-#        series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes, or all). See README.md for the settings.
+#        series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule, or all). See README.md for the settings.
 set -uo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -337,8 +337,26 @@ suite_copy_attributes() {
     done
 }
 
+# Network schedules generated case after case (fresh, continued, between programmes, reset;
+# sequential, shuffled, without loop, pins only) with the clock frozen at each case's time
+suite_network_schedule() {
+    echo "### network-schedule: RegenerateNetworkSchedule (NetworkScheduleService::generateSchedule)"
+    imported_db
+    copy_db "${PREFIX}_imported" "${PREFIX}_php"
+    php_on "${PREFIX}_php" network_schedule.php setup "$XTREAM" | grep -v "\] local\."
+    copy_db "${PREFIX}_php" "${PREFIX}_rust"
+    local case
+    for case in $(php_on "${PREFIX}_php" network_schedule.php cases | tail -1); do
+        echo "== $case"
+        php_on "${PREFIX}_php" network_schedule.php php "$case" | grep -v "\] local\."
+        php_on "${PREFIX}_rust" network_schedule.php options "$case" "$OUT/network-schedule.json" | grep -v "\] local\."
+        worker "${PREFIX}_rust" network:schedule "$OUT/network-schedule.json" | cut -c1-200
+        compare network-schedule 0 "network-schedule-$case"
+    done
+}
+
 [ $# -gt 0 ] || set -- all
-[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes
+[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule
 [ -x "$WORKER" ] || { echo "worker not built: $WORKER (cargo build --release, or set WORKER)"; exit 1; }
 
 FAILED=0

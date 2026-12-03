@@ -287,6 +287,16 @@ pub async fn duplicate_playlist(options: PathBuf, console: &mut Console) -> lara
     Ok(())
 }
 
+/// Generate a network's schedule now, without queueing (for local testing). The file holds
+/// the options `RegenerateNetworkSchedule` sends (and optionally `now`).
+#[command("network:schedule")]
+pub async fn network_schedule(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
+    let options: crate::network_schedule::Options = serde_json::from_slice(&std::fs::read(options)?)?;
+    let programmes = crate::network_schedule::generate(&options, &php_time::timezone(None)).await?;
+    console.success(json!({"programmes": programmes}).to_string());
+    Ok(())
+}
+
 /// Run custom playlist add/detach chunks now, without queueing (for local testing). The file
 /// holds the options the editor sends.
 #[command("custom-playlist:items")]

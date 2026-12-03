@@ -2,10 +2,9 @@
 
 namespace App\Console\Commands;
 
+use App\Jobs\RegenerateNetworkSchedule;
 use App\Models\Network;
-use App\Services\NetworkScheduleService;
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\Log;
 
 class RegenerateNetworkSchedulesCommand extends Command
 {
@@ -28,7 +27,7 @@ class RegenerateNetworkSchedulesCommand extends Command
     /**
      * Execute the console command.
      */
-    public function handle(NetworkScheduleService $scheduleService): int
+    public function handle(): int
     {
         $force = $this->option('force');
         $networkId = $this->option('network');
@@ -41,7 +40,7 @@ class RegenerateNetworkSchedulesCommand extends Command
                 return Command::FAILURE;
             }
 
-            $this->regenerateNetwork($scheduleService, $network, $force);
+            $this->regenerateNetwork($network, $force);
 
             return Command::SUCCESS;
         }
@@ -60,7 +59,7 @@ class RegenerateNetworkSchedulesCommand extends Command
 
         foreach ($networks as $network) {
             if ($force || $network->needsScheduleRegeneration()) {
-                $this->regenerateNetwork($scheduleService, $network, $force);
+                $this->regenerateNetwork($network, $force);
                 $regenerated++;
             } else {
                 $this->line("  <comment>Skipped:</comment> {$network->name} (schedule still valid)");
@@ -69,41 +68,21 @@ class RegenerateNetworkSchedulesCommand extends Command
         }
 
         $this->newLine();
-        $this->info("Completed: {$regenerated} regenerated, {$skipped} skipped.");
+        $this->info("Completed: {$regenerated} queued, {$skipped} skipped.");
 
         return Command::SUCCESS;
     }
 
     /**
-     * Regenerate schedule for a single network.
+     * Queue the schedule generation for a single network (RegenerateNetworkSchedule logs the
+     * programme count once it's generated).
      */
-    protected function regenerateNetwork(NetworkScheduleService $scheduleService, Network $network, bool $force): void
+    protected function regenerateNetwork(Network $network, bool $force): void
     {
         $reason = $force ? 'forced' : 'schedule needed';
 
-        $this->line("  <info>Regenerating:</info> {$network->name} ({$reason})");
+        RegenerateNetworkSchedule::dispatch($network->id, requested: true);
 
-        try {
-            $programmeCount = $scheduleService->generateSchedule($network);
-
-            $lastProgramme = $network->programmes()->latest('end_time')->first();
-            $endDate = $lastProgramme?->end_time?->format('M j, Y H:i') ?? 'unknown';
-
-            $this->line("    Generated {$programmeCount} programmes until {$endDate}");
-
-            Log::info('Regenerated network schedule', [
-                'network_id' => $network->id,
-                'network_name' => $network->name,
-                'programmes' => $programmeCount,
-            ]);
-        } catch (\Exception $e) {
-            $this->error("    Failed: {$e->getMessage()}");
-
-            Log::error('Failed to regenerate network schedule', [
-                'network_id' => $network->id,
-                'network_name' => $network->name,
-                'error' => $e->getMessage(),
-            ]);
-        }
+        $this->line("  <info>Queued:</info> {$network->name} ({$reason})");
     }
 }

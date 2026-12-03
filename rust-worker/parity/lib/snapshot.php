@@ -17,6 +17,7 @@
  *   duplicate        the newest playlist and every row copied for it
  *   custom-playlist  custom playlist pivots, tags and taggables
  *   copy-attributes  the "Parity Target" playlist's channels and groups, custom playlist links and tags
+ *   network-schedule every network programme, and the networks' generation stamps
  */
 
 use Illuminate\Support\Facades\DB;
@@ -200,5 +201,12 @@ if ($kind === 'import') {
     }
     foreach (DB::table('taggables')->orderBy('taggable_id')->orderBy('tag_id')->get() as $row) {
         echo "taggable\t", $json($row), "\n";
+    }
+} elseif ($kind === 'network-schedule') {
+    foreach (DB::table('network_programmes')->orderBy('id')->get() as $row) {
+        echo "programme\t", $json($row), "\n";
+    }
+    foreach (DB::table('networks')->orderBy('id')->get(['id', 'name', 'schedule_generated_at', 'updated_at']) as $row) {
+        echo "network\t", $json($row), "\n";
     }
 }

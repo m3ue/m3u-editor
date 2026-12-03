@@ -1,11 +1,11 @@
 <?php
 
+use App\Filament\Resources\Networks\Pages\EditNetwork;
 use App\Filament\Resources\Networks\Pages\ListNetworks;
+use App\Jobs\RegenerateNetworkSchedule;
 use App\Models\Network;
 use App\Models\Playlist;
 use App\Models\User;
-use App\Services\NetworkBroadcastService;
-use App\Services\NetworkScheduleService;
 use Filament\Actions\Testing\TestAction;
 use Illuminate\Support\Facades\Queue;
 
@@ -35,79 +35,73 @@ function makeGeneratableNetwork(User $user, array $overrides = []): Network
     ], $overrides));
 }
 
-it('restarts broadcast when generate schedule is called with force reset and network is broadcasting', function () {
+it('queues a fresh schedule that restarts the broadcast when the network is broadcasting', function () {
     $network = makeGeneratableNetwork($this->user, [
         'broadcast_enabled' => true,
         'broadcast_started_at' => now(),
         'broadcast_pid' => 12345,
     ]);
-
-    $scheduleService = Mockery::mock(NetworkScheduleService::class);
-    $scheduleService->shouldReceive('generateSchedule')
-        ->once()
-        ->with(Mockery::on(fn ($n) => $n instanceof Network && $n->id === $network->id), null, true)
-        ->andReturn(1);
-    app()->instance(NetworkScheduleService::class, $scheduleService);
-
-    $broadcastService = Mockery::mock(NetworkBroadcastService::class);
-    $broadcastService->shouldReceive('restart')
-        ->once()
-        ->with(Mockery::on(fn ($n) => $n instanceof Network && $n->id === $network->id))
-        ->andReturn(true);
-    app()->instance(NetworkBroadcastService::class, $broadcastService);
 
     Livewire::test(ListNetworks::class)
         ->callAction(TestAction::make('generateSchedule')->table($network), data: [
             'mode' => 'reset',
         ])
-        ->assertNotified('Schedule Generated');
+        ->assertNotified('Generating Schedule');
+
+    Queue::assertPushed(RegenerateNetworkSchedule::class, fn (RegenerateNetworkSchedule $job): bool => $job->networkId === $network->id
+        && $job->forceReset && $job->requested && $job->notify && $job->restartBroadcast);
 });
 
-it('does not restart broadcast when generate schedule is called with continue mode even if network is broadcasting', function () {
+it('queues a continued schedule without a broadcast restart even if the network is broadcasting', function () {
     $network = makeGeneratableNetwork($this->user, [
         'broadcast_enabled' => true,
         'broadcast_started_at' => now(),
         'broadcast_pid' => 12345,
     ]);
 
-    $scheduleService = Mockery::mock(NetworkScheduleService::class);
-    $scheduleService->shouldReceive('generateSchedule')
-        ->once()
-        ->with(Mockery::on(fn ($n) => $n instanceof Network && $n->id === $network->id), null, false)
-        ->andReturn(1);
-    app()->instance(NetworkScheduleService::class, $scheduleService);
-
-    $broadcastService = Mockery::mock(NetworkBroadcastService::class);
-    $broadcastService->shouldNotReceive('restart');
-    app()->instance(NetworkBroadcastService::class, $broadcastService);
-
     Livewire::test(ListNetworks::class)
         ->callAction(TestAction::make('generateSchedule')->table($network), data: [
             'mode' => 'continue',
         ])
-        ->assertNotified('Schedule Generated');
+        ->assertNotified('Generating Schedule');
+
+    Queue::assertPushed(RegenerateNetworkSchedule::class, fn (RegenerateNetworkSchedule $job): bool => $job->networkId === $network->id
+        && ! $job->forceReset && $job->requested && ! $job->restartBroadcast);
 });
 
-it('does not restart broadcast when force reset is requested but network is not broadcasting', function () {
+it('queues a fresh schedule without a broadcast restart when the network is not broadcasting', function () {
     $network = makeGeneratableNetwork($this->user, [
         'broadcast_enabled' => true,
         'broadcast_started_at' => null,
         'broadcast_pid' => null,
     ]);
 
-    $scheduleService = Mockery::mock(NetworkScheduleService::class);
-    $scheduleService->shouldReceive('generateSchedule')
-        ->once()
-        ->andReturn(1);
-    app()->instance(NetworkScheduleService::class, $scheduleService);
-
-    $broadcastService = Mockery::mock(NetworkBroadcastService::class);
-    $broadcastService->shouldNotReceive('restart');
-    app()->instance(NetworkBroadcastService::class, $broadcastService);
-
     Livewire::test(ListNetworks::class)
         ->callAction(TestAction::make('generateSchedule')->table($network), data: [
             'mode' => 'reset',
         ])
-        ->assertNotified('Schedule Generated');
+        ->assertNotified('Generating Schedule');
+
+    Queue::assertPushed(RegenerateNetworkSchedule::class, fn (RegenerateNetworkSchedule $job): bool => $job->forceReset && ! $job->restartBroadcast);
+});
+
+it('queues one generation per network from the bulk action', function () {
+    $networks = collect([makeGeneratableNetwork($this->user), makeGeneratableNetwork($this->user)]);
+
+    Livewire::test(ListNetworks::class)
+        ->callTableBulkAction('generateAllSchedules', $networks)
+        ->assertNotified('Generating Schedules');
+
+    Queue::assertPushed(RegenerateNetworkSchedule::class, 2);
+    Queue::assertPushed(RegenerateNetworkSchedule::class, fn (RegenerateNetworkSchedule $job): bool => $job->requested && $job->notify && ! $job->forceReset);
+});
+
+it('queues the generation from the edit page', function () {
+    $network = makeGeneratableNetwork($this->user);
+
+    Livewire::test(EditNetwork::class, ['record' => $network->getRouteKey()])
+        ->callAction('generateSchedule')
+        ->assertNotified('Generating Schedule');
+
+    Queue::assertPushed(RegenerateNetworkSchedule::class, fn (RegenerateNetworkSchedule $job): bool => $job->networkId === $network->id && $job->requested && $job->notify);
 });

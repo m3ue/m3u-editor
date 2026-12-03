@@ -109,12 +109,6 @@ parameters:
 			path: app/Console/Commands/ReconcileProviderEpgs.php
 
 		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$end_time\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Console/Commands/RegenerateNetworkSchedulesCommand.php
-
-		-
 			message: '#^Access to an undefined property App\\Models\\EpgProgramme\:\:\$source_channel_id\.$#'
 			identifier: property.notFound
 			count: 1
@@ -3399,12 +3393,6 @@ parameters:
 		-
 			message: '#^Cannot access property \$schedule_type on Illuminate\\Database\\Eloquent\\Model\|int\|string\.$#'
 			identifier: property.nonObject
-			count: 1
-			path: app/Filament/Resources/Networks/Pages/EditNetwork.php
-
-		-
-			message: '#^Parameter \#1 \$network of method App\\Services\\NetworkScheduleService\:\:generateSchedule\(\) expects App\\Models\\Network, Illuminate\\Database\\Eloquent\\Model\|int\|string\|null given\.$#'
-			identifier: argument.type
 			count: 1
 			path: app/Filament/Resources/Networks/Pages/EditNetwork.php
 

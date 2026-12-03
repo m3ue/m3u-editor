@@ -11,11 +11,11 @@ use App\Filament\Resources\Networks\Pages\EditNetwork;
 use App\Filament\Resources\Networks\Pages\ListNetworks;
 use App\Filament\Resources\Networks\Pages\ManualScheduleBuilder;
 use App\Filament\Resources\Playlists\PlaylistResource;
+use App\Jobs\RegenerateNetworkSchedule;
 use App\Models\Network;
 use App\Models\Playlist;
 use App\Services\LogoCacheService;
 use App\Services\NetworkBroadcastService;
-use App\Services\NetworkScheduleService;
 use App\Support\Iso639Languages;
 use App\Traits\HasUserFiltering;
 use Carbon\Carbon;
@@ -1069,18 +1069,19 @@ class NetworkResource extends Resource implements CopilotResource
                         ->action(function (Network $record, array $data) {
                             $forceReset = ($data['mode'] ?? 'continue') === 'reset';
 
-                            app(NetworkScheduleService::class)->generateSchedule($record, forceReset: $forceReset);
-
-                            if ($forceReset && $record->isBroadcasting()) {
-                                app(NetworkBroadcastService::class)->restart($record);
-                            }
+                            // A fresh schedule restarts a running broadcast once it's generated
+                            RegenerateNetworkSchedule::dispatch(
+                                $record->id,
+                                forceReset: $forceReset,
+                                requested: true,
+                                notify: true,
+                                restartBroadcast: $forceReset && $record->isBroadcasting(),
+                            );
 
                             Notification::make()
-                                ->success()
-                                ->title(__('Schedule Generated'))
-                                ->body($forceReset
-                                    ? "Fresh schedule generated for {$record->name}."
-                                    : "Schedule continued for {$record->name}.")
+                                ->info()
+                                ->title(__('Generating Schedule'))
+                                ->body(__('The schedule for :name is being generated. You will be notified when it is ready.', ['name' => $record->name]))
                                 ->send();
                         }),
 
@@ -1180,15 +1181,14 @@ class NetworkResource extends Resource implements CopilotResource
                         ->icon('heroicon-o-calendar')
                         ->requiresConfirmation()
                         ->action(function ($records) {
-                            $service = app(NetworkScheduleService::class);
                             foreach ($records as $record) {
-                                $service->generateSchedule($record);
+                                RegenerateNetworkSchedule::dispatch($record->id, requested: true, notify: true);
                             }
 
                             Notification::make()
-                                ->success()
-                                ->title(__('Schedules Generated'))
-                                ->body('Generated schedules for '.$records->count().' networks.')
+                                ->info()
+                                ->title(__('Generating Schedules'))
+                                ->body(__('Schedules for :count networks are being generated. You will be notified as each is ready.', ['count' => $records->count()]))
                                 ->send();
                         }),
 

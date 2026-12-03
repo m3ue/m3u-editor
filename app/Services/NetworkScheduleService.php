@@ -739,20 +739,4 @@ class NetworkScheduleService
             ->limit($limit)
             ->get();
     }
-
-    /**
-     * Regenerate schedules for all networks that need it.
-     */
-    public function regenerateStaleSchedules(): void
-    {
-        $networks = Network::where('enabled', true)
-            ->where('schedule_type', '!=', 'manual')
-            ->get();
-
-        foreach ($networks as $network) {
-            if ($network->needsScheduleRegeneration()) {
-                $this->generateSchedule($network);
-            }
-        }
-    }
 }
