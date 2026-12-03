@@ -30,100 +30,24 @@ class DuplicateCustomPlaylist implements ShouldQueue
         // its tags exist; App\Jobs\RustWorker\CustomPlaylistDuplicated notifies (or removes the
         // copy when that failed, as this job's rollback would)
         $rustWorker = app(RustWorker::class);
-        if ($rustWorker->canHandOff($this)) {
-            try {
-                [$newPlaylist, $groupTagMap, $categoryTagMap] = DB::transaction(fn (): array => $this->createCopy());
-            } catch (Exception $e) {
-                self::notifyFailed($this->playlist, $e->getMessage());
-
-                return;
-            }
-
-            $rustWorker->push('custom-playlist.duplicate-items', [
-                'options' => [
-                    'source_id' => $this->playlist->id,
-                    'copy_id' => $newPlaylist->id,
-                    'source_uuid' => $this->playlist->uuid,
-                    'group_tags' => array_map(fn (int $old, Tag $new): array => [$old, $new->id], array_keys($groupTagMap), $groupTagMap),
-                    'category_tags' => array_map(fn (int $old, Tag $new): array => [$old, $new->id], array_keys($categoryTagMap), $categoryTagMap),
-                ],
-                'context' => ['source_id' => $this->playlist->id, 'copy_id' => $newPlaylist->id, 'copy_name' => $newPlaylist->name],
-            ]);
+        try {
+            [$newPlaylist, $groupTagMap, $categoryTagMap] = DB::transaction(fn (): array => $this->createCopy());
+        } catch (Exception $e) {
+            self::notifyFailed($this->playlist, $e->getMessage());
 
             return;
         }
 
-        DB::beginTransaction();
-        try {
-            $playlist = $this->playlist;
-            $oldUuid = $playlist->uuid;
-            [$newPlaylist, $groupTagMap, $categoryTagMap] = $this->createCopy();
-
-            // Copy channel links, preserving pivot data and group tag assignments
-            DB::table('channel_custom_playlist')
-                ->where('custom_playlist_id', $playlist->id)
-                ->orderBy('channel_id')
-                ->chunk(500, function ($pivotRows) use ($newPlaylist, $groupTagMap, $oldUuid): void {
-                    $channelIds = $pivotRows->pluck('channel_id')->all();
-
-                    DB::table('channel_custom_playlist')->insert(
-                        $pivotRows->map(fn ($row) => [
-                            'channel_id' => $row->channel_id,
-                            'custom_playlist_id' => $newPlaylist->id,
-                            'channel_number' => $row->channel_number,
-                            'channel_minor' => $row->channel_minor,
-                            'sort' => $row->sort,
-                        ])->all()
-                    );
-
-                    if (! empty($groupTagMap)) {
-                        Channel::whereIn('id', $channelIds)
-                            ->with(['tags' => fn ($q) => $q->where('type', $oldUuid)])
-                            ->get()
-                            ->each(function (Channel $channel) use ($groupTagMap): void {
-                                $oldTag = $channel->tags->first();
-                                if ($oldTag && isset($groupTagMap[$oldTag->id])) {
-                                    $channel->attachTag($groupTagMap[$oldTag->id]);
-                                }
-                            });
-                    }
-                });
-
-            // Copy series links and category tag assignments
-            DB::table('series_custom_playlist')
-                ->where('custom_playlist_id', $playlist->id)
-                ->orderBy('series_id')
-                ->chunk(500, function ($pivotRows) use ($newPlaylist, $categoryTagMap, $oldUuid): void {
-                    $seriesIds = $pivotRows->pluck('series_id')->all();
-
-                    DB::table('series_custom_playlist')->insert(
-                        array_map(fn ($id) => [
-                            'series_id' => $id,
-                            'custom_playlist_id' => $newPlaylist->id,
-                        ], $seriesIds)
-                    );
-
-                    if (! empty($categoryTagMap)) {
-                        Series::whereIn('id', $seriesIds)
-                            ->with(['tags' => fn ($q) => $q->where('type', $oldUuid.'-category')])
-                            ->get()
-                            ->each(function (Series $series) use ($categoryTagMap): void {
-                                $oldTag = $series->tags->first();
-                                if ($oldTag && isset($categoryTagMap[$oldTag->id])) {
-                                    $series->attachTag($categoryTagMap[$oldTag->id]);
-                                }
-                            });
-                    }
-                });
-
-            DB::commit();
-
-            self::notifyDuplicated($playlist, $newPlaylist->name);
-        } catch (Exception $e) {
-            DB::rollBack();
-
-            self::notifyFailed($this->playlist, $e->getMessage());
-        }
+        $rustWorker->push('custom-playlist.duplicate-items', [
+            'options' => [
+                'source_id' => $this->playlist->id,
+                'copy_id' => $newPlaylist->id,
+                'source_uuid' => $this->playlist->uuid,
+                'group_tags' => array_map(fn (int $old, Tag $new): array => [$old, $new->id], array_keys($groupTagMap), $groupTagMap),
+                'category_tags' => array_map(fn (int $old, Tag $new): array => [$old, $new->id], array_keys($categoryTagMap), $categoryTagMap),
+            ],
+            'context' => ['source_id' => $this->playlist->id, 'copy_id' => $newPlaylist->id, 'copy_name' => $newPlaylist->name],
+        ]);
     }
 
     /**
