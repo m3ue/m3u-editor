@@ -67,7 +67,7 @@ class DuplicatePlaylist implements ShouldQueue
             $newPlaylist->saveQuietly(); // Don't fire model events to prevent auto sync
 
             // Copy the "source" groups
-            foreach ($playlist->sourceGroups()->get() as $source) {
+            foreach ($playlist->sourceGroups()->orderBy('id')->get() as $source) {
                 $newSource = $source->replicate(except: [
                     'id',
                     'playlist_id',
@@ -85,7 +85,7 @@ class DuplicatePlaylist implements ShouldQueue
             // bouquet's selected categories resolve to no ids on the new playlist, and an
             // alias built on the copy with that bouquet lists no series even though the
             // copied series themselves are present and enabled.
-            foreach ($playlist->sourceCategories()->get() as $sourceCategory) {
+            foreach ($playlist->sourceCategories()->orderBy('id')->get() as $sourceCategory) {
                 $newSourceCategory = $sourceCategory->replicate(except: [
                     'id',
                     'playlist_id',
@@ -96,10 +96,12 @@ class DuplicatePlaylist implements ShouldQueue
                 $newSourceCategory->save();
             }
 
+            // Every copy goes in source id order, so the copies' ids follow the source's
+
             // Copy the groups. parent_id is restored once every copy exists, a merged
             // child must point at the copied parent rather than the source playlist's.
             $newGroups = [];
-            foreach ($playlist->groups()->get() as $group) {
+            foreach ($playlist->groups()->orderBy('id')->get() as $group) {
                 $newGroup = $group->replicate(except: [
                     'id',
                     'playlist_id',
@@ -112,7 +114,7 @@ class DuplicatePlaylist implements ShouldQueue
                 $newGroups[$group->id] = ['copy' => $newGroup, 'parent_id' => $group->parent_id];
 
                 // Copy the group channels
-                foreach ($group->channels()->with('failovers')->get() as $channel) {
+                foreach ($group->channels()->with(['failovers' => fn ($query) => $query->orderBy('id')])->orderBy('id')->get() as $channel) {
                     $newChannel = $channel->replicate(except: [
                         'id',
                         'uuid',
@@ -150,6 +152,7 @@ class DuplicatePlaylist implements ShouldQueue
             // Copy the playlist's bouquets (groups replicate with identical names,
             // so the name-based selections stay valid). No alias attachments.
             Bouquet::where('playlist_id', $playlist->id)
+                ->orderBy('id')
                 ->cursor()
                 ->each(function (Bouquet $bouquet) use ($newPlaylist): void {
                     $copy = $bouquet->replicate(except: ['id']);
@@ -162,7 +165,7 @@ class DuplicatePlaylist implements ShouldQueue
 
             // Copy the categories. parent_id is restored once every copy exists, same as groups.
             $newCategories = [];
-            foreach ($playlist->categories()->get() as $category) {
+            foreach ($playlist->categories()->orderBy('id')->get() as $category) {
                 $newCategory = $category->replicate(except: [
                     'id',
                     'playlist_id',
@@ -175,7 +178,7 @@ class DuplicatePlaylist implements ShouldQueue
                 $newCategories[$category->id] = ['copy' => $newCategory, 'parent_id' => $category->parent_id];
 
                 // Copy the category series
-                foreach ($category->series()->get() as $series) {
+                foreach ($category->series()->orderBy('id')->get() as $series) {
                     $newSeries = $series->replicate(except: [
                         'id',
                         'category_id',
@@ -188,7 +191,7 @@ class DuplicatePlaylist implements ShouldQueue
                     $newSeries->save();
 
                     // Copy the series seasons
-                    foreach ($series->seasons()->get() as $season) {
+                    foreach ($series->seasons()->orderBy('id')->get() as $season) {
                         $newSeason = $season->replicate(except: [
                             'id',
                             'series_id',
@@ -203,7 +206,7 @@ class DuplicatePlaylist implements ShouldQueue
                         $newSeason->save();
 
                         // Copy the season episodes
-                        foreach ($season->episodes()->get() as $episode) {
+                        foreach ($season->episodes()->orderBy('id')->get() as $episode) {
                             $newEpisode = $episode->replicate(except: [
                                 'id',
                                 'season_id',

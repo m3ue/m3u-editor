@@ -78,7 +78,7 @@ async fn copy_playlist(
     // Source groups and categories
     let ids = ids(
         tx,
-        "select id from source_groups where source_groups.playlist_id = $1 and source_groups.playlist_id is not null",
+        "select id from source_groups where source_groups.playlist_id = $1 and source_groups.playlist_id is not null order by id",
         source,
     )
     .await?;
@@ -91,7 +91,7 @@ async fn copy_playlist(
             vec![("playlist_id", Value::Int(playlist))],
         )
         .await?;
-    let ids = ids_of(tx, "select id from source_categories where source_categories.playlist_id = $1 and source_categories.playlist_id is not null", source).await?;
+    let ids = ids_of(tx, "select id from source_categories where source_categories.playlist_id = $1 and source_categories.playlist_id is not null order by id", source).await?;
     copier
         .copy(
             tx,
@@ -105,7 +105,7 @@ async fn copy_playlist(
     // Groups (not trashed), each one's channels (not failover clones) and their failover links
     let groups = rows(
         tx,
-        "select id, parent_id, is_merged, type from groups where groups.playlist_id = $1 and groups.playlist_id is not null and groups.deleted_at is null",
+        "select id, parent_id, is_merged, type from groups where groups.playlist_id = $1 and groups.playlist_id is not null and groups.deleted_at is null order by id",
         source,
     )
     .await?;
@@ -128,7 +128,7 @@ async fn copy_playlist(
     for group in &groups {
         let channels = ids_of(
             tx,
-            "select id from channels where channels.group_id = $1 and channels.group_id is not null and is_aio_failover_clone = false",
+            "select id from channels where channels.group_id = $1 and channels.group_id is not null and is_aio_failover_clone = false order by id",
             group.id,
         )
         .await?;
@@ -141,11 +141,11 @@ async fn copy_playlist(
                 "Channels cannot be assigned to a merged group; assign them to one of its child groups instead.".into(),
             );
         }
-        // `->with('failovers')`: one read for the group's channels, in the order it returns them
+        // `->with('failovers')`: one read for the group's channels, in id order
         // Eloquent inlines integer keys (`whereIntegerInRaw`): the same SQL, the same row order
         let list = channels.iter().map(i64::to_string).collect::<Vec<_>>().join(", ");
         let failovers = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "select id, channel_id from channel_failovers where channel_failovers.channel_id in ({list})"
+            "select id, channel_id from channel_failovers where channel_failovers.channel_id in ({list}) order by id"
         )))
         .fetch_all(&mut **tx)
         .await
@@ -207,7 +207,7 @@ async fn copy_playlist(
     }
 
     // Bouquets (`saveQuietly()` stamps them now)
-    let ids = ids_of(tx, "select id from bouquets where playlist_id = $1", source).await?;
+    let ids = ids_of(tx, "select id from bouquets where playlist_id = $1 order by id", source).await?;
     copier
         .copy(tx, "bouquets", &ids, &[], vec![("playlist_id", Value::Int(playlist))])
         .await?;
@@ -215,7 +215,7 @@ async fn copy_playlist(
     // Categories, their series, each series' seasons (by number) and each season's episodes
     let categories = rows(
         tx,
-        "select id, parent_id, is_merged, null::text as type from categories where categories.playlist_id = $1 and categories.playlist_id is not null",
+        "select id, parent_id, is_merged, null::text as type from categories where categories.playlist_id = $1 and categories.playlist_id is not null order by id",
         source,
     )
     .await?;
@@ -240,7 +240,7 @@ async fn copy_playlist(
     for category in &categories {
         for series in ids_of(
             tx,
-            "select id from series where series.category_id = $1 and series.category_id is not null",
+            "select id from series where series.category_id = $1 and series.category_id is not null order by id",
             category.id,
         )
         .await?
@@ -268,7 +268,7 @@ async fn copy_playlist(
     for (index, series) in series_ids.iter().enumerate() {
         for season in ids_of(
             tx,
-            "select id from seasons where seasons.series_id = $1 and seasons.series_id is not null order by season_number asc",
+            "select id from seasons where seasons.series_id = $1 and seasons.series_id is not null order by season_number asc, id asc",
             *series,
         )
         .await?
@@ -298,7 +298,7 @@ async fn copy_playlist(
     for (index, season) in season_ids.iter().enumerate() {
         for episode in ids_of(
             tx,
-            "select id from episodes where episodes.season_id = $1 and episodes.season_id is not null and is_aio_failover_clone = false",
+            "select id from episodes where episodes.season_id = $1 and episodes.season_id is not null and is_aio_failover_clone = false order by id",
             *season,
         )
         .await?
