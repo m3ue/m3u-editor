@@ -3,7 +3,7 @@
 # database, against the api-tester's parity provider, and compare the rows they leave.
 #
 # Usage: rust-worker/parity/parity.sh <suite>...   (suites: xtream m3u complete vod-metadata
-#        series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server, or all). See README.md for the settings.
+#        series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules, or all). See README.md for the settings.
 set -uo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -459,8 +459,31 @@ suite_media_server() {
     done
 }
 
+# A playlist's saved rules one kind after another: Find & Replace, Sort Alpha, Channel
+# Enable/Disable
+suite_rules() {
+    echo "### rules: RunPlaylistFindReplaceRules, RunPlaylistSortAlpha, RunPlaylistChannelEnableDisableRules"
+    imported_db
+    copy_db "${PREFIX}_imported" "${PREFIX}_php"
+    php_setup rules rules.php setup "$XTREAM" | grep -v "\] local\."
+    copy_db "${PREFIX}_php" "${PREFIX}_rust"
+    local case user
+    user=$(pg psql -d "${PREFIX}_rust" -Atc "select user_id from playlists where id = $XTREAM")
+    for case in $(php_on "${PREFIX}_php" rules.php cases | tail -1); do
+        echo "== $case"
+        php_side rules.php php "$XTREAM" "$case" | grep -v "\] local\."
+        php_on "${PREFIX}_rust" rules.php options "$XTREAM" "$case" "$OUT/rules.json" | grep -v "\] local\."
+        case $case in
+            find-replace) worker "${PREFIX}_rust" playlist:find-replace "$XTREAM" "$user" "$OUT/rules.json" | cut -c1-200 ;;
+            sort-alpha) worker "${PREFIX}_rust" playlist:sort-alpha "$XTREAM" "$OUT/rules.json" | cut -c1-200 ;;
+            enable-rules) worker "${PREFIX}_rust" playlist:enable-rules "$XTREAM" "$OUT/rules.json" | cut -c1-200 ;;
+        esac
+        compare import "$XTREAM" "rules-$case"
+    done
+}
+
 [ $# -gt 0 ] || set -- all
-[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server
+[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules
 [ -x "$WORKER" ] || { echo "worker not built: $WORKER (cargo build --release, or set WORKER)"; exit 1; }
 
 FAILED=0

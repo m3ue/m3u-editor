@@ -699,6 +699,13 @@ mod tests {
         // stristr("Channel 0", "0") is "0": falsy, so PHP skips the value
         assert_eq!(Replacer::new("0", "X", false).unwrap().apply("Channel 0"), None);
 
+        // An empty or "0" replacement is a value to store, not a skip (#1696, #1778, #1861)
+        assert_eq!(Replacer::new("Unknown", "", false).unwrap().apply("Unknown").as_deref(), Some(""));
+        assert_eq!(Replacer::new("Unknown", "0", false).unwrap().apply("Unknown").as_deref(), Some("0"));
+        assert_eq!(Replacer::new("^Unknown$", "", true).unwrap().apply("Unknown").as_deref(), Some(""));
+        // A "0" Find runs (the saved-rule runner skips only an empty one, #1753)
+        assert_eq!(Replacer::new("0", "X", false).unwrap().apply("Zone0 Tail").as_deref(), Some("ZoneX Tail"));
+
         let regex = Replacer::new("^US\\| ", "", true).unwrap();
         assert_eq!(regex.apply("us| News").as_deref(), Some("News"));
         assert!(Replacer::new("(", "", true).is_err());

@@ -91,7 +91,8 @@ if ($mode === 'callback') {
 
         return;
     }
-    $result = json_decode(substr($output, $at), true);
+    // The result's line only: the worker may log after it
+    $result = json_decode(strtok(substr($output, $at), "\n"), true);
     (new MediaServerSynced)->handle($queueJob, ['result' => $result, 'context' => $data['context']]);
     echo '  Rust movies=', $result['stats']['movies_synced'], ' series=', $result['stats']['series_synced'], ' episodes=', $result['stats']['episodes_synced'], ' errors=', count($result['stats']['errors']), "\n";
 

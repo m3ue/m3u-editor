@@ -26,3 +26,11 @@ if (! str_starts_with($database, $prefix.'_')) {
 }
 
 Notification::fake();
+
+// The PHP side runs the PHP jobs (the app hands them to the Rust worker on PostgreSQL); the
+// options modes bind their own worker
+if (method_exists(App\Services\RustWorker::class, 'isEnabled')) {
+    $phpOnly = Mockery::mock(App\Services\RustWorker::class)->makePartial();
+    $phpOnly->shouldReceive('isEnabled')->andReturnFalse();
+    app()->instance(App\Services\RustWorker::class, $phpOnly);
+}
