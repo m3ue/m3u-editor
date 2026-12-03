@@ -13,6 +13,7 @@ pub struct Group {
     #[column("type")]
     pub kind: Option<String>,
     pub enabled: Option<bool>,
+    pub stream_file_setting_id: Option<i64>,
     pub deleted_at: Option<Timestamp>,
     pub created_at: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,

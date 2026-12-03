@@ -11,16 +11,17 @@ use std::fs;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 
-use laravel::db::sqlx::{self, PgPool, Row};
-use laravel::time::Timestamp;
+use laravel::db::{self, Raw, col, values};
+use laravel::model::update;
+use laravel::stream::TryStreamExt;
 use laravel::time::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::php;
-use crate::playlist_import::xtream::wall_clock;
+use crate::models::{self, MediaSourceMatch, StrmFileMapping};
 use crate::preg::Pattern;
+use crate::{php, php_time};
 
 const CHANNEL_MORPH: &str = "App\\Models\\Channel";
 const EPISODE_MORPH: &str = "App\\Models\\Episode";
@@ -67,24 +68,30 @@ struct Mapping {
     sync_location: String,
     current_path: String,
     current_url: String,
-    path_options: Option<String>,
+    /// Decoded as the model's `array` cast does.
+    path_options: Value,
     nfo_hash: Option<String>,
 }
 
-impl Mapping {
-    fn from_row(row: &sqlx::postgres::PgRow) -> Self {
+impl From<StrmFileMapping> for Mapping {
+    fn from(mapping: StrmFileMapping) -> Self {
         Self {
-            id: row.get("id"),
-            sync_location: row.get("sync_location"),
-            current_path: row.get::<Option<String>, _>("current_path").unwrap_or_default(),
-            current_url: row.get::<Option<String>, _>("current_url").unwrap_or_default(),
-            path_options: row.get("path_options"),
-            nfo_hash: row.get("nfo_hash"),
+            id: mapping.id,
+            sync_location: mapping.sync_location,
+            current_path: mapping.current_path,
+            current_url: mapping.current_url.unwrap_or_default(),
+            path_options: decode(mapping.path_options),
+            nfo_hash: mapping.nfo_hash,
         }
     }
 }
 
-const MAPPING_COLUMNS: &str = "\"id\", \"sync_location\", \"current_path\", \"current_url\", \"path_options\"::text as \"path_options\", \"nfo_hash\"";
+/// `path_options` is a plain `json` column, which keeps the text as written: the framework
+/// binds JSON through serde, so it is bound as PHP's `json_encode()` text and cast, keeping the
+/// stored bytes identical to the editor's (`\\/` and `\\uXXXX` escapes).
+fn path_options_value(encoded: &str) -> Raw {
+    db::raw!("{encoded}::json")
+}
 
 /// A stream file setting: its `toSyncSettings()` and its raw naming fields.
 #[derive(Clone, Copy)]
@@ -123,13 +130,91 @@ struct Group {
 }
 
 /// A decoded `array`-cast column: what PHP holds after `json_decode($json, true)`.
-fn decode(text: Option<String>) -> Value {
-    text.and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        .map(php::decoded_as_array)
-        .unwrap_or(Value::Null)
+fn decode(value: Option<Value>) -> Value {
+    value.map(php::decoded_as_array).unwrap_or(Value::Null)
 }
 
-/// `$array[$key]`, skipping nulls the way `??` does.
+impl From<models::Channel> for Channel {
+    fn from(channel: models::Channel) -> Self {
+        Self {
+            id: channel.id,
+            title: channel.title,
+            title_custom: channel.title_custom,
+            url: channel.url,
+            url_custom: channel.url_custom,
+            group: channel.group,
+            group_id: channel.group_id,
+            stream_file_setting_id: channel.stream_file_setting_id,
+            sync_location: channel.sync_location,
+            sync_settings: decode(channel.sync_settings),
+            info: decode(channel.info),
+            movie_data: decode(channel.movie_data),
+            year: channel.year.map(|year| php::int(&year)),
+            tmdb_id: channel.tmdb_id,
+            imdb_id: channel.imdb_id,
+            edition: channel.edition,
+            container_extension: channel.container_extension,
+            stream_stats: decode(channel.stream_stats),
+        }
+    }
+}
+
+impl From<models::Group> for Group {
+    fn from(group: models::Group) -> Self {
+        Self {
+            name: group.name,
+            name_internal: group.name_internal,
+            stream_file_setting_id: group.stream_file_setting_id,
+        }
+    }
+}
+
+impl From<models::Category> for Group {
+    fn from(category: models::Category) -> Self {
+        Self {
+            name: category.name,
+            name_internal: category.name_internal,
+            stream_file_setting_id: category.stream_file_setting_id,
+        }
+    }
+}
+
+/// `StrmFileMapping::bulkLoadForSyncables()`: the mappings of `ids` at `locations`, by id.
+async fn bulk_load(morph: &str, ids: &[i64], locations: &[String]) -> laravel::Result<Vec<StrmFileMapping>> {
+    StrmFileMapping::query()
+        .filter(
+            StrmFileMapping::syncable_type.eq(morph)
+                & StrmFileMapping::syncable_id.is_in(ids.iter().copied())
+                & StrmFileMapping::sync_location.is_in(locations.iter().cloned()),
+        )
+        .order_by(StrmFileMapping::id.asc())
+        .get()
+        .await
+}
+
+/// `performGlobalCleanup()`'s locations: `distinct()->pluck('sync_location')` over the
+/// mappings whose channel or episode (`whereHasMorph('syncable')`) is in the playlist.
+async fn mapped_locations(
+    morph: &str,
+    table: &str,
+    user_id: Option<i64>,
+    playlist_id: i64,
+) -> laravel::Result<Vec<String>> {
+    let mut owned = db::table(table).filter(
+        col(format!("{table}.id")).eq(col("strm_file_mappings.syncable_id"))
+            & col("playlist_id").eq(playlist_id)
+            & col("is_aio_failover_clone").eq(false),
+    );
+    if let Some(user_id) = user_id {
+        owned = owned.filter(col("user_id").eq(user_id));
+    }
+    StrmFileMapping::query()
+        .filter(StrmFileMapping::syncable_type.eq(morph) & db::exists(owned))
+        .distinct()
+        .pluck(StrmFileMapping::sync_location)
+        .await
+}
+
 fn key<'a>(value: &'a Value, name: &str) -> Option<&'a Value> {
     match value {
         Value::Object(map) => map.get(name).filter(|value| !value.is_null()),
@@ -266,10 +351,6 @@ fn apply_name_filter(name: &str, enabled: bool, patterns: &[Value], strings_only
     php_trim(&name, " \t\n\r\0\x0B").into()
 }
 
-fn now(timezone: &TimeZone) -> String {
-    wall_clock(Timestamp::now(), timezone)
-}
-
 fn make_dir(path: &Path, mode: u32) -> std::io::Result<()> {
     fs::DirBuilder::new().recursive(true).mode(mode).create(path)
 }
@@ -279,24 +360,24 @@ fn parent(path: &str) -> PathBuf {
 }
 
 /// The sync over a playlist's enabled VOD channels, then the global cleanup.
-pub async fn sync_vod(pool: &PgPool, options: &VodOptions, timezone: &TimeZone) -> Result<VodCounts, sqlx::Error> {
+pub async fn sync_vod(options: &VodOptions, timezone: &TimeZone) -> laravel::Result<VodCounts> {
     let mut counts = VodCounts::default();
-    let sync = VodSync {
-        pool,
-        options,
-        timezone,
-    };
+    let sync = VodSync { options, timezone };
 
     // `getBaseChannelsQuery()`, 50 per batch, 25 per chunk, in id order
-    let ids: Vec<i64> = sqlx::query_scalar(
-        "select \"id\" from \"channels\" where \"is_vod\" = true and \"enabled\" = true \
-         and ($1::bigint is null or \"user_id\" = $1) and \"playlist_id\" = $2 \
-         and \"is_aio_failover_clone\" = false order by \"id\" asc",
-    )
-    .bind(options.user_id)
-    .bind(options.playlist_id)
-    .fetch_all(pool)
-    .await?;
+    let mut query = models::Channel::query().filter(
+        models::Channel::is_vod.eq(true)
+            & models::Channel::enabled.eq(true)
+            & models::Channel::playlist_id.eq(options.playlist_id)
+            & models::Channel::is_aio_failover_clone.eq(false),
+    );
+    if let Some(user_id) = options.user_id {
+        query = query.filter(models::Channel::user_id.eq(user_id));
+    }
+    let ids: Vec<i64> = query
+        .order_by(models::Channel::id.asc())
+        .pluck(models::Channel::id)
+        .await?;
     counts.total = ids.len();
 
     for chunk in ids.chunks(25) {
@@ -304,26 +385,16 @@ pub async fn sync_vod(pool: &PgPool, options: &VodOptions, timezone: &TimeZone) 
     }
 
     // `performGlobalCleanup()`
-    let locations: Vec<String> = sqlx::query_scalar(
-        "select distinct \"sync_location\" from \"strm_file_mappings\" where \"syncable_type\" = $1 \
-         and exists (select * from \"channels\" where \"strm_file_mappings\".\"syncable_id\" = \"channels\".\"id\" \
-         and ($2::bigint is null or \"user_id\" = $2) and \"playlist_id\" = $3 and \"is_aio_failover_clone\" = false)",
-    )
-    .bind(CHANNEL_MORPH)
-    .bind(options.user_id)
-    .bind(options.playlist_id)
-    .fetch_all(pool)
-    .await?;
+    let locations = mapped_locations(CHANNEL_MORPH, "channels", options.user_id, options.playlist_id).await?;
     counts.sync_locations = locations.len();
     for location in &locations {
-        counts.orphans_removed += cleanup_orphaned(pool, CHANNEL_MORPH, location).await?;
+        counts.orphans_removed += cleanup_orphaned(CHANNEL_MORPH, location).await?;
         cleanup_empty_directories_in_location(location);
     }
     Ok(counts)
 }
 
 struct VodSync<'a> {
-    pool: &'a PgPool,
     options: &'a VodOptions,
     timezone: &'a TimeZone,
 }
@@ -376,62 +447,25 @@ impl VodSync<'_> {
     }
 
     /// `processBatch()` for 25 channels (`syncChannels()` with the cleanup deferred).
-    async fn chunk(&self, ids: &[i64]) -> Result<(), sqlx::Error> {
+    async fn chunk(&self, ids: &[i64]) -> laravel::Result<()> {
         // `whereIn()->get()`: no ORDER BY, as PHP reads them
-        let rows = sqlx::query(
-            "select \"id\", \"title\", \"title_custom\", \"url\", \"url_custom\", \"group\", \"group_id\", \
-             \"stream_file_setting_id\", \"sync_location\", \"sync_settings\"::text as \"sync_settings\", \
-             \"info\"::text as \"info\", \"movie_data\"::text as \"movie_data\", \"year\", \"tmdb_id\", \"imdb_id\", \
-             \"edition\", \"container_extension\", \"stream_stats\"::text as \"stream_stats\" \
-             from \"channels\" where \"id\" = any($1) and \"is_aio_failover_clone\" = false",
-        )
-        .bind(ids)
-        .fetch_all(self.pool)
-        .await?;
-        let channels: Vec<Channel> = rows
-            .iter()
-            .map(|row| Channel {
-                id: row.get("id"),
-                title: row.get("title"),
-                title_custom: row.get("title_custom"),
-                url: row.get("url"),
-                url_custom: row.get("url_custom"),
-                group: row.get("group"),
-                group_id: row.get("group_id"),
-                stream_file_setting_id: row.get("stream_file_setting_id"),
-                sync_location: row.get("sync_location"),
-                sync_settings: decode(row.get("sync_settings")),
-                info: decode(row.get("info")),
-                movie_data: decode(row.get("movie_data")),
-                year: row.get::<Option<String>, _>("year").map(|year| php::int(&year)),
-                tmdb_id: row.get("tmdb_id"),
-                imdb_id: row.get("imdb_id"),
-                edition: row.get("edition"),
-                container_extension: row.get("container_extension"),
-                stream_stats: decode(row.get("stream_stats")),
-            })
+        let channels: Vec<Channel> = models::Channel::query()
+            .filter(models::Channel::id.is_in(ids.iter().copied()) & models::Channel::is_aio_failover_clone.eq(false))
+            .get()
+            .await?
+            .into_iter()
+            .map(Channel::from)
             .collect();
 
+        // `with('group')`
         let group_ids: Vec<i64> = channels.iter().filter_map(|channel| channel.group_id).collect();
-        let groups: HashMap<i64, Group> = sqlx::query(
-            "select \"id\", \"name\", \"name_internal\", \"stream_file_setting_id\" from \"groups\" \
-             where \"id\" = any($1) and \"deleted_at\" is null",
-        )
-        .bind(&group_ids)
-        .fetch_all(self.pool)
-        .await?
-        .into_iter()
-        .map(|row| {
-            (
-                row.get("id"),
-                Group {
-                    name: row.get("name"),
-                    name_internal: row.get("name_internal"),
-                    stream_file_setting_id: row.get("stream_file_setting_id"),
-                },
-            )
-        })
-        .collect();
+        let groups: HashMap<i64, Group> = models::Group::query()
+            .filter(models::Group::id.is_in(group_ids) & models::Group::deleted_at.is_null())
+            .get()
+            .await?
+            .into_iter()
+            .map(|group| (group.id, Group::from(group)))
+            .collect();
 
         let media_urls = if self.options.prefer_media_server_sources {
             self.media_server_urls(ids).await?
@@ -461,22 +495,14 @@ impl VodSync<'_> {
                 .into_iter()
                 .collect();
             if !locations.is_empty() {
-                let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-                    "select {MAPPING_COLUMNS}, \"syncable_id\" from \"strm_file_mappings\" where \"syncable_type\" = $1 \
-                     and \"syncable_id\" = any($2) and \"sync_location\" = any($3) order by \"id\""
-                )))
-                .bind(CHANNEL_MORPH)
-                .bind(ids)
-                .bind(&locations)
-                .fetch_all(self.pool)
-                .await?;
                 let mut by_location: HashMap<String, HashMap<i64, Mapping>> = HashMap::new();
-                for row in rows {
-                    let mapping = Mapping::from_row(&row);
+                for mapping in bulk_load(CHANNEL_MORPH, ids, &locations).await? {
+                    let syncable_id = mapping.syncable_id;
+                    let mapping = Mapping::from(mapping);
                     by_location
                         .entry(mapping.sync_location.clone())
                         .or_default()
-                        .insert(row.get("syncable_id"), mapping);
+                        .insert(syncable_id, mapping);
                 }
                 cache = Some(by_location);
             }
@@ -502,22 +528,28 @@ impl VodSync<'_> {
     }
 
     /// `mediaSourceMatch.mediaChannel`: the matched media server channel's URL, when enabled.
-    async fn media_server_urls(&self, ids: &[i64]) -> Result<HashMap<i64, Option<String>>, sqlx::Error> {
-        let rows = sqlx::query(
-            "select \"media_source_matches\".\"channel_id\", \"media\".\"url\", \"media\".\"enabled\" \
-             from \"media_source_matches\" inner join \"channels\" as \"media\" on \"media\".\"id\" = \"media_source_matches\".\"media_channel_id\" \
-             and \"media\".\"is_aio_failover_clone\" = false where \"media_source_matches\".\"channel_id\" = any($1) \
-             order by \"media_source_matches\".\"id\"",
-        )
-        .bind(ids)
-        .fetch_all(self.pool)
-        .await?;
+    async fn media_server_urls(&self, ids: &[i64]) -> laravel::Result<HashMap<i64, Option<String>>> {
+        let matches = MediaSourceMatch::query()
+            .filter(MediaSourceMatch::channel_id.is_in(ids.iter().copied()))
+            .order_by(MediaSourceMatch::id.asc())
+            .get()
+            .await?;
+        let media_ids: Vec<i64> = matches.iter().filter_map(|found| found.media_channel_id).collect();
+        let media: HashMap<i64, models::Channel> = models::Channel::query()
+            .filter(models::Channel::id.is_in(media_ids) & models::Channel::is_aio_failover_clone.eq(false))
+            .get()
+            .await?
+            .into_iter()
+            .map(|channel| (channel.id, channel))
+            .collect();
         let mut urls = HashMap::new();
-        for row in rows {
-            let channel_id: i64 = row.get("channel_id");
-            if row.get::<Option<bool>, _>("enabled").unwrap_or(false) {
-                urls.entry(channel_id)
-                    .or_insert_with(|| row.get::<Option<String>, _>("url"));
+        for found in matches {
+            let media_channel = found.media_channel_id.and_then(|id| media.get(&id));
+            let (Some(channel_id), Some(channel)) = (found.channel_id, media_channel) else {
+                continue;
+            };
+            if channel.enabled.unwrap_or(false) {
+                urls.entry(channel_id).or_insert_with(|| channel.url.clone());
             } else {
                 urls.entry(channel_id).or_insert(None);
             }
@@ -534,7 +566,7 @@ impl VodSync<'_> {
         setting: Option<Setting<'_>>,
         mapping_cache: Option<Option<&HashMap<i64, Mapping>>>,
         media_url: Option<&Option<String>>,
-    ) -> Result<(), sqlx::Error> {
+    ) -> laravel::Result<()> {
         let settings_json = settings;
         if !truthy(key(settings_json, "enabled")) {
             return Ok(());
@@ -558,7 +590,7 @@ impl VodSync<'_> {
                 );
                 return Ok(());
             }
-            let restored = restore_for_sync_location(self.pool, &sync_location).await?;
+            let restored = restore_for_sync_location(&sync_location).await?;
             tracing::info!(
                 sync_location,
                 restored,
@@ -631,7 +663,7 @@ impl VodSync<'_> {
         if in_array("group", Some(&path_structure)) {
             let group_path = format!("{path}/{}", safe(&filter(&group_name())));
             if !Path::new(&group_path).is_dir() {
-                make_dir(Path::new(&group_path), 0o777).map_err(sqlx::Error::Io)?;
+                make_dir(Path::new(&group_path), 0o777)?;
             }
             path = group_path;
         }
@@ -658,7 +690,7 @@ impl VodSync<'_> {
             }
             let title_path = format!("{path}/{}", safe(&title_folder));
             if !Path::new(&title_path).is_dir() {
-                make_dir(Path::new(&title_path), 0o777).map_err(sqlx::Error::Io)?;
+                make_dir(Path::new(&title_path), 0o777)?;
             }
             path = title_path;
         }
@@ -768,10 +800,9 @@ impl VodSync<'_> {
 
         let existing = match mapping_cache {
             Some(Some(cache)) => cache.get(&channel.id).cloned(),
-            Some(None) | None => find_mapping(self.pool, CHANNEL_MORPH, channel.id, &sync_location).await?,
+            Some(None) | None => find_mapping(CHANNEL_MORPH, channel.id, &sync_location).await?,
         };
         let mut mapping = sync_file(
-            self.pool,
             existing,
             CHANNEL_MORPH,
             channel.id,
@@ -787,7 +818,7 @@ impl VodSync<'_> {
             let nfo = movie_nfo(channel, &patterns, filter_on);
             if let Some(nfo) = nfo {
                 let nfo_path = replace_strm_extension(&file_path);
-                write_nfo(self.pool, &nfo_path, &nfo, &mut mapping, self.timezone).await?;
+                write_nfo(&nfo_path, &nfo, &mut mapping, self.timezone).await?;
             }
         }
         Ok(())
@@ -872,23 +903,16 @@ fn strm_path_to_nfo_path(path: &str) -> String {
     }
 }
 
-async fn find_mapping(
-    pool: &PgPool,
-    morph: &str,
-    syncable_id: i64,
-    sync_location: &str,
-) -> Result<Option<Mapping>, sqlx::Error> {
-    Ok(sqlx::query(sqlx::AssertSqlSafe(format!(
-        "select {MAPPING_COLUMNS} from \"strm_file_mappings\" where \"syncable_type\" = $1 and \"syncable_id\" = $2 \
-         and \"sync_location\" = $3 limit 1"
-    )))
-    .bind(morph)
-    .bind(syncable_id)
-    .bind(sync_location)
-    .fetch_optional(pool)
-    .await?
-    .as_ref()
-    .map(Mapping::from_row))
+async fn find_mapping(morph: &str, syncable_id: i64, sync_location: &str) -> laravel::Result<Option<Mapping>> {
+    Ok(StrmFileMapping::query()
+        .filter(
+            StrmFileMapping::syncable_type.eq(morph)
+                & StrmFileMapping::syncable_id.eq(syncable_id)
+                & StrmFileMapping::sync_location.eq(sync_location),
+        )
+        .first()
+        .await?
+        .map(Mapping::from))
 }
 
 fn write_file(path: &str, contents: &str) -> bool {
@@ -902,7 +926,6 @@ fn exists(path: &str) -> bool {
 /// `StrmFileMapping::syncFileWithCache()`: create, rename, rewrite or recreate the file.
 #[allow(clippy::too_many_arguments)]
 async fn sync_file(
-    pool: &PgPool,
     existing: Option<Mapping>,
     morph: &str,
     syncable_id: i64,
@@ -911,53 +934,55 @@ async fn sync_file(
     url: &str,
     path_options: &Value,
     timezone: &TimeZone,
-) -> Result<Mapping, sqlx::Error> {
+) -> laravel::Result<Mapping> {
     let options_json = php::json_encode_ascii(path_options);
     let Some(mut mapping) = existing else {
         // createNewFile()
         let directory = parent(expected_path);
         if !directory.is_dir() && make_dir(&directory, 0o755).is_err() {
-            return Err(sqlx::Error::Protocol(format!(
+            return Err(laravel::Error::msg(format!(
                 "STRM Sync: Failed to create directory: {}",
                 directory.display()
             )));
         }
         if !write_file(expected_path, url) {
-            return Err(sqlx::Error::Protocol(format!(
+            return Err(laravel::Error::msg(format!(
                 "STRM Sync: Failed to write file: {expected_path}"
             )));
         }
-        let now = now(timezone);
-        let id: i64 = sqlx::query_scalar(
-            "insert into \"strm_file_mappings\" (\"syncable_type\", \"syncable_id\", \"sync_location\", \"current_path\", \
-             \"current_url\", \"path_options\", \"updated_at\", \"created_at\") values ($1, $2, $3, $4, $5, $6::json, $7::timestamp, $7::timestamp) \
-             returning \"id\"",
-        )
-        .bind(morph)
-        .bind(syncable_id)
-        .bind(sync_location)
-        .bind(expected_path)
-        .bind(url)
-        .bind(&options_json)
-        .bind(&now)
-        .fetch_one(pool)
-        .await?;
+        // `StrmFileMapping::create()`, through the query builder for the `json` column's text
+        let now = php_time::now(timezone);
+        let id = db::table("strm_file_mappings")
+            .insert_get_id(
+                values! {
+                    syncable_type: morph,
+                    syncable_id: syncable_id,
+                    sync_location: sync_location,
+                    current_path: expected_path,
+                    current_url: url,
+                    path_options: path_options_value(&options_json),
+                    updated_at: now,
+                    created_at: now,
+                },
+                "id",
+            )
+            .await?;
         return Ok(Mapping {
             id,
             sync_location: sync_location.into(),
             current_path: expected_path.into(),
             current_url: url.into(),
-            path_options: Some(options_json),
+            path_options: path_options.clone(),
             nfo_hash: None,
         });
     };
 
     if mapping.current_path != expected_path {
         rename_file(&mapping, expected_path, url);
-        update_mapping(pool, &mapping, Some(expected_path), url, &options_json, timezone).await?;
+        update_mapping(&mapping, Some(expected_path), url, &options_json, timezone).await?;
         mapping.current_path = expected_path.into();
         mapping.current_url = url.into();
-        mapping.path_options = Some(options_json);
+        mapping.path_options = path_options.clone();
         return Ok(mapping);
     }
 
@@ -979,9 +1004,9 @@ async fn sync_file(
                 return Ok(mapping);
             }
         }
-        update_mapping(pool, &mapping, None, url, &options_json, timezone).await?;
+        update_mapping(&mapping, None, url, &options_json, timezone).await?;
         mapping.current_url = url.into();
-        mapping.path_options = Some(options_json);
+        mapping.path_options = path_options.clone();
         return Ok(mapping);
     }
 
@@ -998,45 +1023,33 @@ async fn sync_file(
     }
 
     // `$mapping->path_options != $pathOptions`
-    let stored = mapping
-        .path_options
-        .as_deref()
-        .and_then(|text| serde_json::from_str::<Value>(text).ok())
-        .map(php::decoded_as_array)
-        .unwrap_or(Value::Null);
-    if !php::loose_eq(&stored, path_options) {
-        sqlx::query(
-            "update \"strm_file_mappings\" set \"path_options\" = $1::json, \"updated_at\" = $2::timestamp where \"id\" = $3",
-        )
-        .bind(&options_json)
-        .bind(now(timezone))
-        .bind(mapping.id)
-        .execute(pool)
-        .await?;
-        mapping.path_options = Some(options_json);
+    if !php::loose_eq(&mapping.path_options, path_options) {
+        let now = php_time::now(timezone);
+        StrmFileMapping::query()
+            .filter(StrmFileMapping::id.eq(mapping.id))
+            .update_values(values! { path_options: path_options_value(&options_json), updated_at: now })
+            .await?;
+        mapping.path_options = path_options.clone();
     }
     Ok(mapping)
 }
 
 async fn update_mapping(
-    pool: &PgPool,
     mapping: &Mapping,
     path: Option<&str>,
     url: &str,
     options_json: &str,
     timezone: &TimeZone,
-) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "update \"strm_file_mappings\" set \"current_path\" = coalesce($1, \"current_path\"), \"current_url\" = $2, \
-         \"path_options\" = $3::json, \"updated_at\" = $4::timestamp where \"id\" = $5",
-    )
-    .bind(path)
-    .bind(url)
-    .bind(options_json)
-    .bind(now(timezone))
-    .bind(mapping.id)
-    .execute(pool)
-    .await?;
+) -> laravel::Result<()> {
+    let now = php_time::now(timezone);
+    let mut changes = values! { current_url: url, path_options: path_options_value(options_json), updated_at: now };
+    if let Some(path) = path {
+        changes = changes.set("current_path", path);
+    }
+    StrmFileMapping::query()
+        .filter(StrmFileMapping::id.eq(mapping.id))
+        .update_values(changes)
+        .await?;
     Ok(())
 }
 
@@ -1139,17 +1152,14 @@ fn cleanup_empty_directories(directory: &Path, sync_location: &str) {
 }
 
 /// `restoreForSyncLocation()`: rewrite every tracked file of a recreated location.
-async fn restore_for_sync_location(pool: &PgPool, sync_location: &str) -> Result<usize, sqlx::Error> {
+async fn restore_for_sync_location(sync_location: &str) -> laravel::Result<usize> {
     let root = sync_location.trim_end_matches('/');
-    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "select {MAPPING_COLUMNS} from \"strm_file_mappings\" where \"sync_location\" = $1"
-    )))
-    .bind(root)
-    .fetch_all(pool)
-    .await?;
+    let mappings = StrmFileMapping::query()
+        .filter(StrmFileMapping::sync_location.eq(root))
+        .get()
+        .await?;
     let mut restored = 0;
-    for row in rows {
-        let mapping = Mapping::from_row(&row);
+    for mapping in mappings.into_iter().map(Mapping::from) {
         let path = &mapping.current_path;
         if !(path.starts_with(&format!("{root}/")) || path == root) {
             continue;
@@ -1169,53 +1179,60 @@ async fn restore_for_sync_location(pool: &PgPool, sync_location: &str) -> Result
     Ok(restored)
 }
 
-/// `cleanupOrphaned(Channel::class, $location)`: mappings whose channel is gone or disabled,
-/// with their files and NFOs.
-async fn cleanup_orphaned(pool: &PgPool, morph: &str, sync_location: &str) -> Result<usize, sqlx::Error> {
-    let location = sync_location.trim_end_matches('/');
-    let statement = if morph == EPISODE_MORPH {
-        "select \"strm_file_mappings\".\"id\", \"strm_file_mappings\".\"current_path\" from \"strm_file_mappings\" \
-         left join \"episodes\" on \"strm_file_mappings\".\"syncable_id\" = \"episodes\".\"id\" \
-         left join \"series\" on \"series\".\"id\" = \"episodes\".\"series_id\" \
-         where \"strm_file_mappings\".\"syncable_type\" = $1 and \"strm_file_mappings\".\"sync_location\" = $2 \
-         and (\"episodes\".\"id\" is null or \"episodes\".\"enabled\" = false or \"series\".\"id\" is null or \"series\".\"enabled\" = false) \
-         order by \"strm_file_mappings\".\"id\" asc"
-    } else {
-        "select \"strm_file_mappings\".\"id\", \"strm_file_mappings\".\"current_path\" from \"strm_file_mappings\" \
-         left join \"channels\" on \"strm_file_mappings\".\"syncable_id\" = \"channels\".\"id\" \
-         where \"strm_file_mappings\".\"syncable_type\" = $1 and \"strm_file_mappings\".\"sync_location\" = $2 \
-         and (\"channels\".\"id\" is null or \"channels\".\"enabled\" = false) order by \"strm_file_mappings\".\"id\" asc"
-    };
-    let rows = sqlx::query(statement)
-        .bind(morph)
-        .bind(location)
-        .fetch_all(pool)
-        .await?;
+#[derive(db::FromRow)]
+struct OrphanedMapping {
+    id: i64,
+    current_path: Option<String>,
+}
 
-    for chunk in rows.chunks(500) {
-        let mut ids = Vec::with_capacity(chunk.len());
-        for row in chunk {
-            ids.push(row.get::<i64, _>("id"));
-            if let Some(path) = row
-                .get::<Option<String>, _>("current_path")
-                .filter(|path| !path.is_empty())
-            {
-                let _ = fs::remove_file(&path);
-                let nfo = strm_path_to_nfo_path(&path);
+/// `cleanupOrphaned(Channel::class, $location)`: mappings whose channel is gone or disabled,
+/// with their files and NFOs, by id 500 at a time.
+async fn cleanup_orphaned(morph: &str, sync_location: &str) -> laravel::Result<usize> {
+    let location = sync_location.trim_end_matches('/');
+    let table = if morph == EPISODE_MORPH { "episodes" } else { "channels" };
+    let mut query = db::table("strm_file_mappings")
+        .filter(
+            col("strm_file_mappings.syncable_type").eq(morph) & col("strm_file_mappings.sync_location").eq(location),
+        )
+        .left_join(
+            table,
+            col("strm_file_mappings.syncable_id").eq(col(format!("{table}.id"))),
+        );
+    let mut orphaned = col(format!("{table}.id")).is_null() | col(format!("{table}.enabled")).eq(false);
+    // Disabling a series leaves its episodes enabled, so an episode's files are also orphaned
+    // once its series is disabled or gone
+    if morph == EPISODE_MORPH {
+        query = query.left_join("series", col("series.id").eq(col("episodes.series_id")));
+        orphaned = orphaned | col("series.id").is_null() | col("series.enabled").eq(false);
+    }
+    let mut pages = query
+        .filter(orphaned)
+        .select(["strm_file_mappings.id", "strm_file_mappings.current_path"])
+        .chunk_by_id::<OrphanedMapping>(500, "strm_file_mappings.id");
+
+    let mut count = 0;
+    while let Some(rows) = pages.try_next().await? {
+        let mut ids = Vec::with_capacity(rows.len());
+        for row in &rows {
+            ids.push(row.id);
+            if let Some(path) = row.current_path.as_deref().filter(|path| !path.is_empty()) {
+                let _ = fs::remove_file(path);
+                let nfo = strm_path_to_nfo_path(path);
                 if nfo != path && exists(&nfo) {
                     let _ = fs::remove_file(&nfo);
                 }
             }
         }
-        if let Err(error) = sqlx::query("delete from \"strm_file_mappings\" where \"id\" = any($1)")
-            .bind(&ids)
-            .execute(pool)
+        count += rows.len();
+        if let Err(error) = StrmFileMapping::query()
+            .filter(StrmFileMapping::id.is_in(ids))
+            .delete()
             .await
         {
             tracing::warn!(%error, "STRM Sync: Bulk delete of orphaned mappings failed");
         }
     }
-    Ok(rows.len())
+    Ok(count)
 }
 
 /// `cleanupEmptyDirectoriesInLocation()`: every directory below the location, deepest first,
@@ -1260,13 +1277,7 @@ fn only_nfo_files(directory: &Path) -> bool {
 }
 
 /// `NfoService::writeFileWithHash()`: skip the write when the mapping's hash matches.
-async fn write_nfo(
-    pool: &PgPool,
-    path: &str,
-    content: &str,
-    mapping: &mut Mapping,
-    timezone: &TimeZone,
-) -> Result<(), sqlx::Error> {
+async fn write_nfo(path: &str, content: &str, mapping: &mut Mapping, timezone: &TimeZone) -> laravel::Result<()> {
     let directory = parent(path);
     if !directory.is_dir() && make_dir(&directory, 0o755).is_err() {
         tracing::error!("NfoService: Failed to create directory: {}", directory.display());
@@ -1283,13 +1294,10 @@ async fn write_nfo(
         tracing::error!("NfoService: Failed to write file: {path}");
         return Ok(());
     }
-    sqlx::query(
-        "update \"strm_file_mappings\" set \"nfo_hash\" = $1, \"updated_at\" = $2::timestamp where \"id\" = $3",
-    )
-    .bind(&hash)
-    .bind(now(timezone))
-    .bind(mapping.id)
-    .execute(pool)
+    update!(StrmFileMapping::query().filter(StrmFileMapping::id.eq(mapping.id)) {
+        nfo_hash: Some(hash.clone()),
+        updated_at: Some(php_time::now(timezone)),
+    })
     .await?;
     mapping.nfo_hash = Some(hash);
     Ok(())
@@ -2020,52 +2028,73 @@ struct EpisodeRow {
 }
 
 /// The sync over a playlist's enabled series, then the global cleanup.
-pub async fn sync_series(
-    pool: &PgPool,
-    options: &SeriesOptions,
-    timezone: &TimeZone,
-) -> Result<SeriesCounts, sqlx::Error> {
+pub async fn sync_series(options: &SeriesOptions, timezone: &TimeZone) -> laravel::Result<SeriesCounts> {
     let mut counts = SeriesCounts::default();
-    let ids: Vec<i64> = sqlx::query_scalar(
-        "select \"id\" from \"series\" where \"enabled\" = true and \"user_id\" = $1 and \"playlist_id\" = $2 order by \"id\" asc",
-    )
-    .bind(options.user_id)
-    .bind(options.playlist_id)
-    .fetch_all(pool)
-    .await?;
+    let ids: Vec<i64> = models::Series::query()
+        .filter(
+            models::Series::enabled.eq(true)
+                & models::Series::user_id.eq(options.user_id)
+                & models::Series::playlist_id.eq(options.playlist_id),
+        )
+        .order_by(models::Series::id.asc())
+        .pluck(models::Series::id)
+        .await?;
     counts.total = ids.len();
 
-    let sync = SeriesSync {
-        pool,
-        options,
-        timezone,
-    };
+    let sync = SeriesSync { options, timezone };
     for chunk in ids.chunks(10) {
         sync.chunk(chunk, &mut counts.errors).await?;
     }
 
-    let locations: Vec<String> = sqlx::query_scalar(
-        "select distinct \"sync_location\" from \"strm_file_mappings\" where \"syncable_type\" = $1 \
-         and exists (select * from \"episodes\" where \"strm_file_mappings\".\"syncable_id\" = \"episodes\".\"id\" \
-         and \"user_id\" = $2 and \"playlist_id\" = $3 and \"is_aio_failover_clone\" = false)",
-    )
-    .bind(EPISODE_MORPH)
-    .bind(options.user_id)
-    .bind(options.playlist_id)
-    .fetch_all(pool)
-    .await?;
+    let locations = mapped_locations(EPISODE_MORPH, "episodes", Some(options.user_id), options.playlist_id).await?;
     counts.sync_locations = locations.len();
     for location in &locations {
-        counts.orphans_removed += cleanup_orphaned(pool, EPISODE_MORPH, location).await?;
+        counts.orphans_removed += cleanup_orphaned(EPISODE_MORPH, location).await?;
         cleanup_empty_directories_in_location(location);
     }
     Ok(counts)
 }
 
 struct SeriesSync<'a> {
-    pool: &'a PgPool,
     options: &'a SeriesOptions,
     timezone: &'a TimeZone,
+}
+
+impl From<models::Series> for SeriesRow {
+    fn from(series: models::Series) -> Self {
+        Self {
+            id: series.id,
+            name: series.name,
+            enabled: series.enabled.unwrap_or(false),
+            release_date: series.release_date,
+            tmdb_id: int_column(series.tmdb_id),
+            tvdb_id: int_column(series.tvdb_id),
+            imdb_id: series.imdb_id,
+            metadata: decode(series.metadata),
+            cover: series.cover,
+            backdrop_path: decode(series.backdrop_path),
+            sync_location: series.sync_location,
+            sync_settings: decode(series.sync_settings),
+            stream_file_setting_id: series.stream_file_setting_id,
+            category_id: series.category_id,
+        }
+    }
+}
+
+impl From<models::Episode> for EpisodeRow {
+    fn from(episode: models::Episode) -> Self {
+        Self {
+            id: episode.id,
+            title: episode.title,
+            season: episode.season,
+            episode_num: episode.episode_num,
+            info: decode(episode.info),
+            tmdb_id: episode.tmdb_id,
+            url: episode.url,
+            container_extension: episode.container_extension,
+            stream_stats: decode(episode.stream_stats),
+        }
+    }
 }
 
 /// A text column under the model's `integer` cast.
@@ -2112,78 +2141,40 @@ impl SeriesSync<'_> {
         (Value::Object(settings), None)
     }
 
-    async fn chunk(&self, ids: &[i64], errors: &mut Vec<SeriesError>) -> Result<(), sqlx::Error> {
-        let series: Vec<SeriesRow> = sqlx::query(
-            "select \"id\", \"name\", \"enabled\", \"release_date\", \"tmdb_id\", \"tvdb_id\", \"imdb_id\", \
-             \"metadata\"::text as \"metadata\", \"cover\", \"backdrop_path\"::text as \"backdrop_path\", \"sync_location\", \
-             \"sync_settings\"::text as \"sync_settings\", \"stream_file_setting_id\", \"category_id\" \
-             from \"series\" where \"id\" = any($1)",
-        )
-        .bind(ids)
-        .fetch_all(self.pool)
-        .await?
-        .iter()
-        .map(|row| SeriesRow {
-            id: row.get("id"),
-            name: row.get("name"),
-            enabled: row.get::<Option<bool>, _>("enabled").unwrap_or(false),
-            release_date: row.get("release_date"),
-            tmdb_id: int_column(row.get("tmdb_id")),
-            tvdb_id: int_column(row.get("tvdb_id")),
-            imdb_id: row.get("imdb_id"),
-            metadata: decode(row.get("metadata")),
-            cover: row.get("cover"),
-            backdrop_path: decode(row.get("backdrop_path")),
-            sync_location: row.get("sync_location"),
-            sync_settings: decode(row.get("sync_settings")),
-            stream_file_setting_id: row.get("stream_file_setting_id"),
-            category_id: row.get("category_id"),
-        })
-        .collect();
+    async fn chunk(&self, ids: &[i64], errors: &mut Vec<SeriesError>) -> laravel::Result<()> {
+        let series: Vec<SeriesRow> = models::Series::query()
+            .filter(models::Series::id.is_in(ids.iter().copied()))
+            .get()
+            .await?
+            .into_iter()
+            .map(SeriesRow::from)
+            .collect();
 
         // `with('enabled_episodes')`: one query, no ORDER BY, grouped in the order returned
         let mut episodes: HashMap<i64, Vec<EpisodeRow>> = HashMap::new();
-        for row in sqlx::query(
-            "select \"id\", \"series_id\", \"title\", \"season\", \"episode_num\", \"info\"::text as \"info\", \"tmdb_id\", \"url\", \
-             \"container_extension\", \"stream_stats\"::text as \"stream_stats\" from \"episodes\" \
-             where \"series_id\" = any($1) and \"enabled\" = true and \"is_aio_failover_clone\" = false",
-        )
-        .bind(ids)
-        .fetch_all(self.pool)
-        .await?
-        {
-            episodes.entry(row.get("series_id")).or_default().push(EpisodeRow {
-                id: row.get("id"),
-                title: row.get("title"),
-                season: row.get("season"),
-                episode_num: row.get("episode_num"),
-                info: decode(row.get("info")),
-                tmdb_id: row.get("tmdb_id"),
-                url: row.get("url"),
-                container_extension: row.get("container_extension"),
-                stream_stats: decode(row.get("stream_stats")),
-            });
+        let enabled_episodes = models::Episode::query()
+            .filter(
+                models::Episode::series_id.is_in(ids.iter().copied())
+                    & models::Episode::enabled.eq(true)
+                    & models::Episode::is_aio_failover_clone.eq(false),
+            )
+            .get()
+            .await?;
+        for episode in enabled_episodes {
+            if let Some(series_id) = episode.series_id {
+                episodes.entry(series_id).or_default().push(EpisodeRow::from(episode));
+            }
         }
 
+        // `with('category')`
         let category_ids: Vec<i64> = series.iter().filter_map(|series| series.category_id).collect();
-        let categories: HashMap<i64, Group> = sqlx::query(
-            "select \"id\", \"name\", \"name_internal\", \"stream_file_setting_id\" from \"categories\" where \"id\" = any($1)",
-        )
-        .bind(&category_ids)
-        .fetch_all(self.pool)
-        .await?
-        .into_iter()
-        .map(|row| {
-            (
-                row.get("id"),
-                Group {
-                    name: row.get("name"),
-                    name_internal: row.get("name_internal"),
-                    stream_file_setting_id: row.get("stream_file_setting_id"),
-                },
-            )
-        })
-        .collect();
+        let categories: HashMap<i64, Group> = models::Category::query()
+            .filter(models::Category::id.is_in(category_ids))
+            .get()
+            .await?
+            .into_iter()
+            .map(|category| (category.id, Group::from(category)))
+            .collect();
 
         let media_urls = if self.options.prefer_media_server_sources {
             self.media_server_urls(ids).await?
@@ -2207,25 +2198,30 @@ impl SeriesSync<'_> {
     }
 
     /// `mediaSourceMatch.mediaEpisode`: the matched media server episode's URL, when enabled.
-    async fn media_server_urls(&self, series_ids: &[i64]) -> Result<HashMap<i64, Option<String>>, sqlx::Error> {
-        let rows = sqlx::query(
-            "select \"media_source_matches\".\"episode_id\", \"media\".\"url\", \"media\".\"enabled\" from \"media_source_matches\" \
-             inner join \"episodes\" as \"media\" on \"media\".\"id\" = \"media_source_matches\".\"media_episode_id\" \
-             and \"media\".\"is_aio_failover_clone\" = false \
-             where \"media_source_matches\".\"episode_id\" in (select \"id\" from \"episodes\" where \"series_id\" = any($1)) \
-             order by \"media_source_matches\".\"id\"",
-        )
-        .bind(series_ids)
-        .fetch_all(self.pool)
-        .await?;
+    async fn media_server_urls(&self, series_ids: &[i64]) -> laravel::Result<HashMap<i64, Option<String>>> {
+        let series_episodes = models::Episode::query()
+            .filter(models::Episode::series_id.is_in(series_ids.iter().copied()))
+            .select_column(models::Episode::id);
+        let matches = MediaSourceMatch::query()
+            .filter(MediaSourceMatch::episode_id.is_in(series_episodes))
+            .order_by(MediaSourceMatch::id.asc())
+            .get()
+            .await?;
+        let media_ids: Vec<i64> = matches.iter().filter_map(|found| found.media_episode_id).collect();
+        let media: HashMap<i64, models::Episode> = models::Episode::query()
+            .filter(models::Episode::id.is_in(media_ids) & models::Episode::is_aio_failover_clone.eq(false))
+            .get()
+            .await?
+            .into_iter()
+            .map(|episode| (episode.id, episode))
+            .collect();
         let mut urls = HashMap::new();
-        for row in rows {
-            let episode_id: i64 = row.get("episode_id");
-            let url = if row.get::<Option<bool>, _>("enabled").unwrap_or(false) {
-                row.get::<Option<String>, _>("url")
-            } else {
-                None
+        for found in matches {
+            let media_episode = found.media_episode_id.and_then(|id| media.get(&id));
+            let (Some(episode_id), Some(episode)) = (found.episode_id, media_episode) else {
+                continue;
             };
+            let url = if episode.enabled { episode.url.clone() } else { None };
             urls.entry(episode_id).or_insert(url);
         }
         Ok(urls)
@@ -2238,7 +2234,7 @@ impl SeriesSync<'_> {
         category: Option<&Group>,
         episodes: &[EpisodeRow],
         media_urls: &HashMap<i64, Option<String>>,
-    ) -> Result<(), sqlx::Error> {
+    ) -> laravel::Result<()> {
         if !series.enabled {
             return Ok(());
         }
@@ -2260,7 +2256,7 @@ impl SeriesSync<'_> {
                 );
                 return Ok(());
             }
-            let restored = restore_for_sync_location(self.pool, &sync_location).await?;
+            let restored = restore_for_sync_location(&sync_location).await?;
             tracing::info!(
                 sync_location,
                 restored,
@@ -2270,19 +2266,11 @@ impl SeriesSync<'_> {
 
         // `bulkLoadForSyncables()`: always a cache, so a mapping it lacks is created
         let episode_ids: Vec<i64> = episodes.iter().map(|episode| episode.id).collect();
-        let mut cache: HashMap<i64, Mapping> = HashMap::new();
-        for row in sqlx::query(sqlx::AssertSqlSafe(format!(
-            "select {MAPPING_COLUMNS}, \"syncable_id\" from \"strm_file_mappings\" where \"syncable_type\" = $1 \
-             and \"syncable_id\" = any($2) and \"sync_location\" = $3 order by \"id\""
-        )))
-        .bind(EPISODE_MORPH)
-        .bind(&episode_ids)
-        .bind(&sync_location)
-        .fetch_all(self.pool)
-        .await?
-        {
-            cache.insert(row.get("syncable_id"), Mapping::from_row(&row));
-        }
+        let cache: HashMap<i64, Mapping> = bulk_load(EPISODE_MORPH, &episode_ids, std::slice::from_ref(&sync_location))
+            .await?
+            .into_iter()
+            .map(|mapping| (mapping.syncable_id, Mapping::from(mapping)))
+            .collect();
 
         let setting_or = |name: &str, default: Value| key(&settings, name).cloned().unwrap_or(default);
         let path_structure = setting_or("path_structure", json!(["category", "series", "season"]));
@@ -2496,7 +2484,6 @@ impl SeriesSync<'_> {
 
             let existing = cache.get(&episode.id).cloned();
             let mut mapping = sync_file(
-                self.pool,
                 existing,
                 EPISODE_MORPH,
                 episode.id,
@@ -2508,14 +2495,7 @@ impl SeriesSync<'_> {
             )
             .await?;
             if generate_nfo && let Some(nfo) = episode_nfo(episode, series, filter_on, &patterns) {
-                write_nfo(
-                    self.pool,
-                    &replace_strm_extension(&file_path),
-                    &nfo,
-                    &mut mapping,
-                    self.timezone,
-                )
-                .await?;
+                write_nfo(&replace_strm_extension(&file_path), &nfo, &mut mapping, self.timezone).await?;
             }
         }
         Ok(())

@@ -18,6 +18,7 @@ pub struct Episode {
     pub tmdb_id: Option<i32>,
     pub info: Option<Value>,
     pub url: Option<String>,
+    pub container_extension: Option<String>,
     pub enabled: bool,
     pub aio_item_id: Option<String>,
     pub probe_enabled: bool,

@@ -96,8 +96,7 @@ pub async fn probe_vod(options: PathBuf, console: &mut Console) -> laravel::Resu
 #[command("playlist:sync-vod-strm")]
 pub async fn sync_vod_strm(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
     let options: crate::strm_sync::VodOptions = serde_json::from_slice(&std::fs::read(options)?)?;
-    let pool = crate::playlist_import::sql::pool().await?;
-    let counts = crate::strm_sync::sync_vod(&pool, &options, &php_time::timezone(None)).await?;
+    let counts = crate::strm_sync::sync_vod(&options, &php_time::timezone(None)).await?;
     console.success(json!(counts).to_string());
     Ok(())
 }
@@ -107,8 +106,7 @@ pub async fn sync_vod_strm(options: PathBuf, console: &mut Console) -> laravel::
 #[command("playlist:sync-series-strm")]
 pub async fn sync_series_strm(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
     let options: crate::strm_sync::SeriesOptions = serde_json::from_slice(&std::fs::read(options)?)?;
-    let pool = crate::playlist_import::sql::pool().await?;
-    let counts = crate::strm_sync::sync_series(&pool, &options, &php_time::timezone(None)).await?;
+    let counts = crate::strm_sync::sync_series(&options, &php_time::timezone(None)).await?;
     console.success(json!(counts).to_string());
     Ok(())
 }

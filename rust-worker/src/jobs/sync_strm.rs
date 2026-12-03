@@ -1,7 +1,6 @@
 use laravel::queue::{Queueable, job};
 use serde_json::{Value, json};
 
-use crate::playlist_import::sql;
 use crate::strm_sync::{self, SeriesOptions, VodOptions};
 use crate::{php_queue, php_time};
 
@@ -23,8 +22,7 @@ impl SyncVodStrm {
         let timezone = php_time::timezone(self.timezone.as_deref());
         let playlist_id = self.options.playlist_id;
         let result = async {
-            let pool = sql::pool().await.map_err(|error| error.to_string())?;
-            strm_sync::sync_vod(&pool, &self.options, &timezone)
+            strm_sync::sync_vod(&self.options, &timezone)
                 .await
                 .map_err(|error| error.to_string())
         }
@@ -73,8 +71,7 @@ impl SyncSeriesStrm {
         let timezone = php_time::timezone(self.timezone.as_deref());
         let playlist_id = self.options.playlist_id;
         let result = async {
-            let pool = sql::pool().await.map_err(|error| error.to_string())?;
-            strm_sync::sync_series(&pool, &self.options, &timezone)
+            strm_sync::sync_series(&self.options, &timezone)
                 .await
                 .map_err(|error| error.to_string())
         }

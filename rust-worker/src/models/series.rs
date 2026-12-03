@@ -27,6 +27,9 @@ pub struct Series {
     pub tmdb_id: Option<String>,
     pub tvdb_id: Option<String>,
     pub imdb_id: Option<String>,
+    pub sync_location: Option<String>,
+    pub sync_settings: Option<Value>,
+    pub stream_file_setting_id: Option<i64>,
     pub last_metadata_fetch: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,
 }

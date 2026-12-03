@@ -9,6 +9,7 @@ pub struct Category {
     pub user_id: Option<i64>,
     pub name: Option<String>,
     pub name_internal: Option<String>,
+    pub stream_file_setting_id: Option<i64>,
     pub created_at: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,
 }
