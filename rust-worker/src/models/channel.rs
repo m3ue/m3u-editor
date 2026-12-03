@@ -42,7 +42,9 @@ pub struct Channel {
     pub can_merge: Option<bool>,
     pub aio_integration_id: Option<i64>,
     pub last_scrubber_live: Option<bool>,
+    pub probe_enabled: bool,
     pub stream_stats: Option<Value>,
+    pub stream_stats_probed_at: Option<Timestamp>,
     pub last_metadata_fetch: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,
 }

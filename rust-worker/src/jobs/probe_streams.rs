@@ -1,7 +1,6 @@
 use laravel::queue::{Queueable, job};
 use serde_json::{Value, json};
 
-use crate::playlist_import::sql;
 use crate::playlist_import::xtream::wall_clock;
 use crate::stream_probe::{self, LiveOptions, VodOptions};
 use crate::{php_queue, php_time};
@@ -25,8 +24,7 @@ impl ProbeLiveStreams {
         let playlist_id = self.options.playlist_id;
         let start = wall_clock(laravel::time::Timestamp::now(), &timezone);
         let result = async {
-            let pool = sql::pool().await.map_err(|error| error.to_string())?;
-            let ids = stream_probe::live_channel_ids(&pool, &self.options)
+            let ids = stream_probe::live_channel_ids(&self.options)
                 .await
                 .map_err(|error| error.to_string())?;
             if ids.is_empty() {
@@ -41,7 +39,7 @@ impl ProbeLiveStreams {
             )
             .await
             .map_err(|error| error.to_string())?;
-            stream_probe::probe_live_channels(&pool, &self.options, &ids, &timezone)
+            stream_probe::probe_live_channels(&self.options, &ids, &timezone)
                 .await
                 .map_err(|error| error.to_string())?;
             Ok::<_, String>(Some(ids.len()))
@@ -107,8 +105,7 @@ impl ProbeVodStreams {
         let playlist_id = self.options.playlist_id;
         let kind = self.kind();
         let result = async {
-            let pool = sql::pool().await.map_err(|error| error.to_string())?;
-            let plan = stream_probe::plan_vod(&pool, &self.options, &timezone)
+            let plan = stream_probe::plan_vod(&self.options, &timezone)
                 .await
                 .map_err(|error| error.to_string())?;
             if plan.run.total == 0 {
@@ -123,7 +120,7 @@ impl ProbeVodStreams {
             )
             .await
             .map_err(|error| error.to_string())?;
-            let run = stream_probe::probe_vod(&pool, &self.options, plan, &timezone)
+            let run = stream_probe::probe_vod(&self.options, plan, &timezone)
                 .await
                 .map_err(|error| error.to_string())?;
             Ok::<_, String>(json!(run))

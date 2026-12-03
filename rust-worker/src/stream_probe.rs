@@ -10,15 +10,18 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use futures_util::{StreamExt, stream};
-use laravel::db::sqlx::{self, PgPool, Row};
+use laravel::db::{self, Condition, Raw, col, values};
+use laravel::model::update;
+use laravel::stream::TryStreamExt;
 use laravel::time::tz::TimeZone;
 use laravel::time::{Timestamp, ToSpan};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::php;
+use crate::models::{Channel, Episode};
 use crate::playlist_import::provider::{Provider, Throttle};
 use crate::playlist_import::xtream::wall_clock;
+use crate::{php, php_time};
 
 /// Ids per chunk job, as the PHP orchestrators split them.
 const CHUNK_SIZE: usize = 50;
@@ -126,29 +129,34 @@ pub fn stats_empty(stats: &Value) -> bool {
     }
 }
 
-/// A channel's stored `stream_stats`, decoded as the model's `array` cast does.
-fn decode_stats(text: Option<String>) -> Value {
-    text.and_then(|text| serde_json::from_str(&text).ok())
-        .map(php::decoded_as_array)
-        .unwrap_or(Value::Null)
+/// A stored `stream_stats`, decoded as the models' `array` cast does.
+fn decode_stats(stats: Option<Value>) -> Value {
+    stats.map(php::decoded_as_array).unwrap_or(Value::Null)
+}
+
+/// `episodes.stream_stats` is a plain `json` column, which keeps the text as written: the
+/// framework binds JSON through serde, so the value is bound as PHP's `json_encode()` text and
+/// cast, keeping the stored bytes identical to the editor's (`\/` and `\uXXXX` escapes).
+fn episode_stats_value(encoded: Option<&str>) -> Raw {
+    match encoded {
+        Some(encoded) => db::raw!("{encoded}::json"),
+        None => db::raw!("null"),
+    }
 }
 
 /// `$channel->updateQuietly(['stream_stats' => $stats, 'stream_stats_probed_at' => now()])`.
-pub async fn save_channel_stats(
-    pool: &PgPool,
-    channel_id: i64,
-    stats: &Value,
-    timezone: &TimeZone,
-) -> Result<(), sqlx::Error> {
-    let now = wall_clock(Timestamp::now(), timezone);
-    sqlx::query(
-        "update \"channels\" set \"stream_stats\" = $1::jsonb, \"stream_stats_probed_at\" = $2::timestamp, \
-         \"updated_at\" = $2::timestamp where \"id\" = $3",
-    )
-    .bind(php::json_encode_ascii(stats))
-    .bind(now)
-    .bind(channel_id)
-    .execute(pool)
+pub async fn save_channel_stats(channel_id: i64, stats: &Value, timezone: &TimeZone) -> laravel::Result<()> {
+    write_channel_stats(channel_id, Some(stats.clone()), timezone).await
+}
+
+/// `channels.stream_stats` is `jsonb`, which normalizes the text, so the model writes it.
+async fn write_channel_stats(channel_id: i64, stats: Option<Value>, timezone: &TimeZone) -> laravel::Result<()> {
+    let now = php_time::now(timezone);
+    update!(Channel::query().filter(Channel::id.eq(channel_id)) {
+        stream_stats: stats,
+        stream_stats_probed_at: Some(now),
+        updated_at: Some(now),
+    })
     .await?;
     Ok(())
 }
@@ -201,37 +209,26 @@ pub struct ProbeRun {
 /// Like the PHP jobs' `pluck('id')` and `whereIn()->get()`, the probe's reads have no ORDER BY:
 /// items are probed in the table's physical order, which decides which items a tripped
 /// circuit breaker leaves for the next run.
-pub async fn live_channel_ids(pool: &PgPool, options: &LiveOptions) -> Result<Vec<i64>, sqlx::Error> {
-    let mut conditions = vec![
-        "\"aio_integration_id\" is null",
-        "\"playlist_id\" = $1",
-        "\"is_vod\" = false",
-        "\"probe_enabled\" = true",
-        "\"is_aio_failover_clone\" = false",
-    ];
+pub async fn live_channel_ids(options: &LiveOptions) -> laravel::Result<Vec<i64>> {
+    let mut query = Channel::query().filter(
+        Channel::aio_integration_id.is_null()
+            & Channel::playlist_id.eq(options.playlist_id)
+            & Channel::is_vod.eq(false)
+            & Channel::probe_enabled.eq(true)
+            & Channel::is_aio_failover_clone.eq(false),
+    );
     if !options.include_disabled {
-        conditions.push("\"enabled\" = true");
+        query = query.filter(Channel::enabled.eq(true));
     }
     if options.only_unprobed {
-        conditions.push("\"stream_stats_probed_at\" is null");
+        query = query.filter(Channel::stream_stats_probed_at.is_null());
     }
-    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "select \"id\" from \"channels\" where {}",
-        conditions.join(" and ")
-    )))
-    .bind(options.playlist_id)
-    .fetch_all(pool)
-    .await
+    query.pluck(Channel::id).await
 }
 
 /// `ProbeChannelStreamsChunk::handle()` for each chunk: probe every channel, keeping only
 /// successful results (a failed live probe isn't recorded).
-pub async fn probe_live_channels(
-    pool: &PgPool,
-    options: &LiveOptions,
-    ids: &[i64],
-    timezone: &TimeZone,
-) -> Result<(), sqlx::Error> {
+pub async fn probe_live_channels(options: &LiveOptions, ids: &[i64], timezone: &TimeZone) -> laravel::Result<()> {
     let provider = throttle_provider(&options.throttle);
     run_chunks(
         ids,
@@ -240,29 +237,29 @@ pub async fn probe_live_channels(
         |chunk: Vec<i64>| {
             let provider = &provider;
             async move {
-                let rows = sqlx::query(
-                    "select \"id\", \"title\", \"url\", \"url_custom\" from \"channels\" where \"id\" = any($1) \
-                 and \"aio_integration_id\" is null and \"is_aio_failover_clone\" = false",
-                )
-                .bind(&chunk)
-                .fetch_all(pool)
-                .await?;
-                for row in rows {
-                    let url: Option<String> = row.get::<Option<String>, _>("url_custom").or(row.get("url"));
-                    let title: Option<String> = row.get("title");
+                let channels = Channel::query()
+                    .filter(
+                        Channel::id.is_in(chunk)
+                            & Channel::aio_integration_id.is_null()
+                            & Channel::is_aio_failover_clone.eq(false),
+                    )
+                    .get()
+                    .await?;
+                for channel in channels {
+                    let url = channel.url_custom.clone().or(channel.url.clone());
                     let stats = provider
                         .throttled_task(|| {
                             probe_stream_stats(
                                 url.as_deref(),
                                 "channel",
-                                title.as_deref().unwrap_or(""),
+                                channel.title.as_deref().unwrap_or(""),
                                 true,
                                 options.probe_timeout,
                             )
                         })
                         .await;
                     if !stats_empty(&stats) {
-                        save_channel_stats(pool, row.get("id"), &stats, timezone).await?;
+                        save_channel_stats(channel.id, &stats, timezone).await?;
                     }
                 }
                 Ok(())
@@ -273,10 +270,10 @@ pub async fn probe_live_channels(
 }
 
 /// Chunks of 50 ids, one after another or `concurrency` at a time.
-async fn run_chunks<F, Fut>(ids: &[i64], parallel: bool, concurrency: usize, run: F) -> Result<(), sqlx::Error>
+async fn run_chunks<F, Fut>(ids: &[i64], parallel: bool, concurrency: usize, run: F) -> laravel::Result<()>
 where
     F: Fn(Vec<i64>) -> Fut,
-    Fut: Future<Output = Result<(), sqlx::Error>>,
+    Fut: Future<Output = laravel::Result<()>>,
 {
     let limit = if parallel { concurrency.max(1) } else { 1 };
     let mut results = stream::iter(
@@ -398,7 +395,7 @@ pub struct VodPlan {
 
 /// `ProbeStreams::handle()` up to queueing its chunks: what to probe, with the sampled scopes'
 /// inherited stats already shared.
-pub async fn plan_vod(pool: &PgPool, options: &VodOptions, timezone: &TimeZone) -> Result<VodPlan, sqlx::Error> {
+pub async fn plan_vod(options: &VodOptions, timezone: &TimeZone) -> laravel::Result<VodPlan> {
     let mut run = ProbeRun {
         start: wall_clock(Timestamp::now(), timezone),
         ..ProbeRun::default()
@@ -406,53 +403,38 @@ pub async fn plan_vod(pool: &PgPool, options: &VodOptions, timezone: &TimeZone) 
     let mut channel_ids = Vec::new();
     let mut episode_ids = Vec::new();
     let mut siblings: HashMap<i64, Vec<i64>> = HashMap::new();
+    let retry_before = retry_before(options, timezone);
 
     if options.is_series_probe {
         let group_column = options
             .series_group_column
             .as_deref()
             .filter(|column| matches!(*column, "season_id" | "series_id"));
-        let (conditions, retry_before) = episode_conditions(options, group_column, timezone);
+        let candidates = episode_candidates(options, group_column, retry_before);
         match group_column {
-            None => {
-                episode_ids = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-                    "select \"id\" from \"episodes\" where {conditions}"
-                )))
-                .bind(options.playlist_id)
-                .bind(&retry_before)
-                .fetch_all(pool)
-                .await?;
-            }
+            None => episode_ids = Episode::query().filter(candidates).pluck(Episode::id).await?,
             Some(group_column) => {
-                let plan =
-                    plan_sampled_episodes(pool, options, group_column, &conditions, &retry_before, timezone).await?;
+                let plan = plan_sampled_episodes(options, group_column, candidates, timezone).await?;
                 episode_ids = plan.sample_ids;
                 siblings = plan.siblings;
                 run.inferred = plan.inferred;
             }
         }
     } else {
-        let mut conditions = vec![
-            "\"playlist_id\" = $1",
-            "\"is_vod\" = true",
-            "\"aio_integration_id\" is null",
-            "\"probe_enabled\" = true",
-            "\"is_aio_failover_clone\" = false",
-        ];
+        let mut query = Channel::query().filter(
+            Channel::playlist_id.eq(options.playlist_id)
+                & Channel::is_vod.eq(true)
+                & Channel::aio_integration_id.is_null()
+                & Channel::probe_enabled.eq(true)
+                & Channel::is_aio_failover_clone.eq(false),
+        );
         if !options.include_disabled {
-            conditions.push("\"enabled\" = true");
+            query = query.filter(Channel::enabled.eq(true));
         }
         if options.only_unprobed {
-            conditions.push(DUE_FOR_PROBE);
+            query = query.filter(due_for_probe(retry_before));
         }
-        channel_ids = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-            "select \"id\" from \"channels\" where {} and $2::text is not distinct from $2::text",
-            conditions.join(" and ")
-        )))
-        .bind(options.playlist_id)
-        .bind(retry_before(options, timezone))
-        .fetch_all(pool)
-        .await?;
+        channel_ids = query.pluck(Channel::id).await?;
     }
 
     run.total = channel_ids.len() + episode_ids.len();
@@ -472,12 +454,7 @@ pub async fn plan_vod(pool: &PgPool, options: &VodOptions, timezone: &TimeZone) 
 }
 
 /// The run's `ProbeStreamsChunk` jobs, one after another or in parallel.
-pub async fn probe_vod(
-    pool: &PgPool,
-    options: &VodOptions,
-    plan: VodPlan,
-    timezone: &TimeZone,
-) -> Result<ProbeRun, sqlx::Error> {
+pub async fn probe_vod(options: &VodOptions, plan: VodPlan, timezone: &TimeZone) -> laravel::Result<ProbeRun> {
     let VodPlan {
         mut run,
         channel_ids,
@@ -487,7 +464,6 @@ pub async fn probe_vod(
     let breaker = Breaker::for_threshold(options.failure_threshold);
     let provider = throttle_provider(&options.throttle);
     let probe = ItemProbe {
-        pool,
         options,
         timezone,
         breaker: breaker.as_ref(),
@@ -516,9 +492,44 @@ pub async fn probe_vod(
     Ok(run)
 }
 
+/// What `probe()` reads from a channel or an episode.
+struct ProbeItem {
+    id: i64,
+    title: Option<String>,
+    url: Option<String>,
+    stored: Value,
+    probed: bool,
+    inferred_from: Option<i64>,
+}
+
+impl From<Channel> for ProbeItem {
+    fn from(channel: Channel) -> Self {
+        Self {
+            id: channel.id,
+            title: channel.title,
+            url: channel.url_custom.or(channel.url),
+            stored: decode_stats(channel.stream_stats),
+            probed: channel.stream_stats_probed_at.is_some(),
+            inferred_from: None,
+        }
+    }
+}
+
+impl From<Episode> for ProbeItem {
+    fn from(episode: Episode) -> Self {
+        Self {
+            id: episode.id,
+            title: episode.title,
+            url: episode.url,
+            stored: decode_stats(episode.stream_stats),
+            probed: episode.stream_stats_probed_at.is_some(),
+            inferred_from: episode.stream_stats_inferred_from_id,
+        }
+    }
+}
+
 /// One `ProbeStreamsChunk` run's shared state.
 struct ItemProbe<'a> {
-    pool: &'a PgPool,
     options: &'a VodOptions,
     timezone: &'a TimeZone,
     breaker: Option<&'a Breaker>,
@@ -532,47 +543,56 @@ impl ItemProbe<'_> {
     }
 
     /// `ProbeStreamsChunk::handle()`: chunks queued behind a tripped breaker exit early.
-    async fn chunk(&self, episodes: bool, ids: Vec<i64>) -> Result<(), sqlx::Error> {
+    async fn chunk(&self, episodes: bool, ids: Vec<i64>) -> laravel::Result<()> {
         if self.tripped() {
             return Ok(());
         }
-        let statement = if episodes {
-            "select \"id\", \"title\", \"url\", null::text as \"url_custom\", \"stream_stats\"::text as \"stats\", \
-             \"stream_stats_probed_at\" is not null as \"probed\", \"stream_stats_inferred_from_id\" from \"episodes\" \
-             where \"id\" = any($1) and \"aio_item_id\" is null and \"is_aio_failover_clone\" = false"
+        let items: Vec<ProbeItem> = if episodes {
+            Episode::query()
+                .filter(
+                    Episode::id.is_in(ids) & Episode::aio_item_id.is_null() & Episode::is_aio_failover_clone.eq(false),
+                )
+                .get()
+                .await?
+                .into_iter()
+                .map(ProbeItem::from)
+                .collect()
         } else {
-            "select \"id\", \"title\", \"url\", \"url_custom\", \"stream_stats\"::text as \"stats\", \
-             \"stream_stats_probed_at\" is not null as \"probed\", null::bigint as \"stream_stats_inferred_from_id\" from \"channels\" \
-             where \"id\" = any($1) and \"aio_integration_id\" is null and \"is_aio_failover_clone\" = false"
+            Channel::query()
+                .filter(
+                    Channel::id.is_in(ids)
+                        & Channel::aio_integration_id.is_null()
+                        & Channel::is_aio_failover_clone.eq(false),
+                )
+                .get()
+                .await?
+                .into_iter()
+                .map(ProbeItem::from)
+                .collect()
         };
-        let rows = sqlx::query(statement).bind(&ids).fetch_all(self.pool).await?;
-        for row in rows {
+        for item in items {
             if self.tripped() {
                 break;
             }
-            self.item(episodes, &row).await?;
+            self.item(episodes, item).await?;
         }
         Ok(())
     }
 
     /// `probe()`: a failure is stored as `stream_stats_probed_at` without stats, unless the
     /// item still has stats of its own from an earlier probe.
-    async fn item(&self, episode: bool, row: &sqlx::postgres::PgRow) -> Result<(), sqlx::Error> {
-        let id: i64 = row.get("id");
-        let stored = decode_stats(row.get("stats"));
-        let is_retry_of_failure = row.get::<bool, _>("probed") && stats_empty(&stored);
-        let has_inferred_stats = row.get::<Option<i64>, _>("stream_stats_inferred_from_id").is_some();
+    async fn item(&self, episode: bool, item: ProbeItem) -> laravel::Result<()> {
+        let is_retry_of_failure = item.probed && stats_empty(&item.stored);
+        let has_inferred_stats = item.inferred_from.is_some();
 
-        let url: Option<String> = row.get::<Option<String>, _>("url_custom").or(row.get("url"));
-        let title: Option<String> = row.get("title");
         let (label, with_format) = if episode { ("episode", false) } else { ("channel", true) };
         let stats = self
             .provider
             .throttled_task(|| {
                 probe_stream_stats(
-                    url.as_deref(),
+                    item.url.as_deref(),
                     label,
-                    title.as_deref().unwrap_or(""),
+                    item.title.as_deref().unwrap_or(""),
                     with_format,
                     self.options.probe_timeout,
                 )
@@ -584,80 +604,71 @@ impl ItemProbe<'_> {
             breaker.record(succeeded);
         }
 
-        if !succeeded && !stats_empty(&stored) && !has_inferred_stats {
+        if !succeeded && !stats_empty(&item.stored) && !has_inferred_stats {
             return Ok(());
         }
-        let now = wall_clock(Timestamp::now(), self.timezone);
-        let saved = succeeded.then(|| php::json_encode_ascii(&stats));
-        if episode {
-            sqlx::query(
-                "update \"episodes\" set \"stream_stats\" = $1::json, \"stream_stats_probed_at\" = $2::timestamp, \
-                 \"stream_stats_inferred_from_id\" = null, \"updated_at\" = $2::timestamp where \"id\" = $3",
-            )
-            .bind(&saved)
-            .bind(&now)
-            .bind(id)
-            .execute(self.pool)
+        if !episode {
+            return write_channel_stats(item.id, succeeded.then_some(stats), self.timezone).await;
+        }
+        let now = php_time::now(self.timezone);
+        let encoded = succeeded.then(|| php::json_encode_ascii(&stats));
+        Episode::query()
+            .filter(Episode::id.eq(item.id))
+            .update_values(values! {
+                stream_stats: episode_stats_value(encoded.as_deref()),
+                stream_stats_probed_at: now,
+                stream_stats_inferred_from_id: None::<i64>,
+                updated_at: now,
+            })
             .await?;
-            if succeeded && let Some(siblings) = self.siblings.get(&id) {
-                share_stream_stats(self.pool, id, &stats, None, siblings, self.timezone).await?;
-            }
-        } else {
-            sqlx::query(
-                "update \"channels\" set \"stream_stats\" = $1::jsonb, \"stream_stats_probed_at\" = $2::timestamp, \
-                 \"updated_at\" = $2::timestamp where \"id\" = $3",
-            )
-            .bind(&saved)
-            .bind(&now)
-            .bind(id)
-            .execute(self.pool)
-            .await?;
+        if succeeded && let Some(siblings) = self.siblings.get(&item.id) {
+            share_stream_stats(item.id, &stats, None, siblings, self.timezone).await?;
         }
         Ok(())
     }
 }
 
-/// `dueForProbe($retryFailedAfterDays)`, with the cutoff bound as `$2`.
-const DUE_FOR_PROBE: &str = "(\"stream_stats_probed_at\" is null or (\"stream_stats\" is null and \"stream_stats_probed_at\" <= $2::timestamp))";
-
 /// `now()->subDays($retryFailedAfterDays)` in the editor's wall-clock time.
-fn retry_before(options: &VodOptions, timezone: &TimeZone) -> String {
-    let now = Timestamp::now().to_zoned_datetime(timezone.clone());
-    let cutoff = now
-        .checked_sub(options.retry_failed_after_days.max(0).days())
-        .unwrap_or(now);
-    cutoff.datetime().strftime("%Y-%m-%d %H:%M:%S").to_string()
+fn retry_before(options: &VodOptions, timezone: &TimeZone) -> Timestamp {
+    let now = php_time::now(timezone);
+    now.checked_sub((options.retry_failed_after_days.max(0) * 24).hours())
+        .unwrap_or(now)
 }
 
-fn episode_conditions(options: &VodOptions, group_column: Option<&str>, timezone: &TimeZone) -> (String, String) {
-    let mut conditions = vec![
-        "\"playlist_id\" = $1".to_string(),
-        "\"aio_item_id\" is null".to_string(),
-        "\"probe_enabled\" = true".to_string(),
-        "\"is_aio_failover_clone\" = false".to_string(),
-    ];
+/// The `dueForProbe($retryFailedAfterDays)` scope Channel and Episode share.
+fn due_for_probe(retry_before: Timestamp) -> Condition {
+    col("stream_stats_probed_at").is_null()
+        | (col("stream_stats").is_null() & col("stream_stats_probed_at").le(retry_before))
+}
+
+/// `ProbeStreams::episodeQuery()`: the episodes a series probe considers.
+fn episode_candidates(options: &VodOptions, group_column: Option<&str>, retry_before: Timestamp) -> Condition {
+    let mut conditions = col("playlist_id").eq(options.playlist_id)
+        & col("aio_item_id").is_null()
+        & col("probe_enabled").eq(true)
+        & col("is_aio_failover_clone").eq(false);
     if !options.include_disabled {
-        conditions.push("\"enabled\" = true".into());
+        conditions &= col("enabled").eq(true);
     }
     if options.only_unprobed {
-        conditions.push(match group_column {
+        conditions &= match group_column {
             // Episodes with stats inferred by an earlier sampled run are measured
             // individually once the playlist is switched back to all episodes
-            None => format!("({DUE_FOR_PROBE} or \"stream_stats_inferred_from_id\" is not null)"),
+            None => due_for_probe(retry_before) | col("stream_stats_inferred_from_id").is_not_null(),
             // Inferred copies are revisited once stale: their source is gone, sits outside
             // the current group, or was re-probed after the copy was made
-            Some(column) => format!(
-                "({DUE_FOR_PROBE} or (\"stream_stats_inferred_from_id\" is not null and not exists \
-                 (select 1 from \"episodes\" as \"sources\" where \"sources\".\"id\" = \"episodes\".\"stream_stats_inferred_from_id\" \
-                 and \"sources\".\"{column}\" = \"episodes\".\"{column}\" \
-                 and \"sources\".\"stream_stats_probed_at\" <= \"episodes\".\"stream_stats_probed_at\")))"
-            ),
-        });
-    } else {
-        // Keeps `$2` bound in every statement
-        conditions.push("$2::text is not distinct from $2::text".into());
+            Some(column) => {
+                let current_source = db::table("episodes as sources").filter(
+                    col("sources.id").eq(col("episodes.stream_stats_inferred_from_id"))
+                        & col(format!("sources.{column}")).eq(col(format!("episodes.{column}")))
+                        & col("sources.stream_stats_probed_at").le(col("episodes.stream_stats_probed_at")),
+                );
+                due_for_probe(retry_before)
+                    | (col("stream_stats_inferred_from_id").is_not_null() & !db::exists(current_source))
+            }
+        };
     }
-    (conditions.join(" and "), retry_before(options, timezone))
+    conditions
 }
 
 struct SampledPlan {
@@ -677,59 +688,75 @@ struct SampleGroup {
     first_regular: Option<i64>,
 }
 
+#[derive(db::FromRow)]
+struct GroupSource {
+    group_id: Option<i64>,
+    source_id: i64,
+}
+
+#[derive(db::FromRow)]
+struct Candidate {
+    id: i64,
+    season: Option<i32>,
+    group_id: Option<i64>,
+}
+
 /// `planSampledEpisodes()`: one sample per group, or inherited stats when the group already has
 /// a measured episode (incremental mode).
 async fn plan_sampled_episodes(
-    pool: &PgPool,
     options: &VodOptions,
     group_column: &str,
-    conditions: &str,
-    retry_before: &str,
+    candidates: Condition,
     timezone: &TimeZone,
-) -> Result<SampledPlan, sqlx::Error> {
+) -> laravel::Result<SampledPlan> {
     let mut plan = SampledPlan {
         sample_ids: Vec::new(),
         siblings: HashMap::new(),
         inferred: 0,
     };
+    let group_alias = format!("{group_column} as group_id");
 
+    // `->groupBy($groupColumn)->select($groupColumn)->selectRaw('MIN(id) as source_id')`
     let sources: HashMap<String, i64> = if options.only_unprobed {
-        let regular_only = if group_column == "series_id" {
-            " and \"season\" > 0"
-        } else {
-            ""
-        };
-        sqlx::query(sqlx::AssertSqlSafe(format!(
-            "select \"{group_column}\" as \"group_id\", min(id) as \"source_id\" from \"episodes\" \
-             where \"playlist_id\" = $1 and \"stream_stats\" is not null and \"stream_stats_inferred_from_id\" is null{regular_only} \
-             and \"is_aio_failover_clone\" = false group by \"{group_column}\""
-        )))
-        .bind(options.playlist_id)
-        .fetch_all(pool)
-        .await?
-        .into_iter()
-        .map(|row| (group_key(row.get("group_id")), row.get("source_id")))
-        .collect()
+        let mut query = db::table("episodes").filter(
+            col("playlist_id").eq(options.playlist_id)
+                & col("stream_stats").is_not_null()
+                & col("stream_stats_inferred_from_id").is_null()
+                & col("is_aio_failover_clone").eq(false),
+        );
+        if group_column == "series_id" {
+            query = query.filter(col("season").gt(0));
+        }
+        query
+            .group_by([group_column])
+            .select([group_alias.as_str()])
+            .add_select([db::raw!("min(id)").alias("source_id")])
+            .get::<GroupSource>()
+            .await?
+            .into_iter()
+            .map(|row| (group_key(row.group_id), row.source_id))
+            .collect()
     } else {
         HashMap::new()
     };
 
-    let candidates = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "select \"id\", \"season\", \"{group_column}\" as \"group_id\" from \"episodes\" where {conditions} \
-         order by \"{group_column}\" asc, \"season\" asc, \"episode_num\" asc, \"id\" asc"
-    )))
-    .bind(options.playlist_id)
-    .bind(retry_before)
-    .fetch_all(pool)
-    .await?;
+    // `->toBase()->select(['id', 'season', $groupColumn])->cursor()`
+    let mut rows = db::table("episodes")
+        .filter(candidates)
+        .order_by(col(group_column).asc())
+        .order_by(col("season").asc())
+        .order_by(col("episode_num").asc())
+        .order_by(col("id").asc())
+        .select(["id", "season", group_alias.as_str()])
+        .cursor::<Candidate>();
 
     // Groups in first-seen order, resolved 500 at a time as PHP's cursor loop does
     let mut groups: Vec<(String, SampleGroup)> = Vec::new();
     let mut index: HashMap<String, usize> = HashMap::new();
-    for row in candidates {
-        let key = group_key(row.get("group_id"));
+    while let Some(row) = rows.try_next().await? {
+        let key = group_key(row.group_id);
         if !index.contains_key(&key) && groups.len() >= 500 {
-            flush_groups(pool, &mut plan, &mut groups, &sources, timezone).await?;
+            flush_groups(&mut plan, &mut groups, &sources, timezone).await?;
             index.clear();
         }
         let position = *index.entry(key.clone()).or_insert_with(|| {
@@ -737,27 +764,25 @@ async fn plan_sampled_episodes(
             groups.len() - 1
         });
         let group = &mut groups[position].1;
-        let id: i64 = row.get("id");
-        group.ids.push(id);
-        if row.get::<Option<i32>, _>("season").unwrap_or(0) > 0 && group.first_regular.is_none() {
-            group.first_regular = Some(id);
+        group.ids.push(row.id);
+        if row.season.unwrap_or(0) > 0 && group.first_regular.is_none() {
+            group.first_regular = Some(row.id);
         }
     }
-    flush_groups(pool, &mut plan, &mut groups, &sources, timezone).await?;
+    flush_groups(&mut plan, &mut groups, &sources, timezone).await?;
     Ok(plan)
 }
 
 async fn flush_groups(
-    pool: &PgPool,
     plan: &mut SampledPlan,
     groups: &mut Vec<(String, SampleGroup)>,
     sources: &HashMap<String, i64>,
     timezone: &TimeZone,
-) -> Result<(), sqlx::Error> {
-    let mut inherit: Vec<(i64, Vec<i64>)> = Vec::new();
+) -> laravel::Result<()> {
+    let mut inherit: HashMap<i64, Vec<i64>> = HashMap::new();
     for (key, group) in groups.drain(..) {
         if let Some(source) = sources.get(&key) {
-            inherit.push((*source, group.ids));
+            inherit.insert(*source, group.ids);
             continue;
         }
         let sample = group.first_regular.unwrap_or(group.ids[0]);
@@ -765,26 +790,28 @@ async fn flush_groups(
         plan.siblings
             .insert(sample, group.ids.into_iter().filter(|id| *id != sample).collect());
     }
+    if inherit.is_empty() {
+        return Ok(());
+    }
 
-    for (source, ids) in inherit {
-        let row = sqlx::query(
-            "select \"stream_stats\"::text as \"stats\", \"stream_stats_inferred_from_id\" from \"episodes\" \
-             where \"id\" = $1 and \"is_aio_failover_clone\" = false",
-        )
-        .bind(source)
-        .fetch_optional(pool)
+    // `Episode::query()->whereKey(array_keys($inheritFromSource))->get([...])->each(...)`
+    let source_ids: Vec<i64> = inherit.keys().copied().collect();
+    let found = Episode::query()
+        .filter(Episode::id.is_in(source_ids) & Episode::is_aio_failover_clone.eq(false))
+        .get()
         .await?;
-        if let Some(row) = row {
-            plan.inferred += share_stream_stats(
-                pool,
-                source,
-                &decode_stats(row.get("stats")),
-                row.get("stream_stats_inferred_from_id"),
-                &ids,
-                timezone,
-            )
-            .await?;
-        }
+    for source in found {
+        let Some(ids) = inherit.get(&source.id) else {
+            continue;
+        };
+        plan.inferred += share_stream_stats(
+            source.id,
+            &decode_stats(source.stream_stats),
+            source.stream_stats_inferred_from_id,
+            ids,
+            timezone,
+        )
+        .await?;
     }
     Ok(())
 }
@@ -792,34 +819,33 @@ async fn flush_groups(
 /// `Episode::shareStreamStatsWith()`: copy a measured episode's stats onto siblings without a
 /// measurement of their own, marking them inferred from it.
 async fn share_stream_stats(
-    pool: &PgPool,
     source_id: i64,
     stats: &Value,
     source_inferred_from: Option<i64>,
     sibling_ids: &[i64],
     timezone: &TimeZone,
-) -> Result<u64, sqlx::Error> {
+) -> laravel::Result<u64> {
     if sibling_ids.is_empty() || stats_empty(stats) || source_inferred_from.is_some_and(|id| id != 0) {
         return Ok(0);
     }
     let encoded = php::json_encode_ascii(stats);
-    let now = wall_clock(Timestamp::now(), timezone);
+    let now = php_time::now(timezone);
     let mut updated = 0;
     for chunk in sibling_ids.chunks(500) {
-        updated += sqlx::query(
-            "update \"episodes\" set \"stream_stats\" = $1::json, \"stream_stats_probed_at\" = $2::timestamp, \
-             \"stream_stats_inferred_from_id\" = $3, \"updated_at\" = $2::timestamp \
-             where \"id\" = any($4) and \"id\" != $3 \
-             and (\"stream_stats\" is null or \"stream_stats_inferred_from_id\" is not null) \
-             and \"is_aio_failover_clone\" = false",
-        )
-        .bind(&encoded)
-        .bind(&now)
-        .bind(source_id)
-        .bind(chunk)
-        .execute(pool)
-        .await?
-        .rows_affected();
+        updated += Episode::query()
+            .filter(
+                Episode::id.is_in(chunk.iter().copied())
+                    & Episode::id.ne(source_id)
+                    & (Episode::stream_stats.is_null() | Episode::stream_stats_inferred_from_id.is_not_null())
+                    & Episode::is_aio_failover_clone.eq(false),
+            )
+            .update_values(values! {
+                stream_stats: episode_stats_value(Some(&encoded)),
+                stream_stats_probed_at: now,
+                stream_stats_inferred_from_id: source_id,
+                updated_at: now,
+            })
+            .await?;
     }
     Ok(updated)
 }

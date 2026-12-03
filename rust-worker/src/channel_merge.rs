@@ -10,7 +10,6 @@ use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 use laravel::db::Builder;
-use laravel::db::sqlx::PgPool;
 use laravel::model::{create, update};
 use laravel::stream::TryStreamExt;
 use laravel::time::tz::TimeZone;
@@ -20,7 +19,6 @@ use serde_json::Value;
 use crate::models;
 use crate::php;
 use crate::php_time;
-use crate::playlist_import::sql;
 use crate::preg::Pattern;
 use crate::stream_probe;
 
@@ -174,7 +172,6 @@ fn tmdb_id(channel: &models::Channel) -> Option<i64> {
 
 struct Merge<'a> {
     options: &'a Options,
-    pool: PgPool,
     timezone: TimeZone,
     playlist_ids: Vec<i64>,
     playlist_priority: HashMap<i64, i64>,
@@ -191,8 +188,6 @@ struct Merge<'a> {
 }
 
 pub async fn merge(options: &Options, timezone: &TimeZone) -> laravel::Result<Counts> {
-    let pool = sql::pool().await?;
-
     // Unified playlist ids, the preferred playlist first
     let mut ids: Vec<i64> = options
         .playlists
@@ -212,7 +207,6 @@ pub async fn merge(options: &Options, timezone: &TimeZone) -> laravel::Result<Co
 
     let mut merge = Merge {
         options,
-        pool,
         timezone: timezone.clone(),
         playlist_ids: ids,
         playlist_priority,
@@ -887,7 +881,7 @@ impl Merge<'_> {
         let title = channel.title.as_deref().unwrap_or("");
         let stats = stream_probe::probe_stream_stats(url.as_deref(), "channel", title, true, 15).await;
         if !php_empty(&stats) {
-            stream_probe::save_channel_stats(&self.pool, channel.id, &stats, &self.timezone).await?;
+            stream_probe::save_channel_stats(channel.id, &stats, &self.timezone).await?;
             self.probed.insert(channel.id, stats.to_string());
         }
         Ok(stats)

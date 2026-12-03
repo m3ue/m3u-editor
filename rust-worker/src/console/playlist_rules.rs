@@ -73,9 +73,8 @@ pub async fn custom_sync(options: PathBuf, console: &mut Console) -> laravel::Re
 pub async fn probe_live(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
     let options: crate::stream_probe::LiveOptions = serde_json::from_slice(&std::fs::read(options)?)?;
     let timezone = php_time::timezone(None);
-    let pool = crate::playlist_import::sql::pool().await?;
-    let ids = crate::stream_probe::live_channel_ids(&pool, &options).await?;
-    crate::stream_probe::probe_live_channels(&pool, &options, &ids, &timezone).await?;
+    let ids = crate::stream_probe::live_channel_ids(&options).await?;
+    crate::stream_probe::probe_live_channels(&options, &ids, &timezone).await?;
     console.success(json!({"total": ids.len()}).to_string());
     Ok(())
 }
@@ -86,9 +85,8 @@ pub async fn probe_live(options: PathBuf, console: &mut Console) -> laravel::Res
 pub async fn probe_vod(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
     let options: crate::stream_probe::VodOptions = serde_json::from_slice(&std::fs::read(options)?)?;
     let timezone = php_time::timezone(None);
-    let pool = crate::playlist_import::sql::pool().await?;
-    let plan = crate::stream_probe::plan_vod(&pool, &options, &timezone).await?;
-    let run = crate::stream_probe::probe_vod(&pool, &options, plan, &timezone).await?;
+    let plan = crate::stream_probe::plan_vod(&options, &timezone).await?;
+    let run = crate::stream_probe::probe_vod(&options, plan, &timezone).await?;
     console.success(json!(run).to_string());
     Ok(())
 }

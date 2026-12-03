@@ -7,7 +7,9 @@ use serde_json::Value;
 #[model]
 pub struct Episode {
     pub id: i64,
+    pub playlist_id: i64,
     pub series_id: Option<i64>,
+    pub season_id: i64,
     pub season: Option<i32>,
     pub episode_num: Option<i32>,
     pub title: Option<String>,
@@ -15,6 +17,14 @@ pub struct Episode {
     pub cover: Option<String>,
     pub tmdb_id: Option<i32>,
     pub info: Option<Value>,
+    pub url: Option<String>,
+    pub enabled: bool,
+    pub aio_item_id: Option<String>,
+    pub probe_enabled: bool,
+    /// A plain `json` column: write it as PHP's `json_encode()` text (see `stream_probe`).
+    pub stream_stats: Option<Value>,
+    pub stream_stats_probed_at: Option<Timestamp>,
+    pub stream_stats_inferred_from_id: Option<i64>,
     pub is_aio_failover_clone: bool,
     pub created_at: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,
