@@ -62,23 +62,14 @@ class UpdateXtreamStats implements ShouldBeUnique, ShouldQueue
         // 3. Fetch fresh data: the Rust worker makes the call, and
         // App\Jobs\RustWorker\XtreamStatsFetched stores what comes back
         $rustWorker = app(RustWorker::class);
-        if ($rustWorker->canHandOff($this)) {
-            try {
-                $xtream = $this->xtreamService($playlist, $type);
-                if ($xtream) {
-                    $rustWorker->fetchXtreamStats($this->uniqueId(), $xtream, ['type' => $type, 'id' => $playlist->id]);
-                }
-            } catch (\Exception $e) {
-                $this->fetchFailed($type, $e->getMessage());
+        try {
+            $xtream = $this->xtreamService($playlist, $type);
+            if ($xtream) {
+                $rustWorker->fetchXtreamStats($this->uniqueId(), $xtream, ['type' => $type, 'id' => $playlist->id]);
             }
-
-            return;
+        } catch (\Exception $e) {
+            $this->fetchFailed($type, $e->getMessage());
         }
-
-        $results = $this->fetchXtreamData($playlist, $type);
-
-        // 4. Update DB and Cache
-        $this->storeStatus($results);
     }
 
     /**
@@ -118,28 +109,6 @@ class UpdateXtreamStats implements ShouldBeUnique, ShouldQueue
 
         return XtreamService::make(xtream_config: $config)
             ->withRequestSettings($userAgent, $disableSslVerification);
-    }
-
-    /**
-     * Summary of fetchXtreamData
-     *
-     * @param  mixed  $playlist
-     * @param  mixed  $type
-     */
-    protected function fetchXtreamData($playlist, $type): array
-    {
-        try {
-            $xtream = $this->xtreamService($playlist, $type);
-            if (! $xtream) {
-                return [];
-            }
-
-            return $xtream->userInfo(timeout: 3) ?: [];
-        } catch (\Exception $e) {
-            $this->fetchFailed($type, $e->getMessage());
-
-            return [];
-        }
     }
 
     /**

@@ -7549,12 +7549,6 @@ parameters:
 			path: app/Jobs/QueueEpisodePrefetch.php
 
 		-
-			message: '#^Parameter \#1 \$profile of method App\\Jobs\\RefreshPlaylistProfiles\:\:refreshProfile\(\) expects App\\Models\\PlaylistProfile, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Jobs/RefreshPlaylistProfiles.php
-
-		-
 			message: '#^Offset ''streams'' on array\{streams\: array\<int, array\<string, mixed\>\>\} on left side of \?\? always exists and is not nullable\.$#'
 			identifier: nullCoalesce.offset
 			count: 1
@@ -7961,30 +7955,6 @@ parameters:
 			identifier: method.nonObject
 			count: 1
 			path: app/Jobs/SyncWatchHistoryIntegration.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$enabled\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Jobs/SyncXtreamSeries.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$id\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Jobs/SyncXtreamSeries.php
-
-		-
-			message: '#^Parameter \#1 \$catId of method App\\Services\\XtreamService\:\:getSeries\(\) expects string, int given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Jobs/SyncXtreamSeries.php
-
-		-
-			message: '#^Parameter \#1 \$playlistSeries of class App\\Jobs\\ProcessM3uImportSeriesEpisodes constructor expects App\\Models\\Series\|null, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Jobs/SyncXtreamSeries.php
 
 		-
 			message: '#^Using nullsafe method call on non\-nullable type Illuminate\\Http\\Client\\Response\. Use \-\> instead\.$#'

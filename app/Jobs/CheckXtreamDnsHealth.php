@@ -38,18 +38,12 @@ class CheckXtreamDnsHealth implements ShouldBeUnique, ShouldQueue
 
         // The Rust worker checks the URLs; App\Jobs\RustWorker\XtreamDnsHealthChecked caches them
         $rustWorker = app(RustWorker::class);
-        if ($rustWorker->canHandOff($this)) {
-            $options = self::rustOptions($playlist);
-            if ($options !== null) {
-                $rustWorker->push('xtream.dns-health', ['playlist_id' => $playlist->id, 'options' => $options]);
-            } else {
-                self::storeResults($playlist->id, []);
-            }
-
-            return;
+        $options = self::rustOptions($playlist);
+        if ($options !== null) {
+            $rustWorker->push('xtream.dns-health', ['playlist_id' => $playlist->id, 'options' => $options]);
+        } else {
+            self::storeResults($playlist->id, []);
         }
-
-        self::storeResults($this->playlistId, XtreamHealthService::checkAllUrls($playlist));
     }
 
     /**

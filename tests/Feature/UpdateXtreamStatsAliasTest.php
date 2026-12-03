@@ -4,8 +4,9 @@ use App\Jobs\UpdateXtreamStats;
 use App\Models\Playlist;
 use App\Models\PlaylistAlias;
 use App\Models\User;
+use App\Services\RustWorker;
+use App\Services\XtreamService;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 
@@ -41,13 +42,14 @@ it('uses the source playlist account for an alias without credentials', function
         'replace_url' => 'http://vpn.example.com:8080',
     ]);
 
-    Http::fake(['*' => Http::response(['user_info' => ['max_connections' => 2, 'active_cons' => 1, 'auth' => 1, 'status' => 'Active']])]);
+    $worker = Mockery::mock(RustWorker::class);
+    $worker->shouldReceive('fetchXtreamStats')->once()->withArgs(fn (string $uniqueId, XtreamService $xtream, array $context): bool => $xtream->rustConnection()['server'] === 'http://source.example.com:8080'
+        && $xtream->rustConnection()['username'] === 'srcuser'
+        && $context === ['type' => 'playlist_alias', 'id' => $alias->id])
+        ->andReturn('id');
+    app()->instance(RustWorker::class, $worker);
 
     (new UpdateXtreamStats($alias))->handle();
-
-    Http::assertSent(fn ($request) => str_starts_with($request->url(), 'http://source.example.com:8080/')
-        && str_contains($request->url(), 'username=srcuser'));
-    expect($alias->fresh()->getRawOriginal('xtream_status'))->toContain('"max_connections":2');
 });
 
 it('clears stale status for an alias with no account to query', function () {
@@ -58,11 +60,12 @@ it('clears stale status for an alias with no account to query', function () {
         'replace_url' => 'http://vpn.example.com:8080',
     ]);
 
-    Http::fake();
+    $worker = Mockery::mock(RustWorker::class);
+    $worker->shouldNotReceive('fetchXtreamStats');
+    app()->instance(RustWorker::class, $worker);
 
     (new UpdateXtreamStats($alias))->handle();
 
-    Http::assertNothingSent();
     expect($alias->fresh()->getRawOriginal('xtream_status'))->toBeNull()
         ->and(Cache::get("a:{$alias->id}:xtream_status"))->toBe([]);
 });

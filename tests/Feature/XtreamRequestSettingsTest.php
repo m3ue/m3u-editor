@@ -8,6 +8,7 @@ use App\Models\PlaylistAlias;
 use App\Models\PlaylistProfile;
 use App\Models\User;
 use App\Services\ProfileService;
+use App\Services\RustWorker;
 use App\Services\XtreamHealthService;
 use App\Services\XtreamService;
 use Filament\Actions\Testing\TestAction;
@@ -93,20 +94,37 @@ it('sends the playlist settings when testing credentials', function () {
     expect($this->sslOptions->getArrayCopy())->toBe([false]);
 });
 
-it('sends the playlist settings when updating stats', function () {
-    (new UpdateXtreamStats($this->playlist))->handle();
+/**
+ * The connection UpdateXtreamStats hands the Rust worker, which makes the call.
+ *
+ * @return array<string, mixed>
+ */
+function requestSettingsStatsConnection(Playlist|PlaylistAlias $playlist): array
+{
+    $connection = [];
+    $worker = Mockery::mock(RustWorker::class);
+    $worker->shouldReceive('fetchXtreamStats')->once()->andReturnUsing(function (string $uniqueId, XtreamService $xtream) use (&$connection): string {
+        $connection = $xtream->rustConnection();
 
-    requestSettingsAssertSent('PlaylistAgent/1.0');
-    expect($this->sslOptions->getArrayCopy())->toBe([false]);
+        return 'id';
+    });
+    app()->instance(RustWorker::class, $worker);
+
+    (new UpdateXtreamStats($playlist))->handle();
+
+    return $connection;
+}
+
+it('sends the playlist settings when updating stats', function () {
+    expect(requestSettingsStatsConnection($this->playlist))
+        ->user_agent->toBe('PlaylistAgent/1.0')
+        ->verify_tls->toBeFalse();
 });
 
 it('uses the user agent of the account an alias queries', function (array $entry, string $expected) {
-    $alias = requestSettingsAlias($this->playlist, $entry);
-
-    (new UpdateXtreamStats($alias))->handle();
-
-    requestSettingsAssertSent($expected);
-    expect($this->sslOptions->getArrayCopy())->toBe([false]);
+    expect(requestSettingsStatsConnection(requestSettingsAlias($this->playlist, $entry)))
+        ->user_agent->toBe($expected)
+        ->verify_tls->toBeFalse();
 })->with([
     'own credentials' => [REQUEST_SETTINGS_CREDENTIALS, 'AliasAgent/1.0'],
     'source credentials' => [['url' => 'http://provider.example.com:8080'], 'PlaylistAgent/1.0'],

@@ -45,37 +45,10 @@ class RefreshPlaylistProfiles implements ShouldQueue
         // The Rust worker makes the provider calls (and the pauses between them);
         // App\Jobs\RustWorker\PlaylistProfilesRefreshed stores the results
         $rustWorker = app(RustWorker::class);
-        if ($rustWorker->canHandOff($this)) {
-            [$profiles, $pause] = $this->profilesToRefresh();
-            if ($profiles !== []) {
-                $rustWorker->refreshPlaylistProfiles(array_map(fn (PlaylistProfile $profile): array => self::rustProfileCall($profile), $profiles), $pause);
-            }
-
-            return;
+        [$profiles, $pause] = $this->profilesToRefresh();
+        if ($profiles !== []) {
+            $rustWorker->refreshPlaylistProfiles(array_map(fn (PlaylistProfile $profile): array => self::rustProfileCall($profile), $profiles), $pause);
         }
-
-        // Refresh a specific profile
-        if ($this->profileId) {
-            $profile = PlaylistProfile::find($this->profileId);
-            if ($profile && $profile->supportsProviderInfo()) {
-                $this->refreshProfile($profile);
-            }
-
-            return;
-        }
-
-        // Refresh all profiles for a specific playlist
-        if ($this->playlistId) {
-            $playlist = Playlist::find($this->playlistId);
-            if ($playlist && $playlist->profiles_enabled && $playlist->xtream) {
-                $this->refreshPlaylistProfiles($playlist);
-            }
-
-            return;
-        }
-
-        // Refresh all profiles for all playlists with profiles enabled
-        $this->refreshAllProfiles();
     }
 
     /**
@@ -154,8 +127,8 @@ class RefreshPlaylistProfiles implements ShouldQueue
     }
 
     /**
-     * After a refresh: the success log and expiry checks refreshProfile() runs (also run by
-     * App\Jobs\RustWorker\PlaylistProfilesRefreshed).
+     * After a refresh (run by App\Jobs\RustWorker\PlaylistProfilesRefreshed): the success log and
+     * the expiry checks.
      */
     public function refreshed(PlaylistProfile $profile, bool $success): void
     {
@@ -171,69 +144,6 @@ class RefreshPlaylistProfiles implements ShouldQueue
             Log::warning("Failed to refresh profile {$profile->id}", [
                 'name' => $profile->name,
                 'playlist_id' => $profile->playlist_id,
-            ]);
-        }
-    }
-
-    /**
-     * Refresh all profiles across all playlists.
-     *
-     * M3U-backed playlists have no provider API to query and are left out.
-     */
-    protected function refreshAllProfiles(): void
-    {
-        $playlists = Playlist::where('profiles_enabled', true)
-            ->where('xtream', true)
-            ->get();
-
-        if ($playlists->isEmpty()) {
-            // If no playlists with profiles enabled, nothing to do
-            return;
-        }
-
-        Log::info('Starting refresh of all playlist profiles', [
-            'playlist_count' => $playlists->count(),
-        ]);
-
-        foreach ($playlists as $playlist) {
-            $this->refreshPlaylistProfiles($playlist);
-        }
-
-        Log::info('Completed refresh of all playlist profiles');
-    }
-
-    /**
-     * Refresh all profiles for a playlist.
-     */
-    protected function refreshPlaylistProfiles(Playlist $playlist): void
-    {
-        $profiles = $playlist->profiles()->get();
-
-        Log::info("Refreshing profiles for playlist {$playlist->id}", [
-            'playlist_name' => $playlist->name,
-            'profile_count' => $profiles->count(),
-        ]);
-
-        foreach ($profiles as $profile) {
-            $this->refreshProfile($profile);
-
-            // Add a delay between API calls to avoid overwhelming the provider
-            // Random delay between 3-5 seconds to prevent burst patterns
-            $delayMicroseconds = rand(3000000, 5000000); // 3-5 seconds
-            usleep($delayMicroseconds);
-        }
-    }
-
-    /**
-     * Refresh a single profile.
-     */
-    protected function refreshProfile(PlaylistProfile $profile): void
-    {
-        try {
-            $this->refreshed($profile, ProfileService::refreshProfile($profile));
-        } catch (\Exception $e) {
-            Log::error("Error refreshing profile {$profile->id}", [
-                'exception' => $e->getMessage(),
             ]);
         }
     }
