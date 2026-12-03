@@ -9,15 +9,18 @@ use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
-use laravel::db::sqlx::{self, PgPool, Row};
-use laravel::time::Timestamp;
+use laravel::db::Builder;
+use laravel::db::sqlx::PgPool;
+use laravel::model::{create, update};
+use laravel::stream::TryStreamExt;
 use laravel::time::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::models;
 use crate::php;
+use crate::php_time;
 use crate::playlist_import::sql;
-use crate::playlist_import::xtream::wall_clock;
 use crate::preg::Pattern;
 use crate::stream_probe;
 
@@ -107,26 +110,31 @@ struct Channel {
 }
 
 impl Channel {
-    fn from_row(row: &sqlx::postgres::PgRow, with_stats: bool, with_tmdb: bool) -> Self {
-        let text = |column: &str| row.try_get::<Option<String>, _>(column).ok().flatten();
-        let tmdb_key = if with_tmdb { tmdb_id(row) } else { None };
+    /// The merge's view of a channel model. `with_stats` false leaves `stream_stats` unread, as
+    /// PHP's regex pass selects columns without it (which makes PHP probe).
+    fn from_model(channel: models::Channel, with_stats: bool, with_tmdb: bool) -> Self {
+        let tmdb_key = if with_tmdb { tmdb_id(&channel) } else { None };
         Channel {
-            id: row.get("id"),
-            playlist_id: row.get("playlist_id"),
-            group_id: row.get("group_id"),
-            title: text("title"),
-            title_custom: text("title_custom"),
-            name: text("name"),
-            name_custom: text("name_custom"),
-            stream_id: text("stream_id"),
-            stream_id_custom: text("stream_id_custom"),
-            url: text("url"),
-            url_custom: text("url_custom"),
-            sort: text("sort_text").and_then(|sort| sort.parse().ok()),
-            catchup: text("catchup"),
-            enabled: row.get::<Option<bool>, _>("enabled").unwrap_or(false),
-            last_scrubber_live: row.get("last_scrubber_live"),
-            stream_stats: if with_stats { text("stream_stats_text") } else { None },
+            id: channel.id,
+            playlist_id: channel.playlist_id,
+            group_id: channel.group_id,
+            title: channel.title,
+            title_custom: channel.title_custom,
+            name: channel.name,
+            name_custom: channel.name_custom,
+            stream_id: channel.stream_id,
+            stream_id_custom: channel.stream_id_custom,
+            url: channel.url,
+            url_custom: channel.url_custom,
+            sort: channel.sort.and_then(|sort| sort.to_f64()),
+            catchup: channel.catchup,
+            enabled: channel.enabled.unwrap_or(false),
+            last_scrubber_live: channel.last_scrubber_live,
+            stream_stats: if with_stats {
+                channel.stream_stats.map(|stats| stats.to_string())
+            } else {
+                None
+            },
             tmdb_key,
         }
     }
@@ -143,18 +151,16 @@ impl Channel {
 
 /// `Channel::getTmdbId()`: the column (cast to int, so a non-numeric value is 0), else the
 /// TMDB ids in `info` or `movie_data`.
-fn tmdb_id(row: &sqlx::postgres::PgRow) -> Option<i64> {
-    let column: Option<String> = row.try_get("tmdb_id").ok().flatten();
-    if let Some(column) = column {
-        return Some(php::int(&column));
+fn tmdb_id(channel: &models::Channel) -> Option<i64> {
+    if let Some(column) = &channel.tmdb_id {
+        return Some(php::int(column));
     }
-    let json = |column: &str| -> Option<Value> { row.try_get::<Option<Value>, _>(column).ok().flatten() };
-    let (info, movie) = (json("info"), json("movie_data"));
+    let (info, movie) = (channel.info.as_ref(), channel.movie_data.as_ref());
     [
-        info.as_ref().and_then(|info| info.get("tmdb_id")),
-        info.as_ref().and_then(|info| info.get("tmdb")),
-        movie.as_ref().and_then(|movie| movie.get("tmdb_id")),
-        movie.as_ref().and_then(|movie| movie.get("tmdb")),
+        info.and_then(|info| info.get("tmdb_id")),
+        info.and_then(|info| info.get("tmdb")),
+        movie.and_then(|movie| movie.get("tmdb_id")),
+        movie.and_then(|movie| movie.get("tmdb")),
     ]
     .into_iter()
     .flatten()
@@ -267,22 +273,16 @@ impl Merge<'_> {
             && !options.force_complete_remerge
             && !options.deactivate_failover_channels;
 
-        // Pass 1: the stream id (or TMDB id) merge key
+        // Pass 1: the stream id (or TMDB id) merge key (`->get()`, no ORDER BY)
         let tmdb = self.uses_tmdb();
-        let mut conditions = self.base_conditions();
+        let mut query = self.optional_filters(self.channels(), exclude_existing, &existing_failover_ids, true);
         if !tmdb {
-            conditions.push_str(" and (\"stream_id_custom\" != '' or \"stream_id\" != '')");
+            query = query.filter(models::Channel::stream_id_custom.ne("") | models::Channel::stream_id.ne(""));
         }
-        conditions.push_str(&self.optional_conditions(exclude_existing, &existing_failover_ids, true));
-        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "select *, \"sort\"::text as \"sort_text\", \"stream_stats\"::text as \"stream_stats_text\" from \"channels\" where {conditions}"
-        )))
-            .fetch_all(&self.pool)
-            .await?;
         let mut groups: Vec<(String, Vec<Channel>)> = Vec::new();
         let mut index: HashMap<String, usize> = HashMap::new();
-        for row in &rows {
-            let channel = Channel::from_row(row, true, tmdb);
+        for model in query.get().await? {
+            let channel = Channel::from_model(model, true, tmdb);
             let Some(key) = self.merge_key(&channel) else { continue };
             let at = *index.entry(key.clone()).or_insert_with(|| {
                 groups.push((key, Vec::new()));
@@ -299,23 +299,15 @@ impl Merge<'_> {
             .as_ref()
             .filter(|config| truthy(&config["enabled"]))
         {
-            let mut conditions = self.base_conditions();
-            conditions.push_str(
-                " and (\"stream_id_custom\" is null or \"stream_id_custom\" = '') and (\"stream_id\" is null or \"stream_id\" = '')",
-            );
-            conditions.push_str(&self.optional_conditions(exclude_existing, &existing_failover_ids, true));
-            let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-                "select \"id\", \"user_id\", \"playlist_id\", \"group_id\", \"title\", \"title_custom\", \"name\", \"name_custom\", \
-                 \"stream_id\", \"stream_id_custom\", \"url\", \"url_custom\", \"sort\"::text as \"sort_text\", \"catchup\", \"enabled\", \
-                 \"stream_stats\"::text as \"stream_stats_text\", \"last_scrubber_live\" from \"channels\" where {conditions}"
-            )))
-            .fetch_all(&self.pool)
-            .await?;
+            let query = self
+                .optional_filters(self.channels(), exclude_existing, &existing_failover_ids, true)
+                .filter(models::Channel::stream_id_custom.is_null() | models::Channel::stream_id_custom.eq(""))
+                .filter(models::Channel::stream_id.is_null() | models::Channel::stream_id.eq(""));
             let matcher = FallbackMatcher::new(config);
             let mut groups: Vec<(String, Vec<Channel>)> = Vec::new();
             let mut index: HashMap<String, usize> = HashMap::new();
-            for row in &rows {
-                let channel = Channel::from_row(row, true, false);
+            for model in query.get().await? {
+                let channel = Channel::from_model(model, true, false);
                 let Some(key) = matcher.key_for(&channel) else { continue };
                 let at = *index.entry(key.clone()).or_insert_with(|| {
                     groups.push((key, Vec::new()));
@@ -338,38 +330,39 @@ impl Merge<'_> {
 
     /// `Channel::where('user_id')->eligibleForMerge()->whereIn('playlist_id')` plus the
     /// content type scope and the global scope excluding AIOStreams failover clones.
-    fn base_conditions(&self) -> String {
-        let ids: Vec<String> = self.playlist_ids.iter().map(i64::to_string).collect();
-        let ids = if ids.is_empty() {
-            "null".to_string()
-        } else {
-            ids.join(", ")
-        };
+    fn channels(&self) -> Builder<models::Channel> {
+        use models::Channel as Model;
         let content = if self.options.content_type == "vod" {
-            "\"is_vod\" = true"
+            Model::is_vod.eq(true)
         } else {
-            "(\"is_vod\" = false or \"is_vod\" is null)"
+            Model::is_vod.eq(false) | Model::is_vod.is_null()
         };
-        format!(
-            "\"user_id\" = {} and \"aio_integration_id\" is null and \"can_merge\" = true and \"playlist_id\" in ({ids}) and {content} \
-             and \"channels\".\"is_aio_failover_clone\" = false",
-            self.options.user_id
-        )
+        Model::query()
+            .filter(Model::user_id.eq(self.options.user_id))
+            .filter(Model::aio_integration_id.is_null() & Model::can_merge.eq(true))
+            .filter(Model::playlist_id.is_in(self.playlist_ids.iter().copied()))
+            .filter(content)
+            .filter(Model::is_aio_failover_clone.eq(false))
     }
 
-    fn optional_conditions(&self, exclude_existing: bool, existing: &[i64], new_only: bool) -> String {
-        let mut conditions = String::new();
+    fn optional_filters(
+        &self,
+        mut query: Builder<models::Channel>,
+        exclude_existing: bool,
+        existing: &[i64],
+        new_only: bool,
+    ) -> Builder<models::Channel> {
+        use models::Channel as Model;
         if let Some(group_id) = self.options.group_id.filter(|id| *id != 0) {
-            conditions.push_str(&format!(" and \"group_id\" = {group_id}"));
+            query = query.filter(Model::group_id.eq(group_id));
         }
         if exclude_existing {
-            let ids: Vec<String> = existing.iter().map(i64::to_string).collect();
-            conditions.push_str(&format!(" and \"id\" not in ({})", ids.join(", ")));
+            query = query.filter(Model::id.is_not_in(existing.iter().copied()));
         }
         if new_only && self.options.new_channels_only == Some(true) {
-            conditions.push_str(" and \"new\" = true");
+            query = query.filter(Model::new.eq(true));
         }
-        conditions
+        query
     }
 
     /// `getChannelMergeKey()`
@@ -388,7 +381,7 @@ impl Merge<'_> {
     }
 
     /// `initializeCaches()`
-    async fn initialize_caches(&mut self) -> Result<(), sqlx::Error> {
+    async fn initialize_caches(&mut self) -> laravel::Result<()> {
         if let Some(Value::Array(priorities)) = self
             .options
             .weighted_config
@@ -407,47 +400,38 @@ impl Merge<'_> {
             .as_ref()
             .is_some_and(|config| truthy(&config["exclude_disabled_groups"]));
         if exclude && !self.playlist_ids.is_empty() {
-            self.disabled_group_ids = sqlx::query_scalar(
-                "select \"id\" from \"groups\" where \"playlist_id\" = any($1) and \"enabled\" = false and \"groups\".\"deleted_at\" is null",
-            )
-            .bind(&self.playlist_ids)
-            .fetch_all(&self.pool)
-            .await?;
+            self.disabled_group_ids = models::Group::query()
+                .filter(models::Group::playlist_id.is_in(self.playlist_ids.iter().copied()))
+                .filter(models::Group::enabled.eq(false) & models::Group::deleted_at.is_null())
+                .pluck(models::Group::id)
+                .await?;
         }
         Ok(())
     }
 
-    /// `mergeOwnedFailoversQuery()`: links whose master and failover both belong to the merge.
-    fn owned_condition(&self) -> String {
-        let ids: Vec<String> = self.playlist_ids.iter().map(i64::to_string).collect();
-        let ids = if ids.is_empty() {
-            "null".to_string()
-        } else {
-            ids.join(", ")
+    /// `mergeOwnedFailoversQuery()`: links whose master and failover both belong to the merge
+    /// (`whereHas` on both channels, the clone scope included).
+    fn owned_failovers_query(&self) -> Builder<models::ChannelFailover> {
+        use models::ChannelFailover as Link;
+        let merged = || {
+            models::Channel::query()
+                .filter(models::Channel::playlist_id.is_in(self.playlist_ids.iter().copied()))
+                .filter(models::Channel::is_aio_failover_clone.eq(false))
+                .select_column(models::Channel::id)
         };
-        format!(
-            "\"channel_failovers\".\"user_id\" = {user} \
-             and exists (select * from \"channels\" where \"channel_failovers\".\"channel_id\" = \"channels\".\"id\" and \"playlist_id\" in ({ids}) and \"channels\".\"is_aio_failover_clone\" = false) \
-             and exists (select * from \"channels\" where \"channel_failovers\".\"channel_failover_id\" = \"channels\".\"id\" and \"playlist_id\" in ({ids}) and \"channels\".\"is_aio_failover_clone\" = false)",
-            user = self.options.user_id
-        )
+        Link::query()
+            .filter(Link::user_id.eq(self.options.user_id))
+            .filter(Link::channel_id.is_in(merged()))
+            .filter(Link::channel_failover_id.is_in(merged()))
     }
 
-    async fn owned_failovers(&self) -> Result<Vec<(i64, i64)>, sqlx::Error> {
-        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "select \"channel_id\", \"channel_failover_id\" from \"channel_failovers\" where {}",
-            self.owned_condition()
-        )))
-        .fetch_all(&self.pool)
-        .await?;
-        Ok(rows
-            .iter()
-            .map(|row| {
-                (
-                    row.get::<i64, _>("channel_id"),
-                    row.get::<i64, _>("channel_failover_id"),
-                )
-            })
+    async fn owned_failovers(&self) -> laravel::Result<Vec<(i64, i64)>> {
+        Ok(self
+            .owned_failovers_query()
+            .get()
+            .await?
+            .into_iter()
+            .map(|link| (link.channel_id, link.channel_failover_id))
             .collect())
     }
 
@@ -472,12 +456,12 @@ impl Merge<'_> {
         self.prepare_master(&master).await?;
 
         let mut sort_order: i64 = if continue_sort {
-            let max: Option<i64> =
-                sqlx::query_scalar("select max(\"sort\")::bigint from \"channel_failovers\" where \"channel_id\" = $1")
-                    .bind(master.id)
-                    .fetch_one(&self.pool)
-                    .await?;
-            max.unwrap_or(0) + 1
+            let max: Option<i32> = models::ChannelFailover::query()
+                .filter(models::ChannelFailover::channel_id.eq(master.id))
+                .max(models::ChannelFailover::sort)
+                .await?
+                .flatten();
+            i64::from(max.unwrap_or(0)) + 1
         } else {
             1
         };
@@ -516,53 +500,44 @@ impl Merge<'_> {
     }
 
     /// `$channel->update(['enabled' => …])`
-    async fn set_enabled(&mut self, id: i64, enabled: bool) -> Result<(), sqlx::Error> {
-        sqlx::query("update \"channels\" set \"enabled\" = $1, \"updated_at\" = $2::timestamp where \"id\" = $3")
-            .bind(enabled)
-            .bind(wall_clock(Timestamp::now(), &self.timezone))
-            .bind(id)
-            .execute(&self.pool)
-            .await?;
+    async fn set_enabled(&mut self, id: i64, enabled: bool) -> laravel::Result<()> {
+        update!(models::Channel::query().filter(models::Channel::id.eq(id)) {
+            enabled: Some(enabled),
+            updated_at: Some(php_time::now(&self.timezone)),
+        })
+        .await?;
         self.enabled.insert(id, enabled);
         self.counts.enabled_changed = true;
         Ok(())
     }
 
-    /// `ChannelFailover::updateOrCreate()`
-    async fn link(&self, master: i64, failover: i64, sort: i64) -> Result<(), sqlx::Error> {
-        let now = wall_clock(Timestamp::now(), &self.timezone);
-        let existing = sqlx::query(
-            "select \"id\", \"user_id\", \"sort\" from \"channel_failovers\" where (\"channel_id\" = $1 and \"channel_failover_id\" = $2) limit 1",
-        )
-        .bind(master)
-        .bind(failover)
-        .fetch_optional(&self.pool)
-        .await?;
+    /// `ChannelFailover::updateOrCreate()`: written only when `user_id` or `sort` changed.
+    async fn link(&self, master: i64, failover: i64, sort: i64) -> laravel::Result<()> {
+        use models::ChannelFailover as Link;
+        let now = php_time::now(&self.timezone);
+        let existing = Link::query()
+            .filter(Link::channel_id.eq(master) & Link::channel_failover_id.eq(failover))
+            .first()
+            .await?;
         match existing {
-            Some(row) => {
-                let unchanged = row.get::<Option<i64>, _>("user_id") == Some(self.options.user_id)
-                    && row.get::<Option<i32>, _>("sort").map(i64::from) == Some(sort);
-                if !unchanged {
-                    sqlx::query("update \"channel_failovers\" set \"user_id\" = $1, \"sort\" = $2, \"updated_at\" = $3::timestamp where \"id\" = $4")
-                        .bind(self.options.user_id)
-                        .bind(sort as i32)
-                        .bind(&now)
-                        .bind(row.get::<i64, _>("id"))
-                        .execute(&self.pool)
+            Some(mut link) => {
+                if link.user_id != self.options.user_id || link.sort != Some(sort as i32) {
+                    link.update()
+                        .user_id(self.options.user_id)
+                        .sort(Some(sort as i32))
+                        .updated_at(Some(now))
                         .await?;
                 }
             }
             None => {
-                sqlx::query(
-                    "insert into \"channel_failovers\" (\"channel_id\", \"channel_failover_id\", \"user_id\", \"sort\", \"updated_at\", \"created_at\") \
-                     values ($1, $2, $3, $4, $5::timestamp, $5::timestamp)",
-                )
-                .bind(master)
-                .bind(failover)
-                .bind(self.options.user_id)
-                .bind(sort as i32)
-                .bind(&now)
-                .execute(&self.pool)
+                create!(Link {
+                    channel_id: master,
+                    channel_failover_id: failover,
+                    user_id: self.options.user_id,
+                    sort: Some(sort as i32),
+                    created_at: now,
+                    updated_at: now,
+                })
                 .await?;
             }
         }
@@ -572,13 +547,10 @@ impl Merge<'_> {
     /// `prepareSelectedMaster()`: the master stops being anyone's failover in this merge, and
     /// is enabled when it may be.
     async fn prepare_master(&mut self, master: &Channel) -> laravel::Result<()> {
-        sqlx::query(sqlx::AssertSqlSafe(format!(
-            "delete from \"channel_failovers\" where {} and \"channel_failover_id\" = $1",
-            self.owned_condition()
-        )))
-        .bind(master.id)
-        .execute(&self.pool)
-        .await?;
+        self.owned_failovers_query()
+            .filter(models::ChannelFailover::channel_failover_id.eq(master.id))
+            .delete()
+            .await?;
 
         if self.should_enable_master(master) {
             self.set_enabled(master.id, true).await?;
@@ -926,12 +898,9 @@ impl Merge<'_> {
     async fn regex_merges(&mut self) -> laravel::Result<()> {
         let mut patterns: Vec<Value> = self.options.regex_patterns.clone().unwrap_or_default();
         if patterns.is_empty() {
-            let config: Option<Value> =
-                sqlx::query_scalar("select \"auto_merge_config\"::jsonb from \"playlists\" where \"id\" = $1")
-                    .bind(self.options.playlist_id)
-                    .fetch_optional(&self.pool)
-                    .await?
-                    .flatten();
+            let config = models::Playlist::find(self.options.playlist_id)
+                .await?
+                .and_then(|playlist| playlist.auto_merge_config);
             patterns = config
                 .and_then(|config| config.get("regex_patterns").cloned())
                 .and_then(|patterns| patterns.as_array().cloned())
@@ -951,22 +920,14 @@ impl Merge<'_> {
         }
 
         let mut matches: Vec<Vec<Channel>> = vec![Vec::new(); compiled.len()];
-        let mut conditions = self.base_conditions();
-        conditions.push_str(&self.optional_conditions(false, &[], true));
-        let mut offset = 0;
-        loop {
-            let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-                "select \"id\", \"user_id\", \"playlist_id\", \"group_id\", \"title\", \"title_custom\", \"name\", \"name_custom\", \
-                 \"stream_id\", \"stream_id_custom\", \"url\", \"url_custom\", \"sort\"::text as \"sort_text\", \"catchup\", \"enabled\", \
-                 \"last_scrubber_live\" from \"channels\" where {conditions} order by \"channels\".\"id\" asc limit 500 offset {offset}"
-            )))
-            .fetch_all(&self.pool)
-            .await?;
-            if rows.is_empty() {
-                break;
-            }
-            for row in &rows {
-                let channel = Channel::from_row(row, false, false);
+        // `->orderBy('id')->chunk(500)`: pages by offset, as PHP's chunk() does
+        let query = self
+            .optional_filters(self.channels(), false, &[], true)
+            .order_by(models::Channel::id);
+        let mut pages = query.chunk(500);
+        while let Some(page) = pages.try_next().await? {
+            for model in page {
+                let channel = Channel::from_model(model, false, false);
                 let title = first_filled(&channel.title_custom, &channel.title);
                 let name = first_filled(&channel.name_custom, &channel.name);
                 for (index, pattern) in compiled.iter().enumerate() {
@@ -975,10 +936,6 @@ impl Merge<'_> {
                     }
                 }
             }
-            if rows.len() < 500 {
-                break;
-            }
-            offset += 500;
         }
 
         for group in matches {

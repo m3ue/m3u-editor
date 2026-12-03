@@ -1,4 +1,5 @@
 use laravel::model::model;
+use laravel::numeric::Decimal;
 use laravel::time::Timestamp;
 use serde_json::Value;
 
@@ -32,6 +33,16 @@ pub struct Channel {
     pub info: Option<Value>,
     pub movie_data: Option<Value>,
     pub dvr_recording_id: Option<i64>,
+    pub stream_id: Option<String>,
+    pub stream_id_custom: Option<String>,
+    pub url: Option<String>,
+    pub url_custom: Option<String>,
+    pub sort: Option<Decimal>,
+    pub catchup: Option<String>,
+    pub can_merge: Option<bool>,
+    pub aio_integration_id: Option<i64>,
+    pub last_scrubber_live: Option<bool>,
+    pub stream_stats: Option<Value>,
     pub last_metadata_fetch: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,
 }

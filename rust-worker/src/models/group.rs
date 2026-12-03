@@ -12,6 +12,7 @@ pub struct Group {
     pub name_internal: Option<String>,
     #[column("type")]
     pub kind: Option<String>,
+    pub enabled: Option<bool>,
     pub deleted_at: Option<Timestamp>,
     pub created_at: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,
