@@ -2,14 +2,12 @@
 
 namespace App\Jobs;
 
-use App\Models\Group;
 use App\Models\User;
 use App\Services\RustWorker;
 use Filament\Notifications\Notification;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Foundation\Queue\Queueable;
-use Illuminate\Support\Facades\DB;
 
 class GroupFindAndReplaceReset implements ShouldQueue
 {
@@ -35,59 +33,7 @@ class GroupFindAndReplaceReset implements ShouldQueue
         // The Rust worker does the work; App\Jobs\RustWorker\FindReplaceRun sends the
         // notification and resumes the chain
         $rustWorker = app(RustWorker::class);
-        if ($rustWorker->canHandOff($this)) {
-            $rustWorker->findReplace(static::class, $this->rustOptions(), $this->user_id, true, $rustWorker->takeChain($this));
-
-            return;
-        }
-
-        $start = now();
-        $totalUpdated = 0;
-
-        if (! $this->groups) {
-            Group::query()
-                ->where('user_id', $this->user_id)
-                ->when($this->playlist_id, fn ($query) => $query->where('playlist_id', $this->playlist_id))
-                ->when($this->group_type, fn ($query) => $query->where('type', $this->group_type))
-                ->where('custom', false)
-                ->whereColumn('name', '!=', 'name_internal')
-                ->chunkById(1000, function ($groups) use (&$totalUpdated) {
-                    $groupIds = $groups->pluck('id')->toArray();
-
-                    if (count($groupIds) > 0) {
-                        $updated = DB::table('groups')
-                            ->whereIn('id', $groupIds)
-                            ->update([
-                                'name' => DB::raw('name_internal'),
-                                'updated_at' => now(),
-                            ]);
-
-                        $totalUpdated += $updated;
-                    }
-                });
-        } else {
-            $this->groups
-                ->filter(fn ($group) => ! $group->custom && $group->name !== $group->name_internal)
-                ->chunk(1000)
-                ->each(function ($chunk) use (&$totalUpdated) {
-                    $groupIds = $chunk->pluck('id')->toArray();
-
-                    if (count($groupIds) > 0) {
-                        $updated = DB::table('groups')
-                            ->whereIn('id', $groupIds)
-                            ->update([
-                                'name' => DB::raw('name_internal'),
-                                'updated_at' => now(),
-                            ]);
-
-                        $totalUpdated += $updated;
-                    }
-                });
-        }
-
-        $completedIn = round($start->diffInSeconds(now()), 2);
-
-        self::notifyCompleted($this->user_id, $totalUpdated, $completedIn);
+        $rustWorker->findReplace(static::class, $this->rustOptions(), $this->user_id, true, $rustWorker->takeChain($this));
     }
 
     /**

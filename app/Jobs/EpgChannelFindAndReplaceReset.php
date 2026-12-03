@@ -2,14 +2,12 @@
 
 namespace App\Jobs;
 
-use App\Models\EpgChannel;
 use App\Models\User;
 use App\Services\RustWorker;
 use Filament\Notifications\Notification;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Foundation\Queue\Queueable;
-use Illuminate\Support\Facades\DB;
 
 class EpgChannelFindAndReplaceReset implements ShouldQueue
 {
@@ -36,66 +34,7 @@ class EpgChannelFindAndReplaceReset implements ShouldQueue
         // The Rust worker does the work; App\Jobs\RustWorker\FindReplaceRun sends the
         // notification and resumes the chain
         $rustWorker = app(RustWorker::class);
-        if ($rustWorker->canHandOff($this)) {
-            $rustWorker->findReplace(static::class, $this->rustOptions(), $this->user_id, true, $rustWorker->takeChain($this));
-
-            return;
-        }
-
-        // Clock the time
-        $start = now();
-        $customColumn = $this->column.'_custom';
-        $totalUpdated = 0;
-
-        // Process channels in chunks for better performance
-        if (! $this->channels) {
-            // Use chunking to process large datasets efficiently
-            EpgChannel::query()
-                ->when(! $this->all_epgs && $this->epg_id, fn ($query) => $query->where('epg_id', $this->epg_id))
-                ->whereNotNull($customColumn) // Only get channels that have custom values to reset
-                ->chunkById(1000, function ($channels) use ($customColumn, &$totalUpdated) {
-                    // Get IDs of channels to update
-                    $channelIds = $channels->pluck('id')->toArray();
-
-                    if (count($channelIds) > 0) {
-                        // Batch update all channels in this chunk
-                        $updated = DB::table('epg_channels')
-                            ->whereIn('id', $channelIds)
-                            ->update([
-                                $customColumn => null,
-                                'updated_at' => now(),
-                            ]);
-
-                        $totalUpdated += $updated;
-                    }
-                });
-        } else {
-            // Process the provided collection in chunks
-            $this->channels
-                ->filter(fn ($channel) => $channel->{$customColumn} !== null) // Only channels with custom values
-                ->chunk(1000)
-                ->each(function ($chunk) use ($customColumn, &$totalUpdated) {
-                    $channelIds = $chunk->pluck('id')->toArray();
-
-                    if (count($channelIds) > 0) {
-                        // Batch update all channels in this chunk
-                        $updated = DB::table('epg_channels')
-                            ->whereIn('id', $channelIds)
-                            ->update([
-                                $customColumn => null,
-                                'updated_at' => now(),
-                            ]);
-
-                        $totalUpdated += $updated;
-                    }
-                });
-        }
-
-        // Notify the user we're done!
-        $completedIn = $start->diffInSeconds(now());
-        $completedInRounded = round($completedIn, 2);
-
-        self::notifyCompleted($this->user_id, $totalUpdated, $completedInRounded);
+        $rustWorker->findReplace(static::class, $this->rustOptions(), $this->user_id, true, $rustWorker->takeChain($this));
     }
 
     /**

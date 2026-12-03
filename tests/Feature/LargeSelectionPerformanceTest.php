@@ -5,7 +5,6 @@ use App\Filament\Resources\Groups\Pages\EditGroup;
 use App\Filament\Resources\Groups\RelationManagers\ChannelsRelationManager;
 use App\Filament\Resources\Vods\Pages\ListVod;
 use App\Jobs\ChannelFindAndReplace;
-use App\Jobs\ChannelFindAndReplaceReset;
 use App\Models\Channel;
 use App\Models\Group;
 use App\Models\Playlist;
@@ -155,55 +154,6 @@ it('dispatches find and replace with selected channel ids instead of models', fu
 
     Queue::assertPushed(ChannelFindAndReplace::class, fn (ChannelFindAndReplace $job): bool => $job->channels === null
         && $job->channel_ids === [$channels[0]->id]);
-});
-
-it('applies find and replace to exactly the given channel ids, including ones an admin selected from another user', function () {
-    [$selected, $unselected] = largeSelectionMakeGroupChannels($this->playlist, $this->group, [1, 2]);
-    Channel::whereKey([$selected->id, $unselected->id])->update(['title' => 'US- News', 'title_custom' => null]);
-
-    $otherUser = User::factory()->create();
-    $otherPlaylist = Playlist::factory()->for($otherUser)->createQuietly();
-    $foreign = Channel::factory()->for($otherPlaylist)->createQuietly([
-        'user_id' => $otherUser->id,
-        'title' => 'US- News',
-        'is_vod' => false,
-    ]);
-
-    (new ChannelFindAndReplace(
-        user_id: $this->user->id,
-        use_regex: false,
-        column: 'title',
-        find_replace: 'US- ',
-        replace_with: '',
-        channel_ids: [$selected->id, $foreign->id],
-    ))->handle();
-
-    expect($selected->fresh()->title_custom)->toBe('News')
-        ->and($foreign->fresh()->title_custom)->toBe('News')
-        ->and($unselected->fresh()->title_custom)->toBeNull();
-});
-
-it('resets find and replace for exactly the given channel ids, including ones an admin selected from another user', function () {
-    [$selected, $unselected] = largeSelectionMakeGroupChannels($this->playlist, $this->group, [1, 2]);
-    Channel::whereKey([$selected->id, $unselected->id])->update(['title_custom' => 'Custom']);
-
-    $otherUser = User::factory()->create();
-    $otherPlaylist = Playlist::factory()->for($otherUser)->createQuietly();
-    $foreign = Channel::factory()->for($otherPlaylist)->createQuietly([
-        'user_id' => $otherUser->id,
-        'title_custom' => 'Custom',
-        'is_vod' => false,
-    ]);
-
-    (new ChannelFindAndReplaceReset(
-        user_id: $this->user->id,
-        column: 'title',
-        channel_ids: [$selected->id, $foreign->id],
-    ))->handle();
-
-    expect($selected->fresh()->title_custom)->toBeNull()
-        ->and($foreign->fresh()->title_custom)->toBeNull()
-        ->and($unselected->fresh()->title_custom)->toBe('Custom');
 });
 
 it('lazily hydrates a bulk-action selection across chunks, applying the batch scope', function () {

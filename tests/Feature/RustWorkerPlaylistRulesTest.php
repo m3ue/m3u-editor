@@ -82,12 +82,6 @@ it('hands the Channel Enable/Disable Rules phase to the Rust worker', function (
     Bus::assertNotDispatched(RunPlaylistChannelEnableDisableRules::class);
 });
 
-it('keeps the PHP jobs when the worker is disabled', function () {
-    app(SyncPipelineService::class)->dispatchPhase($this->run, SyncRunPhase::FindReplace);
-
-    Bus::assertChained([RunPlaylistFindReplaceRules::class, RunPlaylistSortAlpha::class, CompleteSyncPhase::class]);
-});
-
 it('hands a phase with only sort rules to the Rust worker', function () {
     $this->playlist->updateQuietly(['find_replace_rules' => []]);
     $this->mock(RustWorker::class, function ($mock) {

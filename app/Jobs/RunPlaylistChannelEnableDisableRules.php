@@ -8,7 +8,6 @@ use App\Services\RustWorker;
 use Filament\Notifications\Notification;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
-use Illuminate\Support\Facades\Log;
 
 class RunPlaylistChannelEnableDisableRules implements ShouldQueue
 {
@@ -50,90 +49,7 @@ class RunPlaylistChannelEnableDisableRules implements ShouldQueue
         // Queued on its own (outside the sync pipeline): the Rust worker runs the rules and its
         // PlaylistRulesRun sends the summary and resumes this job's chain
         $rustWorker = app(RustWorker::class);
-        if ($rustWorker->canHandOff($this)) {
-            $rustWorker->runChannelEnableRules($this->playlist, ['sync_run_id' => null, 'chain' => $rustWorker->takeChain($this)]);
-
-            return;
-        }
-
-        $start = now();
-
-        $compiled = [];
-        $invalidRules = [];
-        foreach ($rules as $rule) {
-            $pattern = '/'.str_replace('/', '\\/', $rule['pattern']).'/ui';
-            if (@preg_match($pattern, '') === false) {
-                $invalidRules[] = $rule['name'] ?? $rule['pattern'];
-
-                continue;
-            }
-            $compiled[] = [
-                'pattern' => $pattern,
-                'column' => $rule['column'] ?? 'title',
-                'is_vod' => ($rule['target'] ?? 'channels') === 'vod_channels',
-                'enable' => ($rule['action'] ?? 'disable') === 'enable',
-            ];
-        }
-
-        if (! empty($invalidRules)) {
-            Log::warning('Skipping invalid channel enable/disable rules for playlist '.$this->playlist->id, [
-                'rules' => $invalidRules,
-            ]);
-        }
-
-        $enabledCount = 0;
-        $disabledCount = 0;
-
-        if (! empty($compiled)) {
-            Channel::query()
-                ->where('playlist_id', $this->playlist->id)
-                ->where('is_custom', false)
-                ->select(['id', 'title', 'title_custom', 'name', 'name_custom', 'enabled', 'is_vod'])
-                ->chunkById(1000, function ($channels) use ($compiled, &$enabledCount, &$disabledCount) {
-                    $toEnable = [];
-                    $toDisable = [];
-
-                    foreach ($channels as $channel) {
-                        $targetState = null;
-                        foreach ($compiled as $rule) {
-                            if ($rule['is_vod'] !== (bool) $channel->is_vod) {
-                                continue;
-                            }
-                            $value = $rule['column'] === 'name'
-                                ? ($channel->name_custom ?? $channel->name)
-                                : ($channel->title_custom ?? $channel->title);
-                            if ($value !== null && preg_match($rule['pattern'], $value)) {
-                                $targetState = $rule['enable'];
-                            }
-                        }
-
-                        if ($targetState === null || $targetState === (bool) $channel->enabled) {
-                            continue;
-                        }
-
-                        if ($targetState) {
-                            $toEnable[] = $channel->id;
-                        } else {
-                            $toDisable[] = $channel->id;
-                        }
-                    }
-
-                    if (! empty($toEnable)) {
-                        Channel::whereIn('id', $toEnable)->update(['enabled' => true]);
-                        $enabledCount += count($toEnable);
-                    }
-                    if (! empty($toDisable)) {
-                        Channel::whereIn('id', $toDisable)->update(['enabled' => false]);
-                        $disabledCount += count($toDisable);
-                    }
-                });
-        }
-
-        if ($enabledCount > 0 || $disabledCount > 0) {
-            SyncPlexDvrJob::dispatchIfConfigured(trigger: 'channel_enable_rules');
-        }
-
-        self::notifyCompleted($this->playlist, $enabledCount, $disabledCount, round($start->diffInSeconds(now()), 2), $invalidRules);
+        $rustWorker->runChannelEnableRules($this->playlist, ['sync_run_id' => null, 'chain' => $rustWorker->takeChain($this)]);
     }
 
     /**

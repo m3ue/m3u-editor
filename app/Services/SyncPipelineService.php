@@ -16,9 +16,6 @@ use App\Jobs\ProbeStreams;
 use App\Jobs\ProcessChannelScrubber;
 use App\Jobs\ProcessM3uImportSeries;
 use App\Jobs\ProcessVodChannels;
-use App\Jobs\RunPlaylistChannelEnableDisableRules;
-use App\Jobs\RunPlaylistFindReplaceRules;
-use App\Jobs\RunPlaylistSortAlpha;
 use App\Jobs\SyncDynamicGroups;
 use App\Jobs\SyncSeriesStrmFiles;
 use App\Jobs\SyncVodStrmFiles;
@@ -451,39 +448,18 @@ class SyncPipelineService
     private function dispatchFindReplace(SyncRun $run, Playlist $playlist): void
     {
         // The Rust worker runs the saved rules; its callback continues the phase
-        $rustWorker = app(RustWorker::class);
-        if ($rustWorker->isEnabled()
-            && ($this->hasEnabledRule($playlist->find_replace_rules) || $this->hasEnabledRule($playlist->sort_alpha_config))) {
-            $rustWorker->runFindReplaceRules($playlist, ['sync_run_id' => $run->id]);
+        if ($this->hasEnabledRule($playlist->find_replace_rules) || $this->hasEnabledRule($playlist->sort_alpha_config)) {
+            app(RustWorker::class)->runFindReplaceRules($playlist, ['sync_run_id' => $run->id]);
 
             return;
         }
 
-        $jobs = [];
-        if ($this->hasEnabledRule($playlist->find_replace_rules)) {
-            $jobs[] = new RunPlaylistFindReplaceRules($playlist);
-        }
-        if ($this->hasEnabledRule($playlist->sort_alpha_config)) {
-            $jobs[] = new RunPlaylistSortAlpha($playlist);
-        }
-        $jobs[] = new CompleteSyncPhase($run->id, SyncRunPhase::FindReplace);
-
-        $this->chainOrDispatch($jobs, $run);
+        $this->chainOrDispatch([new CompleteSyncPhase($run->id, SyncRunPhase::FindReplace)], $run);
     }
 
     private function dispatchChannelEnableRules(SyncRun $run, Playlist $playlist): void
     {
-        $rustWorker = app(RustWorker::class);
-        if ($rustWorker->isEnabled()) {
-            $rustWorker->runChannelEnableRules($playlist, ['sync_run_id' => $run->id]);
-
-            return;
-        }
-
-        $this->chainOrDispatch([
-            new RunPlaylistChannelEnableDisableRules($playlist),
-            new CompleteSyncPhase($run->id, SyncRunPhase::ChannelEnableRules),
-        ], $run);
+        app(RustWorker::class)->runChannelEnableRules($playlist, ['sync_run_id' => $run->id]);
     }
 
     /**

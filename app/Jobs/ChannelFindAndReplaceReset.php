@@ -2,14 +2,12 @@
 
 namespace App\Jobs;
 
-use App\Models\Channel;
 use App\Models\User;
 use App\Services\RustWorker;
 use Filament\Notifications\Notification;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Foundation\Queue\Queueable;
-use Illuminate\Support\Facades\DB;
 
 class ChannelFindAndReplaceReset implements ShouldQueue
 {
@@ -37,93 +35,7 @@ class ChannelFindAndReplaceReset implements ShouldQueue
         // The Rust worker does the work; App\Jobs\RustWorker\FindReplaceRun sends the
         // notification and resumes the chain
         $rustWorker = app(RustWorker::class);
-        if ($rustWorker->canHandOff($this)) {
-            $rustWorker->findReplace(static::class, $this->rustOptions(), $this->user_id, true, $rustWorker->takeChain($this));
-
-            return;
-        }
-
-        // Clock the time
-        $start = now();
-
-        // Need to treat some columns differently
-        switch ($this->column) {
-            case 'logo':
-                // Resetting the logo column, `logo_internal` is the default, `logo` is the override
-                $customColumn = 'logo';
-                break;
-            default:
-                // Most will use the same name appended with `_custom`
-                // e.g. `name_custom` for `name`
-                // or `title_custom` for `title`
-                $customColumn = $this->column.'_custom';
-        }
-        $totalUpdated = 0;
-
-        // Process channels in chunks for better performance
-        if ($this->channel_ids !== null) {
-            // Selected IDs (e.g. from a bulk action): reset in ID chunks without
-            // hydrating the selection. Not scoped to user_id: the IDs come from
-            // the table's access-scoped selection, and admins may act on other
-            // users' channels.
-            foreach (array_chunk($this->channel_ids, 1000) as $channelIds) {
-                $totalUpdated += DB::table('channels')
-                    ->whereIn('id', $channelIds)
-                    ->whereNotNull($customColumn)
-                    ->update([
-                        $customColumn => null,
-                        'updated_at' => now(),
-                    ]);
-            }
-        } elseif (! $this->channels) {
-            // Use chunking to process large datasets efficiently
-            Channel::query()
-                ->where('user_id', $this->user_id)
-                ->when(! $this->all_playlists && $this->playlist_id, fn ($query) => $query->where('playlist_id', $this->playlist_id))
-                ->whereNotNull($customColumn) // Only get channels that have custom values to reset
-                ->chunkById(1000, function ($channels) use ($customColumn, &$totalUpdated) {
-                    // Get IDs of channels to update
-                    $channelIds = $channels->pluck('id')->toArray();
-
-                    if (count($channelIds) > 0) {
-                        // Batch update all channels in this chunk
-                        $updated = DB::table('channels')
-                            ->whereIn('id', $channelIds)
-                            ->update([
-                                $customColumn => null,
-                                'updated_at' => now(),
-                            ]);
-
-                        $totalUpdated += $updated;
-                    }
-                });
-        } else {
-            // Process the provided collection in chunks
-            $this->channels
-                ->filter(fn ($channel) => $channel->{$customColumn} !== null) // Only channels with custom values
-                ->chunk(1000)
-                ->each(function ($chunk) use ($customColumn, &$totalUpdated) {
-                    $channelIds = $chunk->pluck('id')->toArray();
-
-                    if (count($channelIds) > 0) {
-                        // Batch update all channels in this chunk
-                        $updated = DB::table('channels')
-                            ->whereIn('id', $channelIds)
-                            ->update([
-                                $customColumn => null,
-                                'updated_at' => now(),
-                            ]);
-
-                        $totalUpdated += $updated;
-                    }
-                });
-        }
-
-        // Notify the user we're done!
-        $completedIn = $start->diffInSeconds(now());
-        $completedInRounded = round($completedIn, 2);
-
-        self::notifyCompleted($this->user_id, $totalUpdated, $completedInRounded);
+        $rustWorker->findReplace(static::class, $this->rustOptions(), $this->user_id, true, $rustWorker->takeChain($this));
     }
 
     /**

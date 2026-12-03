@@ -53,7 +53,7 @@ afterEach(function () {
     $this->travelBack();
 });
 
-function feedFailurePlaylist(bool $findReplace = false): Playlist
+function feedFailurePlaylist(): Playlist
 {
     return Playlist::withoutEvents(fn (): Playlist => Playlist::factory()->for(auth()->user())->create([
         'name' => 'Feed failure regression',
@@ -78,10 +78,7 @@ function feedFailurePlaylist(bool $findReplace = false): Playlist
         'auto_sync_series_stream_files' => false,
         'auto_merge_channels_enabled' => false,
         'prefer_media_server_sources' => false,
-        'find_replace_rules' => $findReplace ? [[
-            'enabled' => true, 'target' => 'channels', 'column' => 'title',
-            'use_regex' => false, 'find_replace' => 'Raw', 'replace_with' => 'Clean',
-        ]] : [],
+        'find_replace_rules' => [],
         'sort_alpha_config' => [],
         'channel_enable_rules' => [],
         'auto_sync_to_custom_config' => [],
@@ -219,21 +216,14 @@ it('finishes a failed feed attempt and keeps a healthy HTTP retry in its own run
         ->and($otherRun->fresh()->getAttributes())->toBe($otherRunBefore);
 });
 
-it('preserves the original import and local FindReplace pipeline', function (bool $findReplace, float $duration) {
-    $playlist = feedFailurePlaylist($findReplace);
+it('preserves the original import pipeline', function () {
+    $playlist = feedFailurePlaylist();
     feedFailureTransport();
     $run = feedFailureStart($this, $playlist);
-    $expected = [ProcessM3uImport::class, ProcessM3uImportChunk::class, ProcessM3uImportComplete::class];
-    if ($findReplace) {
-        $expected = [...$expected, RunPlaylistFindReplaceRules::class, CompleteSyncPhase::class];
-    }
-    expect(feedFailureDrain($this))->toBe($expected)
+    expect(feedFailureDrain($this))->toBe([ProcessM3uImport::class, ProcessM3uImportChunk::class, ProcessM3uImportComplete::class])
         ->and($run->refresh()->status)->toBe('completed')
-        ->and($run->duration)->toBe($duration)
+        ->and($run->duration)->toBe(21.0)
         ->and($playlist->channels()->count())->toBe(2);
-    if ($findReplace) {
-        expect($playlist->channels()->orderBy('title')->pluck('title_custom')->all())->toBe(['Clean One', 'Clean Two']);
-    }
-    expect(feedFailureTimeline($this, $run))->toContain('Phase Timeline', 'Sync Completed', $duration.'s')
+    expect(feedFailureTimeline($this, $run))->toContain('Phase Timeline', 'Sync Completed', '21s')
         ->not->toContain('Running…', 'Resolving phases…');
-})->with([[false, 21.0], [true, 35.0]]);
+});

@@ -91,8 +91,8 @@ it('sends a group collection as its keys, and resets with the job\'s filters', f
     ($this->queued)(new GroupFindAndReplaceReset(user_id: $this->user->id, playlist_id: $this->playlist->id, group_type: 'vod'))->handle();
 });
 
-it('keeps an inline run in PHP', function () {
-    ($this->worker)()->shouldNotReceive('findReplace');
+it('hands an inline run to the Rust worker too', function () {
+    ($this->worker)()->shouldReceive('findReplace')->once()->withArgs(fn (string $job): bool => $job === EpgChannelFindAndReplaceReset::class)->andReturn('id');
 
     (new EpgChannelFindAndReplaceReset(user_id: $this->user->id, column: 'name'))->handle();
 });

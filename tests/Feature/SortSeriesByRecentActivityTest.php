@@ -2,7 +2,6 @@
 
 use App\Filament\Resources\Categories\Pages\ListCategories;
 use App\Filament\Resources\Series\Pages\ListSeries;
-use App\Jobs\RunPlaylistSortAlpha;
 use App\Models\Category;
 use App\Models\Episode;
 use App\Models\Playlist;
@@ -124,21 +123,6 @@ it('only re-sorts series in the given category', function () {
     expect((int) $new->refresh()->sort)->toBe(1)
         ->and((int) $old->refresh()->sort)->toBe(2)
         ->and((int) $untouched->refresh()->sort)->toBe(99);
-});
-
-it('runs recent activity rules from the playlist sort config', function () {
-    $old = ($this->makeSeries)('2024-01-01');
-    $new = ($this->makeSeries)('2000-01-01');
-    ($this->makeEpisode)($new, ['info' => ['release_date' => '2026-09-01']]);
-
-    $this->playlist->update(['sort_alpha_config' => [
-        ['enabled' => true, 'target' => 'series_categories', 'group' => ['all'], 'column' => 'recent_activity', 'sort' => 'DESC'],
-    ]]);
-
-    (new RunPlaylistSortAlpha($this->playlist->refresh()))->handle();
-
-    expect((int) $new->refresh()->sort)->toBe(1)
-        ->and((int) $old->refresh()->sort)->toBe(2);
 });
 
 it('sorts categories by recent activity via the bulk action', function () {

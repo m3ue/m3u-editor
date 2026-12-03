@@ -9,7 +9,6 @@
  */
 
 use App\Enums\SyncRunPhase;
-use App\Jobs\RunPlaylistChannelEnableDisableRules;
 use App\Models\Channel;
 use App\Models\Playlist;
 use App\Models\User;
@@ -48,114 +47,6 @@ function makeEnableRulesChannel(Playlist $playlist, string $title, bool $enabled
         ...$attrs,
     ]);
 }
-
-it('disables channels matching a disable rule and leaves others untouched', function () {
-    $playlist = makeEnableRulesPlaylist($this->user, [
-        ['enabled' => true, 'name' => 'No event', 'target' => 'channels', 'column' => 'title', 'action' => 'disable', 'pattern' => 'NO EVENT'],
-    ]);
-
-    $idle = makeEnableRulesChannel($playlist, 'LIVE EVENT 02 | NO EVENT TODAY', true);
-    $active = makeEnableRulesChannel($playlist, 'LIVE EVENT 01 | EVENT TITLE', true);
-
-    (new RunPlaylistChannelEnableDisableRules($playlist))->handle();
-
-    expect($idle->refresh()->enabled)->toBeFalse()
-        ->and($active->refresh()->enabled)->toBeTrue();
-});
-
-it('re-enables a disabled channel when its title matches an enable rule', function () {
-    $playlist = makeEnableRulesPlaylist($this->user, [
-        ['enabled' => true, 'name' => 'Event live', 'target' => 'channels', 'column' => 'title', 'action' => 'enable', 'pattern' => 'EVENT \\d+ \\| (?!NO EVENT)'],
-    ]);
-
-    // Previously disabled placeholder that the provider renamed to a real event
-    $channel = makeEnableRulesChannel($playlist, 'EVENT 01 | Big Game Tonight', false);
-
-    (new RunPlaylistChannelEnableDisableRules($playlist))->handle();
-
-    expect($channel->refresh()->enabled)->toBeTrue();
-});
-
-it('applies rules in order with the last matching rule winning', function () {
-    $playlist = makeEnableRulesPlaylist($this->user, [
-        ['enabled' => true, 'name' => 'Disable all events', 'target' => 'channels', 'column' => 'title', 'action' => 'disable', 'pattern' => '^LIVE EVENT'],
-        ['enabled' => true, 'name' => 'Enable active events', 'target' => 'channels', 'column' => 'title', 'action' => 'enable', 'pattern' => '^LIVE EVENT (?!.*NO EVENT)'],
-    ]);
-
-    $idle = makeEnableRulesChannel($playlist, 'LIVE EVENT 02 | NO EVENT TODAY', true);
-    $active = makeEnableRulesChannel($playlist, 'LIVE EVENT 01 | EVENT TITLE', false);
-
-    (new RunPlaylistChannelEnableDisableRules($playlist))->handle();
-
-    expect($idle->refresh()->enabled)->toBeFalse()
-        ->and($active->refresh()->enabled)->toBeTrue();
-});
-
-it('matches against the custom title override when set', function () {
-    $playlist = makeEnableRulesPlaylist($this->user, [
-        ['enabled' => true, 'name' => 'No event', 'target' => 'channels', 'column' => 'title', 'action' => 'disable', 'pattern' => 'NO EVENT'],
-    ]);
-
-    $channel = makeEnableRulesChannel($playlist, 'LIVE EVENT 01', true, ['title_custom' => 'NO EVENT TODAY']);
-
-    (new RunPlaylistChannelEnableDisableRules($playlist))->handle();
-
-    expect($channel->refresh()->enabled)->toBeFalse();
-});
-
-it('matches against the channel name when the rule targets the name column', function () {
-    $playlist = makeEnableRulesPlaylist($this->user, [
-        ['enabled' => true, 'name' => 'No event', 'target' => 'channels', 'column' => 'name', 'action' => 'disable', 'pattern' => 'NO EVENT'],
-    ]);
-
-    $channel = makeEnableRulesChannel($playlist, 'Some title', true, ['name' => 'EVENT 05 | NO EVENT']);
-
-    (new RunPlaylistChannelEnableDisableRules($playlist))->handle();
-
-    expect($channel->refresh()->enabled)->toBeFalse();
-});
-
-it('skips disabled rules and rules with invalid regex without aborting the rest', function () {
-    $playlist = makeEnableRulesPlaylist($this->user, [
-        ['enabled' => false, 'name' => 'Disabled rule', 'target' => 'channels', 'column' => 'title', 'action' => 'disable', 'pattern' => 'EVENT TITLE'],
-        ['enabled' => true, 'name' => 'Broken rule', 'target' => 'channels', 'column' => 'title', 'action' => 'disable', 'pattern' => '([unclosed'],
-        ['enabled' => true, 'name' => 'No event', 'target' => 'channels', 'column' => 'title', 'action' => 'disable', 'pattern' => 'NO EVENT'],
-    ]);
-
-    $active = makeEnableRulesChannel($playlist, 'LIVE EVENT 01 | EVENT TITLE', true);
-    $idle = makeEnableRulesChannel($playlist, 'LIVE EVENT 02 | NO EVENT TODAY', true);
-
-    (new RunPlaylistChannelEnableDisableRules($playlist))->handle();
-
-    expect($active->refresh()->enabled)->toBeTrue()
-        ->and($idle->refresh()->enabled)->toBeFalse();
-});
-
-it('only applies rules to channels of the matching target type', function () {
-    $playlist = makeEnableRulesPlaylist($this->user, [
-        ['enabled' => true, 'name' => 'VOD only', 'target' => 'vod_channels', 'column' => 'title', 'action' => 'disable', 'pattern' => 'NO EVENT'],
-    ]);
-
-    $live = makeEnableRulesChannel($playlist, 'NO EVENT TODAY', true);
-    $vod = makeEnableRulesChannel($playlist, 'NO EVENT TODAY', true, ['is_vod' => true]);
-
-    (new RunPlaylistChannelEnableDisableRules($playlist))->handle();
-
-    expect($live->refresh()->enabled)->toBeTrue()
-        ->and($vod->refresh()->enabled)->toBeFalse();
-});
-
-it('never touches custom channels', function () {
-    $playlist = makeEnableRulesPlaylist($this->user, [
-        ['enabled' => true, 'name' => 'No event', 'target' => 'channels', 'column' => 'title', 'action' => 'disable', 'pattern' => 'NO EVENT'],
-    ]);
-
-    $custom = makeEnableRulesChannel($playlist, 'NO EVENT TODAY', true, ['is_custom' => true]);
-
-    (new RunPlaylistChannelEnableDisableRules($playlist))->handle();
-
-    expect($custom->refresh()->enabled)->toBeTrue();
-});
 
 // ── Pipeline integration ─────────────────────────────────────────────────────
 
