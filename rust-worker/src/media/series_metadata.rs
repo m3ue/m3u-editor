@@ -16,13 +16,13 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use crate::media::vod_metadata::{RateLimited, Session, Xtream, blank, preserve_on_provider_refresh};
 use crate::models::{Category, Episode, Season, Series};
 use crate::php::{self, Key};
 use crate::php_time;
-use crate::playlist_import::provider::Throttle;
-use crate::playlist_import::sql;
-use crate::playlist_import::xtream::set_progress;
-use crate::vod_metadata::{RateLimited, Session, Xtream, blank, preserve_on_provider_refresh};
+use crate::playlist::import::provider::Throttle;
+use crate::playlist::import::sql;
+use crate::playlist::import::xtream::set_progress;
 
 const BATCH_SIZE: usize = 100;
 
@@ -406,22 +406,23 @@ async fn store(
     let batch_no = ordered_uuid();
 
     // `isset($info['last_modified']) && $info['last_modified']`
-    let last_modified = match get(&info, "last_modified").filter(|value| !crate::stream_probe::stats_empty(value)) {
-        Some(value) => {
-            let seconds = match value {
-                Value::Number(number) => number.as_i64().unwrap_or_else(|| number.as_f64().unwrap_or(0.0) as i64),
-                other => php::int(&php::to_string(other)),
-            };
-            Timestamp::from_second(seconds)
-                .map(|at| php_time::wall_clock(at, timezone))
-                .unwrap_or_else(|_| php_time::now(timezone))
-        }
-        None => {
-            let now = php_time::now(timezone);
-            now.checked_add(laravel::time::SignedDuration::from_hours(24))
-                .unwrap_or(now)
-        }
-    };
+    let last_modified =
+        match get(&info, "last_modified").filter(|value| !crate::playlist::stream_probe::stats_empty(value)) {
+            Some(value) => {
+                let seconds = match value {
+                    Value::Number(number) => number.as_i64().unwrap_or_else(|| number.as_f64().unwrap_or(0.0) as i64),
+                    other => php::int(&php::to_string(other)),
+                };
+                Timestamp::from_second(seconds)
+                    .map(|at| php_time::wall_clock(at, timezone))
+                    .unwrap_or_else(|_| php_time::now(timezone))
+            }
+            None => {
+                let now = php_time::now(timezone);
+                now.checked_add(laravel::time::SignedDuration::from_hours(24))
+                    .unwrap_or(now)
+            }
+        };
 
     let preserve_local = options.preserve_series_metadata && series.fetched_before;
     let Some(info_map) = as_map(&info) else {

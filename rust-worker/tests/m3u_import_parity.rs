@@ -6,9 +6,9 @@ use std::collections::HashSet;
 use std::fs::File;
 use std::path::PathBuf;
 
-use app::playlist_import::m3u::{self, Options};
-use app::playlist_import::xtream::loose_insert;
-use app::playlist_import::{ChannelRow, collision};
+use app::playlist::import::m3u::{self, Options};
+use app::playlist::import::xtream::loose_insert;
+use app::playlist::import::{ChannelRow, collision};
 use serde_json::{Value, json};
 
 fn fixtures() -> PathBuf {

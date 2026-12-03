@@ -1,7 +1,7 @@
 use laravel::queue::{Queueable, job};
 use serde_json::{Value, json};
 
-use crate::custom_playlist_processing::{self, Options};
+use crate::custom_playlist::processing::{self as custom_playlist_processing, Options};
 use crate::php_queue;
 
 /// Queued by the editor's `RunCustomPlaylistProcessing` in place of its rules. The editor's

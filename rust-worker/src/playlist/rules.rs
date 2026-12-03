@@ -16,11 +16,11 @@ use laravel::time::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::find_replace::{self, Replacer, Scope};
 use crate::models::{Category, Channel, Group};
 use crate::php;
 use crate::php_time;
-use crate::playlist_import::sql;
+use crate::playlist::find_replace::{self, Replacer, Scope};
+use crate::playlist::import::sql;
 use crate::preg::Pattern;
 
 /// One of the playlist's `find_replace_rules`.

@@ -10,12 +10,12 @@ use laravel::time::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use crate::media::tmdb::client::Config;
+use crate::media::tmdb::matching::{Tmdb, empty, extract_year_from_title, int_cast, php_trim};
 use crate::models::{Category, Channel, DvrRecording, Episode, Group, Season, Series};
 use crate::php;
 use crate::php_time;
 use crate::preg::Pattern;
-use crate::tmdb::Config;
-use crate::tmdb_match::{Tmdb, empty, extract_year_from_title, int_cast, php_trim};
 
 /// `EPISODE_RECHECK_DAYS`
 const EPISODE_RECHECK_DAYS: i64 = 7;

@@ -1,7 +1,7 @@
 use laravel::queue::{Queueable, job};
 use serde_json::{Value, json};
 
-use crate::strm_sync::{self, SeriesOptions, VodOptions};
+use crate::playlist::strm_sync::{self, SeriesOptions, VodOptions};
 use crate::{php_queue, php_time};
 
 /// Queued by the editor's sync pipeline for its VOD STRM phases, in place of

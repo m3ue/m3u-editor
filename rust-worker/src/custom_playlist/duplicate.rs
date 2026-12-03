@@ -7,7 +7,7 @@
 use laravel::db::sqlx;
 use serde::{Deserialize, Serialize};
 
-use crate::playlist_import::sql;
+use crate::playlist::import::sql;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Options {

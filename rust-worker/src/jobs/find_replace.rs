@@ -1,7 +1,7 @@
 use laravel::queue::{Queueable, job};
 use serde_json::{Value, json};
 
-use crate::find_replace::{self, Options};
+use crate::playlist::find_replace::{self, Options};
 use crate::{php_queue, php_time};
 
 /// Queued by the editor's Find & Replace jobs (and their resets) in place of their work. The

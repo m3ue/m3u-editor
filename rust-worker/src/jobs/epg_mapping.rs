@@ -1,7 +1,7 @@
 use laravel::queue::{Queueable, job};
 use serde_json::{Value, json};
 
-use crate::epg_mapping::{self, CandidateOptions, Options};
+use crate::epg::mapping::{self as epg_mapping, CandidateOptions, Options};
 use crate::{php_queue, php_time};
 
 /// Queued by the editor's `MapPlaylistChannelsToEpg` in place of its chunk, gather and update

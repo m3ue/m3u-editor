@@ -8,7 +8,7 @@ use laravel::task;
 use laravel::time::ToSpan;
 use serde_json::{Value, json};
 
-use crate::epg_cache::{self, BuildOptions};
+use crate::epg::cache::{self as epg_cache, BuildOptions};
 use crate::models::Epg;
 use crate::redis_lock::RedisLock;
 use crate::{php_queue, php_time};

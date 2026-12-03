@@ -1,7 +1,7 @@
 use laravel::queue::{Queueable, job};
 use serde_json::{Value, json};
 
-use crate::dvr_retention::{self, Options};
+use crate::dvr::retention::{self as dvr_retention, Options};
 use crate::redis_lock::RedisLock;
 use crate::{php_queue, php_time};
 

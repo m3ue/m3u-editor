@@ -19,8 +19,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::models::{Channel, Episode};
-use crate::playlist_import::provider::{Provider, Throttle};
-use crate::playlist_import::xtream::wall_clock;
+use crate::playlist::import::provider::{Provider, Throttle};
+use crate::playlist::import::xtream::wall_clock;
 use crate::{php, php_time};
 
 /// Ids per chunk job, as the PHP orchestrators split them.

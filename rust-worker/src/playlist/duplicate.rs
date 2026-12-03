@@ -17,8 +17,8 @@ use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 
-use crate::playlist_import::sql;
-use crate::playlist_import::xtream::wall_clock;
+use crate::playlist::import::sql;
+use crate::playlist::import::xtream::wall_clock;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Options {

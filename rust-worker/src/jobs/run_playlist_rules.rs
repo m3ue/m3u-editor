@@ -2,7 +2,7 @@ use laravel::queue::{Attempt, Queueable, job};
 use laravel::time::ToSpan;
 use serde_json::{Value, json};
 
-use crate::playlist_rules::{self, EnableRule, FindReplaceRule, SortRule};
+use crate::playlist::rules::{self as playlist_rules, EnableRule, FindReplaceRule, SortRule};
 use crate::redis_lock::RedisLock;
 use crate::{php_queue, php_time};
 
@@ -133,7 +133,7 @@ async fn failed(playlist_id: i64, kind: &str, message: &str, context: Value) -> 
 #[derive(Queueable)]
 pub struct MergePlaylistChannels {
     pub playlist_id: i64,
-    pub merges: Vec<crate::channel_merge::Options>,
+    pub merges: Vec<crate::playlist::channel_merge::Options>,
     #[serde(default)]
     pub timezone: Option<String>,
     #[serde(default)]
@@ -146,7 +146,7 @@ impl MergePlaylistChannels {
         let timezone = php_time::timezone(self.timezone.as_deref());
         let mut results = Vec::new();
         for merge in &self.merges {
-            match crate::channel_merge::merge(merge, &timezone).await {
+            match crate::playlist::channel_merge::merge(merge, &timezone).await {
                 Ok(counts) => results.push(counts),
                 Err(error) => return failed(self.playlist_id, "channel_merge", &error.to_string(), self.context).await,
             }
@@ -177,7 +177,7 @@ impl MergePlaylistChannels {
 #[derive(Queueable)]
 pub struct SyncCustomPlaylist {
     pub playlist_id: i64,
-    pub options: crate::custom_playlist_sync::Options,
+    pub options: crate::custom_playlist::group_sync::Options,
     #[serde(default)]
     pub context: Value,
 }
@@ -185,7 +185,7 @@ pub struct SyncCustomPlaylist {
 #[job(name = "playlist.custom-playlist-sync", tries = 1, timeout = 15.minutes())]
 impl SyncCustomPlaylist {
     async fn handle(self) -> laravel::Result<()> {
-        match crate::custom_playlist_sync::sync(&self.options).await {
+        match crate::custom_playlist::group_sync::sync(&self.options).await {
             Ok(counts) => {
                 tracing::info!(
                     playlist_id = self.playlist_id,
@@ -229,7 +229,7 @@ impl SyncCustomPlaylist {
 #[derive(Queueable)]
 pub struct MergePlaylistSeries {
     pub playlist_id: i64,
-    pub merge: crate::series_merge::Options,
+    pub merge: crate::playlist::series_merge::Options,
     #[serde(default)]
     pub timezone: Option<String>,
     #[serde(default)]
@@ -240,7 +240,7 @@ pub struct MergePlaylistSeries {
 impl MergePlaylistSeries {
     async fn handle(self) -> laravel::Result<()> {
         let timezone = php_time::timezone(self.timezone.as_deref());
-        match crate::series_merge::merge(&self.merge, &timezone).await {
+        match crate::playlist::series_merge::merge(&self.merge, &timezone).await {
             Ok(counts) => {
                 tracing::info!(
                     playlist_id = self.playlist_id,
@@ -287,7 +287,7 @@ impl MatchPlaylistMediaSources {
             return Ok(());
         };
         let timezone = php_time::timezone(self.timezone.as_deref());
-        let rebuilt = crate::media_source_match::rebuild_for_playlist(self.playlist_id, &timezone).await;
+        let rebuilt = crate::media::source_match::rebuild_for_playlist(self.playlist_id, &timezone).await;
         lock.release().await?;
         let result = match rebuilt {
             Ok(rebuilt) => json!({"rebuilt": rebuilt}),

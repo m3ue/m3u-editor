@@ -16,8 +16,8 @@ use laravel::time::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 
 use crate::php;
-use crate::playlist_import::sql;
-use crate::playlist_import::xtream::wall_clock;
+use crate::playlist::import::sql;
+use crate::playlist::import::xtream::wall_clock;
 
 /// Channels per chunk (`chunkById(1000)`).
 const BATCH: i64 = 1000;

@@ -1,7 +1,7 @@
 use laravel::queue::{Queueable, job};
 use serde_json::{Value, json};
 
-use crate::copy_attributes::{self, Options};
+use crate::playlist::copy_attributes::{self, Options};
 use crate::{php_queue, php_time};
 
 /// Queued by the editor's `CopyAttributesToPlaylist` in place of its writes. The editor's

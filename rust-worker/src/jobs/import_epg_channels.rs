@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use laravel::queue::{Queueable, job};
 use serde_json::{Value, json};
 
-use crate::{epg_import, php_queue, php_time};
+use crate::{epg::import as epg_import, php_queue, php_time};
 
 /// Queued by the editor's `ProcessEpgImport` (when `RUST_WORKER_ENABLED=true`) in place of
 /// its XMLTV parse and `ProcessEpgImportChunk` jobs. The outcome goes back to the editor's

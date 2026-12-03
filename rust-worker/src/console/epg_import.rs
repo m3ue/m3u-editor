@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use laravel::console::{Console, command};
 
-use crate::{epg_import, php_time};
+use crate::{epg::import as epg_import, php_time};
 
 /// Import an EPG's channels now, without queueing (for local testing and benchmarks).
 #[command("epg:import")]

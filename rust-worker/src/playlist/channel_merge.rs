@@ -19,8 +19,8 @@ use serde_json::Value;
 use crate::models;
 use crate::php;
 use crate::php_time;
+use crate::playlist::stream_probe;
 use crate::preg::Pattern;
-use crate::stream_probe;
 
 const DEFAULT_PRIORITY_ORDER: [&str; 6] = [
     "playlist_priority",

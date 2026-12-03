@@ -4,9 +4,9 @@ use std::time::Instant;
 use laravel::console::{Console, command};
 use serde_json::json;
 
-use crate::playlist_import::chunks::{self, Finished};
-use crate::playlist_import::xtream::{self, Outcome};
-use crate::playlist_import::{m3u, series};
+use crate::playlist::import::chunks::{self, Finished};
+use crate::playlist::import::xtream::{self, Outcome};
+use crate::playlist::import::{m3u, series};
 
 /// Run an Xtream playlist import now, without queueing: both Rust phases back to back,
 /// skipping the editor-side steps (for local testing and benchmarks). The options are the
@@ -178,9 +178,9 @@ pub async fn import_complete(
     options: PathBuf,
     console: &mut Console,
 ) -> laravel::Result<()> {
-    let options: crate::playlist_import::complete::Options = serde_json::from_slice(&std::fs::read(&options)?)?;
+    let options: crate::playlist::import::complete::Options = serde_json::from_slice(&std::fs::read(&options)?)?;
     let started = Instant::now();
-    let outcome = crate::playlist_import::complete::complete(&options).await?;
+    let outcome = crate::playlist::import::complete::complete(&options).await?;
     console.line(json!(outcome).to_string());
     console.success(format!("Completed in {:.2?}.", started.elapsed()));
     Ok(())

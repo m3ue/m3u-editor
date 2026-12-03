@@ -1,7 +1,7 @@
 use laravel::queue::{Queueable, job};
 use serde_json::{Value, json};
 
-use crate::custom_playlist_items::{self, Options};
+use crate::custom_playlist::items::{self as custom_playlist_items, Options};
 use crate::php_queue;
 
 /// Queued by the editor's custom playlist add/detach jobs in place of their chunk batch. The

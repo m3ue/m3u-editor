@@ -25,7 +25,7 @@ use self::channels::{CachedChannel, ChannelsFile};
 use self::programme::Programme;
 use self::store::StoreWriter;
 use self::subtree::{Node, Subtree};
-use crate::{php, xmltv};
+use crate::{epg::xmltv, php};
 
 /// `EpgCacheService::MAX_PROGRAMMES`
 const MAX_PROGRAMMES: usize = 10_000_000;

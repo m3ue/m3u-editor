@@ -1,7 +1,7 @@
 use laravel::queue::{Queueable, job};
 use serde_json::{Value, json};
 
-use crate::media_server_sync::{self, Options};
+use crate::media::server_sync::{self as media_server_sync, Options};
 use crate::redis_lock::RedisLock;
 use crate::{php_queue, php_time};
 

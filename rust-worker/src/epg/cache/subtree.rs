@@ -7,7 +7,7 @@ use quick_xml::Reader;
 use quick_xml::escape::resolve_predefined_entity;
 use quick_xml::events::{BytesStart, Event};
 
-use crate::xmltv::attribute;
+use crate::epg::xmltv::attribute;
 
 #[derive(Debug)]
 pub struct Element {

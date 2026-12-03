@@ -9,7 +9,7 @@ use laravel::time::tz::TimeZone;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-use crate::dvr_programmes::{self, DvrRow};
+use crate::dvr::programmes::{self as dvr_programmes, DvrRow};
 use crate::models::{Epg, EpgProgramme};
 use crate::{php_queue, php_time};
 

@@ -6,7 +6,7 @@ use std::fs::{self, File};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicI64;
 
-use app::epg_cache::{self, BuildOptions, BuildStats};
+use app::epg::cache::{self as epg_cache, BuildOptions, BuildStats};
 use laravel::time::tz::TimeZone;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};

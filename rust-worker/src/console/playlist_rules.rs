@@ -4,7 +4,7 @@ use laravel::console::{Console, command};
 use serde_json::{Value, json};
 
 use crate::php_time;
-use crate::playlist_rules::{self, EnableRule, FindReplaceRule};
+use crate::playlist::rules::{self as playlist_rules, EnableRule, FindReplaceRule};
 
 /// Run a playlist's find & replace rules now, without queueing (for local testing). The rules
 /// file holds the playlist's `find_replace_rules` JSON.
@@ -49,8 +49,8 @@ pub async fn sort_alpha(playlist_id: i64, rules: PathBuf, console: &mut Console)
 /// `MergeChannels` job's properties, as the editor sends them.
 #[command("playlist:merge")]
 pub async fn merge(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
-    let options: crate::channel_merge::Options = serde_json::from_slice(&std::fs::read(options)?)?;
-    let counts = crate::channel_merge::merge(&options, &php_time::timezone(None)).await?;
+    let options: crate::playlist::channel_merge::Options = serde_json::from_slice(&std::fs::read(options)?)?;
+    let counts = crate::playlist::channel_merge::merge(&options, &php_time::timezone(None)).await?;
     console.success(json!(counts).to_string());
     Ok(())
 }
@@ -59,8 +59,8 @@ pub async fn merge(options: PathBuf, console: &mut Console) -> laravel::Result<(
 /// holds `AutoSyncGroupsToCustomPlaylist::rustOptions()`.
 #[command("playlist:custom-sync")]
 pub async fn custom_sync(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
-    let options: crate::custom_playlist_sync::Options = serde_json::from_slice(&std::fs::read(options)?)?;
-    match crate::custom_playlist_sync::sync(&options).await {
+    let options: crate::custom_playlist::group_sync::Options = serde_json::from_slice(&std::fs::read(options)?)?;
+    match crate::custom_playlist::group_sync::sync(&options).await {
         Ok(counts) => console.success(json!(counts).to_string()),
         Err(message) => console.error(message),
     }
@@ -71,10 +71,10 @@ pub async fn custom_sync(options: PathBuf, console: &mut Console) -> laravel::Re
 /// The file holds `ProbeChannelStreams::rustOptions()`.
 #[command("playlist:probe-live")]
 pub async fn probe_live(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
-    let options: crate::stream_probe::LiveOptions = serde_json::from_slice(&std::fs::read(options)?)?;
+    let options: crate::playlist::stream_probe::LiveOptions = serde_json::from_slice(&std::fs::read(options)?)?;
     let timezone = php_time::timezone(None);
-    let ids = crate::stream_probe::live_channel_ids(&options).await?;
-    crate::stream_probe::probe_live_channels(&options, &ids, &timezone).await?;
+    let ids = crate::playlist::stream_probe::live_channel_ids(&options).await?;
+    crate::playlist::stream_probe::probe_live_channels(&options, &ids, &timezone).await?;
     console.success(json!({"total": ids.len()}).to_string());
     Ok(())
 }
@@ -83,10 +83,10 @@ pub async fn probe_live(options: PathBuf, console: &mut Console) -> laravel::Res
 /// testing). The file holds `ProbeStreams::rustOptions()`.
 #[command("playlist:probe-vod")]
 pub async fn probe_vod(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
-    let options: crate::stream_probe::VodOptions = serde_json::from_slice(&std::fs::read(options)?)?;
+    let options: crate::playlist::stream_probe::VodOptions = serde_json::from_slice(&std::fs::read(options)?)?;
     let timezone = php_time::timezone(None);
-    let plan = crate::stream_probe::plan_vod(&options, &timezone).await?;
-    let run = crate::stream_probe::probe_vod(&options, plan, &timezone).await?;
+    let plan = crate::playlist::stream_probe::plan_vod(&options, &timezone).await?;
+    let run = crate::playlist::stream_probe::probe_vod(&options, plan, &timezone).await?;
     console.success(json!(run).to_string());
     Ok(())
 }
@@ -95,8 +95,8 @@ pub async fn probe_vod(options: PathBuf, console: &mut Console) -> laravel::Resu
 /// The file holds `SyncVodStrmFiles::rustOptions()`.
 #[command("playlist:sync-vod-strm")]
 pub async fn sync_vod_strm(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
-    let options: crate::strm_sync::VodOptions = serde_json::from_slice(&std::fs::read(options)?)?;
-    let counts = crate::strm_sync::sync_vod(&options, &php_time::timezone(None)).await?;
+    let options: crate::playlist::strm_sync::VodOptions = serde_json::from_slice(&std::fs::read(options)?)?;
+    let counts = crate::playlist::strm_sync::sync_vod(&options, &php_time::timezone(None)).await?;
     console.success(json!(counts).to_string());
     Ok(())
 }
@@ -105,8 +105,8 @@ pub async fn sync_vod_strm(options: PathBuf, console: &mut Console) -> laravel::
 /// testing). The file holds `SyncSeriesStrmFiles::rustOptions()`.
 #[command("playlist:sync-series-strm")]
 pub async fn sync_series_strm(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
-    let options: crate::strm_sync::SeriesOptions = serde_json::from_slice(&std::fs::read(options)?)?;
-    let counts = crate::strm_sync::sync_series(&options, &php_time::timezone(None)).await?;
+    let options: crate::playlist::strm_sync::SeriesOptions = serde_json::from_slice(&std::fs::read(options)?)?;
+    let counts = crate::playlist::strm_sync::sync_series(&options, &php_time::timezone(None)).await?;
     console.success(json!(counts).to_string());
     Ok(())
 }
@@ -115,8 +115,8 @@ pub async fn sync_series_strm(options: PathBuf, console: &mut Console) -> larave
 /// The file holds the options `ProcessVodChannels` sends.
 #[command("playlist:fetch-vod-metadata")]
 pub async fn fetch_vod_metadata(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
-    let options: crate::vod_metadata::Options = serde_json::from_slice(&std::fs::read(options)?)?;
-    let outcome = crate::vod_metadata::fetch(&options, &php_time::timezone(None)).await?;
+    let options: crate::media::vod_metadata::Options = serde_json::from_slice(&std::fs::read(options)?)?;
+    let outcome = crate::media::vod_metadata::fetch(&options, &php_time::timezone(None)).await?;
     console.success(json!(outcome).to_string());
     Ok(())
 }
@@ -126,8 +126,8 @@ pub async fn fetch_vod_metadata(options: PathBuf, console: &mut Console) -> lara
 #[command("playlist:dynamic-group-ids")]
 pub async fn dynamic_group_ids(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
     let options: Value = serde_json::from_slice(&std::fs::read(options)?)?;
-    let config: crate::tmdb::Config = serde_json::from_value(options["tmdb"].clone())?;
-    let client = crate::tmdb::Client::new(config);
+    let config: crate::media::tmdb::client::Config = serde_json::from_value(options["tmdb"].clone())?;
+    let client = crate::media::tmdb::client::Client::new(config);
     let mut ids = serde_json::Map::new();
     for rule in options["rules"].as_array().cloned().unwrap_or_default() {
         let found = client
@@ -147,8 +147,8 @@ pub async fn dynamic_group_ids(options: PathBuf, console: &mut Console) -> larav
 /// The file holds the options `ProcessM3uImportSeriesEpisodes` sends.
 #[command("playlist:fetch-series-metadata")]
 pub async fn fetch_series_metadata(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
-    let options: crate::series_metadata::Options = serde_json::from_slice(&std::fs::read(options)?)?;
-    let outcome = crate::series_metadata::sync(&options, &php_time::timezone(None)).await?;
+    let options: crate::media::series_metadata::Options = serde_json::from_slice(&std::fs::read(options)?)?;
+    let outcome = crate::media::series_metadata::sync(&options, &php_time::timezone(None)).await?;
     console.success(json!(outcome).to_string());
     Ok(())
 }
@@ -157,9 +157,9 @@ pub async fn fetch_series_metadata(options: PathBuf, console: &mut Console) -> l
 /// callbacks (for local testing). The file holds the options `FetchTmdbIds` sends.
 #[command("playlist:fetch-tmdb-ids")]
 pub async fn fetch_tmdb_ids(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
-    let options: crate::tmdb_ids::Options = serde_json::from_slice(&std::fs::read(options)?)?;
+    let options: crate::media::tmdb::ids::Options = serde_json::from_slice(&std::fs::read(options)?)?;
     let timezone = php_time::timezone(None);
-    let mut lookup = crate::tmdb_ids::Lookup::new(&options, &timezone);
+    let mut lookup = crate::media::tmdb::ids::Lookup::new(&options, &timezone);
     match lookup.run().await {
         Ok(()) => console.success(json!(lookup.counts).to_string()),
         Err(message) => console.error(message),
@@ -171,8 +171,8 @@ pub async fn fetch_tmdb_ids(options: PathBuf, console: &mut Console) -> laravel:
 /// file holds `MergeEpisodes::rustOptions()`.
 #[command("playlist:series-merge")]
 pub async fn series_merge(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
-    let options: crate::series_merge::Options = serde_json::from_slice(&std::fs::read(options)?)?;
-    let counts = crate::series_merge::merge(&options, &php_time::timezone(None)).await?;
+    let options: crate::playlist::series_merge::Options = serde_json::from_slice(&std::fs::read(options)?)?;
+    let counts = crate::playlist::series_merge::merge(&options, &php_time::timezone(None)).await?;
     console.success(json!(counts).to_string());
     Ok(())
 }
@@ -181,7 +181,7 @@ pub async fn series_merge(options: PathBuf, console: &mut Console) -> laravel::R
 /// testing).
 #[command("playlist:media-source-match")]
 pub async fn media_source_match(playlist_id: i64, console: &mut Console) -> laravel::Result<()> {
-    let rebuilt = crate::media_source_match::rebuild_for_playlist(playlist_id, &php_time::timezone(None)).await?;
+    let rebuilt = crate::media::source_match::rebuild_for_playlist(playlist_id, &php_time::timezone(None)).await?;
     console.success(json!(rebuilt).to_string());
     Ok(())
 }
@@ -190,8 +190,8 @@ pub async fn media_source_match(playlist_id: i64, console: &mut Console) -> lara
 /// file holds the options the editor's job sends (`FindReplaceJob::rustOptions()`).
 #[command("find-replace")]
 pub async fn find_replace_job(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
-    let options: crate::find_replace::Options = serde_json::from_slice(&std::fs::read(options)?)?;
-    match crate::find_replace::run(&options, &php_time::timezone(None)).await {
+    let options: crate::playlist::find_replace::Options = serde_json::from_slice(&std::fs::read(options)?)?;
+    match crate::playlist::find_replace::run(&options, &php_time::timezone(None)).await {
         Ok(counts) => console.success(json!(counts).to_string()),
         Err(message) => console.error(message),
     }
@@ -202,8 +202,8 @@ pub async fn find_replace_job(options: PathBuf, console: &mut Console) -> larave
 /// the options `ProcessChannelScrubber` sends.
 #[command("channel-scrubber:scan")]
 pub async fn scrub_channels(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
-    let options: crate::channel_scrubber::Options = serde_json::from_slice(&std::fs::read(options)?)?;
-    let counts = crate::channel_scrubber::scrub(&options, &php_time::timezone(None)).await?;
+    let options: crate::playlist::channel_scrubber::Options = serde_json::from_slice(&std::fs::read(options)?)?;
+    let counts = crate::playlist::channel_scrubber::scrub(&options, &php_time::timezone(None)).await?;
     console.success(json!(counts).to_string());
     Ok(())
 }
@@ -212,8 +212,8 @@ pub async fn scrub_channels(options: PathBuf, console: &mut Console) -> laravel:
 /// holds the options `MapPlaylistChannelsToEpg` sends.
 #[command("epg:map-channels")]
 pub async fn map_epg_channels(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
-    let options: crate::epg_mapping::Options = serde_json::from_slice(&std::fs::read(options)?)?;
-    let counts = crate::epg_mapping::map(&options, &php_time::timezone(None)).await?;
+    let options: crate::epg::mapping::Options = serde_json::from_slice(&std::fs::read(options)?)?;
+    let counts = crate::epg::mapping::map(&options, &php_time::timezone(None)).await?;
     console.success(json!(counts).to_string());
     Ok(())
 }
@@ -222,8 +222,8 @@ pub async fn map_epg_channels(options: PathBuf, console: &mut Console) -> larave
 /// holds the options `BuildEpgMapCandidatesJob` sends.
 #[command("epg:build-map-candidates")]
 pub async fn build_epg_map_candidates(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
-    let options: crate::epg_mapping::CandidateOptions = serde_json::from_slice(&std::fs::read(options)?)?;
-    let reviewed = crate::epg_mapping::build_candidates(&options, &php_time::timezone(None)).await?;
+    let options: crate::epg::mapping::CandidateOptions = serde_json::from_slice(&std::fs::read(options)?)?;
+    let reviewed = crate::epg::mapping::build_candidates(&options, &php_time::timezone(None)).await?;
     console.success(json!({"reviewed": reviewed}).to_string());
     Ok(())
 }
@@ -232,8 +232,8 @@ pub async fn build_epg_map_candidates(options: PathBuf, console: &mut Console) -
 /// the options `SyncXtreamSeries` sends.
 #[command("xtream:sync-series")]
 pub async fn sync_xtream_series(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
-    let options: crate::xtream_account::SeriesOptions = serde_json::from_slice(&std::fs::read(options)?)?;
-    let outcome = crate::xtream_account::sync_series(&options, &php_time::timezone(None)).await?;
+    let options: crate::playlist::xtream_account::SeriesOptions = serde_json::from_slice(&std::fs::read(options)?)?;
+    let outcome = crate::playlist::xtream_account::sync_series(&options, &php_time::timezone(None)).await?;
     console.success(json!(outcome).to_string());
     Ok(())
 }
@@ -248,16 +248,19 @@ pub async fn xtream_account_calls(pushed: PathBuf, console: &mut Console) -> lar
     let result = match pushed["job"].as_str() {
         Some("xtream.stats") => {
             let xtream = serde_json::from_value(data["xtream"].clone())?;
-            json!(crate::xtream_account::user_info(xtream, 3, data["rate_limited"].as_bool().unwrap_or(false)).await)
+            json!(
+                crate::playlist::xtream_account::user_info(xtream, 3, data["rate_limited"].as_bool().unwrap_or(false))
+                    .await
+            )
         }
         Some("xtream.refresh-profiles") => {
             let profiles = serde_json::from_value(data["profiles"].clone())?;
             let pause = data["pause"].as_bool().unwrap_or(false);
-            json!({"profiles": crate::xtream_account::refresh_profiles(profiles, pause).await})
+            json!({"profiles": crate::playlist::xtream_account::refresh_profiles(profiles, pause).await})
         }
         Some("xtream.dns-health") => {
             let options = serde_json::from_value(data["options"].clone())?;
-            json!(crate::xtream_account::check_all_urls(&options).await)
+            json!(crate::playlist::xtream_account::check_all_urls(&options).await)
         }
         other => return Err(laravel::Error::msg(format!("not an account call job: {other:?}"))),
     };
@@ -269,8 +272,8 @@ pub async fn xtream_account_calls(pushed: PathBuf, console: &mut Console) -> lar
 /// `UnmergeChannels` / `UnmergeEpisodes` send.
 #[command("unmerge")]
 pub async fn unmerge(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
-    let options: crate::unmerge::Options = serde_json::from_slice(&std::fs::read(options)?)?;
-    let reactivated = crate::unmerge::unmerge(&options, &php_time::timezone(None)).await?;
+    let options: crate::playlist::unmerge::Options = serde_json::from_slice(&std::fs::read(options)?)?;
+    let reactivated = crate::playlist::unmerge::unmerge(&options, &php_time::timezone(None)).await?;
     console.success(json!({"reactivated": reactivated}).to_string());
     Ok(())
 }
@@ -279,8 +282,8 @@ pub async fn unmerge(options: PathBuf, console: &mut Console) -> laravel::Result
 /// options `DuplicatePlaylist` sends.
 #[command("playlist:duplicate")]
 pub async fn duplicate_playlist(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
-    let options: crate::duplicate::Options = serde_json::from_slice(&std::fs::read(options)?)?;
-    match crate::duplicate::duplicate(&options, &php_time::timezone(None)).await {
+    let options: crate::playlist::duplicate::Options = serde_json::from_slice(&std::fs::read(options)?)?;
+    match crate::playlist::duplicate::duplicate(&options, &php_time::timezone(None)).await {
         Ok(copied) => console.success(json!(copied).to_string()),
         Err(message) => console.error(message),
     }
@@ -291,8 +294,8 @@ pub async fn duplicate_playlist(options: PathBuf, console: &mut Console) -> lara
 /// holds the options `SyncMediaServer` sends (and optionally `now`).
 #[command("media-server:sync")]
 pub async fn media_server_sync(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
-    let options: crate::media_server_sync::Options = serde_json::from_slice(&std::fs::read(options)?)?;
-    let outcome = crate::media_server_sync::sync(&options, &php_time::timezone(None)).await?;
+    let options: crate::media::server_sync::Options = serde_json::from_slice(&std::fs::read(options)?)?;
+    let outcome = crate::media::server_sync::sync(&options, &php_time::timezone(None)).await?;
     console.success(json!(outcome).to_string());
     Ok(())
 }
@@ -301,8 +304,8 @@ pub async fn media_server_sync(options: PathBuf, console: &mut Console) -> larav
 /// holds the options `DvrRetentionCleanup` sends (and optionally `now`).
 #[command("dvr:retention")]
 pub async fn dvr_retention(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
-    let options: crate::dvr_retention::Options = serde_json::from_slice(&std::fs::read(options)?)?;
-    let missing = crate::dvr_retention::run_all(&options, &php_time::timezone(None)).await?;
+    let options: crate::dvr::retention::Options = serde_json::from_slice(&std::fs::read(options)?)?;
+    let missing = crate::dvr::retention::run_all(&options, &php_time::timezone(None)).await?;
     console.success(json!({"missing": missing}).to_string());
     Ok(())
 }
@@ -311,8 +314,8 @@ pub async fn dvr_retention(options: PathBuf, console: &mut Console) -> laravel::
 /// the options `RegenerateNetworkSchedule` sends (and optionally `now`).
 #[command("network:schedule")]
 pub async fn network_schedule(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
-    let options: crate::network_schedule::Options = serde_json::from_slice(&std::fs::read(options)?)?;
-    let programmes = crate::network_schedule::generate(&options, &php_time::timezone(None)).await?;
+    let options: crate::network::schedule::Options = serde_json::from_slice(&std::fs::read(options)?)?;
+    let programmes = crate::network::schedule::generate(&options, &php_time::timezone(None)).await?;
     console.success(json!({"programmes": programmes}).to_string());
     Ok(())
 }
@@ -321,16 +324,16 @@ pub async fn network_schedule(options: PathBuf, console: &mut Console) -> larave
 /// holds the options the editor sends.
 #[command("custom-playlist:items")]
 pub async fn custom_playlist_items(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
-    let options: crate::custom_playlist_items::Options = serde_json::from_slice(&std::fs::read(options)?)?;
-    console.success(json!(crate::custom_playlist_items::run(&options).await).to_string());
+    let options: crate::custom_playlist::items::Options = serde_json::from_slice(&std::fs::read(options)?)?;
+    console.success(json!(crate::custom_playlist::items::run(&options).await).to_string());
     Ok(())
 }
 
 /// Run a custom playlist's processing rules now, without queueing (for local testing).
 #[command("custom-playlist:processing")]
 pub async fn custom_playlist_processing(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
-    let options: crate::custom_playlist_processing::Options = serde_json::from_slice(&std::fs::read(options)?)?;
-    match crate::custom_playlist_processing::run(&options).await {
+    let options: crate::custom_playlist::processing::Options = serde_json::from_slice(&std::fs::read(options)?)?;
+    match crate::custom_playlist::processing::run(&options).await {
         Ok(counts) => console.success(json!(counts).to_string()),
         Err(message) => console.error(message),
     }
@@ -340,8 +343,8 @@ pub async fn custom_playlist_processing(options: PathBuf, console: &mut Console)
 /// Copy a custom playlist's items to its duplicate now, without queueing (for local testing).
 #[command("custom-playlist:duplicate-items")]
 pub async fn duplicate_custom_items(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
-    let options: crate::duplicate_custom::Options = serde_json::from_slice(&std::fs::read(options)?)?;
-    match crate::duplicate_custom::copy(&options).await {
+    let options: crate::custom_playlist::duplicate::Options = serde_json::from_slice(&std::fs::read(options)?)?;
+    match crate::custom_playlist::duplicate::copy(&options).await {
         Ok(counts) => console.success(json!(counts).to_string()),
         Err(message) => console.error(message),
     }
@@ -352,8 +355,8 @@ pub async fn duplicate_custom_items(options: PathBuf, console: &mut Console) -> 
 /// options `CopyAttributesToPlaylist` sends.
 #[command("playlist:copy-attributes")]
 pub async fn copy_attributes(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
-    let options: crate::copy_attributes::Options = serde_json::from_slice(&std::fs::read(options)?)?;
-    match crate::copy_attributes::run(&options, &php_time::timezone(None)).await {
+    let options: crate::playlist::copy_attributes::Options = serde_json::from_slice(&std::fs::read(options)?)?;
+    match crate::playlist::copy_attributes::run(&options, &php_time::timezone(None)).await {
         Ok(outcome) => console.success(json!(outcome).to_string()),
         Err(message) => console.error(message),
     }

@@ -2,10 +2,10 @@ use laravel::queue::{Queueable, job};
 use serde_json::{Value, json};
 
 use crate::php_queue;
-use crate::playlist_import::chunks::{self, Finished};
-use crate::playlist_import::xtream::{self, Failure};
-use crate::playlist_import::{complete, m3u, series};
-use crate::sync_reset;
+use crate::playlist::import::chunks::{self, Finished};
+use crate::playlist::import::xtream::{self, Failure};
+use crate::playlist::import::{complete, m3u, series};
+use crate::playlist::sync_reset;
 
 /// Queued by the editor's `ProcessM3uImport` for an Xtream API playlist (when
 /// `RUST_WORKER_ENABLED=true`): fetches the provider's streams, syncs source groups,

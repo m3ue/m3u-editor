@@ -9,9 +9,9 @@ use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
 use laravel::{str, task};
 
+use crate::epg::xmltv::{self, ParsedChannel};
 use crate::models::{Epg, EpgChannel};
 use crate::php_time;
-use crate::xmltv::{self, ParsedChannel};
 
 /// Rows per upsert statement (11 bound columns each, well under PostgreSQL's 65,535 limit).
 const UPSERT_BATCH: usize = 1_000;

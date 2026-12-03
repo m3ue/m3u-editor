@@ -1,0 +1,16 @@
+//! A playlist's own data: the provider import and sync pipeline, its saved rules, merging
+//! and unmerging failovers, scrubbing, probing, STRM files, duplicating and copying.
+
+pub mod channel_merge;
+pub mod channel_scrubber;
+pub mod copy_attributes;
+pub mod duplicate;
+pub mod find_replace;
+pub mod import;
+pub mod rules;
+pub mod series_merge;
+pub mod stream_probe;
+pub mod strm_sync;
+pub mod sync_reset;
+pub mod unmerge;
+pub mod xtream_account;

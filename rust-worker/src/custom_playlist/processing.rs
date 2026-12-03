@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::php;
-use crate::playlist_import::sql;
+use crate::playlist::import::sql;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Options {

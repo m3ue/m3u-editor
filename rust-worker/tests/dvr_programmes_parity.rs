@@ -6,8 +6,8 @@ use std::fs::{self, File};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicI64;
 
-use app::dvr_programmes;
-use app::epg_cache::{self, BuildOptions};
+use app::dvr::programmes as dvr_programmes;
+use app::epg::cache::{self as epg_cache, BuildOptions};
 use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
 use serde_json::Value;

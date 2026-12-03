@@ -14,7 +14,7 @@ use laravel::time::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 
 use crate::models::{Channel, ChannelFailover, ChannelScrubber, ChannelScrubberLog, ChannelScrubberLogChannel};
-use crate::playlist_import::provider::{Provider, Throttle};
+use crate::playlist::import::provider::{Provider, Throttle};
 use crate::{php, php_time};
 
 /// Channels per chunk job, as `ProcessChannelScrubber` splits them.

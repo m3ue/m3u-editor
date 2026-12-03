@@ -1,9 +1,9 @@
 use laravel::queue::{Queueable, job};
 use serde_json::{Value, json};
 
+use crate::media::tmdb::ids::{Lookup, Options};
 use crate::php_queue;
 use crate::php_time;
-use crate::tmdb_ids::{Lookup, Options};
 
 /// Queued by the editor's `FetchTmdbIds` for the sync pipeline's VOD/Series TMDB phases, in
 /// place of its lookup (or its batch of chunk jobs). The editor's `TmdbIdsFetched` notifies,

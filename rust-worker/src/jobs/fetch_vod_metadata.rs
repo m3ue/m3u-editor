@@ -1,7 +1,7 @@
 use laravel::queue::{Queueable, job};
 use serde_json::{Value, json};
 
-use crate::vod_metadata::{self, Options};
+use crate::media::vod_metadata::{self, Options};
 use crate::{php_queue, php_time};
 
 /// Queued by the editor's `ProcessVodChannels` (the sync pipeline's VOD Metadata phase) in place

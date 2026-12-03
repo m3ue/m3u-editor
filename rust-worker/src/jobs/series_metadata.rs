@@ -1,7 +1,7 @@
 use laravel::queue::{Queueable, job};
 use serde_json::{Value, json};
 
-use crate::series_metadata::{self, Options};
+use crate::media::series_metadata::{self, Options};
 use crate::{php_queue, php_time};
 
 /// Queued by the editor's `ProcessM3uImportSeriesEpisodes` for the sync pipeline's Series

@@ -1,7 +1,7 @@
 use laravel::queue::{Queueable, job};
 use serde_json::{Value, json};
 
-use crate::duplicate::{self, Options};
+use crate::playlist::duplicate::{self, Options};
 use crate::{php_queue, php_time};
 
 /// Queued by the editor's `DuplicatePlaylist` in place of its copy. The editor's

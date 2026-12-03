@@ -2,7 +2,7 @@ use laravel::queue::{Attempt, Queueable, job};
 use laravel::time::ToSpan;
 use serde_json::{Value, json};
 
-use crate::network_schedule::{self, Options};
+use crate::network::schedule::{self as network_schedule, Options};
 use crate::redis_lock::RedisLock;
 use crate::{php_queue, php_time};
 

@@ -20,8 +20,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::models::Channel;
-use crate::playlist_import::provider::{Provider, Throttle};
-use crate::playlist_import::xtream::set_progress;
+use crate::playlist::import::provider::{Provider, Throttle};
+use crate::playlist::import::xtream::set_progress;
 use crate::{php, php_time};
 
 /// The provider, as `XtreamService::init($playlist, retryLimit: 5)` resolves it.

@@ -19,10 +19,10 @@ use serde_json::Value;
 use unicode_normalization::UnicodeNormalization;
 
 use crate::models::{Channel, EpgMapCandidate};
-use crate::playlist_import::sql;
-use crate::playlist_import::xtream::wall_clock;
+use crate::playlist::import::sql;
+use crate::playlist::import::xtream::wall_clock;
 use crate::preg::Pattern;
-use crate::{php, php_time, sync_reset};
+use crate::{php, php_time, playlist::sync_reset};
 
 /// Channels per chunk job (`MapPlaylistChannelsToEpg::CHUNK_SIZE`).
 const CHUNK_SIZE: usize = 50;

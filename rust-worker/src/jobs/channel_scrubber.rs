@@ -1,7 +1,7 @@
 use laravel::queue::{Queueable, job};
 use serde_json::{Value, json};
 
-use crate::channel_scrubber::{self, Options};
+use crate::playlist::channel_scrubber::{self, Options};
 use crate::{php_queue, php_time};
 
 /// Queued by the editor's `ProcessChannelScrubber` in place of its chunk jobs. The editor's

@@ -5,7 +5,7 @@ use std::time::Instant;
 use laravel::console::{Console, command};
 use laravel::task;
 
-use crate::epg_cache::{self, BuildOptions};
+use crate::epg::cache::{self as epg_cache, BuildOptions};
 use crate::php_time;
 
 /// Build an EPG cache from an XMLTV file into a directory, without the queue, locks or

@@ -1,7 +1,7 @@
 use laravel::queue::{Queueable, job};
 use serde_json::{Value, json};
 
-use crate::unmerge::{self, Options};
+use crate::playlist::unmerge::{self, Options};
 use crate::{php_queue, php_time};
 
 /// Queued by the editor's `UnmergeChannels` and `UnmergeEpisodes` in place of their work. The

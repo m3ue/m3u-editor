@@ -6,7 +6,7 @@ use std::fs::File;
 use std::io::BufReader;
 use std::path::PathBuf;
 
-use app::xmltv;
+use app::epg::xmltv;
 use serde_json::{Value, json};
 
 fn fixtures() -> PathBuf {

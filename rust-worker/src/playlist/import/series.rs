@@ -14,10 +14,10 @@ use serde_json::Value;
 
 use super::provider::{Provider, RequestFailed, Throttle};
 use super::sql;
-use crate::epg_cache::url;
+use crate::epg::cache::url;
 use crate::models::{Category, Playlist, Series};
 use crate::php::{self, Key};
-use crate::{php_time, sync_reset};
+use crate::{php_time, playlist::sync_reset};
 
 /// TMDB's image host: a cover there may be a manual TMDB match, so it is never replaced.
 const TMDB_IMAGE_HOST: &str = "image.tmdb.org";

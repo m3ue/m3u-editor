@@ -4,8 +4,8 @@ use laravel::queue::{Queueable, job};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::media::tmdb::client::{Client, Config};
 use crate::php_queue;
-use crate::tmdb::{Client, Config};
 
 /// One Dynamic Group rule whose members come from TMDB.
 #[derive(Debug, Clone, Serialize, Deserialize)]

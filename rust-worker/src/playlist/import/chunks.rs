@@ -15,7 +15,7 @@ use super::sql::{self, Cell, Column, column};
 use super::xtream::{loose_insert, wall_clock};
 use super::{ChannelRow, Format, Kind, StagedChunk, staging};
 use crate::models::{Channel, Group, Playlist};
-use crate::{php_time, sync_reset};
+use crate::{php_time, playlist::sync_reset};
 
 /// The shared columns of every staged row, as `$channelFields` sets them.
 #[derive(Debug, Clone, Serialize, Deserialize)]

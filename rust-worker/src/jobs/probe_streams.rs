@@ -1,8 +1,8 @@
 use laravel::queue::{Queueable, job};
 use serde_json::{Value, json};
 
-use crate::playlist_import::xtream::wall_clock;
-use crate::stream_probe::{self, LiveOptions, VodOptions};
+use crate::playlist::import::xtream::wall_clock;
+use crate::playlist::stream_probe::{self, LiveOptions, VodOptions};
 use crate::{php_queue, php_time};
 
 /// Queued by the editor's sync pipeline for its Live Probe phase, in place of

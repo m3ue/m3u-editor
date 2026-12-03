@@ -1,7 +1,7 @@
 use laravel::queue::{Queueable, job};
 use serde_json::{Value, json};
 
-use crate::duplicate_custom::{self, Options};
+use crate::custom_playlist::duplicate::{self as duplicate_custom, Options};
 use crate::php_queue;
 
 /// Queued by the editor's `DuplicateCustomPlaylist` once it created the copy and its tags. The
