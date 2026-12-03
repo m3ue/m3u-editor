@@ -132,3 +132,33 @@ it('takes its TMDB slots from the limit it shares with the Rust worker', functio
 
     expect(app(TmdbService::class)->getPopularMovies())->toHaveCount(1);
 });
+
+it('hands a queued refresh outside the pipeline to the Rust worker, without a run', function () {
+    $worker = Mockery::mock(RustWorker::class)->makePartial();
+    $worker->shouldReceive('isEnabled')->andReturnTrue();
+    $worker->shouldReceive('collectDynamicGroupIds')->once()->withArgs(fn (Playlist $playlist, array $tmdb, array $rules, array $context): bool => $playlist->is($this->playlist)
+        && count($rules) === 2
+        && $context === ['sync_run_id' => null]);
+    app()->instance(RustWorker::class, $worker);
+
+    $job = new SyncDynamicGroups(playlistId: $this->playlist->id);
+    $job->setJob(Mockery::mock(QueueJob::class));
+    $job->handle();
+
+    expect(DynamicGroup::count())->toBe(0);
+});
+
+it('writes the groups from a refresh outside the pipeline without completing a phase', function () {
+    $this->mock(SyncPipelineService::class)->shouldNotReceive('completePhase');
+    $queueJob = Mockery::mock(QueueJob::class);
+    $queueJob->shouldReceive('delete')->once();
+
+    (new DynamicGroupIdsCollected)->handle($queueJob, [
+        'playlist_id' => $this->playlist->id,
+        'stage' => 'completed',
+        'result' => ['ids' => ['0' => ['100'], '3' => []]],
+        'context' => ['sync_run_id' => null],
+    ]);
+
+    expect(DynamicGroup::where('playlist_id', $this->playlist->id)->where('name', 'Trending')->value('enabled'))->toBeTrue();
+});

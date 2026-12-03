@@ -9,6 +9,7 @@ use App\Models\DynamicGroupItemSnapshot;
 use App\Models\Playlist;
 use App\Models\Series;
 use App\Services\CachedContentDispatchService;
+use App\Services\RustWorker;
 use App\Services\SyncPipelineService;
 use App\Services\TmdbService;
 use Illuminate\Contracts\Queue\ShouldBeUniqueUntilProcessing;
@@ -118,6 +119,21 @@ class SyncDynamicGroups implements ShouldBeUniqueUntilProcessing, ShouldQueue
      */
     public function handle(): void
     {
+        // A queued refresh outside the pipeline has the Rust worker collect the rules' TMDB ids
+        // (under the shared TMDB rate limit); App\Jobs\RustWorker\DynamicGroupIdsCollected runs
+        // the rest with them
+        if ($this->syncRunId === null && $this->collectedTmdbIds === null && $this->refreshMembership) {
+            $rustWorker = app(RustWorker::class);
+            $playlist = $rustWorker->canHandOff($this) ? Playlist::find($this->playlistId) : null;
+            $tmdbConfig = $playlist ? app(TmdbService::class)->rustConfig() : null;
+            $rules = $playlist && $tmdbConfig !== null ? self::rustRules($playlist) : [];
+            if ($playlist && $tmdbConfig !== null && $rules !== []) {
+                $rustWorker->collectDynamicGroupIds($playlist, $tmdbConfig, $rules, ['sync_run_id' => null]);
+
+                return;
+            }
+        }
+
         try {
             $this->runSync();
         } catch (Throwable $e) {
