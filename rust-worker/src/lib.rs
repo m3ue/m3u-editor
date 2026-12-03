@@ -29,5 +29,6 @@ pub mod tmdb_ids;
 pub mod tmdb_match;
 pub mod vod_metadata;
 pub mod xmltv;
+pub mod xtream_account;
 
 pub use app::configure;

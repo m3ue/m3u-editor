@@ -3,7 +3,7 @@
 # database, against the api-tester's parity provider, and compare the rows they leave.
 #
 # Usage: rust-worker/parity/parity.sh <suite>...   (suites: xtream m3u complete vod-metadata
-#        series-metadata find-replace scrubber epg-mapping, or all). See README.md for the settings.
+#        series-metadata find-replace scrubber epg-mapping xtream-account, or all). See README.md for the settings.
 set -uo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -236,8 +236,31 @@ suite_epg_mapping() {
     done
 }
 
+# Provider account calls outside an import: account status, profile refresh, series import
+suite_xtream_account() {
+    echo "### xtream-account: UpdateXtreamStats, RefreshPlaylistProfiles, SyncXtreamSeries"
+    imported_db
+    local case
+    for case in stats profiles series-selected series-all; do
+        echo "== $case"
+        copy_db "${PREFIX}_imported" "${PREFIX}_php"
+        php_on "${PREFIX}_php" xtream_account.php setup "$XTREAM"
+        copy_db "${PREFIX}_php" "${PREFIX}_rust"
+        php_on "${PREFIX}_php" xtream_account.php php "$XTREAM" "$case" | grep -v "\] local\."
+        php_on "${PREFIX}_rust" xtream_account.php options "$XTREAM" "$case" "$OUT/account.json" | grep -v "\] local\."
+        if [ "${case#series}" != "$case" ]; then
+            worker_log "${PREFIX}_rust" xtream:sync-series "$OUT/account.json.options" > "$OUT/account-out.txt"
+        else
+            worker_log "${PREFIX}_rust" xtream:account-calls "$OUT/account.json" > "$OUT/account-out.txt"
+        fi
+        tail -1 "$OUT/account-out.txt" > "$OUT/account-result.txt"
+        php_on "${PREFIX}_rust" xtream_account.php callback "$OUT/account.json" "$OUT/account-result.txt" | grep -v "\] local\."
+        compare xtream-account "$XTREAM" "xtream-account-$case"
+    done
+}
+
 [ $# -gt 0 ] || set -- all
-[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber epg-mapping
+[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber epg-mapping xtream-account
 [ -x "$WORKER" ] || { echo "worker not built: $WORKER (cargo build --release, or set WORKER)"; exit 1; }
 
 FAILED=0

@@ -353,6 +353,52 @@ class RustWorker
     }
 
     /**
+     * Queue the Rust call of an account's userInfo() for UpdateXtreamStats.
+     * App\Jobs\RustWorker\XtreamStatsFetched stores the status.
+     *
+     * @param  array{type: string, id: int}  $context
+     */
+    public function fetchXtreamStats(string $uniqueId, XtreamService $xtream, array $context): string
+    {
+        return $this->push('xtream.stats', [
+            'unique_id' => $uniqueId,
+            'xtream' => $xtream->rustConnection(),
+            'rate_limited' => $xtream->isRateLimited(),
+            'context' => $context,
+        ]);
+    }
+
+    /**
+     * Queue the Rust calls of profiles' userInfo() for RefreshPlaylistProfiles, 3-5 seconds
+     * apart when $pause. App\Jobs\RustWorker\PlaylistProfilesRefreshed stores the results.
+     *
+     * @param  list<array{profile_id: int, xtream: array<string, mixed>|null, rate_limited: bool}>  $profiles
+     */
+    public function refreshPlaylistProfiles(array $profiles, bool $pause): string
+    {
+        return $this->push('xtream.refresh-profiles', [
+            'profiles' => $profiles,
+            'pause' => $pause,
+            'context' => [],
+        ]);
+    }
+
+    /**
+     * Queue the Rust series import of SyncXtreamSeries. App\Jobs\RustWorker\XtreamSeriesSynced
+     * queues the enabled series' episodes.
+     *
+     * @param  array<string, mixed>  $options
+     */
+    public function syncXtreamSeries(array $options, array $context): string
+    {
+        return $this->push('xtream.sync-series', [
+            'options' => $options,
+            'timezone' => date_default_timezone_get(),
+            'context' => $context,
+        ]);
+    }
+
+    /**
      * Queue the Rust run of the playlist's channel enable/disable rules, in place of
      * RunPlaylistChannelEnableDisableRules. App\Jobs\RustWorker\PlaylistRulesRun gets $context back.
      *

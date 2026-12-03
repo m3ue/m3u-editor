@@ -4,6 +4,7 @@ namespace App\Jobs;
 
 use App\Models\Playlist;
 use App\Models\PlaylistAlias;
+use App\Services\RustWorker;
 use App\Services\XtreamService;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -58,14 +59,65 @@ class UpdateXtreamStats implements ShouldBeUnique, ShouldQueue
             return;
         }
 
-        // 3. Fetch fresh data
+        // 3. Fetch fresh data: the Rust worker makes the call, and
+        // App\Jobs\RustWorker\XtreamStatsFetched stores what comes back
+        $rustWorker = app(RustWorker::class);
+        if ($rustWorker->canHandOff($this)) {
+            try {
+                $xtream = $this->xtreamService($playlist, $type);
+                if ($xtream) {
+                    $rustWorker->fetchXtreamStats($this->uniqueId(), $xtream, ['type' => $type, 'id' => $playlist->id]);
+                }
+            } catch (\Exception $e) {
+                $this->fetchFailed($type, $e->getMessage());
+            }
+
+            return;
+        }
+
         $results = $this->fetchXtreamData($playlist, $type);
 
         // 4. Update DB and Cache
+        $this->storeStatus($results);
+    }
+
+    /**
+     * Store the fetched status and cache it briefly (also run by
+     * App\Jobs\RustWorker\XtreamStatsFetched).
+     *
+     * @param  array<mixed>  $results
+     */
+    public function storeStatus(array $results): void
+    {
         if (! empty($results)) {
-            $playlist->update(['xtream_status' => $results]);
+            $this->playlist->update(['xtream_status' => $results]);
             Cache::put($this->cacheKey, $results, 5); // 5 second cache
         }
+    }
+
+    /**
+     * Allow a retry on the next run after a failed fetch.
+     */
+    public function fetchFailed(string $type, string $message): void
+    {
+        Cache::delete($this->cacheKey); // Allow retry on next job run
+        Log::error("Failed Xtream fetch for {$type} {$this->playlist->id}", ['error' => $message]);
+    }
+
+    /**
+     * The service for the account resolveConfig() picks, or null when there is none.
+     */
+    public function xtreamService(Playlist|PlaylistAlias $playlist, string $type): ?XtreamService
+    {
+        $config = $this->resolveConfig($playlist, $type);
+        if (! $config) {
+            return null;
+        }
+
+        [$userAgent, $disableSslVerification] = $this->resolveRequestSettings($playlist);
+
+        return XtreamService::make(xtream_config: $config)
+            ->withRequestSettings($userAgent, $disableSslVerification);
     }
 
     /**
@@ -77,20 +129,14 @@ class UpdateXtreamStats implements ShouldBeUnique, ShouldQueue
     protected function fetchXtreamData($playlist, $type): array
     {
         try {
-            $config = $this->resolveConfig($playlist, $type);
-            if (! $config) {
+            $xtream = $this->xtreamService($playlist, $type);
+            if (! $xtream) {
                 return [];
             }
 
-            [$userAgent, $disableSslVerification] = $this->resolveRequestSettings($playlist);
-
-            $xtream = XtreamService::make(xtream_config: $config)
-                ->withRequestSettings($userAgent, $disableSslVerification);
-
             return $xtream->userInfo(timeout: 3) ?: [];
         } catch (\Exception $e) {
-            Cache::delete($this->cacheKey); // Allow retry on next job run
-            Log::error("Failed Xtream fetch for {$type} {$playlist->id}", ['error' => $e->getMessage()]);
+            $this->fetchFailed($type, $e->getMessage());
 
             return [];
         }

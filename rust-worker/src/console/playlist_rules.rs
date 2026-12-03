@@ -227,3 +227,36 @@ pub async fn build_epg_map_candidates(options: PathBuf, console: &mut Console) -
     console.success(json!({"reviewed": reviewed}).to_string());
     Ok(())
 }
+
+/// Run a series category import now, without queueing (for local testing). The file holds
+/// the options `SyncXtreamSeries` sends.
+#[command("xtream:sync-series")]
+pub async fn sync_xtream_series(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
+    let options: crate::xtream_account::SeriesOptions = serde_json::from_slice(&std::fs::read(options)?)?;
+    let outcome = crate::xtream_account::sync_series(&options, &php_time::timezone(None)).await?;
+    console.success(json!(outcome).to_string());
+    Ok(())
+}
+
+/// Run an `xtream.stats` or `xtream.refresh-profiles` job's calls now, without queueing or
+/// callbacks (for local testing). The file holds `{"job": ..., "data": ...}` as the editor
+/// pushes it.
+#[command("xtream:account-calls")]
+pub async fn xtream_account_calls(pushed: PathBuf, console: &mut Console) -> laravel::Result<()> {
+    let pushed: Value = serde_json::from_slice(&std::fs::read(pushed)?)?;
+    let data = &pushed["data"];
+    let result = match pushed["job"].as_str() {
+        Some("xtream.stats") => {
+            let xtream = serde_json::from_value(data["xtream"].clone())?;
+            json!(crate::xtream_account::user_info(xtream, 3, data["rate_limited"].as_bool().unwrap_or(false)).await)
+        }
+        Some("xtream.refresh-profiles") => {
+            let profiles = serde_json::from_value(data["profiles"].clone())?;
+            let pause = data["pause"].as_bool().unwrap_or(false);
+            json!({"profiles": crate::xtream_account::refresh_profiles(profiles, pause).await})
+        }
+        other => return Err(laravel::Error::msg(format!("not an account call job: {other:?}"))),
+    };
+    console.success(result.to_string());
+    Ok(())
+}

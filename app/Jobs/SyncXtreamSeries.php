@@ -4,6 +4,7 @@ namespace App\Jobs;
 
 use App\Exceptions\XtreamRateLimitedException;
 use App\Models\Playlist;
+use App\Services\RustWorker;
 use App\Services\XtreamService;
 use App\Traits\ProviderRequestDelay;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -61,6 +62,26 @@ class SyncXtreamSeries implements ShouldQueue
                     'playlist_id' => $playlist->id,
                     'source_category_id' => $this->catId,
                 ]);
+        }
+
+        // The Rust worker makes the provider calls and writes the series;
+        // App\Jobs\RustWorker\XtreamSeriesSynced queues the episodes
+        $rustWorker = app(RustWorker::class);
+        if ($rustWorker->canHandOff($this)) {
+            $rustWorker->syncXtreamSeries([
+                'playlist_id' => $playlist->id,
+                'user_id' => $playlist->user_id,
+                'category_id' => $playlistCategory->getKey(),
+                'source_category_id' => $this->catId,
+                'series' => array_values($this->series),
+                'import_all' => $this->importAll,
+                'batch_no' => $batchNo,
+                'xtream' => $xtream->rustConnection(),
+                'rate_limited' => $xtream->isRateLimited(),
+                'throttle' => RustWorker::providerThrottle(),
+            ], ['playlist_id' => $playlist->id, 'category_id' => $this->catId]);
+
+            return;
         }
 
         if ($this->importAll) {

@@ -759,38 +759,7 @@ class ProfileService
 
             $userInfo = $xtream->userInfo(timeout: 5);
 
-            if ($userInfo) {
-                $maxConnections = (int) ($userInfo['user_info']['max_connections'] ?? 1);
-
-                // Only auto-update max_streams if not explicitly set by the user.
-                // A positive value means the user (or initial auto-detection) has
-                // already configured it - respect that choice even if provider upgrades.
-                // Auto-update only when max_streams is null/0 (never configured).
-                $shouldUpdateMaxStreams = ! $profile->max_streams
-                    || $profile->max_streams <= 0;
-
-                $updateData = [
-                    'provider_info' => $userInfo,
-                    'provider_info_updated_at' => now(),
-                ];
-
-                if ($shouldUpdateMaxStreams && $maxConnections > 0) {
-                    $updateData['max_streams'] = $maxConnections;
-                }
-
-                $profile->update($updateData);
-
-                Log::info("Refreshed provider info for profile {$profile->id}", [
-                    'max_connections' => $maxConnections,
-                    'updated_max_streams' => $shouldUpdateMaxStreams && $maxConnections > 1,
-                ]);
-
-                return true;
-            }
-
-            Log::warning("Failed to get user info for profile {$profile->id}");
-
-            return false;
+            return self::storeProviderInfo($profile, $userInfo);
         } catch (\Exception $e) {
             Log::error("Error refreshing profile {$profile->id}", [
                 'exception' => $e->getMessage(),
@@ -798,6 +767,48 @@ class ProfileService
 
             return false;
         }
+    }
+
+    /**
+     * Store a profile's fetched userInfo() (also run for the Rust worker's refresh, see
+     * App\Jobs\RustWorker\PlaylistProfilesRefreshed). False when nothing came back.
+     *
+     * @param  array<mixed>  $userInfo
+     */
+    public static function storeProviderInfo(PlaylistProfile $profile, array $userInfo): bool
+    {
+        if ($userInfo) {
+            $maxConnections = (int) ($userInfo['user_info']['max_connections'] ?? 1);
+
+            // Only auto-update max_streams if not explicitly set by the user.
+            // A positive value means the user (or initial auto-detection) has
+            // already configured it - respect that choice even if provider upgrades.
+            // Auto-update only when max_streams is null/0 (never configured).
+            $shouldUpdateMaxStreams = ! $profile->max_streams
+                || $profile->max_streams <= 0;
+
+            $updateData = [
+                'provider_info' => $userInfo,
+                'provider_info_updated_at' => now(),
+            ];
+
+            if ($shouldUpdateMaxStreams && $maxConnections > 0) {
+                $updateData['max_streams'] = $maxConnections;
+            }
+
+            $profile->update($updateData);
+
+            Log::info("Refreshed provider info for profile {$profile->id}", [
+                'max_connections' => $maxConnections,
+                'updated_max_streams' => $shouldUpdateMaxStreams && $maxConnections > 1,
+            ]);
+
+            return true;
+        }
+
+        Log::warning("Failed to get user info for profile {$profile->id}");
+
+        return false;
     }
 
     /**

@@ -12,6 +12,7 @@
  *   scrubber         live channels' scrub state, the scrubbers, their logs and dead channels
  *   epg-mapping      the mapped channels' EPG channel and logo type, and the EPG maps
  *   epg-candidates   EPG maps' review candidates (alternatives JSON as stored)
+ *   xtream-account   the playlist's xtream_status, its profiles' provider info and its series
  */
 
 use Illuminate\Support\Facades\DB;
@@ -117,5 +118,23 @@ if ($kind === 'import') {
     }
     foreach (DB::table('epg_maps')->orderBy('id')->get(['id', 'candidates_building', 'candidates_progress', DB::raw('candidates_built_at is not null as built')]) as $row) {
         echo "map\t", $json($row), "\n";
+    }
+} elseif ($kind === 'xtream-account') {
+    // The provider's clock fields differ by the second between runs
+    $account = function (?string $info) use ($json): string {
+        $info = json_decode((string) $info, true);
+        if (is_array($info)) {
+            unset($info['server_info']['timestamp_now'], $info['server_info']['time_now']);
+        }
+
+        return $json($info);
+    };
+    echo 'playlist ', $account(DB::table('playlists')->where('id', $id)->value('xtream_status')), "\n";
+    foreach (DB::table('playlist_profiles')->where('playlist_id', $id)->orderBy('id')->get() as $row) {
+        echo "profile\t{$row->id}\t{$row->max_streams}\t", var_export($row->enabled, true), "\t", var_export($row->provider_info_updated_at !== null, true), "\t", $account($row->provider_info), "\n";
+    }
+    $skip = array_flip(['created_at', 'updated_at', 'import_batch_no']);
+    foreach (DB::table('series')->where('playlist_id', $id)->orderBy('id')->get() as $row) {
+        echo "series\t", $json(array_diff_key((array) $row, $skip)), "\n";
     }
 }
