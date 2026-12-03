@@ -5,7 +5,9 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
-use laravel::db::sqlx::{self, PgPool, Row};
+use laravel::model::row;
+use laravel::numeric::Decimal;
+use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -13,9 +15,10 @@ use serde_json::{Value, json};
 use super::m3u_parser::{self, Tag};
 use super::provider::{Provider, Throttle};
 use super::rules::{self, GroupFilter, UrlRule, UrlRules};
-use super::sql::{self, Cell};
-use super::xtream::{Failure, set_progress, wall_clock};
+use super::sql::Cell;
+use super::xtream::{Failure, set_progress};
 use super::{ChannelRow, Format, Kind, StagedChunk, collision, staging};
+use crate::models::{Group, SourceGroup};
 use crate::php::{self, Key};
 use crate::php_time;
 
@@ -118,14 +121,6 @@ impl From<String> for M3uFailure {
     }
 }
 
-impl From<sqlx::Error> for M3uFailure {
-    fn from(error: sqlx::Error) -> Self {
-        M3uFailure::M3uException {
-            message: error.to_string(),
-        }
-    }
-}
-
 impl From<laravel::Error> for M3uFailure {
     fn from(error: laravel::Error) -> Self {
         M3uFailure::M3uException {
@@ -180,7 +175,6 @@ struct Building {
 
 /// Runs the import up to the staged rows.
 pub async fn stage(options: &Options) -> Result<Outcome, M3uFailure> {
-    let pool = sql::pool().await?;
     let timezone = php_time::timezone(options.timezone.as_deref());
 
     let file = match &options.source {
@@ -224,7 +218,7 @@ pub async fn stage(options: &Options) -> Result<Outcome, M3uFailure> {
     let filter = group_filter(options);
 
     set_progress(options.playlist_id, "progress", 15.0, &timezone).await?;
-    import_channels(options, &pool, &timezone, &filter, built, parse_errors).await
+    import_channels(options, &timezone, &filter, built, parse_errors).await
 }
 
 fn group_filter(options: &Options) -> GroupFilter {
@@ -486,13 +480,11 @@ fn to_row(
 /// `processChannelCollection()`
 async fn import_channels(
     options: &Options,
-    pool: &PgPool,
     timezone: &TimeZone,
     filter: &GroupFilter,
     built: Built,
     parse_errors: Vec<String>,
 ) -> Result<Outcome, M3uFailure> {
-    let now = || wall_clock(laravel::time::Timestamp::now(), timezone);
     let preprocessing = options.preprocess && filter.is_empty();
     let mut group_order = options.auto_sort_groups.then_some(1_i64);
 
@@ -510,8 +502,8 @@ async fn import_channels(
 
     if !preprocessing {
         for (group_name, mut rows) in built.groups {
-            let (group_id, name) = upsert_group(pool, options, &group_name, &mut group_order, &now()).await?;
-            let existing = collision::existing_rows(pool, options.playlist_id, group_id, &group_name, &rows).await?;
+            let (group_id, name) = upsert_group(options, &group_name, &mut group_order, timezone).await?;
+            let existing = collision::existing_rows(options.playlist_id, group_id, &group_name, &rows).await?;
             collision::assign(&mut rows, &existing);
 
             for rows in rows.chunks(50) {
@@ -543,32 +535,22 @@ async fn import_channels(
         .map(|group| String::from_utf8(group).map_err(|_| MALFORMED_UTF8.to_string()))
         .collect::<Result<_, _>>()?;
     for chunk in unique.chunks(50) {
-        let rows: Vec<Vec<Cell>> = chunk
-            .iter()
-            .map(|name| {
-                let timestamp = now();
-                vec![
-                    sql::text(name.clone()),
-                    sql::int(options.playlist_id),
-                    sql::text("live"),
-                    sql::text(timestamp.clone()),
-                    sql::text(timestamp),
-                ]
+        // `SourceGroup::upsert($rows, uniqueBy: ['name', 'playlist_id', 'type'], update: [])`,
+        // which Eloquent turns into an `updated_at` refresh
+        let now = php_time::now(timezone);
+        let rows = chunk.iter().map(|name| {
+            row!(SourceGroup {
+                name: name.clone(),
+                playlist_id: options.playlist_id,
+                kind: "live".to_string(),
+                created_at: Some(now),
+                updated_at: Some(now),
             })
-            .collect();
-        sql::upsert(
-            pool,
-            "source_groups",
-            &[
-                sql::column("name", "varchar"),
-                sql::column("playlist_id", "bigint"),
-                sql::column("type", "varchar"),
-                sql::column("created_at", "timestamp"),
-                sql::column("updated_at", "timestamp"),
-            ],
-            &rows,
-            &["name", "playlist_id", "type"],
-            &["updated_at"],
+        });
+        SourceGroup::upsert(
+            rows,
+            (SourceGroup::name, SourceGroup::playlist_id, SourceGroup::kind),
+            [SourceGroup::updated_at],
         )
         .await?;
     }
@@ -580,7 +562,7 @@ async fn import_channels(
         });
     }
 
-    clear_previous_new_flags(pool, options.playlist_id, &options.batch_no, &now()).await?;
+    super::xtream::clear_previous_new_flags(options.playlist_id, &options.batch_no, timezone).await?;
 
     Ok(Outcome::Staged {
         mode: "m3u",
@@ -593,70 +575,57 @@ async fn import_channels(
 
 /// The group lookup, create and update of `processChannelCollection()`.
 async fn upsert_group(
-    pool: &PgPool,
     options: &Options,
     group_name: &str,
     group_order: &mut Option<i64>,
-    now: &str,
+    timezone: &TimeZone,
 ) -> Result<(i64, String), M3uFailure> {
-    let existing = sqlx::query(
-        "select \"id\", \"name\", \"deleted_at\" is not null as \"trashed\" from \"groups\" \
-         where (\"name_internal\" = $1 and \"playlist_id\" = $2 and \"user_id\" = $3 and \"custom\" = false and \"type\" = 'live') limit 1",
-    )
-    .bind(group_name)
-    .bind(options.playlist_id)
-    .bind(options.user_id)
-    .fetch_optional(pool)
-    .await?;
+    // `Group::withTrashed()->where([...])->first()`
+    let existing = Group::query()
+        .filter(
+            Group::name_internal.eq(group_name)
+                & Group::playlist_id.eq(options.playlist_id)
+                & Group::user_id.eq(options.user_id)
+                & Group::custom.eq(false)
+                & Group::kind.eq("live"),
+        )
+        .first()
+        .await?;
 
     let sort_order = group_order.as_mut().map(|order| {
         let current = *order;
         *order += 1;
-        current.to_string()
+        Decimal::from(current)
     });
+    let now = php_time::now(timezone);
 
-    match existing {
-        None => {
-            let id: i64 = sqlx::query_scalar(
-                "insert into \"groups\" (\"name\", \"name_internal\", \"playlist_id\", \"user_id\", \"import_batch_no\", \"new\", \"type\", \"sort_order\", \"updated_at\", \"created_at\") \
-                 values ($1, $1, $2, $3, $4, true, 'live', coalesce($5::numeric, 9999), $6::timestamp, $6::timestamp) returning \"id\"",
-            )
-            .bind(group_name)
-            .bind(options.playlist_id)
-            .bind(options.user_id)
-            .bind(&options.batch_no)
-            .bind(sort_order)
-            .bind(now)
-            .fetch_one(pool)
-            .await?;
-            Ok((id, group_name.to_string()))
+    let Some(mut group) = existing else {
+        let id = super::xtream::NewGroup {
+            playlist_id: options.playlist_id,
+            user_id: options.user_id,
+            batch_no: &options.batch_no,
+            name: group_name,
+            kind: "live",
+            source_group_id: None,
+            sort_order,
         }
-        Some(row) => {
-            let id: i64 = row.try_get("id")?;
-            let name: Option<String> = row.try_get("name")?;
-            let trashed: bool = row.try_get("trashed")?;
-            sqlx::query(
-                "update \"groups\" set \"import_batch_no\" = $2, \"new\" = $3, \"sort_order\" = coalesce($4::numeric, \"sort_order\"), \
-                 \"deleted_at\" = null, \"updated_at\" = $5::timestamp where \"id\" = $1",
-            )
-            .bind(id)
-            .bind(&options.batch_no)
-            .bind(trashed)
-            .bind(sort_order)
-            .bind(now)
-            .execute(pool)
-            .await?;
-            Ok((id, name.unwrap_or_default()))
-        }
-    }
-}
+        .create(timezone)
+        .await?;
+        return Ok((id, group_name.to_string()));
+    };
 
-/// `clearPreviousNewFlags()`
-async fn clear_previous_new_flags(
-    pool: &PgPool,
-    playlist_id: i64,
-    batch_no: &str,
-    now: &str,
-) -> Result<(), sqlx::Error> {
-    super::xtream::clear_previous_new_flags(pool, playlist_id, batch_no, now).await
+    // `$group->restore()` when trashed (marked new again), then `$group->update($data)`
+    let id = group.id;
+    let name = group.name.clone().unwrap_or_default();
+    let trashed = group.deleted_at.is_some();
+    let sort_order = sort_order.unwrap_or_else(|| group.sort_order.clone());
+    group
+        .update()
+        .import_batch_no(Some(options.batch_no.clone()))
+        .new(trashed)
+        .sort_order(sort_order)
+        .deleted_at(None::<Timestamp>)
+        .updated_at(Some(now))
+        .await?;
+    Ok((id, name))
 }

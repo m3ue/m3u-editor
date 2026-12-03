@@ -31,6 +31,28 @@ pub fn bool(value: bool) -> Cell {
     Some(if value { "1" } else { "0" }.into())
 }
 
+/// A provider value written to an integer column: PostgreSQL's parse of the text `cell()`
+/// gives it, failing the way the database would on anything else.
+pub fn integer<T: std::str::FromStr>(value: &Value, column_type: &str) -> Result<Option<T>, String> {
+    let Some(text) = cell(value) else {
+        return Ok(None);
+    };
+    text.trim()
+        .parse()
+        .map(Some)
+        .map_err(|_| format!("invalid input syntax for type {column_type}: \"{text}\""))
+}
+
+/// A provider value written to a `numeric` column.
+pub fn decimal(value: &Value) -> Result<Option<laravel::numeric::Decimal>, String> {
+    integer(value, "numeric")
+}
+
+/// A provider value written to a `NOT NULL` text column.
+pub fn required(value: &Value, column: &str) -> Result<String, String> {
+    cell(value).ok_or_else(|| format!("null value in column \"{column}\" violates not-null constraint"))
+}
+
 pub async fn pool() -> laravel::Result<PgPool> {
     laravel::db::default_connection()?
         .typed::<Postgres>()?
@@ -49,8 +71,13 @@ pub const fn column(name: &'static str, cast: &'static str) -> Column {
     Column { name, cast }
 }
 
-/// `Model::upsert($rows, uniqueBy: …, update: …)`. `rows[i][j]` is row `i`'s value for
-/// `columns[j]`; the caller adds `created_at`/`updated_at` like Eloquent does.
+/// `Channel::upsert($rows, uniqueBy: …, update: …)` for the import's channel chunks.
+///
+/// This one bulk write stays raw SQL: each chunk's column set varies with the source format
+/// (and auto sort, stream profiles), which the models' static `row!` can't express, and one
+/// `unnest` statement per chunk sidesteps the 65,535-parameter limit of a multi-row `VALUES`.
+/// `rows[i][j]` is row `i`'s value for `columns[j]`; the caller adds `created_at`/`updated_at`
+/// like Eloquent does.
 pub async fn upsert(
     pool: &PgPool,
     table: &str,
@@ -85,44 +112,6 @@ pub async fn upsert(
     }
 
     Ok(query.execute(pool).await?.rows_affected())
-}
-
-/// `Model::insertOrIgnore($rows)` (no timestamps): `on conflict do nothing`, in row order.
-pub async fn insert_or_ignore<'e>(
-    executor: impl sqlx::Executor<'e, Database = Postgres>,
-    table: &str,
-    columns: &[Column],
-    rows: &[Vec<Cell>],
-) -> Result<u64, sqlx::Error> {
-    if rows.is_empty() {
-        return Ok(0);
-    }
-    let mut sql = insert_select(table, columns);
-    sql.push_str(" on conflict do nothing");
-    let mut query = sqlx::query(sqlx::AssertSqlSafe(sql));
-    for index in 0..columns.len() {
-        let values: Vec<Cell> = rows.iter().map(|row| row[index].clone()).collect();
-        query = query.bind(values);
-    }
-    Ok(query.execute(executor).await?.rows_affected())
-}
-
-/// `Model::insert($rows)`: a plain multi-row insert, in row order.
-pub async fn insert_or_fail<'e>(
-    executor: impl sqlx::Executor<'e, Database = Postgres>,
-    table: &str,
-    columns: &[Column],
-    rows: &[Vec<Cell>],
-) -> Result<u64, sqlx::Error> {
-    if rows.is_empty() {
-        return Ok(0);
-    }
-    let mut query = sqlx::query(sqlx::AssertSqlSafe(insert_select(table, columns)));
-    for index in 0..columns.len() {
-        let values: Vec<Cell> = rows.iter().map(|row| row[index].clone()).collect();
-        query = query.bind(values);
-    }
-    Ok(query.execute(executor).await?.rows_affected())
 }
 
 /// `insert into … select … from unnest(…) with ordinality … order by ord`

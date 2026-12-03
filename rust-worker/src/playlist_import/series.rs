@@ -5,16 +5,17 @@
 
 use std::collections::HashMap;
 
-use laravel::db::sqlx::{self, PgPool, Postgres, Row, Transaction};
+use laravel::db::{self, Json, Values, values};
+use laravel::model::{create, update};
 use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::provider::{Provider, RequestFailed, Throttle};
-use super::sql::{self, Cell, column};
-use super::xtream::wall_clock;
+use super::sql;
 use crate::epg_cache::url;
+use crate::models::{Category, Playlist, Series};
 use crate::php::{self, Key};
 use crate::{php_time, sync_reset};
 
@@ -73,9 +74,9 @@ pub enum Finished {
 #[derive(Debug)]
 pub struct Failed(pub String);
 
-impl From<sqlx::Error> for Failed {
-    fn from(error: sqlx::Error) -> Self {
-        Failed(error.to_string())
+impl From<String> for Failed {
+    fn from(message: String) -> Self {
+        Failed(message)
     }
 }
 
@@ -92,7 +93,6 @@ impl From<RequestFailed> for Failed {
 }
 
 pub async fn import(options: &Options) -> Result<Finished, Failed> {
-    let pool = sql::pool().await?;
     let timezone = php_time::timezone(options.timezone.as_deref());
     let provider = Provider {
         user_agent: options.user_agent.clone(),
@@ -122,7 +122,7 @@ pub async fn import(options: &Options) -> Result<Finished, Failed> {
             continue;
         }
 
-        let counts = import_category(&pool, options, &provider, category, &timezone).await?;
+        let counts = import_category(options, &provider, category, &timezone).await?;
         inserted += counts.0;
         updated += counts.1;
 
@@ -133,26 +133,20 @@ pub async fn import(options: &Options) -> Result<Finished, Failed> {
         } else {
             ((index + 1) as f64 / count.max(1) as f64 * 99.0).round() as i64
         };
-        let processing = if last {
-            ", \"processing\" = coalesce(\"processing\", '{}'::jsonb) || '{\"series_processing\": false}'::jsonb"
-        } else {
-            ""
-        };
-        sqlx::query(sqlx::AssertSqlSafe(format!(
-            "update \"playlists\" set \"series_progress\" = $1{processing}, \"updated_at\" = $2::timestamp where \"id\" = $3"
-        )))
-        .bind(progress as f64)
-        .bind(now(&timezone))
-        .bind(options.playlist_id)
-        .execute(&pool)
-        .await?;
+        // `$playlist->update(['series_progress' => …])`, plus the `processing` flag on the last
+        let mut changes = Values::new()
+            .set("series_progress", progress as f64)
+            .set("updated_at", php_time::now(&timezone));
+        if last {
+            changes = changes.set("processing->series_processing", false);
+        }
+        Playlist::query()
+            .filter(Playlist::id.eq(options.playlist_id))
+            .update_values(changes)
+            .await?;
     }
 
     Ok(Finished::Imported { inserted, updated })
-}
-
-fn now(timezone: &TimeZone) -> String {
-    wall_clock(laravel::time::Timestamp::now(), timezone)
 }
 
 /// A provider value as a PHP array key (`$collection->has($item->series_id)`).
@@ -269,7 +263,6 @@ fn refreshed_cover(stored: Option<&str>, provider: Option<&Value>) -> Option<Str
 
 /// One category: returns (inserted, updated) counts.
 async fn import_category(
-    pool: &PgPool,
     options: &Options,
     provider: &Provider,
     category: &SeriesCategory,
@@ -312,27 +305,28 @@ async fn import_category(
         Err(error) => return Err(Failed(format!("Syntax error: {error}"))),
     };
 
-    // source_series_id => (last_modified as `Y-m-d H:i:s`, cover)
-    let mut existing: HashMap<Key, (Option<String>, Option<String>)> = HashMap::new();
-    for row in sqlx::query(
-        "select \"source_series_id\", to_char(\"last_modified\", 'YYYY-MM-DD HH24:MI:SS') as \"last_modified\", \"cover\" from \"series\" where \"series\".\"playlist_id\" = $1 \
-         and \"series\".\"playlist_id\" is not null and \"source_category_id\" = $2::integer",
-    )
-    .bind(options.playlist_id)
-    .bind(&category_id)
-    .fetch_all(pool)
-    .await?
-    {
-        let id: Option<i64> = row.get("source_series_id");
+    let source_category_id: Option<i32> = sql::integer(&category.category_id, "integer")?;
+    let in_category = || {
+        let category = match source_category_id {
+            Some(id) => Series::source_category_id.eq(id),
+            None => Series::source_category_id.is_null(),
+        };
+        Series::query()
+            .filter(Series::playlist_id.eq(options.playlist_id) & Series::playlist_id.is_not_null() & category)
+    };
+
+    // source_series_id => (last_modified, cover)
+    let mut existing: HashMap<Key, (Option<Timestamp>, Option<String>)> = HashMap::new();
+    for series in in_category().get().await? {
         existing.insert(
-            id.map_or(Key::Str(String::new()), Key::Int),
-            (row.get("last_modified"), row.get("cover")),
+            series.source_series_id.map_or(Key::Str(String::new()), Key::Int),
+            (series.last_modified, series.cover),
         );
     }
 
-    let mut buffer: Vec<Vec<Cell>> = Vec::new();
-    let mut buffer_ids: Vec<String> = Vec::new();
-    let mut listed_existing: Vec<Cell> = Vec::new();
+    let mut buffer: Vec<Values> = Vec::new();
+    let mut buffer_ids: Vec<i64> = Vec::new();
+    let mut listed_existing: Vec<i64> = Vec::new();
     let mut listed_any = false;
     let (mut inserted, mut updated) = (0, 0);
 
@@ -361,68 +355,60 @@ async fn import_category(
             .get("last_modified")
             .filter(|value| !value.is_null() && !php::falsy(&php::to_string(value)))
             .and_then(|value| Timestamp::from_second(php_int(value)).ok())
-            .map(|timestamp| wall_clock(timestamp, timezone));
+            .map(|timestamp| php_time::wall_clock(timestamp, timezone));
+        let source_series_id: Option<i64> = sql::integer(&series_id, "bigint")?;
 
         if let Some((stored_modified, stored_cover)) = existing.get(&php_key(&series_id)) {
-            listed_existing.push(sql::cell(&series_id));
+            listed_existing.extend(source_series_id);
 
             // Only a changed last_modified or a refreshed provider cover is written
-            let last_modified = last_modified.filter(|modified| Some(modified) != stored_modified.as_ref());
+            let last_modified = last_modified.filter(|modified| Some(*modified) != *stored_modified);
             let cover = refreshed_cover(stored_cover.as_deref(), item.get("cover"));
             if last_modified.is_some() || cover.is_some() {
-                sqlx::query(
-                    "update \"series\" set \"last_modified\" = coalesce($1::timestamp, \"last_modified\"), \
-                     \"cover\" = coalesce($2, \"cover\"), \"updated_at\" = $3::timestamp \
-                     where \"series\".\"playlist_id\" = $4 and \"series\".\"playlist_id\" is not null \
-                     and \"source_series_id\" = $5::bigint and \"source_category_id\" = $6::integer",
-                )
-                .bind(&last_modified)
-                .bind(&cover)
-                .bind(now(timezone))
-                .bind(options.playlist_id)
-                .bind(sql::cell(&series_id))
-                .bind(&category_id)
-                .execute(pool)
-                .await?;
+                let mut changes = Values::new().set("updated_at", php_time::now(timezone));
+                if let Some(last_modified) = last_modified {
+                    changes = changes.set("last_modified", last_modified);
+                }
+                if let Some(cover) = cover {
+                    changes = changes.set("cover", cover);
+                }
+                let by_id = match source_series_id {
+                    Some(id) => Series::source_series_id.eq(id),
+                    None => Series::source_series_id.is_null(),
+                };
+                in_category().filter(by_id).update_values(changes).await?;
                 updated += 1;
             }
             continue;
         }
 
+        // A `Series::insertOrIgnore()` row (`category_id` and timestamps added at flush)
         let text = |names: &[&str]| first_set(item, names).and_then(sql::cell);
-        buffer_ids.push(php::to_string(&series_id));
-        buffer.push(vec![
-            sql::bool(category.auto_enable),
-            sql::text(name),
-            sql::cell(&series_id),
-            sql::cell(&category.category_id),
-            sql::text(options.batch_no.clone()),
-            sql::int(options.user_id),
-            sql::int(options.playlist_id),
-            text(&["num"]),
-            text(&["cover"]),
-            text(&["plot"]),
-            text(&["genre"]),
-            text(&["releaseDate", "release_date"]),
-            text(&["cast"]),
-            text(&["director"]),
-            text(&["rating"]),
-            sql::text(php::float_to_string(php_float(
-                item.get("rating_5based").unwrap_or(&Value::Null),
-            ))),
-            sql::text(
-                first_set(item, &["backdrop_path"])
-                    .cloned()
-                    .unwrap_or_else(|| Value::Array(Vec::new()))
-                    .to_string(),
-            ),
-            text(&["youtube_trailer"]),
-            last_modified,
-        ]);
+        buffer_ids.extend(source_series_id);
+        buffer.push(values! {
+            enabled: category.auto_enable,
+            name: name,
+            source_series_id: source_series_id,
+            source_category_id: source_category_id,
+            import_batch_no: options.batch_no.clone(),
+            user_id: options.user_id,
+            playlist_id: options.playlist_id,
+            sort: sql::decimal(first_set(item, &["num"]).unwrap_or(&Value::Null))?,
+            cover: text(&["cover"]),
+            plot: text(&["plot"]),
+            genre: text(&["genre"]),
+            release_date: text(&["releaseDate", "release_date"]),
+            cast: text(&["cast"]),
+            director: text(&["director"]),
+            rating: text(&["rating"]),
+            rating_5based: php_float(item.get("rating_5based").unwrap_or(&Value::Null)),
+            backdrop_path: Json(first_set(item, &["backdrop_path"]).cloned().unwrap_or_else(|| Value::Array(Vec::new()))),
+            youtube_trailer: text(&["youtube_trailer"]),
+            last_modified: last_modified,
+        });
 
         if buffer.len() == INSERT_BUFFER {
             inserted += flush(
-                pool,
                 options,
                 category,
                 std::mem::take(&mut buffer),
@@ -433,10 +419,10 @@ async fn import_category(
         }
     }
     if !buffer.is_empty() {
-        inserted += flush(pool, options, category, buffer, buffer_ids, timezone).await?;
+        inserted += flush(options, category, buffer, buffer_ids, timezone).await?;
     }
 
-    stamp_listed(pool, options, &category_id, &listed_existing, listed_any, timezone).await?;
+    stamp_listed(options, source_category_id, &listed_existing, listed_any, timezone).await?;
     Ok((inserted, updated))
 }
 
@@ -453,199 +439,146 @@ fn php_int(value: &Value) -> i64 {
 }
 
 /// `flushInsertBuffer()`: the category, adopted series, then the inserts, in one transaction
-/// retried on deadlocks. A foreign key violation (a concurrent sync deleted the category) skips
-/// the buffer, as PHP logs and moves on.
+/// retried on deadlocks (`DB::transaction($callback, 5)`). A foreign key violation (a
+/// concurrent sync deleted the category) skips the buffer, as PHP logs and moves on.
 async fn flush(
-    pool: &PgPool,
     options: &Options,
     category: &SeriesCategory,
-    rows: Vec<Vec<Cell>>,
-    ids: Vec<String>,
+    rows: Vec<Values>,
+    ids: Vec<i64>,
     timezone: &TimeZone,
 ) -> Result<usize, Failed> {
-    let mut attempt = 1;
-    loop {
-        let result = async {
-            let mut transaction = pool.begin().await?;
-            let inserted = insert_buffer(&mut transaction, options, category, &rows, &ids, timezone).await?;
-            transaction.commit().await?;
-            Ok::<usize, sqlx::Error>(inserted)
+    let result = db::transaction_with_attempts(5, async |_| {
+        insert_buffer(options, category, rows.clone(), &ids, timezone).await
+    })
+    .await;
+    match result {
+        Ok(inserted) => Ok(inserted),
+        Err(error) if db::is_foreign_key_violation(&error) => {
+            tracing::warn!(
+                playlist_id = options.playlist_id,
+                "Series insert skipped: category deleted by concurrent sync: {error}"
+            );
+            Ok(0)
         }
-        .await;
-
-        match result {
-            Ok(inserted) => return Ok(inserted),
-            Err(error) => {
-                let code = error
-                    .as_database_error()
-                    .and_then(|database| database.code())
-                    .map(|code| code.into_owned());
-                match code.as_deref() {
-                    Some("40P01" | "40001") if attempt < 5 => attempt += 1,
-                    Some("23503") => {
-                        tracing::warn!(
-                            playlist_id = options.playlist_id,
-                            "Series insert skipped: category deleted by concurrent sync: {error}"
-                        );
-                        return Ok(0);
-                    }
-                    _ => {
-                        tracing::error!(playlist_id = options.playlist_id, "Series bulk insert failed: {error}");
-                        return Err(error.into());
-                    }
-                }
-            }
+        Err(error) => {
+            tracing::error!(playlist_id = options.playlist_id, "Series bulk insert failed: {error}");
+            Err(error.into())
         }
     }
 }
 
 async fn insert_buffer(
-    transaction: &mut Transaction<'static, Postgres>,
     options: &Options,
     category: &SeriesCategory,
-    rows: &[Vec<Cell>],
-    ids: &[String],
+    rows: Vec<Values>,
+    ids: &[i64],
     timezone: &TimeZone,
-) -> Result<usize, sqlx::Error> {
-    let category_cell = sql::cell(&category.category_id);
-    let category_condition = if category.category_id.is_null() {
-        "\"source_category_id\" is null"
-    } else {
-        "\"source_category_id\" = $2::integer"
-    };
+) -> laravel::Result<usize> {
+    let source_category_id: Option<i32> =
+        sql::integer(&category.category_id, "integer").map_err(laravel::Error::msg)?;
+    let in_playlist =
+        || Series::query().filter(Series::playlist_id.eq(options.playlist_id) & Series::playlist_id.is_not_null());
 
-    // Category::firstOrCreate()
-    let existing: Option<i64> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "select \"id\" from \"categories\" where (\"playlist_id\" = $1 and {category_condition}) limit 1"
-    )))
-    .bind(options.playlist_id)
-    .bind(&category_cell)
-    .fetch_optional(&mut **transaction)
-    .await?;
-    let category_row_id = match existing {
-        Some(id) => id,
-        None => {
-            let timestamp = now(timezone);
-            sqlx::query_scalar(
-                "insert into \"categories\" (\"playlist_id\", \"source_category_id\", \"name\", \"name_internal\", \"user_id\", \"import_batch_no\", \"updated_at\", \"created_at\") \
-                 values ($1, $2::integer, $3, $3, $4, $5, $6::timestamp, $6::timestamp) returning \"id\"",
-            )
-            .bind(options.playlist_id)
-            .bind(&category_cell)
-            .bind(sql::cell(&category.category_name))
-            .bind(options.user_id)
-            .bind(&options.batch_no)
-            .bind(timestamp)
-            .fetch_one(&mut **transaction)
-            .await?
-        }
+    // `Category::firstOrCreate(['playlist_id' => …, 'source_category_id' => …], [...])`
+    let by_id = match source_category_id {
+        Some(id) => Category::source_category_id.eq(id),
+        None => Category::source_category_id.is_null(),
     };
+    let now = php_time::now(timezone);
+    let category_name = sql::cell(&category.category_name);
+    let category_row = Category::first_or_create(
+        Category::playlist_id.eq(options.playlist_id) & by_id,
+        create!(Category {
+            playlist_id: Some(options.playlist_id),
+            source_category_id: source_category_id,
+            name: category_name.clone(),
+            name_internal: category_name,
+            user_id: Some(options.user_id),
+            import_batch_no: Some(options.batch_no.clone()),
+            updated_at: Some(now),
+            created_at: Some(now),
+            ..
+        }),
+    )
+    .await?;
+    let category_row_id = category_row.id;
 
     // adoptExistingSeries(): series the provider moved here keep their row
-    let existing_ids: Vec<String> = sqlx::query_scalar::<_, Option<i64>>(
-        "select \"source_series_id\" from \"series\" where \"series\".\"playlist_id\" = $1 \
-         and \"series\".\"playlist_id\" is not null and \"source_series_id\" = any($2::text[]::bigint[])",
-    )
-    .bind(options.playlist_id)
-    .bind(ids)
-    .fetch_all(&mut **transaction)
-    .await?
-    .into_iter()
-    .map(|id| id.map(|id| id.to_string()).unwrap_or_default())
-    .collect();
+    let existing_ids: Vec<i64> = in_playlist()
+        .filter(Series::source_series_id.is_in(ids.iter().copied()))
+        .pluck(Series::source_series_id)
+        .await?
+        .into_iter()
+        .flatten()
+        .collect();
 
-    let mut new_rows: Vec<Vec<Cell>> = rows.to_vec();
+    let mut new_rows = rows;
     if !existing_ids.is_empty() {
-        sqlx::query(
-            "update \"series\" set \"category_id\" = $1, \"source_category_id\" = $2::integer, \"import_batch_no\" = $3, \
-             \"updated_at\" = $4::timestamp where \"series\".\"playlist_id\" = $5 and \"series\".\"playlist_id\" is not null \
-             and \"source_series_id\" = any($6::text[]::bigint[]) and \"import_batch_no\" != $3",
-        )
-        .bind(category_row_id)
-        .bind(&category_cell)
-        .bind(&options.batch_no)
-        .bind(now(timezone))
-        .bind(options.playlist_id)
-        .bind(&existing_ids)
-        .execute(&mut **transaction)
+        update!(in_playlist().filter(
+            Series::source_series_id.is_in(existing_ids.iter().copied())
+                & Series::import_batch_no.ne(options.batch_no.as_str())
+        ) {
+            category_id: Some(category_row_id),
+            source_category_id: source_category_id,
+            import_batch_no: Some(options.batch_no.clone()),
+            updated_at: Some(now),
+        })
         .await?;
 
-        new_rows = rows
-            .iter()
+        new_rows = new_rows
+            .into_iter()
             .zip(ids)
             .filter(|(_, id)| !existing_ids.contains(id))
-            .map(|(row, _)| row.clone())
+            .map(|(row, _)| row)
             .collect();
     }
     if new_rows.is_empty() {
         return Ok(0);
     }
 
-    let columns = [
-        column("enabled", "boolean"),
-        column("name", "text"),
-        column("source_series_id", "bigint"),
-        column("source_category_id", "integer"),
-        column("import_batch_no", "varchar"),
-        column("user_id", "bigint"),
-        column("playlist_id", "bigint"),
-        column("sort", "numeric"),
-        column("cover", "text"),
-        column("plot", "text"),
-        column("genre", "text"),
-        column("release_date", "varchar"),
-        column("cast", "text"),
-        column("director", "text"),
-        column("rating", "varchar"),
-        column("rating_5based", "double precision"),
-        column("backdrop_path", "jsonb"),
-        column("youtube_trailer", "varchar"),
-        column("last_modified", "timestamp"),
-        column("category_id", "bigint"),
-        column("created_at", "timestamp"),
-        column("updated_at", "timestamp"),
-    ];
     // Timestamped (insertOrIgnore() alone skips them): the completion finds added series by created_at
-    let timestamp = now(timezone);
-    let rows: Vec<Vec<Cell>> = new_rows
+    let rows: Vec<Values> = new_rows
         .into_iter()
-        .map(|mut row| {
-            row.push(sql::int(category_row_id));
-            row.push(sql::text(timestamp.clone()));
-            row.push(sql::text(timestamp.clone()));
-            row
+        .map(|row| {
+            row.set("category_id", category_row_id)
+                .set("created_at", now)
+                .set("updated_at", now)
         })
         .collect();
-    Ok(sql::insert_or_ignore(&mut **transaction, "series", &columns, &rows).await? as usize)
+    Ok(db::table("series").insert_or_ignore(rows).await? as usize)
 }
 
 /// `stampListedSeries()`
 async fn stamp_listed(
-    pool: &PgPool,
     options: &Options,
-    category_id: &str,
-    listed: &[Cell],
+    source_category_id: Option<i32>,
+    listed: &[i64],
     listed_any: bool,
     timezone: &TimeZone,
-) -> Result<(), sqlx::Error> {
-    let stamp = |condition: &'static str| {
-        sqlx::query(sqlx::AssertSqlSafe(format!(
-            "update \"series\" set \"import_batch_no\" = $1, \"updated_at\" = $2::timestamp where \"series\".\"playlist_id\" = $3 \
-             and \"series\".\"playlist_id\" is not null and \"source_category_id\" = $4::integer{condition}"
-        )))
-        .bind(&options.batch_no)
-        .bind(now(timezone))
-        .bind(options.playlist_id)
-        .bind(category_id)
+) -> laravel::Result<()> {
+    let by_category = match source_category_id {
+        Some(id) => Series::source_category_id.eq(id),
+        None => Series::source_category_id.is_null(),
     };
+    let in_category = || {
+        Series::query().filter(
+            Series::playlist_id.eq(options.playlist_id) & Series::playlist_id.is_not_null() & by_category.clone(),
+        )
+    };
+    let now = php_time::now(timezone);
 
     if !listed_any {
         // An empty listing is treated as a provider blip: the category keeps its series
-        let kept = stamp("").execute(pool).await?.rows_affected();
+        let kept = update!(in_category() {
+            import_batch_no: Some(options.batch_no.clone()),
+            updated_at: Some(now),
+        })
+        .await?;
         if kept > 0 {
             tracing::warn!(
                 playlist_id = options.playlist_id,
-                category_id,
+                ?source_category_id,
                 kept,
                 "category returned no series, keeping its existing series"
             );
@@ -654,10 +587,11 @@ async fn stamp_listed(
     }
 
     for ids in listed.chunks(500) {
-        stamp(" and \"source_series_id\" = any($5::text[]::bigint[])")
-            .bind(ids)
-            .execute(pool)
-            .await?;
+        update!(in_category().filter(Series::source_series_id.is_in(ids.iter().copied())) {
+            import_batch_no: Some(options.batch_no.clone()),
+            updated_at: Some(now),
+        })
+        .await?;
     }
     Ok(())
 }

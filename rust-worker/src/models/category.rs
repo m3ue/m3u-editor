@@ -1,4 +1,5 @@
 use laravel::model::model;
+use laravel::numeric::Decimal;
 use laravel::time::Timestamp;
 
 /// The editor's `categories` table, limited to the columns the worker reads or writes.
@@ -10,6 +11,10 @@ pub struct Category {
     pub name: Option<String>,
     pub name_internal: Option<String>,
     pub stream_file_setting_id: Option<i64>,
+    pub source_category_id: Option<i32>,
+    pub import_batch_no: Option<String>,
+    #[default]
+    pub sort_order: Decimal,
     pub created_at: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,
 }

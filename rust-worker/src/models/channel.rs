@@ -25,6 +25,7 @@ pub struct Channel {
     pub new: Option<bool>,
     pub is_vod: Option<bool>,
     pub is_custom: Option<bool>,
+    pub import_batch_no: Option<String>,
     pub is_aio_failover_clone: bool,
     /// Text in the table; the editor casts it to an integer.
     pub year: Option<String>,

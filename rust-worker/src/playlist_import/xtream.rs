@@ -8,7 +8,8 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
-use laravel::db::sqlx::{self, PgPool, Row};
+use laravel::model::{create, row, update};
+use laravel::numeric::Decimal;
 use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
 use serde::{Deserialize, Serialize};
@@ -19,6 +20,7 @@ use super::rules::{self, GroupFilter, UrlRule, UrlRules};
 use super::series::SeriesCategory;
 use super::sql::{self, Cell};
 use super::{ChannelRow, Kind, StagedChunk, staging};
+use crate::models::{Category, Channel, Group, SourceCategory, SourceGroup};
 use crate::php::{self, Key};
 use crate::php_time;
 
@@ -155,14 +157,6 @@ impl From<String> for Failure {
     }
 }
 
-impl From<sqlx::Error> for Failure {
-    fn from(error: sqlx::Error) -> Self {
-        Failure::Exception {
-            message: error.to_string(),
-        }
-    }
-}
-
 impl From<laravel::Error> for Failure {
     fn from(error: laravel::Error) -> Self {
         Failure::Exception {
@@ -285,7 +279,6 @@ pub async fn stage(options: &Options) -> (Result<Outcome, Failure>, Deferred) {
 }
 
 async fn run(options: &Options, deferred: &mut Deferred) -> Result<Outcome, Failure> {
-    let pool = sql::pool().await?;
     let timezone = php_time::timezone(options.timezone.as_deref());
     let provider = Provider {
         user_agent: options.user_agent.clone(),
@@ -458,7 +451,6 @@ async fn run(options: &Options, deferred: &mut Deferred) -> Result<Outcome, Fail
 
     let result = import_collections(
         options,
-        &pool,
         &timezone,
         &url_rules,
         Collections {
@@ -504,7 +496,6 @@ struct Filters<'a> {
 /// `processXtreamChannelCollections()`
 async fn import_collections(
     options: &Options,
-    pool: &PgPool,
     timezone: &TimeZone,
     url_rules: &UrlRules,
     mut collections: Collections,
@@ -512,8 +503,6 @@ async fn import_collections(
     deferred: &mut Deferred,
 ) -> Result<Outcome, Failure> {
     let playlist_id = options.playlist_id;
-    let now = || wall_clock(laravel::time::Timestamp::now(), timezone);
-
     // Source groups first, so renamed selections apply to this sync's channels
     let live_groups = if collections.live_enabled {
         collections.live_categories.items.clone()
@@ -526,25 +515,23 @@ async fn import_collections(
         Vec::new()
     };
     let live_sync = sync_source_groups(
-        pool,
         options,
         &live_groups,
         "live",
         "selected_groups",
         filters.live,
         deferred,
-        &now,
+        timezone,
     )
     .await?;
     let vod_sync = sync_source_groups(
-        pool,
         options,
         &vod_groups,
         "vod",
         "selected_vod_groups",
         filters.vod,
         deferred,
-        &now,
+        timezone,
     )
     .await?;
 
@@ -660,14 +647,13 @@ async fn import_collections(
                 .filter(|id| !id.is_null())
                 .cloned();
             let group = upsert_group(
-                pool,
                 options,
                 kind,
                 &group_name,
                 source_group_id.as_ref(),
                 positions,
                 &mut group_order,
-                &now(),
+                timezone,
             )
             .await?;
 
@@ -691,18 +677,20 @@ async fn import_collections(
     stage.finish().map_err(|error| error.to_string())?;
 
     // The previous series sync's batch, before this sync stamps the categories
-    let previous_series_batch_no: Option<String> = sqlx::query_scalar(
-        "select max(\"import_batch_no\") from \"categories\" where \"playlist_id\" = $1 and \"source_category_id\" is not null and \"import_batch_no\" != $2",
-    )
-    .bind(playlist_id)
-    .bind(&options.batch_no)
-    .fetch_one(pool)
-    .await?;
+    let previous_series_batch_no: Option<String> = Category::query()
+        .filter(
+            Category::playlist_id.eq(playlist_id)
+                & Category::source_category_id.is_not_null()
+                & Category::import_batch_no.ne(options.batch_no.as_str()),
+        )
+        .max(Category::import_batch_no)
+        .await?
+        .flatten();
 
     let mut series_to_import = Vec::new();
     if let Some(series_categories) = &collections.series_categories {
         if !series_categories.is_empty() {
-            sync_source_categories(pool, options, series_categories, filters.series, deferred, &now).await?;
+            sync_source_categories(options, series_categories, filters.series, deferred, timezone).await?;
             let positions = if options.auto_sort_categories {
                 category_positions(series_categories, 0)
             } else {
@@ -712,7 +700,7 @@ async fn import_collections(
                 if options.preprocess && !filters.series.includes(&category_name(Some(category)))? {
                     continue;
                 }
-                upsert_category(pool, options, category, &positions, &now()).await?;
+                upsert_category(options, category, &positions, timezone).await?;
             }
         }
 
@@ -741,7 +729,7 @@ async fn import_collections(
         });
     }
 
-    clear_previous_new_flags(pool, playlist_id, &options.batch_no, &now()).await?;
+    clear_previous_new_flags(playlist_id, &options.batch_no, timezone).await?;
 
     Ok(Outcome::Staged {
         stage_file,
@@ -902,57 +890,107 @@ struct GroupRow {
     name: String,
 }
 
+/// A new playlist group: `Group::create($data)`, with `sort_order` only under Group Auto Sort
+/// (else the column default).
+pub(super) struct NewGroup<'a> {
+    pub playlist_id: i64,
+    pub user_id: i64,
+    pub batch_no: &'a str,
+    pub name: &'a str,
+    pub kind: &'a str,
+    pub source_group_id: Option<i64>,
+    pub sort_order: Option<Decimal>,
+}
+
+impl NewGroup<'_> {
+    pub(super) async fn create(self, timezone: &TimeZone) -> laravel::Result<i64> {
+        let now = php_time::now(timezone);
+        let group = match self.sort_order {
+            Some(sort_order) => {
+                create!(Group {
+                    name: Some(self.name.to_string()),
+                    name_internal: Some(self.name.to_string()),
+                    source_group_id: self.source_group_id,
+                    playlist_id: Some(self.playlist_id),
+                    user_id: Some(self.user_id),
+                    import_batch_no: Some(self.batch_no.to_string()),
+                    new: true,
+                    kind: Some(self.kind.to_string()),
+                    sort_order: sort_order,
+                    updated_at: Some(now),
+                    created_at: Some(now),
+                })
+                .await?
+            }
+            None => {
+                create!(Group {
+                    name: Some(self.name.to_string()),
+                    name_internal: Some(self.name.to_string()),
+                    source_group_id: self.source_group_id,
+                    playlist_id: Some(self.playlist_id),
+                    user_id: Some(self.user_id),
+                    import_batch_no: Some(self.batch_no.to_string()),
+                    new: true,
+                    kind: Some(self.kind.to_string()),
+                    updated_at: Some(now),
+                    created_at: Some(now),
+                })
+                .await?
+            }
+        };
+        Ok(group.id)
+    }
+}
+
 /// The group lookup, create and update for one provider group.
 #[allow(clippy::too_many_arguments)]
 async fn upsert_group(
-    pool: &PgPool,
     options: &Options,
     kind: Kind,
     group_name: &str,
     source_group_id: Option<&Value>,
     positions: &HashMap<Key, i64>,
     group_order: &mut Option<i64>,
-    now: &str,
+    timezone: &TimeZone,
 ) -> Result<GroupRow, Failure> {
     let kind_name = kind.as_str();
-    let find = |column: &'static str, value: Cell| async move {
-        let cast = if column == "source_group_id" { "::bigint" } else { "" };
-        sqlx::query(sqlx::AssertSqlSafe(format!(
-            "select \"id\", \"name\", \"name_internal\", \"deleted_at\" is not null as \"trashed\" from \"groups\" \
-             where (\"{column}\" = $1{cast} and \"playlist_id\" = $2 and \"user_id\" = $3 and \"custom\" = false and \"type\" = $4) limit 1"
-        )))
-        .bind(value)
-        .bind(options.playlist_id)
-        .bind(options.user_id)
-        .bind(kind_name)
-        .fetch_optional(pool)
-        .await
+    let source_group_key: Option<i64> = match source_group_id {
+        Some(id) => sql::integer(id, "bigint")?,
+        None => None,
     };
-
+    // `Group::withTrashed()->where([...])->first()`, by provider id, then by name
+    let owned = || {
+        Group::query().filter(
+            Group::playlist_id.eq(options.playlist_id)
+                & Group::user_id.eq(options.user_id)
+                & Group::custom.eq(false)
+                & Group::kind.eq(kind_name),
+        )
+    };
     let mut existing = None;
-    if let Some(source_group_id) = source_group_id {
-        existing = find("source_group_id", sql::cell(source_group_id)).await?;
+    if source_group_id.is_some() {
+        existing = match source_group_key {
+            Some(key) => owned().filter(Group::source_group_id.eq(key)).first().await?,
+            // `where source_group_id = NULL` matches nothing
+            None => None,
+        };
     }
     if existing.is_none() {
-        existing = find("name_internal", sql::text(group_name)).await?;
+        existing = owned().filter(Group::name_internal.eq(group_name)).first().await?;
     }
 
-    let source_group_cell = source_group_id.and_then(sql::cell);
-    let Some(existing) = existing else {
+    let Some(mut group) = existing else {
         let sort_order = group_sort_order(source_group_id, positions, group_order);
-        let id: i64 = sqlx::query_scalar(
-            "insert into \"groups\" (\"name\", \"name_internal\", \"source_group_id\", \"playlist_id\", \"user_id\", \"import_batch_no\", \"new\", \"type\", \"sort_order\", \"updated_at\", \"created_at\") \
-             values ($1, $1, $2::bigint, $3, $4, $5, true, $6, coalesce($7::numeric, 9999), $8::timestamp, $8::timestamp) returning \"id\"",
-        )
-        .bind(group_name)
-        .bind(source_group_cell)
-        .bind(options.playlist_id)
-        .bind(options.user_id)
-        .bind(&options.batch_no)
-        .bind(kind_name)
-        .bind(sort_order.map(|order| order.to_string()))
-        .bind(now)
-        .fetch_one(pool)
+        let id = NewGroup {
+            playlist_id: options.playlist_id,
+            user_id: options.user_id,
+            batch_no: &options.batch_no,
+            name: group_name,
+            kind: kind_name,
+            source_group_id: source_group_key,
+            sort_order: sort_order.map(Decimal::from),
+        }
+        .create(timezone)
         .await?;
         return Ok(GroupRow {
             id,
@@ -960,43 +998,43 @@ async fn upsert_group(
         });
     };
 
-    let id: i64 = existing.try_get("id")?;
-    let name: Option<String> = existing.try_get("name")?;
-    let name_internal: Option<String> = existing.try_get("name_internal")?;
-    let trashed: bool = existing.try_get("trashed")?;
+    let id = group.id;
+    let name = group.name.clone();
+    let name_internal = group.name_internal.clone();
+    let trashed = group.deleted_at.is_some();
 
     // A provider rename syncs name_internal, and the name when the user hasn't customized it
     let renamed = name_internal.as_deref() != Some(group_name);
     let rename_name = renamed && name == name_internal;
-    let sort_order = group_sort_order(source_group_id, positions, group_order);
+    let sort_order = group_sort_order(source_group_id, positions, group_order)
+        .map(Decimal::from)
+        .unwrap_or_else(|| group.sort_order.clone());
+    let now = php_time::now(timezone);
 
-    sqlx::query(
-        "update \"groups\" set \"import_batch_no\" = $2, \"new\" = $3, \"source_group_id\" = $4::bigint, \
-         \"name_internal\" = case when $5 then $6 else \"name_internal\" end, \
-         \"name\" = case when $7 then $6 else \"name\" end, \
-         \"sort_order\" = coalesce($8::numeric, \"sort_order\"), \"deleted_at\" = null, \"updated_at\" = $9::timestamp \
-         where \"id\" = $1",
-    )
-    .bind(id)
-    .bind(&options.batch_no)
-    .bind(trashed)
-    .bind(source_group_cell)
-    .bind(renamed)
-    .bind(group_name)
-    .bind(rename_name)
-    .bind(sort_order.map(|order| order.to_string()))
-    .bind(now)
-    .execute(pool)
-    .await?;
+    // `$group->restore()` when trashed, then `$group->update($data)`
+    let mut changes = group
+        .update()
+        .import_batch_no(Some(options.batch_no.clone()))
+        .new(trashed)
+        .source_group_id(source_group_key)
+        .sort_order(sort_order)
+        .deleted_at(None::<Timestamp>)
+        .updated_at(Some(now));
+    if renamed {
+        changes = changes.name_internal(Some(group_name.to_string()));
+    }
+    if rename_name {
+        changes = changes.name(Some(group_name.to_string()));
+    }
+    changes.await?;
 
     let name = if rename_name {
-        // Group::updated: channels follow the group's new name
-        sqlx::query("update \"channels\" set \"group\" = $1, \"updated_at\" = $2::timestamp where \"group_id\" = $3")
-            .bind(group_name)
-            .bind(now)
-            .bind(id)
-            .execute(pool)
-            .await?;
+        // Group::updated: `$group->channels()->update(['group' => $group->name])`
+        update!(Channel::query().filter(Channel::group_id.eq(id) & Channel::is_aio_failover_clone.eq(false)) {
+            group: Some(group_name.to_string()),
+            updated_at: Some(now),
+        })
+        .await?;
         group_name.to_string()
     } else {
         name.unwrap_or_default()
@@ -1013,14 +1051,13 @@ struct SourceGroupSync {
 /// `syncSourceGroupType()`
 #[allow(clippy::too_many_arguments)]
 async fn sync_source_groups(
-    pool: &PgPool,
     options: &Options,
     groups: &[Value],
     kind: &str,
     selected_key: &str,
     filter: &mut GroupFilter,
     deferred: &mut Deferred,
-    now: &impl Fn() -> String,
+    timezone: &TimeZone,
 ) -> Result<SourceGroupSync, Failure> {
     let playlist_id = options.playlist_id;
     let field = |group: &Value, name: &str| group.get(name).cloned().unwrap_or(Value::Null);
@@ -1030,70 +1067,47 @@ async fn sync_source_groups(
             .map(|group| field(group, "category_id"))
             .filter(|id| !id.is_null()),
     );
-    let id_cells: Vec<Cell> = category_ids.iter().map(sql::cell).collect();
+    let provider_ids: Vec<i64> = category_ids
+        .iter()
+        .map(|id| sql::integer(id, "bigint"))
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .flatten()
+        .collect();
     let current_names: Vec<Cell> = groups
         .iter()
         .map(|group| sql::cell(&field(group, "category_name")))
         .collect();
+    let of_type = || SourceGroup::query().filter(SourceGroup::playlist_id.eq(playlist_id) & SourceGroup::kind.eq(kind));
 
-    let names_before: HashSet<Key> = sqlx::query_scalar::<_, Option<String>>(
-        "select \"name\" from \"source_groups\" where \"playlist_id\" = $1 and \"type\" = $2",
-    )
-    .bind(playlist_id)
-    .bind(kind)
-    .fetch_all(pool)
-    .await?
-    .into_iter()
-    .map(|name| Key::from_php_string(&name.unwrap_or_default()))
-    .collect();
+    let names_before: HashSet<Key> = of_type()
+        .pluck(SourceGroup::name)
+        .await?
+        .into_iter()
+        .map(|name: String| Key::from_php_string(&name))
+        .collect();
 
     // Prune stale rows first, so a rename below can claim a name a stale row held
     if !groups.is_empty() {
-        sqlx::query(
-            "delete from \"source_groups\" where \"playlist_id\" = $1 and \"type\" = $2 and \
-             ((\"source_group_id\" is not null and \"source_group_id\" <> all($3::text[]::bigint[])) \
-              or (\"source_group_id\" is null and \"name\" <> all($4::text[])))",
-        )
-        .bind(playlist_id)
-        .bind(kind)
-        .bind(&id_cells)
-        .bind(&current_names)
-        .execute(pool)
-        .await?;
+        let stale_by_id = SourceGroup::source_group_id.is_not_null()
+            & SourceGroup::source_group_id.is_not_in(provider_ids.iter().copied());
+        // `name not in (…, NULL)` is never true, so a nameless category keeps legacy rows
+        let stale = if current_names.iter().any(Option::is_none) {
+            stale_by_id
+        } else {
+            stale_by_id
+                | (SourceGroup::source_group_id.is_null()
+                    & SourceGroup::name.is_not_in(current_names.iter().flatten().cloned()))
+        };
+        of_type().filter(stale).delete().await?;
     }
-
-    #[derive(Clone)]
-    struct SourceGroup {
-        id: i64,
-        name: Option<String>,
-        source_group_id: Option<i64>,
-    }
-    let id_cells = &id_cells;
-    let load = |query: &'static str| async move {
-        sqlx::query(query)
-            .bind(playlist_id)
-            .bind(kind)
-            .bind(id_cells)
-            .fetch_all(pool)
-            .await
-            .map(|rows| {
-                rows.into_iter()
-                    .map(|row| SourceGroup {
-                        id: row.get("id"),
-                        name: row.get("name"),
-                        source_group_id: row.get("source_group_id"),
-                    })
-                    .collect::<Vec<_>>()
-            })
-    };
 
     let mut existing_by_source_id: HashMap<Key, SourceGroup> = HashMap::new();
     if !category_ids.is_empty() {
-        for row in load(
-            "select \"id\", \"name\", \"source_group_id\" from \"source_groups\" where \"playlist_id\" = $1 and \"type\" = $2 \
-             and \"source_group_id\" = any($3::text[]::bigint[])",
-        )
-        .await?
+        for row in of_type()
+            .filter(SourceGroup::source_group_id.is_in(provider_ids.iter().copied()))
+            .get()
+            .await?
         {
             if let Some(source_group_id) = row.source_group_id {
                 existing_by_source_id.insert(Key::Int(source_group_id), row);
@@ -1101,13 +1115,8 @@ async fn sync_source_groups(
         }
     }
     let mut name_index: HashMap<Key, SourceGroup> = HashMap::new();
-    for row in load(
-        "select \"id\", \"name\", \"source_group_id\" from \"source_groups\" where \"playlist_id\" = $1 and \"type\" = $2 \
-         and $3::text[] is not null",
-    )
-    .await?
-    {
-        name_index.insert(Key::from_php_string(row.name.as_deref().unwrap_or("")), row);
+    for row in of_type().get().await? {
+        name_index.insert(Key::from_php_string(&row.name), row);
     }
 
     let mut renames: Vec<(String, Value)> = Vec::new();
@@ -1124,15 +1133,15 @@ async fn sync_source_groups(
         else {
             continue;
         };
-        let existing_name = existing.name.clone().unwrap_or_default();
-        if !strictly_equal(existing.name.as_deref(), &category_name) {
+        let existing_name = existing.name.clone();
+        if !strictly_equal(Some(&existing.name), &category_name) {
             let new_key = Key::from_php_string(&php::to_string(&category_name));
             if let Some(conflict) = name_index.get(&new_key).filter(|conflict| conflict.id != existing.id) {
                 if conflict.source_group_id.is_none() {
                     // A legacy row absorbs the rename; the id-tracked row is superseded
-                    sqlx::query("delete from \"source_groups\" where \"id\" = $1")
-                        .bind(existing.id)
-                        .execute(pool)
+                    SourceGroup::query()
+                        .filter(SourceGroup::id.eq(existing.id))
+                        .delete()
                         .await?;
                     renames.push((existing_name.clone(), category_name.clone()));
                     name_index.remove(&Key::from_php_string(&existing_name));
@@ -1147,13 +1156,10 @@ async fn sync_source_groups(
             name_index.insert(new_key, existing.clone());
             name_index.remove(&Key::from_php_string(&existing_name));
             if php::to_string(&category_name) != existing_name {
-                sqlx::query(
-                    "update \"source_groups\" set \"name\" = $1, \"updated_at\" = $2::timestamp where \"id\" = $3",
-                )
-                .bind(sql::cell(&category_name))
-                .bind(now())
-                .bind(existing.id)
-                .execute(pool)
+                update!(SourceGroup::query().filter(SourceGroup::id.eq(existing.id)) {
+                    name: sql::required(&category_name, "name")?,
+                    updated_at: Some(php_time::now(timezone)),
+                })
                 .await?;
             }
         }
@@ -1167,9 +1173,11 @@ async fn sync_source_groups(
         deferred.renames.push((kind.to_string(), renames.clone()));
     }
 
+    // `SourceGroup::upsert($rows, uniqueBy: ['name', 'playlist_id', 'type'], update: ['source_group_id'])`
     for chunk in groups.chunks(50) {
         let mut seen: HashSet<String> = HashSet::new();
-        let mut rows: Vec<Vec<Cell>> = Vec::new();
+        let mut rows = Vec::new();
+        let now = php_time::now(timezone);
         for group in chunk {
             let category_id = field(group, "category_id");
             if category_id.is_null() || conflicted.contains(&category_id) {
@@ -1180,32 +1188,23 @@ async fn sync_source_groups(
             if !loose_insert(&mut seen, unique) {
                 continue;
             }
-            let timestamp = now();
-            rows.push(vec![
-                sql::cell(&category_name),
-                sql::int(playlist_id),
-                sql::cell(&category_id),
-                sql::text(kind),
-                sql::text(timestamp.clone()),
-                sql::text(timestamp),
-            ]);
+            rows.push(row!(SourceGroup {
+                name: sql::required(&category_name, "name")?,
+                playlist_id: playlist_id,
+                source_group_id: sql::integer::<i64>(&category_id, "bigint")?,
+                kind: kind.to_string(),
+                created_at: Some(now),
+                updated_at: Some(now),
+            }));
         }
-        sql::upsert(
-            pool,
-            "source_groups",
-            &[
-                sql::column("name", "varchar"),
-                sql::column("playlist_id", "bigint"),
-                sql::column("source_group_id", "bigint"),
-                sql::column("type", "varchar"),
-                sql::column("created_at", "timestamp"),
-                sql::column("updated_at", "timestamp"),
-            ],
-            &rows,
-            &["name", "playlist_id", "type"],
-            &["source_group_id", "updated_at"],
-        )
-        .await?;
+        if !rows.is_empty() {
+            SourceGroup::upsert(
+                rows,
+                (SourceGroup::name, SourceGroup::playlist_id, SourceGroup::kind),
+                (SourceGroup::source_group_id, SourceGroup::updated_at),
+            )
+            .await?;
+        }
     }
 
     let new_names: Vec<Value> = loose_unique(groups.iter().map(|group| field(group, "category_name")))
@@ -1234,12 +1233,11 @@ async fn sync_source_groups(
 
 /// `syncSourceCategories()`
 async fn sync_source_categories(
-    pool: &PgPool,
     options: &Options,
     categories: &[Value],
     filter: &mut GroupFilter,
     deferred: &mut Deferred,
-    now: &impl Fn() -> String,
+    timezone: &TimeZone,
 ) -> Result<(), Failure> {
     let playlist_id = options.playlist_id;
     let field = |category: &Value, name: &str| category.get(name).cloned().unwrap_or(Value::Null);
@@ -1250,35 +1248,32 @@ async fn sync_source_categories(
             .cloned(),
         |category| field(category, "category_id"),
     );
-    let ids: Vec<Cell> = categories
+    let ids: Vec<i64> = categories
         .iter()
-        .map(|category| sql::cell(&field(category, "category_id")))
+        .map(|category| sql::integer(&field(category, "category_id"), "bigint"))
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .flatten()
         .collect();
 
-    sqlx::query(
-        "delete from \"source_categories\" where \"playlist_id\" = $1 and \"source_category_id\" <> all($2::text[]::bigint[])",
-    )
-    .bind(playlist_id)
-    .bind(&ids)
-    .execute(pool)
-    .await?;
+    SourceCategory::query()
+        .filter(SourceCategory::playlist_id.eq(playlist_id) & SourceCategory::source_category_id.is_not_in(ids))
+        .delete()
+        .await?;
 
-    let mut existing_names: HashMap<Key, Option<String>> = HashMap::new();
-    for row in
-        sqlx::query("select \"name\", \"source_category_id\" from \"source_categories\" where \"playlist_id\" = $1")
-            .bind(playlist_id)
-            .fetch_all(pool)
-            .await?
+    let mut existing_names: HashMap<Key, String> = HashMap::new();
+    for row in SourceCategory::query()
+        .filter(SourceCategory::playlist_id.eq(playlist_id))
+        .get()
+        .await?
     {
-        let id: Option<i64> = row.get("source_category_id");
-        let key = id.map_or(Key::Str(String::new()), Key::Int);
-        existing_names.insert(key, row.get("name"));
+        existing_names.insert(Key::Int(row.source_category_id), row.name);
     }
 
     let mut renames = Vec::new();
     for category in &categories {
         let key = Key::from_php_string(&php::to_string(&field(category, "category_id")));
-        if let Some(Some(old)) = existing_names.get(&key) {
+        if let Some(old) = existing_names.get(&key) {
             let name = field(category, "category_name");
             if !strictly_equal(Some(old), &name) {
                 renames.push((old.clone(), name));
@@ -1286,35 +1281,30 @@ async fn sync_source_categories(
         }
     }
 
+    // `SourceCategory::upsert($rows, uniqueBy: ['source_category_id', 'playlist_id'], update: ['name'])`
     for chunk in categories.chunks(50) {
-        let rows: Vec<Vec<Cell>> = chunk
-            .iter()
-            .map(|category| {
-                let timestamp = now();
-                vec![
-                    sql::cell(&field(category, "category_name")),
-                    sql::int(playlist_id),
-                    sql::cell(&field(category, "category_id")),
-                    sql::text(timestamp.clone()),
-                    sql::text(timestamp),
-                ]
-            })
-            .collect();
-        sql::upsert(
-            pool,
-            "source_categories",
-            &[
-                sql::column("name", "varchar"),
-                sql::column("playlist_id", "bigint"),
-                sql::column("source_category_id", "bigint"),
-                sql::column("created_at", "timestamp"),
-                sql::column("updated_at", "timestamp"),
-            ],
-            &rows,
-            &["source_category_id", "playlist_id"],
-            &["name", "updated_at"],
-        )
-        .await?;
+        let now = php_time::now(timezone);
+        let mut rows = Vec::new();
+        for category in chunk {
+            let Some(source_category_id) = sql::integer::<i64>(&field(category, "category_id"), "bigint")? else {
+                continue;
+            };
+            rows.push(row!(SourceCategory {
+                name: sql::required(&field(category, "category_name"), "name")?,
+                playlist_id: playlist_id,
+                source_category_id: source_category_id,
+                created_at: Some(now),
+                updated_at: Some(now),
+            }));
+        }
+        if !rows.is_empty() {
+            SourceCategory::upsert(
+                rows,
+                (SourceCategory::source_category_id, SourceCategory::playlist_id),
+                (SourceCategory::name, SourceCategory::updated_at),
+            )
+            .await?;
+        }
     }
 
     if !renames.is_empty() {
@@ -1329,11 +1319,10 @@ async fn sync_source_categories(
 
 /// The series category create or update.
 async fn upsert_category(
-    pool: &PgPool,
     options: &Options,
     category: &Value,
     positions: &HashMap<Key, i64>,
-    now: &str,
+    timezone: &TimeZone,
 ) -> Result<(), Failure> {
     let category_id = category.get("category_id").cloned().unwrap_or(Value::Null);
     let name = category
@@ -1341,81 +1330,101 @@ async fn upsert_category(
         .ok_or_else(|| "Undefined array key \"category_name\"".to_string())?;
     let sort_order = positions
         .get(&Key::from_php_string(&php::to_string(&category_id)))
-        .map(|order| order.to_string());
+        .map(|order| Decimal::from(*order));
+    let source_category_id: Option<i32> = sql::integer(&category_id, "integer")?;
+    let now = php_time::now(timezone);
 
-    let id_condition = if category_id.is_null() {
-        "\"source_category_id\" is null"
-    } else {
-        "\"source_category_id\" = $2::integer"
+    // `Category::where(['playlist_id' => …, 'source_category_id' => …])->first()`
+    let by_id = match source_category_id {
+        Some(id) => Category::source_category_id.eq(id),
+        None => Category::source_category_id.is_null(),
     };
-    let existing: Option<i64> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "select \"id\" from \"categories\" where (\"playlist_id\" = $1 and {id_condition}) limit 1"
-    )))
-    .bind(options.playlist_id)
-    .bind(sql::cell(&category_id))
-    .fetch_optional(pool)
-    .await?;
+    let existing = Category::query()
+        .filter(Category::playlist_id.eq(options.playlist_id) & by_id)
+        .first()
+        .await?;
 
-    match existing {
-        None => {
-            sqlx::query(
-                "insert into \"categories\" (\"playlist_id\", \"name\", \"name_internal\", \"source_category_id\", \"user_id\", \"import_batch_no\", \"sort_order\", \"updated_at\", \"created_at\") \
-                 values ($1, $2, $2, $3::integer, $4, $5, coalesce($6::numeric, 9999), $7::timestamp, $7::timestamp)",
-            )
-            .bind(options.playlist_id)
-            .bind(sql::cell(name))
-            .bind(sql::cell(&category_id))
-            .bind(options.user_id)
-            .bind(&options.batch_no)
-            .bind(sort_order)
-            .bind(now)
-            .execute(pool)
-            .await?;
+    let Some(mut existing) = existing else {
+        match sort_order {
+            Some(sort_order) => {
+                create!(Category {
+                    playlist_id: Some(options.playlist_id),
+                    name: sql::cell(name),
+                    name_internal: sql::cell(name),
+                    source_category_id: source_category_id,
+                    user_id: Some(options.user_id),
+                    import_batch_no: Some(options.batch_no.clone()),
+                    sort_order: sort_order,
+                    updated_at: Some(now),
+                    created_at: Some(now),
+                })
+                .await?;
+            }
+            None => {
+                create!(Category {
+                    playlist_id: Some(options.playlist_id),
+                    name: sql::cell(name),
+                    name_internal: sql::cell(name),
+                    source_category_id: source_category_id,
+                    user_id: Some(options.user_id),
+                    import_batch_no: Some(options.batch_no.clone()),
+                    updated_at: Some(now),
+                    created_at: Some(now),
+                })
+                .await?;
+            }
         }
-        Some(id) => {
-            sqlx::query(
-                "update \"categories\" set \"name_internal\" = $2, \"import_batch_no\" = $3, \
-                 \"sort_order\" = coalesce($4::numeric, \"sort_order\"), \"updated_at\" = $5::timestamp where \"id\" = $1",
-            )
-            .bind(id)
-            .bind(sql::cell(name))
-            .bind(&options.batch_no)
-            .bind(sort_order)
-            .bind(now)
-            .execute(pool)
-            .await?;
-        }
-    }
+        return Ok(());
+    };
+
+    let sort_order = sort_order.unwrap_or_else(|| existing.sort_order.clone());
+    existing
+        .update()
+        .name_internal(sql::cell(name))
+        .import_batch_no(Some(options.batch_no.clone()))
+        .sort_order(sort_order)
+        .updated_at(Some(now))
+        .await?;
     Ok(())
 }
 
 /// `clearPreviousNewFlags()`
 pub(super) async fn clear_previous_new_flags(
-    pool: &PgPool,
     playlist_id: i64,
     batch_no: &str,
-    now: &str,
-) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "update \"groups\" set \"new\" = false, \"updated_at\" = $3::timestamp where \"groups\".\"playlist_id\" = $1 \
-         and \"groups\".\"playlist_id\" is not null and \"new\" = true and (\"import_batch_no\" is null or \"import_batch_no\" != $2) \
-         and \"groups\".\"deleted_at\" is null",
-    )
-    .bind(playlist_id)
-    .bind(batch_no)
-    .bind(now)
-    .execute(pool)
+    timezone: &TimeZone,
+) -> laravel::Result<()> {
+    use crate::models::{Channel, Group, Series};
+    use laravel::model::update;
+    let now = crate::php_time::now(timezone);
+    update!(Group::query().filter(
+        Group::playlist_id.eq(playlist_id)
+            & Group::playlist_id.is_not_null()
+            & Group::new.eq(true)
+            & (Group::import_batch_no.is_null() | Group::import_batch_no.ne(batch_no))
+            & Group::deleted_at.is_null()
+    ) {
+        new: false,
+        updated_at: Some(now),
+    })
     .await?;
-    for table in ["channels", "series"] {
-        sqlx::query(sqlx::AssertSqlSafe(format!(
-            "update \"{table}\" set \"new\" = false, \"updated_at\" = $2::timestamp where \"{table}\".\"playlist_id\" = $1 \
-             and \"{table}\".\"playlist_id\" is not null and \"new\" = true"
-        )))
-        .bind(playlist_id)
-        .bind(now)
-        .execute(pool)
-        .await?;
-    }
+    update!(Channel::query().filter(
+        Channel::playlist_id.eq(playlist_id)
+            & Channel::playlist_id.is_not_null()
+            & Channel::new.eq(true)
+            & Channel::is_aio_failover_clone.eq(false)
+    ) {
+        new: Some(false),
+        updated_at: Some(now),
+    })
+    .await?;
+    update!(Series::query().filter(
+        Series::playlist_id.eq(playlist_id) & Series::playlist_id.is_not_null() & Series::new.eq(true)
+    ) {
+        new: Some(false),
+        updated_at: Some(now),
+    })
+    .await?;
     Ok(())
 }
 

@@ -7,6 +7,12 @@ use serde_json::Value;
 pub struct Playlist {
     pub id: i64,
     pub user_id: Option<i64>,
+    pub name: String,
     pub auto_merge_config: Option<Value>,
+    pub progress: f64,
+    pub vod_progress: f64,
+    pub series_progress: f64,
+    pub preserve_vod_metadata: bool,
+    pub processing: Option<Value>,
     pub updated_at: Option<Timestamp>,
 }

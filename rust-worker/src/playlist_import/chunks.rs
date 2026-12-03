@@ -4,13 +4,17 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use laravel::db::sqlx::{self, PgPool, Row};
+use laravel::db::sqlx::PgPool;
+use laravel::db::{self, col};
+use laravel::model::update;
+use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 
 use super::sql::{self, Cell, Column, column};
 use super::xtream::{loose_insert, wall_clock};
 use super::{ChannelRow, Format, Kind, StagedChunk, staging};
+use crate::models::{Channel, Group, Playlist};
 use crate::{php_time, sync_reset};
 
 /// The shared columns of every staged row, as `$channelFields` sets them.
@@ -144,20 +148,17 @@ const VOD_UPDATES: [&str; 19] = [
 pub async fn import(options: &Options) -> laravel::Result<Finished> {
     let pool = sql::pool().await?;
     let timezone = php_time::timezone(options.timezone.as_deref());
-    let preserve_vod_metadata: bool =
-        sqlx::query_scalar("select coalesce(\"preserve_vod_metadata\", false) from \"playlists\" where \"id\" = $1")
-            .bind(options.playlist_id)
-            .fetch_optional(&pool)
-            .await?
-            .unwrap_or(false);
+    let preserve_vod_metadata = Playlist::find(options.playlist_id)
+        .await?
+        .is_some_and(|playlist| playlist.preserve_vod_metadata);
 
     let mut channels = 0;
     let mut index_in_kind = [0_usize; 2];
     for chunk in staging::read(&options.stage_file)? {
         let chunk = chunk?;
-        let (slot, total, progress_column) = match chunk.kind {
-            Kind::Live => (0, options.live_chunks, "progress"),
-            Kind::Vod => (1, options.vod_chunks, "vod_progress"),
+        let (slot, total) = match chunk.kind {
+            Kind::Live => (0, options.live_chunks),
+            Kind::Vod => (1, options.vod_chunks),
         };
         let index = index_in_kind[slot];
         index_in_kind[slot] += 1;
@@ -174,15 +175,7 @@ pub async fn import(options: &Options) -> laravel::Result<Finished> {
             return Ok(Finished::Reset);
         }
         if (index % 100).is_multiple_of(10) {
-            sqlx::query(sqlx::AssertSqlSafe(format!(
-                "update \"playlists\" set \"{progress_column}\" = least(99, \"{progress_column}\" + $1), \
-                 \"updated_at\" = $2::timestamp where \"id\" = $3"
-            )))
-            .bind(10.0 / total.max(1) as f64 * 100.0)
-            .bind(now(&timezone))
-            .bind(options.playlist_id)
-            .execute(&pool)
-            .await?;
+            advance_progress(options, slot == 1, total, &timezone).await?;
         }
 
         channels += import_chunk(&pool, options, chunk, preserve_vod_metadata, &timezone).await?;
@@ -196,6 +189,30 @@ fn now(timezone: &TimeZone) -> String {
     wall_clock(laravel::time::Timestamp::now(), timezone)
 }
 
+/// `$playlist->update(['progress' => min(99, $playlist->progress + ($chunkSize / $totalJobsCount) * 100)])`
+async fn advance_progress(options: &Options, vod: bool, total: usize, timezone: &TimeZone) -> laravel::Result<()> {
+    let Some(playlist) = Playlist::find(options.playlist_id).await? else {
+        return Ok(());
+    };
+    let step = 10.0 / total.max(1) as f64 * 100.0;
+    let now = php_time::now(timezone);
+    let query = Playlist::query().filter(Playlist::id.eq(playlist.id));
+    if vod {
+        update!(query {
+            vod_progress: (playlist.vod_progress + step).min(99.0),
+            updated_at: Some(now)
+        })
+        .await?;
+    } else {
+        update!(query {
+            progress: (playlist.progress + step).min(99.0),
+            updated_at: Some(now)
+        })
+        .await?;
+    }
+    Ok(())
+}
+
 async fn import_chunk(
     pool: &PgPool,
     options: &Options,
@@ -203,13 +220,12 @@ async fn import_chunk(
     preserve_vod_metadata: bool,
     timezone: &TimeZone,
 ) -> laravel::Result<usize> {
-    let profile_id: Option<i64> = sqlx::query_scalar(
-        "select \"stream_profile_id\" from \"groups\" where \"groups\".\"id\" = $1 and \"groups\".\"deleted_at\" is null limit 1",
-    )
-    .bind(chunk.group_id)
-    .fetch_optional(pool)
-    .await?
-    .flatten();
+    // `Group::query()->whereKey($groupId)->value('stream_profile_id')`
+    let profile_id = Group::query()
+        .filter(Group::id.eq(chunk.group_id) & Group::deleted_at.is_null())
+        .first()
+        .await?
+        .and_then(|group| group.stream_profile_id);
 
     // Rows without a name are skipped; duplicate stream ids keep their first row
     let mut seen = HashSet::new();
@@ -224,7 +240,7 @@ async fn import_chunk(
         })
         .collect();
 
-    let rows = apply_provider_group_moves(pool, options, &chunk, rows, timezone).await?;
+    let rows = apply_provider_group_moves(options, &chunk, rows, timezone).await?;
     let is_vod = chunk.kind == Kind::Vod;
     let format = chunk.format;
     let mut columns: Vec<Column> = ROW_COLUMNS
@@ -332,9 +348,23 @@ async fn import_chunk(
     Ok(rows.len())
 }
 
+/// A channel `applyProviderGroupMoves()` reads, with its (possibly soft-deleted) group.
+#[derive(db::FromRow)]
+struct ExistingChannel {
+    id: i64,
+    source_id: Option<String>,
+    group_id: Option<i64>,
+    group_internal: Option<String>,
+    import_batch_no: Option<String>,
+    current_group_id: Option<i64>,
+    group_deleted_at: Option<Timestamp>,
+    group_custom: Option<bool>,
+    group_name_internal: Option<String>,
+    group_type: Option<String>,
+}
+
 /// `ProcessM3uImport::applyProviderGroupMoves()`
 async fn apply_provider_group_moves(
-    pool: &PgPool,
     options: &Options,
     chunk: &StagedChunk,
     rows: Vec<ChannelRow>,
@@ -350,25 +380,36 @@ async fn apply_provider_group_moves(
     }
     let is_vod = chunk.kind == Kind::Vod;
 
-    let existing = sqlx::query(
-        "select \"channels\".\"id\", \"channels\".\"source_id\", \"channels\".\"group_id\", \"channels\".\"group_internal\", \
-         \"channels\".\"import_batch_no\", \"groups\".\"id\" as \"current_group_id\", \"groups\".\"deleted_at\" is not null as \"group_deleted\", \
-         \"groups\".\"custom\" as \"group_custom\", \"groups\".\"name_internal\" as \"group_name_internal\", \"groups\".\"type\" as \"group_type\" \
-         from \"channels\" left join \"groups\" on \"groups\".\"id\" = \"channels\".\"group_id\" \
-         where \"channels\".\"playlist_id\" = $1 and \"channels\".\"is_custom\" = false and \"channels\".\"is_vod\" = $2 \
-         and \"channels\".\"source_id\" = any($3)",
-    )
-    .bind(options.playlist_id)
-    .bind(is_vod)
-    .bind(&source_ids)
-    .fetch_all(pool)
-    .await?;
+    // `Channel::query()->leftJoin('groups', …)->get([...])`, with the model's failover-clone scope
+    let existing: Vec<ExistingChannel> = db::table("channels")
+        .left_join("groups", col("groups.id").eq(col("channels.group_id")))
+        .filter(
+            col("channels.playlist_id").eq(options.playlist_id)
+                & col("channels.is_custom").eq(false)
+                & col("channels.is_vod").eq(is_vod)
+                & col("channels.source_id").is_in(source_ids)
+                & col("channels.is_aio_failover_clone").eq(false),
+        )
+        .select([
+            "channels.id",
+            "channels.source_id",
+            "channels.group_id",
+            "channels.group_internal",
+            "channels.import_batch_no",
+            "groups.id as current_group_id",
+            "groups.deleted_at as group_deleted_at",
+            "groups.custom as group_custom",
+            "groups.name_internal as group_name_internal",
+            "groups.type as group_type",
+        ])
+        .get()
+        .await?;
 
     // A stream an earlier category already imported this run keeps that category
     let imported_this_run: HashSet<String> = existing
         .iter()
-        .filter(|row| row.get::<Option<String>, _>("import_batch_no").as_deref() == Some(options.batch_no.as_str()))
-        .filter_map(|row| row.get::<Option<String>, _>("source_id"))
+        .filter(|row| row.import_batch_no.as_deref() == Some(options.batch_no.as_str()))
+        .filter_map(|row| row.source_id.clone())
         .collect();
     let rows: Vec<ChannelRow> = if imported_this_run.is_empty() {
         rows
@@ -391,34 +432,23 @@ async fn apply_provider_group_moves(
     let moved: Vec<i64> = existing
         .iter()
         .filter(|row| {
-            let import_batch_no: Option<String> = row.get("import_batch_no");
-            let group_id: Option<i64> = row.get("group_id");
-            let current_group_id: Option<i64> = row.get("current_group_id");
-            let group_deleted: Option<bool> = row.get("group_deleted");
-            let group_custom: bool = row.get::<Option<bool>, _>("group_custom").unwrap_or(false);
-            let group_name_internal: Option<String> = row.get("group_name_internal");
-            let group_internal: Option<String> = row.get("group_internal");
-            let group_type: Option<String> = row.get("group_type");
-
-            import_batch_no.as_deref() != Some(options.batch_no.as_str())
-                && group_id != Some(chunk.group_id)
-                && (current_group_id.is_none()
-                    || group_deleted == Some(true)
-                    || (!group_custom && group_name_internal == group_internal)
-                    || (!group_custom && group_type.as_deref() == Some(other_type)))
+            let group_custom = row.group_custom.unwrap_or(false);
+            row.import_batch_no.as_deref() != Some(options.batch_no.as_str())
+                && row.group_id != Some(chunk.group_id)
+                && (row.current_group_id.is_none()
+                    || row.group_deleted_at.is_some()
+                    || (!group_custom && row.group_name_internal == row.group_internal)
+                    || (!group_custom && row.group_type.as_deref() == Some(other_type)))
         })
-        .map(|row| row.get("id"))
+        .map(|row| row.id)
         .collect();
 
     if !moved.is_empty() {
-        sqlx::query(
-            "update \"channels\" set \"group_id\" = $1, \"group\" = $2, \"updated_at\" = $3::timestamp where \"id\" = any($4)",
-        )
-        .bind(chunk.group_id)
-        .bind(&chunk.group_name)
-        .bind(now(timezone))
-        .bind(&moved)
-        .execute(pool)
+        update!(Channel::query().filter(Channel::id.is_in(moved)) {
+            group_id: Some(chunk.group_id),
+            group: Some(chunk.group_name.clone()),
+            updated_at: Some(php_time::now(timezone)),
+        })
         .await?;
     }
 

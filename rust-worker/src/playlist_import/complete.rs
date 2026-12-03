@@ -5,15 +5,17 @@
 
 use std::collections::HashMap;
 
-use laravel::db::sqlx::{self, PgPool, Row};
+use laravel::db::sqlx::AssertSqlSafe;
+use laravel::db::{self, Builder, Condition, Json, col};
+use laravel::model::{create, row, update};
 use laravel::time::ToSpan;
 use laravel::time::civil::DateTime;
 use laravel::time::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use super::sql::{self, Cell, column};
-use super::xtream::wall_clock;
+use super::sql;
+use crate::models::{Category, Channel, Group, Playlist, PlaylistSyncStatus, PlaylistSyncStatusLog, Series};
 use crate::php;
 use crate::php_time;
 
@@ -77,44 +79,43 @@ pub enum Outcome {
     },
 }
 
-/// The query of each added/removed set, as SQL conditions.
+/// The added/removed sets as the PHP job's Eloquent queries.
 struct Sets {
-    removed_groups: String,
-    new_groups: String,
-    removed_channels: String,
-    new_channels: String,
+    removed_groups: Builder<Group>,
+    new_groups: Builder<Group>,
+    removed_channels: Builder<Channel>,
+    new_channels: Builder<Channel>,
     series: Option<SeriesSets>,
 }
 
 struct SeriesSets {
-    new_categories: String,
-    removed_categories: String,
-    new_series: String,
-    removed_series: String,
-    threshold_removed_series: String,
+    new_categories: Builder<Category>,
+    removed_categories: Builder<Category>,
+    new_series: Builder<Series>,
+    removed_series: Builder<Series>,
+    threshold_removed_series: Builder<Series>,
 }
 
 pub async fn complete(options: &Options) -> laravel::Result<Outcome> {
-    let pool = sql::pool().await?;
     let timezone = php_time::timezone(options.timezone.as_deref());
     let now = laravel::time::Timestamp::now();
     let completed_in = (now.as_millisecond() as f64 / 1000.0 - options.started_at).max(0.0);
     let completed_in = (completed_in * 1_000_000.0).round() / 1_000_000.0;
 
-    let sets = build_sets(&pool, options, &timezone).await?;
+    let sets = build_sets(options, &timezone).await?;
 
     let mut sync_stats = None;
     if !options.is_new {
-        let removed_group_count = count(&pool, "groups", &sets.removed_groups).await?;
-        let new_group_count = count(&pool, "groups", &sets.new_groups).await?;
-        let removed_channel_count = count(&pool, "channels", &sets.removed_channels).await?;
-        let new_channel_count = count(&pool, "channels", &sets.new_channels).await?;
+        let removed_group_count = sets.removed_groups.count().await? as i64;
+        let new_group_count = sets.new_groups.count().await? as i64;
+        let removed_channel_count = sets.removed_channels.count().await? as i64;
+        let new_channel_count = sets.new_channels.count().await? as i64;
         let (mut removed_series, mut new_series, mut removed_categories, mut new_categories) = (0, 0, 0, 0);
         if let Some(series) = &sets.series {
-            removed_series = count(&pool, "series", &series.removed_series).await?;
-            new_series = count(&pool, "series", &series.new_series).await?;
-            removed_categories = count(&pool, "categories", &series.removed_categories).await?;
-            new_categories = count(&pool, "categories", &series.new_categories).await?;
+            removed_series = series.removed_series.count().await?;
+            new_series = series.new_series.count().await?;
+            removed_categories = series.removed_categories.count().await?;
+            new_categories = series.new_categories.count().await?;
         }
 
         let stats = json!({
@@ -134,12 +135,11 @@ pub async fn complete(options: &Options) -> laravel::Result<Outcome> {
         if options.invalidate.enabled {
             let mut reason = None;
             if removed_channel_count > 0 {
-                let current = count(
-                    &pool,
-                    "channels",
-                    &format!("\"channels\".\"playlist_id\" = {} and \"channels\".\"playlist_id\" is not null and \"is_custom\" = false", options.playlist_id),
-                )
-                .await?;
+                // `$playlist->channels()->where('is_custom', false)->count()`
+                let current = playlist_channels(options.playlist_id)
+                    .filter(Channel::is_custom.eq(false))
+                    .count()
+                    .await? as i64;
                 let new_count = current + new_channel_count - removed_channel_count;
                 if new_count < current - options.invalidate.threshold {
                     reason = Some(format!(
@@ -157,7 +157,7 @@ pub async fn complete(options: &Options) -> laravel::Result<Outcome> {
             if reason.is_none()
                 && let Some(series) = &sets.series
             {
-                let threshold_removed = count(&pool, "series", &series.threshold_removed_series).await?;
+                let threshold_removed = series.threshold_removed_series.count().await? as i64;
                 if threshold_removed > options.invalidate.series_threshold {
                     reason = Some(format!(
                         "{threshold_removed} series would have been removed, which exceeds the threshold of {}.",
@@ -172,9 +172,9 @@ pub async fn complete(options: &Options) -> laravel::Result<Outcome> {
                     let mut stats = stats.clone();
                     stats["message"] = json!(message);
                     stats["status"] = json!("canceled");
-                    write_sync_status(&pool, options, &stats, &sets, &timezone).await?;
+                    write_sync_status(options, &stats, &sets, &timezone).await?;
                 }
-                cancel_new_content(&pool, &sets, &timezone).await?;
+                cancel_new_content(&sets, &timezone).await?;
                 return Ok(Outcome::Canceled {
                     completed_in,
                     reason,
@@ -189,72 +189,65 @@ pub async fn complete(options: &Options) -> laravel::Result<Outcome> {
         && !options.sync_logs_disabled
     {
         stats["status"] = json!("success");
-        write_sync_status(&pool, options, &stats, &sets, &timezone).await?;
+        write_sync_status(options, &stats, &sets, &timezone).await?;
     }
 
-    // Clear out removed groups (soft-deleted) and channels, then orphans and old trash
-    let timestamp = wall_clock(laravel::time::Timestamp::now(), &timezone);
-    sqlx::query(sqlx::AssertSqlSafe(format!(
-        "update \"groups\" set \"deleted_at\" = $1::timestamp, \"updated_at\" = $1::timestamp where {}",
-        sets.removed_groups
-    )))
-    .bind(&timestamp)
-    .execute(&pool)
+    // Clear out removed groups (`$removedGroups->delete()` soft-deletes) and channels
+    let timestamp = php_time::now(&timezone);
+    update!(sets.removed_groups.clone() {
+        deleted_at: Some(timestamp),
+        updated_at: Some(timestamp),
+    })
     .await?;
-    sqlx::query(sqlx::AssertSqlSafe(format!(
-        "delete from \"channels\" where {}",
-        sets.removed_channels
-    )))
-    .execute(&pool)
-    .await?;
-    sqlx::query(
-        "delete from \"channels\" where \"playlist_id\" = $1 and \"is_custom\" = false and \"group_id\" is null",
-    )
-    .bind(options.playlist_id)
-    .execute(&pool)
-    .await?;
-    // `now()->subDays(30)`: calendar days in the app timezone
+    sets.removed_channels.delete().await?;
+    // Orphaned channels: non-custom channels without a group
+    Channel::query()
+        .filter(
+            Channel::playlist_id.eq(options.playlist_id)
+                & Channel::is_custom.eq(false)
+                & Channel::group_id.is_null()
+                & Channel::is_aio_failover_clone.eq(false),
+        )
+        .delete()
+        .await?;
+    // `Group::onlyTrashed()->where('deleted_at', '<', now()->subDays(30))->forceDelete()`:
+    // calendar days in the app timezone
     let thirty_days_ago = now
         .to_zoned_datetime(timezone.clone())
         .checked_sub(30.days())
-        .map(|zoned| wall_clock(zoned.timestamp(), &timezone))
-        .unwrap_or_else(|_| timestamp.clone());
-    sqlx::query(
-        "delete from \"groups\" where \"playlist_id\" = $1 and \"deleted_at\" < $2::timestamp and \"groups\".\"deleted_at\" is not null",
-    )
-    .bind(options.playlist_id)
-    .bind(thirty_days_ago)
-    .execute(&pool)
-    .await?;
+        .map(|zoned| php_time::wall_clock(zoned.timestamp(), &timezone))
+        .unwrap_or(timestamp);
+    Group::query()
+        .filter(
+            Group::playlist_id.eq(options.playlist_id)
+                & Group::deleted_at.lt(thirty_days_ago)
+                & Group::deleted_at.is_not_null(),
+        )
+        .delete()
+        .await?;
 
     // seriesCleanup(): only when series import ran this sync
     let mut removed_category_ids = Vec::new();
     if options.running_series_import {
-        sqlx::query(sqlx::AssertSqlSafe(format!(
-            "delete from \"series\" where \"series\".\"playlist_id\" = {} and \"series\".\"playlist_id\" is not null and {}",
-            options.playlist_id,
-            no_longer_listed(&options.batch_no)
-        )))
-        .execute(&pool)
-        .await?;
+        playlist_series(options.playlist_id)
+            .filter(no_longer_listed(&options.batch_no))
+            .delete()
+            .await?;
 
-        let stale: Vec<i64> = sqlx::query_scalar(
-            "select \"id\" from \"categories\" where \"categories\".\"playlist_id\" = $1 and \"categories\".\"playlist_id\" is not null \
-             and \"import_batch_no\" != $2",
-        )
-        .bind(options.playlist_id)
-        .bind(&options.batch_no)
-        .fetch_all(&pool)
-        .await?;
+        let stale: Vec<i64> = Category::query()
+            .filter(
+                Category::playlist_id.eq(options.playlist_id)
+                    & Category::playlist_id.is_not_null()
+                    & Category::import_batch_no.ne(options.batch_no.as_str()),
+            )
+            .pluck(Category::id)
+            .await?;
         for category_id in stale {
-            sqlx::query("delete from \"series\" where \"series\".\"category_id\" = $1 and \"series\".\"category_id\" is not null")
-                .bind(category_id)
-                .execute(&pool)
+            Series::query()
+                .filter(Series::category_id.eq(category_id) & Series::category_id.is_not_null())
+                .delete()
                 .await?;
-            sqlx::query("delete from \"categories\" where \"id\" = $1")
-                .bind(category_id)
-                .execute(&pool)
-                .await?;
+            Category::query().filter(Category::id.eq(category_id)).delete().await?;
             removed_category_ids.push(category_id);
         }
     } else {
@@ -270,97 +263,109 @@ pub async fn complete(options: &Options) -> laravel::Result<Outcome> {
     })
 }
 
-/// A string as a SQL literal (the batch numbers are uuids, but quote them properly anyway).
-fn literal(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "''"))
-}
-
-/// `Series::noLongerListed()`
-fn no_longer_listed(batch_no: &str) -> String {
-    format!(
-        "\"source_series_id\" is not null and \"source_category_id\" is not null and \"import_batch_no\" != {} and \"import_batch_no\" != 'dvr'",
-        literal(batch_no)
+/// `$playlist->channels()`, with the model's failover-clone scope.
+fn playlist_channels(playlist_id: i64) -> Builder<Channel> {
+    Channel::query().filter(
+        Channel::playlist_id.eq(playlist_id)
+            & Channel::playlist_id.is_not_null()
+            & Channel::is_aio_failover_clone.eq(false),
     )
 }
 
-async fn build_sets(pool: &PgPool, options: &Options, timezone: &TimeZone) -> Result<Sets, sqlx::Error> {
-    let playlist = options.playlist_id;
-    let batch = literal(&options.batch_no);
-    let playlist_channels =
-        format!("\"channels\".\"playlist_id\" = {playlist} and \"channels\".\"playlist_id\" is not null");
+/// `$playlist->series()`
+fn playlist_series(playlist_id: i64) -> Builder<Series> {
+    Series::query().filter(Series::playlist_id.eq(playlist_id) & Series::playlist_id.is_not_null())
+}
 
-    let mut removed_groups = format!(
-        "\"custom\" = false and \"playlist_id\" = {playlist} and (\"import_batch_no\" is null or \"import_batch_no\" != {batch}) \
-         and \"groups\".\"deleted_at\" is null"
+/// `Series::noLongerListed()`
+fn no_longer_listed(batch_no: &str) -> Condition {
+    Series::source_series_id.is_not_null()
+        & Series::source_category_id.is_not_null()
+        & Series::import_batch_no.ne(batch_no)
+        & Series::import_batch_no.ne("dvr")
+}
+
+async fn build_sets(options: &Options, timezone: &TimeZone) -> laravel::Result<Sets> {
+    let playlist = options.playlist_id;
+    let batch = options.batch_no.as_str();
+
+    // `Group::where('custom', false)->...` (soft deletes excluded)
+    let mut removed_groups = Group::query().filter(
+        Group::custom.eq(false)
+            & Group::playlist_id.eq(playlist)
+            & (Group::import_batch_no.is_null() | Group::import_batch_no.ne(batch))
+            & Group::deleted_at.is_null(),
     );
-    let mut removed_channels =
-        format!("(\"playlist_id\" = {playlist} and \"is_custom\" = false and \"import_batch_no\" != {batch})");
+    let mut removed_channels = Channel::query().filter(
+        Channel::playlist_id.eq(playlist)
+            & Channel::is_custom.eq(false)
+            & Channel::import_batch_no.ne(batch)
+            & Channel::is_aio_failover_clone.eq(false),
+    );
 
     // A run that imported VOD (or live) but landed none of it likely hit a provider blip:
     // keep what's there instead of removing it all
-    for (running, is_vod, group_type, keep) in [
-        (options.running_vod_import, true, "vod", "\"is_vod\" = false"),
-        (options.running_live_import, false, "live", "\"is_vod\" = true"),
+    for (running, is_vod, group_type) in [
+        (options.running_vod_import, true, "vod"),
+        (options.running_live_import, false, "live"),
     ] {
         if !running {
             continue;
         }
-        let in_batch = exists(
-            pool,
-            "channels",
-            &format!("{playlist_channels} and \"is_custom\" = false and \"is_vod\" = {is_vod} and \"import_batch_no\" = {batch}"),
-        )
-        .await?;
-        if !in_batch
-            && exists(
-                pool,
-                "channels",
-                &format!("{playlist_channels} and \"is_custom\" = false and \"is_vod\" = {is_vod}"),
-            )
-            .await?
-        {
+        let of_kind = playlist_channels(playlist).filter(Channel::is_custom.eq(false) & Channel::is_vod.eq(is_vod));
+        let in_batch = of_kind
+            .clone()
+            .filter(Channel::import_batch_no.eq(batch))
+            .exists()
+            .await?;
+        if !in_batch && of_kind.exists().await? {
             tracing::warn!(
                 playlist_id = playlist,
                 "No {group_type} channels found in batch {}, excluding {group_type} from removal to prevent accidental mass deletion.",
                 options.batch_no
             );
-            removed_groups.push_str(&format!(" and \"type\" != '{group_type}'"));
-            removed_channels.push_str(&format!(" and {keep}"));
+            removed_groups = removed_groups.filter(Group::kind.ne(group_type));
+            removed_channels = removed_channels.filter(Channel::is_vod.eq(!is_vod));
         }
     }
 
-    let new_groups = format!(
-        "\"groups\".\"playlist_id\" = {playlist} and \"groups\".\"playlist_id\" is not null and (\"import_batch_no\" = {batch} and \"new\" = true) \
-         and \"groups\".\"deleted_at\" is null"
+    let new_groups = Group::query().filter(
+        Group::playlist_id.eq(playlist)
+            & Group::playlist_id.is_not_null()
+            & Group::import_batch_no.eq(batch)
+            & Group::new.eq(true)
+            & Group::deleted_at.is_null(),
     );
-    let new_channels = format!("{playlist_channels} and (\"import_batch_no\" = {batch} and \"new\" = true)");
+    let new_channels = playlist_channels(playlist).filter(Channel::import_batch_no.eq(batch) & Channel::new.eq(true));
 
     let series = options.running_series_import.then(|| {
         // Categories and series have no "new" flag: added ones were created since the sync began
         let started = laravel::time::Timestamp::from_second(options.started_at.floor() as i64)
-            .map(|start| literal(&wall_clock(start, timezone)))
-            .unwrap_or_else(|_| "'1970-01-01 00:00:00'".into());
-        let in_removed_category = format!(
-            "exists (select * from \"categories\" where \"series\".\"category_id\" = \"categories\".\"id\" \
-             and \"playlist_id\" = {playlist} and \"import_batch_no\" != {batch})"
-        );
+            .map(|start| php_time::wall_clock(start, timezone))
+            .unwrap_or(laravel::time::Timestamp::UNIX_EPOCH);
+        // `whereHas('category', ...)`
+        let in_removed_category = || {
+            db::exists(Category::query().filter(
+                col("series.category_id").eq(col("categories.id"))
+                    & Category::playlist_id.eq(playlist)
+                    & Category::import_batch_no.ne(batch),
+            ))
+        };
         let threshold = match &options.previous_series_batch_no {
-            Some(previous) => format!(
-                "({in_removed_category} or ({} and \"import_batch_no\" = {}))",
-                no_longer_listed(&options.batch_no),
-                literal(previous)
-            ),
-            None => format!("({in_removed_category})"),
+            Some(previous) => {
+                in_removed_category() | (no_longer_listed(batch) & Series::import_batch_no.eq(previous.as_str()))
+            }
+            None => in_removed_category(),
         };
         SeriesSets {
-            new_categories: format!("\"playlist_id\" = {playlist} and \"created_at\" >= {started}"),
-            removed_categories: format!("\"playlist_id\" = {playlist} and \"import_batch_no\" != {batch}"),
-            new_series: format!("\"playlist_id\" = {playlist} and \"created_at\" >= {started}"),
-            removed_series: format!(
-                "\"playlist_id\" = {playlist} and ({in_removed_category} or ({}))",
-                no_longer_listed(&options.batch_no)
-            ),
-            threshold_removed_series: format!("\"playlist_id\" = {playlist} and {threshold}"),
+            new_categories: Category::query()
+                .filter(Category::playlist_id.eq(playlist) & Category::created_at.ge(started)),
+            removed_categories: Category::query()
+                .filter(Category::playlist_id.eq(playlist) & Category::import_batch_no.ne(batch)),
+            new_series: Series::query().filter(Series::playlist_id.eq(playlist) & Series::created_at.ge(started)),
+            removed_series: Series::query()
+                .filter(Series::playlist_id.eq(playlist) & (in_removed_category() | no_longer_listed(batch))),
+            threshold_removed_series: Series::query().filter(Series::playlist_id.eq(playlist) & threshold),
         }
     });
 
@@ -373,95 +378,103 @@ async fn build_sets(pool: &PgPool, options: &Options, timezone: &TimeZone) -> Re
     })
 }
 
-async fn count(pool: &PgPool, table: &str, condition: &str) -> Result<i64, sqlx::Error> {
-    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "select count(*) from \"{table}\" where {condition}"
-    )))
-    .fetch_one(pool)
-    .await
-}
-
-async fn exists(pool: &PgPool, table: &str, condition: &str) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "select exists(select * from \"{table}\" where {condition})"
-    )))
-    .fetch_one(pool)
-    .await
-}
-
 /// `cancelImport()`'s cleanup: this run's new channels, and the groups it created or restored
 /// that no channel was moved into (soft-deleted again).
-async fn cancel_new_content(pool: &PgPool, sets: &Sets, timezone: &TimeZone) -> Result<(), sqlx::Error> {
-    sqlx::query(sqlx::AssertSqlSafe(format!(
-        "delete from \"channels\" where {}",
-        sets.new_channels
-    )))
-    .execute(pool)
-    .await?;
-    let timestamp = wall_clock(laravel::time::Timestamp::now(), timezone);
-    sqlx::query(sqlx::AssertSqlSafe(format!(
-        "update \"groups\" set \"deleted_at\" = $1::timestamp, \"updated_at\" = $1::timestamp where {} \
-         and not exists (select * from \"channels\" where \"groups\".\"id\" = \"channels\".\"group_id\")",
-        sets.new_groups
-    )))
-    .bind(timestamp)
-    .execute(pool)
+async fn cancel_new_content(sets: &Sets, timezone: &TimeZone) -> laravel::Result<()> {
+    sets.new_channels.delete().await?;
+    let timestamp = php_time::now(timezone);
+    // `whereDoesntHave('channels')`
+    let channels = Channel::query()
+        .filter(col("groups.id").eq(col("channels.group_id")) & Channel::is_aio_failover_clone.eq(false));
+    update!(sets.new_groups.clone().filter(!db::exists(channels)) {
+        deleted_at: Some(timestamp),
+        updated_at: Some(timestamp),
+    })
     .await?;
     Ok(())
 }
 
+/// The rows of a set for the sync log, as `toJson()` serializes them: the set's query (limited
+/// as PHP's `->limit()`) as a subquery, so the serializer sees every column.
+fn log_rows<M>(query: &Builder<M>, table: &str, limit: i64) -> db::Builder {
+    db::table(db::sub(query.clone().limit(limit.max(0) as u64), table))
+}
+
 /// `PlaylistSyncStatus::create()` and `createSyncLogEntries()`.
-async fn write_sync_status(
-    pool: &PgPool,
-    options: &Options,
-    stats: &Value,
-    sets: &Sets,
-    timezone: &TimeZone,
-) -> laravel::Result<()> {
-    let now = wall_clock(laravel::time::Timestamp::now(), timezone);
-    let name: Option<String> = sqlx::query_scalar("select \"name\" from \"playlists\" where \"id\" = $1")
-        .bind(options.playlist_id)
-        .fetch_one(pool)
-        .await?;
-    let sync_id: i64 = sqlx::query_scalar(
-        "insert into \"playlist_sync_statuses\" (\"name\", \"user_id\", \"playlist_id\", \"sync_stats\", \"updated_at\", \"created_at\") \
-         values ($1, $2, $3, $4::jsonb, $5::timestamp, $5::timestamp) returning \"id\"",
-    )
-    .bind(name)
-    .bind(options.user_id)
-    .bind(options.playlist_id)
-    .bind(stats.to_string())
-    .bind(&now)
-    .fetch_one(pool)
+async fn write_sync_status(options: &Options, stats: &Value, sets: &Sets, timezone: &TimeZone) -> laravel::Result<()> {
+    let now = php_time::now(timezone);
+    let name = Playlist::find(options.playlist_id)
+        .await?
+        .map(|playlist| playlist.name)
+        .unwrap_or_default();
+    let sync = create!(PlaylistSyncStatus {
+        name: name,
+        user_id: options.user_id,
+        playlist_id: options.playlist_id,
+        sync_stats: Some(stats.clone()),
+        updated_at: Some(now),
+        created_at: Some(now),
+    })
     .await?;
 
-    let mut entries: Vec<(&str, &str, &str, &String)> = vec![
-        ("groups", "group", "removed", &sets.removed_groups),
-        ("groups", "group", "added", &sets.new_groups),
-        ("channels", "channel", "removed", &sets.removed_channels),
-        ("channels", "channel", "added", &sets.new_channels),
+    let limit = options.log_limit;
+    let mut entries: Vec<(&str, &str, &str, db::Builder)> = vec![
+        (
+            "groups",
+            "group",
+            "removed",
+            log_rows(&sets.removed_groups, "groups", limit),
+        ),
+        ("groups", "group", "added", log_rows(&sets.new_groups, "groups", limit)),
+        (
+            "channels",
+            "channel",
+            "removed",
+            log_rows(&sets.removed_channels, "channels", limit),
+        ),
+        (
+            "channels",
+            "channel",
+            "added",
+            log_rows(&sets.new_channels, "channels", limit),
+        ),
     ];
     if let Some(series) = &sets.series {
         entries.extend([
-            ("series", "series", "removed", &series.removed_series),
-            ("series", "series", "added", &series.new_series),
-            ("categories", "category", "removed", &series.removed_categories),
-            ("categories", "category", "added", &series.new_categories),
+            (
+                "series",
+                "series",
+                "removed",
+                log_rows(&series.removed_series, "series", limit),
+            ),
+            (
+                "series",
+                "series",
+                "added",
+                log_rows(&series.new_series, "series", limit),
+            ),
+            (
+                "categories",
+                "category",
+                "removed",
+                log_rows(&series.removed_categories, "categories", limit),
+            ),
+            (
+                "categories",
+                "category",
+                "added",
+                log_rows(&series.new_categories, "categories", limit),
+            ),
         ]);
     }
 
-    let mut bulk: Vec<Vec<Cell>> = Vec::new();
-    for (table, kind, status, condition) in entries {
-        let serializer = ModelJson::load(pool, table, timezone.clone()).await?;
-        let rows: Vec<Value> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-            "select {} from \"{table}\" where {condition} limit {}",
-            serializer.select, options.log_limit
-        )))
-        .fetch_all(pool)
-        .await?;
+    let mut bulk = Vec::new();
+    for (table, kind, status, query) in entries {
+        let serializer = ModelJson::load(table, timezone.clone()).await?;
+        let rows: Vec<SerializedRow> = query.select([serializer.select()]).get().await?;
 
         for row in rows {
-            let item = serializer.serialize(row);
+            let item = serializer.serialize(row.item.0);
             let name = if kind == "channel" {
                 item.get("title")
                     .filter(|title| !title.is_null())
@@ -486,48 +499,50 @@ async fn write_sync_status(
                 }
                 _ => "series",
             };
-            bulk.push(vec![
-                sql::int(sync_id),
-                name.and_then(sql::cell),
-                sql::text(kind),
-                sql::text(content_type),
-                sql::text(status),
-                Some(item.to_string()),
-                item.get("playlist_id").and_then(sql::cell),
-                item.get("user_id").and_then(sql::cell),
-                sql::text(now.clone()),
-                sql::text(now.clone()),
-            ]);
+            let required = |value: Option<&Value>, column: &str| -> laravel::Result<String> {
+                sql::required(value.unwrap_or(&Value::Null), column).map_err(laravel::Error::msg)
+            };
+            let integer = |value: Option<&Value>, column: &str| -> laravel::Result<i64> {
+                sql::integer::<i64>(value.unwrap_or(&Value::Null), "bigint")
+                    .map_err(laravel::Error::msg)?
+                    .ok_or_else(|| {
+                        laravel::Error::msg(format!(
+                            "null value in column \"{column}\" violates not-null constraint"
+                        ))
+                    })
+            };
+            bulk.push(row!(PlaylistSyncStatusLog {
+                playlist_sync_status_id: sync.id,
+                name: required(name, "name")?,
+                kind: kind.to_string(),
+                content_type: Some(content_type.to_string()),
+                status: status.to_string(),
+                meta: item.clone(),
+                playlist_id: integer(item.get("playlist_id"), "playlist_id")?,
+                user_id: integer(item.get("user_id"), "user_id")?,
+                created_at: Some(now),
+                updated_at: Some(now),
+            }));
             if bulk.len() >= 100 {
-                insert_logs(pool, &std::mem::take(&mut bulk)).await?;
+                PlaylistSyncStatusLog::insert(std::mem::take(&mut bulk)).await?;
             }
         }
     }
     if !bulk.is_empty() {
-        insert_logs(pool, &bulk).await?;
+        PlaylistSyncStatusLog::insert(bulk).await?;
     }
     Ok(())
 }
 
-async fn insert_logs(pool: &PgPool, rows: &[Vec<Cell>]) -> Result<u64, sqlx::Error> {
-    sql::insert_or_fail(
-        pool,
-        "playlist_sync_status_logs",
-        &[
-            column("playlist_sync_status_id", "bigint"),
-            column("name", "text"),
-            column("type", "varchar"),
-            column("content_type", "varchar"),
-            column("status", "varchar"),
-            column("meta", "jsonb"),
-            column("playlist_id", "bigint"),
-            column("user_id", "bigint"),
-            column("created_at", "timestamp"),
-            column("updated_at", "timestamp"),
-        ],
-        rows,
-    )
-    .await
+#[derive(db::FromRow)]
+struct SerializedRow {
+    item: Json<Value>,
+}
+
+#[derive(db::FromRow)]
+struct ColumnInfo {
+    column_name: String,
+    data_type: String,
 }
 
 /// A model's PHP cast, for `toJson()`.
@@ -644,26 +659,27 @@ fn casts(table: &str) -> HashMap<&'static str, Cast> {
 /// `Model::toJson()` for the rows the sync log stores as `meta`: each column as PDO returns
 /// it (numeric, timestamp and uncast JSON as text), then the model's casts.
 struct ModelJson {
+    /// The `jsonb_build_object()` of every column, which stays raw SQL: Eloquent serializes
+    /// the whole row as PDO returns it, beyond the columns the worker's models list.
     select: String,
     casts: HashMap<&'static str, Cast>,
     timezone: TimeZone,
 }
 
 impl ModelJson {
-    async fn load(pool: &PgPool, table: &str, timezone: TimeZone) -> Result<Self, sqlx::Error> {
+    async fn load(table: &str, timezone: TimeZone) -> laravel::Result<Self> {
         let casts = casts(table);
-        let columns = sqlx::query(
-            "select \"column_name\", \"data_type\" from information_schema.columns \
-             where \"table_schema\" = current_schema() and \"table_name\" = $1 order by \"ordinal_position\"",
-        )
-        .bind(table)
-        .fetch_all(pool)
-        .await?;
+        let columns: Vec<ColumnInfo> = db::table("information_schema.columns")
+            .filter(col("table_schema").eq(db::raw!("current_schema()")) & col("table_name").eq(table))
+            .order_by(col("ordinal_position").asc())
+            .select(["column_name", "data_type"])
+            .get()
+            .await?;
 
         let mut pairs = Vec::new();
-        for row in columns {
-            let name: String = row.get("column_name");
-            let data_type: String = row.get("data_type");
+        for column in columns {
+            let name = column.column_name;
+            let data_type = column.data_type;
             let cast = casts.get(name.as_str()).copied();
             let quoted = format!("\"{name}\"");
             let expression = match data_type.as_str() {
@@ -687,6 +703,10 @@ impl ModelJson {
             casts,
             timezone,
         })
+    }
+
+    fn select(&self) -> db::Selection {
+        db::raw!(AssertSqlSafe(self.select.clone())).alias("item")
     }
 
     fn serialize(&self, row: Value) -> Value {

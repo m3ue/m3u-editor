@@ -14,6 +14,7 @@ pub struct Series {
     pub enabled: Option<bool>,
     pub is_custom: Option<bool>,
     pub source_series_id: Option<i64>,
+    pub import_batch_no: Option<String>,
     pub new: Option<bool>,
     pub plot: Option<String>,
     pub cover: Option<String>,
@@ -34,5 +35,6 @@ pub struct Series {
     pub stream_file_setting_id: Option<i64>,
     pub last_metadata_fetch: Option<Timestamp>,
     pub last_modified: Option<Timestamp>,
+    pub created_at: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,
 }

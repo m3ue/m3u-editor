@@ -4,7 +4,8 @@
 
 use std::collections::HashMap;
 
-use laravel::db::sqlx::{self, PgPool, Row};
+use laravel::db::{self, Builder, col};
+use laravel::stream::TryStreamExt;
 use md5::{Digest, Md5};
 
 use super::ChannelRow;
@@ -28,12 +29,11 @@ pub struct ExistingRow {
 /// `existingCollisionRows()`: every imported channel in the group, plus channels of a
 /// duplicate name moved to another group (found by the ids that name can hash to).
 pub async fn existing_rows(
-    pool: &PgPool,
     playlist_id: i64,
     group_id: i64,
     group_name: &str,
     channels: &[ChannelRow],
-) -> Result<Vec<ExistingRow>, sqlx::Error> {
+) -> laravel::Result<Vec<ExistingRow>> {
     let mut counts: Vec<(Key, String, usize)> = Vec::new();
     let mut count_index: HashMap<Key, usize> = HashMap::new();
     for key in channels.iter().filter_map(|channel| channel.source_key.as_deref()) {
@@ -84,16 +84,18 @@ pub async fn existing_rows(
     // Keyed by source_id and type; a later row with the same key keeps the earlier position
     let mut rows: Vec<ExistingRow> = Vec::new();
     let mut positions: HashMap<(String, bool), usize> = HashMap::new();
-    let mut collect = |row: sqlx::postgres::PgRow| {
-        let source_id: String = row.get("source_id");
-        let is_vod: bool = row.get::<Option<bool>, _>("is_vod").unwrap_or(false);
-        let title: Option<String> = row.get("title");
-        let name: Option<String> = row.get("name");
+    let mut collect = |row: CollisionRow| {
+        let source_id = row.source_id;
+        let is_vod = row.is_vod.unwrap_or(false);
         let existing = ExistingRow {
-            source_key: format!("{}{}{group_name}", title.unwrap_or_default(), name.unwrap_or_default()),
+            source_key: format!(
+                "{}{}{group_name}",
+                row.title.unwrap_or_default(),
+                row.name.unwrap_or_default()
+            ),
             source_id: source_id.clone(),
-            stream_id: row.get("stream_id"),
-            url: row.get("url"),
+            stream_id: row.stream_id,
+            url: row.url,
             is_vod,
         };
         match positions.get(&(source_id.clone(), is_vod)) {
@@ -105,21 +107,20 @@ pub async fn existing_rows(
         }
     };
 
-    let select = "select \"source_id\", \"title\", \"name\", \"stream_id\", \"url\", \"is_vod\" from \"channels\" \
-                  where \"playlist_id\" = $1 and \"is_custom\" = false and \"source_id\" is not null";
-    for row in sqlx::query(sqlx::AssertSqlSafe(format!("{select} and \"group_id\" = $2")))
-        .bind(playlist_id)
-        .bind(group_id)
-        .fetch_all(pool)
-        .await?
-    {
+    // `DB::table('channels')->where(...)->select([...])`
+    let query = || -> Builder {
+        db::table("channels")
+            .filter(col("playlist_id").eq(playlist_id) & col("is_custom").eq(false) & col("source_id").is_not_null())
+            .select(["source_id", "title", "name", "stream_id", "url", "is_vod"])
+    };
+    let mut in_group = query().filter(col("group_id").eq(group_id)).cursor::<CollisionRow>();
+    while let Some(row) = in_group.try_next().await? {
         collect(row);
     }
     for ids in candidates.chunks(1000) {
-        for row in sqlx::query(sqlx::AssertSqlSafe(format!("{select} and \"source_id\" = any($2)")))
-            .bind(playlist_id)
-            .bind(ids)
-            .fetch_all(pool)
+        for row in query()
+            .filter(col("source_id").is_in(ids.iter().cloned()))
+            .get::<CollisionRow>()
             .await?
         {
             collect(row);
@@ -127,6 +128,16 @@ pub async fn existing_rows(
     }
 
     Ok(rows)
+}
+
+#[derive(db::FromRow)]
+struct CollisionRow {
+    source_id: String,
+    title: Option<String>,
+    name: Option<String>,
+    stream_id: Option<String>,
+    url: Option<String>,
+    is_vod: Option<bool>,
 }
 
 /// `assignCollisionSourceIds()`: sets each channel's `source_id` from its `source_key`.
