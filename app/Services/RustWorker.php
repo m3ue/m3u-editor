@@ -324,6 +324,35 @@ class RustWorker
     }
 
     /**
+     * Queue the Rust build of an EPG map's review candidates, in place of
+     * BuildEpgMapCandidatesJob's build. App\Jobs\RustWorker\EpgMapCandidatesBuilt finishes it.
+     * The review reasons go translated (in this locale), with their `:field` left in.
+     */
+    public function buildEpgMapCandidates(EpgMap $map): string
+    {
+        return $this->push('epg.build-map-candidates', [
+            'options' => [
+                'map_id' => $map->id,
+                'epg_id' => $map->epg_id,
+                'user_id' => $map->user_id,
+                'playlist_id' => $map->playlist_id,
+                'channels' => $map->channels ?: null,
+                'group_ids' => $map->group_ids ?: null,
+                'settings' => (object) ($map->settings ?? []),
+                'reasons' => [
+                    'exact' => __('Exact normalized :field'),
+                    'words' => __('Same normalized words via :field'),
+                    'containment' => __('Strong normalized containment via :field'),
+                    'similar' => __('Similar normalized :field'),
+                    'preferred_region' => __('; preferred region'),
+                ],
+            ],
+            'timezone' => date_default_timezone_get(),
+            'context' => ['map_id' => $map->id],
+        ]);
+    }
+
+    /**
      * Queue the Rust run of the playlist's channel enable/disable rules, in place of
      * RunPlaylistChannelEnableDisableRules. App\Jobs\RustWorker\PlaylistRulesRun gets $context back.
      *

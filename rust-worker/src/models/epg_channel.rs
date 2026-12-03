@@ -36,3 +36,26 @@ pub struct EpgChannelCustom {
     pub icon_custom: Option<String>,
     pub updated_at: Option<Timestamp>,
 }
+
+/// The editor's `epg_map_candidates` table: an EPG map's review candidates per channel.
+#[model(table = "epg_map_candidates")]
+pub struct EpgMapCandidate {
+    pub id: i64,
+    pub epg_map_id: i64,
+    pub channel_id: i64,
+    pub epg_channel_id: Option<i64>,
+    pub original_name: String,
+    pub normalized_name: String,
+    pub top_confidence: i16,
+    pub top_reason: String,
+    pub top_matched_value: String,
+    pub top_normalized_value: String,
+    pub is_exact: bool,
+    pub automatic_match: bool,
+    /// A plain `json` column: written as PHP's `json_encode()` text (see `epg_mapping`).
+    pub alternatives: Option<String>,
+    pub status: String,
+    pub applied_at: Option<Timestamp>,
+    pub created_at: Option<Timestamp>,
+    pub updated_at: Option<Timestamp>,
+}

@@ -24,7 +24,7 @@ pub use channel_failover::ChannelFailover;
 pub use channel_scrubber::{ChannelScrubber, ChannelScrubberLog, ChannelScrubberLogChannel};
 pub use dvr_recording::DvrRecording;
 pub use epg::Epg;
-pub use epg_channel::{EpgChannel, EpgChannelCustom};
+pub use epg_channel::{EpgChannel, EpgChannelCustom, EpgMapCandidate};
 pub use epg_programme::EpgProgramme;
 pub use episode::Episode;
 pub use group::Group;

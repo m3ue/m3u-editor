@@ -402,6 +402,41 @@ pub fn filled(value: &serde_json::Value) -> bool {
     }
 }
 
+/// `round($value, $places)` (PHP 8.4, half away from zero): the value's decimal digits as
+/// written decide, not the double's binary expansion.
+pub fn round(value: f64, places: i32) -> f64 {
+    if !value.is_finite() || value == 0.0 {
+        return value;
+    }
+    let exponent = 10f64.powi(places.abs());
+    let scaled = if places > 0 { value * exponent } else { value / exponent };
+    let integral = if value >= 0.0 { scaled.floor() } else { scaled.ceil() };
+    let back = if places > 0 {
+        integral / exponent
+    } else {
+        integral * exponent
+    };
+    if back == value {
+        return value;
+    }
+    let half = integral + 0.5f64.copysign(integral);
+    let edge = if places > 0 {
+        (half / exponent).abs()
+    } else {
+        (half * exponent).abs()
+    };
+    let rounded = if value.abs() >= edge {
+        integral + 1f64.copysign(integral)
+    } else {
+        integral
+    };
+    if places > 0 {
+        rounded / exponent
+    } else {
+        rounded * exponent
+    }
+}
+
 /// `str_ireplace($find, $replace, $subject)`: ASCII-only case folding, left to right.
 pub fn str_ireplace(find: &str, replace: &str, subject: &str) -> String {
     if find.is_empty() {
@@ -586,6 +621,15 @@ pub fn str_limit(value: &str, limit: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn round_matches_php_84() {
+        assert_eq!(round(0.285, 2), 0.29);
+        assert_eq!(round(1.955, 2), 1.96);
+        assert_eq!(round(33.333333, 1), 33.3);
+        assert_eq!(round(-2.5, 0), -3.0);
+        assert_eq!(round(66.66666666666667, 1), 66.7);
+    }
 
     #[test]
     fn str_limit_measures_width_like_mbstring() {

@@ -11,6 +11,7 @@
  *   find-replace     the columns Find & Replace edits: channels, series, groups, categories, EPG channels
  *   scrubber         live channels' scrub state, the scrubbers, their logs and dead channels
  *   epg-mapping      the mapped channels' EPG channel and logo type, and the EPG maps
+ *   epg-candidates   EPG maps' review candidates (alternatives JSON as stored)
  */
 
 use Illuminate\Support\Facades\DB;
@@ -108,4 +109,13 @@ if ($kind === 'import') {
         echo "map\t", $json($row), "\n";
     }
     echo 'staged jobs ', DB::table('jobs')->count(), "\n";
+} elseif ($kind === 'epg-candidates') {
+    foreach (DB::table('epg_map_candidates')->orderBy('epg_map_id')->orderBy('channel_id')->get() as $row) {
+        $row = (array) $row;
+        unset($row['id'], $row['created_at'], $row['updated_at']);
+        echo "candidate\t", $json($row), "\n";
+    }
+    foreach (DB::table('epg_maps')->orderBy('id')->get(['id', 'candidates_building', 'candidates_progress', DB::raw('candidates_built_at is not null as built')]) as $row) {
+        echo "map\t", $json($row), "\n";
+    }
 }

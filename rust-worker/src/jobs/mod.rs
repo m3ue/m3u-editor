@@ -14,7 +14,7 @@ mod series_metadata;
 mod sync_strm;
 
 pub use channel_scrubber::ScrubChannels;
-pub use epg_mapping::MapEpgChannels;
+pub use epg_mapping::{BuildEpgMapCandidates, MapEpgChannels};
 pub use find_replace::FindAndReplace;
 pub use generate_epg_cache::GenerateEpgCache;
 pub use import_epg_channels::ImportEpgChannels;

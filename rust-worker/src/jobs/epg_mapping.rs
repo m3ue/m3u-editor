@@ -1,7 +1,7 @@
 use laravel::queue::{Queueable, job};
 use serde_json::{Value, json};
 
-use crate::epg_mapping::{self, Options};
+use crate::epg_mapping::{self, CandidateOptions, Options};
 use crate::{php_queue, php_time};
 
 /// Queued by the editor's `MapPlaylistChannelsToEpg` in place of its chunk, gather and update
@@ -52,4 +52,51 @@ async fn report(method: &str, result: Value, context: Value) -> laravel::Result<
         json!({"result": result, "context": context}),
     )
     .await
+}
+
+/// Queued by the editor's `BuildEpgMapCandidatesJob` in place of its build. The editor's
+/// `EpgMapCandidatesBuilt` marks the review ready and notifies.
+#[derive(Queueable)]
+pub struct BuildEpgMapCandidates {
+    pub options: CandidateOptions,
+    #[serde(default)]
+    pub timezone: Option<String>,
+    #[serde(default)]
+    pub context: Value,
+}
+
+#[job(name = "epg.build-map-candidates", tries = 1, timeout = 10.minutes())]
+impl BuildEpgMapCandidates {
+    async fn handle(self) -> laravel::Result<()> {
+        let timezone = php_time::timezone(self.timezone.as_deref());
+        let method = "App\\Jobs\\RustWorker\\EpgMapCandidatesBuilt";
+        match epg_mapping::build_candidates(&self.options, &timezone).await {
+            Ok(reviewed) => {
+                tracing::info!(map_id = self.options.map_id, reviewed, "built EPG map candidates");
+                php_queue::push(
+                    "default",
+                    &format!("{method}@handle"),
+                    json!({"result": {"reviewed": reviewed}, "context": self.context}),
+                )
+                .await
+            }
+            Err(error) => {
+                php_queue::push(
+                    "default",
+                    &format!("{method}@failed"),
+                    json!({"result": {"message": error.to_string()}, "context": self.context}),
+                )
+                .await
+            }
+        }
+    }
+
+    async fn failed(self, error: &laravel::Error) -> laravel::Result<()> {
+        php_queue::push(
+            "default",
+            "App\\Jobs\\RustWorker\\EpgMapCandidatesBuilt@failed",
+            json!({"result": {"message": error.to_string()}, "context": self.context}),
+        )
+        .await
+    }
 }

@@ -214,7 +214,7 @@ suite_scrubber() {
 
 # An EPG map run: exact channel id, name and callsign lookups, then the similarity search
 suite_epg_mapping() {
-    echo "### epg-mapping: EPG map runs (exact lookups, callsigns, similarity search, merged EPGs, trigram)"
+    echo "### epg-mapping: EPG map runs (exact lookups, callsigns, similarity search, merged EPGs, trigram) and review candidates"
     imported_db
     local variant
     for variant in default tuned merged; do
@@ -227,6 +227,12 @@ suite_epg_mapping() {
         worker_log "${PREFIX}_rust" epg:map-channels "$OUT/epg-mapping.json.options" > "$OUT/epg-mapping-out.txt"
         php_on "${PREFIX}_rust" epg_mapping.php callback "$OUT/epg-mapping.json" "$OUT/epg-mapping-out.txt" | grep -v "\] local\.INFO"
         compare epg-mapping "$XTREAM" "epg-mapping-$variant"
+        # The review candidates for the channels the run left unmapped
+        php_on "${PREFIX}_php" epg_mapping.php candidates-php | grep -v "\] local\.INFO"
+        php_on "${PREFIX}_rust" epg_mapping.php candidates-options "$OUT/epg-candidates.json" | grep -v "\] local\.INFO"
+        worker_log "${PREFIX}_rust" epg:build-map-candidates "$OUT/epg-candidates.json.options" > "$OUT/epg-candidates-out.txt"
+        php_on "${PREFIX}_rust" epg_mapping.php candidates-callback "$OUT/epg-candidates.json" "$OUT/epg-candidates-out.txt" | grep -v "\] local\.INFO"
+        compare epg-candidates "$XTREAM" "epg-candidates-$variant"
     done
 }
 

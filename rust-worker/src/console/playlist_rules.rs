@@ -217,3 +217,13 @@ pub async fn map_epg_channels(options: PathBuf, console: &mut Console) -> larave
     console.success(json!(counts).to_string());
     Ok(())
 }
+
+/// Build an EPG map's review candidates now, without queueing (for local testing). The file
+/// holds the options `BuildEpgMapCandidatesJob` sends.
+#[command("epg:build-map-candidates")]
+pub async fn build_epg_map_candidates(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
+    let options: crate::epg_mapping::CandidateOptions = serde_json::from_slice(&std::fs::read(options)?)?;
+    let reviewed = crate::epg_mapping::build_candidates(&options, &php_time::timezone(None)).await?;
+    console.success(json!({"reviewed": reviewed}).to_string());
+    Ok(())
+}

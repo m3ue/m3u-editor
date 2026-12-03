@@ -5,6 +5,7 @@ namespace App\Jobs;
 use App\Enums\EpgMapCandidateStatus;
 use App\Models\Channel;
 use App\Models\EpgMap;
+use App\Services\RustWorker;
 use App\Services\SimilaritySearchService;
 use Filament\Notifications\Notification;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -44,23 +45,17 @@ class BuildEpgMapCandidatesJob implements ShouldQueue
 
         $map->update(['candidates_building' => true, 'candidates_progress' => 0]);
 
+        // The Rust worker builds the rows; App\Jobs\RustWorker\EpgMapCandidatesBuilt finishes
+        $rustWorker = app(RustWorker::class);
+        if ($rustWorker->canHandOff($this)) {
+            $rustWorker->buildEpgMapCandidates($map);
+
+            return;
+        }
+
         try {
             $this->build($map);
-            $map->update([
-                'candidates_building' => false,
-                'candidates_built_at' => now(),
-                'candidates_progress' => 100,
-            ]);
-
-            $count = $map->candidates()->count();
-            $user = $map->user;
-
-            Notification::make()
-                ->success()
-                ->title(__('Candidate review ready'))
-                ->body(trans_choice(':count candidate built.|:count candidates built.', $count, ['count' => $count]))
-                ->broadcast($user)
-                ->sendToDatabase($user);
+            self::completed($map);
         } catch (\Throwable $e) {
             // Never leave the flag set if the job fails — otherwise the UI
             // would spin forever.
@@ -68,6 +63,29 @@ class BuildEpgMapCandidatesJob implements ShouldQueue
 
             throw $e;
         }
+    }
+
+    /**
+     * Mark the map's review ready and notify its owner (also run by
+     * App\Jobs\RustWorker\EpgMapCandidatesBuilt).
+     */
+    public static function completed(EpgMap $map): void
+    {
+        $map->update([
+            'candidates_building' => false,
+            'candidates_built_at' => now(),
+            'candidates_progress' => 100,
+        ]);
+
+        $count = $map->candidates()->count();
+        $user = $map->user;
+
+        Notification::make()
+            ->success()
+            ->title(__('Candidate review ready'))
+            ->body(trans_choice(':count candidate built.|:count candidates built.', $count, ['count' => $count]))
+            ->broadcast($user)
+            ->sendToDatabase($user);
     }
 
     private function build(EpgMap $map): void

@@ -9,6 +9,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use laravel::db::Values;
 use laravel::db::sqlx::{self, PgPool, Row};
 use laravel::model::update;
 use laravel::time::Timestamp;
@@ -17,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use unicode_normalization::UnicodeNormalization;
 
-use crate::models::Channel;
+use crate::models::{Channel, EpgMapCandidate};
 use crate::playlist_import::sql;
 use crate::playlist_import::xtream::wall_clock;
 use crate::preg::Pattern;
@@ -29,6 +30,7 @@ const CHUNK_SIZE: usize = 50;
 const MAX_DATABASE_CANDIDATES: usize = 250;
 const MAX_PREFETCH_TERMS: usize = 200;
 const MIN_REVIEW_CONFIDENCE: i64 = 40;
+const MAX_REVIEW_CANDIDATES: usize = 3;
 const PREFERRED_REGION_DISTANCE_BONUS: i64 = 15;
 const EMBED_SIM_THRESHOLD: f64 = 0.80;
 const MIN_CHANNEL_LENGTH: usize = 3;
@@ -134,6 +136,141 @@ pub async fn map(options: &Options, timezone: &TimeZone) -> laravel::Result<Coun
         counts.mapped += chunk_mapping(&pool, options, &mut matcher, chunk, timezone).await?;
     }
     Ok(counts)
+}
+
+/// What `BuildEpgMapCandidatesJob` reads from its map.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CandidateOptions {
+    pub map_id: i64,
+    pub epg_id: i64,
+    pub user_id: i64,
+    pub playlist_id: i64,
+    /// The map's `channels`, when set.
+    #[serde(default)]
+    pub channels: Option<Vec<i64>>,
+    /// The map's `group_ids`, when set (and no channels are).
+    #[serde(default)]
+    pub group_ids: Option<Vec<i64>>,
+    #[serde(default)]
+    pub settings: Value,
+    #[serde(default)]
+    pub reasons: Option<Reasons>,
+}
+
+/// Rows inserted per statement, as `BuildEpgMapCandidatesJob` flushes them.
+const CANDIDATE_FLUSH: usize = 200;
+
+/// `BuildEpgMapCandidatesJob::build()`: the map's review candidates for its unmapped channels,
+/// replacing the previous ones. The number of channels reviewed.
+pub async fn build_candidates(options: &CandidateOptions, timezone: &TimeZone) -> laravel::Result<u64> {
+    let pool = sql::pool().await?;
+    let Some(epg) = EpgSource::find(&pool, options.epg_id).await? else {
+        return Ok(0);
+    };
+    let mut query = Channel::query().filter(
+        Channel::user_id.eq(options.user_id)
+            & Channel::playlist_id.eq(options.playlist_id)
+            & Channel::is_vod.eq(false)
+            & laravel::db::col("epg_map_enabled").eq(true)
+            & Channel::epg_channel_id.is_null()
+            & Channel::is_aio_failover_clone.eq(false),
+    );
+    let channel_filter = options.channels.as_ref().filter(|ids| !ids.is_empty());
+    if let Some(ids) = channel_filter {
+        query = query.filter(Channel::id.is_in(ids.iter().copied()));
+    } else if let Some(groups) = options.group_ids.as_ref().filter(|ids| !ids.is_empty()) {
+        query = query.filter(Channel::group_id.is_in(groups.iter().copied()));
+    }
+    let channels = query.order_by(Channel::name.asc()).get().await?;
+
+    // Clear any prior run, so the review never shows stale rows during the build
+    EpgMapCandidate::query()
+        .filter(EpgMapCandidate::epg_map_id.eq(options.map_id))
+        .delete()
+        .await?;
+    if channels.is_empty() {
+        return Ok(0);
+    }
+
+    let mut matcher = Matcher::new(&options.settings)?;
+    let reasons = options.reasons.clone().unwrap_or_default();
+    let mut cleaned = Vec::with_capacity(channels.len());
+    for channel in &channels {
+        let title = matcher.clean_name(channel.title_custom.as_deref().or(channel.title.as_deref()))?;
+        let name = matcher.clean_name(channel.name_custom.as_deref().or(channel.name.as_deref()))?;
+        cleaned.push((title, name));
+    }
+    let union_terms = unique(
+        cleaned
+            .iter()
+            .flat_map(|(title, name)| matcher.search_terms(title, name))
+            .collect::<Vec<_>>(),
+    );
+    let candidates = matcher.load_candidates(&pool, &epg, &union_terms).await?;
+
+    let total = channels.len();
+    let mut rows = Vec::new();
+    for (processed, (channel, (title, name))) in channels.iter().zip(&cleaned).enumerate() {
+        let review = matcher.review(&epg, &candidates, title, name, &reasons);
+        let top = review.candidates.first();
+        let alternatives = if top.is_some() && review.candidates.len() > 1 {
+            Some(php::json_encode_ascii(&review.candidates[1..].to_vec()))
+        } else {
+            None
+        };
+        // The query builder's insert, as `$map->candidates()->insert()`: `alternatives` is a
+        // plain `json` column, bound as PHP's `json_encode()` text and cast
+        let stamp = wall_clock(Timestamp::now(), timezone);
+        rows.push(
+            Values::new()
+                .set("epg_map_id", options.map_id)
+                .set("channel_id", channel.id)
+                .set("epg_channel_id", top.map(|top| top.epg_channel_id))
+                .set("original_name", review.original_name)
+                .set("normalized_name", review.normalized_name)
+                .set("top_confidence", top.map_or(0, |top| top.confidence))
+                .set("top_reason", top.map(|top| top.reason.clone()).unwrap_or_default())
+                .set(
+                    "top_matched_value",
+                    top.map(|top| top.matched_value.clone()).unwrap_or_default(),
+                )
+                .set(
+                    "top_normalized_value",
+                    top.map(|top| top.normalized_value.clone()).unwrap_or_default(),
+                )
+                .set("is_exact", top.is_some_and(|top| top.confidence == 100))
+                .set("automatic_match", review.automatic_match.is_some())
+                .set(
+                    "alternatives",
+                    match alternatives {
+                        Some(encoded) => laravel::db::raw!("{encoded}::json"),
+                        None => laravel::db::raw!("null"),
+                    },
+                )
+                .set("status", "pending")
+                .set("applied_at", laravel::db::raw!("null"))
+                .set("created_at", laravel::db::raw!("{stamp}::timestamp"))
+                .set("updated_at", laravel::db::raw!("{stamp}::timestamp")),
+        );
+
+        // Flush every 200 rows with the progress, for the review page's poll
+        if rows.len() >= CANDIDATE_FLUSH {
+            laravel::db::table("epg_map_candidates")
+                .insert(std::mem::take(&mut rows))
+                .await?;
+            let progress = php::round((processed + 1) as f64 / total as f64 * 100.0, 1);
+            sqlx::query("update \"epg_maps\" set \"candidates_progress\" = $1, \"updated_at\" = $2::timestamp where \"id\" = $3")
+                .bind(progress)
+                .bind(wall_clock(Timestamp::now(), timezone))
+                .bind(options.map_id)
+                .execute(&pool)
+                .await?;
+        }
+    }
+    if !rows.is_empty() {
+        laravel::db::table("epg_map_candidates").insert(rows).await?;
+    }
+    Ok(total as u64)
 }
 
 /// The EPG the map matches against: the EPGs it searches (a merged EPG's sources by
@@ -967,13 +1104,32 @@ impl Matcher {
 
     /// `findMatchingEpgChannel()` against a prefetched pool: the automatic match's id.
     fn find_match(&mut self, epg: &EpgSource, pool: &CandidatePool, title: &str, name: &str) -> Option<i64> {
+        self.review(epg, pool, title, name, &Reasons::default()).automatic_match
+    }
+
+    /// `findEpgChannelCandidates()` against a prefetched pool: the automatic match and the top
+    /// review candidates.
+    pub(crate) fn review(
+        &mut self,
+        epg: &EpgSource,
+        pool: &CandidatePool,
+        title: &str,
+        name: &str,
+        reasons: &Reasons,
+    ) -> Review {
         let title = self.sanitize(title);
         let name = self.sanitize(name);
         let fallback = php::trim(if php::falsy(&title) { &name } else { &title }).to_string();
         let normalized_channel = self.normalize(Some(&fallback));
+        let mut review = Review {
+            original_name: fallback,
+            normalized_name: normalized_channel.clone(),
+            automatic_match: None,
+            candidates: Vec::new(),
+        };
         let terms = search_terms_for_normalized(&normalized_channel);
         if terms.is_empty() {
-            return None;
+            return review;
         }
 
         // `candidatesMatchingTerms()`: the rows the channel's own terms find, capped by rank
@@ -1011,21 +1167,21 @@ impl Matcher {
         let mut scored: Vec<(Comparison, &Candidate)> = Vec::new();
         for (position, _) in matched {
             let candidate = &pool.candidates[position];
-            let mut values: Vec<Option<String>> = vec![
-                candidate.channel_id.clone(),
-                candidate.name.clone(),
-                candidate.display_name.clone(),
+            let mut values: Vec<(&'static str, Option<String>)> = vec![
+                ("channel ID", candidate.channel_id.clone()),
+                ("name", candidate.name.clone()),
+                ("display name", candidate.display_name.clone()),
             ];
             values.extend(
                 candidate
                     .additional_display_names
                     .iter()
-                    .map(|value| value.as_str().map(str::to_string)),
+                    .map(|value| ("alternate display name", value.as_str().map(str::to_string))),
             );
 
             let mut best: Option<Comparison> = None;
-            for value in values {
-                if let Some(comparison) = self.compare(&normalized_channel, value.as_deref())
+            for (field, value) in values {
+                if let Some(comparison) = self.compare(&normalized_channel, value.as_deref(), field)
                     && best.as_ref().is_none_or(|best| comparison.confidence > best.confidence)
                 {
                     best = Some(comparison);
@@ -1046,6 +1202,7 @@ impl Matcher {
             if in_region {
                 best.distance = (best.distance - PREFERRED_REGION_DISTANCE_BONUS).max(0);
                 best.confidence = (best.confidence + 5).min(100);
+                best.preferred_region = true;
             }
             scored.push((best, candidate));
         }
@@ -1056,18 +1213,38 @@ impl Matcher {
                 .then(first_candidate.id.cmp(&second_candidate.id))
         });
 
-        let (top, candidate) = scored.first()?;
-        let meets_distance =
-            top.distance < self.exact_match_distance && top.levenshtein_confidence >= self.similarity_threshold.max(60);
-        let meets_words = top.distance >= self.exact_match_distance
-            && top.distance < self.fuzzy_max_distance
-            && top.word_similarity >= EMBED_SIM_THRESHOLD;
-        let guards = top.is_exact || self.agrees_with_any_name(&normalized_channel, candidate);
-        ((top.is_exact || meets_distance || meets_words) && guards).then_some(candidate.id)
+        if let Some((top, candidate)) = scored.first() {
+            let meets_distance = top.distance < self.exact_match_distance
+                && top.levenshtein_confidence >= self.similarity_threshold.max(60);
+            let meets_words = top.distance >= self.exact_match_distance
+                && top.distance < self.fuzzy_max_distance
+                && top.word_similarity >= EMBED_SIM_THRESHOLD;
+            let guards = top.is_exact || self.agrees_with_any_name(&normalized_channel, candidate);
+            if (top.is_exact || meets_distance || meets_words) && guards {
+                review.automatic_match = Some(candidate.id);
+            }
+        }
+        review.candidates = scored
+            .iter()
+            .take(MAX_REVIEW_CANDIDATES)
+            .map(|(comparison, candidate)| ReviewCandidate {
+                epg_channel_id: candidate.id,
+                display_name: [&candidate.display_name, &candidate.name, &candidate.channel_id]
+                    .into_iter()
+                    .find(|value| value.as_deref().is_some_and(|value| !php::falsy(value)))
+                    .cloned()
+                    .unwrap_or_else(|| candidate.channel_id.clone()),
+                matched_value: comparison.matched_value.clone(),
+                normalized_value: comparison.normalized_value.clone(),
+                confidence: comparison.confidence,
+                reason: reasons.text(comparison.reason, comparison.field, comparison.preferred_region),
+            })
+            .collect();
+        review
     }
 
     /// `compareNormalizedValues()`.
-    fn compare(&mut self, normalized_channel: &str, value: Option<&str>) -> Option<Comparison> {
+    fn compare(&mut self, normalized_channel: &str, value: Option<&str>, field: &'static str) -> Option<Comparison> {
         let value = value.filter(|value| !php::trim(value).is_empty())?;
         let normalized_candidate = self.normalize(Some(value));
         if normalized_candidate.is_empty() {
@@ -1088,16 +1265,25 @@ impl Matcher {
         let word_similarity = cosine_similarity(normalized_channel, &normalized_candidate);
         let is_exact = compact_channel == compact_candidate;
         let mut confidence = levenshtein_confidence;
+        let mut reason = "similar";
         if is_exact {
             confidence = 100;
+            reason = "exact";
         } else if word_similarity >= EMBED_SIM_THRESHOLD {
             confidence = confidence.max((word_similarity * 100.0).round() as i64);
+            reason = "words";
         } else if compact_channel.len().min(compact_candidate.len()) >= 4
             && (compact_channel.contains(&compact_candidate) || compact_candidate.contains(&compact_channel))
         {
             confidence = confidence.max(80);
+            reason = "containment";
         }
         Some(Comparison {
+            matched_value: value.to_string(),
+            normalized_value: normalized_candidate,
+            reason,
+            field,
+            preferred_region: false,
             confidence,
             distance,
             levenshtein_confidence,
@@ -1175,11 +1361,84 @@ impl Matcher {
 /// One candidate field's comparison with the channel.
 #[derive(Debug, Clone)]
 struct Comparison {
+    matched_value: String,
+    normalized_value: String,
+    /// `exact`, `words`, `containment` or `similar`.
+    reason: &'static str,
+    field: &'static str,
+    preferred_region: bool,
     confidence: i64,
     distance: i64,
     levenshtein_confidence: i64,
     word_similarity: f64,
     is_exact: bool,
+}
+
+/// A channel's automatic match and its top review candidates (`findEpgChannelCandidates()`).
+pub(crate) struct Review {
+    pub original_name: String,
+    pub normalized_name: String,
+    pub automatic_match: Option<i64>,
+    pub candidates: Vec<ReviewCandidate>,
+}
+
+/// A review candidate, as the editor stores it (in this key order).
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct ReviewCandidate {
+    pub epg_channel_id: i64,
+    pub display_name: Option<String>,
+    pub matched_value: String,
+    pub normalized_value: String,
+    pub confidence: i64,
+    pub reason: String,
+}
+
+/// The review reasons' texts (`comparisonReason()`), translated by the editor with `:field`
+/// left in.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Reasons {
+    pub exact: String,
+    pub words: String,
+    pub containment: String,
+    pub similar: String,
+    pub preferred_region: String,
+}
+
+impl Default for Reasons {
+    fn default() -> Self {
+        Self {
+            exact: "Exact normalized :field".into(),
+            words: "Same normalized words via :field".into(),
+            containment: "Strong normalized containment via :field".into(),
+            similar: "Similar normalized :field".into(),
+            preferred_region: "; preferred region".into(),
+        }
+    }
+}
+
+impl Reasons {
+    fn text(&self, reason: &str, field: &str, preferred_region: bool) -> String {
+        let template = match reason {
+            "exact" => &self.exact,
+            "words" => &self.words,
+            "containment" => &self.containment,
+            _ => &self.similar,
+        };
+        // The translator's replacements: `:field`, `:Field` and `:FIELD`
+        let mut capitalized = field.to_string();
+        if let Some(first) = capitalized.get(..1) {
+            capitalized = format!("{}{}", first.to_uppercase(), &field[1..]);
+        }
+        let text = template
+            .replace(":FIELD", &field.to_uppercase())
+            .replace(":Field", &capitalized)
+            .replace(":field", field);
+        if preferred_region {
+            format!("{text}{}", self.preferred_region)
+        } else {
+            text
+        }
+    }
 }
 
 /// `searchTermsForNormalizedName()`: up to 4 of the longest words (3+ characters).
