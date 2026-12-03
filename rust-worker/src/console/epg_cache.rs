@@ -6,7 +6,7 @@ use laravel::console::{Console, command};
 use laravel::task;
 
 use crate::epg::cache::{self as epg_cache, BuildOptions};
-use crate::php_time;
+use crate::support::app_time;
 
 /// Build an EPG cache from an XMLTV file into a directory, without the queue, locks or
 /// database (for local testing and benchmarks against the PHP build).
@@ -26,7 +26,7 @@ pub async fn cache(
     let options = BuildOptions {
         file,
         cache_dir,
-        timezone: php_time::timezone(timezone.as_deref()),
+        timezone: app_time::timezone(timezone.as_deref()),
         progress_ceiling: 99,
         total_channels: 0,
         total_programmes: 0,

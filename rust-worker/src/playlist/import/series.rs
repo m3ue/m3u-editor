@@ -16,8 +16,9 @@ use super::provider::{Provider, RequestFailed, Throttle};
 use super::sql;
 use crate::epg::cache::url;
 use crate::models::{Category, Playlist, Series};
-use crate::php::{self, Key};
-use crate::{php_time, playlist::sync_reset};
+use crate::playlist::sync_reset;
+use crate::support::json::Key;
+use crate::support::{app_time, json, numbers, strings};
 
 /// TMDB's image host: a cover there may be a manual TMDB match, so it is never replaced.
 const TMDB_IMAGE_HOST: &str = "image.tmdb.org";
@@ -93,7 +94,7 @@ impl From<RequestFailed> for Failed {
 }
 
 pub async fn import(options: &Options) -> Result<Finished, Failed> {
-    let timezone = php_time::timezone(options.timezone.as_deref());
+    let timezone = app_time::timezone(options.timezone.as_deref());
     let provider = Provider {
         user_agent: options.user_agent.clone(),
         verify_tls: options.verify_tls,
@@ -114,7 +115,7 @@ pub async fn import(options: &Options) -> Result<Finished, Failed> {
         }
 
         // The PHP job's early returns: no category id, or no Xtream credentials
-        if php::falsy(&php::to_string(&category.category_id))
+        if strings::falsy(&json::to_string(&category.category_id))
             || options.base_url.is_empty()
             || options.username.is_empty()
             || options.password.is_empty()
@@ -136,7 +137,7 @@ pub async fn import(options: &Options) -> Result<Finished, Failed> {
         // `$playlist->update(['series_progress' => …])`, plus the `processing` flag on the last
         let mut changes = Values::new()
             .set("series_progress", progress as f64)
-            .set("updated_at", php_time::now(&timezone));
+            .set("updated_at", app_time::now(&timezone));
         if last {
             changes = changes.set("processing->series_processing", false);
         }
@@ -158,7 +159,7 @@ fn php_key(value: &Value) -> Key {
         },
         Value::Bool(bool) => Key::Int(i64::from(*bool)),
         Value::Null => Key::Str(String::new()),
-        value => Key::from_php_string(&php::to_string(value)),
+        value => Key::from_php_string(&json::to_string(value)),
     }
 }
 
@@ -239,7 +240,7 @@ fn url_host(url: &str) -> Option<String> {
 /// keep the stored one (another host's, or any TMDB cover).
 fn refreshed_cover(stored: Option<&str>, provider: Option<&Value>) -> Option<String> {
     let provider = match provider {
-        Some(Value::String(cover)) => php::trim(cover).to_string(),
+        Some(Value::String(cover)) => strings::trim(cover).to_string(),
         _ => String::new(),
     };
     if provider.is_empty() || Some(provider.as_str()) == stored || !url::is_valid(&provider) {
@@ -268,7 +269,7 @@ async fn import_category(
     category: &SeriesCategory,
     timezone: &TimeZone,
 ) -> Result<(usize, usize), Failed> {
-    let category_id = php::to_string(&category.category_id);
+    let category_id = json::to_string(&category.category_id);
     let url = format!(
         "{}/player_api.php?username={}&password={}&action=get_series&category_id={category_id}",
         options.base_url, options.username, options.password
@@ -331,7 +332,7 @@ async fn import_category(
     let (mut inserted, mut updated) = (0, 0);
 
     for item in &items {
-        let name = php::trim(&php::to_string(
+        let name = strings::trim(&json::to_string(
             first_set(item, &["name", "title"]).unwrap_or(&Value::Null),
         ))
         .to_string();
@@ -353,9 +354,9 @@ async fn import_category(
 
         let last_modified = item
             .get("last_modified")
-            .filter(|value| !value.is_null() && !php::falsy(&php::to_string(value)))
+            .filter(|value| !value.is_null() && !strings::falsy(&json::to_string(value)))
             .and_then(|value| Timestamp::from_second(php_int(value)).ok())
-            .map(|timestamp| php_time::wall_clock(timestamp, timezone));
+            .map(|timestamp| app_time::wall_clock(timestamp, timezone));
         let source_series_id: Option<i64> = sql::integer(&series_id, "bigint")?;
 
         if let Some((stored_modified, stored_cover)) = existing.get(&php_key(&series_id)) {
@@ -365,7 +366,7 @@ async fn import_category(
             let last_modified = last_modified.filter(|modified| Some(*modified) != *stored_modified);
             let cover = refreshed_cover(stored_cover.as_deref(), item.get("cover"));
             if last_modified.is_some() || cover.is_some() {
-                let mut changes = Values::new().set("updated_at", php_time::now(timezone));
+                let mut changes = Values::new().set("updated_at", app_time::now(timezone));
                 if let Some(last_modified) = last_modified {
                     changes = changes.set("last_modified", last_modified);
                 }
@@ -433,7 +434,7 @@ fn php_int(value: &Value) -> i64 {
             .as_i64()
             .unwrap_or_else(|| number.as_f64().map_or(0, |float| float as i64)),
         Value::Bool(bool) => i64::from(*bool),
-        Value::String(string) => php::int(string),
+        Value::String(string) => numbers::int(string),
         _ => 0,
     }
 }
@@ -485,7 +486,7 @@ async fn insert_buffer(
         Some(id) => Category::source_category_id.eq(id),
         None => Category::source_category_id.is_null(),
     };
-    let now = php_time::now(timezone);
+    let now = app_time::now(timezone);
     let category_name = sql::cell(&category.category_name);
     let category_row = Category::first_or_create(
         Category::playlist_id.eq(options.playlist_id) & by_id,
@@ -566,7 +567,7 @@ async fn stamp_listed(
             Series::playlist_id.eq(options.playlist_id) & Series::playlist_id.is_not_null() & by_category.clone(),
         )
     };
-    let now = php_time::now(timezone);
+    let now = app_time::now(timezone);
 
     if !listed_any {
         // An empty listing is treated as a provider blip: the category keeps its series

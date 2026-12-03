@@ -13,7 +13,7 @@ use laravel::time::{Span, Timestamp, ZonedDateTime};
 use serde::{Deserialize, Serialize};
 
 use crate::models::{DvrRecording, DvrRecordingRule, DvrSetting};
-use crate::php_time;
+use crate::support::app_time;
 
 const COMPLETED: &str = "completed";
 const PURGED: &str = "purged";
@@ -331,7 +331,7 @@ impl Run<'_> {
             library.push(file);
         }
 
-        let stamp = php_time::wall_clock(self.now.timestamp(), self.timezone);
+        let stamp = app_time::wall_clock(self.now.timestamp(), self.timezone);
         if !returned.is_empty() {
             update!(DvrRecording::query().filter(DvrRecording::id.is_in(returned)) {
                 file_missing_since: None,
@@ -523,7 +523,7 @@ impl Run<'_> {
 
     /// `purgeRecordings()`: kept as dedup sentinels.
     async fn purge_recordings(&self, ids: &[i64]) -> laravel::Result<()> {
-        let stamp = php_time::wall_clock(self.now.timestamp(), self.timezone);
+        let stamp = app_time::wall_clock(self.now.timestamp(), self.timezone);
         update!(DvrRecording::query().filter(DvrRecording::id.is_in(ids.iter().copied())) {
             status: PURGED.to_string(),
             file_path: None,

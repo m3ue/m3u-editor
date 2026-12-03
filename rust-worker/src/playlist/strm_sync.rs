@@ -20,8 +20,8 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::models::{self, MediaSourceMatch, StrmFileMapping};
-use crate::preg::Pattern;
-use crate::{php, php_time};
+use crate::support::pcre::Pattern;
+use crate::support::{app_time, json, numbers, strings};
 
 const CHANNEL_MORPH: &str = "App\\Models\\Channel";
 const EPISODE_MORPH: &str = "App\\Models\\Episode";
@@ -131,7 +131,7 @@ struct Group {
 
 /// A decoded `array`-cast column: what PHP holds after `json_decode($json, true)`.
 fn decode(value: Option<Value>) -> Value {
-    value.map(php::decoded_as_array).unwrap_or(Value::Null)
+    value.map(json::decoded_as_array).unwrap_or(Value::Null)
 }
 
 impl From<models::Channel> for Channel {
@@ -149,7 +149,7 @@ impl From<models::Channel> for Channel {
             sync_settings: decode(channel.sync_settings),
             info: decode(channel.info),
             movie_data: decode(channel.movie_data),
-            year: channel.year.map(|year| php::int(&year)),
+            year: channel.year.map(|year| numbers::int(&year)),
             tmdb_id: channel.tmdb_id,
             imdb_id: channel.imdb_id,
             edition: channel.edition,
@@ -242,7 +242,7 @@ fn empty(value: Option<&Value>) -> bool {
         None | Some(Value::Null) => true,
         Some(Value::Bool(bool)) => !bool,
         Some(Value::Number(number)) => number.as_f64() == Some(0.0),
-        Some(Value::String(string)) => php::falsy(string),
+        Some(Value::String(string)) => strings::falsy(string),
         Some(Value::Array(items)) => items.is_empty(),
         Some(Value::Object(map)) => map.is_empty(),
     }
@@ -257,8 +257,8 @@ fn truthy(value: Option<&Value>) -> bool {
 fn in_array(needle: &str, haystack: Option<&Value>) -> bool {
     let needle = Value::String(needle.into());
     match haystack {
-        Some(Value::Array(items)) => items.iter().any(|item| php::loose_eq(&needle, item)),
-        Some(Value::Object(map)) => map.values().any(|item| php::loose_eq(&needle, item)),
+        Some(Value::Array(items)) => items.iter().any(|item| json::loose_eq(&needle, item)),
+        Some(Value::Object(map)) => map.values().any(|item| json::loose_eq(&needle, item)),
         _ => false,
     }
 }
@@ -305,7 +305,7 @@ pub fn make_filesystem_safe(name: &str, replace_with: Option<&str>) -> String {
         }
     }
     let result = php_trim(&collapsed, ". ");
-    if php::falsy(result) {
+    if strings::falsy(result) {
         "Unnamed".into()
     } else {
         result.into()
@@ -343,7 +343,7 @@ fn apply_name_filter(name: &str, enabled: bool, patterns: &[Value], strings_only
         if strings_only && !pattern.is_string() {
             continue;
         }
-        let pattern = php::to_string(pattern);
+        let pattern = json::to_string(pattern);
         if !pattern.is_empty() {
             name = name.replace(&pattern, "");
         }
@@ -421,7 +421,7 @@ impl VodSync<'_> {
             if let Some(location) = channel
                 .sync_location
                 .as_deref()
-                .filter(|location| !php::falsy(location))
+                .filter(|location| !strings::falsy(location))
             {
                 settings.insert("sync_location".into(), Value::String(location.into()));
             }
@@ -487,10 +487,10 @@ impl VodSync<'_> {
             let locations: Vec<String> = resolved
                 .iter()
                 .filter_map(|(settings, _)| key(settings, "sync_location"))
-                .map(php::to_string)
-                .filter(|location| !php::falsy(location))
+                .map(json::to_string)
+                .filter(|location| !strings::falsy(location))
                 .map(|location| location.trim_end_matches('/').to_string())
-                .filter(|location| !php::falsy(location))
+                .filter(|location| !strings::falsy(location))
                 .collect::<HashSet<_>>()
                 .into_iter()
                 .collect();
@@ -511,7 +511,7 @@ impl VodSync<'_> {
         for (channel, (settings, setting)) in channels.iter().zip(&resolved) {
             let group = channel.group_id.and_then(|id| groups.get(&id));
             let location_cache = cache.as_ref().map(|cache| {
-                let location = key(settings, "sync_location").map(php::to_string).unwrap_or_default();
+                let location = key(settings, "sync_location").map(json::to_string).unwrap_or_default();
                 cache.get(location.trim_end_matches('/'))
             });
             self.channel(
@@ -578,7 +578,7 @@ impl VodSync<'_> {
             .or_else(|| channel.title.clone())
             .unwrap_or_default();
         let location_raw = key(settings_json, "sync_location")
-            .map(php::to_string)
+            .map(json::to_string)
             .unwrap_or_default();
         let sync_location = location_raw.trim_end_matches('/').to_string();
         let mut path = sync_location.clone();
@@ -638,7 +638,7 @@ impl VodSync<'_> {
         let replace = replace_char
             .as_str()
             .map(str::to_string)
-            .or_else(|| Some(php::to_string(&replace_char)));
+            .or_else(|| Some(json::to_string(&replace_char)));
         let safe = |name: &str| {
             if truthy(Some(&clean_special_chars)) {
                 make_filesystem_safe(name, replace.as_deref())
@@ -646,7 +646,7 @@ impl VodSync<'_> {
                 make_filesystem_safe(name, None)
             }
         };
-        let bracket = if php::to_string(&tmdb_id_format) == "curly" {
+        let bracket = if json::to_string(&tmdb_id_format) == "curly" {
             ("{", "}")
         } else {
             ("[", "]")
@@ -685,7 +685,12 @@ impl VodSync<'_> {
                 if let Some(tmdb_id) = tmdb_id {
                     title_folder.push_str(&format!(" {}tmdb-{tmdb_id}{}", bracket.0, bracket.1));
                 } else if let Some(imdb_id) = imdb_id {
-                    title_folder.push_str(&format!(" {}imdb-{}{}", bracket.0, php::to_string(&imdb_id), bracket.1));
+                    title_folder.push_str(&format!(
+                        " {}imdb-{}{}",
+                        bracket.0,
+                        json::to_string(&imdb_id),
+                        bracket.1
+                    ));
                 }
             }
             let title_path = format!("{path}/{}", safe(&title_folder));
@@ -731,14 +736,14 @@ impl VodSync<'_> {
                 file_name.push_str(&format!(
                     " {}tmdb-{}{}",
                     bracket.0,
-                    php::to_string(tmdb_id.unwrap()),
+                    json::to_string(tmdb_id.unwrap()),
                     bracket.1
                 ));
             } else if !empty(imdb_id) {
                 file_name.push_str(&format!(
                     " {}imdb-{}{}",
                     bracket.0,
-                    php::to_string(imdb_id.unwrap()),
+                    json::to_string(imdb_id.unwrap()),
                     bracket.1
                 ));
             }
@@ -750,7 +755,7 @@ impl VodSync<'_> {
 
         file_name = safe(&file_name);
 
-        let replace_name = php::to_string(&replace_char);
+        let replace_name = json::to_string(&replace_char);
         if truthy(Some(&remove_consecutive)) && replace_name != "remove" {
             let character = match replace_name.as_str() {
                 "space" => ' ',
@@ -765,7 +770,7 @@ impl VodSync<'_> {
         let file_path = format!("{path}/{file_name}");
 
         let url_type = key(settings_json, "url_type")
-            .map(php::to_string)
+            .map(json::to_string)
             .unwrap_or_else(|| "proxy".into());
         let url = if url_type == "original" {
             let mut url = channel.url_custom.clone().or_else(|| channel.url.clone());
@@ -831,7 +836,7 @@ fn int_cast(value: &Value) -> i64 {
         Value::Null => 0,
         Value::Bool(bool) => i64::from(*bool),
         Value::Number(number) => number.as_i64().unwrap_or_else(|| number.as_f64().unwrap_or(0.0) as i64),
-        Value::String(string) => php::int(string),
+        Value::String(string) => numbers::int(string),
         Value::Array(items) => i64::from(!items.is_empty()),
         Value::Object(map) => i64::from(!map.is_empty()),
     }
@@ -935,7 +940,7 @@ async fn sync_file(
     path_options: &Value,
     timezone: &TimeZone,
 ) -> laravel::Result<Mapping> {
-    let options_json = php::json_encode_ascii(path_options);
+    let options_json = json::json_encode_ascii(path_options);
     let Some(mut mapping) = existing else {
         // createNewFile()
         let directory = parent(expected_path);
@@ -951,7 +956,7 @@ async fn sync_file(
             )));
         }
         // `StrmFileMapping::create()`, through the query builder for the `json` column's text
-        let now = php_time::now(timezone);
+        let now = app_time::now(timezone);
         let id = db::table("strm_file_mappings")
             .insert_get_id(
                 values! {
@@ -1023,8 +1028,8 @@ async fn sync_file(
     }
 
     // `$mapping->path_options != $pathOptions`
-    if !php::loose_eq(&mapping.path_options, path_options) {
-        let now = php_time::now(timezone);
+    if !json::loose_eq(&mapping.path_options, path_options) {
+        let now = app_time::now(timezone);
         StrmFileMapping::query()
             .filter(StrmFileMapping::id.eq(mapping.id))
             .update_values(values! { path_options: path_options_value(&options_json), updated_at: now })
@@ -1041,7 +1046,7 @@ async fn update_mapping(
     options_json: &str,
     timezone: &TimeZone,
 ) -> laravel::Result<()> {
-    let now = php_time::now(timezone);
+    let now = app_time::now(timezone);
     let mut changes = values! { current_url: url, path_options: path_options_value(options_json), updated_at: now };
     if let Some(path) = path {
         changes = changes.set("current_path", path);
@@ -1296,7 +1301,7 @@ async fn write_nfo(path: &str, content: &str, mapping: &mut Mapping, timezone: &
     }
     update!(StrmFileMapping::query().filter(StrmFileMapping::id.eq(mapping.id)) {
         nfo_hash: Some(hash.clone()),
-        updated_at: Some(php_time::now(timezone)),
+        updated_at: Some(app_time::now(timezone)),
     })
     .await?;
     mapping.nfo_hash = Some(hash);
@@ -1322,7 +1327,7 @@ fn xml_element(name: &str, value: &Value, attributes: &[(&str, &str)], indent: u
     format!(
         "{}<{name}{attributes}>{}</{name}>\n",
         "    ".repeat(indent),
-        xml_escape(&php::to_string(value))
+        xml_escape(&json::to_string(value))
     )
 }
 
@@ -1388,7 +1393,7 @@ fn movie_nfo(channel: &Channel, patterns: &[Value], filter_enabled: bool) -> Opt
         coalesce([key(info, "plot"), key(movie, "plot"), key(movie, "description")]).filter(|plot| !empty(Some(plot)))
     {
         xml += &xml_element("plot", plot, &[], 1);
-        let outline: String = php::to_string(plot).chars().take(300).collect();
+        let outline: String = json::to_string(plot).chars().take(300).collect();
         xml += &xml_element("outline", &Value::String(outline), &[], 1);
     }
 
@@ -1397,7 +1402,7 @@ fn movie_nfo(channel: &Channel, patterns: &[Value], filter_enabled: bool) -> Opt
         None => coalesce([key(info, "year"), key(movie, "releasedate")]).cloned(),
     };
     if let Some(year) = year.filter(|year| !empty(Some(year))) {
-        let text = php::to_string(&year);
+        let text = json::to_string(&year);
         let year = if text.len() > 4 {
             Value::String(text[..4].into())
         } else {
@@ -1416,7 +1421,7 @@ fn movie_nfo(channel: &Channel, patterns: &[Value], filter_enabled: bool) -> Opt
     {
         let numeric = match rating {
             Value::Number(number) => number.as_f64(),
-            Value::String(string) => php::numeric(string),
+            Value::String(string) => numbers::numeric(string),
             _ => None,
         };
         let rating = match numeric {
@@ -1431,15 +1436,15 @@ fn movie_nfo(channel: &Channel, patterns: &[Value], filter_enabled: bool) -> Opt
     {
         let numeric = match runtime {
             Value::Number(number) => number.as_f64(),
-            Value::String(string) => php::numeric(string),
+            Value::String(string) => numbers::numeric(string),
             Value::Bool(bool) => Some(f64::from(u8::from(*bool))),
             _ => None,
         };
         let runtime = match numeric {
-            Some(seconds) if seconds > 300.0 => Value::String(php::float_to_string((seconds / 60.0).round())),
+            Some(seconds) if seconds > 300.0 => Value::String(numbers::float_to_string((seconds / 60.0).round())),
             Some(_) => runtime.clone(),
             // A non-numeric string compares as a string, and dividing it throws
-            None if php::to_string(runtime).as_str() > "300" => return None,
+            None if json::to_string(runtime).as_str() > "300" => return None,
             None => runtime.clone(),
         };
         xml += &xml_element("runtime", &runtime, &[], 1);
@@ -1449,9 +1454,9 @@ fn movie_nfo(channel: &Channel, patterns: &[Value], filter_enabled: bool) -> Opt
     let rating = key(info, "mpaa_rating")
         .filter(|value| truthy(Some(value)))
         .or_else(|| key(info, "tmdb_certification"))
-        .filter(|value| php::filled(value));
+        .filter(|value| json::filled(value));
     if let Some(rating) = rating {
-        let rating = Value::String(php::to_string(rating));
+        let rating = Value::String(json::to_string(rating));
         if truthy(Some(&rating)) {
             xml += &xml_element("mpaa", &rating, &[], 1);
         }
@@ -1501,7 +1506,7 @@ fn movie_nfo(channel: &Channel, patterns: &[Value], filter_enabled: bool) -> Opt
                     xml += &xml_element("role", character, &[], 2);
                 }
                 if let Some(profile) = key(&actor, "profile_path").filter(|value| !empty(Some(value))) {
-                    let thumb = Value::String(format!("https://image.tmdb.org/t/p/w185{}", php::to_string(profile)));
+                    let thumb = Value::String(format!("https://image.tmdb.org/t/p/w185{}", json::to_string(profile)));
                     xml += &xml_element("thumb", &thumb, &[], 2);
                 }
             }
@@ -1587,14 +1592,14 @@ fn php_number(result: f64, operand: &Value) -> Value {
     if int_operand && result.fract() == 0.0 && result.abs() < 9.2e18 {
         Value::from(result as i64)
     } else {
-        Value::String(php::float_to_string(result))
+        Value::String(numbers::float_to_string(result))
     }
 }
 
 /// `trim((string) $value)` for scalars, else `''` (`VodFileNameService::stringValue()`).
 fn string_value(value: Option<&Value>) -> String {
     match value {
-        Some(value) if is_scalar(value) => php_trim(&php::to_string(value), " \t\n\r\0\x0B").into(),
+        Some(value) if is_scalar(value) => php_trim(&json::to_string(value), " \t\n\r\0\x0B").into(),
         _ => String::new(),
     }
 }
@@ -1721,7 +1726,7 @@ fn normalized(video: Option<&Value>, audio: Option<&Value>) -> Value {
     let width = field(video, "width");
     let height = field(video, "height");
     let resolution = if truthy(Some(&width)) && truthy(Some(&height)) {
-        Value::String(format!("{}x{}", php::to_string(&width), php::to_string(&height)))
+        Value::String(format!("{}x{}", json::to_string(&width), json::to_string(&height)))
     } else {
         Value::Null
     };
@@ -1749,7 +1754,7 @@ fn normalized(video: Option<&Value>, audio: Option<&Value>) -> Value {
 fn int_value(value: Option<&Value>) -> Option<i64> {
     match value {
         Some(Value::Number(number)) => Some(number.as_i64().unwrap_or_else(|| number.as_f64().unwrap_or(0.0) as i64)),
-        Some(Value::String(string)) if php::numeric(string).is_some() => Some(php::int(string)),
+        Some(Value::String(string)) if numbers::numeric(string).is_some() => Some(numbers::int(string)),
         _ => None,
     }
 }
@@ -1767,10 +1772,10 @@ fn detect_quality(stats: &Value) -> String {
     let mut height = None;
     if !resolution.is_empty() {
         if let Some(captures) = RESOLUTION.captures(&resolution) {
-            width = captures.get("width").map(|value| php::int(value));
-            height = captures.get("height").map(|value| php::int(value));
+            width = captures.get("width").map(|value| numbers::int(value));
+            height = captures.get("height").map(|value| numbers::int(value));
         } else if let Some(captures) = RESOLUTION_HEIGHT.captures(&resolution) {
-            height = captures.get("height").map(|value| php::int(value));
+            height = captures.get("height").map(|value| numbers::int(value));
         } else if resolution.to_lowercase().contains("4k") {
             return "4K".into();
         }
@@ -1842,7 +1847,7 @@ fn detect_audio(stats: &Value) -> String {
     // array_filter() drops '' and '0'
     [codec, channels]
         .into_iter()
-        .filter(|part| !php::falsy(part))
+        .filter(|part| !strings::falsy(part))
         .collect::<Vec<_>>()
         .join(" ")
         .trim()
@@ -1908,7 +1913,7 @@ fn walk_scalars(value: &Value, flat: &mut Vec<String>) {
         Value::Array(items) => items.iter().for_each(|item| walk_scalars(item, flat)),
         Value::Object(map) => map.values().for_each(|item| walk_scalars(item, flat)),
         Value::Null => {}
-        scalar => flat.push(php::to_string(scalar)),
+        scalar => flat.push(json::to_string(scalar)),
     }
 }
 
@@ -2099,7 +2104,7 @@ impl From<models::Episode> for EpisodeRow {
 
 /// A text column under the model's `integer` cast.
 fn int_column(value: Option<String>) -> Option<i64> {
-    value.map(|value| php::int(&value))
+    value.map(|value| numbers::int(&value))
 }
 
 impl SeriesSync<'_> {
@@ -2119,7 +2124,11 @@ impl SeriesSync<'_> {
             .or_else(|| self.setting(self.options.global_setting_id));
         if let Some(setting) = setting {
             let mut settings = setting.sync.clone();
-            if let Some(location) = series.sync_location.as_deref().filter(|location| !php::falsy(location)) {
+            if let Some(location) = series
+                .sync_location
+                .as_deref()
+                .filter(|location| !strings::falsy(location))
+            {
                 settings.insert("sync_location".into(), Value::String(location.into()));
             }
             return (Value::Object(settings), Some(setting));
@@ -2244,7 +2253,7 @@ impl SeriesSync<'_> {
         }
 
         let sync_location = key(&settings, "sync_location")
-            .map(php::to_string)
+            .map(json::to_string)
             .unwrap_or_default()
             .trim_end_matches('/')
             .to_string();
@@ -2300,7 +2309,7 @@ impl SeriesSync<'_> {
                 apply_name_filter(name, true, &patterns, false)
             }
         };
-        let replace = Some(php::to_string(&replace_char));
+        let replace = Some(json::to_string(&replace_char));
         let safe = |name: &str| {
             if truthy(Some(&clean_special_chars)) {
                 make_filesystem_safe(name, replace.as_deref())
@@ -2308,7 +2317,7 @@ impl SeriesSync<'_> {
                 make_filesystem_safe(name, None)
             }
         };
-        let bracket = if php::to_string(&tmdb_id_format) == "curly" {
+        let bracket = if json::to_string(&tmdb_id_format) == "curly" {
             ("{", "}")
         } else {
             ("[", "]")
@@ -2324,7 +2333,7 @@ impl SeriesSync<'_> {
         if in_array("category", Some(&path_structure)) {
             path = format!("{path}/{}", safe(&filter(&category_name())));
         }
-        let release_date = series.release_date.clone().filter(|date| !php::falsy(date));
+        let release_date = series.release_date.clone().filter(|date| !strings::falsy(date));
         if in_array("series", Some(&path_structure)) {
             let mut folder = filter(&series_name);
             if let Some(date) = &release_date {
@@ -2353,21 +2362,21 @@ impl SeriesSync<'_> {
                     folder.push_str(&format!(
                         " {}tmdb-{}{}",
                         bracket.0,
-                        php::to_string(tmdb.as_ref().unwrap()),
+                        json::to_string(tmdb.as_ref().unwrap()),
                         bracket.1
                     ));
                 } else if !empty(tvdb.as_ref()) {
                     folder.push_str(&format!(
                         " {}tvdb-{}{}",
                         bracket.0,
-                        php::to_string(tvdb.as_ref().unwrap()),
+                        json::to_string(tvdb.as_ref().unwrap()),
                         bracket.1
                     ));
                 } else if !empty(imdb.as_ref()) {
                     folder.push_str(&format!(
                         " {}imdb-{}{}",
                         bracket.0,
-                        php::to_string(imdb.as_ref().unwrap()),
+                        json::to_string(imdb.as_ref().unwrap()),
                         bracket.1
                     ));
                 }
@@ -2397,7 +2406,7 @@ impl SeriesSync<'_> {
             .filter(|setting| truthy(setting.sync.get("trash_guide_naming_enabled")));
 
         let url_type = key(&settings, "url_type")
-            .map(php::to_string)
+            .map(json::to_string)
             .unwrap_or_else(|| "proxy".into());
         let path_options = json!({
             "path_structure": path_structure,
@@ -2437,7 +2446,7 @@ impl SeriesSync<'_> {
                     file_name.push_str(&format!(
                         " {}tmdb-{}{}",
                         bracket.0,
-                        php::to_string(tmdb.unwrap()),
+                        json::to_string(tmdb.unwrap()),
                         bracket.1
                     ));
                 }
@@ -2446,7 +2455,7 @@ impl SeriesSync<'_> {
                 file_name.push_str(&format!(" - {}", filter(&category_name())));
             }
             file_name = safe(&file_name);
-            let replace_name = php::to_string(&replace_char);
+            let replace_name = json::to_string(&replace_char);
             if truthy(Some(&remove_consecutive)) && replace_name != "remove" {
                 let character = match replace_name.as_str() {
                     "space" => ' ',
@@ -2590,7 +2599,7 @@ fn write_series_nfo(series: &SeriesRow, folder: &str, filter_enabled: bool, patt
         xml += &xml_element("plot", plot, &[], 1);
         xml += &xml_element("outline", plot, &[], 1);
     }
-    if let Some(date) = series.release_date.as_ref().filter(|date| !php::falsy(date)) {
+    if let Some(date) = series.release_date.as_ref().filter(|date| !strings::falsy(date)) {
         xml += &xml_element("year", &Value::String(substr4(date)), &[], 1);
         xml += &xml_element("premiered", &Value::String(date.clone()), &[], 1);
     }
@@ -2600,10 +2609,10 @@ fn write_series_nfo(series: &SeriesRow, folder: &str, filter_enabled: bool, patt
         xml += &xml_element("status", status, &[], 1);
     }
     // Series::getContentRating()
-    if let Some(rating) =
-        coalesce([key(metadata, "content_rating"), key(metadata, "official_rating")]).filter(|value| php::filled(value))
+    if let Some(rating) = coalesce([key(metadata, "content_rating"), key(metadata, "official_rating")])
+        .filter(|value| json::filled(value))
     {
-        append_scalar(&mut xml, "mpaa", Some(&Value::String(php::to_string(rating))));
+        append_scalar(&mut xml, "mpaa", Some(&Value::String(json::to_string(rating))));
     }
     if let Some(genres) = key(metadata, "genres").filter(|genres| !empty(Some(genres)))
         && let Some(genres) = list_items(genres)
@@ -2710,14 +2719,14 @@ fn episode_nfo(episode: &EpisodeRow, series: &SeriesRow, filter_enabled: bool, p
         let seconds = key(info, "duration_secs").unwrap();
         let numeric = match seconds {
             Value::Number(number) => number.as_f64(),
-            Value::String(string) => php::numeric(string),
+            Value::String(string) => numbers::numeric(string),
             Value::Bool(bool) => Some(f64::from(u8::from(*bool))),
             // Dividing a non-numeric value throws, and the catch skips the NFO
             _ => None,
         }?;
         xml += &xml_element(
             "runtime",
-            &Value::String(php::float_to_string((numeric / 60.0).round())),
+            &Value::String(numbers::float_to_string((numeric / 60.0).round())),
             &[],
             1,
         );
@@ -2767,7 +2776,7 @@ fn episode_extras(stream_stats: &Value, naming: Option<&Map<String, Value>>) -> 
         ("hdr", detect_hdr(&stats)),
     ]
     .into_iter()
-    .filter(|(name, value)| wants(name) && !php::falsy(value))
+    .filter(|(name, value)| wants(name) && !strings::falsy(value))
     .map(|(_, value)| value)
     .collect();
     if parts.is_empty() {

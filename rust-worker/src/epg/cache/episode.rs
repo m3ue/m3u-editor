@@ -1,8 +1,7 @@
 //! `App\Services\EpisodeNumberNormalizer::normalize()` for one `<episode-num>`.
 
+use crate::support::strings;
 use serde::Serialize;
-
-use crate::php;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct EpisodeNumber {
@@ -11,7 +10,7 @@ pub struct EpisodeNumber {
 }
 
 pub fn normalize(system: Option<&str>, value: &str) -> Option<EpisodeNumber> {
-    let value = php::trim(value);
+    let value = strings::trim(value);
     if value.is_empty() || (system == Some("xmltv_ns") && !is_valid_xmltv_namespace(value)) {
         return None;
     }

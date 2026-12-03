@@ -2,7 +2,7 @@ use laravel::queue::{Queueable, job};
 use serde_json::{Value, json};
 
 use crate::media::series_metadata::{self, Options};
-use crate::{php_queue, php_time};
+use crate::support::{app_time, callbacks};
 
 /// Queued by the editor's `ProcessM3uImportSeriesEpisodes` for the sync pipeline's Series
 /// Metadata phase, in place of its chains of batch jobs. The editor's `SeriesMetadataFetched`
@@ -19,7 +19,7 @@ pub struct FetchSeriesMetadata {
 #[job(name = "playlist.fetch-series-metadata", tries = 1, timeout = 360.minutes())]
 impl FetchSeriesMetadata {
     async fn handle(self) -> laravel::Result<()> {
-        let timezone = php_time::timezone(self.timezone.as_deref());
+        let timezone = app_time::timezone(self.timezone.as_deref());
         let playlist_id = self.options.playlist_id;
         let result = async {
             series_metadata::sync(&self.options, &timezone)
@@ -49,7 +49,7 @@ impl FetchSeriesMetadata {
 }
 
 async fn report(playlist_id: i64, stage: &str, result: Value, context: &Value) -> laravel::Result<()> {
-    php_queue::push(
+    callbacks::push(
         "import",
         "App\\Jobs\\RustWorker\\SeriesMetadataFetched@handle",
         json!({"playlist_id": playlist_id, "stage": stage, "result": result, "context": context}),

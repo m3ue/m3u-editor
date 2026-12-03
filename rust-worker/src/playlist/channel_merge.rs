@@ -17,10 +17,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::models;
-use crate::php;
-use crate::php_time;
 use crate::playlist::stream_probe;
-use crate::preg::Pattern;
+use crate::support::pcre::Pattern;
+use crate::support::{app_time, json, numbers, strings};
 
 const DEFAULT_PRIORITY_ORDER: [&str; 6] = [
     "playlist_priority",
@@ -143,7 +142,7 @@ impl Channel {
     }
 
     fn has_catchup(&self) -> bool {
-        self.catchup.as_deref().is_some_and(|catchup| !php::falsy(catchup))
+        self.catchup.as_deref().is_some_and(|catchup| !strings::falsy(catchup))
     }
 }
 
@@ -151,7 +150,7 @@ impl Channel {
 /// TMDB ids in `info` or `movie_data`.
 fn tmdb_id(channel: &models::Channel) -> Option<i64> {
     if let Some(column) = &channel.tmdb_id {
-        return Some(php::int(column));
+        return Some(numbers::int(column));
     }
     let (info, movie) = (channel.info.as_ref(), channel.movie_data.as_ref());
     [
@@ -166,7 +165,7 @@ fn tmdb_id(channel: &models::Channel) -> Option<i64> {
     .map(|value| match value {
         Value::Number(number) => number.as_i64().unwrap_or_else(|| number.as_f64().unwrap_or(0.0) as i64),
         Value::Bool(bool) => i64::from(*bool),
-        other => php::int(&php::to_string(other)),
+        other => numbers::int(&json::to_string(other)),
     })
 }
 
@@ -196,7 +195,7 @@ pub async fn merge(options: &Options, timezone: &TimeZone) -> laravel::Result<Co
             Value::Object(map) => map.get("playlist_failover_id").cloned().unwrap_or(Value::Null),
             other => other.clone(),
         })
-        .map(|id| php::int(&php::to_string(&id)))
+        .map(|id| numbers::int(&json::to_string(&id)))
         .collect();
     if options.playlist_id != 0 {
         ids.insert(0, options.playlist_id);
@@ -246,7 +245,7 @@ fn priority_order(config: Option<&Value>) -> Vec<String> {
         let Some(Value::String(attribute)) = attribute else {
             continue;
         };
-        let attribute = php::trim(attribute);
+        let attribute = strings::trim(attribute);
         if DEFAULT_PRIORITY_ORDER.contains(&attribute) && !normalized.iter().any(|existing| existing == attribute) {
             normalized.push(attribute.to_string());
         }
@@ -367,10 +366,10 @@ impl Merge<'_> {
         let stream_id = channel
             .stream_id_custom
             .as_deref()
-            .filter(|value| !php::falsy(value))
+            .filter(|value| !strings::falsy(value))
             .or(channel.stream_id.as_deref())
             .unwrap_or("");
-        let stream_id = php::trim(stream_id);
+        let stream_id = strings::trim(stream_id);
         (!stream_id.is_empty()).then(|| format!("stream:{}", stream_id.to_ascii_lowercase()))
     }
 
@@ -383,8 +382,8 @@ impl Merge<'_> {
             .and_then(|config| config.get("group_priorities"))
         {
             for priority in priorities {
-                let group = php::int(&php::to_string(&priority["group_id"]));
-                let weight = php::int(&php::to_string(&priority["weight"]));
+                let group = numbers::int(&json::to_string(&priority["group_id"]));
+                let weight = numbers::int(&json::to_string(&priority["weight"]));
                 self.group_priority.insert(group, weight);
             }
         }
@@ -497,7 +496,7 @@ impl Merge<'_> {
     async fn set_enabled(&mut self, id: i64, enabled: bool) -> laravel::Result<()> {
         update!(models::Channel::query().filter(models::Channel::id.eq(id)) {
             enabled: Some(enabled),
-            updated_at: Some(php_time::now(&self.timezone)),
+            updated_at: Some(app_time::now(&self.timezone)),
         })
         .await?;
         self.enabled.insert(id, enabled);
@@ -508,7 +507,7 @@ impl Merge<'_> {
     /// `ChannelFailover::updateOrCreate()`: written only when `user_id` or `sort` changed.
     async fn link(&self, master: i64, failover: i64, sort: i64) -> laravel::Result<()> {
         use models::ChannelFailover as Link;
-        let now = php_time::now(&self.timezone);
+        let now = app_time::now(&self.timezone);
         let existing = Link::query()
             .filter(Link::channel_id.eq(master) & Link::channel_failover_id.eq(failover))
             .first()
@@ -792,19 +791,19 @@ impl Merge<'_> {
             .weighted_config
             .as_ref()
             .and_then(|config| config.get("prefer_codec"))
-            .map(php::to_string)
+            .map(json::to_string)
             .unwrap_or_default();
-        if php::falsy(&preferred) {
+        if strings::falsy(&preferred) {
             return Ok(0);
         }
         let Some(codec) = self
             .video_stream(channel)
             .await?
-            .and_then(|video| video.get("codec_name").map(php::to_string))
+            .and_then(|video| video.get("codec_name").map(json::to_string))
         else {
             return Ok(0);
         };
-        if php::falsy(&codec) {
+        if strings::falsy(&codec) {
             return Ok(0);
         }
         let (preferred, codec) = (preferred.to_lowercase(), codec.to_lowercase());
@@ -838,7 +837,7 @@ impl Merge<'_> {
             .to_ascii_lowercase();
         let matches = keywords
             .iter()
-            .filter(|keyword| name.contains(&php::to_string(keyword).to_ascii_lowercase()))
+            .filter(|keyword| name.contains(&json::to_string(keyword).to_ascii_lowercase()))
             .count() as i64;
         (matches * 25).min(100)
     }
@@ -907,7 +906,7 @@ impl Merge<'_> {
         // `@preg_match($pattern, '') !== false` keeps the patterns that compile
         let compiled: Vec<Pattern> = patterns
             .iter()
-            .filter_map(|pattern| Pattern::compile(&php::to_string(pattern)).ok())
+            .filter_map(|pattern| Pattern::compile(&json::to_string(pattern)).ok())
             .collect();
         if compiled.is_empty() {
             return Ok(());
@@ -946,7 +945,7 @@ impl Merge<'_> {
 fn first_filled(primary: &Option<String>, fallback: &Option<String>) -> String {
     primary
         .as_deref()
-        .filter(|value| !php::falsy(value))
+        .filter(|value| !strings::falsy(value))
         .or(fallback.as_deref())
         .unwrap_or("")
         .to_string()
@@ -991,7 +990,7 @@ fn php_empty(value: &Value) -> bool {
         Value::Null => true,
         Value::Bool(bool) => !bool,
         Value::Number(number) => number.as_f64() == Some(0.0),
-        Value::String(string) => php::falsy(string),
+        Value::String(string) => strings::falsy(string),
         Value::Array(items) => items.is_empty(),
         Value::Object(map) => map.is_empty(),
     }
@@ -1000,7 +999,7 @@ fn php_empty(value: &Value) -> bool {
 fn php_int(value: Option<&Value>) -> i64 {
     match value {
         Some(Value::Number(number)) => number.as_i64().unwrap_or_else(|| number.as_f64().unwrap_or(0.0) as i64),
-        Some(Value::String(string)) => php::int(string),
+        Some(Value::String(string)) => numbers::int(string),
         Some(Value::Bool(bool)) => i64::from(*bool),
         _ => 0,
     }
@@ -1019,7 +1018,7 @@ static NOT_LETTER_OR_NUMBER: LazyLock<Pattern> =
 
 /// `normalizeName()`: lowercase, letters and numbers only.
 fn normalize_name(name: Option<&str>) -> Option<String> {
-    let lowered = php::trim(name.unwrap_or("")).to_lowercase();
+    let lowered = strings::trim(name.unwrap_or("")).to_lowercase();
     let normalized = NOT_LETTER_OR_NUMBER.replace_all(&lowered, "").unwrap_or_default();
     (!normalized.is_empty()).then_some(normalized)
 }
@@ -1049,7 +1048,7 @@ impl FallbackMatcher {
 
     fn key_for(&self, channel: &Channel) -> Option<String> {
         let stream_id = first_filled(&channel.stream_id_custom, &channel.stream_id);
-        if !php::trim(&stream_id).is_empty() {
+        if !strings::trim(&stream_id).is_empty() {
             return None;
         }
 
@@ -1091,7 +1090,7 @@ fn build_alias_map(rules: Option<&Value>) -> HashMap<String, String> {
         let Value::Object(rule) = rule else { continue };
         let label_value = rule.get("label").filter(|label| !label.is_null());
         let label =
-            normalize_name(label_value.map(php::to_string).as_deref()).unwrap_or_else(|| format!("group{index}"));
+            normalize_name(label_value.map(json::to_string).as_deref()).unwrap_or_else(|| format!("group{index}"));
         let mut aliases: Vec<Option<String>> = match rule.get("aliases") {
             Some(Value::String(aliases)) => aliases
                 .split(['\n', ','])
@@ -1101,13 +1100,13 @@ fn build_alias_map(rules: Option<&Value>) -> HashMap<String, String> {
             Some(Value::Array(aliases)) => aliases
                 .iter()
                 .map(|alias| match alias {
-                    Value::String(_) | Value::Number(_) | Value::Bool(_) => Some(php::to_string(alias)),
+                    Value::String(_) | Value::Number(_) | Value::Bool(_) => Some(json::to_string(alias)),
                     _ => None,
                 })
                 .collect(),
             _ => Vec::new(),
         };
-        aliases.push(label_value.map(php::to_string));
+        aliases.push(label_value.map(json::to_string));
 
         for alias in aliases {
             let Some(alias) = normalize_name(alias.as_deref()) else {

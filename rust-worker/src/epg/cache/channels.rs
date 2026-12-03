@@ -6,9 +6,8 @@
 use std::fs;
 use std::path::PathBuf;
 
+use crate::support::json;
 use serde::Serialize;
-
-use crate::php;
 
 const BATCH_SIZE: usize = 5000;
 
@@ -22,21 +21,21 @@ pub struct CachedChannel {
 
 pub struct ChannelsFile {
     path: PathBuf,
-    batch: php::Array<CachedChannel>,
-    written: Option<php::Array<CachedChannel>>,
+    batch: json::Array<CachedChannel>,
+    written: Option<json::Array<CachedChannel>>,
 }
 
 impl ChannelsFile {
     pub fn new(path: PathBuf) -> Self {
         Self {
             path,
-            batch: php::Array::default(),
+            batch: json::Array::default(),
             written: None,
         }
     }
 
     pub fn add(&mut self, channel: CachedChannel) -> std::io::Result<()> {
-        self.batch.set(php::Key::from_php_string(&channel.id), channel);
+        self.batch.set(json::Key::from_php_string(&channel.id), channel);
         if self.batch.len() >= BATCH_SIZE {
             self.flush()?;
         }

@@ -8,8 +8,8 @@ use laravel::db::sqlx::{self, PgPool};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::php;
 use crate::playlist::import::sql;
+use crate::support::{json, numbers};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Options {
@@ -36,7 +36,7 @@ pub async fn run(options: &Options) -> Result<Counts, String> {
         let text = |name: &str, default: &str| {
             rule.get(name)
                 .filter(|value| !value.is_null())
-                .map_or(default.to_string(), php::to_string)
+                .map_or(default.to_string(), json::to_string)
         };
         let action = text("action", "sort_alpha");
         let ids = channel_ids(&pool, options, rule).await?;
@@ -54,12 +54,14 @@ pub async fn run(options: &Options) -> Result<Counts, String> {
             .await?;
             counts.sort_rules += 1;
         } else if action == "recount" {
-            let start = rule.get("start").map_or(1, |value| php::int(&php::to_string(value)));
+            let start = rule
+                .get("start")
+                .map_or(1, |value| numbers::int(&json::to_string(value)));
             recount(&pool, options.custom_playlist_id, &ids, start).await?;
             counts.renumber_rules += 1;
         }
     }
-    counts.completed_in = php::round(started.elapsed().as_secs_f64(), 2);
+    counts.completed_in = numbers::round(started.elapsed().as_secs_f64(), 2);
     Ok(counts)
 }
 
@@ -69,8 +71,8 @@ async fn channel_ids(pool: &PgPool, options: &Options, rule: &Value) -> Result<V
     let kind = rule.get("type").and_then(Value::as_str).unwrap_or("all");
     let groups: Vec<String> = match rule.get("groups") {
         None | Some(Value::Null) => vec!["all".into()],
-        Some(Value::Array(items)) => items.iter().map(php::to_string).collect(),
-        Some(value) => vec![php::to_string(value)],
+        Some(Value::Array(items)) => items.iter().map(json::to_string).collect(),
+        Some(value) => vec![json::to_string(value)],
     };
     let all_groups = groups.is_empty() || groups.iter().any(|group| group == "all");
 

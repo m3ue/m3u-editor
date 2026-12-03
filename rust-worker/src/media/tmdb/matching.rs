@@ -13,8 +13,8 @@ use laravel::time::ToSpan;
 use serde_json::{Map, Value, json};
 
 use crate::media::tmdb::client::{Config, wait_for_rate_limit};
-use crate::php;
-use crate::preg::Pattern;
+use crate::support::pcre::Pattern;
+use crate::support::{json, numbers, strings};
 
 const BASE_URL: &str = "https://api.themoviedb.org/3";
 
@@ -68,7 +68,7 @@ pub fn empty(value: Option<&Value>) -> bool {
         None | Some(Value::Null) => true,
         Some(Value::Bool(bool)) => !bool,
         Some(Value::Number(number)) => number.as_f64() == Some(0.0),
-        Some(Value::String(string)) => php::falsy(string),
+        Some(Value::String(string)) => strings::falsy(string),
         Some(Value::Array(items)) => items.is_empty(),
         Some(Value::Object(map)) => map.is_empty(),
     }
@@ -78,7 +78,7 @@ pub fn empty(value: Option<&Value>) -> bool {
 pub fn int_cast(value: &Value) -> i64 {
     match value {
         Value::Number(number) => number.as_i64().unwrap_or_else(|| number.as_f64().unwrap_or(0.0) as i64),
-        Value::String(string) => php::int(string),
+        Value::String(string) => numbers::int(string),
         Value::Bool(bool) => i64::from(*bool),
         Value::Array(items) => i64::from(!items.is_empty()),
         Value::Object(map) => i64::from(!map.is_empty()),
@@ -97,12 +97,12 @@ fn items(value: Option<&Value>) -> Vec<Value> {
 
 /// `substr($date, 0, 4)` then `(int)`.
 fn year_of(date: &Value) -> Option<i64> {
-    let text = php::to_string(date);
-    if php::falsy(&text) {
+    let text = json::to_string(date);
+    if strings::falsy(&text) {
         return None;
     }
     let prefix = String::from_utf8_lossy(&text.as_bytes()[..text.len().min(4)]).into_owned();
-    Some(php::int(&prefix))
+    Some(numbers::int(&prefix))
 }
 
 impl Tmdb {
@@ -137,13 +137,13 @@ impl Tmdb {
             Ok(response) => Some(Reply {
                 status: response.status().as_u16(),
                 json: serde_json::from_slice(response.bytes())
-                    .map(php::decoded_as_array)
+                    .map(json::decoded_as_array)
                     .unwrap_or(Value::Null),
             }),
             Err(client::Error::Status(response)) => Some(Reply {
                 status: response.status().as_u16(),
                 json: serde_json::from_slice(response.bytes())
-                    .map(php::decoded_as_array)
+                    .map(json::decoded_as_array)
                     .unwrap_or(Value::Null),
             }),
             Err(error) => {
@@ -243,7 +243,7 @@ impl Tmdb {
                     }
                     let similarity = calculate_similarity(
                         &normalized_for_fallback,
-                        &normalize_for_comparison(&get(result, "title").map(php::to_string).unwrap_or_default()),
+                        &normalize_for_comparison(&get(result, "title").map(json::to_string).unwrap_or_default()),
                     );
                     if similarity < MIN_YEAR_ONLY_MATCH_SIMILARITY {
                         continue;
@@ -420,7 +420,7 @@ impl Tmdb {
             let result_title = map
                 .get(title_field)
                 .filter(|value| !value.is_null())
-                .map(php::to_string)
+                .map(json::to_string)
                 .unwrap_or_default();
             let result_date = map
                 .get(date_field)
@@ -441,7 +441,7 @@ impl Tmdb {
             if let Some(original) = map.get(original_field).filter(|value| !value.is_null())
                 && *original != Value::String(result_title.clone())
             {
-                let normalized_original = normalize_for_comparison(&php::to_string(original));
+                let normalized_original = normalize_for_comparison(&json::to_string(original));
                 let original_similarity = calculate_similarity(&normalized_search, &normalized_original)
                     .max(calculate_similarity(&normalized_full, &normalized_original));
                 if normalized_search == normalized_original || normalized_full == normalized_original {
@@ -471,7 +471,7 @@ impl Tmdb {
                 .map(|value| {
                     (value
                         .as_f64()
-                        .unwrap_or_else(|| php::numeric(&php::to_string(value)).unwrap_or(0.0))
+                        .unwrap_or_else(|| numbers::numeric(&json::to_string(value)).unwrap_or(0.0))
                         / 10.0)
                         .min(10.0)
                 })
@@ -617,7 +617,7 @@ impl Tmdb {
         let cast_names: Vec<String> = items(credits.and_then(|credits| get(credits, "cast")))
             .into_iter()
             .take(10)
-            .map(|person| person.get("name").map(php::to_string).unwrap_or_default())
+            .map(|person| person.get("name").map(json::to_string).unwrap_or_default())
             .collect();
         let cast = if empty(credits.and_then(|credits| get(credits, "cast"))) {
             Value::Null
@@ -627,7 +627,7 @@ impl Tmdb {
         let directors: Vec<String> = items(credits.and_then(|credits| get(credits, "crew")))
             .into_iter()
             .filter(|person| person.get("job").and_then(Value::as_str) == Some("Director"))
-            .map(|person| person.get("name").map(php::to_string).unwrap_or_default())
+            .map(|person| person.get("name").map(json::to_string).unwrap_or_default())
             .collect();
         let director = if directors.join(", ").is_empty() {
             Value::Null
@@ -638,7 +638,7 @@ impl Tmdb {
         let rating = items(get(&data, "content_ratings").and_then(|ratings| get(ratings, "results")))
             .into_iter()
             .find(|rating| rating.get("iso_3166_1").and_then(Value::as_str) == Some("US"))
-            .and_then(|rating| rating.get("rating").map(php::to_string))
+            .and_then(|rating| rating.get("rating").map(json::to_string))
             .map(|rating| php_trim(&rating).to_string())
             .filter(|rating| !rating.is_empty());
         Some(json!({
@@ -742,7 +742,7 @@ impl Tmdb {
         match candidates.first().and_then(|logo| logo.get("file_path")) {
             Some(path) => json!(raster_logo_url(&format!(
                 "https://image.tmdb.org/t/p/w500{}",
-                php::to_string(path)
+                json::to_string(path)
             ))),
             None => Value::Null,
         }
@@ -805,7 +805,7 @@ impl Tmdb {
                     .and_then(|map| map.get("season_number"))
                     .filter(|value| !value.is_null())
                 {
-                    listed_by_number.insert(php::to_string(number), season.clone());
+                    listed_by_number.insert(json::to_string(number), season.clone());
                 }
             }
             for number in group {
@@ -880,7 +880,7 @@ fn language_prefix(language: &str) -> String {
 
 fn image(data: &Value, field: &str, size: &str) -> Value {
     match get(data, field).filter(|path| !empty(Some(path))) {
-        Some(path) => json!(format!("https://image.tmdb.org/t/p/{size}{}", php::to_string(path))),
+        Some(path) => json!(format!("https://image.tmdb.org/t/p/{size}{}", json::to_string(path))),
         None => Value::Null,
     }
 }
@@ -889,7 +889,7 @@ fn image(data: &Value, field: &str, size: &str) -> Value {
 fn genres(data: &Value) -> Value {
     let names: Vec<String> = items(get(data, "genres"))
         .into_iter()
-        .map(|genre| genre.get("name").map(php::to_string).unwrap_or_default())
+        .map(|genre| genre.get("name").map(json::to_string).unwrap_or_default())
         .collect();
     json!(names.join(", "))
 }
@@ -962,7 +962,7 @@ fn youtube_trailer(data: &Value, types: &[&str]) -> Value {
         .map(|video| {
             json!(format!(
                 "https://www.youtube.com/watch?v={}",
-                php::to_string(&video["key"])
+                json::to_string(&video["key"])
             ))
         })
         .unwrap_or(Value::Null)
@@ -992,13 +992,13 @@ fn us_certification(data: &Value) -> Value {
     };
     let mut candidates: Vec<Value> = releases
         .into_iter()
-        .filter(|release| !php_trim(&release.get("certification").map(php::to_string).unwrap_or_default()).is_empty())
+        .filter(|release| !php_trim(&release.get("certification").map(json::to_string).unwrap_or_default()).is_empty())
         .collect();
     candidates.sort_by_key(priority);
     candidates
         .first()
         .and_then(|release| release.get("certification"))
-        .map(|certification| json!(php_trim(&php::to_string(certification))))
+        .map(|certification| json!(php_trim(&json::to_string(certification))))
         .unwrap_or(Value::Null)
 }
 
@@ -1154,9 +1154,9 @@ static YEAR_PATTERNS: LazyLock<Vec<Pattern>> = LazyLock::new(|| {
 
 /// `TmdbService::extractYearFromTitle()`: a plausible year (1900 to next year + 1).
 pub fn extract_year_from_title(title: &str) -> Option<i64> {
-    let latest = crate::php_time::current_year() + 2;
+    let latest = crate::support::app_time::current_year() + 2;
     for pattern in YEAR_PATTERNS.iter() {
-        if let Some(year) = pattern.first_group(title).map(|year| php::int(&year))
+        if let Some(year) = pattern.first_group(title).map(|year| numbers::int(&year))
             && (1900..=latest).contains(&year)
         {
             return Some(year);
@@ -1175,7 +1175,7 @@ fn match_alternative_title(search: &str, titles: &[Value]) -> Option<(Value, Val
         else {
             continue;
         };
-        let normalized = normalize_for_comparison(&php::to_string(title));
+        let normalized = normalize_for_comparison(&json::to_string(title));
         let country = get(alternative, "iso_3166_1").cloned().unwrap_or(json!("unknown"));
         if normalized_search == normalized {
             return Some((title.clone(), country, 100));

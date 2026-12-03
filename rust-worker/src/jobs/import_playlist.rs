@@ -1,11 +1,11 @@
 use laravel::queue::{Queueable, job};
 use serde_json::{Value, json};
 
-use crate::php_queue;
 use crate::playlist::import::chunks::{self, Finished};
 use crate::playlist::import::xtream::{self, Failure};
 use crate::playlist::import::{complete, m3u, series};
 use crate::playlist::sync_reset;
+use crate::support::callbacks;
 
 /// Queued by the editor's `ProcessM3uImport` for an Xtream API playlist (when
 /// `RUST_WORKER_ENABLED=true`): fetches the provider's streams, syncs source groups,
@@ -43,7 +43,7 @@ impl ImportXtreamPlaylist {
             }
         };
 
-        php_queue::push(
+        callbacks::push(
             "import",
             job,
             xtream::callback_data(&self.options, &deferred, result, &self.context),
@@ -56,7 +56,7 @@ impl ImportXtreamPlaylist {
         let failure = Failure::Exception {
             message: error.to_string(),
         };
-        php_queue::push(
+        callbacks::push(
             "import",
             "App\\Jobs\\RustWorker\\PlaylistImportFailed@handle",
             xtream::callback_data(
@@ -103,14 +103,14 @@ impl ImportM3uPlaylist {
             }
         };
 
-        php_queue::push("import", job, self.callback_data(result)).await
+        callbacks::push("import", job, self.callback_data(result)).await
     }
 
     async fn failed(self, error: &laravel::Error) -> laravel::Result<()> {
         let failure = m3u::M3uFailure::M3uException {
             message: error.to_string(),
         };
-        php_queue::push(
+        callbacks::push(
             "import",
             "App\\Jobs\\RustWorker\\PlaylistImportFailed@handle",
             self.callback_data(json!(failure)),
@@ -154,7 +154,7 @@ impl ImportPlaylistChunks {
                     "imported playlist channels in {:.2?}",
                     started.elapsed()
                 );
-                php_queue::push(
+                callbacks::push(
                     "import",
                     "App\\Jobs\\RustWorker\\PlaylistChannelsImported@handle",
                     json!({
@@ -171,7 +171,7 @@ impl ImportPlaylistChunks {
     /// Stands in for the PHP import chain's `->catch()`.
     async fn failed(self, error: &laravel::Error) -> laravel::Result<()> {
         let _ = std::fs::remove_file(&self.options.stage_file);
-        php_queue::push(
+        callbacks::push(
             "import",
             "App\\Jobs\\RustWorker\\PlaylistImportFailed@handle",
             json!({
@@ -224,7 +224,7 @@ impl ImportPlaylistSeries {
             }
         };
 
-        php_queue::push(
+        callbacks::push(
             "import",
             job,
             json!({
@@ -239,7 +239,7 @@ impl ImportPlaylistSeries {
 
     /// Stands in for the PHP import chain's `->catch()`.
     async fn failed(self, error: &laravel::Error) -> laravel::Result<()> {
-        php_queue::push(
+        callbacks::push(
             "import",
             "App\\Jobs\\RustWorker\\PlaylistImportFailed@handle",
             json!({
@@ -284,7 +284,7 @@ impl CompletePlaylistImport {
             started.elapsed()
         );
 
-        php_queue::push(
+        callbacks::push(
             "import",
             "App\\Jobs\\RustWorker\\PlaylistImportCompleted@handle",
             json!({
@@ -299,7 +299,7 @@ impl CompletePlaylistImport {
 
     /// Stands in for the PHP import chain's `->catch()`.
     async fn failed(self, error: &laravel::Error) -> laravel::Result<()> {
-        php_queue::push(
+        callbacks::push(
             "import",
             "App\\Jobs\\RustWorker\\PlaylistImportFailed@handle",
             json!({

@@ -2,8 +2,8 @@ use laravel::queue::{Queueable, job};
 use serde_json::{Value, json};
 
 use crate::dvr::retention::{self as dvr_retention, Options};
-use crate::redis_lock::RedisLock;
-use crate::{php_queue, php_time};
+use crate::support::lock::RedisLock;
+use crate::support::{app_time, callbacks};
 
 /// Queued by the editor's hourly `DvrRetentionCleanup` in place of
 /// `DvrRetentionService::runAll()`. The editor's `DvrRetentionEnforced` sends the "recordings
@@ -24,7 +24,7 @@ impl EnforceDvrRetention {
         let Some(lock) = RedisLock::acquire("dvr-retention", 300).await? else {
             return Ok(());
         };
-        let timezone = php_time::timezone(self.timezone.as_deref());
+        let timezone = app_time::timezone(self.timezone.as_deref());
         let outcome = dvr_retention::run_all(&self.options, &timezone).await;
         lock.release().await?;
 
@@ -32,7 +32,7 @@ impl EnforceDvrRetention {
             Ok(missing) => ("handle", json!({"missing": missing})),
             Err(error) => ("failed", json!({"message": error.to_string()})),
         };
-        php_queue::push(
+        callbacks::push(
             "default",
             &format!("App\\Jobs\\RustWorker\\DvrRetentionEnforced@{method}"),
             json!({"result": result, "context": self.context}),

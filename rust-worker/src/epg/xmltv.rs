@@ -9,13 +9,12 @@ use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 
+use crate::support::strings;
 use flate2::read::MultiGzDecoder;
 use md5::{Digest, Md5};
 use quick_xml::Reader;
 use quick_xml::escape::resolve_predefined_entity;
 use quick_xml::events::{BytesStart, Event};
-
-use crate::php;
 
 /// Matches `ProcessEpgImport::$maxItems`.
 pub const MAX_CHANNELS: usize = 50_000;
@@ -138,18 +137,18 @@ fn read_channel<R: BufRead>(
                 )));
             }
             Event::Start(element) if element.name().as_ref() == "display-name" => {
-                let lang = php::trim(&attribute(&element, "lang").unwrap_or_default()).to_string();
+                let lang = strings::trim(&attribute(&element, "lang").unwrap_or_default()).to_string();
                 let element = element.into_owned();
                 buf.clear();
                 let text = read_text(reader, &element, buf)?;
                 add_display_name(&mut channel, text, lang);
             }
             Event::Empty(element) if element.name().as_ref() == "display-name" => {
-                let lang = php::trim(&attribute(&element, "lang").unwrap_or_default()).to_string();
+                let lang = strings::trim(&attribute(&element, "lang").unwrap_or_default()).to_string();
                 add_display_name(&mut channel, String::new(), lang);
             }
             Event::Start(element) | Event::Empty(element) if element.name().as_ref() == "icon" => {
-                channel.icon = Some(php::trim(&attribute(&element, "src").unwrap_or_default()).to_string());
+                channel.icon = Some(strings::trim(&attribute(&element, "src").unwrap_or_default()).to_string());
             }
             _ => {}
         }
@@ -158,10 +157,10 @@ fn read_channel<R: BufRead>(
 }
 
 fn add_display_name(channel: &mut RawChannel, raw: String, lang: String) {
-    let raw = php::trim(&raw);
+    let raw = strings::trim(&raw);
 
     // PHP: `if (! $elementData['display_name'])`, so "" and "0" count as missing.
-    if channel.display_name.as_deref().is_none_or(php::falsy) {
+    if channel.display_name.as_deref().is_none_or(strings::falsy) {
         channel.name = Some(sanitize_utf8(&php_str_limit(raw, NAME_LIMIT)));
         channel.display_name = Some(sanitize_utf8(raw));
         channel.lang = Some(lang);
@@ -206,7 +205,7 @@ fn read_text<R: BufRead>(
 }
 
 fn push_channel(feed: &mut ParsedFeed, seen: &mut HashMap<String, usize>, raw: RawChannel, epg_id: i64, user_id: i64) {
-    let channel_id = sanitize_utf8(php::trim(&raw.channel_id));
+    let channel_id = sanitize_utf8(strings::trim(&raw.channel_id));
 
     // The XMLTV DTD allows any nonempty id, including "0", so only "" is invalid.
     if channel_id.is_empty() {

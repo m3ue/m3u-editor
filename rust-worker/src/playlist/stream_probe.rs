@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use crate::models::{Channel, Episode};
 use crate::playlist::import::provider::{Provider, Throttle};
 use crate::playlist::import::xtream::wall_clock;
-use crate::{php, php_time};
+use crate::support::{app_time, json, strings};
 
 /// Ids per chunk job, as the PHP orchestrators split them.
 const CHUNK_SIZE: usize = 50;
@@ -30,7 +30,7 @@ const CHUNK_SIZE: usize = 50;
 /// as `stream_stats`, or `[]` when there is no URL or ffprobe fails, times out or can't run.
 pub async fn probe_stream_stats(url: Option<&str>, label: &str, title: &str, with_format: bool, timeout: u64) -> Value {
     let url = url.unwrap_or_default();
-    if php::falsy(url) {
+    if strings::falsy(url) {
         return json!([]);
     }
 
@@ -63,7 +63,7 @@ pub async fn probe_stream_stats(url: Option<&str>, label: &str, title: &str, wit
     };
 
     // `json_decode($output, true)`: PHP holds arrays, so `{}` comes back as `[]`
-    let json = php::decoded_as_array(serde_json::from_slice(&output.stdout).unwrap_or(Value::Null));
+    let json = json::decoded_as_array(serde_json::from_slice(&output.stdout).unwrap_or(Value::Null));
     let Some(streams) = json.get("streams").and_then(Value::as_array) else {
         return json!([]);
     };
@@ -124,14 +124,14 @@ pub fn stats_empty(stats: &Value) -> bool {
         Value::Array(items) => items.is_empty(),
         Value::Object(map) => map.is_empty(),
         Value::Bool(bool) => !bool,
-        Value::String(string) => php::falsy(string),
+        Value::String(string) => strings::falsy(string),
         Value::Number(number) => number.as_f64() == Some(0.0),
     }
 }
 
 /// A stored `stream_stats`, decoded as the models' `array` cast does.
 fn decode_stats(stats: Option<Value>) -> Value {
-    stats.map(php::decoded_as_array).unwrap_or(Value::Null)
+    stats.map(json::decoded_as_array).unwrap_or(Value::Null)
 }
 
 /// `episodes.stream_stats` is a plain `json` column, which keeps the text as written: the
@@ -151,7 +151,7 @@ pub async fn save_channel_stats(channel_id: i64, stats: &Value, timezone: &TimeZ
 
 /// `channels.stream_stats` is `jsonb`, which normalizes the text, so the model writes it.
 async fn write_channel_stats(channel_id: i64, stats: Option<Value>, timezone: &TimeZone) -> laravel::Result<()> {
-    let now = php_time::now(timezone);
+    let now = app_time::now(timezone);
     update!(Channel::query().filter(Channel::id.eq(channel_id)) {
         stream_stats: stats,
         stream_stats_probed_at: Some(now),
@@ -624,8 +624,8 @@ impl ItemProbe<'_> {
         if !episode {
             return write_channel_stats(item.id, succeeded.then_some(stats), self.timezone).await;
         }
-        let now = php_time::now(self.timezone);
-        let encoded = succeeded.then(|| php::json_encode_ascii(&stats));
+        let now = app_time::now(self.timezone);
+        let encoded = succeeded.then(|| json::json_encode_ascii(&stats));
         Episode::query()
             .filter(Episode::id.eq(item.id))
             .update_values(values! {
@@ -644,7 +644,7 @@ impl ItemProbe<'_> {
 
 /// `now()->subDays($retryFailedAfterDays)` in the editor's wall-clock time.
 fn retry_before(options: &VodOptions, timezone: &TimeZone) -> Timestamp {
-    let now = php_time::now(timezone);
+    let now = app_time::now(timezone);
     now.checked_sub((options.retry_failed_after_days.max(0) * 24).hours())
         .unwrap_or(now)
 }
@@ -842,8 +842,8 @@ async fn share_stream_stats(
     if sibling_ids.is_empty() || stats_empty(stats) || source_inferred_from.is_some_and(|id| id != 0) {
         return Ok(0);
     }
-    let encoded = php::json_encode_ascii(stats);
-    let now = php_time::now(timezone);
+    let encoded = json::json_encode_ascii(stats);
+    let now = app_time::now(timezone);
     let mut updated = 0;
     for chunk in sibling_ids.chunks(500) {
         updated += Episode::query()

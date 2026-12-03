@@ -17,11 +17,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::models::{Category, Channel, Group};
-use crate::php;
-use crate::php_time;
 use crate::playlist::find_replace::{self, Replacer, Scope};
 use crate::playlist::import::sql;
-use crate::preg::Pattern;
+use crate::support::pcre::Pattern;
+use crate::support::{app_time, json};
 
 /// One of the playlist's `find_replace_rules`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -161,7 +160,7 @@ pub async fn channel_enable_rules(
 ) -> Result<EnableCounts, String> {
     let rules: Vec<&EnableRule> = rules
         .iter()
-        .filter(|rule| rule.enabled && rule.pattern.as_ref().is_some_and(php::filled))
+        .filter(|rule| rule.enabled && rule.pattern.as_ref().is_some_and(json::filled))
         .collect();
     if rules.is_empty() {
         return Ok(EnableCounts::default());
@@ -181,7 +180,7 @@ pub async fn channel_enable_rules(
     }
     let mut compiled = Vec::new();
     for rule in rules {
-        let pattern = php::to_string(rule.pattern.as_ref().unwrap_or(&Value::Null));
+        let pattern = json::to_string(rule.pattern.as_ref().unwrap_or(&Value::Null));
         // `@preg_match($pattern, '') === false`: the rule is skipped and reported
         match Pattern::from_user_input(&pattern, "ui") {
             Ok(compiled_pattern) => compiled.push(Compiled {
@@ -234,7 +233,7 @@ pub async fn channel_enable_rules(
                 }
                 update!(Channel::query().filter(Channel::id.is_in(ids.iter().copied())) {
                     enabled: Some(state),
-                    updated_at: Some(php_time::now(timezone)),
+                    updated_at: Some(app_time::now(timezone)),
                 })
                 .await
                 .map_err(|error| error.to_string())?;
@@ -291,8 +290,8 @@ pub async fn sort_alpha(playlist_id: i64, rules: &[SortRule], timezone: &TimeZon
         // `(array) ($rule['group'] ?? ['all'])`
         let selected: Vec<String> = match &rule.group {
             None | Some(Value::Null) => vec!["all".into()],
-            Some(Value::Array(items)) => items.iter().map(php::to_string).collect(),
-            Some(value) => vec![php::to_string(value)],
+            Some(Value::Array(items)) => items.iter().map(json::to_string).collect(),
+            Some(value) => vec![json::to_string(value)],
         };
         let all = selected.is_empty() || selected.iter().any(|name| name == "all");
 

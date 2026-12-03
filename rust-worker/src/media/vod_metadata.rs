@@ -22,7 +22,7 @@ use serde_json::{Map, Value};
 use crate::models::Channel;
 use crate::playlist::import::provider::{Provider, Throttle};
 use crate::playlist::import::xtream::set_progress;
-use crate::{php, php_time};
+use crate::support::{app_time, json, numbers, strings};
 
 /// The provider, as `XtreamService::init($playlist, retryLimit: 5)` resolves it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -151,7 +151,7 @@ impl Session {
     /// `buildSeriesUrl($id, $ext)`: the current server, credentials as they are.
     pub(crate) fn series_url(&self, id: &str, extension: &str) -> String {
         let xtream = self.xtream.lock().unwrap();
-        let extension = if php::falsy(extension) {
+        let extension = if strings::falsy(extension) {
             String::new()
         } else {
             format!(".{extension}")
@@ -354,7 +354,7 @@ async fn fetch_channel(
             return Ok((false, None));
         }
     };
-    let movie_data = php::decoded_as_array(movie_data);
+    let movie_data = json::decoded_as_array(movie_data);
     let Value::Object(mut movie_data) = movie_data else {
         // An empty list has no info; any other JSON can't be the array getVodInfo() returns
         if !matches!(movie_data, Value::Array(_)) {
@@ -367,7 +367,7 @@ async fn fetch_channel(
         None | Some(Value::Null) => true,
         Some(Value::Bool(bool)) => !bool,
         Some(Value::Number(number)) => number.as_f64() == Some(0.0),
-        Some(Value::String(string)) => php::falsy(string),
+        Some(Value::String(string)) => strings::falsy(string),
         Some(Value::Array(items)) => items.is_empty(),
         Some(Value::Object(map)) => map.is_empty(),
     };
@@ -396,12 +396,12 @@ async fn fetch_channel(
     {
         info.insert("release_date".into(), release_date_alt.clone().unwrap());
     }
-    let year = channel.year.as_deref().map(php::int).unwrap_or(0);
+    let year = channel.year.as_deref().map(numbers::int).unwrap_or(0);
     let date_to_parse = if year == 0 && (truthy(&release_date) || truthy(&release_date_alt)) {
         release_date
             .clone()
             .or(release_date_alt.clone())
-            .map(|date| php::to_string(&date))
+            .map(|date| json::to_string(&date))
     } else {
         None
     };
@@ -429,7 +429,7 @@ async fn fetch_channel(
     let info = preserve_on_provider_refresh(existing, incoming);
     let movie_data_update = movie_data.get("movie_data").cloned().unwrap_or(Value::Null);
 
-    let now = php_time::now(timezone);
+    let now = app_time::now(timezone);
     let written = update!(Channel::query().filter(Channel::id.eq(id)) {
         info: info.map(Value::Object),
         movie_data: (!movie_data_update.is_null()).then_some(movie_data_update),
@@ -445,7 +445,7 @@ async fn fetch_channel(
 }
 
 fn decode_object(value: Option<Value>) -> Map<String, Value> {
-    match value.map(php::decoded_as_array) {
+    match value.map(json::decoded_as_array) {
         Some(Value::Object(map)) => map,
         Some(Value::Array(items)) => items
             .into_iter()

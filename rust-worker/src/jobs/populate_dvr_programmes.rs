@@ -11,7 +11,7 @@ use tokio::sync::mpsc;
 
 use crate::dvr::programmes::{self as dvr_programmes, DvrRow};
 use crate::models::{Epg, EpgProgramme};
-use crate::{php_queue, php_time};
+use crate::support::{app_time, callbacks};
 
 /// Rows per insert, as `bufferDvrProgramme()` flushes them: a failed insert skips its batch.
 const BATCH_SIZE: usize = 500;
@@ -44,7 +44,7 @@ struct Batch {
 #[job(name = "epg.populate-dvr", timeout = 120.minutes(), tries = 1)]
 impl PopulateDvrProgrammes {
     async fn handle(self) -> laravel::Result<()> {
-        let timezone = php_time::timezone(Some(&self.timezone));
+        let timezone = app_time::timezone(Some(&self.timezone));
         let (inserted, skipped) = self.populate(&timezone).await?;
 
         tracing::info!(
@@ -54,7 +54,7 @@ impl PopulateDvrProgrammes {
             "EPG programmes populated for DVR"
         );
 
-        php_queue::push(
+        callbacks::push(
             "import",
             "App\\Jobs\\RustWorker\\EpgDvrProgrammesPopulated@handle",
             json!({ "epg_id": self.epg_id, "inserted": inserted, "skipped": skipped, "context": self.context }),
@@ -64,7 +64,7 @@ impl PopulateDvrProgrammes {
 
     /// Fails the cache, as an exception from `writeDvrProgrammes()` fails `cacheEpgData()`.
     async fn failed(self, error: &laravel::Error) -> laravel::Result<()> {
-        php_queue::push(
+        callbacks::push(
             "import",
             "App\\Jobs\\RustWorker\\EpgCacheGenerationFailed@handle",
             json!({ "epg_id": self.epg_id, "error": error.to_string(), "context": self.context }),
@@ -149,7 +149,7 @@ impl PopulateDvrProgrammes {
                     let epg = Epg::query().filter(Epg::id.eq(self.epg_id));
                     update!(epg {
                         cache_progress: progress,
-                        updated_at: Some(php_time::now(timezone)),
+                        updated_at: Some(app_time::now(timezone)),
                     })
                     .await?;
                 }
@@ -169,7 +169,7 @@ impl PopulateDvrProgrammes {
     }
 
     async fn insert(&self, rows: Vec<DvrRow>, timezone: &TimeZone) -> laravel::Result<()> {
-        let now = Timestamp::from_second(php_time::now(timezone).as_second())?;
+        let now = Timestamp::from_second(app_time::now(timezone).as_second())?;
         let rows = rows.into_iter().map(|row| {
             row!(EpgProgramme {
                 epg_id: self.epg_id,

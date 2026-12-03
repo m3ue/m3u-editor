@@ -19,8 +19,8 @@ use super::sql::Cell;
 use super::xtream::{Failure, set_progress};
 use super::{ChannelRow, Format, Kind, StagedChunk, collision, staging};
 use crate::models::{Group, SourceGroup};
-use crate::php::{self, Key};
-use crate::php_time;
+use crate::support::json::Key;
+use crate::support::{app_time, json, numbers, strings};
 
 /// The playlist file: downloaded from the provider, or read from disk.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -175,7 +175,7 @@ struct Building {
 
 /// Runs the import up to the staged rows.
 pub async fn stage(options: &Options) -> Result<Outcome, M3uFailure> {
-    let timezone = php_time::timezone(options.timezone.as_deref());
+    let timezone = app_time::timezone(options.timezone.as_deref());
 
     let file = match &options.source {
         Source::Download { url, timeout_seconds } => {
@@ -299,11 +299,11 @@ fn build_channels(
                     apply_attributes(&mut channel, tag);
                     channel.stream_type = channel.stream_type.take().and_then(|value| {
                         let value: String = value.chars().take(255).collect();
-                        (!php::falsy(&value)).then_some(value)
+                        (!strings::falsy(&value)).then_some(value)
                     });
                     for attribute in [&b"catchup-days"[..], b"tvg-rec", b"timeshift"] {
                         if let Some(value) = tag.attribute(attribute) {
-                            channel.shift = php::int(&lossy(m3u_parser::trim(value))) * 24;
+                            channel.shift = numbers::int(&lossy(m3u_parser::trim(value))) * 24;
                             break;
                         }
                     }
@@ -343,7 +343,7 @@ fn build_channels(
                 || options
                     .enabled_groups
                     .iter()
-                    .any(|name| php::loose_eq(name, &group_value))
+                    .any(|name| json::loose_eq(name, &group_value))
             {
                 channel.enabled = true;
             }
@@ -537,7 +537,7 @@ async fn import_channels(
     for chunk in unique.chunks(50) {
         // `SourceGroup::upsert($rows, uniqueBy: ['name', 'playlist_id', 'type'], update: [])`,
         // which Eloquent turns into an `updated_at` refresh
-        let now = php_time::now(timezone);
+        let now = app_time::now(timezone);
         let rows = chunk.iter().map(|name| {
             row!(SourceGroup {
                 name: name.clone(),
@@ -597,7 +597,7 @@ async fn upsert_group(
         *order += 1;
         Decimal::from(current)
     });
-    let now = php_time::now(timezone);
+    let now = app_time::now(timezone);
 
     let Some(mut group) = existing else {
         let id = super::xtream::NewGroup {

@@ -16,11 +16,10 @@ use laravel::time::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 
 use crate::models::{Category, Channel, EpgChannelCustom, Group, Series};
-use crate::php;
-use crate::php_time;
 use crate::playlist::import::sql;
 use crate::playlist::import::xtream::wall_clock;
-use crate::preg::Pattern;
+use crate::support::pcre::Pattern;
+use crate::support::{app_time, json, strings};
 
 /// Rows read (and ids updated) per chunk, as the PHP jobs' `chunkById(1000)` and
 /// `array_chunk($ids, 1000)`.
@@ -156,10 +155,10 @@ impl Replacer {
                 // "0" is falsy, so PHP skips that value as if there were no match
                 let haystack = value.to_ascii_lowercase();
                 let at = haystack.find(&self.find.to_ascii_lowercase())?;
-                if php::falsy(&value[at..]) {
+                if strings::falsy(&value[at..]) {
                     return None;
                 }
-                php::str_ireplace(&self.find, &self.replace, value)
+                strings::str_ireplace(&self.find, &self.replace, value)
             }
         };
         (replaced != value).then_some(replaced)
@@ -243,14 +242,14 @@ pub async fn channels(
                         .as_ref()
                         .and_then(|info| info.get(key))
                         .filter(|value| !value.is_null())
-                        .map(php::to_string)
+                        .map(json::to_string)
                 }
                 None => {
                     let (provider, custom) = channel_columns(&channel, column);
                     custom.or(provider)
                 }
             };
-            let Some(value) = value.filter(|value| !php::falsy(value)) else {
+            let Some(value) = value.filter(|value| !strings::falsy(value)) else {
                 continue;
             };
             if let Some(replaced) = replacer.apply(&value) {
@@ -403,7 +402,7 @@ async fn replace_page(
     let mut ids = Vec::new();
     let mut values = Vec::new();
     for (id, value) in page {
-        let Some(value) = value.filter(|value| !php::falsy(value)) else {
+        let Some(value) = value.filter(|value| !strings::falsy(value)) else {
             continue;
         };
         if let Some(replaced) = replacer.apply(&value)
@@ -450,7 +449,7 @@ async fn epg_channels(
                 "display_name" => (channel.display_name, channel.display_name_custom),
                 _ => (channel.icon, channel.icon_custom),
             };
-            let Some(value) = custom.or(provider).filter(|value| !php::falsy(value)) else {
+            let Some(value) = custom.or(provider).filter(|value| !strings::falsy(value)) else {
                 continue;
             };
             if let Some(replaced) = replacer.apply(&value) {
@@ -489,7 +488,7 @@ async fn reset_channels(scope: &Scope, column: &str, timezone: &TimeZone) -> Res
     let cleared = || {
         Values::new()
             .set(custom_column.as_str(), None::<String>)
-            .set("updated_at", php_time::now(timezone))
+            .set("updated_at", app_time::now(timezone))
     };
 
     let mut updated = 0;
@@ -631,7 +630,7 @@ async fn reset_names<M: NameReset>(scope: &Scope, timezone: &TimeZone) -> Result
             .update_values(
                 Values::new()
                     .set("name", col("name_internal"))
-                    .set("updated_at", php_time::now(timezone)),
+                    .set("updated_at", app_time::now(timezone)),
             )
             .await
             .map_err(error)?;
@@ -675,7 +674,7 @@ async fn reset_epg_channels(scope: &Scope, column: &str, timezone: &TimeZone) ->
             .update_values(
                 Values::new()
                     .set(custom_column.as_str(), None::<String>)
-                    .set("updated_at", php_time::now(timezone)),
+                    .set("updated_at", app_time::now(timezone)),
             )
             .await
             .map_err(error)?;

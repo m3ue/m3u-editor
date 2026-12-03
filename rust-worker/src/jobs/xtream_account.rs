@@ -3,8 +3,8 @@ use serde_json::{Value, json};
 
 use crate::media::vod_metadata::Xtream;
 use crate::playlist::xtream_account::{self, DnsHealthOptions, ProfileCall, SeriesOptions};
-use crate::redis_lock::RedisLock;
-use crate::{php_queue, php_time};
+use crate::support::lock::RedisLock;
+use crate::support::{app_time, callbacks};
 
 /// Queued by the editor's `UpdateXtreamStats` in place of its `userInfo()` call. The editor's
 /// `XtreamStatsFetched` stores the status and caches it. A second run for the same playlist
@@ -28,7 +28,7 @@ impl FetchXtreamStats {
         };
         let outcome = xtream_account::user_info(self.xtream, 3, self.rate_limited).await;
         lock.release().await?;
-        php_queue::push(
+        callbacks::push(
             "default",
             "App\\Jobs\\RustWorker\\XtreamStatsFetched@handle",
             json!({"result": outcome, "context": self.context}),
@@ -53,7 +53,7 @@ pub struct RefreshPlaylistProfiles {
 impl RefreshPlaylistProfiles {
     async fn handle(self) -> laravel::Result<()> {
         let results = xtream_account::refresh_profiles(self.profiles, self.pause).await;
-        php_queue::push(
+        callbacks::push(
             "default",
             "App\\Jobs\\RustWorker\\PlaylistProfilesRefreshed@handle",
             json!({"result": {"profiles": results}, "context": self.context}),
@@ -76,12 +76,12 @@ pub struct SyncXtreamSeries {
 #[job(name = "xtream.sync-series", tries = 1, timeout = 60.minutes())]
 impl SyncXtreamSeries {
     async fn handle(self) -> laravel::Result<()> {
-        let timezone = php_time::timezone(self.timezone.as_deref());
+        let timezone = app_time::timezone(self.timezone.as_deref());
         let (method, result) = match xtream_account::sync_series(&self.options, &timezone).await {
             Ok(outcome) => ("handle", json!(outcome)),
             Err(error) => ("failed", json!({"message": error.to_string()})),
         };
-        php_queue::push(
+        callbacks::push(
             "default",
             &format!("App\\Jobs\\RustWorker\\XtreamSeriesSynced@{method}"),
             json!({"result": result, "context": self.context}),
@@ -107,7 +107,7 @@ impl CheckXtreamDnsHealth {
         };
         let results = xtream_account::check_all_urls(&self.options).await;
         lock.release().await?;
-        php_queue::push(
+        callbacks::push(
             "default",
             "App\\Jobs\\RustWorker\\XtreamDnsHealthChecked@handle",
             json!({"result": results, "context": {"playlist_id": self.playlist_id}}),

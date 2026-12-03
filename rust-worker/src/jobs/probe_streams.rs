@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 
 use crate::playlist::import::xtream::wall_clock;
 use crate::playlist::stream_probe::{self, LiveOptions, VodOptions};
-use crate::{php_queue, php_time};
+use crate::support::{app_time, callbacks};
 
 /// Queued by the editor's sync pipeline for its Live Probe phase, in place of
 /// `ProbeChannelStreams` and its chunk jobs. The editor's `StreamProbeProgress` sends the
@@ -20,7 +20,7 @@ pub struct ProbeLiveStreams {
 #[job(name = "playlist.probe-live-streams", tries = 1, timeout = 60.minutes())]
 impl ProbeLiveStreams {
     async fn handle(self) -> laravel::Result<()> {
-        let timezone = php_time::timezone(self.timezone.as_deref());
+        let timezone = app_time::timezone(self.timezone.as_deref());
         let playlist_id = self.options.playlist_id;
         let start = wall_clock(laravel::time::Timestamp::now(), &timezone);
         let result = async {
@@ -101,7 +101,7 @@ pub struct ProbeVodStreams {
 #[job(name = "playlist.probe-vod-streams", tries = 1, timeout = 60.minutes())]
 impl ProbeVodStreams {
     async fn handle(self) -> laravel::Result<()> {
-        let timezone = php_time::timezone(self.timezone.as_deref());
+        let timezone = app_time::timezone(self.timezone.as_deref());
         let playlist_id = self.options.playlist_id;
         let kind = self.kind();
         let result = async {
@@ -159,7 +159,7 @@ impl ProbeVodStreams {
 }
 
 async fn progress(playlist_id: i64, kind: &str, stage: &str, result: Value, context: &Value) -> laravel::Result<()> {
-    php_queue::push(
+    callbacks::push(
         "import",
         "App\\Jobs\\RustWorker\\StreamProbeProgress@handle",
         json!({"playlist_id": playlist_id, "kind": kind, "stage": stage, "result": result, "context": context}),

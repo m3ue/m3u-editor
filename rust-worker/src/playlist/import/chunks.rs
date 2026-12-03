@@ -15,7 +15,8 @@ use super::sql::{self, Cell, Column, column};
 use super::xtream::{loose_insert, wall_clock};
 use super::{ChannelRow, Format, Kind, StagedChunk, staging};
 use crate::models::{Channel, Group, Playlist};
-use crate::{php_time, playlist::sync_reset};
+use crate::playlist::sync_reset;
+use crate::support::app_time;
 
 /// The shared columns of every staged row, as `$channelFields` sets them.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -147,7 +148,7 @@ const VOD_UPDATES: [&str; 19] = [
 
 pub async fn import(options: &Options) -> laravel::Result<Finished> {
     let pool = sql::pool().await?;
-    let timezone = php_time::timezone(options.timezone.as_deref());
+    let timezone = app_time::timezone(options.timezone.as_deref());
     let preserve_vod_metadata = Playlist::find(options.playlist_id)
         .await?
         .is_some_and(|playlist| playlist.preserve_vod_metadata);
@@ -195,7 +196,7 @@ async fn advance_progress(options: &Options, vod: bool, total: usize, timezone: 
         return Ok(());
     };
     let step = 10.0 / total.max(1) as f64 * 100.0;
-    let now = php_time::now(timezone);
+    let now = app_time::now(timezone);
     let query = Playlist::query().filter(Playlist::id.eq(playlist.id));
     if vod {
         update!(query {
@@ -447,7 +448,7 @@ async fn apply_provider_group_moves(
         update!(Channel::query().filter(Channel::id.is_in(moved)) {
             group_id: Some(chunk.group_id),
             group: Some(chunk.group_name.clone()),
-            updated_at: Some(php_time::now(timezone)),
+            updated_at: Some(app_time::now(timezone)),
         })
         .await?;
     }

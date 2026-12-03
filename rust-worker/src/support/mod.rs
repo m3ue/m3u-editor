@@ -1,0 +1,13 @@
+//! Helpers shared across the domains.
+//!
+//! Some reproduce how the editor's PHP behaves where stored data depends on it (source ids,
+//! timestamps, JSON columns, user-written patterns), so the rows the worker writes match the
+//! rows the editor wrote.
+
+pub mod app_time;
+pub mod callbacks;
+pub mod json;
+pub mod lock;
+pub mod numbers;
+pub mod pcre;
+pub mod strings;

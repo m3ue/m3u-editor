@@ -16,8 +16,7 @@ use serde_json::{Map, Value, json};
 
 use super::sql;
 use crate::models::{Category, Channel, Group, Playlist, PlaylistSyncStatus, PlaylistSyncStatusLog, Series};
-use crate::php;
-use crate::php_time;
+use crate::support::{app_time, json, numbers, strings};
 
 /// `ProcessM3uImportComplete`'s constructor, with the invalidation settings it resolves.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -97,7 +96,7 @@ struct SeriesSets {
 }
 
 pub async fn complete(options: &Options) -> laravel::Result<Outcome> {
-    let timezone = php_time::timezone(options.timezone.as_deref());
+    let timezone = app_time::timezone(options.timezone.as_deref());
     let now = laravel::time::Timestamp::now();
     let completed_in = (now.as_millisecond() as f64 / 1000.0 - options.started_at).max(0.0);
     let completed_in = (completed_in * 1_000_000.0).round() / 1_000_000.0;
@@ -193,7 +192,7 @@ pub async fn complete(options: &Options) -> laravel::Result<Outcome> {
     }
 
     // Clear out removed groups (`$removedGroups->delete()` soft-deletes) and channels
-    let timestamp = php_time::now(&timezone);
+    let timestamp = app_time::now(&timezone);
     update!(sets.removed_groups.clone() {
         deleted_at: Some(timestamp),
         updated_at: Some(timestamp),
@@ -215,7 +214,7 @@ pub async fn complete(options: &Options) -> laravel::Result<Outcome> {
     let thirty_days_ago = now
         .to_zoned_datetime(timezone.clone())
         .checked_sub(30.days())
-        .map(|zoned| php_time::wall_clock(zoned.timestamp(), &timezone))
+        .map(|zoned| app_time::wall_clock(zoned.timestamp(), &timezone))
         .unwrap_or(timestamp);
     Group::query()
         .filter(
@@ -341,7 +340,7 @@ async fn build_sets(options: &Options, timezone: &TimeZone) -> laravel::Result<S
     let series = options.running_series_import.then(|| {
         // Categories and series have no "new" flag: added ones were created since the sync began
         let started = laravel::time::Timestamp::from_second(options.started_at.floor() as i64)
-            .map(|start| php_time::wall_clock(start, timezone))
+            .map(|start| app_time::wall_clock(start, timezone))
             .unwrap_or(laravel::time::Timestamp::UNIX_EPOCH);
         // `whereHas('category', ...)`
         let in_removed_category = || {
@@ -382,7 +381,7 @@ async fn build_sets(options: &Options, timezone: &TimeZone) -> laravel::Result<S
 /// that no channel was moved into (soft-deleted again).
 async fn cancel_new_content(sets: &Sets, timezone: &TimeZone) -> laravel::Result<()> {
     sets.new_channels.delete().await?;
-    let timestamp = php_time::now(timezone);
+    let timestamp = app_time::now(timezone);
     // `whereDoesntHave('channels')`
     let channels = Channel::query()
         .filter(col("groups.id").eq(col("channels.group_id")) & Channel::is_aio_failover_clone.eq(false));
@@ -402,7 +401,7 @@ fn log_rows<M>(query: &Builder<M>, table: &str, limit: i64) -> db::Builder {
 
 /// `PlaylistSyncStatus::create()` and `createSyncLogEntries()`.
 async fn write_sync_status(options: &Options, stats: &Value, sets: &Sets, timezone: &TimeZone) -> laravel::Result<()> {
-    let now = php_time::now(timezone);
+    let now = app_time::now(timezone);
     let name = Playlist::find(options.playlist_id)
         .await?
         .map(|playlist| playlist.name)
@@ -735,7 +734,7 @@ impl ModelJson {
                 Value::Bool(bool) => !bool,
                 Value::Array(items) => items.is_empty(),
                 Value::Object(map) => map.is_empty(),
-                Value::String(text) => php::falsy(text),
+                Value::String(text) => strings::falsy(text),
                 Value::Number(number) => number.as_f64() == Some(0.0),
             };
             return if empty { json!([]) } else { decoded };
@@ -745,7 +744,7 @@ impl ModelJson {
         }
         match cast {
             Cast::Integer => json!(match &value {
-                Value::String(text) => php::int(text),
+                Value::String(text) => numbers::int(text),
                 Value::Bool(bool) => i64::from(*bool),
                 Value::Number(number) => number
                     .as_i64()
@@ -753,7 +752,7 @@ impl ModelJson {
                 _ => 0,
             }),
             Cast::Boolean => json!(match &value {
-                Value::String(text) => !php::falsy(text),
+                Value::String(text) => !strings::falsy(text),
                 Value::Bool(bool) => *bool,
                 Value::Number(number) => number.as_f64() != Some(0.0),
                 _ => true,
@@ -770,7 +769,7 @@ impl ModelJson {
                 Some(text) => json!(decimal4(text)),
                 None => value,
             },
-            Cast::String => json!(php::to_string(&value)),
+            Cast::String => json!(json::to_string(&value)),
             Cast::StreamStats => unreachable!(),
         }
     }
@@ -840,7 +839,7 @@ mod tests {
         let serializer = ModelJson {
             select: String::new(),
             casts: HashMap::new(),
-            timezone: crate::php_time::timezone(Some("America/Denver")),
+            timezone: crate::support::app_time::timezone(Some("America/Denver")),
         };
         assert_eq!(
             serializer.iso_utc("2026-12-02 10:00:00").as_deref(),

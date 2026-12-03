@@ -6,13 +6,12 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 use std::time::Duration;
 
+use crate::support::{json, numbers};
 use laravel::http::client;
 use laravel::redis;
 use laravel::time::ToSpan;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-
-use crate::php;
 
 const BASE_URL: &str = "https://api.themoviedb.org/3";
 
@@ -148,7 +147,7 @@ impl Client {
                         let kind = item
                             .get("media_type")
                             .filter(|kind| !kind.is_null())
-                            .map(php::to_string)
+                            .map(json::to_string)
                             .unwrap_or_else(|| media_type.into());
                         (id, kind)
                     })
@@ -207,7 +206,7 @@ impl Client {
             "trending" => {
                 let media_type = if series { "tv" } else { "movie" };
                 let window = param("time_window")
-                    .map(php::to_string)
+                    .map(json::to_string)
                     .unwrap_or_else(|| "week".into());
                 ids = self
                     .pages(&format!("/trending/{media_type}/{window}"), media_type, pages, true)
@@ -242,7 +241,7 @@ impl Client {
                 let provider = param("provider_id").map(int_cast).unwrap_or(0);
                 if provider > 0 {
                     let region = param("region")
-                        .map(php::to_string)
+                        .map(json::to_string)
                         .unwrap_or_else(|| "US".into())
                         .to_uppercase();
                     let query = [("with_watch_providers", provider.to_string()), ("watch_region", region)];
@@ -272,7 +271,7 @@ fn media(series: bool) -> &'static str {
 fn int_cast(value: &Value) -> i64 {
     match value {
         Value::Number(number) => number.as_i64().unwrap_or_else(|| number.as_f64().unwrap_or(0.0) as i64),
-        Value::String(string) => php::int(string),
+        Value::String(string) => numbers::int(string),
         Value::Bool(bool) => i64::from(*bool),
         Value::Array(items) => i64::from(!items.is_empty()),
         Value::Object(map) => i64::from(!map.is_empty()),

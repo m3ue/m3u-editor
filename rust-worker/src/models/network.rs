@@ -5,7 +5,7 @@ use laravel::time::civil::DateTime;
 /// The editor's `networks` table, limited to the columns the schedule generator reads or
 /// writes. Its `timestamp without time zone` columns are civil date-times, the editor's
 /// wall-clock time, so they bind and compare as PHP's formatted Carbon values do. The
-/// model timestamps must be `Timestamp`s, written shifted as `php_time` does.
+/// model timestamps must be `Timestamp`s, written shifted as `app_time` does.
 #[model]
 pub struct Network {
     pub id: i64,

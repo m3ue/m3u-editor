@@ -5,8 +5,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::php;
-use crate::preg::Pattern;
+use crate::support::pcre::Pattern;
+use crate::support::{json, numbers, strings};
 
 /// A group selection: exact names (compared like PHP's `in_array()`) or prefixes, which are
 /// regular expressions when the playlist's "use regex" option is on.
@@ -43,11 +43,11 @@ impl GroupFilter {
 
     /// `shouldIncludeChannel()`. An invalid regex fails the import, as PHP's warning does.
     pub fn includes(&self, name: &Value) -> Result<bool, String> {
-        if self.selected.iter().any(|selected| php::loose_eq(name, selected)) {
+        if self.selected.iter().any(|selected| json::loose_eq(name, selected)) {
             return Ok(true);
         }
 
-        let name = php::to_string(name);
+        let name = json::to_string(name);
         for prefix in &self.prefixes {
             match prefix {
                 Prefix::Plain(prefix) if name.starts_with(prefix.as_str()) => return Ok(true),
@@ -63,11 +63,11 @@ impl GroupFilter {
     /// Rename selections the provider renamed this sync (`$renames[$name] ?? $name`).
     pub fn apply_renames(&mut self, renames: &[(String, Value)]) {
         for selected in &mut self.selected {
-            let key = php::Key::from_php_string(&php::to_string(selected));
+            let key = json::Key::from_php_string(&json::to_string(selected));
             if let Some((_, new)) = renames
                 .iter()
                 .rev()
-                .find(|(old, _)| php::Key::from_php_string(old) == key)
+                .find(|(old, _)| json::Key::from_php_string(old) == key)
             {
                 *selected = new.clone();
             }
@@ -107,7 +107,7 @@ impl UrlRules {
 
     /// `applyUrlFindReplaceRules()`, in order.
     pub fn apply(&self, url: String) -> String {
-        if php::falsy(&url) || self.0.is_empty() {
+        if strings::falsy(&url) || self.0.is_empty() {
             return url;
         }
 
@@ -119,7 +119,7 @@ impl UrlRules {
                     url = replaced;
                 }
             } else {
-                url = php::str_ireplace(&rule.find, replace, &url);
+                url = strings::str_ireplace(&rule.find, replace, &url);
             }
         }
         url
@@ -133,9 +133,9 @@ pub fn channel_number(value: Option<&Value>) -> (Option<i64>, Option<i64>) {
         None | Some(Value::Null) => return (None, None),
         // bool -> int under PHP's coercive typing, then (string)
         Some(Value::Bool(bool)) => i64::from(*bool).to_string(),
-        Some(value) => php::to_string(value),
+        Some(value) => json::to_string(value),
     };
-    let value = php::trim(&value);
+    let value = strings::trim(&value);
     if value.is_empty() {
         return (None, None);
     }
@@ -146,11 +146,11 @@ pub fn channel_number(value: Option<&Value>) -> (Option<i64>, Option<i64>) {
         && major.bytes().all(|byte| byte.is_ascii_digit())
         && minor.bytes().all(|byte| byte.is_ascii_digit())
     {
-        let minor = php::int(minor);
-        return (Some(php::int(major)), (minor > 0 && minor <= 9999).then_some(minor));
+        let minor = numbers::int(minor);
+        return (Some(numbers::int(major)), (minor > 0 && minor <= 9999).then_some(minor));
     }
 
-    (Some(php::int(value)), None)
+    (Some(numbers::int(value)), None)
 }
 
 #[cfg(test)]

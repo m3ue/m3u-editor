@@ -6,7 +6,7 @@ use serde_json::Value;
 /// The editor's `channels` table, limited to the columns the worker reads or writes. Like the
 /// editor's `Channel` model, queries should exclude AIOStreams failover clones
 /// (`ExcludeAioFailoverClonesScope`): filter `is_aio_failover_clone` false. Timestamps hold the
-/// editor's wall clock: write them with `php_time::now()`.
+/// editor's wall clock: write them with `app_time::now()`.
 #[model]
 pub struct Channel {
     pub id: i64,

@@ -10,8 +10,8 @@ use serde_json::{Value, json};
 
 use crate::epg::cache::{self as epg_cache, BuildOptions};
 use crate::models::Epg;
-use crate::redis_lock::RedisLock;
-use crate::{php_queue, php_time};
+use crate::support::lock::RedisLock;
+use crate::support::{app_time, callbacks};
 
 /// Longer than a rebuild may take (the job's timeout), so a crashed worker can't hold it forever.
 const LOCK_SECONDS: u64 = 125 * 60;
@@ -58,7 +58,7 @@ impl GenerateEpgCache {
             "generated EPG cache"
         );
 
-        php_queue::push(
+        callbacks::push(
             "import",
             "App\\Jobs\\RustWorker\\EpgCacheGenerated@handle",
             json!({ "epg_id": self.epg_id, "stats": stats, "context": self.context }),
@@ -68,7 +68,7 @@ impl GenerateEpgCache {
 
     /// Stands in for `cacheEpgData()` returning false: the editor marks the cache as failed.
     async fn failed(self, error: &laravel::Error) -> laravel::Result<()> {
-        php_queue::push(
+        callbacks::push(
             "import",
             "App\\Jobs\\RustWorker\\EpgCacheGenerationFailed@handle",
             json!({ "epg_id": self.epg_id, "error": error.to_string(), "context": self.context }),
@@ -90,7 +90,7 @@ impl GenerateEpgCache {
         let cache_dir = self.cache_root.join("v2");
         std::fs::create_dir_all(&cache_dir)?;
 
-        let timezone = php_time::timezone(Some(&self.timezone));
+        let timezone = app_time::timezone(Some(&self.timezone));
         let options = BuildOptions {
             file: self.file.clone(),
             cache_dir,
@@ -126,7 +126,7 @@ impl GenerateEpgCache {
                     let epg = Epg::query().filter(Epg::id.eq(self.epg_id));
                     update!(epg {
                         cache_progress: current as f64,
-                        updated_at: Some(php_time::now(&timezone)),
+                        updated_at: Some(app_time::now(&timezone)),
                     })
                     .await?;
                     reported = current;

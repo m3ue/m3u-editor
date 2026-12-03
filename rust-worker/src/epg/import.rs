@@ -11,7 +11,7 @@ use laravel::{str, task};
 
 use crate::epg::xmltv::{self, ParsedChannel};
 use crate::models::{Epg, EpgChannel};
-use crate::php_time;
+use crate::support::app_time;
 
 /// Rows per upsert statement (11 bound columns each, well under PostgreSQL's 65,535 limit).
 const UPSERT_BATCH: usize = 1_000;
@@ -66,7 +66,7 @@ pub async fn import(epg_id: i64, file: Option<PathBuf>, timezone: &TimeZone) -> 
         )));
     }
 
-    let now = php_time::now(timezone);
+    let now = app_time::now(timezone);
     update!(epg {
         channel_count: feed.channels.len() as i32,
         programme_count: feed.programme_count as i32,

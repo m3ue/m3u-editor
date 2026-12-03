@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::models::{Channel, ChannelFailover, ChannelScrubber, ChannelScrubberLog, ChannelScrubberLogChannel};
 use crate::playlist::import::provider::{Provider, Throttle};
-use crate::{php, php_time};
+use crate::support::{app_time, strings};
 
 /// Channels per chunk job, as `ProcessChannelScrubber` splits them.
 const CHUNK_SIZE: usize = 50;
@@ -156,7 +156,7 @@ impl Run<'_> {
             self.check_http(&channels).await
         };
 
-        let checked_at = php_time::now(self.timezone);
+        let checked_at = app_time::now(self.timezone);
         let mut disabled: i64 = 0;
         for channel in channels.iter().filter(|channel| dead.contains(&channel.id)) {
             let title = channel
@@ -169,7 +169,7 @@ impl Run<'_> {
                 channel_scrubber_log_id: options.log_id,
                 channel_id: Some(channel.id),
                 // channel_scrubber_log_channels.title is varchar(255)
-                title: php::str_limit(title, 255),
+                title: strings::str_limit(title, 255),
                 url: channel.url_custom.clone().or(channel.url.clone()).unwrap_or_default(),
                 created_at: Some(checked_at),
                 updated_at: Some(checked_at),
@@ -288,7 +288,7 @@ impl Run<'_> {
                 if progress != current.progress {
                     update!(ChannelScrubber::query().filter(ChannelScrubber::id.eq(options.scrubber_id)) {
                         progress: progress,
-                        updated_at: Some(php_time::now(self.timezone)),
+                        updated_at: Some(app_time::now(self.timezone)),
                     })
                     .await?;
                 }
@@ -403,7 +403,7 @@ fn channel_url(channel: &Channel) -> Option<&str> {
         .url_custom
         .as_deref()
         .or(channel.url.as_deref())
-        .filter(|url| !php::falsy(url))
+        .filter(|url| !strings::falsy(url))
 }
 
 /// How a check request failed without a response.

@@ -16,7 +16,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::models::{Channel, MediaServerIntegration, MediaSourceMatch, Playlist};
-use crate::{php, php_time};
+use crate::support::{app_time, json, numbers, strings};
 
 /// `MediaSourceMatchService::SUPPORTED_INTEGRATION_TYPES`
 const SUPPORTED_INTEGRATION_TYPES: [&str; 4] = ["emby", "jellyfin", "plex", "local"];
@@ -240,7 +240,7 @@ fn php_int(value: &Value) -> i64 {
             .as_i64()
             .unwrap_or_else(|| number.as_f64().map_or(0, |float| float as i64)),
         Value::Bool(bool) => i64::from(*bool),
-        Value::String(string) => php::int(string),
+        Value::String(string) => numbers::int(string),
         Value::Array(items) => i64::from(!items.is_empty()),
         Value::Object(map) => i64::from(!map.is_empty()),
         Value::Null => 0,
@@ -265,7 +265,7 @@ fn movie_keys(channel: &Channel) -> Vec<String> {
 
     // The model's `integer` cast of the text column, then the metadata's ids
     let tmdb_id = match &channel.tmdb_id {
-        Some(id) => Some(php::int(id)),
+        Some(id) => Some(numbers::int(id)),
         None => first_set(channel, ["tmdb_id", "tmdb"]).map(php_int),
     };
     if let Some(tmdb_id) = tmdb_id {
@@ -274,7 +274,7 @@ fn movie_keys(channel: &Channel) -> Vec<String> {
 
     let imdb_id = match &channel.imdb_id {
         Some(id) => Some(id.clone()),
-        None => first_set(channel, ["imdb_id", "imdb"]).map(php::to_string),
+        None => first_set(channel, ["imdb_id", "imdb"]).map(json::to_string),
     };
     if let Some(imdb_id) = imdb_id.filter(|id| !id.is_empty()) {
         keys.push(format!("imdb:{}", imdb_id.to_ascii_lowercase()));
@@ -284,7 +284,7 @@ fn movie_keys(channel: &Channel) -> Vec<String> {
 
 /// `episodeKeys()`: each key only when its external ID is present (`! empty()`).
 fn episode_keys(row: &EpisodeRow) -> Vec<String> {
-    let present = |id: &Option<String>| id.as_deref().filter(|id| !php::falsy(id)).map(str::to_string);
+    let present = |id: &Option<String>| id.as_deref().filter(|id| !strings::falsy(id)).map(str::to_string);
     let suffix = format!("s{}:e{}", row.season, row.episode_num);
     let mut keys = Vec::new();
     if let Some(tmdb_id) = present(&row.tmdb_id) {
@@ -345,7 +345,7 @@ async fn write_matches(playlist_id: i64, rows: Vec<Match>, timezone: &TimeZone) 
         return Ok(false);
     }
 
-    let now = php_time::now(timezone);
+    let now = app_time::now(timezone);
     db::transaction(async |_| {
         delete_matches(playlist_id).await?;
         for chunk in rows.chunks(INSERT_CHUNK_SIZE) {

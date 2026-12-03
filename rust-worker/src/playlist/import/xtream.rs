@@ -21,8 +21,8 @@ use super::series::SeriesCategory;
 use super::sql::{self, Cell};
 use super::{ChannelRow, Kind, StagedChunk, staging};
 use crate::models::{Category, Channel, Group, SourceCategory, SourceGroup};
-use crate::php::{self, Key};
-use crate::php_time;
+use crate::support::json::Key;
+use crate::support::{app_time, json, numbers, strings};
 
 /// What the editor's `ProcessM3uImport` knows when it hands the Xtream import over: the
 /// playlist's settings, and the snapshots its constructor took.
@@ -186,7 +186,7 @@ impl Categories {
         let found = *self.lookups.entry(cache_key).or_insert_with(|| {
             items
                 .iter()
-                .position(|category| php::loose_eq(category.get("category_id").unwrap_or(&Value::Null), id))
+                .position(|category| json::loose_eq(category.get("category_id").unwrap_or(&Value::Null), id))
         });
         found.map(|index| &self.items[index])
     }
@@ -241,7 +241,7 @@ fn php_int(value: &Value) -> i64 {
                 .as_f64()
                 .map_or(0, |float| if float.is_finite() { float as i64 } else { 0 })
         }),
-        Value::String(string) => php::int(string),
+        Value::String(string) => numbers::int(string),
         Value::Array(items) => i64::from(!items.is_empty()),
         Value::Object(_) => 1,
     }
@@ -251,18 +251,18 @@ fn php_int(value: &Value) -> i64 {
 fn is_numeric(value: &Value) -> bool {
     match value {
         Value::Number(_) => true,
-        Value::String(string) => php::numeric(string).is_some(),
+        Value::String(string) => numbers::numeric(string).is_some(),
         _ => false,
     }
 }
 
 /// `mb_substr((string) $value, 0, 255) ?: null`
 fn stream_type(item: &Value) -> Cell {
-    let value: String = php::to_string(optional(item, "stream_type").unwrap_or(&Value::Null))
+    let value: String = json::to_string(optional(item, "stream_type").unwrap_or(&Value::Null))
         .chars()
         .take(255)
         .collect();
-    (!php::falsy(&value)).then_some(value)
+    (!strings::falsy(&value)).then_some(value)
 }
 
 pub struct Imported {
@@ -279,7 +279,7 @@ pub async fn stage(options: &Options) -> (Result<Outcome, Failure>, Deferred) {
 }
 
 async fn run(options: &Options, deferred: &mut Deferred) -> Result<Outcome, Failure> {
-    let timezone = php_time::timezone(options.timezone.as_deref());
+    let timezone = app_time::timezone(options.timezone.as_deref());
     let provider = Provider {
         user_agent: options.user_agent.clone(),
         verify_tls: options.verify_tls,
@@ -344,7 +344,7 @@ async fn run(options: &Options, deferred: &mut Deferred) -> Result<Outcome, Fail
         if !preprocessing_live {
             if options.import_via_category {
                 for category in live_categories.items.clone() {
-                    let category_id = php::to_string(category.get("category_id").unwrap_or(&Value::Null));
+                    let category_id = json::to_string(category.get("category_id").unwrap_or(&Value::Null));
                     if options.preprocess && !live_filter.includes(&category_name(Some(&category)))? {
                         continue;
                     }
@@ -396,7 +396,7 @@ async fn run(options: &Options, deferred: &mut Deferred) -> Result<Outcome, Fail
         if !preprocessing_vod {
             if options.import_via_category {
                 for category in vod_categories.items.clone() {
-                    let category_id = php::to_string(category.get("category_id").unwrap_or(&Value::Null));
+                    let category_id = json::to_string(category.get("category_id").unwrap_or(&Value::Null));
                     if options.preprocess && !vod_filter.includes(&category_name(Some(&category)))? {
                         continue;
                     }
@@ -540,7 +540,7 @@ async fn import_collections(
         names
             .iter()
             .map(|name| {
-                let key = Key::from_php_string(&php::to_string(name));
+                let key = Key::from_php_string(&json::to_string(name));
                 renames
                     .iter()
                     .rev()
@@ -615,10 +615,10 @@ async fn import_collections(
                 }
 
                 let row = build_row(kind, &item, &group, channel_no, options, url_rules, timezone)?;
-                let enabled = by_default || enabled_groups.iter().any(|name| php::loose_eq(name, &group));
+                let enabled = by_default || enabled_groups.iter().any(|name| json::loose_eq(name, &group));
                 let row = ChannelRow { enabled, ..row };
 
-                let key = Key::from_php_string(&php::to_string(&group));
+                let key = Key::from_php_string(&json::to_string(&group));
                 let index = *group_index.entry(key.clone()).or_insert_with(|| {
                     let name = match &key {
                         Key::Int(int) => int.to_string(),
@@ -716,7 +716,7 @@ async fn import_collections(
                     || options
                         .enabled_categories
                         .iter()
-                        .any(|enabled| php::loose_eq(enabled, &name)),
+                        .any(|enabled| json::loose_eq(enabled, &name)),
             });
         }
     }
@@ -768,15 +768,15 @@ fn build_row(
     let name = sql::cell(property(item, "name")?);
     let stream_id = property(item, "stream_id")?;
     let url = match &extension {
-        None => format!("{url_prefix}/{}.{}", php::to_string(stream_id), options.output),
+        None => format!("{url_prefix}/{}.{}", json::to_string(stream_id), options.output),
         Some(extension) => format!(
             "{url_prefix}/{}.{}",
-            php::to_string(stream_id),
-            php::to_string(extension)
+            json::to_string(stream_id),
+            json::to_string(extension)
         ),
     };
     let logo =
-        php::to_string(optional(item, "stream_icon").unwrap_or(&Value::String(String::new()))).replace(' ', "%20");
+        json::to_string(optional(item, "stream_icon").unwrap_or(&Value::String(String::new()))).replace(' ', "%20");
     let (channel, channel_minor) = rules::channel_number(optional(item, "num"));
     let group_text = sql::cell(group);
 
@@ -822,7 +822,7 @@ fn build_row(
             row.stream_id = sql::cell(stream_id);
             row.container_extension = extension.as_ref().and_then(sql::cell);
             let year = optional(item, "year");
-            row.has_year = year.is_some_and(php::filled);
+            row.has_year = year.is_some_and(json::filled);
             row.year = year.and_then(sql::cell);
             row.rating = optional(item, "rating").and_then(sql::cell);
             row.rating_5based = optional(item, "rating_5based").and_then(sql::cell);
@@ -853,7 +853,7 @@ pub async fn set_progress(playlist_id: i64, column: &str, value: f64, timezone: 
         .update_values(
             laravel::db::Values::new()
                 .set(column, value)
-                .set("updated_at", crate::php_time::now(timezone)),
+                .set("updated_at", crate::support::app_time::now(timezone)),
         )
         .await?;
     Ok(())
@@ -864,7 +864,7 @@ fn category_positions(categories: &[Value], offset: i64) -> HashMap<Key, i64> {
     let mut positions = HashMap::new();
     for (index, category) in categories.iter().enumerate() {
         if let Some(id) = category.get("category_id").filter(|id| !id.is_null()) {
-            positions.insert(Key::from_php_string(&php::to_string(id)), offset + index as i64 + 1);
+            positions.insert(Key::from_php_string(&json::to_string(id)), offset + index as i64 + 1);
         }
     }
     positions
@@ -877,7 +877,7 @@ fn group_sort_order(
     group_order: &mut Option<i64>,
 ) -> Option<i64> {
     let order = group_order.as_mut()?;
-    if let Some(position) = source_group_id.and_then(|id| positions.get(&Key::from_php_string(&php::to_string(id)))) {
+    if let Some(position) = source_group_id.and_then(|id| positions.get(&Key::from_php_string(&json::to_string(id)))) {
         return Some(*position);
     }
     let resolved = *order;
@@ -904,7 +904,7 @@ pub(super) struct NewGroup<'a> {
 
 impl NewGroup<'_> {
     pub(super) async fn create(self, timezone: &TimeZone) -> laravel::Result<i64> {
-        let now = php_time::now(timezone);
+        let now = app_time::now(timezone);
         let group = match self.sort_order {
             Some(sort_order) => {
                 create!(Group {
@@ -1009,7 +1009,7 @@ async fn upsert_group(
     let sort_order = group_sort_order(source_group_id, positions, group_order)
         .map(Decimal::from)
         .unwrap_or_else(|| group.sort_order.clone());
-    let now = php_time::now(timezone);
+    let now = app_time::now(timezone);
 
     // `$group->restore()` when trashed, then `$group->update($data)`
     let mut changes = group
@@ -1128,14 +1128,14 @@ async fn sync_source_groups(
         }
         let category_name = field(group, "category_name");
         let Some(existing) = existing_by_source_id
-            .get(&Key::from_php_string(&php::to_string(&category_id)))
+            .get(&Key::from_php_string(&json::to_string(&category_id)))
             .cloned()
         else {
             continue;
         };
         let existing_name = existing.name.clone();
         if !strictly_equal(Some(&existing.name), &category_name) {
-            let new_key = Key::from_php_string(&php::to_string(&category_name));
+            let new_key = Key::from_php_string(&json::to_string(&category_name));
             if let Some(conflict) = name_index.get(&new_key).filter(|conflict| conflict.id != existing.id) {
                 if conflict.source_group_id.is_none() {
                     // A legacy row absorbs the rename; the id-tracked row is superseded
@@ -1155,10 +1155,10 @@ async fn sync_source_groups(
             renames.push((existing_name.clone(), category_name.clone()));
             name_index.insert(new_key, existing.clone());
             name_index.remove(&Key::from_php_string(&existing_name));
-            if php::to_string(&category_name) != existing_name {
+            if json::to_string(&category_name) != existing_name {
                 update!(SourceGroup::query().filter(SourceGroup::id.eq(existing.id)) {
                     name: sql::required(&category_name, "name")?,
-                    updated_at: Some(php_time::now(timezone)),
+                    updated_at: Some(app_time::now(timezone)),
                 })
                 .await?;
             }
@@ -1177,14 +1177,14 @@ async fn sync_source_groups(
     for chunk in groups.chunks(50) {
         let mut seen: HashSet<String> = HashSet::new();
         let mut rows = Vec::new();
-        let now = php_time::now(timezone);
+        let now = app_time::now(timezone);
         for group in chunk {
             let category_id = field(group, "category_id");
             if category_id.is_null() || conflicted.contains(&category_id) {
                 continue;
             }
             let category_name = field(group, "category_name");
-            let unique = format!("{}{playlist_id}{kind}", php::to_string(&category_name));
+            let unique = format!("{}{playlist_id}{kind}", json::to_string(&category_name));
             if !loose_insert(&mut seen, unique) {
                 continue;
             }
@@ -1210,7 +1210,7 @@ async fn sync_source_groups(
     let new_names: Vec<Value> = loose_unique(groups.iter().map(|group| field(group, "category_name")))
         .into_iter()
         .filter(|name| {
-            let key = Key::from_php_string(&php::to_string(name));
+            let key = Key::from_php_string(&json::to_string(name));
             !name.is_null() && !name_index.contains_key(&key) && !names_before.contains(&key)
         })
         .collect();
@@ -1220,7 +1220,7 @@ async fn sync_source_groups(
     let mut groups_by_name = HashMap::new();
     for group in loose_unique_by(groups.iter().cloned(), |group| field(group, "category_name")) {
         groups_by_name.insert(
-            Key::from_php_string(&php::to_string(&field(&group, "category_name"))),
+            Key::from_php_string(&json::to_string(&field(&group, "category_name"))),
             group,
         );
     }
@@ -1272,7 +1272,7 @@ async fn sync_source_categories(
 
     let mut renames = Vec::new();
     for category in &categories {
-        let key = Key::from_php_string(&php::to_string(&field(category, "category_id")));
+        let key = Key::from_php_string(&json::to_string(&field(category, "category_id")));
         if let Some(old) = existing_names.get(&key) {
             let name = field(category, "category_name");
             if !strictly_equal(Some(old), &name) {
@@ -1283,7 +1283,7 @@ async fn sync_source_categories(
 
     // `SourceCategory::upsert($rows, uniqueBy: ['source_category_id', 'playlist_id'], update: ['name'])`
     for chunk in categories.chunks(50) {
-        let now = php_time::now(timezone);
+        let now = app_time::now(timezone);
         let mut rows = Vec::new();
         for category in chunk {
             let Some(source_category_id) = sql::integer::<i64>(&field(category, "category_id"), "bigint")? else {
@@ -1329,10 +1329,10 @@ async fn upsert_category(
         .get("category_name")
         .ok_or_else(|| "Undefined array key \"category_name\"".to_string())?;
     let sort_order = positions
-        .get(&Key::from_php_string(&php::to_string(&category_id)))
+        .get(&Key::from_php_string(&json::to_string(&category_id)))
         .map(|order| Decimal::from(*order));
     let source_category_id: Option<i32> = sql::integer(&category_id, "integer")?;
-    let now = php_time::now(timezone);
+    let now = app_time::now(timezone);
 
     // `Category::where(['playlist_id' => …, 'source_category_id' => …])->first()`
     let by_id = match source_category_id {
@@ -1396,7 +1396,7 @@ pub(super) async fn clear_previous_new_flags(
 ) -> laravel::Result<()> {
     use crate::models::{Channel, Group, Series};
     use laravel::model::update;
-    let now = crate::php_time::now(timezone);
+    let now = crate::support::app_time::now(timezone);
     update!(Group::query().filter(
         Group::playlist_id.eq(playlist_id)
             & Group::playlist_id.is_not_null()
@@ -1446,7 +1446,7 @@ fn loose_unique_by(values: impl Iterator<Item = Value>, key: impl Fn(&Value) -> 
     let mut kept: Vec<(Value, Value)> = Vec::new();
     for value in values {
         let id = key(&value);
-        if !kept.iter().any(|(seen, _)| php::loose_eq(seen, &id)) {
+        if !kept.iter().any(|(seen, _)| json::loose_eq(seen, &id)) {
             kept.push((id, value));
         }
     }
@@ -1455,7 +1455,7 @@ fn loose_unique_by(values: impl Iterator<Item = Value>, key: impl Fn(&Value) -> 
 
 /// Insert into a set of strings compared like PHP's loose `==`; false when already present.
 pub fn loose_insert(seen: &mut HashSet<String>, value: String) -> bool {
-    let canonical = match php::numeric(&value) {
+    let canonical = match numbers::numeric(&value) {
         Some(number) => match value.trim().parse::<i64>() {
             Ok(int) => format!("#i{int}"),
             Err(_) => format!("#f{}", number.to_bits()),

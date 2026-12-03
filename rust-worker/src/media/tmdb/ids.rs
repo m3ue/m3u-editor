@@ -13,9 +13,8 @@ use serde_json::{Map, Value, json};
 use crate::media::tmdb::client::Config;
 use crate::media::tmdb::matching::{Tmdb, empty, extract_year_from_title, int_cast, php_trim};
 use crate::models::{Category, Channel, DvrRecording, Episode, Group, Season, Series};
-use crate::php;
-use crate::php_time;
-use crate::preg::Pattern;
+use crate::support::pcre::Pattern;
+use crate::support::{app_time, json, numbers, strings};
 
 /// `EPISODE_RECHECK_DAYS`
 const EPISODE_RECHECK_DAYS: i64 = 7;
@@ -72,7 +71,7 @@ fn fail(error: impl std::fmt::Display) -> Failure {
 /// A JSON-cast column as PHP holds it after `json_decode($value, true)`: an array (a list's
 /// keys are its indexes), or empty.
 fn bag(value: &Option<Value>) -> Map<String, Value> {
-    match value.clone().map(php::decoded_as_array) {
+    match value.clone().map(json::decoded_as_array) {
         Some(Value::Object(map)) => map,
         Some(Value::Array(items)) => items
             .into_iter()
@@ -134,7 +133,7 @@ mod fallback {
             other => vec![other],
         }
         .into_iter()
-        .filter(|value| !fields.contains(&php::to_string(value).as_str()))
+        .filter(|value| !fields.contains(&json::to_string(value).as_str()))
         .collect();
         bag.shift_remove(KEY);
         if !remaining.is_empty() {
@@ -146,7 +145,7 @@ mod fallback {
 
 /// `in_array($needle, $haystack)` (loose)
 fn in_array(needle: &Value, haystack: &[Value]) -> bool {
-    haystack.iter().any(|item| php::loose_eq(needle, item))
+    haystack.iter().any(|item| json::loose_eq(needle, item))
 }
 
 /// A TMDB genre list: `explode(',')` of a string, or the array's values.
@@ -163,17 +162,17 @@ fn genre_list(genres: &Value) -> Vec<Value> {
 fn primary_genre(genres: &Value) -> Option<String> {
     match genres {
         Value::String(text) => Some(text.split(", ").next().unwrap_or("").to_string()),
-        Value::Array(items) => items.first().map(php::to_string),
+        Value::Array(items) => items.first().map(json::to_string),
         _ => None,
     }
-    .filter(|genre| !php::falsy(genre))
+    .filter(|genre| !strings::falsy(genre))
 }
 
 /// `implode(', ', $value)` for an array, else the value.
 fn joined(value: &Value) -> Value {
     match value {
-        Value::Array(items) => json!(items.iter().map(php::to_string).collect::<Vec<_>>().join(", ")),
-        Value::Object(map) => json!(map.values().map(php::to_string).collect::<Vec<_>>().join(", ")),
+        Value::Array(items) => json!(items.iter().map(json::to_string).collect::<Vec<_>>().join(", ")),
+        Value::Object(map) => json!(map.values().map(json::to_string).collect::<Vec<_>>().join(", ")),
         other => other.clone(),
     }
 }
@@ -186,14 +185,14 @@ fn gmdate_time(seconds: i64) -> String {
 
 /// The column text of an id the editor writes into a varchar column.
 fn text(value: &Value) -> String {
-    php::to_string(value)
+    json::to_string(value)
 }
 
 /// Whether two JSON values differ as Eloquent compares JSON casts (key order included).
 fn json_differs(current: &Option<Value>, new: &Value) -> bool {
     current
         .as_ref()
-        .map(|current| php::decoded_as_array(current.clone()).to_string())
+        .map(|current| json::decoded_as_array(current.clone()).to_string())
         != Some(new.to_string())
 }
 
@@ -218,7 +217,7 @@ impl<'a> Lookup<'a> {
     }
 
     fn now(&self) -> Timestamp {
-        php_time::now(self.timezone)
+        app_time::now(self.timezone)
     }
 
     /// `cleanTitleForSearch()`
@@ -226,7 +225,7 @@ impl<'a> Lookup<'a> {
         let mut title = title.unwrap_or("").to_string();
         if self.options.name_filter_enabled && !self.options.name_filter_patterns.is_empty() {
             for pattern in &self.options.name_filter_patterns {
-                let pattern = php::to_string(pattern);
+                let pattern = json::to_string(pattern);
                 if !pattern.is_empty() {
                     title = title.replace(&pattern, "");
                 }
@@ -404,7 +403,7 @@ impl<'a> Lookup<'a> {
                     if !in_array(&json!(php_trim(&genre_text)), &tmdb_genres) {
                         info.insert("genre".into(), genres.clone());
                         info.insert("tmdb_genre_checked".into(), genres.clone());
-                        let group = match tmdb_genres.first().map(text).filter(|genre| !php::falsy(genre)) {
+                        let group = match tmdb_genres.first().map(text).filter(|genre| !strings::falsy(genre)) {
                             Some(primary) if self.options.auto_create_groups => Some((
                                 self.vod_group(channel.playlist_id, channel.user_id, &primary).await?,
                                 primary,
@@ -456,16 +455,16 @@ impl<'a> Lookup<'a> {
         let title = self.clean_title(raw_title.as_deref());
         // `$channel->year ?? $channel->info['year'] ?? extractYearFromTitle()`, as the ?int parameter takes it
         let year = match (&channel.year, at(&info, "year")) {
-            (Some(year), _) => Some(php::int(year)),
+            (Some(year), _) => Some(numbers::int(year)),
             (None, Some(year)) => match year {
                 Value::Number(number) => Some(number.as_i64().unwrap_or_else(|| number.as_f64().unwrap_or(0.0) as i64)),
-                Value::String(year) if php::numeric(year).is_some() => Some(php::int(year)),
+                Value::String(year) if numbers::numeric(year).is_some() => Some(numbers::int(year)),
                 Value::Bool(bool) => Some(i64::from(*bool)),
                 _ => return Err("year is not an integer".into()),
             },
             (None, None) => extract_year_from_title(&title),
         };
-        if php::falsy(&title) && title.is_empty() {
+        if strings::falsy(&title) && title.is_empty() {
             self.counts.skipped += 1;
             return Ok(());
         }
@@ -554,7 +553,7 @@ impl<'a> Lookup<'a> {
                 info = fallback::release(info, &["genre"]);
                 if self.options.auto_create_groups
                     && let Some(primary) = primary_genre(&genres)
-                    && (channel.group.as_deref().is_none_or(php::falsy)
+                    && (channel.group.as_deref().is_none_or(strings::falsy)
                         || channel.group.as_deref() == Some("Uncategorized")
                         || channel.group_internal.as_deref() == Some("Uncategorized"))
                 {
@@ -566,7 +565,7 @@ impl<'a> Lookup<'a> {
                 if empty(info.get("release_date")) {
                     info.insert("release_date".into(), date.clone());
                 }
-                if channel.year.as_deref().is_none_or(|year| php::int(year) == 0) {
+                if channel.year.as_deref().is_none_or(|year| numbers::int(year) == 0) {
                     let date = text(&date);
                     new_year = Some(String::from_utf8_lossy(&date.as_bytes()[..date.len().min(4)]).into_owned());
                 }
@@ -640,7 +639,7 @@ impl<'a> Lookup<'a> {
         }
         let new_logo_internal = at(&info, "cover_big")
             .filter(|value| !empty(Some(value)))
-            .filter(|_| channel.logo_internal.as_deref().is_none_or(php::falsy))
+            .filter(|_| channel.logo_internal.as_deref().is_none_or(strings::falsy))
             .map(text);
 
         let now = self.now();
@@ -682,7 +681,7 @@ impl<'a> Lookup<'a> {
         let tvdb_set = !empty(existing_tvdb.as_ref());
 
         let cover = series.cover.clone().map(Value::String);
-        let mut has_metadata = (series.plot.as_deref().is_some_and(|plot| !php::falsy(plot))
+        let mut has_metadata = (series.plot.as_deref().is_some_and(|plot| !strings::falsy(plot))
             && !fallback::replaceable_value(&metadata, "cover", cover.as_ref()))
             || metadata.contains_key("related_tmdb");
         if has_metadata && (self.options.backfill_enrichment || !empty(metadata.get("media_server_id"))) {
@@ -700,7 +699,7 @@ impl<'a> Lookup<'a> {
             let genre = series.genre.clone().unwrap_or_default();
             let metadata = bag(&series.metadata);
             if tmdb_set
-                && !php::falsy(&genre)
+                && !strings::falsy(&genre)
                 && !genre.contains(',')
                 && genre.len() <= 20
                 && metadata.get("tmdb_genre_checked") != Some(&json!(genre))
@@ -717,7 +716,7 @@ impl<'a> Lookup<'a> {
                     let tmdb_genres = genre_list(genres);
                     if !in_array(&json!(php_trim(&genre)), &tmdb_genres) {
                         genre_metadata.insert("tmdb_genre_checked".into(), genres.clone());
-                        let category = match tmdb_genres.first().map(text).filter(|genre| !php::falsy(genre)) {
+                        let category = match tmdb_genres.first().map(text).filter(|genre| !strings::falsy(genre)) {
                             Some(primary) if self.options.auto_create_groups => {
                                 Some(self.category(series.playlist_id, series.user_id, &primary).await?)
                             }
@@ -753,8 +752,8 @@ impl<'a> Lookup<'a> {
         let mut year = series
             .release_date
             .as_deref()
-            .filter(|date| !php::falsy(date))
-            .map(|date| php::int(&String::from_utf8_lossy(&date.as_bytes()[..date.len().min(4)])))
+            .filter(|date| !strings::falsy(date))
+            .map(|date| numbers::int(&String::from_utf8_lossy(&date.as_bytes()[..date.len().min(4)])))
             .filter(|year| *year != 0);
         if year.is_none() {
             year = extract_year_from_title(&name);
@@ -832,12 +831,12 @@ impl<'a> Lookup<'a> {
                 metadata = fallback::release(metadata, &["cover"]);
             }
             if let Some(overview) = detail("overview").filter(|value| !empty(Some(value)))
-                && snapshot.plot.as_deref().is_none_or(php::falsy)
+                && snapshot.plot.as_deref().is_none_or(strings::falsy)
             {
                 update = update.plot(Some(text(&overview)));
             }
             if let Some(genres) = detail("genres").filter(|value| !empty(Some(value)))
-                && (snapshot.genre.as_deref().is_none_or(php::falsy)
+                && (snapshot.genre.as_deref().is_none_or(strings::falsy)
                     || snapshot.genre.as_deref() == Some("Uncategorized"))
             {
                 update = update.genre(Some(text(&genres)));
@@ -861,12 +860,12 @@ impl<'a> Lookup<'a> {
                 }
             }
             if let Some(date) = detail("first_air_date").filter(|value| !empty(Some(value)))
-                && snapshot.release_date.as_deref().is_none_or(php::falsy)
+                && snapshot.release_date.as_deref().is_none_or(strings::falsy)
             {
                 update = update.release_date(Some(text(&date)));
             }
             if let Some(vote) = detail("vote_average").filter(|value| !empty(Some(value)))
-                && (snapshot.rating.as_deref().is_none_or(php::falsy) || overwrite)
+                && (snapshot.rating.as_deref().is_none_or(strings::falsy) || overwrite)
             {
                 update = update.rating(Some(text(&vote)));
             }
@@ -876,7 +875,7 @@ impl<'a> Lookup<'a> {
             if let Some(backdrop) = detail("backdrop_url").filter(|value| !empty(Some(value))) {
                 // The editor assigns json_encode([$url]) to the `array`-cast column, which
                 // encodes the string again: the column holds a JSON string
-                update = update.backdrop_path(Some(Value::String(php::json_encode(&json!([backdrop])))));
+                update = update.backdrop_path(Some(Value::String(json::json_encode(&json!([backdrop])))));
                 metadata = fallback::release(metadata, &["backdrop_path"]);
             }
             if let Some(logo) = detail("logo_url").filter(|value| !empty(Some(value)))
@@ -936,7 +935,7 @@ impl<'a> Lookup<'a> {
             .map(text)
             && let Some(checked_at) = iso_wall_clock(&checked)
         {
-            let window = php_time::now(self.timezone)
+            let window = app_time::now(self.timezone)
                 .checked_sub(laravel::time::SignedDuration::from_hours(24 * EPISODE_RECHECK_DAYS))
                 .ok();
             if window.is_some_and(|window| checked_at > window) {
@@ -1006,12 +1005,12 @@ impl<'a> Lookup<'a> {
                 let mut update = season.update();
                 let mut changed = false;
                 if let Some(poster) = payload.get("poster_path").filter(|value| !empty(Some(value))).map(text) {
-                    if snapshot.cover.as_deref().is_none_or(php::falsy) || overwrite {
+                    if snapshot.cover.as_deref().is_none_or(strings::falsy) || overwrite {
                         let cover = format!("https://image.tmdb.org/t/p/w500{poster}");
                         changed |= snapshot.cover.as_deref() != Some(cover.as_str());
                         update = update.cover(Some(cover));
                     }
-                    if snapshot.cover_big.as_deref().is_none_or(php::falsy) || overwrite {
+                    if snapshot.cover_big.as_deref().is_none_or(strings::falsy) || overwrite {
                         let cover = format!("https://image.tmdb.org/t/p/original{poster}");
                         changed |= snapshot.cover_big.as_deref() != Some(cover.as_str());
                         update = update.cover_big(Some(cover));
@@ -1084,7 +1083,7 @@ impl<'a> Lookup<'a> {
         let mut cover = None;
 
         if let Some(name) = field("name")
-            && (episode.title.as_deref().is_none_or(php::falsy)
+            && (episode.title.as_deref().is_none_or(strings::falsy)
                 || overwrite
                 || episode.title.as_deref() != Some(text(&name).as_str()))
         {
@@ -1101,7 +1100,7 @@ impl<'a> Lookup<'a> {
         }
         if let Some(overview) = field("overview") {
             let plot_is_fallback = fallback::is_fallback(&info, "plot");
-            if episode.plot.as_deref().is_none_or(php::falsy) || plot_is_fallback || overwrite {
+            if episode.plot.as_deref().is_none_or(strings::falsy) || plot_is_fallback || overwrite {
                 plot = Some(text(&overview));
             }
             if empty(info.get("plot")) || plot_is_fallback || overwrite {
@@ -1112,7 +1111,7 @@ impl<'a> Lookup<'a> {
         }
         if let Some(still) = field("still_path") {
             let url = format!("https://image.tmdb.org/t/p/original{}", text(&still));
-            if episode.cover.as_deref().is_none_or(php::falsy) || overwrite {
+            if episode.cover.as_deref().is_none_or(strings::falsy) || overwrite {
                 cover = Some(url.clone());
             }
             info.insert("movie_image".into(), json!(url));
@@ -1176,7 +1175,7 @@ impl<'a> Lookup<'a> {
         let mut metadata = bag(&series.metadata);
         metadata.insert(
             "tmdb_episodes_checked_at".into(),
-            json!(php_time::iso8601(self.timezone)),
+            json!(app_time::iso8601(self.timezone)),
         );
         series
             .update()
@@ -1191,8 +1190,8 @@ impl<'a> Lookup<'a> {
 /// `Series::getMovieDbIds()`: tmdb as an int, tvdb and imdb as they are.
 fn movie_db_ids(series: &Series, metadata: &Map<String, Value>) -> (Option<i64>, Option<Value>, Option<Value>) {
     // The editor casts the text columns: tmdb_id and tvdb_id to integers
-    let tmdb_column = series.tmdb_id.as_deref().map(|id| json!(php::int(id)));
-    let tvdb_column = series.tvdb_id.as_deref().map(|id| json!(php::int(id)));
+    let tmdb_column = series.tmdb_id.as_deref().map(|id| json!(numbers::int(id)));
+    let tvdb_column = series.tvdb_id.as_deref().map(|id| json!(numbers::int(id)));
     let imdb_column = series.imdb_id.clone().map(Value::String);
     let tmdb = [tmdb_column.as_ref(), at(metadata, "tmdb_id"), at(metadata, "tmdb")]
         .into_iter()

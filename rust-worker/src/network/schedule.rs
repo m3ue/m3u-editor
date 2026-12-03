@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::models::{Channel, Episode, Network, NetworkContent, NetworkProgramme, Series};
-use crate::php;
+use crate::support::{json, numbers, strings};
 
 /// `$minimumDurationSeconds`: the fallback for content without a usable duration.
 const MINIMUM_DURATION_SECONDS: i64 = 1800;
@@ -518,8 +518,8 @@ async fn pre_place_pinned(
 
             let time = item.row.pin_time_of_day.as_deref().unwrap_or_default();
             let mut parts = time.split(':');
-            let hour = php::int(parts.next().unwrap_or_default());
-            let minute = php::int(
+            let hour = numbers::int(parts.next().unwrap_or_default());
+            let minute = numbers::int(
                 parts
                     .next()
                     .ok_or_else(|| laravel::Error::msg("Undefined array key 1"))?,
@@ -621,7 +621,7 @@ fn to_db(at: &ZonedDateTime) -> DateTime {
 }
 
 /// A wall-clock time for a model's `created_at`/`updated_at`, which take a `Timestamp`
-/// whose UTC reading is the editor's wall-clock time (as `php_time::now()` gives).
+/// whose UTC reading is the editor's wall-clock time (as `app_time::now()` gives).
 fn model_stamp(at: DateTime) -> Timestamp {
     at.to_zoned_datetime(TimeZone::UTC)
         .map_or_else(|_| Timestamp::now(), |utc| utc.timestamp())
@@ -683,7 +683,7 @@ fn parse_duration(duration: Option<&Value>) -> i64 {
     let Value::String(text) = duration else {
         return 0;
     };
-    let part = |captures: &regex::Captures, index: usize| php::int(&captures[index]);
+    let part = |captures: &regex::Captures, index: usize| numbers::int(&captures[index]);
     if let Some(captures) = HOURS_MINUTES_SECONDS.captures(text) {
         return part(&captures, 1) * 3600 + part(&captures, 2) * 60 + part(&captures, 3);
     }
@@ -804,7 +804,7 @@ fn string_of(value: &Value) -> laravel::Result<String> {
         Value::Array(_) | Value::Object(_) => Err(laravel::Error::msg(
             "Return value must be of type ?string, array returned",
         )),
-        other => Ok(php::to_string(other)),
+        other => Ok(json::to_string(other)),
     }
 }
 
@@ -812,7 +812,7 @@ fn string_of(value: &Value) -> laravel::Result<String> {
 fn is_numeric(value: &Value) -> bool {
     match value {
         Value::Number(_) => true,
-        Value::String(text) => php::numeric(text).is_some(),
+        Value::String(text) => numbers::numeric(text).is_some(),
         _ => false,
     }
 }
@@ -821,7 +821,7 @@ fn is_numeric(value: &Value) -> bool {
 fn to_int(value: &Value) -> i64 {
     match value {
         Value::Number(number) => number.as_i64().unwrap_or_else(|| number.as_f64().unwrap_or(0.0) as i64),
-        Value::String(text) => php::int(text),
+        Value::String(text) => numbers::int(text),
         Value::Bool(flag) => i64::from(*flag),
         _ => 0,
     }
@@ -833,7 +833,7 @@ fn truthy(value: &Value) -> bool {
         Value::Null => false,
         Value::Bool(flag) => *flag,
         Value::Number(number) => number.as_f64().is_some_and(|number| number != 0.0),
-        Value::String(text) => !php::falsy(text),
+        Value::String(text) => !strings::falsy(text),
         Value::Array(items) => !items.is_empty(),
         Value::Object(fields) => !fields.is_empty(),
     }

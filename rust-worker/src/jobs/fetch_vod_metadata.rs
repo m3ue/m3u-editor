@@ -2,7 +2,7 @@ use laravel::queue::{Queueable, job};
 use serde_json::{Value, json};
 
 use crate::media::vod_metadata::{self, Options};
-use crate::{php_queue, php_time};
+use crate::support::{app_time, callbacks};
 
 /// Queued by the editor's `ProcessVodChannels` (the sync pipeline's VOD Metadata phase) in place
 /// of its batch of `ProcessVodChannelsChunk` jobs. The editor's `VodMetadataFetched` records the
@@ -19,7 +19,7 @@ pub struct FetchVodMetadata {
 #[job(name = "playlist.fetch-vod-metadata", tries = 1, timeout = 180.minutes())]
 impl FetchVodMetadata {
     async fn handle(self) -> laravel::Result<()> {
-        let timezone = php_time::timezone(self.timezone.as_deref());
+        let timezone = app_time::timezone(self.timezone.as_deref());
         let playlist_id = self.options.playlist_id;
         let result = async {
             vod_metadata::fetch(&self.options, &timezone)
@@ -54,7 +54,7 @@ impl FetchVodMetadata {
 }
 
 async fn report(playlist_id: i64, stage: &str, result: Value, context: &Value) -> laravel::Result<()> {
-    php_queue::push(
+    callbacks::push(
         "import",
         "App\\Jobs\\RustWorker\\VodMetadataFetched@handle",
         json!({"playlist_id": playlist_id, "stage": stage, "result": result, "context": context}),

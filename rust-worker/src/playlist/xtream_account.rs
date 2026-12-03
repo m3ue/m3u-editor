@@ -18,9 +18,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::media::vod_metadata::{Session, Xtream};
-use crate::php;
 use crate::playlist::import::provider::Throttle;
 use crate::playlist::import::xtream::wall_clock;
+use crate::support::{json, numbers};
 
 /// What one account call returned, with what the editor must record.
 #[derive(Debug, Default, Serialize)]
@@ -157,7 +157,7 @@ pub async fn sync_series(options: &SeriesOptions, timezone: &TimeZone) -> larave
     };
 
     for series_id in series_ids {
-        let id_text = php::to_string(&series_id);
+        let id_text = json::to_string(&series_id);
         match sync_one(options, &session, &id_text, timezone).await {
             Ok(Some((id, enabled, created))) => {
                 if created {
@@ -239,7 +239,7 @@ async fn sync_one(
     };
     let info = response.get("info").cloned().unwrap_or(Value::Null);
     let field = |name: &str| info.get(name).filter(|value| !value.is_null());
-    let text = |name: &str| field(name).map(php::to_string);
+    let text = |name: &str| field(name).map(json::to_string);
     // `$seriesInfo['name']`: a missing name throws and the series is skipped
     let Some(name) = text("name") else {
         return Err(Step::Failed("Undefined array key \"name\"".into()));
@@ -247,7 +247,7 @@ async fn sync_one(
     let release_date = text("releaseDate").or_else(|| text("release_date"));
     let rating_5based = field("rating_5based").map_or(0.0, php_float);
     // The `array` cast json_encode()s whatever the provider sent
-    let backdrop = field("backdrop_path").map(php::json_encode_ascii);
+    let backdrop = field("backdrop_path").map(json::json_encode_ascii);
 
     let id = db::table("series")
         .insert_get_id(
@@ -297,7 +297,7 @@ fn php_float(value: &Value) -> f64 {
     match value {
         Value::Number(number) => number.as_f64().unwrap_or(0.0),
         Value::Bool(value) => f64::from(u8::from(*value)),
-        Value::String(value) => php::numeric(value).unwrap_or_else(|| leading_number(value)),
+        Value::String(value) => numbers::numeric(value).unwrap_or_else(|| leading_number(value)),
         _ => 0.0,
     }
 }

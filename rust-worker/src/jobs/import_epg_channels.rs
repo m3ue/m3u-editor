@@ -3,7 +3,8 @@ use std::path::PathBuf;
 use laravel::queue::{Queueable, job};
 use serde_json::{Value, json};
 
-use crate::{epg::import as epg_import, php_queue, php_time};
+use crate::epg::import as epg_import;
+use crate::support::{app_time, callbacks};
 
 /// Queued by the editor's `ProcessEpgImport` (when `RUST_WORKER_ENABLED=true`) in place of
 /// its XMLTV parse and `ProcessEpgImportChunk` jobs. The outcome goes back to the editor's
@@ -24,7 +25,7 @@ pub struct ImportEpgChannels {
 #[job(name = "epg.import-channels", tries = 1, timeout = 60.minutes())]
 impl ImportEpgChannels {
     async fn handle(self) -> laravel::Result<()> {
-        let timezone = php_time::timezone(self.timezone.as_deref());
+        let timezone = app_time::timezone(self.timezone.as_deref());
         let imported = epg_import::import(self.epg_id, Some(self.file), &timezone).await?;
 
         tracing::info!(
@@ -37,7 +38,7 @@ impl ImportEpgChannels {
             imported.parsed_in,
         );
 
-        php_queue::push(
+        callbacks::push(
             "import",
             "App\\Jobs\\RustWorker\\EpgChannelsImported@handle",
             json!({
@@ -54,7 +55,7 @@ impl ImportEpgChannels {
 
     /// Stands in for the `->catch()` on the PHP import chain, so the EPG never stays processing.
     async fn failed(self, error: &laravel::Error) -> laravel::Result<()> {
-        php_queue::push(
+        callbacks::push(
             "import",
             "App\\Jobs\\RustWorker\\EpgChannelsImportFailed@handle",
             json!({

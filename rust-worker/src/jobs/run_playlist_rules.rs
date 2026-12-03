@@ -3,8 +3,8 @@ use laravel::time::ToSpan;
 use serde_json::{Value, json};
 
 use crate::playlist::rules::{self as playlist_rules, EnableRule, FindReplaceRule, SortRule};
-use crate::redis_lock::RedisLock;
-use crate::{php_queue, php_time};
+use crate::support::lock::RedisLock;
+use crate::support::{app_time, callbacks};
 
 /// Queued by the editor's sync pipeline for its Find & Replace / Sort phase, in place of
 /// `RunPlaylistFindReplaceRules` then `RunPlaylistSortAlpha`. The editor's `PlaylistRulesRun`
@@ -25,7 +25,7 @@ pub struct RunFindReplaceRules {
 #[job(name = "playlist.find-replace-rules", tries = 1, timeout = 30.minutes())]
 impl RunFindReplaceRules {
     async fn handle(self) -> laravel::Result<()> {
-        let timezone = php_time::timezone(self.timezone.as_deref());
+        let timezone = app_time::timezone(self.timezone.as_deref());
         let result = async {
             // Each part runs when the playlist has an enabled rule for it, as the phase's chain does
             let find_replace = if self.rules.iter().any(|rule| rule.enabled) {
@@ -78,7 +78,7 @@ pub struct RunChannelEnableRules {
 #[job(name = "playlist.channel-enable-rules", tries = 1, timeout = 15.minutes())]
 impl RunChannelEnableRules {
     async fn handle(self) -> laravel::Result<()> {
-        let timezone = php_time::timezone(self.timezone.as_deref());
+        let timezone = app_time::timezone(self.timezone.as_deref());
         match playlist_rules::channel_enable_rules(self.playlist_id, &self.rules, &timezone).await {
             Ok(counts) => {
                 tracing::info!(
@@ -107,7 +107,7 @@ impl RunChannelEnableRules {
 }
 
 async fn report(playlist_id: i64, kind: &str, job: &str, result: Value, context: Value) -> laravel::Result<()> {
-    php_queue::push(
+    callbacks::push(
         "import",
         job,
         json!({"playlist_id": playlist_id, "kind": kind, "result": result, "context": context}),
@@ -143,7 +143,7 @@ pub struct MergePlaylistChannels {
 #[job(name = "playlist.channel-merge", tries = 1, timeout = 60.minutes())]
 impl MergePlaylistChannels {
     async fn handle(self) -> laravel::Result<()> {
-        let timezone = php_time::timezone(self.timezone.as_deref());
+        let timezone = app_time::timezone(self.timezone.as_deref());
         let mut results = Vec::new();
         for merge in &self.merges {
             match crate::playlist::channel_merge::merge(merge, &timezone).await {
@@ -239,7 +239,7 @@ pub struct MergePlaylistSeries {
 #[job(name = "playlist.series-merge", tries = 1, timeout = 60.minutes())]
 impl MergePlaylistSeries {
     async fn handle(self) -> laravel::Result<()> {
-        let timezone = php_time::timezone(self.timezone.as_deref());
+        let timezone = app_time::timezone(self.timezone.as_deref());
         match crate::playlist::series_merge::merge(&self.merge, &timezone).await {
             Ok(counts) => {
                 tracing::info!(
@@ -286,7 +286,7 @@ impl MatchPlaylistMediaSources {
             attempt.release(15.seconds());
             return Ok(());
         };
-        let timezone = php_time::timezone(self.timezone.as_deref());
+        let timezone = app_time::timezone(self.timezone.as_deref());
         let rebuilt = crate::media::source_match::rebuild_for_playlist(self.playlist_id, &timezone).await;
         lock.release().await?;
         let result = match rebuilt {

@@ -15,7 +15,7 @@ use laravel::time::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 
 use crate::models::{Episode, EpisodeFailover, Series, SeriesFailover};
-use crate::php_time;
+use crate::support::app_time;
 
 /// What `MergeEpisodes::rustOptions()` sends.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -252,7 +252,7 @@ impl Merge<'_> {
     }
 
     async fn link_series(&self, master: i64, failover: i64, sort: i32) -> laravel::Result<()> {
-        let now = php_time::now(self.timezone);
+        let now = app_time::now(self.timezone);
         let existing = SeriesFailover::query()
             .filter(SeriesFailover::series_id.eq(master) & SeriesFailover::series_failover_id.eq(failover))
             .first()
@@ -291,7 +291,7 @@ impl Merge<'_> {
         failover_enabled: bool,
         sort: i32,
     ) -> laravel::Result<()> {
-        let now = php_time::now(self.timezone);
+        let now = app_time::now(self.timezone);
         let existing = EpisodeFailover::query()
             .filter(EpisodeFailover::episode_id.eq(master) & EpisodeFailover::episode_failover_id.eq(failover))
             .first()

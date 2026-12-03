@@ -2,7 +2,7 @@ use laravel::queue::{Queueable, job};
 use serde_json::{Value, json};
 
 use crate::custom_playlist::duplicate::{self as duplicate_custom, Options};
-use crate::php_queue;
+use crate::support::callbacks;
 
 /// Queued by the editor's `DuplicateCustomPlaylist` once it created the copy and its tags. The
 /// editor's `CustomPlaylistDuplicated` notifies, or removes the copy when this failed.
@@ -20,7 +20,7 @@ impl DuplicateCustomPlaylistItems {
             Ok(counts) => ("handle", json!(counts)),
             Err(message) => ("failed", json!({"message": message})),
         };
-        php_queue::push(
+        callbacks::push(
             "default",
             &format!("App\\Jobs\\RustWorker\\CustomPlaylistDuplicated@{method}"),
             json!({"result": result, "context": self.context}),

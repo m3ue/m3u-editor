@@ -25,7 +25,8 @@ use self::channels::{CachedChannel, ChannelsFile};
 use self::programme::Programme;
 use self::store::StoreWriter;
 use self::subtree::{Node, Subtree};
-use crate::{epg::xmltv, php};
+use crate::epg::xmltv;
+use crate::support::strings;
 
 /// `EpgCacheService::MAX_PROGRAMMES`
 const MAX_PROGRAMMES: usize = 10_000_000;
@@ -143,7 +144,7 @@ fn parse(
                     range.max_date = Some(date.clone());
                 }
 
-                if !php::falsy(&row.programme.title) {
+                if !strings::falsy(&row.programme.title) {
                     store
                         .insert(&row.channel_id, &date, row.start, row.stop, &row.programme.to_json())
                         .map_err(|error| error.to_string())?;
@@ -169,7 +170,7 @@ fn parse(
 /// A `<channel>` as `channels.json` stores it; `None` for an empty id.
 fn cached_channel(subtree: &Subtree) -> Option<CachedChannel> {
     // "0" is a valid id: `trim($reader->getAttribute('id') ?? '')`
-    let id = php::trim(subtree.root().attribute("id").unwrap_or("")).to_string();
+    let id = strings::trim(subtree.root().attribute("id").unwrap_or("")).to_string();
     let mut channel = CachedChannel {
         id,
         display_name: String::new(),
@@ -181,12 +182,14 @@ fn cached_channel(subtree: &Subtree) -> Option<CachedChannel> {
         let Node::Start(index) = node else { continue };
         let element = &subtree.elements[*index];
         match element.name.as_str() {
-            "display-name" if php::falsy(&channel.display_name) => {
-                channel.display_name = php::trim(php::or_empty(&element.text)).to_string();
-                let lang = php::trim(php::or_empty(element.attribute("lang").unwrap_or("")));
-                channel.lang = if php::falsy(lang) { "en".into() } else { lang.into() };
+            "display-name" if strings::falsy(&channel.display_name) => {
+                channel.display_name = strings::trim(strings::or_empty(&element.text)).to_string();
+                let lang = strings::trim(strings::or_empty(element.attribute("lang").unwrap_or("")));
+                channel.lang = if strings::falsy(lang) { "en".into() } else { lang.into() };
             }
-            "icon" => channel.icon = php::trim(php::or_empty(element.attribute("src").unwrap_or(""))).to_string(),
+            "icon" => {
+                channel.icon = strings::trim(strings::or_empty(element.attribute("src").unwrap_or(""))).to_string()
+            }
             _ => {}
         }
     }
@@ -205,15 +208,15 @@ struct ProgrammeRow {
 /// `None` when the editor skips the programme (no channel, or no parseable start).
 fn programme_row(subtree: &Subtree, timezone: &TimeZone) -> Option<ProgrammeRow> {
     let root = subtree.root();
-    let channel_id = php::trim(root.attribute("channel").unwrap_or(""));
-    let start_value = php::trim(root.attribute("start").unwrap_or(""));
-    let stop_value = php::trim(root.attribute("stop").unwrap_or(""));
+    let channel_id = strings::trim(root.attribute("channel").unwrap_or(""));
+    let start_value = strings::trim(root.attribute("start").unwrap_or(""));
+    let stop_value = strings::trim(root.attribute("stop").unwrap_or(""));
     if channel_id.is_empty() || start_value.is_empty() {
         return None;
     }
 
     let start = datetime::parse(start_value)?;
-    let stop = if php::falsy(stop_value) {
+    let stop = if strings::falsy(stop_value) {
         None
     } else {
         datetime::parse(stop_value)

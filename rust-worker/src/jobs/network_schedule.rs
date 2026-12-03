@@ -3,8 +3,8 @@ use laravel::time::ToSpan;
 use serde_json::{Value, json};
 
 use crate::network::schedule::{self as network_schedule, Options};
-use crate::redis_lock::RedisLock;
-use crate::{php_queue, php_time};
+use crate::support::lock::RedisLock;
+use crate::support::{app_time, callbacks};
 
 /// Queued by the editor's `RegenerateNetworkSchedule` in place of
 /// `NetworkScheduleService::generateSchedule()`. The editor's `NetworkScheduleGenerated`
@@ -28,7 +28,7 @@ impl GenerateNetworkSchedule {
             return Ok(());
         };
 
-        let timezone = php_time::timezone(self.timezone.as_deref());
+        let timezone = app_time::timezone(self.timezone.as_deref());
         let outcome = network_schedule::generate(&self.options, &timezone).await;
         lock.release().await?;
 
@@ -36,7 +36,7 @@ impl GenerateNetworkSchedule {
             Ok(programmes) => ("handle", json!({"programmes": programmes})),
             Err(error) => ("failed", json!({"message": error.to_string()})),
         };
-        php_queue::push(
+        callbacks::push(
             "default",
             &format!("App\\Jobs\\RustWorker\\NetworkScheduleGenerated@{method}"),
             json!({"result": result, "context": self.context}),

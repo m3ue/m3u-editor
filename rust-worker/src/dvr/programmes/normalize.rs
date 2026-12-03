@@ -5,9 +5,8 @@
 
 use std::sync::LazyLock;
 
+use crate::support::strings;
 use regex::Regex;
-
-use crate::php;
 
 /// One `<episode-num>` from the stored programme.
 pub struct EpisodeNum<'a> {
@@ -33,7 +32,7 @@ static NS_SEGMENT: LazyLock<Regex> = LazyLock::new(|| {
 /// `EpgProgrammeNormalizer::normalizeTitle()`: the title without superscript markers, and
 /// whether a ᴺᵉʷ or ᴸ (live) marker flagged it as new.
 pub fn normalize_title(title: &str) -> (String, bool) {
-    let title = php::trim(title);
+    let title = strings::trim(title);
     if title.is_empty() {
         return (String::new(), false);
     }
@@ -44,13 +43,13 @@ pub fn normalize_title(title: &str) -> (String, bool) {
 
 /// `EpgProgrammeNormalizer::cleanForSearch()`
 fn clean_for_search(title: &str) -> String {
-    let title = php::trim(title);
+    let title = strings::trim(title);
     if title.is_empty() {
         return String::new();
     }
 
     let cleaned = SUPERSCRIPTS.replace_all(title, " ");
-    php::trim(&UNICODE_WHITESPACE.replace_all(&cleaned, " ")).to_string()
+    strings::trim(&UNICODE_WHITESPACE.replace_all(&cleaned, " ")).to_string()
 }
 
 pub struct DescriptionPrefix {
@@ -68,7 +67,7 @@ pub fn description_prefix(description: &str) -> Option<DescriptionPrefix> {
 
     let (subtitle, description) = match remainder.split_once('\n') {
         Some((head, tail)) => {
-            let (head, tail) = (php::trim(head), php::trim(tail));
+            let (head, tail) = (strings::trim(head), strings::trim(tail));
             (
                 (!head.is_empty()).then(|| head.to_string()),
                 (!tail.is_empty()).then(|| tail.to_string()),
@@ -92,7 +91,7 @@ pub fn season_episode(episode_nums: &[EpisodeNum<'_>], episode_num: &str) -> (Op
 
     for number in episode_nums.iter().filter(|number| system(number) == "xmltv_ns") {
         // The first valid entry wins, even when both of its numbers are blank
-        if let Some(parsed) = xmltv_ns(php::trim(number.value)) {
+        if let Some(parsed) = xmltv_ns(strings::trim(number.value)) {
             if parsed != (None, None) {
                 return parsed;
             }
@@ -111,7 +110,7 @@ pub fn season_episode(episode_nums: &[EpisodeNum<'_>], episode_num: &str) -> (Op
 
 /// `EpisodeNumberParser::fromRaw()`
 fn from_raw(raw: &str) -> (Option<i64>, Option<i64>) {
-    let raw = php::trim(raw);
+    let raw = strings::trim(raw);
     if raw.is_empty() {
         return (None, None);
     }

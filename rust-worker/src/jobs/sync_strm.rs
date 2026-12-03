@@ -2,7 +2,7 @@ use laravel::queue::{Queueable, job};
 use serde_json::{Value, json};
 
 use crate::playlist::strm_sync::{self, SeriesOptions, VodOptions};
-use crate::{php_queue, php_time};
+use crate::support::{app_time, callbacks};
 
 /// Queued by the editor's sync pipeline for its VOD STRM phases, in place of
 /// `SyncVodStrmFiles`' batch chain and cleanup job. The editor's `StrmFilesSynced` refreshes
@@ -19,7 +19,7 @@ pub struct SyncVodStrm {
 #[job(name = "playlist.sync-vod-strm", tries = 1, timeout = 120.minutes())]
 impl SyncVodStrm {
     async fn handle(self) -> laravel::Result<()> {
-        let timezone = php_time::timezone(self.timezone.as_deref());
+        let timezone = app_time::timezone(self.timezone.as_deref());
         let playlist_id = self.options.playlist_id;
         let result = async {
             strm_sync::sync_vod(&self.options, &timezone)
@@ -68,7 +68,7 @@ pub struct SyncSeriesStrm {
 #[job(name = "playlist.sync-series-strm", tries = 1, timeout = 120.minutes())]
 impl SyncSeriesStrm {
     async fn handle(self) -> laravel::Result<()> {
-        let timezone = php_time::timezone(self.timezone.as_deref());
+        let timezone = app_time::timezone(self.timezone.as_deref());
         let playlist_id = self.options.playlist_id;
         let result = async {
             strm_sync::sync_series(&self.options, &timezone)
@@ -113,7 +113,7 @@ impl SyncSeriesStrm {
 }
 
 async fn report(playlist_id: i64, kind: &str, stage: &str, result: Value, context: &Value) -> laravel::Result<()> {
-    php_queue::push(
+    callbacks::push(
         "import",
         "App\\Jobs\\RustWorker\\StrmFilesSynced@handle",
         json!({"playlist_id": playlist_id, "kind": kind, "stage": stage, "result": result, "context": context}),

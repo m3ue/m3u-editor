@@ -21,8 +21,9 @@ use unicode_normalization::UnicodeNormalization;
 use crate::models::{Channel, EpgMapCandidate};
 use crate::playlist::import::sql;
 use crate::playlist::import::xtream::wall_clock;
-use crate::preg::Pattern;
-use crate::{php, php_time, playlist::sync_reset};
+use crate::playlist::sync_reset;
+use crate::support::pcre::Pattern;
+use crate::support::{app_time, json, numbers, strings};
 
 /// Channels per chunk job (`MapPlaylistChannelsToEpg::CHUNK_SIZE`).
 const CHUNK_SIZE: usize = 50;
@@ -214,7 +215,7 @@ pub async fn build_candidates(options: &CandidateOptions, timezone: &TimeZone) -
         let review = matcher.review(&epg, &candidates, title, name, &reasons);
         let top = review.candidates.first();
         let alternatives = if top.is_some() && review.candidates.len() > 1 {
-            Some(php::json_encode_ascii(&review.candidates[1..].to_vec()))
+            Some(json::json_encode_ascii(&review.candidates[1..].to_vec()))
         } else {
             None
         };
@@ -258,7 +259,7 @@ pub async fn build_candidates(options: &CandidateOptions, timezone: &TimeZone) -
             laravel::db::table("epg_map_candidates")
                 .insert(std::mem::take(&mut rows))
                 .await?;
-            let progress = php::round((processed + 1) as f64 / total as f64 * 100.0, 1);
+            let progress = numbers::round((processed + 1) as f64 / total as f64 * 100.0, 1);
             sqlx::query("update \"epg_maps\" set \"candidates_progress\" = $1, \"updated_at\" = $2::timestamp where \"id\" = $3")
                 .bind(progress)
                 .bind(wall_clock(Timestamp::now(), timezone))
@@ -429,7 +430,7 @@ impl Candidate {
             self.name.clone().unwrap_or_default(),
             self.display_name.clone().unwrap_or_default(),
         ];
-        parts.extend(self.additional_display_names.iter().map(php::to_string));
+        parts.extend(self.additional_display_names.iter().map(json::to_string));
         parts.join("\n").to_lowercase()
     }
 }
@@ -496,25 +497,25 @@ async fn chunk_mapping(
     let mut prepared = Vec::new();
     for channel in channels {
         let stream_id = matcher.clean_name(channel.stream_id_custom.as_deref().or(channel.stream_id.as_deref()))?;
-        if skip_missing && php::falsy(&stream_id) {
+        if skip_missing && strings::falsy(&stream_id) {
             continue;
         }
         let name = matcher.clean_name(channel.name_custom.as_deref().or(channel.name.as_deref()))?;
         let title = matcher.clean_name(channel.title_custom.as_deref().or(channel.title.as_deref()))?;
 
         // The callsign from the original name: "US: CBS 13 (KOVR) STOCKTON HD" -> "KOVR"
-        let original_title = sanitize(php::trim(
+        let original_title = sanitize(strings::trim(
             channel
                 .title_custom
                 .as_deref()
                 .or(channel.title.as_deref())
                 .unwrap_or(""),
         ));
-        let original_name = sanitize(php::trim(
+        let original_name = sanitize(strings::trim(
             channel.name_custom.as_deref().or(channel.name.as_deref()).unwrap_or(""),
         ));
         let callsign = callsign_pattern
-            .first_group(if php::falsy(&original_title) {
+            .first_group(if strings::falsy(&original_title) {
                 &original_name
             } else {
                 &original_title
@@ -523,8 +524,8 @@ async fn chunk_mapping(
 
         let terms = [&stream_id, &name, &title]
             .into_iter()
-            .map(|value| php::trim(value).to_lowercase())
-            .filter(|term| !php::falsy(term))
+            .map(|value| strings::trim(value).to_lowercase())
+            .filter(|term| !strings::falsy(term))
             .collect();
         prepared.push(Prepared {
             channel,
@@ -575,12 +576,12 @@ async fn chunk_mapping(
         match found {
             Some(row) => mapped.push(mapped_row(&entry.channel, row.id, set_epg_icon)),
             None => {
-                let fallback = if php::falsy(&entry.title) {
+                let fallback = if strings::falsy(&entry.title) {
                     &entry.name
                 } else {
                     &entry.title
                 };
-                if php::trim(fallback).len() >= 3 {
+                if strings::trim(fallback).len() >= 3 {
                     pending.push(entry);
                 }
             }
@@ -732,7 +733,7 @@ async fn write_links(pool: &PgPool, mapped: Vec<Mapped>, timezone: &TimeZone) ->
     if mapped.is_empty() {
         return Ok(());
     }
-    let now = php_time::now(timezone);
+    let now = app_time::now(timezone);
     let stamp = wall_clock(Timestamp::now(), timezone);
     let blank = |value: &Option<String>| value.as_deref().is_none_or(|value| value.trim().is_empty());
     let (custom, imported): (Vec<Mapped>, Vec<Mapped>) = mapped
@@ -855,7 +856,7 @@ fn php_truthy(value: &Value) -> bool {
     match value {
         Value::Null => false,
         Value::Bool(value) => *value,
-        Value::String(value) => !php::falsy(value),
+        Value::String(value) => !strings::falsy(value),
         Value::Number(number) => number.as_f64().is_some_and(|number| number != 0.0),
         Value::Array(items) => !items.is_empty(),
         Value::Object(map) => !map.is_empty(),
@@ -867,7 +868,7 @@ fn int_setting(settings: &Value, name: &str, default: i64) -> i64 {
     match settings.get(name) {
         None | Some(Value::Null) => default,
         Some(Value::Number(number)) => number.as_i64().unwrap_or_else(|| number.as_f64().unwrap_or(0.0) as i64),
-        Some(Value::String(value)) => php::int(value),
+        Some(Value::String(value)) => numbers::int(value),
         Some(Value::Bool(value)) => i64::from(*value),
         Some(_) => default,
     }
@@ -880,7 +881,7 @@ impl Matcher {
             .get("quality_indicators")
             .filter(|value| php_truthy(value))
             .and_then(Value::as_array)
-            .map(|items| items.iter().map(|item| php::to_string(item).to_lowercase()).collect())
+            .map(|items| items.iter().map(|item| json::to_string(item).to_lowercase()).collect())
             .unwrap_or_else(|| {
                 DEFAULT_QUALITY_INDICATORS
                     .iter()
@@ -890,7 +891,7 @@ impl Matcher {
         let exclude_prefixes: Vec<String> = settings
             .get("exclude_prefixes")
             .and_then(Value::as_array)
-            .map(|items| items.iter().map(php::to_string).collect())
+            .map(|items| items.iter().map(json::to_string).collect())
             .unwrap_or_default();
         // An invalid pattern fails the chunk, as preg_replace()'s warning does
         let exclude_patterns = if settings.get("use_regex").is_some_and(php_truthy) {
@@ -925,7 +926,7 @@ impl Matcher {
 
     /// `cleanNameForMatching()`: the map's prefixes (or patterns) removed.
     fn clean_name(&self, value: Option<&str>) -> laravel::Result<String> {
-        let mut value = php::trim(&self.sanitize(value.unwrap_or(""))).to_string();
+        let mut value = strings::trim(&self.sanitize(value.unwrap_or(""))).to_string();
         match &self.exclude_patterns {
             Some(patterns) => {
                 for pattern in patterns {
@@ -942,7 +943,7 @@ impl Matcher {
                 }
             }
         }
-        Ok(php::trim(&value).to_string())
+        Ok(strings::trim(&value).to_string())
     }
 
     fn sanitize(&self, value: &str) -> String {
@@ -953,14 +954,14 @@ impl Matcher {
     fn search_terms(&mut self, title: &str, name: &str) -> Vec<String> {
         let title = self.sanitize(title);
         let name = self.sanitize(name);
-        let fallback = php::trim(if php::falsy(&title) { &name } else { &title }).to_string();
+        let fallback = strings::trim(if strings::falsy(&title) { &name } else { &title }).to_string();
         let normalized = self.normalize(Some(&fallback));
         search_terms_for_normalized(&normalized)
     }
 
     /// `normalizeChannelName()`.
     fn normalize(&mut self, name: Option<&str>) -> String {
-        let Some(name) = name.filter(|name| !php::falsy(name)) else {
+        let Some(name) = name.filter(|name| !strings::falsy(name)) else {
             return String::new();
         };
         if let Some(normalized) = self.normalized.get(name) {
@@ -978,7 +979,7 @@ impl Matcher {
                 !self.remove_quality_indicators || !self.quality_indicators.iter().any(|quality| quality == token)
             })
             .collect();
-        let normalized = php::trim(&tokens.join(" ")).to_string();
+        let normalized = strings::trim(&tokens.join(" ")).to_string();
         if self.normalized.len() >= 50_000 {
             self.normalized.clear();
         }
@@ -1119,7 +1120,7 @@ impl Matcher {
     ) -> Review {
         let title = self.sanitize(title);
         let name = self.sanitize(name);
-        let fallback = php::trim(if php::falsy(&title) { &name } else { &title }).to_string();
+        let fallback = strings::trim(if strings::falsy(&title) { &name } else { &title }).to_string();
         let normalized_channel = self.normalize(Some(&fallback));
         let mut review = Review {
             original_name: fallback,
@@ -1162,7 +1163,7 @@ impl Matcher {
         let region = epg
             .preferred_local
             .as_deref()
-            .filter(|region| !php::falsy(region))
+            .filter(|region| !strings::falsy(region))
             .map(str::to_lowercase);
         let mut scored: Vec<(Comparison, &Candidate)> = Vec::new();
         for (position, _) in matched {
@@ -1231,7 +1232,7 @@ impl Matcher {
                 epg_channel_id: candidate.id,
                 display_name: [&candidate.display_name, &candidate.name, &candidate.channel_id]
                     .into_iter()
-                    .find(|value| value.as_deref().is_some_and(|value| !php::falsy(value)))
+                    .find(|value| value.as_deref().is_some_and(|value| !strings::falsy(value)))
                     .cloned()
                     .unwrap_or_else(|| candidate.channel_id.clone()),
                 matched_value: comparison.matched_value.clone(),
@@ -1245,7 +1246,7 @@ impl Matcher {
 
     /// `compareNormalizedValues()`.
     fn compare(&mut self, normalized_channel: &str, value: Option<&str>, field: &'static str) -> Option<Comparison> {
-        let value = value.filter(|value| !php::trim(value).is_empty())?;
+        let value = value.filter(|value| !strings::trim(value).is_empty())?;
         let normalized_candidate = self.normalize(Some(value));
         if normalized_candidate.is_empty() {
             return None;
@@ -1296,14 +1297,14 @@ impl Matcher {
     fn agrees_with_any_name(&mut self, normalized_channel: &str, candidate: &Candidate) -> bool {
         let mut names: Vec<Option<String>> = [candidate.name.clone(), candidate.display_name.clone()]
             .into_iter()
-            .filter(|name| name.as_deref().is_some_and(|name| !php::falsy(name)))
+            .filter(|name| name.as_deref().is_some_and(|name| !strings::falsy(name)))
             .collect();
         names.extend(
             candidate
                 .additional_display_names
                 .iter()
                 .filter(|value| php_truthy(value))
-                .map(|value| Some(php::to_string(value))),
+                .map(|value| Some(json::to_string(value))),
         );
         if names.is_empty() {
             names.push(candidate.channel_id.clone());
@@ -1443,7 +1444,7 @@ impl Reasons {
 
 /// `searchTermsForNormalizedName()`: up to 4 of the longest words (3+ characters).
 fn search_terms_for_normalized(normalized: &str) -> Vec<String> {
-    if php::falsy(normalized) || normalized.chars().count() < MIN_CHANNEL_LENGTH {
+    if strings::falsy(normalized) || normalized.chars().count() < MIN_CHANNEL_LENGTH {
         return Vec::new();
     }
     let mut terms: Vec<&str> = normalized
@@ -1467,7 +1468,7 @@ fn dedupe_by_priority(epg: &EpgSource, mut candidates: Vec<Candidate>) -> Vec<Ca
         .into_iter()
         .filter(|candidate| {
             let key = match candidate.channel_id.as_deref() {
-                Some(id) if !php::falsy(id) => id.to_string(),
+                Some(id) if !strings::falsy(id) => id.to_string(),
                 _ => candidate.name.clone().unwrap_or_default(),
             };
             seen.insert(key)

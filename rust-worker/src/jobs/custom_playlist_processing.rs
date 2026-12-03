@@ -2,7 +2,7 @@ use laravel::queue::{Queueable, job};
 use serde_json::{Value, json};
 
 use crate::custom_playlist::processing::{self as custom_playlist_processing, Options};
-use crate::php_queue;
+use crate::support::callbacks;
 
 /// Queued by the editor's `RunCustomPlaylistProcessing` in place of its rules. The editor's
 /// `CustomPlaylistProcessed` clears the playlist's EPG cache files and notifies.
@@ -20,7 +20,7 @@ impl RunCustomPlaylistProcessing {
             Ok(counts) => ("handle", json!(counts)),
             Err(message) => ("failed", json!({"message": message})),
         };
-        php_queue::push(
+        callbacks::push(
             "default",
             &format!("App\\Jobs\\RustWorker\\CustomPlaylistProcessed@{method}"),
             json!({"result": result, "context": self.context}),

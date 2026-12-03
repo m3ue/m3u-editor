@@ -2,7 +2,7 @@ use laravel::queue::{Queueable, job};
 use serde_json::{Value, json};
 
 use crate::custom_playlist::items::{self as custom_playlist_items, Options};
-use crate::php_queue;
+use crate::support::callbacks;
 
 /// Queued by the editor's custom playlist add/detach jobs in place of their chunk batch. The
 /// editor's `CustomPlaylistItemsProcessed` sends the batch's notification.
@@ -17,7 +17,7 @@ pub struct ProcessCustomPlaylistItems {
 impl ProcessCustomPlaylistItems {
     async fn handle(self) -> laravel::Result<()> {
         let counts = custom_playlist_items::run(&self.options).await;
-        php_queue::push(
+        callbacks::push(
             "import",
             "App\\Jobs\\RustWorker\\CustomPlaylistItemsProcessed@handle",
             json!({"result": counts, "context": self.context}),

@@ -2,7 +2,7 @@ use laravel::queue::{Queueable, job};
 use serde_json::{Value, json};
 
 use crate::playlist::channel_scrubber::{self, Options};
-use crate::{php_queue, php_time};
+use crate::support::{app_time, callbacks};
 
 /// Queued by the editor's `ProcessChannelScrubber` in place of its chunk jobs. The editor's
 /// `ChannelsScrubbed` runs `ProcessChannelScrubberComplete` afterwards.
@@ -18,7 +18,7 @@ pub struct ScrubChannels {
 #[job(name = "channel-scrubber.scan", tries = 1, timeout = 6.hours())]
 impl ScrubChannels {
     async fn handle(self) -> laravel::Result<()> {
-        let timezone = php_time::timezone(self.timezone.as_deref());
+        let timezone = app_time::timezone(self.timezone.as_deref());
         match channel_scrubber::scrub(&self.options, &timezone).await {
             Ok(counts) => {
                 tracing::info!(
@@ -39,7 +39,7 @@ impl ScrubChannels {
 }
 
 async fn report(method: &str, result: Value, context: Value) -> laravel::Result<()> {
-    php_queue::push(
+    callbacks::push(
         "import",
         &format!("App\\Jobs\\RustWorker\\ChannelsScrubbed@{method}"),
         json!({"result": result, "context": context}),

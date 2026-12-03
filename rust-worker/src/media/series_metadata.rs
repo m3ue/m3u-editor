@@ -18,11 +18,11 @@ use serde_json::{Map, Value, json};
 
 use crate::media::vod_metadata::{RateLimited, Session, Xtream, blank, preserve_on_provider_refresh};
 use crate::models::{Category, Episode, Season, Series};
-use crate::php::{self, Key};
-use crate::php_time;
 use crate::playlist::import::provider::Throttle;
 use crate::playlist::import::sql;
 use crate::playlist::import::xtream::set_progress;
+use crate::support::json::Key;
+use crate::support::{app_time, json, numbers, strings};
 
 const BATCH_SIZE: usize = 100;
 
@@ -218,7 +218,7 @@ struct SeriesRow {
 
 /// A decoded `array`-cast column.
 fn decode(value: Option<Value>) -> Value {
-    value.map(php::decoded_as_array).unwrap_or(Value::Null)
+    value.map(json::decoded_as_array).unwrap_or(Value::Null)
 }
 
 /// A PHP array as an ordered map (a list's keys are its indexes).
@@ -379,7 +379,7 @@ async fn fetch_and_store(
 ) -> Result<Result<(), String>, RateLimited> {
     let url = session.action_url("get_series_info", "series_id", &source_id.to_string());
     let detail = match session.call(&url, 60).await? {
-        Ok(detail) => php::decoded_as_array(detail),
+        Ok(detail) => json::decoded_as_array(detail),
         Err(message) => return Ok(Err(message)),
     };
     if !matches!(detail, Value::Object(_) | Value::Array(_)) {
@@ -411,14 +411,14 @@ async fn store(
             Some(value) => {
                 let seconds = match value {
                     Value::Number(number) => number.as_i64().unwrap_or_else(|| number.as_f64().unwrap_or(0.0) as i64),
-                    other => php::int(&php::to_string(other)),
+                    other => numbers::int(&json::to_string(other)),
                 };
                 Timestamp::from_second(seconds)
-                    .map(|at| php_time::wall_clock(at, timezone))
-                    .unwrap_or_else(|_| php_time::now(timezone))
+                    .map(|at| app_time::wall_clock(at, timezone))
+                    .unwrap_or_else(|_| app_time::now(timezone))
             }
             None => {
-                let now = php_time::now(timezone);
+                let now = app_time::now(timezone);
                 now.checked_add(laravel::time::SignedDuration::from_hours(24))
                     .unwrap_or(now)
             }
@@ -499,7 +499,7 @@ async fn store(
                 .or_else(|| get(&season_info, "tmdb_id"))
                 .cloned();
             let mut rows = Vec::new();
-            let stamp = php_time::now(timezone);
+            let stamp = app_time::now(timezone);
             for episode in season_episodes.values() {
                 if !matches!(episode, Value::Object(_) | Value::Array(_)) {
                     return Ok(Err("episode is not an array".into()));
@@ -510,22 +510,22 @@ async fn store(
                 ) else {
                     return Ok(Err("episode has no id or container_extension".into()));
                 };
-                let id_text = php::to_string(id);
-                let source_episode_id = php::int(&id_text);
+                let id_text = json::to_string(id);
+                let source_episode_id = numbers::int(&id_text);
                 episode_ids_in_response.push(source_episode_id);
-                let url = session.series_url(&id_text, &php::to_string(extension));
+                let url = session.series_url(&id_text, &json::to_string(extension));
 
-                let raw_title = get(episode, "title").map(php::to_string);
+                let raw_title = get(episode, "title").map(json::to_string);
                 let mut title = raw_title
                     .as_deref()
                     .and_then(|title| EPISODE_TITLE.captures(title))
                     .map(|captures| captures[1].to_string())
-                    .filter(|title| !php::falsy(title));
+                    .filter(|title| !strings::falsy(title));
                 if title.is_none() {
                     title = match raw_title {
                         Some(title) => Some(title),
                         None => match get(episode, "episode_num") {
-                            Some(number) => Some(format!("Episode {}", php::to_string(number))),
+                            Some(number) => Some(format!("Episode {}", json::to_string(number))),
                             None => return Ok(Err("episode has no title or episode_num".into())),
                         },
                     };
@@ -583,7 +583,8 @@ async fn store(
                     }
                 }
 
-                let Some(episode_num) = get(episode, "episode_num").map(|number| php::int(&php::to_string(number)))
+                let Some(episode_num) =
+                    get(episode, "episode_num").map(|number| numbers::int(&json::to_string(number)))
                 else {
                     return Ok(Err("episode has no episode_num".into()));
                 };
@@ -643,7 +644,7 @@ async fn store(
         .await?;
     }
 
-    let stamp = php_time::now(timezone);
+    let stamp = app_time::now(timezone);
     update!(Series::query().filter(Series::id.eq(series.id)) {
         last_metadata_fetch: Some(stamp),
         last_modified: Some(last_modified),
@@ -681,7 +682,7 @@ fn bigint(value: &Value) -> Result<Option<i64>, String> {
     if value.is_null() {
         return Ok(None);
     }
-    let text = php::to_string(value);
+    let text = json::to_string(value);
     text.trim()
         .parse()
         .map(Some)
@@ -692,7 +693,7 @@ fn bigint(value: &Value) -> Result<Option<i64>, String> {
 fn resolve_season_info(seasons: &Value, season_key: &Key) -> Value {
     let target = match season_key {
         Key::Int(number) => *number,
-        Key::Str(name) => php::int(name),
+        Key::Str(name) => numbers::int(name),
     };
     let entries: Vec<(String, Value)> = as_map(seasons).map(|map| map.into_iter().collect()).unwrap_or_default();
     let mut explicit = false;
@@ -704,7 +705,7 @@ fn resolve_season_info(seasons: &Value, season_key: &Key) -> Value {
             continue;
         };
         explicit = true;
-        if php::int(&php::to_string(candidate)) == target {
+        if numbers::int(&json::to_string(candidate)) == target {
             return season.clone();
         }
     }
@@ -753,11 +754,11 @@ async fn upsert_season(
         .order_by(Season::season_number.asc())
         .first()
         .await?;
-    let stamp = php_time::now(timezone);
+    let stamp = app_time::now(timezone);
 
     let Some(existing) = existing else {
         let name = field("name")
-            .map(|name| php::to_string(&name))
+            .map(|name| json::to_string(&name))
             .unwrap_or_else(|| format!("Season {season_number:02}"));
         let source_season_id = match field("id").map(|id| bigint(&id)).transpose() {
             Ok(id) => id.flatten(),
@@ -769,11 +770,11 @@ async fn upsert_season(
             source_season_id: source_season_id,
             episode_count: Some(
                 field("episode_count")
-                    .map(|count| php::int(&php::to_string(&count)))
+                    .map(|count| numbers::int(&json::to_string(&count)))
                     .unwrap_or(0) as i32
             ),
-            cover: field("cover").map(|cover| php::to_string(&cover)),
-            cover_big: field("cover_big").map(|cover| php::to_string(&cover)),
+            cover: field("cover").map(|cover| json::to_string(&cover)),
+            cover_big: field("cover_big").map(|cover| json::to_string(&cover)),
             user_id: options.user_id,
             playlist_id: options.playlist_id,
             series_id: Some(series.id),
@@ -818,21 +819,21 @@ async fn upsert_season(
         original_name.clone()
     } else {
         field("name")
-            .map(|name| php::to_string(&name))
+            .map(|name| json::to_string(&name))
             .or(original_name.clone())
     };
     let cover = if preserve_local && filled(&original_cover) {
         original_cover.clone()
     } else {
         field("cover")
-            .map(|cover| php::to_string(&cover))
+            .map(|cover| json::to_string(&cover))
             .or(original_cover.clone())
     };
     let cover_big = if preserve_local && filled(&original_cover_big) {
         original_cover_big.clone()
     } else {
         field("cover_big")
-            .map(|cover| php::to_string(&cover))
+            .map(|cover| json::to_string(&cover))
             .or(original_cover_big.clone())
     };
     let source_season_id = match field("id") {
@@ -843,7 +844,7 @@ async fn upsert_season(
         None => existing.source_season_id,
     };
     let episode_count = field("episode_count")
-        .map(|count| php::int(&php::to_string(&count)))
+        .map(|count| numbers::int(&json::to_string(&count)))
         .unwrap_or_else(|| existing.episode_count.map(i64::from).unwrap_or(0));
 
     // `$playlistSeason->update($seasonUpdate)`: the new batch number always differs, so it saves

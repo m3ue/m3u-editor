@@ -3,10 +3,9 @@
 //! numbers). Rows are cast from `unnest()`ed text arrays, in the order given, so new rows
 //! get ids in the same order as Laravel's multi-row inserts.
 
+use crate::support::json;
 use laravel::db::sqlx::{self, PgPool, Postgres};
 use serde_json::Value;
-
-use crate::php;
 
 /// A value as PHP binds it: `null`, or its text after `prepareBindings()` (bools as `1`/`0`).
 pub type Cell = Option<String>;
@@ -15,7 +14,7 @@ pub fn cell(value: &Value) -> Cell {
     match value {
         Value::Null => None,
         Value::Bool(bool) => Some(if *bool { "1" } else { "0" }.into()),
-        value => Some(php::to_string(value)),
+        value => Some(json::to_string(value)),
     }
 }
 

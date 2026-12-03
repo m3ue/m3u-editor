@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::media::tmdb::client::{Client, Config};
-use crate::php_queue;
+use crate::support::callbacks;
 
 /// One Dynamic Group rule whose members come from TMDB.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -62,7 +62,7 @@ impl CollectDynamicGroupIds {
 }
 
 async fn report(playlist_id: i64, stage: &str, result: Value, context: &Value) -> laravel::Result<()> {
-    php_queue::push(
+    callbacks::push(
         "import",
         "App\\Jobs\\RustWorker\\DynamicGroupIdsCollected@handle",
         json!({"playlist_id": playlist_id, "stage": stage, "result": result, "context": context}),

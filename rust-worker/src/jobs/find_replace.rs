@@ -2,7 +2,7 @@ use laravel::queue::{Queueable, job};
 use serde_json::{Value, json};
 
 use crate::playlist::find_replace::{self, Options};
-use crate::{php_queue, php_time};
+use crate::support::{app_time, callbacks};
 
 /// Queued by the editor's Find & Replace jobs (and their resets) in place of their work. The
 /// editor's `FindReplaceRun` sends the job's notification and resumes its chain.
@@ -18,7 +18,7 @@ pub struct FindAndReplace {
 #[job(name = "find-replace", tries = 1, timeout = 30.minutes())]
 impl FindAndReplace {
     async fn handle(self) -> laravel::Result<()> {
-        let timezone = php_time::timezone(self.timezone.as_deref());
+        let timezone = app_time::timezone(self.timezone.as_deref());
         match find_replace::run(&self.options, &timezone).await {
             Ok(counts) => {
                 tracing::info!(
@@ -40,7 +40,7 @@ impl FindAndReplace {
 }
 
 async fn report(method: &str, result: Value, context: Value) -> laravel::Result<()> {
-    php_queue::push(
+    callbacks::push(
         "default",
         &format!("App\\Jobs\\RustWorker\\FindReplaceRun@{method}"),
         json!({"result": result, "context": context}),

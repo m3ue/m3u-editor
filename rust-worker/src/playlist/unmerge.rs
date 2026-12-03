@@ -9,7 +9,7 @@ use laravel::time::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 
 use crate::models::{Channel, ChannelFailover, Episode, EpisodeFailover, Series, SeriesFailover};
-use crate::php_time;
+use crate::support::app_time;
 
 /// Master items per chunk, as the PHP jobs collect them.
 const CHUNK: u64 = 100;
@@ -92,7 +92,7 @@ async fn enable_channels(ids: Vec<i64>, timezone: &TimeZone) -> laravel::Result<
         Channel::id.is_in(ids) & Channel::enabled.eq(false) & Channel::is_aio_failover_clone.eq(false)
     ) {
         enabled: Some(true),
-        updated_at: Some(php_time::now(timezone)),
+        updated_at: Some(app_time::now(timezone)),
     })
     .await
 }
@@ -165,7 +165,7 @@ async fn enable_episodes(ids: Vec<i64>, timezone: &TimeZone) -> laravel::Result<
         .update_values(
             laravel::db::Values::new()
                 .set("enabled", true)
-                .set("updated_at", php_time::now(timezone)),
+                .set("updated_at", app_time::now(timezone)),
         )
         .await
 }

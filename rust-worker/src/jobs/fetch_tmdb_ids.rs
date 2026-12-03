@@ -2,8 +2,7 @@ use laravel::queue::{Queueable, job};
 use serde_json::{Value, json};
 
 use crate::media::tmdb::ids::{Lookup, Options};
-use crate::php_queue;
-use crate::php_time;
+use crate::support::{app_time, callbacks};
 
 /// Queued by the editor's `FetchTmdbIds` for the sync pipeline's VOD/Series TMDB phases, in
 /// place of its lookup (or its batch of chunk jobs). The editor's `TmdbIdsFetched` notifies,
@@ -20,7 +19,7 @@ pub struct FetchTmdbIds {
 #[job(name = "playlist.fetch-tmdb-ids", tries = 1, timeout = 360.minutes())]
 impl FetchTmdbIds {
     async fn handle(self) -> laravel::Result<()> {
-        let timezone = php_time::timezone(self.timezone.as_deref());
+        let timezone = app_time::timezone(self.timezone.as_deref());
         let mut lookup = Lookup::new(&self.options, &timezone);
         let (stage, result) = match lookup.run().await {
             Ok(()) => ("completed", json!(lookup.counts)),
@@ -47,7 +46,7 @@ impl FetchTmdbIds {
 }
 
 async fn report(playlist_id: i64, stage: &str, result: Value, context: &Value) -> laravel::Result<()> {
-    php_queue::push(
+    callbacks::push(
         "import",
         "App\\Jobs\\RustWorker\\TmdbIdsFetched@handle",
         json!({"playlist_id": playlist_id, "stage": stage, "result": result, "context": context}),

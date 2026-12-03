@@ -15,9 +15,9 @@ use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 
-use crate::php;
 use crate::playlist::import::sql;
 use crate::playlist::import::xtream::wall_clock;
+use crate::support::strings;
 
 /// Channels per chunk (`chunkById(1000)`).
 const BATCH: i64 = 1000;
@@ -266,10 +266,10 @@ impl Copier<'_> {
         let mut parts = Vec::new();
         for attribute in &self.options.match_attributes {
             let value = value(channel, attribute).filter(|value| !value.is_empty())?;
-            let mut part = lower(php::trim(value));
+            let mut part = lower(strings::trim(value));
             if attribute == "channel" {
                 part.push('.');
-                part.push_str(&lower(php::trim(value_or_empty(channel, "channel_minor"))));
+                part.push_str(&lower(strings::trim(value_or_empty(channel, "channel_minor"))));
             }
             parts.push(part);
         }
@@ -291,7 +291,7 @@ impl Copier<'_> {
                 let normalized = if attribute == "channel" {
                     value.to_string()
                 } else {
-                    lower(php::trim(value))
+                    lower(strings::trim(value))
                 };
                 if !values.contains(&normalized) {
                     values.push(normalized);
@@ -500,7 +500,7 @@ impl Copier<'_> {
             }
 
             if target_field == "group" {
-                let desired = php::trim(&source_value).to_string();
+                let desired = strings::trim(&source_value).to_string();
                 if desired.is_empty() {
                     continue;
                 }
@@ -597,8 +597,8 @@ impl Copier<'_> {
                 data.push((custom.into(), Some(value)));
             }
         }
-        if let Some(group) = text("group").filter(|group| !php::falsy(group)) {
-            let name = php::trim(&group).to_string();
+        if let Some(group) = text("group").filter(|group| !strings::falsy(group)) {
+            let name = strings::trim(&group).to_string();
             let group_id = match self.groups.get(&lower(&name)) {
                 Some(id) => *id,
                 None => self.create_group(&name, None).await?,

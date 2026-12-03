@@ -22,7 +22,7 @@ use sha2::Sha256;
 
 use crate::media::vod_metadata::blank;
 use crate::models::{Category, Episode, Group, MediaServerChannel, MediaServerSyncProgress, Season, Series};
-use crate::{php, php_time};
+use crate::support::{app_time, json, numbers, strings};
 
 /// `EmbyJellyfinService::LIBRARY_PAGE_SIZE`.
 const LIBRARY_PAGE_SIZE: usize = 200;
@@ -214,7 +214,7 @@ impl Sync<'_> {
     /// `now()`, as the editor writes it into a `timestamp(0)` column.
     fn stamp(&self) -> Timestamp {
         let now = self.fixed_now.unwrap_or_else(Timestamp::now);
-        seconds(php_time::wall_clock(now, self.timezone))
+        seconds(app_time::wall_clock(now, self.timezone))
     }
 
     /// `syncTargetWasDeleted()`.
@@ -335,7 +335,7 @@ impl Sync<'_> {
                 }
                 Err(error) => {
                     self.failed_movies += 1;
-                    let name = php::to_string(movie.get("Name").unwrap_or(&Value::Null));
+                    let name = json::to_string(movie.get("Name").unwrap_or(&Value::Null));
                     self.stats.errors.push(format!("Movie '{name}': {error}"));
                     tracing::warn!(movie = %name, %error, "SyncMediaServer: Failed to sync movie");
                 }
@@ -347,7 +347,7 @@ impl Sync<'_> {
     /// `syncMovie()`: the movie as a VOD channel, merged over an existing one.
     async fn sync_movie(&mut self, movie: &Value) -> laravel::Result<()> {
         let options = self.options;
-        let item_id = php::to_string(movie.get("Id").unwrap_or(&Value::Null));
+        let item_id = json::to_string(movie.get("Id").unwrap_or(&Value::Null));
         let genres = self.extract_genres(movie);
         let container = container_extension(movie);
 
@@ -369,7 +369,7 @@ impl Sync<'_> {
         };
         let tmdb_id = provider("Tmdb").map(php_int).filter(|id| *id != 0);
         let tvdb_id = provider("Tvdb").map(php_int).filter(|id| *id != 0);
-        let imdb_id = provider("Imdb").map(php::to_string).filter(|id| !php::falsy(id));
+        let imdb_id = provider("Imdb").map(json::to_string).filter(|id| !strings::falsy(id));
 
         let people = list(movie.get("People"));
         let directors = names_of(&people, "Director");
@@ -379,8 +379,8 @@ impl Sync<'_> {
         let studios = studio_list(movie.get("Studios"));
 
         let country = match movie.get("ProductionLocations") {
-            Some(Value::Array(locations)) => locations.iter().map(php::to_string).collect::<Vec<_>>().join(", "),
-            Some(other) => php::to_string(other),
+            Some(Value::Array(locations)) => locations.iter().map(json::to_string).collect::<Vec<_>>().join(", "),
+            Some(other) => json::to_string(other),
             None => String::new(),
         };
 
@@ -494,11 +494,11 @@ impl Sync<'_> {
         let year = movie
             .get("ProductionYear")
             .filter(|value| !value.is_null())
-            .map(php::to_string);
+            .map(json::to_string);
         let rating = movie
             .get("CommunityRating")
             .filter(|value| !value.is_null())
-            .map(php::to_string);
+            .map(json::to_string);
         let source_added_at = self.date_created(movie.get("DateCreated"));
         let stamp = self.stamp();
 
@@ -673,7 +673,7 @@ impl Sync<'_> {
                 Ok(()) => self.stats.series_synced += 1,
                 Err(error) => {
                     self.failed_series += 1;
-                    let name = php::to_string(series.get("Name").unwrap_or(&Value::Null));
+                    let name = json::to_string(series.get("Name").unwrap_or(&Value::Null));
                     self.stats.errors.push(format!("Series '{name}': {error}"));
                     tracing::warn!(series = %name, %error, "SyncMediaServer: Failed to sync series");
                 }
@@ -686,7 +686,7 @@ impl Sync<'_> {
     /// `syncOneSeries()`.
     async fn sync_one_series(&mut self, mut data: Value) -> laravel::Result<()> {
         let options = self.options;
-        let series_id = php::to_string(data.get("Id").unwrap_or(&Value::Null));
+        let series_id = json::to_string(data.get("Id").unwrap_or(&Value::Null));
 
         if let Some(Value::Object(details)) = self.fetch_series_details(&series_id).await
             && let Value::Object(fields) = &mut data
@@ -702,7 +702,7 @@ impl Sync<'_> {
         let people = list(data.get("People"));
         let actors: Vec<String> = names_of(&people, "Actor").into_iter().take(10).collect();
         let directors: Vec<String> = match data.get("Directors") {
-            Some(value) if !value.is_null() => list(Some(value)).iter().map(php::to_string).collect(),
+            Some(value) if !value.is_null() => list(Some(value)).iter().map(json::to_string).collect(),
             _ => names_of(&people, "Director"),
         };
         let cast_list = self.cast_list(&people);
@@ -713,8 +713,8 @@ impl Sync<'_> {
             provider_ids
                 .get(key)
                 .filter(|value| !value.is_null())
-                .map(php::to_string)
-                .filter(|id| !php::falsy(id))
+                .map(json::to_string)
+                .filter(|id| !strings::falsy(id))
         };
 
         let backdrops = match data.get("BackdropImageTags") {
@@ -733,7 +733,7 @@ impl Sync<'_> {
         let rating_5based = community_rating
             .as_ref()
             .filter(|rating| php_truthy(rating))
-            .map(|rating| php::round(php_float(rating) / 2.0, 1));
+            .map(|rating| numbers::round(php_float(rating) / 2.0, 1));
 
         let source_series_id = i64::from(crc32(
             format!("media-server-{}-{series_id}", options.integration_id).as_bytes(),
@@ -746,7 +746,7 @@ impl Sync<'_> {
         let sync_plot = data
             .get("Overview")
             .filter(|value| !value.is_null())
-            .map(php::to_string);
+            .map(json::to_string);
         let sync_cover = self.image_url(&series_id, "Primary");
         let sync_cast = (!actors.is_empty()).then(|| actors.join(", "));
         let sync_director = (!directors.is_empty()).then(|| directors.join(", "));
@@ -810,7 +810,7 @@ impl Sync<'_> {
         } else {
             release
         };
-        let release = (!release.is_null()).then(|| php::to_string(&release));
+        let release = (!release.is_null()).then(|| json::to_string(&release));
 
         let is_new = existing.is_none();
         let keep = |value: Option<String>, current: Option<String>| {
@@ -830,7 +830,7 @@ impl Sync<'_> {
             sync_director,
             existing.as_ref().and_then(|series| series.director.clone()),
         );
-        let rating = community_rating.as_ref().map(php::to_string);
+        let rating = community_rating.as_ref().map(json::to_string);
         let backdrop_path = match backdrops {
             Some(urls) => Some(Value::Array(urls)),
             None => existing.as_ref().and_then(|series| series.backdrop_path.clone()),
@@ -838,7 +838,7 @@ impl Sync<'_> {
         let tmdb_id = provider("Tmdb").or(existing.as_ref().and_then(|series| series.tmdb_id.clone()));
         let tvdb_id = provider("Tvdb").or(existing.as_ref().and_then(|series| series.tvdb_id.clone()));
         let imdb_id = provider("Imdb").or(existing.as_ref().and_then(|series| series.imdb_id.clone()));
-        let name = data.get("Name").filter(|value| !value.is_null()).map(php::to_string);
+        let name = data.get("Name").filter(|value| !value.is_null()).map(json::to_string);
         let stamp = self.stamp();
 
         let series_row_id = match existing {
@@ -968,7 +968,7 @@ impl Sync<'_> {
     /// `syncSeason()`: `Season::updateOrCreate()` by series and number, then its episodes.
     async fn sync_season(&mut self, series_row_id: i64, series_id: &str, data: &Value) -> laravel::Result<()> {
         let options = self.options;
-        let season_id = php::to_string(data.get("Id").unwrap_or(&Value::Null));
+        let season_id = json::to_string(data.get("Id").unwrap_or(&Value::Null));
         let number = data
             .get("IndexNumber")
             .filter(|value| !value.is_null())
@@ -976,7 +976,7 @@ impl Sync<'_> {
         let name = data
             .get("Name")
             .filter(|value| !value.is_null())
-            .map_or_else(|| format!("Season {number}"), php::to_string);
+            .map_or_else(|| format!("Season {number}"), json::to_string);
         let cover = self.image_url(&season_id, "Primary");
         let metadata = json!({
             "media_server_id": season_id,
@@ -1039,7 +1039,7 @@ impl Sync<'_> {
         data: &Value,
     ) -> laravel::Result<()> {
         let options = self.options;
-        let episode_id = php::to_string(data.get("Id").unwrap_or(&Value::Null));
+        let episode_id = json::to_string(data.get("Id").unwrap_or(&Value::Null));
         let container = container_extension(data);
         let stream_url = self.stream_url(&episode_id, &container);
         let image_url = self.image_url(&episode_id, "Primary");
@@ -1086,12 +1086,12 @@ impl Sync<'_> {
             .await?;
 
         let title = match data.get("Name").filter(|value| !value.is_null()) {
-            Some(name) => php::to_string(name),
+            Some(name) => json::to_string(name),
             None => format!(
                 "Episode {}",
                 data.get("IndexNumber")
                     .filter(|value| !value.is_null())
-                    .map_or_else(|| "?".to_string(), php::to_string)
+                    .map_or_else(|| "?".to_string(), json::to_string)
             ),
         };
         let episode_num = data
@@ -1130,7 +1130,7 @@ impl Sync<'_> {
         let mut plot = data
             .get("Overview")
             .filter(|value| !value.is_null())
-            .map(php::to_string);
+            .map(json::to_string);
         let mut cover = Some(image_url);
 
         // TmdbEnrichment::preserveEpisodeOnMediaServerSync(): a TMDB-matched episode keeps its
@@ -1378,7 +1378,7 @@ impl Sync<'_> {
                 .find(|user| user.pointer("/Policy/IsAdministrator").is_some_and(php_truthy))
                 .or(users.first())
                 .and_then(|user| user.get("Id"))
-                .map(php::to_string)
+                .map(json::to_string)
                 .unwrap_or_default(),
             Ok(_) => String::new(),
             Err(error) => {
@@ -1410,7 +1410,7 @@ impl Sync<'_> {
             "Fields".to_string(),
             "Path,MediaSources,Overview,RunTimeTicks,DateCreated,ProviderIds".to_string(),
         )];
-        if !php::falsy(season_id) {
+        if !strings::falsy(season_id) {
             query.push(("SeasonId".into(), season_id.into()));
         }
         let query = self.user_scoped(query);
@@ -1472,7 +1472,7 @@ impl Sync<'_> {
 
     /// `extractGenres()`.
     fn extract_genres(&self, item: &Value) -> Vec<String> {
-        let genres: Vec<String> = list(item.get("Genres")).iter().map(php::to_string).collect();
+        let genres: Vec<String> = list(item.get("Genres")).iter().map(json::to_string).collect();
         if genres.is_empty() {
             return vec!["Uncategorized".into()];
         }
@@ -1498,7 +1498,7 @@ impl Sync<'_> {
                 let photo = if let Some(url) = filled("PrimaryImageUrl") {
                     url.clone()
                 } else if let (Some(id), Some(_)) = (filled("Id"), filled("PrimaryImageTag")) {
-                    json!(self.image_url(&php::to_string(id), "Primary"))
+                    json!(self.image_url(&json::to_string(id), "Primary"))
                 } else {
                     Value::Null
                 };
@@ -1526,7 +1526,7 @@ impl Sync<'_> {
             return None;
         };
         let at = text.parse::<Timestamp>().ok()?;
-        (at.to_zoned_datetime(TimeZone::UTC).year() > 1970).then(|| seconds(php_time::wall_clock(at, self.timezone)))
+        (at.to_zoned_datetime(TimeZone::UTC).year() > 1970).then(|| seconds(app_time::wall_clock(at, self.timezone)))
     }
 
     /// `$carbon->timestamp` of a wall-clock stamp made by `date_created()`.
@@ -1645,7 +1645,7 @@ fn container_extension(item: &Value) -> String {
         .and_then(|sources| sources.get(0))
         .and_then(|source| source.get("Container"))
         .filter(|container| php_truthy(container))
-        .map_or_else(|| "ts".into(), |container| php::to_string(container).to_lowercase())
+        .map_or_else(|| "ts".into(), |container| json::to_string(container).to_lowercase())
 }
 
 /// `ticksToSeconds()`: `(int) ($ticks / 10000000)`.
@@ -1701,7 +1701,7 @@ fn names_of(people: &[Value], kind: &str) -> Vec<String> {
     people
         .iter()
         .filter(|person| person.get("Type").is_some_and(|value| value == kind))
-        .filter_map(|person| person.get("Name").filter(|name| !name.is_null()).map(php::to_string))
+        .filter_map(|person| person.get("Name").filter(|name| !name.is_null()).map(json::to_string))
         .collect()
 }
 
@@ -1745,7 +1745,7 @@ fn php_truthy(value: &Value) -> bool {
         Value::Null => false,
         Value::Bool(flag) => *flag,
         Value::Number(number) => number.as_f64().is_some_and(|number| number != 0.0),
-        Value::String(text) => !php::falsy(text),
+        Value::String(text) => !strings::falsy(text),
         Value::Array(items) => !items.is_empty(),
         Value::Object(fields) => !fields.is_empty(),
     }
@@ -1755,7 +1755,7 @@ fn php_truthy(value: &Value) -> bool {
 fn php_int(value: &Value) -> i64 {
     match value {
         Value::Number(number) => number.as_i64().unwrap_or_else(|| number.as_f64().unwrap_or(0.0) as i64),
-        Value::String(text) => php::int(text),
+        Value::String(text) => numbers::int(text),
         Value::Bool(flag) => i64::from(*flag),
         _ => 0,
     }
@@ -1765,7 +1765,7 @@ fn php_int(value: &Value) -> i64 {
 fn php_float(value: &Value) -> f64 {
     match value {
         Value::Number(number) => number.as_f64().unwrap_or(0.0),
-        Value::String(text) => php::numeric(text).unwrap_or(0.0),
+        Value::String(text) => numbers::numeric(text).unwrap_or(0.0),
         Value::Bool(flag) => f64::from(u8::from(*flag)),
         _ => 0.0,
     }

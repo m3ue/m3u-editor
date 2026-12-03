@@ -6,7 +6,7 @@ use serde::Serialize;
 use super::episode::{self, EpisodeNumber};
 use super::subtree::{Node, Subtree};
 use super::url;
-use crate::php;
+use crate::support::{json, numbers, strings};
 
 /// `App\Services\EpgProgrammeArtwork::ROLES`
 const ARTWORK_ROLES: [&str; 5] = ["poster", "backdrop", "still", "person", "character"];
@@ -84,34 +84,35 @@ impl Programme {
 
     /// `EpgProgrammeStore::insert()`'s blob.
     pub fn to_json(&self) -> String {
-        php::json_encode(self)
+        json::json_encode(self)
     }
 
     /// Applies one element; returns the cursor to continue from (`<rating>` reads ahead).
     fn apply(&mut self, subtree: &Subtree, index: usize, cursor: usize) -> usize {
         let element = &subtree.elements[index];
-        let text = || php::trim(php::or_empty(&element.text)).to_string();
+        let text = || strings::trim(strings::or_empty(&element.text)).to_string();
         let attribute = |name: &str| element.attribute(name);
         // `trim($reader->getAttribute($name) ?: '')`
-        let trimmed_attribute = |name: &str| php::trim(php::or_empty(attribute(name).unwrap_or(""))).to_string();
+        let trimmed_attribute =
+            |name: &str| strings::trim(strings::or_empty(attribute(name).unwrap_or(""))).to_string();
         // `(int) ($reader->getAttribute($name) ?: 0)`
-        let int_attribute = |name: &str| php::int(php::or_empty(attribute(name).unwrap_or("")));
+        let int_attribute = |name: &str| numbers::int(strings::or_empty(attribute(name).unwrap_or("")));
 
         match element.name.as_str() {
             "title" => self.title = text(),
             "sub-title" => self.subtitle = text(),
             "desc" => self.desc = text(),
-            "category" if php::falsy(&self.category) => self.category = text(),
+            "category" if strings::falsy(&self.category) => self.category = text(),
             "icon" if element.depth == 1 => {
                 let image_url = trimmed_attribute("src");
-                let first_icon = php::falsy(&self.icon);
+                let first_icon = strings::falsy(&self.icon);
                 if first_icon {
                     self.icon = image_url.clone();
                 }
                 let has_metadata = ["type", "orient", "width", "height", "size"]
                     .iter()
                     .any(|name| attribute(name).is_some());
-                if !php::falsy(&image_url) && (!first_icon || has_metadata) {
+                if !strings::falsy(&image_url) && (!first_icon || has_metadata) {
                     self.images.push(Image {
                         url: image_url,
                         kind: trimmed_attribute("type").to_ascii_lowercase(),
@@ -150,7 +151,7 @@ impl Programme {
                 let value = text();
                 if !value.is_empty() && url::is_valid(&value) {
                     self.urls.push(Url {
-                        system: php::trim(php::or_empty(attribute("system").unwrap_or(""))).to_lowercase(),
+                        system: strings::trim(strings::or_empty(attribute("system").unwrap_or(""))).to_lowercase(),
                         value,
                     });
                 }
@@ -167,7 +168,7 @@ impl Programme {
                 while ahead < subtree.nodes.len() {
                     match &subtree.nodes[ahead] {
                         Node::Start(value) if subtree.elements[*value].name == "value" => {
-                            self.rating = php::trim(php::or_empty(&subtree.elements[*value].text)).to_string();
+                            self.rating = strings::trim(strings::or_empty(&subtree.elements[*value].text)).to_string();
                             return ahead;
                         }
                         Node::End(name) if name == "rating" => return ahead,

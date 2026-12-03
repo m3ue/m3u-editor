@@ -14,7 +14,7 @@ use laravel::stream::TryStreamExt;
 use serde::{Deserialize, Serialize};
 
 use crate::models::{Channel, Series};
-use crate::preg::Pattern;
+use crate::support::pcre::Pattern;
 
 /// The custom playlist's morph alias (`Relation::morphMap()`).
 const CUSTOM_PLAYLIST_MORPH: &str = "custom_playlist";
