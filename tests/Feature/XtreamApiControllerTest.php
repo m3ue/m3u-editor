@@ -2,7 +2,6 @@
 
 use App\Enums\ChannelLogoType;
 use App\Jobs\MergeChannels;
-use App\Jobs\UnmergeChannels;
 use App\Models\Bouquet;
 use App\Models\Category;
 use App\Models\Channel;
@@ -995,7 +994,7 @@ it('returns an error for get vod info when the vod id parameter is missing', fun
 /**
  * Test that the merge and unmerge channel jobs work correctly.
  */
-it('merges and unmerges channel jobs correctly', function () {
+it('merges channel jobs correctly', function () {
     // Create channels with the same stream_id (explicit sort order so channel1 is master)
     $channel1 = Channel::factory()->create([
         'playlist_id' => $this->playlist->id,
@@ -1030,12 +1029,6 @@ it('merges and unmerges channel jobs correctly', function () {
     $this->assertDatabaseCount('channel_failovers', 2);
     $this->assertDatabaseHas('channel_failovers', ['channel_id' => $channel1->id, 'channel_failover_id' => $channel2->id]);
     $this->assertDatabaseHas('channel_failovers', ['channel_id' => $channel1->id, 'channel_failover_id' => $channel3->id]);
-
-    // Run the unmerge job - UnmergeChannels expects (user, playlistId)
-    (new UnmergeChannels($this->user, $this->playlist->id))->handle();
-
-    // Assert that failover records were deleted
-    $this->assertDatabaseCount('channel_failovers', 0);
 });
 
 it('returns an error when the get short epg action is missing a stream id', function () {

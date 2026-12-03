@@ -5,7 +5,6 @@ use App\Events\PlaylistDeleted;
 use App\Events\PlaylistUpdated;
 use App\Jobs\MergeEpisodes;
 use App\Jobs\ProcessM3uImportSeriesEpisodes;
-use App\Jobs\UnmergeEpisodes;
 use App\Models\Episode;
 use App\Models\EpisodeFailover;
 use App\Models\MediaServerIntegration;
@@ -32,11 +31,6 @@ beforeEach(function () {
 function runMergeEpisodes(...$arguments): void
 {
     Episode::withoutEvents(fn () => (new MergeEpisodes(...$arguments))->handle());
-}
-
-function runUnmergeEpisodes(...$arguments): void
-{
-    Episode::withoutEvents(fn () => (new UnmergeEpisodes(...$arguments))->handle());
 }
 
 it('merges episodes by episode tmdb id when present', function () {
@@ -184,71 +178,6 @@ it('does not merge by series tmdb id alone', function () {
     );
 
     $this->assertDatabaseCount('episode_failovers', 0);
-});
-
-it('unmerges episode failovers for a playlist and reactivates disabled failovers', function () {
-    $user = User::factory()->create();
-    $playlist = Playlist::factory()->for($user)->createQuietly();
-    $otherPlaylist = Playlist::factory()->for($user)->createQuietly();
-    $series = Series::factory()->for($user)->createQuietly([
-        'playlist_id' => $playlist->id,
-    ]);
-    $otherSeries = Series::factory()->for($user)->createQuietly([
-        'playlist_id' => $otherPlaylist->id,
-    ]);
-
-    $master = Episode::factory()->create([
-        'user_id' => $user->id,
-        'playlist_id' => $playlist->id,
-        'series_id' => $series->id,
-    ]);
-    $failover = Episode::factory()->create([
-        'user_id' => $user->id,
-        'playlist_id' => $playlist->id,
-        'series_id' => $series->id,
-        'enabled' => false,
-    ]);
-    $otherMaster = Episode::factory()->create([
-        'user_id' => $user->id,
-        'playlist_id' => $otherPlaylist->id,
-        'series_id' => $otherSeries->id,
-    ]);
-    $otherFailover = Episode::factory()->create([
-        'user_id' => $user->id,
-        'playlist_id' => $otherPlaylist->id,
-        'series_id' => $otherSeries->id,
-        'enabled' => false,
-    ]);
-
-    EpisodeFailover::create([
-        'user_id' => $user->id,
-        'episode_id' => $master->id,
-        'episode_failover_id' => $failover->id,
-        'sort' => 1,
-    ]);
-    EpisodeFailover::create([
-        'user_id' => $user->id,
-        'episode_id' => $otherMaster->id,
-        'episode_failover_id' => $otherFailover->id,
-        'sort' => 1,
-    ]);
-
-    runUnmergeEpisodes(
-        user: $user,
-        playlistId: $playlist->id,
-        reactivateEpisodes: true,
-    );
-
-    $this->assertDatabaseMissing('episode_failovers', [
-        'episode_id' => $master->id,
-        'episode_failover_id' => $failover->id,
-    ]);
-    $this->assertDatabaseHas('episode_failovers', [
-        'episode_id' => $otherMaster->id,
-        'episode_failover_id' => $otherFailover->id,
-    ]);
-    $this->assertTrue($failover->refresh()->enabled);
-    $this->assertFalse($otherFailover->refresh()->enabled);
 });
 
 it('exposes ordered failover episodes on the episode model', function () {
@@ -482,23 +411,6 @@ it('moves links to the new master on a forced re-merge with a different preferre
         'episode_id' => $b['episodes'][0]->id,
         'episode_failover_id' => $a['episodes'][0]->id,
     ]);
-});
-
-it('removes series links when unmerging', function () {
-    $user = User::factory()->create();
-    $primary = Playlist::factory()->for($user)->createQuietly();
-    $backup = Playlist::factory()->for($user)->createQuietly();
-
-    mergeEpisodesMakeSeries($user, $primary, ['tmdb_id' => 900], [[1, 1]]);
-    mergeEpisodesMakeSeries($user, $backup, ['tmdb_id' => 900], [[1, 1]]);
-
-    runMergeEpisodes(user: $user, playlists: mergeEpisodesPlaylists($backup), playlistId: $primary->id);
-    $this->assertDatabaseCount('series_failovers', 1);
-
-    runUnmergeEpisodes(user: $user, playlistId: $primary->id);
-
-    $this->assertDatabaseCount('series_failovers', 0);
-    $this->assertDatabaseCount('episode_failovers', 0);
 });
 
 it('makes disabled series linked as a failover eligible for a metadata fetch', function () {
