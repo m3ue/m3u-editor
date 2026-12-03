@@ -18,6 +18,8 @@
  *   custom-playlist  custom playlist pivots, tags and taggables
  *   copy-attributes  the "Parity Target" playlist's channels and groups, custom playlist links and tags
  *   network-schedule every network programme, and the networks' generation stamps
+ *   dvr-retention    DVR recordings' state, and the files left in the side's DVR disk
+ *                    (PARITY_DVR_DIR/<database>)
  */
 
 use Illuminate\Support\Facades\DB;
@@ -208,5 +210,19 @@ if ($kind === 'import') {
     }
     foreach (DB::table('networks')->orderBy('id')->get(['id', 'name', 'schedule_generated_at', 'updated_at']) as $row) {
         echo "network\t", $json($row), "\n";
+    }
+} elseif ($kind === 'dvr-retention') {
+    foreach (DB::table('dvr_recordings')->orderBy('id')->get(['id', 'title', 'status', 'file_path', 'file_missing_since', 'updated_at']) as $row) {
+        echo "recording\t", $json($row), "\n";
+    }
+    $root = getenv('PARITY_DVR_DIR').'/'.DB::connection()->getDatabaseName();
+    $files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::SELF_FIRST);
+    $listing = [];
+    foreach ($files as $path => $info) {
+        $listing[] = substr($path, strlen($root) + 1).($info->isDir() ? '/' : ' '.$info->getSize());
+    }
+    sort($listing);
+    foreach ($listing as $entry) {
+        echo "file\t{$entry}\n";
     }
 }

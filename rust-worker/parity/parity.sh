@@ -3,7 +3,7 @@
 # database, against the api-tester's parity provider, and compare the rows they leave.
 #
 # Usage: rust-worker/parity/parity.sh <suite>...   (suites: xtream m3u complete vod-metadata
-#        series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule, or all). See README.md for the settings.
+#        series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention, or all). See README.md for the settings.
 set -uo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -355,8 +355,28 @@ suite_network_schedule() {
     done
 }
 
+# DVR retention over two settings' recordings, each side with its own copy of the files (in
+# a new directory per run)
+suite_dvr_retention() {
+    echo "### dvr-retention: DvrRetentionCleanup (DvrRetentionService::runAll)"
+    PARITY_DVR_DIR=$(mktemp -d "$OUT/dvr.XXXXXX")
+    export PARITY_DVR_DIR
+    local php_root=$PARITY_DVR_DIR/${PREFIX}_php rust_root=$PARITY_DVR_DIR/${PREFIX}_rust user case
+    copy_db "${PREFIX}_base" "${PREFIX}_php"
+    user=$(pg psql -d "${PREFIX}_php" -Atc "select id from users order by id limit 1")
+    php_on "${PREFIX}_php" dvr_retention.php setup "$user" "$php_root" "$rust_root" | grep -v "\] local\."
+    copy_db "${PREFIX}_php" "${PREFIX}_rust"
+    for case in first later; do
+        echo "== $case"
+        php_on "${PREFIX}_php" dvr_retention.php php "$case" "$php_root" | grep -v "\] local\."
+        php_on "${PREFIX}_rust" dvr_retention.php options "$case" "$rust_root" "$OUT/dvr-retention.json" | grep -v "\] local\."
+        worker "${PREFIX}_rust" dvr:retention "$OUT/dvr-retention.json" | cut -c1-200
+        compare dvr-retention 0 "dvr-retention-$case"
+    done
+}
+
 [ $# -gt 0 ] || set -- all
-[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule
+[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention
 [ -x "$WORKER" ] || { echo "worker not built: $WORKER (cargo build --release, or set WORKER)"; exit 1; }
 
 FAILED=0

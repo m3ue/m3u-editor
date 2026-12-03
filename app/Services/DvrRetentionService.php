@@ -28,6 +28,31 @@ class DvrRetentionService
     private const MISSING_FILE_GRACE_DAYS = 7;
 
     /**
+     * The local disks the enabled settings keep their recordings on, by name: their root
+     * directories, for the Rust worker. Null when a setting uses a disk that isn't local
+     * (the worker only reaches the filesystem).
+     *
+     * @return array<string, string>|null
+     */
+    public static function localDisks(): ?array
+    {
+        $names = DvrSetting::where('enabled', true)->pluck('storage_disk')
+            ->map(fn (?string $disk): string => $disk ?: config('dvr.storage_disk'))
+            ->push(config('dvr.storage_disk'))
+            ->unique();
+
+        $disks = [];
+        foreach ($names as $name) {
+            if (config("filesystems.disks.{$name}.driver") !== 'local') {
+                return null;
+            }
+            $disks[$name] = rtrim(Storage::disk($name)->path(''), '/');
+        }
+
+        return $disks;
+    }
+
+    /**
      * Run retention enforcement for all DVR settings.
      */
     public function runAll(): void
@@ -316,7 +341,7 @@ class DvrRetentionService
 
         if ($newlyMissing !== []) {
             DvrRecording::whereIn('id', $newlyMissing)->update(['file_missing_since' => UtcDateTime::forQuery(now())]);
-            $this->notifyFilesMissing($setting, count($newlyMissing));
+            self::notifyFilesMissing($setting, count($newlyMissing));
         }
 
         if ($gone !== []) {
@@ -329,7 +354,11 @@ class DvrRetentionService
         return $library;
     }
 
-    private function notifyFilesMissing(DvrSetting $setting, int $count): void
+    /**
+     * Tell the setting's owner that files went missing (also sent by
+     * App\Jobs\RustWorker\DvrRetentionEnforced).
+     */
+    public static function notifyFilesMissing(DvrSetting $setting, int $count): void
     {
         if (! $user = $setting->user) {
             return;

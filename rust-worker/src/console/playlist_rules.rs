@@ -287,6 +287,16 @@ pub async fn duplicate_playlist(options: PathBuf, console: &mut Console) -> lara
     Ok(())
 }
 
+/// Enforce the DVR retention policies now, without queueing (for local testing). The file
+/// holds the options `DvrRetentionCleanup` sends (and optionally `now`).
+#[command("dvr:retention")]
+pub async fn dvr_retention(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
+    let options: crate::dvr_retention::Options = serde_json::from_slice(&std::fs::read(options)?)?;
+    let missing = crate::dvr_retention::run_all(&options, &php_time::timezone(None)).await?;
+    console.success(json!({"missing": missing}).to_string());
+    Ok(())
+}
+
 /// Generate a network's schedule now, without queueing (for local testing). The file holds
 /// the options `RegenerateNetworkSchedule` sends (and optionally `now`).
 #[command("network:schedule")]

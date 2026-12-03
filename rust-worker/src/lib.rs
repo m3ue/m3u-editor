@@ -10,6 +10,7 @@ pub mod custom_playlist_sync;
 pub mod duplicate;
 pub mod duplicate_custom;
 pub mod dvr_programmes;
+pub mod dvr_retention;
 pub mod epg_cache;
 pub mod epg_import;
 pub mod epg_mapping;
