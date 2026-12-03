@@ -5,6 +5,7 @@ namespace App\Jobs;
 use App\Models\Channel;
 use App\Models\ChannelFailover;
 use App\Models\User;
+use App\Services\RustWorker;
 use Filament\Notifications\Notification;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -31,6 +32,24 @@ class UnmergeChannels implements ShouldQueue
      */
     public function handle(): void
     {
+        // The Rust worker unlinks the failovers; App\Jobs\RustWorker\Unmerged notifies
+        $rustWorker = app(RustWorker::class);
+        if ($rustWorker->canHandOff($this)) {
+            $rustWorker->push('unmerge', [
+                'options' => [
+                    'kind' => 'channels',
+                    'user_id' => $this->user->id,
+                    'playlist_id' => $this->playlistId ? (int) $this->playlistId : null,
+                    'group_id' => ! $this->playlistId && $this->groupId ? (int) $this->groupId : null,
+                    'reactivate' => $this->reactivateChannels,
+                ],
+                'timezone' => date_default_timezone_get(),
+                'context' => ['job' => static::class, 'user_id' => $this->user->id, 'playlist_id' => $this->playlistId, 'group_id' => $this->groupId],
+            ]);
+
+            return;
+        }
+
         $reactivatedCount = 0;
 
         if ($this->playlistId) {
@@ -124,7 +143,7 @@ class UnmergeChannels implements ShouldQueue
             ->update(['enabled' => true]);
     }
 
-    protected function sendCompletionNotification(int $reactivatedCount = 0)
+    public function sendCompletionNotification(int $reactivatedCount = 0)
     {
         if ($this->playlistId) {
             $message = 'Channels in the specified playlist have been unmerged successfully.';

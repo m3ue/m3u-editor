@@ -13,6 +13,7 @@
  *   epg-mapping      the mapped channels' EPG channel and logo type, and the EPG maps
  *   epg-candidates   EPG maps' review candidates (alternatives JSON as stored)
  *   xtream-account   the playlist's xtream_status, its profiles' provider info and its series
+ *   unmerge          failover links and the enabled flags of the playlist's channels and episodes
  */
 
 use Illuminate\Support\Facades\DB;
@@ -136,5 +137,17 @@ if ($kind === 'import') {
     $skip = array_flip(['created_at', 'updated_at', 'import_batch_no']);
     foreach (DB::table('series')->where('playlist_id', $id)->orderBy('id')->get() as $row) {
         echo "series\t", $json(array_diff_key((array) $row, $skip)), "\n";
+    }
+} elseif ($kind === 'unmerge') {
+    foreach (['channel_failovers' => ['channel_id', 'channel_failover_id'], 'series_failovers' => ['series_id', 'series_failover_id'], 'episode_failovers' => ['episode_id', 'episode_failover_id']] as $table => $columns) {
+        foreach (DB::table($table)->orderBy('id')->get(['id', 'user_id', ...$columns]) as $row) {
+            echo "{$table}\t", $json($row), "\n";
+        }
+    }
+    foreach (DB::table('channels')->where('playlist_id', $id)->where('is_vod', false)->orderBy('id')->get(['id', 'enabled', 'is_aio_failover_clone']) as $row) {
+        echo "channel\t", $json($row), "\n";
+    }
+    foreach (DB::table('episodes')->where('playlist_id', $id)->orderBy('id')->get(['id', 'enabled']) as $row) {
+        echo "episode\t", $json($row), "\n";
     }
 }

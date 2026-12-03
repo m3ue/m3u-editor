@@ -3,7 +3,7 @@
 # database, against the api-tester's parity provider, and compare the rows they leave.
 #
 # Usage: rust-worker/parity/parity.sh <suite>...   (suites: xtream m3u complete vod-metadata
-#        series-metadata find-replace scrubber epg-mapping xtream-account, or all). See README.md for the settings.
+#        series-metadata find-replace scrubber epg-mapping xtream-account unmerge, or all). See README.md for the settings.
 set -uo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -265,8 +265,26 @@ suite_xtream_account() {
     done
 }
 
+# Failover links removed (and the merge's disabled failovers re-enabled) by playlist, group or user
+suite_unmerge() {
+    echo "### unmerge: UnmergeChannels and UnmergeEpisodes"
+    imported_db
+    local case
+    for case in channels-playlist channels-group channels-all episodes-playlist episodes-all; do
+        echo "== $case"
+        copy_db "${PREFIX}_imported" "${PREFIX}_php"
+        php_on "${PREFIX}_php" unmerge.php setup "$XTREAM"
+        copy_db "${PREFIX}_php" "${PREFIX}_rust"
+        php_on "${PREFIX}_php" unmerge.php php "$XTREAM" "$case" | grep -v "\] local\."
+        php_on "${PREFIX}_rust" unmerge.php options "$XTREAM" "$case" "$OUT/unmerge.json" | grep -v "\] local\."
+        worker "${PREFIX}_rust" unmerge "$OUT/unmerge.json.options" > "$OUT/unmerge-out.txt"
+        php_on "${PREFIX}_rust" unmerge.php callback "$OUT/unmerge.json" "$OUT/unmerge-out.txt" | grep -v "\] local\."
+        compare unmerge "$XTREAM" "unmerge-$case"
+    done
+}
+
 [ $# -gt 0 ] || set -- all
-[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber epg-mapping xtream-account
+[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber epg-mapping xtream-account unmerge
 [ -x "$WORKER" ] || { echo "worker not built: $WORKER (cargo build --release, or set WORKER)"; exit 1; }
 
 FAILED=0

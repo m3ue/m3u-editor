@@ -12,6 +12,7 @@ mod probe_streams;
 mod run_playlist_rules;
 mod series_metadata;
 mod sync_strm;
+mod unmerge;
 mod xtream_account;
 
 pub use channel_scrubber::ScrubChannels;
@@ -24,4 +25,5 @@ pub use import_playlist::{
 };
 pub use populate_dvr_programmes::PopulateDvrProgrammes;
 pub use run_playlist_rules::{MergePlaylistChannels, RunChannelEnableRules, RunFindReplaceRules};
+pub use unmerge::Unmerge;
 pub use xtream_account::{CheckXtreamDnsHealth, FetchXtreamStats, RefreshPlaylistProfiles, SyncXtreamSeries};

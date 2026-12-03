@@ -7,6 +7,7 @@ use App\Models\EpisodeFailover;
 use App\Models\Series;
 use App\Models\SeriesFailover;
 use App\Models\User;
+use App\Services\RustWorker;
 use Filament\Notifications\Notification;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -32,6 +33,23 @@ class UnmergeEpisodes implements ShouldQueue
      */
     public function handle(): void
     {
+        // The Rust worker unlinks the failovers; App\Jobs\RustWorker\Unmerged notifies
+        $rustWorker = app(RustWorker::class);
+        if ($rustWorker->canHandOff($this)) {
+            $rustWorker->push('unmerge', [
+                'options' => [
+                    'kind' => 'episodes',
+                    'user_id' => $this->user->id,
+                    'playlist_id' => $this->playlistId ?: null,
+                    'reactivate' => $this->reactivateEpisodes,
+                ],
+                'timezone' => date_default_timezone_get(),
+                'context' => ['job' => static::class, 'user_id' => $this->user->id, 'playlist_id' => $this->playlistId],
+            ]);
+
+            return;
+        }
+
         $reactivatedCount = 0;
 
         if ($this->playlistId) {
@@ -101,7 +119,7 @@ class UnmergeEpisodes implements ShouldQueue
             ->update(['enabled' => true]);
     }
 
-    protected function sendCompletionNotification(int $reactivatedCount = 0): void
+    public function sendCompletionNotification(int $reactivatedCount = 0): void
     {
         $message = $this->playlistId
             ? __('Episodes in the specified playlist have been unmerged successfully.')

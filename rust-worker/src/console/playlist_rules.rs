@@ -264,3 +264,13 @@ pub async fn xtream_account_calls(pushed: PathBuf, console: &mut Console) -> lar
     console.success(result.to_string());
     Ok(())
 }
+
+/// Unmerge now, without queueing (for local testing). The file holds the options
+/// `UnmergeChannels` / `UnmergeEpisodes` send.
+#[command("unmerge")]
+pub async fn unmerge(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
+    let options: crate::unmerge::Options = serde_json::from_slice(&std::fs::read(options)?)?;
+    let reactivated = crate::unmerge::unmerge(&options, &php_time::timezone(None)).await?;
+    console.success(json!({"reactivated": reactivated}).to_string());
+    Ok(())
+}
