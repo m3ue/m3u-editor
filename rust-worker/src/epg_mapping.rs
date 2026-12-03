@@ -1,0 +1,1390 @@
+//! EPG mapping: `MapPlaylistChannelsToEpgChunk` for every chunk of 50 channels
+//! `MapPlaylistChannelsToEpg` would chain (exact channel id, name and callsign lookups, then
+//! `SimilaritySearchService`'s similarity search), with `MapEpgToChannels`' writes. The editor
+//! claims the map and counts the channels before, and runs `MapEpgToChannelsComplete` after.
+//!
+//! The candidate queries are raw SQL, as the PHP matcher's are (`whereRaw`/`selectRaw` with
+//! `LIKE ANY` and pg_trgm's `%`), and keep its SQL so Postgres returns rows in the same order:
+//! the exact lookups take the first row a query returns.
+
+use std::collections::{HashMap, HashSet};
+
+use laravel::db::sqlx::{self, PgPool, Row};
+use laravel::model::update;
+use laravel::time::Timestamp;
+use laravel::time::tz::TimeZone;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use unicode_normalization::UnicodeNormalization;
+
+use crate::models::Channel;
+use crate::playlist_import::sql;
+use crate::playlist_import::xtream::wall_clock;
+use crate::preg::Pattern;
+use crate::{php, php_time, sync_reset};
+
+/// Channels per chunk job (`MapPlaylistChannelsToEpg::CHUNK_SIZE`).
+const CHUNK_SIZE: usize = 50;
+
+const MAX_DATABASE_CANDIDATES: usize = 250;
+const MAX_PREFETCH_TERMS: usize = 200;
+const MIN_REVIEW_CONFIDENCE: i64 = 40;
+const PREFERRED_REGION_DISTANCE_BONUS: i64 = 15;
+const EMBED_SIM_THRESHOLD: f64 = 0.80;
+const MIN_CHANNEL_LENGTH: usize = 3;
+
+const DEFAULT_QUALITY_INDICATORS: &[&str] = &[
+    "hd", "fhd", "uhd", "4k", "8k", "sd", "720p", "1080p", "1080i", "2160p", "hdraw", "sdraw", "hevc", "h264", "h265",
+];
+
+const BITRATE_VARIANTS: &[&str] = &["hb", "lb"];
+
+const STOP_WORDS: &[&str] = &[
+    "tv",
+    "channel",
+    "network",
+    "television",
+    "east",
+    "west",
+    "us",
+    "usa",
+    "ca",
+    "uk",
+    "au",
+    "de",
+    "fr",
+    "es",
+    "it",
+    "nl",
+    "pt",
+    "be",
+    "ch",
+    "at",
+    "nz",
+    "ie",
+    "mx",
+    "br",
+    "in",
+    "pk",
+    "tr",
+    "pl",
+    "se",
+    "no",
+    "dk",
+    "fi",
+    "ro",
+    "hu",
+    "gr",
+    "il",
+    "ae",
+    "sa",
+    "eg",
+    "ng",
+    "za",
+    "jp",
+    "kr",
+    "cn",
+    "hk",
+    "not",
+    "24/7",
+    "arabic",
+    "latino",
+    "film",
+    "movie",
+    "movies",
+];
+
+/// The mapping run `MapPlaylistChannelsToEpg` set up.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Options {
+    pub epg_id: i64,
+    pub map_id: i64,
+    pub batch_no: String,
+    /// The channels to map, in the order the orchestrator's query returned them.
+    pub channel_ids: Vec<i64>,
+    /// The map's `settings`.
+    #[serde(default)]
+    pub settings: Value,
+    pub total_channels: i64,
+    /// When the mapping was queued (`microtime(true)`), for the map's reset guard.
+    #[serde(default)]
+    pub queued_at: Option<f64>,
+}
+
+/// What the run did, for the editor's completion job.
+#[derive(Debug, Default, Serialize)]
+pub struct Counts {
+    pub mapped: u64,
+    /// The map was restarted mid-run: the rest of its chunks were skipped, as the guarded chain's.
+    pub reset: bool,
+}
+
+/// Every chunk, in order, as the mapping chain runs them.
+pub async fn map(options: &Options, timezone: &TimeZone) -> laravel::Result<Counts> {
+    let pool = sql::pool().await?;
+    let mut counts = Counts::default();
+    let mut matcher = Matcher::new(&options.settings)?;
+    for chunk in options.channel_ids.chunks(CHUNK_SIZE) {
+        if let Some(queued_at) = options.queued_at
+            && sync_reset::was_reset("EpgMap", options.map_id, queued_at).await?
+        {
+            counts.reset = true;
+            return Ok(counts);
+        }
+        counts.mapped += chunk_mapping(&pool, options, &mut matcher, chunk, timezone).await?;
+    }
+    Ok(counts)
+}
+
+/// The EPG the map matches against: the EPGs it searches (a merged EPG's sources by
+/// priority) and its preferred region.
+struct EpgSource {
+    matchable_ids: Vec<i64>,
+    preferred_local: Option<String>,
+}
+
+impl EpgSource {
+    async fn find(pool: &PgPool, id: i64) -> laravel::Result<Option<Self>> {
+        let row = sqlx::query("select \"is_merged\", \"preferred_local\" from \"epgs\" where \"id\" = $1")
+            .bind(id)
+            .fetch_optional(pool)
+            .await?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let is_merged: Option<bool> = row.try_get("is_merged")?;
+        // `matchableEpgIds()`: a merged EPG's sources in `sort_order`
+        let matchable_ids = if is_merged.unwrap_or(false) {
+            sqlx::query_scalar(
+                "select \"epgs\".\"id\" from \"epgs\" inner join \"merged_epg_epg\" on \"epgs\".\"id\" = \"merged_epg_epg\".\"epg_id\" \
+                 where \"merged_epg_epg\".\"merged_epg_id\" = $1 order by \"merged_epg_epg\".\"sort_order\" asc",
+            )
+            .bind(id)
+            .fetch_all(pool)
+            .await?
+        } else {
+            vec![id]
+        };
+        Ok(Some(Self {
+            matchable_ids,
+            preferred_local: row.try_get("preferred_local")?,
+        }))
+    }
+
+    /// `matchableChannels()`: the `where epg_id in (...)` (from `$1` on) and, for several
+    /// sources, its `order by` the sources' priority.
+    fn matchable(&self, query: &mut Query, select: &str, conditions: &str) -> String {
+        let placeholders: Vec<String> = self.matchable_ids.iter().map(|id| query.bind(Bind::Int(*id))).collect();
+        let mut text = format!(
+            "select {select} from \"epg_channels\" where \"epg_id\" in ({}) {conditions}",
+            placeholders.join(", ")
+        );
+        if self.matchable_ids.len() > 1 {
+            let cases: Vec<String> = self
+                .matchable_ids
+                .iter()
+                .enumerate()
+                .map(|(index, id)| {
+                    let id = query.bind(Bind::Int(*id));
+                    let index = query.bind(Bind::Int(index as i64));
+                    format!("WHEN {id} THEN {index}")
+                })
+                .collect();
+            text.push_str(&format!(" order by CASE epg_id {} END", cases.join(" ")));
+        }
+        text
+    }
+
+    fn priority(&self, epg_id: i64) -> i64 {
+        self.matchable_ids
+            .iter()
+            .position(|id| *id == epg_id)
+            .map_or(i64::MAX, |position| position as i64)
+    }
+}
+
+/// A query's text and its bindings, numbered as they are added.
+struct Query {
+    binds: Vec<Bind>,
+}
+
+enum Bind {
+    Int(i64),
+    Text(String),
+}
+
+impl Query {
+    fn new() -> Self {
+        Self { binds: Vec::new() }
+    }
+
+    /// The placeholder for a new binding.
+    fn bind(&mut self, value: Bind) -> String {
+        self.binds.push(value);
+        format!("${}", self.binds.len())
+    }
+
+    async fn fetch(self, pool: &PgPool, text: String) -> laravel::Result<Vec<sqlx::postgres::PgRow>> {
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(text));
+        for bind in self.binds {
+            query = match bind {
+                Bind::Int(value) => query.bind(value),
+                Bind::Text(value) => query.bind(value),
+            };
+        }
+        Ok(query.fetch_all(pool).await?)
+    }
+}
+
+/// An `epg_channels` row as the matcher reads it.
+#[derive(Debug, Clone)]
+struct Candidate {
+    id: i64,
+    channel_id: Option<String>,
+    name: Option<String>,
+    display_name: Option<String>,
+    additional_display_names: Vec<Value>,
+    epg_id: i64,
+    channel_id_lower: Option<String>,
+    name_lower: Option<String>,
+    display_name_lower: Option<String>,
+}
+
+impl Candidate {
+    fn from_row(row: &sqlx::postgres::PgRow, lowered: bool, full: bool) -> laravel::Result<Self> {
+        let additional: Option<String> = if full {
+            row.try_get("additional_display_names")?
+        } else {
+            None
+        };
+        let additional_display_names = additional
+            .and_then(|json| serde_json::from_str::<Value>(&json).ok())
+            .and_then(|value| match value {
+                Value::Array(items) => Some(items),
+                _ => None,
+            })
+            .unwrap_or_default();
+        Ok(Self {
+            id: row.try_get("id")?,
+            channel_id: row.try_get("channel_id")?,
+            name: row.try_get("name")?,
+            display_name: row.try_get("display_name")?,
+            additional_display_names,
+            epg_id: if full { row.try_get("epg_id")? } else { 0 },
+            channel_id_lower: if lowered {
+                row.try_get("channel_id_lower")?
+            } else {
+                None
+            },
+            name_lower: if lowered { row.try_get("name_lower")? } else { None },
+            display_name_lower: if lowered {
+                row.try_get("display_name_lower")?
+            } else {
+                None
+            },
+        })
+    }
+
+    /// `searchableText()`: the lowercased fields the LIKE conditions search.
+    fn searchable_text(&self) -> String {
+        let mut parts = vec![
+            self.channel_id.clone().unwrap_or_default(),
+            self.name.clone().unwrap_or_default(),
+            self.display_name.clone().unwrap_or_default(),
+        ];
+        parts.extend(self.additional_display_names.iter().map(php::to_string));
+        parts.join("\n").to_lowercase()
+    }
+}
+
+/// A channel of the chunk, prepared for the lookups.
+struct Prepared {
+    channel: Channel,
+    name: String,
+    title: String,
+    terms: Vec<String>,
+    callsign: Option<String>,
+}
+
+/// A channel linked to an EPG channel: `mappedChannelRow()`.
+struct Mapped {
+    id: i64,
+    title: Option<String>,
+    name: Option<String>,
+    group_internal: Option<String>,
+    user_id: Option<i64>,
+    playlist_id: Option<i64>,
+    source_id: Option<String>,
+    is_vod: bool,
+    epg_channel_id: i64,
+    logo_type: Option<String>,
+}
+
+/// `MapPlaylistChannelsToEpgChunk::handle()` and the chunk's `MapEpgToChannels` writes. The
+/// number of channels it linked.
+async fn chunk_mapping(
+    pool: &PgPool,
+    options: &Options,
+    matcher: &mut Matcher,
+    ids: &[i64],
+    timezone: &TimeZone,
+) -> laravel::Result<u64> {
+    let Some(epg) = EpgSource::find(pool, options.epg_id).await? else {
+        tracing::error!("EPG not found: {}", options.epg_id);
+        return Ok(0);
+    };
+    let map_progress: Option<f64> = sqlx::query_scalar("select \"progress\" from \"epg_maps\" where \"id\" = $1")
+        .bind(options.map_id)
+        .fetch_optional(pool)
+        .await?;
+    let Some(map_progress) = map_progress else {
+        tracing::error!("EPG Map not found for ID: {}", options.map_id);
+        return Ok(0);
+    };
+
+    let settings = &options.settings;
+    let setting = |name: &str| settings.get(name).is_some_and(php_truthy);
+    let skip_missing = setting("skip_missing");
+    let set_epg_icon = setting("set_epg_icon");
+    let prioritize_name_match = setting("prioritize_name_match");
+
+    // `Channel::whereIn('id', ...)->cursor()`: no order, failover clones left out
+    let channels = Channel::query()
+        .filter(Channel::id.is_in(ids.iter().copied()) & Channel::is_aio_failover_clone.eq(false))
+        .get()
+        .await?;
+
+    let callsign_pattern =
+        Pattern::compile(r"/\(([KWCkwc][A-Z]{2,3}(?:-(?:DT|LD|CD|HD|TV)\d?)?)\)/i").map_err(laravel::Error::msg)?;
+    let mut prepared = Vec::new();
+    for channel in channels {
+        let stream_id = matcher.clean_name(channel.stream_id_custom.as_deref().or(channel.stream_id.as_deref()))?;
+        if skip_missing && php::falsy(&stream_id) {
+            continue;
+        }
+        let name = matcher.clean_name(channel.name_custom.as_deref().or(channel.name.as_deref()))?;
+        let title = matcher.clean_name(channel.title_custom.as_deref().or(channel.title.as_deref()))?;
+
+        // The callsign from the original name: "US: CBS 13 (KOVR) STOCKTON HD" -> "KOVR"
+        let original_title = sanitize(php::trim(
+            channel
+                .title_custom
+                .as_deref()
+                .or(channel.title.as_deref())
+                .unwrap_or(""),
+        ));
+        let original_name = sanitize(php::trim(
+            channel.name_custom.as_deref().or(channel.name.as_deref()).unwrap_or(""),
+        ));
+        let callsign = callsign_pattern
+            .first_group(if php::falsy(&original_title) {
+                &original_name
+            } else {
+                &original_title
+            })
+            .map(|callsign| callsign.to_ascii_uppercase().to_lowercase());
+
+        let terms = [&stream_id, &name, &title]
+            .into_iter()
+            .map(|value| php::trim(value).to_lowercase())
+            .filter(|term| !php::falsy(term))
+            .collect();
+        prepared.push(Prepared {
+            channel,
+            name,
+            title,
+            terms,
+            callsign,
+        });
+    }
+
+    let all_terms = unique(prepared.iter().flat_map(|entry| entry.terms.iter().cloned()));
+    let callsigns = unique(prepared.iter().filter_map(|entry| entry.callsign.clone()));
+    let exact = exact_candidates(pool, &epg, &all_terms, &callsigns).await?;
+
+    let mut mapped = Vec::new();
+    let mut pending = Vec::new();
+    for entry in prepared {
+        let terms = &entry.terms;
+        let in_terms = |value: &Option<String>| value.as_ref().is_some_and(|value| terms.contains(value));
+        let by_channel_id = || exact.channel_id.iter().find(|row| in_terms(&row.channel_id_lower));
+        let by_name = || {
+            exact
+                .name
+                .iter()
+                .find(|row| in_terms(&row.name_lower) || in_terms(&row.display_name_lower))
+        };
+        let mut found = if prioritize_name_match {
+            by_name().or_else(by_channel_id)
+        } else {
+            by_channel_id().or_else(by_name)
+        };
+
+        // The callsign, alone or with a digital suffix ("KOVR-DT")
+        if found.is_none()
+            && let Some(callsign) = &entry.callsign
+        {
+            let prefix = format!("{callsign}-");
+            found = exact.callsign.iter().find(|row| {
+                [&row.channel_id_lower, &row.name_lower, &row.display_name_lower]
+                    .into_iter()
+                    .any(|value| {
+                        value.as_deref() == Some(callsign.as_str())
+                            || value.as_deref().unwrap_or("").starts_with(&prefix)
+                    })
+            });
+        }
+
+        match found {
+            Some(row) => mapped.push(mapped_row(&entry.channel, row.id, set_epg_icon)),
+            None => {
+                let fallback = if php::falsy(&entry.title) {
+                    &entry.name
+                } else {
+                    &entry.title
+                };
+                if php::trim(fallback).len() >= 3 {
+                    pending.push(entry);
+                }
+            }
+        }
+    }
+
+    // The similarity search, against one candidate pool for the whole chunk
+    if !pending.is_empty() {
+        let union_terms = unique(
+            pending
+                .iter()
+                .flat_map(|entry| matcher.search_terms(&entry.title, &entry.name)),
+        );
+        let pool_index = matcher.load_candidates(pool, &epg, &union_terms).await?;
+        for entry in &pending {
+            if let Some(id) = matcher.find_match(&epg, &pool_index, &entry.title, &entry.name) {
+                mapped.push(mapped_row(&entry.channel, id, set_epg_icon));
+            }
+        }
+    }
+
+    let linked = mapped.len() as u64;
+    write_links(pool, mapped, timezone).await?;
+
+    // Progress: 95 points across the run's channels, capped at 99
+    if options.total_channels > 0 {
+        let increment = (ids.len() as f64 / options.total_channels as f64) * 95.0;
+        let progress = (map_progress + increment).min(99.0);
+        if progress != map_progress {
+            sqlx::query("update \"epg_maps\" set \"progress\" = $1, \"updated_at\" = $2::timestamp where \"id\" = $3")
+                .bind(progress)
+                .bind(wall_clock(Timestamp::now(), timezone))
+                .bind(options.map_id)
+                .execute(pool)
+                .await?;
+        }
+    }
+    Ok(linked)
+}
+
+/// `mappedChannelRow()`.
+fn mapped_row(channel: &Channel, epg_channel_id: i64, set_epg_icon: bool) -> Mapped {
+    Mapped {
+        id: channel.id,
+        title: channel.title.as_deref().map(sanitize),
+        name: channel.name.as_deref().map(sanitize),
+        group_internal: channel.group_internal.as_deref().map(sanitize),
+        user_id: channel.user_id,
+        playlist_id: channel.playlist_id,
+        source_id: channel.source_id.clone(),
+        is_vod: channel.is_vod.unwrap_or(false),
+        epg_channel_id,
+        logo_type: if set_epg_icon {
+            Some("epg".to_string())
+        } else {
+            channel.logo_type.clone()
+        },
+    }
+}
+
+/// The rows each kind of exact lookup could match (`exactMatchCandidates()`), in the order the
+/// database returns them.
+struct ExactCandidates {
+    channel_id: Vec<Candidate>,
+    name: Vec<Candidate>,
+    callsign: Vec<Candidate>,
+}
+
+async fn exact_candidates(
+    pool: &PgPool,
+    epg: &EpgSource,
+    terms: &[String],
+    callsigns: &[String],
+) -> laravel::Result<ExactCandidates> {
+    const SELECT: &str = "\"id\", \"channel_id\", \"name\", \"display_name\", LOWER(channel_id) AS channel_id_lower, \
+                          LOWER(name) AS name_lower, LOWER(display_name) AS display_name_lower";
+    let rows = |rows: Vec<sqlx::postgres::PgRow>| -> laravel::Result<Vec<Candidate>> {
+        rows.iter().map(|row| Candidate::from_row(row, true, false)).collect()
+    };
+    let in_list = |query: &mut Query| -> String {
+        terms
+            .iter()
+            .map(|term| query.bind(Bind::Text(term.clone())))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+
+    let channel_id = if terms.is_empty() {
+        Vec::new()
+    } else {
+        let mut query = Query::new();
+        let head = epg.matchable(&mut query, SELECT, "");
+        let empty = query.bind(Bind::Text(String::new()));
+        let list = in_list(&mut query);
+        let text = insert_conditions(
+            head,
+            &format!("and \"channel_id\" != {empty} and LOWER(channel_id) in ({list})"),
+        );
+        rows(query.fetch(pool, text).await?)?
+    };
+
+    let name = if terms.is_empty() {
+        Vec::new()
+    } else {
+        let mut query = Query::new();
+        let head = epg.matchable(&mut query, SELECT, "");
+        let names = in_list(&mut query);
+        let display_names = in_list(&mut query);
+        let conditions = format!("and (LOWER(name) in ({names}) or LOWER(display_name) in ({display_names}))");
+        rows(query.fetch(pool, insert_conditions(head, &conditions)).await?)?
+    };
+
+    let callsign = if callsigns.is_empty() {
+        Vec::new()
+    } else {
+        let mut query = Query::new();
+        let head = epg.matchable(&mut query, SELECT, "");
+        let mut parts = Vec::new();
+        for callsign in callsigns {
+            for column in ["channel_id", "name", "display_name"] {
+                let exact = query.bind(Bind::Text(callsign.clone()));
+                let prefix = query.bind(Bind::Text(format!("{callsign}-%")));
+                parts.push(format!("LOWER({column}) = {exact} or LOWER({column}) LIKE {prefix}"));
+            }
+        }
+        let conditions = format!("and ({})", parts.join(" or "));
+        rows(query.fetch(pool, insert_conditions(head, &conditions)).await?)?
+    };
+
+    Ok(ExactCandidates {
+        channel_id,
+        name,
+        callsign,
+    })
+}
+
+/// Put extra `and ...` conditions after `matchable()`'s `where`, before its `order by`.
+fn insert_conditions(head: String, conditions: &str) -> String {
+    match head.find(" order by CASE") {
+        Some(at) => format!("{} {conditions}{}", head[..at].trim_end(), &head[at..]),
+        None => format!("{} {conditions}", head.trim_end()),
+    }
+}
+
+/// Links each matched channel as `MapEpgToChannels` does: custom channels (no source id or
+/// playlist) by id, grouped by the values they get; the others with one upsert on
+/// `(source_id, playlist_id, is_vod)`.
+async fn write_links(pool: &PgPool, mapped: Vec<Mapped>, timezone: &TimeZone) -> laravel::Result<()> {
+    if mapped.is_empty() {
+        return Ok(());
+    }
+    let now = php_time::now(timezone);
+    let stamp = wall_clock(Timestamp::now(), timezone);
+    let blank = |value: &Option<String>| value.as_deref().is_none_or(|value| value.trim().is_empty());
+    let (custom, imported): (Vec<Mapped>, Vec<Mapped>) = mapped
+        .into_iter()
+        .partition(|row| blank(&row.source_id) || row.playlist_id.is_none());
+
+    // `updateById()`: one UPDATE per (epg_channel_id, logo_type), through the model's scope
+    type Group = ((i64, Option<String>), Vec<i64>);
+    let mut groups: Vec<Group> = Vec::new();
+    for row in custom {
+        let key = (row.epg_channel_id, row.logo_type.clone());
+        match groups.iter_mut().find(|(group, _)| *group == key) {
+            Some((_, ids)) => {
+                if !ids.contains(&row.id) {
+                    ids.push(row.id);
+                }
+            }
+            None => groups.push((key, vec![row.id])),
+        }
+    }
+    for ((epg_channel_id, logo_type), ids) in groups {
+        update!(Channel::query().filter(Channel::id.is_in(ids) & Channel::is_aio_failover_clone.eq(false)) {
+            epg_channel_id: Some(epg_channel_id),
+            logo_type: logo_type,
+            updated_at: Some(now),
+        })
+        .await?;
+    }
+
+    // `Channel::upsert()` of the rows, deduplicated by source id, playlist and VOD flag. Raw SQL
+    // to insert the columns Eloquent's upsert does (the payload's, sorted, plus timestamps).
+    let mut seen = HashSet::new();
+    let rows: Vec<Mapped> = imported
+        .into_iter()
+        .filter(|row| {
+            seen.insert(format!(
+                "{}|{}|{}",
+                row.source_id.as_deref().unwrap_or(""),
+                row.playlist_id.map(|id| id.to_string()).unwrap_or_default(),
+                i32::from(row.is_vod)
+            ))
+        })
+        .collect();
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let mut query = String::from(
+        "insert into \"channels\" (\"created_at\", \"epg_channel_id\", \"group_internal\", \"is_vod\", \"logo_type\", \"name\", \
+         \"playlist_id\", \"source_id\", \"title\", \"updated_at\", \"user_id\") values ",
+    );
+    let mut values = Vec::new();
+    let mut index = 0;
+    let mut next = || {
+        index += 1;
+        format!("${index}")
+    };
+    for _ in &rows {
+        let row: Vec<String> = (0..11)
+            .map(|column| match column {
+                // created_at, updated_at
+                0 | 9 => format!("{}::timestamp", next()),
+                _ => next(),
+            })
+            .collect();
+        values.push(format!("({})", row.join(", ")));
+    }
+    query.push_str(&values.join(", "));
+    query.push_str(
+        " on conflict (\"source_id\", \"playlist_id\", \"is_vod\") do update set \"epg_channel_id\" = \"excluded\".\"epg_channel_id\", \
+         \"logo_type\" = \"excluded\".\"logo_type\", \"updated_at\" = \"excluded\".\"updated_at\"",
+    );
+    let mut statement = sqlx::query(sqlx::AssertSqlSafe(query));
+    for row in rows {
+        statement = statement
+            .bind(stamp.clone())
+            .bind(row.epg_channel_id)
+            .bind(row.group_internal)
+            .bind(row.is_vod)
+            .bind(row.logo_type)
+            .bind(row.name)
+            .bind(row.playlist_id)
+            .bind(row.source_id)
+            .bind(row.title)
+            .bind(stamp.clone())
+            .bind(row.user_id);
+    }
+    statement.execute(pool).await?;
+    Ok(())
+}
+
+/// The prefetched candidates of a chunk and what narrowing them needs
+/// (`loadEpgCandidates()` and `prefetchIndex()`).
+struct CandidatePool {
+    candidates: Vec<Candidate>,
+    texts: Vec<String>,
+    /// Per candidate position, the search terms Postgres' trigram match found it by.
+    trigram_terms: HashMap<usize, HashSet<String>>,
+}
+
+/// `SimilaritySearchService` with a map's settings.
+struct Matcher {
+    remove_quality_indicators: bool,
+    quality_indicators: Vec<String>,
+    similarity_threshold: i64,
+    fuzzy_max_distance: i64,
+    exact_match_distance: i64,
+    trigram_matching_enabled: bool,
+    trigram_available: Option<bool>,
+    exclude_prefixes: Vec<String>,
+    exclude_patterns: Option<Vec<Pattern>>,
+    normalized: HashMap<String, String>,
+    brackets: Pattern,
+    non_word: Pattern,
+    whitespace: Pattern,
+    control: Pattern,
+}
+
+/// PHP truthiness of a JSON setting.
+fn php_truthy(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::Bool(value) => *value,
+        Value::String(value) => !php::falsy(value),
+        Value::Number(number) => number.as_f64().is_some_and(|number| number != 0.0),
+        Value::Array(items) => !items.is_empty(),
+        Value::Object(map) => !map.is_empty(),
+    }
+}
+
+/// An int setting (`int` parameters coerce numeric strings).
+fn int_setting(settings: &Value, name: &str, default: i64) -> i64 {
+    match settings.get(name) {
+        None | Some(Value::Null) => default,
+        Some(Value::Number(number)) => number.as_i64().unwrap_or_else(|| number.as_f64().unwrap_or(0.0) as i64),
+        Some(Value::String(value)) => php::int(value),
+        Some(Value::Bool(value)) => i64::from(*value),
+        Some(_) => default,
+    }
+}
+
+impl Matcher {
+    /// `matcherOptionsFromSettings()` and the map's `exclude_prefixes`.
+    fn new(settings: &Value) -> laravel::Result<Self> {
+        let quality = settings
+            .get("quality_indicators")
+            .filter(|value| php_truthy(value))
+            .and_then(Value::as_array)
+            .map(|items| items.iter().map(|item| php::to_string(item).to_lowercase()).collect())
+            .unwrap_or_else(|| {
+                DEFAULT_QUALITY_INDICATORS
+                    .iter()
+                    .map(|item| (*item).to_string())
+                    .collect()
+            });
+        let exclude_prefixes: Vec<String> = settings
+            .get("exclude_prefixes")
+            .and_then(Value::as_array)
+            .map(|items| items.iter().map(php::to_string).collect())
+            .unwrap_or_default();
+        // An invalid pattern fails the chunk, as preg_replace()'s warning does
+        let exclude_patterns = if settings.get("use_regex").is_some_and(php_truthy) {
+            Some(
+                exclude_prefixes
+                    .iter()
+                    .map(|pattern| Pattern::from_user_input(pattern, "u"))
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|error| laravel::Error::msg(format!("preg_replace(): {error}")))?,
+            )
+        } else {
+            None
+        };
+        let compile = |pattern: &str| Pattern::compile(pattern).map_err(laravel::Error::msg);
+        Ok(Self {
+            remove_quality_indicators: settings.get("remove_quality_indicators").is_some_and(php_truthy),
+            quality_indicators: quality,
+            similarity_threshold: int_setting(settings, "similarity_threshold", 70),
+            fuzzy_max_distance: int_setting(settings, "fuzzy_max_distance", 25),
+            exact_match_distance: int_setting(settings, "exact_match_distance", 8),
+            trigram_matching_enabled: settings.get("trigram_matching_enabled").is_some_and(php_truthy),
+            trigram_available: None,
+            exclude_prefixes,
+            exclude_patterns,
+            normalized: HashMap::new(),
+            brackets: compile(r"/\[.*?\]|\(.*?\)/u")?,
+            non_word: compile(r"/[^\p{L}\p{N}\s]/u")?,
+            whitespace: compile(r"/\s+/u")?,
+            control: compile(r"/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/u")?,
+        })
+    }
+
+    /// `cleanNameForMatching()`: the map's prefixes (or patterns) removed.
+    fn clean_name(&self, value: Option<&str>) -> laravel::Result<String> {
+        let mut value = php::trim(&self.sanitize(value.unwrap_or(""))).to_string();
+        match &self.exclude_patterns {
+            Some(patterns) => {
+                for pattern in patterns {
+                    if let Some(replaced) = pattern.replace_all(&value, "") {
+                        value = replaced;
+                    }
+                }
+            }
+            None => {
+                for prefix in &self.exclude_prefixes {
+                    if let Some(rest) = value.strip_prefix(prefix.as_str()) {
+                        value = rest.to_string();
+                    }
+                }
+            }
+        }
+        Ok(php::trim(&value).to_string())
+    }
+
+    fn sanitize(&self, value: &str) -> String {
+        self.control.replace_all(value, "").unwrap_or_default()
+    }
+
+    /// `searchTermsFor()` with the cleaned title and name.
+    fn search_terms(&mut self, title: &str, name: &str) -> Vec<String> {
+        let title = self.sanitize(title);
+        let name = self.sanitize(name);
+        let fallback = php::trim(if php::falsy(&title) { &name } else { &title }).to_string();
+        let normalized = self.normalize(Some(&fallback));
+        search_terms_for_normalized(&normalized)
+    }
+
+    /// `normalizeChannelName()`.
+    fn normalize(&mut self, name: Option<&str>) -> String {
+        let Some(name) = name.filter(|name| !php::falsy(name)) else {
+            return String::new();
+        };
+        if let Some(normalized) = self.normalized.get(name) {
+            return normalized.clone();
+        }
+        let mut value: String = name.nfkc().collect::<String>().to_lowercase();
+        value = self.brackets.replace_all(&value, "").unwrap_or_default();
+        value = self.non_word.replace_all(&value, "").unwrap_or_default();
+        value = self.whitespace.replace_all(&value, " ").unwrap_or_default();
+        let tokens: Vec<&str> = value
+            .split(' ')
+            .filter(|token| !token.is_empty())
+            .filter(|token| !STOP_WORDS.contains(token))
+            .filter(|token| {
+                !self.remove_quality_indicators || !self.quality_indicators.iter().any(|quality| quality == token)
+            })
+            .collect();
+        let normalized = php::trim(&tokens.join(" ")).to_string();
+        if self.normalized.len() >= 50_000 {
+            self.normalized.clear();
+        }
+        self.normalized.insert(name.to_string(), normalized.clone());
+        normalized
+    }
+
+    async fn trigram_active(&mut self, pool: &PgPool) -> laravel::Result<bool> {
+        if !self.trigram_matching_enabled {
+            return Ok(false);
+        }
+        if self.trigram_available.is_none() {
+            let installed: bool =
+                sqlx::query_scalar("select exists(select * from \"pg_extension\" where \"extname\" = 'pg_trgm')")
+                    .fetch_one(pool)
+                    .await?;
+            self.trigram_available = Some(installed);
+        }
+        Ok(self.trigram_available == Some(true))
+    }
+
+    /// `loadEpgCandidates()`: every matchable row a term finds, 200 terms per query.
+    async fn load_candidates(
+        &mut self,
+        pool: &PgPool,
+        epg: &EpgSource,
+        terms: &[String],
+    ) -> laravel::Result<CandidatePool> {
+        const SELECT: &str = "\"id\", \"channel_id\", \"name\", \"display_name\", \"additional_display_names\"::text as \"additional_display_names\", \"epg_id\"";
+        let terms: Vec<String> = unique(
+            terms
+                .iter()
+                .filter(|term| term.chars().count() >= MIN_CHANNEL_LENGTH)
+                .cloned(),
+        );
+
+        let mut candidates: Vec<Candidate> = Vec::new();
+        let mut positions: HashMap<i64, usize> = HashMap::new();
+        let mut trigram_by_id: HashMap<i64, HashSet<String>> = HashMap::new();
+        if terms.is_empty() {
+            let mut query = Query::new();
+            let text = epg.matchable(&mut query, SELECT, "");
+            for row in query.fetch(pool, text).await? {
+                candidates.push(Candidate::from_row(&row, false, true)?);
+            }
+        } else {
+            let trigram = self.trigram_active(pool).await?;
+            for batch in terms.chunks(MAX_PREFETCH_TERMS) {
+                let mut query = Query::new();
+                let select = if trigram {
+                    let array = query.bind(Bind::Text(postgres_text_array(batch.iter().map(String::as_str))));
+                    format!(
+                        "{SELECT}, ARRAY(SELECT term.ordinal FROM unnest(CAST({array} AS text[])) WITH ORDINALITY AS term(word, ordinal) \
+                         WHERE LOWER(channel_id) % term.word OR LOWER(name) % term.word OR LOWER(display_name) % term.word)::text AS trigram_positions"
+                    )
+                } else {
+                    SELECT.to_string()
+                };
+                let head = epg.matchable(&mut query, &select, "");
+                let patterns = query.bind(Bind::Text(postgres_text_array(
+                    batch
+                        .iter()
+                        .map(|term| format!("%{}%", addcslashes(term, &['\\', '%', '_'])))
+                        .collect::<Vec<_>>()
+                        .iter()
+                        .map(String::as_str),
+                )));
+                let mut conditions = format!(
+                    "and (LOWER(channel_id) LIKE ANY (CAST({patterns} AS text[])) or LOWER(name) LIKE ANY (CAST({patterns} AS text[])) \
+                     or LOWER(display_name) LIKE ANY (CAST({patterns} AS text[])) or (additional_display_names IS NOT NULL AND EXISTS \
+                     (SELECT 1 FROM jsonb_array_elements_text(additional_display_names) AS elem WHERE LOWER(elem) LIKE ANY (CAST({patterns} AS text[]))))"
+                );
+                if trigram {
+                    let words = query.bind(Bind::Text(postgres_text_array(
+                        batch
+                            .iter()
+                            .map(|term| term.to_lowercase())
+                            .collect::<Vec<_>>()
+                            .iter()
+                            .map(String::as_str),
+                    )));
+                    conditions.push_str(&format!(
+                        " or LOWER(channel_id) % ANY (CAST({words} AS text[])) or LOWER(name) % ANY (CAST({words} AS text[])) \
+                         or LOWER(display_name) % ANY (CAST({words} AS text[]))"
+                    ));
+                }
+                conditions.push(')');
+                for row in query.fetch(pool, insert_conditions(head, &conditions)).await? {
+                    let candidate = Candidate::from_row(&row, false, true)?;
+                    let id = candidate.id;
+                    if let std::collections::hash_map::Entry::Vacant(entry) = positions.entry(id) {
+                        entry.insert(candidates.len());
+                        candidates.push(candidate);
+                    }
+                    if trigram {
+                        let found: Option<String> = row.try_get("trigram_positions")?;
+                        for position in found.unwrap_or_default().trim_matches(['{', '}']).split(',') {
+                            if let Ok(position) = position.parse::<usize>()
+                                && position >= 1
+                                && let Some(term) = batch.get(position - 1)
+                            {
+                                trigram_by_id.entry(id).or_default().insert(term.clone());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let candidates = dedupe_by_priority(epg, candidates);
+        let texts = candidates.iter().map(Candidate::searchable_text).collect();
+        let trigram_terms = candidates
+            .iter()
+            .enumerate()
+            .filter_map(|(position, candidate)| trigram_by_id.remove(&candidate.id).map(|terms| (position, terms)))
+            .collect();
+        Ok(CandidatePool {
+            candidates,
+            texts,
+            trigram_terms,
+        })
+    }
+
+    /// `findMatchingEpgChannel()` against a prefetched pool: the automatic match's id.
+    fn find_match(&mut self, epg: &EpgSource, pool: &CandidatePool, title: &str, name: &str) -> Option<i64> {
+        let title = self.sanitize(title);
+        let name = self.sanitize(name);
+        let fallback = php::trim(if php::falsy(&title) { &name } else { &title }).to_string();
+        let normalized_channel = self.normalize(Some(&fallback));
+        let terms = search_terms_for_normalized(&normalized_channel);
+        if terms.is_empty() {
+            return None;
+        }
+
+        // `candidatesMatchingTerms()`: the rows the channel's own terms find, capped by rank
+        let mut counts: HashMap<usize, i64> = HashMap::new();
+        for term in &terms {
+            for (position, text) in pool.texts.iter().enumerate() {
+                let hit = (!term.is_empty() && text.contains(term.as_str()))
+                    || pool
+                        .trigram_terms
+                        .get(&position)
+                        .is_some_and(|found| found.contains(term));
+                if hit {
+                    *counts.entry(position).or_default() += 1;
+                }
+            }
+        }
+        // Scoring orders its own results, so the order here only decides which survive the cap
+        let mut matched: Vec<(usize, i64)> = counts.into_iter().collect();
+        if matched.len() > MAX_DATABASE_CANDIDATES {
+            matched.sort_by(|(first, first_count), (second, second_count)| {
+                let rank = |position: usize, count: i64| {
+                    let candidate = &pool.candidates[position];
+                    (epg.priority(candidate.epg_id), -count, candidate.id)
+                };
+                rank(*first, *first_count).cmp(&rank(*second, *second_count))
+            });
+            matched.truncate(MAX_DATABASE_CANDIDATES);
+        }
+
+        let region = epg
+            .preferred_local
+            .as_deref()
+            .filter(|region| !php::falsy(region))
+            .map(str::to_lowercase);
+        let mut scored: Vec<(Comparison, &Candidate)> = Vec::new();
+        for (position, _) in matched {
+            let candidate = &pool.candidates[position];
+            let mut values: Vec<Option<String>> = vec![
+                candidate.channel_id.clone(),
+                candidate.name.clone(),
+                candidate.display_name.clone(),
+            ];
+            values.extend(
+                candidate
+                    .additional_display_names
+                    .iter()
+                    .map(|value| value.as_str().map(str::to_string)),
+            );
+
+            let mut best: Option<Comparison> = None;
+            for value in values {
+                if let Some(comparison) = self.compare(&normalized_channel, value.as_deref())
+                    && best.as_ref().is_none_or(|best| comparison.confidence > best.confidence)
+                {
+                    best = Some(comparison);
+                }
+            }
+            let Some(mut best) = best.filter(|best| best.confidence >= MIN_REVIEW_CONFIDENCE) else {
+                continue;
+            };
+            let in_region = region.as_ref().is_some_and(|region| {
+                format!(
+                    "{} {}",
+                    candidate.channel_id.as_deref().unwrap_or(""),
+                    candidate.name.as_deref().unwrap_or("")
+                )
+                .to_lowercase()
+                .contains(region.as_str())
+            });
+            if in_region {
+                best.distance = (best.distance - PREFERRED_REGION_DISTANCE_BONUS).max(0);
+                best.confidence = (best.confidence + 5).min(100);
+            }
+            scored.push((best, candidate));
+        }
+        scored.sort_by(|(first, first_candidate), (second, second_candidate)| {
+            second
+                .confidence
+                .cmp(&first.confidence)
+                .then(first_candidate.id.cmp(&second_candidate.id))
+        });
+
+        let (top, candidate) = scored.first()?;
+        let meets_distance =
+            top.distance < self.exact_match_distance && top.levenshtein_confidence >= self.similarity_threshold.max(60);
+        let meets_words = top.distance >= self.exact_match_distance
+            && top.distance < self.fuzzy_max_distance
+            && top.word_similarity >= EMBED_SIM_THRESHOLD;
+        let guards = top.is_exact || self.agrees_with_any_name(&normalized_channel, candidate);
+        ((top.is_exact || meets_distance || meets_words) && guards).then_some(candidate.id)
+    }
+
+    /// `compareNormalizedValues()`.
+    fn compare(&mut self, normalized_channel: &str, value: Option<&str>) -> Option<Comparison> {
+        let value = value.filter(|value| !php::trim(value).is_empty())?;
+        let normalized_candidate = self.normalize(Some(value));
+        if normalized_candidate.is_empty() {
+            return None;
+        }
+        let compact_channel = normalized_channel.replace(' ', "");
+        let compact_candidate = normalized_candidate.replace(' ', "");
+        let distance = levenshtein(normalized_channel.as_bytes(), normalized_candidate.as_bytes()) as i64;
+        let max_length = normalized_channel
+            .chars()
+            .count()
+            .max(normalized_candidate.chars().count());
+        let levenshtein_confidence = if max_length > 0 {
+            (((1.0 - (distance as f64 / max_length as f64)) * 100.0).round() as i64).max(0)
+        } else {
+            0
+        };
+        let word_similarity = cosine_similarity(normalized_channel, &normalized_candidate);
+        let is_exact = compact_channel == compact_candidate;
+        let mut confidence = levenshtein_confidence;
+        if is_exact {
+            confidence = 100;
+        } else if word_similarity >= EMBED_SIM_THRESHOLD {
+            confidence = confidence.max((word_similarity * 100.0).round() as i64);
+        } else if compact_channel.len().min(compact_candidate.len()) >= 4
+            && (compact_channel.contains(&compact_candidate) || compact_candidate.contains(&compact_channel))
+        {
+            confidence = confidence.max(80);
+        }
+        Some(Comparison {
+            confidence,
+            distance,
+            levenshtein_confidence,
+            word_similarity,
+            is_exact,
+        })
+    }
+
+    /// `agreesWithAnyName()`.
+    fn agrees_with_any_name(&mut self, normalized_channel: &str, candidate: &Candidate) -> bool {
+        let mut names: Vec<Option<String>> = [candidate.name.clone(), candidate.display_name.clone()]
+            .into_iter()
+            .filter(|name| name.as_deref().is_some_and(|name| !php::falsy(name)))
+            .collect();
+        names.extend(
+            candidate
+                .additional_display_names
+                .iter()
+                .filter(|value| php_truthy(value))
+                .map(|value| Some(php::to_string(value))),
+        );
+        if names.is_empty() {
+            names.push(candidate.channel_id.clone());
+        }
+        for name in names {
+            let normalized = self.normalize(name.as_deref());
+            if !self.names_conflict(normalized_channel, &normalized) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// `namesConflict()`.
+    fn names_conflict(&self, normalized_channel: &str, normalized_candidate: &str) -> bool {
+        let ignored = |token: &&str| {
+            DEFAULT_QUALITY_INDICATORS.contains(token)
+                || BITRATE_VARIANTS.contains(token)
+                || self.quality_indicators.iter().any(|quality| quality == token)
+        };
+        let channel_tokens: Vec<&str> = normalized_channel.split(' ').filter(|token| !ignored(token)).collect();
+        let candidate_tokens: Vec<&str> = normalized_candidate
+            .split(' ')
+            .filter(|token| !ignored(token))
+            .collect();
+        if numbers_in(&channel_tokens) != numbers_in(&candidate_tokens) {
+            return true;
+        }
+
+        let channel_words: Vec<String> = channel_tokens.iter().map(|token| singular(token)).collect();
+        let candidate_words: Vec<String> = candidate_tokens.iter().map(|token| singular(token)).collect();
+        let channel_only: Vec<&String> = channel_words
+            .iter()
+            .filter(|word| !candidate_words.contains(word))
+            .collect();
+        let candidate_only: Vec<&String> = candidate_words
+            .iter()
+            .filter(|word| !channel_words.contains(word))
+            .collect();
+        if channel_only.is_empty() || candidate_only.is_empty() {
+            return false;
+        }
+        for channel_token in &channel_only {
+            for candidate_token in &candidate_only {
+                let longest = channel_token.chars().count().max(candidate_token.chars().count());
+                if levenshtein(channel_token.as_bytes(), candidate_token.as_bytes()) <= longest / 4 {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+}
+
+/// One candidate field's comparison with the channel.
+#[derive(Debug, Clone)]
+struct Comparison {
+    confidence: i64,
+    distance: i64,
+    levenshtein_confidence: i64,
+    word_similarity: f64,
+    is_exact: bool,
+}
+
+/// `searchTermsForNormalizedName()`: up to 4 of the longest words (3+ characters).
+fn search_terms_for_normalized(normalized: &str) -> Vec<String> {
+    if php::falsy(normalized) || normalized.chars().count() < MIN_CHANNEL_LENGTH {
+        return Vec::new();
+    }
+    let mut terms: Vec<&str> = normalized
+        .split(' ')
+        .filter(|term| term.chars().count() >= MIN_CHANNEL_LENGTH)
+        .collect();
+    // A stable sort, as PHP 8's
+    terms.sort_by_key(|term| std::cmp::Reverse(term.chars().count()));
+    terms.into_iter().take(4).map(str::to_string).collect()
+}
+
+/// `dedupeByPriority()`: for several sources, each channel id (or name) kept from the
+/// highest-priority source only.
+fn dedupe_by_priority(epg: &EpgSource, mut candidates: Vec<Candidate>) -> Vec<Candidate> {
+    if epg.matchable_ids.len() <= 1 {
+        return candidates;
+    }
+    candidates.sort_by_key(|candidate| epg.priority(candidate.epg_id));
+    let mut seen = HashSet::new();
+    candidates
+        .into_iter()
+        .filter(|candidate| {
+            let key = match candidate.channel_id.as_deref() {
+                Some(id) if !php::falsy(id) => id.to_string(),
+                _ => candidate.name.clone().unwrap_or_default(),
+            };
+            seen.insert(key)
+        })
+        .collect()
+}
+
+/// `postgresTextArray()`: a text[] literal, each value quoted and escaped.
+fn postgres_text_array<'a>(values: impl IntoIterator<Item = &'a str>) -> String {
+    let quoted: Vec<String> = values
+        .into_iter()
+        .map(|value| format!("\"{}\"", addcslashes(value, &['"', '\\'])))
+        .collect();
+    format!("{{{}}}", quoted.join(","))
+}
+
+/// `addcslashes()` for a set of characters.
+fn addcslashes(value: &str, characters: &[char]) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for character in value.chars() {
+        if characters.contains(&character) {
+            escaped.push('\\');
+        }
+        escaped.push(character);
+    }
+    escaped
+}
+
+/// `mb_convert_encoding($value, 'UTF-8', 'UTF-8')` then the control characters removed (the
+/// strings are valid UTF-8 already).
+fn sanitize(value: &str) -> String {
+    value
+        .chars()
+        .filter(|character| !matches!(*character as u32, 0x00..=0x08 | 0x0B | 0x0C | 0x0E..=0x1F | 0x7F))
+        .collect()
+}
+
+/// Values in first-seen order without repeats (`->unique()->values()`).
+fn unique(values: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut seen = HashSet::new();
+    values.into_iter().filter(|value| seen.insert(value.clone())).collect()
+}
+
+/// PHP's `levenshtein()`: over bytes, each edit costing 1.
+fn levenshtein(first: &[u8], second: &[u8]) -> usize {
+    if first.is_empty() {
+        return second.len();
+    }
+    if second.is_empty() {
+        return first.len();
+    }
+    let mut previous: Vec<usize> = (0..=second.len()).collect();
+    let mut current = vec![0; second.len() + 1];
+    for (i, a) in first.iter().enumerate() {
+        current[0] = i + 1;
+        for (j, b) in second.iter().enumerate() {
+            let substitution = previous[j] + usize::from(a != b);
+            current[j + 1] = substitution.min(previous[j + 1] + 1).min(current[j] + 1);
+        }
+        std::mem::swap(&mut previous, &mut current);
+    }
+    previous[second.len()]
+}
+
+/// `cosineSimilarity(textToVector(a), textToVector(b))`: word counts of the space-split texts.
+fn cosine_similarity(first: &str, second: &str) -> f64 {
+    let vector = |text: &str| {
+        let mut counts: Vec<(String, i64)> = Vec::new();
+        for word in text.split(' ') {
+            match counts.iter_mut().find(|(seen, _)| seen == word) {
+                Some((_, count)) => *count += 1,
+                None => counts.push((word.to_string(), 1)),
+            }
+        }
+        counts
+    };
+    let (first, second) = (vector(first), vector(second));
+    let mut dot = 0i64;
+    let mut magnitude_first = 0i64;
+    for (word, count) in &first {
+        let other = second
+            .iter()
+            .find(|(seen, _)| seen == word)
+            .map_or(0, |(_, count)| *count);
+        dot += count * other;
+        magnitude_first += count * count;
+    }
+    let magnitude_second: i64 = second.iter().map(|(_, count)| count * count).sum();
+    if magnitude_first == 0 || magnitude_second == 0 {
+        return 0.0;
+    }
+    dot as f64 / ((magnitude_first as f64).sqrt() * (magnitude_second as f64).sqrt())
+}
+
+/// `singular()`: a rough English singular for words longer than 3 characters.
+fn singular(word: &str) -> String {
+    if word.chars().count() <= 3 {
+        return word.to_string();
+    }
+    if let Some(stem) = word.strip_suffix("ies") {
+        return format!("{stem}y");
+    }
+    if word.ends_with('s') && !word.ends_with("ss") {
+        let mut chars = word.chars();
+        chars.next_back();
+        return chars.as_str().to_string();
+    }
+    word.to_string()
+}
+
+/// `numbersIn()`: every run of ASCII digits, without leading zeros, sorted.
+fn numbers_in(tokens: &[&str]) -> Vec<String> {
+    let joined = tokens.join(" ");
+    let mut numbers = Vec::new();
+    let mut current = String::new();
+    for character in joined.chars().chain(std::iter::once(' ')) {
+        if character.is_ascii_digit() {
+            current.push(character);
+        } else if !current.is_empty() {
+            let trimmed = current.trim_start_matches('0');
+            numbers.push(if trimmed.is_empty() {
+                "0".to_string()
+            } else {
+                trimmed.to_string()
+            });
+            current.clear();
+        }
+    }
+    numbers.sort();
+    numbers
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn matcher() -> Matcher {
+        Matcher::new(&serde_json::json!({})).unwrap()
+    }
+
+    #[test]
+    fn normalizes_like_the_php_matcher() {
+        let mut matcher = matcher();
+        assert_eq!(matcher.normalize(Some("US: CNN HD (East) [backup]")), "cnn hd");
+        // NFKC folds fullwidth letters but not small capitals; PHP's results for these inputs
+        assert_eq!(matcher.normalize(Some("ＨＤ Sports ʀᴀᴡ")), "hd sports ʀᴀᴡ");
+        assert_eq!(matcher.normalize(Some("Ⅻ Ｃhannel ½ ﬁve")), "xii 12 five");
+        assert_eq!(matcher.normalize(Some("Ελληνικά ΣΟΣ")), "ελληνικά σος");
+        assert_eq!(matcher.normalize(Some("0")), "");
+        let mut without_quality = Matcher::new(&serde_json::json!({"remove_quality_indicators": true})).unwrap();
+        assert_eq!(without_quality.normalize(Some("UK: Sky Sports 1 FHD")), "sky sports 1");
+    }
+
+    #[test]
+    fn levenshtein_counts_bytes_like_php() {
+        assert_eq!(levenshtein(b"kitten", b"sitting"), 3);
+        assert_eq!(levenshtein("é".as_bytes(), b"e"), 2);
+    }
+
+    #[test]
+    fn names_conflict_on_numbers_and_unpaired_words() {
+        let matcher = matcher();
+        assert!(matcher.names_conflict("tsn 42", "tsn 12"));
+        assert!(matcher.names_conflict("mls 18", "tsn 18"));
+        assert!(!matcher.names_conflict("radio dallas cowboys", "dallas cowboys"));
+        assert!(!matcher.names_conflict("sports mysteries", "sport mystery"));
+        assert_eq!(numbers_in(&["a007", "10", "9"]), vec!["10", "7", "9"]);
+    }
+
+    #[test]
+    fn search_terms_take_the_longest_words() {
+        assert_eq!(
+            search_terms_for_normalized("the discovery science hd news extra"),
+            vec!["discovery", "science", "extra", "news"]
+        );
+        // As PHP computes it: 2 / (sqrt(2) * sqrt(2))
+        assert_eq!(cosine_similarity("a b", "a b"), 2.0 / (2f64.sqrt() * 2f64.sqrt()));
+    }
+}

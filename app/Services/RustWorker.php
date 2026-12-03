@@ -12,6 +12,7 @@ use App\Jobs\SyncSeriesStrmFiles;
 use App\Jobs\SyncVodStrmFiles;
 use App\Models\ChannelScrubber;
 use App\Models\Epg;
+use App\Models\EpgMap;
 use App\Models\Playlist;
 use App\Settings\GeneralSettings;
 use Carbon\CarbonInterface;
@@ -286,6 +287,38 @@ class RustWorker
                 'log_id' => $logId,
                 'batch_no' => $batchNo,
                 'start' => $start->format('Y-m-d\TH:i:s.uP'),
+            ],
+        ]);
+    }
+
+    /**
+     * Queue the Rust run of an EPG map's chunks (exact and similarity matching) and channel
+     * updates, in place of MapPlaylistChannelsToEpg's chain. App\Jobs\RustWorker\EpgChannelsMapped
+     * queues MapEpgToChannelsComplete.
+     *
+     * @param  array<int>  $channelIds
+     * @param  array<string, mixed>  $settings
+     */
+    public function mapEpgChannels(Epg $epg, EpgMap $map, array $channelIds, array $settings, string $batchNo, int $channelCount, CarbonInterface $start, float $queuedAt): string
+    {
+        return $this->push('epg.map-channels', [
+            'options' => [
+                'epg_id' => $epg->id,
+                'map_id' => $map->id,
+                'batch_no' => $batchNo,
+                'channel_ids' => array_map('intval', $channelIds),
+                'settings' => (object) $settings,
+                'total_channels' => $channelCount,
+                'queued_at' => $queuedAt,
+            ],
+            'timezone' => date_default_timezone_get(),
+            'context' => [
+                'epg_id' => $epg->id,
+                'map_id' => $map->id,
+                'batch_no' => $batchNo,
+                'channel_count' => $channelCount,
+                'start' => $start->format('Y-m-d\TH:i:s.uP'),
+                'queued_at' => $queuedAt,
             ],
         ]);
     }

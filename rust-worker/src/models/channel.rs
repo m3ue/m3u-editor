@@ -21,6 +21,8 @@ pub struct Channel {
     pub name_custom: Option<String>,
     pub logo: Option<String>,
     pub logo_internal: Option<String>,
+    pub logo_type: Option<String>,
+    pub epg_channel_id: Option<i64>,
     pub enabled: Option<bool>,
     pub new: Option<bool>,
     pub is_vod: Option<bool>,

@@ -3,7 +3,7 @@
 # database, against the api-tester's parity provider, and compare the rows they leave.
 #
 # Usage: rust-worker/parity/parity.sh <suite>...   (suites: xtream m3u complete vod-metadata
-#        series-metadata find-replace scrubber, or all). See README.md for the settings.
+#        series-metadata find-replace scrubber epg-mapping, or all). See README.md for the settings.
 set -uo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -212,8 +212,26 @@ suite_scrubber() {
     done
 }
 
+# An EPG map run: exact channel id, name and callsign lookups, then the similarity search
+suite_epg_mapping() {
+    echo "### epg-mapping: EPG map runs (exact lookups, callsigns, similarity search, merged EPGs, trigram)"
+    imported_db
+    local variant
+    for variant in default tuned merged; do
+        echo "== $variant"
+        copy_db "${PREFIX}_imported" "${PREFIX}_php"
+        php_on "${PREFIX}_php" epg_mapping.php setup "$XTREAM"
+        copy_db "${PREFIX}_php" "${PREFIX}_rust"
+        php_on "${PREFIX}_php" epg_mapping.php php "$XTREAM" "$variant" | grep -v "\] local\.INFO"
+        php_on "${PREFIX}_rust" epg_mapping.php options "$XTREAM" "$variant" "$OUT/epg-mapping.json" | grep -v "\] local\.INFO"
+        worker_log "${PREFIX}_rust" epg:map-channels "$OUT/epg-mapping.json.options" > "$OUT/epg-mapping-out.txt"
+        php_on "${PREFIX}_rust" epg_mapping.php callback "$OUT/epg-mapping.json" "$OUT/epg-mapping-out.txt" | grep -v "\] local\.INFO"
+        compare epg-mapping "$XTREAM" "epg-mapping-$variant"
+    done
+}
+
 [ $# -gt 0 ] || set -- all
-[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber
+[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber epg-mapping
 [ -x "$WORKER" ] || { echo "worker not built: $WORKER (cargo build --release, or set WORKER)"; exit 1; }
 
 FAILED=0

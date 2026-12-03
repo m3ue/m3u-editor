@@ -8,6 +8,7 @@ use App\Models\Channel;
 use App\Models\Epg;
 use App\Models\EpgMap;
 use App\Models\Playlist;
+use App\Services\RustWorker;
 use Exception;
 use Filament\Notifications\Notification;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -234,6 +235,15 @@ class MapPlaylistChannelsToEpg implements ShouldQueue
 
             // Process channels in chunks
             $channelIds = $channels->pluck('id')->toArray();
+
+            // The Rust worker runs the chunks and their updates; App\Jobs\RustWorker\EpgChannelsMapped
+            // queues the completion
+            $rustWorker = app(RustWorker::class);
+            if ($rustWorker->canHandOff($this)) {
+                $rustWorker->mapEpgChannels($epg, $map, $channelIds, $settings, $batchNo, $channelCount, $start, $this->queuedAt ?? microtime(true));
+
+                return;
+            }
             $chunks = array_chunk($channelIds, self::CHUNK_SIZE);
 
             // Create a processing job for each chunk
@@ -259,26 +269,8 @@ class MapPlaylistChannelsToEpg implements ShouldQueue
             Bus::chain($this->syncResetGuard($map->id)->guard($jobs))
                 ->onConnection('redis') // force to use redis connection
                 ->onQueue('import')
-                ->catch(function (Throwable $e) use ($epg, $map) {
-                    $error = "Error processing \"{$map->name}\": {$e->getMessage()}";
-                    Notification::make()
-                        ->danger()
-                        ->title("Error processing \"{$map->name}\"")
-                        ->body('Please view your notifications for details.')
-                        ->broadcast($epg->user);
-                    Notification::make()
-                        ->danger()
-                        ->title("Error processing \"{$map->name}\"")
-                        ->body($error)
-                        ->sendToDatabase($epg->user);
-                    $map->update([
-                        'status' => Status::Failed,
-                        'channels' => 0, // not using...
-                        'errors' => $error,
-                        'progress' => 100,
-                        'processing' => false,
-                    ]);
-                })->dispatch();
+                ->catch(fn (Throwable $e) => self::mappingFailed($epg, $map, $e))
+                ->dispatch();
         } catch (Exception $e) {
             // Log the exception
             logger()->error("Error processing \"{$map->name}\": {$e->getMessage()}");
@@ -303,6 +295,31 @@ class MapPlaylistChannelsToEpg implements ShouldQueue
                 'processing' => false,
             ]);
         }
+    }
+
+    /**
+     * Fail the map when a job of its chain (or the Rust worker's run) failed.
+     */
+    public static function mappingFailed(Epg $epg, EpgMap $map, Throwable $e): void
+    {
+        $error = "Error processing \"{$map->name}\": {$e->getMessage()}";
+        Notification::make()
+            ->danger()
+            ->title("Error processing \"{$map->name}\"")
+            ->body('Please view your notifications for details.')
+            ->broadcast($epg->user);
+        Notification::make()
+            ->danger()
+            ->title("Error processing \"{$map->name}\"")
+            ->body($error)
+            ->sendToDatabase($epg->user);
+        $map->update([
+            'status' => Status::Failed,
+            'channels' => 0, // not using...
+            'errors' => $error,
+            'progress' => 100,
+            'processing' => false,
+        ]);
     }
 
     /**

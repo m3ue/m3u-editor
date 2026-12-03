@@ -2393,6 +2393,7 @@ dependencies = [
  "sha2",
  "tokio",
  "tracing",
+ "unicode-normalization",
 ]
 
 [[package]]

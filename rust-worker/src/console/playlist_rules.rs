@@ -207,3 +207,13 @@ pub async fn scrub_channels(options: PathBuf, console: &mut Console) -> laravel:
     console.success(json!(counts).to_string());
     Ok(())
 }
+
+/// Map a playlist's channels to an EPG now, without queueing (for local testing). The file
+/// holds the options `MapPlaylistChannelsToEpg` sends.
+#[command("epg:map-channels")]
+pub async fn map_epg_channels(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
+    let options: crate::epg_mapping::Options = serde_json::from_slice(&std::fs::read(options)?)?;
+    let counts = crate::epg_mapping::map(&options, &php_time::timezone(None)).await?;
+    console.success(json!(counts).to_string());
+    Ok(())
+}

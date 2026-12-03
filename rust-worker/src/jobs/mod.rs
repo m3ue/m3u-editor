@@ -1,5 +1,6 @@
 mod channel_scrubber;
 mod dynamic_groups;
+mod epg_mapping;
 mod fetch_tmdb_ids;
 mod fetch_vod_metadata;
 mod find_replace;
@@ -13,6 +14,7 @@ mod series_metadata;
 mod sync_strm;
 
 pub use channel_scrubber::ScrubChannels;
+pub use epg_mapping::MapEpgChannels;
 pub use find_replace::FindAndReplace;
 pub use generate_epg_cache::GenerateEpgCache;
 pub use import_epg_channels::ImportEpgChannels;
