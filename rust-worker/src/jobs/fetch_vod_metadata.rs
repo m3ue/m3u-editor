@@ -1,7 +1,6 @@
 use laravel::queue::{Queueable, job};
 use serde_json::{Value, json};
 
-use crate::playlist_import::sql;
 use crate::vod_metadata::{self, Options};
 use crate::{php_queue, php_time};
 
@@ -23,8 +22,7 @@ impl FetchVodMetadata {
         let timezone = php_time::timezone(self.timezone.as_deref());
         let playlist_id = self.options.playlist_id;
         let result = async {
-            let pool = sql::pool().await.map_err(|error| error.to_string())?;
-            vod_metadata::fetch(&pool, &self.options, &timezone)
+            vod_metadata::fetch(&self.options, &timezone)
                 .await
                 .map_err(|error| error.to_string())
         }

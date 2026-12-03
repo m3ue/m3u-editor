@@ -380,7 +380,7 @@ async fn run(options: &Options, deferred: &mut Deferred) -> Result<Outcome, Fail
                 }
                 live_streams.push(live_file);
             }
-            set_progress(&pool, options.playlist_id, "progress", 5.0, &timezone).await?;
+            set_progress(options.playlist_id, "progress", 5.0, &timezone).await?;
         }
     }
 
@@ -432,7 +432,7 @@ async fn run(options: &Options, deferred: &mut Deferred) -> Result<Outcome, Fail
                 }
                 vod_streams.push(vod_file);
             }
-            set_progress(&pool, options.playlist_id, "vod_progress", 5.0, &timezone).await?;
+            set_progress(options.playlist_id, "vod_progress", 5.0, &timezone).await?;
         }
     }
 
@@ -646,7 +646,7 @@ async fn import_collections(
             tokio::task::block_in_place(|| provider::for_each_item(&file, &mut on_item))?;
         }
         let progress_column = if kind == Kind::Live { "progress" } else { "vod_progress" };
-        set_progress(pool, playlist_id, progress_column, 10.0, timezone).await?;
+        set_progress(playlist_id, progress_column, 10.0, timezone).await?;
 
         if preprocessing {
             continue;
@@ -858,21 +858,16 @@ pub fn wall_clock(timestamp: Timestamp, timezone: &TimeZone) -> String {
 }
 
 /// `$playlist->update([$column => $value])` for the import's progress markers.
-pub async fn set_progress(
-    pool: &PgPool,
-    playlist_id: i64,
-    column: &str,
-    value: f64,
-    timezone: &TimeZone,
-) -> Result<(), sqlx::Error> {
-    sqlx::query(sqlx::AssertSqlSafe(format!(
-        "update \"playlists\" set \"{column}\" = $1, \"updated_at\" = $2::timestamp where \"id\" = $3"
-    )))
-    .bind(value)
-    .bind(wall_clock(laravel::time::Timestamp::now(), timezone))
-    .bind(playlist_id)
-    .execute(pool)
-    .await?;
+pub async fn set_progress(playlist_id: i64, column: &str, value: f64, timezone: &TimeZone) -> laravel::Result<()> {
+    // `$playlist->update([$column => $value])`: the progress column varies by phase
+    crate::models::Playlist::query()
+        .filter(crate::models::Playlist::id.eq(playlist_id))
+        .update_values(
+            laravel::db::Values::new()
+                .set(column, value)
+                .set("updated_at", crate::php_time::now(timezone)),
+        )
+        .await?;
     Ok(())
 }
 

@@ -33,6 +33,7 @@ pub struct Channel {
     pub info: Option<Value>,
     pub movie_data: Option<Value>,
     pub dvr_recording_id: Option<i64>,
+    pub source_id: Option<String>,
     pub stream_id: Option<String>,
     pub stream_id_custom: Option<String>,
     pub url: Option<String>,

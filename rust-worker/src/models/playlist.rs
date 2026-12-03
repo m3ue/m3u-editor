@@ -1,10 +1,12 @@
 use laravel::model::model;
+use laravel::time::Timestamp;
 use serde_json::Value;
 
-/// The editor's `playlists` table, limited to the columns the worker reads.
+/// The editor's `playlists` table, limited to the columns the worker reads or writes.
 #[model]
 pub struct Playlist {
     pub id: i64,
     pub user_id: Option<i64>,
     pub auto_merge_config: Option<Value>,
+    pub updated_at: Option<Timestamp>,
 }

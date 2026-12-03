@@ -43,7 +43,7 @@ pub fn current_year() -> i64 {
 }
 
 /// The instant whose UTC reading equals `at`'s wall-clock time in `zone`.
-fn wall_clock(at: Timestamp, zone: &TimeZone) -> Timestamp {
+pub fn wall_clock(at: Timestamp, zone: &TimeZone) -> Timestamp {
     at.to_zoned_datetime(zone.clone())
         .datetime()
         .to_zoned_datetime(TimeZone::UTC)

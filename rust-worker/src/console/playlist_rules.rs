@@ -116,8 +116,7 @@ pub async fn sync_series_strm(options: PathBuf, console: &mut Console) -> larave
 #[command("playlist:fetch-vod-metadata")]
 pub async fn fetch_vod_metadata(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
     let options: crate::vod_metadata::Options = serde_json::from_slice(&std::fs::read(options)?)?;
-    let pool = crate::playlist_import::sql::pool().await?;
-    let outcome = crate::vod_metadata::fetch(&pool, &options, &php_time::timezone(None)).await?;
+    let outcome = crate::vod_metadata::fetch(&options, &php_time::timezone(None)).await?;
     console.success(json!(outcome).to_string());
     Ok(())
 }
@@ -149,8 +148,7 @@ pub async fn dynamic_group_ids(options: PathBuf, console: &mut Console) -> larav
 #[command("playlist:fetch-series-metadata")]
 pub async fn fetch_series_metadata(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
     let options: crate::series_metadata::Options = serde_json::from_slice(&std::fs::read(options)?)?;
-    let pool = crate::playlist_import::sql::pool().await?;
-    let outcome = crate::series_metadata::sync(&pool, &options, &php_time::timezone(None)).await?;
+    let outcome = crate::series_metadata::sync(&options, &php_time::timezone(None)).await?;
     console.success(json!(outcome).to_string());
     Ok(())
 }

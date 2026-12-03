@@ -8,17 +8,20 @@ use std::collections::HashMap;
 use std::sync::LazyLock;
 use std::sync::atomic::Ordering;
 
-use laravel::db::sqlx::{self, PgPool, Row};
+use laravel::db::{self, col};
+use laravel::model::{Columns, create, row, update};
 use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use crate::models::{Category, Episode, Season, Series};
 use crate::php::{self, Key};
+use crate::php_time;
 use crate::playlist_import::provider::Throttle;
-use crate::playlist_import::sql::{self, column};
-use crate::playlist_import::xtream::{set_progress, wall_clock};
+use crate::playlist_import::sql;
+use crate::playlist_import::xtream::set_progress;
 use crate::vod_metadata::{RateLimited, Session, Xtream, blank, preserve_on_provider_refresh};
 
 const BATCH_SIZE: usize = 100;
@@ -62,7 +65,7 @@ enum Stop {
     RateLimited,
 }
 
-pub async fn sync(pool: &PgPool, options: &Options, timezone: &TimeZone) -> Result<Outcome, sqlx::Error> {
+pub async fn sync(options: &Options, timezone: &TimeZone) -> laravel::Result<Outcome> {
     let mut outcome = Outcome::default();
     let session = options
         .xtream
@@ -73,58 +76,41 @@ pub async fn sync(pool: &PgPool, options: &Options, timezone: &TimeZone) -> Resu
     let mut batches = 0;
     'batches: while batches * BATCH_SIZE < options.total {
         // `processBatch()`: the next 100 eligible series after the previous batch
-        let ids: Vec<i64> = sqlx::query_scalar(
-            "select \"id\" from \"series\" where \"user_id\" is not distinct from $1 \
-             and (\"enabled\" = true or exists (select 1 from \"series_failovers\" where \"series_failovers\".\"series_failover_id\" = \"series\".\"id\")) \
-             and \"playlist_id\" = $2 \
-             and (\"last_metadata_fetch\" is null or \"last_modified\" is null or \"last_metadata_fetch\" < \"last_modified\" \
-             or not exists (select * from \"episodes\" where \"series\".\"id\" = \"episodes\".\"series_id\" and \"episodes\".\"is_aio_failover_clone\" = false)) \
-             and \"id\" > $3 order by \"id\" asc limit 100",
-        )
-        .bind(options.user_id)
-        .bind(options.playlist_id)
-        .bind(after_id)
-        .fetch_all(pool)
-        .await?;
+        let ids: Vec<i64> = eligible_series(options)
+            .filter(Series::id.gt(after_id))
+            .order_by(Series::id.asc())
+            .limit(100)
+            .pluck(Series::id)
+            .await?;
         let Some(last) = ids.last() else { break };
         after_id = *last;
 
         for chunk in ids.chunks(10) {
             // `whereIn()->get()`: no ORDER BY, and the same `in (…)` list PHP binds, so the
             // planner returns the series in the order PHP gets them
-            let placeholders: Vec<String> = (1..=chunk.len()).map(|index| format!("${index}")).collect();
-            let statement = format!(
-                "select \"id\", \"name\", \"is_custom\", \"source_series_id\", \"category_id\", \"metadata\"::text as \"metadata\", \
-                 \"last_metadata_fetch\" is not null as \"fetched_before\", \
-                 (\"last_metadata_fetch\" is not null and \"last_modified\" is not null and \"last_metadata_fetch\" >= \"last_modified\" \
-                 and exists (select * from \"episodes\" where \"series\".\"id\" = \"episodes\".\"series_id\" and \"episodes\".\"is_aio_failover_clone\" = false)) as \"fresh\" \
-                 from \"series\" where \"id\" in ({})",
-                placeholders.join(", ")
-            );
-            let mut query = sqlx::query(sqlx::AssertSqlSafe(statement));
-            for id in chunk {
-                query = query.bind(*id);
-            }
-            let rows = query.fetch_all(pool).await?;
+            let rows = Series::query()
+                .filter(Series::id.is_in(chunk.iter().copied()))
+                .get()
+                .await?;
             for row in rows {
                 // fetchMetadataForSeries(): custom and fresh series are skipped up front
-                if row.get::<Option<bool>, _>("is_custom").unwrap_or(false) || row.get::<bool, _>("fresh") {
+                if row.is_custom.unwrap_or(false) || is_fresh(&row).await? {
                     outcome.processed += 1;
                     continue;
                 }
                 let series = SeriesRow {
-                    id: row.get("id"),
-                    name: row.get::<Option<String>, _>("name").unwrap_or_default(),
-                    source_series_id: row.get("source_series_id"),
-                    category_id: row.get("category_id"),
-                    metadata: decode(row.get("metadata")),
-                    fetched_before: row.get("fetched_before"),
+                    id: row.id,
+                    name: row.name.unwrap_or_default(),
+                    source_series_id: row.source_series_id,
+                    category_id: row.category_id,
+                    metadata: decode(row.metadata),
+                    fetched_before: row.last_metadata_fetch.is_some(),
                 };
                 let result = match &session {
                     Some(session) => {
                         session
                             .provider
-                            .throttled_task(|| fetch_series(pool, session, options, &series, timezone))
+                            .throttled_task(|| fetch_series(session, options, &series, timezone))
                             .await
                     }
                     None => Err(Stop::Failed),
@@ -151,14 +137,7 @@ pub async fn sync(pool: &PgPool, options: &Options, timezone: &TimeZone) -> Resu
         if batches % JOBS_PER_CHAIN == 0 {
             let processed = (batches * BATCH_SIZE).min(options.total);
             let percent = (processed as f64 / options.total.max(1) as f64 * 1000.0).round() / 10.0;
-            let _ = set_progress(
-                pool,
-                options.playlist_id,
-                "series_progress",
-                percent.min(99.0),
-                timezone,
-            )
-            .await;
+            let _ = set_progress(options.playlist_id, "series_progress", percent.min(99.0), timezone).await;
         }
     }
 
@@ -167,6 +146,47 @@ pub async fn sync(pool: &PgPool, options: &Options, timezone: &TimeZone) -> Resu
         outcome.promoted_url = session.promoted.lock().unwrap().clone();
     }
     Ok(outcome)
+}
+
+/// `ProcessM3uImportSeriesEpisodes`' eligible series: the playlist's enabled series (or
+/// disabled ones serving as a failover) that were never fetched, changed since, or have no
+/// episodes yet.
+fn eligible_series(options: &Options) -> db::Builder<Series> {
+    let owner = match options.user_id {
+        Some(user_id) => Series::user_id.eq(user_id),
+        None => Series::user_id.is_null(),
+    };
+    let failover =
+        db::table("series_failovers").filter(col("series_failovers.series_failover_id").eq(col("series.id")));
+    Series::query()
+        .filter(owner)
+        .filter(Series::enabled.eq(true) | db::exists(failover))
+        .filter(Series::playlist_id.eq(options.playlist_id))
+        .filter(
+            Series::last_metadata_fetch.is_null()
+                | Series::last_modified.is_null()
+                | col("last_metadata_fetch").lt(col("last_modified"))
+                | !db::exists(series_episodes()),
+        )
+}
+
+/// `$series->episodes()`, as a subquery correlated to the outer `series` row.
+fn series_episodes() -> db::Builder<Episode> {
+    Episode::query().filter(col("series.id").eq(col("episodes.series_id")) & Episode::is_aio_failover_clone.eq(false))
+}
+
+/// Fetched since the provider's last change, with episodes: `fetchMetadataForSeries()` skips it.
+async fn is_fresh(series: &Series) -> laravel::Result<bool> {
+    let (Some(fetched), Some(modified)) = (series.last_metadata_fetch, series.last_modified) else {
+        return Ok(false);
+    };
+    if fetched < modified {
+        return Ok(false);
+    }
+    Episode::query()
+        .filter(Episode::series_id.eq(series.id) & Episode::is_aio_failover_clone.eq(false))
+        .exists()
+        .await
 }
 
 /// A stored episode's title, raw `added`, decoded info and TMDB id.
@@ -182,10 +202,8 @@ struct SeriesRow {
 }
 
 /// A decoded `array`-cast column.
-fn decode(text: Option<String>) -> Value {
-    text.and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        .map(php::decoded_as_array)
-        .unwrap_or(Value::Null)
+fn decode(value: Option<Value>) -> Value {
+    value.map(php::decoded_as_array).unwrap_or(Value::Null)
 }
 
 /// A PHP array as an ordered map (a list's keys are its indexes).
@@ -308,14 +326,9 @@ fn ordered_uuid() -> String {
     )
 }
 
-fn now(timezone: &TimeZone) -> String {
-    wall_clock(Timestamp::now(), timezone)
-}
-
 /// `Series::fetchMetadata()` for a stale series (the caller skips custom and fresh ones). Any
 /// failure aborts the run, as the sync pipeline's batch does.
 async fn fetch_series(
-    pool: &PgPool,
     session: &Session,
     options: &Options,
     series: &SeriesRow,
@@ -328,7 +341,7 @@ async fn fetch_series(
         );
         return Ok(());
     };
-    let result = fetch_and_store(pool, session, options, series, source_id, timezone).await;
+    let result = fetch_and_store(session, options, series, source_id, timezone).await;
     match result {
         Ok(Ok(())) => Ok(()),
         Ok(Err(message)) => {
@@ -343,7 +356,6 @@ async fn fetch_series(
 }
 
 async fn fetch_and_store(
-    pool: &PgPool,
     session: &Session,
     options: &Options,
     series: &SeriesRow,
@@ -358,7 +370,7 @@ async fn fetch_and_store(
     if !matches!(detail, Value::Object(_) | Value::Array(_)) {
         return Ok(Err("getSeriesInfo() returned a non-array response".into()));
     }
-    Ok(store(pool, session, options, series, &detail, timezone)
+    Ok(store(session, options, series, &detail, timezone)
         .await
         .map_err(|error| error.to_string())
         .and_then(|result| result))
@@ -366,13 +378,12 @@ async fn fetch_and_store(
 
 /// The writes after `getSeriesInfo()`: seasons, episodes, stale rows, then the series.
 async fn store(
-    pool: &PgPool,
     session: &Session,
     options: &Options,
     series: &SeriesRow,
     detail: &Value,
     timezone: &TimeZone,
-) -> Result<Result<(), String>, sqlx::Error> {
+) -> laravel::Result<Result<(), String>> {
     let empty = Value::Array(Vec::new());
     let seasons = get(detail, "seasons").unwrap_or(&empty);
     let info = get(detail, "info").cloned().unwrap_or_else(|| empty.clone());
@@ -387,15 +398,14 @@ async fn store(
                 other => php::int(&php::to_string(other)),
             };
             Timestamp::from_second(seconds)
-                .map(|at| wall_clock(at, timezone))
-                .unwrap_or_else(|_| now(timezone))
+                .map(|at| php_time::wall_clock(at, timezone))
+                .unwrap_or_else(|_| php_time::now(timezone))
         }
-        None => wall_clock(
-            Timestamp::now()
-                .checked_add(laravel::time::SignedDuration::from_hours(24))
-                .unwrap_or(Timestamp::now()),
-            timezone,
-        ),
+        None => {
+            let now = php_time::now(timezone);
+            now.checked_add(laravel::time::SignedDuration::from_hours(24))
+                .unwrap_or(now)
+        }
     };
 
     let preserve_local = options.preserve_series_metadata && series.fetched_before;
@@ -415,34 +425,29 @@ async fn store(
         let Some(category_id) = series.category_id else {
             return Ok(Err("series has no category".into()));
         };
-        let category_exists: bool = sqlx::query_scalar("select exists(select 1 from \"categories\" where \"id\" = $1)")
-            .bind(category_id)
-            .fetch_one(pool)
-            .await?;
+        let category_exists = Category::query().filter(Category::id.eq(category_id)).exists().await?;
         if !category_exists {
             return Ok(Err("series category is missing".into()));
         }
 
         // Existing episodes keyed by provider id (local edits and TMDB fills are kept)
-        let tmdb_filter = if preserve_local {
-            ""
-        } else {
-            " and \"tmdb_id\" is not null"
-        };
+        let mut existing_query = Episode::query().filter(
+            Episode::series_id.eq(series.id)
+                & Episode::series_id.is_not_null()
+                & Episode::source_episode_id.is_not_null()
+                & Episode::is_aio_failover_clone.eq(false),
+        );
+        if !preserve_local {
+            existing_query = existing_query.filter(Episode::tmdb_id.is_not_null());
+        }
         let mut existing: HashMap<i64, ExistingEpisode> = HashMap::new();
-        for row in sqlx::query(sqlx::AssertSqlSafe(format!(
-            "select \"source_episode_id\", \"title\", \"added\", \"info\"::text as \"info\", \"tmdb_id\" from \"episodes\" \
-             where \"episodes\".\"series_id\" = $1 and \"episodes\".\"series_id\" is not null and \"source_episode_id\" is not null{tmdb_filter} \
-             and \"is_aio_failover_clone\" = false"
-        )))
-        .bind(series.id)
-        .fetch_all(pool)
-        .await?
-        {
-            existing.insert(
-                row.get("source_episode_id"),
-                (row.get("title"), row.get("added"), decode(row.get("info")), row.get("tmdb_id")),
-            );
+        for episode in existing_query.get().await? {
+            if let Some(source_episode_id) = episode.source_episode_id {
+                existing.insert(
+                    source_episode_id,
+                    (episode.title, episode.added, decode(episode.info), episode.tmdb_id),
+                );
+            }
         }
 
         let mut seasons_in_response = Vec::new();
@@ -456,7 +461,6 @@ async fn store(
             seasons_in_response.push(season_number);
             let season_info = resolve_season_info(seasons, &season_key);
             let season_id = match upsert_season(
-                pool,
                 series,
                 options,
                 category_id,
@@ -478,8 +482,8 @@ async fn store(
             let season_tmdb = get(&season_info, "tmdb")
                 .or_else(|| get(&season_info, "tmdb_id"))
                 .cloned();
-            let mut rows: Vec<Vec<sql::Cell>> = Vec::new();
-            let stamp = now(timezone);
+            let mut rows = Vec::new();
+            let stamp = php_time::now(timezone);
             for episode in season_episodes.values() {
                 if !matches!(episode, Value::Object(_) | Value::Array(_)) {
                     return Ok(Err("episode is not an array".into()));
@@ -567,102 +571,105 @@ async fn store(
                 else {
                     return Ok(Err("episode has no episode_num".into()));
                 };
-                rows.push(vec![
-                    sql::text(title),
-                    sql::int(source_episode_id),
-                    sql::text(&batch_no),
-                    options.user_id.map(|id| id.to_string()),
-                    sql::int(options.playlist_id),
-                    sql::int(series.id),
-                    sql::int(season_id),
-                    sql::int(episode_num),
-                    sql::cell(extension),
-                    sql::cell(episode.get("custom_sid").unwrap_or(&Value::Null)),
-                    sql::cell(added.as_ref().unwrap_or(&Value::Null)),
-                    sql::int(season_number),
-                    sql::text(url),
-                    sql::text(php::json_encode_ascii(&Value::Object(episode_info))),
-                    sql::text(&stamp),
-                    sql::text(&stamp),
-                ]);
+                rows.push(row!(Episode {
+                    title: Some(title),
+                    source_episode_id: Some(source_episode_id),
+                    import_batch_no: batch_no.clone(),
+                    user_id: options.user_id,
+                    playlist_id: options.playlist_id,
+                    series_id: Some(series.id),
+                    season_id: season_id,
+                    episode_num: Some(episode_num as i32),
+                    container_extension: sql::cell(extension),
+                    custom_sid: sql::cell(episode.get("custom_sid").unwrap_or(&Value::Null)),
+                    added: sql::cell(added.as_ref().unwrap_or(&Value::Null)),
+                    season: Some(season_number as i32),
+                    url: Some(url),
+                    info: Some(Value::Object(episode_info)),
+                    created_at: Some(stamp),
+                    updated_at: Some(stamp),
+                }));
             }
-            sql::upsert(
-                pool,
-                "episodes",
-                &[
-                    column("title", "varchar"),
-                    column("source_episode_id", "bigint"),
-                    column("import_batch_no", "varchar"),
-                    column("user_id", "bigint"),
-                    column("playlist_id", "bigint"),
-                    column("series_id", "bigint"),
-                    column("season_id", "bigint"),
-                    column("episode_num", "integer"),
-                    column("container_extension", "varchar"),
-                    column("custom_sid", "varchar"),
-                    column("added", "varchar"),
-                    column("season", "integer"),
-                    column("url", "text"),
-                    column("info", "jsonb"),
-                    column("created_at", "timestamp"),
-                    column("updated_at", "timestamp"),
-                ],
-                &rows,
-                &["source_episode_id", "playlist_id", "series_id"],
-                &[
-                    "title",
-                    "import_batch_no",
-                    "season_id",
-                    "episode_num",
-                    "container_extension",
-                    "custom_sid",
-                    "added",
-                    "season",
-                    "url",
-                    "info",
-                    "updated_at",
-                ],
+            Episode::upsert(
+                rows,
+                (Episode::source_episode_id, Episode::playlist_id, Episode::series_id),
+                RefreshedEpisodeColumns,
             )
-            .await
-            .map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
+            .await?;
         }
 
         // Episodes and seasons the provider no longer lists
-        let mut transaction = pool.begin().await?;
-        sqlx::query(
-            "delete from \"episodes\" where \"episodes\".\"series_id\" = $1 and \"episodes\".\"series_id\" is not null \
-             and \"season\" = any($2) and \"source_episode_id\" is not null and not (\"source_episode_id\" = any($3)) \
-             and \"episodes\".\"is_aio_failover_clone\" = false",
-        )
-        .bind(series.id)
-        .bind(&seasons_in_response)
-        .bind(&episode_ids_in_response)
-        .execute(&mut *transaction)
+        db::transaction(async |_| {
+            Episode::query()
+                .filter(
+                    Episode::series_id.eq(series.id)
+                        & Episode::series_id.is_not_null()
+                        & Episode::season.is_in(seasons_in_response.iter().map(|season| *season as i32))
+                        & Episode::source_episode_id.is_not_null()
+                        & Episode::source_episode_id.is_not_in(episode_ids_in_response.iter().copied())
+                        & Episode::is_aio_failover_clone.eq(false),
+                )
+                .delete()
+                .await?;
+            let season_episodes = Episode::query()
+                .filter(col("seasons.id").eq(col("episodes.season_id")) & Episode::is_aio_failover_clone.eq(false));
+            Season::query()
+                .filter(
+                    Season::series_id.eq(series.id)
+                        & Season::series_id.is_not_null()
+                        & Season::season_number.is_in(seasons_in_response.iter().map(|season| *season as i32))
+                        & !db::exists(season_episodes),
+                )
+                .delete()
+                .await?;
+            Ok(())
+        })
         .await?;
-        sqlx::query(
-            "delete from \"seasons\" where \"seasons\".\"series_id\" = $1 and \"seasons\".\"series_id\" is not null \
-             and \"season_number\" = any($2) and not exists (select * from \"episodes\" where \"seasons\".\"id\" = \"episodes\".\"season_id\" \
-             and \"episodes\".\"is_aio_failover_clone\" = false)",
-        )
-        .bind(series.id)
-        .bind(&seasons_in_response)
-        .execute(&mut *transaction)
-        .await?;
-        transaction.commit().await?;
     }
 
-    let stamp = now(timezone);
-    sqlx::query(
-        "update \"series\" set \"last_metadata_fetch\" = $1::timestamp, \"last_modified\" = $2::timestamp, \"metadata\" = $3::jsonb, \
-         \"updated_at\" = $1::timestamp where \"id\" = $4",
-    )
-    .bind(&stamp)
-    .bind(&last_modified)
-    .bind(metadata.map(|metadata| php::json_encode_ascii(&Value::Object(metadata))))
-    .bind(series.id)
-    .execute(pool)
+    let stamp = php_time::now(timezone);
+    update!(Series::query().filter(Series::id.eq(series.id)) {
+        last_metadata_fetch: Some(stamp),
+        last_modified: Some(last_modified),
+        metadata: metadata.map(Value::Object),
+        updated_at: Some(stamp),
+    })
     .await?;
     Ok(Ok(()))
+}
+
+/// The columns `Episode::upsert()` refreshes on existing episodes. Model upserts take
+/// mixed-type tuples of at most six columns, and this needs eleven.
+struct RefreshedEpisodeColumns;
+
+impl Columns<Episode> for RefreshedEpisodeColumns {
+    fn names(self) -> Vec<&'static str> {
+        vec![
+            Episode::title.name(),
+            Episode::import_batch_no.name(),
+            Episode::season_id.name(),
+            Episode::episode_num.name(),
+            Episode::container_extension.name(),
+            Episode::custom_sid.name(),
+            Episode::added.name(),
+            Episode::season.name(),
+            Episode::url.name(),
+            Episode::info.name(),
+            Episode::updated_at.name(),
+        ]
+    }
+}
+
+/// A provider id bound into a `bigint` column, which PostgreSQL parses from its text.
+fn bigint(value: &Value) -> Result<Option<i64>, String> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    let text = php::to_string(value);
+    text.trim()
+        .parse()
+        .map(Some)
+        .map_err(|_| format!("invalid input syntax for type bigint: \"{text}\""))
 }
 
 /// `resolveProviderSeasonInfo()`: the provider's season entry for a season number.
@@ -711,7 +718,6 @@ fn resolve_season_info(seasons: &Value, season_key: &Key) -> Value {
 /// The series' season row for a number: created, or updated from the provider's entry.
 #[allow(clippy::too_many_arguments)]
 async fn upsert_season(
-    pool: &PgPool,
     series: &SeriesRow,
     options: &Options,
     category_id: i64,
@@ -720,52 +726,56 @@ async fn upsert_season(
     batch_no: &str,
     preserve_local: bool,
     timezone: &TimeZone,
-) -> Result<Result<i64, String>, sqlx::Error> {
+) -> laravel::Result<Result<i64, String>> {
     let field = |name: &str| get(season_info, name).cloned();
-    let existing = sqlx::query(
-        "select \"id\", \"name\", \"source_season_id\", \"episode_count\", \"cover\", \"cover_big\", \"metadata\"::text as \"metadata\" \
-         from \"seasons\" where \"seasons\".\"series_id\" = $1 and \"seasons\".\"series_id\" is not null and \"season_number\" = $2 \
-         order by \"season_number\" asc limit 1",
-    )
-    .bind(series.id)
-    .bind(season_number as i32)
-    .fetch_optional(pool)
-    .await?;
-    let stamp = now(timezone);
-    let metadata_json = |metadata: &Value| php::json_encode_ascii(metadata);
+    let existing = Season::query()
+        .filter(
+            Season::series_id.eq(series.id)
+                & Season::series_id.is_not_null()
+                & Season::season_number.eq(season_number as i32),
+        )
+        .order_by(Season::season_number.asc())
+        .first()
+        .await?;
+    let stamp = php_time::now(timezone);
 
     let Some(existing) = existing else {
         let name = field("name")
             .map(|name| php::to_string(&name))
             .unwrap_or_else(|| format!("Season {season_number:02}"));
-        let id: i64 = sqlx::query_scalar(
-            "insert into \"seasons\" (\"season_number\", \"name\", \"source_season_id\", \"episode_count\", \"cover\", \"cover_big\", \
-             \"user_id\", \"playlist_id\", \"series_id\", \"category_id\", \"import_batch_no\", \"metadata\", \"updated_at\", \"created_at\") \
-             values ($1, $2, $3::bigint, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13::timestamp, $13::timestamp) returning \"id\"",
-        )
-        .bind(season_number as i32)
-        .bind(name)
-        .bind(field("id").map(|id| php::to_string(&id)))
-        .bind(field("episode_count").map(|count| php::int(&php::to_string(&count))).unwrap_or(0) as i32)
-        .bind(field("cover").map(|cover| php::to_string(&cover)))
-        .bind(field("cover_big").map(|cover| php::to_string(&cover)))
-        .bind(options.user_id)
-        .bind(options.playlist_id)
-        .bind(series.id)
-        .bind(category_id)
-        .bind(batch_no)
-        .bind(metadata_json(season_info))
-        .bind(&stamp)
-        .fetch_one(pool)
+        let source_season_id = match field("id").map(|id| bigint(&id)).transpose() {
+            Ok(id) => id.flatten(),
+            Err(message) => return Ok(Err(message)),
+        };
+        let created = create!(Season {
+            season_number: Some(season_number as i32),
+            name: name,
+            source_season_id: source_season_id,
+            episode_count: Some(
+                field("episode_count")
+                    .map(|count| php::int(&php::to_string(&count)))
+                    .unwrap_or(0) as i32
+            ),
+            cover: field("cover").map(|cover| php::to_string(&cover)),
+            cover_big: field("cover_big").map(|cover| php::to_string(&cover)),
+            user_id: options.user_id,
+            playlist_id: options.playlist_id,
+            series_id: Some(series.id),
+            category_id: Some(category_id),
+            import_batch_no: batch_no.to_string(),
+            metadata: Some(season_info.clone()),
+            updated_at: Some(stamp),
+            created_at: Some(stamp),
+        })
         .await?;
-        return Ok(Ok(id));
+        return Ok(Ok(created.id));
     };
 
-    let id: i64 = existing.get("id");
-    let original_name: Option<String> = existing.get("name");
-    let original_cover: Option<String> = existing.get("cover");
-    let original_cover_big: Option<String> = existing.get("cover_big");
-    let original_metadata = decode(existing.get("metadata"));
+    let id = existing.id;
+    let original_name = Some(existing.name.clone());
+    let original_cover = existing.cover.clone();
+    let original_cover_big = existing.cover_big.clone();
+    let original_metadata = decode(existing.metadata.clone());
     let filled = |value: &Option<String>| value.as_deref().is_some_and(|value| !value.trim().is_empty());
 
     // mergeSeasonMetadata()
@@ -809,39 +819,33 @@ async fn upsert_season(
             .map(|cover| php::to_string(&cover))
             .or(original_cover_big.clone())
     };
-    let source_season_id = field("id").map(|id| php::to_string(&id)).or_else(|| {
-        existing
-            .get::<Option<i64>, _>("source_season_id")
-            .map(|id| id.to_string())
-    });
+    let source_season_id = match field("id") {
+        Some(id) => match bigint(&id) {
+            Ok(id) => id,
+            Err(message) => return Ok(Err(message)),
+        },
+        None => existing.source_season_id,
+    };
     let episode_count = field("episode_count")
         .map(|count| php::int(&php::to_string(&count)))
-        .unwrap_or_else(|| {
-            existing
-                .get::<Option<i32>, _>("episode_count")
-                .map(i64::from)
-                .unwrap_or(0)
-        });
+        .unwrap_or_else(|| existing.episode_count.map(i64::from).unwrap_or(0));
 
-    // The new batch number always differs, so Eloquent always saves
-    sqlx::query(
-        "update \"seasons\" set \"new\" = false, \"name\" = $1, \"source_season_id\" = $2::bigint, \"category_id\" = $3, \
-         \"episode_count\" = $4, \"cover\" = $5, \"cover_big\" = $6, \"series_id\" = $7, \"import_batch_no\" = $8, \
-         \"metadata\" = $9::jsonb, \"updated_at\" = $10::timestamp where \"id\" = $11",
-    )
-    .bind(name)
-    .bind(source_season_id)
-    .bind(category_id)
-    .bind(episode_count as i32)
-    .bind(cover)
-    .bind(cover_big)
-    .bind(series.id)
-    .bind(batch_no)
-    .bind((!metadata.is_null()).then(|| metadata_json(&metadata)))
-    .bind(&stamp)
-    .bind(id)
-    .execute(pool)
-    .await?;
+    // `$playlistSeason->update($seasonUpdate)`: the new batch number always differs, so it saves
+    let mut season = existing;
+    season
+        .update()
+        .new(false)
+        .name(name.unwrap_or_default())
+        .source_season_id(source_season_id)
+        .category_id(Some(category_id))
+        .episode_count(Some(episode_count as i32))
+        .cover(cover)
+        .cover_big(cover_big)
+        .series_id(Some(series.id))
+        .import_batch_no(batch_no.to_string())
+        .metadata((!metadata.is_null()).then_some(metadata))
+        .updated_at(Some(stamp))
+        .await?;
     Ok(Ok(id))
 }
 

@@ -12,16 +12,17 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use futures_util::{StreamExt, stream};
-use laravel::db::sqlx::{self, PgPool, Row};
 use laravel::http::client;
+use laravel::model::update;
+use laravel::time::ToSpan;
 use laravel::time::tz::TimeZone;
-use laravel::time::{Timestamp, ToSpan};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::php;
+use crate::models::Channel;
 use crate::playlist_import::provider::{Provider, Throttle};
-use crate::playlist_import::xtream::{set_progress, wall_clock};
+use crate::playlist_import::xtream::set_progress;
+use crate::{php, php_time};
 
 /// The provider, as `XtreamService::init($playlist, retryLimit: 5)` resolves it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -234,7 +235,7 @@ impl Session {
     }
 }
 
-pub async fn fetch(pool: &PgPool, options: &Options, timezone: &TimeZone) -> Result<Outcome, sqlx::Error> {
+pub async fn fetch(options: &Options, timezone: &TimeZone) -> laravel::Result<Outcome> {
     let mut outcome = Outcome {
         total_chunks: options.chunks.len(),
         ..Outcome::default()
@@ -263,27 +264,32 @@ pub async fn fetch(pool: &PgPool, options: &Options, timezone: &TimeZone) -> Res
         async move {
             // A cancelled batch's remaining chunks return straight away
             if session.cancelled.load(Ordering::SeqCst) {
-                return Ok::<_, sqlx::Error>(());
+                return Ok::<_, laravel::Error>(());
             }
-            let rows = sqlx::query(
-                "select \"id\", \"is_vod\", \"is_custom\", \"last_metadata_fetch\" is not null as \"fetched\", \"source_id\"::text as \"source_id\", \
-                 \"year\", \"info\"::text as \"info\", \"movie_data\"::text as \"movie_data\" from \"channels\" \
-                 where \"channels\".\"playlist_id\" = $1 and \"channels\".\"playlist_id\" is not null and \"id\" = any($2) \
-                 and \"is_aio_failover_clone\" = false order by \"id\" asc",
-            )
-            .bind(options.playlist_id)
-            .bind(&ids)
-            .fetch_all(pool)
-            .await?;
+            // `$playlist->channels()->whereIn('id', $ids)->orderBy('id')->get()`
+            let rows = Channel::query()
+                .filter(
+                    Channel::playlist_id.eq(options.playlist_id)
+                        & Channel::playlist_id.is_not_null()
+                        & Channel::id.is_in(ids.iter().copied())
+                        & Channel::is_aio_failover_clone.eq(false),
+                )
+                .order_by(Channel::id.asc())
+                .get()
+                .await?;
             let count = ids.len();
             for (position, row) in rows.iter().enumerate() {
                 let result = session
                     .provider
-                    .throttled_task(|| fetch_channel(pool, session, row, timezone))
+                    .throttled_task(|| fetch_channel(session, row, timezone))
                     .await;
                 match result {
                     Err(RateLimited) => {
-                        tracing::warn!(playlist_id = options.playlist_id, chunk = index, "aborting VOD metadata: Xtream account is rate limited");
+                        tracing::warn!(
+                            playlist_id = options.playlist_id,
+                            chunk = index,
+                            "aborting VOD metadata: Xtream account is rate limited"
+                        );
                         session.rate_limited.store(true, Ordering::SeqCst);
                         session.cancelled.store(true, Ordering::SeqCst);
                         failed_chunks.fetch_add(1, Ordering::SeqCst);
@@ -295,17 +301,17 @@ pub async fn fetch(pool: &PgPool, options: &Options, timezone: &TimeZone) -> Res
                             failed.fetch_add(1, Ordering::SeqCst);
                         }
                         if let Some(date) = release_date {
-                            release_dates.lock().unwrap().insert(row.get::<i64, _>("id").to_string(), date);
+                            release_dates.lock().unwrap().insert(row.id.to_string(), date);
                         }
                     }
                 }
                 if position % 10 == 0 {
                     let progress = (index as f64 + position as f64 / count.max(1) as f64) / total_chunks as f64 * 100.0;
-                    let _ = set_progress(pool, options.playlist_id, "vod_progress", progress.min(99.0), timezone).await;
+                    let _ = set_progress(options.playlist_id, "vod_progress", progress.min(99.0), timezone).await;
                 }
             }
             let progress = (index as f64 + 1.0) / total_chunks as f64 * 100.0;
-            let _ = set_progress(pool, options.playlist_id, "vod_progress", progress.min(99.0), timezone).await;
+            let _ = set_progress(options.playlist_id, "vod_progress", progress.min(99.0), timezone).await;
             Ok(())
         }
     });
@@ -327,19 +333,18 @@ pub async fn fetch(pool: &PgPool, options: &Options, timezone: &TimeZone) -> Res
 /// `Channel::fetchMetadata($xtream, skipTmdb: true)`: whether it fetched, and the release date
 /// when the channel has no year yet.
 async fn fetch_channel(
-    pool: &PgPool,
     session: &Session,
-    row: &sqlx::postgres::PgRow,
+    channel: &Channel,
     timezone: &TimeZone,
 ) -> Result<(bool, Option<String>), RateLimited> {
-    if !row.get::<Option<bool>, _>("is_vod").unwrap_or(false) {
+    if !channel.is_vod.unwrap_or(false) {
         return Ok((false, None));
     }
-    if row.get::<Option<bool>, _>("is_custom").unwrap_or(false) || row.get::<bool, _>("fetched") {
+    if channel.is_custom.unwrap_or(false) || channel.last_metadata_fetch.is_some() {
         return Ok((true, None));
     }
-    let id: i64 = row.get("id");
-    let source_id: String = row.get::<Option<String>, _>("source_id").unwrap_or_default();
+    let id = channel.id;
+    let source_id = channel.source_id.clone().unwrap_or_default();
 
     let url = session.vod_info_url(&source_id);
     let movie_data = match session.call(&url, 60).await? {
@@ -391,10 +396,7 @@ async fn fetch_channel(
     {
         info.insert("release_date".into(), release_date_alt.clone().unwrap());
     }
-    let year = row
-        .get::<Option<String>, _>("year")
-        .map(|year| php::int(&year))
-        .unwrap_or(0);
+    let year = channel.year.as_deref().map(php::int).unwrap_or(0);
     let date_to_parse = if year == 0 && (truthy(&release_date) || truthy(&release_date_alt)) {
         release_date
             .clone()
@@ -423,22 +425,17 @@ async fn fetch_channel(
             return Ok((false, None));
         }
     };
-    let existing = decode_object(row.get("info"));
+    let existing = decode_object(channel.info.clone());
     let info = preserve_on_provider_refresh(existing, incoming);
     let movie_data_update = movie_data.get("movie_data").cloned().unwrap_or(Value::Null);
 
-    let info_json = info.map(|info| php::json_encode_ascii(&Value::Object(info)));
-    let movie_data_json = (!movie_data_update.is_null()).then(|| php::json_encode_ascii(&movie_data_update));
-    let now = wall_clock(Timestamp::now(), timezone);
-    let written = sqlx::query(
-        "update \"channels\" set \"info\" = $1::jsonb, \"movie_data\" = $2::jsonb, \"last_metadata_fetch\" = $3::timestamp, \
-         \"updated_at\" = $3::timestamp where \"id\" = $4",
-    )
-    .bind(info_json)
-    .bind(movie_data_json)
-    .bind(&now)
-    .bind(id)
-    .execute(pool)
+    let now = php_time::now(timezone);
+    let written = update!(Channel::query().filter(Channel::id.eq(id)) {
+        info: info.map(Value::Object),
+        movie_data: (!movie_data_update.is_null()).then_some(movie_data_update),
+        last_metadata_fetch: Some(now),
+        updated_at: Some(now),
+    })
     .await;
     if let Err(error) = written {
         tracing::error!(channel_id = id, %error, "Failed to fetch metadata for VOD");
@@ -447,11 +444,8 @@ async fn fetch_channel(
     Ok((true, date_to_parse))
 }
 
-fn decode_object(text: Option<String>) -> Map<String, Value> {
-    match text
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        .map(php::decoded_as_array)
-    {
+fn decode_object(value: Option<Value>) -> Map<String, Value> {
+    match value.map(php::decoded_as_array) {
         Some(Value::Object(map)) => map,
         Some(Value::Array(items)) => items
             .into_iter()

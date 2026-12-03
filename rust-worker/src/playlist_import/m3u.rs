@@ -214,16 +214,16 @@ pub async fn stage(options: &Options) -> Result<Outcome, M3uFailure> {
         Source::Missing => None,
     };
 
-    set_progress(&pool, options.playlist_id, "progress", 5.0, &timezone).await?;
+    set_progress(options.playlist_id, "progress", 5.0, &timezone).await?;
     let Some(file) = file else {
         return Err(M3uFailure::InvalidFile);
     };
-    set_progress(&pool, options.playlist_id, "progress", 10.0, &timezone).await?;
+    set_progress(options.playlist_id, "progress", 10.0, &timezone).await?;
 
     let (built, parse_errors) = tokio::task::block_in_place(|| parse_and_build(options, &file))?;
     let filter = group_filter(options);
 
-    set_progress(&pool, options.playlist_id, "progress", 15.0, &timezone).await?;
+    set_progress(options.playlist_id, "progress", 15.0, &timezone).await?;
     import_channels(options, &pool, &timezone, &filter, built, parse_errors).await
 }
 

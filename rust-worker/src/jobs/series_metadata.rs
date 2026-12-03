@@ -1,7 +1,6 @@
 use laravel::queue::{Queueable, job};
 use serde_json::{Value, json};
 
-use crate::playlist_import::sql;
 use crate::series_metadata::{self, Options};
 use crate::{php_queue, php_time};
 
@@ -23,8 +22,7 @@ impl FetchSeriesMetadata {
         let timezone = php_time::timezone(self.timezone.as_deref());
         let playlist_id = self.options.playlist_id;
         let result = async {
-            let pool = sql::pool().await.map_err(|error| error.to_string())?;
-            series_metadata::sync(&pool, &self.options, &timezone)
+            series_metadata::sync(&self.options, &timezone)
                 .await
                 .map_err(|error| error.to_string())
         }
