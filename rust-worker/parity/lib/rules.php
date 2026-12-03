@@ -109,6 +109,31 @@ if ($mode === 'setup') {
         ]);
     }
 
+    // Episodes for recent activity: each form of an episode's date, blanks, one after today
+    // (ignored) and one far in the future, so the goldens don't depend on the run's date
+    foreach (array_slice($series, 0, 120) as $index => $seriesId) {
+        if ($index % 3 === 2) {
+            continue;
+        }
+        $seasonId = DB::table('seasons')->insertGetId(['name' => 'Season 1', 'import_batch_no' => 'parity', 'user_id' => $playlist->user_id, 'playlist_id' => $id, 'series_id' => $seriesId, 'season_number' => 1]);
+        foreach ([1, 2] as $number) {
+            $date = sprintf('20%02d-%02d-%02d', ($index * 7 + $number) % 25, $index % 12 + 1, $number * 9);
+            [$info, $airDate] = match (($index + $number) % 6) {
+                0 => [['release_date' => $date], null],
+                1 => [['releasedate' => $date.' 20:00:00'], null],
+                2 => [['release_date' => ''], $date],
+                3 => [['release_date' => '2099-01-01'], null],
+                4 => [[], null],
+                default => [['release_date' => '', 'releasedate' => ''], null],
+            };
+            DB::table('episodes')->insert([
+                'title' => "Episode {$number}", 'import_batch_no' => 'parity', 'user_id' => $playlist->user_id, 'playlist_id' => $id,
+                'series_id' => $seriesId, 'season_id' => $seasonId, 'season' => 1, 'episode_num' => $number, 'enabled' => true,
+                'info' => json_encode($info), 'aio_air_date' => $airDate,
+            ]);
+        }
+    }
+
     $live = DB::table('channels')->where('playlist_id', $id)->where('is_vod', false)->orderBy('id')->pluck('id')->all();
     foreach ($live as $index => $channelId) {
         DB::table('channels')->where('id', $channelId)->update([
