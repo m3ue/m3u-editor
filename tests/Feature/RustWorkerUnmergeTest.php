@@ -25,7 +25,7 @@ it('hands queued unmerges to the Rust worker with their scope', function (object
     $worker = Mockery::mock(RustWorker::class)->makePartial();
     $worker->shouldReceive('isEnabled')->andReturnTrue();
     $worker->shouldReceive('push')->once()->withArgs(fn (string $name, array $data): bool => $name === 'unmerge'
-        && $data['options'] === ['user_id' => $this->user->id, ...$options]
+        && $data['options'] === array_merge(['kind' => $options['kind'], 'user_id' => $this->user->id], $options)
         && $data['context']['job'] === $job::class)
         ->andReturn('id');
     app()->instance(RustWorker::class, $worker);
