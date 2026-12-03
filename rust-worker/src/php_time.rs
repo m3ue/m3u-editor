@@ -29,6 +29,19 @@ pub fn now(timezone: &TimeZone) -> Timestamp {
     wall_clock(Timestamp::now(), timezone)
 }
 
+/// `now()->toIso8601String()`: `2026-12-02T19:36:07-07:00` in the editor's timezone.
+pub fn iso8601(timezone: &TimeZone) -> String {
+    Timestamp::now()
+        .to_zoned_datetime(timezone.clone())
+        .strftime("%Y-%m-%dT%H:%M:%S%:z")
+        .to_string()
+}
+
+/// `(int) date('Y')` in the worker's timezone (`APP_TIMEZONE`/`TZ`).
+pub fn current_year() -> i64 {
+    i64::from(Timestamp::now().to_zoned_datetime(timezone(None)).year())
+}
+
 /// The instant whose UTC reading equals `at`'s wall-clock time in `zone`.
 fn wall_clock(at: Timestamp, zone: &TimeZone) -> Timestamp {
     at.to_zoned_datetime(zone.clone())

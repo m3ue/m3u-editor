@@ -1,4 +1,5 @@
 mod dynamic_groups;
+mod fetch_tmdb_ids;
 mod fetch_vod_metadata;
 mod generate_epg_cache;
 mod import_epg_channels;

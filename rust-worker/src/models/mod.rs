@@ -1,9 +1,21 @@
+mod category;
 mod channel;
+mod dvr_recording;
 mod epg;
 mod epg_channel;
 mod epg_programme;
+mod episode;
+mod group;
+mod season;
+mod series;
 
+pub use category::Category;
 pub use channel::Channel;
+pub use dvr_recording::DvrRecording;
 pub use epg::Epg;
 pub use epg_channel::EpgChannel;
 pub use epg_programme::EpgProgramme;
+pub use episode::Episode;
+pub use group::Group;
+pub use season::Season;
+pub use series::Series;

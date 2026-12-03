@@ -11,6 +11,7 @@ use App\Models\Playlist;
 use App\Models\Series;
 use App\Models\User;
 use App\Services\GenreGroupReclassifyService;
+use App\Services\RustWorker;
 use App\Services\SyncPipelineService;
 use App\Services\TmdbService;
 use App\Settings\GeneralSettings;
@@ -155,6 +156,10 @@ class FetchTmdbIds implements ShouldQueue
             return;
         }
 
+        if ($this->handOffToRustWorker($tmdb)) {
+            return;
+        }
+
         if (! $this->isChunkJob && $this->shouldRunAsBatchedChunks()) {
             $this->dispatchBatchedChunks();
 
@@ -201,6 +206,92 @@ class FetchTmdbIds implements ShouldQueue
     /**
      * Determine whether this run should be split into multiple chunk jobs.
      */
+    /**
+     * A sync pipeline phase's lookup runs on the Rust worker when it's enabled: it covers one
+     * playlist's VOD channels or series, and TmdbIdsFetched finishes the phase as this job
+     * (or its batch) would.
+     */
+    protected function handOffToRustWorker(TmdbService $tmdb): bool
+    {
+        $rustWorker = app(RustWorker::class);
+        $isVod = $this->vodPlaylistId !== null && $this->seriesPlaylistId === null;
+        $isSeries = $this->seriesPlaylistId !== null && $this->vodPlaylistId === null;
+        if ($this->isChunkJob || ! $this->syncRunId || ! $this->completionPhase || ! ($isVod || $isSeries) || ! $rustWorker->isEnabled()) {
+            return false;
+        }
+
+        $count = ($isVod ? $this->buildVodQuery() : $this->buildSeriesQuery())?->count() ?? 0;
+        if ($count === 0) {
+            return false;
+        }
+
+        $batched = $this->shouldRunAsBatchedChunks();
+        $rustWorker->fetchTmdbIds([
+            'kind' => $isVod ? 'vod' : 'series',
+            'playlist_id' => $isVod ? $this->vodPlaylistId : $this->seriesPlaylistId,
+            'user_id' => $this->user?->id,
+            'lookup_scope' => $this->lookupScope,
+            'overwrite_existing' => $this->overwriteExisting,
+            'backfill_enrichment' => $this->backfillEnrichment,
+            'auto_create_groups' => $this->autoCreateGroups,
+            'name_filter_enabled' => (bool) ($isVod
+                ? ($this->settings->vod_stream_file_sync_name_filter_enabled ?? false)
+                : ($this->settings->stream_file_sync_name_filter_enabled ?? false)),
+            'name_filter_patterns' => array_values((array) ($isVod
+                ? ($this->settings->vod_stream_file_sync_name_filter_patterns ?? [])
+                : ($this->settings->stream_file_sync_name_filter_patterns ?? []))),
+            'tmdb' => $tmdb->rustConfig(),
+            'confidence_threshold' => (int) ($this->settings->tmdb_confidence_threshold ?? 70),
+        ], [
+            'sync_run_id' => $this->syncRunId,
+            'completion_phase' => $this->completionPhase->value,
+            'batched' => $batched,
+            'send_completion_notification' => $this->sendCompletionNotification,
+            'user_id' => $this->user?->id,
+        ]);
+
+        if ($batched) {
+            $chunks = $isVod ? (int) ceil($count / $this->batchChunkSize) : (int) ceil($count / $this->seriesChunkSize());
+            $this->notifyUser(
+                'TMDB Metadata Fetch Started',
+                "Large lookup split into {$chunks} jobs and queued for processing. You will receive a notification when the batch is complete.",
+                'info'
+            );
+        }
+
+        return true;
+    }
+
+    /**
+     * The completion notification the batch's finally() (or a single job) sends.
+     *
+     * @param  array{found: int, not_found: int, skipped: int, errors: int}  $stats
+     */
+    public static function notifyBatchCompleted(?User $user, array $stats, int $failedChunks = 0): void
+    {
+        if ($user === null) {
+            return;
+        }
+
+        $total = $stats['found'] + $stats['not_found'] + $stats['skipped'] + $stats['errors'];
+        $body = sprintf(
+            'Found: %d | Not found: %d | Skipped (already had IDs): %d | Errors: %d',
+            $stats['found'],
+            $stats['not_found'],
+            $stats['skipped'],
+            $stats['errors']
+        );
+        if ($failedChunks > 0) {
+            $body .= " | Failed chunks: {$failedChunks}";
+        }
+
+        $notification = Notification::make()
+            ->title("TMDB Metadata Fetch Complete ({$total} processed)")
+            ->body($body);
+        $failedChunks > 0 || $stats['errors'] > 0 ? $notification->warning() : $notification->success();
+        $notification->broadcast($user)->sendToDatabase($user);
+    }
+
     protected function shouldRunAsBatchedChunks(): bool
     {
         $vodCount = $this->buildVodQuery()?->count() ?? 0;
@@ -1729,7 +1820,7 @@ class FetchTmdbIds implements ShouldQueue
      * @param  array<int>  $vodPlaylistIds
      * @param  array<int>  $seriesPlaylistIds
      */
-    protected static function reclassifyGroupsForPlaylistIds(array $vodPlaylistIds, array $seriesPlaylistIds): void
+    public static function reclassifyGroupsForPlaylistIds(array $vodPlaylistIds, array $seriesPlaylistIds): void
     {
         foreach (Playlist::query()->whereIn('id', $vodPlaylistIds)->where('reclassify_vod_groups_to_tmdb_genres', true)->get() as $playlist) {
             try {

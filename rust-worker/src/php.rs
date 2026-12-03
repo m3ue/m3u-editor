@@ -128,6 +128,12 @@ pub fn decoded_as_array(value: serde_json::Value) -> serde_json::Value {
                 )
             }
         }
+        // PHP holds a float, which json_encode() (without JSON_PRESERVE_ZERO_FRACTION)
+        // writes without its zero fraction: 8.0 is stored as 8
+        Value::Number(number) if !number.is_i64() && !number.is_u64() => match number.as_f64() {
+            Some(float) if float.is_finite() && float.fract() == 0.0 && float.abs() < 1e15 => Value::from(float as i64),
+            _ => Value::Number(number),
+        },
         value => value,
     }
 }
@@ -424,6 +430,14 @@ mod tests {
         assert_eq!(
             json_encode_ascii(&value),
             "{\"a\\/b\":\"caf\\u00e9 \\ud83d\\ude00\",\"n\":[1,\"x\\ty\"]}"
+        );
+    }
+
+    #[test]
+    fn decoded_floats_lose_their_zero_fraction() {
+        assert_eq!(
+            decoded_as_array(serde_json::json!({"a": 8.0, "b": 7.5})).to_string(),
+            "{\"a\":8,\"b\":7.5}"
         );
     }
 

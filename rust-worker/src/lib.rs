@@ -20,6 +20,8 @@ pub mod stream_probe;
 pub mod strm_sync;
 pub mod sync_reset;
 pub mod tmdb;
+pub mod tmdb_ids;
+pub mod tmdb_match;
 pub mod vod_metadata;
 pub mod xmltv;
 

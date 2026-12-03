@@ -1,21 +1,37 @@
 use laravel::model::model;
 use laravel::time::Timestamp;
+use serde_json::Value;
 
 /// The editor's `channels` table, limited to the columns the worker reads or writes. Like the
 /// editor's `Channel` model, queries should exclude AIOStreams failover clones
-/// (`ExcludeAioFailoverClonesScope`): filter `is_aio_failover_clone` false.
+/// (`ExcludeAioFailoverClonesScope`): filter `is_aio_failover_clone` false. Timestamps hold the
+/// editor's wall clock: write them with `php_time::now()`.
 #[model]
 pub struct Channel {
     pub id: i64,
     pub playlist_id: Option<i64>,
     pub user_id: Option<i64>,
+    pub group_id: Option<i64>,
+    pub group: Option<String>,
+    pub group_internal: Option<String>,
     pub title: Option<String>,
     pub title_custom: Option<String>,
     pub name: Option<String>,
     pub name_custom: Option<String>,
+    pub logo: Option<String>,
+    pub logo_internal: Option<String>,
     pub enabled: Option<bool>,
+    pub new: Option<bool>,
     pub is_vod: Option<bool>,
     pub is_custom: Option<bool>,
     pub is_aio_failover_clone: bool,
+    /// Text in the table; the editor casts it to an integer.
+    pub year: Option<String>,
+    pub tmdb_id: Option<String>,
+    pub imdb_id: Option<String>,
+    pub info: Option<Value>,
+    pub movie_data: Option<Value>,
+    pub dvr_recording_id: Option<i64>,
+    pub last_metadata_fetch: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,
 }

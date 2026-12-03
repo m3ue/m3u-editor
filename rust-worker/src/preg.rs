@@ -87,6 +87,15 @@ impl Pattern {
         self.0.is_match(subject.as_bytes()).unwrap_or(false)
     }
 
+    /// `preg_match($pattern, $subject, $matches)` then `$matches[1]`: the first group of the
+    /// first match, when it took part.
+    pub fn first_group(&self, subject: &str) -> Option<String> {
+        let captures = self.0.captures(subject.as_bytes()).ok()??;
+        captures
+            .get(1)
+            .map(|group| String::from_utf8_lossy(group.as_bytes()).into_owned())
+    }
+
     /// `preg_match($pattern, $subject, $matches)`: the named groups that took part in the
     /// first match, or `None` when it doesn't match.
     pub fn captures(&self, subject: &str) -> Option<std::collections::HashMap<String, String>> {

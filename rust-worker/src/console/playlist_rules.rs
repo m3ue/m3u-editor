@@ -158,3 +158,17 @@ pub async fn fetch_series_metadata(options: PathBuf, console: &mut Console) -> l
     console.success(json!(outcome).to_string());
     Ok(())
 }
+
+/// Look up TMDB ids for a playlist's VOD channels or series now, without queueing or
+/// callbacks (for local testing). The file holds the options `FetchTmdbIds` sends.
+#[command("playlist:fetch-tmdb-ids")]
+pub async fn fetch_tmdb_ids(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
+    let options: crate::tmdb_ids::Options = serde_json::from_slice(&std::fs::read(options)?)?;
+    let timezone = php_time::timezone(None);
+    let mut lookup = crate::tmdb_ids::Lookup::new(&options, &timezone);
+    match lookup.run().await {
+        Ok(()) => console.success(json!(lookup.counts).to_string()),
+        Err(message) => console.error(message),
+    }
+    Ok(())
+}

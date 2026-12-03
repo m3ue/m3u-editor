@@ -406,6 +406,22 @@ class RustWorker
     }
 
     /**
+     * Look up TMDB ids for a playlist's VOD channels or series for its VOD/Series TMDB phase,
+     * in place of FetchTmdbIds' lookup (`playlist.fetch-tmdb-ids`).
+     *
+     * @param  array<string, mixed>  $options
+     * @param  array<string, mixed>  $context
+     */
+    public function fetchTmdbIds(array $options, array $context): string
+    {
+        return $this->push('playlist.fetch-tmdb-ids', [
+            'options' => $options,
+            'timezone' => date_default_timezone_get(),
+            'context' => $context,
+        ]);
+    }
+
+    /**
      * The General Settings' provider request throttling, for the worker's provider requests.
      *
      * @return array{enabled: bool, delay_ms: int, max_concurrent: int}
