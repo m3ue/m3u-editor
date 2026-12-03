@@ -9,12 +9,16 @@
 use std::time::Instant;
 
 use laravel::db::sqlx::{self, PgPool, Row};
+use laravel::model::update;
+use laravel::stream::TryStreamExt;
 use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::models::Channel;
 use crate::php;
+use crate::php_time;
 use crate::playlist_import::sql;
 use crate::playlist_import::xtream::wall_clock;
 use crate::preg::Pattern;
@@ -437,28 +441,21 @@ pub async fn channel_enable_rules(
     }
 
     if !compiled.is_empty() {
-        let pool = sql::pool().await.map_err(|error| error.to_string())?;
-        let mut last_id = 0_i64;
-        loop {
-            let rows = sqlx::query(
-                "select \"id\", \"title\", \"title_custom\", \"name\", \"name_custom\", \"enabled\", \"is_vod\" from \"channels\" \
-                 where \"playlist_id\" = $1 and \"is_custom\" = false and \"id\" > $2 order by \"id\" asc limit 1000",
+        // `chunkById(1000)` over the playlist's non-custom channels
+        let mut pages = Channel::query()
+            .filter(
+                Channel::playlist_id.eq(playlist_id)
+                    & Channel::is_custom.eq(false)
+                    & Channel::is_aio_failover_clone.eq(false),
             )
-            .bind(playlist_id)
-            .bind(last_id)
-            .fetch_all(&pool)
-            .await
-            .map_err(|error| error.to_string())?;
-            let Some(last) = rows.last() else { break };
-            last_id = last.get("id");
-            let fetched = rows.len() as i64;
-
+            .chunk_by_id(1000);
+        while let Some(channels) = pages.try_next().await.map_err(|error| error.to_string())? {
             let mut to_enable = Vec::new();
             let mut to_disable = Vec::new();
-            for row in rows {
-                let is_vod = row.get::<Option<bool>, _>("is_vod").unwrap_or(false);
-                let title: Option<String> = row.get::<Option<String>, _>("title_custom").or(row.get("title"));
-                let name: Option<String> = row.get::<Option<String>, _>("name_custom").or(row.get("name"));
+            for channel in channels {
+                let is_vod = channel.is_vod.unwrap_or(false);
+                let title = channel.title_custom.clone().or(channel.title.clone());
+                let name = channel.name_custom.clone().or(channel.name.clone());
                 let mut target_state = None;
                 for rule in compiled.iter().filter(|rule| rule.is_vod == is_vod) {
                     let value = if rule.by_name { &name } else { &title };
@@ -466,10 +463,10 @@ pub async fn channel_enable_rules(
                         target_state = Some(rule.enable);
                     }
                 }
-                let enabled = row.get::<Option<bool>, _>("enabled").unwrap_or(false);
+                let enabled = channel.enabled.unwrap_or(false);
                 match target_state {
-                    Some(true) if !enabled => to_enable.push(row.get::<i64, _>("id")),
-                    Some(false) if enabled => to_disable.push(row.get::<i64, _>("id")),
+                    Some(true) if !enabled => to_enable.push(channel.id),
+                    Some(false) if enabled => to_disable.push(channel.id),
                     _ => {}
                 }
             }
@@ -478,22 +475,15 @@ pub async fn channel_enable_rules(
                 if ids.is_empty() {
                     continue;
                 }
-                sqlx::query(
-                    "update \"channels\" set \"enabled\" = $1, \"updated_at\" = $2::timestamp where \"id\" = any($3)",
-                )
-                .bind(state)
-                .bind(now(timezone))
-                .bind(ids)
-                .execute(&pool)
+                update!(Channel::query().filter(Channel::id.is_in(ids.iter().copied())) {
+                    enabled: Some(state),
+                    updated_at: Some(php_time::now(timezone)),
+                })
                 .await
                 .map_err(|error| error.to_string())?;
             }
             counts.enabled += to_enable.len() as u64;
             counts.disabled += to_disable.len() as u64;
-
-            if fetched < 1000 {
-                break;
-            }
         }
     }
 
