@@ -14,6 +14,7 @@ use App\Jobs\SyncPlexDvrJob;
 use App\Models\Playlist;
 use App\Models\SyncRun;
 use App\Models\User;
+use App\Services\RustWorker;
 use App\Services\SyncPipelineService;
 use Illuminate\Contracts\Queue\Job;
 
@@ -23,12 +24,13 @@ use Illuminate\Contracts\Queue\Job;
  * (`playlist.channel-enable-rules`), channel merges (`playlist.channel-merge`), the series
  * merge (`playlist.series-merge`) or one Custom Playlist Sync rule
  * (`playlist.custom-playlist-sync`) for a sync pipeline phase. Sends the
- * PHP jobs' notifications and completes the phase (or hands over the next rule).
+ * PHP jobs' notifications and completes the phase (or hands over the next rule). A run queued
+ * outside the pipeline (no sync run) resumes the chain its PHP job was part of instead.
  */
 class PlaylistRulesRun
 {
     /**
-     * @param  array{playlist_id: int, kind: string, result: array<string, mixed>, context: array{sync_run_id: int, rule?: array<string, mixed>, pending?: array<int, array<string, mixed>>}}  $data
+     * @param  array{playlist_id: int, kind: string, result: array<string, mixed>, context: array{sync_run_id: ?int, user_id?: int, chain?: ?string, rule?: array<string, mixed>, pending?: array<int, array<string, mixed>>}}  $data
      */
     public function handle(Job $job, array $data): void
     {
@@ -40,6 +42,13 @@ class PlaylistRulesRun
         if ($data['kind'] === 'custom_playlist_sync') {
             AutoSyncGroupsToCustomPlaylist::fromArguments($data['context']['rule'])
                 ->completeFromRust(array_map('intval', $result['active_group_ids']));
+
+            if ($runId === null) {
+                app(RustWorker::class)->resumeChain($data['context']['chain'] ?? null);
+                $job->delete();
+
+                return;
+            }
 
             $pipeline->syncNextCustomPlaylistRule($runId, array_map(
                 fn (array $arguments): AutoSyncGroupsToCustomPlaylist => AutoSyncGroupsToCustomPlaylist::fromArguments($arguments),
@@ -58,9 +67,9 @@ class PlaylistRulesRun
                 RunPlaylistSortAlpha::notifyCompleted($playlist, $result['sort_alpha'], (float) $result['sort_alpha']['completed_in']);
             }
 
-            $jobs = [new CompleteSyncPhase($runId, SyncRunPhase::FindReplace)];
+            $phase = SyncRunPhase::FindReplace;
         } elseif ($data['kind'] === 'channel_merge') {
-            $user = $playlist !== null ? User::find($playlist->user_id) : null;
+            $user = User::find($data['context']['user_id'] ?? $playlist?->user_id);
             $enabledChanged = false;
             foreach ($result['merges'] as $merge) {
                 if ($user !== null) {
@@ -73,9 +82,9 @@ class PlaylistRulesRun
                 SyncPlexDvrJob::dispatchIfConfigured(trigger: 'channel_observer');
             }
 
-            $jobs = [new CompleteSyncPhase($runId, SyncRunPhase::ChannelMerge)];
+            $phase = SyncRunPhase::ChannelMerge;
         } elseif ($data['kind'] === 'series_merge') {
-            $user = $playlist !== null ? User::find($playlist->user_id) : null;
+            $user = User::find($data['context']['user_id'] ?? $playlist?->user_id);
             if ($user !== null) {
                 MergeEpisodes::notifyCompleted(
                     $user,
@@ -85,7 +94,7 @@ class PlaylistRulesRun
                 );
             }
 
-            $jobs = [new CompleteSyncPhase($runId, SyncRunPhase::SeriesMerge)];
+            $phase = SyncRunPhase::SeriesMerge;
         } else {
             if ($playlist !== null && $result['ran']) {
                 if ($result['enabled'] > 0 || $result['disabled'] > 0) {
@@ -100,10 +109,14 @@ class PlaylistRulesRun
                 );
             }
 
-            $jobs = [new CompleteSyncPhase($runId, SyncRunPhase::ChannelEnableRules)];
+            $phase = SyncRunPhase::ChannelEnableRules;
         }
 
-        $pipeline->continuePhase($jobs, SyncRun::find($runId));
+        if ($runId === null) {
+            app(RustWorker::class)->resumeChain($data['context']['chain'] ?? null);
+        } else {
+            $pipeline->continuePhase([new CompleteSyncPhase($runId, $phase)], SyncRun::find($runId));
+        }
         $job->delete();
     }
 }

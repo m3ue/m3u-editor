@@ -4,9 +4,11 @@ namespace App\Jobs;
 
 use App\Models\Episode;
 use App\Models\EpisodeFailover;
+use App\Models\Playlist;
 use App\Models\Series;
 use App\Models\SeriesFailover;
 use App\Models\User;
+use App\Services\RustWorker;
 use App\Services\SeriesFailoverLinker;
 use Filament\Notifications\Notification;
 use Illuminate\Bus\Queueable;
@@ -70,6 +72,20 @@ class MergeEpisodes implements ShouldQueue
      */
     public function handle(): void
     {
+        // Queued outside the sync pipeline (a manual merge, or the post-sync chain): the Rust
+        // worker merges and its PlaylistRulesRun notifies and resumes this job's chain
+        $rustWorker = app(RustWorker::class);
+        $playlist = Playlist::find($this->playlistId);
+        if ($playlist !== null && $rustWorker->canHandOff($this)) {
+            $rustWorker->mergeSeries($playlist, $this, [
+                'sync_run_id' => null,
+                'user_id' => $this->user->id,
+                'chain' => $rustWorker->takeChain($this),
+            ]);
+
+            return;
+        }
+
         $this->mergePlaylistIds = $this->resolveMergePlaylistIds();
         $this->playlistPriority = array_flip($this->mergePlaylistIds);
 

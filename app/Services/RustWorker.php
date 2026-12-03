@@ -14,9 +14,12 @@ use App\Models\Epg;
 use App\Models\Playlist;
 use App\Settings\GeneralSettings;
 use Carbon\CarbonInterface;
+use Illuminate\Queue\Jobs\SyncJob;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Str;
+use Throwable;
 
 /**
  * Hands jobs to the opt-in Laravel for Rust worker (rust-worker/).
@@ -215,17 +218,18 @@ class RustWorker
     /**
      * Queue the Rust run of the playlist's saved find & replace and sort rules, in place of
      * RunPlaylistFindReplaceRules and RunPlaylistSortAlpha. App\Jobs\RustWorker\PlaylistRulesRun
-     * gets $context back.
+     * gets $context back. $findReplace or $sortAlpha leaves the other part out (a queued
+     * RunPlaylistFindReplaceRules or RunPlaylistSortAlpha alone).
      *
-     * @param  array{sync_run_id: int}  $context
+     * @param  array{sync_run_id: ?int, chain?: ?string}  $context
      */
-    public function runFindReplaceRules(Playlist $playlist, array $context): string
+    public function runFindReplaceRules(Playlist $playlist, array $context, bool $findReplace = true, bool $sortAlpha = true): string
     {
         return $this->push('playlist.find-replace-rules', [
             'playlist_id' => $playlist->id,
             'user_id' => $playlist->user_id,
-            'rules' => array_values($playlist->find_replace_rules ?? []),
-            'sort_rules' => array_values($playlist->sort_alpha_config ?? []),
+            'rules' => $findReplace ? array_values($playlist->find_replace_rules ?? []) : [],
+            'sort_rules' => $sortAlpha ? array_values($playlist->sort_alpha_config ?? []) : [],
             'timezone' => date_default_timezone_get(),
             'context' => $context,
         ]);
@@ -235,7 +239,7 @@ class RustWorker
      * Queue the Rust run of the playlist's channel enable/disable rules, in place of
      * RunPlaylistChannelEnableDisableRules. App\Jobs\RustWorker\PlaylistRulesRun gets $context back.
      *
-     * @param  array{sync_run_id: int}  $context
+     * @param  array{sync_run_id: ?int, chain?: ?string}  $context
      */
     public function runChannelEnableRules(Playlist $playlist, array $context): string
     {
@@ -252,7 +256,7 @@ class RustWorker
      * App\Jobs\RustWorker\PlaylistRulesRun gets $context back.
      *
      * @param  list<MergeChannels>  $merges
-     * @param  array{sync_run_id: int}  $context
+     * @param  array{sync_run_id: ?int, chain?: ?string}  $context
      */
     public function mergeChannels(Playlist $playlist, array $merges, array $context): string
     {
@@ -268,7 +272,7 @@ class RustWorker
      * Queue the Rust run of a sync's series merge, in place of its MergeEpisodes job.
      * App\Jobs\RustWorker\PlaylistRulesRun gets $context back.
      *
-     * @param  array{sync_run_id: int}  $context
+     * @param  array{sync_run_id: ?int, chain?: ?string}  $context
      */
     public function mergeSeries(Playlist $playlist, MergeEpisodes $merge, array $context): string
     {
@@ -285,7 +289,7 @@ class RustWorker
      * MatchMediaServerSources (`playlist.media-source-match`).
      * App\Jobs\RustWorker\MediaSourcesMatched gets $context back.
      *
-     * @param  array{sync_run_id: int}  $context
+     * @param  array{sync_run_id: ?int, chain?: ?string}  $context
      */
     public function matchMediaSources(Playlist $playlist, array $context): string
     {
@@ -468,6 +472,102 @@ class RustWorker
             'delay_ms' => (int) ($settings->provider_request_delay_ms ?? 0),
             'max_concurrent' => (int) ($settings->provider_max_concurrent_requests ?? 2),
         ];
+    }
+
+    /**
+     * Whether a queued job may hand its work to the Rust worker: the worker is enabled and the
+     * job runs on a queue worker (not inline through `->handle()` or on the sync queue, whose
+     * callers expect the work done on return) outside a batch (which would count it finished).
+     */
+    public function canHandOff(object $job): bool
+    {
+        if (! $this->isEnabled()) {
+            return false;
+        }
+
+        $queueJob = property_exists($job, 'job') ? $job->job : null;
+        if ($queueJob === null || $queueJob instanceof SyncJob) {
+            return false;
+        }
+
+        return ! (property_exists($job, 'batchId') && $job->batchId !== null);
+    }
+
+    /**
+     * Detach the rest of a job's chain (the jobs after it, and the chain's catch callbacks) so
+     * the Rust worker's callback resumes it once the work is done (see resumeChain()). Null when
+     * the job isn't part of a chain.
+     */
+    public function takeChain(object $job): ?string
+    {
+        $chained = $job->chained ?? [];
+        $catch = $job->chainCatchCallbacks ?? [];
+        if ($chained === [] && $catch === []) {
+            return null;
+        }
+
+        $chain = base64_encode(serialize([
+            'chained' => $chained,
+            'connection' => $job->chainConnection ?? null,
+            'queue' => $job->chainQueue ?? null,
+            'catch' => $catch,
+        ]));
+
+        // The queue worker dispatches the next job when handle() returns: leave that to the callback
+        $job->chained = [];
+        $job->chainCatchCallbacks = [];
+
+        return $chain;
+    }
+
+    /**
+     * Dispatch the next job of a chain the Rust worker's run took over, as Queueable's
+     * dispatchNextJobInChain() would have.
+     */
+    public function resumeChain(?string $chain): void
+    {
+        $state = $this->chainState($chain);
+        if ($state === null || $state['chained'] === []) {
+            return;
+        }
+
+        $remaining = $state['chained'];
+        $next = unserialize(array_shift($remaining));
+        $next->chained = $remaining;
+        $next->onConnection($next->connection ?: $state['connection']);
+        $next->onQueue($next->queue ?: $state['queue']);
+        $next->chainConnection = $state['connection'];
+        $next->chainQueue = $state['queue'];
+        $next->chainCatchCallbacks = $state['catch'];
+
+        dispatch($next);
+    }
+
+    /**
+     * Run the catch callbacks of a chain the Rust worker's run took over, as a failed job's
+     * invokeChainCatchCallbacks() would have.
+     */
+    public function failChain(?string $chain, Throwable $exception): void
+    {
+        $state = $this->chainState($chain);
+        if ($state === null) {
+            return;
+        }
+
+        (new Collection($state['catch']))->each(fn (callable $callback) => $callback($exception));
+    }
+
+    /**
+     * @return array{chained: array<int, string>, connection: ?string, queue: ?string, catch: array<int, callable>}|null
+     */
+    private function chainState(?string $chain): ?array
+    {
+        if ($chain === null || $chain === '') {
+            return null;
+        }
+
+        // Serialized by takeChain() and carried through the worker's own queue, like any job payload
+        return unserialize(base64_decode($chain));
     }
 
     /**

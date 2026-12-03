@@ -4,6 +4,7 @@ namespace App\Jobs;
 
 use App\Models\Playlist;
 use App\Models\User;
+use App\Services\RustWorker;
 use Filament\Notifications\Notification;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
@@ -35,6 +36,15 @@ class RunPlaylistFindReplaceRules implements ShouldQueue
             ->filter(fn (array $rule): bool => $rule['enabled'] ?? false);
 
         if ($rules->isEmpty()) {
+            return;
+        }
+
+        // Queued on its own (outside the sync pipeline): the Rust worker runs the rules and its
+        // PlaylistRulesRun sends the summary and resumes this job's chain
+        $rustWorker = app(RustWorker::class);
+        if ($rustWorker->canHandOff($this)) {
+            $rustWorker->runFindReplaceRules($this->playlist, ['sync_run_id' => null, 'chain' => $rustWorker->takeChain($this)], true, false);
+
             return;
         }
 

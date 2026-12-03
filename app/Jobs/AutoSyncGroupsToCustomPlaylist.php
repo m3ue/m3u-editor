@@ -10,6 +10,7 @@ use App\Models\Playlist;
 use App\Models\User;
 use App\Rules\ValidRegexPattern;
 use App\Services\PlaylistService;
+use App\Services\RustWorker;
 use Filament\Notifications\Notification;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
@@ -54,6 +55,20 @@ class AutoSyncGroupsToCustomPlaylist implements ShouldQueue
      */
     public function handle(): void
     {
+        // Queued on its own (outside the sync pipeline): the Rust worker syncs the rule and its
+        // PlaylistRulesRun finishes it and resumes this job's chain
+        $rustWorker = app(RustWorker::class);
+        if ($rustWorker->canHandOff($this)) {
+            $rustWorker->syncCustomPlaylist($this->playlistId, $this->rustOptions(), [
+                'sync_run_id' => null,
+                'rule' => $this->arguments(),
+                'pending' => [],
+                'chain' => $rustWorker->takeChain($this),
+            ]);
+
+            return;
+        }
+
         $playlist = CustomPlaylist::findOrFail($this->customPlaylistId);
         $user = User::findOrFail($this->userId);
 

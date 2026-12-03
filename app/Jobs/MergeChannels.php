@@ -8,6 +8,7 @@ use App\Models\Group;
 use App\Models\Playlist;
 use App\Models\User;
 use App\Services\ChannelMergeKeyService;
+use App\Services\RustWorker;
 use Filament\Notifications\Notification;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -106,6 +107,20 @@ class MergeChannels implements ShouldQueue
      */
     public function handle(): void
     {
+        // Queued outside the sync pipeline (a manual merge, or the post-sync chain): the Rust
+        // worker merges and its PlaylistRulesRun notifies and resumes this job's chain
+        $rustWorker = app(RustWorker::class);
+        $playlist = Playlist::find($this->playlistId);
+        if ($playlist !== null && $rustWorker->canHandOff($this)) {
+            $rustWorker->mergeChannels($playlist, [$this], [
+                'sync_run_id' => null,
+                'user_id' => $this->user->id,
+                'chain' => $rustWorker->takeChain($this),
+            ]);
+
+            return;
+        }
+
         $processed = 0;
         $deactivatedCount = 0;
 
