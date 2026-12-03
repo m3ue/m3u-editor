@@ -10,6 +10,7 @@ use App\Enums\SyncRunPhase;
 use App\Enums\SyncRunStatus;
 use App\Jobs\FireStreamFilesSyncedEvent;
 use App\Jobs\RustWorker\StrmFilesSynced;
+use App\Jobs\SyncSeriesStrmFiles;
 use App\Jobs\SyncVodStrmFiles;
 use App\Models\Playlist;
 use App\Models\SyncRun;
@@ -31,18 +32,18 @@ beforeEach(function () {
     $this->run = SyncRun::factory()->create([
         'playlist_id' => $this->playlist->id,
         'status' => SyncRunStatus::Running->value,
-        'phases' => [SyncRunPhase::VodStrm->value, SyncRunPhase::VodStrmPostProbe->value, SyncRunPhase::SyncCompleted->value],
+        'phases' => [SyncRunPhase::VodStrm->value, SyncRunPhase::VodStrmPostProbe->value, SyncRunPhase::SeriesStrm->value, SyncRunPhase::SyncCompleted->value],
         'phase_statuses' => [],
         'context' => ['playlist_id' => $this->playlist->id],
         'finished_at' => null,
     ]);
-    $this->callback = function (string $stage, array $result, SyncRunPhase $phase, bool $notify = true): void {
+    $this->callback = function (string $stage, array $result, SyncRunPhase $phase, bool $notify = true, string $kind = 'vod'): void {
         $job = Mockery::mock(QueueJob::class);
         $job->shouldReceive('delete')->once();
 
         (new StrmFilesSynced)->handle($job, [
             'playlist_id' => $this->playlist->id,
-            'kind' => 'vod',
+            'kind' => $kind,
             'stage' => $stage,
             'result' => $result,
             'context' => ['sync_run_id' => $this->run->id, 'completion_phase' => $phase->value, 'notify' => $notify],
@@ -100,4 +101,34 @@ it('completes the phase when the Rust sync failed', function () {
     ($this->callback)('failed', ['message' => 'permission denied'], SyncRunPhase::VodStrmPostProbe, false);
 
     Notification::assertNothingSent();
+});
+
+it('hands the Series STRM phase to the Rust worker with the series proxy URL prefix', function () {
+    $this->mock(RustWorker::class, function ($mock) {
+        $mock->shouldReceive('isEnabled')->andReturnTrue();
+        $mock->shouldReceive('syncSeriesStrmFiles')->once()->withArgs(function (SyncSeriesStrmFiles $sync, array $context): bool {
+            $options = $sync->rustOptions(app(GeneralSettings::class));
+
+            return $context === ['sync_run_id' => $this->run->id, 'completion_phase' => SyncRunPhase::SeriesStrm->value, 'notify' => true]
+                && str_ends_with((string) $options['proxy_url_prefix'], "/series/{$this->user->name}/{$this->playlist->getInternalAuthPassword()}/")
+                && $options['legacy_settings']['tmdb_id_apply_to'] === 'episodes';
+        });
+    });
+
+    app(SyncPipelineService::class)->dispatchPhase($this->run, SyncRunPhase::SeriesStrm);
+
+    Bus::assertNotDispatched(SyncSeriesStrmFiles::class);
+});
+
+it('notifies each series that failed to sync and finishes the series sync', function () {
+    $pipeline = Mockery::mock(SyncPipelineService::class);
+    $pipeline->shouldReceive('completePhase')->once()->with($this->run->id, SyncRunPhase::SeriesStrm);
+    app()->instance(SyncPipelineService::class, $pipeline);
+
+    ($this->callback)('completed', ['total' => 2, 'sync_locations' => 1, 'orphans_removed' => 0, 'errors' => [
+        ['series_name' => 'The 100', 'message' => 'STRM Sync: Failed to write file: /x.strm'],
+    ]], SyncRunPhase::SeriesStrm, true, 'series');
+
+    Notification::assertSentTo($this->user, DatabaseNotification::class, fn (DatabaseNotification $notification): bool => str_contains(json_encode($notification->data), 'Error sync .strm files for series \\"The 100\\"'));
+    Notification::assertSentTo($this->user, DatabaseNotification::class, fn (DatabaseNotification $notification): bool => str_contains(json_encode($notification->data), 'All series STRM files have been synced.'));
 });

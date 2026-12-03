@@ -303,6 +303,16 @@ class SyncSeriesStrmFiles implements ShouldQueue
             'duration_seconds' => $duration,
         ]);
 
+        $this->finishSync($settings);
+    }
+
+    /**
+     * The rest of the global cleanup once orphans are gone: refresh media servers, notify,
+     * fire the playlist's post-processes and advance the pipeline. Also run by the Rust
+     * worker's callback (StrmFilesSynced), which did the sync and cleanup.
+     */
+    public function finishSync(GeneralSettings $settings): void
+    {
         // Trigger media server library refresh if configured
         $this->dispatchMediaServerRefresh($settings);
 
@@ -337,6 +347,58 @@ class SyncSeriesStrmFiles implements ShouldQueue
     /**
      * Dispatch media server refresh for a single series sync.
      */
+    /**
+     * What the Rust worker needs to sync this playlist's series STRM files
+     * (`strm_sync::SeriesOptions`): the settings and URLs that come from PHP services.
+     *
+     * @return array<string, mixed>
+     */
+    public function rustOptions(GeneralSettings $settings): array
+    {
+        $playlist = Playlist::findOrFail($this->playlist_id);
+        $owner = User::find($playlist->user_id);
+        $password = $playlist->getInternalAuthPassword();
+
+        return [
+            'playlist_id' => $playlist->id,
+            'user_id' => $this->user_id,
+            'global_setting_id' => $settings->default_series_stream_file_setting_id,
+            'stream_file_settings' => StreamFileSetting::all()
+                ->mapWithKeys(fn (StreamFileSetting $setting): array => [(string) $setting->id => $setting->toSyncSettings()])
+                ->all() ?: new \stdClass,
+            // The naming services read these from the model, where null means the defaults
+            'naming_settings' => StreamFileSetting::all()
+                ->mapWithKeys(fn (StreamFileSetting $setting): array => [(string) $setting->id => [
+                    'trash_movie_components' => $setting->trash_movie_components,
+                    'trash_episode_components' => $setting->trash_episode_components,
+                    'group_versions' => $setting->group_versions,
+                ]])
+                ->all() ?: new \stdClass,
+            'legacy_settings' => [
+                'enabled' => $settings->stream_file_sync_enabled ?? false,
+                'url_type' => 'proxy',
+                'include_category' => $settings->stream_file_sync_include_category ?? true,
+                'include_series' => $settings->stream_file_sync_include_series ?? true,
+                'include_season' => $settings->stream_file_sync_include_season ?? true,
+                'path_structure' => $settings->stream_file_sync_path_structure ?? ['category', 'series', 'season'],
+                'filename_metadata' => $settings->stream_file_sync_filename_metadata ?? [],
+                'tmdb_id_format' => $settings->stream_file_sync_tmdb_id_format ?? 'square',
+                'tmdb_id_apply_to' => 'episodes',
+                'clean_special_chars' => $settings->stream_file_sync_clean_special_chars ?? false,
+                'remove_consecutive_chars' => $settings->stream_file_sync_remove_consecutive_chars ?? false,
+                'replace_char' => $settings->stream_file_sync_replace_char ?? 'space',
+                'name_filter_enabled' => false,
+                'name_filter_patterns' => [],
+                'generate_nfo' => $settings->stream_file_sync_generate_nfo ?? false,
+            ],
+            'legacy_sync_location' => $settings->stream_file_sync_location ?? null,
+            'proxy_url_prefix' => $owner && $password
+                ? PlaylistService::getBaseUrl("/series/{$owner->name}/{$password}/")
+                : null,
+            'prefer_media_server_sources' => (bool) $playlist->prefer_media_server_sources,
+        ];
+    }
+
     protected function dispatchSingleSeriesMediaServerRefresh(Series $series, GeneralSettings $settings): void
     {
         // Check series-level StreamFileSetting first

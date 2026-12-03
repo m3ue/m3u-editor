@@ -23,6 +23,7 @@ use crate::playlist_import::xtream::wall_clock;
 use crate::preg::Pattern;
 
 const CHANNEL_MORPH: &str = "App\\Models\\Channel";
+const EPISODE_MORPH: &str = "App\\Models\\Episode";
 
 /// What the editor resolves for `SyncVodStrmFiles` before the channels are processed.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -38,6 +39,10 @@ pub struct VodOptions {
     pub stream_file_settings: HashMap<String, Map<String, Value>>,
     /// The legacy General Settings' sync settings (`resolveVodSyncSettings()`'s fallback),
     /// without the sync location.
+    /// The raw naming fields of each setting (`trash_*_components`, `group_versions`), which
+    /// `toSyncSettings()` flattens but the naming services read with their own defaults.
+    #[serde(default)]
+    pub naming_settings: HashMap<String, Map<String, Value>>,
     #[serde(default)]
     pub legacy_settings: Map<String, Value>,
     #[serde(default)]
@@ -80,6 +85,13 @@ impl Mapping {
 }
 
 const MAPPING_COLUMNS: &str = "\"id\", \"sync_location\", \"current_path\", \"current_url\", \"path_options\"::text as \"path_options\", \"nfo_hash\"";
+
+/// A stream file setting: its `toSyncSettings()` and its raw naming fields.
+#[derive(Clone, Copy)]
+struct Setting<'a> {
+    sync: &'a Map<String, Value>,
+    naming: Option<&'a Map<String, Value>>,
+}
 
 /// A VOD channel with the columns the sync reads.
 struct Channel {
@@ -304,7 +316,7 @@ pub async fn sync_vod(pool: &PgPool, options: &VodOptions, timezone: &TimeZone) 
     .await?;
     counts.sync_locations = locations.len();
     for location in &locations {
-        counts.orphans_removed += cleanup_orphaned(pool, location).await?;
+        counts.orphans_removed += cleanup_orphaned(pool, CHANNEL_MORPH, location).await?;
         cleanup_empty_directories_in_location(location);
     }
     Ok(counts)
@@ -317,20 +329,24 @@ struct VodSync<'a> {
 }
 
 impl VodSync<'_> {
-    fn setting(&self, id: Option<i64>) -> Option<&Map<String, Value>> {
-        id.and_then(|id| self.options.stream_file_settings.get(&id.to_string()))
+    fn setting(&self, id: Option<i64>) -> Option<Setting<'_>> {
+        let id = id?.to_string();
+        Some(Setting {
+            sync: self.options.stream_file_settings.get(&id)?,
+            naming: self.options.naming_settings.get(&id),
+        })
     }
 
     /// `resolveVodSyncSettings()`: channel, then group, then global stream file setting,
     /// else the legacy settings merged with the channel's own.
-    fn resolve_settings(&self, channel: &Channel, group: Option<&Group>) -> (Value, Option<&Map<String, Value>>) {
+    fn resolve_settings(&self, channel: &Channel, group: Option<&Group>) -> (Value, Option<Setting<'_>>) {
         let setting = self
             .setting(channel.stream_file_setting_id)
             .or_else(|| group.and_then(|group| self.setting(group.stream_file_setting_id)))
             .or_else(|| self.setting(self.options.global_setting_id));
 
         if let Some(setting) = setting {
-            let mut settings = setting.clone();
+            let mut settings = setting.sync.clone();
             if let Some(location) = channel
                 .sync_location
                 .as_deref()
@@ -515,7 +531,7 @@ impl VodSync<'_> {
         channel: &Channel,
         group: Option<&Group>,
         settings: &Value,
-        setting: Option<&Map<String, Value>>,
+        setting: Option<Setting<'_>>,
         mapping_cache: Option<Option<&HashMap<i64, Mapping>>>,
         media_url: Option<&Option<String>>,
     ) -> Result<(), sqlx::Error> {
@@ -655,9 +671,9 @@ impl VodSync<'_> {
         }
 
         if let Some(setting) = setting
-            && truthy(setting.get("trash_guide_naming_enabled"))
+            && truthy(setting.sync.get("trash_guide_naming_enabled"))
         {
-            let extras = movie_extras(channel, setting);
+            let extras = movie_extras(channel, setting.naming);
             if !extras.is_empty() {
                 file_name.push(' ');
                 file_name.push_str(&extras);
@@ -752,11 +768,12 @@ impl VodSync<'_> {
 
         let existing = match mapping_cache {
             Some(Some(cache)) => cache.get(&channel.id).cloned(),
-            Some(None) | None => find_mapping(self.pool, channel.id, &sync_location).await?,
+            Some(None) | None => find_mapping(self.pool, CHANNEL_MORPH, channel.id, &sync_location).await?,
         };
         let mut mapping = sync_file(
             self.pool,
             existing,
+            CHANNEL_MORPH,
             channel.id,
             &sync_location,
             &file_path,
@@ -855,13 +872,18 @@ fn strm_path_to_nfo_path(path: &str) -> String {
     }
 }
 
-async fn find_mapping(pool: &PgPool, channel_id: i64, sync_location: &str) -> Result<Option<Mapping>, sqlx::Error> {
+async fn find_mapping(
+    pool: &PgPool,
+    morph: &str,
+    syncable_id: i64,
+    sync_location: &str,
+) -> Result<Option<Mapping>, sqlx::Error> {
     Ok(sqlx::query(sqlx::AssertSqlSafe(format!(
         "select {MAPPING_COLUMNS} from \"strm_file_mappings\" where \"syncable_type\" = $1 and \"syncable_id\" = $2 \
          and \"sync_location\" = $3 limit 1"
     )))
-    .bind(CHANNEL_MORPH)
-    .bind(channel_id)
+    .bind(morph)
+    .bind(syncable_id)
     .bind(sync_location)
     .fetch_optional(pool)
     .await?
@@ -882,7 +904,8 @@ fn exists(path: &str) -> bool {
 async fn sync_file(
     pool: &PgPool,
     existing: Option<Mapping>,
-    channel_id: i64,
+    morph: &str,
+    syncable_id: i64,
     sync_location: &str,
     expected_path: &str,
     url: &str,
@@ -910,8 +933,8 @@ async fn sync_file(
              \"current_url\", \"path_options\", \"updated_at\", \"created_at\") values ($1, $2, $3, $4, $5, $6::json, $7::timestamp, $7::timestamp) \
              returning \"id\"",
         )
-        .bind(CHANNEL_MORPH)
-        .bind(channel_id)
+        .bind(morph)
+        .bind(syncable_id)
         .bind(sync_location)
         .bind(expected_path)
         .bind(url)
@@ -1148,18 +1171,26 @@ async fn restore_for_sync_location(pool: &PgPool, sync_location: &str) -> Result
 
 /// `cleanupOrphaned(Channel::class, $location)`: mappings whose channel is gone or disabled,
 /// with their files and NFOs.
-async fn cleanup_orphaned(pool: &PgPool, sync_location: &str) -> Result<usize, sqlx::Error> {
+async fn cleanup_orphaned(pool: &PgPool, morph: &str, sync_location: &str) -> Result<usize, sqlx::Error> {
     let location = sync_location.trim_end_matches('/');
-    let rows = sqlx::query(
+    let statement = if morph == EPISODE_MORPH {
+        "select \"strm_file_mappings\".\"id\", \"strm_file_mappings\".\"current_path\" from \"strm_file_mappings\" \
+         left join \"episodes\" on \"strm_file_mappings\".\"syncable_id\" = \"episodes\".\"id\" \
+         left join \"series\" on \"series\".\"id\" = \"episodes\".\"series_id\" \
+         where \"strm_file_mappings\".\"syncable_type\" = $1 and \"strm_file_mappings\".\"sync_location\" = $2 \
+         and (\"episodes\".\"id\" is null or \"episodes\".\"enabled\" = false or \"series\".\"id\" is null or \"series\".\"enabled\" = false) \
+         order by \"strm_file_mappings\".\"id\" asc"
+    } else {
         "select \"strm_file_mappings\".\"id\", \"strm_file_mappings\".\"current_path\" from \"strm_file_mappings\" \
          left join \"channels\" on \"strm_file_mappings\".\"syncable_id\" = \"channels\".\"id\" \
          where \"strm_file_mappings\".\"syncable_type\" = $1 and \"strm_file_mappings\".\"sync_location\" = $2 \
-         and (\"channels\".\"id\" is null or \"channels\".\"enabled\" = false) order by \"strm_file_mappings\".\"id\" asc",
-    )
-    .bind(CHANNEL_MORPH)
-    .bind(location)
-    .fetch_all(pool)
-    .await?;
+         and (\"channels\".\"id\" is null or \"channels\".\"enabled\" = false) order by \"strm_file_mappings\".\"id\" asc"
+    };
+    let rows = sqlx::query(statement)
+        .bind(morph)
+        .bind(location)
+        .fetch_all(pool)
+        .await?;
 
     for chunk in rows.chunks(500) {
         let mut ids = Vec::with_capacity(chunk.len());
@@ -1563,16 +1594,15 @@ fn string_value(value: Option<&Value>) -> String {
 /// `VodFileNameService::generateMovieExtras()`: edition, then `[quality video audio hdr]`.
 /// The channel and setting have no manual quality/codec columns, so those come from the
 /// probed stream stats only.
-fn movie_extras(channel: &Channel, setting: &Map<String, Value>) -> String {
+fn movie_extras(channel: &Channel, naming: Option<&Map<String, Value>>) -> String {
     let default_components = json!(["quality", "video", "audio", "hdr"]);
-    let components = setting
-        .get("trash_movie_components")
-        .filter(|value| !value.is_null())
-        .unwrap_or(&default_components);
-    let use_plex_marker = setting
-        .get("group_versions")
-        .filter(|value| !value.is_null())
-        .is_none_or(|value| truthy(Some(value)));
+    let field = |name: &str| {
+        naming
+            .and_then(|naming| naming.get(name))
+            .filter(|value| !value.is_null())
+    };
+    let components = field("trash_movie_components").unwrap_or(&default_components);
+    let use_plex_marker = field("group_versions").is_none_or(|value| truthy(Some(value)));
     let stats = normalize_stats(&channel.stream_stats);
     let has_stats = !empty(Some(&stats));
 
@@ -1915,5 +1945,854 @@ mod tests {
         );
         assert_eq!(xml_element("t", &json!(false), &[], 1), "    <t></t>\n");
         assert_eq!(xml_element("t", &json!(""), &[], 1), "");
+    }
+}
+
+/// What the editor resolves for `SyncSeriesStrmFiles` before the series are processed.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SeriesOptions {
+    pub playlist_id: i64,
+    pub user_id: i64,
+    /// `default_series_stream_file_setting_id`
+    #[serde(default)]
+    pub global_setting_id: Option<i64>,
+    #[serde(default)]
+    pub stream_file_settings: HashMap<String, Map<String, Value>>,
+    /// The raw naming fields of each setting (`trash_*_components`, `group_versions`), which
+    /// `toSyncSettings()` flattens but the naming services read with their own defaults.
+    #[serde(default)]
+    pub naming_settings: HashMap<String, Map<String, Value>>,
+    #[serde(default)]
+    pub legacy_settings: Map<String, Value>,
+    #[serde(default)]
+    pub legacy_sync_location: Option<String>,
+    /// `getBaseUrl("/series/{owner}/{password}/")`, or none when the playlist has no owner or
+    /// password (episodes are then skipped, as PHP does).
+    #[serde(default)]
+    pub proxy_url_prefix: Option<String>,
+    #[serde(default)]
+    pub prefer_media_server_sources: bool,
+}
+
+/// A series that failed to sync, for the editor's error notification.
+#[derive(Debug, Serialize)]
+pub struct SeriesError {
+    pub series_name: String,
+    pub message: String,
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct SeriesCounts {
+    pub total: usize,
+    pub sync_locations: usize,
+    pub orphans_removed: usize,
+    pub errors: Vec<SeriesError>,
+}
+
+struct SeriesRow {
+    id: i64,
+    name: Option<String>,
+    enabled: bool,
+    release_date: Option<String>,
+    /// The `integer` casts of the text columns.
+    tmdb_id: Option<i64>,
+    tvdb_id: Option<i64>,
+    imdb_id: Option<String>,
+    metadata: Value,
+    cover: Option<String>,
+    backdrop_path: Value,
+    sync_location: Option<String>,
+    sync_settings: Value,
+    stream_file_setting_id: Option<i64>,
+    category_id: Option<i64>,
+}
+
+struct EpisodeRow {
+    id: i64,
+    title: Option<String>,
+    season: Option<i32>,
+    episode_num: Option<i32>,
+    info: Value,
+    tmdb_id: Option<i32>,
+    url: Option<String>,
+    container_extension: Option<String>,
+    stream_stats: Value,
+}
+
+/// The sync over a playlist's enabled series, then the global cleanup.
+pub async fn sync_series(
+    pool: &PgPool,
+    options: &SeriesOptions,
+    timezone: &TimeZone,
+) -> Result<SeriesCounts, sqlx::Error> {
+    let mut counts = SeriesCounts::default();
+    let ids: Vec<i64> = sqlx::query_scalar(
+        "select \"id\" from \"series\" where \"enabled\" = true and \"user_id\" = $1 and \"playlist_id\" = $2 order by \"id\" asc",
+    )
+    .bind(options.user_id)
+    .bind(options.playlist_id)
+    .fetch_all(pool)
+    .await?;
+    counts.total = ids.len();
+
+    let sync = SeriesSync {
+        pool,
+        options,
+        timezone,
+    };
+    for chunk in ids.chunks(10) {
+        sync.chunk(chunk, &mut counts.errors).await?;
+    }
+
+    let locations: Vec<String> = sqlx::query_scalar(
+        "select distinct \"sync_location\" from \"strm_file_mappings\" where \"syncable_type\" = $1 \
+         and exists (select * from \"episodes\" where \"strm_file_mappings\".\"syncable_id\" = \"episodes\".\"id\" \
+         and \"user_id\" = $2 and \"playlist_id\" = $3 and \"is_aio_failover_clone\" = false)",
+    )
+    .bind(EPISODE_MORPH)
+    .bind(options.user_id)
+    .bind(options.playlist_id)
+    .fetch_all(pool)
+    .await?;
+    counts.sync_locations = locations.len();
+    for location in &locations {
+        counts.orphans_removed += cleanup_orphaned(pool, EPISODE_MORPH, location).await?;
+        cleanup_empty_directories_in_location(location);
+    }
+    Ok(counts)
+}
+
+struct SeriesSync<'a> {
+    pool: &'a PgPool,
+    options: &'a SeriesOptions,
+    timezone: &'a TimeZone,
+}
+
+/// A text column under the model's `integer` cast.
+fn int_column(value: Option<String>) -> Option<i64> {
+    value.map(|value| php::int(&value))
+}
+
+impl SeriesSync<'_> {
+    fn setting(&self, id: Option<i64>) -> Option<Setting<'_>> {
+        let id = id?.to_string();
+        Some(Setting {
+            sync: self.options.stream_file_settings.get(&id)?,
+            naming: self.options.naming_settings.get(&id),
+        })
+    }
+
+    /// `resolveSeriesSyncSettings()`
+    fn resolve_settings(&self, series: &SeriesRow, category: Option<&Group>) -> (Value, Option<Setting<'_>>) {
+        let setting = self
+            .setting(series.stream_file_setting_id)
+            .or_else(|| category.and_then(|category| self.setting(category.stream_file_setting_id)))
+            .or_else(|| self.setting(self.options.global_setting_id));
+        if let Some(setting) = setting {
+            let mut settings = setting.sync.clone();
+            if let Some(location) = series.sync_location.as_deref().filter(|location| !php::falsy(location)) {
+                settings.insert("sync_location".into(), Value::String(location.into()));
+            }
+            return (Value::Object(settings), Some(setting));
+        }
+        let mut settings = self.options.legacy_settings.clone();
+        let location = series
+            .sync_location
+            .clone()
+            .or_else(|| self.options.legacy_sync_location.clone());
+        settings.insert(
+            "sync_location".into(),
+            location.map(Value::String).unwrap_or(Value::Null),
+        );
+        if let Value::Object(own) = &series.sync_settings {
+            for (name, value) in own {
+                settings.insert(name.clone(), value.clone());
+            }
+        }
+        (Value::Object(settings), None)
+    }
+
+    async fn chunk(&self, ids: &[i64], errors: &mut Vec<SeriesError>) -> Result<(), sqlx::Error> {
+        let series: Vec<SeriesRow> = sqlx::query(
+            "select \"id\", \"name\", \"enabled\", \"release_date\", \"tmdb_id\", \"tvdb_id\", \"imdb_id\", \
+             \"metadata\"::text as \"metadata\", \"cover\", \"backdrop_path\"::text as \"backdrop_path\", \"sync_location\", \
+             \"sync_settings\"::text as \"sync_settings\", \"stream_file_setting_id\", \"category_id\" \
+             from \"series\" where \"id\" = any($1)",
+        )
+        .bind(ids)
+        .fetch_all(self.pool)
+        .await?
+        .iter()
+        .map(|row| SeriesRow {
+            id: row.get("id"),
+            name: row.get("name"),
+            enabled: row.get::<Option<bool>, _>("enabled").unwrap_or(false),
+            release_date: row.get("release_date"),
+            tmdb_id: int_column(row.get("tmdb_id")),
+            tvdb_id: int_column(row.get("tvdb_id")),
+            imdb_id: row.get("imdb_id"),
+            metadata: decode(row.get("metadata")),
+            cover: row.get("cover"),
+            backdrop_path: decode(row.get("backdrop_path")),
+            sync_location: row.get("sync_location"),
+            sync_settings: decode(row.get("sync_settings")),
+            stream_file_setting_id: row.get("stream_file_setting_id"),
+            category_id: row.get("category_id"),
+        })
+        .collect();
+
+        // `with('enabled_episodes')`: one query, no ORDER BY, grouped in the order returned
+        let mut episodes: HashMap<i64, Vec<EpisodeRow>> = HashMap::new();
+        for row in sqlx::query(
+            "select \"id\", \"series_id\", \"title\", \"season\", \"episode_num\", \"info\"::text as \"info\", \"tmdb_id\", \"url\", \
+             \"container_extension\", \"stream_stats\"::text as \"stream_stats\" from \"episodes\" \
+             where \"series_id\" = any($1) and \"enabled\" = true and \"is_aio_failover_clone\" = false",
+        )
+        .bind(ids)
+        .fetch_all(self.pool)
+        .await?
+        {
+            episodes.entry(row.get("series_id")).or_default().push(EpisodeRow {
+                id: row.get("id"),
+                title: row.get("title"),
+                season: row.get("season"),
+                episode_num: row.get("episode_num"),
+                info: decode(row.get("info")),
+                tmdb_id: row.get("tmdb_id"),
+                url: row.get("url"),
+                container_extension: row.get("container_extension"),
+                stream_stats: decode(row.get("stream_stats")),
+            });
+        }
+
+        let category_ids: Vec<i64> = series.iter().filter_map(|series| series.category_id).collect();
+        let categories: HashMap<i64, Group> = sqlx::query(
+            "select \"id\", \"name\", \"name_internal\", \"stream_file_setting_id\" from \"categories\" where \"id\" = any($1)",
+        )
+        .bind(&category_ids)
+        .fetch_all(self.pool)
+        .await?
+        .into_iter()
+        .map(|row| {
+            (
+                row.get("id"),
+                Group {
+                    name: row.get("name"),
+                    name_internal: row.get("name_internal"),
+                    stream_file_setting_id: row.get("stream_file_setting_id"),
+                },
+            )
+        })
+        .collect();
+
+        let media_urls = if self.options.prefer_media_server_sources {
+            self.media_server_urls(ids).await?
+        } else {
+            HashMap::new()
+        };
+
+        for series in &series {
+            let category = series.category_id.and_then(|id| categories.get(&id));
+            let series_episodes = episodes.get(&series.id).map(Vec::as_slice).unwrap_or_default();
+            // `catch (\Exception $e)`: notified, and the next series goes on
+            if let Err(error) = self.series(series, category, series_episodes, &media_urls).await {
+                tracing::error!(series_id = series.id, %error, "STRM Sync: Exception during fetchMetadataForSeries");
+                errors.push(SeriesError {
+                    series_name: series.name.clone().unwrap_or_default(),
+                    message: error.to_string(),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// `mediaSourceMatch.mediaEpisode`: the matched media server episode's URL, when enabled.
+    async fn media_server_urls(&self, series_ids: &[i64]) -> Result<HashMap<i64, Option<String>>, sqlx::Error> {
+        let rows = sqlx::query(
+            "select \"media_source_matches\".\"episode_id\", \"media\".\"url\", \"media\".\"enabled\" from \"media_source_matches\" \
+             inner join \"episodes\" as \"media\" on \"media\".\"id\" = \"media_source_matches\".\"media_episode_id\" \
+             and \"media\".\"is_aio_failover_clone\" = false \
+             where \"media_source_matches\".\"episode_id\" in (select \"id\" from \"episodes\" where \"series_id\" = any($1)) \
+             order by \"media_source_matches\".\"id\"",
+        )
+        .bind(series_ids)
+        .fetch_all(self.pool)
+        .await?;
+        let mut urls = HashMap::new();
+        for row in rows {
+            let episode_id: i64 = row.get("episode_id");
+            let url = if row.get::<Option<bool>, _>("enabled").unwrap_or(false) {
+                row.get::<Option<String>, _>("url")
+            } else {
+                None
+            };
+            urls.entry(episode_id).or_insert(url);
+        }
+        Ok(urls)
+    }
+
+    /// `fetchMetadataForSeries()`
+    async fn series(
+        &self,
+        series: &SeriesRow,
+        category: Option<&Group>,
+        episodes: &[EpisodeRow],
+        media_urls: &HashMap<i64, Option<String>>,
+    ) -> Result<(), sqlx::Error> {
+        if !series.enabled {
+            return Ok(());
+        }
+        let (settings, _) = self.resolve_settings(series, category);
+        if !truthy(key(&settings, "enabled")) || episodes.is_empty() {
+            return Ok(());
+        }
+
+        let sync_location = key(&settings, "sync_location")
+            .map(php::to_string)
+            .unwrap_or_default()
+            .trim_end_matches('/')
+            .to_string();
+        let series_name = series.name.clone().unwrap_or_default();
+        if !Path::new(&sync_location).is_dir() {
+            if sync_location.is_empty() || make_dir(Path::new(&sync_location), 0o755).is_err() {
+                tracing::error!(
+                    "Error sync .strm files for series \"{series_name}\": Sync location \"{sync_location}\" does not exist."
+                );
+                return Ok(());
+            }
+            let restored = restore_for_sync_location(self.pool, &sync_location).await?;
+            tracing::info!(
+                sync_location,
+                restored,
+                "STRM Sync: Created missing sync location and restored files"
+            );
+        }
+
+        // `bulkLoadForSyncables()`: always a cache, so a mapping it lacks is created
+        let episode_ids: Vec<i64> = episodes.iter().map(|episode| episode.id).collect();
+        let mut cache: HashMap<i64, Mapping> = HashMap::new();
+        for row in sqlx::query(sqlx::AssertSqlSafe(format!(
+            "select {MAPPING_COLUMNS}, \"syncable_id\" from \"strm_file_mappings\" where \"syncable_type\" = $1 \
+             and \"syncable_id\" = any($2) and \"sync_location\" = $3 order by \"id\""
+        )))
+        .bind(EPISODE_MORPH)
+        .bind(&episode_ids)
+        .bind(&sync_location)
+        .fetch_all(self.pool)
+        .await?
+        {
+            cache.insert(row.get("syncable_id"), Mapping::from_row(&row));
+        }
+
+        let setting_or = |name: &str, default: Value| key(&settings, name).cloned().unwrap_or(default);
+        let path_structure = setting_or("path_structure", json!(["category", "series", "season"]));
+        let replace_char = setting_or("replace_char", json!("space"));
+        let clean_special_chars = setting_or("clean_special_chars", Value::Bool(false));
+        let tmdb_id_format = setting_or("tmdb_id_format", json!("square"));
+        let filename_metadata = setting_or("filename_metadata", json!([]));
+        let tmdb_apply_to = setting_or("tmdb_id_apply_to", json!("episodes"));
+        let name_filter_enabled = setting_or("name_filter_enabled", Value::Bool(false));
+        let name_filter_patterns = setting_or("name_filter_patterns", json!([]));
+        let remove_consecutive = setting_or("remove_consecutive_chars", Value::Bool(false));
+
+        // Strict in_array()
+        let strict_contains =
+            |haystack: &Value, needle: &str| values(Some(haystack)).iter().any(|item| item.as_str() == Some(needle));
+        let tmdb_enabled = strict_contains(&filename_metadata, "tmdb_id");
+        let apply_to = tmdb_apply_to.as_str().unwrap_or("");
+        let tmdb_on_series = tmdb_enabled && matches!(apply_to, "series" | "both");
+        let tmdb_on_episodes = tmdb_enabled && matches!(apply_to, "episodes" | "both");
+
+        let filter_on = truthy(Some(&name_filter_enabled));
+        let patterns = values(Some(&name_filter_patterns));
+        let filter = |name: &str| {
+            if !filter_on || empty(Some(&name_filter_patterns)) {
+                name.to_string()
+            } else {
+                apply_name_filter(name, true, &patterns, false)
+            }
+        };
+        let replace = Some(php::to_string(&replace_char));
+        let safe = |name: &str| {
+            if truthy(Some(&clean_special_chars)) {
+                make_filesystem_safe(name, replace.as_deref())
+            } else {
+                make_filesystem_safe(name, None)
+            }
+        };
+        let bracket = if php::to_string(&tmdb_id_format) == "curly" {
+            ("{", "}")
+        } else {
+            ("[", "]")
+        };
+        let category_name = || {
+            category
+                .and_then(|category| category.name.clone())
+                .or_else(|| category.and_then(|category| category.name_internal.clone()))
+                .unwrap_or_else(|| "Uncategorized".into())
+        };
+
+        let mut path = sync_location.clone();
+        if in_array("category", Some(&path_structure)) {
+            path = format!("{path}/{}", safe(&filter(&category_name())));
+        }
+        let release_date = series.release_date.clone().filter(|date| !php::falsy(date));
+        if in_array("series", Some(&path_structure)) {
+            let mut folder = filter(&series_name);
+            if let Some(date) = &release_date {
+                let year = substr4(date);
+                if !folder.contains(&format!("({year})")) {
+                    folder.push_str(&format!(" ({year})"));
+                }
+            }
+            let (tmdb, tvdb, imdb) = series_movie_db_ids(series);
+            let mut tmdb = tmdb.filter(is_scalar);
+            let tvdb = tvdb.filter(is_scalar);
+            let imdb = imdb.filter(is_scalar);
+            if tmdb_on_series
+                && empty(tvdb.as_ref())
+                && empty(tmdb.as_ref())
+                && empty(imdb.as_ref())
+                && let Some(first) = episodes.first()
+            {
+                let column = first.tmdb_id.map(Value::from);
+                tmdb = coalesce([column.as_ref(), key(&first.info, "tmdb_id"), key(&first.info, "tmdb")])
+                    .filter(|value| is_scalar(value))
+                    .cloned();
+            }
+            if tmdb_on_series {
+                if !empty(tmdb.as_ref()) {
+                    folder.push_str(&format!(
+                        " {}tmdb-{}{}",
+                        bracket.0,
+                        php::to_string(tmdb.as_ref().unwrap()),
+                        bracket.1
+                    ));
+                } else if !empty(tvdb.as_ref()) {
+                    folder.push_str(&format!(
+                        " {}tvdb-{}{}",
+                        bracket.0,
+                        php::to_string(tvdb.as_ref().unwrap()),
+                        bracket.1
+                    ));
+                } else if !empty(imdb.as_ref()) {
+                    folder.push_str(&format!(
+                        " {}imdb-{}{}",
+                        bracket.0,
+                        php::to_string(imdb.as_ref().unwrap()),
+                        bracket.1
+                    ));
+                }
+            }
+            path = format!("{path}/{}", safe(&folder));
+        }
+        let series_folder = path.clone();
+
+        let generate_nfo = truthy(key(&settings, "generate_nfo"));
+        if generate_nfo {
+            write_series_nfo(series, &series_folder, filter_on, &patterns);
+        }
+
+        let Some(prefix) = self.options.proxy_url_prefix.as_deref() else {
+            tracing::warn!(
+                series_id = series.id,
+                "STRM Sync: Series has no associated playlist user, skipping episode URL generation"
+            );
+            return Ok(());
+        };
+
+        // Trash Guide naming: series, then category, then global setting (no legacy)
+        let naming_setting = self
+            .setting(series.stream_file_setting_id)
+            .or_else(|| category.and_then(|category| self.setting(category.stream_file_setting_id)))
+            .or_else(|| self.setting(self.options.global_setting_id))
+            .filter(|setting| truthy(setting.sync.get("trash_guide_naming_enabled")));
+
+        let url_type = key(&settings, "url_type")
+            .map(php::to_string)
+            .unwrap_or_else(|| "proxy".into());
+        let path_options = json!({
+            "path_structure": path_structure,
+            "filename_metadata": filename_metadata,
+            "tmdb_id_format": tmdb_id_format,
+            "clean_special_chars": clean_special_chars,
+            "replace_char": replace_char,
+            "remove_consecutive_chars": remove_consecutive,
+            "name_filter_enabled": name_filter_enabled,
+            "name_filter_patterns": name_filter_patterns,
+        });
+
+        for episode in episodes {
+            let pad = |value: Option<i32>| format!("{:0>2}", value.map(|value| value.to_string()).unwrap_or_default());
+            let prefix_code = format!("S{}E{}", pad(episode.season), pad(episode.episode_num));
+            let title = match &episode.title {
+                Some(title) => filter(title),
+                None => String::new(),
+            };
+            let mut file_name = format!("{prefix_code} - {title}");
+            if in_array("year", Some(&filename_metadata))
+                && let Some(date) = &release_date
+            {
+                file_name.push_str(&format!(" ({})", substr4(date)));
+            }
+            if let Some(setting) = naming_setting {
+                let extras = episode_extras(&episode.stream_stats, setting.naming);
+                if !extras.is_empty() {
+                    file_name.push(' ');
+                    file_name.push_str(&extras);
+                }
+            }
+            if tmdb_on_episodes {
+                let tmdb = coalesce([key(&episode.info, "tmdb_id"), key(&series.metadata, "tmdb_id")])
+                    .filter(|value| is_scalar(value));
+                if !empty(tmdb) {
+                    file_name.push_str(&format!(
+                        " {}tmdb-{}{}",
+                        bracket.0,
+                        php::to_string(tmdb.unwrap()),
+                        bracket.1
+                    ));
+                }
+            }
+            if in_array("category", Some(&filename_metadata)) {
+                file_name.push_str(&format!(" - {}", filter(&category_name())));
+            }
+            file_name = safe(&file_name);
+            let replace_name = php::to_string(&replace_char);
+            if truthy(Some(&remove_consecutive)) && replace_name != "remove" {
+                let character = match replace_name.as_str() {
+                    "space" => ' ',
+                    "dash" => '-',
+                    "underscore" => '_',
+                    _ => '.',
+                };
+                file_name = collapse_repeats(&file_name, character);
+            }
+            let file_name = format!("{}.strm", truncate_filename(&file_name, ".strm"));
+            let file_path = if in_array("season", Some(&path_structure)) {
+                format!("{path}/Season {}/{file_name}", pad(episode.season))
+            } else {
+                format!("{path}/{file_name}")
+            };
+
+            let url = if url_type == "original" {
+                let mut url = episode.url.clone();
+                if let Some(Some(media_url)) = media_urls.get(&episode.id) {
+                    url = Some(media_url.clone());
+                }
+                match url {
+                    Some(url) => url,
+                    None => {
+                        tracing::warn!(episode_id = episode.id, "STRM Sync: Episode has no URL, skipping");
+                        continue;
+                    }
+                }
+            } else {
+                let extension = episode.container_extension.clone().unwrap_or_else(|| "mp4".into());
+                format!("{prefix}{}.{extension}", episode.id)
+                    .trim_end_matches('.')
+                    .to_string()
+            };
+
+            let existing = cache.get(&episode.id).cloned();
+            let mut mapping = sync_file(
+                self.pool,
+                existing,
+                EPISODE_MORPH,
+                episode.id,
+                &sync_location,
+                &file_path,
+                &url,
+                &path_options,
+                self.timezone,
+            )
+            .await?;
+            if generate_nfo && let Some(nfo) = episode_nfo(episode, series, filter_on, &patterns) {
+                write_nfo(
+                    self.pool,
+                    &replace_strm_extension(&file_path),
+                    &nfo,
+                    &mut mapping,
+                    self.timezone,
+                )
+                .await?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// `substr($date, 0, 4)`
+fn substr4(value: &str) -> String {
+    String::from_utf8_lossy(&value.as_bytes()[..value.len().min(4)]).into_owned()
+}
+
+/// `Series::getMovieDbIds()`: tmdb as an int, tvdb and imdb as they are.
+fn series_movie_db_ids(series: &SeriesRow) -> (Option<Value>, Option<Value>, Option<Value>) {
+    let metadata = &series.metadata;
+    let tvdb_column = series.tvdb_id.map(Value::from);
+    let tmdb_column = series.tmdb_id.map(Value::from);
+    let imdb_column = series.imdb_id.clone().map(Value::String);
+    let tvdb = coalesce([tvdb_column.as_ref(), key(metadata, "tvdb_id"), key(metadata, "tvdb")]).cloned();
+    let tmdb = coalesce([tmdb_column.as_ref(), key(metadata, "tmdb_id"), key(metadata, "tmdb")])
+        .map(|value| Value::from(int_cast(value)));
+    let imdb = coalesce([imdb_column.as_ref(), key(metadata, "imdb_id"), key(metadata, "imdb")]).cloned();
+    (tmdb, tvdb, imdb)
+}
+
+/// `NfoService::getSeriesProviderId()`
+fn series_provider_id(series: &SeriesRow, provider: &str) -> Option<Value> {
+    let dedicated = match provider {
+        "tmdb" => series.tmdb_id.map(Value::from),
+        "tvdb" => series.tvdb_id.map(Value::from),
+        _ => series.imdb_id.clone().map(Value::String),
+    };
+    let dedicated = scalar_value(dedicated.as_ref());
+    if !empty(dedicated.as_ref()) {
+        return dedicated;
+    }
+    scalar_value(coalesce([
+        key(&series.metadata, &format!("{provider}_id")),
+        key(&series.metadata, provider),
+    ]))
+}
+
+/// `getFirstUsableImage()`
+fn first_usable_image(values: &[Option<&Value>]) -> Option<Value> {
+    for value in values.iter().flatten() {
+        let candidates = match value {
+            Value::Array(items) => items.clone(),
+            Value::Object(map) => map.values().cloned().collect(),
+            other => vec![(*other).clone()],
+        };
+        for candidate in candidates {
+            if let Some(Value::String(image)) = scalar_value(Some(&candidate))
+                && !image.trim().is_empty()
+            {
+                return Some(Value::String(image));
+            }
+        }
+    }
+    None
+}
+
+fn append_scalar(xml: &mut String, tag: &str, value: Option<&Value>) {
+    if let Some(value) = value.filter(|value| !empty(Some(value)) && is_scalar(value)) {
+        *xml += &xml_element(tag, value, &[], 1);
+    }
+}
+
+fn append_image(xml: &mut String, tag: &str, value: Option<&Value>, attributes: &[(&str, &str)]) {
+    if let Some(Value::String(url)) = scalar_value(value).filter(|url| !empty(Some(url))) {
+        let resolved = if url.starts_with("http") {
+            url
+        } else {
+            format!("https://image.tmdb.org/t/p/original{url}")
+        };
+        *xml += &xml_element(tag, &Value::String(resolved), attributes, 1);
+    }
+}
+
+/// `NfoService::generateSeriesNfo()`: `tvshow.nfo` in the series folder, rewritten only when
+/// its content changed (no mapping tracks it).
+fn write_series_nfo(series: &SeriesRow, folder: &str, filter_enabled: bool, patterns: &[Value]) {
+    let metadata = &series.metadata;
+    let mut xml = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<tvshow>\n");
+    let Some(name) = &series.name else {
+        // applyNameFilter(string) with null throws, and the catch skips the NFO
+        return;
+    };
+    let name = Value::String(apply_name_filter(name, filter_enabled, patterns, true));
+    for tag in ["title", "originaltitle", "sorttitle"] {
+        xml += &xml_element(tag, &name, &[], 1);
+    }
+    if let Some(plot @ Value::String(_)) = key(metadata, "plot").filter(|plot| !empty(Some(plot))) {
+        xml += &xml_element("plot", plot, &[], 1);
+        xml += &xml_element("outline", plot, &[], 1);
+    }
+    if let Some(date) = series.release_date.as_ref().filter(|date| !php::falsy(date)) {
+        xml += &xml_element("year", &Value::String(substr4(date)), &[], 1);
+        xml += &xml_element("premiered", &Value::String(date.clone()), &[], 1);
+    }
+    append_scalar(&mut xml, "rating", key(metadata, "vote_average"));
+    append_scalar(&mut xml, "votes", key(metadata, "vote_count"));
+    if let Some(status @ Value::String(_)) = key(metadata, "status").filter(|status| !empty(Some(status))) {
+        xml += &xml_element("status", status, &[], 1);
+    }
+    // Series::getContentRating()
+    if let Some(rating) =
+        coalesce([key(metadata, "content_rating"), key(metadata, "official_rating")]).filter(|value| php::filled(value))
+    {
+        append_scalar(&mut xml, "mpaa", Some(&Value::String(php::to_string(rating))));
+    }
+    if let Some(genres) = key(metadata, "genres").filter(|genres| !empty(Some(genres)))
+        && let Some(genres) = list_items(genres)
+    {
+        for genre in genres {
+            let name = item_name(&genre);
+            if !empty(Some(&name)) {
+                xml += &xml_element("genre", &name, &[], 1);
+            }
+        }
+    }
+    if let Some(networks @ (Value::Array(_) | Value::Object(_))) = key(metadata, "networks") {
+        for network in values(Some(networks)) {
+            let name = item_name(&network);
+            if !empty(Some(&name)) {
+                xml += &xml_element("studio", &name, &[], 1);
+            }
+        }
+    }
+    let cover = series.cover.clone().map(Value::String);
+    let poster = first_usable_image(&[cover.as_ref(), key(metadata, "cover"), key(metadata, "poster_path")]);
+    let backdrop = first_usable_image(&[
+        Some(&series.backdrop_path).filter(|value| !value.is_null()),
+        key(metadata, "backdrop_path"),
+    ]);
+    append_image(&mut xml, "thumb", poster.as_ref(), &[("aspect", "poster")]);
+    append_image(&mut xml, "fanart", backdrop.as_ref(), &[]);
+    append_image(
+        &mut xml,
+        "thumb",
+        key(metadata, "clearlogo"),
+        &[("aspect", "clearlogo")],
+    );
+    for (provider, extra) in [("tmdb", true), ("tvdb", false), ("imdb", false)] {
+        if let Some(id) = series_provider_id(series, provider).filter(|id| !empty(Some(id))) {
+            let attributes: Vec<(&str, &str)> = if extra {
+                vec![("type", provider), ("default", "true")]
+            } else {
+                vec![("type", provider)]
+            };
+            xml += &xml_element("uniqueid", &id, &attributes, 1);
+            xml += &xml_element(&format!("{provider}id"), &id, &[], 1);
+        }
+    }
+    xml += "</tvshow>\n";
+
+    if !Path::new(folder).is_dir() && make_dir(Path::new(folder), 0o755).is_err() {
+        tracing::error!("NfoService: Failed to create directory: {folder}");
+        return;
+    }
+    let path = format!("{}/tvshow.nfo", folder.trim_end_matches('/'));
+    if fs::read_to_string(&path).is_ok_and(|existing| existing == xml) {
+        return;
+    }
+    if !write_file(&path, &xml) {
+        tracing::error!("NfoService: Failed to write file: {path}");
+    }
+}
+
+/// `NfoService::generateEpisodeNfo()`
+fn episode_nfo(episode: &EpisodeRow, series: &SeriesRow, filter_enabled: bool, patterns: &[Value]) -> Option<String> {
+    let info = &episode.info;
+    let own_tmdb = scalar_value(coalesce([key(info, "tmdb_id"), key(info, "tmdb")]));
+    let tmdb_id = if truthy(own_tmdb.as_ref()) {
+        own_tmdb
+    } else {
+        series_provider_id(series, "tmdb")
+    };
+    let tvdb_id = series_provider_id(series, "tvdb");
+    let imdb_id = series_provider_id(series, "imdb");
+
+    let mut xml = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<episodedetails>\n");
+    // applyNameFilter(string) with a null title or name throws, and the catch skips the NFO
+    let title = apply_name_filter(episode.title.as_deref()?, filter_enabled, patterns, true);
+    let show = apply_name_filter(series.name.as_deref()?, filter_enabled, patterns, true);
+    xml += &xml_element("title", &Value::String(title), &[], 1);
+    xml += &xml_element("showtitle", &Value::String(show), &[], 1);
+    xml += &xml_element(
+        "season",
+        &episode.season.map(Value::from).unwrap_or(Value::Null),
+        &[],
+        1,
+    );
+    xml += &xml_element(
+        "episode",
+        &episode.episode_num.map(Value::from).unwrap_or(Value::Null),
+        &[],
+        1,
+    );
+    append_scalar(&mut xml, "plot", key(info, "plot"));
+    append_scalar(
+        &mut xml,
+        "aired",
+        coalesce([key(info, "air_date"), key(info, "releasedate")]),
+    );
+    append_scalar(
+        &mut xml,
+        "rating",
+        coalesce([key(info, "vote_average"), key(info, "rating")]),
+    );
+    if !empty(key(info, "runtime")) {
+        xml += &xml_element("runtime", key(info, "runtime").unwrap(), &[], 1);
+    } else if !empty(key(info, "duration_secs")) {
+        let seconds = key(info, "duration_secs").unwrap();
+        let numeric = match seconds {
+            Value::Number(number) => number.as_f64(),
+            Value::String(string) => php::numeric(string),
+            Value::Bool(bool) => Some(f64::from(u8::from(*bool))),
+            // Dividing a non-numeric value throws, and the catch skips the NFO
+            _ => None,
+        }?;
+        xml += &xml_element(
+            "runtime",
+            &Value::String(php::float_to_string((numeric / 60.0).round())),
+            &[],
+            1,
+        );
+    }
+    let still = scalar_value(key(info, "still_path"));
+    let movie_image = scalar_value(key(info, "movie_image"));
+    if let Some(Value::String(still)) = still.filter(|value| !empty(Some(value))) {
+        let url = if still.starts_with("http") {
+            still
+        } else {
+            format!("https://image.tmdb.org/t/p/original{still}")
+        };
+        xml += &xml_element("thumb", &Value::String(url), &[], 1);
+    } else if let Some(image @ Value::String(_)) = movie_image.filter(|value| !empty(Some(value))) {
+        xml += &xml_element("thumb", &image, &[], 1);
+    }
+    let episode_tmdb = scalar_value(key(info, "tmdb_episode_id"));
+    if let Some(id) = episode_tmdb.filter(|id| !empty(Some(id))) {
+        xml += &xml_element("uniqueid", &id, &[("type", "tmdb"), ("default", "true")], 1);
+    } else if let Some(id) = tmdb_id.filter(|id| !empty(Some(id))) {
+        xml += &xml_element("uniqueid", &id, &[("type", "tmdb"), ("default", "true")], 1);
+    }
+    if let Some(id) = tvdb_id.filter(|id| !empty(Some(id))) {
+        xml += &xml_element("uniqueid", &id, &[("type", "tvdb")], 1);
+    }
+    if let Some(id) = imdb_id.filter(|id| !empty(Some(id))) {
+        xml += &xml_element("uniqueid", &id, &[("type", "imdb")], 1);
+    }
+    xml += "</episodedetails>\n";
+    Some(xml)
+}
+
+/// `SerieFileNameService::generateEpisodeExtras()`: `[quality video audio hdr]` from the
+/// probed stream stats.
+fn episode_extras(stream_stats: &Value, naming: Option<&Map<String, Value>>) -> String {
+    let stats = normalize_stats(stream_stats);
+    let default_components = json!(["quality", "video", "audio", "hdr"]);
+    let components = naming
+        .and_then(|naming| naming.get("trash_episode_components"))
+        .filter(|value| !value.is_null())
+        .unwrap_or(&default_components);
+    let wants = |name: &str| values(Some(components)).iter().any(|item| item.as_str() == Some(name));
+    let parts: Vec<String> = [
+        ("quality", detect_quality(&stats)),
+        ("video", detect_video_codec(&stats)),
+        ("audio", detect_audio(&stats)),
+        ("hdr", detect_hdr(&stats)),
+    ]
+    .into_iter()
+    .filter(|(name, value)| wants(name) && !php::falsy(value))
+    .map(|(_, value)| value)
+    .collect();
+    if parts.is_empty() {
+        String::new()
+    } else {
+        format!("[{}]", parts.join(" "))
     }
 }

@@ -693,6 +693,14 @@ class SyncVodStrmFiles implements ShouldQueue
             'stream_file_settings' => StreamFileSetting::all()
                 ->mapWithKeys(fn (StreamFileSetting $setting): array => [(string) $setting->id => $setting->toSyncSettings()])
                 ->all() ?: new \stdClass,
+            // The naming services read these from the model, where null means the defaults
+            'naming_settings' => StreamFileSetting::all()
+                ->mapWithKeys(fn (StreamFileSetting $setting): array => [(string) $setting->id => [
+                    'trash_movie_components' => $setting->trash_movie_components,
+                    'trash_episode_components' => $setting->trash_episode_components,
+                    'group_versions' => $setting->group_versions,
+                ]])
+                ->all() ?: new \stdClass,
             'legacy_settings' => [
                 'enabled' => $settings->vod_stream_file_sync_enabled ?? false,
                 'url_type' => 'proxy',

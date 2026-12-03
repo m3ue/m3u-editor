@@ -408,26 +408,44 @@ class SyncPipelineService
 
     private function dispatchSeriesStrm(SyncRun $run, Playlist $playlist): void
     {
-        dispatch(new SyncSeriesStrmFiles(
+        $sync = new SyncSeriesStrmFiles(
             series: null,
             notify: true,
             playlist_id: $playlist->id,
             user_id: $playlist->user_id,
             syncRunId: $run->id,
             completionPhase: SyncRunPhase::SeriesStrm,
-        ));
+        );
+
+        $rustWorker = app(RustWorker::class);
+        if ($rustWorker->isEnabled()) {
+            $rustWorker->syncSeriesStrmFiles($sync, ['sync_run_id' => $run->id, 'completion_phase' => SyncRunPhase::SeriesStrm->value, 'notify' => true]);
+
+            return;
+        }
+
+        dispatch($sync);
     }
 
     private function dispatchSeriesStrmPostProbe(SyncRun $run, Playlist $playlist): void
     {
-        dispatch(new SyncSeriesStrmFiles(
+        $sync = new SyncSeriesStrmFiles(
             series: null,
             notify: false,
             playlist_id: $playlist->id,
             user_id: $playlist->user_id,
             syncRunId: $run->id,
             completionPhase: SyncRunPhase::SeriesStrmPostProbe,
-        ));
+        );
+
+        $rustWorker = app(RustWorker::class);
+        if ($rustWorker->isEnabled()) {
+            $rustWorker->syncSeriesStrmFiles($sync, ['sync_run_id' => $run->id, 'completion_phase' => SyncRunPhase::SeriesStrmPostProbe->value, 'notify' => false]);
+
+            return;
+        }
+
+        dispatch($sync);
     }
 
     private function dispatchFindReplace(SyncRun $run, Playlist $playlist): void
