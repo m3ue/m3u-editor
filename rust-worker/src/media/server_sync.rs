@@ -20,9 +20,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use sha2::Sha256;
 
-use crate::media::vod_metadata::blank;
+use crate::media::tmdb::enrichment;
 use crate::models::{Category, Episode, Group, MediaServerChannel, MediaServerSyncProgress, Season, Series};
-use crate::support::{app_time, json, numbers, strings};
+use crate::support::{app_time, hash, json, numbers, strings};
 
 /// `EmbyJellyfinService::LIBRARY_PAGE_SIZE`.
 const LIBRARY_PAGE_SIZE: usize = 200;
@@ -31,36 +31,6 @@ const MOVIE_FIELDS: &str = "Genres,Path,MediaSources,Overview,CommunityRating,Of
 const SERIES_FIELDS: &str = "Genres,Overview,CommunityRating,OfficialRating,ProductionYear";
 const SERIES_DETAIL_FIELDS: &str =
     "Genres,Overview,CommunityRating,OfficialRating,ProductionYear,People,ProviderIds,ExternalUrls,Studios";
-
-const PROVIDER_ABSENT_KEYS: [&str; 7] = [
-    "cast_list",
-    "clearlogo",
-    "related_tmdb",
-    "content_rating",
-    "networks",
-    "tmdb_certification",
-    "studios",
-];
-const TMDB_MARKER_KEYS: [&str; 2] = ["tmdb_genre_checked", "tmdb_episodes_checked_at"];
-const TMDB_FILLED_KEYS: [&str; 3] = ["plot", "cover", "cover_big"];
-/// `TmdbEnrichment::MEDIA_SERVER_PREFERRED_VOD_INFO_KEYS`.
-const MEDIA_SERVER_PREFERRED_VOD_INFO_KEYS: [&str; 11] = [
-    "backdrop_path",
-    "cast",
-    "director",
-    "youtube_trailer",
-    "rating",
-    "vote_count",
-    "cast_list",
-    "clearlogo",
-    "studios",
-    "cover_big",
-    "plot",
-];
-/// `TmdbEnrichment::PREFERRED_SERIES_METADATA_KEYS`.
-const PREFERRED_SERIES_METADATA_KEYS: [&str; 1] = ["vote_count"];
-/// `TmdbEnrichment::MEDIA_SERVER_PREFERRED_SERIES_METADATA_KEYS`.
-const MEDIA_SERVER_PREFERRED_SERIES_METADATA_KEYS: [&str; 4] = ["vote_count", "cast_list", "clearlogo", "networks"];
 
 /// What the editor queued: the integration's settings the sync reads, resolved by PHP.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -214,7 +184,7 @@ impl Sync<'_> {
     /// `now()`, as the editor writes it into a `timestamp(0)` column.
     fn stamp(&self) -> Timestamp {
         let now = self.fixed_now.unwrap_or_else(Timestamp::now);
-        seconds(app_time::wall_clock(now, self.timezone))
+        app_time::to_second(app_time::wall_clock(now, self.timezone))
     }
 
     /// `syncTargetWasDeleted()`.
@@ -367,8 +337,8 @@ impl Sync<'_> {
                 .and_then(|ids| ids.get(key))
                 .filter(|value| !value.is_null() && **value != json!(""))
         };
-        let tmdb_id = provider("Tmdb").map(php_int).filter(|id| *id != 0);
-        let tvdb_id = provider("Tvdb").map(php_int).filter(|id| *id != 0);
+        let tmdb_id = provider("Tmdb").map(json::int).filter(|id| *id != 0);
+        let tvdb_id = provider("Tvdb").map(json::int).filter(|id| *id != 0);
         let imdb_id = provider("Imdb").map(json::to_string).filter(|id| !strings::falsy(id));
 
         let people = list(movie.get("People"));
@@ -458,11 +428,11 @@ impl Sync<'_> {
                     }
                 }
                 let preferred: &[&str] = if existing_info.contains_key("related_tmdb") {
-                    &MEDIA_SERVER_PREFERRED_VOD_INFO_KEYS
+                    &enrichment::MEDIA_SERVER_PREFERRED_VOD_INFO_KEYS
                 } else {
                     &[]
                 };
-                preserve_on_provider_refresh(&existing_info, info, preferred)
+                enrichment::preserve_on_provider_refresh(&existing_info, Some(info), preferred).unwrap_or_default()
             }
         };
 
@@ -732,10 +702,10 @@ impl Sync<'_> {
         let community_rating = data.get("CommunityRating").filter(|value| !value.is_null()).cloned();
         let rating_5based = community_rating
             .as_ref()
-            .filter(|rating| php_truthy(rating))
-            .map(|rating| numbers::round(php_float(rating) / 2.0, 1));
+            .filter(|rating| json::truthy(rating))
+            .map(|rating| numbers::round(json::float(rating) / 2.0, 1));
 
-        let source_series_id = i64::from(crc32(
+        let source_series_id = i64::from(hash::crc32(
             format!("media-server-{}-{series_id}", options.integration_id).as_bytes(),
         ));
         let existing = Series::query()
@@ -776,11 +746,12 @@ impl Sync<'_> {
         let existing_metadata = as_object(existing.as_ref().and_then(|series| series.metadata.as_ref()));
         let tmdb_checked = existing_metadata.contains_key("related_tmdb");
         let preferred: &[&str] = if tmdb_checked {
-            &MEDIA_SERVER_PREFERRED_SERIES_METADATA_KEYS
+            &enrichment::MEDIA_SERVER_PREFERRED_SERIES_METADATA_KEYS
         } else {
-            &PREFERRED_SERIES_METADATA_KEYS
+            &enrichment::PREFERRED_SERIES_METADATA_KEYS
         };
-        let metadata = preserve_on_provider_refresh(&existing_metadata, metadata, preferred);
+        let metadata =
+            enrichment::preserve_on_provider_refresh(&existing_metadata, Some(metadata), preferred).unwrap_or_default();
 
         let genre = genres.join(", ");
         let keeps_genre = existing.as_ref().is_some_and(|series| {
@@ -882,7 +853,7 @@ impl Sync<'_> {
                         value
                     }
                 };
-                let backdrop_path = if tmdb_checked && !blank(series.backdrop_path.as_ref()) {
+                let backdrop_path = if tmdb_checked && !json::blank(series.backdrop_path.as_ref()) {
                     series.backdrop_path.clone()
                 } else {
                     backdrop_path
@@ -972,7 +943,7 @@ impl Sync<'_> {
         let number = data
             .get("IndexNumber")
             .filter(|value| !value.is_null())
-            .map_or(1, php_int) as i32;
+            .map_or(1, json::int) as i32;
         let name = data
             .get("Name")
             .filter(|value| !value.is_null())
@@ -1050,29 +1021,29 @@ impl Sync<'_> {
             .cloned()
             .filter(|value| !value.is_null())
             .unwrap_or(Value::Null);
-        if !php_truthy(&bitrate)
+        if !json::truthy(&bitrate)
             && let Some(source) = data
                 .get("MediaSources")
                 .and_then(|sources| sources.get(0))
                 .and_then(|source| source.get("Bitrate"))
             && !blank_value(source)
-            && php_truthy(source)
+            && json::truthy(source)
         {
-            bitrate = json!(php_int(source));
+            bitrate = json!(json::int(source));
         }
 
         let provider_ids = data.get("ProviderIds").cloned().unwrap_or(Value::Null);
         let tmdb_id = provider_ids
             .get("Tmdb")
             .filter(|value| !value.is_null())
-            .map_or(0, php_int);
+            .map_or(0, json::int);
         let tmdb_id = (tmdb_id != 0).then_some(tmdb_id);
         let tvdb_id = coalesce(provider_ids.get("Tvdb"), &Value::Null);
         let imdb_id = coalesce(provider_ids.get("Imdb"), &Value::Null);
         let added_at = self.date_created(data.get("DateCreated"));
         let added = added_at.map(|at| self.unix_of_wall_clock(at).to_string());
 
-        let source_episode_id = i64::from(crc32(
+        let source_episode_id = i64::from(hash::crc32(
             format!("media-server-{}-{episode_id}", options.integration_id).as_bytes(),
         ));
         let existing = Episode::query()
@@ -1097,7 +1068,7 @@ impl Sync<'_> {
         let episode_num = data
             .get("IndexNumber")
             .filter(|value| !value.is_null())
-            .map(|value| php_int(value) as i32);
+            .map(|value| json::int(value) as i32);
         let duration = runtime_seconds.filter(|seconds| *seconds > 0).map(gmdate_time);
         let existing_tmdb = existing.as_ref().and_then(|episode| episode.tmdb_id);
         let mut info = Map::new();
@@ -1138,20 +1109,20 @@ impl Sync<'_> {
         if let Some(episode) = existing.as_ref().filter(|episode| episode.tmdb_id.is_some()) {
             let existing_info = as_object(episode.info.as_ref());
             for (key, value) in &existing_info {
-                if !blank(Some(value)) && blank(info.get(key)) {
+                if !json::blank(Some(value)) && json::blank(info.get(key)) {
                     info.insert(key.clone(), value.clone());
                 }
             }
-            if existing_info.contains_key("vote_count") && !blank(existing_info.get("rating")) {
+            if existing_info.contains_key("vote_count") && !json::blank(existing_info.get("rating")) {
                 info.insert("rating".into(), existing_info["rating"].clone());
             }
             if existing_info.get("movie_image").is_some_and(is_tmdb_image) {
                 info.insert("movie_image".into(), existing_info["movie_image"].clone());
             }
-            if blank(plot.as_ref().map(|plot| json!(plot)).as_ref()) {
+            if json::blank(plot.as_ref().map(|plot| json!(plot)).as_ref()) {
                 plot = episode.plot.clone();
             }
-            if blank(cover.as_ref().map(|cover| json!(cover)).as_ref())
+            if json::blank(cover.as_ref().map(|cover| json!(cover)).as_ref())
                 || episode.cover.as_ref().is_some_and(|cover| is_tmdb_image(&json!(cover)))
             {
                 cover = episode.cover.clone();
@@ -1337,7 +1308,7 @@ impl Sync<'_> {
                 let count = page.len();
                 items.extend(page);
                 start += count;
-                let total = data.get("TotalRecordCount").map_or(0, php_int);
+                let total = data.get("TotalRecordCount").map_or(0, json::int);
                 if !(count == LIBRARY_PAGE_SIZE && (start as i64) < total) {
                     break;
                 }
@@ -1375,7 +1346,7 @@ impl Sync<'_> {
         let id = match self.get("/Users", &[]).await {
             Ok(Value::Array(users)) => users
                 .iter()
-                .find(|user| user.pointer("/Policy/IsAdministrator").is_some_and(php_truthy))
+                .find(|user| user.pointer("/Policy/IsAdministrator").is_some_and(json::truthy))
                 .or(users.first())
                 .and_then(|user| user.get("Id"))
                 .map(json::to_string)
@@ -1490,11 +1461,11 @@ impl Sync<'_> {
             .filter(|person| {
                 person
                     .get("Name")
-                    .is_some_and(|name| !blank_value(name) && php_truthy(name))
+                    .is_some_and(|name| !blank_value(name) && json::truthy(name))
             })
             .take(15)
             .map(|person| {
-                let filled = |key: &str| person.get(key).filter(|value| php_truthy(value));
+                let filled = |key: &str| person.get(key).filter(|value| json::truthy(value));
                 let photo = if let Some(url) = filled("PrimaryImageUrl") {
                     url.clone()
                 } else if let (Some(id), Some(_)) = (filled("Id"), filled("PrimaryImageTag")) {
@@ -1515,7 +1486,7 @@ impl Sync<'_> {
     /// `resolveClearLogo()`.
     fn clear_logo(&self, item: &Value, item_id: &str) -> Option<String> {
         item.pointer("/ImageTags/Logo")
-            .filter(|logo| php_truthy(logo))
+            .filter(|logo| json::truthy(logo))
             .map(|_| self.image_url(item_id, "Logo"))
     }
 
@@ -1526,7 +1497,8 @@ impl Sync<'_> {
             return None;
         };
         let at = text.parse::<Timestamp>().ok()?;
-        (at.to_zoned_datetime(TimeZone::UTC).year() > 1970).then(|| seconds(app_time::wall_clock(at, self.timezone)))
+        (at.to_zoned_datetime(TimeZone::UTC).year() > 1970)
+            .then(|| app_time::to_second(app_time::wall_clock(at, self.timezone)))
     }
 
     /// `$carbon->timestamp` of a wall-clock stamp made by `date_created()`.
@@ -1567,40 +1539,6 @@ impl Sync<'_> {
         let signature = hex::encode(mac.finalize().into_bytes());
         format!("{}{unsigned}&signature={signature}", self.options.proxy_base_url)
     }
-}
-
-/// `TmdbEnrichment::preserveOnProviderRefresh($existing, $incoming, $preferredKeys)`.
-fn preserve_on_provider_refresh(
-    existing: &Map<String, Value>,
-    mut incoming: Map<String, Value>,
-    preferred: &[&str],
-) -> Map<String, Value> {
-    if existing.is_empty() {
-        return incoming;
-    }
-    for key in PROVIDER_ABSENT_KEYS.iter().chain(TMDB_MARKER_KEYS.iter()) {
-        if let Some(value) = existing.get(*key)
-            && !incoming.contains_key(*key)
-        {
-            incoming.insert((*key).into(), value.clone());
-        }
-    }
-    if existing.contains_key("related_tmdb") {
-        for key in TMDB_FILLED_KEYS {
-            if blank(incoming.get(key)) && !blank(existing.get(key)) {
-                incoming.insert(key.into(), existing[key].clone());
-            }
-        }
-    }
-    let enriched = PROVIDER_ABSENT_KEYS.iter().any(|key| existing.contains_key(*key));
-    if !preferred.is_empty() && enriched {
-        for key in preferred {
-            if !blank(existing.get(*key)) {
-                incoming.insert((*key).into(), existing[*key].clone());
-            }
-        }
-    }
-    incoming
 }
 
 /// The message of Laravel's `RequestException` for a failed response: the status, then up
@@ -1644,14 +1582,14 @@ fn container_extension(item: &Value) -> String {
     item.get("MediaSources")
         .and_then(|sources| sources.get(0))
         .and_then(|source| source.get("Container"))
-        .filter(|container| php_truthy(container))
+        .filter(|container| json::truthy(container))
         .map_or_else(|| "ts".into(), |container| json::to_string(container).to_lowercase())
 }
 
 /// `ticksToSeconds()`: `(int) ($ticks / 10000000)`.
 fn ticks_to_seconds(ticks: Option<&Value>) -> Option<i64> {
     let ticks = ticks.filter(|ticks| !ticks.is_null())?;
-    Some((php_float(ticks) / 10_000_000.0) as i64)
+    Some((json::float(ticks) / 10_000_000.0) as i64)
 }
 
 /// `gmdate('H:i:s', $seconds)`.
@@ -1691,7 +1629,7 @@ fn release_date(value: Option<&Value>) -> Value {
 fn studio_list(studios: Option<&Value>) -> Vec<Value> {
     list(studios)
         .iter()
-        .filter(|studio| studio.get("Name").is_some_and(php_truthy))
+        .filter(|studio| studio.get("Name").is_some_and(json::truthy))
         .map(|studio| json!({"id": null, "name": studio["Name"], "logo": null}))
         .collect()
 }
@@ -1730,66 +1668,13 @@ fn coalesce(value: Option<&Value>, fallback: &Value) -> Value {
 }
 
 fn blank_value(value: &Value) -> bool {
-    blank(Some(value))
+    json::blank(Some(value))
 }
 
 fn is_tmdb_image(value: &Value) -> bool {
     value
         .as_str()
         .is_some_and(|url| url.starts_with("https://image.tmdb.org/"))
-}
-
-/// PHP truthiness of a decoded JSON value.
-fn php_truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(flag) => *flag,
-        Value::Number(number) => number.as_f64().is_some_and(|number| number != 0.0),
-        Value::String(text) => !strings::falsy(text),
-        Value::Array(items) => !items.is_empty(),
-        Value::Object(fields) => !fields.is_empty(),
-    }
-}
-
-/// PHP's `(int)` of a decoded JSON value.
-fn php_int(value: &Value) -> i64 {
-    match value {
-        Value::Number(number) => number.as_i64().unwrap_or_else(|| number.as_f64().unwrap_or(0.0) as i64),
-        Value::String(text) => numbers::int(text),
-        Value::Bool(flag) => i64::from(*flag),
-        _ => 0,
-    }
-}
-
-/// PHP's `(float)` of a decoded JSON value.
-fn php_float(value: &Value) -> f64 {
-    match value {
-        Value::Number(number) => number.as_f64().unwrap_or(0.0),
-        Value::String(text) => numbers::numeric(text).unwrap_or(0.0),
-        Value::Bool(flag) => f64::from(u8::from(*flag)),
-        _ => 0.0,
-    }
-}
-
-/// A timestamp to the second, as the editor's `timestamp(0)` columns store it.
-fn seconds(at: Timestamp) -> Timestamp {
-    Timestamp::from_second(at.as_second()).unwrap_or(at)
-}
-
-/// PHP's `crc32()`.
-fn crc32(bytes: &[u8]) -> u32 {
-    let mut crc = 0xFFFF_FFFFu32;
-    for byte in bytes {
-        crc ^= u32::from(*byte);
-        for _ in 0..8 {
-            crc = if crc & 1 == 1 {
-                (crc >> 1) ^ 0xEDB8_8320
-            } else {
-                crc >> 1
-            };
-        }
-    }
-    !crc
 }
 
 #[cfg(test)]

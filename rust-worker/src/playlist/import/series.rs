@@ -17,8 +17,7 @@ use super::sql;
 use crate::epg::cache::url;
 use crate::models::{Category, Playlist, Series};
 use crate::playlist::sync_reset;
-use crate::support::json::Key;
-use crate::support::{app_time, json, numbers, strings};
+use crate::support::{app_time, json, json::Key, strings};
 
 /// TMDB's image host: a cover there may be a manual TMDB match, so it is never replaced.
 const TMDB_IMAGE_HOST: &str = "image.tmdb.org";
@@ -163,60 +162,11 @@ fn php_key(value: &Value) -> Key {
     }
 }
 
-/// Laravel's `blank()` for a decoded JSON value.
-fn blank(value: Option<&Value>) -> bool {
-    match value {
-        None | Some(Value::Null) => true,
-        Some(Value::String(string)) => string.trim().is_empty(),
-        Some(Value::Array(items)) => items.is_empty(),
-        Some(Value::Object(map)) => map.is_empty(),
-        _ => false,
-    }
-}
-
 /// `$item->{$a} ?? $item->{$b} ?? …`
 fn first_set<'a>(item: &'a Value, names: &[&str]) -> Option<&'a Value> {
     names
         .iter()
         .find_map(|name| item.get(*name).filter(|value| !value.is_null()))
-}
-
-/// `(float) $value`
-fn php_float(value: &Value) -> f64 {
-    match value {
-        Value::Number(number) => number.as_f64().unwrap_or(0.0),
-        Value::Bool(bool) => f64::from(u8::from(*bool)),
-        Value::String(string) => float_prefix(string),
-        _ => 0.0,
-    }
-}
-
-/// The leading numeric part of a string, as PHP's `(float)` reads it.
-fn float_prefix(value: &str) -> f64 {
-    let trimmed = value.trim_start_matches([' ', '\t', '\n', '\r', '\x0B', '\x0C']);
-    let mut end = 0;
-    let bytes = trimmed.as_bytes();
-    let mut seen_digit = false;
-    let mut seen_dot = false;
-    let mut seen_exponent = false;
-    while end < bytes.len() {
-        match bytes[end] {
-            b'+' | b'-' if end == 0 || matches!(bytes[end - 1], b'e' | b'E') => {}
-            b'0'..=b'9' => seen_digit = true,
-            b'.' if !seen_dot && !seen_exponent => seen_dot = true,
-            b'e' | b'E' if seen_digit && !seen_exponent => seen_exponent = true,
-            _ => break,
-        }
-        end += 1;
-    }
-    let mut candidate = &trimmed[..end];
-    while !candidate.is_empty() {
-        if let Ok(float) = candidate.parse::<f64>() {
-            return float;
-        }
-        candidate = &candidate[..candidate.len() - 1];
-    }
-    0.0
 }
 
 /// The host of `parse_url($url, PHP_URL_HOST)`, for the URLs covers use.
@@ -340,7 +290,7 @@ async fn import_category(
             continue;
         }
         let series_id = item.get("series_id");
-        if blank(series_id) {
+        if json::blank(series_id) {
             tracing::warn!(
                 playlist_id = options.playlist_id,
                 category_id,
@@ -355,7 +305,7 @@ async fn import_category(
         let last_modified = item
             .get("last_modified")
             .filter(|value| !value.is_null() && !strings::falsy(&json::to_string(value)))
-            .and_then(|value| Timestamp::from_second(php_int(value)).ok())
+            .and_then(|value| Timestamp::from_second(json::int(value)).ok())
             .map(|timestamp| app_time::wall_clock(timestamp, timezone));
         let source_series_id: Option<i64> = sql::integer(&series_id, "bigint")?;
 
@@ -402,7 +352,7 @@ async fn import_category(
             cast: text(&["cast"]),
             director: text(&["director"]),
             rating: text(&["rating"]),
-            rating_5based: php_float(item.get("rating_5based").unwrap_or(&Value::Null)),
+            rating_5based: json::float(item.get("rating_5based").unwrap_or(&Value::Null)),
             backdrop_path: Json(first_set(item, &["backdrop_path"]).cloned().unwrap_or_else(|| Value::Array(Vec::new()))),
             youtube_trailer: text(&["youtube_trailer"]),
             last_modified: last_modified,
@@ -425,18 +375,6 @@ async fn import_category(
 
     stamp_listed(options, source_category_id, &listed_existing, listed_any, timezone).await?;
     Ok((inserted, updated))
-}
-
-/// `(int) $value`
-fn php_int(value: &Value) -> i64 {
-    match value {
-        Value::Number(number) => number
-            .as_i64()
-            .unwrap_or_else(|| number.as_f64().map_or(0, |float| float as i64)),
-        Value::Bool(bool) => i64::from(*bool),
-        Value::String(string) => numbers::int(string),
-        _ => 0,
-    }
 }
 
 /// `flushInsertBuffer()`: the category, adopted series, then the inserts, in one transaction
@@ -628,10 +566,10 @@ mod tests {
 
     #[test]
     fn casts_floats_like_php() {
-        assert_eq!(php_float(&json!("4.5")), 4.5);
-        assert_eq!(php_float(&json!("3.2abc")), 3.2);
-        assert_eq!(php_float(&json!("abc")), 0.0);
-        assert_eq!(php_float(&json!(null)), 0.0);
-        assert_eq!(php_float(&json!(" 1e2")), 100.0);
+        assert_eq!(json::float(&json!("4.5")), 4.5);
+        assert_eq!(json::float(&json!("3.2abc")), 3.2);
+        assert_eq!(json::float(&json!("abc")), 0.0);
+        assert_eq!(json::float(&json!(null)), 0.0);
+        assert_eq!(json::float(&json!(" 1e2")), 100.0);
     }
 }

@@ -335,7 +335,7 @@ impl Run<'_> {
         if !returned.is_empty() {
             update!(DvrRecording::query().filter(DvrRecording::id.is_in(returned)) {
                 file_missing_since: None,
-                updated_at: Some(seconds(stamp)),
+                updated_at: Some(app_time::to_second(stamp)),
             })
             .await?;
         }
@@ -343,7 +343,7 @@ impl Run<'_> {
             let count = newly_missing.len();
             update!(DvrRecording::query().filter(DvrRecording::id.is_in(newly_missing)) {
                 file_missing_since: Some(utc_wall_clock(self.now.timestamp())),
-                updated_at: Some(seconds(stamp)),
+                updated_at: Some(app_time::to_second(stamp)),
             })
             .await?;
             self.missing.push(MissingFiles {
@@ -528,7 +528,7 @@ impl Run<'_> {
             status: PURGED.to_string(),
             file_path: None,
             file_missing_since: None,
-            updated_at: Some(seconds(stamp)),
+            updated_at: Some(app_time::to_second(stamp)),
         })
         .await?;
         Ok(())
@@ -559,11 +559,6 @@ impl Run<'_> {
 fn utc_wall_clock(at: Timestamp) -> DateTime {
     let wall = at.to_zoned_datetime(TimeZone::UTC).datetime();
     wall.with().subsec_nanosecond(0).build().unwrap_or(wall)
-}
-
-/// A timestamp to the second, as the editor's `timestamp(0)` columns store it.
-fn seconds(at: Timestamp) -> Timestamp {
-    Timestamp::from_second(at.as_second()).unwrap_or(at)
 }
 
 /// A path on a local Flysystem disk: rooted, with `.` and `..` resolved, and a path that

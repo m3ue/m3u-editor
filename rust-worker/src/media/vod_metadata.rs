@@ -19,10 +19,11 @@ use laravel::time::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::media::tmdb::enrichment;
 use crate::models::Channel;
 use crate::playlist::import::provider::{Provider, Throttle};
 use crate::playlist::import::xtream::set_progress;
-use crate::support::{app_time, json, numbers, strings};
+use crate::support::{app_time, json, numbers, strings, url};
 
 /// The provider, as `XtreamService::init($playlist, retryLimit: 5)` resolves it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -99,19 +100,6 @@ pub(crate) struct Session {
     pub(crate) cooldown_started: AtomicBool,
 }
 
-/// `urlencode()`: RFC 1738, so spaces become `+`.
-fn urlencode(value: &str) -> String {
-    let mut encoded = String::with_capacity(value.len());
-    for byte in value.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' => encoded.push(byte as char),
-            b' ' => encoded.push('+'),
-            other => encoded.push_str(&format!("%{other:02X}")),
-        }
-    }
-    encoded
-}
-
 impl Session {
     pub(crate) fn new(xtream: Xtream, throttle: Throttle, rate_limited: bool) -> Self {
         Self {
@@ -138,9 +126,9 @@ impl Session {
         format!(
             "{}/player_api.php?username={}&password={}&action={action}&{key}={}",
             xtream.server,
-            urlencode(&xtream.username),
-            urlencode(&xtream.password),
-            urlencode(id)
+            url::urlencode(&xtream.username),
+            url::urlencode(&xtream.password),
+            url::urlencode(id)
         )
     }
 
@@ -426,7 +414,7 @@ async fn fetch_channel(
         }
     };
     let existing = decode_object(channel.info.clone());
-    let info = preserve_on_provider_refresh(existing, incoming);
+    let info = enrichment::preserve_on_provider_refresh(&existing, incoming, &[]);
     let movie_data_update = movie_data.get("movie_data").cloned().unwrap_or(Value::Null);
 
     let now = app_time::now(timezone);
@@ -453,80 +441,5 @@ fn decode_object(value: Option<Value>) -> Map<String, Value> {
             .map(|(index, item)| (index.to_string(), item))
             .collect(),
         _ => Map::new(),
-    }
-}
-
-/// Laravel's `blank()`.
-pub(crate) fn blank(value: Option<&Value>) -> bool {
-    match value {
-        None | Some(Value::Null) => true,
-        Some(Value::String(string)) => string.trim().is_empty(),
-        Some(Value::Array(items)) => items.is_empty(),
-        Some(Value::Object(map)) => map.is_empty(),
-        _ => false,
-    }
-}
-
-const PROVIDER_ABSENT_KEYS: [&str; 7] = [
-    "cast_list",
-    "clearlogo",
-    "related_tmdb",
-    "content_rating",
-    "networks",
-    "tmdb_certification",
-    "studios",
-];
-const TMDB_MARKER_KEYS: [&str; 2] = ["tmdb_genre_checked", "tmdb_episodes_checked_at"];
-const TMDB_FILLED_KEYS: [&str; 3] = ["plot", "cover", "cover_big"];
-
-/// `TmdbEnrichment::preserveOnProviderRefresh($existing, $incoming)` (no preferred keys).
-pub(crate) fn preserve_on_provider_refresh(
-    existing: Map<String, Value>,
-    incoming: Option<Map<String, Value>>,
-) -> Option<Map<String, Value>> {
-    let mut incoming = incoming?;
-    if existing.is_empty() {
-        return Some(incoming);
-    }
-    for key in PROVIDER_ABSENT_KEYS.iter().chain(TMDB_MARKER_KEYS.iter()) {
-        if let Some(value) = existing.get(*key)
-            && !incoming.contains_key(*key)
-        {
-            incoming.insert((*key).into(), value.clone());
-        }
-    }
-    if existing.contains_key("related_tmdb") {
-        for key in TMDB_FILLED_KEYS {
-            if blank(incoming.get(key)) && !blank(existing.get(key)) {
-                incoming.insert(key.into(), existing[key].clone());
-            }
-        }
-    }
-    Some(incoming)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn urlencodes_like_php() {
-        assert_eq!(urlencode("a b&c/é~"), "a+b%26c%2F%C3%A9%7E");
-    }
-
-    #[test]
-    fn keeps_tmdb_enrichment_across_provider_refreshes() {
-        let existing = json!({"plot": "TMDB plot", "related_tmdb": [1], "clearlogo": "x.png", "cover": ""});
-        let incoming = json!({"plot": " ", "name": "Movie"});
-        let merged = preserve_on_provider_refresh(
-            existing.as_object().unwrap().clone(),
-            Some(incoming.as_object().unwrap().clone()),
-        )
-        .unwrap();
-        assert_eq!(
-            Value::Object(merged),
-            json!({"plot": "TMDB plot", "name": "Movie", "clearlogo": "x.png", "related_tmdb": [1]})
-        );
     }
 }

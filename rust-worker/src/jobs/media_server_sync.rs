@@ -1,9 +1,8 @@
 use laravel::queue::{Queueable, job};
 use serde_json::{Value, json};
 
-use crate::media::server_sync::{self as media_server_sync, Options};
-use crate::support::lock::RedisLock;
-use crate::support::{app_time, callbacks};
+use crate::media::server_sync::{self, Options};
+use crate::support::{app_time, callbacks, lock::RedisLock};
 
 /// Queued by the editor's `SyncMediaServer` (Emby and Jellyfin) once it tested the connection
 /// and checked the libraries. The editor's `MediaServerSynced` finishes the sync.
@@ -25,7 +24,7 @@ impl SyncMediaServer {
             return Ok(());
         };
         let timezone = app_time::timezone(self.timezone.as_deref());
-        let outcome = media_server_sync::sync(&self.options, &timezone).await;
+        let outcome = server_sync::sync(&self.options, &timezone).await;
         lock.release().await?;
 
         let (method, result) = match outcome {

@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::models::{Channel, Episode, Network, NetworkContent, NetworkProgramme, Series};
-use crate::support::{json, numbers, strings};
+use crate::support::{hash, json, numbers};
 
 /// `$minimumDurationSeconds`: the fallback for content without a usable duration.
 const MINIMUM_DURATION_SECONDS: i64 = 1800;
@@ -407,10 +407,10 @@ fn shuffle_content(items: &[&Item], network: &Network, force_reset: bool, now: &
     }
 
     let seed = if force_reset {
-        crc32(format!("{}-reset-{}", network.id, now.timestamp().as_second()).as_bytes())
+        hash::crc32(format!("{}-reset-{}", network.id, now.timestamp().as_second()).as_bytes())
     } else {
         let week = now.date().iso_week_date();
-        crc32(format!("{}-{}{:02}", network.id, week.year(), week.week()).as_bytes())
+        hash::crc32(format!("{}-{}{:02}", network.id, week.year(), week.week()).as_bytes())
     };
     let mut random = MersenneTwister::new(seed);
     for i in (1..weighted.len()).rev() {
@@ -643,15 +643,15 @@ fn content_duration(content: &Content) -> i64 {
     match content {
         Content::Episode(episode, _) => {
             let info = episode.info.as_ref();
-            if let Some(seconds) = value_at(info, &["duration_secs"]).filter(|value| is_numeric(value)) {
-                return positive(to_int(seconds));
+            if let Some(seconds) = value_at(info, &["duration_secs"]).filter(|value| json::is_numeric(value)) {
+                return positive(json::int(seconds));
             }
             positive(parse_duration(value_at(info, &["duration"])))
         }
         Content::Channel(channel) => {
             let info = channel.info.as_ref();
-            if let Some(seconds) = value_at(info, &["duration_secs"]).filter(|value| is_numeric(value)) {
-                return positive(to_int(seconds));
+            if let Some(seconds) = value_at(info, &["duration_secs"]).filter(|value| json::is_numeric(value)) {
+                return positive(json::int(seconds));
             }
             let parsed = parse_duration(value_at(info, &["duration"]));
             if parsed > 0 {
@@ -659,10 +659,10 @@ fn content_duration(content: &Content) -> i64 {
             }
             let movie_data = channel.movie_data.as_ref();
             if let Some(seconds) = value_at(movie_data, &["info", "duration_secs"])
-                && truthy(seconds)
-                && is_numeric(seconds)
+                && json::truthy(seconds)
+                && json::is_numeric(seconds)
             {
-                return positive(to_int(seconds));
+                return positive(json::int(seconds));
             }
             positive(parse_duration(value_at(movie_data, &["info", "duration"])))
         }
@@ -677,8 +677,8 @@ fn parse_duration(duration: Option<&Value>) -> i64 {
     let Some(duration) = duration else {
         return 0;
     };
-    if is_numeric(duration) {
-        return to_int(duration);
+    if json::is_numeric(duration) {
+        return json::int(duration);
     }
     let Value::String(text) = duration else {
         return 0;
@@ -716,7 +716,7 @@ fn content_title(content: &Content) -> laravel::Result<String> {
                     .or_else(|| value_at(info, &["name"]))
                     .or_else(|| value_at(movie_data, &["info", "o_name"]))
                     .or_else(|| value_at(movie_data, &["info", "name"]));
-                if let Some(title) = title.filter(|title| truthy(title)) {
+                if let Some(title) = title.filter(|title| json::truthy(title)) {
                     return string_of(title);
                 }
             }
@@ -760,7 +760,7 @@ fn content_image(content: &Content) -> laravel::Result<Option<String>> {
                 .or_else(|| value_at(info, &["stream_icon"]).cloned());
             // empty(): the series cover stands in
             match series {
-                Some(series) if !image.as_ref().is_some_and(truthy) => column(&series.cover),
+                Some(series) if !image.as_ref().is_some_and(json::truthy) => column(&series.cover),
                 _ => image,
             }
         }
@@ -806,53 +806,6 @@ fn string_of(value: &Value) -> laravel::Result<String> {
         )),
         other => Ok(json::to_string(other)),
     }
-}
-
-/// PHP's `is_numeric()`.
-fn is_numeric(value: &Value) -> bool {
-    match value {
-        Value::Number(_) => true,
-        Value::String(text) => numbers::numeric(text).is_some(),
-        _ => false,
-    }
-}
-
-/// PHP's `(int)` of a numeric value.
-fn to_int(value: &Value) -> i64 {
-    match value {
-        Value::Number(number) => number.as_i64().unwrap_or_else(|| number.as_f64().unwrap_or(0.0) as i64),
-        Value::String(text) => numbers::int(text),
-        Value::Bool(flag) => i64::from(*flag),
-        _ => 0,
-    }
-}
-
-/// PHP truthiness of a decoded JSON value.
-fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(flag) => *flag,
-        Value::Number(number) => number.as_f64().is_some_and(|number| number != 0.0),
-        Value::String(text) => !strings::falsy(text),
-        Value::Array(items) => !items.is_empty(),
-        Value::Object(fields) => !fields.is_empty(),
-    }
-}
-
-/// PHP's `crc32()`.
-fn crc32(bytes: &[u8]) -> u32 {
-    let mut crc = 0xFFFF_FFFFu32;
-    for byte in bytes {
-        crc ^= u32::from(*byte);
-        for _ in 0..8 {
-            crc = if crc & 1 == 1 {
-                (crc >> 1) ^ 0xEDB8_8320
-            } else {
-                crc >> 1
-            };
-        }
-    }
-    !crc
 }
 
 /// PHP's seeded Mt19937 (`mt_srand($seed)`), for `mt_rand(0, $max)`.
@@ -923,13 +876,13 @@ mod tests {
 
     #[test]
     fn matches_php_crc32() {
-        assert_eq!(crc32(b"5-202649"), 1_880_954_619);
-        assert_eq!(crc32(b"12-reset-1764800000"), 47_270_270);
+        assert_eq!(hash::crc32(b"5-202649"), 1_880_954_619);
+        assert_eq!(hash::crc32(b"12-reset-1764800000"), 47_270_270);
     }
 
     #[test]
     fn matches_php_mt_rand() {
-        // mt_srand(crc32("5-202649")); mt_rand(0, $i) for $i = 20..1
+        // mt_srand(hash::crc32("5-202649")); mt_rand(0, $i) for $i = 20..1
         let mut random = MersenneTwister::new(1_880_954_619);
         let drawn: Vec<u32> = (1..=20).rev().map(|i| random.range(i)).collect();
         assert_eq!(drawn, [20, 15, 0, 14, 9, 10, 3, 8, 12, 8, 5, 9, 8, 6, 1, 5, 0, 0, 2, 0]);

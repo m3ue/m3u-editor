@@ -2,9 +2,8 @@ use laravel::queue::{Attempt, Queueable, job};
 use laravel::time::ToSpan;
 use serde_json::{Value, json};
 
-use crate::network::schedule::{self as network_schedule, Options};
-use crate::support::lock::RedisLock;
-use crate::support::{app_time, callbacks};
+use crate::network::schedule::{self, Options};
+use crate::support::{app_time, callbacks, lock::RedisLock};
 
 /// Queued by the editor's `RegenerateNetworkSchedule` in place of
 /// `NetworkScheduleService::generateSchedule()`. The editor's `NetworkScheduleGenerated`
@@ -29,7 +28,7 @@ impl GenerateNetworkSchedule {
         };
 
         let timezone = app_time::timezone(self.timezone.as_deref());
-        let outcome = network_schedule::generate(&self.options, &timezone).await;
+        let outcome = schedule::generate(&self.options, &timezone).await;
         lock.release().await?;
 
         let (method, result) = match outcome {

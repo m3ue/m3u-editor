@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use crate::media::vod_metadata::{Session, Xtream};
 use crate::playlist::import::provider::Throttle;
 use crate::playlist::import::xtream::wall_clock;
-use crate::support::{json, numbers};
+use crate::support::{json, url};
 
 /// What one account call returned, with what the editor must record.
 #[derive(Debug, Default, Serialize)]
@@ -245,7 +245,7 @@ async fn sync_one(
         return Err(Step::Failed("Undefined array key \"name\"".into()));
     };
     let release_date = text("releaseDate").or_else(|| text("release_date"));
-    let rating_5based = field("rating_5based").map_or(0.0, php_float);
+    let rating_5based = field("rating_5based").map_or(0.0, json::float);
     // The `array` cast json_encode()s whatever the provider sent
     let backdrop = field("backdrop_path").map(json::json_encode_ascii);
 
@@ -292,31 +292,6 @@ async fn sync_one(
     Ok(Some((id, true, true)))
 }
 
-/// `(float) $value`.
-fn php_float(value: &Value) -> f64 {
-    match value {
-        Value::Number(number) => number.as_f64().unwrap_or(0.0),
-        Value::Bool(value) => f64::from(u8::from(*value)),
-        Value::String(value) => numbers::numeric(value).unwrap_or_else(|| leading_number(value)),
-        _ => 0.0,
-    }
-}
-
-/// PHP's float conversion of a leading-numeric string ("4.5 stars" is 4.5), else 0.
-fn leading_number(value: &str) -> f64 {
-    let value = value.trim_start();
-    let mut end = 0;
-    for (at, character) in value.char_indices() {
-        let next = &value[..at + character.len_utf8()];
-        if next.parse::<f64>().is_ok() || matches!(next, "-" | "+" | "." | "-." | "+.") {
-            end = at + character.len_utf8();
-        } else {
-            break;
-        }
-    }
-    value[..end].parse().unwrap_or(0.0)
-}
-
 /// `XtreamHealthService::checkAllUrls()`'s input: the account and its URLs in order.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DnsHealthOptions {
@@ -357,8 +332,8 @@ async fn check_url(url: &str, options: &DnsHealthOptions) -> (bool, i64, Option<
     let request = laravel::http::client::get(format!(
         "{}/player_api.php?username={}&password={}",
         url.trim_end_matches('/'),
-        rfc3986(&options.username),
-        rfc3986(&options.password)
+        url::rawurlencode(&options.username),
+        url::rawurlencode(&options.password)
     ))
     .user_agent(&options.user_agent)
     .timeout(laravel::time::ToSpan::seconds(5))
@@ -375,27 +350,15 @@ async fn check_url(url: &str, options: &DnsHealthOptions) -> (bool, i64, Option<
     }
 }
 
-/// Guzzle's query encoding (RFC 3986: spaces as `%20`).
-fn rfc3986(value: &str) -> String {
-    let mut encoded = String::with_capacity(value.len());
-    for byte in value.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => encoded.push(byte as char),
-            other => encoded.push_str(&format!("%{other:02X}")),
-        }
-    }
-    encoded
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn floats_like_php() {
-        assert_eq!(php_float(&json!("4.5")), 4.5);
-        assert_eq!(php_float(&json!("4.5 stars")), 4.5);
-        assert_eq!(php_float(&json!("")), 0.0);
-        assert_eq!(php_float(&json!(3)), 3.0);
+        assert_eq!(json::float(&json!("4.5")), 4.5);
+        assert_eq!(json::float(&json!("4.5 stars")), 4.5);
+        assert_eq!(json::float(&json!("")), 0.0);
+        assert_eq!(json::float(&json!(3)), 3.0);
     }
 }

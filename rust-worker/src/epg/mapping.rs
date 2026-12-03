@@ -22,8 +22,7 @@ use crate::models::{Channel, EpgMapCandidate};
 use crate::playlist::import::sql;
 use crate::playlist::import::xtream::wall_clock;
 use crate::playlist::sync_reset;
-use crate::support::pcre::Pattern;
-use crate::support::{app_time, json, numbers, strings};
+use crate::support::{app_time, json, numbers, pcre::Pattern, strings};
 
 /// Channels per chunk job (`MapPlaylistChannelsToEpg::CHUNK_SIZE`).
 const CHUNK_SIZE: usize = 50;
@@ -481,7 +480,7 @@ async fn chunk_mapping(
     };
 
     let settings = &options.settings;
-    let setting = |name: &str| settings.get(name).is_some_and(php_truthy);
+    let setting = |name: &str| settings.get(name).is_some_and(json::truthy);
     let skip_missing = setting("skip_missing");
     let set_epg_icon = setting("set_epg_icon");
     let prioritize_name_match = setting("prioritize_name_match");
@@ -851,18 +850,6 @@ struct Matcher {
     control: Pattern,
 }
 
-/// PHP truthiness of a JSON setting.
-fn php_truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(value) => *value,
-        Value::String(value) => !strings::falsy(value),
-        Value::Number(number) => number.as_f64().is_some_and(|number| number != 0.0),
-        Value::Array(items) => !items.is_empty(),
-        Value::Object(map) => !map.is_empty(),
-    }
-}
-
 /// An int setting (`int` parameters coerce numeric strings).
 fn int_setting(settings: &Value, name: &str, default: i64) -> i64 {
     match settings.get(name) {
@@ -879,7 +866,7 @@ impl Matcher {
     fn new(settings: &Value) -> laravel::Result<Self> {
         let quality = settings
             .get("quality_indicators")
-            .filter(|value| php_truthy(value))
+            .filter(|value| json::truthy(value))
             .and_then(Value::as_array)
             .map(|items| items.iter().map(|item| json::to_string(item).to_lowercase()).collect())
             .unwrap_or_else(|| {
@@ -894,7 +881,7 @@ impl Matcher {
             .map(|items| items.iter().map(json::to_string).collect())
             .unwrap_or_default();
         // An invalid pattern fails the chunk, as preg_replace()'s warning does
-        let exclude_patterns = if settings.get("use_regex").is_some_and(php_truthy) {
+        let exclude_patterns = if settings.get("use_regex").is_some_and(json::truthy) {
             Some(
                 exclude_prefixes
                     .iter()
@@ -907,12 +894,12 @@ impl Matcher {
         };
         let compile = |pattern: &str| Pattern::compile(pattern).map_err(laravel::Error::msg);
         Ok(Self {
-            remove_quality_indicators: settings.get("remove_quality_indicators").is_some_and(php_truthy),
+            remove_quality_indicators: settings.get("remove_quality_indicators").is_some_and(json::truthy),
             quality_indicators: quality,
             similarity_threshold: int_setting(settings, "similarity_threshold", 70),
             fuzzy_max_distance: int_setting(settings, "fuzzy_max_distance", 25),
             exact_match_distance: int_setting(settings, "exact_match_distance", 8),
-            trigram_matching_enabled: settings.get("trigram_matching_enabled").is_some_and(php_truthy),
+            trigram_matching_enabled: settings.get("trigram_matching_enabled").is_some_and(json::truthy),
             trigram_available: None,
             exclude_prefixes,
             exclude_patterns,
@@ -1303,7 +1290,7 @@ impl Matcher {
             candidate
                 .additional_display_names
                 .iter()
-                .filter(|value| php_truthy(value))
+                .filter(|value| json::truthy(value))
                 .map(|value| Some(json::to_string(value))),
         );
         if names.is_empty() {

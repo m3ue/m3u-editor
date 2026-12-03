@@ -9,7 +9,7 @@ use laravel::time::tz::TimeZone;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-use crate::dvr::programmes::{self as dvr_programmes, DvrRow};
+use crate::dvr::programmes::{self, DvrRow};
 use crate::models::{Epg, EpgProgramme};
 use crate::support::{app_time, callbacks};
 
@@ -88,7 +88,7 @@ impl PopulateDvrProgrammes {
             started.elapsed()
         );
 
-        let (from, to) = dvr_programmes::window(Timestamp::now(), timezone);
+        let (from, to) = programmes::window(Timestamp::now(), timezone);
         let (sender, mut receiver) = mpsc::channel::<Batch>(4);
         let reader = {
             let (store, timezone) = (self.store.clone(), timezone.clone());
@@ -98,7 +98,7 @@ impl PopulateDvrProgrammes {
                     processed: 0,
                     skipped: 0,
                 };
-                dvr_programmes::read(&store, (&from, &to), &timezone, |row| {
+                programmes::read(&store, (&from, &to), &timezone, |row| {
                     batch.processed += 1;
                     match row {
                         Some(row) => batch.rows.push(row),

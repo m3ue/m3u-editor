@@ -13,8 +13,7 @@ use serde_json::{Map, Value, json};
 use crate::media::tmdb::client::Config;
 use crate::media::tmdb::matching::{Tmdb, empty, extract_year_from_title, int_cast, php_trim};
 use crate::models::{Category, Channel, DvrRecording, Episode, Group, Season, Series};
-use crate::support::pcre::Pattern;
-use crate::support::{app_time, json, numbers, strings};
+use crate::support::{app_time, json, numbers, pcre::Pattern, strings};
 
 /// `EPISODE_RECHECK_DAYS`
 const EPISODE_RECHECK_DAYS: i64 = 7;
@@ -87,17 +86,6 @@ fn at<'a>(bag: &'a Map<String, Value>, key: &str) -> Option<&'a Value> {
     bag.get(key).filter(|value| !value.is_null())
 }
 
-/// Laravel's `blank()`.
-fn blank(value: Option<&Value>) -> bool {
-    match value {
-        None | Some(Value::Null) => true,
-        Some(Value::String(string)) => string.trim().is_empty(),
-        Some(Value::Array(items)) => items.is_empty(),
-        Some(Value::Object(map)) => map.is_empty(),
-        _ => false,
-    }
-}
-
 /// `DvrLibraryFallback`
 mod fallback {
     use super::*;
@@ -114,12 +102,12 @@ mod fallback {
 
     /// `replaceable($bag, $field)`
     pub fn replaceable(bag: &Map<String, Value>, field: &str) -> bool {
-        blank(bag.get(field)) || is_fallback(bag, field)
+        json::blank(bag.get(field)) || is_fallback(bag, field)
     }
 
     /// `replaceable($bag, $field, $value)`
     pub fn replaceable_value(bag: &Map<String, Value>, field: &str, value: Option<&Value>) -> bool {
-        blank(value) || is_fallback(bag, field)
+        json::blank(value) || is_fallback(bag, field)
     }
 
     /// `release()`: drop fields from the marker list, removing it when empty (it moves to the end).

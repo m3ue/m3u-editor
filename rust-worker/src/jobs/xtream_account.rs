@@ -3,8 +3,7 @@ use serde_json::{Value, json};
 
 use crate::media::vod_metadata::Xtream;
 use crate::playlist::xtream_account::{self, DnsHealthOptions, ProfileCall, SeriesOptions};
-use crate::support::lock::RedisLock;
-use crate::support::{app_time, callbacks};
+use crate::support::{app_time, callbacks, lock::RedisLock};
 
 /// Queued by the editor's `UpdateXtreamStats` in place of its `userInfo()` call. The editor's
 /// `XtreamStatsFetched` stores the status and caches it. A second run for the same playlist

@@ -5,7 +5,7 @@ use std::time::Instant;
 use laravel::console::{Console, command};
 use laravel::task;
 
-use crate::epg::cache::{self as epg_cache, BuildOptions};
+use crate::epg::{self, cache::BuildOptions};
 use crate::support::app_time;
 
 /// Build an EPG cache from an XMLTV file into a directory, without the queue, locks or
@@ -32,7 +32,7 @@ pub async fn cache(
         total_programmes: 0,
     };
 
-    let stats = task::spawn_blocking(move || epg_cache::build(&options, &AtomicI64::new(-1)))
+    let stats = task::spawn_blocking(move || epg::cache::build(&options, &AtomicI64::new(-1)))
         .await?
         .map_err(laravel::Error::msg)?;
 

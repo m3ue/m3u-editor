@@ -166,6 +166,34 @@ pub fn round(value: f64, places: i32) -> f64 {
     }
 }
 
+/// PHP's `(float)` of a string: its leading number (after ASCII whitespace), else 0.
+pub fn float(value: &str) -> f64 {
+    let trimmed = value.trim_start_matches([' ', '\t', '\n', '\r', '\x0B', '\x0C']);
+    let mut end = 0;
+    let bytes = trimmed.as_bytes();
+    let mut seen_digit = false;
+    let mut seen_dot = false;
+    let mut seen_exponent = false;
+    while end < bytes.len() {
+        match bytes[end] {
+            b'+' | b'-' if end == 0 || matches!(bytes[end - 1], b'e' | b'E') => {}
+            b'0'..=b'9' => seen_digit = true,
+            b'.' if !seen_dot && !seen_exponent => seen_dot = true,
+            b'e' | b'E' if seen_digit && !seen_exponent => seen_exponent = true,
+            _ => break,
+        }
+        end += 1;
+    }
+    let mut candidate = &trimmed[..end];
+    while !candidate.is_empty() {
+        if let Ok(float) = candidate.parse::<f64>() {
+            return float;
+        }
+        candidate = &candidate[..candidate.len() - 1];
+    }
+    0.0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

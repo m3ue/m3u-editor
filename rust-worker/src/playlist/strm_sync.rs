@@ -20,8 +20,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::models::{self, MediaSourceMatch, StrmFileMapping};
-use crate::support::pcre::Pattern;
-use crate::support::{app_time, json, numbers, strings};
+use crate::support::{app_time, json, numbers, pcre::Pattern, strings};
 
 const CHANNEL_MORPH: &str = "App\\Models\\Channel";
 const EPISODE_MORPH: &str = "App\\Models\\Episode";

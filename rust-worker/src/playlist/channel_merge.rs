@@ -18,8 +18,7 @@ use serde_json::Value;
 
 use crate::models;
 use crate::playlist::stream_probe;
-use crate::support::pcre::Pattern;
-use crate::support::{app_time, json, numbers, strings};
+use crate::support::{app_time, json, numbers, pcre::Pattern, strings};
 
 const DEFAULT_PRIORITY_ORDER: [&str; 6] = [
     "playlist_priority",
@@ -290,7 +289,7 @@ impl Merge<'_> {
         if let Some(config) = options
             .fallback_merge_config
             .as_ref()
-            .filter(|config| truthy(&config["enabled"]))
+            .filter(|config| json::truthy(&config["enabled"]))
         {
             let query = self
                 .optional_filters(self.channels(), exclude_existing, &existing_failover_ids, true)
@@ -391,7 +390,7 @@ impl Merge<'_> {
             .options
             .weighted_config
             .as_ref()
-            .is_some_and(|config| truthy(&config["exclude_disabled_groups"]));
+            .is_some_and(|config| json::truthy(&config["exclude_disabled_groups"]));
         if exclude && !self.playlist_ids.is_empty() {
             self.disabled_group_ids = models::Group::query()
                 .filter(models::Group::playlist_id.is_in(self.playlist_ids.iter().copied()))
@@ -871,7 +870,7 @@ impl Merge<'_> {
             .or_else(|| channel.stream_stats.clone());
         if let Some(stored) = stored {
             let decoded: Value = serde_json::from_str(&stored).unwrap_or(Value::Null);
-            if !php_empty(&decoded) {
+            if !!json::truthy(&decoded) {
                 return Ok(decoded);
             }
         }
@@ -879,7 +878,7 @@ impl Merge<'_> {
         let url = channel.url_custom.clone().or_else(|| channel.url.clone());
         let title = channel.title.as_deref().unwrap_or("");
         let stats = stream_probe::probe_stream_stats(url.as_deref(), "channel", title, true, 15).await;
-        if !php_empty(&stats) {
+        if !!json::truthy(&stats) {
             stream_probe::save_channel_stats(channel.id, &stats, &self.timezone).await?;
             self.probed.insert(channel.id, stats.to_string());
         }
@@ -978,22 +977,6 @@ fn compare_tuple(a: &[f64], b: &[f64]) -> Ordering {
         }
     }
     Ordering::Equal
-}
-
-fn truthy(value: &Value) -> bool {
-    !php_empty(value)
-}
-
-/// PHP's `empty()` of a decoded value.
-fn php_empty(value: &Value) -> bool {
-    match value {
-        Value::Null => true,
-        Value::Bool(bool) => !bool,
-        Value::Number(number) => number.as_f64() == Some(0.0),
-        Value::String(string) => strings::falsy(string),
-        Value::Array(items) => items.is_empty(),
-        Value::Object(map) => map.is_empty(),
-    }
 }
 
 fn php_int(value: Option<&Value>) -> i64 {

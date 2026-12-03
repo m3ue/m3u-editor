@@ -1,7 +1,7 @@
 use laravel::queue::{Queueable, job};
 use serde_json::{Value, json};
 
-use crate::epg::mapping::{self as epg_mapping, CandidateOptions, Options};
+use crate::epg::mapping::{self, CandidateOptions, Options};
 use crate::support::{app_time, callbacks};
 
 /// Queued by the editor's `MapPlaylistChannelsToEpg` in place of its chunk, gather and update
@@ -20,7 +20,7 @@ pub struct MapEpgChannels {
 impl MapEpgChannels {
     async fn handle(self) -> laravel::Result<()> {
         let timezone = app_time::timezone(self.timezone.as_deref());
-        match epg_mapping::map(&self.options, &timezone).await {
+        match mapping::map(&self.options, &timezone).await {
             Ok(counts) if counts.reset => {
                 tracing::info!(
                     map_id = self.options.map_id,
@@ -70,7 +70,7 @@ impl BuildEpgMapCandidates {
     async fn handle(self) -> laravel::Result<()> {
         let timezone = app_time::timezone(self.timezone.as_deref());
         let method = "App\\Jobs\\RustWorker\\EpgMapCandidatesBuilt";
-        match epg_mapping::build_candidates(&self.options, &timezone).await {
+        match mapping::build_candidates(&self.options, &timezone).await {
             Ok(reviewed) => {
                 tracing::info!(map_id = self.options.map_id, reviewed, "built EPG map candidates");
                 callbacks::push(

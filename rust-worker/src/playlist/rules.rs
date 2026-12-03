@@ -19,8 +19,7 @@ use serde_json::Value;
 use crate::models::{Category, Channel, Group};
 use crate::playlist::find_replace::{self, Replacer, Scope};
 use crate::playlist::import::sql;
-use crate::support::pcre::Pattern;
-use crate::support::{app_time, json};
+use crate::support::{app_time, json, pcre::Pattern};
 
 /// One of the playlist's `find_replace_rules`.
 #[derive(Debug, Clone, Serialize, Deserialize)]

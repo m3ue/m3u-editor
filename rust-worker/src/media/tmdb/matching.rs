@@ -13,8 +13,7 @@ use laravel::time::ToSpan;
 use serde_json::{Map, Value, json};
 
 use crate::media::tmdb::client::{Config, wait_for_rate_limit};
-use crate::support::pcre::Pattern;
-use crate::support::{json, numbers, strings};
+use crate::support::{json, numbers, pcre::Pattern, strings};
 
 const BASE_URL: &str = "https://api.themoviedb.org/3";
 

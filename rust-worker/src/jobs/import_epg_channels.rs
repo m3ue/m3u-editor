@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use laravel::queue::{Queueable, job};
 use serde_json::{Value, json};
 
-use crate::epg::import as epg_import;
+use crate::epg::import;
 use crate::support::{app_time, callbacks};
 
 /// Queued by the editor's `ProcessEpgImport` (when `RUST_WORKER_ENABLED=true`) in place of
@@ -26,7 +26,7 @@ pub struct ImportEpgChannels {
 impl ImportEpgChannels {
     async fn handle(self) -> laravel::Result<()> {
         let timezone = app_time::timezone(self.timezone.as_deref());
-        let imported = epg_import::import(self.epg_id, Some(self.file), &timezone).await?;
+        let imported = import::import(self.epg_id, Some(self.file), &timezone).await?;
 
         tracing::info!(
             epg_id = imported.epg_id,

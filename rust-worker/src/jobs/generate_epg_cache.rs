@@ -8,10 +8,9 @@ use laravel::task;
 use laravel::time::ToSpan;
 use serde_json::{Value, json};
 
-use crate::epg::cache::{self as epg_cache, BuildOptions};
+use crate::epg::cache::{self, BuildOptions};
 use crate::models::Epg;
-use crate::support::lock::RedisLock;
-use crate::support::{app_time, callbacks};
+use crate::support::{app_time, callbacks, lock::RedisLock};
 
 /// Longer than a rebuild may take (the job's timeout), so a crashed worker can't hold it forever.
 const LOCK_SECONDS: u64 = 125 * 60;
@@ -80,7 +79,7 @@ impl GenerateEpgCache {
 impl GenerateEpgCache {
     /// `clearCache()`'s file half (the editor resets the EPG's cache fields before queueing),
     /// then the parse, reporting progress to the EPG while it runs.
-    async fn build(&self) -> laravel::Result<epg_cache::BuildStats> {
+    async fn build(&self) -> laravel::Result<cache::BuildStats> {
         for version in ["v2", "v1"] {
             let directory = self.cache_root.join(version);
             if directory.exists() {
@@ -106,7 +105,7 @@ impl GenerateEpgCache {
             let (progress, finished) = (Arc::clone(&progress), Arc::clone(&finished));
             async move {
                 let built = task::spawn_blocking(move || {
-                    let built = epg_cache::build(&options, &progress);
+                    let built = cache::build(&options, &progress);
                     finished.store(true, Ordering::Relaxed);
                     built
                 })

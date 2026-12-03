@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 
 use serde::Serialize;
+use serde_json::Value;
 
 use super::numbers::{float_to_string, numeric};
 use super::strings::falsy;
@@ -257,6 +258,67 @@ pub fn filled(value: &serde_json::Value) -> bool {
         Value::Array(items) => !items.is_empty(),
         Value::Object(map) => !map.is_empty(),
         _ => true,
+    }
+}
+
+/// PHP truthiness of a decoded value (`!empty($value)`).
+pub fn truthy(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::Bool(flag) => *flag,
+        Value::Number(number) => number.as_f64().is_some_and(|number| number != 0.0),
+        Value::String(text) => !falsy(text),
+        Value::Array(items) => !items.is_empty(),
+        Value::Object(fields) => !fields.is_empty(),
+    }
+}
+
+/// Laravel's `blank()` of a decoded value (a missing one is blank).
+pub fn blank(value: Option<&Value>) -> bool {
+    match value {
+        None | Some(Value::Null) => true,
+        Some(Value::String(string)) => string.trim().is_empty(),
+        Some(Value::Array(items)) => items.is_empty(),
+        Some(Value::Object(map)) => map.is_empty(),
+        _ => false,
+    }
+}
+
+/// PHP's `is_numeric()` of a decoded value.
+pub fn is_numeric(value: &Value) -> bool {
+    match value {
+        Value::Number(_) => true,
+        Value::String(text) => numeric(text).is_some(),
+        _ => false,
+    }
+}
+
+/// PHP's `(int)` of a decoded value: floats truncated (0 when not finite), strings by their
+/// leading number, arrays 1 unless empty.
+pub fn int(value: &Value) -> i64 {
+    match value {
+        Value::Null => 0,
+        Value::Bool(flag) => i64::from(*flag),
+        Value::Number(number) => number.as_i64().unwrap_or_else(|| {
+            number
+                .as_f64()
+                .map_or(0, |float| if float.is_finite() { float as i64 } else { 0 })
+        }),
+        Value::String(text) => super::numbers::int(text),
+        Value::Array(items) => i64::from(!items.is_empty()),
+        Value::Object(fields) => i64::from(!fields.is_empty()),
+    }
+}
+
+/// PHP's `(float)` of a decoded value.
+pub fn float(value: &Value) -> f64 {
+    match value {
+        Value::Number(number) => number.as_f64().unwrap_or(0.0),
+        Value::Bool(flag) => f64::from(u8::from(*flag)),
+        Value::String(text) => super::numbers::float(text),
+        Value::Array(items) => f64::from(u8::from(!items.is_empty())),
+        Value::Object(fields) => f64::from(u8::from(!fields.is_empty())),
+        Value::Null => 0.0,
     }
 }
 

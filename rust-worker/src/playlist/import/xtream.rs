@@ -21,8 +21,7 @@ use super::series::SeriesCategory;
 use super::sql::{self, Cell};
 use super::{ChannelRow, Kind, StagedChunk, staging};
 use crate::models::{Category, Channel, Group, SourceCategory, SourceGroup};
-use crate::support::json::Key;
-use crate::support::{app_time, json, numbers, strings};
+use crate::support::{app_time, json, json::Key, numbers, strings};
 
 /// What the editor's `ProcessM3uImport` knows when it hands the Xtream import over: the
 /// playlist's settings, and the snapshots its constructor took.
@@ -229,31 +228,6 @@ fn property<'a>(item: &'a Value, name: &str) -> Result<&'a Value, String> {
 /// `$item->{$property} ?? null`
 fn optional<'a>(item: &'a Value, name: &str) -> Option<&'a Value> {
     item.get(name).filter(|value| !value.is_null())
-}
-
-/// `(int) $value` of a decoded JSON value.
-fn php_int(value: &Value) -> i64 {
-    match value {
-        Value::Null => 0,
-        Value::Bool(bool) => i64::from(*bool),
-        Value::Number(number) => number.as_i64().unwrap_or_else(|| {
-            number
-                .as_f64()
-                .map_or(0, |float| if float.is_finite() { float as i64 } else { 0 })
-        }),
-        Value::String(string) => numbers::int(string),
-        Value::Array(items) => i64::from(!items.is_empty()),
-        Value::Object(_) => 1,
-    }
-}
-
-/// `is_numeric($value)`
-fn is_numeric(value: &Value) -> bool {
-    match value {
-        Value::Number(_) => true,
-        Value::String(string) => numbers::numeric(string).is_some(),
-        _ => false,
-    }
 }
 
 /// `mb_substr((string) $value, 0, 255) ?: null`
@@ -816,7 +790,7 @@ fn build_row(
             // Prefer the EPG id for mapping, when set (`??` keeps an empty string)
             row.stream_id = sql::cell(optional(item, "epg_channel_id").unwrap_or(stream_id));
             row.catchup = optional(item, "tv_archive").and_then(sql::cell);
-            row.shift = php_int(optional(item, "tv_archive_duration").unwrap_or(&Value::Null)) * 24;
+            row.shift = json::int(optional(item, "tv_archive_duration").unwrap_or(&Value::Null)) * 24;
         }
         Kind::Vod => {
             row.stream_id = sql::cell(stream_id);
@@ -827,8 +801,8 @@ fn build_row(
             row.rating = optional(item, "rating").and_then(sql::cell);
             row.rating_5based = optional(item, "rating_5based").and_then(sql::cell);
             row.source_added_at = optional(item, "added")
-                .filter(|added| is_numeric(added) && php_int(added) > 0)
-                .and_then(|added| Timestamp::from_second(php_int(added)).ok())
+                .filter(|added| json::is_numeric(added) && json::int(added) > 0)
+                .and_then(|added| Timestamp::from_second(json::int(added)).ok())
                 .map(|added| wall_clock(added, timezone));
         }
     }

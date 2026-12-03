@@ -6,8 +6,8 @@ use std::fs::{self, File};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicI64;
 
-use app::dvr::programmes as dvr_programmes;
-use app::epg::cache::{self as epg_cache, BuildOptions};
+use app::dvr::programmes;
+use app::epg::cache::{self, BuildOptions};
 use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
 use serde_json::Value;
@@ -22,7 +22,7 @@ fn populates_dvr_programmes_like_the_php_import() {
     let cache_dir = std::env::temp_dir().join(format!("m3ue-dvr-parity-{}", std::process::id()));
     let _ = fs::remove_dir_all(&cache_dir);
     fs::create_dir_all(&cache_dir).unwrap();
-    epg_cache::build(
+    cache::build(
         &BuildOptions {
             file: fixtures.join("guide.xml"),
             cache_dir: cache_dir.clone(),
@@ -35,9 +35,9 @@ fn populates_dvr_programmes_like_the_php_import() {
     )
     .unwrap();
 
-    let (from, to) = dvr_programmes::window(now, &timezone);
+    let (from, to) = programmes::window(now, &timezone);
     let mut rows = Vec::new();
-    dvr_programmes::read(&cache_dir.join("programmes.sqlite"), (&from, &to), &timezone, |row| {
+    programmes::read(&cache_dir.join("programmes.sqlite"), (&from, &to), &timezone, |row| {
         rows.extend(row);
         true
     })

@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use laravel::console::{Console, command};
 
-use crate::epg::import as epg_import;
+use crate::epg;
 use crate::support::app_time;
 
 /// Import an EPG's channels now, without queueing (for local testing and benchmarks).
@@ -18,7 +18,7 @@ pub async fn import(
     timezone: Option<String>,
     console: &mut Console,
 ) -> laravel::Result<()> {
-    let imported = epg_import::import(epg_id, file, &app_time::timezone(timezone.as_deref())).await?;
+    let imported = epg::import::import(epg_id, file, &app_time::timezone(timezone.as_deref())).await?;
 
     console.success(format!(
         "Imported {} channels ({} programmes counted, {} stale removed) in {:.2?} (parse {:.2?}).",

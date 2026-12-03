@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use laravel::console::{Console, command};
 use serde_json::{Value, json};
 
-use crate::playlist::rules::{self as playlist_rules, EnableRule, FindReplaceRule};
+use crate::playlist::rules::{self, EnableRule, FindReplaceRule};
 use crate::support::app_time;
 
 /// Run a playlist's find & replace rules now, without queueing (for local testing). The rules
@@ -16,7 +16,7 @@ pub async fn find_replace(
     console: &mut Console,
 ) -> laravel::Result<()> {
     let rules: Vec<FindReplaceRule> = serde_json::from_slice(&std::fs::read(rules)?)?;
-    match playlist_rules::find_replace(playlist_id, user_id, &rules, &app_time::timezone(None)).await {
+    match rules::find_replace(playlist_id, user_id, &rules, &app_time::timezone(None)).await {
         Ok(counts) => console.success(json!(counts).to_string()),
         Err(message) => console.error(message),
     }
@@ -27,7 +27,7 @@ pub async fn find_replace(
 #[command("playlist:enable-rules")]
 pub async fn enable_rules(playlist_id: i64, rules: PathBuf, console: &mut Console) -> laravel::Result<()> {
     let rules: Vec<EnableRule> = serde_json::from_slice(&std::fs::read(rules)?)?;
-    match playlist_rules::channel_enable_rules(playlist_id, &rules, &app_time::timezone(None)).await {
+    match rules::channel_enable_rules(playlist_id, &rules, &app_time::timezone(None)).await {
         Ok(counts) => console.success(json!(counts).to_string()),
         Err(message) => console.error(message),
     }
@@ -37,8 +37,8 @@ pub async fn enable_rules(playlist_id: i64, rules: PathBuf, console: &mut Consol
 /// Run a playlist's sort rules now, without queueing (for local testing).
 #[command("playlist:sort-alpha")]
 pub async fn sort_alpha(playlist_id: i64, rules: PathBuf, console: &mut Console) -> laravel::Result<()> {
-    let rules: Vec<playlist_rules::SortRule> = serde_json::from_slice(&std::fs::read(rules)?)?;
-    match playlist_rules::sort_alpha(playlist_id, &rules, &app_time::timezone(None)).await {
+    let rules: Vec<rules::SortRule> = serde_json::from_slice(&std::fs::read(rules)?)?;
+    match rules::sort_alpha(playlist_id, &rules, &app_time::timezone(None)).await {
         Ok(counts) => console.success(json!(counts).to_string()),
         Err(message) => console.error(message),
     }

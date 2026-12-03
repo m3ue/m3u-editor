@@ -1,7 +1,7 @@
 use laravel::queue::{Queueable, job};
 use serde_json::{Value, json};
 
-use crate::custom_playlist::duplicate::{self as duplicate_custom, Options};
+use crate::custom_playlist::duplicate::{self, Options};
 use crate::support::callbacks;
 
 /// Queued by the editor's `DuplicateCustomPlaylist` once it created the copy and its tags. The
@@ -16,7 +16,7 @@ pub struct DuplicateCustomPlaylistItems {
 #[job(name = "custom-playlist.duplicate-items", tries = 1, timeout = 30.minutes())]
 impl DuplicateCustomPlaylistItems {
     async fn handle(self) -> laravel::Result<()> {
-        let (method, result) = match duplicate_custom::copy(&self.options).await {
+        let (method, result) = match duplicate::copy(&self.options).await {
             Ok(counts) => ("handle", json!(counts)),
             Err(message) => ("failed", json!({"message": message})),
         };

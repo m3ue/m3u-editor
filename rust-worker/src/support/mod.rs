@@ -6,8 +6,10 @@
 
 pub mod app_time;
 pub mod callbacks;
+pub mod hash;
 pub mod json;
 pub mod lock;
 pub mod numbers;
 pub mod pcre;
 pub mod strings;
+pub mod url;

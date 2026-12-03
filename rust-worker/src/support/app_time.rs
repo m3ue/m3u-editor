@@ -51,6 +51,12 @@ pub fn wall_clock(at: Timestamp, zone: &TimeZone) -> Timestamp {
         .unwrap_or(at)
 }
 
+/// A timestamp to the second, as the editor's `timestamp(0)` columns store it (PHP formats
+/// a Carbon without its microseconds).
+pub fn to_second(at: Timestamp) -> Timestamp {
+    Timestamp::from_second(at.as_second()).unwrap_or(at)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

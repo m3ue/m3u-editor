@@ -6,7 +6,7 @@ use std::fs::{self, File};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicI64;
 
-use app::epg::cache::{self as epg_cache, BuildOptions, BuildStats};
+use app::epg::cache::{self, BuildOptions, BuildStats};
 use laravel::time::tz::TimeZone;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -29,7 +29,7 @@ fn build(fixture: &str, golden: &Value) -> (BuildStats, String, Vec<Value>) {
         total_channels: 0,
         total_programmes: 150_000,
     };
-    let stats = epg_cache::build(&options, &AtomicI64::new(-1)).unwrap();
+    let stats = cache::build(&options, &AtomicI64::new(-1)).unwrap();
 
     let channels_json = fs::read_to_string(cache_dir.join("channels.json")).unwrap();
     let connection = rusqlite::Connection::open(cache_dir.join("programmes.sqlite")).unwrap();

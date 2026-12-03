@@ -16,13 +16,13 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use crate::media::vod_metadata::{RateLimited, Session, Xtream, blank, preserve_on_provider_refresh};
+use crate::media::tmdb::enrichment;
+use crate::media::vod_metadata::{RateLimited, Session, Xtream};
 use crate::models::{Category, Episode, Season, Series};
 use crate::playlist::import::provider::Throttle;
 use crate::playlist::import::sql;
 use crate::playlist::import::xtream::set_progress;
-use crate::support::json::Key;
-use crate::support::{app_time, json, numbers, strings};
+use crate::support::{app_time, json, json::Key, numbers, strings};
 
 const BATCH_SIZE: usize = 100;
 
@@ -258,7 +258,7 @@ fn keep_local(
     }
     let mut incoming = incoming?;
     for (key, value) in existing {
-        if !blank(Some(&value)) && !provider_owned.contains(&key.as_str()) {
+        if !json::blank(Some(&value)) && !provider_owned.contains(&key.as_str()) {
             incoming.insert(key, value);
         }
     }
@@ -268,7 +268,7 @@ fn keep_local(
 /// `LocalMetadata::fillBlanks()`
 fn fill_blanks(existing: &Value, mut incoming: Map<String, Value>) -> Map<String, Value> {
     for (key, value) in as_map(existing).unwrap_or_default() {
-        if !blank(Some(&value)) && blank(incoming.get(&key)) {
+        if !json::blank(Some(&value)) && json::blank(incoming.get(&key)) {
             incoming.insert(key, value);
         }
     }
@@ -429,7 +429,7 @@ async fn store(
         return Ok(Err("series info is not an array".into()));
     };
     let existing_metadata = as_map(&series.metadata).unwrap_or_default();
-    let mut metadata = preserve_on_provider_refresh(existing_metadata, Some(info_map));
+    let mut metadata = enrichment::preserve_on_provider_refresh(&existing_metadata, Some(info_map), &[]);
     if preserve_local {
         metadata = keep_local(&series.metadata, metadata, &["last_modified"]);
     }
@@ -801,8 +801,8 @@ async fn upsert_season(
             original_metadata.clone()
         } else {
             let mut merged = season_info.clone();
-            if blank(get(&merged, "youtube_trailer"))
-                && !blank(get(&original_metadata, "youtube_trailer"))
+            if json::blank(get(&merged, "youtube_trailer"))
+                && !json::blank(get(&original_metadata, "youtube_trailer"))
                 && let Value::Object(map) = &mut merged
             {
                 map.insert("youtube_trailer".into(), original_metadata["youtube_trailer"].clone());

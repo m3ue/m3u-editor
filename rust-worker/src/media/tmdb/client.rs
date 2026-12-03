@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use crate::support::{json, numbers};
+use crate::support::{json, numbers, url};
 use laravel::http::client;
 use laravel::redis;
 use laravel::time::ToSpan;
@@ -81,19 +81,6 @@ pub struct Client {
     memo: Mutex<HashMap<String, Value>>,
 }
 
-/// `urlencode()`
-fn urlencode(value: &str) -> String {
-    let mut encoded = String::with_capacity(value.len());
-    for byte in value.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' => encoded.push(byte as char),
-            b' ' => encoded.push('+'),
-            other => encoded.push_str(&format!("%{other:02X}")),
-        }
-    }
-    encoded
-}
-
 impl Client {
     pub fn new(config: Config) -> Self {
         Self {
@@ -111,7 +98,7 @@ impl Client {
         parameters.extend(query.iter().cloned());
         let query: Vec<String> = parameters
             .iter()
-            .map(|(name, value)| format!("{name}={}", urlencode(value)))
+            .map(|(name, value)| format!("{name}={}", url::urlencode(value)))
             .collect();
         let base = self.config.base_url.as_deref().unwrap_or(BASE_URL);
         let url = format!("{base}{path}?{}", query.join("&"));
@@ -287,6 +274,6 @@ mod tests {
     fn casts_like_php() {
         assert_eq!(int_cast(&serde_json::json!("12abc")), 12);
         assert_eq!(int_cast(&serde_json::json!(3.9)), 3);
-        assert_eq!(urlencode("en US"), "en+US");
+        assert_eq!(url::urlencode("en US"), "en+US");
     }
 }

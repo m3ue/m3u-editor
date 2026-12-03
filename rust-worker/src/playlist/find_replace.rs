@@ -18,8 +18,7 @@ use serde::{Deserialize, Serialize};
 use crate::models::{Category, Channel, EpgChannelCustom, Group, Series};
 use crate::playlist::import::sql;
 use crate::playlist::import::xtream::wall_clock;
-use crate::support::pcre::Pattern;
-use crate::support::{app_time, json, strings};
+use crate::support::{app_time, json, pcre::Pattern, strings};
 
 /// Rows read (and ids updated) per chunk, as the PHP jobs' `chunkById(1000)` and
 /// `array_chunk($ids, 1000)`.

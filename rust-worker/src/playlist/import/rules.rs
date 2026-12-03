@@ -5,8 +5,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::support::pcre::Pattern;
-use crate::support::{json, numbers, strings};
+use crate::support::{json, numbers, pcre::Pattern, strings};
 
 /// A group selection: exact names (compared like PHP's `in_array()`) or prefixes, which are
 /// regular expressions when the playlist's "use regex" option is on.

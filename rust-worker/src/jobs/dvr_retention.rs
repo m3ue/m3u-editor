@@ -1,9 +1,8 @@
 use laravel::queue::{Queueable, job};
 use serde_json::{Value, json};
 
-use crate::dvr::retention::{self as dvr_retention, Options};
-use crate::support::lock::RedisLock;
-use crate::support::{app_time, callbacks};
+use crate::dvr::retention::{self, Options};
+use crate::support::{app_time, callbacks, lock::RedisLock};
 
 /// Queued by the editor's hourly `DvrRetentionCleanup` in place of
 /// `DvrRetentionService::runAll()`. The editor's `DvrRetentionEnforced` sends the "recordings
@@ -25,7 +24,7 @@ impl EnforceDvrRetention {
             return Ok(());
         };
         let timezone = app_time::timezone(self.timezone.as_deref());
-        let outcome = dvr_retention::run_all(&self.options, &timezone).await;
+        let outcome = retention::run_all(&self.options, &timezone).await;
         lock.release().await?;
 
         let (method, result) = match outcome {

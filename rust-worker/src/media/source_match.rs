@@ -233,20 +233,6 @@ async fn match_provider_episodes(playlist_id: i64, index: &Index) -> laravel::Re
     Ok(matches)
 }
 
-/// `(int) $value` for a value the `array` cast decoded.
-fn php_int(value: &Value) -> i64 {
-    match value {
-        Value::Number(number) => number
-            .as_i64()
-            .unwrap_or_else(|| number.as_f64().map_or(0, |float| float as i64)),
-        Value::Bool(bool) => i64::from(*bool),
-        Value::String(string) => numbers::int(string),
-        Value::Array(items) => i64::from(!items.is_empty()),
-        Value::Object(map) => i64::from(!map.is_empty()),
-        Value::Null => 0,
-    }
-}
-
 /// `$channel->info[$key] ?? $channel->movie_data[$key] ?? …`: the first non-null value.
 fn first_set<'a>(channel: &'a Channel, names: [&str; 2]) -> Option<&'a Value> {
     [&channel.info, &channel.movie_data]
@@ -266,7 +252,7 @@ fn movie_keys(channel: &Channel) -> Vec<String> {
     // The model's `integer` cast of the text column, then the metadata's ids
     let tmdb_id = match &channel.tmdb_id {
         Some(id) => Some(numbers::int(id)),
-        None => first_set(channel, ["tmdb_id", "tmdb"]).map(php_int),
+        None => first_set(channel, ["tmdb_id", "tmdb"]).map(json::int),
     };
     if let Some(tmdb_id) = tmdb_id {
         keys.push(format!("tmdb:{tmdb_id}"));
