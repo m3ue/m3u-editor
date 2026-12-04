@@ -1017,14 +1017,17 @@ class VodResource extends Resource implements CopilotResource
                     ])
                     ->fetchSelectedRecords(false)
                     ->action(function (Builder $recordsQuery, array $data) {
-                        $count = 0;
+                        $channelIds = [];
                         $vodChannels = PlaylistService::lazySelectedRecords($recordsQuery, fn (Builder $query) => $query->where('is_vod', true));
                         foreach ($vodChannels as $record) {
-                            $count++;
+                            $channelIds[] = $record->id;
+                        }
+                        $count = count($channelIds);
+                        if ($channelIds !== []) {
                             app('Illuminate\Contracts\Bus\Dispatcher')
                                 ->dispatch(new ProcessVodChannels(
-                                    channel: $record,
-                                    force: $data['overwrite_existing'] ?? false
+                                    force: $data['overwrite_existing'] ?? false,
+                                    channelIds: $channelIds,
                                 ));
                         }
 

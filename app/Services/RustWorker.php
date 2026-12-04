@@ -575,8 +575,8 @@ class RustWorker
     }
 
     /**
-     * Fetch a playlist's VOD metadata from its Xtream provider, in place of ProcessVodChannels'
-     * batch of ProcessVodChannelsChunk jobs (`playlist.fetch-vod-metadata`).
+     * Fetch a playlist's due VOD metadata from its Xtream provider for ProcessVodChannels
+     * (`playlist.fetch-vod-metadata`).
      *
      * @param  array<int, array<int, int>>  $chunks
      * @param  array<string, mixed>  $context
@@ -587,8 +587,8 @@ class RustWorker
     }
 
     /**
-     * Fetch named VOD channels' metadata (the fetch actions), in place of one
-     * ProcessVodChannels job per channel: the playlist's progress is left alone, and
+     * Fetch named VOD channels' metadata (the fetch actions, through ProcessVodChannels):
+     * the playlist's progress is left alone, and
      * App\Jobs\RustWorker\VodMetadataFetched notifies $notifyUserId and looks the fetched
      * channels' TMDB ids up instead of finishing a playlist run.
      *

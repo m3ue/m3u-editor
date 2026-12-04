@@ -173,13 +173,11 @@ class EditVodGroup extends EditRecord
                             ->default(false),
                     ])
                     ->action(function ($record, array $data) {
-                        foreach ($record->enabled_channels as $channel) {
-                            app('Illuminate\Contracts\Bus\Dispatcher')
-                                ->dispatch(new ProcessVodChannels(
-                                    channel: $channel,
-                                    force: $data['overwrite_existing'] ?? false,
-                                ));
-                        }
+                        app('Illuminate\Contracts\Bus\Dispatcher')
+                            ->dispatch(new ProcessVodChannels(
+                                force: $data['overwrite_existing'] ?? false,
+                                channelIds: $record->enabled_channels()->orderBy('id')->pluck('id')->all(),
+                            ));
                     })->after(function () {
                         Notification::make()
                             ->success()

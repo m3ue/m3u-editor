@@ -28,10 +28,10 @@ class ProcessVodChannelsComplete implements ShouldQueue
      *                                           refreshes that don't need a downstream event.
      * @param  int  $metadataAttempted  Channels whose metadata fetch was actually attempted
      *                                  this run (0 when no channels needed processing).
-     * @param  int  $metadataFailed  Of those attempted, how many returned a failure. A chunk
-     *                               job never fails outright on a per-channel provider error
-     *                               (see ProcessVodChannelsChunk), so this is the only signal
-     *                               that distinguishes "every fetch failed" from real success.
+     * @param  int  $metadataFailed  Of those attempted, how many returned a failure. The Rust
+     *                               run never fails outright on a per-channel provider error,
+     *                               so this is the only signal that distinguishes "every
+     *                               fetch failed" from real success.
      */
     public function __construct(
         public Playlist $playlist,

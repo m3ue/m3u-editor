@@ -13,6 +13,7 @@ use App\Jobs\GroupFindAndReplace;
 use App\Jobs\GroupFindAndReplaceReset;
 use App\Jobs\ProcessVodChannels;
 use App\Jobs\SyncVodStrmFiles;
+use App\Models\Channel;
 use App\Models\Group;
 use App\Models\Playlist;
 use App\Models\StreamProfile;
@@ -415,13 +416,11 @@ class VodGroupResource extends Resource implements CopilotResource
                                 ->default(false),
                         ])
                         ->action(function ($record, array $data) {
-                            foreach ($record->enabled_channels as $channel) {
-                                app('Illuminate\Contracts\Bus\Dispatcher')
-                                    ->dispatch(new ProcessVodChannels(
-                                        channel: $channel,
-                                        force: $data['overwrite_existing'] ?? false,
-                                    ));
-                            }
+                            app('Illuminate\Contracts\Bus\Dispatcher')
+                                ->dispatch(new ProcessVodChannels(
+                                    force: $data['overwrite_existing'] ?? false,
+                                    channelIds: $record->enabled_channels()->orderBy('id')->pluck('id')->all(),
+                                ));
                         })->after(function () {
                             Notification::make()
                                 ->success()
@@ -753,15 +752,11 @@ class VodGroupResource extends Resource implements CopilotResource
                                 ->default(false),
                         ])
                         ->action(function (Collection $records, array $data) {
-                            foreach ($records as $record) {
-                                foreach ($record->enabled_channels as $channel) {
-                                    app('Illuminate\Contracts\Bus\Dispatcher')
-                                        ->dispatch(new ProcessVodChannels(
-                                            channel: $channel,
-                                            force: $data['overwrite_existing'] ?? false,
-                                        ));
-                                }
-                            }
+                            app('Illuminate\Contracts\Bus\Dispatcher')
+                                ->dispatch(new ProcessVodChannels(
+                                    force: $data['overwrite_existing'] ?? false,
+                                    channelIds: Channel::query()->whereIn('group_id', $records->pluck('id')->all())->where('enabled', true)->orderBy('id')->pluck('id')->all(),
+                                ));
                         })->after(function () {
                             Notification::make()
                                 ->success()

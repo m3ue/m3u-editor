@@ -86,7 +86,7 @@ class SyncVodStrmFiles implements ShouldQueue
     {
         $selected = match (true) {
             $this->channel !== null => [$this->channel->id],
-            $this->channels !== null => $this->channels->modelKeys(),
+            $this->channels !== null => $this->channels->pluck('id')->all(),
             default => $this->channel_ids,
         };
 

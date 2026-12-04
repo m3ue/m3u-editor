@@ -4857,7 +4857,7 @@ parameters:
 		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$enabled_channels\.$#'
 			identifier: property.notFound
-			count: 2
+			count: 1
 			path: app/Filament/Resources/VodGroups/VodGroupResource.php
 
 		-
@@ -4989,7 +4989,7 @@ parameters:
 		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$id\.$#'
 			identifier: property.notFound
-			count: 3
+			count: 4
 			path: app/Filament/Resources/Vods/VodResource.php
 
 		-
@@ -5054,12 +5054,6 @@ parameters:
 
 		-
 			message: '#^Parameter \#1 \$placeholder of method Filament\\Forms\\Components\\TextInput\:\:placeholder\(\) expects Closure\|string\|null, 0 given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Filament/Resources/Vods/VodResource.php
-
-		-
-			message: '#^Parameter \$channel of class App\\Jobs\\ProcessVodChannels constructor expects App\\Models\\Channel\|null, Illuminate\\Database\\Eloquent\\Model given\.$#'
 			identifier: argument.type
 			count: 1
 			path: app/Filament/Resources/Vods/VodResource.php
@@ -6961,12 +6955,6 @@ parameters:
 			path: app/Jobs/AutoSyncGroupsToCustomPlaylist.php
 
 		-
-			message: '#^Parameter \#1 \$callback of method Illuminate\\Support\\Collection\<\(int\|string\),Illuminate\\Database\\Eloquent\\Model\>\:\:each\(\) expects callable\(Illuminate\\Database\\Eloquent\\Model, int\|string\)\: mixed, Closure\(Spatie\\Tags\\Tag\)\: void given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Jobs/AutoSyncGroupsToCustomPlaylist.php
-
-		-
 			message: '#^Using nullsafe property access "\?\-\>auto_sync_to_custom_config" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
 			identifier: nullsafe.neverNull
 			count: 1
@@ -7129,24 +7117,6 @@ parameters:
 			path: app/Jobs/MapPlaylistChannelsToEpgChunk.php
 
 		-
-			message: '#^Parameter \#1 \$groupedChannels of method App\\Jobs\\MergeChannels\:\:processGroupedChannels\(\) expects iterable\<string, Illuminate\\Support\\Collection\>, Illuminate\\Support\\LazyCollection\<string, Illuminate\\Support\\LazyCollection\<int, App\\Models\\Channel\>\> given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Jobs/MergeChannels.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$id\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Jobs/MergeEpisodes.php
-
-		-
-			message: '#^Parameter \#2 \$failover of method App\\Jobs\\MergeEpisodes\:\:appendEpisodeLink\(\) expects App\\Models\\Episode, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Jobs/MergeEpisodes.php
-
-		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$type\.$#'
 			identifier: property.notFound
 			count: 1
@@ -7157,72 +7127,6 @@ parameters:
 			identifier: identical.alwaysFalse
 			count: 1
 			path: app/Jobs/PostProcessDvrRecording.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$id\.$#'
-			identifier: property.notFound
-			count: 3
-			path: app/Jobs/ProbeChannelStreams.php
-
-		-
-			message: '#^Using nullsafe property access "\?\-\>probe_timeout" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
-			identifier: nullsafe.neverNull
-			count: 1
-			path: app/Jobs/ProbeChannelStreams.php
-
-		-
-			message: '#^Using nullsafe property access "\?\-\>probe_use_batching" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
-			identifier: nullsafe.neverNull
-			count: 1
-			path: app/Jobs/ProbeChannelStreams.php
-
-		-
-			message: '#^Property App\\Jobs\\ProbeChannelStreamsChunk\:\:\$probeTimeout in isset\(\) is not nullable nor uninitialized\.$#'
-			identifier: isset.initializedProperty
-			count: 1
-			path: app/Jobs/ProbeChannelStreamsChunk.php
-
-		-
-			message: '#^Using nullsafe method call on non\-nullable type Illuminate\\Http\\Client\\Response\. Use \-\> instead\.$#'
-			identifier: nullsafe.neverNull
-			count: 1
-			path: app/Jobs/ProbeChannelStreamsChunk.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$id\.$#'
-			identifier: property.notFound
-			count: 3
-			path: app/Jobs/ProbeStreams.php
-
-		-
-			message: '#^Empty array passed to foreach\.$#'
-			identifier: foreach.emptyArray
-			count: 1
-			path: app/Jobs/ProbeStreams.php
-
-		-
-			message: '#^Offset ''firstRegular'' on \*NEVER\* on left side of \?\? always exists and is not nullable\.$#'
-			identifier: nullCoalesce.offset
-			count: 1
-			path: app/Jobs/ProbeStreams.php
-
-		-
-			message: '#^Offset int on \*NEVER\* on left side of \?\? always exists and is not nullable\.$#'
-			identifier: nullCoalesce.offset
-			count: 1
-			path: app/Jobs/ProbeStreams.php
-
-		-
-			message: '#^Strict comparison using \!\=\= between array\{\} and array\{\} will always evaluate to false\.$#'
-			identifier: notIdentical.alwaysFalse
-			count: 1
-			path: app/Jobs/ProbeStreams.php
-
-		-
-			message: '#^Using nullsafe method call on non\-nullable type Illuminate\\Http\\Client\\Response\. Use \-\> instead\.$#'
-			identifier: nullsafe.neverNull
-			count: 1
-			path: app/Jobs/ProbeStreamsChunk.php
 
 		-
 			message: '#^Parameter \#1 \$user of method App\\Jobs\\ProbeStreamsComplete\:\:notify\(\) expects App\\Models\\User, Illuminate\\Database\\Eloquent\\Model given\.$#'
@@ -7439,48 +7343,6 @@ parameters:
 			identifier: variable.undefined
 			count: 1
 			path: app/Jobs/ProcessM3uVodImportChunk.php
-
-		-
-			message: '#^Parameter \#1 \$playlist of method App\\Jobs\\ProcessVodChannels\:\:processVodChannelsInChunks\(\) expects App\\Models\\Playlist, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Jobs/ProcessVodChannels.php
-
-		-
-			message: '#^Parameter \#2 \$playlist of method App\\Jobs\\ProcessVodChannels\:\:processSingleChannel\(\) expects App\\Models\\Playlist, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Jobs/ProcessVodChannels.php
-
-		-
-			message: '#^Using nullsafe method call on non\-nullable type Illuminate\\Http\\Client\\Response\. Use \-\> instead\.$#'
-			identifier: nullsafe.neverNull
-			count: 1
-			path: app/Jobs/ProcessVodChannels.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$id\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Jobs/ProcessVodChannelsChunk.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$name\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Jobs/ProcessVodChannelsChunk.php
-
-		-
-			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Model\:\:fetchMetadata\(\)\.$#'
-			identifier: method.notFound
-			count: 1
-			path: app/Jobs/ProcessVodChannelsChunk.php
-
-		-
-			message: '#^Using nullsafe method call on non\-nullable type Illuminate\\Http\\Client\\Response\. Use \-\> instead\.$#'
-			identifier: nullsafe.neverNull
-			count: 1
-			path: app/Jobs/ProcessVodChannelsChunk.php
 
 		-
 			message: '#^Parameter \$user of job class App\\Jobs\\FetchTmdbIds constructor expects App\\Models\\User\|null in App\\Jobs\\FetchTmdbIds\:\:dispatch\(\), Illuminate\\Database\\Eloquent\\Model\|null given\.$#'
@@ -7735,169 +7597,13 @@ parameters:
 			path: app/Jobs/SyncMediaServer.php
 
 		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$episode_num\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Jobs/SyncSeriesStrmFiles.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$id\.$#'
-			identifier: property.notFound
-			count: 2
-			path: app/Jobs/SyncSeriesStrmFiles.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$mediaSourceMatch\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Jobs/SyncSeriesStrmFiles.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$name\.$#'
-			identifier: property.notFound
-			count: 2
-			path: app/Jobs/SyncSeriesStrmFiles.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$name_internal\.$#'
-			identifier: property.notFound
-			count: 2
-			path: app/Jobs/SyncSeriesStrmFiles.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$prefer_media_server_sources\.$#'
-			identifier: property.notFound
-			count: 2
-			path: app/Jobs/SyncSeriesStrmFiles.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$season\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Jobs/SyncSeriesStrmFiles.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$streamFileSetting\.$#'
-			identifier: property.notFound
-			count: 3
-			path: app/Jobs/SyncSeriesStrmFiles.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$title\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Jobs/SyncSeriesStrmFiles.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$url\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Jobs/SyncSeriesStrmFiles.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$user\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Jobs/SyncSeriesStrmFiles.php
-
-		-
-			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Model\:\:getInternalAuthPassword\(\)\.$#'
-			identifier: method.notFound
-			count: 1
-			path: app/Jobs/SyncSeriesStrmFiles.php
-
-		-
-			message: '#^Expression on left side of \?\? is not nullable\.$#'
-			identifier: nullCoalesce.expr
-			count: 1
-			path: app/Jobs/SyncSeriesStrmFiles.php
-
-		-
-			message: '#^If condition is always true\.$#'
-			identifier: if.alwaysTrue
-			count: 1
-			path: app/Jobs/SyncSeriesStrmFiles.php
-
-		-
-			message: '#^Instanceof between App\\Models\\Series and App\\Models\\Series will always evaluate to true\.$#'
-			identifier: instanceof.alwaysTrue
-			count: 1
-			path: app/Jobs/SyncSeriesStrmFiles.php
-
-		-
-			message: '#^Parameter \#1 \$episode of method App\\Services\\NfoService\:\:generateEpisodeNfo\(\) expects App\\Models\\Episode, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Jobs/SyncSeriesStrmFiles.php
-
-		-
-			message: '#^Parameter \#1 \$episode of method App\\Services\\SerieFileNameService\:\:generateEpisodeExtras\(\) expects App\\Models\\Episode, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Jobs/SyncSeriesStrmFiles.php
-
-		-
-			message: '#^Using nullsafe property access "\?\-\>name" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
-			identifier: nullsafe.neverNull
-			count: 2
-			path: app/Jobs/SyncSeriesStrmFiles.php
-
-		-
-			message: '#^Using nullsafe property access "\?\-\>name_internal" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
-			identifier: nullsafe.neverNull
-			count: 2
-			path: app/Jobs/SyncSeriesStrmFiles.php
-
-		-
-			message: '#^Using nullsafe property access "\?\-\>streamFileSetting" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
-			identifier: nullsafe.neverNull
-			count: 1
-			path: app/Jobs/SyncSeriesStrmFiles.php
-
-		-
 			message: '#^Using nullsafe property access on non\-nullable type App\\Models\\StreamFileSetting\. Use \-\> instead\.$#'
 			identifier: nullsafe.neverNull
 			count: 1
 			path: app/Jobs/SyncSeriesStrmFiles.php
 
 		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$playlist\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Jobs/SyncVodStrmFiles.php
-
-		-
-			message: '#^Expression on left side of \?\? is not nullable\.$#'
-			identifier: nullCoalesce.expr
-			count: 1
-			path: app/Jobs/SyncVodStrmFiles.php
-
-		-
-			message: '#^Using nullsafe property access "\?\-\>name" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
-			identifier: nullsafe.neverNull
-			count: 2
-			path: app/Jobs/SyncVodStrmFiles.php
-
-		-
-			message: '#^Using nullsafe property access "\?\-\>name_internal" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
-			identifier: nullsafe.neverNull
-			count: 2
-			path: app/Jobs/SyncVodStrmFiles.php
-
-		-
-			message: '#^Using nullsafe property access "\?\-\>streamFileSetting" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
-			identifier: nullsafe.neverNull
-			count: 1
-			path: app/Jobs/SyncVodStrmFiles.php
-
-		-
 			message: '#^Using nullsafe property access on non\-nullable type App\\Models\\StreamFileSetting\. Use \-\> instead\.$#'
-			identifier: nullsafe.neverNull
-			count: 2
-			path: app/Jobs/SyncVodStrmFiles.php
-
-		-
-			message: '#^Using nullsafe property access on non\-nullable type mixed\. Use \-\> instead\.$#'
 			identifier: nullsafe.neverNull
 			count: 1
 			path: app/Jobs/SyncVodStrmFiles.php
@@ -10289,12 +9995,6 @@ parameters:
 			identifier: nullsafe.neverNull
 			count: 1
 			path: app/Services/CachedContentDispatchService.php
-
-		-
-			message: '#^Call to function is_array\(\) with array\<string, mixed\> will always evaluate to true\.$#'
-			identifier: function.alreadyNarrowedType
-			count: 1
-			path: app/Services/ChannelMergeKeyService.php
 
 		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$enabled\.$#'

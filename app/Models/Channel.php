@@ -1089,10 +1089,9 @@ class Channel extends Model
 
             return true;
         } catch (XtreamRateLimitedException $e) {
-            // Let the account-wide cooldown propagate to the caller (e.g.
-            // ProcessVodChannelsChunk) instead of being swallowed here as a
-            // single-channel failure — the caller needs to know to stop
-            // trying the rest of its batch, not just this one channel.
+            // Let the account-wide cooldown propagate to the caller instead of
+            // being swallowed here as a single-channel failure: the caller needs
+            // to know to stop trying the rest of its list, not just this channel.
             throw $e;
         } catch (Exception $e) {
             Log::error('Failed to fetch metadata for VOD '.$this->id, ['exception' => $e]);

@@ -1,14 +1,13 @@
 <?php
 
 /**
- * The opt-in hand-off of ProcessVodChannels' metadata chunks to the Rust worker, and the
- * callback it queues back. The Rust side's fetches are checked against the PHP jobs by the
+ * ProcessVodChannels' hand-off to the Rust worker (a playlist's due movies, or named channels),
+ * and the callback it queues back. The Rust side's fetches are checked against the PHP jobs by the
  * recorded parity runs against a fake Xtream panel.
  */
 
 use App\Jobs\FetchTmdbIds;
 use App\Jobs\ProcessVodChannels;
-use App\Jobs\ProcessVodChannelsChunk;
 use App\Jobs\ProcessVodChannelsComplete;
 use App\Jobs\RustWorker\VodMetadataFetched;
 use App\Models\Channel;
@@ -54,26 +53,56 @@ beforeEach(function () {
     };
 });
 
-it('hands the metadata chunks to the Rust worker instead of a batch', function () {
-    $this->mock(RustWorker::class, function ($mock) {
-        $mock->shouldReceive('isEnabled')->andReturnTrue();
-        $mock->shouldReceive('fetchVodMetadata')->once()->withArgs(
-            fn (Playlist $playlist, array $chunks, array $context): bool => $chunks === [$this->channels->pluck('id')->sort()->values()->all()]
-                && $context === ['sync_run_id' => 9]
-        );
-    });
+it('hands the playlist due movies to the Rust worker in chunks', function () {
+    $worker = app(RustWorker::class);
 
-    (new ProcessVodChannels(playlist: $this->playlist, syncRunId: 9))->handle(app(XtreamService::class));
+    (new ProcessVodChannels(playlist: $this->playlist, syncRunId: 9))->handle($worker);
 
-    Bus::assertNothingBatched();
+    expect($worker->pushed)->toHaveCount(1)
+        ->and($worker->pushed[0]['job'])->toBe('playlist.fetch-vod-metadata')
+        ->and($worker->pushed[0]['data']['options']['chunks'])->toBe([$this->channels->pluck('id')->sort()->values()->all()])
+        ->and($worker->pushed[0]['data']['options']['items'])->toBeFalse()
+        ->and($worker->pushed[0]['data']['context'])->toBe(['sync_run_id' => 9])
+        ->and((int) $this->playlist->fresh()->vod_progress)->toBe(0);
 });
 
-it('keeps the PHP batch when a completion job must follow', function () {
-    $this->mock(RustWorker::class, fn ($mock) => $mock->shouldReceive('isEnabled')->andReturnTrue());
+it('finishes straight away when no movie is due', function () {
+    Channel::query()->whereKey($this->channels->modelKeys())->update(['last_metadata_fetch' => now()]);
+    $worker = app(RustWorker::class);
 
-    (new ProcessVodChannels(playlist: $this->playlist, completionJob: new ProcessVodChannelsChunk($this->playlist, [], 0, 1)))->handle(app(XtreamService::class));
+    (new ProcessVodChannels(playlist: $this->playlist, syncRunId: 9))->handle($worker);
 
-    Bus::assertBatched(fn ($batch): bool => $batch->jobs->count() === 1);
+    expect($worker->pushed)->toBe([]);
+    Bus::assertDispatched(ProcessVodChannelsComplete::class, fn (ProcessVodChannelsComplete $job): bool => $job->syncRunId === 9);
+});
+
+it('hands named channels over in one run per playlist, skipping non-Xtream playlists', function () {
+    $other = Playlist::withoutEvents(fn () => Playlist::factory()->for($this->user)->create([
+        'xtream' => true,
+        'xtream_config' => ['url' => 'http://other.test', 'username' => 'u', 'password' => 'p'],
+    ]));
+    $m3u = Playlist::withoutEvents(fn () => Playlist::factory()->for($this->user)->create(['xtream' => false]));
+    $otherChannel = Channel::factory()->for($other)->create(['user_id' => $this->user->id, 'is_vod' => true, 'source_id' => '50']);
+    $m3uChannel = Channel::factory()->for($m3u)->create(['user_id' => $this->user->id, 'is_vod' => true, 'source_id' => '60']);
+    $worker = app(RustWorker::class);
+
+    (new ProcessVodChannels(channelIds: [$m3uChannel->id, $otherChannel->id, ...$this->channels->modelKeys()]))->handle($worker);
+
+    expect(collect($worker->pushed)->map(fn (array $pushed): array => [$pushed['data']['options']['playlist_id'], $pushed['data']['context']['channel_ids'], $pushed['data']['options']['items']])->all())
+        ->toBe([
+            [$this->playlist->id, $this->channels->pluck('id')->sort()->values()->all(), true],
+            [$other->id, [$otherChannel->id], true],
+        ]);
+});
+
+it('hands a single channel over as a named channel', function () {
+    $channel = $this->channels->first();
+    $worker = app(RustWorker::class);
+
+    (new ProcessVodChannels(channel: $channel))->handle($worker);
+
+    expect($worker->pushed)->toHaveCount(1)
+        ->and($worker->pushed[0]['data']['context'])->toBe(['sync_run_id' => null, 'items' => true, 'notify_user_id' => $this->user->id, 'channel_ids' => [$channel->id]]);
 });
 
 it('sends the resolved provider connection and cooldown state', function () {

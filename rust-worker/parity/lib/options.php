@@ -74,18 +74,13 @@ if ($kind === 'xtream') {
     }
     $write($out, $options);
 } elseif ($kind === 'vod-metadata') {
-    Bus::fake();
-    (new ProcessVodChannels(playlist: $playlist))->handle(app(XtreamService::class));
-    $jobs = Bus::dispatchedBatches()[0]?->jobs?->all() ?? [];
-    $xtream = app(XtreamService::class)->init(playlist: $playlist, retryLimit: 5);
-    $write($out, [
-        'playlist_id' => $playlist->id,
-        'chunks' => array_map(fn ($job) => $job->channelIds, $jobs),
-        'xtream' => $xtream?->rustConnection(),
-        'rate_limited' => $xtream?->isRateLimited() ?? false,
-        'throttle' => RustWorker::providerThrottle(),
-        'batch_concurrency' => 1,
-    ]);
+    $worker = Mockery::mock(RustWorker::class)->makePartial();
+    $worker->shouldReceive('push')->andReturnUsing(function (string $name, array $data) use ($write, $out): string {
+        $write($out, [...$data['options'], 'batch_concurrency' => 1]);
+
+        return 'parity';
+    });
+    (new ProcessVodChannels(playlist: $playlist))->handle($worker);
 } elseif ($kind === 'series-metadata') {
     $overwrite = (bool) ($argv[4] ?? false);
     $pipeline = (bool) ($argv[5] ?? true);
