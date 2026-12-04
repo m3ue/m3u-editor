@@ -2,10 +2,13 @@
 
 namespace App\Jobs\RustWorker;
 
+use App\Jobs\FetchTmdbIds;
 use App\Jobs\ProcessVodChannelsComplete;
+use App\Models\Channel;
 use App\Models\Playlist;
 use App\Models\User;
 use App\Services\XtreamService;
+use App\Settings\GeneralSettings;
 use DateTime;
 use Exception;
 use Filament\Notifications\Notification;
@@ -18,11 +21,14 @@ use Illuminate\Support\Facades\Log;
  * (`playlist.fetch-vod-metadata`): sets the years Channel::fetchMetadata() parses from release
  * dates, records a promoted fallback URL or a rate-limit cooldown, warns about the chunk a
  * rate limit stopped, then runs ProcessVodChannelsComplete as the batch's finally() does.
+ *
+ * A run of named channels (the fetch actions) instead notifies who asked and looks the fetched
+ * channels' TMDB ids up, as Channel::fetchMetadata() does after a single channel's fetch.
  */
 class VodMetadataFetched
 {
     /**
-     * @param  array{playlist_id: int, stage: string, result: array<string, mixed>, context: array{sync_run_id: int|null}}  $data
+     * @param  array{playlist_id: int, stage: string, result: array<string, mixed>, context: array{sync_run_id: int|null, items?: bool, notify_user_id?: int|null, channel_ids?: array<int>}}  $data
      */
     public function handle(Job $job, array $data): void
     {
@@ -40,7 +46,19 @@ class VodMetadataFetched
         } else {
             $this->setReleaseYears($playlist, $result['release_dates'] ?? []);
             $this->recordProviderOutcome($playlist, $result);
+            if ($data['context']['items'] ?? false) {
+                $this->finishItems($data['context'], $result);
+                $job->delete();
+
+                return;
+            }
             $this->warnAboutFailedChunks($playlist, (int) ($result['failed_chunks'] ?? 0), (int) ($result['total_chunks'] ?? 0));
+        }
+
+        if ($data['context']['items'] ?? false) {
+            $job->delete();
+
+            return;
         }
 
         dispatch(new ProcessVodChannelsComplete(
@@ -92,6 +110,49 @@ class VodMetadataFetched
                 $xtream->startRateLimitCooldown();
             }
         }
+    }
+
+    /**
+     * The fetch actions: the single-channel job's toast (a summary for several channels), and
+     * a TMDB lookup of the enabled channels fetchMetadata() succeeded for.
+     *
+     * @param  array<string, mixed>  $context
+     * @param  array<string, mixed>  $result
+     */
+    private function finishItems(array $context, array $result): void
+    {
+        $succeeded = array_map('intval', $result['succeeded_ids'] ?? []);
+        if ($succeeded !== [] && app(GeneralSettings::class)->tmdb_auto_lookup_on_import) {
+            $enabled = Channel::query()->whereIn('id', $succeeded)->where('enabled', true)->orderBy('id')->pluck('id')->all();
+            if ($enabled !== []) {
+                dispatch(new FetchTmdbIds(vodChannelIds: $enabled, sendCompletionNotification: false));
+            }
+        }
+
+        $user = User::find($context['notify_user_id'] ?? null);
+        if ($user === null) {
+            return;
+        }
+
+        $channelIds = array_map('intval', $context['channel_ids'] ?? []);
+        $single = count($channelIds) === 1 ? Channel::find($channelIds[0]) : null;
+        $rateLimited = (int) ($result['failed_chunks'] ?? 0) > 0;
+
+        $notification = match (true) {
+            $rateLimited && $single !== null => Notification::make()->danger()
+                ->title('VOD Processing Error')
+                ->body('Failed to process VOD data for channel: '.$single->name.'. Error: Xtream account rate limited.'),
+            $rateLimited => Notification::make()->danger()
+                ->title(__('VOD Processing Error'))
+                ->body(__('The Xtream account is rate limited: VOD data was processed for :done of :total channels.', ['done' => count($succeeded), 'total' => count($channelIds)])),
+            $single !== null => Notification::make()->success()
+                ->title('VOD Channel Processed')
+                ->body('Successfully processed VOD data for channel: '.$single->name),
+            default => Notification::make()->success()
+                ->title(__('VOD Channels Processed'))
+                ->body(__('Processed VOD data for :count channels.', ['count' => count($channelIds)])),
+        };
+        $notification->broadcast($user)->sendToDatabase($user);
     }
 
     private function warnAboutFailedChunks(Playlist $playlist, int $failed, int $total): void

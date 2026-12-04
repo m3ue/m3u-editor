@@ -224,6 +224,17 @@ suite_vod_metadata() {
         php_on "${PREFIX}_rust" metadata.php vod-callback "$XTREAM" "$OUT/vod-out.txt"
         compare vod-metadata "$XTREAM" "vod-$scenario"
     done
+    echo "== items (the fetch actions' named channels)"
+    copy_db "${PREFIX}_imported" "${PREFIX}_php"; copy_db "${PREFIX}_imported" "${PREFIX}_rust"
+    on_both scenario.php base \
+        "update channels set last_metadata_fetch = now() where playlist_id = $XTREAM and is_vod" \
+        "update channels set last_metadata_fetch = null where id in (select id from channels where playlist_id = $XTREAM and is_vod and source_id is not null order by id offset 700 limit 30)" \
+        "update channels set year = null where playlist_id = $XTREAM and is_vod and id % 2 = 0"
+    php_side metadata.php vod-items "$XTREAM"
+    php_on "${PREFIX}_rust" metadata.php vod-items-options "$XTREAM" "$OUT/vod-items.json"
+    worker "${PREFIX}_rust" playlist:fetch-vod-metadata "$OUT/vod-items.json" > "$OUT/vod-items-out.txt"
+    php_on "${PREFIX}_rust" metadata.php vod-callback "$XTREAM" "$OUT/vod-items-out.txt" "$OUT/vod-items.json.context"
+    compare vod-metadata "$XTREAM" "vod-items"
 }
 
 suite_series_metadata() {

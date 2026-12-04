@@ -6,6 +6,7 @@
  * recorded parity runs against a fake Xtream panel.
  */
 
+use App\Jobs\FetchTmdbIds;
 use App\Jobs\ProcessVodChannels;
 use App\Jobs\ProcessVodChannelsChunk;
 use App\Jobs\ProcessVodChannelsComplete;
@@ -15,6 +16,7 @@ use App\Models\Playlist;
 use App\Models\User;
 use App\Services\RustWorker;
 use App\Services\XtreamService;
+use App\Settings\GeneralSettings;
 use Filament\Notifications\DatabaseNotification;
 use Illuminate\Contracts\Queue\Job as QueueJob;
 use Illuminate\Support\Facades\Bus;
@@ -111,4 +113,63 @@ it('promotes the fallback URL that answered', function () {
     ($this->callback)(['promoted_url' => 'http://backup.test']);
 
     expect($this->playlist->fresh()->xtream_config['url'])->toBe('http://backup.test');
+});
+
+it('sends named channels as one run without playlist progress', function () {
+    $worker = Mockery::mock(RustWorker::class)->makePartial();
+    $worker->shouldReceive('push')->once()->withArgs(fn (string $name, array $data): bool => $name === 'playlist.fetch-vod-metadata'
+        && $data['options']['items'] === true
+        && $data['options']['chunks'] === [$this->channels->pluck('id')->sort()->values()->all()]
+        && $data['context'] === ['sync_run_id' => null, 'items' => true, 'notify_user_id' => $this->user->id, 'channel_ids' => $this->channels->pluck('id')->sort()->values()->all()])
+        ->andReturn('id');
+
+    $worker->fetchVodMetadataItems($this->playlist, $this->channels->pluck('id')->reverse()->all(), $this->user->id);
+});
+
+describe('named channels', function () {
+    beforeEach(function () {
+        $this->itemsCallback = function (array $channelIds, array $result): void {
+            $job = Mockery::mock(QueueJob::class);
+            $job->shouldReceive('delete')->once();
+
+            (new VodMetadataFetched)->handle($job, [
+                'playlist_id' => $this->playlist->id,
+                'stage' => 'completed',
+                'result' => $result + ['attempted' => count($channelIds), 'failed' => 0, 'total_chunks' => 1, 'failed_chunks' => 0, 'cooldown_started' => false, 'promoted_url' => null, 'release_dates' => []],
+                'context' => ['sync_run_id' => null, 'items' => true, 'notify_user_id' => $this->user->id, 'channel_ids' => $channelIds],
+            ]);
+        };
+    });
+
+    it('notifies about a single channel and looks its TMDB id up without finishing a playlist run', function () {
+        GeneralSettings::fake(['tmdb_auto_lookup_on_import' => true]);
+        $channel = $this->channels->first();
+
+        ($this->itemsCallback)([$channel->id], ['succeeded_ids' => [$channel->id]]);
+
+        Bus::assertNotDispatched(ProcessVodChannelsComplete::class);
+        Bus::assertDispatched(FetchTmdbIds::class, fn (FetchTmdbIds $job): bool => $job->vodChannelIds === [$channel->id]);
+        Notification::assertSentTo($this->user, DatabaseNotification::class, fn (DatabaseNotification $notification): bool => str_contains(json_encode($notification->data), 'Successfully processed VOD data for channel: '.$channel->name));
+    });
+
+    it('summarizes several channels and skips TMDB for disabled ones', function () {
+        GeneralSettings::fake(['tmdb_auto_lookup_on_import' => true]);
+        [$first, $second, $third] = $this->channels->all();
+        $third->updateQuietly(['enabled' => false]);
+
+        ($this->itemsCallback)([$first->id, $second->id, $third->id], ['succeeded_ids' => [$first->id, $third->id]]);
+
+        Bus::assertDispatched(FetchTmdbIds::class, fn (FetchTmdbIds $job): bool => $job->vodChannelIds === [$first->id]);
+        Notification::assertSentTo($this->user, DatabaseNotification::class, fn (DatabaseNotification $notification): bool => str_contains(json_encode($notification->data), 'Processed VOD data for 3 channels.'));
+    });
+
+    it('reports a rate limit as an error', function () {
+        GeneralSettings::fake(['tmdb_auto_lookup_on_import' => false]);
+
+        ($this->itemsCallback)($this->channels->pluck('id')->all(), ['succeeded_ids' => [], 'failed_chunks' => 1, 'cooldown_started' => true]);
+
+        Bus::assertNotDispatched(FetchTmdbIds::class);
+        expect(app(XtreamService::class)->init(playlist: $this->playlist)->isRateLimited())->toBeTrue();
+        Notification::assertSentTo($this->user, DatabaseNotification::class, fn (DatabaseNotification $notification): bool => str_contains(json_encode($notification->data), 'processed for 0 of 3 channels'));
+    });
 });

@@ -64,6 +64,10 @@ pub struct Options {
     pub throttle: Throttle,
     #[serde(default = "default_concurrency")]
     pub batch_concurrency: usize,
+    /// Named channels (the fetch actions, `ProcessVodChannels` with a channel): the playlist's
+    /// progress is left alone and the outcome lists the channels that succeeded.
+    #[serde(default)]
+    pub items: bool,
 }
 
 fn default_concurrency() -> usize {
@@ -83,6 +87,10 @@ pub struct Outcome {
     pub promoted_url: Option<String>,
     /// Channel id => release date, for channels without a year (PHP parses it).
     pub release_dates: HashMap<String, String>,
+    /// Named channels only: the ids `fetchMetadata()` returned true for, in id order (the
+    /// editor looks their TMDB ids up, as it does after a single channel's fetch).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub succeeded_ids: Option<Vec<i64>>,
 }
 
 /// `XtreamRateLimitedException`
@@ -240,6 +248,7 @@ pub async fn fetch(options: &Options, timezone: &TimeZone) -> laravel::Result<Ou
     let failed = AtomicU64::new(0);
     let failed_chunks = AtomicU64::new(0);
     let release_dates = Mutex::new(HashMap::new());
+    let succeeded_ids = Mutex::new(Vec::new());
 
     let total_chunks = options.chunks.len();
     let limit = options.batch_concurrency.max(1);
@@ -249,6 +258,7 @@ pub async fn fetch(options: &Options, timezone: &TimeZone) -> laravel::Result<Ou
         let failed = &failed;
         let failed_chunks = &failed_chunks;
         let release_dates = &release_dates;
+        let succeeded_ids = &succeeded_ids;
         async move {
             // A cancelled batch's remaining chunks return straight away
             if session.cancelled.load(Ordering::SeqCst) {
@@ -287,16 +297,21 @@ pub async fn fetch(options: &Options, timezone: &TimeZone) -> laravel::Result<Ou
                         attempted.fetch_add(1, Ordering::SeqCst);
                         if !fetched {
                             failed.fetch_add(1, Ordering::SeqCst);
+                        } else if options.items {
+                            succeeded_ids.lock().unwrap().push(row.id);
                         }
                         if let Some(date) = release_date {
                             release_dates.lock().unwrap().insert(row.id.to_string(), date);
                         }
                     }
                 }
-                if position % 10 == 0 {
+                if position % 10 == 0 && !options.items {
                     let progress = (index as f64 + position as f64 / count.max(1) as f64) / total_chunks as f64 * 100.0;
                     let _ = set_progress(options.playlist_id, "vod_progress", progress.min(99.0), timezone).await;
                 }
+            }
+            if options.items {
+                return Ok(());
             }
             let progress = (index as f64 + 1.0) / total_chunks as f64 * 100.0;
             let _ = set_progress(options.playlist_id, "vod_progress", progress.min(99.0), timezone).await;
@@ -315,6 +330,11 @@ pub async fn fetch(options: &Options, timezone: &TimeZone) -> laravel::Result<Ou
     outcome.cooldown_started = session.cooldown_started.load(Ordering::SeqCst);
     outcome.promoted_url = session.promoted.lock().unwrap().clone();
     outcome.release_dates = release_dates.into_inner().unwrap();
+    if options.items {
+        let mut ids = succeeded_ids.into_inner().unwrap();
+        ids.sort_unstable();
+        outcome.succeeded_ids = Some(ids);
+    }
     Ok(outcome)
 }
 

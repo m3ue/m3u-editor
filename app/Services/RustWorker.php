@@ -583,6 +583,36 @@ class RustWorker
      */
     public function fetchVodMetadata(Playlist $playlist, array $chunks, array $context): string
     {
+        return $this->pushVodMetadata($playlist, $chunks, $context, false);
+    }
+
+    /**
+     * Fetch named VOD channels' metadata (the fetch actions), in place of one
+     * ProcessVodChannels job per channel: the playlist's progress is left alone, and
+     * App\Jobs\RustWorker\VodMetadataFetched notifies $notifyUserId and looks the fetched
+     * channels' TMDB ids up instead of finishing a playlist run.
+     *
+     * @param  array<int>  $channelIds  channels of $playlist
+     */
+    public function fetchVodMetadataItems(Playlist $playlist, array $channelIds, ?int $notifyUserId): string
+    {
+        $channelIds = array_values(array_map('intval', $channelIds));
+        sort($channelIds);
+
+        return $this->pushVodMetadata($playlist, array_chunk($channelIds, 100), [
+            'sync_run_id' => null,
+            'items' => true,
+            'notify_user_id' => $notifyUserId,
+            'channel_ids' => $channelIds,
+        ], true);
+    }
+
+    /**
+     * @param  array<int, array<int, int>>  $chunks
+     * @param  array<string, mixed>  $context
+     */
+    private function pushVodMetadata(Playlist $playlist, array $chunks, array $context, bool $items): string
+    {
         $xtream = app(XtreamService::class)->init(playlist: $playlist, retryLimit: 5);
 
         return $this->push('playlist.fetch-vod-metadata', [
@@ -593,6 +623,7 @@ class RustWorker
                 'rate_limited' => $xtream ? $xtream->isRateLimited() : false,
                 'throttle' => self::providerThrottle(),
                 'batch_concurrency' => (int) config('horizon.defaults.m3u-editor-queue.maxProcesses', 12),
+                'items' => $items,
             ],
             'timezone' => date_default_timezone_get(),
             'context' => $context,

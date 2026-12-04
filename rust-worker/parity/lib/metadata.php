@@ -5,14 +5,18 @@
  * VOD result to its callback (which parses release years in PHP).
  *
  * Usage: DB_DATABASE=<copy> php metadata.php vod <playlist_id>
- *        DB_DATABASE=<copy> php metadata.php vod-callback <playlist_id> <worker_output>
+ *        DB_DATABASE=<copy> php metadata.php vod-callback <playlist_id> <worker_output> [<context>]
+ *        DB_DATABASE=<copy> php metadata.php vod-items <playlist_id>
+ *        DB_DATABASE=<copy> php metadata.php vod-items-options <playlist_id> <out>
  *        DB_DATABASE=<copy> php metadata.php series <playlist_id> <overwrite:0|1> <pipeline:0|1>
  */
 
 use App\Jobs\ProcessM3uImportSeriesEpisodes;
 use App\Jobs\ProcessVodChannels;
 use App\Jobs\RustWorker\VodMetadataFetched;
+use App\Models\Channel;
 use App\Models\Playlist;
+use App\Services\RustWorker;
 use App\Services\XtreamService;
 use App\Settings\GeneralSettings;
 use Illuminate\Contracts\Queue\Job;
@@ -23,6 +27,17 @@ require __DIR__.'/bootstrap.php';
 Bus::fake();
 [$_, $mode, $playlistId] = $argv;
 $playlist = Playlist::findOrFail((int) $playlistId);
+
+/**
+ * The fetch actions' channels: 40 movies in id order past the suites' windows (some fetched
+ * already, some due, half without a year) and one live channel.
+ *
+ * @return array<int>
+ */
+$namedChannels = fn (): array => [
+    ...Channel::query()->where('playlist_id', $playlist->id)->where('is_vod', true)->whereNotNull('source_id')->orderBy('id')->offset(700)->limit(40)->pluck('id')->all(),
+    Channel::query()->where('playlist_id', $playlist->id)->where('is_vod', false)->orderBy('id')->value('id'),
+];
 
 if ($mode === 'vod') {
     (new ProcessVodChannels(playlist: $playlist))->handle(app(XtreamService::class));
@@ -43,8 +58,25 @@ if ($mode === 'vod') {
     $result = json_decode(substr($output, strpos($output, '{')), true);
     $job = Mockery::mock(Job::class);
     $job->shouldReceive('delete');
-    (new VodMetadataFetched)->handle($job, ['playlist_id' => $playlist->id, 'stage' => 'completed', 'result' => $result, 'context' => ['sync_run_id' => null]]);
+    $context = isset($argv[4]) ? json_decode(file_get_contents($argv[4]), true) : ['sync_run_id' => null];
+    (new VodMetadataFetched)->handle($job, ['playlist_id' => $playlist->id, 'stage' => 'completed', 'result' => $result, 'context' => $context]);
     echo "  Rust vod metadata attempted={$result['attempted']} failed={$result['failed']} failed_chunks={$result['failed_chunks']}\n";
+} elseif ($mode === 'vod-items') {
+    // One ProcessVodChannels job per channel, as the fetch actions queue them
+    foreach ($namedChannels() as $channelId) {
+        (new ProcessVodChannels(channel: Channel::findOrFail($channelId)))->handle(app(XtreamService::class));
+    }
+    echo '  PHP vod metadata items='.count($namedChannels())."\n";
+} elseif ($mode === 'vod-items-options') {
+    $worker = Mockery::mock(RustWorker::class)->makePartial();
+    $worker->shouldReceive('push')->andReturnUsing(function (string $name, array $data) use ($argv): string {
+        $data['options']['batch_concurrency'] = 1;
+        file_put_contents($argv[3], json_encode($data['options'], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
+        file_put_contents($argv[3].'.context', json_encode($data['context'], JSON_THROW_ON_ERROR));
+
+        return 'parity';
+    });
+    $worker->fetchVodMetadataItems($playlist, $namedChannels(), $playlist->user_id);
 } elseif ($mode === 'series') {
     $overwrite = (bool) $argv[3];
     $pipeline = (bool) $argv[4];
