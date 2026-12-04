@@ -73,7 +73,7 @@ async fn load(uuid: &str, request: &Request) -> laravel::Result<Result<(Playlist
 }
 
 /// `GET /{uuid}/playlist.m3u`.
-async fn m3u_playlist(Params(uuid): Params<String>, request: Request) -> laravel::Result<Response> {
+pub(super) async fn m3u_playlist(Params(uuid): Params<String>, request: Request) -> laravel::Result<Response> {
     let (playlist, environment) = match load(&uuid, &request).await? {
         Ok(found) => found,
         Err(response) => return Ok(response),

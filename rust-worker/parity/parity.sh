@@ -799,6 +799,7 @@ suite_http() {
     imported_db
     copy_db "${PREFIX}_imported" "${PREFIX}_php"
     php_setup http http.php setup | grep -v "\\] local\\."
+    grep -q "http fixtures ready" "$OUT/setup.out" 2>/dev/null || [ "$MODE" = check ] || { echo "http fixtures failed"; FAILED=1; return; }
     if [ "$MODE" = record ]; then
         tar -czf "$GOLDEN/http-disk.tar.gz" -C "$PARITY_HTTP_DISK" .
     elif [ "$MODE" = check ]; then
@@ -820,7 +821,7 @@ suite_http() {
             stop_http
         fi
         http_disk "$rust_storage/app/private"
-        start_http_rust "${PREFIX}_php" "$rust_port" STORAGE_PATH="$rust_storage" PARITY_NOW="$PARITY_NOW" ${settings[@]+"${settings[@]}"}
+        start_http_rust "${PREFIX}_php" "$rust_port" STORAGE_PATH="$rust_storage" EDITOR_BASE_PATH="$EDITOR" PARITY_NOW="$PARITY_NOW" ${settings[@]+"${settings[@]}"}
         wait_http "$rust_port"
         python3 -I "$LIB/http_fetch.py" "$rust_port" "$LIB/http_requests.tsv" "$OUT/http-rust/$pass"
         stop_http

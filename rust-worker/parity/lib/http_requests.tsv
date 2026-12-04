@@ -118,3 +118,38 @@ network-epg-https	/network/00000000-0000-4000-9100-000000000777/epg.xml	Host: ed
 network-epg-missing	/network/00000000-0000-4000-9100-000000000999/epg.xml	@editor
 network-epg-disabled	/network/778/epg.xml	@editor
 network-epg-malformed	/network/abc/epg.xml	@editor
+# Xtream API: logins (owner, Playlist Auth, alias, expired, disabled output), validation,
+# POST bodies, and the panel's account and server details
+xt-panel	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001
+xt-panel-status	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000004&action=get_user_info
+xt-panel-auth	/player_api.php?username=xtream&password=x%20pass&action=get_server_info
+xt-panel-auth-expired	/player_api.php?username=old&password=gone
+xt-panel-alias	/player_api.php?username=alias%20user&password=alias%2Fpass&action=get_account_info
+xt-panel-alias-expired	/player_api.php?username=late&password=alias
+xt-panel-proxied	/player_api.php?username=proxy%20owner&password=00000000-0000-4000-9000-000000000005
+xt-panel-custom	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000014&action=
+xt-panel-merged	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000016&action=0
+xt-panel-custom-password	/player_api.php?username=Parity&password=owner%20pass%2F1
+xt-panel-https	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000002	X-Forwarded-Proto: https
+xt-panel-forwarded	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000002	Host: 10.0.0.5:36400	X-Forwarded-Host: tv.example.com:9443
+xt-xapi-disabled	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000007
+xt-wrong-password	/player_api.php?username=Parity&password=nope
+xt-missing-credentials	/player_api.php
+xt-missing-password	/player_api.php?username=Parity&password=%20
+xt-array-username	/player_api.php?username[]=Parity&password=00000000-0000-4000-9000-000000000001
+xt-invalid-action	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=nope
+xt-request-missing	/player_api.php?action=request_search&password=x
+xt-request-unauthorized	/player_api.php?action=request_history&username=Parity&password=nope
+xt-post-form	POST /player_api.php?action=get_user_info	Content-Type: application/x-www-form-urlencoded	@body username=Parity&password=00000000-0000-4000-9000-000000000001&action=get_server_info
+xt-post-json	POST /player_api.php	Content-Type: application/json	@body {"username":"Parity","password":"00000000-0000-4000-9000-000000000004"}
+xt-post-json-number	POST /player_api.php	Content-Type: application/json	@body {"username":"Parity","password":5}
+xt-get-php	/get.php?username=Parity&password=00000000-0000-4000-9000-000000000001&type=m3u_plus
+xt-m3u-plus	/get.php?username=Parity&password=00000000-0000-4000-9000-000000000002&action=m3u_plus
+xt-xmltv	/xmltv.php?username=Parity&password=00000000-0000-4000-9000-000000000001
+xt-xmltv-unauthorized	/xmltv.php?username=Parity&password=nope
+xt-panel-proxy-auth	/player_api.php?username=proxied&password=guest
+xt-client-config	/player_api.php?username=xtream&password=x%20pass&action=get_client_config
+xt-client-config-rows	/player_api.php?username=xtream&password=x%20pass&action=get_client_config&row_kinds=category,%20sports_fixtures,,0,category
+xt-client-config-owner	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000009&action=get_client_config&row_kinds=category
+xt-client-config-none	/player_api.php?username=proxy%20owner&password=00000000-0000-4000-9000-000000000005&action=get_client_config
+xt-panel-owner-features	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000009

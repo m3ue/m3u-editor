@@ -61,6 +61,16 @@ pub fn wall_clock(at: Timestamp, zone: &TimeZone) -> Timestamp {
         .unwrap_or(at)
 }
 
+/// The instant a wall-clock reading (a `timestamp without time zone` column read as UTC)
+/// names in `zone`: Carbon's `->timestamp` for a column the editor wrote.
+pub fn from_wall_clock(at: Timestamp, zone: &TimeZone) -> Timestamp {
+    at.to_zoned_datetime(TimeZone::UTC)
+        .datetime()
+        .to_zoned_datetime(zone.clone())
+        .map(|local| local.timestamp())
+        .unwrap_or(at)
+}
+
 /// A timestamp to the second, as the editor's `timestamp(0)` columns store it (PHP formats
 /// a Carbon without its microseconds).
 pub fn to_second(at: Timestamp) -> Timestamp {

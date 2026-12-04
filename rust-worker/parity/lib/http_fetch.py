@@ -6,8 +6,8 @@ Usage: http_fetch.py <port> <requests file> <out dir>
 
 Each request is one tab-separated line: a name, the path (with any query), and optional
 `Header: value` fields (`@editor` marks a request the worker hands back to the editor, see
-http_compare.py). Lines starting with # are comments. Gzipped bodies are written unzipped (the
-two apps' compressors differ byte for byte).
+http_compare.py; `@body <text>` sends a request body). Lines starting with # are comments.
+Gzipped bodies are written unzipped (the two apps' compressors differ byte for byte).
 """
 
 import gzip
@@ -29,6 +29,7 @@ HEADERS = (
     "www-authenticate",
     "x-epg-cache",
     "x-accel-redirect",
+    "retry-after",
 )
 
 
@@ -44,13 +45,17 @@ def main() -> int:
         if " " in path:
             method, path = path.split(" ", 1)
         headers = {"Host": "editor.test:36400"}
+        body = None
         for field in fields:
+            if field.startswith("@body "):
+                body = field[len("@body "):].encode()
+                continue
             if field.startswith("@"):
                 continue
             key, _, value = field.partition(":")
             headers[key.strip()] = value.strip()
         connection = http.client.HTTPConnection("127.0.0.1", port, timeout=120)
-        connection.request(method, path, headers=headers)
+        connection.request(method, path, body=body, headers=headers)
         response = connection.getresponse()
         body = response.read()
         if response.headers.get("content-type", "").startswith("application/gzip"):

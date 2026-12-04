@@ -41,7 +41,7 @@ struct Error {
 }
 
 /// `__invoke()` and `compressed()`.
-async fn guide(uuid: String, compressed: bool, request: Request) -> laravel::Result<Response> {
+pub(super) async fn guide(uuid: String, compressed: bool, request: Request) -> laravel::Result<Response> {
     let Some(playlist) = output::resolve(&uuid).await? else {
         return Ok(php_json(
             404,

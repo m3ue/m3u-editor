@@ -11,5 +11,6 @@ pub mod models;
 pub mod network;
 pub mod playlist;
 pub mod support;
+pub mod xtream;
 
 pub use app::configure;

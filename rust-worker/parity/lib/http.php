@@ -491,4 +491,70 @@ touch("{$planted}/playlists-{$raw->id}-epg.xml.gz", $pinned->getTimestamp() - 7 
 // No guide for a playlist with the XMLTV output off
 DB::table('playlists')->where('uuid', '00000000-0000-4000-9000-000000000007')->update(['xmltv_enabled' => false]);
 
+// Xtream API: a provider account status, the panel's message and ports, a Playlist Auth with
+// its own connection limit and expiry, and a playlist with the Xtream output off
+DB::table('playlists')->where('uuid', '00000000-0000-4000-9000-000000000004')->update([
+    'streams' => 0, 'xtream_status' => json_encode(['user_info' => ['exp_date' => '1893456000', 'max_connections' => '2', 'active_cons' => '1']]),
+]);
+foreach (['xtream_api_message' => '"Welcome & enjoy \/ \u00e9t\u00e9"', 'xtream_api_details' => '{"http_port":"8080","https_port":null}'] as $name => $payload) {
+    DB::table('settings')->updateOrInsert(['group' => 'general', 'name' => $name], ['payload' => $payload, 'locked' => false]);
+}
+$xtreamAuth = $auth('xtream', 'xtream', 'x pass', '2027-06-01 08:30:00');
+DB::table('playlist_auths')->where('id', $xtreamAuth)->update(['max_connections' => 4]);
+$assign($xtreamAuth, 'playlist', $withAuths->id);
+DB::table('playlists')->where('uuid', '00000000-0000-4000-9000-000000000007')->update(['xapi_enabled' => false]);
+
+// The M3U TV features of the Playlist Auth login above (on playlist 09): DVR, requests,
+// AIOStreams, library publishing (the owner may use integrations), watch history pushes, a
+// client profile, and a Home screen; stream profiles for the proxy owner's playlist and a
+// Playlist Auth there limited to some of them
+DB::table('users')->where('id', $userId)->update(['permissions' => json_encode(['use_integrations'])]);
+DB::table('playlist_auths')->where('id', $xtreamAuth)->update([
+    'dvr_enabled' => true, 'request_enabled' => true, 'auto_approve_requests' => true, 'aiostreams_enabled' => true,
+    'proxy_enabled' => true, 'library_publishing_enabled' => true,
+]);
+DB::table('dvr_settings')->insert(['user_id' => $userId, 'playlist_id' => $withAuths->id, 'enabled' => true, 'created_at' => $now, 'updated_at' => $now]);
+DB::table('playlist_request_settings')->insert(['user_id' => $userId, 'playlist_id' => $withAuths->id, 'enabled' => true, 'created_at' => $now, 'updated_at' => $now]);
+foreach ([['Zed Radarr', 'radarr', true], ['Alpha Sonarr', 'sonarr', false], ['Beta Radarr', 'radarr', true]] as [$name, $type, $guest]) {
+    DB::table('arr_integrations')->insert(['name' => $name, 'type' => $type, 'url' => 'http://arr.test', 'api_key' => 'key', 'user_id' => $userId,
+        'enabled' => true, 'guest_enabled' => $guest, 'created_at' => $now, 'updated_at' => $now]);
+}
+DB::table('media_server_integrations')->insert(['name' => 'Parity Emby', 'type' => 'emby', 'user_id' => $userId, 'enabled' => true, 'created_at' => $now, 'updated_at' => $now]);
+$aioId = DB::table('media_server_integrations')->insertGetId([
+    'name' => 'Parity AIO', 'type' => 'aiostreams', 'user_id' => $userId, 'enabled' => true, 'manifest_url' => 'http://aio.test/manifest.json',
+    'aiostreams_logo' => 'http://aio.test/logo.png', 'aiostreams_enable_all_catalogs' => false,
+    'aiostreams_catalogs' => json_encode([['id' => 'top', 'type' => 'movie', 'name' => 'Top / Movies'], ['id' => 'top', 'type' => 'series', 'name' => 'Top Series'], ['id' => 'new', 'type' => 'movie', 'name' => 'New']]),
+    'aiostreams_selected_catalog_ids' => json_encode(['top_series', 'new_movie']), 'created_at' => $now, 'updated_at' => $now,
+]);
+DB::table('playlists')->where('id', $withAuths->id)->update(['aiostreams_integration_id' => $aioId]);
+$pushing = DB::table('watch_history_integrations')->insertGetId(['user_id' => $userId, 'name' => 'Trakt', 'provider' => 'trakt', 'enabled' => true,
+    'push_progress' => true, 'account_name' => 'parity-trakt', 'access_token' => 'token', 'created_at' => $now, 'updated_at' => $now]);
+$idle = DB::table('watch_history_integrations')->insertGetId(['user_id' => $userId, 'name' => 'SIMKL', 'provider' => 'simkl', 'enabled' => true,
+    'push_progress' => false, 'account_name' => 'parity-simkl', 'access_token' => 'token', 'created_at' => $now, 'updated_at' => $now]);
+foreach ([$pushing, $idle] as $integrationId) {
+    DB::table('playlist_auth_watch_history_integration')->insert(['playlist_auth_id' => $xtreamAuth, 'watch_history_integration_id' => $integrationId]);
+}
+DB::table('tv_client_profiles')->insert(['user_id' => $userId, 'name' => 'Parity Default', 'is_default' => true, 'created_at' => $now, 'updated_at' => $now,
+    'settings' => json_encode(['color_palette' => ['mode' => 'enforced', 'value' => 'oled'], 'epg_preview_delay_seconds' => ['mode' => 'default', 'value' => '8'],
+        'hdr_enabled' => ['mode' => 'default', 'value' => 'off'], 'live_tv_layout' => ['mode' => 'bogus', 'value' => 'grid'], 'unknown' => ['mode' => 'default', 'value' => 1],
+        'vod_player' => ['mode' => 'enforced', 'value' => 'vlc']])]);
+$guestProfile = DB::table('tv_client_profiles')->insertGetId(['user_id' => $userId, 'name' => 'Guests / Kids', 'is_default' => false, 'created_at' => $now, 'updated_at' => $now,
+    'settings' => json_encode(['default_start_page' => ['mode' => 'enforced', 'value' => 'liveTv'], 'background_audio' => ['mode' => 'default', 'value' => true]])]);
+DB::table('playlist_auths')->where('id', $xtreamAuth)->update(['tv_client_profile_id' => $guestProfile]);
+DB::table('tv_home_screens')->insert(['user_id' => $userId, 'playlist_id' => $withAuths->id, 'name' => 'Parity Home', 'mode' => 'enforced', 'created_at' => $now, 'updated_at' => $now,
+    'sections' => json_encode([
+        ['section' => 'movies', 'nav' => 'false', 'rows' => [['id' => 'row-1', 'kind' => 'category', 'title' => '  Picks é  ', 'params' => ['category_id' => 12], 'window' => ['from' => '2026-12-01', 'to' => '01-06']], ['kind' => 'default'], ['kind' => 'default']]],
+        ['section' => 'sports', 'home' => 0, 'rows' => [['id' => 'row-2', 'kind' => 'sports_fixtures', 'title' => 'Games', 'params' => ['leagues' => ['nfl', 'nfl', 'nba', ''], 'range' => 'week', 'limit' => '99']]]],
+        ['section' => 'live_tv', 'rows' => [['id' => 'row-3', 'kind' => 'category', 'title' => '', 'params' => ['category_id' => 1]], ['id' => 'row-4', 'kind' => 'sports_fixtures', 'title' => 'Wrong kind', 'params' => []]]],
+        ['section' => 'movies', 'rows' => []],
+        ['section' => 'nope'],
+    ])]);
+foreach (['Zeta HD', 'Alpha Transcode', 'Mid'] as $index => $name) {
+    $profileIds[] = DB::table('stream_profiles')->insertGetId(['user_id' => $proxyUserId, 'name' => $name, 'description' => $index === 1 ? null : "{$name} profile",
+        'format' => $index === 2 ? 'mkv' : 'ts', 'args' => '-c copy', 'created_at' => $now, 'updated_at' => $now]);
+}
+$proxyAuth = $auth('proxied guest', 'proxied', 'guest', null);
+DB::table('playlist_auths')->where('id', $proxyAuth)->update(['proxy_enabled' => true, 'proxy_profile_access' => 'selected', 'proxy_stream_profile_ids' => json_encode([(string) $profileIds[0], $profileIds[2]])]);
+$assign($proxyAuth, 'playlist', $proxied->id);
+
 echo "http fixtures ready\n";

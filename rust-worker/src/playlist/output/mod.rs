@@ -30,6 +30,17 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// The kind a morph alias names.
+    pub fn from_morph(morph: &str) -> Option<Self> {
+        Some(match morph {
+            "playlist" => Self::Standard,
+            "merged_playlist" => Self::Merged,
+            "custom_playlist" => Self::Custom,
+            "alias" => Self::Alias,
+            _ => return None,
+        })
+    }
+
     /// The morph alias of the kind (`AppServiceProvider`'s `Relation::morphMap()`).
     pub fn morph(self) -> &'static str {
         match self {
@@ -100,6 +111,16 @@ pub struct Owner {
     pub id: i64,
     pub name: String,
     pub can_use_proxy: bool,
+    pub is_admin: bool,
+    pub permissions: Vec<String>,
+    pub created_at: Option<Timestamp>,
+}
+
+impl Owner {
+    /// `User::hasPermission()`: admins hold every permission.
+    pub fn has_permission(&self, permission: &str) -> bool {
+        self.is_admin || self.permissions.iter().any(|held| held == permission)
+    }
 }
 
 /// The dummy EPG settings (an alias reads its target playlist's).
@@ -175,6 +196,12 @@ pub struct Playlist {
     /// The playlist's own `xtream_config` (standard playlists).
     pub xtream_config: Option<Value>,
     pub alias: Option<Alias>,
+    /// Whether the Xtream API answers for the playlist (`xapi_enabled`).
+    pub xapi_enabled: bool,
+    pub internal_auth_secret: Option<String>,
+    /// The provider's last account status (standard playlists and aliases).
+    pub xtream_status: Option<Value>,
+    pub aiostreams_integration_id: Option<i64>,
 }
 
 /// A uuid's playlist (`PlaylistService::resolvePlaylistByUuid()`), or `None`.
@@ -191,46 +218,7 @@ pub async fn resolve(uuid: &str) -> laravel::Result<Option<Playlist>> {
         .first()
         .await?
     {
-        let numbering = Numbering::direct(
-            row.include_vod_in_m3u,
-            row.include_series_in_m3u,
-            row.id_channel_by.as_deref(),
-            row.auto_channel_increment,
-            row.channel_start,
-            row.force_channel_numbering,
-            row.sort_by_channel_number,
-        );
-        let owner = owner(row.user_id).await?;
-        return Ok(Some(Playlist {
-            kind: Kind::Merged,
-            id: row.id,
-            user_id: row.user_id,
-            uuid: row.uuid,
-            name: row.name,
-            enable_proxy: row.enable_proxy && owner.as_ref().is_some_and(|owner| owner.can_use_proxy),
-            owner,
-            m3u_enabled: row.m3u_enabled,
-            hdhr_enabled: row.hdhr_enabled,
-            xmltv_enabled: row.xmltv_enabled,
-            dummy_epg: DummyEpg::new(
-                row.dummy_epg,
-                row.dummy_epg_length.as_deref(),
-                row.dummy_epg_days,
-                false,
-                row.dummy_epg_fallback_order.as_ref(),
-            ),
-            enable_logo_proxy: row.enable_logo_proxy,
-            output_tvg_type: row.output_tvg_type,
-            disable_m3u_xtream_format: row.disable_m3u_xtream_format,
-            disable_catchup: false,
-            is_network_playlist: false,
-            streams: row.streams,
-            numbering,
-            default_auth_mode: DefaultAuthMode::parse(row.default_auth_mode.as_deref()),
-            default_auth_password: row.default_auth_password,
-            xtream_config: None,
-            alias: None,
-        }));
+        return Ok(Some(merged(row).await?));
     }
     if let Some(row) = OutputCustomPlaylist::query()
         .filter(OutputCustomPlaylist::uuid.eq(uuid))
@@ -247,6 +235,75 @@ pub async fn resolve(uuid: &str) -> laravel::Result<Option<Playlist>> {
         return Ok(Some(alias_playlist(row).await?));
     }
     Ok(None)
+}
+
+/// A playlist by its kind and id (a Playlist Auth's assignment), or `None`.
+pub async fn find(kind: Kind, id: i64) -> laravel::Result<Option<Playlist>> {
+    Ok(match kind {
+        Kind::Standard => match OutputPlaylist::query().find(id).await? {
+            Some(row) => Some(standard(row).await?),
+            None => None,
+        },
+        Kind::Custom => match OutputCustomPlaylist::query().find(id).await? {
+            Some(row) => Some(custom(row).await?),
+            None => None,
+        },
+        Kind::Merged => match OutputMergedPlaylist::query().find(id).await? {
+            Some(row) => Some(merged(row).await?),
+            None => None,
+        },
+        Kind::Alias => match OutputPlaylistAlias::query().find(id).await? {
+            Some(row) => Some(alias_playlist(row).await?),
+            None => None,
+        },
+    })
+}
+
+async fn merged(row: OutputMergedPlaylist) -> laravel::Result<Playlist> {
+    let numbering = Numbering::direct(
+        row.include_vod_in_m3u,
+        row.include_series_in_m3u,
+        row.id_channel_by.as_deref(),
+        row.auto_channel_increment,
+        row.channel_start,
+        row.force_channel_numbering,
+        row.sort_by_channel_number,
+    );
+    let owner = owner(row.user_id).await?;
+    Ok(Playlist {
+        kind: Kind::Merged,
+        id: row.id,
+        user_id: row.user_id,
+        uuid: row.uuid,
+        name: row.name,
+        enable_proxy: row.enable_proxy && owner.as_ref().is_some_and(|owner| owner.can_use_proxy),
+        owner,
+        m3u_enabled: row.m3u_enabled,
+        hdhr_enabled: row.hdhr_enabled,
+        xmltv_enabled: row.xmltv_enabled,
+        dummy_epg: DummyEpg::new(
+            row.dummy_epg,
+            row.dummy_epg_length.as_deref(),
+            row.dummy_epg_days,
+            false,
+            row.dummy_epg_fallback_order.as_ref(),
+        ),
+        enable_logo_proxy: row.enable_logo_proxy,
+        output_tvg_type: row.output_tvg_type,
+        disable_m3u_xtream_format: row.disable_m3u_xtream_format,
+        disable_catchup: false,
+        is_network_playlist: false,
+        streams: row.streams,
+        numbering,
+        default_auth_mode: DefaultAuthMode::parse(row.default_auth_mode.as_deref()),
+        default_auth_password: row.default_auth_password,
+        xtream_config: None,
+        alias: None,
+        xapi_enabled: row.xapi_enabled.unwrap_or(false),
+        internal_auth_secret: row.internal_auth_secret,
+        xtream_status: None,
+        aiostreams_integration_id: row.aiostreams_integration_id,
+    })
 }
 
 async fn standard(row: OutputPlaylist) -> laravel::Result<Playlist> {
@@ -288,6 +345,10 @@ async fn standard(row: OutputPlaylist) -> laravel::Result<Playlist> {
         default_auth_password: row.default_auth_password,
         xtream_config: row.xtream_config.filter(|config| !config.is_null()),
         alias: None,
+        xapi_enabled: row.xapi_enabled.unwrap_or(false),
+        internal_auth_secret: row.internal_auth_secret,
+        xtream_status: row.xtream_status.filter(|status| !status.is_null()),
+        aiostreams_integration_id: row.aiostreams_integration_id,
     })
 }
 
@@ -330,6 +391,10 @@ async fn custom(row: OutputCustomPlaylist) -> laravel::Result<Playlist> {
         default_auth_password: row.default_auth_password,
         xtream_config: None,
         alias: None,
+        xapi_enabled: row.xapi_enabled.unwrap_or(false),
+        internal_auth_secret: row.internal_auth_secret,
+        xtream_status: None,
+        aiostreams_integration_id: row.aiostreams_integration_id,
     })
 }
 
@@ -452,6 +517,10 @@ async fn alias_playlist(row: OutputPlaylistAlias) -> laravel::Result<Playlist> {
         default_auth_password: row.default_auth_password.clone(),
         xtream_config: None,
         alias: Some(alias),
+        xapi_enabled: row.xapi_enabled.unwrap_or(false),
+        internal_auth_secret: row.internal_auth_secret.clone(),
+        xtream_status: row.xtream_status.clone().filter(|status| !status.is_null()),
+        aiostreams_integration_id: None,
     })
 }
 
@@ -520,6 +589,19 @@ impl Numbering {
 async fn owner(user_id: i64) -> laravel::Result<Option<Owner>> {
     Ok(OutputUser::query().find(user_id).await?.map(|user| Owner {
         can_use_proxy: can_use_proxy(&user),
+        is_admin: user.is_admin.unwrap_or(false),
+        permissions: user
+            .permissions
+            .as_ref()
+            .and_then(Value::as_array)
+            .map(|permissions| {
+                permissions
+                    .iter()
+                    .filter_map(|permission| permission.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        created_at: user.created_at,
         id: user.id,
         name: user.name,
     }))

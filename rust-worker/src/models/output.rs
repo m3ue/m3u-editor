@@ -41,6 +41,10 @@ pub struct OutputPlaylist {
     pub xtream_config: Option<Value>,
     pub profiles_enabled: bool,
     pub profiles_redirect: bool,
+    pub xapi_enabled: Option<bool>,
+    pub internal_auth_secret: Option<String>,
+    pub xtream_status: Option<Value>,
+    pub aiostreams_integration_id: Option<i64>,
 }
 
 /// The editor's `custom_playlists` table, as the outputs read it.
@@ -72,6 +76,9 @@ pub struct OutputCustomPlaylist {
     pub streams: Option<i32>,
     pub default_auth_mode: Option<String>,
     pub default_auth_password: Option<String>,
+    pub xapi_enabled: Option<bool>,
+    pub internal_auth_secret: Option<String>,
+    pub aiostreams_integration_id: Option<i64>,
 }
 
 /// The editor's `merged_playlists` table, as the outputs read it.
@@ -103,6 +110,9 @@ pub struct OutputMergedPlaylist {
     pub streams: Option<i32>,
     pub default_auth_mode: Option<String>,
     pub default_auth_password: Option<String>,
+    pub xapi_enabled: Option<bool>,
+    pub internal_auth_secret: Option<String>,
+    pub aiostreams_integration_id: Option<i64>,
 }
 
 /// The editor's `playlist_aliases` table, as the outputs read it.
@@ -129,6 +139,9 @@ pub struct OutputPlaylistAlias {
     pub m3u_url_template: Option<String>,
     pub default_auth_mode: Option<String>,
     pub default_auth_password: Option<String>,
+    pub xapi_enabled: Option<bool>,
+    pub internal_auth_secret: Option<String>,
+    pub xtream_status: Option<Value>,
 }
 
 /// A playlist's owner.
@@ -138,16 +151,32 @@ pub struct OutputUser {
     pub name: String,
     pub is_admin: Option<bool>,
     pub permissions: Option<Value>,
+    pub created_at: Option<Timestamp>,
 }
 
 /// A Playlist Auth (login) and the playlists it's assigned to (`authenticatables`).
 #[model(table = "playlist_auths")]
 pub struct PlaylistAuth {
     pub id: i64,
+    pub name: Option<String>,
     pub enabled: Option<bool>,
+    pub user_id: Option<i64>,
     pub username: String,
     pub password: String,
     pub expires_at: Option<Timestamp>,
+    pub dvr_enabled: Option<bool>,
+    pub dvr_max_concurrent_recordings: Option<i16>,
+    pub dvr_storage_quota_gb: Option<i32>,
+    pub max_connections: Option<i32>,
+    pub stop_oldest_on_limit: Option<bool>,
+    pub auto_approve_requests: Option<bool>,
+    pub request_enabled: Option<bool>,
+    pub aiostreams_enabled: Option<bool>,
+    pub proxy_enabled: Option<bool>,
+    pub proxy_profile_access: Option<String>,
+    pub proxy_stream_profile_ids: Option<Value>,
+    pub library_publishing_enabled: Option<bool>,
+    pub tv_client_profile_id: Option<i64>,
 }
 
 /// A bouquet an alias is attached to (its group selections allow or block).

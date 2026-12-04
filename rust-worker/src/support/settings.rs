@@ -50,13 +50,17 @@ impl GeneralSettings {
     /// `TZ` when set, else the `app_timezone` setting when it names a zone, else
     /// `config('app.timezone')` (`APP_TIMEZONE`, else UTC).
     pub fn timezone(&self) -> TimeZone {
+        TimeZone::get(&self.timezone_name()).unwrap_or(TimeZone::UTC)
+    }
+
+    /// `config('app.timezone')` after the settings apply it: the timezone's name.
+    pub fn timezone_name(&self) -> String {
         let editor = crate::config::editor();
-        let zone = editor
+        editor
             .tz
             .filter(|zone| !zone.is_empty())
             .or_else(|| self.string("app_timezone").filter(|zone| TimeZone::get(zone).is_ok()))
             .or_else(|| editor.app_timezone.filter(|zone| !zone.is_empty()))
-            .unwrap_or_else(|| "UTC".into());
-        TimeZone::get(&zone).unwrap_or(TimeZone::UTC)
+            .unwrap_or_else(|| "UTC".into())
     }
 }

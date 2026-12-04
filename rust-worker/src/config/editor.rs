@@ -28,6 +28,31 @@ pub struct Editor {
     #[env("DEFAULT_EPG_DAYS")]
     pub default_epg_days: Option<String>,
 
+    /// `env('M3U_PROXY_HOST', 'localhost')`: the m3u-proxy's API host.
+    #[env("M3U_PROXY_HOST")]
+    pub m3u_proxy_host: Option<String>,
+
+    /// `env('M3U_PROXY_PORT', 8085)`.
+    #[env("M3U_PROXY_PORT")]
+    pub m3u_proxy_port: Option<String>,
+
+    /// `env('M3U_PROXY_TOKEN')`: the token the m3u-proxy's API takes.
+    #[env("M3U_PROXY_TOKEN")]
+    pub m3u_proxy_token: Option<String>,
+
+    /// `env('DVR_ENABLED', true)`.
+    #[env("DVR_ENABLED")]
+    pub dvr_enabled: Option<String>,
+
+    /// `env('AIOSTREAMS_ENABLED', true)`.
+    #[env("AIOSTREAMS_ENABLED")]
+    pub aiostreams_enabled: Option<String>,
+
+    /// The editor's own directory (`base_path()`), when it isn't the one above the storage
+    /// directory.
+    #[env("EDITOR_BASE_PATH")]
+    pub editor_base_path: Option<String>,
+
     /// `TZ`, which wins over the `app_timezone` setting.
     #[env("TZ")]
     pub tz: Option<String>,

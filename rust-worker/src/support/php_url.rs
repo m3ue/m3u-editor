@@ -139,6 +139,53 @@ fn is_hostname(host: &str) -> bool {
     })
 }
 
+/// `parse_url()`'s scheme, host and port (each `None` when the URL has none).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Parts {
+    pub scheme: Option<String>,
+    pub host: Option<String>,
+    pub port: Option<u16>,
+}
+
+/// `parse_url($url)` for the scheme, host and port of an absolute or `//` URL.
+pub fn parts(url: &str) -> Parts {
+    let mut parts = Parts::default();
+    let mut rest = url;
+    let scheme_end = rest.find("://").filter(|&end| {
+        end > 0
+            && rest[..end].starts_with(|first: char| first.is_ascii_alphabetic())
+            && rest[..end]
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'))
+    });
+    if let Some(end) = scheme_end {
+        parts.scheme = Some(rest[..end].to_owned());
+        rest = &rest[end + 3..];
+    } else if let Some(authority) = rest.strip_prefix("//") {
+        rest = authority;
+    } else {
+        return parts;
+    }
+    let authority = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
+    let host_port = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
+    let (host, port) = if host_port.starts_with('[') {
+        match host_port.find(']') {
+            Some(close) => (&host_port[..=close], host_port[close + 1..].strip_prefix(':')),
+            None => (host_port, None),
+        }
+    } else {
+        match host_port.rsplit_once(':') {
+            Some((host, port)) => (host, Some(port)),
+            None => (host_port, None),
+        }
+    };
+    if !host.is_empty() {
+        parts.host = Some(host.to_owned());
+    }
+    parts.port = port.filter(|port| !port.is_empty()).and_then(|port| port.parse().ok());
+    parts
+}
+
 /// `parse_url($url, PHP_URL_PATH)`: `None` when the URL has no path.
 pub fn path(url: &str) -> Option<&str> {
     let mut rest = url;
