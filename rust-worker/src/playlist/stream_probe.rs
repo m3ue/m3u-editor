@@ -221,6 +221,7 @@ pub async fn live_channel_ids(options: &LiveOptions) -> laravel::Result<Vec<i64>
                     & Channel::id.is_in(ids.iter().copied())
                     & Channel::is_aio_failover_clone.eq(false),
             )
+            .order_by(Channel::id)
             .pluck(Channel::id)
             .await;
     }
@@ -237,7 +238,8 @@ pub async fn live_channel_ids(options: &LiveOptions) -> laravel::Result<Vec<i64>
     if options.only_unprobed {
         query = query.filter(Channel::stream_stats_probed_at.is_null());
     }
-    query.pluck(Channel::id).await
+    // In id order, so a run probes the same channels first whatever the table's layout
+    query.order_by(Channel::id).pluck(Channel::id).await
 }
 
 /// `ProbeChannelStreamsChunk::handle()` for each chunk: probe every channel, keeping only
@@ -257,6 +259,7 @@ pub async fn probe_live_channels(options: &LiveOptions, ids: &[i64], timezone: &
                             & Channel::aio_integration_id.is_null()
                             & Channel::is_aio_failover_clone.eq(false),
                     )
+                    .order_by(Channel::id)
                     .get()
                     .await?;
                 for channel in channels {
@@ -426,7 +429,7 @@ pub async fn plan_vod(options: &VodOptions, timezone: &TimeZone) -> laravel::Res
             .filter(|column| matches!(*column, "season_id" | "series_id"));
         let candidates = episode_candidates(options, group_column, retry_before);
         match group_column {
-            None => episode_ids = Episode::query().filter(candidates).pluck(Episode::id).await?,
+            None => episode_ids = Episode::query().filter(candidates).order_by(Episode::id).pluck(Episode::id).await?,
             Some(group_column) => {
                 let plan = plan_sampled_episodes(options, group_column, candidates, timezone).await?;
                 episode_ids = plan.sample_ids;
@@ -448,7 +451,8 @@ pub async fn plan_vod(options: &VodOptions, timezone: &TimeZone) -> laravel::Res
         if options.only_unprobed {
             query = query.filter(due_for_probe(retry_before));
         }
-        channel_ids = query.pluck(Channel::id).await?;
+        // In id order, so a failure threshold trips on the same titles whatever the layout
+        channel_ids = query.order_by(Channel::id).pluck(Channel::id).await?;
     }
 
     run.total = channel_ids.len() + episode_ids.len();
@@ -566,6 +570,7 @@ impl ItemProbe<'_> {
                 .filter(
                     Episode::id.is_in(ids) & Episode::aio_item_id.is_null() & Episode::is_aio_failover_clone.eq(false),
                 )
+                .order_by(Episode::id)
                 .get()
                 .await?
                 .into_iter()
@@ -578,6 +583,7 @@ impl ItemProbe<'_> {
                         & Channel::aio_integration_id.is_null()
                         & Channel::is_aio_failover_clone.eq(false),
                 )
+                .order_by(Channel::id)
                 .get()
                 .await?
                 .into_iter()

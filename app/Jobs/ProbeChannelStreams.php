@@ -94,7 +94,7 @@ class ProbeChannelStreams implements ShouldQueue
             return;
         }
 
-        $channelIds = $query->pluck('id')->toArray();
+        $channelIds = $query->orderBy('id')->pluck('id')->toArray();
         $total = count($channelIds);
 
         if ($total === 0) {

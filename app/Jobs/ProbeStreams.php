@@ -113,7 +113,7 @@ class ProbeStreams implements ShouldQueue
                         ->orWhereNotNull('stream_stats_inferred_from_id'));
                 }
 
-                $episodeIds = $episodeQuery->pluck('id')->toArray();
+                $episodeIds = $episodeQuery->orderBy('id')->pluck('id')->toArray();
             } else {
                 if ($onlyUnprobed) {
                     // Inferred copies are revisited once stale: their source is gone, sits
@@ -146,7 +146,8 @@ class ProbeStreams implements ShouldQueue
                 $vodChannelQuery->dueForProbe($retryFailedAfterDays);
             }
 
-            $vodChannelIds = $vodChannelQuery->pluck('id')->toArray();
+            // In id order, so a failure threshold trips on the same titles whatever the layout
+            $vodChannelIds = $vodChannelQuery->orderBy('id')->pluck('id')->toArray();
         }
 
         $totalChannels = count($vodChannelIds);

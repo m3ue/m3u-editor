@@ -47,7 +47,7 @@ class ProbeChannelStreamsChunk implements ShouldQueue
         // manual bulk "Probe Streams" action that intentionally bypasses probe_enabled — the
         // automatic/playlist-driven caller (ProbeChannelStreams) already filters by probe_enabled
         // itself before building the ID list. AIOStreams content must never be probed either way.
-        $channels = Channel::whereIn('id', $this->channelIds)->notAioManaged()->get();
+        $channels = Channel::whereIn('id', $this->channelIds)->notAioManaged()->orderBy('id')->get();
 
         foreach ($channels as $channel) {
             $stats = $this->withProviderThrottling(

@@ -57,8 +57,8 @@ class ProbeStreamsChunk implements ShouldQueue
         // bulk "Probe Streams" action that intentionally bypasses probe_enabled — the automatic/
         // playlist-driven callers (ProbeStreams) already pre-filter by probe_enabled themselves
         // before building the ID list. AIOStreams content must never be probed either way.
-        $channels = $this->channelIds ? Channel::whereIn('id', $this->channelIds)->notAioManaged()->get() : collect();
-        $episodes = $this->episodeIds ? Episode::whereIn('id', $this->episodeIds)->notAioManaged()->get() : collect();
+        $channels = $this->channelIds ? Channel::whereIn('id', $this->channelIds)->notAioManaged()->orderBy('id')->get() : collect();
+        $episodes = $this->episodeIds ? Episode::whereIn('id', $this->episodeIds)->notAioManaged()->orderBy('id')->get() : collect();
 
         $probedCount = 0;
 
