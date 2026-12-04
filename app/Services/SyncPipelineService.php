@@ -606,7 +606,7 @@ class SyncPipelineService
         $rustWorker = app(RustWorker::class);
         $tmdbConfig = app(TmdbService::class)->rustConfig();
         $rules = SyncDynamicGroups::rustRules($playlist);
-        if ($rustWorker->isEnabled() && $tmdbConfig !== null && $rules !== []) {
+        if ($tmdbConfig !== null && $rules !== []) {
             $rustWorker->collectDynamicGroupIds($playlist, $tmdbConfig, $rules, ['sync_run_id' => $run->id]);
 
             return;

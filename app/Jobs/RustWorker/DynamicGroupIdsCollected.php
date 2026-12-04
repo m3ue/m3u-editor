@@ -10,8 +10,8 @@ use Illuminate\Support\Facades\Log;
 /**
  * Pushed onto the `import` queue by the Rust worker once it collected a playlist's Dynamic Group
  * rules' TMDB ids (`playlist.dynamic-group-ids`): runs SyncDynamicGroups with them, which
- * writes the groups and their membership and completes the phase. When the worker failed,
- * SyncDynamicGroups is queued to fetch them itself.
+ * writes the groups and their membership and completes the phase. When the worker failed, every
+ * rule keeps its members, as a TMDB error leaves them.
  */
 class DynamicGroupIdsCollected
 {
@@ -25,31 +25,24 @@ class DynamicGroupIdsCollected
         $runId = $runId === null ? null : (int) $runId;
         $phase = $runId === null ? null : SyncRunPhase::DynamicGroups;
 
+        $ids = [];
         if ($data['stage'] === 'failed') {
-            Log::warning('SyncDynamicGroups: Rust worker could not collect TMDB ids, fetching them in PHP', [
+            Log::warning('SyncDynamicGroups: Rust worker could not collect TMDB ids, keeping the members', [
                 'playlist_id' => $data['playlist_id'],
                 'error' => $data['result']['message'] ?? null,
             ]);
-            $sync = new SyncDynamicGroups(
-                playlistId: $data['playlist_id'],
-                syncRunId: $runId,
-                completionPhase: $phase,
-            );
-            // Inline outside the pipeline, so it doesn't hand the collection back to the worker
-            $runId === null ? $sync->handle() : dispatch($sync);
         } else {
-            $ids = [];
             foreach ($data['result']['ids'] ?? [] as $index => $tmdbIds) {
                 $ids[(int) $index] = array_map('strval', (array) $tmdbIds);
             }
-
-            (new SyncDynamicGroups(
-                playlistId: $data['playlist_id'],
-                syncRunId: $runId,
-                completionPhase: $phase,
-                collectedTmdbIds: $ids,
-            ))->handle();
         }
+
+        (new SyncDynamicGroups(
+            playlistId: $data['playlist_id'],
+            syncRunId: $runId,
+            completionPhase: $phase,
+            collectedTmdbIds: $ids,
+        ))->handle();
 
         $job->delete();
     }

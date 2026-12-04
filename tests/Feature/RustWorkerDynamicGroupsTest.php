@@ -107,7 +107,10 @@ it('writes the groups from the collected ids without calling TMDB', function () 
         ->and(DynamicGroup::where('playlist_id', $this->playlist->id)->where('name', 'Off')->value('enabled'))->toBeFalse();
 });
 
-it('falls back to the PHP job when the Rust worker failed', function () {
+it('keeps every rule\'s members and completes the phase when the Rust worker failed', function () {
+    $pipeline = Mockery::mock(SyncPipelineService::class);
+    $pipeline->shouldReceive('completePhase')->once()->with($this->run->id, SyncRunPhase::DynamicGroups);
+    app()->instance(SyncPipelineService::class, $pipeline);
     $job = Mockery::mock(QueueJob::class);
     $job->shouldReceive('delete')->once();
 
@@ -118,7 +121,9 @@ it('falls back to the PHP job when the Rust worker failed', function () {
         'context' => ['sync_run_id' => $this->run->id],
     ]);
 
-    Bus::assertDispatched(SyncDynamicGroups::class, fn (SyncDynamicGroups $job): bool => $job->collectedTmdbIds === null && $job->syncRunId === $this->run->id);
+    // Nothing was collected, so no enabled rule gets a group (a disabled one always has its row)
+    Bus::assertNotDispatched(SyncDynamicGroups::class);
+    expect(DynamicGroup::where('playlist_id', $this->playlist->id)->where('enabled', true)->count())->toBe(0);
 });
 
 it('takes its TMDB slots from the limit it shares with the Rust worker', function () {

@@ -7,7 +7,6 @@ use App\Filament\Resources\Playlists\PlaylistResource;
 use App\Jobs\SyncDynamicGroups;
 use App\Models\DynamicGroup;
 use App\Models\Playlist;
-use App\Services\TmdbService;
 use Filament\Actions\CreateAction;
 use Filament\Actions\EditAction;
 use Filament\Forms\Components\Field;
@@ -202,7 +201,6 @@ class DynamicGroupRuleActions
             $rule['name'],
             (array) ($rule['tmdb_params'] ?? []),
             $index,
-            app(TmdbService::class),
             (bool) ($rule['enabled'] ?? false),
             refreshMembership: false,
         );

@@ -16,6 +16,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\RateLimiter;
+use Tests\Support\CollectedDynamicGroups;
 
 uses(RefreshDatabase::class);
 
@@ -76,10 +77,10 @@ it('captures a snapshot per item when the job is dispatched via the pipeline', f
         'status' => SyncRunStatus::Running->value,
     ]);
 
-    (new SyncDynamicGroups(
+    CollectedDynamicGroups::sync(new SyncDynamicGroups(
         playlistId: $this->playlist->id,
         syncRunId: $run->id,
-    ))->handle();
+    ));
 
     $group = DynamicGroup::where('playlist_id', $this->playlist->id)->first();
 
@@ -114,7 +115,7 @@ it('does NOT capture a snapshot when the job runs without a syncRunId (cron path
     ]]]);
 
     // No syncRunId - this is the `app:refresh-dynamic-groups` cron shape.
-    (new SyncDynamicGroups(playlistId: $this->playlist->id))->handle();
+    CollectedDynamicGroups::sync(new SyncDynamicGroups(playlistId: $this->playlist->id));
 
     $group = DynamicGroup::where('playlist_id', $this->playlist->id)->first();
     expect(DynamicGroupItemSnapshot::where('dynamic_group_id', $group->id)->count())->toBe(0);
@@ -247,7 +248,7 @@ it('writes a snapshot marker row for a successful run with zero local matches', 
     ]);
 
     // No local channel matches tmdb_id 999, so this run has zero local matches.
-    (new SyncDynamicGroups(playlistId: $this->playlist->id, syncRunId: $run->id))->handle();
+    CollectedDynamicGroups::sync(new SyncDynamicGroups(playlistId: $this->playlist->id, syncRunId: $run->id));
 
     $group = DynamicGroup::where('playlist_id', $this->playlist->id)->first();
 

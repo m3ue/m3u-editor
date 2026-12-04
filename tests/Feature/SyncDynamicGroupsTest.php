@@ -20,6 +20,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\RateLimiter;
+use Tests\Support\CollectedDynamicGroups;
 
 uses(RefreshDatabase::class);
 
@@ -96,7 +97,7 @@ it('creates a DynamicGroup and attaches matching VOD channels for a trending rul
         ],
     ]);
 
-    (new SyncDynamicGroups(playlistId: $this->playlist->id))->handle();
+    CollectedDynamicGroups::sync(new SyncDynamicGroups(playlistId: $this->playlist->id));
 
     $group = DynamicGroup::where('playlist_id', $this->playlist->id)->first();
     expect($group)->not->toBeNull()
@@ -157,7 +158,7 @@ it('drops stale membership rows when faked results change on a re-run', function
         ]],
     ]);
 
-    (new SyncDynamicGroups(playlistId: $this->playlist->id))->handle();
+    CollectedDynamicGroups::sync(new SyncDynamicGroups(playlistId: $this->playlist->id));
 
     $group = DynamicGroup::where('playlist_id', $this->playlist->id)->first();
     expect($group->channels()->count())->toBe(1)
@@ -172,7 +173,7 @@ it('drops stale membership rows when faked results change on a re-run', function
     // the second run actually hits the fake again with the new response.
     Cache::flush();
 
-    (new SyncDynamicGroups(playlistId: $this->playlist->id))->handle();
+    CollectedDynamicGroups::sync(new SyncDynamicGroups(playlistId: $this->playlist->id));
 
     $group->refresh();
     expect($group->channels()->count())->toBe(1)
@@ -215,11 +216,11 @@ it('stores each member\'s TMDB rank and re-ranks surviving members on a re-run',
 
     $positions = fn (): array => DB::table('dynamic_group_items')->pluck('position', 'item_id')->all();
 
-    (new SyncDynamicGroups(playlistId: $this->playlist->id))->handle();
+    CollectedDynamicGroups::sync(new SyncDynamicGroups(playlistId: $this->playlist->id));
     expect($positions())->toBe([$chan100->id => 0, $chan200->id => 1]);
 
     Cache::flush();
-    (new SyncDynamicGroups(playlistId: $this->playlist->id))->handle();
+    CollectedDynamicGroups::sync(new SyncDynamicGroups(playlistId: $this->playlist->id));
     expect($positions())->toBe([$chan100->id => 1, $chan200->id => 0]);
 });
 
@@ -254,12 +255,12 @@ it('deletes the DynamicGroup row (and cascades its items) when the rule is remov
         ]],
     ]);
 
-    (new SyncDynamicGroups(playlistId: $this->playlist->id))->handle();
+    CollectedDynamicGroups::sync(new SyncDynamicGroups(playlistId: $this->playlist->id));
     expect(DynamicGroup::where('playlist_id', $this->playlist->id)->count())->toBe(1);
 
     // Remove the rule and re-run.
     $this->playlist->update(['dynamic_groups_config' => []]);
-    (new SyncDynamicGroups(playlistId: $this->playlist->id))->handle();
+    CollectedDynamicGroups::sync(new SyncDynamicGroups(playlistId: $this->playlist->id));
 
     expect(DynamicGroup::where('playlist_id', $this->playlist->id)->count())->toBe(0);
 });
@@ -293,14 +294,14 @@ it('keeps a disabled rule\'s row turned off with no members, and reuses it when 
         'tmdb_params' => [],
     ];
     $this->playlist->update(['dynamic_groups_config' => [$rule]]);
-    (new SyncDynamicGroups(playlistId: $this->playlist->id))->handle();
+    CollectedDynamicGroups::sync(new SyncDynamicGroups(playlistId: $this->playlist->id));
 
     $group = DynamicGroup::where('playlist_id', $this->playlist->id)->sole();
     expect($group->enabled)->toBeTrue()
         ->and($group->channels()->count())->toBe(1);
 
     $this->playlist->update(['dynamic_groups_config' => [['enabled' => false] + $rule]]);
-    (new SyncDynamicGroups(playlistId: $this->playlist->id))->handle();
+    CollectedDynamicGroups::sync(new SyncDynamicGroups(playlistId: $this->playlist->id));
 
     $disabled = DynamicGroup::where('playlist_id', $this->playlist->id)->sole();
     expect($disabled->id)->toBe($group->id)
@@ -308,7 +309,7 @@ it('keeps a disabled rule\'s row turned off with no members, and reuses it when 
         ->and($disabled->channels()->count())->toBe(0);
 
     $this->playlist->update(['dynamic_groups_config' => [$rule]]);
-    (new SyncDynamicGroups(playlistId: $this->playlist->id))->handle();
+    CollectedDynamicGroups::sync(new SyncDynamicGroups(playlistId: $this->playlist->id));
 
     $reenabled = DynamicGroup::where('playlist_id', $this->playlist->id)->sole();
     expect($reenabled->id)->toBe($group->id)
@@ -327,7 +328,7 @@ it('creates a turned-off row for a disabled rule without calling TMDB', function
         'tmdb_params' => [],
     ]]]);
 
-    (new SyncDynamicGroups(playlistId: $this->playlist->id))->handle();
+    CollectedDynamicGroups::sync(new SyncDynamicGroups(playlistId: $this->playlist->id));
 
     $group = DynamicGroup::where('playlist_id', $this->playlist->id)->sole();
     expect($group->name)->toBe('Paused')
@@ -371,11 +372,11 @@ it('completes the pipeline phase even when TMDB is unconfigured', function () {
         ->with($syncRun->id, SyncRunPhase::DynamicGroups);
     app()->instance(SyncPipelineService::class, $pipeline);
 
-    (new SyncDynamicGroups(
+    CollectedDynamicGroups::sync(new SyncDynamicGroups(
         playlistId: $this->playlist->id,
         syncRunId: $syncRun->id,
         completionPhase: SyncRunPhase::DynamicGroups,
-    ))->handle();
+    ));
 
     // No groups should have been created.
     expect(DynamicGroup::where('playlist_id', $this->playlist->id)->count())->toBe(0);
@@ -416,7 +417,7 @@ it('uses discoverTv with with_networks for series tmdb_network rules', function 
     // observable in the assertion.
     Cache::flush();
 
-    (new SyncDynamicGroups(playlistId: $this->playlist->id))->handle();
+    CollectedDynamicGroups::sync(new SyncDynamicGroups(playlistId: $this->playlist->id));
 
     Http::assertSent(function ($request) {
         $query = $request->data() ?? [];
@@ -466,7 +467,7 @@ it('keeps the existing DynamicGroup and membership when TMDB transiently returns
     ]);
 
     // First run: successful fetch creates the row + membership.
-    (new SyncDynamicGroups(playlistId: $this->playlist->id))->handle();
+    CollectedDynamicGroups::sync(new SyncDynamicGroups(playlistId: $this->playlist->id));
 
     $group = DynamicGroup::where('playlist_id', $this->playlist->id)->first();
     expect($group)->not->toBeNull();
@@ -480,7 +481,7 @@ it('keeps the existing DynamicGroup and membership when TMDB transiently returns
     // last_synced_at must NOT bump (we didn't actually re-sync), and the
     // Xtream category_id must remain stable for client-side caching.
     Cache::flush();
-    (new SyncDynamicGroups(playlistId: $this->playlist->id))->handle();
+    CollectedDynamicGroups::sync(new SyncDynamicGroups(playlistId: $this->playlist->id));
 
     $group->refresh();
     expect($group->id)->toBe($firstId)
@@ -525,7 +526,7 @@ it('dispatches QueueDynamicGroupCacheDownloads when the rule has caching enabled
         ]],
     ]);
 
-    (new SyncDynamicGroups(playlistId: $this->playlist->id))->handle();
+    CollectedDynamicGroups::sync(new SyncDynamicGroups(playlistId: $this->playlist->id));
 
     $group = DynamicGroup::where('playlist_id', $this->playlist->id)->first();
     expect($group)->not->toBeNull();
@@ -562,7 +563,7 @@ it('does not dispatch QueueDynamicGroupCacheDownloads when the rule has caching 
         ]],
     ]);
 
-    (new SyncDynamicGroups(playlistId: $this->playlist->id))->handle();
+    CollectedDynamicGroups::sync(new SyncDynamicGroups(playlistId: $this->playlist->id));
 
     expect(DynamicGroup::where('playlist_id', $this->playlist->id)->count())->toBe(1);
     Bus::assertNotDispatched(QueueDynamicGroupCacheDownloads::class);

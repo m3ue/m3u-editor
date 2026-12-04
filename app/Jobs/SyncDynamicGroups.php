@@ -75,8 +75,10 @@ class SyncDynamicGroups implements ShouldBeUniqueUntilProcessing, ShouldQueue
      *                                   TMDB, and the refresh from queueRefresh() fills in the members.
      *                                   See materializeRule().
      * @param  array<int, array<int, string>>|null  $collectedTmdbIds  Each rule's TMDB ids by its
-     *                                                                 index, already collected by the
-     *                                                                 Rust worker (see rustRules()).
+     *                                                                 index, collected by the Rust
+     *                                                                 worker (see rustRules()); a
+     *                                                                 rule without any keeps its
+     *                                                                 current members.
      */
     public function __construct(
         public int $playlistId,
@@ -119,12 +121,12 @@ class SyncDynamicGroups implements ShouldBeUniqueUntilProcessing, ShouldQueue
      */
     public function handle(): void
     {
-        // A queued refresh outside the pipeline has the Rust worker collect the rules' TMDB ids
-        // (under the shared TMDB rate limit); App\Jobs\RustWorker\DynamicGroupIdsCollected runs
-        // the rest with them
+        // A refresh outside the pipeline has the Rust worker collect the rules' TMDB ids (under
+        // the shared TMDB rate limit); App\Jobs\RustWorker\DynamicGroupIdsCollected runs the rest
+        // with them
         if ($this->syncRunId === null && $this->collectedTmdbIds === null && $this->refreshMembership) {
             $rustWorker = app(RustWorker::class);
-            $playlist = $rustWorker->canHandOff($this) ? Playlist::find($this->playlistId) : null;
+            $playlist = Playlist::find($this->playlistId);
             $tmdbConfig = $playlist ? app(TmdbService::class)->rustConfig() : null;
             $rules = $playlist && $tmdbConfig !== null ? self::rustRules($playlist) : [];
             if ($playlist && $tmdbConfig !== null && $rules !== []) {
@@ -183,7 +185,7 @@ class SyncDynamicGroups implements ShouldBeUniqueUntilProcessing, ShouldQueue
                 }
 
                 $triple = $type.':'.$source.':'.$name;
-                $group = $this->materializeRule($playlist, $type, $source, $name, $params, $index, $tmdb, (bool) ($rule['enabled'] ?? false), $this->refreshMembership);
+                $group = $this->materializeRule($playlist, $type, $source, $name, $params, $index, (bool) ($rule['enabled'] ?? false), $this->refreshMembership);
 
                 if ($group !== null) {
                     $validKeys[] = $triple;
@@ -275,7 +277,6 @@ class SyncDynamicGroups implements ShouldBeUniqueUntilProcessing, ShouldQueue
         string $name,
         array $params,
         int $sortOrder,
-        TmdbService $tmdb,
         bool $enabled = true,
         bool $refreshMembership = true,
     ): ?DynamicGroup {
@@ -306,9 +307,8 @@ class SyncDynamicGroups implements ShouldBeUniqueUntilProcessing, ShouldQueue
             return $group;
         }
 
-        $tmdbIds = $this->collectedTmdbIds !== null && array_key_exists($sortOrder, $this->collectedTmdbIds)
-            ? array_map('strval', $this->collectedTmdbIds[$sortOrder])
-            : $this->collectTmdbIds($tmdb, $type, $source, $params);
+        // The Rust worker collected the TMDB ids (none when its collection failed)
+        $tmdbIds = array_map('strval', $this->collectedTmdbIds[$sortOrder] ?? []);
         $existingForTriple = DynamicGroup::where($identity)->first();
 
         if ($tmdbIds === []) {
@@ -338,23 +338,6 @@ class SyncDynamicGroups implements ShouldBeUniqueUntilProcessing, ShouldQueue
         }
 
         return $group;
-    }
-
-    /**
-     * Resolve the TMDB id list for a single rule.
-     *
-     * Returns an array of string ids matching the column type
-     * (`channels.tmdb_id` / `series.tmdb_id` are varchar per the 2025-06-18
-     * migration, so we stringify before the DB-side whereIn).
-     *
-     * @return array<int, string>
-     */
-    private function collectTmdbIds(TmdbService $tmdb, string $type, string $source, array $params): array
-    {
-        return array_map(
-            fn (array $item): string => (string) ($item['tmdb_id'] ?? 0),
-            $tmdb->collectDynamicGroupResults($type, $source, $params),
-        );
     }
 
     /**

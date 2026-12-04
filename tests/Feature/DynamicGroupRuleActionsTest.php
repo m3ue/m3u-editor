@@ -17,6 +17,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Http;
 use Livewire\Livewire;
+use Tests\Support\CollectedDynamicGroups;
 
 uses(RefreshDatabase::class);
 
@@ -121,7 +122,7 @@ it('creates a rule with its caching options without calling TMDB, and the queued
     // The queued refresh is what calls TMDB.
     $this->tmdb->shouldReceive('collectDynamicGroupResults')
         ->andReturn([['tmdb_id' => '550', 'title' => 'Fight Club', 'year' => '1999']]);
-    (new SyncDynamicGroups($this->playlist->id))->handle();
+    CollectedDynamicGroups::sync(new SyncDynamicGroups($this->playlist->id));
 
     expect($group->fresh()->last_synced_at)->not->toBeNull()
         ->and($group->channels()->pluck('channels.id')->all())->toBe([$this->channel->id]);
