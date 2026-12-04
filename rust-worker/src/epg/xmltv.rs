@@ -75,7 +75,13 @@ pub fn parse(input: impl BufRead, epg_id: i64, user_id: i64) -> ParsedFeed {
         };
 
         match event {
-            Event::Eof => break,
+            Event::Eof => {
+                // quick-xml reads to the end of the data without complaining about open tags
+                if !feed.read_to_end {
+                    feed.error = Some(format!("at byte {}: premature end of data", reader.buffer_position()));
+                }
+                break;
+            }
             Event::End(end) if end.name().as_ref() == "tv" => feed.read_to_end = true,
             Event::Empty(start) if start.name().as_ref() == "tv" => feed.read_to_end = true,
             Event::Start(start) | Event::Empty(start) if start.name().as_ref() == "programme" => {
@@ -333,5 +339,6 @@ mod tests {
 
         assert!(!feed.read_to_end);
         assert_eq!(feed.channels.len(), 1);
+        assert!(feed.error.is_some());
     }
 }

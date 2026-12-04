@@ -34,6 +34,8 @@
  *   probes           the playlist's channels' and episodes' stream stats (keys sorted), when
  *                    they were probed (never, in this run, earlier) and what an episode's stats
  *                    were inferred from
+ *   epg-import       the "Parity EPG"'s channels and its status, counts and error (a malformed
+ *                    file's parser detail masked); the playlist id is ignored
  */
 
 use Illuminate\Support\Facades\DB;
@@ -44,6 +46,18 @@ require __DIR__.'/bootstrap.php';
 $id = (int) $playlistId;
 $hash = fn ($value) => $value === null ? 'NULL' : md5((string) $value);
 $json = fn ($value) => json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+
+if ($kind === 'epg-import') {
+    $epg = DB::table('epgs')->where('name', 'Parity EPG')->first();
+    $skip = array_flip(['created_at', 'updated_at', 'import_batch_no']);
+    foreach (DB::table('epg_channels')->where('epg_id', $epg->id)->orderBy('id')->cursor() as $row) {
+        echo "epg_channels\t", $json(array_diff_key((array) $row, $skip)), "\n";
+    }
+    $errors = $epg->errors === null ? null : preg_replace('/(ended early or is malformed).*?(\. The existing)/s', '$1 <detail>$2', $epg->errors);
+    echo "epg\t", $json(['status' => $epg->status, 'channel_count' => $epg->channel_count, 'programme_count' => $epg->programme_count, 'progress' => $epg->progress, 'processing' => $epg->processing, 'errors' => $errors, 'synced' => $epg->synced !== null]), "\n";
+
+    return;
+}
 
 if ($kind === 'import') {
     $skip = array_flip(['created_at', 'updated_at', 'import_batch_no', 'uuid', 'last_metadata_fetch']);

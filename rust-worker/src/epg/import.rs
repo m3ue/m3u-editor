@@ -48,7 +48,7 @@ pub async fn import(epg_id: i64, file: Option<PathBuf>, timezone: &TimeZone) -> 
 
     if feed.channels.is_empty() && has_existing_channels {
         return Err(laravel::Error::msg(
-            "No channels found in the EPG file. The existing EPG data was kept.",
+            "No channels found in the EPG file. The source may have returned an error page instead of XMLTV guide data. The existing EPG data was kept.",
         ));
     }
 

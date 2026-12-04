@@ -3,7 +3,7 @@
 # database, against the api-tester's parity provider, and compare the rows they leave.
 #
 # Usage: rust-worker/parity/parity.sh <suite>...   (suites: xtream m3u complete vod-metadata
-#        series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm tmdb dynamic-groups media-match, or all). See README.md for the settings.
+#        series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm tmdb dynamic-groups media-match epg-import, or all). See README.md for the settings.
 set -uo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -641,8 +641,27 @@ suite_media_match() {
     done
 }
 
+# ProcessEpgImport's XMLTV channel import, case after case on one EPG
+suite_epg_import() {
+    echo "### epg-import: ProcessEpgImport's channel import (feeds, failures that keep the guide, the channel limit)"
+    copy_db "${PREFIX}_base" "${PREFIX}_php"
+    php_setup epg-import epg_import.php setup | grep -v "\] local\."
+    copy_db "${PREFIX}_php" "${PREFIX}_rust"
+    local case epg
+    epg=$(pg psql -d "${PREFIX}_rust" -Atc "select id from epgs where name = 'Parity EPG'")
+    for case in $(php_on "${PREFIX}_php" epg_import.php cases | tail -1); do
+        echo "== $case"
+        php_on "${PREFIX}_rust" epg_import.php write "$case" "$OUT/epg-$case.xml"
+        on_both epg_import.php prepare "$case"
+        php_side epg_import.php php "$OUT/epg-$case.xml" | grep -v "\] local\."
+        worker_log "${PREFIX}_rust" epg:import "$epg" --file "$OUT/epg-$case.xml" > "$OUT/epg-import-out.txt" 2>&1
+        php_on "${PREFIX}_rust" epg_import.php rust-finish "$OUT/epg-import-out.txt" | grep -v "\] local\."
+        compare epg-import 0 "epg-import-$case"
+    done
+}
+
 [ $# -gt 0 ] || set -- all
-[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm tmdb dynamic-groups media-match
+[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm tmdb dynamic-groups media-match epg-import
 [ -x "$WORKER" ] || { echo "worker not built: $WORKER (cargo build --release, or set WORKER)"; exit 1; }
 
 FAILED=0
