@@ -22,6 +22,9 @@
  *                    (PARITY_DVR_DIR/<database>)
  *   media-server     the media server playlists' channels, groups, categories, series, seasons
  *                    and episodes, the integrations' sync state and the playlists' status
+ *   probes           the playlist's channels' and episodes' stream stats (keys sorted), when
+ *                    they were probed (never, in this run, earlier) and what an episode's stats
+ *                    were inferred from
  */
 
 use Illuminate\Support\Facades\DB;
@@ -81,6 +84,25 @@ if ($kind === 'import') {
     }
     foreach (DB::table('episodes')->where('playlist_id', $id)->orderBy('series_id')->orderBy('source_episode_id')->orderBy('id')->get(['id', 'series_id', 'season_id', 'source_episode_id', 'title', 'season', 'episode_num', 'container_extension', 'custom_sid', 'added', 'url', DB::raw('info::text as i')]) as $row) {
         echo "episode\t{$row->id}\t{$row->series_id}\t{$row->season_id}\t{$row->source_episode_id}\t{$row->title}\t{$row->season}\t{$row->episode_num}\t".var_export($row->container_extension, true)."\t".var_export($row->custom_sid, true)."\t{$row->added}\t".$hash($row->url)."\t".$hash($row->i)."\n";
+    }
+} elseif ($kind === 'probes') {
+    $canonical = function (mixed $value) use (&$canonical): mixed {
+        if (! is_array($value)) {
+            return $value;
+        }
+        if (! array_is_list($value)) {
+            ksort($value);
+        }
+
+        return array_map($canonical, $value);
+    };
+    $stats = fn (?string $json): string => $json === null ? 'NULL' : json_encode($canonical(json_decode($json, true)), JSON_UNESCAPED_SLASHES);
+    $when = fn (?string $at): string => $at === null ? 'never' : (strtotime($at) >= now()->subHour()->getTimestamp() ? 'this run' : 'earlier');
+    foreach (DB::table('channels')->where('playlist_id', $id)->orderBy('id')->get(['id', 'is_vod', 'stream_stats', 'stream_stats_probed_at']) as $row) {
+        echo "channel\t{$row->id}\t".var_export($row->is_vod, true)."\t".$when($row->stream_stats_probed_at)."\t".$stats($row->stream_stats)."\n";
+    }
+    foreach (DB::table('episodes')->where('playlist_id', $id)->orderBy('id')->get(['id', 'stream_stats', 'stream_stats_probed_at', 'stream_stats_inferred_from_id']) as $row) {
+        echo "episode\t{$row->id}\t".$when($row->stream_stats_probed_at)."\t".var_export($row->stream_stats_inferred_from_id, true)."\t".$stats($row->stream_stats)."\n";
     }
 } elseif ($kind === 'find-replace') {
     $tables = [

@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+"""A deterministic stand-in for ffprobe on the parity runs' PATH.
+
+PHP's Channel::probeStreamStats() and the Rust worker both run
+`ffprobe -v quiet -print_format json -show_streams -show_format <url>`. This answers from the
+URL's last number (a stream, movie or episode id), so both sides see the same media: failures,
+empty output, common and HDR video, audio only, streams without a codec, format-only output.
+"""
+import json
+import re
+import sys
+
+url = sys.argv[-1] if len(sys.argv) > 1 else ""
+numbers = re.findall(r"\d+", url.rsplit("/", 1)[-1])
+key = int(numbers[-1]) if numbers else 0
+kind = key % 10
+
+
+def video(codec, width, height, fps, **extra):
+    stream = {
+        "index": 0, "codec_name": codec, "codec_long_name": f"{codec} video", "codec_type": "video",
+        "profile": extra.pop("profile", "High"), "level": extra.pop("level", 40), "width": width, "height": height,
+        "avg_frame_rate": fps, "display_aspect_ratio": "16:9", "pix_fmt": "yuv420p", "refs": 1,
+        "codec_tag_string": "[27][0][0][0]",
+    }
+    stream.update(extra)
+    return stream
+
+
+def audio(codec, channels, layout, rate="48000", language="eng", **extra):
+    stream = {
+        "index": 1, "codec_name": codec, "codec_long_name": f"{codec} audio", "codec_type": "audio",
+        "sample_rate": rate, "channels": channels, "channel_layout": layout, "tags": {"language": language},
+    }
+    stream.update(extra)
+    return stream
+
+
+fmt = {"format_name": "mpegts", "bit_rate": str(1_000_000 + key * 1_000)}
+
+if kind == 0:
+    sys.stderr.write(f"{url}: Server returned 404 Not Found\n")
+    sys.exit(1)
+elif kind == 1:
+    out = {}
+elif kind == 2:
+    out = {"streams": [video("h264", 1920, 1080, "25/1", bit_rate=str(4_000_000 + key)), audio("aac", 2, "stereo", bit_rate="128000")], "format": fmt}
+elif kind == 3:
+    out = {"streams": [
+        video("hevc", 3840, 2160, "60000/1001", profile="Main 10", level=153, pix_fmt="yuv420p10le", bits_per_raw_sample="10",
+              color_transfer="smpte2084", color_space="bt2020nc", color_primaries="bt2020", color_range="tv",
+              side_data_list=[{"side_data_type": "Mastering display metadata"}]),
+        audio("eac3", 6, "5.1(side)", language="spa", bit_rate="640000"),
+    ], "format": {"format_name": "matroska,webm", "bit_rate": str(18_000_000 + key)}}
+elif kind == 4:
+    out = {"streams": [
+        video("mpeg2video", 720, 576, "25/1", profile="Main", level=8, display_aspect_ratio="4:3"),
+        audio("mp2", 2, "stereo", rate="44100", language="fre"),
+        {"index": 2, "codec_name": "dvb_subtitle", "codec_type": "subtitle", "tags": {"language": "ger"}},
+    ], "format": fmt}
+elif kind == 5:
+    out = {"streams": [video("h264", 1280, 720, "30000/1001")]}
+elif kind == 6:
+    out = {"streams": [audio("aac", 2, "stereo", bit_rate="96000")], "format": {"format_name": "aac", "bit_rate": None}}
+elif kind == 7:
+    out = {"streams": [{"index": 0, "codec_type": "data"}, video("h264", 854, 480, "25/1")], "format": fmt}
+elif kind == 8:
+    out = {"streams": [], "format": fmt}
+else:
+    sys.stderr.write(f"{url}: Connection timed out\n")
+    sys.exit(1)
+
+print(json.dumps(out))

@@ -50,6 +50,7 @@ non-zero when any comparison differs, and keeps every snapshot in the directory 
 | `dvr-retention` | `DvrRetentionCleanup` (`DvrRetentionService::runAll()`) with the clock frozen, each side deleting from its own copy of the recordings' files (compared with the rows) | keep-last per series key (two limits, an unlimited veto, a keyed-out rule), ghost rows, age, the disk quota with a shared file, a file a disabled setting uses and one that can't be deleted, files newly missing, missing within and past the grace period; eight days on, after a missing file returned |
 | `media-server` | `SyncMediaServer` for Emby and Jellyfin against the api-tester's parity media server (its API key `parity-{scenario}` picks the server's state), with the clock and batch number fixed per case, the PHP finish run on the worker's result | an Emby integration's selected movie and TV libraries (460 movies, paged): the base server; the changed server after TMDB enrichment, a disabled channel, a trashed genre group and a merged group named like a genre; a flaky server whose failing series keep their stale rows. A Jellyfin integration over the whole server (mixed library included) with primary genres, then changed |
 | `rules` | A playlist's saved rules on the imported Xtream playlist, cumulative: `RunPlaylistFindReplaceRules` (every target, a literal "0" Find, a blanked value, a disabled rule, an empty Find), `RunPlaylistSortAlpha` (live groups by title and name, VOD groups by release date, rating and title, series categories by rating, release date and recent activity; all groups and selections; release dates and ratings in every stored form) and `RunPlaylistChannelEnableDisableRules` (in order, the last match winning, custom titles, names, VOD, a disabled rule, an invalid regex; custom channels untouched) | `find-replace`, `sort-alpha`, `enable-rules` |
+| `probes` | `ProbeChannelStreams` (live) and `ProbeStreams` (VOD channels, series episodes) against the parity ffprobe, cumulative: probe-enabled and selected channels (the opt-out bypassed), incremental runs with a retry window over old and recent failures, a re-probe where measured titles start failing (the last good stats kept), a failure threshold tripping early, series sampled one regular episode per series (specials never the sample), then per season, new episodes inheriting a season's measurement, then every episode | `live-playlist`, `live-selected`, `live-unprobed`, `vod-incremental`, `vod-reprobe`, `vod-breaker`, `series-per-series`, `series-per-season`, `series-new-episodes`, `series-all` |
 
 ## Golden snapshots (after the PHP jobs are gone)
 
@@ -63,9 +64,25 @@ only the Rust side against them, and migrates the restored databases first.
 PARITY_MODE=check rust-worker/parity/parity.sh            # the usual run from now on
 ```
 
-To record the goldens again, check out the last commit that still had the PHP implementations
-(`git worktree add ../m3ue-golden <commit>`, see the commit that removed this suite's PHP job)
-and run `PARITY_MODE=record PARITY_GOLDEN=<this repository>/rust-worker/parity/golden` there.
+To record a suite's goldens again, check out the last commit that still had its PHP job (the
+commit before the one that removed it) in a worktree, and record from there into this
+repository's goldens:
+
+```bash
+git worktree add --detach ../m3ue-golden <commit>
+cd ../m3ue-golden
+cp -R ../m3u-editor/vendor vendor && composer dump-autoload   # its own autoloader: a symlinked
+                                                             # vendor loads this checkout's app/
+cp ../m3u-editor/.env .env && touch database/jobs.sqlite
+cp -R ../m3u-editor/rust-worker/parity/{bin,parity.sh,lib} rust-worker/parity/   # today's harness
+WORKER=../m3u-editor/rust-worker/target/release/m3ue-worker \
+PARITY_GOLDEN=../m3u-editor/rust-worker/parity/golden PARITY_MODE=record \
+    rust-worker/parity/parity.sh <suite>
+```
+
+Record only suites whose PHP job that commit still has. The harness puts `bin/ffprobe` first on
+the `PATH` of both sides: a stand-in that answers from each URL's id (see the script), so probes
+and ffprobe checks see the same media whether or not ffmpeg is installed.
 
 ## Settings
 

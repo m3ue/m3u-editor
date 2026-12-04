@@ -3,7 +3,7 @@
 # database, against the api-tester's parity provider, and compare the rows they leave.
 #
 # Usage: rust-worker/parity/parity.sh <suite>...   (suites: xtream m3u complete vod-metadata
-#        series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules, or all). See README.md for the settings.
+#        series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes, or all). See README.md for the settings.
 set -uo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -29,7 +29,8 @@ export PGHOST=${PGHOST:-$(dotenv DB_HOST)} PGPORT=${PGPORT:-$(dotenv DB_PORT)}
 export PGUSER=${PGUSER:-$(dotenv DB_USERNAME)} PGPASSWORD=${PGPASSWORD:-$(dotenv DB_PASSWORD)}
 pg() { "${PG_BIN:+$PG_BIN/}$1" "${@:2}"; }
 
-php_on() { DB_DATABASE=$1 "$PHP" "$LIB/$2" "${@:3}"; }
+# The parity ffprobe (bin/ffprobe) answers from each URL's id, on both sides
+php_on() { PATH="$HERE/bin:$PATH" DB_DATABASE=$1 "$PHP" "$LIB/$2" "${@:3}"; }
 
 # A step that runs the editor's PHP implementation on the PHP copy: skipped in check mode
 php_side() { [ "$MODE" = check ] || php_on "${PREFIX}_php" "$@"; }
@@ -83,7 +84,7 @@ php_snapshot() {
 worker_log() {
     local db=$1 dir
     dir=$(mktemp -d)
-    (cd "$dir" && env -i PATH=/usr/bin:/bin HOME="$HOME" TZ="$APP_TZ" \
+    (cd "$dir" && env -i PATH="$HERE/bin:/usr/bin:/bin" HOME="$HOME" TZ="$APP_TZ" \
         DB_HOST="$PGHOST" DB_PORT="$PGPORT" DB_DATABASE="$db" DB_USERNAME="$PGUSER" DB_PASSWORD="$PGPASSWORD" \
         REDIS_SERVER_PORT="$(dotenv REDIS_SERVER_PORT)" APP_KEY="$(dotenv APP_KEY)" \
         "$WORKER" "${@:2}" 2>&1 | grep -v WARN)
@@ -482,8 +483,25 @@ suite_rules() {
     done
 }
 
+# Stream probes, case after case on one database, against the parity ffprobe (bin/ffprobe)
+suite_probes() {
+    echo "### probes: ProbeChannelStreams and ProbeStreams (VOD channels, series episodes)"
+    imported_db
+    copy_db "${PREFIX}_imported" "${PREFIX}_php"
+    php_setup probes probes.php setup "$XTREAM" | grep -v "\] local\."
+    copy_db "${PREFIX}_php" "${PREFIX}_rust"
+    local case command
+    for case in $(php_on "${PREFIX}_php" probes.php cases | tail -1); do
+        echo "== $case"
+        php_side probes.php php "$XTREAM" "$case" | grep -v "\] local\."
+        command=$(php_on "${PREFIX}_rust" probes.php options "$XTREAM" "$case" "$OUT/probes.json" | grep -v "\] local\." | tail -1)
+        worker "${PREFIX}_rust" "$command" "$OUT/probes.json" | cut -c1-200
+        compare probes "$XTREAM" "probes-$case"
+    done
+}
+
 [ $# -gt 0 ] || set -- all
-[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules
+[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes
 [ -x "$WORKER" ] || { echo "worker not built: $WORKER (cargo build --release, or set WORKER)"; exit 1; }
 
 FAILED=0
