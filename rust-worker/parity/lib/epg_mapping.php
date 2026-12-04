@@ -19,7 +19,7 @@
  * Variants: default (one EPG, default settings), tuned (quality indicators removed, name
  * matches first, EPG icons, prefix cleanup, looser thresholds), merged (a merged EPG with a
  * preferred region, regex cleanup, trigram matching, overriding existing mappings), selected
- * (hand-picked channels: some of the playlist's, a movie, and a custom playlist's own channels).
+ * (hand-picked channels: some of the playlist's, a movie, and a custom playlist's own channels), groups (three of the playlist's groups).
  */
 
 use App\Jobs\BuildEpgMapCandidatesJob;
@@ -170,8 +170,12 @@ $selected = function (): array {
     return $live->push($movie->id)->merge($custom)->map(fn ($id): int => (int) $id)->sort()->values()->all();
 };
 
-/** @return array{epg: int, settings: array<string, mixed>, force: bool, channels?: list<int>} */
-$variant = function (string $name) use ($selected): array {
+/** @return list<int> three of the groups holding mappable channels */
+$groups = fn (): array => DB::table('channels')->whereNotNull('playlist_id')->where('is_vod', false)->where('epg_map_enabled', true)
+    ->distinct()->orderBy('group_id')->limit(3)->pluck('group_id')->map(fn ($id): int => (int) $id)->all();
+
+/** @return array{epg: int, settings: array<string, mixed>, force: bool, channels?: list<int>, groups?: list<int>} */
+$variant = function (string $name) use ($selected, $groups): array {
     $epgs = DB::table('epgs')->orderBy('id')->pluck('id', 'name');
 
     return match ($name) {
@@ -193,13 +197,14 @@ $variant = function (string $name) use ($selected): array {
             'skip_missing' => false,
         ]],
         'selected' => ['epg' => $epgs['Parity EPG A'], 'force' => true, 'settings' => [], 'channels' => $selected()],
+        'groups' => ['epg' => $epgs['Parity EPG A'], 'force' => false, 'settings' => [], 'groups' => $groups()],
     };
 };
 
 $job = function (int $playlistId, string $name) use ($variant): MapPlaylistChannelsToEpg {
     $config = $variant($name);
 
-    return new MapPlaylistChannelsToEpg(epg: $config['epg'], playlist: $playlistId, channels: $config['channels'] ?? null, force: $config['force'], settings: $config['settings']);
+    return new MapPlaylistChannelsToEpg(epg: $config['epg'], playlist: $playlistId, channels: $config['channels'] ?? null, groups: $config['groups'] ?? null, force: $config['force'], settings: $config['settings']);
 };
 
 if ($mode === 'php') {
