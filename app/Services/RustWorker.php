@@ -581,20 +581,21 @@ class RustWorker
      * @param  array<int, array<int, int>>  $chunks
      * @param  array<string, mixed>  $context
      */
-    public function fetchVodMetadata(Playlist $playlist, array $chunks, array $context): string
+    public function fetchVodMetadata(Playlist $playlist, array $chunks, array $context, bool $refresh = false): string
     {
-        return $this->pushVodMetadata($playlist, $chunks, $context, false);
+        return $this->pushVodMetadata($playlist, $chunks, $context, false, $refresh);
     }
 
     /**
      * Fetch named VOD channels' metadata (the fetch actions, through ProcessVodChannels):
      * the playlist's progress is left alone, and
      * App\Jobs\RustWorker\VodMetadataFetched notifies $notifyUserId and looks the fetched
-     * channels' TMDB ids up instead of finishing a playlist run.
+     * channels' TMDB ids up instead of finishing a playlist run. $refresh fetches channels
+     * fetched before again (Overwrite Existing Metadata).
      *
      * @param  array<int>  $channelIds  channels of $playlist
      */
-    public function fetchVodMetadataItems(Playlist $playlist, array $channelIds, ?int $notifyUserId): string
+    public function fetchVodMetadataItems(Playlist $playlist, array $channelIds, ?int $notifyUserId, bool $refresh = false): string
     {
         $channelIds = array_values(array_map('intval', $channelIds));
         sort($channelIds);
@@ -604,14 +605,14 @@ class RustWorker
             'items' => true,
             'notify_user_id' => $notifyUserId,
             'channel_ids' => $channelIds,
-        ], true);
+        ], true, $refresh);
     }
 
     /**
      * @param  array<int, array<int, int>>  $chunks
      * @param  array<string, mixed>  $context
      */
-    private function pushVodMetadata(Playlist $playlist, array $chunks, array $context, bool $items): string
+    private function pushVodMetadata(Playlist $playlist, array $chunks, array $context, bool $items, bool $refresh): string
     {
         $xtream = app(XtreamService::class)->init(playlist: $playlist, retryLimit: 5);
 
@@ -624,6 +625,7 @@ class RustWorker
                 'throttle' => self::providerThrottle(),
                 'batch_concurrency' => (int) config('horizon.defaults.m3u-editor-queue.maxProcesses', 12),
                 'items' => $items,
+                'refresh' => $refresh,
             ],
             'timezone' => date_default_timezone_get(),
             'context' => $context,

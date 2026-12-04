@@ -62,6 +62,7 @@ it('hands the playlist due movies to the Rust worker in chunks', function () {
         ->and($worker->pushed[0]['job'])->toBe('playlist.fetch-vod-metadata')
         ->and($worker->pushed[0]['data']['options']['chunks'])->toBe([$this->channels->pluck('id')->sort()->values()->all()])
         ->and($worker->pushed[0]['data']['options']['items'])->toBeFalse()
+        ->and($worker->pushed[0]['data']['options']['refresh'])->toBeFalse()
         ->and($worker->pushed[0]['data']['context'])->toBe(['sync_run_id' => 9])
         ->and((int) $this->playlist->fresh()->vod_progress)->toBe(0);
 });
@@ -75,6 +76,27 @@ it('finishes straight away when no movie is due', function () {
     expect($worker->pushed)->toBe([]);
     Bus::assertDispatched(ProcessVodChannelsComplete::class, fn (ProcessVodChannelsComplete $job): bool => $job->syncRunId === 9);
 });
+
+it('fetches every enabled movie again when overwriting existing metadata', function () {
+    Channel::query()->whereKey($this->channels->modelKeys())->update(['last_metadata_fetch' => now()]);
+    $worker = app(RustWorker::class);
+
+    (new ProcessVodChannels(playlist: $this->playlist, force: true))->handle($worker);
+
+    expect($worker->pushed)->toHaveCount(1)
+        ->and($worker->pushed[0]['data']['options']['chunks'])->toBe([$this->channels->pluck('id')->sort()->values()->all()])
+        ->and($worker->pushed[0]['data']['options']['refresh'])->toBeTrue();
+});
+
+it('fetches named channels again only when overwriting existing metadata', function (bool $force) {
+    $worker = app(RustWorker::class);
+
+    (new ProcessVodChannels(force: $force, channelIds: $this->channels->modelKeys()))->handle($worker);
+
+    expect($worker->pushed)->toHaveCount(1)
+        ->and($worker->pushed[0]['data']['options']['items'])->toBeTrue()
+        ->and($worker->pushed[0]['data']['options']['refresh'])->toBe($force);
+})->with([true, false]);
 
 it('hands named channels over in one run per playlist, skipping non-Xtream playlists', function () {
     $other = Playlist::withoutEvents(fn () => Playlist::factory()->for($this->user)->create([

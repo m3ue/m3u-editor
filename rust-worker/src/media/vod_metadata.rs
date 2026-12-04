@@ -68,6 +68,10 @@ pub struct Options {
     /// progress is left alone and the outcome lists the channels that succeeded.
     #[serde(default)]
     pub items: bool,
+    /// Overwrite existing metadata (`fetchMetadata(refresh: true)`): channels fetched before are
+    /// fetched again instead of counting as done.
+    #[serde(default)]
+    pub refresh: bool,
 }
 
 fn default_concurrency() -> usize {
@@ -279,7 +283,7 @@ pub async fn fetch(options: &Options, timezone: &TimeZone) -> laravel::Result<Ou
             for (position, row) in rows.iter().enumerate() {
                 let result = session
                     .provider
-                    .throttled_task(|| fetch_channel(session, row, timezone))
+                    .throttled_task(|| fetch_channel(session, row, options.refresh, timezone))
                     .await;
                 match result {
                     Err(RateLimited) => {
@@ -338,17 +342,18 @@ pub async fn fetch(options: &Options, timezone: &TimeZone) -> laravel::Result<Ou
     Ok(outcome)
 }
 
-/// `Channel::fetchMetadata($xtream, skipTmdb: true)`: whether it fetched, and the release date
-/// when the channel has no year yet.
+/// `Channel::fetchMetadata($xtream, $refresh, skipTmdb: true)`: whether it fetched, and the
+/// release date when the channel has no year yet.
 async fn fetch_channel(
     session: &Session,
     channel: &Channel,
+    refresh: bool,
     timezone: &TimeZone,
 ) -> Result<(bool, Option<String>), RateLimited> {
     if !channel.is_vod.unwrap_or(false) {
         return Ok((false, None));
     }
-    if channel.is_custom.unwrap_or(false) || channel.last_metadata_fetch.is_some() {
+    if channel.is_custom.unwrap_or(false) || (!refresh && channel.last_metadata_fetch.is_some()) {
         return Ok((true, None));
     }
     let id = channel.id;

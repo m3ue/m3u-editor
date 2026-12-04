@@ -7,7 +7,8 @@
  * Usage: DB_DATABASE=<copy> php metadata.php vod <playlist_id>
  *        DB_DATABASE=<copy> php metadata.php vod-callback <playlist_id> <worker_output> [<context>]
  *        DB_DATABASE=<copy> php metadata.php vod-items <playlist_id>
- *        DB_DATABASE=<copy> php metadata.php vod-items-options <playlist_id> <out>
+ *        DB_DATABASE=<copy> php metadata.php vod-items-refresh <playlist_id>
+ *        DB_DATABASE=<copy> php metadata.php vod-items-options <playlist_id> <out> [<refresh:0|1>]
  *        DB_DATABASE=<copy> php metadata.php series <playlist_id> <overwrite:0|1> <pipeline:0|1>
  *        DB_DATABASE=<copy> php metadata.php series-items <playlist_id> <overwrite:0|1>
  *        DB_DATABASE=<copy> php metadata.php series-items-options <playlist_id> <overwrite:0|1> <out>
@@ -78,6 +79,13 @@ if ($mode === 'vod') {
         (new ProcessVodChannels(channel: Channel::findOrFail($channelId)))->handle(app(XtreamService::class));
     }
     echo '  PHP vod metadata items='.count($namedChannels())."\n";
+} elseif ($mode === 'vod-items-refresh') {
+    // Overwrite Existing Metadata: what the chunk job ran per channel, had it passed the flag
+    $xtream = app(XtreamService::class)->init(playlist: $playlist, retryLimit: 5);
+    foreach ($namedChannels() as $channelId) {
+        Channel::findOrFail($channelId)->fetchMetadata($xtream, refresh: true, skipTmdb: true);
+    }
+    echo '  PHP vod metadata refreshed items='.count($namedChannels())."\n";
 } elseif ($mode === 'vod-items-options') {
     $worker = Mockery::mock(RustWorker::class)->makePartial();
     $worker->shouldReceive('push')->andReturnUsing(function (string $name, array $data) use ($argv): string {
@@ -87,7 +95,7 @@ if ($mode === 'vod') {
 
         return 'parity';
     });
-    $worker->fetchVodMetadataItems($playlist, $namedChannels(), $playlist->user_id);
+    $worker->fetchVodMetadataItems($playlist, $namedChannels(), $playlist->user_id, (bool) ($argv[4] ?? false));
 } elseif ($mode === 'series-items') {
     // One ProcessM3uImportSeriesEpisodes job per series, as the fetch actions queue them
     foreach ($namedSeries() as $seriesId) {

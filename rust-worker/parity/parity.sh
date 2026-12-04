@@ -235,6 +235,19 @@ suite_vod_metadata() {
     worker "${PREFIX}_rust" playlist:fetch-vod-metadata "$OUT/vod-items.json" > "$OUT/vod-items-out.txt"
     php_on "${PREFIX}_rust" metadata.php vod-callback "$XTREAM" "$OUT/vod-items-out.txt" "$OUT/vod-items.json.context"
     compare vod-metadata "$XTREAM" "vod-items"
+    # Its PHP reference (Channel::fetchMetadata(refresh: true)) is still there: run live in every mode
+    echo "== items-refresh (Overwrite Existing Metadata: every named channel fetched again)"
+    copy_db "${PREFIX}_imported" "${PREFIX}_php"; copy_db "${PREFIX}_imported" "${PREFIX}_rust"
+    on_both scenario.php changed \
+        "update channels set last_metadata_fetch = now() - interval '1 day' where playlist_id = $XTREAM and is_vod" \
+        "update channels set year = null where playlist_id = $XTREAM and is_vod and id % 2 = 0"
+    php_on "${PREFIX}_php" metadata.php vod-items-refresh "$XTREAM"
+    php_on "${PREFIX}_rust" metadata.php vod-items-options "$XTREAM" "$OUT/vod-items.json" 1
+    worker "${PREFIX}_rust" playlist:fetch-vod-metadata "$OUT/vod-items.json" > "$OUT/vod-items-out.txt"
+    php_on "${PREFIX}_rust" metadata.php vod-callback "$XTREAM" "$OUT/vod-items-out.txt" "$OUT/vod-items.json.context"
+    php_on "${PREFIX}_php" snapshot.php vod-metadata "$XTREAM" > "$OUT/vod-items-refresh-php.txt"
+    php_on "${PREFIX}_rust" snapshot.php vod-metadata "$XTREAM" > "$OUT/vod-items-refresh-rust.txt"
+    python3 -I "$LIB/diff.py" "$OUT/vod-items-refresh-php.txt" "$OUT/vod-items-refresh-rust.txt" || FAILED=1
 }
 
 suite_series_metadata() {

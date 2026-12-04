@@ -87,12 +87,13 @@ class ProcessVodChannels implements ShouldQueue
                 continue;
             }
 
-            $rustWorker->fetchVodMetadataItems($playlist, $channels->pluck('id')->all(), $playlist->user_id);
+            $rustWorker->fetchVodMetadataItems($playlist, $channels->pluck('id')->all(), $playlist->user_id, $this->force);
         }
     }
 
     /**
-     * The playlist's due movies (every enabled one with $force) in CHUNK_SIZE chunks.
+     * The playlist's due movies in CHUNK_SIZE chunks; with $force, every enabled one, each
+     * fetched again.
      */
     protected function fetchPlaylist(RustWorker $rustWorker, Playlist $playlist): void
     {
@@ -152,6 +153,6 @@ class ProcessVodChannels implements ShouldQueue
             $chunks[] = $channels->pluck('id')->all();
         });
 
-        $rustWorker->fetchVodMetadata($playlist, $chunks, ['sync_run_id' => $this->syncRunId]);
+        $rustWorker->fetchVodMetadata($playlist, $chunks, ['sync_run_id' => $this->syncRunId], $this->force);
     }
 }
