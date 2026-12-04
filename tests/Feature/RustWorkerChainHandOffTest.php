@@ -16,10 +16,7 @@ use App\Jobs\RustWorker\PlaylistRulesRun;
 use App\Models\Playlist;
 use App\Models\User;
 use App\Services\RustWorker;
-use Illuminate\Bus\Batchable;
 use Illuminate\Contracts\Queue\Job as QueueJob;
-use Illuminate\Queue\InteractsWithQueue;
-use Illuminate\Queue\Jobs\SyncJob;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Cache;
 use Laravel\SerializableClosure\SerializableClosure;
@@ -43,28 +40,6 @@ beforeEach(function () {
         $mock->shouldReceive('isEnabled')->andReturnTrue();
         app()->instance(RustWorker::class, $mock);
     });
-});
-
-it('only hands off jobs a queue worker runs outside a batch', function () {
-    $worker = ($this->enabledWorker)();
-
-    expect($worker->canHandOff(new RunPlaylistSortAlpha($this->playlist)))->toBeFalse()
-        ->and($worker->canHandOff(($this->queued)(new RunPlaylistSortAlpha($this->playlist))))->toBeTrue();
-
-    $sync = new RunPlaylistSortAlpha($this->playlist);
-    $sync->setJob(Mockery::mock(SyncJob::class));
-    expect($worker->canHandOff($sync))->toBeFalse();
-
-    $batched = ($this->queued)(new class
-    {
-        use Batchable, InteractsWithQueue;
-    });
-    $batched->withBatchId('batch-1');
-    expect($worker->canHandOff($batched))->toBeFalse();
-
-    $disabled = Mockery::mock(RustWorker::class)->makePartial();
-    $disabled->shouldReceive('isEnabled')->andReturnFalse();
-    expect($disabled->canHandOff(($this->queued)(new RunPlaylistSortAlpha($this->playlist))))->toBeFalse();
 });
 
 it('takes the rest of a chain and resumes it as the queue worker would', function () {

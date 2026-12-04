@@ -16,7 +16,6 @@ use App\Models\EpgMap;
 use App\Models\Playlist;
 use App\Settings\GeneralSettings;
 use Carbon\CarbonInterface;
-use Illuminate\Queue\Jobs\SyncJob;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Redis;
@@ -732,25 +731,6 @@ class RustWorker
             'delay_ms' => (int) ($settings->provider_request_delay_ms ?? 0),
             'max_concurrent' => (int) ($settings->provider_max_concurrent_requests ?? 2),
         ];
-    }
-
-    /**
-     * Whether a queued job may hand its work to the Rust worker: the worker is enabled and the
-     * job runs on a queue worker (not inline through `->handle()` or on the sync queue, whose
-     * callers expect the work done on return) outside a batch (which would count it finished).
-     */
-    public function canHandOff(object $job): bool
-    {
-        if (! $this->isEnabled()) {
-            return false;
-        }
-
-        $queueJob = property_exists($job, 'job') ? $job->job : null;
-        if ($queueJob === null || $queueJob instanceof SyncJob) {
-            return false;
-        }
-
-        return ! (property_exists($job, 'batchId') && $job->batchId !== null);
     }
 
     /**
