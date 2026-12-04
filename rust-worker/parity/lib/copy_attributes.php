@@ -110,22 +110,25 @@ if ($mode === 'setup') {
 $resolved = function (Playlist $source) use ($target): array {
     $plan = app(ProviderMigrationPlanner::class)->plan($source, $target(), ['preserve_epg' => true]);
     $proposed = (int) DB::table('epg_channels')->where('name', 'Parity')->value('id');
+    // Picked by source id (the planner's order follows the rows' physical order)
     $pairs = [];
-    foreach ($plan['matched'] as $index => $row) {
-        if ($index % 13 === 0) {
+    foreach ($plan['matched'] as $row) {
+        $id = (int) $row['source']['id'];
+        if ($id % 13 === 0) {
             continue;
         }
         $pairs[] = [
-            'source_id' => (int) $row['source']['id'],
+            'source_id' => $id,
             'target_id' => (int) $row['target']['id'],
             'epg_channel_id' => match (true) {
-                $index % 17 === 0 => 999999999,
-                $index % 3 === 0 => $proposed,
+                $id % 17 === 0 => 999999999,
+                $id % 3 === 0 => $proposed,
                 default => $row['epg']['proposed_epg_channel_id'] ?? null,
             },
-            'epg_confirmed' => $index % 2 === 0,
+            'epg_confirmed' => $id % 2 === 0,
         ];
     }
+    usort($pairs, fn (array $a, array $b): int => $a['source_id'] <=> $b['source_id']);
 
     return $pairs;
 };
