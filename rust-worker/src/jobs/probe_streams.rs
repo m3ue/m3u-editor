@@ -22,7 +22,7 @@ impl ProbeLiveStreams {
     async fn handle(self) -> laravel::Result<()> {
         let timezone = app_time::timezone(self.timezone.as_deref());
         let playlist_id = self.options.playlist_id;
-        let start = wall_clock(laravel::time::Timestamp::now(), &timezone);
+        let start = wall_clock(app_time::instant(), &timezone);
         let result = async {
             let ids = stream_probe::live_channel_ids(&self.options)
                 .await

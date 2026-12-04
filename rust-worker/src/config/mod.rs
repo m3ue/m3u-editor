@@ -4,7 +4,11 @@
 //! variables listed there.
 
 mod database;
+pub mod editor;
+pub(crate) mod filesystems;
 mod queue;
+
+pub use editor::editor;
 mod redis;
 
 /// The queue the worker works (`RUST_WORKER_QUEUE`, as the editor pushes to).

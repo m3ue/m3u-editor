@@ -114,7 +114,7 @@ impl Provider {
     {
         let slot = self.acquire_slot().await;
         if self.throttle.enabled && self.throttle.delay_ms > 0 {
-            tokio::time::sleep(Duration::from_millis(self.throttle.delay_ms)).await;
+            laravel::task::sleep(Duration::from_millis(self.throttle.delay_ms)).await;
         }
         let result = task().await;
         if slot {
@@ -132,7 +132,7 @@ impl Provider {
     {
         let slot = self.acquire_slot().await;
         if self.throttle.enabled && self.throttle.delay_ms > 0 {
-            tokio::time::sleep(Duration::from_millis(self.throttle.delay_ms)).await;
+            laravel::task::sleep(Duration::from_millis(self.throttle.delay_ms)).await;
         }
 
         let mut attempt = 1;
@@ -141,7 +141,7 @@ impl Provider {
                 Err(failed) if attempt < 3 && matches!(failed.status, Some(429 | 500 | 502 | 503 | 504)) => {
                     let wait = 1000 * 2u64.pow(attempt - 1);
                     tracing::info!("HTTP {:?} on attempt {attempt}/3, retrying in {wait}ms", failed.status);
-                    tokio::time::sleep(Duration::from_millis(wait)).await;
+                    laravel::task::sleep(Duration::from_millis(wait)).await;
                     attempt += 1;
                 }
                 result => break result,
@@ -191,7 +191,7 @@ impl Provider {
                 tracing::warn!("Provider request slot acquisition timed out after 60s. Proceeding anyway.");
                 return false;
             }
-            tokio::time::sleep(Duration::from_millis(100)).await;
+            laravel::task::sleep(Duration::from_millis(100)).await;
         }
     }
 

@@ -12,7 +12,6 @@ use std::collections::{HashMap, HashSet};
 use laravel::db::Values;
 use laravel::db::sqlx::{self, PgPool, Row};
 use laravel::model::update;
-use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -220,7 +219,7 @@ pub async fn build_candidates(options: &CandidateOptions, timezone: &TimeZone) -
         };
         // The query builder's insert, as `$map->candidates()->insert()`: `alternatives` is a
         // plain `json` column, bound as PHP's `json_encode()` text and cast
-        let stamp = wall_clock(Timestamp::now(), timezone);
+        let stamp = wall_clock(app_time::instant(), timezone);
         rows.push(
             Values::new()
                 .set("epg_map_id", options.map_id)
@@ -261,7 +260,7 @@ pub async fn build_candidates(options: &CandidateOptions, timezone: &TimeZone) -
             let progress = numbers::round((processed + 1) as f64 / total as f64 * 100.0, 1);
             sqlx::query("update \"epg_maps\" set \"candidates_progress\" = $1, \"updated_at\" = $2::timestamp where \"id\" = $3")
                 .bind(progress)
-                .bind(wall_clock(Timestamp::now(), timezone))
+                .bind(wall_clock(app_time::instant(), timezone))
                 .bind(options.map_id)
                 .execute(&pool)
                 .await?;
@@ -612,7 +611,7 @@ async fn chunk_mapping(
         if progress != map_progress {
             sqlx::query("update \"epg_maps\" set \"progress\" = $1, \"updated_at\" = $2::timestamp where \"id\" = $3")
                 .bind(progress)
-                .bind(wall_clock(Timestamp::now(), timezone))
+                .bind(wall_clock(app_time::instant(), timezone))
                 .bind(options.map_id)
                 .execute(pool)
                 .await?;
@@ -733,7 +732,7 @@ async fn write_links(pool: &PgPool, mapped: Vec<Mapped>, timezone: &TimeZone) ->
         return Ok(());
     }
     let now = app_time::now(timezone);
-    let stamp = wall_clock(Timestamp::now(), timezone);
+    let stamp = wall_clock(app_time::instant(), timezone);
     let blank = |value: &Option<String>| value.as_deref().is_none_or(|value| value.trim().is_empty());
     let (custom, imported): (Vec<Mapped>, Vec<Mapped>) = mapped
         .into_iter()

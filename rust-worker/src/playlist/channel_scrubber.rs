@@ -453,7 +453,7 @@ async fn ffprobe(url: &str, timeout: u64) -> &'static str {
         ])
         .kill_on_drop(true)
         .output();
-    match tokio::time::timeout(Duration::from_secs(timeout), child).await {
+    match laravel::task::timeout(Duration::from_secs(timeout), child).await {
         Ok(Ok(output)) if output.status.success() => "ON",
         Ok(Ok(_)) => "OFF",
         Ok(Err(_)) => "OFF (Error)",

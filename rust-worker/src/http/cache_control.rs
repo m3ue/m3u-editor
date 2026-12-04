@@ -1,6 +1,7 @@
 //! The `Cache-Control` header Symfony gives every editor response.
 
-use laravel::http::{HeaderValue, Middleware, Next, Request, Response, header};
+use laravel::http::{HeaderValue, Middleware, Next, header};
+use laravel::prelude::*;
 
 /// Symfony's `ResponseHeaderBag::computeCacheControlValue()`: `no-cache, private` when a
 /// response sets no cache headers, and a response's own directives sorted by name, with

@@ -65,7 +65,7 @@ pub async fn wait_for_rate_limit(limit: i64) {
         .await;
         match waited {
             Ok(0) => return,
-            Ok(milliseconds) => tokio::time::sleep(Duration::from_millis(milliseconds.clamp(1, 1000) as u64)).await,
+            Ok(milliseconds) => laravel::task::sleep(Duration::from_millis(milliseconds.clamp(1, 1000) as u64)).await,
             Err(error) => {
                 tracing::warn!("TMDB rate limit unavailable: {error}");
                 return;

@@ -547,7 +547,7 @@ pub async fn rows<T: Send + 'static>(
 ) -> laravel::Result<BoxStream<'static, laravel::Result<T>>> {
     let pool = sql::pool().await?;
     let (sender, receiver) = tokio::sync::mpsc::channel::<laravel::Result<T>>(256);
-    tokio::spawn(async move {
+    laravel::task::spawn(async move {
         let mut rows = statement.into_query().fetch(&pool);
         while let Some(row) = rows.next().await {
             let item = row.and_then(|row| decode(&row)).map_err(laravel::Error::from);

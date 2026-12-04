@@ -87,7 +87,7 @@ impl Environment {
             .trim_end_matches('=')
             .to_owned();
         let filename = proxy_filename(original);
-        let include_logos = match env_value("PROXY_URL_OVERRIDE_INCLUDE_LOGOS") {
+        let include_logos = match env_value(crate::config::editor().proxy_url_override_include_logos) {
             Some(value) => value,
             None => self.settings.bool("url_override_include_logos", true),
         };
@@ -114,8 +114,8 @@ impl Environment {
 
 /// `PROXY_URL_OVERRIDE`, else the `url_override` setting (when either is filled).
 fn url_override(settings: &GeneralSettings) -> Option<String> {
-    std::env::var("PROXY_URL_OVERRIDE")
-        .ok()
+    crate::config::editor()
+        .proxy_url_override
         .filter(|value| php_truthy(value))
         .or_else(|| settings.string("url_override"))
         .filter(|value| php_truthy(value))
@@ -130,8 +130,8 @@ fn proxy_base_url(root_url: &str, settings: &GeneralSettings) -> String {
 }
 
 /// An `env()` boolean (`true`/`false` literals), or `None` when unset.
-fn env_value(name: &str) -> Option<bool> {
-    let value = std::env::var(name).ok()?;
+fn env_value(value: Option<String>) -> Option<bool> {
+    let value = value?;
     Some(match value.trim().to_lowercase().as_str() {
         "true" | "(true)" => true,
         "false" | "(false)" | "" | "(empty)" | "0" => false,
@@ -142,7 +142,7 @@ fn env_value(name: &str) -> Option<bool> {
 
 /// `config('app.disable_m3u_xtream_format')` (`DISABLE_M3U_XTREAM_FORMAT`).
 pub fn xtream_format_disabled_globally() -> bool {
-    env_value("DISABLE_M3U_XTREAM_FORMAT").unwrap_or(false)
+    env_value(crate::config::editor().disable_m3u_xtream_format).unwrap_or(false)
 }
 
 /// `LogoCacheService::buildProxyFilename($url)`.
@@ -379,8 +379,8 @@ pub fn own_number(channel: &OutputChannel, custom: bool) -> Option<Number> {
 
 /// `config('dev.tvgid.regex')` (`TVGID_REGEX`).
 pub fn tvg_id_pattern() -> Option<Pattern> {
-    let pattern = std::env::var("TVGID_REGEX")
-        .ok()
+    let pattern = crate::config::editor()
+        .tvgid_regex
         .unwrap_or_else(|| "/[^a-zA-Z0-9_\\-\\.]/".into());
     Pattern::compile(&pattern).ok()
 }

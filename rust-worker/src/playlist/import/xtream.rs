@@ -604,6 +604,7 @@ async fn import_collections(
                 groups[index].1.push(row);
                 Ok(())
             };
+            // The row builder borrows this loop's state, so the file is read in place...
             tokio::task::block_in_place(|| provider::for_each_item(&file, &mut on_item))?;
         }
         let progress_column = if kind == Kind::Live { "progress" } else { "vod_progress" };

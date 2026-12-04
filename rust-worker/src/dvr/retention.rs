@@ -65,7 +65,7 @@ pub async fn run_all(options: &Options, timezone: &TimeZone) -> laravel::Result<
         Some(now) => now
             .parse::<Timestamp>()
             .map_err(|error| laravel::Error::msg(error.to_string()))?,
-        None => Timestamp::now(),
+        None => app_time::instant(),
     };
     let setting_disks = DvrSetting::query()
         .get()

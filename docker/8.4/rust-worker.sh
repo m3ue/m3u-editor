@@ -6,6 +6,9 @@
 # container's environment must not leak into it. Its config (rust-worker/src/config/) maps the
 # editor's DB_* and REDIS_* variables itself.
 #
+# A switch set to an empty string is false to PHP's env(), but unset to Laravel for Rust, so the
+# empty ones are passed as false.
+#
 # RUST_WORKER_BIN and RUST_WORKER_DIR are only for running this script outside the image.
 
 worker_dir="${RUST_WORKER_DIR:-/opt/m3ue-worker}"
@@ -42,9 +45,9 @@ exec env -i \
     APP_NAME="${APP_NAME:-M3U Editor}" \
     STORAGE_PATH=/var/www/html/storage \
     ${DEFAULT_EPG_DAYS+DEFAULT_EPG_DAYS="${DEFAULT_EPG_DAYS}"} \
-    ${M3U_PROXY_INTEGRATION_ENABLED+M3U_PROXY_INTEGRATION_ENABLED="${M3U_PROXY_INTEGRATION_ENABLED}"} \
+    ${M3U_PROXY_INTEGRATION_ENABLED+M3U_PROXY_INTEGRATION_ENABLED="${M3U_PROXY_INTEGRATION_ENABLED:-false}"} \
     ${PROXY_URL_OVERRIDE+PROXY_URL_OVERRIDE="${PROXY_URL_OVERRIDE}"} \
-    ${PROXY_URL_OVERRIDE_INCLUDE_LOGOS+PROXY_URL_OVERRIDE_INCLUDE_LOGOS="${PROXY_URL_OVERRIDE_INCLUDE_LOGOS}"} \
+    ${PROXY_URL_OVERRIDE_INCLUDE_LOGOS+PROXY_URL_OVERRIDE_INCLUDE_LOGOS="${PROXY_URL_OVERRIDE_INCLUDE_LOGOS:-false}"} \
     ${DISABLE_M3U_XTREAM_FORMAT+DISABLE_M3U_XTREAM_FORMAT="${DISABLE_M3U_XTREAM_FORMAT}"} \
     ${TVGID_REGEX+TVGID_REGEX="${TVGID_REGEX}"} \
     ${HORIZON_PREFIX+HORIZON_PREFIX="${HORIZON_PREFIX}"} \

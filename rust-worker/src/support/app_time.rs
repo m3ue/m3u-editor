@@ -24,13 +24,14 @@ pub fn timezone(name: Option<&str>) -> TimeZone {
         .unwrap_or(TimeZone::UTC)
 }
 
-/// The current instant: the system clock, or `PARITY_NOW` (an RFC 3339 instant) so the
-/// parity suites can run both apps at the same moment. The container never sets it.
+/// The current instant: the application's clock (`laravel::now()`), or `PARITY_NOW` (an
+/// RFC 3339 instant) so the parity suites can run both apps at the same moment. The
+/// container never sets it.
 pub fn instant() -> Timestamp {
     static PINNED: std::sync::OnceLock<Option<Timestamp>> = std::sync::OnceLock::new();
     PINNED
         .get_or_init(|| std::env::var("PARITY_NOW").ok().and_then(|value| value.parse().ok()))
-        .unwrap_or_else(Timestamp::now)
+        .unwrap_or_else(|| laravel::now().timestamp())
 }
 
 /// Now, as the editor would write it into a `timestamp without time zone` column.
@@ -48,7 +49,7 @@ pub fn iso8601(timezone: &TimeZone) -> String {
 
 /// `(int) date('Y')` in the worker's timezone (`APP_TIMEZONE`/`TZ`).
 pub fn current_year() -> i64 {
-    i64::from(Timestamp::now().to_zoned_datetime(timezone(None)).year())
+    i64::from(instant().to_zoned_datetime(timezone(None)).year())
 }
 
 /// The instant whose UTC reading equals `at`'s wall-clock time in `zone`.

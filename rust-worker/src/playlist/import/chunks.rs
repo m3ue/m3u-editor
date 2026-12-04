@@ -187,7 +187,7 @@ pub async fn import(options: &Options) -> laravel::Result<Finished> {
 }
 
 fn now(timezone: &TimeZone) -> String {
-    wall_clock(laravel::time::Timestamp::now(), timezone)
+    wall_clock(app_time::instant(), timezone)
 }
 
 /// `$playlist->update(['progress' => min(99, $playlist->progress + ($chunkSize / $totalJobsCount) * 100)])`

@@ -11,12 +11,12 @@
 use std::collections::{HashMap, HashSet};
 
 use laravel::db::sqlx::{self, PgPool, Postgres, Row, Transaction};
-use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 
 use crate::playlist::import::sql;
 use crate::playlist::import::xtream::wall_clock;
+use crate::support::app_time;
 use crate::support::strings;
 
 /// Channels per chunk (`chunkById(1000)`).
@@ -136,7 +136,7 @@ fn failure(error: sqlx::Error) -> String {
 
 pub async fn run(options: &Options, timezone: &TimeZone) -> Result<Outcome, String> {
     let pool = sql::pool().await.map_err(|error| error.to_string())?;
-    let now = wall_clock(Timestamp::now(), timezone);
+    let now = wall_clock(app_time::instant(), timezone);
     let mut copier = Copier {
         options,
         pool: &pool,

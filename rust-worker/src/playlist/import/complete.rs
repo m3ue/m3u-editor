@@ -97,7 +97,7 @@ struct SeriesSets {
 
 pub async fn complete(options: &Options) -> laravel::Result<Outcome> {
     let timezone = app_time::timezone(options.timezone.as_deref());
-    let now = laravel::time::Timestamp::now();
+    let now = app_time::instant();
     let completed_in = (now.as_millisecond() as f64 / 1000.0 - options.started_at).max(0.0);
     let completed_in = (completed_in * 1_000_000.0).round() / 1_000_000.0;
 

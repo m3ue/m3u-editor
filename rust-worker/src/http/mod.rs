@@ -15,7 +15,7 @@ pub(crate) use base_url::{root_url, scheme_and_host};
 
 use laravel::http::MiddlewareConfig;
 use laravel::http::middleware::{ConvertEmptyStringsToNull, HandleCors, SecurityHeaders, TrimStrings};
-use laravel::routing::Router;
+use laravel::prelude::*;
 
 /// The moved routes. They run without the `web` group: the editor's session and CSRF cookies
 /// mean nothing to the players and devices that call them.

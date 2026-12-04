@@ -213,7 +213,12 @@ pub async fn stage(options: &Options) -> Result<Outcome, M3uFailure> {
     };
     set_progress(options.playlist_id, "progress", 10.0, &timezone).await?;
 
-    let (built, parse_errors) = tokio::task::block_in_place(|| parse_and_build(options, &file))?;
+    let parsing = options.clone();
+    let (built, parse_errors) = laravel::task::spawn_blocking(move || parse_and_build(&parsing, &file))
+        .await
+        .map_err(|error| M3uFailure::Fatal {
+            message: error.to_string(),
+        })??;
     let filter = group_filter(options);
 
     set_progress(options.playlist_id, "progress", 15.0, &timezone).await?;

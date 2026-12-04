@@ -43,7 +43,7 @@ pub async fn probe_stream_stats(url: Option<&str>, label: &str, title: &str, wit
         .args(&arguments)
         .kill_on_drop(true)
         .output();
-    let output = match tokio::time::timeout(Duration::from_secs(timeout), child).await {
+    let output = match laravel::task::timeout(Duration::from_secs(timeout), child).await {
         Ok(Ok(output)) if output.status.success() => output,
         Ok(Ok(output)) => {
             tracing::warn!(
@@ -421,7 +421,7 @@ pub struct VodPlan {
 /// inherited stats already shared.
 pub async fn plan_vod(options: &VodOptions, timezone: &TimeZone) -> laravel::Result<VodPlan> {
     let mut run = ProbeRun {
-        start: wall_clock(Timestamp::now(), timezone),
+        start: wall_clock(app_time::instant(), timezone),
         ..ProbeRun::default()
     };
     let mut channel_ids = Vec::new();

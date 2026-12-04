@@ -153,7 +153,7 @@ pub async fn sync(options: &Options, timezone: &TimeZone) -> laravel::Result<Out
         options,
         timezone,
         fixed_now,
-        app_key: std::env::var("APP_KEY").unwrap_or_default(),
+        app_key: laravel::config().app.key.clone().unwrap_or_default(),
         stats: options.stats.clone(),
         failed_movies: 0,
         failed_series: 0,
@@ -206,13 +206,13 @@ impl Sync<'_> {
 
     /// `now()`, as the editor writes it into a `timestamp(0)` column.
     fn stamp(&self) -> Timestamp {
-        let now = self.fixed_now.unwrap_or_else(Timestamp::now);
+        let now = self.fixed_now.unwrap_or_else(app_time::instant);
         app_time::to_second(app_time::wall_clock(now, self.timezone))
     }
 
     /// `date('Y')` in the editor's timezone (the torrent name parser's year bound).
     fn current_year(&self) -> i64 {
-        let now = self.fixed_now.unwrap_or_else(Timestamp::now);
+        let now = self.fixed_now.unwrap_or_else(app_time::instant);
         i64::from(now.to_zoned_datetime(self.timezone.clone()).year())
     }
 
@@ -1527,7 +1527,7 @@ impl Sync<'_> {
                 return Err(outcome);
             }
             attempt += 1;
-            tokio::time::sleep(Duration::from_millis(1000)).await;
+            laravel::task::sleep(Duration::from_millis(1000)).await;
         }
     }
 

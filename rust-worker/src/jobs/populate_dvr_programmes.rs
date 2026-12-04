@@ -45,7 +45,7 @@ struct Batch {
 impl PopulateDvrProgrammes {
     async fn handle(self) -> laravel::Result<()> {
         let timezone = app_time::timezone(Some(&self.timezone));
-        let (inserted, skipped) = self.populate(Timestamp::now(), &timezone).await?;
+        let (inserted, skipped) = self.populate(app_time::instant(), &timezone).await?;
 
         tracing::info!(
             epg_id = self.epg_id,

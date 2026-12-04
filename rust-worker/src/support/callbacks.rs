@@ -4,8 +4,7 @@
 //! `$class->method(Job $job, array $data)`, so no PHP `serialize()` output is needed. The keys
 //! and the two `RPUSH`es match PHP's `RedisQueue::pushRaw` Lua script.
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
+use crate::support::app_time;
 use laravel::{redis, str};
 use serde_json::{Value, json};
 
@@ -16,10 +15,7 @@ fn php_redis_prefix() -> String {
 
 pub async fn push(queue: &str, job: &str, data: Value) -> laravel::Result<()> {
     let id = str::uuid().to_string();
-    let pushed_at = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs_f64();
+    let pushed_at = app_time::instant().as_duration().as_secs_f64();
     let payload = json!({
         "uuid": id,
         "id": id,

@@ -11,7 +11,6 @@ use std::time::Instant;
 use laravel::db::sqlx::{self, PgPool};
 use laravel::model::update;
 use laravel::stream::TryStreamExt;
-use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -497,7 +496,7 @@ async fn sort_series_by(
         }
         _ => {
             // Most recent activity: the latest aired episode, else the series' own date
-            let today = Timestamp::now()
+            let today = app_time::instant()
                 .to_zoned_datetime(timezone.clone())
                 .date()
                 .strftime("%Y-%m-%d")

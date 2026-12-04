@@ -12,7 +12,6 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use laravel::db::{self, Values};
-use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -20,6 +19,7 @@ use serde_json::{Value, json};
 use crate::media::vod_metadata::{Session, Xtream};
 use crate::playlist::import::provider::Throttle;
 use crate::playlist::import::xtream::wall_clock;
+use crate::support::app_time;
 use crate::support::{json, url};
 
 /// What one account call returned, with what the editor must record.
@@ -79,10 +79,8 @@ pub async fn refresh_profiles(profiles: Vec<ProfileCall>, pause: bool) -> Vec<Va
         results.push(json!({"profile_id": profile.profile_id, "outcome": outcome}));
         if pause {
             // `usleep(rand(3000000, 5000000))`
-            let jitter = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |elapsed| elapsed.subsec_nanos() as u64 % 2_000_001);
-            tokio::time::sleep(Duration::from_micros(3_000_000 + jitter)).await;
+            let jitter = laravel::now().subsec_nanosecond().unsigned_abs() as u64 % 2_000_001;
+            laravel::task::sleep(Duration::from_micros(3_000_000 + jitter)).await;
         }
     }
     results
@@ -206,7 +204,7 @@ async fn sync_one(
     timezone: &TimeZone,
 ) -> Result<Option<(i64, bool, bool)>, Step> {
     let failed = |error: laravel::Error| Step::Failed(error.to_string());
-    let stamp = wall_clock(Timestamp::now(), timezone);
+    let stamp = wall_clock(app_time::instant(), timezone);
     // `$playlist->series()->where('source_series_id', $seriesId)->first()`
     let existing: Option<(i64, bool)> = db::table("series")
         .filter(db::col("playlist_id").eq(options.playlist_id))

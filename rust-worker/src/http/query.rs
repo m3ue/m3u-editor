@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use laravel::http::Request;
+use laravel::prelude::*;
 
 /// The query's top-level keys: a string value, or `None` for an array (`key[]=...`).
 #[derive(Debug, Default, Clone)]

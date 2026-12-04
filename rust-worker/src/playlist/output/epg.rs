@@ -8,7 +8,7 @@
 //! reads from the source XMLTV file instead.
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use futures_util::StreamExt;
 use laravel::db::{self, col, sqlx::Row};
@@ -25,6 +25,7 @@ use super::{DummyEpg, Playlist};
 use crate::epg::artwork;
 use crate::epg::store::{self, CachedEpg, Store, StoredProgramme};
 use crate::models::{Network, NetworkProgramme};
+use crate::support::app_time;
 use crate::support::{json, numbers, strings, xml};
 
 /// How the guide is made.
@@ -76,7 +77,7 @@ pub struct Prepared {
 /// Builds the `<channel>` section and works out where the programmes come from.
 pub async fn prepare(playlist: &Playlist, environment: Environment, disk: &Path) -> laravel::Result<Plan> {
     let timezone = environment.settings.timezone();
-    let now = crate::support::app_time::instant();
+    let now = app_time::instant();
     let override_profiles: HashSet<i64> = db::table("aed_profiles")
         .filter(col("override").eq(true) & col("user_id").eq(playlist.user_id))
         .pluck::<i64>("id")
@@ -411,8 +412,8 @@ pub async fn write(prepared: Prepared, sender: mpsc::Sender<String>) -> laravel:
 /// The local dates the cached programmes are read for: a day back to `DEFAULT_EPG_DAYS`
 /// ahead.
 fn date_window(now: Timestamp, timezone: &TimeZone) -> Vec<String> {
-    let days = std::env::var("DEFAULT_EPG_DAYS")
-        .ok()
+    let days = crate::config::editor()
+        .default_epg_days
         .and_then(|value| numbers::numeric(&value))
         .filter(|days| *days > 0.0)
         .map_or(7, |days| days as i64);
@@ -769,7 +770,7 @@ async fn network_programmes(
 /// `now()->subDay()` as the wall-clock time a `timestamp without time zone` column compares
 /// with.
 pub(crate) fn yesterday(timezone: &TimeZone) -> laravel::Result<DateTime> {
-    since_day_before(crate::support::app_time::instant(), timezone)
+    since_day_before(app_time::instant(), timezone)
 }
 
 fn since_day_before(now: Timestamp, timezone: &TimeZone) -> laravel::Result<DateTime> {
@@ -792,7 +793,7 @@ pub(crate) fn local(at: DateTime, timezone: &TimeZone) -> String {
 }
 
 /// The cached guide's path on the `local` disk (`EpgCacheService::getPlaylistEpgCachePath()`).
-pub fn cache_path(disk: &Path, playlist: &Playlist, compressed: bool) -> PathBuf {
+pub fn cache_path(playlist: &Playlist, compressed: bool) -> String {
     let table = match playlist.kind {
         super::Kind::Standard => "playlists",
         super::Kind::Custom => "custom_playlists",
@@ -800,6 +801,5 @@ pub fn cache_path(disk: &Path, playlist: &Playlist, compressed: bool) -> PathBuf
         super::Kind::Alias => "playlist_aliases",
     };
     let extension = if compressed { "xml.gz" } else { "xml" };
-    disk.join("playlist-epg-files")
-        .join(format!("{table}-{}-epg.{extension}", playlist.id))
+    format!("playlist-epg-files/{table}-{}-epg.{extension}", playlist.id)
 }

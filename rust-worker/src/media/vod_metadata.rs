@@ -197,7 +197,7 @@ impl Session {
             if attempts >= retry_limit {
                 return Ok(None);
             }
-            tokio::time::sleep(Duration::from_secs(1)).await;
+            laravel::task::sleep(Duration::from_secs(1)).await;
         }
     }
 

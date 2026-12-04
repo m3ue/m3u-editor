@@ -72,7 +72,7 @@ pub async fn populate_dvr(
         Some(now) => now
             .parse::<Timestamp>()
             .map_err(|error| laravel::Error::msg(error.to_string()))?,
-        None => Timestamp::now(),
+        None => app_time::instant(),
     };
     let job = PopulateDvrProgrammes {
         epg_id,

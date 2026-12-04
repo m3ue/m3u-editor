@@ -108,7 +108,7 @@ enum FetchError {
 pub async fn download(options: &Options, timezone: &TimeZone) -> laravel::Result<Outcome> {
     let partial = options.disk_root.join(format!("{}.part", options.relative_path));
     let limit = Duration::from_secs(options.timeout);
-    match tokio::time::timeout(limit, Download::new(options, timezone).run(&partial)).await {
+    match laravel::task::timeout(limit, Download::new(options, timezone).run(&partial)).await {
         Ok(outcome) => outcome,
         Err(_) => {
             // `failed()`: the partial file goes and the row is failed
@@ -240,7 +240,7 @@ impl<'a> Download<'a> {
                         }) if attempt < 3 => {
                             let wait = 1000 * 2u64.pow(attempt - 1);
                             tracing::info!("HTTP {status} on attempt {attempt}/3, retrying in {wait}ms");
-                            tokio::time::sleep(Duration::from_millis(wait)).await;
+                            laravel::task::sleep(Duration::from_millis(wait)).await;
                             attempt += 1;
                         }
                         result => return result,

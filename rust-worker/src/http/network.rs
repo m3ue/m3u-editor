@@ -5,8 +5,8 @@ use std::io::Write;
 
 use flate2::Compression;
 use flate2::write::GzEncoder;
-use laravel::http::{HeaderValue, Request, Response, Streamed, header};
-use laravel::routing::{Params, Router};
+use laravel::http::{HeaderValue, Streamed, header};
+use laravel::prelude::*;
 
 use super::response::editor;
 use crate::network::epg::{Guide, GuideNetwork, networks};

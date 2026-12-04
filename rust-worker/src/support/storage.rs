@@ -1,16 +1,15 @@
-//! The editor's storage directory (`storage_path()`) and its `local` disk.
+//! The editor's `local` disk (`Storage::disk('local')`), registered in `config/filesystems.rs`.
 
 use std::path::PathBuf;
 
-/// `storage_path()`: `STORAGE_PATH`, else the container's `/var/www/html/storage`.
-pub fn storage_path() -> PathBuf {
-    std::env::var("STORAGE_PATH")
-        .ok()
-        .filter(|path| !path.is_empty())
-        .map_or_else(|| PathBuf::from("/var/www/html/storage"), PathBuf::from)
-}
+use laravel::config::filesystems::DiskConfig;
 
-/// The root of `Storage::disk('local')` (`storage_path('app/private')`).
+/// The `local` disk's root, for code that needs a real path (SQLite stores, native readers).
 pub fn local_disk() -> PathBuf {
-    storage_path().join("app").join("private")
+    match laravel::config().filesystems.disks.get("local") {
+        Some(DiskConfig::Local(disk)) => disk.root.clone(),
+        _ => PathBuf::from(crate::config::filesystems::DEFAULT_STORAGE_PATH)
+            .join("app")
+            .join("private"),
+    }
 }

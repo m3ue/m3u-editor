@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::models::{Channel, Episode, Network, NetworkContent, NetworkProgramme, Series};
+use crate::support::app_time;
 use crate::support::{hash, json, numbers};
 
 /// `$minimumDurationSeconds`: the fallback for content without a usable duration.
@@ -125,7 +126,7 @@ pub async fn generate(options: &Options, timezone: &TimeZone) -> laravel::Result
         Some(now) => now
             .parse::<Timestamp>()
             .map_err(|error| laravel::Error::msg(error.to_string()))?,
-        None => Timestamp::now(),
+        None => app_time::instant(),
     };
     // Carbon keeps microseconds
     let now = now.to_zoned_datetime(timezone.clone()).round(
@@ -624,7 +625,7 @@ fn to_db(at: &ZonedDateTime) -> DateTime {
 /// whose UTC reading is the editor's wall-clock time (as `app_time::now()` gives).
 fn model_stamp(at: DateTime) -> Timestamp {
     at.to_zoned_datetime(TimeZone::UTC)
-        .map_or_else(|_| Timestamp::now(), |utc| utc.timestamp())
+        .map_or_else(|_| app_time::instant(), |utc| utc.timestamp())
 }
 
 /// A stored wall-clock time as the Carbon Eloquent reads it.

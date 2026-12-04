@@ -542,9 +542,9 @@ fn can_use_proxy(user: &OutputUser) -> bool {
 /// `config('proxy.proxy_integration_enabled', true)` from `env('M3U_PROXY_INTEGRATION_ENABLED',
 /// true)`, by PHP truthiness.
 fn proxy_integration_enabled() -> bool {
-    match std::env::var("M3U_PROXY_INTEGRATION_ENABLED") {
-        Err(_) => true,
-        Ok(value) => match value.trim().to_lowercase().as_str() {
+    match crate::config::editor().proxy_integration_enabled {
+        None => true,
+        Some(value) => match value.trim().to_lowercase().as_str() {
             "true" | "(true)" => true,
             "false" | "(false)" | "" | "(empty)" | "null" | "(null)" | "0" => false,
             _ => true,

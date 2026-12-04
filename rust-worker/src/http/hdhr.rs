@@ -1,7 +1,6 @@
 //! The HDHomeRun emulation a playlist offers (`PlaylistGenerateController::hdhr*`).
 
-use laravel::http::Response;
-use laravel::routing::Router;
+use laravel::prelude::*;
 use serde::Serialize;
 
 use super::response::php_json;

@@ -11,7 +11,6 @@ use futures_util::{StreamExt, TryStreamExt};
 use laravel::db::sqlx::{self, PgPool};
 use laravel::db::{Builder, Condition, Values, col};
 use laravel::model::Model;
-use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 
@@ -165,7 +164,7 @@ impl Replacer {
 }
 
 fn now(timezone: &TimeZone) -> String {
-    wall_clock(Timestamp::now(), timezone)
+    wall_clock(app_time::instant(), timezone)
 }
 
 /// The scope's rows a page at a time: a selection by id in chunks of 1000 (`array_chunk()` then

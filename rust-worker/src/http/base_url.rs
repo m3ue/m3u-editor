@@ -6,7 +6,7 @@
 //! header checks (`detectHttpsFromHeaders()`), which also set the `HTTPS` server variable that
 //! decides the default port.
 
-use laravel::http::Request;
+use laravel::prelude::*;
 
 /// `url('')` for the request: scheme, host, port unless it's the scheme's default, and any
 /// forwarded prefix.

@@ -3,14 +3,14 @@
 //! shared with it), written while the first request streams it.
 
 use std::io::Write;
-use std::path::{Path, PathBuf};
 
 use flate2::Compression;
 use flate2::write::GzEncoder;
-use laravel::http::{Request, Response, Streamed};
-use laravel::routing::{Params, Router};
+use futures_util::StreamExt;
+use laravel::http::Streamed;
+use laravel::prelude::*;
+use laravel::storage::{self, Bytes};
 use serde::Serialize;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::mpsc;
 
 use super::response::{editor, php_json};
@@ -18,7 +18,8 @@ use crate::playlist::output::epg::{self, Plan, Prepared};
 use crate::playlist::output::m3u::Environment;
 use crate::playlist::output::{self, Kind, Playlist};
 use crate::support::settings::GeneralSettings;
-use crate::support::{app_time, storage, strings};
+use crate::support::storage as support_storage;
+use crate::support::{app_time, strings};
 
 /// `EpgGenerateController::CACHE_TTL_HOURS`
 const CACHE_TTL_SECONDS: i64 = 6 * 3600;
@@ -62,23 +63,25 @@ async fn guide(uuid: String, compressed: bool, request: Request) -> laravel::Res
         ));
     }
 
-    let disk = storage::local_disk();
-    let path = epg::cache_path(&disk, &playlist, compressed);
+    let path = epg::cache_path(&playlist, compressed);
     if is_fresh(&path).await {
         return Ok(cached(path, &playlist, compressed));
     }
 
     let settings = GeneralSettings::load().await?;
     let environment = Environment::new(super::root_url(&request), settings);
-    match epg::prepare(&playlist, environment, &disk).await? {
+    match epg::prepare(&playlist, environment, &support_storage::local_disk()).await? {
         Plan::Editor => Ok(editor(&request)),
         Plan::Generate(prepared) => Ok(generate(*prepared, path, &playlist, compressed)),
     }
 }
 
 /// `isCacheValid()`: the file exists and was written within the last six hours.
-async fn is_fresh(path: &Path) -> bool {
-    let Ok(modified) = tokio::fs::metadata(path).await.and_then(|metadata| metadata.modified()) else {
+async fn is_fresh(path: &str) -> bool {
+    let Ok(disk) = storage::disk("local") else {
+        return false;
+    };
+    let Ok(Some(modified)) = disk.last_modified(path).await else {
         return false;
     };
     let modified = modified
@@ -109,43 +112,40 @@ fn headers(streamed: Streamed, playlist: &Playlist, compressed: bool, hit: bool)
 }
 
 /// `serveCachedFile()`.
-fn cached(path: PathBuf, playlist: &Playlist, compressed: bool) -> Response {
+fn cached(path: String, playlist: &Playlist, compressed: bool) -> Response {
     let streamed = Streamed::channel(|sender| async move {
-        let mut file = tokio::fs::File::open(&path).await?;
-        let mut buffer = vec![0; 65_536];
-        loop {
-            let read = file.read(&mut buffer).await?;
-            if read == 0 {
-                return Ok(());
-            }
-            sender.send(buffer[..read].to_vec()).await?;
+        let mut file = storage::disk("local")?.read_stream(&path).await?.stream;
+        while let Some(chunk) = file.next().await {
+            sender.send(chunk?).await?;
         }
+        Ok(())
     });
     headers(streamed, playlist, compressed, true)
 }
 
 /// `generateAndCache()`: streams the guide (gzipped on the fly for `.gz`) and writes the same
-/// bytes to a temporary file, moved over the cached one only once the guide is complete.
-fn generate(prepared: Prepared, path: PathBuf, playlist: &Playlist, compressed: bool) -> Response {
+/// bytes to the disk, which replaces the cached file only once the guide is complete. When the
+/// disk can't be written, the guide still streams, uncached.
+fn generate(prepared: Prepared, path: String, playlist: &Playlist, compressed: bool) -> Response {
     let streamed = Streamed::channel(move |sender| async move {
-        let mut cache = CacheFile::open(&path).await;
+        let (cache, writer) = cache_writer(path);
         let mut encoder = compressed.then(|| GzEncoder::new(Vec::new(), Compression::new(6)));
         let (chunks, mut received) = mpsc::channel::<String>(16);
         let producer = laravel::task::spawn(epg::write(prepared, chunks));
 
         let mut outcome: laravel::Result<()> = Ok(());
         while let Some(chunk) = received.recv().await {
-            let bytes = match encoder.as_mut() {
+            let bytes = Bytes::from(match encoder.as_mut() {
                 Some(encoder) => {
                     encoder.write_all(chunk.as_bytes())?;
                     std::mem::take(encoder.get_mut())
                 }
                 None => chunk.into_bytes(),
-            };
+            });
             if bytes.is_empty() {
                 continue;
             }
-            cache.write(&bytes).await;
+            let _ = cache.send(Ok(bytes.clone())).await;
             if let Err(error) = sender.send(bytes).await {
                 outcome = Err(error);
                 break;
@@ -161,69 +161,36 @@ fn generate(prepared: Prepared, path: PathBuf, playlist: &Playlist, compressed: 
         let finished = match (finished, encoder) {
             (Ok(()), Some(encoder)) => match encoder.finish() {
                 Ok(tail) => {
-                    cache.write(&tail).await;
+                    let tail = Bytes::from(tail);
+                    let _ = cache.send(Ok(tail.clone())).await;
                     sender.send(tail).await
                 }
                 Err(error) => Err(error.into()),
             },
             (finished, _) => finished,
         };
-        cache.close(finished.is_ok()).await;
+        // An unfinished guide fails the write, which leaves the cached file as it was
+        if finished.is_err() {
+            let _ = cache
+                .send(Err(laravel::Error::msg("the guide was not completed")))
+                .await;
+        }
+        drop(cache);
+        let _ = writer.await;
         finished
     });
     headers(streamed, playlist, compressed, false)
 }
 
-/// The temporary file a guide is written to (`{path}.tmp`). When it can't be created, the
-/// guide still streams, uncached.
-struct CacheFile {
-    path: PathBuf,
-    temporary: PathBuf,
-    file: Option<tokio::fs::File>,
-}
+type CacheSender = mpsc::Sender<laravel::Result<Bytes>>;
 
-impl CacheFile {
-    async fn open(path: &Path) -> Self {
-        let temporary = PathBuf::from(format!("{}.tmp", path.display()));
-        if let Some(directory) = path.parent() {
-            let _ = tokio::fs::create_dir_all(directory).await;
-        }
-        Self {
-            path: path.to_path_buf(),
-            file: tokio::fs::File::create(&temporary).await.ok(),
-            temporary,
-        }
-    }
-
-    async fn write(&mut self, bytes: &[u8]) {
-        if let Some(file) = self.file.as_mut() {
-            let _ = file.write_all(bytes).await;
-        }
-    }
-
-    /// Keeps the file when the guide completed, else removes it, then (as the editor's
-    /// shutdown handler does) clears any `.tmp` file left in the directory.
-    async fn close(mut self, completed: bool) {
-        let opened = match self.file.take() {
-            Some(mut file) => {
-                let _ = file.flush().await;
-                true
-            }
-            None => false,
-        };
-        if completed && opened {
-            let _ = tokio::fs::rename(&self.temporary, &self.path).await;
-        } else {
-            let _ = tokio::fs::remove_file(&self.temporary).await;
-        }
-        if let Some(directory) = self.path.parent()
-            && let Ok(mut entries) = tokio::fs::read_dir(directory).await
-        {
-            while let Ok(Some(entry)) = entries.next_entry().await {
-                if entry.path().extension().is_some_and(|extension| extension == "tmp") {
-                    let _ = tokio::fs::remove_file(entry.path()).await;
-                }
-            }
-        }
-    }
+/// The cached file's writer: the `local` disk's `write_stream()`, fed what the guide sends.
+/// (The editor's file, so the disk is named rather than the default.)
+fn cache_writer(path: String) -> (CacheSender, tokio::task::JoinHandle<laravel::Result<()>>) {
+    let (sender, receiver) = mpsc::channel::<laravel::Result<Bytes>>(16);
+    let chunks = futures_util::stream::unfold(receiver, |mut receiver| async move {
+        receiver.recv().await.map(|chunk| (chunk, receiver))
+    });
+    let writer = laravel::task::spawn(async move { storage::disk("local")?.write_stream(&path, chunks).await });
+    (sender, writer)
 }

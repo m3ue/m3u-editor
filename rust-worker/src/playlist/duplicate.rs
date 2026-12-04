@@ -13,12 +13,12 @@
 use std::collections::HashMap;
 
 use laravel::db::sqlx::{self, PgPool, Postgres, Row, Transaction};
-use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 
 use crate::playlist::import::sql;
 use crate::playlist::import::xtream::wall_clock;
+use crate::support::app_time;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Options {
@@ -40,7 +40,7 @@ type Failure = String;
 pub async fn duplicate(options: &Options, timezone: &TimeZone) -> Result<Copied, Failure> {
     let pool = sql::pool().await.map_err(|error| error.to_string())?;
     let mut tx = pool.begin().await.map_err(|error| error.to_string())?;
-    let now = wall_clock(Timestamp::now(), timezone);
+    let now = wall_clock(app_time::instant(), timezone);
     let copied = copy_playlist(&pool, &mut tx, options, &now).await?;
     tx.commit().await.map_err(|error| error.to_string())?;
     Ok(copied)
