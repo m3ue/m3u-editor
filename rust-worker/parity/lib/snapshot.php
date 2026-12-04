@@ -16,6 +16,7 @@
  *   unmerge          failover links and the enabled flags of the playlist's channels and episodes
  *   duplicate        the newest playlist and every row copied for it
  *   custom-playlist  custom playlist pivots, tags and taggables
+ *   custom-sync      the same, and the playlist's Custom Playlist Sync rules
  *   copy-attributes  the "Parity Target" playlist's channels and groups, custom playlist links and tags
  *   network-schedule every network programme, and the networks' generation stamps
  *   dvr-retention    DVR recordings' state, and the files left in the side's DVR disk
@@ -194,7 +195,7 @@ if ($kind === 'import') {
     foreach (DB::table('channel_failovers')->whereIn('channel_id', DB::table('channels')->where('playlist_id', $copy)->select('id'))->orderBy('id')->get() as $copied) {
         echo "channel_failovers\t", $row($copied), "\n";
     }
-} elseif ($kind === 'custom-playlist') {
+} elseif ($kind === 'custom-playlist' || $kind === 'custom-sync') {
     foreach (DB::table('channel_custom_playlist')->orderBy('custom_playlist_id')->orderBy('channel_id')->get() as $row) {
         echo "channel_custom_playlist\t", $json(array_diff_key((array) $row, ['id' => 1, 'created_at' => 1, 'updated_at' => 1])), "\n";
     }
@@ -211,6 +212,10 @@ if ($kind === 'import') {
     }
     foreach (DB::table('taggables')->orderBy('taggable_type')->orderBy('taggable_id')->orderBy('tag_id')->get(['tag_id', 'taggable_type', 'taggable_id']) as $row) {
         echo "taggable\t", $json($row), "\n";
+    }
+    if ($kind === 'custom-sync') {
+        // The rules after the sync (a soft-deleted group pruned)
+        echo "rules\t", DB::table('playlists')->where('id', $id)->value('auto_sync_to_custom_config'), "\n";
     }
 } elseif ($kind === 'copy-attributes') {
     // The target ("Parity Target"): its channels and groups, and the custom playlist links

@@ -3,7 +3,7 @@
 # database, against the api-tester's parity provider, and compare the rows they leave.
 #
 # Usage: rust-worker/parity/parity.sh <suite>...   (suites: xtream m3u complete vod-metadata
-#        series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes, or all). See README.md for the settings.
+#        series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync, or all). See README.md for the settings.
 set -uo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -500,8 +500,26 @@ suite_probes() {
     done
 }
 
+# Custom Playlist Sync rules, case after case on one database
+suite_custom_sync() {
+    echo "### custom-sync: AutoSyncGroupsToCustomPlaylist (add only, full sync, siblings, filters, series)"
+    imported_db
+    copy_db "${PREFIX}_imported" "${PREFIX}_php"
+    php_setup custom-sync custom_sync.php setup "$XTREAM" "$M3U" | grep -v "\] local\."
+    copy_db "${PREFIX}_php" "${PREFIX}_rust"
+    local case
+    for case in $(php_on "${PREFIX}_php" custom_sync.php cases | tail -1); do
+        echo "== $case"
+        php_side custom_sync.php php "$XTREAM" "$case" | grep -v "\] local\."
+        php_on "${PREFIX}_rust" custom_sync.php options "$XTREAM" "$case" "$OUT/custom-sync.json" | grep -v "\] local\."
+        worker "${PREFIX}_rust" playlist:custom-sync "$OUT/custom-sync.json.options" | cut -c1-200
+        php_on "${PREFIX}_rust" custom_sync.php callback "$OUT/custom-sync.json" | grep -v "\] local\."
+        compare custom-sync "$XTREAM" "custom-sync-$case"
+    done
+}
+
 [ $# -gt 0 ] || set -- all
-[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes
+[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync
 [ -x "$WORKER" ] || { echo "worker not built: $WORKER (cargo build --release, or set WORKER)"; exit 1; }
 
 FAILED=0
