@@ -40,6 +40,11 @@ pub struct Editor {
     #[env("M3U_PROXY_TOKEN")]
     pub m3u_proxy_token: Option<String>,
 
+    /// `env('DEFAULT_EPG_CATCHUP_DAYS', 7)`: the archive window reported when catch-up has no
+    /// known duration.
+    #[env("DEFAULT_EPG_CATCHUP_DAYS")]
+    pub default_epg_catchup_days: Option<String>,
+
     /// `env('DVR_ENABLED', true)`.
     #[env("DVR_ENABLED")]
     pub dvr_enabled: Option<String>,

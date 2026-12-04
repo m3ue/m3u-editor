@@ -148,11 +148,47 @@ pub enum Vod {
     PerPlaylist,
 }
 
+/// A clause a caller adds to the channel query.
+pub type Clause<'a> = &'a (dyn Fn(&mut Sql) + Sync);
+
+/// How a caller changes the channel query.
+#[derive(Default, Clone, Copy)]
+pub struct Options<'a> {
+    /// `select('channels.id', 'channels.channel', 'channels.channel_minor')` (and a custom
+    /// playlist's pivot numbers) in place of the output columns.
+    pub light: bool,
+    /// `select('channels.id')`.
+    pub ids_only: bool,
+    /// More output columns (`selectRaw()`), each pushed with its leading comma.
+    pub select: Option<Clause<'a>>,
+    /// More conditions, each pushed with its leading ` and `.
+    pub filter: Option<Clause<'a>>,
+    /// A replacement ordering (`reorder()->orderBy(...)`), pushed with ` order by `.
+    pub reorder: Option<Clause<'a>>,
+}
+
 /// The statement for `getChannelQuery($playlist, $isVod)`.
 pub async fn query(playlist: &Playlist, vod: Vod) -> laravel::Result<Sql> {
+    query_with(playlist, vod, Options::default()).await
+}
+
+/// `getChannelQuery()` with a caller's changes.
+pub async fn query_with(playlist: &Playlist, vod: Vod, options: Options<'_>) -> laravel::Result<Sql> {
     let custom = is_custom_context(playlist);
     let tag_type = tag_type(playlist);
     let mut sql = Sql::default();
+
+    if options.ids_only || options.light {
+        let mut columns = "select \"channels\".\"id\"".to_owned();
+        if options.light {
+            columns.push_str(", \"channels\".\"channel\", \"channels\".\"channel_minor\"");
+            if custom {
+                columns.push_str(", \"channel_custom_playlist\".\"channel_number\" as \"pivot_channel_number\", \"channel_custom_playlist\".\"channel_minor\" as \"pivot_channel_minor\"");
+            }
+        }
+        sql.push(&columns);
+        return finish(playlist, vod, options, sql, custom, &tag_type).await;
+    }
 
     sql.push("select channels.*, groups.name as group_name, parent_groups.name as merged_group_name, parent_groups.id as merged_group_id, COALESCE(parent_groups.sort_order, groups.sort_order) as group_sort_order, groups.aed_profile_id as group_aed_profile_id, ");
     for (index, column) in ["catchup", "shift"].iter().enumerate() {
@@ -192,7 +228,22 @@ pub async fn query(playlist: &Playlist, vod: Vod) -> laravel::Result<Sql> {
         }
         Relation::Own(_) => {}
     }
+    if let Some(select) = options.select {
+        select(&mut sql);
+    }
+    finish(playlist, vod, options, sql, custom, &tag_type).await
+}
 
+/// The query's joins, conditions and ordering.
+async fn finish(
+    playlist: &Playlist,
+    vod: Vod,
+    options: Options<'_>,
+    mut sql: Sql,
+    custom: bool,
+    tag_type: &str,
+) -> laravel::Result<Sql> {
+    let tag_type = tag_type.to_owned();
     sql.push(" from \"channels\"");
     match relation(playlist) {
         Relation::CustomPivot { .. } => {
@@ -250,6 +301,14 @@ pub async fn query(playlist: &Playlist, vod: Vod) -> laravel::Result<Sql> {
         Vod::PerPlaylist => {}
     }
     sql.push(" and \"channels\".\"is_aio_failover_clone\" = ").bool(false);
+    if let Some(filter) = options.filter {
+        filter(&mut sql);
+    }
+    if let Some(reorder) = options.reorder {
+        sql.push(" order by ");
+        reorder(&mut sql);
+        return Ok(sql);
+    }
 
     // Ordering
     let mut orders: Vec<String> = Vec::new();
@@ -471,10 +530,22 @@ pub struct OutputChannel {
     pub custom_group_name: Option<Value>,
     pub pivot_channel_number: Option<i32>,
     pub pivot_channel_minor: Option<i16>,
+    pub created_at: Option<laravel::time::Timestamp>,
+    pub group_id: Option<i64>,
+    pub merged_group_id: Option<i64>,
+    pub stream_stats: Option<Value>,
+    pub rating: Option<String>,
+    pub rating_5based: Option<f64>,
+    pub source_added_at: Option<laravel::time::Timestamp>,
+    pub year: Option<String>,
+    /// Columns the Xtream listings add: a custom playlist's first tag and pivot numbers.
+    pub custom_group_id: Option<i64>,
+    pub ccp_channel_number: Option<i32>,
+    pub ccp_channel_minor: Option<i16>,
 }
 
 impl OutputChannel {
-    fn from_row(row: &PgRow, custom: bool) -> Result<Self, sqlx::Error> {
+    pub fn from_row(row: &PgRow, custom: bool) -> Result<Self, sqlx::Error> {
         Ok(Self {
             id: row.try_get("id")?,
             user_id: row.try_get("user_id")?,
@@ -538,7 +609,42 @@ impl OutputChannel {
             } else {
                 None
             },
+            created_at: wall_clock(row, "created_at")?,
+            group_id: row.try_get("group_id")?,
+            merged_group_id: row.try_get("merged_group_id")?,
+            stream_stats: row.try_get("stream_stats")?,
+            rating: row.try_get("rating")?,
+            rating_5based: row.try_get("rating_5based")?,
+            source_added_at: wall_clock(row, "source_added_at")?,
+            year: row.try_get("year")?,
+            custom_group_id: optional(row, "custom_group_id")?,
+            ccp_channel_number: optional(row, "ccp_channel_number")?,
+            ccp_channel_minor: optional(row, "ccp_channel_minor")?,
         })
+    }
+}
+
+/// A `timestamp without time zone` column, as the wall-clock reading models give
+/// (`Timestamp` read as UTC).
+pub fn wall_clock(row: &PgRow, column: &str) -> Result<Option<laravel::time::Timestamp>, sqlx::Error> {
+    let value: Option<sqlx::types::time::PrimitiveDateTime> = row.try_get(column)?;
+    Ok(value
+        .and_then(|value| laravel::time::Timestamp::from_nanosecond(value.assume_utc().unix_timestamp_nanos()).ok()))
+}
+
+/// A column only some statements select.
+fn optional<'r, T>(row: &'r PgRow, column: &str) -> Result<Option<T>, sqlx::Error>
+where
+    T: sqlx::Decode<'r, Postgres> + sqlx::Type<Postgres>,
+{
+    if row
+        .columns()
+        .iter()
+        .any(|candidate| sqlx::Column::name(candidate) == column)
+    {
+        row.try_get(column)
+    } else {
+        Ok(None)
     }
 }
 

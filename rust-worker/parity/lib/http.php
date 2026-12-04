@@ -572,6 +572,19 @@ $member($dynamic('vod', 'Hidden', 1), App\Models\Channel::class, $vodIds[3], 0);
 $member($dynamic('series', 'Trending', 0), App\Models\Series::class, $seriesIds[0], 0);
 $member($dynamic('series', 'Off', 0, false), App\Models\Series::class, $seriesIds[1], 0);
 
+// Probe results on two live channels: a full TS probe (video bit rate derived from the
+// container's) and an audio-only one
+$liveIds = DB::table('channels')->where('playlist_id', 1)->where('is_vod', false)->where('enabled', true)->orderBy('id')->limit(2)->pluck('id')->all();
+DB::table('channels')->where('id', $liveIds[0])->update(['stream_stats' => json_encode([
+    ['stream' => ['codec_type' => 'video', 'codec_name' => 'h264', 'profile' => 'High', 'level' => 40, 'width' => 1920, 'height' => 1080,
+        'bits_per_raw_sample' => '8', 'refs' => 1, 'avg_frame_rate' => '30000/1001']],
+    ['stream' => ['codec_type' => 'audio', 'codec_name' => 'aac', 'channels' => 6, 'sample_rate' => '48000', 'bit_rate' => '192000', 'tags' => ['language' => 'eng']]],
+    ['format' => ['bit_rate' => '5192000']],
+])]);
+DB::table('channels')->where('id', $liveIds[1])->update(['stream_stats' => json_encode([
+    ['codec_type' => 'audio', 'codec_name' => 'mp3', 'channel_layout' => 'stereo', 'bit_rate' => 0],
+])]);
+
 $proxyAuth = $auth('proxied guest', 'proxied', 'guest', null);
 DB::table('playlist_auths')->where('id', $proxyAuth)->update(['proxy_enabled' => true, 'proxy_profile_access' => 'selected', 'proxy_stream_profile_ids' => json_encode([(string) $profileIds[0], $profileIds[2]])]);
 $assign($proxyAuth, 'playlist', $proxied->id);

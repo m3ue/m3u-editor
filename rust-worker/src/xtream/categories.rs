@@ -730,20 +730,7 @@ async fn network_categories(playlist_id: i64) -> laravel::Result<Value> {
         return Ok(json!([]));
     }
 
-    let mut sql = Sql::default();
-    sql.push("select \"id\", \"name\" from \"groups\" where \"groups\".\"playlist_id\" = ")
-        .int(playlist_id)
-        .push(" and \"groups\".\"playlist_id\" is not null and ");
-    sql.in_texts("\"name\"", &names);
-    sql.push(" and \"groups\".\"deleted_at\" is null");
-    // `pluck('id', 'name')`: the last row of a repeated name wins
-    let mut group_ids: HashMap<String, i64> = HashMap::new();
-    for row in sql.fetch_all().await? {
-        group_ids.insert(
-            row.try_get::<Option<String>, _>("name")?.unwrap_or_default(),
-            row.try_get("id")?,
-        );
-    }
+    let group_ids = network_category_map(playlist_id, &names).await?;
     Ok(json!(
         names
             .iter()
@@ -752,4 +739,26 @@ async fn network_categories(playlist_id: i64) -> laravel::Result<Value> {
                 .map(|id| json!({ "category_id": id, "category_name": name, "parent_id": 0 })))
             .collect::<Vec<_>>()
     ))
+}
+
+/// `buildNetworkCategoryMap()`: each network group name's group id (`pluck('id', 'name')`,
+/// the last row of a repeated name winning).
+pub async fn network_category_map(playlist_id: i64, names: &[String]) -> laravel::Result<HashMap<String, i64>> {
+    let mut group_ids: HashMap<String, i64> = HashMap::new();
+    if names.is_empty() {
+        return Ok(group_ids);
+    }
+    let mut sql = Sql::default();
+    sql.push("select \"id\", \"name\" from \"groups\" where \"groups\".\"playlist_id\" = ")
+        .int(playlist_id)
+        .push(" and \"groups\".\"playlist_id\" is not null and ");
+    sql.in_texts("\"name\"", names);
+    sql.push(" and \"groups\".\"deleted_at\" is null");
+    for row in sql.fetch_all().await? {
+        group_ids.insert(
+            row.try_get::<Option<String>, _>("name")?.unwrap_or_default(),
+            row.try_get("id")?,
+        );
+    }
+    Ok(group_ids)
 }

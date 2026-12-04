@@ -13,8 +13,7 @@ use super::strings::falsy;
 /// its escaped U+2028 / U+2029 (still escaped without `JSON_UNESCAPED_LINE_TERMINATORS`).
 /// Those characters only ever appear inside JSON strings, so replacing them is safe.
 pub fn json_encode(value: &impl Serialize) -> String {
-    serde_json::to_string(value)
-        .unwrap_or_else(|_| "{}".into())
+    php_encode(value)
         .replace('/', "\\/")
         .replace('\u{2028}', "\\u2028")
         .replace('\u{2029}', "\\u2029")
@@ -23,7 +22,7 @@ pub fn json_encode(value: &impl Serialize) -> String {
 /// `json_encode($value)` with no flags, as Eloquent's `array` cast stores it: escaped `/`,
 /// and every non-ASCII character as `\uXXXX` (UTF-16, so astral characters as a pair).
 pub fn json_encode_ascii(value: &impl Serialize) -> String {
-    let encoded = serde_json::to_string(value).unwrap_or_else(|_| "{}".into());
+    let encoded = php_encode(value);
     let mut escaped = String::with_capacity(encoded.len());
     for character in encoded.chars() {
         match character {
@@ -38,6 +37,34 @@ pub fn json_encode_ascii(value: &impl Serialize) -> String {
         }
     }
     escaped
+}
+
+/// serde's JSON with whole floats written as PHP writes them (`5000.0` as `5000`, without
+/// `JSON_PRESERVE_ZERO_FRACTION`).
+fn php_encode(value: &impl Serialize) -> String {
+    match serde_json::to_value(value) {
+        Ok(mut value) => {
+            whole_floats(&mut value);
+            serde_json::to_string(&value).unwrap_or_else(|_| "{}".into())
+        }
+        Err(_) => "{}".into(),
+    }
+}
+
+fn whole_floats(value: &mut Value) {
+    match value {
+        Value::Number(number) if number.is_f64() => {
+            if let Some(float) = number.as_f64()
+                && float.fract() == 0.0
+                && float.abs() < 1e15
+            {
+                *value = Value::from(float as i64);
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(whole_floats),
+        Value::Object(map) => map.values_mut().for_each(whole_floats),
+        _ => {}
+    }
 }
 
 /// `json_decode($json, true)` then back: what PHP holds after decoding into arrays. An empty
@@ -328,10 +355,10 @@ mod tests {
 
     #[test]
     fn json_encode_ascii_escapes_like_php() {
-        let value = serde_json::json!({"a/b": "caf\u{e9} \u{1f600}", "n": [1, "x\ty"]});
+        let value = serde_json::json!({"a/b": "caf\u{e9} \u{1f600}", "n": [1, "x\ty", 5000.0, 1.5]});
         assert_eq!(
             json_encode_ascii(&value),
-            "{\"a\\/b\":\"caf\\u00e9 \\ud83d\\ude00\",\"n\":[1,\"x\\ty\"]}"
+            "{\"a\\/b\":\"caf\\u00e9 \\ud83d\\ude00\",\"n\":[1,\"x\\ty\",5000,1.5]}"
         );
     }
 

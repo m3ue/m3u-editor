@@ -7,6 +7,8 @@ mod features;
 pub mod login;
 mod panel;
 mod sports;
+mod stream_stats;
+mod streams;
 
 use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
@@ -85,9 +87,11 @@ impl Reply {
     }
 }
 
-/// What `handle()` decided: a JSON reply, or one of the outputs the playlist serves itself.
+/// What `handle()` decided: a JSON reply, a response built whole (a streamed listing), or
+/// one of the outputs the playlist serves itself.
 pub enum Outcome {
     Reply(Reply),
+    Response(laravel::http::Response),
     /// `action=m3u_plus`: the playlist's M3U, for the authenticated playlist.
     M3u(String),
 }
@@ -155,6 +159,9 @@ pub async fn handle_as(context: Context) -> laravel::Result<Outcome> {
     let reply = match action.as_str() {
         _ if empty_action => panel::panel(&context).await?,
         "panel" | "get_user_info" | "get_account_info" | "get_server_info" => panel::panel(&context).await?,
+        "get_live_streams" => return Ok(listing(streams::live(&context).await?)),
+        "get_vod_streams" => return Ok(listing(streams::vod(&context).await?)),
+        "get_series" => return Ok(listing(streams::series(&context).await?)),
         "get_live_categories" => categories::channel_categories(&context, false).await?,
         "get_vod_categories" => categories::channel_categories(&context, true).await?,
         "get_series_categories" => categories::series_categories(&context).await?,
@@ -182,6 +189,13 @@ pub async fn handle_as(context: Context) -> laravel::Result<Outcome> {
         _ => Reply::error(400, "Invalid action parameter"),
     };
     Ok(Outcome::Reply(reply))
+}
+
+fn listing(listing: streams::Listing) -> Outcome {
+    match listing {
+        streams::Listing::Reply(reply) => Outcome::Reply(reply),
+        streams::Listing::Stream(response) => Outcome::Response(response),
+    }
 }
 
 /// `xmltv.php`: the playlist whose guide the credentials unlock, or the 422/401 reply.

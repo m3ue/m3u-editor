@@ -78,9 +78,51 @@ impl Environment {
 
     /// `LogoProxyController::generateProxyUrl($url)`.
     pub fn logo_proxy_url(&self, original: &str) -> String {
+        self.logo_proxy_url_for(original, None)
+    }
+
+    /// `generateProxyUrl($url, profile: $profile)`: the proxy URL with the image profile
+    /// (`?p=poster`) it's resized to.
+    pub fn logo_proxy_url_for(&self, original: &str, profile: Option<&str>) -> String {
         if original.is_empty() || !php_url::is_valid(original) {
             return self.placeholder_url();
         }
+        let url = self.logo_proxy_target(original);
+        match profile {
+            Some(profile) => format!("{url}?p={profile}"),
+            None => url,
+        }
+    }
+
+    /// `XtreamApiController::proxyImageUrl()`: an absolute URL off this server proxied with
+    /// the profile, anything else as it is.
+    pub fn proxy_image_url(&self, url: Option<&str>, profile: &str) -> Option<String> {
+        let url = url?;
+        if url.is_empty() || !php_url::is_valid(url) || url.starts_with(&self.root_url) {
+            return Some(url.to_owned());
+        }
+        Some(self.logo_proxy_url_for(url, Some(profile)))
+    }
+
+    /// `LogoCacheService::getPlaceholderUrl($type)` (`logo`, `poster` or `episode`).
+    pub fn placeholder(&self, kind: &str) -> String {
+        let (default_path, setting) = match kind {
+            "episode" => ("/episode-placeholder.png", "episode_placeholder_url"),
+            "poster" => (
+                "/vod-series-poster-placeholder.png",
+                "vod_series_poster_placeholder_url",
+            ),
+            _ => ("/placeholder.png", "logo_placeholder_url"),
+        };
+        match self.settings.string(setting).filter(|url| php_truthy(url)) {
+            None => format!("{}{default_path}", self.root_url),
+            Some(url) if php_url::is_valid(&url) => url,
+            Some(url) if url.starts_with('/') => format!("{}{url}", self.root_url),
+            Some(url) => format!("{}/storage/{}", self.root_url, url.trim_start_matches('/')),
+        }
+    }
+
+    fn logo_proxy_target(&self, original: &str) -> String {
         let encoded = crate::support::hash::base64_encode(original.as_bytes())
             .replace('+', "-")
             .replace('/', "_")
@@ -802,6 +844,17 @@ impl OutputChannel {
             custom_group_name: None,
             pivot_channel_number: None,
             pivot_channel_minor: None,
+            created_at: None,
+            group_id: None,
+            merged_group_id: None,
+            stream_stats: None,
+            rating: None,
+            rating_5based: None,
+            source_added_at: None,
+            year: None,
+            custom_group_id: None,
+            ccp_channel_number: None,
+            ccp_channel_minor: None,
         }
     }
 }

@@ -38,6 +38,7 @@ async fn player_api(request: Request) -> laravel::Result<Response> {
     };
     match xtream::handle(incoming).await? {
         Outcome::Reply(reply) => Ok(reply_response(reply)),
+        Outcome::Response(response) => Ok(response),
         Outcome::M3u(uuid) => super::playlist::m3u_playlist(Params(uuid), request).await,
     }
 }
