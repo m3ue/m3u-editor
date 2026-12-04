@@ -252,6 +252,17 @@ suite_series_metadata() {
         worker "${PREFIX}_rust" playlist:fetch-series-metadata "$OUT/series.json" | cut -c1-200
         compare series-metadata "$XTREAM" "series-$scenario-$overwrite-$pipeline"
     done
+    # The fetch actions' named series (fetched, due and disabled ones), then all of them again
+    on_both scenario.php base \
+        "update series set enabled = false where id in (select id from series where playlist_id = $XTREAM order by id offset 140 limit 5)" \
+        "update series set enabled = false where id in (select id from series where playlist_id = $XTREAM order by id offset 155 limit 5)"
+    for overwrite in 0 1; do
+        echo "== items overwrite=$overwrite"
+        php_side metadata.php series-items "$XTREAM" "$overwrite"
+        php_on "${PREFIX}_rust" metadata.php series-items-options "$XTREAM" "$overwrite" "$OUT/series-items.json"
+        worker "${PREFIX}_rust" playlist:fetch-series-metadata "$OUT/series-items.json" | cut -c1-200
+        compare series-metadata "$XTREAM" "series-items-$overwrite"
+    done
 }
 
 # The Find & Replace jobs and their resets, one after another on the same rows (each case reads

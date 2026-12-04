@@ -4,11 +4,17 @@ namespace App\Jobs\RustWorker;
 
 use App\Exceptions\XtreamRateLimitedException;
 use App\Jobs\CheckSeriesImportProgress;
+use App\Jobs\FetchTmdbIds;
 use App\Jobs\ProcessM3uImportSeriesEpisodes;
+use App\Jobs\SyncSeriesStrmFiles;
 use App\Models\Playlist;
+use App\Models\Series;
+use App\Models\User;
 use App\Services\XtreamService;
 use App\Settings\GeneralSettings;
+use Filament\Notifications\Notification;
 use Illuminate\Contracts\Queue\Job;
+use Illuminate\Support\Facades\Bus;
 use RuntimeException;
 
 /**
@@ -16,11 +22,14 @@ use RuntimeException;
  * for the sync pipeline (`playlist.fetch-series-metadata`): records a promoted fallback URL or
  * a rate-limit cooldown, then finishes like the last CheckSeriesImportProgress (notification,
  * playlist status, phase completion) or fails like a failed batch.
+ *
+ * A run of named series (the fetch actions) instead does what Series::fetchMetadata() does after
+ * each fetch: the series' TMDB lookup and STRM sync, and the "Series Sync Completed" toast.
  */
 class SeriesMetadataFetched
 {
     /**
-     * @param  array{playlist_id: int, stage: string, result: array<string, mixed>, context: array{sync_run_id: ?int, total: int, notify: bool, overwrite_existing: bool, sync_stream_files: bool|null, started_at: float}}  $data
+     * @param  array{playlist_id: int, stage: string, result: array<string, mixed>, context: array{sync_run_id: ?int, total?: int, notify: bool, overwrite_existing: bool, sync_stream_files: bool|null, started_at?: float, items?: bool, series_ids?: array<int>}}  $data
      */
     public function handle(Job $job, array $data): void
     {
@@ -47,6 +56,15 @@ class SeriesMetadataFetched
             }
         }
 
+        if ($context['items'] ?? false) {
+            if ($playlist !== null && $data['stage'] === 'completed') {
+                $this->finishItems($playlist, $context, $result);
+            }
+            $job->delete();
+
+            return;
+        }
+
         if ($data['stage'] === 'failed') {
             $batchJob->failed(new RuntimeException((string) ($result['message'] ?? 'Series metadata sync failed')));
         } elseif ($result['rate_limited'] ?? false) {
@@ -71,5 +89,55 @@ class SeriesMetadataFetched
         }
 
         $job->delete();
+    }
+
+    /**
+     * @param  array<string, mixed>  $context
+     * @param  array<string, mixed>  $result
+     */
+    private function finishItems(Playlist $playlist, array $context, array $result): void
+    {
+        $overwrite = (bool) ($context['overwrite_existing'] ?? false);
+        $fetched = Series::query()
+            ->whereIn('id', array_map('intval', $result['fetched_ids'] ?? []))
+            ->where('enabled', true)
+            ->orderBy('id')
+            ->pluck('id')
+            ->all();
+        if ($fetched !== []) {
+            $jobs = [];
+            if (app(GeneralSettings::class)->tmdb_auto_lookup_on_import) {
+                $jobs[] = new FetchTmdbIds(seriesIds: $fetched, overwriteExisting: $overwrite, sendCompletionNotification: false);
+            }
+            if ($context['sync_stream_files'] ?? false) {
+                $jobs[] = new SyncSeriesStrmFiles(notify: false, series_ids: $fetched);
+            }
+            if ($jobs !== []) {
+                Bus::chain($jobs)->dispatch();
+            }
+        }
+
+        $user = User::find($playlist->user_id);
+        $succeeded = array_map('intval', $result['succeeded_ids'] ?? []);
+        if (! ($context['notify'] ?? false) || $user === null || $succeeded === []) {
+            return;
+        }
+
+        $strmNote = app(GeneralSettings::class)->stream_file_sync_enabled
+            ? ' .strm file sync is enabled, syncing now.'
+            : ' .strm file sync is not enabled.';
+        if (count($context['series_ids'] ?? []) === 1 && ($series = Series::find($succeeded[0])) !== null) {
+            $episodeCount = $series->episodes()->count();
+            $body = "Series sync completed successfully for \"{$series->name}\". Imported {$episodeCount} episodes.".$strmNote;
+        } else {
+            $body = __('Series sync completed successfully for :count series.', ['count' => count($succeeded)]).$strmNote;
+        }
+
+        Notification::make()
+            ->success()
+            ->title('Series Sync Completed')
+            ->body($body)
+            ->broadcast($user)
+            ->sendToDatabase($user);
     }
 }

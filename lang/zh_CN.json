@@ -5437,6 +5437,7 @@
     "Series sort": "剧集排序",
     "Series stream file settings": "剧集流文件配置",
     "Series stream probing": "系列流探测",
+    "Series sync completed successfully for :count series.": "已成功完成 :count 个剧集的同步。",
     "Series title for the recording rule (required for schedule_series action)": "记录规则的系列标题（schedule_series 操作所需）",
     "Series title prefix patterns": "系列标题前缀模式",
     "Series to Import": "待导入剧集",

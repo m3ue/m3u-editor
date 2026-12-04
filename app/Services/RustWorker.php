@@ -672,6 +672,37 @@ class RustWorker
     }
 
     /**
+     * Fetch named series' metadata (the fetch actions and failover repairs, through
+     * ProcessM3uImportSeriesEpisodes), eligible or not, without the playlist's progress:
+     * App\Jobs\RustWorker\SeriesMetadataFetched notifies and queues the fetched series'
+     * TMDB lookup and STRM sync as Series::fetchMetadata() does.
+     *
+     * @param  array<int>  $seriesIds  series of $playlist
+     */
+    public function fetchSeriesMetadataItems(Playlist $playlist, array $seriesIds, bool $overwriteExisting, bool $notify, bool $syncStreamFiles): string
+    {
+        $seriesIds = array_values(array_map('intval', $seriesIds));
+        sort($seriesIds);
+
+        return $this->fetchSeriesMetadata($playlist, [
+            'playlist_id' => $playlist->id,
+            'user_id' => $playlist->user_id,
+            'total' => count($seriesIds),
+            'preserve_series_metadata' => ! $overwriteExisting && (bool) $playlist->preserve_series_metadata,
+            'overwrite_existing' => $overwriteExisting,
+            'abort_on_failure' => false,
+            'series_ids' => $seriesIds,
+        ], [
+            'sync_run_id' => null,
+            'items' => true,
+            'series_ids' => $seriesIds,
+            'notify' => $notify,
+            'overwrite_existing' => $overwriteExisting,
+            'sync_stream_files' => $syncStreamFiles,
+        ]);
+    }
+
+    /**
      * Look up TMDB ids for a playlist's VOD channels or series for its VOD/Series TMDB phase,
      * in place of FetchTmdbIds' lookup (`playlist.fetch-tmdb-ids`).
      *

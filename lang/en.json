@@ -6460,6 +6460,7 @@
     "Series sort": "Series sort",
     "Series stream file settings": "Series stream file settings",
     "Series stream probing": "Series stream probing",
+    "Series sync completed successfully for :count series.": "Series sync completed successfully for :count series.",
     "Series title for the recording rule (required for schedule_series action)": "Series title for the recording rule (required for schedule_series action)",
     "Series title prefix patterns": "Series title prefix patterns",
     "Series to Import": "Series to Import",

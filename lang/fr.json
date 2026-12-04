@@ -5437,6 +5437,7 @@
     "Series sort": "Tri des séries",
     "Series stream file settings": "Paramètres du fichier de flux de série",
     "Series stream probing": "Sondage de flux en série",
+    "Series sync completed successfully for :count series.": "Synchronisation des séries terminée avec succès pour :count séries.",
     "Series title for the recording rule (required for schedule_series action)": "Titre de série pour la règle d'enregistrement (obligatoire pour l'action Schedule_series)",
     "Series title prefix patterns": "Modèles de préfixes de titre de série",
     "Series to Import": "Séries à importer",

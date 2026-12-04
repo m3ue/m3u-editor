@@ -10,8 +10,10 @@ use App\Enums\Status;
 use App\Enums\SyncRunPhase;
 use App\Enums\SyncRunStatus;
 use App\Jobs\CheckSeriesImportProgress;
+use App\Jobs\FetchTmdbIds;
 use App\Jobs\ProcessM3uImportSeriesEpisodes;
 use App\Jobs\RustWorker\SeriesMetadataFetched;
+use App\Jobs\SyncSeriesStrmFiles;
 use App\Models\Category;
 use App\Models\Playlist;
 use App\Models\Series;
@@ -21,6 +23,7 @@ use App\Services\RustWorker;
 use App\Services\SyncPipelineService;
 use App\Services\XtreamService;
 use App\Settings\GeneralSettings;
+use Filament\Notifications\DatabaseNotification;
 use Illuminate\Contracts\Queue\Job as QueueJob;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Notification;
@@ -113,4 +116,68 @@ it('records the cooldown and fails the run when the account is rate limited', fu
 
     expect($this->run->fresh()->status)->toBe(SyncRunStatus::Failed->value)
         ->and(app(XtreamService::class)->init(playlist: $this->playlist)->isRateLimited())->toBeTrue();
+});
+
+it('sends named series as one run outside the pipeline', function () {
+    $ids = Series::query()->orderBy('id')->pluck('id')->all();
+    $worker = Mockery::mock(RustWorker::class)->makePartial();
+    $worker->shouldReceive('push')->once()->withArgs(fn (string $name, array $data): bool => $name === 'playlist.fetch-series-metadata'
+        && $data['options']['series_ids'] === $ids
+        && $data['options']['total'] === 2
+        && $data['options']['abort_on_failure'] === false
+        && $data['options']['preserve_series_metadata'] === true
+        && $data['context'] === ['sync_run_id' => null, 'items' => true, 'series_ids' => $ids, 'notify' => true, 'overwrite_existing' => false, 'sync_stream_files' => true])
+        ->andReturn('id');
+
+    $worker->fetchSeriesMetadataItems($this->playlist, array_reverse($ids), false, true, true);
+});
+
+describe('named series', function () {
+    beforeEach(function () {
+        $this->itemsCallback = function (array $seriesIds, array $result, bool $notify = true, bool $syncStreamFiles = true): void {
+            $job = Mockery::mock(QueueJob::class);
+            $job->shouldReceive('delete')->once();
+
+            (new SeriesMetadataFetched)->handle($job, [
+                'playlist_id' => $this->playlist->id,
+                'stage' => 'completed',
+                'result' => $result + ['processed' => count($seriesIds), 'failed_series' => null, 'rate_limited' => false, 'cooldown_started' => false, 'promoted_url' => null],
+                'context' => ['sync_run_id' => null, 'items' => true, 'series_ids' => $seriesIds, 'notify' => $notify, 'overwrite_existing' => false, 'sync_stream_files' => $syncStreamFiles],
+            ]);
+        };
+    });
+
+    it('queues the fetched series TMDB lookup and STRM sync and sends the single series toast', function () {
+        GeneralSettings::fake(['tmdb_auto_lookup_on_import' => true, 'stream_file_sync_enabled' => false]);
+        $series = Series::query()->orderBy('id')->first();
+
+        ($this->itemsCallback)([$series->id], ['succeeded_ids' => [$series->id], 'fetched_ids' => [$series->id]]);
+
+        Bus::assertChained([
+            fn (FetchTmdbIds $job): bool => $job->seriesIds === [$series->id],
+            fn (SyncSeriesStrmFiles $job): bool => $job->series_ids === [$series->id],
+        ]);
+        Bus::assertNotDispatched(CheckSeriesImportProgress::class);
+        Notification::assertSentTo($this->user, DatabaseNotification::class, fn (DatabaseNotification $notification): bool => str_contains(json_encode($notification->data), 'Series sync completed successfully for \"'.$series->name.'\". Imported 0 episodes. .strm file sync is not enabled.'));
+    });
+
+    it('summarizes several series and leaves fresh and disabled ones alone', function () {
+        GeneralSettings::fake(['tmdb_auto_lookup_on_import' => true, 'stream_file_sync_enabled' => true]);
+        [$first, $second] = Series::query()->orderBy('id')->get()->all();
+        $second->updateQuietly(['enabled' => false]);
+
+        ($this->itemsCallback)([$first->id, $second->id], ['succeeded_ids' => [$first->id, $second->id], 'fetched_ids' => [$second->id]], syncStreamFiles: false);
+
+        Bus::assertNothingDispatched();
+        Notification::assertSentTo($this->user, DatabaseNotification::class, fn (DatabaseNotification $notification): bool => str_contains(json_encode($notification->data), 'Series sync completed successfully for 2 series. .strm file sync is enabled, syncing now.'));
+    });
+
+    it('stays quiet when asked to', function () {
+        GeneralSettings::fake(['tmdb_auto_lookup_on_import' => false, 'stream_file_sync_enabled' => false]);
+        $series = Series::query()->orderBy('id')->first();
+
+        ($this->itemsCallback)([$series->id], ['succeeded_ids' => [$series->id], 'fetched_ids' => []], notify: false);
+
+        Notification::assertNothingSent();
+    });
 });

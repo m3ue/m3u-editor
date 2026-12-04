@@ -9,6 +9,8 @@
  *        DB_DATABASE=<copy> php metadata.php vod-items <playlist_id>
  *        DB_DATABASE=<copy> php metadata.php vod-items-options <playlist_id> <out>
  *        DB_DATABASE=<copy> php metadata.php series <playlist_id> <overwrite:0|1> <pipeline:0|1>
+ *        DB_DATABASE=<copy> php metadata.php series-items <playlist_id> <overwrite:0|1>
+ *        DB_DATABASE=<copy> php metadata.php series-items-options <playlist_id> <overwrite:0|1> <out>
  */
 
 use App\Jobs\ProcessM3uImportSeriesEpisodes;
@@ -16,6 +18,7 @@ use App\Jobs\ProcessVodChannels;
 use App\Jobs\RustWorker\VodMetadataFetched;
 use App\Models\Channel;
 use App\Models\Playlist;
+use App\Models\Series;
 use App\Services\RustWorker;
 use App\Services\XtreamService;
 use App\Settings\GeneralSettings;
@@ -34,6 +37,14 @@ $playlist = Playlist::findOrFail((int) $playlistId);
  *
  * @return array<int>
  */
+/**
+ * The series fetch actions' series: 40 in id order across the end of the suite's fourth window
+ * (fetched and due ones, some disabled).
+ *
+ * @return array<int>
+ */
+$namedSeries = fn (): array => Series::query()->where('playlist_id', $playlist->id)->orderBy('id')->offset(130)->limit(40)->pluck('id')->all();
+
 $namedChannels = fn (): array => [
     ...Channel::query()->where('playlist_id', $playlist->id)->where('is_vod', true)->whereNotNull('source_id')->orderBy('id')->offset(700)->limit(40)->pluck('id')->all(),
     Channel::query()->where('playlist_id', $playlist->id)->where('is_vod', false)->orderBy('id')->value('id'),
@@ -77,6 +88,25 @@ if ($mode === 'vod') {
         return 'parity';
     });
     $worker->fetchVodMetadataItems($playlist, $namedChannels(), $playlist->user_id);
+} elseif ($mode === 'series-items') {
+    // One ProcessM3uImportSeriesEpisodes job per series, as the fetch actions queue them
+    foreach ($namedSeries() as $seriesId) {
+        try {
+            (new ProcessM3uImportSeriesEpisodes(playlistSeries: Series::findOrFail($seriesId), overwrite_existing: (bool) $argv[3]))->handle(app(GeneralSettings::class));
+        } catch (Throwable $e) {
+            echo '  PHP series failed: '.substr($e->getMessage(), 0, 120)."\n";
+            break;
+        }
+    }
+    echo '  PHP series metadata items='.count($namedSeries())."\n";
+} elseif ($mode === 'series-items-options') {
+    $worker = Mockery::mock(RustWorker::class)->makePartial();
+    $worker->shouldReceive('push')->andReturnUsing(function (string $name, array $data) use ($argv): string {
+        file_put_contents($argv[4], json_encode($data['options'], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
+
+        return 'parity';
+    });
+    $worker->fetchSeriesMetadataItems($playlist, $namedSeries(), (bool) $argv[3], false, false);
 } elseif ($mode === 'series') {
     $overwrite = (bool) $argv[3];
     $pipeline = (bool) $argv[4];

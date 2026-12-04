@@ -52,6 +52,11 @@ pub struct Options {
     pub abort_on_failure: bool,
     #[serde(default)]
     pub throttle: Throttle,
+    /// Named series (the fetch actions, `ProcessM3uImportSeriesEpisodes` with a series): each
+    /// of them is fetched as `Series::fetchMetadata()` would, eligible or not, without the
+    /// playlist's progress.
+    #[serde(default)]
+    pub series_ids: Option<Vec<i64>>,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -62,6 +67,13 @@ pub struct Outcome {
     pub rate_limited: bool,
     pub cooldown_started: bool,
     pub promoted_url: Option<String>,
+    /// Named series only: those `fetchMetadata()` returned true for, in id order.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub succeeded_ids: Option<Vec<i64>>,
+    /// Named series only: those it fetched from the provider (not fresh, custom or without a
+    /// provider id), whose TMDB lookup and STRM sync the editor queues.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fetched_ids: Option<Vec<i64>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -81,6 +93,14 @@ pub async fn sync(options: &Options, timezone: &TimeZone) -> laravel::Result<Out
         .xtream
         .clone()
         .map(|xtream| Session::new(xtream, options.throttle.clone(), options.rate_limited));
+    if let Some(ids) = &options.series_ids {
+        sync_named(options, ids, session.as_ref(), timezone, &mut outcome).await?;
+        if let Some(session) = &session {
+            outcome.cooldown_started = session.cooldown_started.load(Ordering::SeqCst);
+            outcome.promoted_url = session.promoted.lock().unwrap().clone();
+        }
+        return Ok(outcome);
+    }
 
     let mut after_id = 0_i64;
     let mut batches = 0;
@@ -159,6 +179,66 @@ pub async fn sync(options: &Options, timezone: &TimeZone) -> laravel::Result<Out
         outcome.promoted_url = session.promoted.lock().unwrap().clone();
     }
     Ok(outcome)
+}
+
+/// Named series, one `Series::fetchMetadata()` after another in id order (custom series, those
+/// without a provider id and fresh ones succeed without a fetch); a rate limit stops the rest.
+async fn sync_named(
+    options: &Options,
+    ids: &[i64],
+    session: Option<&Session>,
+    timezone: &TimeZone,
+    outcome: &mut Outcome,
+) -> laravel::Result<()> {
+    let mut sorted = ids.to_vec();
+    sorted.sort_unstable();
+    sorted.dedup();
+    let mut succeeded = Vec::new();
+    let mut fetched = Vec::new();
+    'chunks: for chunk in sorted.chunks(10) {
+        let rows = Series::query()
+            .filter(Series::id.is_in(chunk.iter().copied()) & Series::playlist_id.eq(options.playlist_id))
+            .order_by(Series::id.asc())
+            .get()
+            .await?;
+        for row in rows {
+            outcome.processed += 1;
+            if row.is_custom.unwrap_or(false)
+                || row.source_series_id.is_none()
+                || (!options.overwrite_existing && is_fresh(&row).await?)
+            {
+                succeeded.push(row.id);
+                continue;
+            }
+            let series = SeriesRow {
+                id: row.id,
+                name: row.name.unwrap_or_default(),
+                source_series_id: row.source_series_id,
+                category_id: row.category_id,
+                metadata: decode(row.metadata),
+                fetched_before: row.last_metadata_fetch.is_some(),
+            };
+            let Some(session) = session else { continue };
+            match session
+                .provider
+                .throttled_task(|| fetch_series(session, options, &series, timezone))
+                .await
+            {
+                Ok(()) => {
+                    succeeded.push(series.id);
+                    fetched.push(series.id);
+                }
+                Err(Stop::Failed) => {}
+                Err(Stop::RateLimited) => {
+                    outcome.rate_limited = true;
+                    break 'chunks;
+                }
+            }
+        }
+    }
+    outcome.succeeded_ids = Some(succeeded);
+    outcome.fetched_ids = Some(fetched);
+    Ok(())
 }
 
 /// `ProcessM3uImportSeriesEpisodes`' eligible series: the playlist's enabled series (or
