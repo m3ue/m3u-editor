@@ -14,8 +14,8 @@
  * and IMDb ids (columns, and info or movie_data JSON, upper-case IMDb ids, ids as strings) and
  * series TMDB/TVDB/IMDb ids, and adds media server libraries: an Emby one and a Jellyfin one
  * holding some of the same ids (the first one indexed wins), a disabled one, an unsupported
- * type, and one whose playlist is the provider itself, with disabled items and episodes missing
- * their numbers.
+ * type, another user's, a Plex one, and one whose playlist is the provider itself, with disabled
+ * items and episodes missing their numbers.
  */
 
 use App\Models\MediaServerIntegration;
@@ -81,12 +81,15 @@ if ($mode === 'setup') {
         }
     }
 
-    // [type, enabled, own playlist]: Emby first, Jellyfin with the same ids, then the ignored ones
+    // [type, enabled, another user's]: Emby first, Jellyfin with the same ids, then the ignored
+    // ones, then a Plex library (matched where the others have no item)
+    $other = DB::table('users')->insertGetId(['name' => 'Parity Other', 'email' => 'parity-other@example.test', 'password' => 'x', 'created_at' => $now, 'updated_at' => $now]);
     $libraries = [];
-    foreach ([['emby', true], ['jellyfin', true], ['emby', false], ['webdav', true]] as $index => [$type, $enabled]) {
-        $media = Playlist::withoutEvents(fn () => Playlist::factory()->create(['name' => "Parity Library {$index}", 'user_id' => $user]));
+    foreach ([['emby', true, false], ['jellyfin', true, false], ['emby', false, false], ['webdav', true, false], ['emby', true, true], ['plex', true, false]] as $index => [$type, $enabled, $others]) {
+        $owner = $others ? $other : $user;
+        $media = Playlist::withoutEvents(fn () => Playlist::factory()->create(['name' => "Parity Library {$index}", 'user_id' => $owner]));
         MediaServerIntegration::withoutEvents(fn () => MediaServerIntegration::create([
-            'name' => "Parity Library {$index}", 'type' => $type, 'user_id' => $user, 'enabled' => $enabled,
+            'name' => "Parity Library {$index}", 'type' => $type, 'user_id' => $owner, 'enabled' => $enabled,
             'host' => '127.0.0.1', 'port' => 9, 'ssl' => false, 'api_key' => 'parity', 'playlist_id' => $media->id,
         ]));
         $libraries[] = $media->id;
@@ -97,33 +100,34 @@ if ($mode === 'setup') {
     ]));
 
     foreach ($libraries as $library => $mediaPlaylist) {
-        $group = DB::table('groups')->insertGetId(['name' => 'Library', 'name_internal' => 'Library', 'user_id' => $user, 'playlist_id' => $mediaPlaylist, 'type' => 'vod', 'import_batch_no' => 'parity', 'created_at' => $now, 'updated_at' => $now]);
+        $owner = $library === 4 ? $other : $user;
+        $group = DB::table('groups')->insertGetId(['name' => 'Library', 'name_internal' => 'Library', 'user_id' => $owner, 'playlist_id' => $mediaPlaylist, 'type' => 'vod', 'import_batch_no' => 'parity', 'created_at' => $now, 'updated_at' => $now]);
         foreach ($keep as $index => $channelId) {
             if (($index + $library) % 3 === 2) {
                 continue;
             }
             DB::table('channels')->insert([
                 'title' => "Library {$channelId}", 'name' => "Library {$channelId}", 'url' => "http://parity.test/library/{$library}/{$channelId}.mkv",
-                'is_vod' => true, 'enabled' => $index % 11 !== 5, 'user_id' => $user, 'playlist_id' => $mediaPlaylist, 'group_id' => $group, 'group' => 'Library',
+                'is_vod' => true, 'enabled' => $index % 11 !== 5, 'user_id' => $owner, 'playlist_id' => $mediaPlaylist, 'group_id' => $group, 'group' => 'Library',
                 'tmdb_id' => $index % 2 === 0 ? (string) (800000 + $channelId) : null,
                 'imdb_id' => $index % 2 === 1 ? 'tt'.str_pad((string) $channelId, 7, '0', STR_PAD_LEFT) : null,
                 'info' => $index % 5 === 0 ? json_encode(['tmdb' => (string) (800000 + $channelId)]) : null,
                 'created_at' => $now, 'updated_at' => $now,
             ]);
         }
-        $category = DB::table('categories')->insertGetId(['name' => 'Library Shows', 'name_internal' => 'Library Shows', 'user_id' => $user, 'playlist_id' => $mediaPlaylist, 'created_at' => $now, 'updated_at' => $now]);
+        $category = DB::table('categories')->insertGetId(['name' => 'Library Shows', 'name_internal' => 'Library Shows', 'user_id' => $owner, 'playlist_id' => $mediaPlaylist, 'created_at' => $now, 'updated_at' => $now]);
         foreach ($series as $index => $row) {
             $mediaSeries = DB::table('series')->insertGetId([
-                'name' => "Library {$row->id}", 'user_id' => $user, 'playlist_id' => $mediaPlaylist, 'category_id' => $category, 'enabled' => true, 'import_batch_no' => 'parity',
+                'name' => "Library {$row->id}", 'user_id' => $owner, 'playlist_id' => $mediaPlaylist, 'category_id' => $category, 'enabled' => true, 'import_batch_no' => 'parity',
                 'tmdb_id' => ($index + $library) % 2 === 0 ? (string) (700000 + $row->id) : null,
                 'tvdb_id' => (string) (600000 + $row->id),
                 'imdb_id' => 'tt'.str_pad((string) $row->id, 7, '0', STR_PAD_LEFT),
                 'created_at' => $now, 'updated_at' => $now,
             ]);
-            $mediaSeason = DB::table('seasons')->insertGetId(['name' => 'Season 1', 'season_number' => 1, 'import_batch_no' => 'parity', 'user_id' => $user, 'playlist_id' => $mediaPlaylist, 'series_id' => $mediaSeries]);
+            $mediaSeason = DB::table('seasons')->insertGetId(['name' => 'Season 1', 'season_number' => 1, 'import_batch_no' => 'parity', 'user_id' => $owner, 'playlist_id' => $mediaPlaylist, 'series_id' => $mediaSeries]);
             foreach ([1, 2, 3] as $number) {
                 DB::table('episodes')->insert([
-                    'title' => "Library E{$number}", 'import_batch_no' => 'parity', 'user_id' => $user, 'playlist_id' => $mediaPlaylist, 'series_id' => $mediaSeries,
+                    'title' => "Library E{$number}", 'import_batch_no' => 'parity', 'user_id' => $owner, 'playlist_id' => $mediaPlaylist, 'series_id' => $mediaSeries,
                     'season_id' => $mediaSeason, 'season' => 1, 'episode_num' => $number, 'enabled' => $number !== 3 || $library === 1,
                     'url' => "http://parity.test/library/{$library}/episode/{$row->id}/{$number}.mkv",
                 ]);
@@ -144,6 +148,8 @@ if ($mode === 'prepare') {
             $libraries = DB::table('playlists')->where('name', 'like', 'Parity Library %')->orderBy('id')->pluck('id');
             DB::statement("update channels set enabled = false where playlist_id = {$libraries[0]} and id % 4 = 0");
             DB::table('media_server_integrations')->where('playlist_id', $libraries[1])->update(['enabled' => false]);
+            // Deleted library movies: their match rows cascade before the rebuild
+            DB::table('channels')->where('playlist_id', $libraries[0])->where('id', DB::raw('id'))->whereRaw('id % 6 = 1')->delete();
         })(),
         'toggle-off' => $playlist->forceFill(['prefer_media_server_sources' => false])->saveQuietly(),
         default => null,
