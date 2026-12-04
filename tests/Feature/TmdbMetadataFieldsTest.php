@@ -1,6 +1,5 @@
 <?php
 
-use App\Jobs\FetchTmdbIds;
 use App\Models\Channel;
 use App\Models\Playlist;
 use App\Models\Series;
@@ -9,6 +8,7 @@ use App\Services\TmdbService;
 use App\Settings\GeneralSettings;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
+use Tests\Support\InlineFetchTmdbIds;
 
 uses(RefreshDatabase::class);
 
@@ -97,7 +97,7 @@ it('fetches cast, director, and trailer for VOD movies', function () {
         'info' => [],
     ]);
 
-    $job = new FetchTmdbIds(
+    $job = new InlineFetchTmdbIds(
         vodChannelIds: [$channel->id],
         seriesIds: null,
         overwriteExisting: false,
@@ -202,7 +202,7 @@ it('fetches cast, director, and trailer for TV series', function () {
         'metadata' => ['content_rating' => 'TV-14'],
     ]);
 
-    $job = new FetchTmdbIds(
+    $job = new InlineFetchTmdbIds(
         vodChannelIds: null,
         seriesIds: [$series->id],
         overwriteExisting: false,
@@ -253,7 +253,7 @@ it('keeps media server studios on a VOD when TMDB has no production companies', 
         'info' => ['studios' => $serverStudios],
     ]);
 
-    (new FetchTmdbIds(vodChannelIds: [$channel->id], seriesIds: null, overwriteExisting: false, user: $this->user))
+    (new InlineFetchTmdbIds(vodChannelIds: [$channel->id], seriesIds: null, overwriteExisting: false, user: $this->user))
         ->handle(app(TmdbService::class));
 
     $info = $channel->refresh()->info;
@@ -286,7 +286,7 @@ it('keeps media server networks on a series when TMDB has none', function () {
         'metadata' => ['networks' => $serverNetworks],
     ]);
 
-    (new FetchTmdbIds(vodChannelIds: null, seriesIds: [$series->id], overwriteExisting: false, user: $this->user))
+    (new InlineFetchTmdbIds(vodChannelIds: null, seriesIds: [$series->id], overwriteExisting: false, user: $this->user))
         ->handle(app(TmdbService::class));
 
     $metadata = $series->refresh()->metadata;

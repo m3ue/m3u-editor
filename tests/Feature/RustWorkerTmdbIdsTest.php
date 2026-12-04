@@ -1,17 +1,19 @@
 <?php
 
 /**
- * The opt-in hand-off of the sync pipeline's VOD/Series TMDB phases to the Rust worker, and the
- * callback that finishes them. The Rust side's matching and writes are checked against the PHP
- * job by the recorded parity runs against a fake TMDB server.
+ * FetchTmdbIds' hand-off to the Rust worker (the sync pipeline's VOD/Series TMDB phases as
+ * playlist runs, any other scope as ids), and the callback that finishes it. The Rust side's
+ * matching and writes are checked against the PHP job by the tmdb parity suite.
  */
 
 use App\Enums\SyncRunPhase;
 use App\Enums\SyncRunStatus;
 use App\Jobs\FetchTmdbIds;
 use App\Jobs\RustWorker\TmdbIdsFetched;
+use App\Jobs\SyncSeriesStrmFiles;
 use App\Models\Channel;
 use App\Models\Playlist;
+use App\Models\Series;
 use App\Models\SyncRun;
 use App\Models\User;
 use App\Services\RustWorker;
@@ -21,9 +23,7 @@ use App\Settings\GeneralSettings;
 use Filament\Notifications\DatabaseNotification;
 use Illuminate\Contracts\Queue\Job as QueueJob;
 use Illuminate\Support\Facades\Bus;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
-use Illuminate\Support\Facades\RateLimiter;
 
 beforeEach(function () {
     Bus::fake();
@@ -71,18 +71,61 @@ it('hands a sync run\'s VOD lookup to the Rust worker', function () {
     Bus::assertNothingBatched();
 });
 
-it('keeps the PHP lookup outside the sync pipeline', function () {
-    Channel::factory()->count(2)->for($this->playlist)->create(['user_id' => $this->user->id, 'is_vod' => true, 'enabled' => true]);
-    $this->mock(RustWorker::class, function ($mock) {
-        $mock->shouldReceive('isEnabled')->andReturnTrue();
-        $mock->shouldNotReceive('fetchTmdbIds');
-    });
-    Http::fake(['*' => Http::response(['results' => []])]);
-    RateLimiter::shouldReceive('tooManyAttempts')->andReturnFalse();
-    RateLimiter::shouldReceive('hit')->andReturn(1);
+it('hands a lookup outside the pipeline over as ids, with what follows it', function () {
+    $channels = Channel::factory()->count(2)->for($this->playlist)->create(['user_id' => $this->user->id, 'is_vod' => true, 'enabled' => true]);
+    $series = Series::factory()->for($this->playlist)->create(['user_id' => $this->user->id, 'enabled' => true]);
+    $worker = app(RustWorker::class);
+    $next = new SyncSeriesStrmFiles(notify: false, series_ids: [$series->id]);
 
-    (new FetchTmdbIds(vodPlaylistId: $this->playlist->id, user: $this->user, sendCompletionNotification: false))
+    (new FetchTmdbIds(vodChannelIds: $channels->modelKeys(), seriesIds: [$series->id], user: $this->user, postCompletionJobs: [$next]))
         ->handle(app(TmdbService::class));
+
+    expect($worker->pushed)->toHaveCount(1);
+    ['options' => $options, 'context' => $context] = $worker->pushed[0]['data'];
+    expect($options['channel_ids'])->toBe($channels->pluck('id')->sort()->values()->all())
+        ->and($options['series_ids'])->toBe([$series->id])
+        ->and($options)->not->toHaveKey('kind')
+        ->and($context['sync_run_id'])->toBeNull()
+        ->and($context['completion_phase'])->toBeNull()
+        ->and($context['vod_playlist_ids'])->toBe([$this->playlist->id])
+        ->and($context['series_playlist_ids'])->toBe([$this->playlist->id])
+        ->and(unserialize(base64_decode($context['post_completion']))[0])->toBeInstanceOf(SyncSeriesStrmFiles::class);
+});
+
+it('runs what follows a lookup outside the pipeline, and notifies when asked', function () {
+    $next = new SyncSeriesStrmFiles(notify: false, series_ids: [1]);
+
+    (new TmdbIdsFetched)->handle(($this->job)(1), [
+        'playlist_id' => 0,
+        'stage' => 'completed',
+        'result' => ['found' => 1, 'not_found' => 0, 'skipped' => 0, 'errors' => 0],
+        'context' => ['sync_run_id' => null, 'completion_phase' => null, 'batched' => false, 'send_completion_notification' => true, 'user_id' => $this->user->id, 'vod_playlist_ids' => [], 'series_playlist_ids' => [$this->playlist->id], 'post_completion' => base64_encode(serialize([$next]))],
+    ]);
+
+    Bus::assertChained([SyncSeriesStrmFiles::class]);
+    Notification::assertSentTo($this->user, DatabaseNotification::class, fn (DatabaseNotification $notification): bool => str_contains(json_encode($notification->data), 'TMDB Metadata Fetch Complete (1 processed)'));
+});
+
+it('skips what follows a small failed lookup outside the pipeline', function () {
+    (new TmdbIdsFetched)->handle(($this->job)(1), [
+        'playlist_id' => 0,
+        'stage' => 'failed',
+        'result' => ['message' => 'database gone'],
+        'context' => ['sync_run_id' => null, 'completion_phase' => null, 'batched' => false, 'send_completion_notification' => false, 'user_id' => $this->user->id, 'vod_playlist_ids' => [], 'series_playlist_ids' => [], 'post_completion' => base64_encode(serialize([new SyncSeriesStrmFiles(notify: false)]))],
+    ]);
+
+    Bus::assertNothingDispatched();
+});
+
+it('finishes an empty lookup straight away', function () {
+    $worker = app(RustWorker::class);
+    $next = new SyncSeriesStrmFiles(notify: false);
+
+    (new FetchTmdbIds(seriesIds: [999999], user: $this->user, postCompletionJobs: [$next]))->handle(app(TmdbService::class));
+
+    expect($worker->pushed)->toBe([]);
+    Bus::assertChained([SyncSeriesStrmFiles::class]);
+    Notification::assertSentTo($this->user, DatabaseNotification::class, fn (DatabaseNotification $notification): bool => str_contains(json_encode($notification->data), '(0 processed)'));
 });
 
 it('reports a batched lookup and completes the phase', function () {

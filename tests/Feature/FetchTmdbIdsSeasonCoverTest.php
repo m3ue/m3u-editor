@@ -1,6 +1,5 @@
 <?php
 
-use App\Jobs\FetchTmdbIds;
 use App\Models\Category;
 use App\Models\Episode;
 use App\Models\Playlist;
@@ -9,6 +8,7 @@ use App\Models\Series;
 use App\Models\User;
 use App\Services\TmdbService;
 use Illuminate\Support\Facades\Event;
+use Tests\Support\InlineFetchTmdbIds;
 
 class FakeTmdbService extends TmdbService
 {
@@ -60,10 +60,8 @@ class FakeTmdbService extends TmdbService
     }
 }
 
-class FakeFetchTmdbIds extends FetchTmdbIds
+class FakeFetchTmdbIds extends InlineFetchTmdbIds
 {
-    protected function sendCompletionNotification(): void {}
-
     protected function notifyUser(string $title, string $body, string $type = 'success'): void {}
 }
 

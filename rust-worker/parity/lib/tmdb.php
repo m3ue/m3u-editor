@@ -99,22 +99,26 @@ app()->instance(GeneralSettings::class, $settings);
 $tmdb = new TmdbService($settings);
 
 $movies = fn () => DB::table('channels')->where('playlist_id', $id)->where('is_vod', true);
-$job = new FetchTmdbIds(
-    vodChannelIds: ($case['named'] ?? false) ? $movies()->orderBy('id')->offset(20)->limit(30)->pluck('id')->all() : null,
-    seriesIds: ($case['named'] ?? false) ? DB::table('series')->where('playlist_id', $id)->orderBy('id')->offset(10)->limit(8)->pluck('id')->all() : null,
-    vodPlaylistId: ($case['vodPlaylistId'] ?? false) ? $id : null,
-    seriesPlaylistId: ($case['seriesPlaylistId'] ?? false) ? $id : null,
-    allVodPlaylists: $case['allVodPlaylists'] ?? false,
-    allSeriesPlaylists: $case['allSeriesPlaylists'] ?? false,
-    overwriteExisting: $case['overwriteExisting'] ?? false,
-    lookupScope: $case['lookupScope'] ?? 'enabled',
-    user: User::findOrFail($playlist->user_id),
-    isChunkJob: $mode === 'php',
-    sendCompletionNotification: false,
-    vodGroupIds: ($case['groups'] ?? false) ? $movies()->whereNotNull('group_id')->orderBy('group_id')->distinct()->limit(2)->pluck('group_id')->all() : null,
-    seriesCategoryIds: ($case['groups'] ?? false) ? DB::table('series')->where('playlist_id', $id)->whereNotNull('category_id')->orderBy('category_id')->distinct()->limit(1)->pluck('category_id')->all() : null,
-    backfillEnrichment: $case['backfillEnrichment'] ?? false,
-);
+$arguments = [
+    'vodChannelIds' => ($case['named'] ?? false) ? $movies()->orderBy('id')->offset(20)->limit(30)->pluck('id')->all() : null,
+    'seriesIds' => ($case['named'] ?? false) ? DB::table('series')->where('playlist_id', $id)->orderBy('id')->offset(10)->limit(8)->pluck('id')->all() : null,
+    'vodPlaylistId' => ($case['vodPlaylistId'] ?? false) ? $id : null,
+    'seriesPlaylistId' => ($case['seriesPlaylistId'] ?? false) ? $id : null,
+    'allVodPlaylists' => $case['allVodPlaylists'] ?? false,
+    'allSeriesPlaylists' => $case['allSeriesPlaylists'] ?? false,
+    'overwriteExisting' => $case['overwriteExisting'] ?? false,
+    'lookupScope' => $case['lookupScope'] ?? 'enabled',
+    'user' => User::findOrFail($playlist->user_id),
+    'sendCompletionNotification' => false,
+    'vodGroupIds' => ($case['groups'] ?? false) ? $movies()->whereNotNull('group_id')->orderBy('group_id')->distinct()->limit(2)->pluck('group_id')->all() : null,
+    'seriesCategoryIds' => ($case['groups'] ?? false) ? DB::table('series')->where('playlist_id', $id)->whereNotNull('category_id')->orderBy('category_id')->distinct()->limit(1)->pluck('category_id')->all() : null,
+    'backfillEnrichment' => $case['backfillEnrichment'] ?? false,
+];
+// The PHP side (recorded before the PHP lookup went) ran it inline as a chunk job
+if ($mode === 'php') {
+    $arguments['isChunkJob'] = true;
+}
+$job = new FetchTmdbIds(...$arguments);
 
 if ($mode === 'options') {
     $options = $job->rustOptions($tmdb);

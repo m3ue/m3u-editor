@@ -12,6 +12,7 @@ use App\Models\Season;
 use App\Models\Series;
 use App\Models\SyncRun;
 use App\Models\User;
+use App\Services\RustWorker;
 use App\Services\SyncPipelineService;
 use App\Services\TmdbService;
 use App\Settings\GeneralSettings;
@@ -23,6 +24,7 @@ use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
+use Tests\Support\InlineFetchTmdbIds;
 
 uses(RefreshDatabase::class);
 
@@ -785,8 +787,8 @@ it('handles items with no match gracefully', function () {
     expect($channel->info)->not->toHaveKey('tmdb_id');
 });
 
-it('splits large lookups into batched chunk jobs', function () {
-    Channel::factory()
+it('hands a large lookup of every playlist to the Rust worker as one run of ids', function () {
+    $channels = Channel::factory()
         ->count(5)
         ->create([
             'playlist_id' => $this->playlist->id,
@@ -797,8 +799,9 @@ it('splits large lookups into batched chunk jobs', function () {
         ]);
 
     Bus::fake();
+    $worker = app(RustWorker::class);
 
-    $job = new TestableFetchTmdbIds(
+    $job = new FetchTmdbIds(
         allVodPlaylists: true,
         overwriteExisting: false,
         user: $this->user,
@@ -808,10 +811,12 @@ it('splits large lookups into batched chunk jobs', function () {
 
     $job->handle(app(TmdbService::class));
 
-    Bus::assertBatched(function ($batch) {
-        return count($batch->jobs) === 3
-            && $batch->name === "TMDB Metadata: {$this->playlist->name}";
-    });
+    expect($worker->pushed)->toHaveCount(1)
+        ->and($worker->pushed[0]['job'])->toBe('playlist.fetch-tmdb-ids')
+        ->and($worker->pushed[0]['data']['options']['channel_ids'])->toBe($channels->pluck('id')->sort()->values()->all())
+        ->and($worker->pushed[0]['data']['options']['series_ids'])->toBe([])
+        ->and($worker->pushed[0]['data']['context']['batched'])->toBeTrue()
+        ->and($worker->pushed[0]['data']['context']['vod_playlist_ids'])->toBe([$this->playlist->id]);
 });
 
 it('does not overwrite VOD group when already set, but populates genre on first fetch', function () {
@@ -2153,7 +2158,7 @@ it('expands a merged VOD group to its child groups', function () {
     $job->handle($tmdb);
 });
 
-it('splits large group lookups into batched chunk jobs', function () {
+it('hands a large group lookup to the Rust worker as one run of ids', function () {
     $group = Group::factory()->for($this->user)->for($this->playlist)->create(['type' => 'vod', 'name' => 'Big Group']);
 
     Channel::factory()
@@ -2168,8 +2173,9 @@ it('splits large group lookups into batched chunk jobs', function () {
         ]);
 
     Bus::fake();
+    $worker = app(RustWorker::class);
 
-    $job = new TestableFetchTmdbIds(
+    $job = new FetchTmdbIds(
         vodGroupIds: [$group->id],
         overwriteExisting: false,
         user: $this->user,
@@ -2179,9 +2185,9 @@ it('splits large group lookups into batched chunk jobs', function () {
 
     $job->handle(app(TmdbService::class));
 
-    Bus::assertBatched(function ($batch) {
-        return count($batch->jobs) === 3;
-    });
+    expect($worker->pushed)->toHaveCount(1)
+        ->and($worker->pushed[0]['data']['options']['channel_ids'])->toHaveCount(5)
+        ->and($worker->pushed[0]['data']['context']['batched'])->toBeTrue();
 });
 
 it('advances the sync pipeline when TMDB is not configured', function () {
@@ -2203,7 +2209,7 @@ it('advances the sync pipeline when TMDB is not configured', function () {
         ->with($syncRun->id, SyncRunPhase::VodTmdb);
     app()->instance(SyncPipelineService::class, $pipeline);
 
-    $job = new TestableFetchTmdbIds(
+    $job = new FetchTmdbIds(
         vodPlaylistId: $this->playlist->id,
         user: $this->user,
         syncRunId: $syncRun->id,
@@ -2966,10 +2972,8 @@ it('checks the series genre again when a provider refresh sets it back to a libr
         ->and($series->fresh()->metadata['tmdb_genre_checked'])->toBe('Action');
 });
 
-class TestableFetchTmdbIds extends FetchTmdbIds
+class TestableFetchTmdbIds extends InlineFetchTmdbIds
 {
-    protected function sendCompletionNotification(): void {}
-
     protected function notifyUser(string $title, string $body, string $type = 'success'): void {}
 
     public function callCleanTitle(?string $title, bool $isSeries = false): string

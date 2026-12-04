@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Livewire\Livewire;
+use Tests\Support\InlineFetchTmdbIds;
 
 uses(RefreshDatabase::class);
 
@@ -131,12 +132,12 @@ it('fills cast and clearlogo on a Stremio-sourced movie only when backfilling', 
     ]);
 
     // The regular job sees plot + poster and skips the full details fetch.
-    (new FetchTmdbIds(vodChannelIds: [$channel->id], sendCompletionNotification: false))->handle(app(TmdbService::class));
+    (new InlineFetchTmdbIds(vodChannelIds: [$channel->id], sendCompletionNotification: false))->handle(app(TmdbService::class));
 
     expect($channel->fresh()->info)->not->toHaveKey('cast_list')
         ->and($channel->fresh()->info)->not->toHaveKey('clearlogo');
 
-    (new FetchTmdbIds(vodChannelIds: [$channel->id], sendCompletionNotification: false, backfillEnrichment: true))->handle(app(TmdbService::class));
+    (new InlineFetchTmdbIds(vodChannelIds: [$channel->id], sendCompletionNotification: false, backfillEnrichment: true))->handle(app(TmdbService::class));
 
     $info = $channel->fresh()->info;
     expect($info['cast_list'][0]['name'] ?? null)->toBe('Keanu Reeves')

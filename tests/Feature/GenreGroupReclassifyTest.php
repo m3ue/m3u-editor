@@ -596,7 +596,7 @@ it('recovers already-misfiled Series from Uncategorized', function () {
 // FetchTmdbIds auto-trigger test
 // ────────────────────────────────────────────────────────────────────────────
 
-it('FetchTmdbIds::reclassifyGroupsForTouchedPlaylists() routes per-item, not per-group', function () {
+it('FetchTmdbIds::reclassifyGroupsForPlaylistIds() routes per-item, not per-group', function () {
     mockTmdbForGenreTest();
 
     $this->playlist->update(['reclassify_vod_groups_to_tmdb_genres' => true]);
@@ -609,10 +609,7 @@ it('FetchTmdbIds::reclassifyGroupsForTouchedPlaylists() routes per-item, not per
         'is_vod' => true, 'info' => ['genre' => 'Comedy'],
     ]);
 
-    $job = new FetchTmdbIds(vodPlaylistId: $this->playlist->id, user: $this->user);
-    $ref = new ReflectionMethod($job, 'reclassifyGroupsForTouchedPlaylists');
-    $ref->setAccessible(true);
-    $ref->invoke($job);
+    FetchTmdbIds::reclassifyGroupsForPlaylistIds([$this->playlist->id], []);
 
     expect((int) refreshChannel($actionCh)->group_id)->toBe((int) Group::where('name', 'Action')->first()->id)
         ->and((int) refreshChannel($comedyCh)->group_id)->toBe((int) Group::where('name', 'Comedy')->first()->id);
@@ -626,10 +623,7 @@ it('does not run reclassify from FetchTmdbIds when the playlist flag is off', fu
         'is_vod' => true, 'info' => ['genre' => 'Action'],
     ]);
 
-    $job = new FetchTmdbIds(vodPlaylistId: $this->playlist->id, user: $this->user);
-    $ref = new ReflectionMethod($job, 'reclassifyGroupsForTouchedPlaylists');
-    $ref->setAccessible(true);
-    $ref->invoke($job);
+    FetchTmdbIds::reclassifyGroupsForPlaylistIds([$this->playlist->id], []);
 
     expect($this->playlist->fresh()->reclassify_vod_groups_to_tmdb_genres)->toBeFalse()
         ->and((int) refreshChannel($ch)->group_id)->toBe((int) $src->id);
@@ -799,10 +793,7 @@ it('VOD toggle on, Series toggle off: reclassifies VOD channels but leaves Serie
     $seriesSrc = Category::factory()->for($this->user)->for($this->playlist)->create(['name' => 'Whatever']);
     $series = enabledSeries($this->playlist, $seriesSrc, $this->user, ['genre' => 'Action & Adventure']);
 
-    $job = new FetchTmdbIds(vodPlaylistId: $this->playlist->id, user: $this->user);
-    $ref = new ReflectionMethod($job, 'reclassifyGroupsForTouchedPlaylists');
-    $ref->setAccessible(true);
-    $ref->invoke($job);
+    FetchTmdbIds::reclassifyGroupsForPlaylistIds([$this->playlist->id], []);
 
     $actionGroup = Group::where('name', 'Action')->first();
     expect($actionGroup)->not->toBeNull()
@@ -829,16 +820,11 @@ it('Series toggle on, VOD toggle off: reclassifies Series categories but leaves 
         'is_vod' => true, 'info' => ['genre' => 'Action'],
     ]);
 
-    // Mirror the VOD-side test: pass `seriesPlaylistId` (not `vodPlaylistId`)
-    // so resolveTouchedSeriesPlaylistIds() returns the test playlist instead of
-    // an empty array. With only series scope, the VOD reclassify loop sees no
-    // touched VOD playlists and skips the VOD channel — which is exactly the
-    // behavior we want to prove: leaving the VOD toggle off prevents the VOD
+    // Mirror the VOD-side test: a series lookup touches the playlist's series only, so the
+    // VOD reclassify loop sees no touched VOD playlists and skips the VOD channel - which is
+    // exactly the behavior we want to prove: leaving the VOD toggle off prevents the VOD
     // channel from being reclassified.
-    $job = new FetchTmdbIds(seriesPlaylistId: $this->playlist->id, user: $this->user);
-    $ref = new ReflectionMethod($job, 'reclassifyGroupsForTouchedPlaylists');
-    $ref->setAccessible(true);
-    $ref->invoke($job);
+    FetchTmdbIds::reclassifyGroupsForPlaylistIds([], [$this->playlist->id]);
 
     $actionCategory = Category::where('name', 'Action & Adventure')->first();
     expect($actionCategory)->not->toBeNull()
