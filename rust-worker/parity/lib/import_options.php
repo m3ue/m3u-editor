@@ -36,7 +36,8 @@ $cases = [
     'via-category' => 'base',
     'partial' => 'changed',
     // What the user did between syncs: moved channels, custom groups, channels and categories,
-    // a soft-deleted group, local series, edited titles and enabled flags
+    // a soft-deleted group, local series, edited titles and enabled flags, kept movie details
+    // and group stream profiles
     'user-state' => 'base',
     // The provider reorders its categories, moves streams and series, lists some twice, empties
     // a category and reuses live ids for movies
@@ -98,7 +99,7 @@ foreach ($playlists as $playlist) {
         'via-category' => $prefs = ['import_via_category' => true],
         'user-state' => (function () use ($playlist, &$settings, &$prefs): void {
             $prefs = [...$prefs, 'ignored_file_types' => []];
-            $settings = ['auto_sort' => true, 'auto_sort_groups' => true, 'auto_sort_categories' => true];
+            $settings = ['auto_sort' => true, 'auto_sort_groups' => true, 'auto_sort_categories' => true, 'preserve_vod_metadata' => true];
             if ($playlist->xtream) {
                 $settings['xtream_config'] = [...$playlist->xtream_config, 'import_options' => ['live', 'vod', 'series']];
             }
@@ -120,6 +121,14 @@ foreach ($playlists as $playlist) {
             DB::table('groups')->where('playlist_id', $id)->where('type', 'live')->where('custom', false)->orderBy('id')->offset(2)->limit(1)->update(['deleted_at' => $now]);
             DB::table('channels')->where('playlist_id', $id)->whereRaw('id % 45 = 3')->update(['title_custom' => DB::raw("'Mine: ' || title")]);
             DB::table('channels')->where('playlist_id', $id)->whereRaw('id % 70 = 4')->update(['enabled' => DB::raw('not enabled')]);
+            // Stored movie details the import must keep (preserve_vod_metadata), and a stream
+            // profile on some groups that their new channels take
+            DB::table('channels')->where('playlist_id', $id)->where('is_vod', true)->whereRaw('id % 9 = 0')
+                ->update(['rating' => '9.9', 'rating_5based' => 4.95, 'source_added_at' => '2020-02-02 02:02:02']);
+            $profile = DB::table('stream_profiles')->insertGetId(['user_id' => $user, 'name' => "Parity Profile {$id}", 'created_at' => $now, 'updated_at' => $now]);
+            DB::table('groups')->where('playlist_id', $id)->where('custom', false)->whereRaw('id % 2 = 0')->update(['stream_profile_id' => $profile]);
+            // Provider channels the user deleted, which the next import brings back as new
+            DB::table('channels')->where('playlist_id', $id)->where('is_custom', false)->whereRaw('id % 80 = 7')->delete();
             // Series moved into a category of the user's, and a local series there
             $mine = DB::table('categories')->insertGetId(['name' => 'My Shows', 'name_internal' => 'My Shows', 'user_id' => $user, 'playlist_id' => $id,
                 'import_batch_no' => 'user', 'enabled' => true, 'sort_order' => 0, 'created_at' => $now, 'updated_at' => $now]);
