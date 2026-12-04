@@ -6,7 +6,6 @@ use App\Filament\Resources\EpgMaps\Pages\ListEpgMaps;
 use App\Filament\Resources\EpgMaps\Pages\ViewEpgMap;
 use App\Filament\Resources\EpgMaps\RelationManagers\CandidatesRelationManager;
 use App\Filament\Resources\EpgMaps\RelationManagers\MappedChannelsRelationManager;
-use App\Jobs\BuildEpgMapCandidatesJob;
 use App\Models\Channel;
 use App\Models\Epg;
 use App\Models\EpgChannel;
@@ -19,6 +18,7 @@ use Filament\Actions\Testing\TestAction;
 use Illuminate\Support\Facades\Event;
 use Laravel\Ai\Tools\Request;
 use Livewire\Livewire;
+use Tests\Support\PhpEpgMapCandidateBuilder;
 
 beforeEach(function () {
     $this->user = User::factory()->create();
@@ -317,7 +317,7 @@ it('shows candidate details and applies only an explicit valid confirmation', fu
     ]);
 
     // Build candidate rows first; the View page hosts the relation manager.
-    (new BuildEpgMapCandidatesJob($map->id))->handle();
+    PhpEpgMapCandidateBuilder::run($map);
     $row = $map->candidates()->first();
 
     Livewire::test(CandidatesRelationManager::class, [
@@ -355,7 +355,7 @@ it('rejects cross-source candidates and never replaces an existing explicit mapp
 
     // Build candidate rows — the cross-source channel must NEVER appear as a
     // candidate, since the build queries against the selected EPG only.
-    (new BuildEpgMapCandidatesJob($map->id))->handle();
+    PhpEpgMapCandidateBuilder::run($map);
     $rows = $map->candidates()->get();
     foreach ($rows as $row) {
         expect($row->epg_channel_id)->not->toBe($crossSource->id);
@@ -405,7 +405,7 @@ it('shows counts on the Mapped and Review Candidates tab badges', function () {
         'settings' => [],
     ]);
 
-    (new BuildEpgMapCandidatesJob($map->id))->handle();
+    PhpEpgMapCandidateBuilder::run($map);
 
     expect(MappedChannelsRelationManager::getBadge($map, ViewEpgMap::class))->toBe('1')
         ->and(CandidatesRelationManager::getBadge($map, ViewEpgMap::class))->toBe((string) $map->candidates()->count());

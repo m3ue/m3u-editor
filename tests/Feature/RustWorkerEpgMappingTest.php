@@ -1,16 +1,15 @@
 <?php
 
 /**
- * A queued EPG mapping hands its chunks (exact and similarity matching) and channel updates to
- * the Rust worker when it's enabled; the worker's EpgChannelsMapped callback queues the
- * mapping's completion, guarded like the chain, or fails the map.
+ * An EPG mapping hands its matching (exact and similarity) and channel updates to the Rust
+ * worker; the worker's EpgChannelsMapped callback queues the mapping's completion, guarded
+ * against a restart, or fails the map. The candidate build is handed over the same way.
  */
 
 use App\Enums\Status;
 use App\Jobs\BuildEpgMapCandidatesJob;
 use App\Jobs\MapEpgToChannelsComplete;
 use App\Jobs\MapPlaylistChannelsToEpg;
-use App\Jobs\MapPlaylistChannelsToEpgChunk;
 use App\Jobs\Middleware\SkipIfSyncReset;
 use App\Jobs\RustWorker\EpgChannelsMapped;
 use App\Jobs\RustWorker\EpgMapCandidatesBuilt;
@@ -39,10 +38,9 @@ beforeEach(function () {
     };
 });
 
-it('hands a queued mapping\'s chunks to the Rust worker', function () {
+it('hands a mapping\'s channels to the Rust worker', function () {
     $channels = Channel::factory()->count(3)->for($this->user)->for($this->playlist)->create(['is_vod' => false, 'epg_map_enabled' => true, 'epg_channel_id' => null]);
     $worker = Mockery::mock(RustWorker::class)->makePartial();
-    $worker->shouldReceive('isEnabled')->andReturnTrue();
     $worker->shouldReceive('push')->once()->withArgs(fn (string $job, array $data): bool => $job === 'epg.map-channels'
         && $data['options']['epg_id'] === $this->epg->id
         && $data['options']['channel_ids'] === $channels->modelKeys()
@@ -53,11 +51,8 @@ it('hands a queued mapping\'s chunks to the Rust worker', function () {
         ->andReturn('id');
     app()->instance(RustWorker::class, $worker);
 
-    $job = new MapPlaylistChannelsToEpg(epg: $this->epg->id, playlist: $this->playlist->id, settings: ['skip_missing' => true]);
-    $job->setJob(Mockery::mock(QueueJob::class));
-    $job->handle();
+    (new MapPlaylistChannelsToEpg(epg: $this->epg->id, playlist: $this->playlist->id, settings: ['skip_missing' => true]))->handle();
 
-    Bus::assertNotDispatched(MapPlaylistChannelsToEpgChunk::class);
     expect(EpgMap::sole()->processing)->toBeTrue();
 });
 
@@ -90,10 +85,9 @@ it('fails the map when the Rust run failed', function () {
         ->errors->toBe("Error processing \"{$map->name}\": preg_replace(): Compilation failed");
 });
 
-it('hands a queued candidate build to the Rust worker with the translated review reasons', function () {
+it('hands a candidate build to the Rust worker with the translated review reasons', function () {
     $map = EpgMap::factory()->create(['epg_id' => $this->epg->id, 'user_id' => $this->user->id, 'playlist_id' => $this->playlist->id, 'settings' => ['remove_quality_indicators' => true]]);
     $worker = Mockery::mock(RustWorker::class)->makePartial();
-    $worker->shouldReceive('isEnabled')->andReturnTrue();
     $worker->shouldReceive('push')->once()->withArgs(fn (string $job, array $data): bool => $job === 'epg.build-map-candidates'
         && $data['options']['map_id'] === $map->id
         && $data['options']['playlist_id'] === $this->playlist->id
@@ -103,9 +97,7 @@ it('hands a queued candidate build to the Rust worker with the translated review
         ->andReturn('id');
     app()->instance(RustWorker::class, $worker);
 
-    $build = new BuildEpgMapCandidatesJob($map->id);
-    $build->setJob(Mockery::mock(QueueJob::class));
-    $build->handle();
+    (new BuildEpgMapCandidatesJob($map->id))->handle();
 
     expect($map->refresh()->candidates_building)->toBeTrue();
 });

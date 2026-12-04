@@ -6955,18 +6955,6 @@ parameters:
 			path: app/Jobs/AutoSyncGroupsToCustomPlaylist.php
 
 		-
-			message: '#^Parameter \#1 \$epg of method App\\Services\\SimilaritySearchService\:\:loadEpgCandidates\(\) expects App\\Models\\Epg, Illuminate\\Database\\Eloquent\\Model\|null given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Jobs/BuildEpgMapCandidatesJob.php
-
-		-
-			message: '#^Parameter \$epg of method App\\Services\\SimilaritySearchService\:\:findEpgChannelCandidates\(\) expects App\\Models\\Epg\|null, Illuminate\\Database\\Eloquent\\Model\|null given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Jobs/BuildEpgMapCandidatesJob.php
-
-		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$id\.$#'
 			identifier: property.notFound
 			count: 6
@@ -7063,12 +7051,6 @@ parameters:
 			path: app/Jobs/GenerateDvrNfo.php
 
 		-
-			message: '#^Right side of && is always true\.$#'
-			identifier: booleanAnd.rightAlwaysTrue
-			count: 1
-			path: app/Jobs/MapEpgToChannelsComplete.php
-
-		-
 			message: '#^Using nullsafe property access "\?\-\>name" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
 			identifier: nullsafe.neverNull
 			count: 1
@@ -7079,36 +7061,6 @@ parameters:
 			identifier: method.notFound
 			count: 6
 			path: app/Jobs/MapPlaylistChannelsToEpg.php
-
-		-
-			message: '#^Access to an undefined property App\\Models\\EpgChannel\:\:\$channel_id_lower\.$#'
-			identifier: property.notFound
-			count: 2
-			path: app/Jobs/MapPlaylistChannelsToEpgChunk.php
-
-		-
-			message: '#^Access to an undefined property App\\Models\\EpgChannel\:\:\$display_name_lower\.$#'
-			identifier: property.notFound
-			count: 2
-			path: app/Jobs/MapPlaylistChannelsToEpgChunk.php
-
-		-
-			message: '#^Access to an undefined property App\\Models\\EpgChannel\:\:\$name_lower\.$#'
-			identifier: property.notFound
-			count: 2
-			path: app/Jobs/MapPlaylistChannelsToEpgChunk.php
-
-		-
-			message: '#^Method App\\Jobs\\MapPlaylistChannelsToEpgChunk\:\:exactMatchCandidates\(\) should return array\{channel_id\: Illuminate\\Database\\Eloquent\\Collection\<int, App\\Models\\EpgChannel\>, name\: Illuminate\\Database\\Eloquent\\Collection\<int, App\\Models\\EpgChannel\>, callsign\: Illuminate\\Database\\Eloquent\\Collection\<int, App\\Models\\EpgChannel\>\} but returns array\{channel_id\: Illuminate\\Database\\Eloquent\\Collection\<int, Illuminate\\Database\\Eloquent\\Model\>, name\: Illuminate\\Database\\Eloquent\\Collection\<int, Illuminate\\Database\\Eloquent\\Model\>, callsign\: Illuminate\\Database\\Eloquent\\Collection\<int, Illuminate\\Database\\Eloquent\\Model\>\}\.$#'
-			identifier: return.type
-			count: 1
-			path: app/Jobs/MapPlaylistChannelsToEpgChunk.php
-
-		-
-			message: '#^Property App\\Models\\Channel\:\:\$logo_type \(App\\Enums\\ChannelLogoType\) does not accept string\.$#'
-			identifier: assign.propertyType
-			count: 1
-			path: app/Jobs/MapPlaylistChannelsToEpgChunk.php
 
 		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$type\.$#'

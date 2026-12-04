@@ -13,7 +13,6 @@ use Exception;
 use Filament\Notifications\Notification;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
-use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Throwable;
@@ -29,9 +28,6 @@ class MapPlaylistChannelsToEpg implements ShouldQueue
 
     // Giving a timeout of 120 minutes to the Job to process the mapping
     public $timeout = 60 * 120;
-
-    // Channels handed to each MapPlaylistChannelsToEpgChunk job
-    public const CHUNK_SIZE = 50;
 
     // When the mapping was queued (microtime); null for jobs queued before this was tracked
     public ?float $queuedAt = null;
@@ -227,50 +223,10 @@ class MapPlaylistChannelsToEpg implements ShouldQueue
                 'progress' => $progress += 3, // start at 3%
             ]);
 
-            // Get the total channel count for processing
-            $channelCount = $channels->count();
-
-            // Create jobs array for batch processing
-            $jobs = [];
-
-            // Process channels in chunks
+            // The Rust worker maps the channels; App\Jobs\RustWorker\EpgChannelsMapped queues the
+            // completion
             $channelIds = $channels->pluck('id')->toArray();
-
-            // The Rust worker runs the chunks and their updates; App\Jobs\RustWorker\EpgChannelsMapped
-            // queues the completion
-            $rustWorker = app(RustWorker::class);
-            if ($rustWorker->canHandOff($this)) {
-                $rustWorker->mapEpgChannels($epg, $map, $channelIds, $settings, $batchNo, $channelCount, $start, $this->queuedAt ?? microtime(true));
-
-                return;
-            }
-            $chunks = array_chunk($channelIds, self::CHUNK_SIZE);
-
-            // Create a processing job for each chunk
-            foreach ($chunks as $chunk) {
-                $jobs[] = new MapPlaylistChannelsToEpgChunk(
-                    channelIds: $chunk,
-                    epgId: $epg->id,
-                    epgMapId: $map->id,
-                    settings: $settings,
-                    batchNo: $batchNo,
-                    totalChannels: $channelCount
-                );
-            }
-
-            // After all chunks are processed, we need to process the Job records they created
-            // Add a job that will gather and process those Job records
-            $jobs[] = new MapEpgToChannelsBatch($batchNo, $epg->id);
-
-            // Last job in the batch - completion
-            $jobs[] = new MapEpgToChannelsComplete($epg, 0, $channelCount, 0, $batchNo, $start);
-
-            // Dispatch the batch
-            Bus::chain($this->syncResetGuard($map->id)->guard($jobs))
-                ->onConnection('redis') // force to use redis connection
-                ->onQueue('import')
-                ->catch(fn (Throwable $e) => self::mappingFailed($epg, $map, $e))
-                ->dispatch();
+            app(RustWorker::class)->mapEpgChannels($epg, $map, $channelIds, $settings, $batchNo, count($channelIds), $start, $this->queuedAt ?? microtime(true));
         } catch (Exception $e) {
             // Log the exception
             logger()->error("Error processing \"{$map->name}\": {$e->getMessage()}");
@@ -298,7 +254,7 @@ class MapPlaylistChannelsToEpg implements ShouldQueue
     }
 
     /**
-     * Fail the map when a job of its chain (or the Rust worker's run) failed.
+     * Fail the map when the Rust worker's run failed.
      */
     public static function mappingFailed(Epg $epg, EpgMap $map, Throwable $e): void
     {

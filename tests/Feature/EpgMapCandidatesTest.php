@@ -12,8 +12,10 @@ use App\Models\EpgMapCandidate;
 use App\Models\Group;
 use App\Models\Playlist;
 use App\Models\User;
+use App\Services\RustWorker;
 use Filament\Actions\Testing\TestAction;
 use Livewire\Livewire;
+use Tests\Support\PhpEpgMapCandidateBuilder;
 
 beforeEach(function () {
     $this->user = User::factory()->create();
@@ -56,53 +58,6 @@ function candidatesMap(array $settings = []): EpgMap
     ]);
 }
 
-it('builds candidate rows for unresolved channels via the job', function () {
-    $match = candidatesEpgChannel([
-        'name' => 'ESPN News',
-        'display_name' => 'ESPN News',
-        'channel_id' => 'espnews.us',
-    ]);
-    candidatesEpgChannel([
-        'name' => 'Completely Different Guide Station',
-        'display_name' => 'Different Station',
-        'channel_id' => 'different.example',
-    ]);
-    $channel = candidatesChannel('ESPN News HD');
-    $unrelated = candidatesChannel('ZZQ Unrelated Provider Feed');
-    $map = candidatesMap(['remove_quality_indicators' => true]);
-
-    (new BuildEpgMapCandidatesJob($map->id))->handle();
-
-    $rows = $map->candidates()->orderBy('id')->get();
-
-    expect($rows)->toHaveCount(2)
-        ->and($rows->firstWhere('channel_id', $channel->id)->epg_channel_id)->toBe($match->id)
-        ->and($rows->firstWhere('channel_id', $channel->id)->status)->toBe(EpgMapCandidateStatus::Pending)
-        ->and($rows->firstWhere('channel_id', $channel->id)->automatic_match)->toBeTrue()
-        ->and($rows->firstWhere('channel_id', $unrelated->id)->epg_channel_id)->toBeNull()
-        ->and($rows->firstWhere('channel_id', $unrelated->id)->automatic_match)->toBeFalse()
-        // The flag must be cleared and the timestamp stamped after a clean run.
-        ->and($map->refresh()->candidates_building)->toBeFalse()
-        ->and($map->refresh()->candidates_built_at)->not->toBeNull();
-});
-
-it('uses the default quality indicators when the custom list is left empty, like the mapping job', function () {
-    candidatesEpgChannel([
-        'name' => 'Sports Central',
-        'display_name' => 'Sports Central',
-        'channel_id' => 'sports-central.us',
-    ]);
-    $channel = candidatesChannel('Sports Central HD');
-
-    // An empty TagsInput saves [], which the form documents as "use the
-    // built-in defaults" rather than "strip nothing"
-    $map = candidatesMap(['remove_quality_indicators' => true, 'quality_indicators' => []]);
-
-    (new BuildEpgMapCandidatesJob($map->id))->handle();
-
-    expect($map->candidates()->where('channel_id', $channel->id)->value('normalized_name'))->toBe('sports central');
-});
-
 it('clears candidates_building on the early-return path when the map is no longer reviewable', function () {
     $map = candidatesMap(['remove_quality_indicators' => true]);
     $map->update(['candidates_building' => true]);
@@ -114,7 +69,8 @@ it('clears candidates_building on the early-return path when the map is no longe
 
     (new BuildEpgMapCandidatesJob($map->id))->handle();
 
-    expect($map->refresh()->candidates_building)->toBeFalse();
+    expect($map->refresh()->candidates_building)->toBeFalse()
+        ->and(app(RustWorker::class)->pushed)->toBe([]);
 });
 
 it('exposes status tabs ordered starting with pending plus all at the end', function () {
@@ -126,7 +82,7 @@ it('exposes status tabs ordered starting with pending plus all at the end', func
     ]);
     $channel = candidatesChannel('ESPN News HD');
     $map = candidatesMap(['remove_quality_indicators' => true]);
-    (new BuildEpgMapCandidatesJob($map->id))->handle();
+    PhpEpgMapCandidateBuilder::run($map);
 
     $component = Livewire::test(CandidatesRelationManager::class, [
         'ownerRecord' => $map,
@@ -157,7 +113,7 @@ it('filters table rows by the active status tab', function () {
     $channelA = candidatesChannel('ESPN News HD');
     $channelB = candidatesChannel('Fox Soccer Channel Premier HD');
     $map = candidatesMap(['remove_quality_indicators' => true]);
-    (new BuildEpgMapCandidatesJob($map->id))->handle();
+    PhpEpgMapCandidateBuilder::run($map);
 
     $rows = $map->candidates()->orderBy('id')->get();
     $rows->first()->update(['status' => EpgMapCandidateStatus::Applied, 'applied_at' => now()]);
@@ -190,111 +146,6 @@ it('filters table rows by the active status tab', function () {
     ])
         ->loadTable()
         ->assertCanSeeTableRecords($rows->all());
-});
-
-it('replaces stale rows when the build job runs again', function () {
-    $match = candidatesEpgChannel([
-        'name' => 'ESPN News',
-        'display_name' => 'ESPN News',
-        'channel_id' => 'espnews.us',
-    ]);
-    $channel = candidatesChannel('ESPN News HD');
-    $map = candidatesMap(['remove_quality_indicators' => true]);
-
-    (new BuildEpgMapCandidatesJob($map->id))->handle();
-    $map->candidates()->first()->update(['status' => EpgMapCandidateStatus::Applied, 'applied_at' => now()]);
-    expect($map->candidates()->count())->toBe(1)
-        ->and($map->candidates()->first()->status)->toBe(EpgMapCandidateStatus::Applied);
-
-    (new BuildEpgMapCandidatesJob($map->id))->handle();
-
-    expect($map->candidates()->count())->toBe(1)
-        ->and($map->candidates()->first()->status)->toBe(EpgMapCandidateStatus::Pending);
-});
-
-it('clears candidate rows when no unresolved channels remain', function () {
-    $match = candidatesEpgChannel([
-        'name' => 'ESPN News',
-        'display_name' => 'ESPN News',
-        'channel_id' => 'espnews.us',
-    ]);
-    $channel = candidatesChannel('ESPN News HD');
-    $map = candidatesMap(['remove_quality_indicators' => true]);
-
-    (new BuildEpgMapCandidatesJob($map->id))->handle();
-    expect($map->candidates()->get())->toHaveCount(1);
-
-    // Resolve the channel — re-running the job should clear the table.
-    $channel->update(['epg_channel_id' => $match->id]);
-    (new BuildEpgMapCandidatesJob($map->id))->handle();
-
-    expect($map->candidates()->get())->toHaveCount(0);
-});
-
-it('only builds candidates for channels in the mapped group', function () {
-    $otherGroup = Group::factory()->for($this->playlist)->for($this->user)->create();
-
-    $match = candidatesEpgChannel([
-        'name' => 'ESPN News',
-        'display_name' => 'ESPN News',
-        'channel_id' => 'espnews.us',
-    ]);
-    $inGroup = candidatesChannel('ESPN News HD');
-    $outOfGroup = Channel::factory()
-        ->for($this->playlist)
-        ->for($this->user)
-        ->for($otherGroup)
-        ->create([
-            'name' => 'ESPN News HD Elsewhere',
-            'title' => 'ESPN News HD Elsewhere',
-            'stream_id' => 'espn-news-hd-elsewhere',
-            'epg_map_enabled' => true,
-            'is_vod' => false,
-        ]);
-    $map = candidatesMap(['remove_quality_indicators' => true]);
-    $map->update(['group_ids' => [$this->group->id]]);
-
-    (new BuildEpgMapCandidatesJob($map->id))->handle();
-
-    $rows = $map->candidates()->get();
-
-    expect($rows)->toHaveCount(1)
-        ->and($rows->first()->channel_id)->toBe($inGroup->id);
-});
-
-it('only builds candidates for explicitly listed channels when set on the map', function () {
-    $match = candidatesEpgChannel([
-        'name' => 'ESPN News',
-        'display_name' => 'ESPN News',
-        'channel_id' => 'espnews.us',
-    ]);
-    $selected = candidatesChannel('ESPN News HD');
-    $unselected = candidatesChannel('ESPN News HD Two');
-    $map = candidatesMap(['remove_quality_indicators' => true]);
-    $map->update(['channels' => [$selected->id]]);
-
-    (new BuildEpgMapCandidatesJob($map->id))->handle();
-
-    $rows = $map->candidates()->get();
-
-    expect($rows)->toHaveCount(1)
-        ->and($rows->first()->channel_id)->toBe($selected->id);
-});
-
-it('skips candidate rows owned by another user', function () {
-    $otherUser = User::factory()->create();
-    $otherEpg = Epg::withoutEvents(fn () => Epg::factory()->for($otherUser)->create());
-    $map = EpgMap::factory()->create([
-        'user_id' => $otherUser->id,
-        'epg_id' => $otherEpg->id,
-        'playlist_id' => Playlist::factory()->for($otherUser)->create()->id,
-        'status' => 'completed',
-        'settings' => [],
-    ]);
-
-    (new BuildEpgMapCandidatesJob($map->id))->handle();
-
-    expect($map->candidates()->get())->toHaveCount(0);
 });
 
 it('prunes applied and skipped rows older than 30 days and any rows older than 90 days', function () {
@@ -336,7 +187,7 @@ it('renders the candidates relation manager with a paginated list', function () 
     ]);
     $channel = candidatesChannel('ESPN News HD');
     $map = candidatesMap(['remove_quality_indicators' => true]);
-    (new BuildEpgMapCandidatesJob($map->id))->handle();
+    PhpEpgMapCandidateBuilder::run($map);
 
     Livewire::test(CandidatesRelationManager::class, [
         'ownerRecord' => $map,
@@ -365,7 +216,7 @@ it('applies the top candidate for a row via the apply action', function () {
     $channelA = candidatesChannel('ESPN News HD');
     $channelB = candidatesChannel('Fox Soccer Channel Premier HD');
     $map = candidatesMap(['remove_quality_indicators' => true]);
-    (new BuildEpgMapCandidatesJob($map->id))->handle();
+    PhpEpgMapCandidateBuilder::run($map);
 
     $rows = $map->candidates()->orderBy('id')->get();
 
@@ -415,7 +266,7 @@ it('applies a candidate offered from a merged epg source by saving its channel m
         'settings' => ['remove_quality_indicators' => true],
     ]);
 
-    (new BuildEpgMapCandidatesJob($map->id))->handle();
+    PhpEpgMapCandidateBuilder::run($map);
 
     $row = $map->candidates()->orderBy('id')->first();
     expect($row->epg_channel_id)->toBe($match->id);

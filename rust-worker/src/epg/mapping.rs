@@ -1090,7 +1090,7 @@ impl Matcher {
         })
     }
 
-    /// `findMatchingEpgChannel()` against a prefetched pool: the automatic match's id.
+    /// `findEpgChannelCandidates()`'s automatic match against a prefetched pool: its id.
     fn find_match(&mut self, epg: &EpgSource, pool: &CandidatePool, title: &str, name: &str) -> Option<i64> {
         self.review(epg, pool, title, name, &Reasons::default()).automatic_match
     }
@@ -1607,6 +1607,10 @@ mod tests {
         assert_eq!(matcher.normalize(Some("0")), "");
         let mut without_quality = Matcher::new(&serde_json::json!({"remove_quality_indicators": true})).unwrap();
         assert_eq!(without_quality.normalize(Some("UK: Sky Sports 1 FHD")), "sky sports 1");
+        // An empty custom list (what an emptied tags input saves) means the defaults
+        let mut empty_list =
+            Matcher::new(&serde_json::json!({"remove_quality_indicators": true, "quality_indicators": []})).unwrap();
+        assert_eq!(empty_list.normalize(Some("Sports Central HD")), "sports central");
     }
 
     #[test]

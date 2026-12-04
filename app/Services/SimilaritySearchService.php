@@ -131,7 +131,7 @@ class SimilaritySearchService
 
     /**
      * Instance-lifetime cache for trigramAvailable() - null means "not yet
-     * checked." Callers (EpgChannelMatcherTool, BuildEpgMapCandidatesJob,
+     * checked." Callers (EpgChannelMatcherTool, the EPG map review,
      * etc.) resolve one instance and reuse it across a whole batch of
      * channels, so this avoids a pg_extension lookup per search term without
      * risking a stale answer surviving across separate requests/jobs.
@@ -228,39 +228,6 @@ class SimilaritySearchService
         $sanitized = preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/u', '', $sanitized);
 
         return $sanitized;
-    }
-
-    /**
-     * Find the best matching EPG channel for a given channel.
-     *
-     * @param  array<int, string>|null  $customQualityIndicators  Override the default quality indicators list
-     */
-    public function findMatchingEpgChannel(
-        Channel $channel,
-        ?Epg $epg = null,
-        bool $removeQualityIndicators = false,
-        int $similarityThreshold = 70,
-        int $fuzzyMaxDistance = 25,
-        int $exactMatchDistance = 8,
-        ?array $customQualityIndicators = null,
-        ?string $cleanedTitle = null,
-        ?string $cleanedName = null,
-        ?Collection $prefetchedCandidates = null,
-        bool $trigramMatchingEnabled = false,
-    ): ?EpgChannel {
-        return $this->findEpgChannelCandidates(
-            channel: $channel,
-            epg: $epg,
-            removeQualityIndicators: $removeQualityIndicators,
-            similarityThreshold: $similarityThreshold,
-            fuzzyMaxDistance: $fuzzyMaxDistance,
-            exactMatchDistance: $exactMatchDistance,
-            customQualityIndicators: $customQualityIndicators,
-            cleanedTitle: $cleanedTitle,
-            cleanedName: $cleanedName,
-            prefetchedCandidates: $prefetchedCandidates,
-            trigramMatchingEnabled: $trigramMatchingEnabled,
-        )['automatic_match'];
     }
 
     /**

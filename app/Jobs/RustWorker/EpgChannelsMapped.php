@@ -13,8 +13,8 @@ use Illuminate\Contracts\Queue\Job;
 
 /**
  * Pushed onto the `import` queue by the Rust worker once it mapped an EPG map's channels
- * (`epg.map-channels`): queues MapEpgToChannelsComplete, guarded like the rest of the mapping
- * chain. When the run failed, fails the map as the chain's `catch()` does.
+ * (`epg.map-channels`): queues MapEpgToChannelsComplete, skipped if the map is restarted
+ * meanwhile. When the run failed, fails the map.
  */
 class EpgChannelsMapped
 {

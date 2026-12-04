@@ -5,7 +5,6 @@ namespace App\Jobs;
 use App\Enums\Status;
 use App\Models\Epg;
 use App\Models\EpgMap;
-use App\Models\Job;
 use App\Services\EpgCacheService;
 use Carbon\Carbon;
 use Filament\Notifications\Notification;
@@ -41,23 +40,6 @@ class MapEpgToChannelsComplete implements ShouldQueue
         $completedIn = $this->start->diffInSeconds(now());
         $completedInRounded = round($completedIn, 2);
 
-        // Calculate the actual mapped count from Job records before deletion
-        $actualMappedCount = 0;
-        if ($this->mappedCount === 0) {
-            // Count was not provided, calculate from Job records
-            $jobs = Job::where('batch_no', $this->batchNo)->get();
-            foreach ($jobs as $job) {
-                if (isset($job->payload) && is_array($job->payload)) {
-                    $actualMappedCount += count($job->payload);
-                }
-            }
-        } else {
-            $actualMappedCount = $this->mappedCount;
-        }
-
-        // Clear out the jobs
-        Job::where('batch_no', $this->batchNo)->delete();
-
         // Get the map
         $map = EpgMap::where('uuid', $this->batchNo)->first();
 
@@ -68,7 +50,7 @@ class MapEpgToChannelsComplete implements ShouldQueue
                 'errors' => null,
                 'sync_time' => $completedIn,
                 'channel_count' => $this->channelCount,
-                'mapped_count' => $actualMappedCount,
+                'mapped_count' => $this->mappedCount,
                 'progress' => 100,
                 'processing' => false,
             ]);
@@ -83,7 +65,7 @@ class MapEpgToChannelsComplete implements ShouldQueue
         // Notify the user
         $mapName = $map?->name ?? "EPG \"{$epg->name}\"";
         $title = 'Completed processing EPG channel mapping';
-        $body = "\"{$mapName}\" completed. Mapped {$actualMappedCount} of {$this->channelCount} channels. Mapping took {$completedInRounded} seconds.";
+        $body = "\"{$mapName}\" completed. Mapped {$this->mappedCount} of {$this->channelCount} channels. Mapping took {$completedInRounded} seconds.";
         Notification::make()
             ->success()
             ->title($title)->body($body)

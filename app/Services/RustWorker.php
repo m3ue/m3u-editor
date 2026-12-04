@@ -289,9 +289,9 @@ class RustWorker
     }
 
     /**
-     * Queue the Rust run of an EPG map's chunks (exact and similarity matching) and channel
-     * updates, in place of MapPlaylistChannelsToEpg's chain. App\Jobs\RustWorker\EpgChannelsMapped
-     * queues MapEpgToChannelsComplete.
+     * Queue the Rust run of an EPG map (exact and similarity matching, then the channel
+     * updates) for MapPlaylistChannelsToEpg. App\Jobs\RustWorker\EpgChannelsMapped queues
+     * MapEpgToChannelsComplete.
      *
      * @param  array<int>  $channelIds
      * @param  array<string, mixed>  $settings
@@ -321,8 +321,8 @@ class RustWorker
     }
 
     /**
-     * Queue the Rust build of an EPG map's review candidates, in place of
-     * BuildEpgMapCandidatesJob's build. App\Jobs\RustWorker\EpgMapCandidatesBuilt finishes it.
+     * Queue the Rust build of an EPG map's review candidates for BuildEpgMapCandidatesJob.
+     * App\Jobs\RustWorker\EpgMapCandidatesBuilt finishes it.
      * The review reasons go translated (in this locale), with their `:field` left in.
      */
     public function buildEpgMapCandidates(EpgMap $map): string
