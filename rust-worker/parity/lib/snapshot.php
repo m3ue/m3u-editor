@@ -10,7 +10,8 @@
  *   series-metadata  fetched series, their seasons and episodes (JSON hashed)
  *   find-replace     the columns Find & Replace edits: channels, series, groups, categories, EPG channels
  *   scrubber         live channels' scrub state, the scrubbers, their logs and dead channels
- *   epg-mapping      the mapped channels' EPG channel and logo type, and the EPG maps
+ *   epg-mapping      the mappable channels' EPG channel and logo type (with custom playlists'
+ *                    own channels and mappable movies), and the EPG maps
  *   epg-candidates   EPG maps' review candidates (alternatives JSON as stored)
  *   xtream-account   the playlist's xtream_status, its profiles' provider info and its series
  *   unmerge          failover links and the enabled flags of the playlist's channels and episodes
@@ -222,7 +223,13 @@ if ($kind === 'import') {
         echo "dead\t", $json($row), "\n";
     }
 } elseif ($kind === 'epg-mapping') {
-    foreach (DB::table('channels')->where('playlist_id', $id)->where('is_vod', false)->where('epg_map_enabled', true)->orderBy('id')->get(['id', 'epg_channel_id', 'logo_type']) as $row) {
+    // The playlist's mappable channels, custom playlists' own channels and mappable movies
+    $channels = DB::table('channels')
+        ->where(fn ($query) => $query->where(fn ($query) => $query->where('playlist_id', $id)->where('is_vod', false))
+            ->orWhere(fn ($query) => $query->whereNull('playlist_id')->whereNotNull('custom_playlist_id'))
+            ->orWhere('is_vod', true))
+        ->where('epg_map_enabled', true);
+    foreach ($channels->orderBy('id')->get(['id', 'epg_channel_id', 'logo_type']) as $row) {
         echo "channel\t", $json($row), "\n";
     }
     foreach (DB::table('epg_maps')->orderBy('id')->get(['id', 'epg_id', 'status', 'progress', 'processing', 'channel_count', 'mapped_count', 'total_channel_count', 'current_mapped_count', 'errors']) as $row) {

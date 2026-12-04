@@ -18,7 +18,8 @@
  *
  * Variants: default (one EPG, default settings), tuned (quality indicators removed, name
  * matches first, EPG icons, prefix cleanup, looser thresholds), merged (a merged EPG with a
- * preferred region, regex cleanup, trigram matching, overriding existing mappings).
+ * preferred region, regex cleanup, trigram matching, overriding existing mappings), selected
+ * (hand-picked channels: some of the playlist's, a movie, and a custom playlist's own channels).
  */
 
 use App\Jobs\BuildEpgMapCandidatesJob;
@@ -29,6 +30,7 @@ use App\Jobs\MapPlaylistChannelsToEpg;
 use App\Jobs\MapPlaylistChannelsToEpgChunk;
 use App\Jobs\RustWorker\EpgChannelsMapped;
 use App\Jobs\RustWorker\EpgMapCandidatesBuilt;
+use App\Models\CustomPlaylist;
 use App\Models\Playlist;
 use App\Services\RustWorker;
 use Illuminate\Contracts\Queue\Job;
@@ -76,6 +78,25 @@ if ($mode === 'setup') {
         }
         DB::table('channels')->where('id', $channelId)->update($updates);
     }
+
+    // For the selected variant: a custom playlist's own channels (no playlist or source id),
+    // matched by stream id, by name and not at all, and a movie sharing a live channel's
+    // source id (mapping the live channel must leave the movie alone)
+    $custom = CustomPlaylist::withoutEvents(fn () => CustomPlaylist::create(['name' => 'Parity EPG Custom', 'uuid' => '00000000-0000-4000-8000-000000000401', 'user_id' => $playlist->user_id]));
+    $now = now();
+    foreach ([['cnn.us', 'My CNN'], [null, 'Fox News'], [null, 'Nothing Like It'], ['espn2.us', '']] as $index => [$streamId, $name]) {
+        DB::table('channels')->insert([
+            'title' => $name, 'name' => $name, 'url' => "http://mine.test/{$index}.ts", 'stream_id' => $streamId,
+            'is_custom' => true, 'is_vod' => false, 'enabled' => true, 'epg_map_enabled' => true, 'logo_type' => 'channel',
+            'user_id' => $playlist->user_id, 'custom_playlist_id' => $custom->id, 'created_at' => $now, 'updated_at' => $now,
+        ]);
+    }
+    $live = DB::table('channels')->whereIn('id', $ids->take(1200))->where('title_custom', 'like', '%Fox News%')->orderBy('id')->first();
+    DB::table('channels')->insert([
+        'title' => 'Fox News Movie', 'name' => 'Fox News Movie', 'url' => 'http://mine.test/movie.mkv', 'source_id' => $live->source_id,
+        'is_vod' => true, 'enabled' => true, 'epg_map_enabled' => true, 'logo_type' => 'channel',
+        'user_id' => $playlist->user_id, 'playlist_id' => $id, 'created_at' => $now, 'updated_at' => $now,
+    ]);
 
     // Two EPG sources and a merged EPG over them (the second source first)
     $epgIds = [];
@@ -140,8 +161,17 @@ if ($mode === 'setup') {
     return;
 }
 
-/** @return array{epg: int, settings: array<string, mixed>, force: bool} */
-$variant = function (string $name): array {
+/** @return list<int> 40 of the playlist's mapped channels, the movie, and the custom playlist's own channels */
+$selected = function (): array {
+    $movie = DB::table('channels')->where('name', 'Fox News Movie')->first();
+    $live = DB::table('channels')->where('playlist_id', $movie->playlist_id)->where('is_vod', false)->where('epg_map_enabled', true)->orderBy('id')->limit(40)->pluck('id');
+    $custom = DB::table('channels')->whereNotNull('custom_playlist_id')->whereNull('playlist_id')->orderBy('id')->pluck('id');
+
+    return $live->push($movie->id)->merge($custom)->map(fn ($id): int => (int) $id)->sort()->values()->all();
+};
+
+/** @return array{epg: int, settings: array<string, mixed>, force: bool, channels?: list<int>} */
+$variant = function (string $name) use ($selected): array {
     $epgs = DB::table('epgs')->orderBy('id')->pluck('id', 'name');
 
     return match ($name) {
@@ -162,13 +192,14 @@ $variant = function (string $name): array {
             'trigram_matching_enabled' => true,
             'skip_missing' => false,
         ]],
+        'selected' => ['epg' => $epgs['Parity EPG A'], 'force' => true, 'settings' => [], 'channels' => $selected()],
     };
 };
 
 $job = function (int $playlistId, string $name) use ($variant): MapPlaylistChannelsToEpg {
     $config = $variant($name);
 
-    return new MapPlaylistChannelsToEpg(epg: $config['epg'], playlist: $playlistId, force: $config['force'], settings: $config['settings']);
+    return new MapPlaylistChannelsToEpg(epg: $config['epg'], playlist: $playlistId, channels: $config['channels'] ?? null, force: $config['force'], settings: $config['settings']);
 };
 
 if ($mode === 'php') {

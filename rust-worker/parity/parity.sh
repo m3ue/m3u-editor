@@ -123,15 +123,11 @@ make_base() {
     IMPORTED=
 }
 
+# The imported playlist, from its golden database in every mode: the PHP import that recorded
+# it is gone (import.php only runs on an editor checkout from before the cut)
 imported_db() {
     if [ -z "$IMPORTED" ]; then
-        if [ "$MODE" = check ]; then
-            golden_db restore "${PREFIX}_imported" imported
-        else
-            copy_db "${PREFIX}_base" "${PREFIX}_imported"
-            php_on "${PREFIX}_imported" import.php "$XTREAM" | tail -1
-            [ "$MODE" = record ] && golden_db save "${PREFIX}_imported" imported
-        fi
+        golden_db restore "${PREFIX}_imported" imported
         IMPORTED=1
     fi
 }
@@ -321,10 +317,10 @@ suite_scrubber() {
 
 # An EPG map run: exact channel id, name and callsign lookups, then the similarity search
 suite_epg_mapping() {
-    echo "### epg-mapping: EPG map runs (exact lookups, callsigns, similarity search, merged EPGs, trigram) and review candidates"
+    echo "### epg-mapping: EPG map runs (exact lookups, callsigns, similarity search, merged EPGs, trigram, hand-picked and custom channels) and review candidates"
     imported_db
     local variant
-    for variant in default tuned merged; do
+    for variant in default tuned merged selected; do
         echo "== $variant"
         copy_db "${PREFIX}_imported" "${PREFIX}_php"
         php_setup "epg-mapping-$variant" epg_mapping.php setup "$XTREAM"
