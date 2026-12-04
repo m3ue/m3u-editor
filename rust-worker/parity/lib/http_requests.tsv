@@ -74,3 +74,6 @@ hdhr-lineup-unauthorized	/00000000-0000-4000-9000-000000000009/hdhr/lineup.json
 hdhr-lineup-status	/00000000-0000-4000-9000-000000000001/hdhr/lineup_status.json
 hdhr-lineup-status-auth	/00000000-0000-4000-9000-000000000001/hdhr/user/pass/lineup_status.json
 hdhr-lineup-status-unknown	/no-such-playlist/hdhr/lineup_status.json
+m3u-forwarded-proxy	/00000000-0000-4000-9000-000000000004/playlist.m3u	Host: 10.0.0.5:36400	X-Forwarded-Host: tv.example.com	X-Forwarded-Proto: https	X-Forwarded-Prefix: /m3u/
+lineup-forwarded-port	/00000000-0000-4000-9000-000000000004/hdhr/lineup.json	X-Forwarded-Host: tv.example.com:9000	X-Forwarded-Port: 8443
+m3u-forwarded-list	/00000000-0000-4000-9000-000000000002/playlist.m3u	X-Forwarded-Host: a.example.com, b.example.com	X-Forwarded-Port: 443

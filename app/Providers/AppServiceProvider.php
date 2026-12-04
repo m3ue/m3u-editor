@@ -271,6 +271,8 @@ class AppServiceProvider extends ServiceProvider
      */
     private function configureDynamicHttpsDetection(): void
     {
+        $this->trustForwardedHostHeaders();
+
         // Detect HTTPS from reverse proxy headers
         $isHttps = $this->detectHttpsFromHeaders();
 
@@ -287,6 +289,27 @@ class AppServiceProvider extends ServiceProvider
             // Ensure HTTPS server variable is off
             request()->server->set('HTTPS', 'off');
         }
+    }
+
+    /**
+     * Build generated URLs from a reverse proxy's X-Forwarded-Host, -Port and -Prefix headers.
+     *
+     * The `trustProxies` middleware can't do this: the URL generator caches its root while the
+     * app boots, before any middleware runs. The client IP headers (X-Forwarded-For) stay
+     * untrusted, so a client can't spoof its address past the rate limits, and the scheme
+     * comes from detectHttpsFromHeaders().
+     */
+    private function trustForwardedHostHeaders(): void
+    {
+        $remoteAddress = request()->server->get('REMOTE_ADDR');
+        if (! is_string($remoteAddress) || $remoteAddress === '') {
+            return;
+        }
+
+        Request::setTrustedProxies(
+            [$remoteAddress],
+            Request::HEADER_X_FORWARDED_HOST | Request::HEADER_X_FORWARDED_PORT | Request::HEADER_X_FORWARDED_PREFIX,
+        );
     }
 
     /**

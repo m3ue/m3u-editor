@@ -1,15 +1,15 @@
 //! The root URL the editor's `url('')` gives for a request.
 //!
-//! The editor trusts every proxy (`trustProxies(at: ['*'])`), but its URL generator caches the
-//! root on first use, and that use comes while the app boots, before the `TrustProxies`
-//! middleware runs. So the editor's URLs keep the request's own `Host` and ignore
-//! `X-Forwarded-Host`, `-Port` and `-Prefix`. The scheme comes from `AppServiceProvider`'s own
+//! The editor trusts a reverse proxy's `X-Forwarded-Host`, `-Port` and `-Prefix` from any
+//! client (`AppServiceProvider::trustForwardedHostHeaders()`), each by its first
+//! comma-separated value, as Symfony's `Request` reads them. The scheme comes from its own
 //! header checks (`detectHttpsFromHeaders()`), which also set the `HTTPS` server variable that
 //! decides the default port.
 
 use laravel::http::Request;
 
-/// `url('')` for the request: scheme, host, and port unless it's the scheme's default.
+/// `url('')` for the request: scheme, host, port unless it's the scheme's default, and any
+/// forwarded prefix.
 pub(crate) fn root_url(request: &Request) -> String {
     let authority = request.uri().authority().map(|authority| authority.as_str().to_owned());
     root(|name| request.header(name), authority.as_deref())
@@ -23,9 +23,14 @@ fn root<'a>(header: impl Fn(&str) -> Option<&'a str>, authority: Option<&str>) -
         .filter(|host| !host.is_empty())
         .or(authority)
         .unwrap_or_default();
+    let forwarded_host = forwarded(&header, "x-forwarded-host");
 
-    let host = host(host_header);
-    let port = port(host_header, https);
+    // `getHost()` and `getPort()`: the forwarded port wins over the forwarded host's own
+    let host = host(forwarded_host.unwrap_or(host_header));
+    let port = match forwarded(&header, "x-forwarded-port") {
+        Some(port) => self::port(&format!("0.0.0.0:{port}"), https),
+        None => self::port(forwarded_host.unwrap_or(host_header), https),
+    };
     let http_host = if (!https && port == "80") || (https && port == "443") {
         host
     } else {
@@ -33,7 +38,18 @@ fn root<'a>(header: impl Fn(&str) -> Option<&'a str>, authority: Option<&str>) -
     };
 
     let scheme = if https { "https" } else { "http" };
-    format!("{scheme}://{http_host}")
+    let prefix = forwarded(&header, "x-forwarded-prefix").unwrap_or_default();
+    format!("{scheme}://{http_host}{}", prefix.trim_end_matches('/'))
+        .trim_end_matches('/')
+        .to_owned()
+}
+
+/// A trusted forwarded header's first value (Symfony's `getTrustedValues()[0]`).
+fn forwarded<'a>(header: &impl Fn(&str) -> Option<&'a str>, name: &str) -> Option<&'a str> {
+    header(name)
+        .and_then(|value| value.split(',').next())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
 }
 
 /// `AppServiceProvider::detectHttpsFromHeaders()`.
@@ -119,7 +135,7 @@ mod tests {
             ),
             (
                 &[("Host", "10.0.0.5:36400"), ("X-Forwarded-Host", "tv.example.com")],
-                "http://10.0.0.5:36400",
+                "http://tv.example.com",
             ),
             (
                 &[
@@ -127,7 +143,7 @@ mod tests {
                     ("X-Forwarded-Host", "tv.example.com"),
                     ("X-Forwarded-Proto", "https"),
                 ],
-                "https://10.0.0.5:36400",
+                "https://tv.example.com",
             ),
             (
                 &[
@@ -135,7 +151,7 @@ mod tests {
                     ("X-Forwarded-Host", "tv.example.com:8443"),
                     ("X-Forwarded-Proto", "https"),
                 ],
-                "https://10.0.0.5:36400",
+                "https://tv.example.com:8443",
             ),
             (
                 &[
@@ -143,11 +159,67 @@ mod tests {
                     ("X-Forwarded-Host", "tv.example.com"),
                     ("X-Forwarded-Port", "8080"),
                 ],
-                "http://10.0.0.5:36400",
+                "http://tv.example.com:8080",
+            ),
+            (
+                &[
+                    ("Host", "10.0.0.5:36400"),
+                    ("X-Forwarded-Host", "tv.example.com:9000"),
+                    ("X-Forwarded-Port", "8080"),
+                ],
+                "http://tv.example.com:8080",
+            ),
+            (
+                &[("Host", "editor.test:36400"), ("X-Forwarded-Port", "443")],
+                "https://editor.test",
+            ),
+            (
+                &[("Host", "editor.test:36400"), ("X-Forwarded-Port", "8080")],
+                "http://editor.test:8080",
             ),
             (
                 &[("Host", "editor.test"), ("X-Forwarded-Port", "443")],
                 "https://editor.test",
+            ),
+            (
+                &[("Host", "editor.test"), ("X-Forwarded-Port", "abc")],
+                "http://editor.test:0",
+            ),
+            (
+                &[("Host", "editor.test"), ("X-Forwarded-Port", "0")],
+                "http://editor.test",
+            ),
+            (
+                &[("Host", "editor.test"), ("X-Forwarded-Port", "8080abc")],
+                "http://editor.test:8080",
+            ),
+            (
+                &[
+                    ("Host", "editor.test"),
+                    ("X-Forwarded-Proto", "https"),
+                    ("X-Forwarded-Port", "80"),
+                ],
+                "https://editor.test:80",
+            ),
+            (
+                &[
+                    ("Host", "editor.test:443"),
+                    ("X-Forwarded-Proto", "https"),
+                    ("X-Forwarded-Host", "tv.example.com:443"),
+                ],
+                "https://tv.example.com",
+            ),
+            (
+                &[("Host", "editor.test"), ("X-Forwarded-Host", "TV.Example.COM")],
+                "http://tv.example.com",
+            ),
+            (
+                &[("Host", "editor.test"), ("X-Forwarded-Host", "[::1]:9000")],
+                "http://[::1]:9000",
+            ),
+            (
+                &[("Host", "editor.test"), ("X-Forwarded-For", "9.9.9.9")],
+                "http://editor.test",
             ),
             (
                 &[("Host", "editor.test:36400"), ("X-Forwarded-Ssl", "on")],
@@ -166,16 +238,29 @@ mod tests {
                 &[("Host", "editor.test"), ("X-Forwarded-Proto", "https, http")],
                 "http://editor.test",
             ),
+            // The first of several forwarded values
             (
                 &[
                     ("Host", "editor.test"),
                     ("X-Forwarded-Host", "a.example.com, b.example.com"),
                 ],
-                "http://editor.test",
+                "http://a.example.com",
+            ),
+            (
+                &[("Host", "editor.test:36400"), ("X-Forwarded-Prefix", "/a, /b")],
+                "http://editor.test:36400/a",
             ),
             (
                 &[("Host", "editor.test:36400"), ("X-Forwarded-Prefix", "/m3u/")],
-                "http://editor.test:36400",
+                "http://editor.test:36400/m3u",
+            ),
+            (
+                &[("Host", "editor.test"), ("X-Forwarded-Prefix", "/")],
+                "http://editor.test",
+            ),
+            (
+                &[("Host", "editor.test:36400"), ("X-Forwarded-Prefix", "m3u")],
+                "http://editor.test:36400m3u",
             ),
             (&[("Host", "[::1]:36400")], "http://[::1]:36400"),
         ];
