@@ -20,19 +20,14 @@ use App\Filament\Resources\Channels\Pages\ListChannels;
 use App\Filament\Resources\CustomPlaylists\Pages\EditCustomPlaylist;
 use App\Filament\Resources\CustomPlaylists\RelationManagers\ChannelsRelationManager;
 use App\Http\Controllers\PlaylistGenerateController;
-use App\Jobs\ProcessM3uImport;
-use App\Jobs\ProcessM3uImportChunk;
 use App\Models\Channel;
 use App\Models\CustomPlaylist;
 use App\Models\Group;
-use App\Models\Job;
 use App\Models\Playlist;
 use App\Models\User;
 use App\Support\ChannelNumber;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
@@ -232,123 +227,6 @@ it('clears the pivot minor when custom playlist channels are recounted', functio
 // ---------------------------------------------------------------------------
 // Import
 // ---------------------------------------------------------------------------
-
-it('imports tvg-chno sub-channels instead of truncating them', function () {
-    $tempJobsDb = sys_get_temp_dir().'/jobs_test_'.uniqid('', true).'.sqlite';
-    touch($tempJobsDb);
-    config(['database.connections.jobs.database' => $tempJobsDb]);
-    DB::purge('jobs');
-    (require database_path('migrations/2025_02_13_215803_create_jobs_table.php'))->up();
-
-    $m3uPath = sys_get_temp_dir().'/playlist_subchannels_'.uniqid().'.m3u';
-    file_put_contents($m3uPath, implode("\n", [
-        '#EXTM3U',
-        '#EXTINF:-1 tvg-id="a" tvg-chno="5.1" group-title="OTA",Main',
-        'http://example.test/stream/1',
-        '#EXTINF:-1 tvg-id="b" tvg-chno="5.10" group-title="OTA",Tenth',
-        'http://example.test/stream/2',
-        '#EXTINF:-1 tvg-id="c" tvg-chno="12" group-title="OTA",Whole',
-        'http://example.test/stream/3',
-        '#EXTINF:-1 tvg-id="d" tvg-chno="" group-title="OTA",Empty',
-        'http://example.test/stream/4',
-        '#EXTINF:-1 tvg-id="e" tvg-chno="7.40000" group-title="OTA",Malformed',
-        'http://example.test/stream/5',
-    ]));
-
-    try {
-        $playlist = Playlist::withoutEvents(fn () => Playlist::factory()->for($this->user)->create([
-            'url' => $m3uPath,
-            'xtream' => false,
-            'import_prefs' => [],
-            'auto_sort' => false,
-        ]));
-
-        Bus::fake();
-        (new ProcessM3uImport($playlist, force: true, isNew: true))->handle();
-        (new ProcessM3uImportChunk(Job::pluck('id')->all(), batchCount: 1))->handle();
-
-        // Without an explicit order, Postgres returns rows in heap order, which depends on
-        // free space left by earlier tests in the same parallel process
-        $numbers = $playlist->channels()->orderBy('id')->get()
-            ->mapWithKeys(fn (Channel $channel) => [$channel->title => [$channel->channel, $channel->channel_minor]])
-            ->all();
-
-        expect($numbers)->toBe([
-            'Main' => [5, 1],
-            'Tenth' => [5, 10],
-            'Whole' => [12, null],
-            'Empty' => [0, null],
-            'Malformed' => [7, null],
-        ]);
-    } finally {
-        DB::purge('jobs');
-        config(['database.connections.jobs.database' => database_path('jobs.sqlite')]);
-        @unlink($tempJobsDb);
-        @unlink($m3uPath);
-    }
-});
-
-it('imports Xtream num sub-channels the same way', function () {
-    $tempJobsDb = sys_get_temp_dir().'/jobs_test_'.uniqid('', true).'.sqlite';
-    touch($tempJobsDb);
-    config(['database.connections.jobs.database' => $tempJobsDb]);
-    DB::purge('jobs');
-    (require database_path('migrations/2025_02_13_215803_create_jobs_table.php'))->up();
-
-    $streams = [
-        ['stream_id' => 1, 'name' => 'Whole', 'category_id' => '1', 'num' => 12],
-        ['stream_id' => 2, 'name' => 'String', 'category_id' => '1', 'num' => '5.1'],
-        ['stream_id' => 3, 'name' => 'Float', 'category_id' => '1', 'num' => 7.2],
-        ['stream_id' => 4, 'name' => 'Missing', 'category_id' => '1'],
-    ];
-
-    try {
-        $playlist = Playlist::withoutEvents(fn () => Playlist::factory()->for($this->user)->create([
-            'xtream' => true,
-            'xtream_config' => [
-                'url' => 'http://xtream.example.test:8080',
-                'username' => 'user',
-                'password' => 'pass',
-                'output' => 'ts',
-                'import_options' => ['live'],
-            ],
-            'import_prefs' => [],
-        ]));
-
-        Http::fake([
-            'http://xtream.example.test:8080/player_api.php*' => function ($request) use ($streams) {
-                parse_str(parse_url($request->url(), PHP_URL_QUERY) ?? '', $query);
-
-                return match ($query['action'] ?? null) {
-                    'get_live_streams' => Http::response(json_encode($streams), 200),
-                    'get_live_categories' => Http::response(json_encode([
-                        ['category_id' => '1', 'category_name' => 'OTA'],
-                    ]), 200),
-                    default => Http::response(json_encode(['user_info' => ['status' => 'Active']]), 200),
-                };
-            },
-        ]);
-
-        Bus::fake();
-        (new ProcessM3uImport($playlist, force: true, isNew: true))->handle();
-
-        $numbers = collect(Job::firstOrFail()->payload)
-            ->mapWithKeys(fn (array $row) => [$row['title'] => [$row['channel'], $row['channel_minor']]])
-            ->all();
-
-        expect($numbers)->toBe([
-            'Whole' => [12, null],
-            'String' => [5, 1],
-            'Float' => [7, 2],
-            // A missing num stays null, as it did before
-            'Missing' => [null, null],
-        ]);
-    } finally {
-        DB::purge('jobs');
-        config(['database.connections.jobs.database' => database_path('jobs.sqlite')]);
-        @unlink($tempJobsDb);
-    }
-});
 
 // ---------------------------------------------------------------------------
 // UI

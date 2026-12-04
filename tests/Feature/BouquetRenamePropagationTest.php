@@ -1,22 +1,30 @@
 <?php
 
-use App\Jobs\ProcessM3uImport;
+/**
+ * Carrying provider group renames and new groups into bouquets, alias filters and import
+ * selections: the editor-side steps of an Xtream import (PlaylistImportDeferred), applied to
+ * the renames and new group names the Rust worker's import found.
+ */
+
+use App\Jobs\RustWorker\PlaylistImportDeferred;
 use App\Models\Bouquet;
 use App\Models\CustomPlaylist;
 use App\Models\Playlist;
 use App\Models\PlaylistAlias;
-use App\Models\SourceGroup;
 use App\Models\User;
-use Illuminate\Support\Collection;
 
-function runSyncSourceGroupType(Playlist $playlist, Collection $groups, string $type = 'live', array $currentSelected = []): array
+/**
+ * @param  array<string, string>  $renames  old name => new name
+ * @param  list<string>  $newNames
+ * @param  array<string, list<string>>  $importPrefs
+ */
+function applyDeferredGroups(Playlist $playlist, string $type = 'live', array $renames = [], array $newNames = [], array $importPrefs = []): void
 {
-    $job = new ProcessM3uImport($playlist, force: true, isNew: false);
-    $method = new ReflectionMethod($job, 'syncSourceGroupType');
-
-    $selectedKey = $type === 'vod' ? 'selected_vod_groups' : 'selected_groups';
-
-    return $method->invoke($job, $groups, $type, $selectedKey, $currentSelected, $playlist);
+    PlaylistImportDeferred::apply($playlist, [
+        'import_prefs' => $importPrefs,
+        'renames' => $renames === [] ? [] : [[$type, array_map(fn (string $old): array => [$old, $renames[$old]], array_keys($renames))]],
+        'new_group_names' => $newNames === [] ? [] : [[$type, $newNames]],
+    ]);
 }
 
 beforeEach(function () {
@@ -27,13 +35,6 @@ beforeEach(function () {
 });
 
 describe('provider rename propagation', function () {
-    beforeEach(function () {
-        SourceGroup::create([
-            'name' => 'Sports', 'playlist_id' => $this->playlist->id,
-            'source_group_id' => 101, 'type' => 'live',
-        ]);
-    });
-
     it('rewrites bouquet selections when a tracked group is renamed', function () {
         $bouquet = Bouquet::factory()->create([
             'user_id' => $this->user->id,
@@ -41,9 +42,7 @@ describe('provider rename propagation', function () {
             'group_selections' => ['selected_groups' => ['Sports', 'News'], 'selected_vod_groups' => ['Sports']],
         ]);
 
-        runSyncSourceGroupType($this->playlist, collect([
-            ['category_id' => 101, 'category_name' => 'Sports HD'],
-        ]));
+        applyDeferredGroups($this->playlist, renames: ['Sports' => 'Sports HD']);
 
         $bouquet->refresh();
         expect($bouquet->getSelectedLiveGroupNames())->toBe(['Sports HD', 'News'])
@@ -62,9 +61,7 @@ describe('provider rename propagation', function () {
             ],
         ]);
 
-        runSyncSourceGroupType($this->playlist, collect([
-            ['category_id' => 101, 'category_name' => 'Sports HD'],
-        ]));
+        applyDeferredGroups($this->playlist, renames: ['Sports' => 'Sports HD']);
 
         $alias->refresh();
         expect($alias->group_filter['selected_groups'])->toBe(['Sports HD'])
@@ -86,30 +83,21 @@ describe('provider rename propagation', function () {
             'group_selections' => ['selected_groups' => ['Sports']],
         ]);
 
-        runSyncSourceGroupType($this->playlist, collect([
-            ['category_id' => 101, 'category_name' => 'Sports HD'],
-        ]));
+        applyDeferredGroups($this->playlist, renames: ['Sports' => 'Sports HD']);
 
         expect($otherBouquet->refresh()->getSelectedLiveGroupNames())->toBe(['Sports'])
             ->and($customBouquet->refresh()->getSelectedLiveGroupNames())->toBe(['Sports']);
     });
 
     it('still propagates renames into import_prefs (existing behavior pinned)', function () {
-        [$selected] = runSyncSourceGroupType($this->playlist, collect([
-            ['category_id' => 101, 'category_name' => 'Sports HD'],
-        ]), 'live', ['Sports']);
+        applyDeferredGroups($this->playlist, renames: ['Sports' => 'Sports HD'], importPrefs: ['selected_groups' => ['Sports HD']]);
 
-        expect($selected)->toBe(['Sports HD'])
-            ->and($this->playlist->refresh()->import_prefs['selected_groups'])->toBe(['Sports HD']);
+        expect($this->playlist->refresh()->import_prefs['selected_groups'])->toBe(['Sports HD']);
     });
 });
 
 describe('auto-include new groups', function () {
     it('appends genuinely new group names to flagged bouquets only', function () {
-        SourceGroup::create([
-            'name' => 'Existing', 'playlist_id' => $this->playlist->id,
-            'source_group_id' => 201, 'type' => 'live',
-        ]);
         $flagged = Bouquet::factory()->create([
             'user_id' => $this->user->id,
             'playlist_id' => $this->playlist->id,
@@ -122,32 +110,10 @@ describe('auto-include new groups', function () {
             'group_selections' => ['selected_groups' => ['Existing']],
         ]);
 
-        runSyncSourceGroupType($this->playlist, collect([
-            ['category_id' => 201, 'category_name' => 'Existing'],
-            ['category_id' => 202, 'category_name' => 'Brand New'],
-        ]));
+        applyDeferredGroups($this->playlist, newNames: ['Brand New']);
 
         expect($flagged->refresh()->getSelectedLiveGroupNames())->toBe(['Existing', 'Brand New'])
             ->and($unflagged->refresh()->getSelectedLiveGroupNames())->toBe(['Existing']);
-    });
-
-    it('does not treat a renamed group as new', function () {
-        SourceGroup::create([
-            'name' => 'Old Name', 'playlist_id' => $this->playlist->id,
-            'source_group_id' => 301, 'type' => 'live',
-        ]);
-        $flagged = Bouquet::factory()->create([
-            'user_id' => $this->user->id,
-            'playlist_id' => $this->playlist->id,
-            'auto_include_new_live' => true,
-            'group_selections' => ['selected_groups' => []],
-        ]);
-
-        runSyncSourceGroupType($this->playlist, collect([
-            ['category_id' => 301, 'category_name' => 'New Name'],
-        ]));
-
-        expect($flagged->refresh()->getSelectedLiveGroupNames())->toBe([]);
     });
 
     it('respects the vod flag independently', function () {
@@ -158,9 +124,7 @@ describe('auto-include new groups', function () {
             'auto_include_new_vod' => true,
         ]);
 
-        runSyncSourceGroupType($this->playlist, collect([
-            ['category_id' => 401, 'category_name' => 'Fresh VOD'],
-        ]), 'vod');
+        applyDeferredGroups($this->playlist, 'vod', newNames: ['Fresh VOD']);
 
         expect($bouquet->refresh()->getSelectedVodGroupNames())->toBe(['Fresh VOD'])
             ->and($bouquet->getSelectedLiveGroupNames())->toBe([]);
@@ -185,37 +149,11 @@ describe('auto-include new groups', function () {
             'auto_include_new_live' => true,
         ]);
 
-        runSyncSourceGroupType($this->playlist, collect([
-            ['category_id' => 501, 'category_name' => 'FR| CANAL+ LIVE'],
-            ['category_id' => 502, 'category_name' => 'LAT| CHILE'],
-            ['category_id' => 503, 'category_name' => 'MX| TELEVISA'],
-            ['category_id' => 504, 'category_name' => 'ES| DAZN BALONCESTO'],
-        ]));
+        applyDeferredGroups($this->playlist, newNames: ['FR| CANAL+ LIVE', 'LAT| CHILE', 'MX| TELEVISA', 'ES| DAZN BALONCESTO']);
 
         expect($france->refresh()->getSelectedLiveGroupNames())->toBe(['FR| CANAL+ LIVE'])
             ->and($latino->refresh()->getSelectedLiveGroupNames())->toBe(['LAT| CHILE', 'MX| TELEVISA'])
             ->and($everything->refresh()->getSelectedLiveGroupNames())->toHaveCount(4);
     });
 
-    it('does not re-append a manually removed group when the provider re-issues its category id', function () {
-        SourceGroup::create([
-            'name' => 'ES| F1 PPV', 'playlist_id' => $this->playlist->id,
-            'source_group_id' => 601, 'type' => 'live',
-        ]);
-        // The user removed "ES| F1 PPV" from this auto-include bouquet by hand.
-        $bouquet = Bouquet::factory()->create([
-            'user_id' => $this->user->id,
-            'playlist_id' => $this->playlist->id,
-            'auto_include_new_live' => true,
-            'group_selections' => ['selected_groups' => ['LAT| CHILE']],
-        ]);
-
-        // Same group name, new provider category_id: the old row is pruned.
-        runSyncSourceGroupType($this->playlist, collect([
-            ['category_id' => 699, 'category_name' => 'ES| F1 PPV'],
-        ]));
-
-        expect($bouquet->refresh()->getSelectedLiveGroupNames())->toBe(['LAT| CHILE'])
-            ->and(SourceGroup::where('playlist_id', $this->playlist->id)->where('name', 'ES| F1 PPV')->value('source_group_id'))->toBe(699);
-    });
 });

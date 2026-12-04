@@ -5,50 +5,26 @@
  * correlated SyncRun stuck "running" with no finished_at, even though the
  * playlist and sync log already record the cancellation.
  *
- * Root cause: ProcessM3uImportComplete::cancelImport() terminates the
- * playlist and writes a canceled log entry, but never calls back into
- * SyncPipelineService to give the run itself a terminal status/finished_at.
+ * The Rust worker's completion finds the sync invalidated and writes the canceled log;
+ * App\Jobs\RustWorker\PlaylistImportCompleted then cancels it through
+ * ProcessM3uImportComplete::markCanceled(), which must give the run a terminal
+ * status and finished_at.
  */
 
+use App\Enums\Status;
 use App\Enums\SyncRunPhase;
 use App\Enums\SyncRunStatus;
-use App\Jobs\ProcessM3uImportComplete;
-use App\Models\Channel;
-use App\Models\Group;
+use App\Jobs\RustWorker\PlaylistImportCompleted;
 use App\Models\Playlist;
 use App\Models\SyncRun;
 use App\Models\User;
-use App\Settings\GeneralSettings;
-use Carbon\Carbon;
-
-beforeEach(function () {
-    config(['dev.disable_sync_logs' => true]);
-    config(['dev.invalidate_import' => true]);
-    config(['dev.invalidate_import_threshold' => 1]);
-    config(['dev.invalidate_import_group_threshold' => 50]);
-    config(['dev.invalidate_import_series_threshold' => 100]);
-});
+use Illuminate\Contracts\Queue\Job as QueueJob;
 
 it('terminates the correlated SyncRun when threshold invalidation cancels the import', function () {
     $user = User::factory()->create();
     $playlist = Playlist::withoutEvents(
         fn () => Playlist::factory()->for($user)->create(['xtream' => true])
     );
-
-    $oldBatch = 'old-batch-uuid';
-    $newBatch = 'new-batch-uuid';
-
-    // Three existing live channels from the previous sync.
-    $group = Group::factory()->for($playlist)->for($user)->create([
-        'type' => 'live',
-        'custom' => false,
-        'import_batch_no' => $oldBatch,
-    ]);
-    Channel::factory()->count(3)->for($playlist)->for($user)->for($group)->create([
-        'is_vod' => false,
-        'is_custom' => false,
-        'import_batch_no' => $oldBatch,
-    ]);
 
     $run = SyncRun::factory()->for($playlist)->create([
         'status' => SyncRunStatus::Running->value,
@@ -57,35 +33,33 @@ it('terminates the correlated SyncRun when threshold invalidation cancels the im
         'phase_statuses' => [SyncRunPhase::Import->value => 'running'],
         'finished_at' => null,
     ]);
+    $job = Mockery::mock(QueueJob::class);
+    $job->shouldReceive('delete')->once();
 
-    // New sync only brings in a single channel (new batch), so removedChannelCount=2
-    // exceeds the configured threshold of 1 and the import should be invalidated.
-    $newGroup = Group::factory()->for($playlist)->for($user)->create([
-        'type' => 'live',
-        'custom' => false,
-        'import_batch_no' => $newBatch,
-        'new' => true,
+    (new PlaylistImportCompleted)->handle($job, [
+        'playlist_id' => $playlist->id,
+        'batch_no' => 'new-batch-uuid',
+        'result' => [
+            'outcome' => 'canceled',
+            'completed_in' => 1.0,
+            'reason' => 'Removed channel count (2) exceeds the threshold (1)',
+            'message' => 'Playlist Sync Invalidated: Removed channel count (2) exceeds the threshold (1)',
+        ],
+        'context' => [
+            'queued_at' => microtime(true) - 5,
+            'started_at' => microtime(true) - 5,
+            'is_new' => false,
+            'sync_run_id' => $run->id,
+            'live_enabled' => true,
+            'vod_enabled' => false,
+            'series_categories' => [],
+            'previous_series_batch_no' => null,
+        ],
     ]);
-    Channel::factory()->for($playlist)->for($user)->for($newGroup)->create([
-        'is_vod' => false,
-        'is_custom' => false,
-        'import_batch_no' => $newBatch,
-        'new' => true,
-    ]);
-
-    (new ProcessM3uImportComplete(
-        userId: $user->id,
-        playlistId: $playlist->id,
-        batchNo: $newBatch,
-        start: Carbon::now()->subSeconds(5),
-        isNew: false,
-        runningLiveImport: true,
-        runningVodImport: false,
-        syncRunId: $run->id,
-    ))->handle(app(GeneralSettings::class));
 
     $run->refresh();
 
     expect($run->status)->toBe(SyncRunStatus::Failed->value)
-        ->and($run->finished_at)->not->toBeNull();
+        ->and($run->finished_at)->not->toBeNull()
+        ->and($playlist->fresh()->status)->toBe(Status::Failed);
 });

@@ -4,20 +4,18 @@ use App\Enums\PlaylistSourceType;
 use App\Enums\Status;
 use App\Events\SyncCompleted;
 use App\Filament\Resources\Playlists\Resources\SyncRuns\SyncRunResource;
-use App\Jobs\CompleteSyncPhase;
 use App\Jobs\ProcessM3uImport;
-use App\Jobs\ProcessM3uImportChunk;
-use App\Jobs\ProcessM3uImportComplete;
-use App\Jobs\RunPlaylistFindReplaceRules;
+use App\Jobs\RustWorker\PlaylistImportFailed;
 use App\Models\Playlist;
 use App\Models\SyncRun;
 use App\Models\User;
 use App\Services\DateFormatService;
+use App\Services\RustWorker;
 use App\Settings\GeneralSettings;
 use Filament\Facades\Filament;
 use Filament\Notifications\DatabaseNotification;
 use Illuminate\Cache\RateLimiter;
-use Illuminate\Http\Client\Factory;
+use Illuminate\Contracts\Queue\Job as QueueJob;
 use Illuminate\Routing\Middleware\ThrottleRequests;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Event;
@@ -86,16 +84,6 @@ function feedFailurePlaylist(): Playlist
     ]));
 }
 
-function feedFailureTransport(bool $fail = false): void
-{
-    Http::swap(new Factory);
-    Http::preventStrayRequests();
-    Http::fake(['https://feed.invalid/native.m3u' => $fail
-        ? Http::failedConnection('Synthetic feed connection failure')
-        : Http::response("#EXTM3U\n#EXTINF:-1 tvg-id=\"one\" tvg-name=\"Raw One\" group-title=\"News\",Raw One\nhttps://media.invalid/one.ts\n#EXTINF:-1 tvg-id=\"two\" tvg-name=\"Raw Two\" group-title=\"News\",Raw Two\nhttps://media.invalid/two.ts\n", 200),
-    ]);
-}
-
 function feedFailureStart(TestCase $test, Playlist $playlist): SyncRun
 {
     Bus::fake();
@@ -108,33 +96,26 @@ function feedFailureStart(TestCase $test, Playlist $playlist): SyncRun
     return $run;
 }
 
-/** Execute only the queue envelope locally; all business handlers and chain dispatch remain original. */
-function feedFailureDrain(TestCase $test): array
+/**
+ * Run the queued ProcessM3uImport (the hand-off to the Rust worker), then the worker's report
+ * that the feed could not be downloaded, as App\Jobs\RustWorker\PlaylistImportFailed runs it.
+ */
+function feedFailureFail(TestCase $test, Playlist $playlist, string $error): void
 {
-    $classes = [ProcessM3uImport::class, ProcessM3uImportChunk::class, ProcessM3uImportComplete::class, RunPlaylistFindReplaceRules::class, CompleteSyncPhase::class];
-    $seen = [];
-    $trace = [];
-    for ($guard = 0; $guard < 20; $guard++) {
-        $pending = [];
-        foreach ($classes as $class) {
-            foreach (Bus::dispatched($class) as $job) {
-                if (! isset($seen[spl_object_id($job)])) {
-                    $pending[] = $job;
-                }
-            }
-        }
-        if ($pending === []) {
-            return $trace;
-        }
-        foreach ($pending as $job) {
-            $seen[spl_object_id($job)] = true;
-            $test->travel(7)->seconds();
-            app()->call([$job, 'handle']);
-            $trace[] = $job::class;
-            $job->dispatchNextJobInChain();
-        }
-    }
-    throw new RuntimeException('Import queue did not drain');
+    $job = Bus::dispatched(ProcessM3uImport::class)->sole();
+    $test->travel(7)->seconds();
+    app()->call([$job, 'handle']);
+    $pushed = app(RustWorker::class)->pushed;
+    expect(end($pushed)['job'])->toBe('playlist.import-m3u');
+
+    $queueJob = Mockery::mock(QueueJob::class);
+    $queueJob->shouldReceive('delete')->once();
+    (new PlaylistImportFailed)->handle($queueJob, [
+        'playlist_id' => $playlist->id,
+        'batch_no' => end($pushed)['data']['options']['batch_no'],
+        'result' => ['kind' => 'm3u_exception', 'message' => $error],
+        'context' => end($pushed)['data']['context'],
+    ]);
 }
 
 function feedFailureTimeline(TestCase $test, SyncRun $run): string
@@ -153,37 +134,26 @@ function feedFailureTimeline(TestCase $test, SyncRun $run): string
     return $text;
 }
 
-it('finishes a failed feed attempt and keeps a healthy HTTP retry in its own run', function () {
+it('finishes a failed feed attempt in its own run and leaves the playlist data alone', function () {
     $playlist = feedFailurePlaylist();
     $other = feedFailurePlaylist();
     $otherRun = SyncRun::factory()->for($other)->create();
     $otherBefore = $other->refresh()->getAttributes();
     $otherRunBefore = $otherRun->refresh()->getAttributes();
-
-    feedFailureTransport();
-    $first = feedFailureStart($this, $playlist);
-    expect(feedFailureDrain($this))->toBe([ProcessM3uImport::class, ProcessM3uImportChunk::class, ProcessM3uImportComplete::class]);
-    expect($first->fresh()->status)->toBe('completed')->and($playlist->channels()->count())->toBe(2);
-    $firstBefore = $first->fresh()->getAttributes();
-    $channelsBefore = $playlist->channels()->orderBy('id')->get()->map->getAttributes()->all();
-    $logsBefore = $playlist->syncStatuses()->count();
-    $eventsBefore = count($this->syncEvents);
     $notificationsBefore = Notification::sent($playlist->user, DatabaseNotification::class)->count();
 
-    feedFailureTransport(true);
-    $failed = feedFailureStart($this, $playlist->fresh());
-    expect($failed->id)->not->toBe($first->id);
-    expect(feedFailureDrain($this))->toBe([ProcessM3uImport::class]);
+    $failed = feedFailureStart($this, $playlist);
+    feedFailureFail($this, $playlist, 'Synthetic feed connection failure');
+
     $playlist->refresh();
     expect($playlist->status)->toBe(Status::Failed)
         ->and($playlist->progress)->toBe(100.0)
         ->and($playlist->processing['live_processing'])->toBeFalse()
         ->and($playlist->processing['vod_processing'])->toBeFalse()
         ->and($playlist->isProcessing())->toBeFalse()
-        ->and($playlist->channels()->orderBy('id')->get()->map->getAttributes()->all())->toBe($channelsBefore)
-        ->and($playlist->syncStatuses()->count())->toBe($logsBefore)
+        ->and($playlist->channels()->count())->toBe(0)
         ->and(Notification::sent($playlist->user, DatabaseNotification::class)->count())->toBe($notificationsBefore + 1);
-    expect(count($this->syncEvents))->toBe($eventsBefore + 1)
+    expect(count($this->syncEvents))->toBe(1)
         ->and(end($this->syncEvents)->syncRunId)->toBeNull();
     expect($failed->refresh()->status)->toBe('failed')
         ->and($failed->finished_at)->not->toBeNull()
@@ -202,28 +172,10 @@ it('finishes a failed feed attempt and keeps a healthy HTTP retry in its own run
     expect(feedFailureTimeline($this, $failed))->toContain('Failed', '7s')
         ->not->toContain('Running…', 'Resolving phases…');
 
-    feedFailureTransport();
+    // A retry gets a run of its own
     $retry = feedFailureStart($this, $playlist->fresh());
-    expect($retry->id)->not->toBeIn([$first->id, $failed->id]);
-    expect(feedFailureDrain($this))->toBe([ProcessM3uImport::class, ProcessM3uImportChunk::class, ProcessM3uImportComplete::class]);
-    expect($retry->refresh()->status)->toBe('completed')->and($retry->duration)->toBe(21.0);
-    expect(feedFailureTimeline($this, $retry))->toContain('Sync Completed', '21s')
-        ->not->toContain('Running…', 'Resolving phases…');
-    expect($playlist->syncRuns()->count())->toBe(3)
-        ->and($first->fresh()->getAttributes())->toBe($firstBefore)
+    expect($retry->id)->not->toBe($failed->id)
         ->and($failed->fresh()->getAttributes())->toBe($failedBefore)
         ->and($other->fresh()->getAttributes())->toBe($otherBefore)
         ->and($otherRun->fresh()->getAttributes())->toBe($otherRunBefore);
-});
-
-it('preserves the original import pipeline', function () {
-    $playlist = feedFailurePlaylist();
-    feedFailureTransport();
-    $run = feedFailureStart($this, $playlist);
-    expect(feedFailureDrain($this))->toBe([ProcessM3uImport::class, ProcessM3uImportChunk::class, ProcessM3uImportComplete::class])
-        ->and($run->refresh()->status)->toBe('completed')
-        ->and($run->duration)->toBe(21.0)
-        ->and($playlist->channels()->count())->toBe(2);
-    expect(feedFailureTimeline($this, $run))->toContain('Phase Timeline', 'Sync Completed', '21s')
-        ->not->toContain('Running…', 'Resolving phases…');
 });

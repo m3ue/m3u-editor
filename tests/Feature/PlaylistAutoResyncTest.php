@@ -15,10 +15,8 @@ use App\Filament\Resources\Playlists\Pages\EditPlaylist;
 use App\Filament\Resources\Playlists\Pages\ListPlaylists;
 use App\Jobs\ProcessEpgImport;
 use App\Jobs\ProcessM3uImport;
-use App\Jobs\ProcessM3uImportComplete;
-use App\Models\Channel;
+use App\Jobs\RustWorker\PlaylistImportCompleted;
 use App\Models\Epg;
-use App\Models\Group;
 use App\Models\Playlist;
 use App\Models\User;
 use App\Services\AlertService;
@@ -27,6 +25,7 @@ use App\Settings\GeneralSettings;
 use Carbon\Carbon;
 use Filament\Actions\Testing\TestAction;
 use Filament\Notifications\DatabaseNotification;
+use Illuminate\Contracts\Queue\Job as QueueJob;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification as NotificationFacade;
@@ -67,41 +66,33 @@ function backdateAutoResyncRecord(Model $record, int $minutes): void
 }
 
 /**
- * Seed 5 channels from a previous batch and 1 from the new batch, so the new batch
- * would drop the channel count well past an invalidation threshold of 2.
+ * Finish an import as App\Jobs\RustWorker\PlaylistImportCompleted does once the worker's
+ * completion reports its outcome: an invalidated sync (5 channels down to 1, past a threshold
+ * of 2) or a completed one.
  */
-function seedAutoResyncInvalidatingBatch(Playlist $playlist, User $user, string $newBatch): void
+function runAutoResyncImportComplete(Playlist $playlist, bool $invalidated): void
 {
-    $group = Group::factory()->for($playlist)->for($user)->create([
-        'type' => 'live',
-        'custom' => false,
-        'import_batch_no' => $newBatch,
-    ]);
-    Channel::factory()->count(5)->for($playlist)->for($user)->for($group)->create([
-        'is_vod' => false,
-        'is_custom' => false,
-        'new' => false,
-        'import_batch_no' => 'old-batch',
-    ]);
-    Channel::factory()->for($playlist)->for($user)->for($group)->create([
-        'is_vod' => false,
-        'is_custom' => false,
-        'new' => false,
-        'import_batch_no' => $newBatch,
-    ]);
-}
+    $reason = 'The channel count would have been 1 after import, which is less than the current count of 5 minus the threshold of 2.';
+    $job = Mockery::mock(QueueJob::class);
+    $job->shouldReceive('delete');
 
-function runAutoResyncImportComplete(Playlist $playlist, User $user, string $batchNo): void
-{
-    (new ProcessM3uImportComplete(
-        userId: $user->id,
-        playlistId: $playlist->id,
-        batchNo: $batchNo,
-        start: Carbon::now()->subMinutes(1),
-        isNew: false,
-        runningLiveImport: true,
-        runningVodImport: false,
-    ))->handle(app(GeneralSettings::class));
+    (new PlaylistImportCompleted)->handle($job, [
+        'playlist_id' => $playlist->id,
+        'batch_no' => 'batch',
+        'result' => $invalidated
+            ? ['outcome' => 'canceled', 'completed_in' => 1.0, 'reason' => $reason, 'message' => "Playlist Sync Invalidated: {$reason}"]
+            : ['outcome' => 'completed', 'completed_in' => 1.0],
+        'context' => [
+            'queued_at' => microtime(true) - 60,
+            'started_at' => microtime(true) - 60,
+            'is_new' => false,
+            'sync_run_id' => null,
+            'live_enabled' => true,
+            'vod_enabled' => false,
+            'series_categories' => [],
+            'previous_series_batch_no' => null,
+        ],
+    ]);
 }
 
 describe('Failed sync retry cooldown', function () {
@@ -220,7 +211,7 @@ describe('RefreshPlaylist auto resync', function () {
     });
 });
 
-describe('ProcessM3uImportComplete', function () {
+describe('import completion', function () {
     beforeEach(function () {
         $this->partialMock(SyncPipelineService::class, function ($mock) {
             $mock->shouldReceive('startRun')->andReturnNull();
@@ -233,13 +224,7 @@ describe('ProcessM3uImportComplete', function () {
     });
 
     it('skips the retry loop when a sync is invalidated', function () {
-        config([
-            'dev.invalidate_import' => true,
-            'dev.invalidate_import_threshold' => 2,
-        ]);
-
-        seedAutoResyncInvalidatingBatch($this->playlist, $this->user, 'batch-invalid');
-        runAutoResyncImportComplete($this->playlist, $this->user, 'batch-invalid');
+        runAutoResyncImportComplete($this->playlist, invalidated: true);
 
         $playlist = $this->playlist->fresh();
         expect($playlist->status)->toBe(Status::Failed)
@@ -254,10 +239,6 @@ describe('ProcessM3uImportComplete', function () {
     });
 
     it('sends an alert when a sync is invalidated and invalidation alerts are enabled', function () {
-        config([
-            'dev.invalidate_import' => true,
-            'dev.invalidate_import_threshold' => 2,
-        ]);
         $settings = app(GeneralSettings::class);
         $settings->alerts_on_sync_invalidated = true;
         $settings->save();
@@ -270,8 +251,7 @@ describe('ProcessM3uImportComplete', function () {
             });
         });
 
-        seedAutoResyncInvalidatingBatch($this->playlist, $this->user, 'batch-invalid');
-        runAutoResyncImportComplete($this->playlist, $this->user, 'batch-invalid');
+        runAutoResyncImportComplete($this->playlist, invalidated: true);
 
         expect($alertMessage)
             ->toStartWith("[SYNC INVALIDATED] Playlist \"{$this->playlist->name}\"")
@@ -291,18 +271,15 @@ describe('ProcessM3uImportComplete', function () {
             $mock->shouldNotReceive('send');
         });
 
-        seedAutoResyncInvalidatingBatch($this->playlist, $this->user, 'batch-invalid');
-        runAutoResyncImportComplete($this->playlist, $this->user, 'batch-invalid');
+        runAutoResyncImportComplete($this->playlist, invalidated: true);
 
         expect($this->playlist->fresh()->status)->toBe(Status::Failed);
     });
 
     it('resets the attempt counter after a successful sync', function () {
-        config(['dev.invalidate_import' => false]);
         $this->playlist->update(['resync_attempt' => 2]);
 
-        seedAutoResyncInvalidatingBatch($this->playlist, $this->user, 'batch-ok');
-        runAutoResyncImportComplete($this->playlist, $this->user, 'batch-ok');
+        runAutoResyncImportComplete($this->playlist, invalidated: false);
 
         $playlist = $this->playlist->fresh();
         expect($playlist->status)->toBe(Status::Completed)

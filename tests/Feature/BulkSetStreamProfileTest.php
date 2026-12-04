@@ -3,10 +3,8 @@
 use App\Filament\Actions\BulkModalActionGroup;
 use App\Filament\Resources\Channels\ChannelResource;
 use App\Filament\Resources\Vods\VodResource;
-use App\Jobs\ProcessM3uImportChunk;
 use App\Models\Channel;
 use App\Models\Group;
-use App\Models\Job;
 use App\Models\Playlist;
 use App\Models\StreamProfile;
 use App\Models\User;
@@ -295,79 +293,4 @@ afterEach(function () {
     if (isset($this->tempJobsDb) && file_exists($this->tempJobsDb)) {
         @unlink($this->tempJobsDb);
     }
-});
-
-it('injects the group stream_profile_id into newly imported channels', function () {
-    $group = Group::factory()->for($this->user)->for($this->playlist)
-        ->create(['type' => 'live', 'stream_profile_id' => $this->profileA->id]);
-
-    $job = Job::create([
-        'title' => 'Import test',
-        'batch_no' => 'test-batch-1',
-        'variables' => [
-            'playlistId' => $this->playlist->id,
-            'groupId' => $group->id,
-            'groupName' => $group->name,
-        ],
-        'payload' => [
-            [
-                'name' => 'New Live Channel',
-                'title' => 'New Live Channel',
-                'url' => 'http://example.test/stream/1',
-                'source_id' => 'new-channel-1',
-                'user_id' => $this->user->id,
-                'playlist_id' => $this->playlist->id,
-                'is_vod' => false,
-                'enabled' => true,
-                'created_at' => now(),
-                'updated_at' => now(),
-            ],
-        ],
-    ]);
-
-    (new ProcessM3uImportChunk([$job->id], 1))->handle();
-
-    $channel = Channel::where('source_id', 'new-channel-1')->first();
-    expect($channel)->not->toBeNull();
-    expect($channel->stream_profile_id)->toBe($this->profileA->id);
-});
-
-it('does not overwrite an existing channel stream_profile_id on re-import', function () {
-    $group = Group::factory()->for($this->user)->for($this->playlist)
-        ->create(['type' => 'live', 'stream_profile_id' => $this->profileA->id]);
-
-    $existing = Channel::factory()->for($this->user)->for($this->playlist)->create([
-        'group_id' => $group->id,
-        'source_id' => 'existing-channel-1',
-        'is_vod' => false,
-        'stream_profile_id' => $this->profileB->id,
-    ]);
-
-    $job = Job::create([
-        'title' => 'Re-import test',
-        'batch_no' => 'test-batch-2',
-        'variables' => [
-            'playlistId' => $this->playlist->id,
-            'groupId' => $group->id,
-            'groupName' => $group->name,
-        ],
-        'payload' => [
-            [
-                'name' => $existing->name,
-                'title' => $existing->title ?? $existing->name,
-                'url' => 'http://example.test/stream/updated',
-                'source_id' => 'existing-channel-1',
-                'user_id' => $this->user->id,
-                'playlist_id' => $this->playlist->id,
-                'is_vod' => false,
-                'enabled' => true,
-                'created_at' => now(),
-                'updated_at' => now(),
-            ],
-        ],
-    ]);
-
-    (new ProcessM3uImportChunk([$job->id], 1))->handle();
-
-    expect($existing->fresh()->stream_profile_id)->toBe($this->profileB->id);
 });

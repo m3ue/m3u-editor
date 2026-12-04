@@ -6,12 +6,9 @@
  * TMDB), while new content still imports and playback fields keep updating.
  */
 
-use App\Jobs\ProcessM3uVodImportChunk;
 use App\Models\Category;
 use App\Models\Channel;
 use App\Models\Episode;
-use App\Models\Group;
-use App\Models\Job;
 use App\Models\Playlist;
 use App\Models\Season;
 use App\Models\Series;
@@ -254,49 +251,4 @@ describe('vod', function () {
             ->and($channel->movie_data['container_extension'])->toBe('mkv');
     });
 
-    it('keeps the stored rating, year and added date on existing movies during import', function (bool $preserve) {
-        $playlist = preserveMetadataPlaylist($this->user, ['preserve_vod_metadata' => $preserve]);
-        $group = Group::factory()->for($playlist)->for($this->user)->create(['type' => 'vod']);
-        $channel = Channel::factory()->for($playlist)->for($this->user)->create([
-            'is_vod' => true,
-            'source_id' => '100',
-            'group_id' => $group->id,
-            'url' => 'http://provider.test/old.mkv',
-            'rating' => '9.9',
-            'year' => 1999,
-            'source_added_at' => '2020-01-01 00:00:00',
-        ]);
-
-        $job = Job::create([
-            'title' => 'VOD import',
-            'batch_no' => 'batch-1',
-            'payload' => [[
-                'name' => $channel->name,
-                'title' => $channel->title,
-                'url' => 'http://provider.test/new.mkv',
-                'source_id' => '100',
-                'playlist_id' => $playlist->id,
-                'user_id' => $this->user->id,
-                'is_vod' => true,
-                'rating' => '5.0',
-                'year' => 2001,
-                'source_added_at' => '2024-01-01 00:00:00',
-            ]],
-            'variables' => [
-                'groupId' => $group->id,
-                'groupName' => $group->name,
-                'playlistId' => $playlist->id,
-                'type' => 'vod',
-                'autoSort' => false,
-            ],
-        ]);
-
-        (new ProcessM3uVodImportChunk([$job->id], 1))->handle();
-
-        $channel->refresh();
-        expect($channel->url)->toBe('http://provider.test/new.mkv')
-            ->and((string) $channel->rating)->toBe($preserve ? '9.9' : '5.0')
-            ->and((int) $channel->year)->toBe($preserve ? 1999 : 2001)
-            ->and($channel->source_added_at->year)->toBe($preserve ? 2020 : 2024);
-    })->with(['preserve on' => true, 'preserve off' => false]);
 });

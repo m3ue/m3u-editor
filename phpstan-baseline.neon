@@ -7183,68 +7183,8 @@ parameters:
 			path: app/Jobs/ProcessEpgImport.php
 
 		-
-			message: '#^Access to an undefined property App\\Models\\Channel\:\:\$current_group_id\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Jobs/ProcessM3uImport.php
-
-		-
-			message: '#^Access to an undefined property App\\Models\\Channel\:\:\$group_custom\.$#'
-			identifier: property.notFound
-			count: 2
-			path: app/Jobs/ProcessM3uImport.php
-
-		-
-			message: '#^Access to an undefined property App\\Models\\Channel\:\:\$group_deleted_at\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Jobs/ProcessM3uImport.php
-
-		-
-			message: '#^Access to an undefined property App\\Models\\Channel\:\:\$group_name_internal\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Jobs/ProcessM3uImport.php
-
-		-
-			message: '#^Access to an undefined property App\\Models\\Channel\:\:\$group_type\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Jobs/ProcessM3uImport.php
-
-		-
-			message: '#^Call to function is_string\(\) with Illuminate\\Support\\Collection\<\(int\|string\), mixed\> will always evaluate to false\.$#'
-			identifier: function.impossibleType
-			count: 2
-			path: app/Jobs/ProcessM3uImport.php
-
-		-
-			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
-			identifier: function.alreadyNarrowedType
-			count: 1
-			path: app/Jobs/ProcessM3uImport.php
-
-		-
-			message: '#^Comparison operation "\>" between int\<1, max\> and 0 is always true\.$#'
-			identifier: greater.alwaysTrue
-			count: 1
-			path: app/Jobs/ProcessM3uImport.php
-
-		-
 			message: '#^If condition is always true\.$#'
 			identifier: if.alwaysTrue
-			count: 1
-			path: app/Jobs/ProcessM3uImport.php
-
-		-
-			message: '#^Offset ''group'' on array\{title\: string, name\: string, url\: string\|null, logo\: null, logo_internal\: string\|null, channel\: int\|string\|null, channel_minor\: int\|null, group\: string, \.\.\.\} on left side of \?\? always exists and is not nullable\.$#'
-			identifier: nullCoalesce.offset
-			count: 2
-			path: app/Jobs/ProcessM3uImport.php
-
-		-
-			message: '#^Parameter \#1 \$array of function array_values contains unresolvable type\.$#'
-			identifier: argument.unresolvableType
 			count: 1
 			path: app/Jobs/ProcessM3uImport.php
 
@@ -7261,64 +7201,10 @@ parameters:
 			path: app/Jobs/ProcessM3uImport.php
 
 		-
-			message: '#^Using nullsafe method call on non\-nullable type Illuminate\\Http\\Client\\Response\. Use \-\> instead\.$#'
-			identifier: nullsafe.neverNull
-			count: 1
-			path: app/Jobs/ProcessM3uImport.php
-
-		-
 			message: '#^Using nullsafe property access on non\-nullable type App\\Enums\\PlaylistSourceType\:\:Emby\|App\\Enums\\PlaylistSourceType\:\:Jellyfin\. Use \-\> instead\.$#'
 			identifier: nullsafe.neverNull
 			count: 1
 			path: app/Jobs/ProcessM3uImport.php
-
-		-
-			message: '#^Variable \$groupName on left side of \?\? always exists and is not nullable\.$#'
-			identifier: nullCoalesce.variable
-			count: 15
-			path: app/Jobs/ProcessM3uImport.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$is_vod\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Jobs/ProcessM3uImportComplete.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$name\.$#'
-			identifier: property.notFound
-			count: 2
-			path: app/Jobs/ProcessM3uImportComplete.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$playlist_id\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Jobs/ProcessM3uImportComplete.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$type\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Jobs/ProcessM3uImportComplete.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$user_id\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Jobs/ProcessM3uImportComplete.php
-
-		-
-			message: '#^Using nullsafe method call on non\-nullable type Illuminate\\Http\\Client\\Response\. Use \-\> instead\.$#'
-			identifier: nullsafe.neverNull
-			count: 1
-			path: app/Jobs/ProcessM3uImportSeriesChunk.php
-
-		-
-			message: '#^Variable \$playlist might not be defined\.$#'
-			identifier: variable.undefined
-			count: 1
-			path: app/Jobs/ProcessM3uVodImportChunk.php
 
 		-
 			message: '#^Parameter \$user of job class App\\Jobs\\FetchTmdbIds constructor expects App\\Models\\User\|null in App\\Jobs\\FetchTmdbIds\:\:dispatch\(\), Illuminate\\Database\\Eloquent\\Model\|null given\.$#'

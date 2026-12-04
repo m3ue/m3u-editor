@@ -4,13 +4,16 @@
  * last_modified was written as a UTC wall clock while last_metadata_fetch is written in
  * the app timezone, so on non-UTC installs the freshness check was off by the UTC offset:
  * west of UTC fresh series looked stale, and east of UTC changed series looked fresh.
+ *
+ * The Rust worker's series import writes last_modified (the series parity suites run in a
+ * non-UTC app timezone); these cover the freshness checks reading it.
  */
 
-use App\Jobs\ProcessM3uImportSeriesChunk;
 use App\Models\Playlist;
 use App\Models\Series;
 use App\Models\User;
 use App\Settings\GeneralSettings;
+use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Http;
@@ -70,14 +73,15 @@ function lastModifiedFakeProvider(): void
     });
 }
 
-function lastModifiedRunChunk(Playlist $playlist, string $batchNo): void
+/**
+ * What the worker's series import writes for the provider's series 300: its last_modified
+ * timestamp as an app timezone wall clock.
+ */
+function lastModifiedImport(Playlist $playlist, int $timestamp): void
 {
-    (new ProcessM3uImportSeriesChunk(
-        payload: ['playlistId' => $playlist->id, 'categoryId' => 1, 'categoryName' => 'Drama'],
-        batchCount: 1,
-        batchNo: $batchNo,
-        index: 0,
-    ))->handle();
+    $series = Series::where('source_series_id', 300)->first()
+        ?? Series::factory()->for($playlist)->for($playlist->user)->create(['source_series_id' => 300, 'name' => 'Show']);
+    $series->update(['last_modified' => Carbon::createFromTimestamp($timestamp, date_default_timezone_get())]);
 }
 
 it('treats a series as fresh right after fetching one its provider changed an hour ago', function (string $timezone) {
@@ -86,7 +90,7 @@ it('treats a series as fresh right after fetching one its provider changed an ho
     $this->providerLastModified = $changedAt;
     lastModifiedFakeProvider();
 
-    lastModifiedRunChunk($this->playlist, 'batch-1');
+    lastModifiedImport($this->playlist, $changedAt);
     $series = Series::where('source_series_id', 300)->sole();
     $series->fetchMetadata(sync: false, dispatchTmdb: false);
     $series->refresh();
@@ -101,14 +105,14 @@ it('flags a series for refresh when the catalog says it changed after the last f
     $this->providerLastModified = now()->subDays(3)->timestamp;
     lastModifiedFakeProvider();
 
-    lastModifiedRunChunk($this->playlist, 'batch-1');
+    lastModifiedImport($this->playlist, $this->providerLastModified);
     $series = Series::where('source_series_id', 300)->sole();
     $series->fetchMetadata(sync: false, dispatchTmdb: false);
     $series->update(['last_metadata_fetch' => now()->subHours(2)]);
 
     $changedAt = now()->subHour()->timestamp;
     $this->providerLastModified = $changedAt;
-    lastModifiedRunChunk($this->playlist, 'batch-2');
+    lastModifiedImport($this->playlist, $changedAt);
     $series->refresh();
 
     expect($series->last_modified->timestamp)->toBe($changedAt)

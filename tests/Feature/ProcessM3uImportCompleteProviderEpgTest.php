@@ -1,7 +1,8 @@
 <?php
 
 /**
- * The provider EPG that ProcessM3uImportComplete auto-creates for an Xtream
+ * The provider EPG that ProcessM3uImportComplete::createProviderEpg() auto-creates (from
+ * App\Jobs\RustWorker\PlaylistImportCompleted) for an Xtream
  * playlist with import_epg enabled must be de-duplicated by the provider tie
  * (epgs.playlist_id), not by exact URL string match. DNS failover rewrites the
  * EPG host, and the old URL-only guard would then miss the existing EPG and
@@ -14,7 +15,6 @@ use App\Models\Epg;
 use App\Models\Playlist;
 use App\Models\User;
 use App\Services\SyncPipelineService;
-use App\Settings\GeneralSettings;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Http;
@@ -41,7 +41,7 @@ function runImportComplete(User $user, Playlist $playlist): void
         isNew: false,
         runningLiveImport: true,
         runningVodImport: false,
-    ))->handle(app(GeneralSettings::class));
+    ))->createProviderEpg($user, $playlist->fresh());
 }
 
 function xtreamPlaylist(User $user, string $url): Playlist

@@ -6,8 +6,8 @@ use App\Jobs\MergeChannels;
 use App\Jobs\MergeEpisodes;
 use App\Jobs\ProbeChannelStreams;
 use App\Jobs\ProbeStreams;
+use App\Jobs\ProcessM3uImport;
 use App\Jobs\ProcessM3uImportComplete;
-use App\Jobs\ProcessM3uImportSeriesChunk;
 use App\Jobs\SyncSeriesStrmFiles;
 use App\Jobs\SyncVodStrmFiles;
 use App\Models\ChannelScrubber;
@@ -138,8 +138,7 @@ class RustWorker
     }
 
     /**
-     * Queue the Rust upsert of an import's staged channel rows, in place of the
-     * ProcessM3uImportChunk and ProcessM3uVodImportChunk jobs.
+     * Queue the Rust upsert of an import's staged channel rows.
      *
      * @param  array<string, mixed>  $options
      * @param  array<string, mixed>  $context
@@ -153,9 +152,8 @@ class RustWorker
     }
 
     /**
-     * Queue the Rust series import in place of an import chain's ProcessM3uImportSeriesChunk
-     * jobs. App\Jobs\RustWorker\PlaylistSeriesImported (or PlaylistImportFailed) gets
-     * $context back.
+     * Queue the Rust series import of an Xtream import's series categories.
+     * App\Jobs\RustWorker\PlaylistSeriesImported (or PlaylistImportFailed) gets $context back.
      *
      * @param  list<array{category_id: mixed, category_name: mixed, auto_enable: bool}>  $categories
      * @param  array<string, mixed>  $context
@@ -172,7 +170,7 @@ class RustWorker
                 'base_url' => (string) ($xtreamConfig['url'] ?? ''),
                 'username' => (string) ($xtreamConfig['username'] ?? ''),
                 'password' => (string) ($xtreamConfig['password'] ?? ''),
-                'user_agent' => $playlist->user_agent ?: ProcessM3uImportSeriesChunk::DEFAULT_USER_AGENT,
+                'user_agent' => $playlist->user_agent ?: ProcessM3uImport::DEFAULT_USER_AGENT,
                 'verify_tls' => ! $playlist->disable_ssl_verification,
                 'throttle' => self::providerThrottle(),
                 'timezone' => date_default_timezone_get(),

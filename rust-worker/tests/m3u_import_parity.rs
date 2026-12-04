@@ -1,6 +1,6 @@
-//! The Rust half of the editor's `M3uImportParityTest`: both imports must turn
-//! `tests/Fixtures/m3u-import-parity/playlist.m3u` into exactly `expected.json`, which the PHP
-//! import generates (on a fresh import, so no existing rows affect the source ids).
+//! The M3U import must turn `tests/Fixtures/m3u-import-parity/playlist.m3u` into exactly
+//! `expected.json`, which the PHP import generated (on a fresh import, so no existing rows affect
+//! the source ids) before the import moved to the worker.
 
 use std::collections::HashSet;
 use std::fs::File;

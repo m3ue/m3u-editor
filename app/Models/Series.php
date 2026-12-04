@@ -367,7 +367,7 @@ class Series extends Model
 
         // A series with no upstream id can't be fetched from the provider -
         // XtreamService::getSeriesInfo(string) would be handed null and throw a
-        // TypeError. New imports are guarded at ingest (ProcessM3uImportSeriesChunk),
+        // TypeError. New imports are guarded at ingest (the Rust worker's series import),
         // this covers rows that predate that guard. Treat as "nothing to fetch",
         // not a failure, so it doesn't abort the series_metadata phase.
         if (blank($this->source_series_id)) {

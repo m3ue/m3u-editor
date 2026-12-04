@@ -224,7 +224,7 @@ class GenreGroupReclassifyService
                     // the "Move Channels to Group" bulk action (VodGroupResource.php):
                     // it rewrites only `group` + `group_id`, never `group_internal`
                     // (the provider's group name, overwritten from the feed on the next
-                    // VOD import - ProcessM3uVodImportChunk.php). Going through the query
+                    // VOD import, the Rust worker's playlist.import-chunks). Going through the query
                     // builder also skips ChannelObserver::saving, whose per-row
                     // `select is_merged` guard is redundant here (findTargetGroup only
                     // ever returns a non-merged, non-child group).

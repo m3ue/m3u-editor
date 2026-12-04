@@ -2,12 +2,13 @@
 
 namespace App\Jobs\RustWorker;
 
+use App\Enums\Status;
 use App\Jobs\Middleware\SkipIfSyncReset;
 use App\Jobs\ProcessM3uImportComplete;
-use App\Jobs\ProcessM3uImportSeriesChunk;
 use App\Models\Playlist;
 use App\Services\RustWorker;
 use Carbon\Carbon;
+use Filament\Notifications\Notification;
 use Illuminate\Contracts\Queue\Job;
 use Illuminate\Support\Facades\Log;
 
@@ -38,7 +39,7 @@ class PlaylistChannelsImported
         $seriesCategories = $context['series_categories'] ?? [];
         if (($context['mode'] ?? null) !== 'm3u' && $seriesCategories !== []) {
             if ($seriesCategories[0]['category_id']) {
-                ProcessM3uImportSeriesChunk::announceSeriesSync($playlist);
+                self::announceSeriesSync($playlist);
             }
             app(RustWorker::class)->importPlaylistSeries($playlist, $data['batch_no'], $seriesCategories, $context);
             $job->delete();
@@ -96,5 +97,28 @@ class PlaylistChannelsImported
                 syncRunId: $context['sync_run_id'],
                 previousSeriesBatchNo: $context['previous_series_batch_no'],
             );
+    }
+
+    /**
+     * Notify the user that the series sync is starting and reset its progress before the worker imports
+     * the series categories.
+     */
+    private static function announceSeriesSync(Playlist $playlist): void
+    {
+        Notification::make()
+            ->info()
+            ->title('Syncing Series')
+            ->body('Syncing series now. This may take a while depending on the number of series your provider offers.')
+            ->broadcast($playlist->user)
+            ->sendToDatabase($playlist->user);
+        $playlist->update([
+            'processing' => [
+                ...$playlist->processing ?? [],
+                'series_processing' => true,
+            ],
+            'status' => Status::Processing,
+            'errors' => null,
+            'series_progress' => 0,
+        ]);
     }
 }
