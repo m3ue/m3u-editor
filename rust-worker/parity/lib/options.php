@@ -18,9 +18,7 @@ use App\Jobs\ProcessM3uImportSeriesEpisodes;
 use App\Jobs\ProcessVodChannels;
 use App\Models\Playlist;
 use App\Services\RustWorker;
-use App\Services\XtreamService;
 use App\Settings\GeneralSettings;
-use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Str;
 
 require __DIR__.'/bootstrap.php';
@@ -82,20 +80,18 @@ if ($kind === 'xtream') {
     });
     (new ProcessVodChannels(playlist: $playlist))->handle($worker);
 } elseif ($kind === 'series-metadata') {
-    $overwrite = (bool) ($argv[4] ?? false);
-    $pipeline = (bool) ($argv[5] ?? true);
-    $xtream = app(XtreamService::class)->init(playlist: $playlist, retryLimit: 5);
-    $write($out, [
-        'playlist_id' => $playlist->id,
-        'user_id' => $playlist->user_id,
-        'total' => ProcessM3uImportSeriesEpisodes::eligibleSeriesQuery($playlist->user_id, $playlist->id, $overwrite)->count(),
-        'xtream' => $xtream?->rustConnection(),
-        'rate_limited' => $xtream?->isRateLimited() ?? false,
-        'preserve_series_metadata' => ! $overwrite && (bool) $playlist->preserve_series_metadata,
-        'overwrite_existing' => $overwrite,
-        'abort_on_failure' => $pipeline,
-        'throttle' => RustWorker::providerThrottle(),
-    ]);
+    $worker = Mockery::mock(RustWorker::class)->makePartial();
+    $worker->shouldReceive('push')->andReturnUsing(function (string $name, array $data) use ($write, $out): string {
+        $write($out, $data['options']);
+
+        return 'parity';
+    });
+    (new ProcessM3uImportSeriesEpisodes(
+        playlist_id: $playlist->id,
+        overwrite_existing: (bool) ($argv[4] ?? false),
+        user_id: $playlist->user_id,
+        syncRunId: ($argv[5] ?? true) ? 1 : null,
+    ))->handle($worker);
 } else {
     fwrite(STDERR, "Unknown kind {$kind}\n");
     exit(1);

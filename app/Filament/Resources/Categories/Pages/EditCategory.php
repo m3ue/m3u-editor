@@ -89,12 +89,10 @@ class EditCategory extends EditRecord
                     ->label(__('Fetch Provider Metadata'))
                     ->icon('heroicon-o-arrow-down-tray')
                     ->action(function ($record) {
-                        foreach ($record->enabled_series as $series) {
-                            app('Illuminate\Contracts\Bus\Dispatcher')
-                                ->dispatch(new ProcessM3uImportSeriesEpisodes(
-                                    playlistSeries: $series,
-                                ));
-                        }
+                        app('Illuminate\Contracts\Bus\Dispatcher')
+                            ->dispatch(new ProcessM3uImportSeriesEpisodes(
+                                seriesIds: $record->enabled_series()->orderBy('id')->pluck('id')->all(),
+                            ));
                     })->after(function () {
                         Notification::make()
                             ->success()

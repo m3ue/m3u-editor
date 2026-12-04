@@ -859,11 +859,15 @@ class SeriesResource extends Resource implements CopilotResource
                     ])
                     ->fetchSelectedRecords(false)
                     ->action(function (Builder $recordsQuery, array $data) {
+                        $seriesIds = [];
                         foreach (PlaylistService::lazySelectedRecords($recordsQuery) as $record) {
+                            $seriesIds[] = (int) $record->getKey();
+                        }
+                        if ($seriesIds !== []) {
                             app('Illuminate\Contracts\Bus\Dispatcher')
                                 ->dispatch(new ProcessM3uImportSeriesEpisodes(
-                                    playlistSeries: $record,
                                     overwrite_existing: $data['overwrite_existing'] ?? false,
+                                    seriesIds: $seriesIds,
                                 ));
                         }
                     })->after(function () {

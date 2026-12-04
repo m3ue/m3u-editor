@@ -1,8 +1,8 @@
 <?php
 
 /**
- * The opt-in hand-off of the sync pipeline's Series Metadata phase to the Rust worker, and the
- * callback that completes or fails it. The Rust side's writes are checked against the PHP jobs
+ * ProcessM3uImportSeriesEpisodes' hand-off to the Rust worker (a playlist's eligible series, every
+ * playlist of the user's, or named series), and the callback that completes or fails it. The Rust side's writes are checked against the PHP jobs
  * by the recorded parity runs against a fake Xtream panel.
  */
 
@@ -79,18 +79,47 @@ it('hands the series batches of a sync run to the Rust worker', function () {
     });
 
     (new ProcessM3uImportSeriesEpisodes(playlist_id: $this->playlist->id, user_id: $this->user->id, syncRunId: $this->run->id))
-        ->handle(app(GeneralSettings::class));
+        ->handle(app(RustWorker::class));
 
     Bus::assertNotDispatched(ProcessM3uImportSeriesEpisodes::class);
 });
 
-it('keeps the PHP batches of a run handled inline, outside the sync pipeline', function () {
-    $this->partialMock(RustWorker::class, fn ($mock) => $mock->shouldReceive('isEnabled')->andReturnTrue());
+it('hands every playlist of the user with series to fetch over in one run each', function () {
+    $empty = Playlist::withoutEvents(fn () => Playlist::factory()->for($this->user)->create(['xtream' => true]));
+    $other = Playlist::withoutEvents(fn () => Playlist::factory()->for($this->user)->create([
+        'xtream' => true,
+        'xtream_config' => ['url' => 'http://other.test', 'username' => 'u', 'password' => 'p'],
+    ]));
+    Series::factory()->create(['user_id' => $this->user->id, 'playlist_id' => $other->id, 'enabled' => true, 'last_metadata_fetch' => null]);
+    $worker = app(RustWorker::class);
 
-    (new ProcessM3uImportSeriesEpisodes(playlist_id: $this->playlist->id, user_id: $this->user->id))
-        ->handle(app(GeneralSettings::class));
+    (new ProcessM3uImportSeriesEpisodes(all_playlists: true, user_id: $this->user->id))->handle($worker);
 
-    Bus::assertChained([ProcessM3uImportSeriesEpisodes::class, CheckSeriesImportProgress::class]);
+    expect(collect($worker->pushed)->map(fn (array $pushed): array => [$pushed['data']['options']['playlist_id'], $pushed['data']['options']['total'], $pushed['data']['options']['abort_on_failure']])->all())
+        ->toBe([[$this->playlist->id, 2, false], [$other->id, 1, false]])
+        ->and($empty->fresh()->status)->not->toBe(Status::Completed);
+});
+
+it('hands named series over in one run per playlist', function () {
+    $other = Playlist::withoutEvents(fn () => Playlist::factory()->for($this->user)->create(['xtream' => true]));
+    $otherSeries = Series::factory()->create(['user_id' => $this->user->id, 'playlist_id' => $other->id]);
+    $ids = Series::query()->where('playlist_id', $this->playlist->id)->orderBy('id')->pluck('id')->all();
+    $worker = app(RustWorker::class);
+
+    (new ProcessM3uImportSeriesEpisodes(overwrite_existing: true, seriesIds: [$otherSeries->id, ...$ids]))->handle($worker);
+
+    expect(collect($worker->pushed)->map(fn (array $pushed): array => [$pushed['data']['options']['playlist_id'], $pushed['data']['options']['series_ids'], $pushed['data']['context']['overwrite_existing']])->all())
+        ->toBe([[$this->playlist->id, $ids, true], [$other->id, [$otherSeries->id], true]]);
+});
+
+it('hands a single series over as a named series', function () {
+    $series = Series::query()->orderBy('id')->first();
+    $worker = app(RustWorker::class);
+
+    (new ProcessM3uImportSeriesEpisodes(playlistSeries: $series, notify: false, sync_stream_files: false))->handle($worker);
+
+    expect($worker->pushed)->toHaveCount(1)
+        ->and($worker->pushed[0]['data']['context'])->toBe(['sync_run_id' => null, 'items' => true, 'series_ids' => [$series->id], 'notify' => false, 'overwrite_existing' => false, 'sync_stream_files' => false]);
 });
 
 it('completes the phase and the playlist when every series was fetched', function () {

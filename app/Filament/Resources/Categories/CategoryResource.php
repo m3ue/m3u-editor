@@ -16,6 +16,7 @@ use App\Jobs\ProcessM3uImportSeriesEpisodes;
 use App\Jobs\SyncSeriesStrmFiles;
 use App\Models\Category;
 use App\Models\Playlist;
+use App\Models\Series;
 use App\Services\DateFormatService;
 use App\Services\FindReplaceService;
 use App\Services\GenreGroupReclassifyService;
@@ -316,12 +317,10 @@ class CategoryResource extends Resource implements CopilotResource
                         ->label(__('Fetch Provider Metadata'))
                         ->icon('heroicon-o-arrow-down-tray')
                         ->action(function ($record) {
-                            foreach ($record->enabled_series as $series) {
-                                app('Illuminate\Contracts\Bus\Dispatcher')
-                                    ->dispatch(new ProcessM3uImportSeriesEpisodes(
-                                        playlistSeries: $series,
-                                    ));
-                            }
+                            app('Illuminate\Contracts\Bus\Dispatcher')
+                                ->dispatch(new ProcessM3uImportSeriesEpisodes(
+                                    seriesIds: $record->enabled_series()->orderBy('id')->pluck('id')->all(),
+                                ));
                         })->after(function () {
                             Notification::make()
                                 ->success()
@@ -496,14 +495,10 @@ class CategoryResource extends Resource implements CopilotResource
                         ->label(__('Fetch Provider Metadata'))
                         ->icon('heroicon-o-arrow-down-tray')
                         ->action(function (Collection $records) {
-                            foreach ($records as $record) {
-                                foreach ($record->enabled_series as $series) {
-                                    app('Illuminate\Contracts\Bus\Dispatcher')
-                                        ->dispatch(new ProcessM3uImportSeriesEpisodes(
-                                            playlistSeries: $series,
-                                        ));
-                                }
-                            }
+                            app('Illuminate\Contracts\Bus\Dispatcher')
+                                ->dispatch(new ProcessM3uImportSeriesEpisodes(
+                                    seriesIds: Series::query()->whereIn('category_id', $records->pluck('id')->all())->where('enabled', true)->orderBy('id')->pluck('id')->all(),
+                                ));
                         })->after(function () {
                             Notification::make()
                                 ->success()

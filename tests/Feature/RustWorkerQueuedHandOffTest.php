@@ -20,7 +20,6 @@ use App\Models\Series;
 use App\Models\User;
 use App\Services\RustWorker;
 use App\Services\SyncPipelineService;
-use App\Settings\GeneralSettings;
 use Illuminate\Contracts\Queue\Job as QueueJob;
 use Illuminate\Support\Facades\Bus;
 
@@ -109,7 +108,7 @@ it('hands a playlist\'s series metadata fetch to the Rust worker without abortin
         && $context['total'] === 1);
 
     ($this->queued)(new ProcessM3uImportSeriesEpisodes(playlist_id: $this->playlist->id, overwrite_existing: true, user_id: $this->user->id))
-        ->handle(app(GeneralSettings::class));
+        ->handle(app(RustWorker::class));
 });
 
 it('hands an ad-hoc media source rebuild to the Rust worker, which refreshes STRM files when it changed', function () {

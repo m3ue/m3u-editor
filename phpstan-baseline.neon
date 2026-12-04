@@ -1335,7 +1335,7 @@ parameters:
 		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$enabled_series\.$#'
 			identifier: property.notFound
-			count: 2
+			count: 1
 			path: app/Filament/Resources/Categories/CategoryResource.php
 
 		-
@@ -4561,12 +4561,6 @@ parameters:
 			path: app/Filament/Resources/Series/SeriesResource.php
 
 		-
-			message: '#^Parameter \$playlistSeries of class App\\Jobs\\ProcessM3uImportSeriesEpisodes constructor expects App\\Models\\Series\|null, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Filament/Resources/Series/SeriesResource.php
-
-		-
 			message: '#^Using nullsafe property access "\?\-\>name" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
 			identifier: nullsafe.neverNull
 			count: 1
@@ -7325,18 +7319,6 @@ parameters:
 			identifier: nullsafe.neverNull
 			count: 1
 			path: app/Jobs/ProcessM3uImportSeriesChunk.php
-
-		-
-			message: '#^Method App\\Jobs\\ProcessM3uImportSeriesEpisodes\:\:planBatches\(\) should return Illuminate\\Support\\Collection\<int, Illuminate\\Support\\Collection\<int, int\>\> but returns Illuminate\\Support\\Collection\<int, Illuminate\\Support\\Collection\<\(int\|string\), mixed\>\>\.$#'
-			identifier: return.type
-			count: 1
-			path: app/Jobs/ProcessM3uImportSeriesEpisodes.php
-
-		-
-			message: '#^Using nullsafe method call on non\-nullable type Illuminate\\Http\\Client\\Response\. Use \-\> instead\.$#'
-			identifier: nullsafe.neverNull
-			count: 1
-			path: app/Jobs/ProcessM3uImportSeriesEpisodes.php
 
 		-
 			message: '#^Variable \$playlist might not be defined\.$#'
