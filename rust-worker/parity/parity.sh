@@ -3,7 +3,7 @@
 # database, against the api-tester's parity provider, and compare the rows they leave.
 #
 # Usage: rust-worker/parity/parity.sh <suite>...   (suites: xtream m3u complete vod-metadata
-#        series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm tmdb, or all). See README.md for the settings.
+#        series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm tmdb dynamic-groups, or all). See README.md for the settings.
 set -uo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -593,8 +593,26 @@ suite_tmdb() {
     done
 }
 
+# SyncDynamicGroups' TMDB collection against the api-tester's parity TMDB, case after case
+suite_dynamic_groups() {
+    echo "### dynamic-groups: SyncDynamicGroups (every source for both types, then changed rules)"
+    imported_db
+    copy_db "${PREFIX}_imported" "${PREFIX}_php"
+    php_setup dynamic-groups dynamic_groups.php setup "$XTREAM" | grep -v "\] local\."
+    copy_db "${PREFIX}_php" "${PREFIX}_rust"
+    local case
+    for case in $(php_on "${PREFIX}_php" dynamic_groups.php cases | tail -1); do
+        echo "== $case"
+        php_side dynamic_groups.php php "$XTREAM" "$case" "$PROVIDER" | grep -v "\] local\."
+        php_on "${PREFIX}_rust" dynamic_groups.php options "$XTREAM" "$case" "$PROVIDER" "$OUT/dynamic-groups.json" | grep -v "\] local\."
+        worker "${PREFIX}_rust" playlist:dynamic-group-ids "$OUT/dynamic-groups.json" > "$OUT/dynamic-groups-out.txt"
+        php_on "${PREFIX}_rust" dynamic_groups.php callback "$XTREAM" "$OUT/dynamic-groups-out.txt" | grep -v "\] local\."
+        compare dynamic-groups "$XTREAM" "dynamic-groups-$case"
+    done
+}
+
 [ $# -gt 0 ] || set -- all
-[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm tmdb
+[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm tmdb dynamic-groups
 [ -x "$WORKER" ] || { echo "worker not built: $WORKER (cargo build --release, or set WORKER)"; exit 1; }
 
 FAILED=0

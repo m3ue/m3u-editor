@@ -27,6 +27,7 @@
  *                    (PARITY_DVR_DIR/<database>)
  *   media-server     the media server playlists' channels, groups, categories, series, seasons
  *                    and episodes, the integrations' sync state and the playlists' status
+ *   dynamic-groups   the playlist's dynamic groups (when synced, as set or not) and their members
  *   tmdb             every VOD channel's, series', episode's and season's TMDB ids and metadata
  *                    (when episodes were last checked masked), and every group and category
  *   probes           the playlist's channels' and episodes' stream stats (keys sorted), when
@@ -339,5 +340,12 @@ if ($kind === 'import') {
     }
     foreach (DB::table('categories')->orderBy('id')->get(['id', 'playlist_id', 'name', 'name_internal', 'user_id']) as $row) {
         echo "category\t".implode("\t", (array) $row)."\n";
+    }
+} elseif ($kind === 'dynamic-groups') {
+    foreach (DB::table('dynamic_groups')->where('playlist_id', $id)->orderBy('id')->get() as $row) {
+        echo "group\t{$row->id}\t{$row->type}\t{$row->source}\t{$row->name}\t{$row->tmdb_params}\t{$row->sort_order}\t".var_export($row->enabled, true)."\t".var_export($row->last_synced_at !== null, true)."\n";
+    }
+    foreach (DB::table('dynamic_group_items')->join('dynamic_groups', 'dynamic_groups.id', '=', 'dynamic_group_items.dynamic_group_id')->where('dynamic_groups.playlist_id', $id)->orderBy('dynamic_group_items.dynamic_group_id')->orderBy('dynamic_group_items.item_type')->orderBy('dynamic_group_items.item_id')->get(['dynamic_group_items.dynamic_group_id', 'dynamic_group_items.item_type', 'dynamic_group_items.item_id', 'dynamic_group_items.position']) as $row) {
+        echo "item\t{$row->dynamic_group_id}\t{$row->item_type}\t{$row->item_id}\t{$row->position}\n";
     }
 }
