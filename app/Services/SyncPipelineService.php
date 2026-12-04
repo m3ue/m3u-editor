@@ -9,7 +9,6 @@ use App\Jobs\AutoSyncGroupsToCustomPlaylist;
 use App\Jobs\CompleteSyncPhase;
 use App\Jobs\FetchTmdbIds;
 use App\Jobs\MatchMediaServerSources;
-use App\Jobs\MergeChannels;
 use App\Jobs\Middleware\SkipIfSyncReset;
 use App\Jobs\ProbeChannelStreams;
 use App\Jobs\ProbeStreams;
@@ -456,9 +455,8 @@ class SyncPipelineService
     }
 
     /**
-     * Merge Live and VOD channels across failover playlists. Each MergeChannels is
-     * a single synchronous job, so they're chained with CompleteSyncPhase to mark
-     * the phase done once the merge work returns.
+     * Merge Live and VOD channels across failover playlists: the Rust worker runs the
+     * merges and its PlaylistRulesRun completes the phase.
      */
     private function dispatchChannelMerge(SyncRun $run, Playlist $playlist): void
     {
@@ -471,22 +469,12 @@ class SyncPipelineService
             return;
         }
 
-        $rustWorker = app(RustWorker::class);
-        if ($rustWorker->isEnabled()) {
-            $rustWorker->mergeChannels($playlist, $mergeJobs, ['sync_run_id' => $run->id]);
-
-            return;
-        }
-
-        $this->chainOrDispatch([
-            ...$mergeJobs,
-            new CompleteSyncPhase($run->id, SyncRunPhase::ChannelMerge),
-        ], $run);
+        app(RustWorker::class)->mergeChannels($playlist, $mergeJobs, ['sync_run_id' => $run->id]);
     }
 
     /**
-     * Link series and their episodes across failover playlists. MergeEpisodes is a
-     * single synchronous job, chained with CompleteSyncPhase like the channel merge.
+     * Link series and their episodes across failover playlists: the Rust worker runs the
+     * merge and its PlaylistRulesRun completes the phase.
      */
     private function dispatchSeriesMerge(SyncRun $run, Playlist $playlist): void
     {
@@ -498,17 +486,7 @@ class SyncPipelineService
             return;
         }
 
-        $rustWorker = app(RustWorker::class);
-        if ($rustWorker->isEnabled()) {
-            $rustWorker->mergeSeries($playlist, $mergeJob, ['sync_run_id' => $run->id]);
-
-            return;
-        }
-
-        $this->chainOrDispatch([
-            $mergeJob,
-            new CompleteSyncPhase($run->id, SyncRunPhase::SeriesMerge),
-        ], $run);
+        app(RustWorker::class)->mergeSeries($playlist, $mergeJob, ['sync_run_id' => $run->id]);
     }
 
     /**

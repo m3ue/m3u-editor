@@ -1,7 +1,6 @@
 <?php
 
 use App\Enums\ChannelLogoType;
-use App\Jobs\MergeChannels;
 use App\Models\Bouquet;
 use App\Models\Category;
 use App\Models\Channel;
@@ -994,43 +993,6 @@ it('returns an error for get vod info when the vod id parameter is missing', fun
 /**
  * Test that the merge and unmerge channel jobs work correctly.
  */
-it('merges channel jobs correctly', function () {
-    // Create channels with the same stream_id (explicit sort order so channel1 is master)
-    $channel1 = Channel::factory()->create([
-        'playlist_id' => $this->playlist->id,
-        'stream_id' => '100',
-        'user_id' => $this->user->id,
-        'sort' => 1.0,
-        'enabled' => true,
-        'can_merge' => true,
-    ]);
-    $channel2 = Channel::factory()->create([
-        'playlist_id' => $this->playlist->id,
-        'stream_id' => '100',
-        'user_id' => $this->user->id,
-        'sort' => 2.0,
-        'enabled' => true,
-        'can_merge' => true,
-    ]);
-    $channel3 = Channel::factory()->create([
-        'playlist_id' => $this->playlist->id,
-        'stream_id' => '100',
-        'user_id' => $this->user->id,
-        'sort' => 3.0,
-        'enabled' => true,
-        'can_merge' => true,
-    ]);
-
-    // Run the merge job with required arguments: user, playlists (as collection with playlist_failover_id), playlistId
-    $playlists = collect([['playlist_failover_id' => $this->playlist->id]]);
-    (new MergeChannels($this->user, $playlists, $this->playlist->id))->handle();
-
-    // Assert that failover records were created
-    $this->assertDatabaseCount('channel_failovers', 2);
-    $this->assertDatabaseHas('channel_failovers', ['channel_id' => $channel1->id, 'channel_failover_id' => $channel2->id]);
-    $this->assertDatabaseHas('channel_failovers', ['channel_id' => $channel1->id, 'channel_failover_id' => $channel3->id]);
-});
-
 it('returns an error when the get short epg action is missing a stream id', function () {
     $response = $this->getJson(route('xtream.api.player').'?'.http_build_query([
         'username' => $this->username,

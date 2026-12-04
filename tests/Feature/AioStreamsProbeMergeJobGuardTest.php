@@ -1,8 +1,6 @@
 <?php
 
-use App\Jobs\MergeChannels;
 use App\Models\Channel;
-use App\Models\ChannelFailover;
 use App\Models\Episode;
 use App\Models\Group;
 use App\Models\MediaServerIntegration;
@@ -108,49 +106,4 @@ it('excludes AIOStreams-added channels and episodes from ProbeStreamsChunk even 
 
     expect($channelIds)->toHaveCount(1)->and($channelIds->first())->toBe($normalChannel->id)
         ->and($episodeIds)->toHaveCount(1)->and($episodeIds->first())->toBe($normalEpisode->id);
-});
-
-it('does not let an AIOStreams-added channel be merged even if can_merge is somehow true', function () {
-    $aioChannel = Channel::factory()->create([
-        'user_id' => $this->user->id,
-        'playlist_id' => $this->playlist->id,
-        'group_id' => $this->group->id,
-        'stream_id' => '12345',
-        'aio_integration_id' => $this->integration->id,
-        // Simulate a bug/bypass that left merge "enabled" on an AIOStreams channel.
-        'can_merge' => true,
-        'enabled' => true,
-    ]);
-    $normalChannelA = Channel::factory()->create([
-        'user_id' => $this->user->id,
-        'playlist_id' => $this->playlist->id,
-        'group_id' => $this->group->id,
-        'stream_id' => '12345',
-        'can_merge' => true,
-        'enabled' => true,
-    ]);
-    $normalChannelB = Channel::factory()->create([
-        'user_id' => $this->user->id,
-        'playlist_id' => $this->playlist->id,
-        'group_id' => $this->group->id,
-        'stream_id' => '12345',
-        'can_merge' => true,
-        'enabled' => true,
-    ]);
-
-    $playlists = collect([['playlist_failover_id' => $this->playlist->id]]);
-    (new MergeChannels(
-        user: $this->user,
-        playlists: $playlists,
-        playlistId: $this->playlist->id,
-    ))->handle();
-
-    // The two normal channels merged together, but the AIOStreams channel was never
-    // considered as either a master or a failover candidate.
-    expect(ChannelFailover::where('channel_failover_id', $aioChannel->id)->exists())->toBeFalse()
-        ->and(ChannelFailover::where('channel_id', $aioChannel->id)->exists())->toBeFalse();
-
-    $mergedIds = [$normalChannelA->id, $normalChannelB->id];
-    $failover = ChannelFailover::whereIn('channel_id', $mergedIds)->orWhereIn('channel_failover_id', $mergedIds)->first();
-    expect($failover)->not->toBeNull();
 });

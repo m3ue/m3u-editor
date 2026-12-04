@@ -5,8 +5,6 @@ use App\Enums\SyncRunPhase;
 use App\Enums\SyncRunStatus;
 use App\Events\SyncCompleted;
 use App\Jobs\FetchTmdbIds;
-use App\Jobs\MergeChannels;
-use App\Jobs\MergeEpisodes;
 use App\Jobs\ProbeChannelStreams;
 use App\Jobs\ProcessM3uImport;
 use App\Jobs\ProcessM3uImportSeries;
@@ -576,7 +574,7 @@ it('dispatchChannelMerge dispatches MergeChannels job when merge config produces
 
     $this->service->startRun($run);
 
-    Bus::assertDispatched(MergeChannels::class);
+    expect(pipelineHandOff('playlist.channel-merge'))->context->sync_run_id->not->toBeNull();
 });
 
 it('dispatchLiveProbe dispatches ProbeChannelStreams with syncRunId', function () {
@@ -598,7 +596,7 @@ it('dispatchLiveProbe dispatches ProbeChannelStreams with syncRunId', function (
 
     $this->service->startRun($run);
 
-    expect(pipelineProbeHandOff('playlist.probe-live-streams'))
+    expect(pipelineHandOff('playlist.probe-live-streams'))
         ->context->sync_run_id->toBe($run->id)
         ->options->playlist_id->toBe($playlist->id);
 });
@@ -951,7 +949,7 @@ it('dispatchLiveProbe forwards playlist probe scope settings', function () {
 
     $this->service->startRun($run);
 
-    expect(pipelineProbeHandOff('playlist.probe-live-streams'))
+    expect(pipelineHandOff('playlist.probe-live-streams'))
         ->context->sync_run_id->toBe($run->id)
         ->options->playlist_id->toBe($playlist->id)
         ->options->only_unprobed->toBeFalse()
@@ -979,7 +977,7 @@ it('dispatchProbe forwards playlist vod and series probe scope settings', functi
 
     $this->service->startRun($vodRun);
 
-    expect(pipelineProbeHandOff('playlist.probe-vod-streams'))
+    expect(pipelineHandOff('playlist.probe-vod-streams'))
         ->context->sync_run_id->toBe($vodRun->id)
         ->options->playlist_id->toBe($playlist->id)
         ->options->only_unprobed->toBeFalse()
@@ -1000,7 +998,7 @@ it('dispatchProbe forwards playlist vod and series probe scope settings', functi
 
     $this->service->startRun($seriesRun);
 
-    expect(pipelineProbeHandOff('playlist.probe-vod-streams'))
+    expect(pipelineHandOff('playlist.probe-vod-streams'))
         ->context->sync_run_id->toBe($seriesRun->id)
         ->options->playlist_id->toBe($playlist->id)
         ->options->only_unprobed->toBeFalse()
@@ -1115,7 +1113,7 @@ it('dispatchSeriesMerge dispatches MergeEpisodes', function () {
 
     $this->service->startRun($run);
 
-    Bus::assertDispatched(MergeEpisodes::class);
+    expect(pipelineHandOff('playlist.series-merge'))->context->sync_run_id->not->toBeNull();
 });
 
 it('fetches series metadata when the only series are disabled failover backups', function () {
@@ -1183,11 +1181,11 @@ it('backfills VOD auto-merge for playlists that auto-merge with the TMDB ID key'
 });
 
 /**
- * The last probe the pipeline handed the Rust worker as $job.
+ * The last job the pipeline handed the Rust worker as $job.
  *
  * @return array{options: array<string, mixed>, context: array<string, mixed>}|null
  */
-function pipelineProbeHandOff(string $job): ?array
+function pipelineHandOff(string $job): ?array
 {
     $pushed = array_filter(app(RustWorker::class)->pushed, fn (array $entry): bool => $entry['job'] === $job);
 

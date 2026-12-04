@@ -68,17 +68,6 @@ it('hands the Series Merge phase to the Rust worker with the merge\'s playlists 
     Bus::assertNotDispatched(MergeEpisodes::class);
 });
 
-it('keeps the PHP series merge when the Rust worker is off', function () {
-    $this->mock(RustWorker::class, function ($mock) {
-        $mock->shouldReceive('isEnabled')->andReturnFalse();
-        $mock->shouldNotReceive('mergeSeries');
-    });
-
-    app(SyncPipelineService::class)->dispatchPhase($this->run, SyncRunPhase::SeriesMerge);
-
-    Bus::assertChained([MergeEpisodes::class, CompleteSyncPhase::class]);
-});
-
 it('notifies and completes the Series Merge phase from the Rust worker\'s counts', function () {
     Notification::fake();
 
