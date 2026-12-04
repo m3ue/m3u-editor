@@ -82,6 +82,11 @@ impl Pattern {
             .map_err(|error| format!("Compilation failed: {error}"))
     }
 
+    /// The compiled PCRE2 regex, for byte offsets and matches from a starting offset.
+    pub fn regex(&self) -> &Regex {
+        &self.0
+    }
+
     /// `preg_match()`: whether the pattern matches anywhere in `subject`.
     pub fn is_match(&self, subject: &str) -> bool {
         self.0.is_match(subject.as_bytes()).unwrap_or(false)

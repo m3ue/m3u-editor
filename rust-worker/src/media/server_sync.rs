@@ -1,10 +1,11 @@
-//! `SyncMediaServer` for Emby and Jellyfin, from its movie sync to the stale cleanup: every
-//! movie as a VOD channel, every series with its seasons and episodes, then the rows the
-//! server no longer lists removed. The editor tests the connection, checks the selected
+//! `SyncMediaServer`, from its movie sync to the stale cleanup: every movie as a VOD channel,
+//! every series with its seasons and episodes, then the rows the server no longer lists
+//! removed. Emby and Jellyfin are read here, Plex in `plex`, mounted folders in `local` and
+//! WebDAV servers in `webdav`; each hands the sync Emby-shaped items. The editor tests the connection, checks the selected
 //! libraries and sets the playlist up before handing off, and finishes the sync (statuses,
 //! notifications, the follow-up jobs) from the result.
 //!
-//! The requests are `EmbyJellyfinService`'s (paged `/Items`, `/Users/{id}/Items/{id}`,
+//! The Emby/Jellyfin requests are `EmbyJellyfinService`'s (paged `/Items`, `/Users/{id}/Items/{id}`,
 //! `/Shows/{id}/Seasons` and `/Shows/{id}/Episodes`, each tried twice a second apart), and
 //! the rows are written as the job's Eloquent saves write them.
 
@@ -19,6 +20,15 @@ use laravel::time::{Timestamp, ToSpan};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use sha2::Sha256;
+
+mod library;
+mod local;
+mod plex;
+pub mod torrent;
+mod webdav;
+
+pub use library::LibraryOptions;
+pub use plex::PlexLibraries;
 
 use crate::media::tmdb::enrichment;
 use crate::models::{Category, Episode, Group, MediaServerChannel, MediaServerSyncProgress, Season, Series};
@@ -36,14 +46,18 @@ const SERIES_DETAIL_FIELDS: &str =
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Options {
     pub integration_id: i64,
-    /// `emby` or `jellyfin`.
+    /// The integration's type: `emby`, `jellyfin`, `plex`, `local` or `webdav`.
     pub kind: String,
     pub playlist_id: i64,
     pub playlist_user_id: i64,
+    /// The server's base URL (Emby, Jellyfin and Plex).
+    #[serde(default)]
     pub base_url: String,
-    /// `authHeaders()`, as `[name, value]` pairs.
+    /// `authHeaders()` (Plex: its token), as `[name, value]` pairs.
+    #[serde(default)]
     pub headers: Vec<(String, String)>,
     /// `config('dev.media_server_request_timeout')`.
+    #[serde(default)]
     pub request_timeout: i64,
     /// The signed-in user's id for a user-login integration (`userScopedParams()`).
     #[serde(default)]
@@ -61,6 +75,12 @@ pub struct Options {
     #[serde(default)]
     pub series_library_ids: Option<Vec<String>>,
     pub uses_local_path_config: bool,
+    /// Plex: the selected sections, when the integration has a library selection.
+    #[serde(default)]
+    pub plex_libraries: Option<PlexLibraries>,
+    /// Local and WebDAV: the library paths and how to scan them.
+    #[serde(default)]
+    pub library: Option<LibraryOptions>,
     pub batch_no: String,
     /// `ProxyFacade::getBaseUrl()` and `proxy.media_server_url_version`, for the signed
     /// proxy URLs (`MediaServerProxyController::generate*ProxyUrl()`).
@@ -116,6 +136,8 @@ struct Sync<'a> {
     user_id: Option<String>,
     /// The progress columns as last written (Eloquent only writes changed ones).
     progress: HashMap<&'static str, i32>,
+    /// WebDAV's torrent-grouped series, from the series listing (`$torrentSeriesCache`).
+    torrent_series: HashMap<String, webdav::TorrentSeries>,
 }
 
 /// The sync from the movies on.
@@ -139,6 +161,7 @@ pub async fn sync(options: &Options, timezone: &TimeZone) -> laravel::Result<Out
         enabled_changed: false,
         user_id: None,
         progress: HashMap::new(),
+        torrent_series: HashMap::new(),
     };
 
     let error = match run.run().await {
@@ -185,6 +208,12 @@ impl Sync<'_> {
     fn stamp(&self) -> Timestamp {
         let now = self.fixed_now.unwrap_or_else(Timestamp::now);
         app_time::to_second(app_time::wall_clock(now, self.timezone))
+    }
+
+    /// `date('Y')` in the editor's timezone (the torrent name parser's year bound).
+    fn current_year(&self) -> i64 {
+        let now = self.fixed_now.unwrap_or_else(Timestamp::now);
+        i64::from(now.to_zoned_datetime(self.timezone.clone()).year())
     }
 
     /// `syncTargetWasDeleted()`.
@@ -265,19 +294,25 @@ impl Sync<'_> {
     async fn sync_movies(&mut self) -> laravel::Result<()> {
         self.set_progress("movie_progress", 5).await?;
 
-        let movies = self
-            .fetch_library_items(
-                &[
-                    ("IncludeItemTypes", "Movie"),
-                    ("Recursive", "true"),
-                    ("Fields", MOVIE_FIELDS),
-                    ("EnableImages", "true"),
-                    ("ImageTypeLimit", "1"),
-                ],
-                self.options.movie_library_ids.clone(),
-                "movies",
-            )
-            .await?;
+        let movies = match self.options.kind.as_str() {
+            "plex" => self.plex_items("movie", "movies").await?,
+            "local" => local::movies(self.library()),
+            "webdav" => self.webdav_movies().await?,
+            _ => {
+                self.fetch_library_items(
+                    &[
+                        ("IncludeItemTypes", "Movie"),
+                        ("Recursive", "true"),
+                        ("Fields", MOVIE_FIELDS),
+                        ("EnableImages", "true"),
+                        ("ImageTypeLimit", "1"),
+                    ],
+                    self.options.movie_library_ids.clone(),
+                    "movies",
+                )
+                .await?
+            }
+        };
 
         let total = movies.len();
         tracing::info!(
@@ -319,7 +354,7 @@ impl Sync<'_> {
         let options = self.options;
         let item_id = json::to_string(movie.get("Id").unwrap_or(&Value::Null));
         let genres = self.extract_genres(movie);
-        let container = container_extension(movie);
+        let container = self.container_extension(movie);
 
         let group = self.ensure_group(&genres[0]).await?;
 
@@ -379,7 +414,15 @@ impl Sync<'_> {
         );
         sync_info.insert("duration".into(), json!(duration));
         sync_info.insert("episode_run_time".into(), json!(runtime_minutes));
-        sync_info.insert("backdrop_path".into(), json!([backdrop_url]));
+        // `$backdropUrl ? [$backdropUrl] : []` (local media has no images)
+        sync_info.insert(
+            "backdrop_path".into(),
+            if strings::falsy(&backdrop_url) {
+                json!([])
+            } else {
+                json!([backdrop_url])
+            },
+        );
         sync_info.insert("youtube_trailer".into(), Value::Null);
         sync_info.insert("country".into(), json!(country));
         sync_info.insert(
@@ -518,12 +561,18 @@ impl Sync<'_> {
                 } else {
                     Some(stamp)
                 };
+                // An empty image URL (local media) keeps the stored logo
+                let (logo, logo_internal) = if strings::falsy(&image_url) {
+                    (channel.logo.clone(), channel.logo_internal.clone())
+                } else {
+                    (Some(image_url.clone()), Some(image_url))
+                };
                 update!(MediaServerChannel::query().filter(MediaServerChannel::id.eq(channel.id)) {
                     name: name.as_str().map(str::to_string),
                     title: name.as_str().map(str::to_string),
                     url: Some(stream_url),
-                    logo: Some(image_url.clone()),
-                    logo_internal: Some(image_url),
+                    logo: logo,
+                    logo_internal: logo_internal,
                     group: group_name,
                     group_internal: group_internal,
                     group_id: group_id,
@@ -608,19 +657,25 @@ impl Sync<'_> {
     async fn sync_series(&mut self) -> laravel::Result<()> {
         self.set_progress("series_progress", 5).await?;
 
-        let list = self
-            .fetch_library_items(
-                &[
-                    ("IncludeItemTypes", "Series"),
-                    ("Recursive", "true"),
-                    ("Fields", SERIES_FIELDS),
-                    ("EnableImages", "true"),
-                    ("ImageTypeLimit", "1"),
-                ],
-                self.options.series_library_ids.clone(),
-                "series",
-            )
-            .await?;
+        let list = match self.options.kind.as_str() {
+            "plex" => self.plex_items("show", "series").await?,
+            "local" => local::series(self.library()),
+            "webdav" => self.webdav_series().await?,
+            _ => {
+                self.fetch_library_items(
+                    &[
+                        ("IncludeItemTypes", "Series"),
+                        ("Recursive", "true"),
+                        ("Fields", SERIES_FIELDS),
+                        ("EnableImages", "true"),
+                        ("ImageTypeLimit", "1"),
+                    ],
+                    self.options.series_library_ids.clone(),
+                    "series",
+                )
+                .await?
+            }
+        };
 
         let total = list.len();
         tracing::info!(
@@ -1011,7 +1066,7 @@ impl Sync<'_> {
     ) -> laravel::Result<()> {
         let options = self.options;
         let episode_id = json::to_string(data.get("Id").unwrap_or(&Value::Null));
-        let container = container_extension(data);
+        let container = self.container_extension(data);
         let stream_url = self.stream_url(&episode_id, &container);
         let image_url = self.image_url(&episode_id, "Primary");
         let runtime_seconds = ticks_to_seconds(data.get("RunTimeTicks").or(Some(&json!(0))));
@@ -1317,8 +1372,45 @@ impl Sync<'_> {
         Ok(items)
     }
 
-    /// `fetchSeriesDetails()`: null when the request fails.
+    /// `fetchSeriesDetails()`: Plex's details, nothing for local media, else Emby's.
     async fn fetch_series_details(&mut self, series_id: &str) -> Option<Value> {
+        match self.options.kind.as_str() {
+            "plex" => self.plex_series_details(series_id).await,
+            "local" | "webdav" => None,
+            _ => self.emby_series_details(series_id).await,
+        }
+    }
+
+    /// `fetchSeasons()`.
+    async fn fetch_seasons(&self, series_id: &str) -> laravel::Result<Vec<Value>> {
+        match self.options.kind.as_str() {
+            "plex" => self.plex_children(series_id, "seasons").await,
+            "local" => Ok(local::seasons(self.library(), series_id)),
+            "webdav" => Ok(self.webdav_seasons(series_id).await),
+            _ => self.emby_seasons(series_id).await,
+        }
+    }
+
+    /// `fetchEpisodes($seriesId, $seasonId)`.
+    async fn fetch_episodes(&self, series_id: &str, season_id: &str) -> laravel::Result<Vec<Value>> {
+        match self.options.kind.as_str() {
+            "plex" if strings::falsy(season_id) => self.plex_leaves(series_id).await,
+            "plex" => self.plex_children(season_id, "episodes").await,
+            "local" => Ok(local::episodes(self.library(), series_id, season_id)),
+            "webdav" => Ok(self.webdav_episodes(series_id, season_id).await),
+            _ => self.emby_episodes(series_id, season_id).await,
+        }
+    }
+
+    fn library(&self) -> &LibraryOptions {
+        self.options
+            .library
+            .as_ref()
+            .expect("a local or WebDAV sync has its library options")
+    }
+
+    /// `fetchSeriesDetails()` (Emby/Jellyfin): null when the request fails.
+    async fn emby_series_details(&mut self, series_id: &str) -> Option<Value> {
         let user = self.user_id().await;
         match self
             .get(
@@ -1361,8 +1453,8 @@ impl Sync<'_> {
         id
     }
 
-    /// `fetchSeasons()`.
-    async fn fetch_seasons(&self, series_id: &str) -> laravel::Result<Vec<Value>> {
+    /// `fetchSeasons()` (Emby/Jellyfin).
+    async fn emby_seasons(&self, series_id: &str) -> laravel::Result<Vec<Value>> {
         let query = self.user_scoped(vec![("Fields".into(), "Overview".into())]);
         match self.get(&format!("/Shows/{series_id}/Seasons"), &query).await {
             Ok(data) => Ok(list(data.get("Items"))),
@@ -1375,8 +1467,8 @@ impl Sync<'_> {
         }
     }
 
-    /// `fetchEpisodes()`.
-    async fn fetch_episodes(&self, series_id: &str, season_id: &str) -> laravel::Result<Vec<Value>> {
+    /// `fetchEpisodes()` (Emby/Jellyfin).
+    async fn emby_episodes(&self, series_id: &str, season_id: &str) -> laravel::Result<Vec<Value>> {
         let mut query = vec![(
             "Fields".to_string(),
             "Path,MediaSources,Overview,RunTimeTicks,DateCreated,ProviderIds".to_string(),
@@ -1509,18 +1601,39 @@ impl Sync<'_> {
             .map_or(wall.as_second(), |zoned| zoned.timestamp().as_second())
     }
 
-    /// `MediaServerProxyController::generateStreamProxyUrl()`.
+    /// `getStreamUrl()`: `generateLocalMediaStreamUrl()`, `generateWebDavStreamUrl()`, else
+    /// `generateStreamProxyUrl()`.
     fn stream_url(&self, item_id: &str, container: &str) -> String {
-        self.signed(&format!(
-            "/media-server/{}/stream/{}.{}",
-            self.options.integration_id,
-            route_encode(item_id),
-            route_encode(container)
-        ))
+        let integration = self.options.integration_id;
+        match self.options.kind.as_str() {
+            "local" => self.signed(&format!("/local-media/{integration}/stream/{}", route_encode(item_id))),
+            "webdav" => self.signed(&format!("/webdav-media/{integration}/stream/{}", route_encode(item_id))),
+            _ => self.signed(&format!(
+                "/media-server/{integration}/stream/{}.{}",
+                route_encode(item_id),
+                route_encode(container)
+            )),
+        }
     }
 
-    /// `MediaServerProxyController::generateImageProxyUrl()`.
+    /// `getContainerExtension()`: the first media source's container (`ts` when missing), or a
+    /// file's own (`mp4` when missing).
+    fn container_extension(&self, item: &Value) -> String {
+        match self.options.kind.as_str() {
+            "local" | "webdav" => item
+                .get("Container")
+                .filter(|container| !container.is_null())
+                .or_else(|| item.get("container").filter(|container| !container.is_null()))
+                .map_or_else(|| "mp4".into(), json::to_string),
+            _ => container_extension(item),
+        }
+    }
+
+    /// `getImageUrl()`: `generateImageProxyUrl()`; local media has no images.
     fn image_url(&self, item_id: &str, image_type: &str) -> String {
+        if matches!(self.options.kind.as_str(), "local" | "webdav") {
+            return String::new();
+        }
         self.signed(&format!(
             "/media-server/{}/image/{}/{}",
             self.options.integration_id,
@@ -1707,6 +1820,7 @@ mod tests {
             enabled_changed: false,
             user_id: None,
             progress: HashMap::new(),
+            torrent_series: HashMap::new(),
         };
         assert_eq!(
             sync.stream_url("a1b2c3d4e5", "mkv"),

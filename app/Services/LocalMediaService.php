@@ -83,6 +83,16 @@ class LocalMediaService implements MediaServer
     }
 
     /**
+     * The library settings the Rust worker's sync scans the mounted paths with.
+     *
+     * @return array{library: array<string, mixed>}
+     */
+    public function rustClientOptions(): array
+    {
+        return ['library' => $this->integration->rustLibraryOptions()];
+    }
+
+    /**
      * Test connection - for local media, this validates that paths are accessible.
      *
      * @return array{success: bool, message: string, paths_found?: int, total_files?: int}

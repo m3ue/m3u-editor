@@ -37,6 +37,24 @@ class PlexService implements MediaServer
         return new self($integration);
     }
 
+    /**
+     * The connection and library selection the Rust worker's sync reads Plex with.
+     *
+     * @return array{base_url: string, headers: list<array{0: string, 1: string}>, request_timeout: int, plex_libraries: array{movies: list<string>, tvshows: list<string>}|null}
+     */
+    public function rustClientOptions(): array
+    {
+        return [
+            'base_url' => $this->baseUrl,
+            'headers' => [['X-Plex-Token', (string) $this->apiKey]],
+            'request_timeout' => (int) config('dev.media_server_request_timeout', 30),
+            'plex_libraries' => $this->integration->hasLibrarySelection() ? [
+                'movies' => array_map('strval', $this->integration->getSelectedLibraryIdsForType('movies')),
+                'tvshows' => array_map('strval', $this->integration->getSelectedLibraryIdsForType('tvshows')),
+            ] : null,
+        ];
+    }
+
     protected function client(): PendingRequest
     {
         return Http::baseUrl($this->baseUrl)

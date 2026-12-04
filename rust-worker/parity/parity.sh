@@ -3,7 +3,7 @@
 # database, against the api-tester's parity provider, and compare the rows they leave.
 #
 # Usage: rust-worker/parity/parity.sh <suite>...   (suites: xtream m3u complete vod-metadata
-#        series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm tmdb dynamic-groups media-match epg-import epg-cache import-options, or all). See README.md for the settings.
+#        series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm tmdb dynamic-groups media-match epg-import epg-cache import-options media-library, or all). See README.md for the settings.
 set -uo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -712,8 +712,28 @@ suite_import_options() {
     done
 }
 
+# Plex, local media and WebDAV syncs, case after case on one database. The local library is
+# written to a fixed path (its item ids are built from it), the same for the PHP and Rust runs.
+suite_media_library() {
+    echo "### media-library: SyncMediaServer (Plex, local media, WebDAV)"
+    local media=${PARITY_MEDIA_DIR:-${TMPDIR:-/tmp}/m3ue-parity-media} case
+    copy_db "${PREFIX}_base" "${PREFIX}_php"
+    php_setup media-library media_library.php setup "$PROVIDER" "$media" | grep -v "\] local\."
+    copy_db "${PREFIX}_php" "${PREFIX}_rust"
+    for case in $(php_on "${PREFIX}_php" media_library.php cases | tail -1); do
+        echo "== $case"
+        php_on "${PREFIX}_rust" media_library.php tree "$case" "$PROVIDER" "$media"
+        php_side media_library.php php "$case" | grep -v "\] local\."
+        rm -f "$OUT/media-library.json" "$OUT/media-library.json.options"
+        php_on "${PREFIX}_rust" media_library.php options "$case" "$OUT/media-library.json" | grep -v "\] local\."
+        worker_log "${PREFIX}_rust" media-server:sync "$OUT/media-library.json.options" > "$OUT/media-library-out.txt"
+        php_on "${PREFIX}_rust" media_library.php callback "$OUT/media-library.json" "$OUT/media-library-out.txt" | grep -v "\] local\."
+        compare media-server 0 "media-library-$case"
+    done
+}
+
 [ $# -gt 0 ] || set -- all
-[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm tmdb dynamic-groups media-match epg-import epg-cache import-options
+[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm tmdb dynamic-groups media-match epg-import epg-cache import-options media-library
 [ -x "$WORKER" ] || { echo "worker not built: $WORKER (cargo build --release, or set WORKER)"; exit 1; }
 
 FAILED=0
