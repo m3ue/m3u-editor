@@ -32,6 +32,12 @@ use Throwable;
 class RustWorker
 {
     /**
+     * The worker's queue for cached content downloads (`<queue>-cache`), worked by its own
+     * supervisor so long downloads don't hold up the rest.
+     */
+    public const CACHE_QUEUE_SUFFIX = '-cache';
+
+    /**
      * Whether jobs go to the Rust worker: always, on the PostgreSQL the app requires (the
      * SQLite test database keeps the PHP jobs until they're removed).
      */
@@ -819,14 +825,32 @@ class RustWorker
     }
 
     /**
-     * Push a job onto the Rust worker's queue (Laravel for Rust queue payload version 1).
+     * Queue the Rust download of a claimed cached content row (`cache.download`) on the
+     * worker's own download queue, in place of DownloadCachedContentFile's transfer.
+     * App\Jobs\RustWorker\CachedContentDownloaded finishes it.
+     *
+     * @param  array{file_id: int, url: string, user_agent: string, timeout: int, max_redirects: int, disk_root: string, relative_path: string}  $options
+     * @param  array<string, mixed>  $context
+     */
+    public function downloadCachedContent(array $options, array $context): string
+    {
+        return $this->push('cache.download', [
+            'options' => [...$options, 'throttle' => self::providerThrottle()],
+            'timezone' => date_default_timezone_get(),
+            'context' => $context,
+        ], self::CACHE_QUEUE_SUFFIX);
+    }
+
+    /**
+     * Push a job onto the Rust worker's queue (Laravel for Rust queue payload version 1), or
+     * onto one of its other queues (the queue name with `$queueSuffix`).
      *
      * @param  array<string, mixed>  $data  the Rust job struct's fields
      */
-    public function push(string $job, array $data): string
+    public function push(string $job, array $data, string $queueSuffix = ''): string
     {
         $id = Str::uuid7()->toString();
-        $queue = config('services.rust_worker.queue');
+        $queue = config('services.rust_worker.queue').$queueSuffix;
         $payload = json_encode([
             'version' => 1,
             'id' => $id,

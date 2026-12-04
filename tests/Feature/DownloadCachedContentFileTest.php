@@ -3,17 +3,16 @@
 use App\Enums\CachedContentFileStatus;
 use App\Enums\CacheDispatchResult;
 use App\Jobs\DownloadCachedContentFile;
+use App\Jobs\RustWorker\CachedContentDownloaded;
 use App\Models\CachedContentFile;
 use App\Models\Channel;
-use App\Models\Episode;
 use App\Models\Playlist;
-use App\Models\Series;
 use App\Models\User;
 use App\Services\CachedContentDispatchService;
+use App\Services\RustWorker;
 use App\Settings\GeneralSettings;
+use Illuminate\Contracts\Queue\Job as QueueJob;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Http\Client\RequestException;
-use Illuminate\Queue\Middleware\WithoutOverlapping;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
@@ -49,120 +48,7 @@ beforeEach(function () {
 
 // --- happy path ---
 
-it('happy path: Channel with a real URL lands the file on disk and the row is Completed', function () {
-    Storage::fake('cache');
-
-    $user = User::factory()->create();
-    $playlist = Playlist::factory()->for($user)->create();
-    $channel = Channel::factory()->for($user)->for($playlist)->create([
-        'tmdb_id' => 550,
-        'url' => 'https://example.com/movie.mp4',
-    ]);
-
-    Http::fake([
-        'https://example.com/movie.mp4' => Http::response('binary file bytes', 200),
-    ]);
-
-    $row = CachedContentFile::factory()->forItem($channel)->create([
-        'content_type' => 'movie',
-        'tmdb_id' => '550',
-        'playlist_id' => $playlist->id,
-        'user_id' => $user->id,
-        'status' => CachedContentFileStatus::Pending,
-    ]);
-
-    // Run the job synchronously (no queue). RefreshDatabase has wrapped
-    // each test in a transaction, but the job's Storage::disk('cache')
-    // call goes through Laravel's Storage fake, which is in-memory.
-    (new DownloadCachedContentFile($row->id))->handle();
-
-    $fresh = $row->fresh();
-    expect($fresh->status)->toBe(CachedContentFileStatus::Completed)
-        ->and($fresh->disk)->toBe('cache')
-        ->and($fresh->file_path)->not->toBeNull()
-        ->and($fresh->file_size_bytes)->toBe(strlen('binary file bytes'))
-        ->and($fresh->last_verified_at)->not->toBeNull()
-        ->and(Storage::disk('cache')->exists($fresh->file_path))->toBeTrue();
-});
-
-it('happy path: Episode with a real URL lands the file on disk and the row is Completed', function () {
-    Storage::fake('cache');
-
-    $user = User::factory()->create();
-    $playlist = Playlist::factory()->for($user)->create();
-    $series = Series::factory()->for($user)->for($playlist)->create([
-        'tmdb_id' => 60625,
-        'tvdb_id' => 888,
-    ]);
-    $episode = Episode::factory()->for($user)->for($playlist)->for($series, 'series')->create([
-        'season' => 1,
-        'episode_num' => 5,
-        'url' => 'https://example.com/episode.mp4',
-    ]);
-
-    Http::fake([
-        'https://example.com/episode.mp4' => Http::response('binary file bytes', 200),
-    ]);
-
-    $row = CachedContentFile::factory()->forItem($episode)->create([
-        'content_type' => 'episode',
-        'tmdb_id' => '60625',
-        'tvdb_id' => '888',
-        'season_number' => 1,
-        'episode_number' => 5,
-        'playlist_id' => $playlist->id,
-        'user_id' => $user->id,
-        'status' => CachedContentFileStatus::Pending,
-    ]);
-
-    (new DownloadCachedContentFile($row->id))->handle();
-
-    $fresh = $row->fresh();
-    expect($fresh->status)->toBe(CachedContentFileStatus::Completed)
-        ->and($fresh->file_path)->not->toBeNull()
-        ->and(Storage::disk('cache')->exists($fresh->file_path))->toBeTrue();
-});
-
 // --- failure path ---
-
-it('failure path: HTTP error -> row is Failed and failure_count increments', function () {
-    Storage::fake('cache');
-
-    Http::fake([
-        'https://example.com/broken.mp4' => Http::response('not found', 404),
-    ]);
-
-    $user = User::factory()->create();
-    $playlist = Playlist::factory()->for($user)->create();
-    $channel = Channel::factory()->for($user)->for($playlist)->create([
-        'tmdb_id' => 551,
-        'url' => 'https://example.com/broken.mp4',
-    ]);
-
-    $row = CachedContentFile::factory()->forItem($channel)->create([
-        'content_type' => 'movie',
-        'tmdb_id' => '551',
-        'playlist_id' => $playlist->id,
-        'user_id' => $user->id,
-        'status' => CachedContentFileStatus::Pending,
-        'failure_count' => 0,
-    ]);
-
-    try {
-        (new DownloadCachedContentFile($row->id))->handle();
-    } catch (RequestException) {
-        // Expected - the job re-throws so Horizon marks it failed. PR B's
-        // minimal job lets the exception bubble (PR C adds
-        // try/catch-and-stay-alive behavior).
-    }
-
-    $fresh = $row->fresh();
-    expect($fresh->status)->toBe(CachedContentFileStatus::Failed)
-        ->and($fresh->failure_count)->toBe(1)
-        ->and($fresh->last_failed_at)->not->toBeNull()
-        // file_path remains null - nothing was written
-        ->and($fresh->file_path)->toBeNull();
-});
 
 it('failure path: empty URL -> row is Failed without throwing', function () {
     // The job's resolveSourceUrl returns '' for an empty URL and handle()
@@ -215,120 +101,6 @@ it('failure path: missing cached_content_files row -> job logs and returns clean
 // ---------------------------------------------------------------------------
 // PR C upgrade tests - byte-level progress, cancellation, reclaim, backoff
 // ---------------------------------------------------------------------------
-
-it('regression: HTTP error -> last_error_message is persisted on the row', function () {
-    // This is the most important new test. PR #1500 silently dropped
-    // `last_error_message` because the column was missing from
-    // CachedContentFile::$fillable. PR A added it to $fillable; PR C's
-    // `markFailed()` writes it via `forceFill()` (regression-proof even if
-    // a future change removes the column from $fillable). Without this
-    // test we cannot tell whether markFailed is doing its job - the row
-    // is "Failed" either way.
-    Storage::fake('cache');
-
-    Http::fake([
-        'https://example.com/broken.mp4' => Http::response('not found', 404),
-    ]);
-
-    $user = User::factory()->create();
-    $playlist = Playlist::factory()->for($user)->create();
-    $channel = Channel::factory()->for($user)->for($playlist)->create([
-        'tmdb_id' => 554,
-        'url' => 'https://example.com/broken.mp4',
-    ]);
-
-    $row = CachedContentFile::factory()->forItem($channel)->create([
-        'content_type' => 'movie',
-        'tmdb_id' => '554',
-        'playlist_id' => $playlist->id,
-        'user_id' => $user->id,
-        'status' => CachedContentFileStatus::Pending,
-        'failure_count' => 0,
-    ]);
-
-    try {
-        (new DownloadCachedContentFile($row->id))->handle();
-    } catch (RequestException) {
-        // Expected - the job re-throws so Horizon applies backoff.
-    }
-
-    $fresh = $row->fresh();
-    expect($fresh->status)->toBe(CachedContentFileStatus::Failed)
-        ->and($fresh->failure_count)->toBe(1)
-        // THE regression assertion: PR #1500 callers saw this as null.
-        ->and($fresh->last_error_message)->not->toBeNull()
-        ->and($fresh->last_error_message)->toContain('HTTP error')
-        ->and($fresh->last_error_message)->toContain('404');
-});
-
-it('upgrade: byte-level progress reporting writes bytes_downloaded and bytes_per_second', function () {
-    // Stream a body large enough to cross the 1 MiB progress threshold at
-    // least twice, so the job writes a progress update on the row. Then
-    // assert the row's bytes_downloaded / bytes_per_second / last_progress_at
-    // reflect the simulated throughput.
-    Storage::fake('cache');
-
-    // 3 MiB of body - two throttle boundaries crossed (at 1 MiB and 2 MiB).
-    // The third chunk (~1 MiB) sits below the threshold so it is the final
-    // tally, written by Step 7 from Storage::size().
-    $body = str_repeat('A', 3 * 1_048_576);
-    Http::fake([
-        'https://example.com/big.mp4' => Http::response($body, 200, [
-            'Content-Length' => (string) strlen($body),
-        ]),
-    ]);
-
-    $user = User::factory()->create();
-    $playlist = Playlist::factory()->for($user)->create();
-    $channel = Channel::factory()->for($user)->for($playlist)->create([
-        'tmdb_id' => 555,
-        'url' => 'https://example.com/big.mp4',
-    ]);
-
-    $row = CachedContentFile::factory()->forItem($channel)->create([
-        'content_type' => 'movie',
-        'tmdb_id' => '555',
-        'playlist_id' => $playlist->id,
-        'user_id' => $user->id,
-        'status' => CachedContentFileStatus::Pending,
-    ]);
-
-    (new DownloadCachedContentFile($row->id))->handle();
-
-    $fresh = $row->fresh();
-    expect($fresh->status)->toBe(CachedContentFileStatus::Completed)
-        ->and($fresh->bytes_downloaded)->toBe(strlen($body))
-        ->and($fresh->bytes_expected)->toBe(strlen($body))
-        ->and($fresh->bytes_per_second)->not->toBeNull()
-        ->and($fresh->bytes_per_second)->toBeGreaterThan(0)
-        ->and($fresh->last_progress_at)->not->toBeNull();
-});
-
-it('upgrade: final progress reporting writes small downloads before completion', function () {
-    Storage::fake('cache');
-    $body = 'small download body';
-    Http::fake(['https://example.com/small.mp4' => Http::response($body, 200, [
-        'Content-Length' => (string) strlen($body),
-    ])]);
-
-    $user = User::factory()->create();
-    $playlist = Playlist::factory()->for($user)->create();
-    $channel = Channel::factory()->for($user)->for($playlist)->create([
-        'tmdb_id' => 556,
-        'url' => 'https://example.com/small.mp4',
-    ]);
-    $row = CachedContentFile::factory()->forItem($channel)->create([
-        'content_type' => 'movie',
-        'tmdb_id' => '556',
-        'playlist_id' => $playlist->id,
-        'user_id' => $user->id,
-        'status' => CachedContentFileStatus::Pending,
-    ]);
-
-    (new DownloadCachedContentFile($row->id))->handle();
-
-    expect($row->fresh()->bytes_downloaded)->toBe(strlen($body));
-});
 
 it('upgrade: cancellation key observed during a live download flips the row to Failed (no resurrection)', function () {
     // PR #1524 review item 2: a row-id cancel flag observed by the
@@ -438,10 +210,8 @@ it('regression (item 7): cancelling a Pending row does not leave a fingerprint-s
 
     (new DownloadCachedContentFile($row2Id))->handle();
 
-    $row2 = CachedContentFile::find($row2Id);
-    expect($row2)->not->toBeNull()
-        ->and($row2->status)->toBe(CachedContentFileStatus::Completed)
-        ->and($row2->file_path)->not->toBeNull();
+    expect(CachedContentFile::find($row2Id)?->status)->toBe(CachedContentFileStatus::Downloading)
+        ->and(handedDownloads())->toHaveCount(1);
 });
 
 it('regression (item 2): markCancelled does not recreate a deleted row', function () {
@@ -549,17 +319,11 @@ it('regression (item 2): markCancelled on a LIVE row flips it to Failed with Can
     expect(Cache::has(CachedContentFile::cancellationCacheKey($row->id)))->toBeFalse();
 });
 
-it('upgrade: Failed -> Downloading atomic reclaim transitions through Downloading to Completed', function () {
+it('upgrade: Failed -> Downloading atomic reclaim claims the row and hands it to the worker', function () {
     // A retry case: the row is in Failed (a previous attempt failed and
     // the cooldown has elapsed). handle() must atomically flip it to
-    // Downloading, then run the download to Completed, resetting
-    // failure_count and last_failed_at.
-    Storage::fake('cache');
-
-    Http::fake([
-        'https://example.com/retry.mp4' => Http::response('retry bytes', 200),
-    ]);
-
+    // Downloading and hand the transfer to the Rust worker (which resets
+    // failure_count and last_failed_at once it completes).
     $user = User::factory()->create();
     $playlist = Playlist::factory()->for($user)->create();
     $channel = Channel::factory()->for($user)->for($playlist)->create([
@@ -580,12 +344,8 @@ it('upgrade: Failed -> Downloading atomic reclaim transitions through Downloadin
 
     (new DownloadCachedContentFile($row->id))->handle();
 
-    $fresh = $row->fresh();
-    expect($fresh->status)->toBe(CachedContentFileStatus::Completed)
-        ->and($fresh->failure_count)->toBe(0)
-        ->and($fresh->last_failed_at)->toBeNull()
-        ->and($fresh->last_error_message)->toBeNull()
-        ->and($fresh->file_path)->not->toBeNull();
+    expect($row->fresh()->status)->toBe(CachedContentFileStatus::Downloading)
+        ->and(handedDownloads()[0]['data']['options']['file_id'])->toBe($row->id);
 });
 
 it('upgrade: row already Downloading (another worker claimed it) returns early without HTTP', function () {
@@ -623,15 +383,11 @@ it('retries up to 3 exceptions with backoff and serializes downloads per playlis
     $row = CachedContentFile::factory()->create();
     $job = new DownloadCachedContentFile($row->id);
 
-    $middleware = $job->middleware();
-
     expect($job->maxExceptions)->toBe(3)
         ->and($job->backoff())->toBe([10, 60, 300])
         ->and($job->retryUntil()->isFuture())->toBeTrue()
         ->and($job->queue)->toBe('cache')
-        ->and($middleware)->toHaveCount(1)
-        ->and($middleware[0])->toBeInstanceOf(WithoutOverlapping::class)
-        ->and($middleware[0]->key)->toBe('cached-content-download:playlist:'.$row->playlist_id);
+        ->and(DownloadCachedContentFile::lockKey($row->playlist_id))->toBe('cached-content-download:playlist:'.$row->playlist_id);
 });
 
 // --- enable_cache kill switch: jobs queued before the toggle flipped off ---
@@ -705,239 +461,6 @@ it('handle returns cleanly without touching the row when enable_cache is off AND
 // header that resolves against the current URL, exceeding the
 // `$maxRedirects` (5) cap, and a non-http scheme redirect target.
 
-it('redirect walk: public -> public -> 200 completes and lands the file on disk', function () {
-    Storage::fake('cache');
-
-    // First request: 302 to a second public IP. Second: the real 200.
-    // The job must follow the redirect without dropping bytes or
-    // marking the row Failed. Using IP-literal URLs (TEST-NET-2 range
-    // 198.51.100.0/24, public per PHP's filter flags) avoids DNS
-    // resolution in the test environment.
-    Http::fake([
-        'http://198.51.100.1/origin.mp4' => Http::response('', 302, [
-            'Location' => 'http://198.51.100.2/movie.mp4',
-        ]),
-        'http://198.51.100.2/movie.mp4' => Http::response('redirected bytes', 200, [
-            'Content-Length' => (string) strlen('redirected bytes'),
-        ]),
-    ]);
-
-    $user = User::factory()->create();
-    $playlist = Playlist::factory()->for($user)->create();
-    $channel = Channel::factory()->for($user)->for($playlist)->create([
-        'tmdb_id' => 570,
-        'url' => 'http://198.51.100.1/origin.mp4',
-    ]);
-
-    $row = CachedContentFile::factory()->forItem($channel)->create([
-        'content_type' => 'movie',
-        'tmdb_id' => '570',
-        'playlist_id' => $playlist->id,
-        'user_id' => $user->id,
-        'status' => CachedContentFileStatus::Pending,
-    ]);
-
-    (new DownloadCachedContentFile($row->id))->handle();
-
-    $fresh = $row->fresh();
-    expect($fresh->status)->toBe(CachedContentFileStatus::Completed)
-        ->and($fresh->file_path)->not->toBeNull()
-        ->and($fresh->file_size_bytes)->toBe(strlen('redirected bytes'))
-        ->and(Storage::disk('cache')->exists($fresh->file_path))->toBeTrue();
-
-    Http::assertSent(function ($request) {
-        return $request->url() === 'http://198.51.100.1/origin.mp4';
-    });
-    Http::assertSent(function ($request) {
-        return $request->url() === 'http://198.51.100.2/movie.mp4';
-    });
-});
-
-it('redirect walk: public -> http://127.0.0.1/... is rejected and no private request fires', function () {
-    Storage::fake('cache');
-    Http::preventStrayRequests();
-
-    Http::fake([
-        'http://198.51.100.1/payload.mp4' => Http::response('', 302, [
-            'Location' => 'http://127.0.0.1/admin',
-        ]),
-    ]);
-
-    $user = User::factory()->create();
-    $playlist = Playlist::factory()->for($user)->create();
-    $channel = Channel::factory()->for($user)->for($playlist)->create([
-        'tmdb_id' => 571,
-        'url' => 'http://198.51.100.1/payload.mp4',
-    ]);
-
-    $row = CachedContentFile::factory()->forItem($channel)->create([
-        'content_type' => 'movie',
-        'tmdb_id' => '571',
-        'playlist_id' => $playlist->id,
-        'user_id' => $user->id,
-        'status' => CachedContentFileStatus::Pending,
-        'failure_count' => 0,
-    ]);
-
-    (new DownloadCachedContentFile($row->id))->handle();
-
-    $fresh = $row->fresh();
-    // The job's catch(InvalidArgumentException) marks Failed with the
-    // "Redirect rejected" prefix so the activity widget can surface the
-    // SSRF rejection distinctly from a generic HTTP failure.
-    expect($fresh->status)->toBe(CachedContentFileStatus::Failed)
-        ->and($fresh->failure_count)->toBe(1)
-        ->and($fresh->last_failed_at)->not->toBeNull()
-        ->and($fresh->last_error_message)->not->toBeNull()
-        ->and($fresh->last_error_message)->toContain('Redirect rejected (private network guard)')
-        ->and($fresh->last_error_message)->toContain('127.0.0.1')
-        // No file_path - the abort happened before any bytes were written.
-        ->and($fresh->file_path)->toBeNull();
-
-    // Critical: Http::assertNotSent() against the private URL catches the
-    // failure mode the SSRF guard exists to prevent - a real outbound
-    // request reaching 127.0.0.1.
-    Http::assertNotSent(function ($request) {
-        return str_contains($request->url(), '127.0.0.1');
-    });
-});
-
-it('redirect walk: relative Location header resolves against the current URL', function () {
-    Storage::fake('cache');
-
-    // First request returns a relative Location "/movie.mp4"; the job
-    // must resolve that against the original URL via Guzzle's
-    // UriResolver to "http://198.51.100.1/movie.mp4".
-    Http::fake([
-        'http://198.51.100.1/origin' => Http::response('', 302, [
-            'Location' => '/movie.mp4',
-        ]),
-        'http://198.51.100.1/movie.mp4' => Http::response('relative-redirect bytes', 200, [
-            'Content-Length' => (string) strlen('relative-redirect bytes'),
-        ]),
-    ]);
-
-    $user = User::factory()->create();
-    $playlist = Playlist::factory()->for($user)->create();
-    $channel = Channel::factory()->for($user)->for($playlist)->create([
-        'tmdb_id' => 572,
-        'url' => 'http://198.51.100.1/origin',
-    ]);
-
-    $row = CachedContentFile::factory()->forItem($channel)->create([
-        'content_type' => 'movie',
-        'tmdb_id' => '572',
-        'playlist_id' => $playlist->id,
-        'user_id' => $user->id,
-        'status' => CachedContentFileStatus::Pending,
-    ]);
-
-    (new DownloadCachedContentFile($row->id))->handle();
-
-    $fresh = $row->fresh();
-    expect($fresh->status)->toBe(CachedContentFileStatus::Completed)
-        ->and($fresh->file_size_bytes)->toBe(strlen('relative-redirect bytes'))
-        ->and(Storage::disk('cache')->exists($fresh->file_path))->toBeTrue();
-
-    Http::assertSent(function ($request) {
-        // The resolved relative target must be on the SAME host as the
-        // original URL, not a fabricated host.
-        return $request->url() === 'http://198.51.100.1/movie.mp4';
-    });
-});
-
-it('redirect walk: more than $maxRedirects hops ends the row Failed with the redirect-limit error', function () {
-    Storage::fake('cache');
-
-    // Every request returns 302 -> /next-N. With $maxRedirects = 5 the
-    // loop exits after 6 iterations (i = 0..5) and the job throws
-    // RuntimeException with the "Exceeded N redirects" message. The
-    // outer catch (Throwable) in handle() routes it to "Unexpected error:"
-    // AND re-throws so Horizon applies backoff - same shape as the
-    // existing HTTP-error failure-path test.
-    Http::fake([
-        'http://198.51.100.1/*' => function () {
-            static $i = 0;
-            $i++;
-
-            return Http::response('', 302, ['Location' => '/next-'.$i]);
-        },
-    ]);
-
-    $user = User::factory()->create();
-    $playlist = Playlist::factory()->for($user)->create();
-    $channel = Channel::factory()->for($user)->for($playlist)->create([
-        'tmdb_id' => 573,
-        'url' => 'http://198.51.100.1/start',
-    ]);
-
-    $row = CachedContentFile::factory()->forItem($channel)->create([
-        'content_type' => 'movie',
-        'tmdb_id' => '573',
-        'playlist_id' => $playlist->id,
-        'user_id' => $user->id,
-        'status' => CachedContentFileStatus::Pending,
-        'failure_count' => 0,
-    ]);
-
-    try {
-        (new DownloadCachedContentFile($row->id))->handle();
-    } catch (RuntimeException) {
-        // Expected - handle() marks Failed via markFailed() and then
-        // re-throws so Horizon applies backoff (matching the existing
-        // HTTP-error failure path).
-    }
-
-    $fresh = $row->fresh();
-    expect($fresh->status)->toBe(CachedContentFileStatus::Failed)
-        ->and($fresh->failure_count)->toBe(1)
-        ->and($fresh->last_error_message)->not->toBeNull()
-        ->and($fresh->last_error_message)->toContain('redirects')
-        ->and($fresh->file_path)->toBeNull();
-});
-
-it('redirect walk: redirect to a non-http scheme (file:///etc/passwd) is rejected', function () {
-    Storage::fake('cache');
-    Http::preventStrayRequests();
-
-    // The guard rejects non-http(s) schemes regardless of destination,
-    // so this case uses a public first hop to keep the SSRF path
-    // distinct from the previous redirect tests.
-    Http::fake([
-        'http://198.51.100.1/payload.mp4' => Http::response('', 302, [
-            'Location' => 'file:///etc/passwd',
-        ]),
-    ]);
-
-    $user = User::factory()->create();
-    $playlist = Playlist::factory()->for($user)->create();
-    $channel = Channel::factory()->for($user)->for($playlist)->create([
-        'tmdb_id' => 574,
-        'url' => 'http://198.51.100.1/payload.mp4',
-    ]);
-
-    $row = CachedContentFile::factory()->forItem($channel)->create([
-        'content_type' => 'movie',
-        'tmdb_id' => '574',
-        'playlist_id' => $playlist->id,
-        'user_id' => $user->id,
-        'status' => CachedContentFileStatus::Pending,
-        'failure_count' => 0,
-    ]);
-
-    (new DownloadCachedContentFile($row->id))->handle();
-
-    $fresh = $row->fresh();
-    expect($fresh->status)->toBe(CachedContentFileStatus::Failed)
-        ->and($fresh->failure_count)->toBe(1)
-        ->and($fresh->last_error_message)->toContain('Redirect rejected (private network guard)')
-        ->and($fresh->file_path)->toBeNull();
-
-    // Pin the scheme rejection in the surfaced error - operators reading
-    // the activity widget should be able to tell WHY this was rejected.
-    expect($fresh->last_error_message)->toContain('file');
-});
-
 // ---------------------------------------------------------------------------
 // Source URL, storage path, provider limits, and crash recovery
 // ---------------------------------------------------------------------------
@@ -948,6 +471,16 @@ it('redirect walk: redirect to a non-http scheme (file:///etc/passwd) is rejecte
  * @param  array<string, mixed>  $channelAttributes
  * @param  array<string, mixed>  $playlistAttributes
  */
+/**
+ * The downloads handed to the Rust worker so far.
+ *
+ * @return list<array{job: string, data: array<string, mixed>, queue_suffix: string}>
+ */
+function handedDownloads(): array
+{
+    return array_values(array_filter(app(RustWorker::class)->pushed, fn (array $pushed): bool => $pushed['job'] === 'cache.download'));
+}
+
 function pendingDownloadRow(array $channelAttributes = [], array $playlistAttributes = []): CachedContentFile
 {
     $playlist = Playlist::factory()->create($playlistAttributes);
@@ -962,9 +495,8 @@ function pendingDownloadRow(array $channelAttributes = [], array $playlistAttrib
     return CachedContentFile::factory()->forItem($channel)->create();
 }
 
-it('downloads url_custom instead of url and sends the playlist User-Agent', function () {
+it('hands the worker url_custom instead of url, the playlist User-Agent and the row\'s uuid path', function () {
     Storage::fake('cache');
-    Http::fake(['https://example.net/*' => Http::response('bytes', 200)]);
 
     $row = pendingDownloadRow(
         ['url_custom' => 'https://example.net/override.mkv'],
@@ -973,36 +505,40 @@ it('downloads url_custom instead of url and sends the playlist User-Agent', func
 
     (new DownloadCachedContentFile($row->id))->handle();
 
-    Http::assertSent(fn ($request) => $request->url() === 'https://example.net/override.mkv'
-        && $request->header('User-Agent')[0] === 'MyPlayer/1.0');
-    expect($row->fresh()->status)->toBe(CachedContentFileStatus::Completed);
+    $pushed = handedDownloads();
+    expect($pushed)->toHaveCount(1)
+        ->and($pushed[0]['job'])->toBe('cache.download')
+        ->and($pushed[0]['queue_suffix'])->toBe(RustWorker::CACHE_QUEUE_SUFFIX)
+        ->and($pushed[0]['data']['options'])->toMatchArray([
+            'file_id' => $row->id,
+            'url' => 'https://example.net/override.mkv',
+            'user_agent' => 'MyPlayer/1.0',
+            'timeout' => 3600,
+            'max_redirects' => 5,
+            'disk_root' => rtrim(Storage::disk('cache')->path(''), '/'),
+            'relative_path' => "{$row->playlist_id}/{$row->uuid}.mkv",
+        ])
+        ->and($pushed[0]['data']['context'])->toMatchArray([
+            'file_id' => $row->id,
+            'lock_key' => DownloadCachedContentFile::lockKey($row->playlist_id),
+            'exceptions' => 0,
+        ]);
+    // The playlist's download lock stays held until the worker reports back
+    expect(Cache::lock(DownloadCachedContentFile::lockKey($row->playlist_id), 10)->get())->toBeFalse();
 });
 
-it('writes each row to its own uuid path and leaves no partial file behind', function () {
-    Storage::fake('cache');
-    Http::fake(['https://example.com/*' => Http::response('bytes', 200)]);
-
+it('waits (releases the job) while another download of the playlist holds its lock', function () {
     $row = pendingDownloadRow();
+    $held = Cache::lock(DownloadCachedContentFile::lockKey($row->playlist_id), 60);
+    $held->get();
+    $job = (new DownloadCachedContentFile($row->id))->withFakeQueueInteractions();
 
-    (new DownloadCachedContentFile($row->id))->handle();
+    $job->handle();
 
-    $fresh = $row->fresh();
-    expect($fresh->file_path)->toBe("{$row->playlist_id}/{$row->uuid}.mkv");
-    Storage::disk('cache')->assertExists($fresh->file_path);
-    Storage::disk('cache')->assertMissing($fresh->file_path.'.part');
-});
-
-it('fails the row when the provider answers with an HLS manifest', function () {
-    Storage::fake('cache');
-    Http::fake(['https://example.com/*' => Http::response("#EXTM3U\n", 200, ['Content-Type' => 'application/vnd.apple.mpegurl'])]);
-
-    $row = pendingDownloadRow();
-
-    (new DownloadCachedContentFile($row->id))->handle();
-
-    $fresh = $row->fresh();
-    expect($fresh->status)->toBe(CachedContentFileStatus::Failed)
-        ->and($fresh->last_error_message)->toContain('HLS');
+    $job->assertReleased();
+    expect($row->fresh()->status)->toBe(CachedContentFileStatus::Pending)
+        ->and(handedDownloads())->toBe([]);
+    $held->release();
 });
 
 it('fails the row when its source channel no longer exists', function () {
@@ -1047,7 +583,8 @@ it('reclaims a Downloading row whose worker went quiet', function () {
 
     (new DownloadCachedContentFile($row->id))->handle();
 
-    expect($row->fresh()->status)->toBe(CachedContentFileStatus::Completed);
+    expect($row->fresh()->status)->toBe(CachedContentFileStatus::Downloading)
+        ->and(handedDownloads())->toHaveCount(1);
 });
 
 it('failed() marks an in-flight row Failed so it is never stuck in Downloading', function () {
@@ -1059,4 +596,85 @@ it('failed() marks an in-flight row Failed so it is never stuck in Downloading',
     $fresh = $row->fresh();
     expect($fresh->status)->toBe(CachedContentFileStatus::Failed)
         ->and($fresh->last_error_message)->toBe('Job timed out.');
+});
+
+// ---------------------------------------------------------------------------
+// The worker's report (CachedContentDownloaded): the transfer itself is
+// checked by the cached-content parity suite
+// ---------------------------------------------------------------------------
+
+/**
+ * The worker's report for a hand-off of $row, holding the playlist's lock.
+ *
+ * @param  array<string, mixed>  $result
+ */
+function reportDownload(CachedContentFile $row, array $result, int $exceptions = 0, string $method = 'handle'): void
+{
+    $lock = Cache::lock(DownloadCachedContentFile::lockKey($row->playlist_id), 60);
+    $lock->get();
+    $queueJob = Mockery::mock(QueueJob::class);
+    $queueJob->shouldReceive('delete')->once();
+
+    (new CachedContentDownloaded)->{$method}($queueJob, [
+        'result' => $result,
+        'context' => [
+            'file_id' => $row->id,
+            'lock_key' => DownloadCachedContentFile::lockKey($row->playlist_id),
+            'lock_owner' => $lock->owner(),
+            'exceptions' => $exceptions,
+            'give_up_at' => now()->addDay()->getTimestamp(),
+        ],
+    ]);
+}
+
+it('releases the playlist lock once the worker completed the download', function () {
+    $row = pendingDownloadRow();
+
+    reportDownload($row, ['status' => 'completed', 'message' => null, 'retry' => false]);
+
+    expect(Cache::lock(DownloadCachedContentFile::lockKey($row->playlist_id), 10)->get())->toBeTrue();
+    Bus::assertNotDispatched(DownloadCachedContentFile::class);
+});
+
+it('clears the cancellation flag once the worker stopped a cancelled download', function () {
+    $row = pendingDownloadRow();
+    Cache::put(CachedContentFile::cancellationCacheKey($row->id), true, now()->addHour());
+
+    reportDownload($row, ['status' => 'cancelled', 'message' => 'Cancelled mid-download.', 'retry' => false]);
+
+    expect(Cache::has(CachedContentFile::cancellationCacheKey($row->id)))->toBeFalse();
+});
+
+it('queues the next attempt after the backoff when the worker hit a retryable failure', function () {
+    $row = pendingDownloadRow();
+
+    reportDownload($row, ['status' => 'failed', 'message' => 'HTTP error: HTTP request returned status code 503', 'retry' => true], exceptions: 1);
+
+    Bus::assertDispatched(DownloadCachedContentFile::class, fn (DownloadCachedContentFile $job): bool => $job->cachedContentFileId === $row->id
+        && $job->exceptions === 2
+        && $job->delay->getTimestamp() === now()->addSeconds(60)->getTimestamp());
+});
+
+it('does not retry a final failure, and gives up after the third retryable one', function () {
+    $row = pendingDownloadRow();
+    $row->update(['status' => CachedContentFileStatus::Failed, 'last_error_message' => 'HTTP error: boom']);
+
+    reportDownload($row, ['status' => 'failed', 'message' => 'The provider returned an empty file.', 'retry' => false]);
+    reportDownload($row, ['status' => 'failed', 'message' => 'HTTP error: boom', 'retry' => true], exceptions: 2);
+
+    Bus::assertNotDispatched(DownloadCachedContentFile::class);
+    expect($row->fresh()->status)->toBe(CachedContentFileStatus::Failed);
+});
+
+it('fails the row and retries it when the worker\'s run itself failed', function () {
+    $row = pendingDownloadRow();
+    $row->update(['status' => CachedContentFileStatus::Downloading]);
+
+    reportDownload($row, ['message' => 'connection reset'], method: 'failed');
+
+    $fresh = $row->fresh();
+    expect($fresh->status)->toBe(CachedContentFileStatus::Failed)
+        ->and($fresh->failure_count)->toBe(1)
+        ->and($fresh->last_error_message)->toBe('Unexpected error: connection reset');
+    Bus::assertDispatched(DownloadCachedContentFile::class, fn (DownloadCachedContentFile $job): bool => $job->exceptions === 1);
 });

@@ -9,22 +9,15 @@ use App\Models\Episode;
 use App\Models\Playlist;
 use App\Services\CachedContentDispatchService;
 use App\Services\M3uProxyService;
+use App\Services\RustWorker;
 use App\Support\PrivateNetworkGuard;
-use App\Traits\ProviderRequestDelay;
 use Illuminate\Bus\Queueable;
-use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
-use Illuminate\Http\Client\ConnectionException;
-use Illuminate\Http\Client\PendingRequest;
-use Illuminate\Http\Client\RequestException;
-use Illuminate\Http\Client\Response;
 use Illuminate\Queue\InteractsWithQueue;
-use Illuminate\Queue\Middleware\WithoutOverlapping;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use InvalidArgumentException;
@@ -35,23 +28,24 @@ use Throwable;
  * Download one cached_content_files row's source (a VOD channel or series
  * episode) onto the `cache` disk.
  *
- * - One download per playlist at a time (WithoutOverlapping keyed by
- *   playlist), and the job waits while the playlist is at its
+ * - One download per playlist at a time (a lock keyed by playlist, held until
+ *   the download ends), and the job waits while the playlist is at its
  *   `available_streams` limit, so background downloads don't take the
  *   provider connections live viewers need.
- * - Uses the playlist's User-Agent and the item's custom URL override.
- * - Every hop (initial URL and each redirect) is checked by
- *   PrivateNetworkGuard and pinned with CURLOPT_RESOLVE.
- * - Streams straight into `<path>.part` on the cache disk, then renames it
- *   into place, so there is no second copy in the system temp dir.
- * - Byte progress is written every 1 MiB; cancellation is polled between
- *   chunks via `CachedContentFile::cancellationCacheKey()`.
- * - `failed()` marks the row Failed when the job times out or runs out of
- *   attempts, so rows are never left stuck in Downloading.
+ * - The job claims the row (moving it to Downloading) and hands the transfer
+ *   to the Rust worker with the playlist's User-Agent and the item's custom
+ *   URL override. The worker checks every hop (initial URL and each redirect)
+ *   with the private network guard and pins it to the checked address,
+ *   streams into `<path>.part` on the cache disk, then moves it into place.
+ *   Byte progress is written every 1 MiB; cancelling (which deletes the row)
+ *   stops it. App\Jobs\RustWorker\CachedContentDownloaded releases the lock
+ *   and queues another attempt after a failure that warrants one.
+ * - `failed()` marks the row Failed when the job runs out of attempts, so rows
+ *   are never left stuck in Downloading.
  */
 class DownloadCachedContentFile implements ShouldQueue
 {
-    use Dispatchable, InteractsWithQueue, ProviderRequestDelay, Queueable;
+    use Dispatchable, InteractsWithQueue, Queueable;
 
     /**
      * Real failures (exceptions) allowed before giving up. Releases while
@@ -79,29 +73,24 @@ class DownloadCachedContentFile implements ShouldQueue
 
     private const ALLOWED_EXTENSIONS = ['mp4', 'm4v', 'mkv', 'ts', 'avi', 'webm'];
 
-    private int $progressThreshold = 1_048_576;
+    private const MAX_REDIRECTS = 5;
 
-    private int $cancellationCheckIntervalSeconds = 2;
+    /**
+     * Seconds to wait before the next attempt after the first and second failure.
+     */
+    private const BACKOFF_SECONDS = [10, 60, 300];
 
-    private int $readChunkSize = 65_536;
-
-    private int $maxRedirects = 5;
-
-    private ?int $bytesExpected = null;
-
-    private int $lastReportedBytes = 0;
-
-    private ?Carbon $lastProgressAt = null;
-
-    private ?CachedContentFile $progressFile = null;
-
-    private ?Carbon $lastCancellationCheckAt = null;
-
-    private bool $cancelled = false;
-
-    public function __construct(public int $cachedContentFileId)
-    {
+    /**
+     * @param  int  $exceptions  Failures of earlier attempts, counting toward $maxExceptions.
+     * @param  int|null  $giveUpAt  When to stop attempting (a day after the first one was queued).
+     */
+    public function __construct(
+        public int $cachedContentFileId,
+        public int $exceptions = 0,
+        public ?int $giveUpAt = null,
+    ) {
         $this->onQueue('cache');
+        $this->giveUpAt ??= now()->addDay()->getTimestamp();
     }
 
     /**
@@ -109,7 +98,7 @@ class DownloadCachedContentFile implements ShouldQueue
      */
     public function retryUntil(): Carbon
     {
-        return now()->addDay();
+        return Carbon::createFromTimestamp($this->giveUpAt ?? now()->addDay()->getTimestamp());
     }
 
     /**
@@ -119,23 +108,16 @@ class DownloadCachedContentFile implements ShouldQueue
      */
     public function backoff(): array
     {
-        return [10, 60, 300];
+        return self::BACKOFF_SECONDS;
     }
 
     /**
-     * Serialize downloads per playlist.
-     *
-     * @return array<int, object>
+     * The lock that serializes downloads per playlist, held from the claim until the worker
+     * reports back (or expires after the job's timeout).
      */
-    public function middleware(): array
+    public static function lockKey(?int $playlistId): string
     {
-        $playlistId = CachedContentFile::query()->whereKey($this->cachedContentFileId)->value('playlist_id');
-
-        return [
-            (new WithoutOverlapping('cached-content-download:playlist:'.($playlistId ?? 'none')))
-                ->releaseAfter(self::BUSY_RELEASE_SECONDS)
-                ->expireAfter($this->timeout + 300),
-        ];
+        return 'cached-content-download:playlist:'.($playlistId ?? 'none');
     }
 
     public function handle(): void
@@ -166,30 +148,51 @@ class DownloadCachedContentFile implements ShouldQueue
             return;
         }
 
-        if ($this->playlistAtCapacity($playlist)) {
+        $lock = Cache::lock(self::lockKey($file->playlist_id), $this->timeout + 300);
+        if (! $lock->get()) {
             $this->release(self::BUSY_RELEASE_SECONDS);
 
             return;
         }
 
-        $file = $this->claim($file);
-        if ($file === null) {
-            return;
+        $handedOff = false;
+        try {
+            $handedOff = $this->handOff($file, $item, $playlist, $lock->owner());
+        } finally {
+            if (! $handedOff) {
+                $lock->release();
+            }
+        }
+    }
+
+    /**
+     * Claim the row and hand its transfer to the Rust worker. False when the job stopped
+     * short of that (busy playlist, someone else's row, cancelled, bad URL).
+     */
+    private function handOff(CachedContentFile $file, Channel|Episode $item, Playlist $playlist, string $lockOwner): bool
+    {
+        if ($this->playlistAtCapacity($playlist)) {
+            $this->release(self::BUSY_RELEASE_SECONDS);
+
+            return false;
         }
 
-        $this->progressFile = $file;
-        $this->checkCancellation();
-        if ($this->cancelled) {
+        $file = $this->claim($file);
+        if ($file === null) {
+            return false;
+        }
+
+        if (Cache::has(CachedContentFile::cancellationCacheKey($file->id))) {
             $this->markCancelled($file, 'Cancelled before download started.');
 
-            return;
+            return false;
         }
 
         $url = $item->cacheSourceUrl();
         if ($url === '') {
             $this->markFailed($file, 'Source URL is empty.');
 
-            return;
+            return false;
         }
 
         try {
@@ -197,80 +200,43 @@ class DownloadCachedContentFile implements ShouldQueue
         } catch (InvalidArgumentException $e) {
             $this->markFailed($file, 'Source URL rejected (private network guard): '.$e->getMessage());
 
-            return;
+            return false;
         }
 
-        $disk = Storage::disk(CachedContentFile::DISK);
-        $relativePath = $file->storagePathFor($this->resolveExtension($url, $item));
-        $partialPath = $relativePath.'.part';
+        app(RustWorker::class)->downloadCachedContent([
+            'file_id' => $file->id,
+            'url' => $url,
+            'user_agent' => $playlist->user_agent ?: self::DEFAULT_USER_AGENT,
+            'timeout' => $this->timeout,
+            'max_redirects' => self::MAX_REDIRECTS,
+            'disk_root' => rtrim(Storage::disk(CachedContentFile::DISK)->path(''), '/'),
+            'relative_path' => $file->storagePathFor($this->resolveExtension($url, $item)),
+        ], [
+            'file_id' => $file->id,
+            'lock_key' => self::lockKey($file->playlist_id),
+            'lock_owner' => $lockOwner,
+            'exceptions' => $this->exceptions,
+            'give_up_at' => $this->giveUpAt,
+        ]);
 
-        try {
-            $response = $this->withProviderThrottling(
-                fn (): Response => $this->fetchWithSafeRedirects($url, $playlist)
-            );
+        return true;
+    }
 
-            $contentType = strtolower((string) $response->header('Content-Type'));
-            if (str_contains($contentType, 'mpegurl')) {
-                $response->toPsrResponse()->getBody()->close();
-                $this->markFailed($file, 'The source is an HLS stream, which cannot be cached as a single file.');
-
-                return;
-            }
-
-            $this->streamResponseToDisk($response, $disk, $partialPath);
-        } catch (InvalidArgumentException $e) {
-            $disk->delete($partialPath);
-            $this->markFailed($file, 'Redirect rejected (private network guard): '.$e->getMessage());
-
-            return;
-        } catch (RequestException|ConnectionException $e) {
-            $disk->delete($partialPath);
-            $this->markFailed($file, 'HTTP error: '.$e->getMessage());
-
-            throw $e;
-        } catch (Throwable $e) {
-            $disk->delete($partialPath);
-            $this->markFailed($file, 'Unexpected error: '.$e->getMessage());
-
-            throw $e;
-        }
-
-        $this->checkCancellation(force: true);
-        if ($this->cancelled) {
-            $disk->delete($partialPath);
-            $this->markCancelled($file, 'Cancelled mid-download.');
+    /**
+     * After a failed attempt the queue would have retried (the worker hit an HTTP or
+     * unexpected error): queue the next attempt after the backoff, or give up once
+     * $maxExceptions failures are reached or the day is over.
+     */
+    public static function afterFailedAttempt(int $cachedContentFileId, int $exceptions, ?int $giveUpAt, string $message): void
+    {
+        $job = new self($cachedContentFileId, $exceptions + 1, $giveUpAt);
+        if ($job->exceptions >= $job->maxExceptions || now()->getTimestamp() >= $job->giveUpAt) {
+            $job->failed(new RuntimeException($message));
 
             return;
         }
 
-        $size = (int) ($disk->size($partialPath) ?: 0);
-        if ($size < 1) {
-            $disk->delete($partialPath);
-            $this->markFailed($file, 'The provider returned an empty file.');
-
-            return;
-        }
-
-        if (! $disk->move($partialPath, $relativePath)) {
-            $disk->delete($partialPath);
-            $this->markFailed($file, 'Could not move the downloaded file into place.');
-
-            return;
-        }
-
-        $file->forceFill([
-            'status' => CachedContentFileStatus::Completed,
-            'disk' => CachedContentFile::DISK,
-            'file_path' => $relativePath,
-            'file_size_bytes' => $size,
-            'bytes_downloaded' => $size,
-            'bytes_expected' => $this->bytesExpected,
-            'last_progress_at' => now(),
-            'last_verified_at' => now(),
-            'failure_count' => 0,
-            'last_failed_at' => null,
-            'last_error_message' => null,
-        ])->save();
+        dispatch($job)->delay(now()->addSeconds(self::BACKOFF_SECONDS[$job->exceptions - 1]));
     }
 
     /**
@@ -342,143 +308,9 @@ class DownloadCachedContentFile implements ShouldQueue
     }
 
     /**
-     * Streamed GET where every redirect hop passes the private network guard.
-     */
-    private function fetchWithSafeRedirects(string $url, Playlist $playlist): Response
-    {
-        $userAgent = $playlist->user_agent ?: self::DEFAULT_USER_AGENT;
-
-        return PrivateNetworkGuard::get(
-            $url,
-            fn (): PendingRequest => Http::withUserAgent($userAgent)
-                ->timeout($this->timeout)
-                ->withOptions(['stream' => true])
-                ->throw(),
-            $this->maxRedirects,
-        );
-    }
-
-    /**
-     * Read the response body in chunks straight into the partial file on the
-     * cache disk, reporting progress and polling cancellation.
-     */
-    private function streamResponseToDisk(Response $response, Filesystem $disk, string $partialPath): void
-    {
-        $contentLength = (int) $response->header('Content-Length');
-        $this->bytesExpected = $contentLength > 0 ? $contentLength : null;
-
-        $directory = dirname($partialPath);
-        if ($directory !== '.' && ! $disk->exists($directory)) {
-            $disk->makeDirectory($directory);
-        }
-
-        $out = fopen($disk->path($partialPath), 'wb');
-        if ($out === false) {
-            throw new RuntimeException("Unable to open {$partialPath} for writing on the cache disk.");
-        }
-
-        $body = $response->toPsrResponse()->getBody();
-        $downloaded = 0;
-
-        try {
-            while (! $body->eof()) {
-                $chunk = $body->read($this->readChunkSize);
-                if ($chunk === '') {
-                    break;
-                }
-
-                $written = fwrite($out, $chunk);
-                if ($written === false || $written !== strlen($chunk)) {
-                    throw new RuntimeException("Write to the cache disk failed after {$downloaded} bytes (disk full?).");
-                }
-                $downloaded += $written;
-
-                $this->reportDownloadProgress($downloaded);
-
-                if ($this->cancelled) {
-                    break;
-                }
-            }
-
-            $this->reportDownloadProgress($downloaded, force: true);
-        } finally {
-            fclose($out);
-            $body->close();
-        }
-    }
-
-    /**
-     * Persist byte progress every `progressThreshold` bytes. Failures are
-     * swallowed; progress is advisory.
-     */
-    private function reportDownloadProgress(int $downloaded, bool $force = false): void
-    {
-        if ($this->progressFile === null) {
-            return;
-        }
-
-        $this->checkCancellation();
-
-        if ($downloaded <= 0 || $downloaded === $this->lastReportedBytes) {
-            return;
-        }
-
-        if (! $force && ($downloaded - $this->lastReportedBytes) < $this->progressThreshold) {
-            return;
-        }
-
-        try {
-            $now = now();
-            $this->progressFile->forceFill([
-                'bytes_downloaded' => $downloaded,
-                'bytes_expected' => $this->bytesExpected,
-                'bytes_per_second' => $this->computeBytesPerSecond($downloaded, $now),
-                'last_progress_at' => $now,
-            ])->save();
-            $this->lastReportedBytes = $downloaded;
-            $this->lastProgressAt = $now;
-        } catch (Throwable) {
-            // Progress is advisory.
-        }
-    }
-
-    /**
-     * Poll the cancellation flag (time-throttled unless forced).
-     */
-    private function checkCancellation(bool $force = false): void
-    {
-        if ($this->progressFile === null) {
-            return;
-        }
-
-        $now = now();
-        if (! $force && $this->lastCancellationCheckAt !== null
-            && $this->lastCancellationCheckAt->diffInSeconds($now, absolute: true) < $this->cancellationCheckIntervalSeconds) {
-            return;
-        }
-        $this->lastCancellationCheckAt = $now;
-
-        if (Cache::has(CachedContentFile::cancellationCacheKey($this->progressFile->id))) {
-            $this->cancelled = true;
-        }
-    }
-
-    private function computeBytesPerSecond(int $downloaded, Carbon $now): ?int
-    {
-        if ($this->lastProgressAt === null || $this->lastReportedBytes <= 0) {
-            return null;
-        }
-
-        $seconds = max(1, (int) round($this->lastProgressAt->diffInSeconds($now, absolute: true)));
-        $rate = (int) round(($downloaded - $this->lastReportedBytes) / $seconds);
-
-        return $rate > 0 ? $rate : null;
-    }
-
-    /**
      * Move the row to Failed and record why.
      */
-    protected function markFailed(CachedContentFile $file, string $reason): void
+    public function markFailed(CachedContentFile $file, string $reason): void
     {
         try {
             $file->forceFill([

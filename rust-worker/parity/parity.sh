@@ -3,7 +3,7 @@
 # database, against the api-tester's parity provider, and compare the rows they leave.
 #
 # Usage: rust-worker/parity/parity.sh <suite>...   (suites: xtream m3u complete vod-metadata
-#        series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm tmdb dynamic-groups media-match epg-import epg-cache import-options media-library, or all). See README.md for the settings.
+#        series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm tmdb dynamic-groups media-match epg-import epg-cache import-options media-library cached-content, or all). See README.md for the settings.
 set -uo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -735,8 +735,29 @@ suite_media_library() {
     done
 }
 
+# Cached content downloads from the parity provider, each side into its own cache directory
+suite_cached_content() {
+    echo "### cached-content: DownloadCachedContentFile (redirects, guard, HLS, empty, errors, User-Agent, URL override)"
+    imported_db
+    PARITY_CACHE_DIR=$(mktemp -d "$OUT/cache.XXXXXX")
+    export PARITY_CACHE_DIR
+    local id
+    copy_db "${PREFIX}_imported" "${PREFIX}_php"
+    php_setup cached-content cached_content.php setup "$XTREAM" "$PROVIDER" | grep -v "\] local\."
+    copy_db "${PREFIX}_php" "${PREFIX}_rust"
+    php_side cached_content.php php "$PARITY_CACHE_DIR/${PREFIX}_php" | grep -v "\] local\."
+    # One row at a time: the playlist's download lock is held from hand-off to callback
+    for id in $(php_on "${PREFIX}_rust" cached_content.php rows | tail -1); do
+        php_on "${PREFIX}_rust" cached_content.php options "$PARITY_CACHE_DIR/${PREFIX}_rust" "$OUT" "$id" | grep -v "\] local\."
+        [ -f "$OUT/cache-$id.options" ] || continue
+        worker_log "${PREFIX}_rust" cache:download "$OUT/cache-$id.options" > "$OUT/cache-$id.out"
+        php_on "${PREFIX}_rust" cached_content.php callback "$OUT" "$id" | grep -v "\] local\."
+    done
+    compare cached-content 0 cached-content
+}
+
 [ $# -gt 0 ] || set -- all
-[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm tmdb dynamic-groups media-match epg-import epg-cache import-options media-library
+[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm tmdb dynamic-groups media-match epg-import epg-cache import-options media-library cached-content
 [ -x "$WORKER" ] || { echo "worker not built: $WORKER (cargo build --release, or set WORKER)"; exit 1; }
 
 FAILED=0

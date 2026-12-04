@@ -27,6 +27,8 @@
  *   network-schedule every network programme, and the networks' generation stamps
  *   dvr-retention    DVR recordings' state, and the files left in the side's DVR disk
  *                    (PARITY_DVR_DIR/<database>)
+ *   cached-content   cached content rows (clocks and rate as set/null) and every file under the
+ *                    side's cache directory (PARITY_CACHE_DIR/<database>), with its hash
  *   media-server     the media server playlists' channels, groups, categories, series, seasons
  *                    and episodes, the integrations' sync state and the playlists' status
  *   dynamic-groups   the playlist's dynamic groups (when synced, as set or not) and their members
@@ -348,6 +350,29 @@ if ($kind === 'import') {
     $listing = [];
     foreach ($files as $path => $info) {
         $listing[] = substr($path, strlen($root) + 1).($info->isDir() ? '/' : ' '.$info->getSize());
+    }
+    sort($listing);
+    foreach ($listing as $entry) {
+        echo "file\t{$entry}\n";
+    }
+} elseif ($kind === 'cached-content') {
+    // The rows (their clocks and the transfer rate vary by run: compare that they were set)
+    foreach (DB::table('cached_content_files')->orderBy('id')->get() as $row) {
+        $row = (array) $row;
+        unset($row['created_at'], $row['updated_at']);
+        foreach (['last_progress_at', 'last_verified_at', 'last_failed_at', 'bytes_per_second'] as $column) {
+            $row[$column] = $row[$column] === null ? null : 'set';
+        }
+        echo "row\t", $json($row), "\n";
+    }
+    // The files under the side's cache directory, with their contents' hash
+    $root = getenv('PARITY_CACHE_DIR').'/'.DB::connection()->getDatabaseName();
+    $listing = [];
+    if (is_dir($root)) {
+        $files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::SELF_FIRST);
+        foreach ($files as $path => $info) {
+            $listing[] = substr($path, strlen($root) + 1).($info->isDir() ? '/' : ' '.$info->getSize().' '.md5_file($path));
+        }
     }
     sort($listing);
     foreach ($listing as $entry) {
