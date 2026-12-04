@@ -1,5 +1,76 @@
 # The http suite's requests (see http_fetch.py for the format). Every request sends
-# Host: editor.test:36400 unless it sets its own.
-hdhr-lineup-status	/parity-standard/hdhr/lineup_status.json
-hdhr-lineup-status-auth	/parity-standard/hdhr/user/pass/lineup_status.json
+# Host: editor.test:36400 unless it sets its own. Fixture uuids (lib/http.php) are
+# 00000000-0000-4000-9000-0000000000NN:
+#    1 standard
+#    2 numbers
+#    3 raw
+#    4 title
+#    5 proxied
+#    6 redirect
+#    7 disabled
+#    8 custom-password
+#    9 auths
+#   10 expired
+#   11 auth-off
+#   12 networks
+#   13 networks-empty
+#   14 custom
+#   15 custom-numbers
+#   16 merged
+#   17 alias
+#   18 alias-expired
+#   19 alias-custom
+#   20 alias-merged
+m3u-standard	/00000000-0000-4000-9000-000000000001/playlist.m3u
+m3u-standard-proxy-true	/00000000-0000-4000-9000-000000000001/playlist.m3u?proxy=true
+m3u-numbers	/00000000-0000-4000-9000-000000000002/playlist.m3u
+m3u-raw	/00000000-0000-4000-9000-000000000003/playlist.m3u
+m3u-title	/00000000-0000-4000-9000-000000000004/playlist.m3u
+m3u-proxied	/00000000-0000-4000-9000-000000000005/playlist.m3u
+m3u-proxied-off	/00000000-0000-4000-9000-000000000005/playlist.m3u?proxy=false
+m3u-proxied-flag-empty	/00000000-0000-4000-9000-000000000005/playlist.m3u?proxy
+m3u-redirect	/00000000-0000-4000-9000-000000000006/playlist.m3u
+m3u-disabled	/00000000-0000-4000-9000-000000000007/playlist.m3u
+m3u-custom-password-none	/00000000-0000-4000-9000-000000000008/playlist.m3u
+m3u-custom-password-owner	/00000000-0000-4000-9000-000000000008/playlist.m3u?username=Parity&password=owner%20pass%2F1
+m3u-custom-password-wrong	/00000000-0000-4000-9000-000000000008/playlist.m3u?username=Parity&password=nope
+m3u-auths-none	/00000000-0000-4000-9000-000000000009/playlist.m3u
+m3u-auths-valid	/00000000-0000-4000-9000-000000000009/playlist.m3u?username=viewer&password=secret%20%26%20more
+m3u-auths-expired	/00000000-0000-4000-9000-000000000009/playlist.m3u?username=old&password=gone
+m3u-auths-disabled	/00000000-0000-4000-9000-000000000009/playlist.m3u?username=off&password=off
+m3u-auths-array	/00000000-0000-4000-9000-000000000009/playlist.m3u?username[]=viewer&password=secret%20%26%20more
+m3u-expired-only	/00000000-0000-4000-9000-000000000010/playlist.m3u
+m3u-auth-off	/00000000-0000-4000-9000-000000000011/playlist.m3u
+m3u-auth-off-uuid	/00000000-0000-4000-9000-000000000011/playlist.m3u?username=Parity&password=00000000-0000-4000-9000-000000000011
+m3u-networks	/00000000-0000-4000-9000-000000000012/playlist.m3u
+m3u-networks-empty	/00000000-0000-4000-9000-000000000013/playlist.m3u
+m3u-custom	/00000000-0000-4000-9000-000000000014/playlist.m3u
+m3u-custom-numbers	/00000000-0000-4000-9000-000000000015/playlist.m3u
+m3u-merged	/00000000-0000-4000-9000-000000000016/playlist.m3u
+m3u-alias-none	/00000000-0000-4000-9000-000000000017/playlist.m3u
+m3u-alias	/00000000-0000-4000-9000-000000000017/playlist.m3u?username=alias%20user&password=alias%2Fpass
+m3u-alias-expired	/00000000-0000-4000-9000-000000000018/playlist.m3u?username=late&password=alias
+m3u-alias-custom	/00000000-0000-4000-9000-000000000019/playlist.m3u
+m3u-alias-merged	/00000000-0000-4000-9000-000000000020/playlist.m3u
+m3u-unknown	/00000000-0000-4000-9000-999999999999/playlist.m3u
+m3u-https	/00000000-0000-4000-9000-000000000004/playlist.m3u	X-Forwarded-Proto: https
+m3u-forwarded-host	/00000000-0000-4000-9000-000000000004/playlist.m3u	Host: tv.example.com:8080	X-Forwarded-Host: other.test
+hdhr-device	/00000000-0000-4000-9000-000000000001/hdhr/device.xml
+hdhr-device-auth	/00000000-0000-4000-9000-000000000009/hdhr/viewer/secret%20%26%20more/device.xml
+hdhr-device-auth-off	/00000000-0000-4000-9000-000000000011/hdhr/device.xml
+hdhr-device-disabled	/00000000-0000-4000-9000-000000000007/hdhr/device.xml
+hdhr-device-unknown	/00000000-0000-4000-9000-999999999999/hdhr/device.xml
+hdhr-discover	/00000000-0000-4000-9000-000000000002/hdhr/discover.json
+hdhr-discover-auth	/00000000-0000-4000-9000-000000000009/hdhr/discover.json?username=viewer&password=secret%20%26%20more
+hdhr-discover-alias	/00000000-0000-4000-9000-000000000017/hdhr/discover.json?username=alias%20user&password=alias%2Fpass
+hdhr-lineup	/00000000-0000-4000-9000-000000000001/hdhr/lineup.json
+hdhr-lineup-raw	/00000000-0000-4000-9000-000000000003/hdhr/lineup.json
+hdhr-lineup-proxied	/00000000-0000-4000-9000-000000000005/hdhr/lineup.json
+hdhr-lineup-custom	/00000000-0000-4000-9000-000000000014/hdhr/lineup.json
+hdhr-lineup-merged	/00000000-0000-4000-9000-000000000016/hdhr/lineup.json
+hdhr-lineup-alias	/00000000-0000-4000-9000-000000000017/hdhr/lineup.json?username=alias%20user&password=alias%2Fpass
+hdhr-lineup-auth-path	/00000000-0000-4000-9000-000000000009/hdhr/viewer/secret%20%26%20more/lineup.json
+hdhr-lineup-unauthorized	/00000000-0000-4000-9000-000000000009/hdhr/lineup.json
+hdhr-lineup-status	/00000000-0000-4000-9000-000000000001/hdhr/lineup_status.json
+hdhr-lineup-status-auth	/00000000-0000-4000-9000-000000000001/hdhr/user/pass/lineup_status.json
 hdhr-lineup-status-unknown	/no-such-playlist/hdhr/lineup_status.json

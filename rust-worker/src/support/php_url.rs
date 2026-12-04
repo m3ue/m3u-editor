@@ -1,11 +1,14 @@
-//! `filter_var($value, FILTER_VALIDATE_URL)` as PHP 8.4 applies it to programme `<url>`s.
+//! PHP's URL functions as the editor uses them: `filter_var($value, FILTER_VALIDATE_URL)` (PHP
+//! 8.4), `parse_url($url, PHP_URL_PATH)`, `basename()` and `pathinfo()`.
 //!
+//! The URL filter://!
 //! PHP first rejects any character outside RFC 1738's set, then parses the URL: http(s) need
 //! a valid hostname (or bracketed IPv6), any other scheme needs a host unless it is `mailto`,
 //! `news` or `file`, and user info and ports must be well formed.
 
 use std::net::Ipv6Addr;
 
+/// `filter_var($url, FILTER_VALIDATE_URL) !== false`.
 pub fn is_valid(url: &str) -> bool {
     if url.is_empty() || !url.bytes().all(is_allowed) {
         return false;
@@ -136,9 +139,63 @@ fn is_hostname(host: &str) -> bool {
     })
 }
 
+/// `parse_url($url, PHP_URL_PATH)`: `None` when the URL has no path.
+pub fn path(url: &str) -> Option<&str> {
+    let mut rest = url;
+    let scheme_end = rest.find("://").filter(|&end| {
+        end > 0
+            && rest[..end].starts_with(|first: char| first.is_ascii_alphabetic())
+            && rest[..end]
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'))
+    });
+    if let Some(end) = scheme_end {
+        rest = &rest[end + 3..];
+        rest = rest.find('/').map_or("", |slash| &rest[slash..]);
+    } else if let Some(authority) = rest.strip_prefix("//") {
+        rest = authority.find('/').map_or("", |slash| &authority[slash..]);
+    }
+    let path = rest.split(['?', '#']).next().unwrap_or("");
+    (!path.is_empty()).then_some(path)
+}
+
+/// `basename($path)`: the last component, trailing slashes ignored.
+pub fn basename(path: &str) -> &str {
+    let trimmed = path.trim_end_matches('/');
+    trimmed.rsplit('/').next().unwrap_or("")
+}
+
+/// `pathinfo($path, PATHINFO_EXTENSION)`: after the basename's last dot, or empty.
+pub fn extension(path: &str) -> &str {
+    let name = basename(path);
+    name.rfind('.').map_or("", |dot| &name[dot + 1..])
+}
+
+/// `pathinfo($path, PATHINFO_FILENAME)`: the basename without its last extension.
+pub fn filename(path: &str) -> &str {
+    let name = basename(path);
+    name.rfind('.').map_or(name, |dot| &name[..dot])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn splits_paths_like_php() {
+        assert_eq!(
+            path("http://host.test:8080/live/a/b/1.ts?x=1#f"),
+            Some("/live/a/b/1.ts")
+        );
+        assert_eq!(path("http://host.test"), None);
+        assert_eq!(extension("/live/a/b/1.ts"), "ts");
+        assert_eq!(extension("/stream/12"), "");
+        assert_eq!(extension("/dir.d/file"), "");
+        assert_eq!(extension("/file."), "");
+        assert_eq!(filename("/logos/a.b.png"), "a.b");
+        assert_eq!(filename("/logos/plain"), "plain");
+        assert_eq!(basename("/a/b/"), "b");
+    }
 
     #[test]
     fn matches_php_filter_validate_url() {

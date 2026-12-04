@@ -5,7 +5,7 @@ use serde::Serialize;
 
 use super::episode::{self, EpisodeNumber};
 use super::subtree::{Node, Subtree};
-use super::url;
+use crate::support::php_url as url;
 use crate::support::{json, numbers, strings};
 
 /// `App\Services\EpgProgrammeArtwork::ROLES`

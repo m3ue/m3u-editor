@@ -1,0 +1,60 @@
+//! The editor's General Settings (Spatie settings: one `settings` row per property in the
+//! `general` group, its value as JSON). A property without a row reads as the class default,
+//! which every caller passes, as PHP's `GeneralSettings` would hold it.
+
+use std::collections::HashMap;
+
+use laravel::db::{self, col};
+use laravel::time::tz::TimeZone;
+use serde_json::Value;
+
+#[derive(db::FromRow)]
+struct Row {
+    name: String,
+    payload: Value,
+}
+
+/// A snapshot of the `general` settings.
+#[derive(Debug, Default, Clone)]
+pub struct GeneralSettings(HashMap<String, Value>);
+
+impl GeneralSettings {
+    pub async fn load() -> laravel::Result<Self> {
+        let rows: Vec<Row> = db::table("settings")
+            .filter(col("group").eq("general"))
+            .select(["name", "payload"])
+            .get()
+            .await?;
+        Ok(Self(rows.into_iter().map(|row| (row.name, row.payload)).collect()))
+    }
+
+    /// A property's value: `None` for a missing row (the class default applies) or `null`.
+    pub fn value(&self, name: &str) -> Option<&Value> {
+        self.0.get(name).filter(|value| !value.is_null())
+    }
+
+    /// A string property, or `None` when it's null or missing.
+    pub fn string(&self, name: &str) -> Option<String> {
+        self.value(name).map(|value| match value {
+            Value::String(text) => text.clone(),
+            other => super::json::to_string(other),
+        })
+    }
+
+    /// A boolean property (`?bool`), or `default` when it's null or missing.
+    pub fn bool(&self, name: &str, default: bool) -> bool {
+        self.value(name).map_or(default, super::json::truthy)
+    }
+
+    /// The editor's timezone for a request (`AppServiceProvider::applyTimezoneFromSettings()`):
+    /// `TZ` when set, else the `app_timezone` setting when it names a zone, else
+    /// `config('app.timezone')` (`APP_TIMEZONE`, else UTC).
+    pub fn timezone(&self) -> TimeZone {
+        let env = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
+        let zone = env("TZ")
+            .or_else(|| self.string("app_timezone").filter(|zone| TimeZone::get(zone).is_ok()))
+            .or_else(|| env("APP_TIMEZONE"))
+            .unwrap_or_else(|| "UTC".into());
+        TimeZone::get(&zone).unwrap_or(TimeZone::UTC)
+    }
+}

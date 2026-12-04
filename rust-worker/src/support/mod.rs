@@ -12,5 +12,7 @@ pub mod lock;
 pub mod network_guard;
 pub mod numbers;
 pub mod pcre;
+pub mod php_url;
+pub mod settings;
 pub mod strings;
 pub mod url;

@@ -1,0 +1,102 @@
+//! `PlaylistGenerateController::resolveOutputAuth()`: who may read a playlist's M3U and HDHR
+//! outputs.
+
+use laravel::db::{self, col};
+use laravel::time::Timestamp;
+
+use super::{DefaultAuthMode, Kind, Playlist, has_expired};
+use crate::models::PlaylistAuth;
+
+/// The login a request matched.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Credentials {
+    pub username: String,
+    pub password: String,
+}
+
+/// Whether the credentials sent may read the outputs, and the login they matched (`None` for
+/// the public UUID login).
+///
+/// Unexpired Playlist Auths (or, with none assigned, an unexpired alias's own login) always
+/// work. Otherwise the default login decides: UUID login keeps the outputs public while no
+/// auths are assigned (an expired one still counts), Custom Password needs the owner's name
+/// and the password, and Disabled needs an auth.
+pub async fn resolve(
+    playlist: &Playlist,
+    username: Option<&str>,
+    password: Option<&str>,
+    now: Timestamp,
+) -> laravel::Result<(bool, Option<Credentials>)> {
+    let ids: Vec<i64> = db::table("authenticatables")
+        .filter(col("authenticatable_id").eq(playlist.id) & col("authenticatable_type").eq(playlist.kind.morph()))
+        .pluck("playlist_auth_id")
+        .await?;
+    let auths = if ids.is_empty() {
+        Vec::new()
+    } else {
+        PlaylistAuth::query()
+            .filter(PlaylistAuth::id.is_in(ids) & PlaylistAuth::enabled.eq(true))
+            .get()
+            .await?
+    };
+
+    let mut assigned = !auths.is_empty();
+    let mut usable: Vec<Credentials> = auths
+        .into_iter()
+        .filter(|auth| !has_expired(auth.expires_at, now))
+        .map(|auth| Credentials {
+            username: auth.username,
+            password: auth.password,
+        })
+        .collect();
+
+    // With no auths, an alias's own login stands in
+    if !assigned
+        && playlist.kind == Kind::Alias
+        && let Some(alias) = &playlist.alias
+        && let Some((username, password)) = alias.auth_object()
+    {
+        assigned = true;
+        usable = if has_expired(alias.expires_at, now) {
+            Vec::new()
+        } else {
+            vec![Credentials { username, password }]
+        };
+    }
+
+    if let Some(matched) = usable
+        .into_iter()
+        .find(|auth| username == Some(auth.username.as_str()) && password == Some(auth.password.as_str()))
+    {
+        return Ok((true, Some(matched)));
+    }
+
+    if playlist.default_auth_mode == DefaultAuthMode::Uuid {
+        return Ok((!assigned, None));
+    }
+
+    if let Some(default) = default_credentials(playlist)
+        && username == Some(default.username.as_str())
+        && password == Some(default.password.as_str())
+    {
+        return Ok((true, Some(default)));
+    }
+    Ok((false, None))
+}
+
+/// `getDefaultAuthCredentials()`: the owner's name and default password, unless the default
+/// login is unavailable.
+pub fn default_credentials(playlist: &Playlist) -> Option<Credentials> {
+    let password = match playlist.default_auth_mode {
+        DefaultAuthMode::Uuid => Some(playlist.uuid.clone()),
+        DefaultAuthMode::Custom => playlist
+            .default_auth_password
+            .clone()
+            .filter(|password| !password.trim().is_empty()),
+        DefaultAuthMode::Disabled => None,
+    }?;
+    Some(Credentials {
+        username: playlist.owner.as_ref()?.name.clone(),
+        password,
+    })
+}

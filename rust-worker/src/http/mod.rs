@@ -2,9 +2,14 @@
 //! app. nginx sends each moved route here (`docker/8.4/nginx/laravel.conf`); every other
 //! request still goes to PHP-FPM.
 
+mod base_url;
 mod cache_control;
 mod hdhr;
+mod playlist;
+mod query;
 mod response;
+
+pub(crate) use base_url::root_url;
 
 use laravel::http::MiddlewareConfig;
 use laravel::http::middleware::{ConvertEmptyStringsToNull, HandleCors, SecurityHeaders, TrimStrings};
@@ -14,6 +19,7 @@ use laravel::routing::Router;
 /// mean nothing to the players and devices that call them.
 pub fn routes(router: &mut Router) {
     hdhr::routes(router);
+    playlist::routes(router);
 }
 
 /// The editor's global middleware. Its `bootstrap/app.php` replaces Laravel's default global

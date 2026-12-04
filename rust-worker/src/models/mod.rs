@@ -13,6 +13,7 @@ mod media_failover;
 mod media_server;
 mod media_source_match;
 mod network;
+mod output;
 mod playlist;
 mod playlist_sync_status;
 mod season;
@@ -36,6 +37,10 @@ pub use media_failover::{EpisodeFailover, SeriesFailover};
 pub use media_server::{MediaServerChannel, MediaServerSyncProgress};
 pub use media_source_match::{MediaServerIntegration, MediaSourceMatch};
 pub use network::{Network, NetworkContent, NetworkProgramme};
+pub use output::{
+    Bouquet, OutputCustomPlaylist, OutputMergedPlaylist, OutputPlaylist, OutputPlaylistAlias, OutputUser, PlaylistAuth,
+    Tag,
+};
 pub use playlist::Playlist;
 pub use playlist_sync_status::{PlaylistSyncStatus, PlaylistSyncStatusLog};
 pub use season::Season;

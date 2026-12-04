@@ -143,26 +143,6 @@ fn scrub(bytes: &[u8]) -> String {
     scrubbed
 }
 
-/// `parse_url($url, PHP_URL_PATH)`: `None` when the URL has no path.
-fn url_path(url: &str) -> Option<&str> {
-    let mut rest = url;
-    let scheme_end = rest.find("://").filter(|&end| {
-        end > 0
-            && rest[..end].starts_with(|first: char| first.is_ascii_alphabetic())
-            && rest[..end]
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'))
-    });
-    if let Some(end) = scheme_end {
-        rest = &rest[end + 3..];
-        rest = rest.find('/').map_or("", |slash| &rest[slash..]);
-    } else if let Some(authority) = rest.strip_prefix("//") {
-        rest = authority.find('/').map_or("", |slash| &authority[slash..]);
-    }
-    let path = rest.split(['?', '#']).next().unwrap_or("");
-    (!path.is_empty()).then_some(path)
-}
-
 /// `normalizeSeriesTitle()`: the key shows are grouped by.
 fn normalize_series_title(title: &str) -> String {
     let title = title.to_lowercase().replace('&', "and");
@@ -940,7 +920,7 @@ fn parse_propfind(xml: &[u8], base_path: &str) -> Vec<FileEntry> {
             .map(|byte| if *byte < 0x20 || *byte == 0x7F { b'_' } else { *byte })
             .collect();
         let controlled = scrub(&controlled);
-        let href_path = url_path(&controlled).unwrap_or(&decoded);
+        let href_path = crate::support::php_url::path(&controlled).unwrap_or(&decoded);
         if href_path.is_empty() {
             continue;
         }

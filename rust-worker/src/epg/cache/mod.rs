@@ -9,7 +9,6 @@ mod episode;
 mod programme;
 mod store;
 mod subtree;
-pub(crate) mod url;
 
 use std::collections::HashSet;
 use std::io::BufRead;

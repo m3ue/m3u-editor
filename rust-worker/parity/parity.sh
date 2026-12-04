@@ -757,8 +757,9 @@ suite_cached_content() {
 }
 
 # The http suite's servers: the editor under PHP's built-in server, and the worker's `serve`
+# (each takes the database, the port, then any NAME=value settings to start it with)
 start_http_php() {
-    (cd "$EDITOR/public" && DB_DATABASE=$1 exec "$PHP" -S "127.0.0.1:$2" "$LIB/http_router.php" > "$OUT/http-php.log" 2>&1) &
+    (cd "$EDITOR/public" && exec env DB_DATABASE="$1" "${@:3}" "$PHP" -S "127.0.0.1:$2" "$LIB/http_router.php" > "$OUT/http-php.log" 2>&1) &
     HTTP_PIDS="${HTTP_PIDS:-} $!"
 }
 start_http_rust() {
@@ -766,7 +767,7 @@ start_http_rust() {
     dir=$(mktemp -d)
     (cd "$dir" && exec env -i PATH="$HERE/bin:/usr/bin:/bin" HOME="$HOME" TZ="$APP_TZ" \
         DB_HOST="$PGHOST" DB_PORT="$PGPORT" DB_DATABASE="$1" DB_USERNAME="$PGUSER" DB_PASSWORD="$PGPASSWORD" \
-        REDIS_SERVER_PORT="$(dotenv REDIS_SERVER_PORT)" APP_KEY="$(dotenv APP_KEY)" \
+        REDIS_SERVER_PORT="$(dotenv REDIS_SERVER_PORT)" APP_KEY="$(dotenv APP_KEY)" "${@:3}" \
         "$WORKER" serve --host 127.0.0.1 --port "$2" > "$OUT/http-rust.log" 2>&1) &
     HTTP_PIDS="${HTTP_PIDS:-} $!"
 }
@@ -782,28 +783,38 @@ stop_http() {
     return 0
 }
 
-# The public routes Rust serves: the same requests to PHP and to the worker, on one database
+# The public routes Rust serves: the same requests to PHP and to the worker, on one database,
+# once with the default settings and once with the environment overrides the outputs read
+# (raw provider URLs everywhere, a URL override without logos, another tvg-id pattern)
+HTTP_OVERRIDES=(DISABLE_M3U_XTREAM_FORMAT=true PROXY_URL_OVERRIDE=https://override.test/m3u/
+    PROXY_URL_OVERRIDE_INCLUDE_LOGOS=false "TVGID_REGEX=/[^a-z0-9]/")
 suite_http() {
     echo "### http: the public routes the worker serves (responses compared with PHP's)"
-    local php_port=${PARITY_HTTP_PHP_PORT:-18781} rust_port=${PARITY_HTTP_RUST_PORT:-18782}
+    local php_port=${PARITY_HTTP_PHP_PORT:-18781} rust_port=${PARITY_HTTP_RUST_PORT:-18782} pass settings
     imported_db
     copy_db "${PREFIX}_imported" "${PREFIX}_php"
-    php_setup http http.php setup | grep -v "\] local\."
+    php_setup http http.php setup | grep -v "\\] local\\."
     trap 'stop_http; kill $PROVIDER_PID 2>/dev/null' EXIT
     mkdir -p "$OUT/http-php" "$OUT/http-rust"
-    if [ "$MODE" = check ]; then
-        tar -xzf "$GOLDEN/http.tar.gz" -C "$OUT/http-php" || { echo "no golden http responses"; FAILED=1; return; }
-    else
-        start_http_php "${PREFIX}_php" "$php_port"
-        wait_http "$php_port"
-        python3 -I "$LIB/http_fetch.py" "$php_port" "$LIB/http_requests.tsv" "$OUT/http-php"
-        [ "$MODE" = record ] && tar -czf "$GOLDEN/http.tar.gz" -C "$OUT/http-php" .
-    fi
-    start_http_rust "${PREFIX}_php" "$rust_port"
-    wait_http "$rust_port"
-    python3 -I "$LIB/http_fetch.py" "$rust_port" "$LIB/http_requests.tsv" "$OUT/http-rust"
-    stop_http
-    python3 -I "$LIB/http_compare.py" "$OUT/http-php" "$OUT/http-rust" || FAILED=1
+    [ "$MODE" = check ] && { tar -xzf "$GOLDEN/http.tar.gz" -C "$OUT/http-php" || { echo "no golden http responses"; FAILED=1; return; }; }
+    for pass in default overrides; do
+        settings=()
+        [ "$pass" = overrides ] && settings=("${HTTP_OVERRIDES[@]}")
+        mkdir -p "$OUT/http-php/$pass" "$OUT/http-rust/$pass"
+        if [ "$MODE" != check ]; then
+            start_http_php "${PREFIX}_php" "$php_port" ${settings[@]+"${settings[@]}"}
+            wait_http "$php_port"
+            python3 -I "$LIB/http_fetch.py" "$php_port" "$LIB/http_requests.tsv" "$OUT/http-php/$pass"
+            stop_http
+        fi
+        start_http_rust "${PREFIX}_php" "$rust_port" ${settings[@]+"${settings[@]}"}
+        wait_http "$rust_port"
+        python3 -I "$LIB/http_fetch.py" "$rust_port" "$LIB/http_requests.tsv" "$OUT/http-rust/$pass"
+        stop_http
+        echo "== $pass"
+        python3 -I "$LIB/http_compare.py" "$OUT/http-php/$pass" "$OUT/http-rust/$pass" || FAILED=1
+    done
+    [ "$MODE" = record ] && tar -czf "$GOLDEN/http.tar.gz" -C "$OUT/http-php" .
 }
 
 [ $# -gt 0 ] || set -- all
