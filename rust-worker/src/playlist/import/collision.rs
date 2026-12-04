@@ -286,3 +286,184 @@ fn match_existing(key: &str, entries: &[&ChannelRow], fresh: &[String], rows: Ve
 
     ids.into_iter().map(Option::unwrap_or_default).collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    /// An M3U entry as the parser hands it to `assign()`: its pre-hash key, tvg-id and URL.
+    fn entry(key: &str, tvg_id: Option<&str>, url: Option<&str>) -> ChannelRow {
+        let mut row: ChannelRow = serde_json::from_value(
+            json!({ "enabled": false, "shift": 0, "has_year": false, "stream_id": tvg_id, "url": url }),
+        )
+        .unwrap();
+        row.source_key = Some(key.to_string());
+        row
+    }
+
+    fn row(key: &str, source_id: String, tvg_id: Option<&str>, url: &str) -> ExistingRow {
+        ExistingRow {
+            source_key: key.to_string(),
+            source_id,
+            stream_id: tvg_id.map(str::to_string),
+            url: Some(url.to_string()),
+            is_vod: false,
+        }
+    }
+
+    fn ids(mut channels: Vec<ChannelRow>, existing: &[ExistingRow]) -> Vec<String> {
+        assign(&mut channels, existing);
+        assert!(channels.iter().all(|channel| channel.source_key.is_none()));
+        channels.into_iter().map(|channel| channel.source_id.unwrap()).collect()
+    }
+
+    const KEY: &str = "NewsNewsNews";
+
+    #[test]
+    fn hashes_a_lone_key_and_numbers_duplicates_without_tvg_ids() {
+        assert_eq!(ids(vec![entry(KEY, None, None)], &[]), [md5_hex(KEY)]);
+        assert_eq!(
+            ids(
+                vec![
+                    entry(KEY, None, Some("a")),
+                    entry(KEY, None, Some("b")),
+                    entry(KEY, None, Some("c"))
+                ],
+                &[]
+            ),
+            [
+                md5_hex(KEY),
+                md5_hex(&format!("{KEY}:dup:1")),
+                md5_hex(&format!("{KEY}:dup:2"))
+            ]
+        );
+        // A lone entry with a tvg-id keeps the plain hash
+        assert_eq!(ids(vec![entry(KEY, Some("bbc-one"), None)], &[]), [md5_hex(KEY)]);
+    }
+
+    #[test]
+    fn counts_duplicates_across_the_whole_feed() {
+        let channels = (1..=120)
+            .map(|i| {
+                entry(
+                    &if i % 40 == 0 {
+                        "DupDupNews".to_string()
+                    } else {
+                        format!("Ch {i}Ch {i}News")
+                    },
+                    None,
+                    None,
+                )
+            })
+            .collect();
+        let assigned = ids(channels, &[]);
+
+        assert_eq!(assigned.iter().collect::<std::collections::HashSet<_>>().len(), 120);
+        for id in ["DupDupNews", "DupDupNews:dup:1", "DupDupNews:dup:2"] {
+            assert!(assigned.contains(&md5_hex(id)));
+        }
+    }
+
+    #[test]
+    fn gives_duplicates_with_tvg_ids_the_same_id_in_any_order() {
+        let forward = ids(
+            vec![entry(KEY, Some("a"), Some("a.ts")), entry(KEY, Some("b"), Some("b.ts"))],
+            &[],
+        );
+        let reversed = ids(
+            vec![entry(KEY, Some("b"), Some("b.ts")), entry(KEY, Some("a"), Some("a.ts"))],
+            &[],
+        );
+
+        assert_eq!(forward[0], reversed[1]);
+        assert_eq!(forward[1], reversed[0]);
+        assert_ne!(forward[0], forward[1]);
+    }
+
+    #[test]
+    fn keeps_the_rows_an_older_hashing_scheme_created_when_the_feed_is_reordered() {
+        let rows = [
+            row(KEY, md5_hex(KEY), Some("tvg-a"), "a.ts"),
+            row(KEY, md5_hex(&format!("{KEY}:dup:1")), Some("tvg-b"), "b.ts"),
+        ];
+        assert_eq!(
+            ids(
+                vec![
+                    entry(KEY, Some("tvg-b"), Some("b.ts")),
+                    entry(KEY, Some("tvg-a"), Some("a.ts"))
+                ],
+                &rows
+            ),
+            [md5_hex(&format!("{KEY}:dup:1")), md5_hex(KEY)]
+        );
+    }
+
+    #[test]
+    fn keeps_the_existing_row_when_a_duplicate_appears_or_disappears() {
+        let rows = [row(KEY, md5_hex(KEY), Some("tvg-a"), "a.ts")];
+        assert_eq!(
+            ids(
+                vec![
+                    entry(KEY, Some("tvg-c"), Some("c.ts")),
+                    entry(KEY, Some("tvg-a"), Some("a.ts"))
+                ],
+                &rows
+            ),
+            [md5_hex(&format!("{KEY}|sid:tvg-c")), md5_hex(KEY)]
+        );
+
+        let rows = [
+            row(KEY, md5_hex(&format!("{KEY}|sid:tvg-a")), Some("tvg-a"), "a.ts"),
+            row(KEY, md5_hex(&format!("{KEY}|sid:tvg-b")), Some("tvg-b"), "b.ts"),
+        ];
+        assert_eq!(
+            ids(vec![entry(KEY, Some("tvg-a"), Some("a.ts"))], &rows),
+            [md5_hex(&format!("{KEY}|sid:tvg-a"))]
+        );
+    }
+
+    #[test]
+    fn never_hands_a_dropped_entrys_row_to_a_new_duplicate_with_another_tvg_id() {
+        let rows = [
+            row(KEY, md5_hex(KEY), Some("tvg-a"), "a.ts"),
+            row(KEY, md5_hex(&format!("{KEY}:dup:1")), Some("tvg-b"), "b.ts"),
+        ];
+        let assigned = ids(
+            vec![
+                entry(KEY, Some("tvg-a"), Some("a.ts")),
+                entry(KEY, Some("tvg-c"), Some("c.ts")),
+            ],
+            &rows,
+        );
+
+        assert_eq!(assigned[0], md5_hex(KEY));
+        assert!(![md5_hex(KEY), md5_hex(&format!("{KEY}:dup:1"))].contains(&assigned[1]));
+    }
+
+    #[test]
+    fn follows_the_url_of_duplicates_without_tvg_ids() {
+        let rows = [
+            row(KEY, md5_hex(KEY), None, "a.ts"),
+            row(KEY, md5_hex(&format!("{KEY}:dup:1")), None, "b.ts"),
+        ];
+        assert_eq!(
+            ids(
+                vec![entry(KEY, None, Some("b.ts")), entry(KEY, None, Some("a.ts"))],
+                &rows
+            ),
+            [md5_hex(&format!("{KEY}:dup:1")), md5_hex(KEY)]
+        );
+    }
+
+    #[test]
+    fn leaves_rows_without_a_source_key_alone() {
+        let mut channels = vec![entry("", None, None)];
+        channels[0].source_key = None;
+        channels[0].source_id = Some("stream-12345".into());
+        assign(&mut channels, &[]);
+
+        assert_eq!(channels[0].source_id.as_deref(), Some("stream-12345"));
+    }
+}
