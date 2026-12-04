@@ -11,7 +11,9 @@
  *        DB_DATABASE=<copy> php scrubber.php callback <out.json> <worker_output>
  *
  * Variants: http (parallel checks, one chunk at a time), http-throttled (one check at a time
- * under the provider throttle, chunks in parallel), ffprobe.
+ * under the provider throttle, chunks in parallel), ffprobe, http-loose (live channels not
+ * re-enabled, failovers unprotected, a title longer than the log's column) and empty (no
+ * channels to scan, in parallel).
  */
 
 use App\Jobs\ProcessChannelScrubber;
@@ -37,10 +39,17 @@ if ($mode === 'setup') {
 
     // The scan covers the live channels left: the first 600 by id (120 for ffprobe), a quarter
     // of them disabled, a few without a URL, some failover-protected
-    $keep = $variant === 'ffprobe' ? 120 : 600;
+    $keep = match ($variant) {
+        'ffprobe' => 120,
+        'empty' => 0,
+        default => 600,
+    };
     DB::statement("delete from channels where playlist_id = {$id} and not is_vod and id not in (select id from channels where playlist_id = {$id} and not is_vod order by id limit {$keep})");
     DB::statement("update channels set enabled = id % 4 <> 0, last_scrubber_live = null, last_scrubbed_at = null where playlist_id = {$id}");
     DB::statement("update channels set url_custom = '', url = '' where playlist_id = {$id} and id % 97 = 0");
+    if ($variant === 'http-loose') {
+        DB::statement("update channels set title = repeat('Long title ', 40) || id where playlist_id = {$id} and id % 50 = 3");
+    }
     DB::table('channel_failovers')->delete();
     $ids = DB::table('channels')->where('playlist_id', $id)->where('is_vod', false)->orderBy('id')->pluck('id');
     foreach ($ids->filter(fn (int $channelId): bool => $channelId % 7 === 0)->values() as $index => $failoverId) {
@@ -60,10 +69,10 @@ if ($mode === 'setup') {
         'check_method' => $variant === 'ffprobe' ? 'ffprobe' : 'http',
         'probe_timeout' => 1,
         'scan_all' => true,
-        'use_batching' => $variant === 'http-throttled',
+        'use_batching' => in_array($variant, ['http-throttled', 'empty'], true),
         'disable_dead' => $variant !== 'ffprobe',
-        'enable_live' => true,
-        'protect_failover_channels' => true,
+        'enable_live' => $variant !== 'http-loose',
+        'protect_failover_channels' => $variant !== 'http-loose',
     ]));
 
     echo $scrubber->id, "\n";
@@ -80,6 +89,10 @@ if ($mode === 'setup') {
     }
     foreach ($jobs as $queued) {
         $queued->handle();
+    }
+    // An empty parallel scan queues its completion directly
+    foreach (Bus::dispatched(ProcessChannelScrubberComplete::class) as $complete) {
+        $complete->handle();
     }
     if ($batch !== null) {
         // The batch's then()

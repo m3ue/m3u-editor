@@ -266,7 +266,7 @@ suite_scrubber() {
     echo "### scrubber: Channel Scrubber checks (HTTP parallel and throttled, ffprobe)"
     imported_db
     local variant scrubber
-    for variant in http http-throttled ffprobe; do
+    for variant in http http-throttled ffprobe http-loose empty; do
         echo "== $variant"
         copy_db "${PREFIX}_imported" "${PREFIX}_php"
         scrubber=$(php_setup "scrubber-$variant" scrubber.php setup "$XTREAM" "$variant" | tail -1)
