@@ -16,7 +16,6 @@ use App\Jobs\PostProcessDvrRecording;
 use App\Models\DvrRecording;
 use App\Models\DvrSetting;
 use App\Services\DvrPostProcessorService;
-use App\Services\DvrRetentionService;
 use Illuminate\Queue\Middleware\WithoutOverlapping;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -246,24 +245,6 @@ it('keeps a shared legacy file when one of the recordings using it is deleted', 
 
     $newer->delete();
     Storage::disk('dvr')->assertMissing($shared);
-});
-
-it('retention purges a recording without deleting a file another recording still uses', function (): void {
-    $this->setting->update(['enabled' => true, 'retention_days' => 7]);
-    $shared = 'library/2026/Match of the Day/Match of the Day - 2026-11-03.mkv';
-    Storage::disk('dvr')->put($shared, 'video');
-    $old = sameDayRecording($this->setting, '15:00', [
-        'status' => DvrRecordingStatus::Completed, 'file_path' => $shared, 'actual_end' => now()->subDays(30),
-    ]);
-    $recent = sameDayRecording($this->setting, '20:00', [
-        'status' => DvrRecordingStatus::Completed, 'file_path' => $shared, 'actual_end' => now()->subDay(),
-    ]);
-
-    app(DvrRetentionService::class)->runForSetting($this->setting->fresh());
-
-    expect($old->fresh()->status)->toBe(DvrRecordingStatus::Purged)
-        ->and($recent->fresh()->status)->toBe(DvrRecordingStatus::Completed);
-    Storage::disk('dvr')->assertExists($shared);
 });
 
 // --- one post-processing attempt per recording at a time -----------------------------

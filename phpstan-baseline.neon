@@ -10159,48 +10159,6 @@ parameters:
 			path: app/Services/DvrRecorderService.php
 
 		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$id\.$#'
-			identifier: property.notFound
-			count: 3
-			path: app/Services/DvrRetentionService.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$keep_last\.$#'
-			identifier: property.notFound
-			count: 3
-			path: app/Services/DvrRetentionService.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$title\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Services/DvrRetentionService.php
-
-		-
-			message: '#^Cannot call method getTimestamp\(\) on string\.$#'
-			identifier: method.nonObject
-			count: 2
-			path: app/Services/DvrRetentionService.php
-
-		-
-			message: '#^If condition is always true\.$#'
-			identifier: if.alwaysTrue
-			count: 1
-			path: app/Services/DvrRetentionService.php
-
-		-
-			message: '#^Parameter \#1 \$array \(array\{\}\) to function array_values is empty, call has no effect\.$#'
-			identifier: arrayValues.empty
-			count: 1
-			path: app/Services/DvrRetentionService.php
-
-		-
-			message: '#^Parameter \#1 \$recording of method App\\Services\\DvrRetentionService\:\:deleteRecordingFile\(\) expects App\\Models\\DvrRecording, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Services/DvrRetentionService.php
-
-		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$enabled\.$#'
 			identifier: property.notFound
 			count: 4

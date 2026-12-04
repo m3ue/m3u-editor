@@ -1,20 +1,20 @@
 <?php
 
 /**
- * The hourly DVR retention run hands its work to the Rust worker when every enabled setting
- * keeps its recordings on a local disk; the worker's DvrRetentionEnforced callback sends the
- * "recordings missing" notifications.
+ * The hourly DVR retention run hands its work to the Rust worker with the enabled settings'
+ * local disks (the dvr-retention parity suite checks the run); the worker's
+ * DvrRetentionEnforced callback sends the "recordings missing" notifications.
  */
 
 use App\Jobs\DvrRetentionCleanup;
 use App\Jobs\RustWorker\DvrRetentionEnforced;
 use App\Models\DvrSetting;
 use App\Models\User;
-use App\Services\DvrRetentionService;
 use App\Services\RustWorker;
 use Filament\Notifications\DatabaseNotification;
 use Illuminate\Contracts\Queue\Job as QueueJob;
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
 
@@ -24,40 +24,26 @@ beforeEach(function () {
     $this->user = User::factory()->create();
 });
 
-function rustDvrRetentionWorker(): RustWorker
-{
-    $worker = Mockery::mock(RustWorker::class)->makePartial();
-    $worker->shouldReceive('isEnabled')->andReturnTrue();
-    app()->instance(RustWorker::class, $worker);
-
-    return $worker;
-}
-
 it('hands the run to the Rust worker with the settings\' local disk roots', function () {
     DvrSetting::factory()->create(['user_id' => $this->user->id, 'enabled' => true, 'storage_disk' => 'dvr']);
     $root = rtrim(Storage::disk('dvr')->path(''), '/');
 
-    $worker = rustDvrRetentionWorker();
-    $worker->shouldReceive('push')->once()->withArgs(fn (string $name, array $data): bool => $name === 'dvr.retention'
-        && $data['options'] === ['default_disk' => config('dvr.storage_disk'), 'disks' => ['dvr' => $root]])
-        ->andReturn('id');
-    $this->mock(DvrRetentionService::class, fn ($mock) => $mock->shouldNotReceive('runAll'));
+    (new DvrRetentionCleanup)->handle();
 
-    $job = new DvrRetentionCleanup;
-    $job->setJob(Mockery::mock(QueueJob::class));
-    $job->handle(app(DvrRetentionService::class));
+    expect(app(RustWorker::class)->pushed)->toHaveCount(1)
+        ->and(app(RustWorker::class)->pushed[0]['job'])->toBe('dvr.retention')
+        ->and(app(RustWorker::class)->pushed[0]['data']['options'])->toBe(['default_disk' => config('dvr.storage_disk'), 'disks' => ['dvr' => $root]]);
 });
 
-it('keeps the run in PHP when a setting stores recordings on a disk that isn\'t local', function () {
+it('leaves out a disk that isn\'t local, so the worker skips its settings', function () {
     config(['filesystems.disks.remote' => ['driver' => 's3', 'bucket' => 'recordings']]);
     DvrSetting::factory()->create(['user_id' => $this->user->id, 'enabled' => true, 'storage_disk' => 'remote']);
+    Log::spy();
 
-    rustDvrRetentionWorker()->shouldNotReceive('push');
-    $this->mock(DvrRetentionService::class, fn ($mock) => $mock->shouldReceive('runAll')->once());
+    (new DvrRetentionCleanup)->handle();
 
-    $job = new DvrRetentionCleanup;
-    $job->setJob(Mockery::mock(QueueJob::class));
-    $job->handle(app(DvrRetentionService::class));
+    expect(app(RustWorker::class)->pushed[0]['data']['options']['disks'])->toBe(['dvr' => rtrim(Storage::disk('dvr')->path(''), '/')]);
+    Log::shouldHaveReceived('warning')->with("DVR retention: skipping the recordings on disk [remote], which isn't a local disk");
 });
 
 it('tells the owner when files went missing during the worker\'s run', function () {

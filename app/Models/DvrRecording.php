@@ -482,7 +482,7 @@ class DvrRecording extends Model
      * smaller than its largest recording). Purged, failed and scheduled rows never
      * count, nor do files retention found missing from disk. Reads recorded sizes only,
      * so it does no storage I/O; the quota measures the same files on disk
-     * (DvrRetentionService::libraryUsageBytes).
+     * (the Rust worker's DVR retention).
      */
     public function scopeCountedForStorage(Builder $query): Builder
     {

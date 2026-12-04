@@ -24,7 +24,7 @@ class DvrStorageOverviewWidget extends Widget
             ->withCount('recordings')
             // Finished library size from the recorded file sizes (no storage I/O on page
             // load): each library file once, purged recordings excluded. The quota
-            // measures the same files on disk (DvrRetentionService::libraryUsageBytes),
+            // measures the same files on disk (the Rust worker's DVR retention),
             // so the figures match unless a file was changed outside the DVR.
             ->withSum(['recordings as used_bytes' => fn ($query) => $query->countedForStorage()], 'file_size_bytes')
             ->get()
