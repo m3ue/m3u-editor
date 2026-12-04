@@ -31,7 +31,7 @@ class ProbeStreams implements ShouldQueue
      *                               than the playlist's auto_probe_vod_streams_retry_failed_days).
      *                               Null defers to the playlist's auto_probe_vod_streams_only_unprobed
      *                               setting (default true). Manual re-probe via UI bulk actions
-     *                               bypasses this filter by dispatching ProbeStreamsChunk
+     *                               bypasses this filter by handing named items to RustWorker::probeItems()
      *                               directly with explicit IDs.
      * @param  ?bool  $includeDisabled  When true, include disabled VOD channels and episodes
      *                                  while still honoring probe_enabled. Null defers to the

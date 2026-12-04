@@ -6,13 +6,12 @@ use App\Filament\Resources\Series\Pages\ViewSeries;
 use App\Filament\Resources\Series\RelationManagers\EpisodesRelationManager;
 use App\Filament\Resources\Series\SeriesResource;
 use App\Filament\Resources\Vods\VodResource;
-use App\Jobs\ProbeStreamsChunk;
-use App\Jobs\ProbeStreamsComplete;
 use App\Models\Channel;
 use App\Models\Episode;
 use App\Models\MediaServerIntegration;
 use App\Models\Series;
 use App\Models\User;
+use App\Services\RustWorker;
 use Filament\Actions\ActionGroup;
 use Filament\Actions\BulkAction;
 use Filament\Schemas\Components\Component;
@@ -177,10 +176,7 @@ it('excludes AIOStreams episodes from the Series list bulk "Probe Streams" actio
 
     findAndCallBulkAction(SeriesResource::getTableBulkActions(), 'probe-streams', new Collection([$series]));
 
-    Bus::assertChained([
-        fn (ProbeStreamsChunk $job) => $job->episodeIds === [$normalEpisode->id],
-        ProbeStreamsComplete::class,
-    ]);
+    expect(app(RustWorker::class)->pushed[0]['data']['options']['episode_ids'])->toBe([$normalEpisode->id]);
 });
 
 it('excludes AIOStreams episodes from the Series "Probe Episode Streams" row action even if probe_enabled was somehow left true', function () {
@@ -215,10 +211,7 @@ it('excludes AIOStreams episodes from the Series "Probe Episode Streams" row act
     expect($actionClosure)->not->toBeNull();
     app()->call($actionClosure, ['record' => $series]);
 
-    Bus::assertChained([
-        fn (ProbeStreamsChunk $job) => $job->episodeIds === [$normalEpisode->id],
-        ProbeStreamsComplete::class,
-    ]);
+    expect(app(RustWorker::class)->pushed[0]['data']['options']['episode_ids'])->toBe([$normalEpisode->id]);
 });
 
 it('does not let the Channels list bulk "Enable Probing" action turn on probing for AIOStreams-added channels', function () {

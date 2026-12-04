@@ -19,8 +19,6 @@ use App\Forms\Components\TmdbSearchResults;
 use App\Jobs\ChannelFindAndReplace;
 use App\Jobs\ChannelFindAndReplaceReset;
 use App\Jobs\FetchTmdbIds;
-use App\Jobs\ProbeStreamsChunk;
-use App\Jobs\ProbeStreamsComplete;
 use App\Jobs\ProcessVodChannels;
 use App\Jobs\QueueCachedContentDownloads;
 use App\Jobs\SyncPlexDvrJob;
@@ -36,6 +34,7 @@ use App\Services\CachedContentDispatchService;
 use App\Services\DateFormatService;
 use App\Services\LogoCacheService;
 use App\Services\PlaylistService;
+use App\Services\RustWorker;
 use App\Services\TmdbService;
 use App\Settings\GeneralSettings;
 use App\Traits\HasUserFiltering;
@@ -80,7 +79,6 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\QueryException;
-use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\HtmlString;
 use Illuminate\Support\Str;
@@ -758,12 +756,7 @@ class VodResource extends Resource implements CopilotResource
                     ->icon('heroicon-o-signal')
                     ->visible(fn ($record) => $record && $record->probe_enabled)
                     ->action(function ($record): void {
-                        dispatch(new ProbeStreamsChunk(
-                            channelIds: [$record->id],
-                            probeTimeout: 15,
-                            notifyUserId: auth()->id(),
-                            notifyLabel: __('VOD stream probing'),
-                        ));
+                        app(RustWorker::class)->probeItems(channelIds: [$record->id], notifyUserId: auth()->id());
                     })->after(function () {
                         Notification::make()
                             ->success()
@@ -1483,25 +1476,7 @@ class VodResource extends Resource implements CopilotResource
                     ->fetchSelectedRecords(false)
                     ->action(function (Builder $recordsQuery): void {
                         $ids = PlaylistService::selectedRecordIds($recordsQuery);
-                        $start = now();
-
-                        $chunks = collect(array_chunk($ids, 50))
-                            ->map(fn ($chunk) => new ProbeStreamsChunk(channelIds: $chunk, probeTimeout: 15))
-                            ->all();
-
-                        Bus::chain([
-                            ...$chunks,
-                            new ProbeStreamsComplete(
-                                playlistId: null,
-                                total: count($ids),
-                                start: $start,
-                                channelIds: $ids,
-                                notifyUserId: auth()->id(),
-                            ),
-                        ])
-                            ->onConnection('redis')
-                            ->onQueue('import')
-                            ->dispatch();
+                        app(RustWorker::class)->probeItems(channelIds: $ids, notifyUserId: auth()->id());
                     })->after(function () {
                         Notification::make()
                             ->success()

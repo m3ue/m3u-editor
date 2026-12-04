@@ -17,8 +17,6 @@ use App\Filament\Resources\Series\RelationManagers\EpisodesRelationManager;
 use App\Filament\Tables\DvrSourceColumn;
 use App\Forms\Components\TmdbSearchResults;
 use App\Jobs\FetchTmdbIds;
-use App\Jobs\ProbeStreamsChunk;
-use App\Jobs\ProbeStreamsComplete;
 use App\Jobs\ProcessM3uImportSeriesEpisodes;
 use App\Jobs\QueueCachedContentDownloads;
 use App\Jobs\SeriesFindAndReplace;
@@ -32,6 +30,7 @@ use App\Services\CachedContentDispatchService;
 use App\Services\DateFormatService;
 use App\Services\LogoCacheService;
 use App\Services\PlaylistService;
+use App\Services\RustWorker;
 use App\Services\TmdbService;
 use App\Services\XtreamService;
 use App\Settings\GeneralSettings;
@@ -72,7 +71,6 @@ use Filament\Tables\Enums\RecordActionsPosition;
 use Filament\Tables\Filters\Filter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 
@@ -679,25 +677,7 @@ class SeriesResource extends Resource implements CopilotResource
                             ->pluck('id')
                             ->all();
                         if (! empty($episodeIds)) {
-                            $start = now();
-
-                            $chunks = collect(array_chunk($episodeIds, 50))
-                                ->map(fn ($chunk) => new ProbeStreamsChunk(episodeIds: $chunk, probeTimeout: 15))
-                                ->all();
-
-                            Bus::chain([
-                                ...$chunks,
-                                new ProbeStreamsComplete(
-                                    playlistId: null,
-                                    total: count($episodeIds),
-                                    start: $start,
-                                    episodeIds: $episodeIds,
-                                    notifyUserId: auth()->id(),
-                                ),
-                            ])
-                                ->onConnection('redis')
-                                ->onQueue('import')
-                                ->dispatch();
+                            app(RustWorker::class)->probeItems(episodeIds: $episodeIds, notifyUserId: auth()->id());
                         }
                     })->after(function () {
                         Notification::make()
@@ -1125,25 +1105,7 @@ class SeriesResource extends Resource implements CopilotResource
                             ->pluck('id')
                             ->all();
                         if (! empty($episodeIds)) {
-                            $start = now();
-
-                            $chunks = collect(array_chunk($episodeIds, 50))
-                                ->map(fn ($chunk) => new ProbeStreamsChunk(episodeIds: $chunk, probeTimeout: 15))
-                                ->all();
-
-                            Bus::chain([
-                                ...$chunks,
-                                new ProbeStreamsComplete(
-                                    playlistId: null,
-                                    total: count($episodeIds),
-                                    start: $start,
-                                    episodeIds: $episodeIds,
-                                    notifyUserId: auth()->id(),
-                                ),
-                            ])
-                                ->onConnection('redis')
-                                ->onQueue('import')
-                                ->dispatch();
+                            app(RustWorker::class)->probeItems(episodeIds: $episodeIds, notifyUserId: auth()->id());
                         }
                     })->after(function () {
                         Notification::make()

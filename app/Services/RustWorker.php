@@ -509,6 +509,42 @@ class RustWorker
     }
 
     /**
+     * Probe named VOD channels and episodes (the probe actions), in place of a chain of
+     * ProbeStreamsChunk jobs: every one of them, whatever its probe opt-out, never AIOStreams
+     * content. App\Jobs\RustWorker\StreamProbeProgress runs ProbeStreamsComplete, which
+     * notifies $notifyUserId.
+     *
+     * @param  array<int>  $channelIds
+     * @param  array<int>  $episodeIds
+     */
+    public function probeItems(array $channelIds = [], array $episodeIds = [], ?int $notifyUserId = null): string
+    {
+        $channelIds = array_values(array_map('intval', $channelIds));
+        $episodeIds = array_values(array_map('intval', $episodeIds));
+
+        return $this->push('playlist.probe-vod-streams', [
+            'options' => [
+                'playlist_id' => 0,
+                'is_series_probe' => $channelIds === [] && $episodeIds !== [],
+                'channel_ids' => $channelIds,
+                'episode_ids' => $episodeIds,
+                'only_unprobed' => false,
+                'include_disabled' => true,
+                'probe_timeout' => 15,
+                'batch_concurrency' => (int) config('horizon.defaults.m3u-editor-queue.maxProcesses', 12),
+                'throttle' => self::providerThrottle(),
+            ],
+            'timezone' => date_default_timezone_get(),
+            'context' => [
+                'sync_run_id' => null,
+                'channel_ids' => $channelIds,
+                'episode_ids' => $episodeIds,
+                'notify_user_id' => $notifyUserId,
+            ],
+        ]);
+    }
+
+    /**
      * Sync a playlist's VOD STRM files for its VOD STRM phases, in place of SyncVodStrmFiles'
      * batch chain (`playlist.sync-vod-strm`).
      *

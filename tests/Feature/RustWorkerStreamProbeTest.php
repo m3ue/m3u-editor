@@ -148,3 +148,41 @@ it('notifies the failure and completes the phase when the probe run fails', func
 
     Notification::assertSentTo($this->user, DatabaseNotification::class, fn (DatabaseNotification $notification): bool => str_contains(json_encode($notification->data), 'connection refused'));
 });
+
+it('hands named VOD channels to the Rust worker for the probe actions', function () {
+    $worker = app(RustWorker::class);
+
+    $worker->probeItems(channelIds: ['5', 7], notifyUserId: $this->user->id);
+
+    expect($worker->pushed[0])
+        ->job->toBe('playlist.probe-vod-streams')
+        ->data->options->toMatchArray(['playlist_id' => 0, 'is_series_probe' => false, 'channel_ids' => [5, 7], 'episode_ids' => [], 'only_unprobed' => false, 'include_disabled' => true])
+        ->data->context->toBe(['sync_run_id' => null, 'channel_ids' => [5, 7], 'episode_ids' => [], 'notify_user_id' => $this->user->id]);
+});
+
+it('hands named episodes over as a series probe', function () {
+    $worker = app(RustWorker::class);
+
+    $worker->probeItems(episodeIds: [9]);
+
+    expect($worker->pushed[0]['data']['options'])->is_series_probe->toBeTrue()->episode_ids->toBe([9]);
+});
+
+it('notifies who asked once a probe of named items finished', function () {
+    $channel = Channel::factory()->for($this->user)->create([
+        'playlist_id' => $this->playlist->id,
+        'is_vod' => true,
+        'stream_stats' => [['stream' => ['codec_type' => 'video', 'codec_name' => 'h264']]],
+        'stream_stats_probed_at' => now(),
+    ]);
+
+    (new StreamProbeProgress)->handle(($this->queueJob)(), [
+        'playlist_id' => 0,
+        'kind' => 'vod',
+        'stage' => 'completed',
+        'result' => ['total' => 1, 'start' => now()->subMinute()->toIso8601String()],
+        'context' => ['sync_run_id' => null, 'channel_ids' => [$channel->id], 'episode_ids' => [], 'notify_user_id' => $this->user->id],
+    ]);
+
+    Notification::assertSentTo($this->user, DatabaseNotification::class);
+});

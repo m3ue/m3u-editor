@@ -21,7 +21,7 @@ use Illuminate\Contracts\Queue\Job;
 class StreamProbeProgress
 {
     /**
-     * @param  array{playlist_id: int, kind: string, stage: string, result: array<string, mixed>, context: array{sync_run_id?: ?int, channel_ids?: ?array<int>}}  $data
+     * @param  array{playlist_id: int, kind: string, stage: string, result: array<string, mixed>, context: array{sync_run_id?: ?int, channel_ids?: ?array<int>, episode_ids?: ?array<int>, notify_user_id?: ?int}}  $data
      */
     public function handle(Job $job, array $data): void
     {
@@ -37,7 +37,7 @@ class StreamProbeProgress
 
         match ($data['stage']) {
             'started' => $this->started($playlist, $isLive, (int) $result['total']),
-            'completed' => $this->completed($data['playlist_id'], $data['kind'], $result, $runId, $data['context']['channel_ids'] ?? null),
+            'completed' => $this->completed($data['playlist_id'], $data['kind'], $result, $runId, $data['context']),
             default => $this->finish($playlist, $isLive, $data['stage'] === 'failed' ? (string) $result['message'] : null, $phase, $runId),
         };
 
@@ -56,10 +56,12 @@ class StreamProbeProgress
 
     /**
      * @param  array<string, mixed>  $result
+     * @param  array{channel_ids?: ?array<int>, episode_ids?: ?array<int>, notify_user_id?: ?int}  $context
      */
-    private function completed(int $playlistId, string $kind, array $result, ?int $runId, ?array $channelIds): void
+    private function completed(int $playlistId, string $kind, array $result, ?int $runId, array $context): void
     {
         $start = Carbon::parse($result['start']);
+        $channelIds = $context['channel_ids'] ?? null;
 
         if ($kind === 'live') {
             (new ProbeChannelStreamsComplete(
@@ -75,9 +77,13 @@ class StreamProbeProgress
         }
 
         (new ProbeStreamsComplete(
-            playlistId: $playlistId,
+            // A probe of named items (the probe actions) has no playlist (sent as 0)
+            playlistId: $playlistId ?: null,
             total: (int) $result['total'],
             start: $start,
+            channelIds: $channelIds,
+            episodeIds: $context['episode_ids'] ?? null,
+            notifyUserId: $context['notify_user_id'] ?? null,
             syncRunId: $runId,
             isSeriesProbe: $kind === 'series',
             breakerSummary: $result['breaker'] ?? null,

@@ -13,7 +13,6 @@ use App\Models\Playlist;
 use App\Models\Season;
 use App\Models\Series;
 use App\Models\User;
-use App\Support\ProbeCircuitBreaker;
 use Filament\Notifications\DatabaseNotification;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Cache;
@@ -104,123 +103,7 @@ function sampleStats(): array
 
 // ── ProbeStreamsChunk: recording outcomes ──────────────────────────────────
 
-it('records a failed probe so the probe failed filter and incremental runs can see it', function () {
-    $channel = probeVod($this->playlist, ['url' => 'http://provider.test/movie-fail.mkv']);
-
-    (new ProbeStreamsChunk(channelIds: [$channel->id]))->handle();
-
-    $channel->refresh();
-    expect($channel->stream_stats_probed_at)->not->toBeNull()
-        ->and($channel->getRawOriginal('stream_stats'))->toBeNull();
-});
-
-it('stores stream stats on a successful probe', function () {
-    $channel = probeVod($this->playlist, ['url' => 'http://provider.test/movie-ok.mkv']);
-
-    (new ProbeStreamsChunk(channelIds: [$channel->id]))->handle();
-
-    $channel->refresh();
-    expect($channel->stream_stats_probed_at)->not->toBeNull()
-        ->and($channel->stream_stats[0]['stream']['codec_name'])->toBe('h264');
-});
-
-it('keeps last known good stats when a re-probe fails', function () {
-    $probedAt = now()->subDays(3)->startOfSecond();
-    $channel = probeVod($this->playlist, [
-        'url' => 'http://provider.test/movie-fail.mkv',
-        'stream_stats' => sampleStats(),
-        'stream_stats_probed_at' => $probedAt,
-    ]);
-
-    (new ProbeStreamsChunk(channelIds: [$channel->id]))->handle();
-
-    $channel->refresh();
-    expect($channel->stream_stats)->toBe(sampleStats())
-        ->and($channel->stream_stats_probed_at->equalTo($probedAt))->toBeTrue();
-});
-
-it('replaces inferred episode stats with its own measurement or failure', function () {
-    $series = Series::factory()->create(['user_id' => $this->user->id, 'playlist_id' => $this->playlist->id]);
-    $season = probeSeason($this->playlist, $series, 1);
-    $source = probeEpisode($this->playlist, $series, $season, 1, ['stream_stats' => sampleStats(), 'stream_stats_probed_at' => now()]);
-    $ok = probeEpisode($this->playlist, $series, $season, 2, [
-        'url' => 'http://provider.test/s01e02-ok.mkv',
-        'stream_stats' => sampleStats(),
-        'stream_stats_probed_at' => now(),
-        'stream_stats_inferred_from_id' => $source->id,
-    ]);
-    $failing = probeEpisode($this->playlist, $series, $season, 3, [
-        'url' => 'http://provider.test/s01e03-fail.mkv',
-        'stream_stats' => sampleStats(),
-        'stream_stats_probed_at' => now(),
-        'stream_stats_inferred_from_id' => $source->id,
-    ]);
-
-    (new ProbeStreamsChunk(episodeIds: [$ok->id, $failing->id]))->handle();
-
-    $ok->refresh();
-    $failing->refresh();
-    expect($ok->stream_stats_inferred_from_id)->toBeNull()
-        ->and($ok->stream_stats[0]['stream']['codec_name'])->toBe('h264')
-        ->and($failing->stream_stats_inferred_from_id)->toBeNull()
-        ->and($failing->getRawOriginal('stream_stats'))->toBeNull()
-        ->and($failing->stream_stats_probed_at)->not->toBeNull();
-});
-
-it('shares a sampled episode measurement with its siblings without overwriting real measurements', function () {
-    $series = Series::factory()->create(['user_id' => $this->user->id, 'playlist_id' => $this->playlist->id]);
-    $season = probeSeason($this->playlist, $series, 1);
-    $sample = probeEpisode($this->playlist, $series, $season, 1, ['url' => 'http://provider.test/s01e01-ok.mkv']);
-    $unprobed = probeEpisode($this->playlist, $series, $season, 2);
-    $measured = probeEpisode($this->playlist, $series, $season, 3, ['stream_stats' => sampleStats(), 'stream_stats_probed_at' => now()]);
-
-    (new ProbeStreamsChunk(
-        episodeIds: [$sample->id],
-        episodeSiblings: [$sample->id => [$unprobed->id, $measured->id]],
-    ))->handle();
-
-    $unprobed->refresh();
-    $measured->refresh();
-    expect($unprobed->stream_stats_inferred_from_id)->toBe($sample->id)
-        ->and($unprobed->stream_stats[0]['stream']['codec_name'])->toBe('h264')
-        ->and($measured->stream_stats_inferred_from_id)->toBeNull()
-        ->and($measured->stream_stats)->toBe(sampleStats());
-});
-
 // ── Circuit breaker ────────────────────────────────────────────────────────
-
-it('stops a run once the failure threshold trips, leaving the rest unprobed', function () {
-    $channels = collect(range(1, ProbeCircuitBreaker::MIN_SAMPLE + 5))
-        ->map(fn () => probeVod($this->playlist, ['url' => 'http://provider.test/movie-fail.mkv']));
-
-    (new ProbeStreamsChunk(
-        channelIds: $channels->pluck('id')->all(),
-        probeRunKey: 'test-run',
-        failureThreshold: 80,
-    ))->handle();
-
-    expect(Channel::whereIn('id', $channels->pluck('id'))->whereNotNull('stream_stats_probed_at')->count())
-        ->toBe(ProbeCircuitBreaker::MIN_SAMPLE)
-        ->and(ProbeCircuitBreaker::forRun('test-run', 80)->isTripped())->toBeTrue();
-});
-
-it('does not count retries of known failures toward the breaker', function () {
-    $channels = collect(range(1, ProbeCircuitBreaker::MIN_SAMPLE + 5))
-        ->map(fn () => probeVod($this->playlist, [
-            'url' => 'http://provider.test/movie-fail.mkv',
-            'stream_stats_probed_at' => now()->subDays(30),
-        ]));
-
-    (new ProbeStreamsChunk(
-        channelIds: $channels->pluck('id')->all(),
-        probeRunKey: 'retry-run',
-        failureThreshold: 80,
-    ))->handle();
-
-    expect(Channel::whereIn('id', $channels->pluck('id'))->where('stream_stats_probed_at', '>=', now()->subMinute())->count())
-        ->toBe($channels->count())
-        ->and(ProbeCircuitBreaker::forRun('retry-run', 80)->isTripped())->toBeFalse();
-});
 
 it('sends a paused notification when the run breaker tripped', function () {
     Cache::put('probe-run:paused-run:attempted', 20);
@@ -282,19 +165,6 @@ it('leaves up to date inferred copies alone', function () {
     Bus::assertNothingDispatched();
     expect($copy->fresh()->stream_stats_probed_at->lt(now()->subDays(4)))->toBeTrue()
         ->and($specialCopy->fresh()->stream_stats_probed_at->lt(now()->subDays(4)))->toBeTrue();
-});
-
-it('skips a chunk entirely once its run breaker has tripped', function () {
-    Cache::put('probe-run:tripped-run:tripped', true);
-    $channel = probeVod($this->playlist, ['url' => 'http://provider.test/movie-ok.mkv']);
-
-    (new ProbeStreamsChunk(
-        channelIds: [$channel->id],
-        probeRunKey: 'tripped-run',
-        failureThreshold: 80,
-    ))->handle();
-
-    expect($channel->fresh()->stream_stats_probed_at)->toBeNull();
 });
 
 // ── Playlist form ──────────────────────────────────────────────────────────
