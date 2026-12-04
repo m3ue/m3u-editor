@@ -1,0 +1,171 @@
+//! The editor's `PrivateNetworkGuard`: outbound requests to operator-controlled URLs may only
+//! reach public http(s) destinations, and each redirect hop is held to the same rule.
+
+use std::net::IpAddr;
+
+use laravel::http::client::reqwest::Url;
+
+/// `PrivateNetworkGuard::ipIsPrivate()`: what PHP's `FILTER_FLAG_NO_PRIV_RANGE |
+/// FILTER_FLAG_NO_RES_RANGE` rejects, plus the multicast blocks. CGNAT (100.64.0.0/10) stays
+/// public, as in the editor.
+pub fn ip_is_private(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => {
+            let [first, second, ..] = ip.octets();
+            first == 0
+                || first == 10
+                || first == 127
+                || (first == 169 && second == 254)
+                || (first == 172 && (16..=31).contains(&second))
+                || (first == 192 && second == 168)
+                // Multicast 224.0.0.0/4 and the reserved 240.0.0.0/4 (broadcast included)
+                || first >= 224
+        }
+        IpAddr::V6(ip) => {
+            let segments = ip.segments();
+            ip.is_unspecified()
+                || ip.is_loopback()
+                // IPv4-mapped ::ffff:0:0/96
+                || segments[..6] == [0, 0, 0, 0, 0, 0xffff]
+                // Unique local fc00::/7, link-local fe80::/10, multicast ff00::/8
+                || (segments[0] & 0xfe00) == 0xfc00
+                || (segments[0] & 0xffc0) == 0xfe80
+                || (segments[0] & 0xff00) == 0xff00
+        }
+    }
+}
+
+/// `PrivateNetworkGuard::assertUrlSafe()`: the address the URL's host resolves to (the IP
+/// itself for a literal one), or the editor's error message. `exempt` lists addresses treated
+/// as public anyway (the parity suite's local server; the editor never sends any).
+pub async fn assert_url_safe(url: &str, exempt: &[IpAddr]) -> Result<IpAddr, String> {
+    let parsed = Url::parse(url).ok();
+    let host = parsed.as_ref().and_then(Url::host_str).filter(|host| !host.is_empty());
+    let (Some(parsed), Some(host)) = (parsed.as_ref(), host) else {
+        return Err(format!("URL is missing scheme or host: {url}"));
+    };
+
+    let scheme = parsed.scheme().to_lowercase();
+    if scheme != "http" && scheme != "https" {
+        return Err(format!("URL scheme '{scheme}' is not allowed (only http and https)."));
+    }
+
+    let private = |ip: IpAddr| ip_is_private(ip) && !exempt.contains(&ip);
+    let bare_host = host.trim_matches(|character| character == '[' || character == ']');
+    if let Ok(ip) = bare_host.parse::<IpAddr>() {
+        if private(ip) {
+            return Err(format!("URL host {host} resolves to a private/reserved IP."));
+        }
+        return Ok(ip);
+    }
+
+    // gethostbyname(): the first IPv4 address
+    let ip = tokio::net::lookup_host((bare_host, 0))
+        .await
+        .ok()
+        .and_then(|mut addresses| addresses.find(|address| address.is_ipv4()))
+        .map(|address| address.ip())
+        .ok_or_else(|| format!("Could not resolve URL host: {host}"))?;
+    if private(ip) {
+        return Err(format!("URL host {host} resolves to a private/reserved IP ({ip})."));
+    }
+
+    Ok(ip)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `PrivateNetworkGuard::ipIsPrivate()`'s answers on PHP 8.4.
+    const PHP_VERDICTS: &[(&str, bool)] = &[
+        ("0.0.0.0", true),
+        ("0.1.2.3", true),
+        ("1.1.1.1", false),
+        ("8.8.8.8", false),
+        ("9.255.255.255", false),
+        ("10.0.0.1", true),
+        ("10.255.255.255", true),
+        ("11.0.0.1", false),
+        ("100.64.0.1", false),
+        ("100.127.255.255", false),
+        ("126.255.255.255", false),
+        ("127.0.0.1", true),
+        ("127.255.255.255", true),
+        ("169.254.169.254", true),
+        ("169.253.1.1", false),
+        ("172.15.255.255", false),
+        ("172.16.0.1", true),
+        ("172.31.255.255", true),
+        ("172.32.0.1", false),
+        ("192.0.0.1", false),
+        ("192.0.2.1", false),
+        ("192.88.99.1", false),
+        ("192.167.255.255", false),
+        ("192.168.0.1", true),
+        ("192.169.0.1", false),
+        ("198.18.0.1", false),
+        ("198.51.100.1", false),
+        ("203.0.113.1", false),
+        ("223.255.255.255", false),
+        ("224.0.0.1", true),
+        ("239.255.255.255", true),
+        ("240.0.0.1", true),
+        ("255.255.255.255", true),
+        ("::", true),
+        ("::1", true),
+        ("::ffff:127.0.0.1", true),
+        ("::ffff:8.8.8.8", true),
+        ("64:ff9b::808:808", false),
+        ("100::1", false),
+        ("2001::1", false),
+        ("2001:db8::1", false),
+        ("2001:10::1", false),
+        ("2002::1", false),
+        ("2606:4700:4700::1111", false),
+        ("fc00::1", true),
+        ("fd12:3456::1", true),
+        ("fe80::1", true),
+        ("febf::1", true),
+        ("fec0::1", false),
+        ("ff02::1", true),
+        ("2001:4860:4860::8888", false),
+    ];
+
+    #[test]
+    fn classifies_addresses_like_php() {
+        for (ip, private) in PHP_VERDICTS {
+            assert_eq!(ip_is_private(ip.parse().unwrap()), *private, "{ip}");
+        }
+    }
+
+    #[tokio::test]
+    async fn rejects_like_the_editor() {
+        async fn rejected(url: &str) -> String {
+            assert_url_safe(url, &[]).await.unwrap_err()
+        }
+        assert_eq!(
+            rejected("file:///etc/passwd").await,
+            "URL is missing scheme or host: file:///etc/passwd"
+        );
+        assert_eq!(rejected("not a url").await, "URL is missing scheme or host: not a url");
+        assert_eq!(
+            rejected("ftp://example.com/a").await,
+            "URL scheme 'ftp' is not allowed (only http and https)."
+        );
+        assert_eq!(
+            rejected("http://127.0.0.1:8080/a").await,
+            "URL host 127.0.0.1 resolves to a private/reserved IP."
+        );
+        assert_eq!(
+            rejected("http://[::1]/a").await,
+            "URL host [::1] resolves to a private/reserved IP."
+        );
+        assert_eq!(
+            assert_url_safe("http://8.8.8.8/a", &[]).await,
+            Ok("8.8.8.8".parse().unwrap())
+        );
+        let local: IpAddr = "127.0.0.1".parse().unwrap();
+        assert_eq!(assert_url_safe("http://127.0.0.1/a", &[local]).await, Ok(local));
+    }
+}

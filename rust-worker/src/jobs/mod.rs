@@ -1,3 +1,4 @@
+mod cached_content_download;
 mod channel_scrubber;
 mod copy_attributes;
 mod custom_playlist_items;
@@ -23,6 +24,7 @@ mod sync_strm;
 mod unmerge;
 mod xtream_account;
 
+pub use cached_content_download::DownloadCachedContent;
 pub use channel_scrubber::ScrubChannels;
 pub use copy_attributes::CopyAttributesToPlaylist;
 pub use custom_playlist_items::ProcessCustomPlaylistItems;

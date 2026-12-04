@@ -1,3 +1,4 @@
+mod cached_content_file;
 mod category;
 mod channel;
 mod channel_failover;
@@ -20,6 +21,7 @@ mod source_category;
 mod source_group;
 mod strm_file_mapping;
 
+pub use cached_content_file::CachedContentFile;
 pub use category::Category;
 pub use channel::Channel;
 pub use channel_failover::ChannelFailover;

@@ -12,6 +12,20 @@ pub(crate) fn queue_name() -> String {
     std::env::var("RUST_WORKER_QUEUE").unwrap_or_else(|_| queue::DEFAULT_QUEUE.into())
 }
 
+/// The queue cached content downloads go on (`<RUST_WORKER_QUEUE>-cache`, as the editor pushes
+/// them).
+pub(crate) fn cache_queue_name() -> String {
+    format!("{}-cache", queue_name())
+}
+
+/// `CACHED_CONTENT_ENABLED`, as the editor's `env()` reads it: only an explicit false turns
+/// cached content off.
+pub(crate) fn cached_content_enabled() -> bool {
+    std::env::var("CACHED_CONTENT_ENABLED")
+        .map(|value| !matches!(value.trim().to_lowercase().as_str(), "false" | "(false)"))
+        .unwrap_or(true)
+}
+
 /// A whole-number setting from the environment, or `default` when unset or invalid.
 pub(crate) fn env_number<T: std::str::FromStr>(name: &str, default: T) -> T {
     std::env::var(name)

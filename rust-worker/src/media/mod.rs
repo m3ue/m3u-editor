@@ -1,5 +1,7 @@
-//! VOD and series metadata, TMDB, and media servers (library syncs and source matching).
+//! VOD and series metadata, TMDB, media servers (library syncs and source matching) and cached
+//! content downloads.
 
+pub mod cached_content;
 pub mod series_metadata;
 pub mod server_sync;
 pub mod source_match;

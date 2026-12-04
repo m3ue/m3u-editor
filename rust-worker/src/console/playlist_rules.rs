@@ -362,3 +362,13 @@ pub async fn copy_attributes(options: PathBuf, console: &mut Console) -> laravel
     }
     Ok(())
 }
+
+/// Download a cached content row's source now, without queueing (for local testing). The file
+/// holds the options `DownloadCachedContentFile` sends.
+#[command("cache:download")]
+pub async fn download_cached_content(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
+    let options: crate::media::cached_content::Options = serde_json::from_slice(&std::fs::read(options)?)?;
+    let outcome = crate::media::cached_content::download(&options, &app_time::timezone(None)).await?;
+    console.success(json!(outcome).to_string());
+    Ok(())
+}
