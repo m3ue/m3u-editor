@@ -14,7 +14,6 @@
 use App\Enums\Status;
 use App\Enums\SyncRunPhase;
 use App\Filament\Resources\Groups\Pages\ListGroups;
-use App\Jobs\AutoSyncGroupsToCustomPlaylist;
 use App\Jobs\ProcessM3uImport;
 use App\Jobs\ProcessM3uImportChunk;
 use App\Jobs\ProcessM3uImportComplete;
@@ -28,6 +27,7 @@ use App\Models\Playlist;
 use App\Models\PlaylistSyncStatus;
 use App\Models\PlaylistSyncStatusLog;
 use App\Models\User;
+use App\Services\RustWorker;
 use App\Services\SyncPipelineService;
 use App\Settings\GeneralSettings;
 use Illuminate\Support\Facades\Bus;
@@ -511,10 +511,11 @@ describe('groups added by a sync', function () {
         Bus::fake();
         $pipeline->dispatchPhase($run, SyncRunPhase::CustomPlaylistSync);
 
-        Bus::assertDispatched(
-            AutoSyncGroupsToCustomPlaylist::class,
-            fn (AutoSyncGroupsToCustomPlaylist $job): bool => $job->groupIds === [$created->id],
-        );
+        // The rule went to the Rust worker with only the group created this run
+        $pushed = app(RustWorker::class)->pushed;
+        expect($pushed)->toHaveCount(1)
+            ->and($pushed[0]['job'])->toBe('playlist.custom-playlist-sync')
+            ->and($pushed[0]['data']['context']['rule']['groupIds'])->toBe([$created->id]);
     });
 });
 
