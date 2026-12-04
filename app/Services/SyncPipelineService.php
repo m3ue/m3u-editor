@@ -602,15 +602,13 @@ class SyncPipelineService
             );
         })->filter()->values()->all();
 
-        if ($jobs !== [] && app(RustWorker::class)->isEnabled()) {
+        if ($jobs !== []) {
             $this->syncNextCustomPlaylistRule($run->id, $jobs);
 
             return;
         }
 
-        $jobs[] = new CompleteSyncPhase($run->id, SyncRunPhase::CustomPlaylistSync);
-
-        $this->chainOrDispatch($jobs, $run);
+        $this->chainOrDispatch([new CompleteSyncPhase($run->id, SyncRunPhase::CustomPlaylistSync)], $run);
     }
 
     /**
