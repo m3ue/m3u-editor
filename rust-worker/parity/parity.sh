@@ -476,7 +476,7 @@ suite_dvr_retention() {
     user=$(pg psql -d "${PREFIX}_php" -Atc "select id from users order by id limit 1")
     php_on "${PREFIX}_php" dvr_retention.php setup "$user" "$php_root" "$rust_root" | grep -v "\] local\."
     copy_db "${PREFIX}_php" "${PREFIX}_rust"
-    for case in first later; do
+    for case in unmounted partial first later; do
         echo "== $case"
         php_side dvr_retention.php php "$case" "$php_root" | grep -v "\] local\."
         php_on "${PREFIX}_rust" dvr_retention.php options "$case" "$rust_root" "$OUT/dvr-retention.json" | grep -v "\] local\."

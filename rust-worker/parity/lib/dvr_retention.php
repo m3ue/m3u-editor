@@ -13,8 +13,10 @@
  * vetoed by an unlimited rule), a keyed-out rule ("0"), ghost rows, a file two recordings
  * share, a file a disabled setting still uses, a directory where a file should be (it can't
  * be deleted), files missing for a day and for weeks, and sizes only on record. Setting 2
- * (enabled, no quota) only trims by age. Case "later" runs eight days on, after one missing
- * file came back.
+ * (enabled, no quota) only trims by age. A disabled setting on another disk has a recording at
+ * an expired file's path. The cases run in order on one database: "unmounted" (the disk is an
+ * empty directory), "partial" (two of its files are there), "first", and "later" eight days on,
+ * after one missing file came back.
  */
 
 use App\Jobs\DvrRetentionCleanup;
@@ -108,6 +110,11 @@ if ($mode === 'setup') {
     // Failed recordings are never touched
     $recording($setting, ['title' => 'Failed', 'status' => 'failed', 'file_path' => 'News/news-0.ts']);
 
+    // A disabled setting on another disk with a recording at the same path as an expired one:
+    // not the same file, so it doesn't keep it
+    $archive = DB::table('dvr_settings')->insertGetId(['user_id' => $user, 'enabled' => false, 'storage_disk' => 'archive', 'created_at' => now(), 'updated_at' => now()]);
+    $recording($archive, ['title' => 'Old elsewhere', 'file_path' => 'Old/old.ts']);
+
     // The age-only setting (on the default disk)
     for ($i = 0; $i < 3; $i++) {
         $file($roots, "Aged/aged-{$i}.ts", 10 * $mb);
@@ -120,10 +127,21 @@ if ($mode === 'setup') {
 [$case, $root] = [$argv[2], $argv[3]];
 $now = $case === 'later' ? $t0->copy()->addDays(8) : $t0->copy();
 Carbon::setTestNow($now);
-config(['filesystems.disks.dvr.root' => $root]);
 if ($case === 'later') {
     $file([$root], 'Missing/returns.ts', 60 * $mb);
 }
+// The storage unmounted (an empty directory), or partly mounted (two of its files)
+if ($case === 'unmounted' || $case === 'partial') {
+    $mounted = "{$root}-{$case}";
+    @mkdir($mounted, 0777, true);
+    if ($case === 'partial') {
+        foreach (['News/news-4.ts', 'Aged/aged-0.ts'] as $path) {
+            $file([$mounted], $path, filesize("{$root}/{$path}"));
+        }
+    }
+    $root = $mounted;
+}
+config(['filesystems.disks.dvr.root' => $root]);
 
 if ($mode === 'php') {
     (new DvrRetentionCleanup)->handle(app(DvrRetentionService::class));
