@@ -92,7 +92,7 @@ it('pushes the cache job with the app timezone and build plan', function () {
             && $payload['data']['context'] === ['has_dvr' => true, 'notify' => false, 'started_at' => 1.5];
     });
 
-    app(RustWorker::class)->generateEpgCache($this->epg, '/data/guide.xml', '/cache/root', [
+    (new RustWorker)->generateEpgCache($this->epg, '/data/guide.xml', '/cache/root', [
         'has_dvr' => true,
         'progress_ceiling' => 60,
         'total_channels' => 7,

@@ -2,8 +2,10 @@
 
 namespace Tests;
 
+use App\Services\RustWorker;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
 use Illuminate\Support\Facades\ParallelTesting;
+use Tests\Support\RecordingRustWorker;
 
 abstract class TestCase extends BaseTestCase
 {
@@ -19,6 +21,8 @@ abstract class TestCase extends BaseTestCase
         $this->app->forgetInstance('cache.store');
         config()->set('session.driver', env('SESSION_DRIVER', 'redis'));
         config()->set('broadcasting.default', 'null');
+        // Jobs handed to the Rust worker are recorded, never pushed onto the real Redis queue
+        $this->app->instance(RustWorker::class, new RecordingRustWorker);
 
         // Plugin review staging directories are named after the review id, and
         // every parallel process numbers reviews from 1 in its own database, so

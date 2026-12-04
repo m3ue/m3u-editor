@@ -71,7 +71,7 @@ it('pushes jobs in the Laravel for Rust queue format without the key prefix', fu
             && $decoded['data']['context']['download_path'] === 'epg/x/epg.xml.download';
     });
 
-    $id = app(RustWorker::class)->importEpgChannels($this->epg, '/data/guide.xml', 'epg/x/epg.xml.download', 1.5, now());
+    $id = (new RustWorker)->importEpgChannels($this->epg, '/data/guide.xml', 'epg/x/epg.xml.download', 1.5, now());
 
     expect(Str::isUuid($id))->toBeTrue();
 });
