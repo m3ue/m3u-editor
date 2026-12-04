@@ -46,6 +46,8 @@ $cases = [
     'plex-changed' => ['Parity Plex', 'changed', 3600],
     'plex-flaky' => ['Parity Plex', 'flaky', 7200],
     'plex-all' => ['Parity Plex All', 'base', 10800],
+    // The first movie section's listing fails: the whole sync fails and keeps every row
+    'plex-down' => ['Parity Plex', 'down', 12600],
     'local-base' => ['Parity Local', 'base', 14400],
     'local-changed' => ['Parity Local', 'changed', 18000],
     'webdav-base' => ['Parity WebDAV', 'base', 21600],
@@ -162,6 +164,16 @@ match ($subject->type) {
     'webdav' => $subject->updateQuietly(['webdav_password' => $scenario]),
     default => null,
 };
+
+// Before the changed local sync: rows the user created, which no sync removes
+if ($argv[2] === 'local-changed') {
+    $playlist = $subject->playlist_id;
+    $user = $subject->user_id;
+    DB::table('channels')->insert(['title' => 'My Movie', 'name' => 'My Movie', 'url' => 'http://mine.test/movie.mkv', 'is_vod' => true, 'is_custom' => true, 'enabled' => true, 'user_id' => $user, 'playlist_id' => $playlist, 'import_batch_no' => 'mine', 'created_at' => $now, 'updated_at' => $now]);
+    $series = DB::table('series')->insertGetId(['name' => 'My Show', 'is_custom' => true, 'enabled' => true, 'new' => false, 'import_batch_no' => 'mine', 'user_id' => $user, 'playlist_id' => $playlist, 'created_at' => $now, 'updated_at' => $now]);
+    $season = DB::table('seasons')->insertGetId(['name' => 'Season 1', 'season_number' => 1, 'is_custom' => true, 'import_batch_no' => 'mine', 'user_id' => $user, 'playlist_id' => $playlist, 'series_id' => $series]);
+    DB::table('episodes')->insert(['title' => 'My Episode', 'season' => 1, 'episode_num' => 1, 'import_batch_no' => 'mine', 'user_id' => $user, 'playlist_id' => $playlist, 'series_id' => $series, 'season_id' => $season, 'is_custom' => true, 'url' => 'http://mine.test/episode.mkv']);
+}
 
 // Str::orderedUuid() (the batch number) is the same on both sides
 Str::createUuidsUsing(fn () => Uuid::fromString(sprintf('00000000-0000-4000-8000-%012d', crc32($argv[2]))));

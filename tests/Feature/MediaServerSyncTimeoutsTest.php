@@ -1,16 +1,11 @@
 <?php
 
-use App\Interfaces\MediaServer;
 use App\Jobs\SyncMediaServer;
-use App\Models\Channel;
 use App\Models\MediaServerIntegration;
-use App\Models\Playlist;
-use App\Models\User;
 use App\Services\EmbyJellyfinService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Sleep;
 
 uses(RefreshDatabase::class);
@@ -79,60 +74,3 @@ it('throws when an Emby episode request fails', function () {
 
     EmbyJellyfinService::make(syncTimeoutsEmbyIntegration())->fetchEpisodes('series-1', 'season-1');
 })->throws(RuntimeException::class, 'Failed to fetch episodes');
-
-describe('sync job', function () {
-    beforeEach(function () {
-        Queue::fake();
-        $this->user = User::factory()->create();
-        $this->playlist = Playlist::factory()->create(['user_id' => $this->user->id]);
-        $this->integration = MediaServerIntegration::create([
-            'name' => 'Emby',
-            'type' => 'emby',
-            'host' => '10.0.0.2',
-            'port' => 8096,
-            'api_key' => 'k',
-            'enabled' => true,
-            'ssl' => false,
-            'genre_handling' => 'primary',
-            'import_movies' => true,
-            'import_series' => true,
-            'user_id' => $this->user->id,
-            'playlist_id' => $this->playlist->id,
-        ]);
-        $this->job = new SyncMediaServer($this->integration->id);
-        $this->existingMovie = Channel::factory()->for($this->playlist)->createQuietly([
-            'user_id' => $this->user->id,
-            'is_vod' => true,
-            'is_custom' => false,
-            'import_batch_no' => 'previous-batch',
-        ]);
-    });
-
-    it('lets a failed library fetch fail the sync before any cleanup runs', function () {
-        $service = Mockery::mock(MediaServer::class);
-        $service->shouldReceive('fetchMovies')->andThrow(new RuntimeException('Failed to fetch movies'));
-        $service->shouldIgnoreMissing();
-
-        expect(fn () => (new ReflectionMethod($this->job, 'syncMovies'))
-            ->invoke($this->job, $this->integration, $this->playlist, $service))
-            ->toThrow(RuntimeException::class, 'Failed to fetch movies');
-
-        expect(Channel::whereKey($this->existingMovie->id)->exists())->toBeTrue();
-    });
-
-    it('keeps existing movies when some movies failed to sync this run', function () {
-        (new ReflectionProperty($this->job, 'failedMovies'))->setValue($this->job, 1);
-
-        (new ReflectionMethod($this->job, 'cleanupStaleRecords'))
-            ->invoke($this->job, $this->integration, $this->playlist);
-
-        expect(Channel::whereKey($this->existingMovie->id)->exists())->toBeTrue();
-    });
-
-    it('still removes stale movies after a clean sync', function () {
-        (new ReflectionMethod($this->job, 'cleanupStaleRecords'))
-            ->invoke($this->job, $this->integration, $this->playlist);
-
-        expect(Channel::whereKey($this->existingMovie->id)->exists())->toBeFalse();
-    });
-});

@@ -1,9 +1,9 @@
 <?php
 
 /**
- * Emby/Jellyfin syncs hand the library sync to the Rust worker once the connection and the
+ * Media server syncs hand the library sync to the Rust worker once the connection and the
  * selected libraries are checked; the worker's MediaServerSynced callback finishes the sync
- * as the PHP job does. Other server types stay in PHP.
+ * as the PHP job did. AIOStreams has no library to sync.
  */
 
 use App\Jobs\RustWorker\MediaServerSynced;
@@ -74,16 +74,47 @@ it('hands an Emby sync to the Rust worker after checking the connection', functi
     expect($integration->fresh())->status->toBe('processing')->progress->toBe(10);
 });
 
-it('keeps a Plex sync in PHP', function () {
-    Http::fake(['*' => Http::response([], 500)]);
+it('hands a Plex sync to the Rust worker with its token and library selection', function () {
+    Http::fake(['10.0.0.2:8096/*' => Http::response(['MediaContainer' => ['friendlyName' => 'Plex']])]);
     $integration = rustMediaServerIntegration($this->user, $this->playlist, 'plex');
-    rustMediaServerWorker()->shouldNotReceive('push');
+    $integration->updateQuietly([
+        'selected_library_ids' => ['1'],
+        'available_libraries' => [['id' => '1', 'name' => 'Movies', 'type' => 'movies'], ['id' => '2', 'name' => 'TV', 'type' => 'tvshows']],
+    ]);
 
-    $job = new SyncMediaServer($integration->id);
-    $job->setJob(Mockery::mock(QueueJob::class));
-    $job->handle();
+    rustMediaServerWorker()->shouldReceive('push')->once()->withArgs(fn (string $name, array $data): bool => $name === 'media-server.sync'
+        && $data['options']['kind'] === 'plex'
+        && $data['options']['base_url'] === 'http://10.0.0.2:8096'
+        && $data['options']['headers'] === [['X-Plex-Token', 'secret-key']]
+        && $data['options']['plex_libraries'] === ['movies' => ['1'], 'tvshows' => []])
+        ->andReturn('id');
 
-    expect($integration->fresh()->status)->toBe('failed');
+    (new SyncMediaServer($integration->id))->handle();
+
+    expect($integration->fresh())->status->toBe('processing')->progress->toBe(10);
+});
+
+it('hands a local media sync to the Rust worker with its paths', function () {
+    $integration = rustMediaServerIntegration($this->user, $this->playlist, 'local');
+    $integration->updateQuietly([
+        'local_media_paths' => [['path' => sys_get_temp_dir(), 'name' => 'Films', 'type' => 'movies']],
+        'video_extensions' => ['mkv'],
+        'scan_recursive' => false,
+    ]);
+
+    rustMediaServerWorker()->shouldReceive('push')->once()->withArgs(fn (string $name, array $data): bool => $data['options']['kind'] === 'local'
+        && $data['options']['uses_local_path_config'] === true
+        && $data['options']['library'] === [
+            'paths' => [['path' => sys_get_temp_dir(), 'name' => 'Films', 'type' => 'movies']],
+            'video_extensions' => ['mkv'],
+            'scan_recursive' => false,
+            'use_torrent_parser' => false,
+        ])
+        ->andReturn('id');
+
+    (new SyncMediaServer($integration->id))->handle();
+
+    expect($integration->fresh()->status)->toBe('processing');
 });
 
 it('finishes the worker\'s sync as the PHP job does', function () {
