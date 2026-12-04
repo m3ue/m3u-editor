@@ -21,8 +21,10 @@
 use App\Jobs\SyncSeriesStrmFiles;
 use App\Jobs\SyncVodStrmFiles;
 use App\Models\Channel;
+use App\Models\MediaServerIntegration;
 use App\Models\Playlist;
 use App\Models\Series;
+use App\Services\MediaSourceMatchService;
 use App\Settings\GeneralSettings;
 use Illuminate\Support\Facades\DB;
 
@@ -41,6 +43,8 @@ $cases = [
     'vod-selected' => ['vod', 'selected', 'vod-select'],
     // One movie, re-enabled under a new name
     'vod-single' => ['vod', 'single', 'vod-reenable'],
+    // No movie enabled any more: the playlist sync removes every movie file
+    'vod-none-enabled' => ['vod', 'playlist', 'vod-disable-all'],
     'series-playlist' => ['series', 'playlist', null],
     'series-again' => ['series', 'playlist', null],
     // Episodes renamed, a series disabled, every episode of another disabled
@@ -48,6 +52,8 @@ $cases = [
     'series-selected' => ['series', 'selected', 'series-select'],
     // One series, disabled: its files go
     'series-single' => ['series', 'single', 'series-disable'],
+    // No series enabled any more: the playlist sync removes every episode file
+    'series-none-enabled' => ['series', 'playlist', 'series-disable-all'],
 ];
 
 if ($mode === 'cases') {
@@ -81,9 +87,13 @@ if ($mode === 'setup') {
         'trash_movie_components' => json_encode(['title', 'year']), 'generate_nfo' => false, 'replace_char' => 'dash',
     ]);
     $vodGroups = DB::table('channels')->where('playlist_id', $id)->where('is_vod', true)->distinct()->orderBy('group_id')->pluck('group_id')->all();
+    // A second VOD group for the override: fifteen of the movies move to it
+    $vodGroups[1] = DB::table('groups')->where('playlist_id', $id)->where('type', 'vod')->whereNotIn('id', $vodGroups)->orderBy('id')->value('id');
+    DB::table('channels')->whereIn('id', $keep->slice(30, 15))->update(['group_id' => $vodGroups[1], 'group' => DB::table('groups')->where('id', $vodGroups[1])->value('name')]);
     // The first group uses the movie setting, the second the TRaSH override, the rest the legacy General Settings
     DB::table('groups')->where('id', $vodGroups[0])->update(['stream_file_setting_id' => $movies]);
     DB::table('groups')->where('id', $vodGroups[1] ?? 0)->update(['stream_file_setting_id' => $trash]);
+    DB::table('channels')->where('group_id', $vodGroups[1] ?? 0)->update(['tmdb_id' => DB::raw('650000 + id')]);
     // A movie with its own location
     DB::table('channels')->where('id', $keep[5])->update(['sync_location' => STRM_PLACEHOLDER.'/override']);
     // Names the filter and the cleanup change
@@ -116,6 +126,33 @@ if ($mode === 'setup') {
             }
         }
     }
+
+    // A media server library holding some of the movies (by TMDB id) and episodes (by series
+    // TMDB id, season and number): the TRaSH setting writes original URLs, and the playlist
+    // prefers the media server's
+    DB::table('stream_file_settings')->where('id', $trash)->update(['url_type' => 'original']);
+    DB::table('stream_file_settings')->where('id', $showsTrash)->update(['url_type' => 'original']);
+    $playlist->forceFill(['prefer_media_server_sources' => true])->saveQuietly();
+    $media = Playlist::withoutEvents(fn () => Playlist::factory()->create(['name' => 'Parity Media Library', 'user_id' => $playlist->user_id]));
+    MediaServerIntegration::withoutEvents(fn () => MediaServerIntegration::create([
+        'name' => 'Parity Library', 'type' => 'emby', 'user_id' => $playlist->user_id, 'enabled' => true,
+        'host' => '127.0.0.1', 'port' => 9, 'ssl' => false, 'api_key' => 'parity', 'playlist_id' => $media->id,
+    ]));
+    $mediaGroup = DB::table('groups')->insertGetId(['name' => 'Library', 'name_internal' => 'Library', 'user_id' => $playlist->user_id, 'playlist_id' => $media->id, 'type' => 'vod', 'import_batch_no' => 'parity', 'created_at' => now(), 'updated_at' => now()]);
+    foreach (DB::table('channels')->where('playlist_id', $id)->whereNotNull('tmdb_id')->orderBy('id')->pluck('tmdb_id') as $index => $tmdb) {
+        if ($index % 2 === 0) {
+            DB::table('channels')->insert(['title' => "Library {$tmdb}", 'name' => "Library {$tmdb}", 'url' => "http://parity.test/media-server/stream/{$tmdb}.mkv", 'is_vod' => true, 'enabled' => true, 'tmdb_id' => $tmdb, 'user_id' => $playlist->user_id, 'playlist_id' => $media->id, 'group_id' => $mediaGroup, 'group' => 'Library', 'created_at' => now(), 'updated_at' => now()]);
+        }
+    }
+    $mediaCategory = DB::table('categories')->insertGetId(['name' => 'Library Shows', 'name_internal' => 'Library Shows', 'user_id' => $playlist->user_id, 'playlist_id' => $media->id, 'created_at' => now(), 'updated_at' => now()]);
+    foreach ($series->take(4) as $row) {
+        $mediaSeries = DB::table('series')->insertGetId(['name' => "Library {$row->id}", 'user_id' => $playlist->user_id, 'playlist_id' => $media->id, 'category_id' => $mediaCategory, 'enabled' => true, 'tmdb_id' => 700000 + $row->id, 'import_batch_no' => 'parity', 'created_at' => now(), 'updated_at' => now()]);
+        $mediaSeason = DB::table('seasons')->insertGetId(['name' => 'Season 1', 'season_number' => 1, 'import_batch_no' => 'parity', 'user_id' => $playlist->user_id, 'playlist_id' => $media->id, 'series_id' => $mediaSeries]);
+        foreach ([1, 2] as $number) {
+            DB::table('episodes')->insert(['title' => "Library E{$number}", 'import_batch_no' => 'parity', 'user_id' => $playlist->user_id, 'playlist_id' => $media->id, 'series_id' => $mediaSeries, 'season_id' => $mediaSeason, 'season' => 1, 'episode_num' => $number, 'enabled' => true, 'url' => "http://parity.test/media-server/episode/{$row->id}/{$number}.mkv"]);
+        }
+    }
+    app(MediaSourceMatchService::class)->rebuildForPlaylist($playlist->fresh());
 
     // The defaults: no global settings (so the legacy ones apply), legacy VOD sync on
     foreach ([
@@ -158,6 +195,8 @@ match ($prep) {
     })(),
     'series-select' => DB::table('series')->where('id', $seriesIds[5])->update(['name' => 'Selected Show']),
     'series-disable' => DB::table('series')->where('id', $seriesIds[6])->update(['enabled' => false]),
+    'vod-disable-all' => DB::table('channels')->where('playlist_id', $id)->where('is_vod', true)->update(['enabled' => false]),
+    'series-disable-all' => DB::table('series')->where('playlist_id', $id)->update(['enabled' => false]),
     default => null,
 };
 
