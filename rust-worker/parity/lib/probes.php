@@ -21,6 +21,7 @@ use App\Jobs\ProbeChannelStreams;
 use App\Jobs\ProbeChannelStreamsChunk;
 use App\Jobs\ProbeStreams;
 use App\Jobs\ProbeStreamsChunk;
+use App\Models\MediaServerIntegration;
 use App\Models\Playlist;
 use App\Services\RustWorker;
 use Illuminate\Contracts\Queue\Job;
@@ -71,6 +72,16 @@ if ($mode === 'setup') {
     }
     DB::statement("update channels set enabled = id % 4 <> 0, probe_enabled = id % 7 <> 0, stream_stats = null, stream_stats_probed_at = null where playlist_id = {$id}");
 
+    // AIOStreams-managed content is never probed, even when named: one live channel (among
+    // the selected ones), a movie and an episode
+    $integration = MediaServerIntegration::withoutEvents(fn () => MediaServerIntegration::create([
+        'name' => 'Parity AIOStreams', 'type' => 'aiostreams', 'user_id' => $playlist->user_id, 'enabled' => true,
+        'host' => '127.0.0.1', 'port' => 9, 'ssl' => false, 'api_key' => 'parity',
+    ]))->id;
+    $aioLive = DB::table('channels')->where('playlist_id', $id)->where('is_vod', false)->where('probe_enabled', false)->orderBy('id')->value('id');
+    DB::table('channels')->where('id', $aioLive)->update(['aio_integration_id' => $integration]);
+    DB::table('channels')->where('id', DB::table('channels')->where('playlist_id', $id)->where('is_vod', true)->where('enabled', true)->where('probe_enabled', true)->orderByDesc('id')->value('id'))->update(['aio_integration_id' => $integration]);
+
     // Twelve series with episodes: Season 0 specials (first in a series' order), two seasons,
     // a series with only specials
     $number = 900000;
@@ -92,6 +103,8 @@ if ($mode === 'setup') {
             }
         }
     }
+    $aioEpisode = DB::table('episodes')->where('playlist_id', $id)->where('season', 1)->where('episode_num', 2)->orderBy('id')->value('id');
+    DB::table('episodes')->where('id', $aioEpisode)->update(['aio_item_id' => 'parity-item']);
 
     return;
 }
