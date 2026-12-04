@@ -1,6 +1,7 @@
 <?php
 
 use App\Jobs\CopyAttributesToPlaylist;
+use App\Jobs\RustWorker\PlaylistAttributesCopied;
 use App\Models\Channel;
 use App\Models\CustomPlaylist;
 use App\Models\Epg;
@@ -9,10 +10,20 @@ use App\Models\Playlist;
 use App\Models\User;
 use App\Services\EpgCacheService;
 use App\Services\ProviderMigrationPlanner;
+use App\Services\RustWorker;
+use Filament\Notifications\DatabaseNotification;
+use Illuminate\Contracts\Queue\Job as QueueJob;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
 
+/**
+ * A provider migration: PHP resolves the source->target pairs (the planner's, or the reviewed
+ * ones from the migration page) with their EPG proposals and hands them to the Rust worker,
+ * which writes them (the copy-attributes parity suite checks the writes); its
+ * PlaylistAttributesCopied callback moves the custom group tags, drops the replacement's guide
+ * exports and notifies.
+ */
 uses(RefreshDatabase::class);
 
 beforeEach(function () {
@@ -85,6 +96,46 @@ function migrationFixture(User $user, array $sourceZeeOverrides = [], array $tar
     return compact('source', 'target', 'sourceZee', 'targetZee');
 }
 
+/**
+ * The migration options the job handed the worker, or null when it handed nothing.
+ *
+ * @return array<string, mixed>|null
+ */
+function handedMigration(): ?array
+{
+    $pushed = app(RustWorker::class)->pushed;
+
+    return $pushed === [] ? null : $pushed[0]['data']['options']['migration'];
+}
+
+/**
+ * Run the worker's callback for a finished migration.
+ *
+ * @param  array<string, mixed>  $result
+ */
+function finishMigration(Playlist $source, Playlist $target, array $result): void
+{
+    $queueJob = Mockery::mock(QueueJob::class);
+    $queueJob->shouldReceive('delete')->once();
+
+    (new PlaylistAttributesCopied)->handle($queueJob, [
+        'result' => [...['results' => 0, 'updated' => 0, 'created' => 0, 'duplicate_match_keys' => 0, 'report' => migrationReport(), 'tag_candidates' => []], ...$result],
+        'context' => ['source_id' => $source->id, 'target_id' => $target->id, 'migration_mode' => true],
+    ]);
+}
+
+/**
+ * @param  array<string, int>  $counts
+ * @return array<string, int>
+ */
+function migrationReport(array $counts = []): array
+{
+    return [...[
+        'updated' => 0, 'skipped' => 0, 'epg_copied' => 0, 'epg_skipped' => 0, 'epg_conflicts' => 0, 'disabled' => 0,
+        'unmatched_source' => 0, 'matched' => 0, 'custom_playlist_rows_repointed' => 0, 'custom_playlist_rows_dropped' => 0,
+    ], ...$counts];
+}
+
 function migrationJob(Playlist $source, Playlist $target, array $overrides = []): CopyAttributesToPlaylist
 {
     return new CopyAttributesToPlaylist(...array_merge([
@@ -97,54 +148,20 @@ function migrationJob(Playlist $source, Playlist $target, array $overrides = [])
     ], $overrides));
 }
 
-it('maps an expired stream id to the working one and keeps the curated presentation', function () {
-    ['source' => $source, 'target' => $target, 'targetZee' => $targetZee] = migrationFixture($this->user);
+it('hands the planner pairs and the migration options to the worker', function () {
+    ['source' => $source, 'target' => $target, 'sourceZee' => $sourceZee, 'targetZee' => $targetZee] = migrationFixture($this->user);
 
-    migrationJob($source, $target)->handle();
+    migrationJob($source, $target, ['disableTargetOnly' => true])->handle();
 
-    $targetZee->refresh();
-    expect($targetZee->enabled)->toBeTrue()
-        ->and($targetZee->group)->toBe('Entertainment')
-        ->and($targetZee->channel)->toBe(42)
-        ->and((float) $targetZee->sort)->toBe(7.0)
-        // Target keeps its own working stream identity.
-        ->and($targetZee->stream_id)->toBe('117225');
+    expect(handedMigration())->toBe([
+        'pairs' => [['source_id' => $sourceZee->id, 'target_id' => $targetZee->id, 'epg_channel_id' => null, 'epg_confirmed' => false]],
+        'preserve_epg' => false,
+        'disable_target_only' => true,
+        'migrate_custom_playlists' => true,
+    ]);
 });
 
-it('does not mutate the source playlist or its channels', function () {
-    ['source' => $source, 'target' => $target, 'sourceZee' => $sourceZee] = migrationFixture($this->user);
-
-    $before = $sourceZee->only(['enabled', 'group', 'channel', 'sort', 'stream_id']);
-    migrationJob($source, $target)->handle();
-
-    expect($sourceZee->refresh()->only(['enabled', 'group', 'channel', 'sort', 'stream_id']))->toEqual($before);
-});
-
-it('copies a disabled state onto the match', function () {
-    ['source' => $source, 'target' => $target, 'targetZee' => $targetZee] = migrationFixture(
-        $this->user,
-        sourceZeeOverrides: ['enabled' => false],
-        targetZeeOverrides: ['enabled' => true],
-    );
-
-    migrationJob($source, $target)->handle();
-
-    expect($targetZee->refresh()->enabled)->toBeFalse();
-});
-
-it('leaves non-selected fields untouched', function () {
-    ['source' => $source, 'target' => $target, 'targetZee' => $targetZee] = migrationFixture($this->user);
-
-    // Only migrate "enabled"; group/channel/sort must not move.
-    migrationJob($source, $target, ['channelAttributes' => ['enabled']])->handle();
-
-    $targetZee->refresh();
-    expect($targetZee->enabled)->toBeTrue()
-        ->and($targetZee->group)->toBe('Uncategorized')
-        ->and($targetZee->channel)->toBe(1);
-});
-
-it('preserves an EPG mapping by copying the FK when the target has no equivalent EPG channel', function () {
+it('proposes the source EPG channel when the target has no equivalent EPG channel', function () {
     $epg = Epg::factory()->create(['user_id' => $this->user->id]);
     $sourceEpgChannel = EpgChannel::factory()->create([
         'epg_id' => $epg->id,
@@ -153,37 +170,18 @@ it('preserves an EPG mapping by copying the FK when the target has no equivalent
         'name' => 'Zee TV',
     ]);
 
-    ['source' => $source, 'target' => $target, 'targetZee' => $targetZee] = migrationFixture(
+    ['source' => $source, 'target' => $target] = migrationFixture(
         $this->user,
         sourceZeeOverrides: ['epg_channel_id' => $sourceEpgChannel->id],
     );
 
     migrationJob($source, $target, ['preserveEpg' => true])->handle();
 
-    expect($targetZee->refresh()->epg_channel_id)->toBe($sourceEpgChannel->id);
+    expect(handedMigration()['pairs'][0])
+        ->epg_channel_id->toBe($sourceEpgChannel->id)
+        // Auto (non-interactive) migrations never replace an existing mapping
+        ->epg_confirmed->toBeFalse();
 });
-
-it('drops the replacement playlists warm XMLTV and gzip exports once channels are migrated', function (bool $dryRun) {
-    Storage::fake('local');
-    ['source' => $source, 'target' => $target] = migrationFixture($this->user);
-
-    $guidePaths = [
-        EpgCacheService::getPlaylistEpgCachePath($target, false),
-        EpgCacheService::getPlaylistEpgCachePath($target, true),
-    ];
-    foreach ($guidePaths as $path) {
-        Storage::disk('local')->put($path, 'warm guide with zero programmes');
-    }
-    $sourceGuide = EpgCacheService::getPlaylistEpgCachePath($source, false);
-    Storage::disk('local')->put($sourceGuide, 'source guide');
-
-    migrationJob($source, $target, ['dryRun' => $dryRun])->handle();
-
-    foreach ($guidePaths as $path) {
-        expect(Storage::disk('local')->exists($path))->toBe($dryRun);
-    }
-    Storage::disk('local')->assertExists($sourceGuide);
-})->with(['applied' => false, 'dry run' => true]);
 
 it('re-maps an EPG mapping to the target providers own EPG channel with the same identity', function () {
     $sourceEpg = Epg::factory()->create(['user_id' => $this->user->id]);
@@ -194,7 +192,7 @@ it('re-maps an EPG mapping to the target providers own EPG channel with the same
         'name' => 'Zee TV',
     ]);
 
-    ['source' => $source, 'target' => $target, 'targetZee' => $targetZee] = migrationFixture(
+    ['source' => $source, 'target' => $target] = migrationFixture(
         $this->user,
         sourceZeeOverrides: ['epg_channel_id' => $sourceEpgChannel->id],
     );
@@ -210,104 +208,93 @@ it('re-maps an EPG mapping to the target providers own EPG channel with the same
 
     migrationJob($source, $target, ['preserveEpg' => true])->handle();
 
-    expect($targetZee->refresh()->epg_channel_id)->toBe($targetEpgChannel->id);
+    expect(handedMigration()['pairs'][0]['epg_channel_id'])->toBe($targetEpgChannel->id);
 });
 
-it('does not replace an existing different target EPG mapping without confirmation', function () {
-    $epg = Epg::factory()->create(['user_id' => $this->user->id]);
-    $sourceEpgChannel = EpgChannel::factory()->create(['epg_id' => $epg->id, 'user_id' => $this->user->id]);
-    $existingTargetEpgChannel = EpgChannel::factory()->create(['epg_id' => $epg->id, 'user_id' => $this->user->id]);
+it('hands over the reviewed pairs with their EPG confirmations, skipping incomplete ones', function () {
+    ['source' => $source, 'target' => $target, 'sourceZee' => $sourceZee, 'targetZee' => $targetZee] = migrationFixture($this->user);
 
-    ['source' => $source, 'target' => $target, 'sourceZee' => $sourceZee, 'targetZee' => $targetZee] = migrationFixture(
-        $this->user,
-        sourceZeeOverrides: ['epg_channel_id' => $sourceEpgChannel->id],
-        targetZeeOverrides: ['epg_channel_id' => $existingTargetEpgChannel->id],
-    );
-
-    $job = migrationJob($source, $target, [
-        'preserveEpg' => true,
-        'resolvedMap' => [[
-            'source_id' => $sourceZee->id,
-            'target_id' => $targetZee->id,
-            'epg_channel_id' => $sourceEpgChannel->id,
-            'epg_confirmed' => false,
-        ]],
-    ]);
-    $job->handle();
-
-    expect($targetZee->refresh()->epg_channel_id)->toBe($existingTargetEpgChannel->id)
-        ->and($job->report['epg_conflicts'])->toBe(1);
-
-    // With confirmation it is replaced.
     migrationJob($source, $target, [
         'preserveEpg' => true,
-        'resolvedMap' => [[
-            'source_id' => $sourceZee->id,
-            'target_id' => $targetZee->id,
-            'epg_channel_id' => $sourceEpgChannel->id,
-            'epg_confirmed' => true,
-        ]],
+        'migrateCustomPlaylists' => false,
+        'resolvedMap' => [
+            ['source_id' => $sourceZee->id, 'target_id' => $targetZee->id, 'epg_channel_id' => '17', 'epg_confirmed' => 1],
+            ['source_id' => $sourceZee->id, 'target_id' => null],
+            ['source_id' => 0, 'target_id' => $targetZee->id, 'epg_channel_id' => 18],
+        ],
     ])->handle();
 
-    expect($targetZee->refresh()->epg_channel_id)->toBe($sourceEpgChannel->id);
-});
-
-it('only disables target-only channels when explicitly asked', function () {
-    ['source' => $source, 'target' => $target] = migrationFixture($this->user);
-    $newOnly = Channel::where('playlist_id', $target->id)->where('name', 'New Only Channel')->first();
-
-    migrationJob($source, $target)->handle();
-    expect($newOnly->refresh()->enabled)->toBeTrue();
-
-    migrationJob($source, $target, ['disableTargetOnly' => true])->handle();
-    expect($newOnly->refresh()->enabled)->toBeFalse();
-});
-
-it('performs no writes on a dry run but still reports the plan', function () {
-    ['source' => $source, 'target' => $target, 'targetZee' => $targetZee] = migrationFixture($this->user);
-    $groupsBefore = $target->groups()->count();
-
-    $job = migrationJob($source, $target, ['dryRun' => true]);
-    $result = $job->handle();
-
-    expect($result)->toBe(1)
-        ->and($job->report['updated'])->toBe(1)
-        ->and($targetZee->refresh()->enabled)->toBeFalse()
-        ->and($targetZee->group)->toBe('Uncategorized')
-        ->and($target->groups()->count())->toBe($groupsBefore);
-});
-
-it('is idempotent across repeated applications', function () {
-    ['source' => $source, 'target' => $target] = migrationFixture($this->user);
-
-    migrationJob($source, $target)->handle();
-    $groupsAfterFirst = $target->groups()->count();
-    $channelsAfterFirst = $target->channels()->count();
-
-    $secondJob = migrationJob($source, $target);
-    $secondJob->handle();
-
-    expect($target->groups()->count())->toBe($groupsAfterFirst)
-        ->and($target->channels()->count())->toBe($channelsAfterFirst);
+    expect(handedMigration())
+        ->pairs->toBe([['source_id' => $sourceZee->id, 'target_id' => $targetZee->id, 'epg_channel_id' => 17, 'epg_confirmed' => true]])
+        ->migrate_custom_playlists->toBeFalse();
 });
 
 it('rejects a stale plan fingerprint', function () {
-    ['source' => $source, 'target' => $target, 'targetZee' => $targetZee] = migrationFixture($this->user);
+    Notification::fake();
+    ['source' => $source, 'target' => $target] = migrationFixture($this->user);
 
-    $job = migrationJob($source, $target, ['planFingerprint' => 'not-the-current-fingerprint']);
-    $result = $job->handle();
+    migrationJob($source, $target, ['planFingerprint' => 'not-the-current-fingerprint'])->handle();
 
-    expect($result)->toBe(0)
-        ->and($targetZee->refresh()->enabled)->toBeFalse();
+    expect(handedMigration())->toBeNull();
+    Notification::assertSentTo($this->user, DatabaseNotification::class, fn (DatabaseNotification $notification): bool => $notification->data['title'] === 'Migration preview is out of date');
 });
 
 it('accepts a matching plan fingerprint from the planner', function () {
-    ['source' => $source, 'target' => $target, 'targetZee' => $targetZee] = migrationFixture($this->user);
+    ['source' => $source, 'target' => $target] = migrationFixture($this->user);
     $fingerprint = app(ProviderMigrationPlanner::class)->fingerprint($source->fresh(), $target->fresh());
 
     migrationJob($source, $target, ['planFingerprint' => $fingerprint])->handle();
 
-    expect($targetZee->refresh()->enabled)->toBeTrue();
+    expect(handedMigration()['pairs'])->toHaveCount(1);
+});
+
+it('drops the replacement playlists warm XMLTV and gzip exports once channels are migrated', function (int $results) {
+    Storage::fake('local');
+    ['source' => $source, 'target' => $target] = migrationFixture($this->user);
+
+    $guidePaths = [
+        EpgCacheService::getPlaylistEpgCachePath($target, false),
+        EpgCacheService::getPlaylistEpgCachePath($target, true),
+    ];
+    foreach ($guidePaths as $path) {
+        Storage::disk('local')->put($path, 'warm guide with zero programmes');
+    }
+    $sourceGuide = EpgCacheService::getPlaylistEpgCachePath($source, false);
+    Storage::disk('local')->put($sourceGuide, 'source guide');
+
+    finishMigration($source, $target, ['results' => $results]);
+
+    foreach ($guidePaths as $path) {
+        expect(Storage::disk('local')->exists($path))->toBe($results === 0);
+    }
+    Storage::disk('local')->assertExists($sourceGuide);
+})->with(['migrated' => 1, 'nothing migrated' => 0]);
+
+it('moves the custom group tag of a repointed channel onto its replacement', function () {
+    ['source' => $source, 'target' => $target, 'sourceZee' => $sourceZee, 'targetZee' => $targetZee] = migrationFixture($this->user);
+
+    $customPlaylist = CustomPlaylist::factory()->create(['user_id' => $this->user->id]);
+    $sourceZee->attachTag('Favorites', $customPlaylist->uuid);
+
+    finishMigration($source, $target, [
+        'results' => 1,
+        'tag_candidates' => [['source_channel_id' => $sourceZee->id, 'target_channel_id' => $targetZee->id, 'custom_playlist_id' => $customPlaylist->id]],
+    ]);
+
+    expect($targetZee->fresh()->getCustomGroupName($customPlaylist->uuid))->toBe('Favorites');
+});
+
+it('summarizes the migration report in the completion notification', function () {
+    Notification::fake();
+    ['source' => $source, 'target' => $target] = migrationFixture($this->user);
+
+    finishMigration($source, $target, [
+        'results' => 3,
+        'report' => migrationReport(['updated' => 3, 'skipped' => 1, 'epg_copied' => 2, 'epg_conflicts' => 1, 'disabled' => 4, 'matched' => 4]),
+    ]);
+
+    Notification::assertSentTo($this->user, DatabaseNotification::class, fn (DatabaseNotification $notification): bool => $notification->data['title'] === 'Provider migration complete'
+        && str_contains($notification->data['body'], '3 channels updated, 1 skipped, 2 EPG mappings copied, 1 EPG conflicts left unchanged, 4 target-only channels disabled'));
 });
 
 it('falls back to the title for the display name when name is empty', function () {
@@ -338,54 +325,4 @@ it('falls back to the title for the display name when name is empty', function (
     expect($plan['matched'])->toHaveCount(1)
         ->and($plan['matched'][0]['source']['name'])->toBe('Distrito Comedia (1080p)')
         ->and($plan['matched'][0]['target']['name'])->toBe('Distrito Comedia (1080p)');
-});
-
-it('repoints custom playlist membership from the matched source channel onto its replacement', function () {
-    ['source' => $source, 'target' => $target, 'sourceZee' => $sourceZee, 'targetZee' => $targetZee] = migrationFixture($this->user);
-
-    $customPlaylist = CustomPlaylist::factory()->create(['user_id' => $this->user->id]);
-    $customPlaylist->channels()->attach($sourceZee->id, ['channel_number' => 5, 'sort' => 1.5]);
-    $sourceZee->attachTag('Favorites', $customPlaylist->uuid);
-
-    $job = migrationJob($source, $target);
-    $job->handle();
-
-    expect($customPlaylist->channels()->pluck('channel_id')->all())->toBe([$targetZee->id]);
-
-    $pivot = DB::table('channel_custom_playlist')
-        ->where('custom_playlist_id', $customPlaylist->id)
-        ->first();
-    expect((int) $pivot->channel_number)->toBe(5)
-        ->and((float) $pivot->sort)->toBe(1.5)
-        ->and($targetZee->getCustomGroupName($customPlaylist->uuid))->toBe('Favorites')
-        ->and($job->report['custom_playlist_rows_repointed'])->toBe(1);
-});
-
-it('does not touch custom playlist membership when migrateCustomPlaylists is disabled', function () {
-    ['source' => $source, 'target' => $target, 'sourceZee' => $sourceZee] = migrationFixture($this->user);
-
-    $customPlaylist = CustomPlaylist::factory()->create(['user_id' => $this->user->id]);
-    $customPlaylist->channels()->attach($sourceZee->id);
-
-    migrationJob($source, $target, ['migrateCustomPlaylists' => false])->handle();
-
-    expect($customPlaylist->channels()->pluck('channel_id')->all())->toBe([$sourceZee->id]);
-});
-
-it('drops the stale source row and keeps the existing membership on a custom playlist collision', function () {
-    ['source' => $source, 'target' => $target, 'sourceZee' => $sourceZee, 'targetZee' => $targetZee] = migrationFixture($this->user);
-
-    $customPlaylist = CustomPlaylist::factory()->create(['user_id' => $this->user->id]);
-    // The replacement channel is already independently a member of this custom playlist.
-    $customPlaylist->channels()->attach($targetZee->id, ['channel_number' => 9]);
-    $customPlaylist->channels()->attach($sourceZee->id, ['channel_number' => 2]);
-
-    $job = migrationJob($source, $target);
-    $job->handle();
-
-    $memberships = DB::table('channel_custom_playlist')->where('custom_playlist_id', $customPlaylist->id)->get();
-    expect($memberships)->toHaveCount(1)
-        ->and((int) $memberships->first()->channel_id)->toBe($targetZee->id)
-        ->and((int) $memberships->first()->channel_number)->toBe(9)
-        ->and($job->report['custom_playlist_rows_dropped'])->toBe(1);
 });

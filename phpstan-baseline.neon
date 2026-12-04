@@ -6955,26 +6955,8 @@ parameters:
 			path: app/Jobs/AutoSyncGroupsToCustomPlaylist.php
 
 		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$id\.$#'
-			identifier: property.notFound
-			count: 6
-			path: app/Jobs/CopyAttributesToPlaylist.php
-
-		-
 			message: '#^Left side of && is always true\.$#'
 			identifier: booleanAnd.leftAlwaysTrue
-			count: 1
-			path: app/Jobs/CopyAttributesToPlaylist.php
-
-		-
-			message: '#^Parameter \#1 \$channel of method App\\Jobs\\CopyAttributesToPlaylist\:\:buildMatchKey\(\) expects App\\Models\\Channel, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 4
-			path: app/Jobs/CopyAttributesToPlaylist.php
-
-		-
-			message: '#^Parameter \#2 \$targetChannel of method App\\Jobs\\CopyAttributesToPlaylist\:\:applyEpgProposal\(\) expects App\\Models\\Channel, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
 			count: 1
 			path: app/Jobs/CopyAttributesToPlaylist.php
 
