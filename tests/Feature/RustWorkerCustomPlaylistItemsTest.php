@@ -7,7 +7,6 @@
  */
 
 use App\Jobs\AddItemsToCustomPlaylist;
-use App\Jobs\AddItemsToCustomPlaylistChunk;
 use App\Jobs\DetachItemsFromCustomPlaylist;
 use App\Jobs\DuplicateCustomPlaylist;
 use App\Jobs\RunCustomPlaylistProcessing;
@@ -58,12 +57,6 @@ it('hands a detach job\'s chunks to the Rust worker', function () {
     $job = new DetachItemsFromCustomPlaylist($this->user->id, [7], $this->custom->id, 'series');
     $job->setJob(Mockery::mock(QueueJob::class));
     $job->handle();
-});
-
-it('keeps the batch for an inline run', function () {
-    (new AddItemsToCustomPlaylist($this->user->id, [3], $this->custom->id, ['mode' => 'select']))->handle();
-
-    Bus::assertBatched(fn ($batch): bool => $batch->jobs->first() instanceof AddItemsToCustomPlaylistChunk);
 });
 
 it('notifies with the failed chunk count', function () {

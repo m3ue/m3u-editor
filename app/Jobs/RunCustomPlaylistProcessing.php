@@ -2,7 +2,6 @@
 
 namespace App\Jobs;
 
-use App\Facades\SortFacade;
 use App\Models\CustomPlaylist;
 use App\Models\User;
 use App\Services\RustWorker;
@@ -32,72 +31,14 @@ class RunCustomPlaylistProcessing implements ShouldQueue
 
         // The Rust worker runs the rules; App\Jobs\RustWorker\CustomPlaylistProcessed notifies
         $rustWorker = app(RustWorker::class);
-        if ($rustWorker->canHandOff($this)) {
-            $rustWorker->push('custom-playlist.processing', [
-                'options' => [
-                    'custom_playlist_id' => $this->customPlaylist->id,
-                    'uuid' => $this->customPlaylist->uuid,
-                    'rules' => $rules->all(),
-                ],
-                'context' => ['custom_playlist_id' => $this->customPlaylist->id],
-            ]);
-
-            return;
-        }
-
-        $start = now();
-        $sortRulesRun = 0;
-        $renumberRulesRun = 0;
-
-        try {
-            foreach ($rules as $rule) {
-                $action = $rule['action'] ?? 'sort_alpha';
-                $type = $rule['type'] ?? 'all';
-                $selectedGroups = (array) ($rule['groups'] ?? ['all']);
-                $isAllGroups = empty($selectedGroups) || \in_array('all', $selectedGroups);
-
-                $query = match ($type) {
-                    'live' => $this->customPlaylist->live_channels(),
-                    'vod' => $this->customPlaylist->vod_channels(),
-                    default => $this->customPlaylist->channels(),
-                };
-
-                if (! $isAllGroups) {
-                    $tagType = $this->customPlaylist->uuid;
-                    $query->where(function ($q) use ($selectedGroups, $tagType): void {
-                        foreach ($selectedGroups as $groupName) {
-                            $q->orWhereHas('tags', function ($tagQuery) use ($groupName, $tagType): void {
-                                $tagQuery->where('type', $tagType)->where('name->en', $groupName);
-                            });
-                        }
-                    });
-                }
-
-                $channels = $query->get();
-
-                if ($channels->isEmpty()) {
-                    continue;
-                }
-
-                if ($action === 'sort_alpha') {
-                    $column = $rule['column'] ?? 'title';
-                    $order = $rule['sort'] ?? 'ASC';
-                    SortFacade::bulkSortAlphaCustomPlaylistChannels($this->customPlaylist, $channels, $order, $column);
-                    $sortRulesRun++;
-                } elseif ($action === 'recount') {
-                    $startNumber = (int) ($rule['start'] ?? 1);
-                    SortFacade::bulkRecountCustomPlaylistChannels($this->customPlaylist, $channels, $startNumber);
-                    $renumberRulesRun++;
-                }
-            }
-        } catch (Throwable $e) {
-            Log::error("RunCustomPlaylistProcessing failed for custom playlist {$this->customPlaylist->id}: {$e->getMessage()}");
-            $this->notifyFailure();
-
-            return;
-        }
-
-        $this->notifyCompleted($sortRulesRun, $renumberRulesRun, round($start->diffInSeconds(now()), 2));
+        $rustWorker->push('custom-playlist.processing', [
+            'options' => [
+                'custom_playlist_id' => $this->customPlaylist->id,
+                'uuid' => $this->customPlaylist->uuid,
+                'rules' => $rules->all(),
+            ],
+            'context' => ['custom_playlist_id' => $this->customPlaylist->id],
+        ]);
     }
 
     /**

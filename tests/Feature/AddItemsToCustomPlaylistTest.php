@@ -1,29 +1,30 @@
 <?php
 
+/**
+ * AddItemsToCustomPlaylist resolves (and pre-creates) the tags the items need, then hands the
+ * pivot and tag writes to the Rust worker in chunks. These tests check the chunks it builds;
+ * the writes are the custom-playlist parity suite's, and the notification once they ran is
+ * App\Jobs\RustWorker\CustomPlaylistItemsProcessed's.
+ */
+
 use App\Jobs\AddItemsToCustomPlaylist;
-use App\Jobs\AddItemsToCustomPlaylistChunk;
 use App\Models\Category;
 use App\Models\Channel;
 use App\Models\CustomPlaylist;
 use App\Models\Playlist;
 use App\Models\Series;
 use App\Models\User;
-use App\Services\PlaylistService;
+use App\Services\RustWorker;
 use Filament\Notifications\DatabaseNotification;
 use Illuminate\Database\Eloquent\Factories\Sequence;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
-use Tests\Support\AlwaysFailsBatchJob;
+use Spatie\Tags\Tag;
 
 uses(RefreshDatabase::class);
 
 beforeEach(function () {
     Notification::fake();
-
-    // The job fans its work out via Bus::batch(); run the batch on the real
-    // sync queue driver so the chunk jobs execute inline against the test database
-    config(['queue.default' => 'sync']);
 
     $this->user = User::factory()->create();
     // Fixture only: created quietly so the source playlist does not kick off a real M3U import
@@ -31,281 +32,131 @@ beforeEach(function () {
     $this->customPlaylist = CustomPlaylist::factory()->create(['user_id' => $this->user->id]);
 });
 
-it('syncs items to the custom playlist pivot', function () {
-    $channels = Channel::factory()->count(3)->create([
-        'user_id' => $this->user->id,
-        'playlist_id' => $this->playlist->id,
-        'group_id' => null,
-    ]);
+/**
+ * Runs the job and returns the chunks it handed the Rust worker (none when it pushed nothing).
+ *
+ * @param  array<int>  $itemIds
+ * @param  array<string, mixed>  $data
+ * @return list<array{kind: string, custom_playlist_id: int, item_ids: list<int>, tag_id: ?int, type: string}>
+ */
+function addItemsChunks(array $itemIds, array $data, string $type = 'channel'): array
+{
+    $chunks = [];
+    $worker = Mockery::mock(RustWorker::class);
+    $worker->shouldReceive('push')->with('custom-playlist.items', Mockery::any())->andReturnUsing(function (string $job, array $payload) use (&$chunks): string {
+        $chunks = $payload['options']['chunks'];
+
+        return 'id';
+    });
+    app()->instance(RustWorker::class, $worker);
 
     (new AddItemsToCustomPlaylist(
-        userId: $this->user->id,
-        itemIds: $channels->pluck('id')->all(),
-        customPlaylistId: $this->customPlaylist->id,
-        data: ['mode' => 'select', 'category' => 'My Group Tag'],
-        type: 'channel',
+        userId: test()->user->id,
+        itemIds: $itemIds,
+        customPlaylistId: test()->customPlaylist->id,
+        data: $data,
+        type: $type,
     ))->handle();
 
-    foreach ($channels as $channel) {
-        expect($this->customPlaylist->channels()->where('channels.id', $channel->id)->exists())->toBeTrue();
-        $channel->refresh();
-        expect($channel->tags->pluck('name')->all())->toContain('My Group Tag');
-    }
+    return $chunks;
+}
+
+function addItemsChannels(int $count = 1, array $attributes = []): array
+{
+    return Channel::factory()->count($count)->create([
+        'user_id' => test()->user->id,
+        'playlist_id' => test()->playlist->id,
+        'group_id' => null,
+        ...$attributes,
+    ])->pluck('id')->all();
+}
+
+/**
+ * The tag named $name, of any type (channels and series get their own tag types).
+ */
+function addItemsTagId(string $name): int
+{
+    return Tag::all()->firstOrFail(fn (Tag $tag): bool => $tag->name === $name)->id;
+}
+
+it('adds the items with the selected shared tag', function () {
+    $ids = addItemsChannels(3);
+
+    $chunks = addItemsChunks($ids, ['mode' => 'select', 'category' => 'My Group Tag']);
+
+    expect($chunks)->toBe([[
+        'kind' => 'add',
+        'custom_playlist_id' => $this->customPlaylist->id,
+        'item_ids' => $ids,
+        'tag_id' => addItemsTagId('My Group Tag'),
+        'type' => 'channel',
+    ]])->and($this->customPlaylist->fresh()->tags->pluck('name')->all())->toContain('My Group Tag');
 });
 
 it('creates and attaches a new tag in create mode', function () {
-    $channel = Channel::factory()->create([
-        'user_id' => $this->user->id,
-        'playlist_id' => $this->playlist->id,
-        'group_id' => null,
-    ]);
+    $chunks = addItemsChunks(addItemsChannels(), ['mode' => 'create', 'new_category' => 'Brand New Tag']);
 
-    (new AddItemsToCustomPlaylist(
-        userId: $this->user->id,
-        itemIds: [$channel->id],
-        customPlaylistId: $this->customPlaylist->id,
-        data: ['mode' => 'create', 'new_category' => 'Brand New Tag'],
-        type: 'channel',
-    ))->handle();
-
-    $channel->refresh();
-    expect($channel->tags->pluck('name')->all())->toContain('Brand New Tag');
-});
-
-it('re-tagging with a new shared tag replaces the previous tag, not accumulates it', function () {
-    $channel = Channel::factory()->create([
-        'user_id' => $this->user->id,
-        'playlist_id' => $this->playlist->id,
-        'group_id' => null,
-    ]);
-
-    (new AddItemsToCustomPlaylist(
-        userId: $this->user->id,
-        itemIds: [$channel->id],
-        customPlaylistId: $this->customPlaylist->id,
-        data: ['mode' => 'select', 'category' => 'First Tag'],
-        type: 'channel',
-    ))->handle();
-
-    (new AddItemsToCustomPlaylist(
-        userId: $this->user->id,
-        itemIds: [$channel->id],
-        customPlaylistId: $this->customPlaylist->id,
-        data: ['mode' => 'select', 'category' => 'Second Tag'],
-        type: 'channel',
-    ))->handle();
-
-    $channel->refresh();
-    $tagNames = $channel->tags()->where('type', $this->customPlaylist->uuid)->pluck('name')->all();
-
-    expect($tagNames)->toContain('Second Tag')
-        ->and($tagNames)->not->toContain('First Tag')
-        ->and($tagNames)->toHaveCount(1);
+    expect($chunks[0]['tag_id'])->toBe(addItemsTagId('Brand New Tag'))
+        ->and($this->customPlaylist->fresh()->tags->pluck('name')->all())->toContain('Brand New Tag');
 });
 
 it('tags each item with its own group name in original mode, not a batch-wide value', function () {
-    $channelA = Channel::factory()->create([
-        'user_id' => $this->user->id,
-        'playlist_id' => $this->playlist->id,
-        'group_id' => null,
-        'group' => 'Sports',
-    ]);
-    $channelB = Channel::factory()->create([
-        'user_id' => $this->user->id,
-        'playlist_id' => $this->playlist->id,
-        'group_id' => null,
-        'group' => 'News',
-    ]);
-    $channelC = Channel::factory()->create([
-        'user_id' => $this->user->id,
-        'playlist_id' => $this->playlist->id,
-        'group_id' => null,
-        'group' => 'Movies',
-    ]);
+    $sports = addItemsChannels(1, ['group' => 'Sports']);
+    $news = addItemsChannels(1, ['group' => 'News']);
 
-    (new AddItemsToCustomPlaylist(
-        userId: $this->user->id,
-        itemIds: [$channelA->id, $channelB->id, $channelC->id],
-        customPlaylistId: $this->customPlaylist->id,
-        data: ['mode' => 'original'],
-        type: 'channel',
-    ))->handle();
+    $chunks = addItemsChunks([...$sports, ...$news], ['mode' => 'original']);
 
-    $channelA->refresh();
-    $channelB->refresh();
-    $channelC->refresh();
-
-    expect($channelA->tags->pluck('name')->all())->toContain('Sports')
-        ->and($channelB->tags->pluck('name')->all())->toContain('News')
-        ->and($channelC->tags->pluck('name')->all())->toContain('Movies');
+    expect(collect($chunks)->mapWithKeys(fn (array $chunk): array => [$chunk['tag_id'] => $chunk['item_ids']])->all())->toBe([
+        addItemsTagId('Sports') => $sports,
+        addItemsTagId('News') => $news,
+    ]);
 });
 
 it('does not skip a group literally named "0" in original mode', function () {
-    $channel = Channel::factory()->create([
-        'user_id' => $this->user->id,
-        'playlist_id' => $this->playlist->id,
-        'group_id' => null,
-        'group' => '0',
-    ]);
+    $ids = addItemsChannels(1, ['group' => '0']);
 
-    (new AddItemsToCustomPlaylist(
-        userId: $this->user->id,
-        itemIds: [$channel->id],
-        customPlaylistId: $this->customPlaylist->id,
-        data: ['mode' => 'original'],
-        type: 'channel',
-    ))->handle();
-
-    $channel->refresh();
-
-    expect($this->customPlaylist->channels()->where('channels.id', $channel->id)->exists())->toBeTrue()
-        ->and($channel->tags->pluck('name')->all())->toContain('0');
-});
-
-it('does not create a tag for items with no group set in original mode', function () {
-    $channel = Channel::factory()->create([
-        'user_id' => $this->user->id,
-        'playlist_id' => $this->playlist->id,
-        'group_id' => null,
-        'group' => null,
-    ]);
-
-    (new AddItemsToCustomPlaylist(
-        userId: $this->user->id,
-        itemIds: [$channel->id],
-        customPlaylistId: $this->customPlaylist->id,
-        data: ['mode' => 'original'],
-        type: 'channel',
-    ))->handle();
-
-    $channel->refresh();
-
-    expect($this->customPlaylist->channels()->where('channels.id', $channel->id)->exists())->toBeTrue()
-        ->and($channel->tags)->toBeEmpty();
-});
-
-it('handles a selection spanning multiple chunk boundaries', function () {
-    $channels = Channel::factory()->count(1200)->create([
-        'user_id' => $this->user->id,
-        'playlist_id' => $this->playlist->id,
-        'group_id' => null,
-    ]);
-
-    (new AddItemsToCustomPlaylist(
-        userId: $this->user->id,
-        itemIds: $channels->pluck('id')->all(),
-        customPlaylistId: $this->customPlaylist->id,
-        data: ['mode' => 'select', 'category' => 'Bulk Tag'],
-        type: 'channel',
-    ))->handle();
-
-    expect($this->customPlaylist->channels()->count())->toBe(1200);
-
-    // The work must have fanned out as one chunk job per 1000 items, and the
-    // batch must have run every chunk to completion without failures
-    $batch = DB::table('job_batches')->where('name', 'add-items-to-custom-playlist')->first();
-    expect($batch)->not->toBeNull()
-        ->and($batch->total_jobs)->toBe(2)
-        ->and($batch->pending_jobs)->toBe(0)
-        ->and($batch->failed_jobs)->toBe(0)
-        ->and($batch->finished_at)->not->toBeNull();
-
-    Notification::assertSentTo(
-        $this->user,
-        DatabaseNotification::class,
-        fn (DatabaseNotification $notification): bool => $notification->data['status'] === 'success'
-            && $notification->data['title'] === 'Items added to custom playlist',
+    expect(addItemsChunks($ids, ['mode' => 'original']))->sequence(
+        fn ($chunk) => $chunk->tag_id->toBe(addItemsTagId('0'))->item_ids->toBe($ids),
     );
 });
 
-it('sends exactly one failure notification once all chunks have run, even if a chunk permanently fails', function () {
-    // then() would never fire here (pending_jobs never reaches 0 once a chunk
-    // fails), and catch() alone would fire before the good chunk finishes writing.
-    // The batch must rely on finally() instead, once every chunk has reported in.
-    //
-    // The sync driver used elsewhere in this file can't exercise this: it executes
-    // jobs inline inside the same DB transaction Bus::batch() uses to dispatch them,
-    // so an exception there rolls back everything (the good chunk's write included)
-    // instead of being recorded and swallowed the way a real worker does. The
-    // database driver defers execution to an explicit queue:work run below, outside
-    // that dispatch-time transaction, matching how a real worker actually behaves.
-    config(['queue.default' => 'database']);
+it('adds items with no group set untagged in original mode', function () {
+    $ids = addItemsChannels(1, ['group' => null]);
 
-    $channel = Channel::factory()->create([
-        'user_id' => $this->user->id,
-        'playlist_id' => $this->playlist->id,
-        'group_id' => null,
-    ]);
+    expect(addItemsChunks($ids, ['mode' => 'original']))->sequence(
+        fn ($chunk) => $chunk->tag_id->toBeNull()->item_ids->toBe($ids),
+    )->and(Tag::count())->toBe(0);
+});
 
-    PlaylistService::dispatchCustomPlaylistBatch(
-        chunkJobs: [
-            new AddItemsToCustomPlaylistChunk(
-                customPlaylistId: $this->customPlaylist->id,
-                itemIds: [$channel->id],
-            ),
-            new AlwaysFailsBatchJob,
-        ],
-        batchName: 'add-items-to-custom-playlist',
-        userId: $this->user->id,
-        completedTitle: __('Items added to custom playlist'),
-        completedBody: __('The selected items have been added to the chosen custom playlist.'),
-        failedTitle: __('Failed to add items to custom playlist'),
-    );
+it('splits a selection at the chunk size', function () {
+    $ids = addItemsChannels(1200);
 
-    // Drain the two queued chunk jobs for real, one at a time
-    $this->artisan('queue:work', ['--queue' => 'import', '--once' => true, '--tries' => 1]);
-    $this->artisan('queue:work', ['--queue' => 'import', '--once' => true, '--tries' => 1]);
+    $chunks = addItemsChunks($ids, ['mode' => 'select', 'category' => 'Bulk Tag']);
 
-    // The good chunk's write must have gone through despite the other chunk failing
-    expect($this->customPlaylist->channels()->where('channels.id', $channel->id)->exists())->toBeTrue();
-
-    $batch = DB::table('job_batches')->where('name', 'add-items-to-custom-playlist')->first();
-    expect($batch->total_jobs)->toBe(2)
-        ->and($batch->failed_jobs)->toBe(1);
-
-    Notification::assertSentTo(
-        $this->user,
-        DatabaseNotification::class,
-        fn (DatabaseNotification $notification): bool => $notification->data['status'] === 'danger'
-            && $notification->data['title'] === 'Failed to add items to custom playlist'
-            && $notification->data['body'] === '1 of 2 chunks failed to process. Check the logs for details.',
-    );
-    Notification::assertNotSentTo(
-        $this->user,
-        DatabaseNotification::class,
-        fn (DatabaseNotification $notification): bool => $notification->data['status'] === 'success',
-    );
+    expect(array_map(fn (array $chunk): int => count($chunk['item_ids']), $chunks))->toBe([1000, 200])
+        ->and(array_merge(...array_column($chunks, 'item_ids')))->toBe($ids);
 });
 
 it('buckets interleaved group names across the whole selection in original mode', function () {
     // Alternate the two groups item by item so every 1000-item slice contains both
-    $channels = Channel::factory()
+    $ids = Channel::factory()
         ->count(1200)
         ->state(new Sequence(['group' => 'Sports'], ['group' => 'News']))
-        ->create([
-            'user_id' => $this->user->id,
-            'playlist_id' => $this->playlist->id,
-            'group_id' => null,
-        ]);
+        ->create(['user_id' => $this->user->id, 'playlist_id' => $this->playlist->id, 'group_id' => null])
+        ->pluck('id')->all();
 
-    (new AddItemsToCustomPlaylist(
-        userId: $this->user->id,
-        itemIds: $channels->pluck('id')->all(),
-        customPlaylistId: $this->customPlaylist->id,
-        data: ['mode' => 'original'],
-        type: 'channel',
-    ))->handle();
+    $chunks = addItemsChunks($ids, ['mode' => 'original']);
 
-    // One chunk job per group (600 items each), not one per group per slice
-    $batch = DB::table('job_batches')->where('name', 'add-items-to-custom-playlist')->first();
-    expect($batch->total_jobs)->toBe(2)
-        ->and($batch->failed_jobs)->toBe(0)
-        ->and($this->customPlaylist->channels()->count())->toBe(1200)
-        ->and($this->customPlaylist->channels()->withAnyTags(['Sports'], $this->customPlaylist->uuid)->count())->toBe(600)
-        ->and($this->customPlaylist->channels()->withAnyTags(['News'], $this->customPlaylist->uuid)->count())->toBe(600);
+    // One chunk per group (600 items each), not one per group per slice
+    expect(array_map(fn (array $chunk): int => count($chunk['item_ids']), $chunks))->toBe([600, 600])
+        ->and(array_column($chunks, 'tag_id'))->toBe([addItemsTagId('Sports'), addItemsTagId('News')]);
 });
 
-it('notifies completion immediately for an empty selection without dispatching a batch', function () {
+it('notifies completion immediately for an empty selection without handing anything over', function () {
+    $worker = Mockery::mock(RustWorker::class);
+    $worker->shouldNotReceive('push');
+    app()->instance(RustWorker::class, $worker);
+
     (new AddItemsToCustomPlaylist(
         userId: $this->user->id,
         itemIds: [],
@@ -314,36 +165,16 @@ it('notifies completion immediately for an empty selection without dispatching a
         type: 'channel',
     ))->handle();
 
-    expect(DB::table('job_batches')->count())->toBe(0);
-
     Notification::assertSentTo($this->user, DatabaseNotification::class);
 });
 
-it('syncs series to the custom playlist and tags with category name in original mode', function () {
-    $category = Category::factory()->create([
-        'user_id' => $this->user->id,
-        'playlist_id' => $this->playlist->id,
-        'name' => 'Drama',
-    ]);
+it('tags series with their category name in original mode', function () {
+    $category = Category::factory()->create(['user_id' => $this->user->id, 'playlist_id' => $this->playlist->id, 'name' => 'Drama']);
+    $series = Series::factory()->create(['user_id' => $this->user->id, 'playlist_id' => $this->playlist->id, 'category_id' => $category->id]);
 
-    $series = Series::factory()->create([
-        'user_id' => $this->user->id,
-        'playlist_id' => $this->playlist->id,
-        'category_id' => $category->id,
-    ]);
-
-    (new AddItemsToCustomPlaylist(
-        userId: $this->user->id,
-        itemIds: [$series->id],
-        customPlaylistId: $this->customPlaylist->id,
-        data: ['mode' => 'original'],
-        type: 'series',
-    ))->handle();
-
-    $series->refresh();
-
-    expect($this->customPlaylist->series()->where('series.id', $series->id)->exists())->toBeTrue()
-        ->and($series->tags->pluck('name')->all())->toContain('Drama');
+    expect(addItemsChunks([$series->id], ['mode' => 'original'], 'series'))->sequence(
+        fn ($chunk) => $chunk->type->toBe('series')->item_ids->toBe([$series->id])->tag_id->toBe(addItemsTagId('Drama')),
+    );
 });
 
 it('sends a failure notification when the job fails', function () {

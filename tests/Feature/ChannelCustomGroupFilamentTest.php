@@ -9,8 +9,8 @@ use App\Models\Epg;
 use App\Models\EpgChannel;
 use App\Models\Playlist;
 use App\Models\User;
+use App\Services\RustWorker;
 use Illuminate\Support\Facades\Bus;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
 use Livewire\Livewire;
 use Spatie\Tags\Tag;
@@ -144,8 +144,8 @@ it('dispatches AddItemsToCustomPlaylist with the selected record IDs when the ad
 });
 
 it('detaches exactly the selected channels when the table is sorted by custom group', function () {
-    // Run the dispatched job for real on the sync queue driver; only outbound
-    // notifications are faked, the selection query and the detach pipeline are not
+    // Run the dispatched job on the sync queue driver: the selection query is real, and the
+    // detach chunks land on the recording Rust worker
     Notification::fake();
     config(['queue.default' => 'sync']);
 
@@ -174,13 +174,9 @@ it('detaches exactly the selected channels when the table is sorted by custom gr
         ->sortTable('tags', 'asc')
         ->callTableBulkAction('detach', [$multiTagged, $selected]);
 
-    expect($this->customPlaylist->channels()->pluck('channels.id')->all())->toBe([$kept->id])
-        ->and($multiTagged->fresh()->tags()->where('type', $this->customPlaylist->uuid)->count())->toBe(0);
-
-    // One batch of one chunk ran to completion for the two selected channels
-    $batch = DB::table('job_batches')->where('name', 'detach-items-from-custom-playlist')->first();
-    expect($batch)->not->toBeNull()
-        ->and($batch->total_jobs)->toBe(1)
-        ->and($batch->failed_jobs)->toBe(0)
-        ->and($batch->finished_at)->not->toBeNull();
+    // One chunk with each selected channel once, though the sorted query joined one of them twice
+    $chunks = app(RustWorker::class)->pushed[0]['data']['options']['chunks'];
+    expect($chunks)->toHaveCount(1)
+        ->and($chunks[0]['kind'])->toBe('detach')
+        ->and(collect($chunks[0]['item_ids'])->sort()->values()->all())->toBe(collect([$multiTagged->id, $selected->id])->sort()->values()->all());
 });

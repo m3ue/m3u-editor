@@ -42,9 +42,8 @@ class AddGroupsToCustomPlaylist implements ShouldQueue
      *
      * Resolves each group's tag and item IDs up front (tags are created here
      * because Tag::findOrCreate is not race-safe across parallel workers), then
-     * fans the pivot/tag writes out to parallel AddItemsToCustomPlaylistChunk
-     * jobs via Bus::batch(), so very large groups (100k+ channels) finish
-     * quickly and never exceed a single job's timeout.
+     * hands the pivot/tag writes to the Rust worker in chunks it runs in parallel,
+     * so very large groups (100k+ channels) finish quickly.
      */
     public function handle(): void
     {
@@ -55,7 +54,7 @@ class AddGroupsToCustomPlaylist implements ShouldQueue
         $sharedTag = PlaylistService::resolveSharedTagForMode($playlist, $this->data, $meta['tagType']);
         $mode = $this->data['mode'] ?? 'select';
 
-        $chunkJobs = [];
+        $chunks = [];
         foreach ($this->groupIds as $groupId) {
             $group = $meta['isSeries']
                 ? Category::find($groupId)
@@ -79,24 +78,17 @@ class AddGroupsToCustomPlaylist implements ShouldQueue
             // Chunk through the group's item IDs (key column only, no full models) to keep
             // the reads memory-bounded on large groups
             $relation = $group->{$meta['relation']}();
-            $relation->select($relation->getRelated()->getQualifiedKeyName())->chunkById(PlaylistService::CUSTOM_PLAYLIST_CHUNK_SIZE, function ($items) use (&$chunkJobs, $tag): void {
-                $chunkJobs[] = new AddItemsToCustomPlaylistChunk(
-                    customPlaylistId: $this->customPlaylistId,
-                    itemIds: $items->pluck('id')->all(),
-                    tagId: $tag?->id,
-                    type: $this->type,
-                );
+            $relation->select($relation->getRelated()->getQualifiedKeyName())->chunkById(PlaylistService::CUSTOM_PLAYLIST_CHUNK_SIZE, function ($items) use (&$chunks, $tag): void {
+                $chunks[] = PlaylistService::customPlaylistChunk('add', $this->customPlaylistId, $items->pluck('id')->all(), $tag?->id, $this->type);
             });
         }
 
         PlaylistService::dispatchCustomPlaylistBatch(
-            chunkJobs: $chunkJobs,
-            batchName: 'add-groups-to-custom-playlist',
+            chunks: $chunks,
             userId: $this->userId,
             completedTitle: __('Items added to custom playlist'),
             completedBody: __('The selected items have been added to the chosen custom playlist.'),
             failedTitle: __('Failed to add items to custom playlist'),
-            handOff: $this,
         );
     }
 

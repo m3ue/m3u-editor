@@ -35,32 +35,25 @@ class DetachItemsFromCustomPlaylist implements ShouldQueue
     /**
      * Execute the job.
      *
-     * Fans the pivot/tag deletes out to parallel DetachItemsFromCustomPlaylistChunk
-     * jobs via Bus::batch(), so detaching very large selections (100k+ items)
-     * finishes quickly and never exceeds a single job's timeout.
+     * Hands the pivot/tag deletes to the Rust worker in chunks it runs in parallel,
+     * so detaching very large selections (100k+ items) finishes quickly.
      */
     public function handle(): void
     {
         User::findOrFail($this->userId);
         CustomPlaylist::findOrFail($this->customPlaylistId);
 
-        $chunkJobs = [];
-        foreach (array_chunk($this->itemIds, PlaylistService::CUSTOM_PLAYLIST_CHUNK_SIZE) as $chunk) {
-            $chunkJobs[] = new DetachItemsFromCustomPlaylistChunk(
-                customPlaylistId: $this->customPlaylistId,
-                itemIds: $chunk,
-                type: $this->type,
-            );
-        }
+        $chunks = array_map(
+            fn (array $chunk): array => PlaylistService::customPlaylistChunk('detach', $this->customPlaylistId, $chunk, null, $this->type),
+            array_chunk($this->itemIds, PlaylistService::CUSTOM_PLAYLIST_CHUNK_SIZE),
+        );
 
         PlaylistService::dispatchCustomPlaylistBatch(
-            chunkJobs: $chunkJobs,
-            batchName: 'detach-items-from-custom-playlist',
+            chunks: $chunks,
             userId: $this->userId,
             completedTitle: __('Items detached from custom playlist'),
             completedBody: __('The selected items have been detached from the custom playlist.'),
             failedTitle: __('Failed to detach items from custom playlist'),
-            handOff: $this,
         );
     }
 

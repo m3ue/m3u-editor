@@ -10,9 +10,9 @@ use App\Models\Group;
 use App\Models\Playlist;
 use App\Models\Series;
 use App\Models\User;
+use App\Services\RustWorker;
 use Filament\Notifications\DatabaseNotification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Notification;
 
@@ -38,15 +38,21 @@ function groupOptionsForType(Playlist $playlist, string $type): array
         ->toArray();
 }
 
+/**
+ * The items the job handed the Rust worker, by the tag they get.
+ *
+ * @return array<string, list<int>>
+ */
+function addGroupsItemsByTag(): array
+{
+    return app(RustWorker::class)->customPlaylistItemsByTag();
+}
+
 uses(RefreshDatabase::class);
 
 beforeEach(function () {
     Event::fake([PlaylistCreated::class, PlaylistUpdated::class]);
     Notification::fake();
-
-    // The job fans its work out via Bus::batch(); run the batch on the real
-    // sync queue driver so the chunk jobs execute inline against the test database
-    config(['queue.default' => 'sync']);
 
     $this->user = User::factory()->create();
     $this->playlist = Playlist::factory()->create(['user_id' => $this->user->id]);
@@ -75,9 +81,7 @@ it('syncs group channels to the custom playlist', function () {
         type: 'channel',
     ))->handle();
 
-    foreach ($channels as $channel) {
-        expect($this->customPlaylist->channels()->where('channels.id', $channel->id)->exists())->toBeTrue();
-    }
+    expect(addGroupsItemsByTag())->toBe(['' => $channels->pluck('id')->all()]);
 });
 
 it('uses the group display name as tag in original mode', function () {
@@ -102,11 +106,7 @@ it('uses the group display name as tag in original mode', function () {
         type: 'channel',
     ))->handle();
 
-    $channel->refresh();
-    $tagNames = $channel->tags->pluck('name')->all();
-
-    expect($tagNames)->toContain('My Custom Name')
-        ->and($tagNames)->not->toContain('provider_internal_name');
+    expect(addGroupsItemsByTag())->toBe(['My Custom Name' => [$channel->id]]);
 });
 
 it('does not skip a group literally named "0" in original mode', function () {
@@ -131,10 +131,7 @@ it('does not skip a group literally named "0" in original mode', function () {
         type: 'channel',
     ))->handle();
 
-    $channel->refresh();
-
-    expect($this->customPlaylist->channels()->where('channels.id', $channel->id)->exists())->toBeTrue()
-        ->and($channel->tags->pluck('name')->all())->toContain('0');
+    expect(addGroupsItemsByTag())->toBe(['0' => [$channel->id]]);
 });
 
 it('attaches a selected existing tag to all channels in select mode', function () {
@@ -157,10 +154,7 @@ it('attaches a selected existing tag to all channels in select mode', function (
         type: 'channel',
     ))->handle();
 
-    foreach ($channels as $channel) {
-        $channel->refresh();
-        expect($channel->tags->pluck('name')->all())->toContain('My Group Tag');
-    }
+    expect(addGroupsItemsByTag())->toBe(['My Group Tag' => $channels->pluck('id')->all()]);
 });
 
 it('creates and attaches a new tag to all channels in create mode', function () {
@@ -183,10 +177,8 @@ it('creates and attaches a new tag to all channels in create mode', function () 
         type: 'channel',
     ))->handle();
 
-    foreach ($channels as $channel) {
-        $channel->refresh();
-        expect($channel->tags->pluck('name')->all())->toContain('Brand New Tag');
-    }
+    expect(addGroupsItemsByTag())->toBe(['Brand New Tag' => $channels->pluck('id')->all()])
+        ->and($this->customPlaylist->fresh()->tags->pluck('name')->all())->toContain('Brand New Tag');
 });
 
 it('processes multiple groups and uses each group name as tag in original mode', function () {
@@ -224,11 +216,7 @@ it('processes multiple groups and uses each group name as tag in original mode',
         type: 'channel',
     ))->handle();
 
-    $channelA->refresh();
-    $channelB->refresh();
-
-    expect($channelA->tags->pluck('name')->all())->toContain('Group A');
-    expect($channelB->tags->pluck('name')->all())->toContain('Group B');
+    expect(addGroupsItemsByTag())->toBe(['Group A' => [$channelA->id], 'Group B' => [$channelB->id]]);
 });
 
 it('syncs series to the custom playlist for categories', function () {
@@ -253,9 +241,7 @@ it('syncs series to the custom playlist for categories', function () {
         type: 'series',
     ))->handle();
 
-    foreach ($seriesItems as $series) {
-        expect($this->customPlaylist->series()->where('series.id', $series->id)->exists())->toBeTrue();
-    }
+    expect(addGroupsItemsByTag())->toBe(['Drama' => $seriesItems->pluck('id')->all()]);
 });
 
 it('uses category display name as tag in original mode for series', function () {
@@ -280,11 +266,7 @@ it('uses category display name as tag in original mode for series', function () 
         type: 'series',
     ))->handle();
 
-    $series->refresh();
-    $tagNames = $series->tags->pluck('name')->all();
-
-    expect($tagNames)->toContain('My Drama Category')
-        ->and($tagNames)->not->toContain('drama_provider_name');
+    expect(addGroupsItemsByTag())->toBe(['My Drama Category' => [$series->id]]);
 });
 
 it('completes without errors for a group with no channels', function () {
@@ -293,7 +275,7 @@ it('completes without errors for a group with no channels', function () {
         'playlist_id' => $this->playlist->id,
     ]);
 
-    // No channels created — should complete silently
+    // No channels created - should complete silently
     (new AddGroupsToCustomPlaylist(
         userId: $this->user->id,
         groupIds: [$group->id],
@@ -302,7 +284,7 @@ it('completes without errors for a group with no channels', function () {
         type: 'channel',
     ))->handle();
 
-    expect($this->customPlaylist->channels()->count())->toBe(0);
+    expect(addGroupsItemsByTag())->toBe([]);
 });
 
 it('skips missing group ids gracefully', function () {
@@ -314,7 +296,7 @@ it('skips missing group ids gracefully', function () {
         type: 'channel',
     ))->handle();
 
-    expect($this->customPlaylist->channels()->count())->toBe(0);
+    expect(addGroupsItemsByTag())->toBe([]);
 });
 
 it('only shows live groups for live_groups type', function () {
@@ -431,7 +413,7 @@ it('still shows a VOD group that is already attached to the custom playlist', fu
     expect($options)->toHaveKey($vodGroup->id);
 });
 
-it('fans a large group out across chunk jobs and notifies on completion', function () {
+it('splits a large group at the chunk size', function () {
     $group = Group::factory()->create([
         'user_id' => $this->user->id,
         'playlist_id' => $this->playlist->id,
@@ -453,24 +435,9 @@ it('fans a large group out across chunk jobs and notifies on completion', functi
         type: 'channel',
     ))->handle();
 
-    expect($this->customPlaylist->channels()->count())->toBe(1200)
-        ->and($this->customPlaylist->channels()->withAnyTags(['Big Group'], $this->customPlaylist->uuid)->count())->toBe(1200);
-
-    // The work must have fanned out as one chunk job per 1000 items, and the
-    // batch must have run every chunk to completion without failures
-    $batch = DB::table('job_batches')->where('name', 'add-groups-to-custom-playlist')->first();
-    expect($batch)->not->toBeNull()
-        ->and($batch->total_jobs)->toBe(2)
-        ->and($batch->pending_jobs)->toBe(0)
-        ->and($batch->failed_jobs)->toBe(0)
-        ->and($batch->finished_at)->not->toBeNull();
-
-    Notification::assertSentTo(
-        $this->user,
-        DatabaseNotification::class,
-        fn (DatabaseNotification $notification): bool => $notification->data['status'] === 'success'
-            && $notification->data['title'] === 'Items added to custom playlist',
-    );
+    $chunks = app(RustWorker::class)->pushed[0]['data']['options']['chunks'];
+    expect(array_map(fn (array $chunk): int => count($chunk['item_ids']), $chunks))->toBe([1000, 200])
+        ->and(addGroupsItemsByTag())->toHaveKey('Big Group');
 });
 
 it('sends a failure notification when the job fails', function () {

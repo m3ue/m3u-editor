@@ -6,7 +6,6 @@ use App\Models\CustomPlaylist;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Notification;
-use Spatie\Tags\Tag;
 
 uses(RefreshDatabase::class);
 
@@ -38,93 +37,6 @@ it('skips disabled processing rules', function () {
             'enabled' => false,
             'action' => 'sort_alpha',
             'type' => 'all',
-            'column' => 'title',
-            'sort' => 'ASC',
-        ]],
-    ]);
-
-    (new RunCustomPlaylistProcessing($this->customPlaylist))->handle();
-
-    expect(true)->toBeTrue();
-});
-
-it('runs sort_alpha rule across all channels', function () {
-    $titles = ['Zebra Channel', 'Apple Channel', 'Mango Channel'];
-    foreach ($this->channels as $i => $channel) {
-        $channel->update(['title' => $titles[$i]]);
-    }
-
-    $this->customPlaylist->update([
-        'processing_config' => [[
-            'enabled' => true,
-            'action' => 'sort_alpha',
-            'type' => 'all',
-            'column' => 'title',
-            'sort' => 'ASC',
-        ]],
-    ]);
-
-    (new RunCustomPlaylistProcessing($this->customPlaylist))->handle();
-
-    $sortedTitles = $this->customPlaylist->channels()
-        ->orderBy('channel_custom_playlist.sort')
-        ->pluck('title')
-        ->all();
-
-    expect($sortedTitles)->toBe(['Apple Channel', 'Mango Channel', 'Zebra Channel']);
-});
-
-it('runs recount rule assigning sequential channel numbers starting from configured start', function () {
-    $this->customPlaylist->update([
-        'processing_config' => [[
-            'enabled' => true,
-            'action' => 'recount',
-            'type' => 'all',
-            'start' => 10,
-        ]],
-    ]);
-
-    (new RunCustomPlaylistProcessing($this->customPlaylist))->handle();
-
-    $numbers = $this->customPlaylist->channels()
-        ->orderBy('channel_custom_playlist.sort')
-        ->pluck('channel_custom_playlist.channel_number')
-        ->all();
-
-    expect($numbers)->toContain(10);
-});
-
-it('filters channels by group tag using json path when specific groups are selected', function () {
-    $tagType = $this->customPlaylist->uuid;
-
-    $taggedChannel = $this->channels->first();
-    $tag = Tag::findOrCreate('Sports', $tagType);
-    $taggedChannel->attachTag($tag);
-
-    $this->customPlaylist->update([
-        'processing_config' => [[
-            'enabled' => true,
-            'action' => 'sort_alpha',
-            'type' => 'live',
-            'groups' => ['Sports'],
-            'column' => 'title',
-            'sort' => 'ASC',
-        ]],
-    ]);
-
-    // Verifies the name->en JSON path query does not throw
-    (new RunCustomPlaylistProcessing($this->customPlaylist))->handle();
-
-    expect(true)->toBeTrue();
-});
-
-it('skips rule when no channels match the selected group', function () {
-    $this->customPlaylist->update([
-        'processing_config' => [[
-            'enabled' => true,
-            'action' => 'sort_alpha',
-            'type' => 'all',
-            'groups' => ['NonExistentGroup'],
             'column' => 'title',
             'sort' => 'ASC',
         ]],

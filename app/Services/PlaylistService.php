@@ -5,8 +5,6 @@ namespace App\Services;
 use App\Enums\DefaultAuthMode;
 use App\Jobs\AddGroupsToCustomPlaylist;
 use App\Jobs\AddItemsToCustomPlaylist;
-use App\Jobs\AddItemsToCustomPlaylistChunk;
-use App\Jobs\DetachItemsFromCustomPlaylistChunk;
 use App\Jobs\MergeChannels;
 use App\Jobs\MergeEpisodes;
 use App\Jobs\UnmergeChannels;
@@ -47,14 +45,12 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection as SupportCollection;
-use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\LazyCollection;
 use Illuminate\Support\Str;
 use Spatie\Tags\Tag;
-use Throwable;
 
 /**
  * Service to handle playlist-related operations.
@@ -1246,72 +1242,59 @@ class PlaylistService
     }
 
     /**
-     * Fan custom playlist chunk jobs out as a parallel Bus::batch() on the import
-     * queue (same pattern as ProcessChannelScrubber). allowFailures() keeps one
-     * failed chunk from cancelling the rest of the batch, so the user is notified
-     * exactly once, from finally(), after every chunk has run: then() only fires
-     * when every job succeeds (a permanently failed chunk keeps pending_jobs from
-     * ever reaching 0, so then() would never fire), and catch() fires on the first
-     * failure while other chunks are still running, which would misreport a
-     * partially-successful batch as a total failure. Chunk jobs must be
-     * idempotent and conflict-safe, since they run concurrently across workers.
+     * One custom playlist chunk for the Rust worker: the pivot and tag writes (or deletes) for
+     * up to CUSTOM_PLAYLIST_CHUNK_SIZE items. The worker runs a job's chunks in parallel, so
+     * the tags they apply must already exist (Tag::findOrCreate is not race-safe).
      *
-     * @param  array<int, AddItemsToCustomPlaylistChunk|DetachItemsFromCustomPlaylistChunk>  $chunkJobs
+     * @param  'add'|'detach'  $kind
+     * @param  array<int>  $itemIds  IDs of the Channel or Series records
+     * @return array{kind: string, custom_playlist_id: int, item_ids: list<int>, tag_id: ?int, type: string}
+     */
+    public static function customPlaylistChunk(string $kind, int $customPlaylistId, array $itemIds, ?int $tagId, string $type): array
+    {
+        return [
+            'kind' => $kind,
+            'custom_playlist_id' => $customPlaylistId,
+            'item_ids' => array_values(array_map('intval', $itemIds)),
+            'tag_id' => $kind === 'add' ? $tagId : null,
+            'type' => $type,
+        ];
+    }
+
+    /**
+     * Hand a custom playlist job's chunks to the Rust worker, which runs them in parallel;
+     * App\Jobs\RustWorker\CustomPlaylistItemsProcessed sends the notification once every
+     * chunk ran.
+     *
+     * @param  list<array{kind: string, custom_playlist_id: int, item_ids: list<int>, tag_id: ?int, type: string}>  $chunks
      */
     public static function dispatchCustomPlaylistBatch(
-        array $chunkJobs,
-        string $batchName,
+        array $chunks,
         int $userId,
         string $completedTitle,
         string $completedBody,
         string $failedTitle,
-        ?object $handOff = null,
     ): void {
-        if ($chunkJobs === []) {
+        if ($chunks === []) {
             self::notifyCustomPlaylistOperation($userId, true, $completedTitle, $completedBody);
 
             return;
         }
 
-        // The Rust worker runs the chunks in place of the batch (when $handOff, the job
-        // building them, runs on a queue worker); App\Jobs\RustWorker\CustomPlaylistItemsProcessed
-        // sends the batch's notification
-        $rustWorker = app(RustWorker::class);
-        if ($handOff !== null && $rustWorker->canHandOff($handOff)) {
-            $first = $chunkJobs[0];
-            $playlist = CustomPlaylist::find($first->customPlaylistId);
-            $meta = $playlist ? self::resolveCustomPlaylistRelationMeta($playlist, $first->type) : null;
-            $rustWorker->push('custom-playlist.items', [
-                'options' => [
-                    'chunks' => array_map(fn (AddItemsToCustomPlaylistChunk|DetachItemsFromCustomPlaylistChunk $chunk): array => [
-                        'kind' => $chunk instanceof DetachItemsFromCustomPlaylistChunk ? 'detach' : 'add',
-                        'custom_playlist_id' => $chunk->customPlaylistId,
-                        'item_ids' => array_values(array_map('intval', $chunk->itemIds)),
-                        'tag_id' => $chunk instanceof AddItemsToCustomPlaylistChunk ? $chunk->tagId : null,
-                        'type' => $chunk->type,
-                    ], $chunkJobs),
-                    'playlist_tag_ids' => $playlist && $meta ? $playlist->{$meta['tagFunction']}()->pluck('tags.id')->map(fn (mixed $id): int => (int) $id)->all() : [],
-                    'batch_concurrency' => (int) config('horizon.defaults.m3u-editor-queue.maxProcesses', 12),
-                ],
-                'context' => compact('userId', 'completedTitle', 'completedBody', 'failedTitle'),
-            ]);
-
-            return;
-        }
-
-        Bus::batch($chunkJobs)
-            ->name($batchName)
-            ->onQueue('import')
-            ->allowFailures()
-            ->catch(function (Batch $batch, Throwable $e): void {
-                Log::error("Custom playlist batch [{$batch->id}] chunk failed: {$e->getMessage()}");
-            })
-            ->finally(fn (Batch $batch) => self::finishCustomPlaylistBatch($userId, $batch->failedJobs, $batch->totalJobs, $completedTitle, $completedBody, $failedTitle))
-            ->dispatch();
+        $playlist = CustomPlaylist::find($chunks[0]['custom_playlist_id']);
+        $meta = $playlist ? self::resolveCustomPlaylistRelationMeta($playlist, $chunks[0]['type']) : null;
+        app(RustWorker::class)->push('custom-playlist.items', [
+            'options' => [
+                'chunks' => $chunks,
+                'playlist_tag_ids' => $playlist && $meta ? $playlist->{$meta['tagFunction']}()->pluck('tags.id')->map(fn (mixed $id): int => (int) $id)->all() : [],
+                'batch_concurrency' => (int) config('horizon.defaults.m3u-editor-queue.maxProcesses', 12),
+            ],
+            'context' => compact('userId', 'completedTitle', 'completedBody', 'failedTitle'),
+        ]);
     }
 
     /**
-     * The custom playlist batch's notification once every chunk ran (also sent by
+     * The custom playlist batch's notification once every chunk ran (sent by
      * App\Jobs\RustWorker\CustomPlaylistItemsProcessed).
      */
     public static function finishCustomPlaylistBatch(int $userId, int $failed, int $total, string $completedTitle, string $completedBody, string $failedTitle): void
