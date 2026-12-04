@@ -6,13 +6,10 @@ use App\Enums\Status;
 use App\Models\ChannelScrubber;
 use App\Models\ChannelScrubberLog;
 use App\Services\RustWorker;
-use Carbon\Carbon;
 use Exception;
 use Filament\Notifications\Notification;
-use Illuminate\Bus\Batch;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
-use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Throwable;
@@ -100,34 +97,8 @@ class ProcessChannelScrubber implements ShouldQueue
 
             $channelIds = $query->pluck('id')->toArray();
 
-            // The Rust worker runs the chunks; App\Jobs\RustWorker\ChannelsScrubbed completes the run
-            $rustWorker = app(RustWorker::class);
-            if ($rustWorker->canHandOff($this)) {
-                $rustWorker->scrubChannels($scrubber, $channelIds, $log->id, $batchNo, $channelCount, $start);
-
-                return;
-            }
-
-            $chunkJobs = collect(array_chunk($channelIds, 50))
-                ->map(fn (array $chunk) => new ProcessChannelScrubberChunk(
-                    channelIds: $chunk,
-                    scrubberId: $scrubber->id,
-                    logId: $log->id,
-                    checkMethod: $scrubber->check_method,
-                    batchNo: $batchNo,
-                    totalChannels: $channelCount,
-                    probeTimeout: $scrubber->probe_timeout ?? 10,
-                    disableDead: $scrubber->disable_dead ?? true,
-                    enableLive: $scrubber->enable_live ?? false,
-                    protectFailoverChannels: $scrubber->protect_failover_channels ?? true,
-                ))
-                ->all();
-
-            if ($scrubber->use_batching) {
-                $this->dispatchAsBatch($chunkJobs, $scrubber, $log->id, $batchNo, $start);
-            } else {
-                $this->dispatchAsChain($chunkJobs, $scrubber, $log->id, $batchNo, $start);
-            }
+            // The Rust worker checks the channels; App\Jobs\RustWorker\ChannelsScrubbed completes the run
+            app(RustWorker::class)->scrubChannels($scrubber, $channelIds, $log->id, $batchNo, $channelCount, $start);
         } catch (Exception $e) {
             Log::error("Error processing channel scrubber #{$scrubber->id}: {$e->getMessage()}");
 
@@ -149,80 +120,6 @@ class ProcessChannelScrubber implements ShouldQueue
                 'processing' => false,
             ]);
         }
-    }
-
-    /**
-     * Dispatch chunk jobs as a Bus::batch() so all chunks run in parallel across
-     * available Horizon workers. ProcessChannelScrubberComplete is dispatched via
-     * the batch's then() callback once every chunk has finished.
-     *
-     * @param  array<ProcessChannelScrubberChunk>  $chunkJobs
-     */
-    private function dispatchAsBatch(
-        array $chunkJobs,
-        ChannelScrubber $scrubber,
-        int $logId,
-        string $batchNo,
-        Carbon $start,
-    ): void {
-        $scrubberId = $scrubber->id;
-
-        if (empty($chunkJobs)) {
-            dispatch(new ProcessChannelScrubberComplete(
-                scrubberId: $scrubberId,
-                logId: $logId,
-                batchNo: $batchNo,
-                start: $start,
-            ));
-
-            return;
-        }
-
-        Bus::batch($chunkJobs)
-            ->name("Channel Scrubber: {$scrubber->name}")
-            ->then(function () use ($scrubberId, $logId, $batchNo, $start) {
-                dispatch(new ProcessChannelScrubberComplete(
-                    scrubberId: $scrubberId,
-                    logId: $logId,
-                    batchNo: $batchNo,
-                    start: $start,
-                ));
-            })
-            ->catch(fn (Batch $batch, Throwable $e) => self::handleScrubberFailure($scrubberId, $e))
-            ->onConnection('redis')
-            ->onQueue('import')
-            ->allowFailures()
-            ->dispatch();
-    }
-
-    /**
-     * Dispatch chunk jobs as a Bus::chain() so chunks run one after another,
-     * with ProcessChannelScrubberComplete appended as the final step.
-     *
-     * @param  array<ProcessChannelScrubberChunk>  $chunkJobs
-     */
-    private function dispatchAsChain(
-        array $chunkJobs,
-        ChannelScrubber $scrubber,
-        int $logId,
-        string $batchNo,
-        Carbon $start,
-    ): void {
-        $scrubberId = $scrubber->id;
-
-        Bus::chain([
-            ...$chunkJobs,
-            new ProcessChannelScrubberComplete(
-                scrubberId: $scrubberId,
-                logId: $logId,
-                batchNo: $batchNo,
-                start: $start,
-            ),
-        ])
-            ->onConnection('redis')
-            ->onQueue('import')
-            ->catch(fn (Throwable $e) => self::handleScrubberFailure($scrubberId, $e))
-            ->dispatch();
     }
 
     /**

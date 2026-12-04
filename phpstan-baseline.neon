@@ -7237,54 +7237,6 @@ parameters:
 			path: app/Jobs/ProcessChannelScrubber.php
 
 		-
-			message: '#^Method App\\Jobs\\ProcessChannelScrubberChunk\:\:protectedFailoverIds\(\) should return array\<int, true\> but returns array\<int, bool\>\.$#'
-			identifier: return.type
-			count: 1
-			path: app/Jobs/ProcessChannelScrubberChunk.php
-
-		-
-			message: '#^Parameter \#1 \$callback of method Illuminate\\Support\\Collection\<int,string\>\:\:map\(\) expects callable\(non\-falsy\-string, int\)\: Illuminate\\Http\\Client\\Response, Closure\(string, string\)\: Illuminate\\Http\\Client\\Response given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Jobs/ProcessChannelScrubberChunk.php
-
-		-
-			message: '#^Property App\\Jobs\\ProcessChannelScrubberChunk\:\:\$disableDead in isset\(\) is not nullable nor uninitialized\.$#'
-			identifier: isset.initializedProperty
-			count: 1
-			path: app/Jobs/ProcessChannelScrubberChunk.php
-
-		-
-			message: '#^Property App\\Jobs\\ProcessChannelScrubberChunk\:\:\$enableLive in isset\(\) is not nullable nor uninitialized\.$#'
-			identifier: isset.initializedProperty
-			count: 1
-			path: app/Jobs/ProcessChannelScrubberChunk.php
-
-		-
-			message: '#^Property App\\Jobs\\ProcessChannelScrubberChunk\:\:\$probeTimeout in isset\(\) is not nullable nor uninitialized\.$#'
-			identifier: isset.initializedProperty
-			count: 1
-			path: app/Jobs/ProcessChannelScrubberChunk.php
-
-		-
-			message: '#^Property App\\Jobs\\ProcessChannelScrubberChunk\:\:\$protectFailoverChannels in isset\(\) is not nullable nor uninitialized\.$#'
-			identifier: isset.initializedProperty
-			count: 1
-			path: app/Jobs/ProcessChannelScrubberChunk.php
-
-		-
-			message: '#^Strict comparison using \=\=\= between ''cancelled''\|''completed''\|''failed''\|''pending''\|''processing'' and App\\Enums\\Status\:\:Cancelled will always evaluate to false\.$#'
-			identifier: identical.alwaysFalse
-			count: 1
-			path: app/Jobs/ProcessChannelScrubberChunk.php
-
-		-
-			message: '#^Using nullsafe method call on non\-nullable type Illuminate\\Http\\Client\\Response\. Use \-\> instead\.$#'
-			identifier: nullsafe.neverNull
-			count: 1
-			path: app/Jobs/ProcessChannelScrubberChunk.php
-
-		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$auto_merge_channels_enabled\.$#'
 			identifier: property.notFound
 			count: 1
