@@ -456,6 +456,31 @@ foreach ([[-60, -48, 'Long gone', null, null], [-30, -20, 'Yesterday & more', 'S
     ]);
 }
 
+// Network guides: a network found by id (with credits, a missing item and a series cover
+// to fall back on), and a disabled one
+$richEpisode = DB::table('episodes')->insertGetId([
+    'title' => 'Rich episode', 'import_batch_no' => 'parity', 'user_id' => $userId, 'playlist_id' => 1, 'series_id' => $series[1]->id,
+    'season_id' => DB::table('seasons')->where('series_id', $series[1]->id)->value('id'), 'episode_num' => 4, 'season' => null, 'enabled' => false,
+    'url' => 'http://127.0.0.1:18780/series/parity/base/rich.mkv', 'cover' => null,
+    'info' => json_encode(['plot' => 'A plot & more', 'director' => 'Ann, , Bo, 0', 'cast' => implode(', ', array_map(fn ($n) => "Actor {$n}", range(1, 12))),
+        'genre' => 'Drama <Prime>', 'country' => 'US', 'release_date' => '2019-05-01']),
+    'created_at' => $now, 'updated_at' => $now,
+]);
+DB::table('series')->where('id', $series[1]->id)->update(['cover' => 'http://localhost:36400/series-cover.jpg']);
+foreach ([[777, 'Réseau & Co', true, 5], [778, 'Parity Off Network', false, null]] as [$id, $name, $enabled, $number]) {
+    DB::table('networks')->insert([
+        'id' => $id, 'name' => $name, 'channel_number' => $number, 'enabled' => $enabled, 'user_id' => $userId,
+        'uuid' => "00000000-0000-4000-9100-000000000{$id}", 'logo' => 'http://LOCALHOST/logo.png', 'created_at' => $now, 'updated_at' => $now,
+    ]);
+}
+foreach ([[-3, -1, 'Rich', null, null, 'App\Models\Episode', $richEpisode], [-1, 1, 'Missing item', null, '', 'App\Models\Channel', 999999], [1, 3, 'Show <3>', 'Its own', 'https://127.0.0.1:8443/a.png', 'App\Models\Channel', $vod[2]]] as [$from, $to, $title, $description, $image, $type, $contentId]) {
+    DB::table('network_programmes')->insert([
+        'network_id' => 777, 'title' => $title, 'description' => $description, 'image' => $image,
+        'start_time' => $local($from), 'end_time' => $local($to), 'duration_seconds' => ($to - $from) * 3600,
+        'contentable_type' => $type, 'contentable_id' => $contentId, 'created_at' => $now, 'updated_at' => $now,
+    ]);
+}
+
 // Guides already on disk: a fresh one the servers send as it is, and one past its six hours
 $planted = "{$disk}/playlist-epg-files";
 @mkdir($planted, 0755, true);

@@ -93,7 +93,8 @@ epg-title-gz	/00000000-0000-4000-9000-000000000004/epg.xml.gz
 epg-proxied	/00000000-0000-4000-9000-000000000005/epg.xml
 epg-disabled	/00000000-0000-4000-9000-000000000007/epg.xml
 epg-auths	/00000000-0000-4000-9000-000000000009/epg.xml
-epg-network	/00000000-0000-4000-9000-000000000012/epg.xml	@editor
+epg-network	/00000000-0000-4000-9000-000000000012/epg.xml
+epg-network-empty	/00000000-0000-4000-9000-000000000013/epg.xml
 epg-network-gz	/00000000-0000-4000-9000-000000000012/epg.xml.gz
 epg-custom	/00000000-0000-4000-9000-000000000014/epg.xml
 epg-custom-numbers	/00000000-0000-4000-9000-000000000015/epg.xml
@@ -108,3 +109,12 @@ epg-dummy	/00000000-0000-4000-9000-000000000024/epg.xml
 epg-dummy-gz	/00000000-0000-4000-9000-000000000024/epg.xml.gz
 epg-dummy-stream	/00000000-0000-4000-9000-000000000025/epg.xml	Host: 10.0.0.5:36400	X-Forwarded-Host: tv.example.com	X-Forwarded-Proto: https
 epg-missing	/00000000-0000-4000-9000-000000000099/epg.xml
+# Network guides (by uuid or id; not found, disabled and malformed ones are the editor's)
+network-epg	/network/00000000-0000-4000-9100-000000000000/epg.xml
+network-epg-gz	/network/00000000-0000-4000-9100-000000000001/epg.xml.gz
+network-epg-id	/network/777/epg.xml
+network-epg-id-gz	/network/777/epg.xml.gz
+network-epg-https	/network/00000000-0000-4000-9100-000000000777/epg.xml	Host: editor.test	X-Forwarded-Proto: https
+network-epg-missing	/network/00000000-0000-4000-9100-000000000999/epg.xml	@editor
+network-epg-disabled	/network/778/epg.xml	@editor
+network-epg-malformed	/network/abc/epg.xml	@editor

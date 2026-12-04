@@ -15,9 +15,23 @@ pub(crate) fn root_url(request: &Request) -> String {
     root(|name| request.header(name), authority.as_deref())
 }
 
+/// `getSchemeAndHttpHost()`: [`root_url`] without the forwarded prefix.
+pub(crate) fn scheme_and_host(request: &Request) -> String {
+    let authority = request.uri().authority().map(|authority| authority.as_str().to_owned());
+    origin(|name| request.header(name), authority.as_deref())
+}
+
 /// [`root_url`] from the request's headers; `authority` stands in for the `Host` header when
 /// there's none (HTTP/2).
 fn root<'a>(header: impl Fn(&str) -> Option<&'a str>, authority: Option<&str>) -> String {
+    let prefix = forwarded(&header, "x-forwarded-prefix").unwrap_or_default();
+    format!("{}{}", origin(&header, authority), prefix.trim_end_matches('/'))
+        .trim_end_matches('/')
+        .to_owned()
+}
+
+/// The scheme, host and port (not the scheme's default) of [`root`].
+fn origin<'a>(header: impl Fn(&str) -> Option<&'a str>, authority: Option<&str>) -> String {
     let https = detects_https(&header);
     let host_header = header("host")
         .filter(|host| !host.is_empty())
@@ -38,10 +52,7 @@ fn root<'a>(header: impl Fn(&str) -> Option<&'a str>, authority: Option<&str>) -
     };
 
     let scheme = if https { "https" } else { "http" };
-    let prefix = forwarded(&header, "x-forwarded-prefix").unwrap_or_default();
-    format!("{scheme}://{http_host}{}", prefix.trim_end_matches('/'))
-        .trim_end_matches('/')
-        .to_owned()
+    format!("{scheme}://{http_host}")
 }
 
 /// A trusted forwarded header's first value (Symfony's `getTrustedValues()[0]`).

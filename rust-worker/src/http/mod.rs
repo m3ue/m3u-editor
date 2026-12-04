@@ -6,11 +6,12 @@ mod base_url;
 mod cache_control;
 mod epg;
 mod hdhr;
+mod network;
 mod playlist;
 mod query;
 mod response;
 
-pub(crate) use base_url::root_url;
+pub(crate) use base_url::{root_url, scheme_and_host};
 
 use laravel::http::MiddlewareConfig;
 use laravel::http::middleware::{ConvertEmptyStringsToNull, HandleCors, SecurityHeaders, TrimStrings};
@@ -21,6 +22,7 @@ use laravel::routing::Router;
 pub fn routes(router: &mut Router) {
     epg::routes(router);
     hdhr::routes(router);
+    network::routes(router);
     playlist::routes(router);
 }
 

@@ -726,9 +726,7 @@ async fn network_programmes(
     timezone: &TimeZone,
 ) -> laravel::Result<String> {
     let ids: Vec<i64> = networks.iter().map(|(id, _)| *id).collect();
-    let since = civil(now, timezone)
-        .checked_sub(laravel::time::Span::new().days(1))
-        .map_err(|error| laravel::Error::msg(error.to_string()))?;
+    let since = since_day_before(now, timezone)?;
     let found = Network::query().filter(Network::id.is_in(ids.clone())).get().await?;
     let programmes = NetworkProgramme::query()
         .filter(NetworkProgramme::network_id.is_in(ids) & NetworkProgramme::end_time.gt(since))
@@ -768,6 +766,18 @@ async fn network_programmes(
     Ok(xml)
 }
 
+/// `now()->subDay()` as the wall-clock time a `timestamp without time zone` column compares
+/// with.
+pub(crate) fn yesterday(timezone: &TimeZone) -> laravel::Result<DateTime> {
+    since_day_before(crate::support::app_time::instant(), timezone)
+}
+
+fn since_day_before(now: Timestamp, timezone: &TimeZone) -> laravel::Result<DateTime> {
+    civil(now, timezone)
+        .checked_sub(laravel::time::Span::new().days(1))
+        .map_err(|error| laravel::Error::msg(error.to_string()))
+}
+
 /// The wall-clock time a `timestamp without time zone` column compares with.
 fn civil(at: Timestamp, timezone: &TimeZone) -> DateTime {
     let local = at.to_zoned_datetime(timezone.clone()).datetime();
@@ -775,7 +785,7 @@ fn civil(at: Timestamp, timezone: &TimeZone) -> DateTime {
 }
 
 /// A stored wall-clock time, formatted with its offset in the app timezone.
-fn local(at: DateTime, timezone: &TimeZone) -> String {
+pub(crate) fn local(at: DateTime, timezone: &TimeZone) -> String {
     at.to_zoned_datetime(timezone.clone())
         .map(|zoned: ZonedDateTime| zoned.strftime("%Y%m%d%H%M%S %z").to_string())
         .unwrap_or_default()

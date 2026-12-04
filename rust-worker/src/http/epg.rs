@@ -51,7 +51,7 @@ async fn guide(uuid: String, compressed: bool, request: Request) -> laravel::Res
     };
     // A network playlist's guide is its networks' schedules (only the plain file asks)
     if !compressed && playlist.kind == Kind::Standard && playlist.is_network_playlist {
-        return Ok(editor(&request));
+        return super::network::playlist_guide(&playlist, &request).await;
     }
     if !playlist.xmltv_enabled {
         return Ok(php_json(
