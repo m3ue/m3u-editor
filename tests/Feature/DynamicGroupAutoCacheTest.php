@@ -12,7 +12,6 @@ use App\Models\Playlist;
 use App\Models\Series;
 use App\Services\CachedContentDispatchService;
 use App\Services\CachedContentRetentionService;
-use App\Services\MediaSourceMatchService;
 use App\Settings\GeneralSettings;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -20,6 +19,7 @@ use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
+use Tests\Support\MediaSourceMatches;
 
 uses(RefreshDatabase::class);
 
@@ -141,19 +141,19 @@ function dgacManagedFile(Channel|Episode $item, DynamicGroup $group, ?Carbon $dr
 function dgacMatchToMedia(Playlist $provider, Channel $channel): void
 {
     $media = Playlist::factory()->for($provider->user)->create();
-    Channel::factory()->for($media)->for($provider->user)->create([
+    $mediaMovie = Channel::factory()->for($media)->for($provider->user)->create([
         'enabled' => true,
         'is_vod' => true,
         'tmdb_id' => $channel->tmdb_id,
         'url' => 'https://media.example.com/local/'.$channel->id.'.mkv',
     ]);
-    MediaServerIntegration::factory()->for($provider->user)->create([
+    $integration = MediaServerIntegration::factory()->for($provider->user)->create([
         'type' => 'emby',
         'enabled' => true,
         'playlist_id' => $media->id,
     ]);
 
-    app(MediaSourceMatchService::class)->rebuildForPlaylist($provider->refresh());
+    MediaSourceMatches::link($provider->refresh(), $channel, $mediaMovie, $integration);
 }
 
 function dgacDispatch(DynamicGroup $group): array

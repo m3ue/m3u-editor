@@ -4,6 +4,7 @@ use App\Enums\SyncRunPhase;
 use App\Enums\SyncRunStatus;
 use App\Jobs\FetchTmdbIds;
 use App\Jobs\MatchMediaServerSources;
+use App\Jobs\RustWorker\MediaSourcesMatched;
 use App\Jobs\SyncMediaServer;
 use App\Jobs\SyncSeriesStrmFiles;
 use App\Jobs\SyncVodStrmFiles;
@@ -12,13 +13,12 @@ use App\Models\MediaServerIntegration;
 use App\Models\Playlist;
 use App\Models\SyncRun;
 use App\Models\User;
-use App\Services\MediaSourceMatchService;
 use App\Services\RustWorker;
 use App\Services\SyncPipelineService;
 use App\Services\TmdbService;
 use App\Settings\GeneralSettings;
+use Illuminate\Contracts\Queue\Job as QueueJob;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Queue\Middleware\WithoutOverlapping;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
@@ -95,7 +95,18 @@ it('places MediaSourceMatch after the TMDB phases and before the STRM phases', f
         ->toBeLessThan(array_search(SyncRunPhase::VodStrm->value, $phases));
 });
 
-it('completes the MediaSourceMatch phase even when the rebuild throws', function () {
+it('hands a pipeline-scheduled rebuild to the Rust worker with its run', function () {
+    $playlist = Playlist::factory()->for($this->user)->create(['prefer_media_server_sources' => true]);
+    $worker = app(RustWorker::class);
+
+    (new MatchMediaServerSources($playlist->id, 42, SyncRunPhase::MediaSourceMatch))->handle($worker);
+
+    expect($worker->pushed)->toHaveCount(1)
+        ->and($worker->pushed[0]['job'])->toBe('playlist.media-source-match')
+        ->and($worker->pushed[0]['data']['context'])->toBe(['sync_run_id' => 42]);
+});
+
+it('completes the MediaSourceMatch phase when the playlist is gone', function () {
     $playlist = Playlist::factory()->for($this->user)->create(['prefer_media_server_sources' => true]);
     $run = SyncRun::factory()->create([
         'playlist_id' => $playlist->id,
@@ -103,17 +114,12 @@ it('completes the MediaSourceMatch phase even when the rebuild throws', function
         'phases' => [SyncRunPhase::MediaSourceMatch->value, SyncRunPhase::SyncCompleted->value],
         'context' => ['playlist_id' => $playlist->id],
     ]);
+    $worker = app(RustWorker::class);
 
-    $service = Mockery::mock(MediaSourceMatchService::class.'[rebuildForPlaylist]');
-    $service->shouldReceive('rebuildForPlaylist')
-        ->andThrow(new RuntimeException('boom'));
-    app()->instance(MediaSourceMatchService::class, $service);
+    (new MatchMediaServerSources(999999, $run->id, SyncRunPhase::MediaSourceMatch))->handle($worker);
 
-    (new MatchMediaServerSources($playlist->id, $run->id, SyncRunPhase::MediaSourceMatch))->handle();
-
-    $run->refresh();
-
-    expect($run->isPhaseComplete(SyncRunPhase::MediaSourceMatch))->toBeTrue();
+    expect($worker->pushed)->toBe([])
+        ->and($run->refresh()->isPhaseComplete(SyncRunPhase::MediaSourceMatch))->toBeTrue();
 });
 
 it('completes the MediaSourceMatch phase when the job fails outside handle()', function () {
@@ -132,56 +138,33 @@ it('completes the MediaSourceMatch phase when the job fails outside handle()', f
     expect($run->refresh()->isPhaseComplete(SyncRunPhase::MediaSourceMatch))->toBeTrue();
 });
 
-function mediaSourceMockRebuildResult(bool $changed): void
-{
-    $service = Mockery::mock(MediaSourceMatchService::class.'[rebuildForPlaylist]');
-    $service->shouldReceive('rebuildForPlaylist')
-        ->andReturn(['movies' => 1, 'episodes' => 1, 'changed' => $changed]);
-    app()->instance(MediaSourceMatchService::class, $service);
-}
-
-it('regenerates STRM files after an ad-hoc rebuild that changed the matches', function () {
-    mediaSourceMockRebuildResult(changed: true);
-
+it('skips STRM regeneration when matches are unchanged or the pipeline owns it', function (array $result, ?int $runId) {
     $playlist = Playlist::factory()->for($this->user)->create([
         'prefer_media_server_sources' => true,
         'auto_sync_vod_stream_files' => true,
         'auto_sync_series_stream_files' => true,
     ]);
+    $pipeline = Mockery::mock(SyncPipelineService::class);
+    $pipeline->shouldReceive('completePhase')->times($runId === null ? 0 : 1);
+    app()->instance(SyncPipelineService::class, $pipeline);
+    $job = Mockery::mock(QueueJob::class);
+    $job->shouldReceive('delete')->once();
 
-    (new MatchMediaServerSources($playlist->id))->handle();
-
-    Bus::assertDispatched(SyncVodStrmFiles::class, fn (SyncVodStrmFiles $job) => $job->playlist?->is($playlist));
-    Bus::assertDispatched(SyncSeriesStrmFiles::class, fn (SyncSeriesStrmFiles $job) => $job->playlist_id === $playlist->id);
-});
-
-it('skips STRM regeneration when matches are unchanged, STRM sync is off, or the pipeline owns it', function () {
-    $playlist = Playlist::factory()->for($this->user)->create([
-        'prefer_media_server_sources' => true,
-        'auto_sync_vod_stream_files' => true,
-        'auto_sync_series_stream_files' => false,
-    ]);
-
-    mediaSourceMockRebuildResult(changed: false);
-    (new MatchMediaServerSources($playlist->id))->handle();
-
-    mediaSourceMockRebuildResult(changed: true);
-    $run = SyncRun::factory()->create([
+    (new MediaSourcesMatched)->handle($job, [
         'playlist_id' => $playlist->id,
-        'status' => SyncRunStatus::Running->value,
-        'phases' => [SyncRunPhase::MediaSourceMatch->value, SyncRunPhase::VodStrm->value, SyncRunPhase::SyncCompleted->value],
-        'context' => ['playlist_id' => $playlist->id],
+        'kind' => 'media_source_match',
+        'result' => $result,
+        'context' => ['sync_run_id' => $runId],
     ]);
-    (new MatchMediaServerSources($playlist->id, $run->id, SyncRunPhase::MediaSourceMatch))->handle();
 
-    Bus::assertNotDispatched(SyncSeriesStrmFiles::class);
-    // The only VOD STRM sync is the pipeline's own VodStrm phase, handed to the Rust worker
     Bus::assertNotDispatched(SyncVodStrmFiles::class);
-    $strmSyncs = array_values(array_filter(app(RustWorker::class)->pushed, fn (array $entry): bool => str_contains($entry['job'], 'strm')));
-    expect($strmSyncs)->toHaveCount(1)
-        ->and($strmSyncs[0]['job'])->toBe('playlist.sync-vod-strm')
-        ->and($strmSyncs[0]['data']['context']['sync_run_id'])->toBe($run->id);
-});
+    Bus::assertNotDispatched(SyncSeriesStrmFiles::class);
+    expect(app(RustWorker::class)->pushed)->toBe([]);
+})->with([
+    'unchanged' => [['rebuilt' => ['movies' => 1, 'episodes' => 1, 'changed' => false]], null],
+    'pipeline' => [['rebuilt' => ['movies' => 1, 'episodes' => 1, 'changed' => true]], 42],
+    'failed' => [['error' => 'boom'], null],
+]);
 
 it('dispatches MatchMediaServerSources when an emby sync finishes', function () {
     $integration = MediaServerIntegration::factory()->for($this->user)->create([
@@ -285,14 +268,4 @@ it('does not dedupe pipeline runs against ad-hoc rebuilds', function () {
         ->and($otherPipelineJob->uniqueId())->toBe('match-media-server-sources-7:99')
         ->and($adhocJob->uniqueId())->toBe('match-media-server-sources-7:adhoc')
         ->and($pipelineJob->uniqueId())->not->toBe($adhocJob->uniqueId());
-});
-
-it('serializes rebuilds per playlist via WithoutOverlapping with bounded retries', function () {
-    $job = new MatchMediaServerSources(7);
-
-    $middleware = $job->middleware();
-
-    expect($middleware)->toHaveCount(1)
-        ->and($middleware[0])->toBeInstanceOf(WithoutOverlapping::class)
-        ->and($job->retryUntil())->toBeInstanceOf(DateTime::class);
 });

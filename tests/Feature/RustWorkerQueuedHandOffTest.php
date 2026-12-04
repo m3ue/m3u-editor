@@ -114,7 +114,7 @@ it('hands a playlist\'s series metadata fetch to the Rust worker without abortin
 it('hands an ad-hoc media source rebuild to the Rust worker, which refreshes STRM files when it changed', function () {
     ($this->worker)()->shouldReceive('matchMediaSources')->once()->withArgs(fn (Playlist $playlist, array $context): bool => $playlist->is($this->playlist)
         && $context === ['sync_run_id' => null]);
-    ($this->queued)(new MatchMediaServerSources($this->playlist->id))->handle();
+    ($this->queued)(new MatchMediaServerSources($this->playlist->id))->handle(app(RustWorker::class));
 
     $this->playlist->updateQuietly(['auto_sync_vod_stream_files' => true]);
     $this->mock(SyncPipelineService::class)->shouldNotReceive('completePhase');

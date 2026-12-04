@@ -4,7 +4,6 @@ use App\Models\Channel;
 use App\Models\MediaServerIntegration;
 use App\Models\Playlist;
 use App\Models\User;
-use App\Services\MediaSourceMatchService;
 use App\Services\MediaSourcePreferenceService;
 use App\Settings\GeneralSettings;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -12,6 +11,7 @@ use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Tests\Support\MediaSourceMatches;
 
 uses(RefreshDatabase::class);
 
@@ -40,7 +40,7 @@ function makeMatchedMovieFixture(bool $providerToggle = true, string $integratio
         'enabled' => true, 'is_vod' => true, 'tmdb_id' => 603,
     ]);
 
-    app(MediaSourceMatchService::class)->rebuildForPlaylist($provider);
+    MediaSourceMatches::link($provider, $providerMovie, $mediaMovie, $integration);
 
     return compact('user', 'provider', 'media', 'integration', 'providerMovie', 'mediaMovie');
 }
@@ -108,7 +108,7 @@ it('returns null for a local file that is missing or unreadable', function () {
         'info' => ['media_server_id' => base64_encode('/definitely/not/a/real/path/'.uniqid().'.mkv')],
     ]);
 
-    app(MediaSourceMatchService::class)->rebuildForPlaylist($provider);
+    MediaSourceMatches::link($provider, $providerMovie, $mediaMovie, $integration);
 
     $resolved = app(MediaSourcePreferenceService::class)->resolveChannel($providerMovie->refresh());
 

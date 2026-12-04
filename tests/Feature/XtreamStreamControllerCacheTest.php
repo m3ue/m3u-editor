@@ -9,13 +9,13 @@ use App\Models\Playlist;
 use App\Models\Season;
 use App\Models\Series;
 use App\Models\User;
-use App\Services\MediaSourceMatchService;
 use App\Settings\GeneralSettings;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
+use Tests\Support\MediaSourceMatches;
 
 uses(RefreshDatabase::class);
 
@@ -373,7 +373,7 @@ function xscMediaMatchedWithCache(bool $preferMedia): array
         'playlist_id' => $media->id,
     ]);
 
-    app(MediaSourceMatchService::class)->rebuildForPlaylist($playlist->refresh());
+    MediaSourceMatches::link($playlist->refresh(), $channel, $mediaChannel, $integration);
 
     return [$playlist, $channel, $cached, $integration, $mediaChannel, $user];
 }

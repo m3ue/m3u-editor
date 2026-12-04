@@ -13,13 +13,13 @@ use App\Models\MediaServerIntegration;
 use App\Models\Playlist;
 use App\Models\Series;
 use App\Models\User;
-use App\Services\MediaSourceMatchService;
 use App\Settings\GeneralSettings;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
+use Tests\Support\MediaSourceMatches;
 
 uses(RefreshDatabase::class);
 
@@ -54,14 +54,16 @@ function csMovie(Playlist $playlist, int $tmdbId = 603): Channel
 function csOnMediaServer(Playlist $playlist, int $tmdbId = 603): void
 {
     $media = Playlist::factory()->for($playlist->user)->create();
-    MediaServerIntegration::factory()->for($playlist->user)->create([
+    $integration = MediaServerIntegration::factory()->for($playlist->user)->create([
         'type' => 'emby',
         'enabled' => true,
         'playlist_id' => $media->id,
     ]);
-    Channel::factory()->for($media)->for($playlist->user)->create(['enabled' => true, 'is_vod' => true, 'tmdb_id' => $tmdbId]);
+    $mediaMovie = Channel::factory()->for($media)->for($playlist->user)->create(['enabled' => true, 'is_vod' => true, 'tmdb_id' => $tmdbId]);
 
-    app(MediaSourceMatchService::class)->rebuildForPlaylist($playlist);
+    foreach (Channel::query()->where('playlist_id', $playlist->id)->where('is_vod', true)->where('tmdb_id', (string) $tmdbId)->get() as $movie) {
+        MediaSourceMatches::link($playlist, $movie, $mediaMovie, $integration);
+    }
 }
 
 function csWaitingOnArr(Channel|Episode $item): CachedContentFile

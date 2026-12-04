@@ -8,7 +8,6 @@ use App\Events\SyncCompleted;
 use App\Jobs\AutoSyncGroupsToCustomPlaylist;
 use App\Jobs\CompleteSyncPhase;
 use App\Jobs\FetchTmdbIds;
-use App\Jobs\MatchMediaServerSources;
 use App\Jobs\Middleware\SkipIfSyncReset;
 use App\Jobs\ProbeChannelStreams;
 use App\Jobs\ProbeStreams;
@@ -621,22 +620,8 @@ class SyncPipelineService
 
     private function dispatchMediaSourceMatch(SyncRun $run, Playlist $playlist): void
     {
-        $rustWorker = app(RustWorker::class);
-        if ($rustWorker->isEnabled()) {
-            // MediaSourcesMatched completes the phase whatever the Rust run's outcome
-            $rustWorker->matchMediaSources($playlist, ['sync_run_id' => $run->id]);
-
-            return;
-        }
-
-        // MatchMediaServerSources is responsible for signalling completion itself
-        // (handles the toggle-off / no-eligible-integration paths via its finally
-        // block), mirroring SyncDynamicGroups's behaviour.
-        dispatch(new MatchMediaServerSources(
-            playlistId: $playlist->id,
-            syncRunId: $run->id,
-            completionPhase: SyncRunPhase::MediaSourceMatch,
-        ));
+        // MediaSourcesMatched completes the phase whatever the Rust run's outcome
+        app(RustWorker::class)->matchMediaSources($playlist, ['sync_run_id' => $run->id]);
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────

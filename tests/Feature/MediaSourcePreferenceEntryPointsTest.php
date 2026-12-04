@@ -9,13 +9,13 @@ use App\Models\Season;
 use App\Models\Series;
 use App\Models\User;
 use App\Services\M3uProxyService;
-use App\Services\MediaSourceMatchService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request as ClientRequest;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Redis;
+use Tests\Support\MediaSourceMatches;
 
 uses(RefreshDatabase::class);
 
@@ -82,7 +82,7 @@ function makeMatchedEpisodes($test): array
         'container_extension' => 'mp4',
     ]);
 
-    app(MediaSourceMatchService::class)->rebuildForPlaylist($test->provider);
+    MediaSourceMatches::link($test->provider, $providerEpisode, $mediaEpisode, $test->integration, 'series-tmdb');
     Cache::put("media-server-reachable:{$test->integration->id}", true, 60);
 
     return [$providerEpisode, $mediaEpisode];
@@ -105,7 +105,7 @@ function makeMatchedMovies($test): array
         'container_extension' => 'mkv',
     ]);
 
-    app(MediaSourceMatchService::class)->rebuildForPlaylist($test->provider);
+    MediaSourceMatches::link($test->provider, $providerMovie, $mediaMovie, $test->integration);
 
     // The resolver checks media-server reachability before swapping.
     Cache::put("media-server-reachable:{$test->integration->id}", true, 60);
