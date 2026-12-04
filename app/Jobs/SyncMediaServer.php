@@ -31,10 +31,13 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 /**
- * SyncMediaServer Job - The "Engine" for Emby/Jellyfin/Plex sync
+ * SyncMediaServer Job - The "Engine" for media server syncs
  *
  * Fetches content from a media server and syncs it into the M3U Editor's
  * standard tables (playlists, groups, channels, categories, series, episodes).
+ * Emby and Jellyfin libraries are synced by the Rust worker (`media-server.sync`,
+ * finished by App\Jobs\RustWorker\MediaServerSynced) once the connection and the
+ * selected libraries check out; Plex, local and WebDAV libraries sync here.
  */
 class SyncMediaServer implements ShouldBeUnique, ShouldQueue
 {
@@ -195,9 +198,8 @@ class SyncMediaServer implements ShouldBeUnique, ShouldQueue
 
             // Emby/Jellyfin: the Rust worker syncs the library from here;
             // App\Jobs\RustWorker\MediaServerSynced finishes the sync
-            $rustWorker = app(RustWorker::class);
-            if ($service instanceof EmbyJellyfinService && $rustWorker->canHandOff($this)) {
-                $rustWorker->push('media-server.sync', [
+            if ($service instanceof EmbyJellyfinService) {
+                app(RustWorker::class)->push('media-server.sync', [
                     'options' => $this->rustOptions($integration, $playlist, $service),
                     'timezone' => date_default_timezone_get(),
                     'context' => ['integration_id' => $integration->id, 'playlist_id' => $playlist->id],

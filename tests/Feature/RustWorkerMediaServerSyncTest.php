@@ -39,7 +39,6 @@ function rustMediaServerIntegration(User $user, Playlist $playlist, string $type
 function rustMediaServerWorker(): RustWorker
 {
     $worker = Mockery::mock(RustWorker::class)->makePartial();
-    $worker->shouldReceive('isEnabled')->andReturnTrue();
     app()->instance(RustWorker::class, $worker);
 
     return $worker;
@@ -70,9 +69,7 @@ it('hands an Emby sync to the Rust worker after checking the connection', functi
         && $data['context'] === ['integration_id' => $integration->id, 'playlist_id' => $this->playlist->id])
         ->andReturn('id');
 
-    $job = new SyncMediaServer($integration->id);
-    $job->setJob(Mockery::mock(QueueJob::class));
-    $job->handle();
+    (new SyncMediaServer($integration->id))->handle();
 
     expect($integration->fresh())->status->toBe('processing')->progress->toBe(10);
 });
