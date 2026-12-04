@@ -72,6 +72,9 @@ pub struct Options {
     /// fetched again instead of counting as done.
     #[serde(default)]
     pub refresh: bool,
+    /// `fetchMetadata(preferTmdb: true)`: an enriched title keeps its TMDB-owned info keys.
+    #[serde(default)]
+    pub prefer_tmdb: bool,
 }
 
 fn default_concurrency() -> usize {
@@ -283,7 +286,7 @@ pub async fn fetch(options: &Options, timezone: &TimeZone) -> laravel::Result<Ou
             for (position, row) in rows.iter().enumerate() {
                 let result = session
                     .provider
-                    .throttled_task(|| fetch_channel(session, row, options.refresh, timezone))
+                    .throttled_task(|| fetch_channel(session, row, options.refresh, options.prefer_tmdb, timezone))
                     .await;
                 match result {
                     Err(RateLimited) => {
@@ -348,6 +351,7 @@ async fn fetch_channel(
     session: &Session,
     channel: &Channel,
     refresh: bool,
+    prefer_tmdb: bool,
     timezone: &TimeZone,
 ) -> Result<(bool, Option<String>), RateLimited> {
     if !channel.is_vod.unwrap_or(false) {
@@ -439,7 +443,12 @@ async fn fetch_channel(
         }
     };
     let existing = decode_object(channel.info.clone());
-    let info = enrichment::preserve_on_provider_refresh(&existing, incoming, &[]);
+    let preferred: &[&str] = if prefer_tmdb {
+        &enrichment::PREFERRED_VOD_INFO_KEYS
+    } else {
+        &[]
+    };
+    let info = enrichment::preserve_on_provider_refresh(&existing, incoming, preferred);
     let movie_data_update = movie_data.get("movie_data").cloned().unwrap_or(Value::Null);
 
     let now = app_time::now(timezone);

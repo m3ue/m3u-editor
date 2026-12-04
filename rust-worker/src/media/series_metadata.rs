@@ -57,6 +57,13 @@ pub struct Options {
     /// playlist's progress.
     #[serde(default)]
     pub series_ids: Option<Vec<i64>>,
+    /// `fetchMetadata(refresh: true)` (an on-demand passthrough): fresh series are fetched
+    /// too, and the series' own columns take the provider's values.
+    #[serde(default)]
+    pub refresh: bool,
+    /// `fetchMetadata(preferTmdb: true)`: an enriched series keeps its TMDB-owned fields.
+    #[serde(default)]
+    pub prefer_tmdb: bool,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -125,18 +132,13 @@ pub async fn sync(options: &Options, timezone: &TimeZone) -> laravel::Result<Out
                 .await?;
             for row in rows {
                 // fetchMetadataForSeries(): custom and fresh series are skipped up front
-                if row.is_custom.unwrap_or(false) || (!options.overwrite_existing && is_fresh(&row).await?) {
+                if row.is_custom.unwrap_or(false)
+                    || (!options.overwrite_existing && !options.refresh && is_fresh(&row).await?)
+                {
                     outcome.processed += 1;
                     continue;
                 }
-                let series = SeriesRow {
-                    id: row.id,
-                    name: row.name.unwrap_or_default(),
-                    source_series_id: row.source_series_id,
-                    category_id: row.category_id,
-                    metadata: decode(row.metadata),
-                    fetched_before: row.last_metadata_fetch.is_some(),
-                };
+                let series = SeriesRow::from_model(row);
                 let result = match &session {
                     Some(session) => {
                         session
@@ -205,19 +207,12 @@ async fn sync_named(
             outcome.processed += 1;
             if row.is_custom.unwrap_or(false)
                 || row.source_series_id.is_none()
-                || (!options.overwrite_existing && is_fresh(&row).await?)
+                || (!options.overwrite_existing && !options.refresh && is_fresh(&row).await?)
             {
                 succeeded.push(row.id);
                 continue;
             }
-            let series = SeriesRow {
-                id: row.id,
-                name: row.name.unwrap_or_default(),
-                source_series_id: row.source_series_id,
-                category_id: row.category_id,
-                metadata: decode(row.metadata),
-                fetched_before: row.last_metadata_fetch.is_some(),
-            };
+            let series = SeriesRow::from_model(row);
             let Some(session) = session else { continue };
             match session
                 .provider
@@ -294,6 +289,38 @@ struct SeriesRow {
     category_id: Option<i64>,
     metadata: Value,
     fetched_before: bool,
+    /// The columns a refresh may keep: their current values.
+    columns: Map<String, Value>,
+}
+
+impl SeriesRow {
+    fn from_model(row: Series) -> Self {
+        let mut columns = Map::new();
+        columns.insert("cover".into(), json_opt(row.cover));
+        columns.insert("plot".into(), json_opt(row.plot));
+        columns.insert("cast".into(), json_opt(row.cast));
+        columns.insert("director".into(), json_opt(row.director));
+        columns.insert("youtube_trailer".into(), json_opt(row.youtube_trailer));
+        columns.insert("rating".into(), json_opt(row.rating));
+        columns.insert(
+            "rating_5based".into(),
+            row.rating_5based.map_or(Value::Null, Value::from),
+        );
+        columns.insert("backdrop_path".into(), row.backdrop_path.unwrap_or(Value::Null));
+        Self {
+            id: row.id,
+            name: row.name.unwrap_or_default(),
+            source_series_id: row.source_series_id,
+            category_id: row.category_id,
+            metadata: decode(row.metadata),
+            fetched_before: row.last_metadata_fetch.is_some(),
+            columns,
+        }
+    }
+}
+
+fn json_opt(value: Option<String>) -> Value {
+    value.map_or(Value::Null, Value::String)
 }
 
 /// A decoded `array`-cast column.
@@ -499,7 +526,16 @@ async fn store(
         return Ok(Err("series info is not an array".into()));
     };
     let existing_metadata = as_map(&series.metadata).unwrap_or_default();
-    let mut metadata = enrichment::preserve_on_provider_refresh(&existing_metadata, Some(info_map), &[]);
+    let preferred: &[&str] = if options.prefer_tmdb {
+        &enrichment::PREFERRED_SERIES_METADATA_KEYS
+    } else {
+        &[]
+    };
+    let refreshed_columns = options
+        .refresh
+        .then(|| refresh_columns(series, &info, options.prefer_tmdb))
+        .flatten();
+    let mut metadata = enrichment::preserve_on_provider_refresh(&existing_metadata, Some(info_map), preferred);
     if preserve_local {
         metadata = keep_local(&series.metadata, metadata, &["last_modified"]);
     }
@@ -722,7 +758,124 @@ async fn store(
         updated_at: Some(stamp),
     })
     .await?;
+    if let Some(columns) = refreshed_columns {
+        write_refreshed_columns(series.id, columns, stamp).await?;
+    }
     Ok(Ok(()))
+}
+
+/// `fetchMetadata(refresh: true)`'s column update from the provider's info, less what an
+/// enriched series keeps (`preferTmdb`) and the blank plot or cover TMDB filled.
+fn refresh_columns(series: &SeriesRow, info: &Value, prefer_tmdb: bool) -> Option<Map<String, Value>> {
+    if !json::truthy(info) {
+        return None;
+    }
+    let field = |key: &str| {
+        info.get(key)
+            .filter(|value| !value.is_null())
+            .cloned()
+            .unwrap_or(Value::Null)
+    };
+    let backdrop = match info.get("backdrop_path").filter(|value| !value.is_null()) {
+        Some(Value::String(text)) => serde_json::from_str(text).unwrap_or(Value::Null),
+        Some(value) => value.clone(),
+        None => Value::Array(Vec::new()),
+    };
+    let release_date = info
+        .get("releaseDate")
+        .filter(|value| !value.is_null())
+        .or_else(|| info.get("release_date").filter(|value| !value.is_null()))
+        .cloned()
+        .unwrap_or(Value::Null);
+    let mut update = Map::new();
+    update.insert("name".into(), field("name"));
+    update.insert("cover".into(), field("cover"));
+    update.insert("plot".into(), field("plot"));
+    update.insert("genre".into(), field("genre"));
+    update.insert("release_date".into(), release_date);
+    update.insert("cast".into(), field("cast"));
+    update.insert("director".into(), field("director"));
+    update.insert("rating".into(), field("rating"));
+    update.insert(
+        "rating_5based".into(),
+        Value::from(
+            info.get("rating_5based")
+                .filter(|value| !value.is_null())
+                .map_or(0.0, json::float),
+        ),
+    );
+    update.insert("backdrop_path".into(), backdrop);
+    update.insert("youtube_trailer".into(), field("youtube_trailer"));
+
+    let current = as_map(&series.metadata).unwrap_or_default();
+    if prefer_tmdb && enrichment::is_enriched(&current) {
+        for column in enrichment::PREFERRED_SERIES_COLUMNS {
+            if !json::blank(series.columns.get(column)) {
+                update.remove(column);
+            }
+        }
+    }
+    if enrichment::is_tmdb_checked(&current) {
+        for column in enrichment::TMDB_FILLED_KEYS {
+            if update.contains_key(column)
+                && json::blank(update.get(column))
+                && !json::blank(series.columns.get(column))
+            {
+                update.remove(column);
+            }
+        }
+    }
+    Some(update)
+}
+
+/// Writes the refreshed columns (each as the editor's text, `null` where the provider sent
+/// none).
+async fn write_refreshed_columns(series_id: i64, columns: Map<String, Value>, stamp: Timestamp) -> laravel::Result<()> {
+    let text = |key: &str| {
+        columns
+            .get(key)
+            .map(|value| (!value.is_null()).then(|| json::to_string(value)))
+    };
+    let mut model = match Series::query().find(series_id).await? {
+        Some(model) => model,
+        None => return Ok(()),
+    };
+    let mut update = model.update().updated_at(Some(stamp));
+    if let Some(name) = text("name") {
+        update = update.name(name);
+    }
+    if let Some(cover) = text("cover") {
+        update = update.cover(cover);
+    }
+    if let Some(plot) = text("plot") {
+        update = update.plot(plot);
+    }
+    if let Some(genre) = text("genre") {
+        update = update.genre(genre);
+    }
+    if let Some(release_date) = text("release_date") {
+        update = update.release_date(release_date);
+    }
+    if let Some(cast) = text("cast") {
+        update = update.cast(cast);
+    }
+    if let Some(director) = text("director") {
+        update = update.director(director);
+    }
+    if let Some(rating) = text("rating") {
+        update = update.rating(rating);
+    }
+    if let Some(rating) = columns.get("rating_5based") {
+        update = update.rating_5based(Some(json::float(rating)));
+    }
+    if let Some(backdrop) = columns.get("backdrop_path") {
+        update = update.backdrop_path((!backdrop.is_null()).then(|| backdrop.clone()));
+    }
+    if let Some(trailer) = text("youtube_trailer") {
+        update = update.youtube_trailer(trailer);
+    }
+    update.await?;
+    Ok(())
 }
 
 /// The columns `Episode::upsert()` refreshes on existing episodes. Model upserts take

@@ -12,6 +12,8 @@ pub mod lock;
 pub mod network_guard;
 pub mod numbers;
 pub mod pcre;
+pub mod php_cache;
+pub mod php_datetime;
 pub mod php_url;
 pub mod proxy;
 pub mod settings;

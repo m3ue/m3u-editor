@@ -37,6 +37,36 @@ pub const MEDIA_SERVER_PREFERRED_VOD_INFO_KEYS: [&str; 11] = [
 /// `PREFERRED_SERIES_METADATA_KEYS`.
 pub const PREFERRED_SERIES_METADATA_KEYS: [&str; 1] = ["vote_count"];
 /// `MEDIA_SERVER_PREFERRED_SERIES_METADATA_KEYS`.
+/// `PREFERRED_VOD_INFO_KEYS`: VOD info keys an enriched title keeps over the provider's.
+pub const PREFERRED_VOD_INFO_KEYS: [&str; 6] = [
+    "backdrop_path",
+    "cast",
+    "director",
+    "youtube_trailer",
+    "rating",
+    "vote_count",
+];
+
+/// `PREFERRED_SERIES_COLUMNS`: series columns an enriched series keeps over a refresh.
+pub const PREFERRED_SERIES_COLUMNS: [&str; 6] = [
+    "backdrop_path",
+    "cast",
+    "director",
+    "youtube_trailer",
+    "rating",
+    "rating_5based",
+];
+
+/// `TmdbEnrichment::isEnriched()`: TMDB-only keys present.
+pub fn is_enriched(existing: &Map<String, Value>) -> bool {
+    PROVIDER_ABSENT_KEYS.iter().any(|key| existing.contains_key(*key))
+}
+
+/// `TmdbEnrichment::isTmdbChecked()`: TMDB enrichment has run on the row.
+pub fn is_tmdb_checked(existing: &Map<String, Value>) -> bool {
+    existing.contains_key("related_tmdb")
+}
+
 pub const MEDIA_SERVER_PREFERRED_SERIES_METADATA_KEYS: [&str; 4] = ["vote_count", "cast_list", "clearlogo", "networks"];
 
 /// `TmdbEnrichment::preserveOnProviderRefresh($existing, $incoming, $preferredKeys)`: TMDB-only

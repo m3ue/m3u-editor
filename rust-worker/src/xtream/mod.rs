@@ -3,9 +3,12 @@
 
 mod categories;
 mod client_config;
+mod dvr_fields;
 mod features;
+mod info;
 pub mod login;
 mod panel;
+mod series_info;
 mod sports;
 mod stream_stats;
 mod streams;
@@ -162,6 +165,9 @@ pub async fn handle_as(context: Context) -> laravel::Result<Outcome> {
         "get_live_streams" => return Ok(listing(streams::live(&context).await?)),
         "get_vod_streams" => return Ok(listing(streams::vod(&context).await?)),
         "get_series" => return Ok(listing(streams::series(&context).await?)),
+        "get_vod_info" => info::vod(&context).await?,
+        "get_series_info" => info::series(&context).await?,
+        "get_actor_filmography" => info::filmography(&context).await?,
         "get_live_categories" => categories::channel_categories(&context, false).await?,
         "get_vod_categories" => categories::channel_categories(&context, true).await?,
         "get_series_categories" => categories::series_categories(&context).await?,

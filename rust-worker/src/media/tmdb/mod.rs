@@ -4,3 +4,4 @@ pub mod client;
 pub mod enrichment;
 pub mod ids;
 pub mod matching;
+pub mod people;

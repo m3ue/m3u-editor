@@ -1,4 +1,4 @@
-use laravel::config::redis::Redis;
+use laravel::config::redis::{ConnectionConfig, Redis};
 use laravel::config::{self, Env};
 
 use super::encode_userinfo;
@@ -26,9 +26,16 @@ fn redis(env: &Env) -> Redis {
             format!("redis://{auth}{host}:{port}")
         });
 
-    Redis::from_env(&Env::from_iter([
-        ("REDIS_URL", url),
+    let mut redis = Redis::from_env(&Env::from_iter([
+        ("REDIS_URL", url.clone()),
         ("REDIS_DB", database.to_string()),
         ("REDIS_CACHE_DB", database.to_string()),
-    ]))
+    ]));
+    // The editor's cache store (`REDIS_CACHE_DB`), for the state both apps share
+    let cache_database: u32 = env.get("REDIS_CACHE_DB").unwrap_or(1);
+    redis.add_connection(
+        crate::support::php_cache::CONNECTION,
+        ConnectionConfig::new(url).database(cache_database),
+    );
+    redis
 }

@@ -545,6 +545,11 @@ pub struct OutputChannel {
 }
 
 impl OutputChannel {
+    /// A plain `channels` row (`select *`), without the output query's joined columns.
+    pub fn from_plain_row(row: &PgRow) -> Result<Self, sqlx::Error> {
+        Self::from_row(row, false)
+    }
+
     pub fn from_row(row: &PgRow, custom: bool) -> Result<Self, sqlx::Error> {
         Ok(Self {
             id: row.try_get("id")?,
@@ -582,18 +587,18 @@ impl OutputChannel {
             tvg_type: row.try_get("tvg_type")?,
             stream_type: row.try_get("stream_type")?,
             group: row.try_get("group")?,
-            merged_group_name: row.try_get("merged_group_name")?,
-            linked_catchup: row.try_get("linked_catchup")?,
-            linked_catchup_shift: row.try_get("linked_catchup_shift")?,
-            epg_icon: row.try_get("epg_icon")?,
-            epg_icon_custom: row.try_get("epg_icon_custom")?,
-            epg_id: row.try_get("epg_id")?,
-            epg_channel_key: row.try_get("epg_channel_key")?,
-            epg_lang: row.try_get("epg_lang")?,
+            merged_group_name: optional(row, "merged_group_name")?,
+            linked_catchup: optional(row, "linked_catchup")?,
+            linked_catchup_shift: optional(row, "linked_catchup_shift")?,
+            epg_icon: optional(row, "epg_icon")?,
+            epg_icon_custom: optional(row, "epg_icon_custom")?,
+            epg_id: optional(row, "epg_id")?,
+            epg_channel_key: optional(row, "epg_channel_key")?,
+            epg_lang: optional(row, "epg_lang")?,
             network_id: row.try_get("network_id")?,
             group_internal: row.try_get("group_internal")?,
             aed_profile_id: row.try_get("aed_profile_id")?,
-            group_aed_profile_id: row.try_get("group_aed_profile_id")?,
+            group_aed_profile_id: optional(row, "group_aed_profile_id")?,
             custom_group_name: if custom {
                 row.try_get("custom_group_name")?
             } else {
@@ -611,7 +616,7 @@ impl OutputChannel {
             },
             created_at: wall_clock(row, "created_at")?,
             group_id: row.try_get("group_id")?,
-            merged_group_id: row.try_get("merged_group_id")?,
+            merged_group_id: optional(row, "merged_group_id")?,
             stream_stats: row.try_get("stream_stats")?,
             rating: row.try_get("rating")?,
             rating_5based: row.try_get("rating_5based")?,

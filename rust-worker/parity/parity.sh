@@ -807,6 +807,9 @@ suite_http() {
         tar -xzf "$GOLDEN/http-disk.tar.gz" -C "$PARITY_HTTP_DISK" || { echo "no golden http disk"; FAILED=1; return; }
     fi
     trap 'stop_http; kill $PROVIDER_PID 2>/dev/null' EXIT
+    # Some actions write (on-demand metadata fetches), so each server starts from a pristine
+    # copy of the fixtures' database
+    copy_db "${PREFIX}_php" "${PREFIX}_http"
     mkdir -p "$OUT/http-php" "$OUT/http-rust"
     [ "$MODE" = check ] && { tar -xzf "$GOLDEN/http.tar.gz" -C "$OUT/http-php" || { echo "no golden http responses"; FAILED=1; return; }; }
     for pass in default overrides; do
@@ -815,13 +818,15 @@ suite_http() {
         mkdir -p "$OUT/http-php/$pass" "$OUT/http-rust/$pass"
         if [ "$MODE" != check ]; then
             http_disk "$php_disk"
+            copy_db "${PREFIX}_http" "${PREFIX}_php"
             start_http_php "${PREFIX}_php" "$php_port" PARITY_LOCAL_DISK="$php_disk" PARITY_NOW="$PARITY_NOW" ${settings[@]+"${settings[@]}"}
             wait_http "$php_port"
             python3 -I "$LIB/http_fetch.py" "$php_port" "$LIB/http_requests.tsv" "$OUT/http-php/$pass"
             stop_http
         fi
         http_disk "$rust_storage/app/private"
-        start_http_rust "${PREFIX}_php" "$rust_port" STORAGE_PATH="$rust_storage" EDITOR_BASE_PATH="$EDITOR" PARITY_NOW="$PARITY_NOW" ${settings[@]+"${settings[@]}"}
+        copy_db "${PREFIX}_http" "${PREFIX}_rust"
+        start_http_rust "${PREFIX}_rust" "$rust_port" STORAGE_PATH="$rust_storage" EDITOR_BASE_PATH="$EDITOR" PARITY_NOW="$PARITY_NOW" ${settings[@]+"${settings[@]}"}
         wait_http "$rust_port"
         python3 -I "$LIB/http_fetch.py" "$rust_port" "$LIB/http_requests.tsv" "$OUT/http-rust/$pass"
         stop_http

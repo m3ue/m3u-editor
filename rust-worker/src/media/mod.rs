@@ -2,6 +2,7 @@
 //! content downloads.
 
 pub mod cached_content;
+pub mod on_demand;
 pub mod series_metadata;
 pub mod server_sync;
 pub mod source_match;

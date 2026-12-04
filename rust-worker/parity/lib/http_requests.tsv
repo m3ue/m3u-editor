@@ -239,3 +239,24 @@ xt-series-category-dynamic-01	/player_api.php?username=Parity&password=00000000-
 xt-series-category-14-tag	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000014&action=get_series&category_id=3
 xt-series-category-14-fallback	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000014&action=get_series&category_id=800000001
 xt-series-category-17	/player_api.php?username=alias%20user&password=alias%2Fpass&action=get_series&category_id=12
+# Xtream VOD and series details (fetched from the provider on demand) and actor filmographies
+xt-vod-info	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=get_vod_info&vod_id=3001
+xt-vod-info-again	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=get_vod_info&vod_id=3001
+xt-vod-info-proxied-logos	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000002&action=get_vod_info&vod_id=3003
+xt-vod-info-custom	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000014&action=get_vod_info&vod_id=3005
+xt-vod-info-alias	/player_api.php?username=alias%20user&password=alias%2Fpass&action=get_vod_info&vod_id=3007
+xt-vod-info-disabled	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=get_vod_info&vod_id=3002
+xt-vod-info-missing	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=get_vod_info&vod_id=999999
+xt-vod-info-invalid	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=get_vod_info&vod_id=abc
+xt-vod-info-none	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=get_vod_info
+xt-series-info	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=get_series_info&series_id=1
+xt-series-info-again	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=get_series_info&series_id=1
+xt-series-info-2	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=get_series_info&series_id=2
+xt-series-info-empty	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=get_series_info&series_id=5
+xt-series-info-disabled	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=get_series_info&series_id=6
+xt-series-info-custom	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000014&action=get_series_info&series_id=3
+xt-series-info-merged	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000016&action=get_series_info&series_id=4
+xt-series-info-missing	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=get_series_info&series_id=999999
+xt-series-info-none	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=get_series_info
+xt-filmography-none	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=get_actor_filmography
+xt-filmography-unconfigured	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=get_actor_filmography&person_id=287

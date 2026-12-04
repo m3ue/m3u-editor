@@ -8,7 +8,7 @@ mod duplicate_custom;
 mod dvr_retention;
 mod dynamic_groups;
 mod epg_mapping;
-mod fetch_tmdb_ids;
+pub(crate) mod fetch_tmdb_ids;
 mod fetch_vod_metadata;
 mod find_replace;
 mod generate_epg_cache;

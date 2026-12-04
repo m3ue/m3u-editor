@@ -15,3 +15,4 @@ pub mod strm_sync;
 pub mod sync_reset;
 pub mod unmerge;
 pub mod xtream_account;
+pub mod xtream_connection;

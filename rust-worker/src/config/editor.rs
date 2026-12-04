@@ -58,6 +58,18 @@ pub struct Editor {
     #[env("EDITOR_BASE_PATH")]
     pub editor_base_path: Option<String>,
 
+    /// `env('REDIS_PREFIX', 'm3u_editor_database_')`: the editor's Redis key prefix.
+    #[env("REDIS_PREFIX")]
+    pub redis_prefix: Option<String>,
+
+    /// `env('CACHE_PREFIX')`: the editor's cache key prefix (`(empty)` for none).
+    #[env("CACHE_PREFIX")]
+    pub cache_prefix: Option<String>,
+
+    /// A stand-in TMDB API for local testing (the editor always calls TMDB's own).
+    #[env("TMDB_BASE_URL")]
+    pub tmdb_base_url: Option<String>,
+
     /// `TZ`, which wins over the `app_timezone` setting.
     #[env("TZ")]
     pub tz: Option<String>,

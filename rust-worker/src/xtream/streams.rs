@@ -352,12 +352,12 @@ async fn numbers_for(
 /// `applyDynamicGroupFilter()`'s ordering: the group's member positions, then id.
 fn dynamic_order(sql: &mut Sql, table: &str, morph: &str, dynamic_group_id: i64) {
     sql.push("(select \"position\" from \"dynamic_group_items\" where \"dynamic_group_id\" = ")
-    .int(dynamic_group_id)
-    .push(" and \"item_type\" = ")
-    .text(morph)
-    .push(&format!(
-        " and \"item_id\" = \"{table}\".\"id\") asc, \"{table}\".\"id\" asc"
-    ));
+        .int(dynamic_group_id)
+        .push(" and \"item_type\" = ")
+        .text(morph)
+        .push(&format!(
+            " and \"item_id\" = \"{table}\".\"id\") asc, \"{table}\".\"id\" asc"
+        ));
 }
 
 /// `XtreamCategoryService::dynamicCategoryIdsByItem()`: each item's dynamic category ids.
@@ -1147,6 +1147,19 @@ fn series_item(
     item
 }
 
+/// `ReleaseDate::normalize($value)`: an ISO date-time's date (`null` for `0001-01-01`), any
+/// other value as it is.
+pub fn normalize_release_date(value: Option<&Value>) -> Option<Value> {
+    match value? {
+        Value::Null => None,
+        Value::String(text) => match release_date(Some(text)) {
+            Value::String(date) if date.is_empty() && !text.is_empty() => None,
+            date => Some(date),
+        },
+        other => Some(other.clone()),
+    }
+}
+
 /// `ReleaseDate::normalize($value) ?? ''`.
 pub fn release_date(value: Option<&str>) -> Value {
     let Some(value) = value else {
@@ -1233,7 +1246,7 @@ fn php_list(map: Map<String, Value>) -> Value {
 }
 
 /// The series relation's statement up to its conditions (`$playlist->series()`).
-async fn series_relation(playlist: &Playlist, custom: bool) -> laravel::Result<Sql> {
+pub(super) async fn series_relation(playlist: &Playlist, custom: bool) -> laravel::Result<Sql> {
     let mut sql = Sql::default();
     let alias = playlist.alias.as_ref();
     let floats = "\"series\".\"sort\"::text as \"sort_text\"";
