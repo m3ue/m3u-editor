@@ -3,7 +3,7 @@
 # database, against the api-tester's parity provider, and compare the rows they leave.
 #
 # Usage: rust-worker/parity/parity.sh <suite>...   (suites: xtream m3u complete vod-metadata
-#        series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync, or all). See README.md for the settings.
+#        series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges, or all). See README.md for the settings.
 set -uo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -518,8 +518,24 @@ suite_custom_sync() {
     done
 }
 
+# Channel and series merges over three seeded playlists, case after case on one database
+suite_merges() {
+    echo "### merges: MergeChannels (live, VOD) and MergeEpisodes"
+    copy_db "${PREFIX}_base" "${PREFIX}_php"
+    php_setup merges merges.php setup | grep -v "\] local\."
+    copy_db "${PREFIX}_php" "${PREFIX}_rust"
+    local case command
+    for case in $(php_on "${PREFIX}_php" merges.php cases | tail -1); do
+        echo "== $case"
+        php_side merges.php php "$case" | grep -v "\] local\."
+        command=$(php_on "${PREFIX}_rust" merges.php options "$case" "$OUT/merges.json" | grep -v "\] local\." | tail -1)
+        worker "${PREFIX}_rust" "$command" "$OUT/merges.json" | cut -c1-200
+        compare merges 0 "merges-$case"
+    done
+}
+
 [ $# -gt 0 ] || set -- all
-[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync
+[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges
 [ -x "$WORKER" ] || { echo "worker not built: $WORKER (cargo build --release, or set WORKER)"; exit 1; }
 
 FAILED=0

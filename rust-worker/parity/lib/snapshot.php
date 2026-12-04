@@ -17,6 +17,8 @@
  *   duplicate        the newest playlist and every row copied for it
  *   custom-playlist  custom playlist pivots, tags and taggables
  *   custom-sync      the same, and the playlist's Custom Playlist Sync rules
+ *   merges           the "Parity Merge" playlists' channels, series and episodes (enabled), and
+ *                    every channel, series and episode failover link
  *   copy-attributes  the "Parity Target" playlist's channels and groups, custom playlist links and tags
  *   network-schedule every network programme, and the networks' generation stamps
  *   dvr-retention    DVR recordings' state, and the files left in the side's DVR disk
@@ -104,6 +106,18 @@ if ($kind === 'import') {
     }
     foreach (DB::table('episodes')->where('playlist_id', $id)->orderBy('id')->get(['id', 'stream_stats', 'stream_stats_probed_at', 'stream_stats_inferred_from_id']) as $row) {
         echo "episode\t{$row->id}\t".$when($row->stream_stats_probed_at)."\t".var_export($row->stream_stats_inferred_from_id, true)."\t".$stats($row->stream_stats)."\n";
+    }
+} elseif ($kind === 'merges') {
+    $playlists = DB::table('playlists')->where('name', 'like', 'Parity Merge %')->pluck('id');
+    foreach (['channels', 'series', 'episodes'] as $table) {
+        foreach (DB::table($table)->whereIn('playlist_id', $playlists)->orderBy('id')->get(['id', 'enabled']) as $row) {
+            echo $table, "\t{$row->id}\t", var_export($row->enabled, true), "\n";
+        }
+    }
+    foreach (['channel_failovers' => ['channel_id', 'channel_failover_id'], 'series_failovers' => ['series_id', 'series_failover_id'], 'episode_failovers' => ['episode_id', 'episode_failover_id']] as $table => [$master, $failover]) {
+        foreach (DB::table($table)->orderBy($master)->orderBy('sort')->orderBy($failover)->get([$master, $failover, 'sort', 'user_id']) as $row) {
+            echo $table, "\t", $json($row), "\n";
+        }
     }
 } elseif ($kind === 'find-replace') {
     $tables = [
