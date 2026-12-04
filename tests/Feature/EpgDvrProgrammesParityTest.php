@@ -1,21 +1,19 @@
 <?php
 
 /**
- * Golden-file test shared with the Rust worker (rust-worker/tests/dvr_programmes_parity.rs), so
- * the PHP and Rust DVR epg_programmes population can't drift apart. Both build the cache for
- * tests/Fixtures/epg-dvr-parity/guide.xml, populate the DVR rows with "now" pinned, and must
- * produce exactly expected.json. PHP is the reference: after an intentional change to
- * writeDvrProgrammes() or its helpers, regenerate with
- * `PARITY_REGENERATE=1 php artisan test --filter=EpgDvrProgrammesParity` and update the Rust
- * worker until its parity test passes too.
+ * Golden-file test shared with the Rust worker (rust-worker/tests/dvr_programmes_parity.rs). Both
+ * build the cache for tests/Fixtures/epg-dvr-parity/guide.xml, read the DVR rows back with "now"
+ * pinned, and must produce exactly expected.json. The worker owns the DVR population; here the
+ * golden file holds the tests' own PHP builder (Tests\Support\PhpEpgCacheBuilder) to the rows
+ * the worker writes.
  */
 
 use App\Models\Epg;
 use App\Models\User;
-use App\Services\EpgCacheService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Tests\Support\PhpEpgCacheBuilder;
 
 beforeEach(function () {
     Storage::fake('local');
@@ -38,7 +36,7 @@ it('populates the DVR programmes exactly as the golden file describes', function
         'url' => base_path('tests/Fixtures/epg-dvr-parity/guide.xml'),
         'uploads' => null,
     ]);
-    $service = app(EpgCacheService::class);
+    $service = app(PhpEpgCacheBuilder::class);
 
     expect($service->cacheEpgData($epg))->toBeTrue();
     (fn () => $this->writeDvrProgrammes($epg))->call($service);
@@ -63,10 +61,6 @@ it('populates the DVR programmes exactly as the golden file describes', function
         ])
         ->all();
     $actual = ['timezone' => 'America/Denver', 'now' => now()->toIso8601String(), 'rows' => $rows];
-
-    if (env('PARITY_REGENERATE')) {
-        file_put_contents($path, json_encode($actual, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)."\n");
-    }
 
     expect($actual)->toBe(json_decode(file_get_contents($path), true));
 });

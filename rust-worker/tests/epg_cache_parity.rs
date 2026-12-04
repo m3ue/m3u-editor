@@ -1,6 +1,6 @@
-//! The Rust half of the editor's `EpgCacheParityTest`: both cache builds must turn the
-//! fixtures in `tests/Fixtures/epg-cache-parity` into exactly what the golden files (which the
-//! PHP build generates) record. A failure here means the Rust cache drifted from the PHP one.
+//! The cache build must turn the fixtures in `tests/Fixtures/epg-cache-parity` into exactly what
+//! the golden files record (the PHP build generated them before the build moved to the worker;
+//! the editor's `EpgCacheParityTest` holds its test fixture builder to the same files).
 
 use std::fs::{self, File};
 use std::path::PathBuf;

@@ -24,9 +24,9 @@ use Pdo\Sqlite;
 class EpgProgrammeStore
 {
     /**
-     * Canonical programme array shape. Mirrors what the XMLTV parser in
-     * {@see EpgCacheService::parseAndSaveEpgDataSinglePass()} builds per
-     * `<programme>`; readers always get every key back via {@see hydrate()}.
+     * Canonical programme array shape. Mirrors what the Rust worker's XMLTV
+     * parser (rust-worker/src/epg/cache) builds per `<programme>`; readers
+     * always get every key back via {@see hydrate()}.
      *
      * @var array<string, mixed>
      */

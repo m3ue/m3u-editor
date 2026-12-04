@@ -9,7 +9,7 @@ use Illuminate\Support\Facades\Log;
 
 /**
  * Pushed onto the `import` queue when the Rust worker's `epg.generate-cache` job fails
- * permanently. Fails the cache the way GenerateEpgCache does when cacheEpgData() returns false.
+ * permanently, or its `epg.populate-dvr` job fails: fails the cache (GenerateEpgCache::cacheFailed()).
  */
 class EpgCacheGenerationFailed
 {

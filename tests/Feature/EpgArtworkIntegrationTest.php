@@ -10,6 +10,7 @@ use App\Services\EpgCacheService;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
+use Tests\Support\PhpEpgCacheBuilder;
 
 beforeEach(function () {
     Bus::fake();
@@ -55,7 +56,7 @@ beforeEach(function () {
     </tv>
     XML;
     Storage::disk('local')->put($this->epg->file_path, gzencode($xml));
-    expect(app(EpgCacheService::class)->cacheEpgData($this->epg))->toBeTrue();
+    expect(app(PhpEpgCacheBuilder::class)->cacheEpgData($this->epg))->toBeTrue();
 });
 
 it('persists first-icon geometry and roles in the real SQLite programme store', function () {

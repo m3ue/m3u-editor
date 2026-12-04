@@ -15,6 +15,7 @@ use App\Models\Playlist;
 use App\Models\User;
 use App\Services\EpgCacheService;
 use Illuminate\Support\Facades\Storage;
+use Tests\Support\PhpEpgCacheBuilder;
 
 it('caches a programme whose xmltv channel id is the literal string "0"', function () {
     Storage::fake('local');
@@ -42,7 +43,7 @@ it('caches a programme whose xmltv channel id is the literal string "0"', functi
 XML;
     Storage::disk('local')->put($epg->file_path, gzencode($xml));
 
-    expect(app(EpgCacheService::class)->cacheEpgData($epg))->toBeTrue();
+    expect(app(PhpEpgCacheBuilder::class)->cacheEpgData($epg))->toBeTrue();
 
     $programmes = app(EpgCacheService::class)->getCachedProgrammes($epg, '2026-10-22', ['0']);
 

@@ -2,8 +2,8 @@
 
 namespace App\Console\Commands;
 
+use App\Jobs\GenerateEpgCache as GenerateEpgCacheJob;
 use App\Models\Epg;
-use App\Services\EpgCacheService;
 use Illuminate\Console\Command;
 
 class GenerateEpgCache extends Command
@@ -20,7 +20,7 @@ class GenerateEpgCache extends Command
      *
      * @var string
      */
-    protected $description = 'Generate cache for an EPG to improve performance';
+    protected $description = 'Queue cache generation for an EPG (built by the Rust worker)';
 
     /**
      * Execute the console command.
@@ -36,26 +36,10 @@ class GenerateEpgCache extends Command
             return 1;
         }
 
-        $this->info("Generating cache for EPG: {$epg->name}");
+        // The Rust worker builds the cache; the queued job hands it over and notifies when done
+        dispatch(new GenerateEpgCacheJob($epg->uuid, notify: true));
+        $this->info("Queued cache generation for EPG: {$epg->name}. You will be notified when it is done.");
 
-        $cacheService = new EpgCacheService;
-
-        // Set high memory and time limits for command line execution
-        ini_set('memory_limit', '4G');
-        set_time_limit(0); // No time limit for CLI
-
-        $start = microtime(true);
-        $result = $cacheService->cacheEpgData($epg);
-        $duration = microtime(true) - $start;
-
-        if ($result) {
-            $this->info('Cache generated successfully in '.round($duration, 2).' seconds');
-
-            return 0;
-        } else {
-            $this->error('Failed to generate cache');
-
-            return 1;
-        }
+        return 0;
     }
 }

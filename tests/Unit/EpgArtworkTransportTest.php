@@ -5,10 +5,10 @@ namespace Tests\Unit;
 use App\Http\Controllers\EpgGenerateController;
 use App\Http\Controllers\XtreamApiController;
 use App\Models\Epg;
-use App\Services\EpgCacheService;
 use App\Support\EpgProgrammeArtwork;
 use PHPUnit\Framework\TestCase;
 use ReflectionMethod;
+use Tests\Support\PhpEpgCacheBuilder;
 
 /** Serialization tests deliberately do not boot Laravel or refresh a database. */
 class EpgArtworkTransportTest extends TestCase
@@ -295,7 +295,7 @@ class EpgArtworkTransportTest extends TestCase
         $xml = str_replace('<programme>', '<programme channel="synthetic" start="20261023100000 +0000" stop="20261023110000 +0000"><title>Synthetic Artwork</title>', $xml);
         file_put_contents($path, gzencode('<tv>'.$xml.'</tv>'));
         try {
-            $programmes = iterator_to_array((new ReflectionMethod(EpgCacheService::class, 'parseProgrammesStream'))->invoke(new EpgCacheService, $path), false);
+            $programmes = iterator_to_array((new ReflectionMethod(PhpEpgCacheBuilder::class, 'parseProgrammesStream'))->invoke(new PhpEpgCacheBuilder, $path), false);
             self::assertCount(1, $programmes);
 
             return ['icon' => $programmes[0]['icon'], 'images' => $programmes[0]['images']];

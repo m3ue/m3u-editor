@@ -61,8 +61,8 @@ class RustWorker
     }
 
     /**
-     * Queue the Rust EPG cache build in place of EpgCacheService::cacheEpgData()'s parse. The
-     * worker writes channels.json and programmes.sqlite under $cacheRoot, then
+     * Queue the Rust EPG cache build: the worker parses the XMLTV into channels.json and
+     * programmes.sqlite under $cacheRoot, then
      * App\Jobs\RustWorker\EpgCacheGenerated (or EpgCacheGenerationFailed) finishes the job.
      *
      * @param  array{has_dvr: bool, progress_ceiling: int, total_channels: int, total_programmes: int}  $plan  from EpgCacheService::cacheBuildPlan()
@@ -88,11 +88,11 @@ class RustWorker
     }
 
     /**
-     * Queue the Rust DVR epg_programmes population in place of EpgCacheService::writeDvrProgrammes(),
-     * reading the EPG's freshly built programme store. App\Jobs\RustWorker\EpgDvrProgrammesPopulated
+     * Queue the Rust DVR epg_programmes population, reading the EPG's freshly built programme
+     * store. App\Jobs\RustWorker\EpgDvrProgrammesPopulated
      * (or EpgCacheGenerationFailed) gets $context back and finishes the cache.
      *
-     * @param  array{has_dvr: bool, notify: bool, started_at: float}  $context
+     * @param  array{has_dvr: bool, notify: bool, started_at: float, standalone?: bool}  $context
      */
     public function populateDvrProgrammes(Epg $epg, string $storePath, int $estimatedTotal, array $context): string
     {

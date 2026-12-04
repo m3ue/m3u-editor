@@ -15,6 +15,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
+use Tests\Support\PhpEpgCacheBuilder;
 
 uses(RefreshDatabase::class);
 
@@ -47,7 +48,7 @@ beforeEach(function () {
 
     $this->rebuild = function (array $titles): void {
         ($this->writeXml)($titles);
-        expect(app(EpgCacheService::class)->cacheEpgData($this->epg->fresh()))->toBeTrue();
+        expect(app(PhpEpgCacheBuilder::class)->cacheEpgData($this->epg->fresh()))->toBeTrue();
     };
 
     $this->context = function (array $overrides = [], ?User $user = null): PluginExecutionContext {

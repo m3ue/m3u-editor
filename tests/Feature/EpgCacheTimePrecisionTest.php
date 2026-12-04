@@ -9,6 +9,7 @@ use App\Services\EpgCacheService;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Storage;
+use Tests\Support\PhpEpgCacheBuilder;
 
 uses(RefreshDatabase::class);
 
@@ -45,7 +46,7 @@ function cacheRawXmltv(string $channelId, string $xmlBody): array
 
     Storage::disk('local')->put($epg->file_path, gzencode($xmlBody));
 
-    expect(app(EpgCacheService::class)->cacheEpgData($epg))->toBeTrue();
+    expect(app(PhpEpgCacheBuilder::class)->cacheEpgData($epg))->toBeTrue();
 
     return ['epg' => $epg, 'playlist' => $playlist, 'channel' => $channel];
 }

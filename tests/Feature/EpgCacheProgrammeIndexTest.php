@@ -11,6 +11,7 @@ use App\Services\EpgCacheService;
 use App\Services\EpgProgrammeStore;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Storage;
+use Tests\Support\PhpEpgCacheBuilder;
 
 uses(RefreshDatabase::class);
 
@@ -66,7 +67,7 @@ function cacheXmltvForIndex(array $channelIds, array $programmes): array
     $xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<tv>\n{$channelXml}\n{$programmeXml}\n</tv>";
     Storage::disk('local')->put($epg->file_path, gzencode($xml));
 
-    expect(app(EpgCacheService::class)->cacheEpgData($epg))->toBeTrue();
+    expect(app(PhpEpgCacheBuilder::class)->cacheEpgData($epg))->toBeTrue();
 
     return ['epg' => $epg, 'playlist' => $playlist, 'date' => now()->format('Y-m-d')];
 }
@@ -206,7 +207,7 @@ it('populates epg_programmes for DVR from the sqlite store', function () {
         "    <title>DVR Show</title>\n    <desc>Body</desc>\n  </programme>\n</tv>";
     Storage::disk('local')->put($epg->file_path, gzencode($xml));
 
-    expect(app(EpgCacheService::class)->cacheEpgData($epg))->toBeTrue();
+    expect(app(PhpEpgCacheBuilder::class)->cacheEpgData($epg))->toBeTrue();
 
     $row = EpgProgramme::where('epg_id', $epg->id)->where('epg_channel_id', 'dvr.a')->first();
     expect($row)->not->toBeNull()
@@ -281,7 +282,7 @@ it('sweeps build sidecars left behind by a crashed run on the next rebuild', fun
         Storage::disk('local')->put($leftover, 'partial build');
     }
 
-    expect(app(EpgCacheService::class)->cacheEpgData($epg))->toBeTrue();
+    expect(app(PhpEpgCacheBuilder::class)->cacheEpgData($epg))->toBeTrue();
 
     foreach ($leftovers as $leftover) {
         expect(Storage::disk('local')->exists($leftover))->toBeFalse();

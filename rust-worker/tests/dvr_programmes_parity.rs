@@ -1,6 +1,7 @@
-//! The Rust half of the editor's `EpgDvrProgrammesParityTest`: building the cache for
-//! `tests/Fixtures/epg-dvr-parity/guide.xml` and reading its DVR rows (with "now" pinned) must
-//! produce exactly the `expected.json` the PHP `writeDvrProgrammes()` generates.
+//! Building the cache for `tests/Fixtures/epg-dvr-parity/guide.xml` and reading its DVR rows
+//! (with "now" pinned) must produce exactly `expected.json` (the PHP `writeDvrProgrammes()`
+//! generated it before the population moved to the worker; the editor's
+//! `EpgDvrProgrammesParityTest` holds its test fixture builder to the same file).
 
 use std::fs::{self, File};
 use std::path::PathBuf;

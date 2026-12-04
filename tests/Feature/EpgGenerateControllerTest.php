@@ -26,6 +26,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Notification as NotificationFacade;
 use Illuminate\Support\Facades\Storage;
+use Tests\Support\PhpEpgCacheBuilder;
 
 uses(RefreshDatabase::class);
 
@@ -389,7 +390,7 @@ XML;
 
     Storage::disk('local')->put($epg->file_path, gzencode($xml));
 
-    expect(app(EpgCacheService::class)->cacheEpgData($epg))->toBeTrue();
+    expect(app(PhpEpgCacheBuilder::class)->cacheEpgData($epg))->toBeTrue();
 
     $cachedProgramme = app(EpgCacheService::class)
         ->getCachedProgrammes($epg, $date, ['source.identity'])['source.identity'][0];
@@ -1045,7 +1046,7 @@ XML;
 
     Storage::disk('local')->put($epg->file_path, gzencode($xml));
 
-    expect(app(EpgCacheService::class)->cacheEpgData($epg))->toBeTrue();
+    expect(app(PhpEpgCacheBuilder::class)->cacheEpgData($epg))->toBeTrue();
 
     $cachedProgramme = app(EpgCacheService::class)
         ->getCachedProgrammes($epg, $date, ['source.artwork'])['source.artwork'][0];
@@ -1180,7 +1181,7 @@ XML;
     Storage::disk('local')->put($epg->file_path, gzencode($xml));
 
     if ($cached) {
-        expect(app(EpgCacheService::class)->cacheEpgData($epg))->toBeTrue();
+        expect(app(PhpEpgCacheBuilder::class)->cacheEpgData($epg))->toBeTrue();
     }
 
     return ['playlist' => $playlist, 'epg' => $epg->refresh()];
@@ -1227,7 +1228,7 @@ test('rebuilding the epg cache keeps deduplicated programme counts stable', func
 
     $assertStoredCounts();
 
-    expect(app(EpgCacheService::class)->cacheEpgData($epg))->toBeTrue();
+    expect(app(PhpEpgCacheBuilder::class)->cacheEpgData($epg))->toBeTrue();
 
     $assertStoredCounts();
 });

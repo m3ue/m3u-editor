@@ -80,38 +80,30 @@ class GenerateEpgCache implements ShouldBeUnique, ShouldQueue
             return;
         }
 
-        // Set memory and time limits for large EPG files
-        ini_set('memory_limit', '2G');
-        set_time_limit(0); // No time limit
         $start = microtime(true);
         $epg->update([
             'status' => Status::Processing,
             'processing_started_at' => now(),
             'processing_phase' => 'cache',
         ]);
-        // Opt-in: the Rust worker parses the XMLTV into the cache files, then queues the rest
-        // (cacheGenerated() or cacheFailed()) back onto the import queue
-        $rustWorker = app(RustWorker::class);
-        if ($rustWorker->isEnabled() && ($filePath = $cacheService->sourceFilePath($epg)) !== null) {
-            $plan = $cacheService->cacheBuildPlan($epg);
-            $cacheService->markCacheCleared($epg);
-            $rustWorker->generateEpgCache($epg, $filePath, $cacheService->cacheRootPath($epg), $plan, $this->notify, $start);
+
+        $filePath = $cacheService->sourceFilePath($epg);
+        if ($filePath === null) {
+            $this->cacheFailed($epg);
 
             return;
         }
 
-        $result = $cacheService->cacheEpgData($epg);
-        $duration = microtime(true) - $start;
-        if ($result) {
-            $this->cacheGenerated($epg, $duration);
-        } else {
-            $this->cacheFailed($epg);
-        }
+        // The Rust worker parses the XMLTV into the cache files, then queues the rest
+        // (cacheGenerated() or cacheFailed()) back onto the import queue
+        $plan = $cacheService->cacheBuildPlan($epg);
+        $cacheService->markCacheCleared($epg);
+        app(RustWorker::class)->generateEpgCache($epg, $filePath, $cacheService->cacheRootPath($epg), $plan, $this->notify, $start);
     }
 
     /**
-     * Mark the cache as generated and run its follow-ups. Also used by
-     * App\Jobs\RustWorker\EpgCacheGenerated for the Rust worker's build.
+     * Mark the cache as generated and run its follow-ups, once the Rust worker's build is done
+     * (App\Jobs\RustWorker\EpgCacheGenerated or EpgDvrProgrammesPopulated).
      */
     public function cacheGenerated(Epg $epg, float $duration): void
     {
@@ -155,8 +147,8 @@ class GenerateEpgCache implements ShouldBeUnique, ShouldQueue
     }
 
     /**
-     * Mark the cache as failed and notify the owner. Also used by
-     * App\Jobs\RustWorker\EpgCacheGenerationFailed for the Rust worker's build.
+     * Mark the cache as failed and notify the owner: the XMLTV file is missing, or the Rust
+     * worker's build failed (App\Jobs\RustWorker\EpgCacheGenerationFailed).
      */
     public function cacheFailed(Epg $epg): void
     {

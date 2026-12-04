@@ -1,19 +1,17 @@
 <?php
 
 /**
- * Golden-file test shared with the Rust worker (rust-worker/tests/epg_cache_parity.rs), so the
- * PHP and Rust EPG cache builds can't drift apart. Both build the caches for the fixtures in
- * tests/Fixtures/epg-cache-parity and must produce exactly what the golden files record: the
- * raw channels.json, every programmes.sqlite row in insertion order, and the counts. PHP is
- * the reference: after an intentional change to EpgCacheService's parse, regenerate with
- * `PARITY_REGENERATE=1 php artisan test --filter=EpgCacheParity` and update the Rust worker
- * until its parity test passes too.
+ * Golden-file test shared with the Rust worker (rust-worker/tests/epg_cache_parity.rs). Both
+ * build the caches for the fixtures in tests/Fixtures/epg-cache-parity and must produce exactly
+ * what the golden files record: the raw channels.json, every programmes.sqlite row in insertion
+ * order, and the counts. The worker owns the cache build; here the golden files hold the tests'
+ * own PHP builder (Tests\Support\PhpEpgCacheBuilder) to the caches the worker writes.
  */
 
 use App\Models\Epg;
 use App\Models\User;
-use App\Services\EpgCacheService;
 use Illuminate\Support\Facades\Storage;
+use Tests\Support\PhpEpgCacheBuilder;
 
 beforeEach(function () {
     Storage::fake('local');
@@ -27,7 +25,7 @@ afterEach(function () {
 });
 
 /**
- * Builds the cache for a fixture with the real EpgCacheService and returns what it wrote.
+ * Builds the cache for a fixture with the tests' PHP builder and returns what it wrote.
  *
  * @return array{channels_json: string, programmes: list<array{0: string, 1: string, 2: int, 3: int|null, 4: string}>, total_channels: int, total_programmes: int, date_range: array{min_date: ?string, max_date: ?string}}
  */
@@ -38,7 +36,7 @@ function buildParityCache(string $fixture): array
         'uploads' => null,
     ]);
 
-    expect(app(EpgCacheService::class)->cacheEpgData($epg))->toBeTrue();
+    expect(app(PhpEpgCacheBuilder::class)->cacheEpgData($epg))->toBeTrue();
 
     $cacheDir = "epg-cache/{$epg->uuid}/v2";
     $pdo = new PDO('sqlite:'.Storage::disk('local')->path("{$cacheDir}/programmes.sqlite"));
@@ -60,10 +58,6 @@ function buildParityCache(string $fixture): array
 function assertMatchesGolden(array $actual, string $golden): void
 {
     $path = base_path("tests/Fixtures/epg-cache-parity/{$golden}");
-
-    if (env('PARITY_REGENERATE')) {
-        file_put_contents($path, json_encode($actual, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)."\n");
-    }
 
     expect($actual)->toBe(json_decode(file_get_contents($path), true));
 }

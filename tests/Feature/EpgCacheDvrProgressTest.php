@@ -11,13 +11,14 @@ use App\Models\EpgProgramme;
 use App\Models\MergedPlaylist;
 use App\Models\Playlist;
 use App\Models\User;
-use App\Services\EpgCacheService;
+use App\Services\RustWorker;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
+use Tests\Support\PhpEpgCacheBuilder;
 
 uses(RefreshDatabase::class);
 
@@ -117,7 +118,7 @@ it('only reports 100% cache progress after DVR programmes are populated', functi
         }
     });
 
-    expect(app(EpgCacheService::class)->cacheEpgData($this->epg))->toBeTrue();
+    expect(app(PhpEpgCacheBuilder::class)->cacheEpgData($this->epg))->toBeTrue();
 
     $completed = collect($progressSnapshots)->where('progress', 100);
     expect($completed)->not->toBeEmpty()
@@ -126,11 +127,11 @@ it('only reports 100% cache progress after DVR programmes are populated', functi
 });
 
 it('records the cache time when the cache job completes', function () {
-    (new GenerateEpgCache($this->epg->uuid))->handle(app(EpgCacheService::class));
+    (new GenerateEpgCache($this->epg->uuid))->cacheGenerated($this->epg->fresh(), 2.5);
 
     $epg = $this->epg->fresh();
     expect($epg->is_cached)->toBeTrue()
-        ->and($epg->cache_time)->not->toBeNull();
+        ->and($epg->cache_time)->toEqual(2.5);
 });
 
 it('shows the Has DVR and Cache Time columns on the EPG table', function () {
@@ -145,4 +146,31 @@ it('shows the Has DVR and Cache Time columns on the EPG table', function () {
         ->assertTableColumnStateSet('has_dvr', true, $this->epg)
         ->assertTableColumnStateSet('has_dvr', false, $otherEpg)
         ->assertTableColumnFormattedStateSet('cache_time', '00:01:15', $otherEpg);
+});
+
+it('queues the DVR programmes of a DVR EPG on the Rust worker from the command', function () {
+    DvrSetting::factory()->enabled()->for($this->user)->for($this->playlist)->create();
+    expect(app(PhpEpgCacheBuilder::class)->cacheEpgData($this->epg))->toBeTrue();
+
+    $this->artisan('epg:populate-dvr', ['epg' => $this->epg->id])->assertSuccessful();
+
+    $pushed = app(RustWorker::class)->pushed;
+    expect($pushed)->toHaveCount(1)
+        ->and($pushed[0]['job'])->toBe('epg.populate-dvr')
+        ->and($pushed[0]['data']['store'])->toBe(Storage::disk('local')->path("epg-cache/{$this->epg->uuid}/v2/programmes.sqlite"))
+        ->and($pushed[0]['data']['context']['standalone'])->toBeTrue();
+});
+
+it('skips an EPG without DVR in the populate command', function () {
+    expect(app(PhpEpgCacheBuilder::class)->cacheEpgData($this->epg))->toBeTrue();
+
+    $this->artisan('epg:populate-dvr', ['epg' => $this->epg->id])->assertSuccessful();
+
+    expect(app(RustWorker::class)->pushed)->toBe([]);
+});
+
+it('queues the cache job from the cache command', function () {
+    $this->artisan('app:epg-cache-generate', ['id' => $this->epg->id])->assertSuccessful();
+
+    Bus::assertDispatched(GenerateEpgCache::class, fn (GenerateEpgCache $job): bool => $job->uuid === $this->epg->uuid && $job->notify);
 });
