@@ -1,0 +1,53 @@
+# M3U Editor (Laravel for Rust)
+
+This is the Laravel for Rust side of M3U Editor. It runs the queued jobs (under its own Horizon supervisors), the Reverb server, and the public HTTP surface (playlists, EPGs, HDHomeRun). The Filament admin panel stays in the PHP app one directory up, which also owns the database migrations and settings. Both apps share one database, one Redis, and the `storage/app/private` disk.
+
+The plan is for this app to become the main application, with PHP trimmed to the Filament admin. Until then, ports are faithful: a Rust port matches the PHP code's output byte for byte, and the parity suite proves it.
+
+## Project Layout
+
+- `src/app.rs`: application configuration (`Application::configure()`), providers (Horizon), middleware and routing.
+- `src/http/`: the public routes and their handlers. A request Rust doesn't serve yet goes back to PHP with `response::editor()` (an `X-Accel-Redirect` to nginx's internal `/@php` location).
+- `src/jobs/`: queued jobs, one per PHP job class they replace.
+- `src/console/`: console commands.
+- `src/models/`: database models (the tables are the PHP app's).
+- `src/config/`: configuration sections. Read environment variables here, not in handlers or jobs.
+- Domain modules (`src/playlist/`, `src/epg/`, `src/custom_playlist/`, `src/dvr/`, `src/media/`, `src/network/`): the ported services.
+- `src/support/`: shared value objects and helpers that mirror PHP behavior (string, URL, JSON and time quirks).
+- `tests/`: integration tests. `parity/`: the PHP against Rust parity suite (see `parity/README.md`).
+
+## Commands
+
+- Run tests: `cargo test --release --lib` (filter by name, e.g. `cargo test --release --lib epg`)
+- Lint Rust: `cargo clippy --release --all-targets -- -D warnings`
+- Format Rust: `cargo fmt`
+- Build: `cargo build --release`
+- Parity: `PARITY_MODE=compare parity/parity.sh <suite>` (or `all`). Use `PARITY_MODE=check` for a suite whose PHP side has been removed; never `record` it, or its goldens are lost.
+
+## Conventions
+
+- Check the installed framework docs first. Never guess Laravel for Rust APIs from Laravel PHP or other Rust frameworks. Use the `writing-laravel-rust-apps` skill to locate the Markdown docs for the installed `laravel-rust` version.
+- Use the framework before reaching past it:
+  - `use laravel::prelude::*;` in handlers, routes and other files that use its types or helpers.
+  - `laravel::http::client` for outbound HTTP (its `configure_transport` for reqwest-level settings such as redirect policies).
+  - `laravel::task` (`spawn`, `spawn_blocking`, `background`, `timeout`, `sleep`, `map`, `try_join!`) rather than Tokio directly, so tasks keep the application context.
+  - `laravel::now()` for the current time, `laravel::storage` for disk files, models and the query builder for SQL.
+  - Raw SQL only where the builder can't express the query (for example `uuid::text` comparisons), with a comment saying why.
+- Port faithfully. Keep PHP's quirks unless the user asks for a fix, and fix bugs on both sides together.
+- Check sibling files before adding new code and match the existing patterns. Keep a model's enums and helpers in the model's file.
+- Write expressive, direct, idiomatic Rust. Use comments sparingly, for a non-obvious why, often naming the PHP method a function ports.
+- No em or en dashes anywhere. Use American English, and call the product "M3U Editor".
+
+## Skills
+
+Load the relevant skill under `.agents/skills/` when working on these areas:
+
+- `writing-laravel-rust-apps`: locating version-matched framework docs, application structure, handlers, and Rust style.
+- `database-and-models`: models, typed queries and relationships.
+- `validation-and-input`: typed request bodies (`Valid<T>`), query structs (`Query<T>`) and custom rules.
+- `auth-and-authorization`: request authentication and permission checks.
+- `queues-and-workflows`: queued jobs, events, listeners and scheduled tasks.
+- `testing-laravel-rust-apps`: feature tests, fakes, and testing jobs directly.
+- `upgrading-laravel-rust`: upgrading `laravel-rust` and applying the bundled `docs/upgrade.md`.
+
+The skills come from the Laravel for Rust starter app (`laravel/rust`, branch `0.x`) and are kept as published so they can be refreshed from it. Its `inertia-frontend` skill is left out: the UI is the PHP app's Filament panel.
