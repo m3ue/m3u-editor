@@ -51,6 +51,10 @@ pub struct VodOptions {
     pub proxy_url_prefix: String,
     #[serde(default)]
     pub prefer_media_server_sources: bool,
+    /// Only these channels of the playlist (the sync actions on a selection, a group or one
+    /// channel), as `SyncVodStrmFiles`' `channel_ids`.
+    #[serde(default)]
+    pub channel_ids: Option<Vec<i64>>,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -193,26 +197,54 @@ async fn bulk_load(morph: &str, ids: &[i64], locations: &[String]) -> laravel::R
 
 /// `performGlobalCleanup()`'s locations: `distinct()->pluck('sync_location')` over the
 /// mappings whose channel or episode (`whereHasMorph('syncable')`) is in the playlist.
+/// With `only` (a column of `table` and the ids it may hold), just the mappings of the selected
+/// channels, or of the selected series' episodes (`whereIntegerInRaw()`, chunked here).
 async fn mapped_locations(
     morph: &str,
     table: &str,
     user_id: Option<i64>,
     playlist_id: i64,
+    only: Option<(&str, &[i64])>,
 ) -> laravel::Result<Vec<String>> {
-    let mut owned = db::table(table).filter(
-        col(format!("{table}.id")).eq(col("strm_file_mappings.syncable_id"))
-            & col("playlist_id").eq(playlist_id)
-            & col("is_aio_failover_clone").eq(false),
-    );
-    if let Some(user_id) = user_id {
-        owned = owned.filter(col("user_id").eq(user_id));
+    let owned = |ids: Option<&[i64]>| {
+        let mut owned = db::table(table).filter(
+            col(format!("{table}.id")).eq(col("strm_file_mappings.syncable_id"))
+                & col("playlist_id").eq(playlist_id)
+                & col("is_aio_failover_clone").eq(false),
+        );
+        if let Some(user_id) = user_id {
+            owned = owned.filter(col("user_id").eq(user_id));
+        }
+        if let (Some((column, _)), Some(ids)) = (only, ids) {
+            owned = owned.filter(col(format!("{table}.{column}")).is_in(ids.iter().copied()));
+        }
+        owned
+    };
+    let Some((_, ids)) = only else {
+        return StrmFileMapping::query()
+            .filter(StrmFileMapping::syncable_type.eq(morph) & db::exists(owned(None)))
+            .distinct()
+            .pluck(StrmFileMapping::sync_location)
+            .await;
+    };
+    let mut locations: Vec<String> = Vec::new();
+    for chunk in ids.chunks(ID_CHUNK) {
+        for location in StrmFileMapping::query()
+            .filter(StrmFileMapping::syncable_type.eq(morph) & db::exists(owned(Some(chunk))))
+            .distinct()
+            .pluck(StrmFileMapping::sync_location)
+            .await?
+        {
+            if !locations.contains(&location) {
+                locations.push(location);
+            }
+        }
     }
-    StrmFileMapping::query()
-        .filter(StrmFileMapping::syncable_type.eq(morph) & db::exists(owned))
-        .distinct()
-        .pluck(StrmFileMapping::sync_location)
-        .await
+    Ok(locations)
 }
+
+/// Ids per `IN (...)` list, under PostgreSQL's limit on bound parameters.
+const ID_CHUNK: usize = 10_000;
 
 fn key<'a>(value: &'a Value, name: &str) -> Option<&'a Value> {
     match value {
@@ -373,10 +405,24 @@ pub async fn sync_vod(options: &VodOptions, timezone: &TimeZone) -> laravel::Res
     if let Some(user_id) = options.user_id {
         query = query.filter(models::Channel::user_id.eq(user_id));
     }
-    let ids: Vec<i64> = query
-        .order_by(models::Channel::id.asc())
-        .pluck(models::Channel::id)
-        .await?;
+    let ids: Vec<i64> = match options.channel_ids.as_deref() {
+        None => query.order_by(models::Channel::id.asc()).pluck(models::Channel::id).await?,
+        Some(selected) => {
+            let mut ids = Vec::new();
+            for chunk in selected.chunks(ID_CHUNK) {
+                ids.extend(
+                    query
+                        .clone()
+                        .filter(models::Channel::id.is_in(chunk.iter().copied()))
+                        .pluck(models::Channel::id)
+                        .await?,
+                );
+            }
+            ids.sort_unstable();
+            ids.dedup();
+            ids
+        }
+    };
     counts.total = ids.len();
 
     for chunk in ids.chunks(25) {
@@ -384,7 +430,8 @@ pub async fn sync_vod(options: &VodOptions, timezone: &TimeZone) -> laravel::Res
     }
 
     // `performGlobalCleanup()`
-    let locations = mapped_locations(CHANNEL_MORPH, "channels", options.user_id, options.playlist_id).await?;
+    let only = options.channel_ids.as_deref().map(|ids| ("id", ids));
+    let locations = mapped_locations(CHANNEL_MORPH, "channels", options.user_id, options.playlist_id, only).await?;
     counts.sync_locations = locations.len();
     for location in &locations {
         counts.orphans_removed += cleanup_orphaned(CHANNEL_MORPH, location).await?;
@@ -1984,6 +2031,10 @@ pub struct SeriesOptions {
     pub proxy_url_prefix: Option<String>,
     #[serde(default)]
     pub prefer_media_server_sources: bool,
+    /// Only these series of the playlist (the sync actions on a selection, a category or one
+    /// series), as `SyncSeriesStrmFiles`' `series_ids`.
+    #[serde(default)]
+    pub series_ids: Option<Vec<i64>>,
 }
 
 /// A series that failed to sync, for the editor's error notification.
@@ -2034,15 +2085,29 @@ struct EpisodeRow {
 /// The sync over a playlist's enabled series, then the global cleanup.
 pub async fn sync_series(options: &SeriesOptions, timezone: &TimeZone) -> laravel::Result<SeriesCounts> {
     let mut counts = SeriesCounts::default();
-    let ids: Vec<i64> = models::Series::query()
-        .filter(
-            models::Series::enabled.eq(true)
-                & models::Series::user_id.eq(options.user_id)
-                & models::Series::playlist_id.eq(options.playlist_id),
-        )
-        .order_by(models::Series::id.asc())
-        .pluck(models::Series::id)
-        .await?;
+    let query = models::Series::query().filter(
+        models::Series::enabled.eq(true)
+            & models::Series::user_id.eq(options.user_id)
+            & models::Series::playlist_id.eq(options.playlist_id),
+    );
+    let ids: Vec<i64> = match options.series_ids.as_deref() {
+        None => query.order_by(models::Series::id.asc()).pluck(models::Series::id).await?,
+        Some(selected) => {
+            let mut ids = Vec::new();
+            for chunk in selected.chunks(ID_CHUNK) {
+                ids.extend(
+                    query
+                        .clone()
+                        .filter(models::Series::id.is_in(chunk.iter().copied()))
+                        .pluck(models::Series::id)
+                        .await?,
+                );
+            }
+            ids.sort_unstable();
+            ids.dedup();
+            ids
+        }
+    };
     counts.total = ids.len();
 
     let sync = SeriesSync { options, timezone };
@@ -2050,7 +2115,8 @@ pub async fn sync_series(options: &SeriesOptions, timezone: &TimeZone) -> larave
         sync.chunk(chunk, &mut counts.errors).await?;
     }
 
-    let locations = mapped_locations(EPISODE_MORPH, "episodes", Some(options.user_id), options.playlist_id).await?;
+    let only = options.series_ids.as_deref().map(|ids| ("series_id", ids));
+    let locations = mapped_locations(EPISODE_MORPH, "episodes", Some(options.user_id), options.playlist_id, only).await?;
     counts.sync_locations = locations.len();
     for location in &locations {
         counts.orphans_removed += cleanup_orphaned(EPISODE_MORPH, location).await?;

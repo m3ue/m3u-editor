@@ -19,6 +19,8 @@
  *   custom-sync      the same, and the playlist's Custom Playlist Sync rules
  *   merges           the "Parity Merge" playlists' channels, series and episodes (enabled), and
  *                    every channel, series and episode failover link
+ *   strm             the STRM file mappings and every file under the side's directory
+ *                    (PARITY_STRM_DIR/<database>, written as <root>), with its contents' hash
  *   copy-attributes  the "Parity Target" playlist's channels and groups, custom playlist links and tags
  *   network-schedule every network programme, and the networks' generation stamps
  *   dvr-retention    DVR recordings' state, and the files left in the side's DVR disk
@@ -117,6 +119,29 @@ if ($kind === 'import') {
     foreach (['channel_failovers' => ['channel_id', 'channel_failover_id'], 'series_failovers' => ['series_id', 'series_failover_id'], 'episode_failovers' => ['episode_id', 'episode_failover_id']] as $table => [$master, $failover]) {
         foreach (DB::table($table)->orderBy($master)->orderBy('sort')->orderBy($failover)->get([$master, $failover, 'sort', 'user_id']) as $row) {
             echo $table, "\t", $json($row), "\n";
+        }
+    }
+} elseif ($kind === 'strm') {
+    $root = getenv('PARITY_STRM_DIR').'/'.DB::connection()->getDatabaseName();
+    $relative = fn (?string $value): ?string => $value === null ? null : str_replace($root, '<root>', $value);
+    foreach (DB::table('strm_file_mappings')->orderBy('syncable_type')->orderBy('syncable_id')->orderBy('sync_location')->get() as $row) {
+        echo "mapping\t", $json([
+            'syncable' => class_basename($row->syncable_type).':'.$row->syncable_id,
+            'sync_location' => $relative($row->sync_location),
+            'current_path' => $relative($row->current_path),
+            'current_url' => $row->current_url,
+            'path_options' => $relative($row->path_options),
+            'nfo_hash' => $row->nfo_hash,
+        ]), "\n";
+    }
+    if (is_dir($root)) {
+        $files = [];
+        foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::SELF_FIRST) as $path => $info) {
+            $files[] = $relative($path).($info->isDir() ? "\tdir" : "\t".md5(str_replace($root, '<root>', (string) file_get_contents($path))));
+        }
+        sort($files);
+        foreach ($files as $file) {
+            echo "file\t{$file}\n";
         }
     }
 } elseif ($kind === 'find-replace') {

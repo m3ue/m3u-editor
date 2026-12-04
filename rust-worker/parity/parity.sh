@@ -3,7 +3,7 @@
 # database, against the api-tester's parity provider, and compare the rows they leave.
 #
 # Usage: rust-worker/parity/parity.sh <suite>...   (suites: xtream m3u complete vod-metadata
-#        series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges, or all). See README.md for the settings.
+#        series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm, or all). See README.md for the settings.
 set -uo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -534,8 +534,27 @@ suite_merges() {
     done
 }
 
+# VOD and series STRM file syncs, case after case on one database and one directory per side
+suite_strm() {
+    echo "### strm: SyncVodStrmFiles and SyncSeriesStrmFiles (playlist, selection, single item)"
+    PARITY_STRM_DIR=$(mktemp -d "$OUT/strm.XXXXXX")
+    export PARITY_STRM_DIR
+    imported_db
+    copy_db "${PREFIX}_imported" "${PREFIX}_php"
+    php_setup strm strm.php setup "$XTREAM" | grep -v "\] local\."
+    copy_db "${PREFIX}_php" "${PREFIX}_rust"
+    local case command
+    for case in $(php_on "${PREFIX}_php" strm.php cases | tail -1); do
+        echo "== $case"
+        php_side strm.php php "$XTREAM" "$case" | grep -v "\] local\."
+        command=$(php_on "${PREFIX}_rust" strm.php options "$XTREAM" "$case" "$OUT/strm.json" | grep -v "\] local\." | tail -1)
+        worker "${PREFIX}_rust" "$command" "$OUT/strm.json" | cut -c1-200
+        compare strm "$XTREAM" "strm-$case"
+    done
+}
+
 [ $# -gt 0 ] || set -- all
-[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges
+[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm
 [ -x "$WORKER" ] || { echo "worker not built: $WORKER (cargo build --release, or set WORKER)"; exit 1; }
 
 FAILED=0
