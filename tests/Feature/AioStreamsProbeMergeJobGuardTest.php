@@ -1,9 +1,6 @@
 <?php
 
 use App\Jobs\MergeChannels;
-use App\Jobs\ProbeChannelStreams;
-use App\Jobs\ProbeChannelStreamsChunk;
-use App\Jobs\ProbeChannelStreamsComplete;
 use App\Models\Channel;
 use App\Models\ChannelFailover;
 use App\Models\Episode;
@@ -12,7 +9,6 @@ use App\Models\MediaServerIntegration;
 use App\Models\Playlist;
 use App\Models\Series;
 use App\Models\User;
-use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Notification;
 
 /**
@@ -112,49 +108,6 @@ it('excludes AIOStreams-added channels and episodes from ProbeStreamsChunk even 
 
     expect($channelIds)->toHaveCount(1)->and($channelIds->first())->toBe($normalChannel->id)
         ->and($episodeIds)->toHaveCount(1)->and($episodeIds->first())->toBe($normalEpisode->id);
-});
-
-it('does not chain an AIOStreams-added channel into a probe batch when explicit channelIds are passed to ProbeChannelStreams', function () {
-    Bus::fake();
-
-    $aioChannel = Channel::factory()->create([
-        'user_id' => $this->user->id,
-        'playlist_id' => $this->playlist->id,
-        'group_id' => $this->group->id,
-        'aio_integration_id' => $this->integration->id,
-        'probe_enabled' => true,
-    ]);
-    $normalChannel = Channel::factory()->create([
-        'user_id' => $this->user->id,
-        'playlist_id' => $this->playlist->id,
-        'group_id' => $this->group->id,
-        'probe_enabled' => true,
-    ]);
-
-    (new ProbeChannelStreams(channelIds: [$aioChannel->id, $normalChannel->id]))->handle();
-
-    Bus::assertChained([
-        fn (ProbeChannelStreamsChunk $job) => $job->channelIds === [$normalChannel->id],
-        ProbeChannelStreamsComplete::class,
-    ]);
-});
-
-it('probes an explicitly-selected channel via ProbeChannelStreams even when probe_enabled is false', function () {
-    Bus::fake();
-
-    $disabledButSelected = Channel::factory()->create([
-        'user_id' => $this->user->id,
-        'playlist_id' => $this->playlist->id,
-        'group_id' => $this->group->id,
-        'probe_enabled' => false,
-    ]);
-
-    (new ProbeChannelStreams(channelIds: [$disabledButSelected->id]))->handle();
-
-    Bus::assertChained([
-        fn (ProbeChannelStreamsChunk $job) => $job->channelIds === [$disabledButSelected->id],
-        ProbeChannelStreamsComplete::class,
-    ]);
 });
 
 it('does not let an AIOStreams-added channel be merged even if can_merge is somehow true', function () {

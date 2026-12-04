@@ -8,7 +8,6 @@ use App\Jobs\FetchTmdbIds;
 use App\Jobs\MergeChannels;
 use App\Jobs\MergeEpisodes;
 use App\Jobs\ProbeChannelStreams;
-use App\Jobs\ProbeStreams;
 use App\Jobs\ProcessM3uImport;
 use App\Jobs\ProcessM3uImportSeries;
 use App\Jobs\ProcessVodChannels;
@@ -21,6 +20,7 @@ use App\Models\Series;
 use App\Models\SeriesFailover;
 use App\Models\SyncRun;
 use App\Models\User;
+use App\Services\RustWorker;
 use App\Services\SyncPipelineService;
 use App\Settings\GeneralSettings;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -598,10 +598,9 @@ it('dispatchLiveProbe dispatches ProbeChannelStreams with syncRunId', function (
 
     $this->service->startRun($run);
 
-    Bus::assertDispatched(
-        ProbeChannelStreams::class,
-        fn ($job) => $job->syncRunId === $run->id && $job->playlistId === $playlist->id,
-    );
+    expect(pipelineProbeHandOff('playlist.probe-live-streams'))
+        ->context->sync_run_id->toBe($run->id)
+        ->options->playlist_id->toBe($playlist->id);
 });
 
 it('dispatchLiveProbe short-circuits to completePhase if auto_probe_streams was toggled off', function () {
@@ -952,13 +951,11 @@ it('dispatchLiveProbe forwards playlist probe scope settings', function () {
 
     $this->service->startRun($run);
 
-    Bus::assertDispatched(
-        ProbeChannelStreams::class,
-        fn ($job) => $job->syncRunId === $run->id
-            && $job->playlistId === $playlist->id
-            && $job->onlyUnprobed === false
-            && $job->includeDisabled === true,
-    );
+    expect(pipelineProbeHandOff('playlist.probe-live-streams'))
+        ->context->sync_run_id->toBe($run->id)
+        ->options->playlist_id->toBe($playlist->id)
+        ->options->only_unprobed->toBeFalse()
+        ->options->include_disabled->toBeTrue();
 });
 
 it('dispatchProbe forwards playlist vod and series probe scope settings', function () {
@@ -982,14 +979,12 @@ it('dispatchProbe forwards playlist vod and series probe scope settings', functi
 
     $this->service->startRun($vodRun);
 
-    Bus::assertDispatched(
-        ProbeStreams::class,
-        fn ($job) => $job->syncRunId === $vodRun->id
-            && $job->playlistId === $playlist->id
-            && $job->onlyUnprobed === false
-            && $job->includeDisabled === true
-            && $job->isSeriesProbe === false,
-    );
+    expect(pipelineProbeHandOff('playlist.probe-vod-streams'))
+        ->context->sync_run_id->toBe($vodRun->id)
+        ->options->playlist_id->toBe($playlist->id)
+        ->options->only_unprobed->toBeFalse()
+        ->options->include_disabled->toBeTrue()
+        ->options->is_series_probe->toBeFalse();
 
     Bus::fake();
     $seriesRun = SyncRun::create([
@@ -1005,14 +1000,12 @@ it('dispatchProbe forwards playlist vod and series probe scope settings', functi
 
     $this->service->startRun($seriesRun);
 
-    Bus::assertDispatched(
-        ProbeStreams::class,
-        fn ($job) => $job->syncRunId === $seriesRun->id
-            && $job->playlistId === $playlist->id
-            && $job->onlyUnprobed === false
-            && $job->includeDisabled === true
-            && $job->isSeriesProbe === true,
-    );
+    expect(pipelineProbeHandOff('playlist.probe-vod-streams'))
+        ->context->sync_run_id->toBe($seriesRun->id)
+        ->options->playlist_id->toBe($playlist->id)
+        ->options->only_unprobed->toBeFalse()
+        ->options->include_disabled->toBeTrue()
+        ->options->is_series_probe->toBeTrue();
 });
 
 // ── Probe phases cover each content type on their own ──────────────────────
@@ -1188,3 +1181,15 @@ it('backfills VOD auto-merge for playlists that auto-merge with the TMDB ID key'
         ->and($autoMergeOff->refresh()->auto_merge_config)->not->toHaveKey('merge_vod')
         ->and($alreadyChosen->refresh()->auto_merge_config['merge_vod'])->toBeFalse();
 });
+
+/**
+ * The last probe the pipeline handed the Rust worker as $job.
+ *
+ * @return array{options: array<string, mixed>, context: array<string, mixed>}|null
+ */
+function pipelineProbeHandOff(string $job): ?array
+{
+    $pushed = array_filter(app(RustWorker::class)->pushed, fn (array $entry): bool => $entry['job'] === $job);
+
+    return $pushed === [] ? null : end($pushed)['data'];
+}

@@ -8,13 +8,10 @@ use App\Models\Playlist;
 use App\Models\User;
 use App\Services\RustWorker;
 use App\Services\SyncPipelineService;
-use Carbon\Carbon;
 use Filament\Notifications\Notification;
-use Illuminate\Bus\Batch;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Foundation\Queue\Queueable;
-use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
@@ -52,93 +49,20 @@ class ProbeChannelStreams implements ShouldQueue
      */
     public function handle(): void
     {
-        $start = now();
-
-        // notAioManaged() only, not eligibleForProbe(): explicit channelIds come from a manual
-        // "probe these specific channels" bulk action that intentionally bypasses probe_enabled
-        // (the per-channel toggle only gates automatic/playlist-driven probing below). AIOStreams
-        // content must never be probed regardless of which path dispatched this job.
-        $query = Channel::query()->notAioManaged();
-
-        if ($this->channelIds) {
-            $query->whereIn('id', $this->channelIds);
-        } elseif ($this->playlistId) {
-            $query->where('playlist_id', $this->playlistId)
-                ->where('is_vod', false)
-                ->where('probe_enabled', true);
-
-            if (! $this->includeDisabled) {
-                $query->where('enabled', true);
-            }
-
-            if ($this->onlyUnprobed) {
-                $query->whereNull('stream_stats_probed_at');
-            }
-        } else {
+        if (! $this->channelIds && ! $this->playlistId) {
             Log::warning('ProbeChannelStreams: No playlist or channel IDs provided.');
             $this->completeLiveProbePhaseIfTracked();
 
             return;
         }
 
-        // Queued outside the sync pipeline: the Rust worker probes, and its StreamProbeProgress
-        // notifies and runs ProbeChannelStreamsComplete. Like the chunk chain this job queues,
-        // the probe runs after handle() returns, so the rest of a chain isn't held back.
+        // The Rust worker picks and probes the channels (named ones bypass probe_enabled, never
+        // AIOStreams content); its StreamProbeProgress notifies and runs ProbeChannelStreamsComplete
         $rustWorker = app(RustWorker::class);
-        if ($rustWorker->canHandOff($this)) {
-            $rustWorker->probeLiveStreams($this->playlistId ? Playlist::find($this->playlistId) : null, $this, [
-                'sync_run_id' => $this->syncRunId,
-                'channel_ids' => $this->channelIds ?: null,
-            ]);
-
-            return;
-        }
-
-        $channelIds = $query->orderBy('id')->pluck('id')->toArray();
-        $total = count($channelIds);
-
-        if ($total === 0) {
-            Log::info("ProbeChannelStreams: No probe-eligible channels found for playlist {$this->playlistId}.");
-            $this->completeLiveProbePhaseIfTracked();
-
-            return;
-        }
-
-        $playlist = $this->playlistId ? Playlist::find($this->playlistId) : null;
-        $probeTimeout = $playlist?->probe_timeout ?? 15;
-        $useBatching = (bool) ($playlist?->probe_use_batching ?? false);
-
-        Log::info("ProbeChannelStreams: Starting. playlist={$this->playlistId}, total={$total}, batching=".($useBatching ? 'yes' : 'no'));
-
-        // Notify user that probing has started.
-        $user = $playlist?->user;
-        if ($user) {
-            self::notifyStarted($user, $total);
-        }
-
-        $chunkJobs = collect(array_chunk($channelIds, 50))
-            ->map(fn (array $chunk) => new ProbeChannelStreamsChunk(
-                channelIds: $chunk,
-                probeTimeout: $probeTimeout,
-            ))
-            ->all();
-
-        try {
-            if ($useBatching) {
-                $this->dispatchAsBatch($chunkJobs, $this->playlistId, $this->channelIds, $total, $start, $playlist);
-            } else {
-                $this->dispatchAsChain($chunkJobs, $this->playlistId, $this->channelIds, $total, $start, $playlist);
-            }
-
-            Log::info('ProbeChannelStreams: Dispatch complete.');
-        } catch (Throwable $e) {
-            Log::error("ProbeChannelStreams: Dispatch failed — {$e->getMessage()}", [
-                'exception' => $e,
-                'playlist_id' => $this->playlistId,
-            ]);
-            $this->notifyFailed($playlist, $e->getMessage());
-            $this->completeLiveProbePhaseIfTracked();
-        }
+        $rustWorker->probeLiveStreams($this->playlistId ? Playlist::find($this->playlistId) : null, $this, [
+            'sync_run_id' => $this->syncRunId,
+            'channel_ids' => $this->channelIds ?: null,
+        ]);
     }
 
     /**
@@ -180,95 +104,6 @@ class ProbeChannelStreams implements ShouldQueue
         if ($this->syncRunId) {
             app(SyncPipelineService::class)->completePhase($this->syncRunId, SyncRunPhase::LiveProbe);
         }
-    }
-
-    /**
-     * Dispatch chunk jobs as a Bus::batch() so all chunks run in parallel.
-     * ProbeChannelStreamsComplete is dispatched via the batch's then() callback.
-     *
-     * @param  array<ProbeChannelStreamsChunk>  $chunkJobs
-     */
-    private function dispatchAsBatch(
-        array $chunkJobs,
-        ?int $playlistId,
-        ?array $channelIds,
-        int $total,
-        Carbon $start,
-        ?Playlist $playlist,
-    ): void {
-        // Capture only a scalar so the closure does not bind $this (the running
-        // job). $this carries an active RedisJob connection via InteractsWithQueue
-        // which makes PHP hang when SerializableClosure tries to serialize it.
-        $userId = $playlist?->user?->id;
-        $syncRunId = $this->syncRunId;
-
-        $batch = Bus::batch($chunkJobs)
-            ->name($playlist ? "Probe Channel Streams: {$playlist->name}" : 'Probe Channel Streams')
-            ->then(function () use ($playlistId, $channelIds, $total, $start, $syncRunId) {
-                dispatch(new ProbeChannelStreamsComplete(
-                    playlistId: $playlistId,
-                    channelIds: $channelIds,
-                    total: $total,
-                    start: $start,
-                    syncRunId: $syncRunId,
-                ));
-            })
-            ->catch(function (Batch $batch, Throwable $e) use ($userId) {
-                Log::error("ProbeChannelStreams batch failed: {$e->getMessage()}");
-                self::notifyUserOfFailure($userId, $e->getMessage());
-            })
-            ->onConnection('redis')
-            ->onQueue('import')
-            ->allowFailures()
-            ->dispatch();
-
-        Log::info("ProbeChannelStreams: Batch dispatched. id={$batch->id}, total={$batch->totalJobs}");
-    }
-
-    /**
-     * Dispatch chunk jobs as a Bus::chain() so chunks run one after another,
-     * with ProbeChannelStreamsComplete appended as the final step.
-     *
-     * @param  array<ProbeChannelStreamsChunk>  $chunkJobs
-     */
-    private function dispatchAsChain(
-        array $chunkJobs,
-        ?int $playlistId,
-        ?array $channelIds,
-        int $total,
-        Carbon $start,
-        ?Playlist $playlist,
-    ): void {
-        $userId = $playlist?->user?->id;
-
-        Bus::chain([
-            ...$chunkJobs,
-            new ProbeChannelStreamsComplete(
-                playlistId: $playlistId,
-                channelIds: $channelIds,
-                total: $total,
-                start: $start,
-                syncRunId: $this->syncRunId,
-            ),
-        ])
-            ->onConnection('redis')
-            ->onQueue('import')
-            ->catch(function (Throwable $e) use ($userId) {
-                Log::error("ProbeChannelStreams chain failed: {$e->getMessage()}");
-                self::notifyUserOfFailure($userId, $e->getMessage());
-            })
-            ->dispatch();
-
-        Log::info('ProbeChannelStreams: Chain dispatched.');
-    }
-
-    /**
-     * Notify the playlist owner of a probing failure.
-     */
-    private function notifyFailed(?Playlist $playlist, string $message): void
-    {
-        Log::error("ProbeChannelStreams failed: {$message}");
-        self::notifyUserOfFailure($playlist?->user?->id, $message);
     }
 
     /**

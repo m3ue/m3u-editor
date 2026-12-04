@@ -367,14 +367,7 @@ class SyncPipelineService
             isSeriesProbe: $isSeriesProbe,
         );
 
-        $rustWorker = app(RustWorker::class);
-        if ($rustWorker->isEnabled()) {
-            $rustWorker->probeVodStreams($playlist, $probe, ['sync_run_id' => $run->id]);
-
-            return;
-        }
-
-        dispatch($probe);
+        app(RustWorker::class)->probeVodStreams($playlist, $probe, ['sync_run_id' => $run->id]);
     }
 
     private function dispatchSeriesMetadata(SyncRun $run, Playlist $playlist): void
@@ -552,14 +545,7 @@ class SyncPipelineService
             syncRunId: $run->id,
         );
 
-        $rustWorker = app(RustWorker::class);
-        if ($rustWorker->isEnabled()) {
-            $rustWorker->probeLiveStreams($playlist, $probe, ['sync_run_id' => $run->id]);
-
-            return;
-        }
-
-        dispatch($probe);
+        app(RustWorker::class)->probeLiveStreams($playlist, $probe, ['sync_run_id' => $run->id]);
     }
 
     private function dispatchCustomPlaylistSync(SyncRun $run, Playlist $playlist): void

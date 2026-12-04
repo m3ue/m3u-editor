@@ -96,12 +96,6 @@ it('hands the Series Probe phase to the Rust worker with its sampling scope', fu
     Bus::assertNotDispatched(ProbeStreams::class);
 });
 
-it('keeps the PHP probe jobs when the worker is disabled', function () {
-    app(SyncPipelineService::class)->dispatchPhase($this->run, SyncRunPhase::VodProbe);
-
-    Bus::assertDispatched(ProbeStreams::class);
-});
-
 it('notifies that probing started', function () {
     ($this->progress)('vod', 'started', ['total' => 12]);
 
