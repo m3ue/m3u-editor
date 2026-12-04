@@ -135,8 +135,17 @@ fn category_tag_type(playlist: &Playlist) -> Option<String> {
     }
 }
 
-/// One page of enabled series after the cursor (`None` for the first page).
-async fn page(playlist: &Playlist, cursor: Option<&(Option<String>, i64)>) -> laravel::Result<Vec<OutputSeries>> {
+/// Which pass of `seriesKeysetLazy()` a page belongs to, and where the last page ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Cursor {
+    /// Series with a sort, by (sort, id), after this one (`None` for the first page).
+    Sorted(Option<(String, i64)>),
+    /// Then the series without one, by id.
+    Unsorted(Option<i64>),
+}
+
+/// One page of enabled series after the cursor.
+async fn page(playlist: &Playlist, cursor: &Cursor) -> laravel::Result<Vec<OutputSeries>> {
     let mut sql = Sql::default();
     let alias = playlist.alias.as_ref();
     let merged = match playlist.kind {
@@ -183,9 +192,10 @@ async fn page(playlist: &Playlist, cursor: Option<&(Option<String>, i64)>) -> la
         alias.series_filters(&mut sql).await?;
     }
     sql.push(" and \"series\".\"enabled\" = ").bool(true);
-    if let Some((sort, id)) = cursor {
-        match sort {
-            Some(sort) => {
+    match cursor {
+        Cursor::Sorted(after) => {
+            sql.push(" and \"series\".\"sort\" is not null");
+            if let Some((sort, id)) = after {
                 sql.push(" and (\"series\".\"sort\" > ")
                     .text(sort.clone())
                     .push("::numeric or (\"series\".\"sort\" = ")
@@ -194,14 +204,17 @@ async fn page(playlist: &Playlist, cursor: Option<&(Option<String>, i64)>) -> la
                     .int(*id)
                     .push(")))");
             }
-            // Laravel throws building a cursor from a null sort, ending the output there
-            None => return Ok(Vec::new()),
+            sql.push(" order by \"series\".\"sort\" asc, \"series\".\"id\" asc");
+        }
+        Cursor::Unsorted(after) => {
+            sql.push(" and \"series\".\"sort\" is null");
+            if let Some(id) = after {
+                sql.push(" and (\"series\".\"id\" > ").int(*id).push(")");
+            }
+            sql.push(" order by \"series\".\"id\" asc");
         }
     }
-    sql.push(&format!(
-        " order by \"series\".\"sort\" asc, \"series\".\"id\" asc limit {}",
-        PAGE + 1
-    ));
+    sql.push(&format!(" limit {}", PAGE + 1));
 
     let mut found: Vec<OutputSeries> = rows(sql, OutputSeries::from_row).await?.try_collect().await?;
     found.truncate(PAGE + 1);
@@ -349,38 +362,39 @@ async fn load(playlist: &Playlist, page: Vec<OutputSeries>) -> laravel::Result<V
 }
 
 /// Every page in turn: each call gives the next page's series with their relations, until
-/// none are left.
+/// none are left. The series with a sort come first, then those without one.
 pub struct Pages<'a> {
     playlist: &'a Playlist,
-    cursor: Option<(Option<String>, i64)>,
-    done: bool,
+    cursor: Option<Cursor>,
 }
 
 impl<'a> Pages<'a> {
     pub fn new(playlist: &'a Playlist) -> Self {
         Self {
             playlist,
-            cursor: None,
-            done: false,
+            cursor: Some(Cursor::Sorted(None)),
         }
     }
 
     pub async fn next(&mut self) -> laravel::Result<Option<Vec<SeriesEntry>>> {
-        if self.done {
-            return Ok(None);
-        }
-        let mut found = page(self.playlist, self.cursor.as_ref()).await?;
-        if found.len() > PAGE {
+        loop {
+            let Some(cursor) = self.cursor.take() else {
+                return Ok(None);
+            };
+            let mut found = page(self.playlist, &cursor).await?;
+            let more = found.len() > PAGE;
             found.truncate(PAGE);
-            let last = found.last().map(|series| (series.sort.clone(), series.id));
-            self.cursor = last;
-        } else {
-            self.done = true;
+            self.cursor = match (cursor, found.last()) {
+                (Cursor::Sorted(_), Some(last)) if more => {
+                    Some(Cursor::Sorted(Some((last.sort.clone().unwrap_or_default(), last.id))))
+                }
+                (Cursor::Sorted(_), _) => Some(Cursor::Unsorted(None)),
+                (Cursor::Unsorted(_), Some(last)) if more => Some(Cursor::Unsorted(Some(last.id))),
+                (Cursor::Unsorted(_), _) => None,
+            };
+            if !found.is_empty() {
+                return Ok(Some(load(self.playlist, found).await?));
+            }
         }
-        if found.is_empty() {
-            self.done = true;
-            return Ok(None);
-        }
-        Ok(Some(load(self.playlist, found).await?))
     }
 }

@@ -979,26 +979,36 @@ class PlaylistGenerateController extends Controller
     }
 
     /**
-     * Streams series using Laravel's cursor pagination ordered by (sort, id).
-     * cursorPaginate() builds the compound WHERE clause and handles NULL sort values automatically.
+     * Streams series ordered by (sort, id), sorted series first, using Laravel's cursor pagination.
+     *
+     * A keyset cursor can't page past a NULL sort (`sort > null` matches nothing, and building a
+     * cursor from one throws), so the series without a sort follow in a second pass, by id.
      */
     public static function seriesKeysetLazy($query, int $chunkSize = 500): LazyCollection
     {
         return LazyCollection::make(function () use ($query, $chunkSize): \Generator {
-            $cursor = null;
-
-            do {
-                $page = (clone $query)
+            $passes = [
+                fn ($pass) => $pass->whereNotNull('series.sort')
                     ->orderBy('series.sort', 'asc')
-                    ->orderBy('series.id', 'asc')
-                    ->cursorPaginate($chunkSize, ['*'], 'cursor', $cursor);
+                    ->orderBy('series.id', 'asc'),
+                fn ($pass) => $pass->whereNull('series.sort')
+                    ->orderBy('series.id', 'asc'),
+            ];
 
-                foreach ($page->items() as $item) {
-                    yield $item;
-                }
+            foreach ($passes as $ordered) {
+                $cursor = null;
 
-                $cursor = $page->nextCursor();
-            } while ($cursor !== null);
+                do {
+                    $page = $ordered(clone $query)
+                        ->cursorPaginate($chunkSize, ['*'], 'cursor', $cursor);
+
+                    foreach ($page->items() as $item) {
+                        yield $item;
+                    }
+
+                    $cursor = $page->nextCursor();
+                } while ($cursor !== null);
+            }
         });
     }
 }
