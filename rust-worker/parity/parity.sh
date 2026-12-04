@@ -3,7 +3,7 @@
 # database, against the api-tester's parity provider, and compare the rows they leave.
 #
 # Usage: rust-worker/parity/parity.sh <suite>...   (suites: xtream m3u complete vod-metadata
-#        series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm tmdb dynamic-groups media-match epg-import epg-cache, or all). See README.md for the settings.
+#        series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm tmdb dynamic-groups media-match epg-import epg-cache import-options, or all). See README.md for the settings.
 set -uo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -172,10 +172,12 @@ suite_m3u() {
 
 # The completion after a changed sync: removals, the invalidation thresholds and the sync log
 suite_complete() {
-    echo "### complete: removals, invalidation and the sync log after a changed sync"
+    echo "### complete: removals, invalidation and the sync log after a changed sync (and a live-only one, and an empty one)"
     imported_db
     local variant
-    for variant in completed canceled; do
+    # partial: an import of live channels only. empty: a provider blip that lists no live or VOD
+    # streams, whose import must keep the streams already there
+    for variant in completed canceled partial empty; do
         echo "== $variant"
         local group_threshold=100000
         [ "$variant" = canceled ] && group_threshold=1
@@ -186,7 +188,9 @@ suite_complete() {
             cp "$GOLDEN/complete-$variant.ser" "$OUT/complete.ser"
         else
             copy_db "${PREFIX}_imported" "${PREFIX}_php"
-            php_on "${PREFIX}_php" scenario.php changed
+            php_on "${PREFIX}_php" scenario.php "$([ "$variant" = empty ] && echo empty || echo changed)"
+            [ "$variant" = partial ] && php_on "${PREFIX}_php" scenario.php changed \
+                "update playlists set xtream_config = jsonb_set(xtream_config, '{import_options}', '[\"live\"]') where id = $XTREAM"
             php_on "${PREFIX}_php" import.php "$XTREAM" "--stop-before-complete=$OUT/complete.ser" | tail -1
             copy_db "${PREFIX}_php" "${PREFIX}_rust"
             if [ "$MODE" = record ]; then
@@ -683,8 +687,33 @@ suite_epg_cache() {
     done
 }
 
+# The Xtream and M3U imports under the playlist settings they read, case after case on one database
+suite_import_options() {
+    echo "### import-options: the Xtream and M3U imports under their playlist settings"
+    copy_db "${PREFIX}_base" "${PREFIX}_php"; copy_db "${PREFIX}_base" "${PREFIX}_rust"
+    local case scenario
+    for case in $(php_on "${PREFIX}_php" import_options.php cases | tail -1); do
+        scenario=$(php_on "${PREFIX}_php" import_options.php scenario "$case" | tail -1)
+        echo "== $case ($scenario)"
+        on_both scenario.php "$scenario"
+        on_both import_options.php prepare "$case" > /dev/null
+        php_side import.php "$XTREAM" --stop-before-complete | tail -1
+        php_on "${PREFIX}_rust" start.php "$XTREAM"
+        php_on "${PREFIX}_rust" options.php xtream "$XTREAM" "$OUT/xtream.json"
+        worker_log "${PREFIX}_rust" playlist:import-xtream --series "$OUT/xtream.json" > "$OUT/xtream-out.txt"
+        tail -1 "$OUT/xtream-out.txt" | cut -c1-200
+        php_on "${PREFIX}_rust" deferred.php "$XTREAM" "$OUT/xtream-out.txt"
+        compare import "$XTREAM" "import-options-$case-xtream"
+        php_side import.php "$M3U" --stop-before-series | tail -1
+        php_on "${PREFIX}_rust" start.php "$M3U"
+        php_on "${PREFIX}_rust" options.php m3u "$M3U" "$OUT/m3u.json"
+        worker "${PREFIX}_rust" playlist:import-m3u "$OUT/m3u.json" | cut -c1-200
+        compare import "$M3U" "import-options-$case-m3u"
+    done
+}
+
 [ $# -gt 0 ] || set -- all
-[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm tmdb dynamic-groups media-match epg-import epg-cache
+[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm tmdb dynamic-groups media-match epg-import epg-cache import-options
 [ -x "$WORKER" ] || { echo "worker not built: $WORKER (cargo build --release, or set WORKER)"; exit 1; }
 
 FAILED=0
