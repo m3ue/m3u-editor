@@ -3,7 +3,7 @@
 # database, against the api-tester's parity provider, and compare the rows they leave.
 #
 # Usage: rust-worker/parity/parity.sh <suite>...   (suites: xtream m3u complete vod-metadata
-#        series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm tmdb dynamic-groups media-match epg-import, or all). See README.md for the settings.
+#        series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm tmdb dynamic-groups media-match epg-import epg-cache, or all). See README.md for the settings.
 set -uo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -660,8 +660,31 @@ suite_epg_import() {
     done
 }
 
+# GenerateEpgCache's cache build and the DVR rows read back from it, case after case on one EPG
+suite_epg_cache() {
+    echo "### epg-cache: GenerateEpgCache's cache build and DVR programmes (golden fixtures, XMLTV signals around a pinned day)"
+    PARITY_EPG_CACHE_DIR=$(mktemp -d "$OUT/epg-cache.XXXXXX")
+    export PARITY_EPG_CACHE_DIR
+    copy_db "${PREFIX}_base" "${PREFIX}_php"
+    php_setup epg-cache epg_cache.php setup | grep -v "\] local\."
+    copy_db "${PREFIX}_php" "${PREFIX}_rust"
+    local case epg php_root rust_root now
+    epg=$(pg psql -d "${PREFIX}_rust" -Atc "select id from epgs where name = 'Parity Cache EPG'")
+    now=$(php_on "${PREFIX}_rust" epg_cache.php now | tail -1)
+    for case in $(php_on "${PREFIX}_php" epg_cache.php cases | tail -1); do
+        echo "== $case"
+        php_root=$PARITY_EPG_CACHE_DIR/${PREFIX}_php/$case rust_root=$PARITY_EPG_CACHE_DIR/${PREFIX}_rust/$case
+        mkdir -p "$php_root" "$rust_root"
+        php_on "${PREFIX}_rust" epg_cache.php write "$case" "$OUT/epg-cache-$case.xml"
+        php_side epg_cache.php php "$OUT/epg-cache-$case.xml" "$php_root" | grep -v "\] local\."
+        worker "${PREFIX}_rust" epg:cache "$OUT/epg-cache-$case.xml" "$rust_root" --timezone "$APP_TZ" | cut -c1-200
+        worker "${PREFIX}_rust" epg:populate-dvr "$epg" "$rust_root/programmes.sqlite" --timezone "$APP_TZ" --now "$now" | cut -c1-200
+        PARITY_EPG_CASE=$case compare epg-cache 0 "epg-cache-$case"
+    done
+}
+
 [ $# -gt 0 ] || set -- all
-[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm tmdb dynamic-groups media-match epg-import
+[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm tmdb dynamic-groups media-match epg-import epg-cache
 [ -x "$WORKER" ] || { echo "worker not built: $WORKER (cargo build --release, or set WORKER)"; exit 1; }
 
 FAILED=0

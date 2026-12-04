@@ -34,6 +34,9 @@
  *   probes           the playlist's channels' and episodes' stream stats (keys sorted), when
  *                    they were probed (never, in this run, earlier) and what an episode's stats
  *                    were inferred from
+ *   epg-cache        the channels.json and every programmes.sqlite row under the side's cache root
+ *                    (PARITY_EPG_CACHE_DIR/<database>/<PARITY_EPG_CASE>), and the "Parity Cache EPG"'s DVR
+ *                    epg_programmes rows; the playlist id is ignored
  *   epg-import       the "Parity EPG"'s channels and its status, counts and error (a malformed
  *                    file's parser detail masked); the playlist id is ignored
  */
@@ -46,6 +49,33 @@ require __DIR__.'/bootstrap.php';
 $id = (int) $playlistId;
 $hash = fn ($value) => $value === null ? 'NULL' : md5((string) $value);
 $json = fn ($value) => json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+
+if ($kind === 'epg-cache') {
+    $root = getenv('PARITY_EPG_CACHE_DIR').'/'.DB::connection()->getDatabaseName().'/'.getenv('PARITY_EPG_CASE');
+    $files = [];
+    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS)) as $file) {
+        $files[$file->getFilename()] = $file->getPathname();
+    }
+    $channels = (string) @file_get_contents($files['channels.json'] ?? '/nonexistent');
+    echo "channels.json\t", md5($channels), "\n";
+    foreach (json_decode($channels, true) ?? [] as $key => $channel) {
+        echo "channel\t", $json([$key, $channel]), "\n";
+    }
+    if (isset($files['programmes.sqlite'])) {
+        $store = new PDO('sqlite:'.$files['programmes.sqlite']);
+        foreach ($store->query("select name from sqlite_master where type = 'table' order by name")->fetchAll(PDO::FETCH_COLUMN) as $table) {
+            foreach ($store->query("select * from \"{$table}\" order by rowid", PDO::FETCH_ASSOC) as $row) {
+                echo $table, "\t", $json($row), "\n";
+            }
+        }
+    }
+    $epg = DB::table('epgs')->where('name', 'Parity Cache EPG')->value('id');
+    foreach (DB::table('epg_programmes')->where('epg_id', $epg)->orderBy('id')->cursor() as $row) {
+        echo "epg_programmes\t", $json(array_diff_key((array) $row, array_flip(['created_at', 'updated_at']))), "\n";
+    }
+
+    return;
+}
 
 if ($kind === 'epg-import') {
     $epg = DB::table('epgs')->where('name', 'Parity EPG')->first();

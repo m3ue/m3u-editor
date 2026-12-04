@@ -4,8 +4,10 @@ use std::time::Instant;
 
 use laravel::console::{Console, command};
 use laravel::task;
+use laravel::time::Timestamp;
 
 use crate::epg::{self, cache::BuildOptions};
+use crate::jobs::PopulateDvrProgrammes;
 use crate::support::app_time;
 
 /// Build an EPG cache from an XMLTV file into a directory, without the queue, locks or
@@ -43,6 +45,47 @@ pub async fn cache(
         stats.duplicates_removed,
         stats.date_count,
         started.elapsed(),
+    ));
+
+    Ok(())
+}
+
+/// Rebuild an EPG's DVR `epg_programmes` rows from a cache's `programmes.sqlite` now, without
+/// the queue or the editor's callback (for local testing and parity runs).
+#[command("epg:populate-dvr")]
+pub async fn populate_dvr(
+    /// The EPG whose rows are rebuilt.
+    epg_id: i64,
+    /// The cache's `programmes.sqlite`.
+    store: PathBuf,
+    /// The editor's app timezone (defaults to APP_TIMEZONE / TZ, then UTC).
+    #[arg(long)]
+    timezone: Option<String>,
+    /// The time the DVR window is around (RFC 3339; defaults to now).
+    #[arg(long)]
+    now: Option<String>,
+    console: &mut Console,
+) -> laravel::Result<()> {
+    let started = Instant::now();
+    let timezone = app_time::timezone(timezone.as_deref());
+    let now = match now {
+        Some(now) => now
+            .parse::<Timestamp>()
+            .map_err(|error| laravel::Error::msg(error.to_string()))?,
+        None => Timestamp::now(),
+    };
+    let job = PopulateDvrProgrammes {
+        epg_id,
+        store,
+        timezone: timezone.iana_name().unwrap_or("UTC").to_string(),
+        estimated_total: 0,
+        context: serde_json::Value::Null,
+    };
+    let (inserted, skipped) = job.populate(now, &timezone).await?;
+
+    console.success(format!(
+        "Populated {inserted} DVR programmes ({skipped} skipped) in {:.2?}.",
+        started.elapsed()
     ));
 
     Ok(())

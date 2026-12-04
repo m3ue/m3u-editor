@@ -45,7 +45,7 @@ struct Batch {
 impl PopulateDvrProgrammes {
     async fn handle(self) -> laravel::Result<()> {
         let timezone = app_time::timezone(Some(&self.timezone));
-        let (inserted, skipped) = self.populate(&timezone).await?;
+        let (inserted, skipped) = self.populate(Timestamp::now(), &timezone).await?;
 
         tracing::info!(
             epg_id = self.epg_id,
@@ -74,7 +74,8 @@ impl PopulateDvrProgrammes {
 }
 
 impl PopulateDvrProgrammes {
-    async fn populate(&self, timezone: &TimeZone) -> laravel::Result<(i64, i64)> {
+    /// Rebuilds the EPG's rows in the DVR window around `now` from the store: (inserted, skipped).
+    pub async fn populate(&self, now: Timestamp, timezone: &TimeZone) -> laravel::Result<(i64, i64)> {
         // A clean refresh: this EPG's rows are rebuilt from the store
         let started = std::time::Instant::now();
         let deleted = EpgProgramme::query()
@@ -88,7 +89,7 @@ impl PopulateDvrProgrammes {
             started.elapsed()
         );
 
-        let (from, to) = programmes::window(Timestamp::now(), timezone);
+        let (from, to) = programmes::window(now, timezone);
         let (sender, mut receiver) = mpsc::channel::<Batch>(4);
         let reader = {
             let (store, timezone) = (self.store.clone(), timezone.clone());
