@@ -342,6 +342,13 @@ pub struct VodOptions {
     pub batch_concurrency: usize,
     #[serde(default)]
     pub throttle: Throttle,
+    /// Named VOD channels to probe instead of the playlist's (the VOD probe actions): they skip
+    /// the probe opt-out and the retry window, never AIOStreams content.
+    #[serde(default)]
+    pub channel_ids: Option<Vec<i64>>,
+    /// Named episodes to probe instead of the playlist's (the episode probe actions).
+    #[serde(default)]
+    pub episode_ids: Option<Vec<i64>>,
 }
 
 fn default_retry_days() -> i64 {
@@ -422,7 +429,31 @@ pub async fn plan_vod(options: &VodOptions, timezone: &TimeZone) -> laravel::Res
     let mut siblings: HashMap<i64, Vec<i64>> = HashMap::new();
     let retry_before = retry_before(options, timezone);
 
-    if options.is_series_probe {
+    if options.channel_ids.is_some() || options.episode_ids.is_some() {
+        // `ProbeStreamsChunk` for named items: every one of them, in id order
+        if let Some(ids) = options.channel_ids.as_ref().filter(|ids| !ids.is_empty()) {
+            channel_ids = Channel::query()
+                .filter(
+                    Channel::id.is_in(ids.iter().copied())
+                        & Channel::aio_integration_id.is_null()
+                        & Channel::is_aio_failover_clone.eq(false),
+                )
+                .order_by(Channel::id)
+                .pluck(Channel::id)
+                .await?;
+        }
+        if let Some(ids) = options.episode_ids.as_ref().filter(|ids| !ids.is_empty()) {
+            episode_ids = Episode::query()
+                .filter(
+                    Episode::id.is_in(ids.iter().copied())
+                        & Episode::aio_item_id.is_null()
+                        & Episode::is_aio_failover_clone.eq(false),
+                )
+                .order_by(Episode::id)
+                .pluck(Episode::id)
+                .await?;
+        }
+    } else if options.is_series_probe {
         let group_column = options
             .series_group_column
             .as_deref()

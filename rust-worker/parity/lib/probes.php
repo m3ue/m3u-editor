@@ -46,12 +46,17 @@ $cases = [
     'vod-incremental' => ['vod', ['auto_probe_vod_streams_retry_failed_days' => 7], 'vod-dates'],
     'vod-reprobe' => ['vod', ['auto_probe_vod_streams_only_unprobed' => false], 'vod-failing'],
     'vod-breaker' => ['vod', ['auto_probe_vod_streams_failure_threshold' => 5], 'vod-breaker'],
+    // The VOD probe actions: named movies (opted out, disabled, measured and AIOStreams ones
+    // among them) probed whatever their state
+    'vod-named' => ['named', ['auto_probe_vod_streams_failure_threshold' => 0], null],
     // Series: one episode per series (specials never the sample), then per season once the
     // scope narrows, then new episodes of measured seasons, then every episode
     'series-per-series' => ['series', ['auto_probe_series_scope' => SeriesProbeScope::Series->value], null],
     'series-per-season' => ['series', ['auto_probe_series_scope' => SeriesProbeScope::Season->value], null],
     'series-new-episodes' => ['series', ['auto_probe_series_scope' => SeriesProbeScope::Season->value], 'series-new'],
     'series-all' => ['series', ['auto_probe_series_scope' => SeriesProbeScope::All->value], null],
+    // The episode probe actions: named episodes (an AIOStreams one among them)
+    'series-named' => ['named', [], null],
 ];
 
 if ($mode === 'cases') {
@@ -145,6 +150,33 @@ match ($prep) {
     })(),
     default => null,
 };
+
+// The items a probe action names
+$named = match ($argv[3]) {
+    'vod-named' => ['channels' => DB::table('channels')->where('playlist_id', $id)->where('is_vod', true)->where(fn ($q) => $q->where('probe_enabled', false)->orWhere('enabled', false)->orWhereNotNull('aio_integration_id')->orWhereRaw('id % 11 = 0'))->orderBy('id')->pluck('id')->all(), 'episodes' => []],
+    'series-named' => ['channels' => [], 'episodes' => DB::table('episodes')->where('playlist_id', $id)->whereRaw('id % 3 = 1 or aio_item_id is not null')->orderBy('id')->pluck('id')->all()],
+    default => null,
+};
+if ($named !== null) {
+    if ($mode === 'php') {
+        // The chunks the probe actions queued, in order
+        foreach ([...array_chunk($named['channels'], 50), ...array_chunk($named['episodes'], 50)] as $index => $chunk) {
+            $isChannels = $index < count(array_chunk($named['channels'], 50));
+            (new ProbeStreamsChunk(channelIds: $isChannels ? $chunk : [], episodeIds: $isChannels ? [] : $chunk, probeTimeout: 15))->handle();
+        }
+        echo '  PHP named=', count($named['channels']) + count($named['episodes']), "\n";
+    } else {
+        // What RustWorker::probeItems() sends
+        file_put_contents($argv[4], json_encode([
+            'playlist_id' => 0, 'is_series_probe' => $named['channels'] === [] && $named['episodes'] !== [],
+            'channel_ids' => $named['channels'], 'episode_ids' => $named['episodes'], 'only_unprobed' => false,
+            'include_disabled' => true, 'probe_timeout' => 15, 'batch_concurrency' => 12, 'throttle' => RustWorker::providerThrottle(),
+        ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
+        echo "playlist:probe-vod\n";
+    }
+
+    return;
+}
 
 $job = match ($argv[3]) {
     'live-playlist' => new ProbeChannelStreams(playlistId: $id, onlyUnprobed: false, includeDisabled: false),
