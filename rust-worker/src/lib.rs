@@ -4,6 +4,7 @@ mod console;
 pub mod custom_playlist;
 pub mod dvr;
 pub mod epg;
+pub mod http;
 pub mod jobs;
 pub mod media;
 pub mod models;

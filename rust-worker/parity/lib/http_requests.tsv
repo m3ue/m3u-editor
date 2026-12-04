@@ -1,0 +1,5 @@
+# The http suite's requests (see http_fetch.py for the format). Every request sends
+# Host: editor.test:36400 unless it sets its own.
+hdhr-lineup-status	/parity-standard/hdhr/lineup_status.json
+hdhr-lineup-status-auth	/parity-standard/hdhr/user/pass/lineup_status.json
+hdhr-lineup-status-unknown	/no-such-playlist/hdhr/lineup_status.json

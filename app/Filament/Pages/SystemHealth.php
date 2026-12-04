@@ -292,6 +292,8 @@ class SystemHealth extends Page
             'nginx' => 'NGINX',
             'php_fpm' => 'PHP-FPM',
             'queue' => __('Queue worker (Horizon)'),
+            'rust_queue' => __('Rust queue worker'),
+            'rust_http' => __('Rust HTTP server'),
             'websocket' => __('Websockets (Reverb)'),
             'scheduler' => __('Scheduler (cron)'),
             'postgresql' => 'PostgreSQL',

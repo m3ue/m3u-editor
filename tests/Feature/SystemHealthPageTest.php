@@ -128,6 +128,8 @@ it('reports container services by process and expected placement', function () {
         ->queue->toBe('running')
         ->scheduler->toBe('running')
         ->websocket->toBe('stopped')
+        ->rust_queue->toBe('disabled')
+        ->rust_http->toBe('stopped')
         ->nginx->toBe('external')
         ->m3u_proxy->toBe('external')
         ->redis->toBe('external')
@@ -142,7 +144,9 @@ it('matches the rewritten titles of the embedded services', function () {
     $services = invade(systemHealthServiceWithProcesses([
         'supervisord',
         'nginx: master process /usr/sbin/nginx -g daemon off;',
-        '/usr/bin/php /var/www/html/artisan reverb:start --host=0.0.0.0 --port=36800',
+        '/usr/local/bin/m3ue-worker reverb:start --host=0.0.0.0 --port=36800',
+        '/usr/local/bin/m3ue-worker horizon',
+        '/usr/local/bin/m3ue-worker serve --host 127.0.0.1 --port 36402',
         'postgres -D /var/lib/postgresql/data -h 0.0.0.0 -p 5432',
         'redis-server 127.0.0.1:36790',
         '/usr/bin/python3 /opt/m3u-proxy/main.py',
@@ -151,6 +155,8 @@ it('matches the rewritten titles of the embedded services', function () {
     expect($services)
         ->nginx->toBe('running')
         ->websocket->toBe('running')
+        ->rust_queue->toBe('running')
+        ->rust_http->toBe('running')
         ->postgresql->toBe('running')
         ->redis->toBe('running')
         ->m3u_proxy->toBe('running');

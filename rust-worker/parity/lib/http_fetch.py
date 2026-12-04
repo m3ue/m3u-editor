@@ -1,0 +1,61 @@
+"""Send the http suite's requests to one server and write each response as text: the request,
+the status, the headers a client acts on, and the body. Responses that only differ in headers
+such as Date, Set-Cookie or X-Request-Id compare equal.
+
+Usage: http_fetch.py <port> <requests file> <out dir>
+
+Each request is one tab-separated line: a name, the path (with any query), and optional
+`Header: value` fields. Lines starting with # are comments.
+"""
+
+import http.client
+import os
+import sys
+
+HEADERS = (
+    "location",
+    "content-type",
+    "content-disposition",
+    "content-encoding",
+    "cache-control",
+    "pragma",
+    "expires",
+    "access-control-allow-origin",
+    "access-control-allow-methods",
+    "access-control-allow-headers",
+    "www-authenticate",
+)
+
+
+def main() -> int:
+    port, requests, out = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+    os.makedirs(out, exist_ok=True)
+    for line in open(requests, encoding="utf-8"):
+        line = line.rstrip("\n")
+        if not line.strip() or line.startswith("#"):
+            continue
+        name, path, *fields = line.split("\t")
+        method = "GET"
+        if " " in path:
+            method, path = path.split(" ", 1)
+        headers = {"Host": "editor.test:36400"}
+        for field in fields:
+            key, _, value = field.partition(":")
+            headers[key.strip()] = value.strip()
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=120)
+        connection.request(method, path, headers=headers)
+        response = connection.getresponse()
+        body = response.read()
+        lines = [f"{method} {path}", f"HTTP {response.status}"]
+        for header in HEADERS:
+            for value in response.headers.get_all(header) or []:
+                lines.append(f"{header}: {value}")
+        with open(os.path.join(out, f"{name}.txt"), "wb") as file:
+            file.write(("\n".join(lines) + "\n\n").encode())
+            file.write(body)
+        connection.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

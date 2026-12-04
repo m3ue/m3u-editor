@@ -6099,6 +6099,8 @@
     "Runtime": "Runtime",
     "Runtime (minutes)": "Runtime (minutes)",
     "Russian": "Russian",
+    "Rust HTTP server": "Rust HTTP server",
+    "Rust queue worker": "Rust queue worker",
     "S/E": "S/E",
     "S:n": "S:n",
     "S:s E:e": "S:s E:e",

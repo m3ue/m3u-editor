@@ -5076,6 +5076,8 @@
     "Runtime": "Laufzeit",
     "Runtime (minutes)": "Laufzeit (Minuten)",
     "Russian": "Russisch",
+    "Rust HTTP server": "Rust-HTTP-Server",
+    "Rust queue worker": "Rust-Warteschlangen-Worker",
     "S/E": "S/E",
     "S:n": "S:n",
     "S:s E:e": "S:s E:e",

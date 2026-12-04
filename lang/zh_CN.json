@@ -5076,6 +5076,8 @@
     "Runtime": "运行耗时",
     "Runtime (minutes)": "运行时间（分钟）",
     "Russian": "俄语",
+    "Rust HTTP server": "Rust HTTP 服务器",
+    "Rust queue worker": "Rust 队列进程",
     "S/E": "S/E",
     "S:n": "第 :n 季",
     "S:s E:e": "S:s E:e",

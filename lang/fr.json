@@ -5076,6 +5076,8 @@
     "Runtime": "Durée d'exécution",
     "Runtime (minutes)": "Durée d'exécution (minutes)",
     "Russian": "russe",
+    "Rust HTTP server": "Serveur HTTP Rust",
+    "Rust queue worker": "Processus de file d'attente Rust",
     "S/E": "S/E",
     "S:n": "S:n",
     "S:s E:e": "S:s É:e",

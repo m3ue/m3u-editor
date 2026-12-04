@@ -3,7 +3,7 @@
 # database, against the api-tester's parity provider, and compare the rows they leave.
 #
 # Usage: rust-worker/parity/parity.sh <suite>...   (suites: xtream m3u complete vod-metadata
-#        series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm tmdb dynamic-groups media-match epg-import epg-cache import-options media-library cached-content, or all). See README.md for the settings.
+#        series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm tmdb dynamic-groups media-match epg-import epg-cache import-options media-library cached-content http, or all). See README.md for the settings.
 set -uo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -756,8 +756,58 @@ suite_cached_content() {
     compare cached-content 0 cached-content
 }
 
+# The http suite's servers: the editor under PHP's built-in server, and the worker's `serve`
+start_http_php() {
+    (cd "$EDITOR/public" && DB_DATABASE=$1 exec "$PHP" -S "127.0.0.1:$2" "$LIB/http_router.php" > "$OUT/http-php.log" 2>&1) &
+    HTTP_PIDS="${HTTP_PIDS:-} $!"
+}
+start_http_rust() {
+    local dir
+    dir=$(mktemp -d)
+    (cd "$dir" && exec env -i PATH="$HERE/bin:/usr/bin:/bin" HOME="$HOME" TZ="$APP_TZ" \
+        DB_HOST="$PGHOST" DB_PORT="$PGPORT" DB_DATABASE="$1" DB_USERNAME="$PGUSER" DB_PASSWORD="$PGPASSWORD" \
+        REDIS_SERVER_PORT="$(dotenv REDIS_SERVER_PORT)" APP_KEY="$(dotenv APP_KEY)" \
+        "$WORKER" serve --host 127.0.0.1 --port "$2" > "$OUT/http-rust.log" 2>&1) &
+    HTTP_PIDS="${HTTP_PIDS:-} $!"
+}
+wait_http() {
+    for _ in $(seq 100); do curl -s -o /dev/null "http://127.0.0.1:$1/" && return; sleep 0.2; done
+    echo "server on port $1 did not start"; exit 1
+}
+# By address as well: the php on PATH can be a shim that runs the server as its child
+stop_http() {
+    [ -n "${HTTP_PIDS:-}" ] && kill $HTTP_PIDS 2>/dev/null
+    pkill -f -- "-S 127.0.0.1:${PARITY_HTTP_PHP_PORT:-18781} " 2>/dev/null
+    HTTP_PIDS=
+    return 0
+}
+
+# The public routes Rust serves: the same requests to PHP and to the worker, on one database
+suite_http() {
+    echo "### http: the public routes the worker serves (responses compared with PHP's)"
+    local php_port=${PARITY_HTTP_PHP_PORT:-18781} rust_port=${PARITY_HTTP_RUST_PORT:-18782}
+    imported_db
+    copy_db "${PREFIX}_imported" "${PREFIX}_php"
+    php_setup http http.php setup | grep -v "\] local\."
+    trap 'stop_http; kill $PROVIDER_PID 2>/dev/null' EXIT
+    mkdir -p "$OUT/http-php" "$OUT/http-rust"
+    if [ "$MODE" = check ]; then
+        tar -xzf "$GOLDEN/http.tar.gz" -C "$OUT/http-php" || { echo "no golden http responses"; FAILED=1; return; }
+    else
+        start_http_php "${PREFIX}_php" "$php_port"
+        wait_http "$php_port"
+        python3 -I "$LIB/http_fetch.py" "$php_port" "$LIB/http_requests.tsv" "$OUT/http-php"
+        [ "$MODE" = record ] && tar -czf "$GOLDEN/http.tar.gz" -C "$OUT/http-php" .
+    fi
+    start_http_rust "${PREFIX}_php" "$rust_port"
+    wait_http "$rust_port"
+    python3 -I "$LIB/http_fetch.py" "$rust_port" "$LIB/http_requests.tsv" "$OUT/http-rust"
+    stop_http
+    python3 -I "$LIB/http_compare.py" "$OUT/http-php" "$OUT/http-rust" || FAILED=1
+}
+
 [ $# -gt 0 ] || set -- all
-[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm tmdb dynamic-groups media-match epg-import epg-cache import-options media-library cached-content
+[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm tmdb dynamic-groups media-match epg-import epg-cache import-options media-library cached-content http
 [ -x "$WORKER" ] || { echo "worker not built: $WORKER (cargo build --release, or set WORKER)"; exit 1; }
 
 FAILED=0

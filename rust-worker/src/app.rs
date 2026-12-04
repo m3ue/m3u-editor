@@ -6,8 +6,8 @@ use laravel_horizon::{Balance, HorizonServiceProvider, SupervisorConfig};
 /// (as `config/broadcasting.php` and `config/reverb.php` do on the PHP side).
 pub const REVERB_APP_KEY: &str = "5e2a227aacd3bc04713e595428195896617947b8f5ec11db31029abd13b13538";
 
-/// The worker's application: its jobs, the `horizon` master that runs them, and the Reverb
-/// server (`reverb:start`).
+/// The worker's application: its jobs, the `horizon` master that runs them, the Reverb server
+/// (`reverb:start`), and the editor's public routes (`serve`).
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
         .with_config(|config, _| {
@@ -17,6 +17,10 @@ pub fn configure() -> ApplicationBuilder {
         })
         .with_providers(|providers| {
             providers.add(HorizonServiceProvider::new().configure(supervisors));
+        })
+        .with_middleware(|middleware, _| crate::http::middleware(middleware))
+        .with_routing(|routing, _| {
+            routing.routes(crate::http::routes);
         })
 }
 

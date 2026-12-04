@@ -1,6 +1,7 @@
 #!/bin/sh
 # Runs the Rust worker's binary (rust-worker/) with only the variables it reads: `horizon` (the
-# Rust queue's master and its workers) and `reverb:start` (the websocket server). Laravel for Rust also reads DB_CONNECTION, CACHE_STORE, QUEUE_CONNECTION and more,
+# Rust queue's master and its workers), `reverb:start` (the websocket server) and `serve` (the
+# public routes that have moved from PHP). Laravel for Rust also reads DB_CONNECTION, CACHE_STORE, QUEUE_CONNECTION and more,
 # but expects different values than the PHP app does (postgres vs pgsql, memory vs array), so the
 # container's environment must not leak into it. Its config (rust-worker/src/config/) maps the
 # editor's DB_* and REDIS_* variables itself.
@@ -39,6 +40,10 @@ exec env -i \
     ${CACHED_CONTENT_ENABLED+CACHED_CONTENT_ENABLED="${CACHED_CONTENT_ENABLED}"} \
     ${HORIZON_CACHE_MAX_PROCESSES+HORIZON_CACHE_MAX_PROCESSES="${HORIZON_CACHE_MAX_PROCESSES}"} \
     APP_NAME="${APP_NAME:-M3U Editor}" \
+    ${PROXY_URL_OVERRIDE+PROXY_URL_OVERRIDE="${PROXY_URL_OVERRIDE}"} \
+    ${PROXY_URL_OVERRIDE_INCLUDE_LOGOS+PROXY_URL_OVERRIDE_INCLUDE_LOGOS="${PROXY_URL_OVERRIDE_INCLUDE_LOGOS}"} \
+    ${DISABLE_M3U_XTREAM_FORMAT+DISABLE_M3U_XTREAM_FORMAT="${DISABLE_M3U_XTREAM_FORMAT}"} \
+    ${TVGID_REGEX+TVGID_REGEX="${TVGID_REGEX}"} \
     ${HORIZON_PREFIX+HORIZON_PREFIX="${HORIZON_PREFIX}"} \
     REVERB_APP_ID="${REVERB_APP_ID}" \
     REVERB_APP_SECRET="${REVERB_APP_SECRET}" \

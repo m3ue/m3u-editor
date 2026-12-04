@@ -84,6 +84,9 @@ export APP_PORT="${APP_PORT:-36400}" # Default 36400
 export XTREAM_PORT="${XTREAM_PORT:-36401}" # Default 36401
 export XTREAM_ONLY_ENABLED="${XTREAM_ONLY_ENABLED:-false}" # Default disabled
 
+# The Rust app's HTTP server (internal: nginx sends the routes it serves there)
+export RUST_HTTP_PORT="${RUST_HTTP_PORT:-36402}" # Default 36402
+
 # How long nginx waits for Laravel to finish generating a response (fastcgi_read_timeout)
 # and for proxy_pass'd requests (proxy_read_timeout/proxy_send_timeout) - covers clients
 # downloading large generated playlists/EPG via player_api.php, get.php, xmltv.php, etc.
@@ -312,7 +315,7 @@ if [ -f /etc/nginx/conf.d/laravel.tmpl ]; then
     else
         echo "⚡️ Starting app at: $APP_URL:$APP_PORT"
     fi
-    envsubst '${APP_PORT} ${APP_URL} ${FPMPORT} ${M3U_PROXY_PORT} ${REVERB_PORT} ${M3U_PROXY_NGINX_TARGET}' < /etc/nginx/conf.d/laravel.tmpl > /etc/nginx/conf.d/laravel.conf
+    envsubst '${APP_PORT} ${APP_URL} ${FPMPORT} ${M3U_PROXY_PORT} ${REVERB_PORT} ${M3U_PROXY_NGINX_TARGET} ${RUST_HTTP_PORT}' < /etc/nginx/conf.d/laravel.tmpl > /etc/nginx/conf.d/laravel.conf
 fi
 if [ -f /etc/nginx/conf.d/xtream.tmpl ]; then
     if [ "${XTREAM_ONLY_ENABLED}" = "true" ]; then
