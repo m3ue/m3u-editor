@@ -20,7 +20,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::models::{self, MediaSourceMatch, StrmFileMapping};
-use crate::support::{app_time, json, numbers, pcre::Pattern, strings};
+use crate::support::{app_time, json, numbers, pcre::Pattern, strings, xml};
 
 const CHANNEL_MORPH: &str = "App\\Models\\Channel";
 const EPISODE_MORPH: &str = "App\\Models\\Episode";
@@ -1359,11 +1359,6 @@ async fn write_nfo(path: &str, content: &str, mapping: &mut Mapping, timezone: &
     Ok(())
 }
 
-/// `htmlspecialchars($value, ENT_XML1)`: quotes stay as they are.
-fn xml_escape(value: &str) -> String {
-    value.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
-}
-
 /// `xmlElement()`: nothing for null, `''` or arrays.
 fn xml_element(name: &str, value: &Value, attributes: &[(&str, &str)], indent: usize) -> String {
     match value {
@@ -1373,12 +1368,12 @@ fn xml_element(name: &str, value: &Value, attributes: &[(&str, &str)], indent: u
     }
     let attributes: String = attributes
         .iter()
-        .map(|(name, value)| format!(" {name}=\"{}\"", xml_escape(value)))
+        .map(|(name, value)| format!(" {name}=\"{}\"", xml::escape_text(value)))
         .collect();
     format!(
         "{}<{name}{attributes}>{}</{name}>\n",
         "    ".repeat(indent),
-        xml_escape(&json::to_string(value))
+        xml::escape_text(&json::to_string(value))
     )
 }
 

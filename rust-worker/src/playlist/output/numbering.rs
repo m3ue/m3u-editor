@@ -14,7 +14,7 @@ pub enum Number {
 
 impl Number {
     /// PHP truthiness (`! $channelNumber`): 0 is false, a "5.1" string is true.
-    fn truthy(&self) -> bool {
+    pub fn is_truthy(&self) -> bool {
         match self {
             Self::Whole(number) => *number != 0,
             Self::Sub(text) => !text.is_empty() && text != "0",
@@ -83,7 +83,7 @@ impl Sequence {
 
     /// `next()`: the channel's own number, or the next in the sequence.
     pub fn next(&mut self, number: Option<Number>) -> Option<Number> {
-        let has_number = number.as_ref().is_some_and(Number::truthy);
+        let has_number = number.as_ref().is_some_and(Number::is_truthy);
         if self.force || (!has_number && (self.auto_increment || self.identifies_by_number)) {
             return Some(Number::Whole(self.advance()));
         }

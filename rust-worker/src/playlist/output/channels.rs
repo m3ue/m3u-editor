@@ -158,7 +158,7 @@ pub async fn query(playlist: &Playlist, vod: Vod) -> laravel::Result<Sql> {
         .bool(false)
         .push(if index == 0 { ") as linked_catchup, " } else { ") as linked_catchup_shift, " });
     }
-    sql.push("epg_channels.epg_id as epg_id, epg_channels.icon as epg_icon, epg_channels.icon_custom as epg_icon_custom, epg_channels.channel_id as epg_channel_key");
+    sql.push("epg_channels.epg_id as epg_id, epg_channels.icon as epg_icon, epg_channels.icon_custom as epg_icon_custom, epg_channels.channel_id as epg_channel_key, epg_channels.lang as epg_lang");
     if custom {
         sql.push(", (SELECT MIN(t.order_column) FROM taggables tb INNER JOIN tags t ON t.id = tb.tag_id WHERE tb.taggable_id = channels.id AND tb.taggable_type = ")
             .text(CHANNEL_MORPH)
@@ -447,6 +447,14 @@ pub struct OutputChannel {
     pub linked_catchup_shift: Option<i32>,
     pub epg_icon: Option<String>,
     pub epg_icon_custom: Option<String>,
+    /// The mapped EPG channel (`epgChannel`): its EPG, `channel_id` and `lang`.
+    pub epg_id: Option<i64>,
+    pub epg_channel_key: Option<String>,
+    pub epg_lang: Option<String>,
+    pub network_id: Option<i64>,
+    pub group_internal: Option<String>,
+    pub aed_profile_id: Option<i64>,
+    pub group_aed_profile_id: Option<i64>,
     pub custom_group_name: Option<Value>,
     pub pivot_channel_number: Option<i32>,
     pub pivot_channel_minor: Option<i16>,
@@ -495,6 +503,13 @@ impl OutputChannel {
             linked_catchup_shift: row.try_get("linked_catchup_shift")?,
             epg_icon: row.try_get("epg_icon")?,
             epg_icon_custom: row.try_get("epg_icon_custom")?,
+            epg_id: row.try_get("epg_id")?,
+            epg_channel_key: row.try_get("epg_channel_key")?,
+            epg_lang: row.try_get("epg_lang")?,
+            network_id: row.try_get("network_id")?,
+            group_internal: row.try_get("group_internal")?,
+            aed_profile_id: row.try_get("aed_profile_id")?,
+            group_aed_profile_id: row.try_get("group_aed_profile_id")?,
             custom_group_name: if custom {
                 row.try_get("custom_group_name")?
             } else {

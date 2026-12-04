@@ -5,9 +5,12 @@ such as Date, Set-Cookie or X-Request-Id compare equal.
 Usage: http_fetch.py <port> <requests file> <out dir>
 
 Each request is one tab-separated line: a name, the path (with any query), and optional
-`Header: value` fields. Lines starting with # are comments.
+`Header: value` fields (`@editor` marks a request the worker hands back to the editor, see
+http_compare.py). Lines starting with # are comments. Gzipped bodies are written unzipped (the
+two apps' compressors differ byte for byte).
 """
 
+import gzip
 import http.client
 import os
 import sys
@@ -24,6 +27,8 @@ HEADERS = (
     "access-control-allow-methods",
     "access-control-allow-headers",
     "www-authenticate",
+    "x-epg-cache",
+    "x-accel-redirect",
 )
 
 
@@ -40,12 +45,19 @@ def main() -> int:
             method, path = path.split(" ", 1)
         headers = {"Host": "editor.test:36400"}
         for field in fields:
+            if field.startswith("@"):
+                continue
             key, _, value = field.partition(":")
             headers[key.strip()] = value.strip()
         connection = http.client.HTTPConnection("127.0.0.1", port, timeout=120)
         connection.request(method, path, headers=headers)
         response = connection.getresponse()
         body = response.read()
+        if response.headers.get("content-type", "").startswith("application/gzip"):
+            try:
+                body = b"(gunzipped)\n" + gzip.decompress(body)
+            except OSError:
+                body = b"(not gzip)\n" + body
         lines = [f"{method} {path}", f"HTTP {response.status}"]
         for header in HEADERS:
             for value in response.headers.get_all(header) or []:

@@ -16,6 +16,7 @@ use crate::playlist::output::{self, Kind, Playlist, auth};
 use crate::support::json::json_encode_ascii;
 use crate::support::settings::GeneralSettings;
 use crate::support::url::rawurlencode;
+use crate::support::xml;
 
 pub(super) fn routes(router: &mut Router) {
     router.get("/{uuid}/playlist.m3u", m3u_playlist);
@@ -293,29 +294,13 @@ async fn device_xml(uuid: String, path: Option<(String, String)>, request: Reque
     ];
     let xml: String = fields
         .iter()
-        .map(|(key, value)| format!("<{key}>{}</{key}>", xml_escape(value)))
+        .map(|(key, value)| format!("<{key}>{}</{key}>", xml::escape(value)))
         .collect();
     let mut response = Response::new(format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><root>{xml}</root>"));
     response
         .headers_mut()
         .insert(header::CONTENT_TYPE, HeaderValue::from_static("application/xml"));
     Ok(response)
-}
-
-/// `htmlspecialchars($value, ENT_XML1 | ENT_QUOTES, 'UTF-8')`.
-fn xml_escape(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for character in value.chars() {
-        match character {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&apos;"),
-            other => out.push(other),
-        }
-    }
-    out
 }
 
 /// `GET /{uuid}/hdhr[/{username}/{password}]/discover.json`.

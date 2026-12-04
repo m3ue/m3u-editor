@@ -378,7 +378,7 @@ pub fn own_number(channel: &OutputChannel, custom: bool) -> Option<Number> {
 }
 
 /// `config('dev.tvgid.regex')` (`TVGID_REGEX`).
-fn tvg_id_pattern() -> Option<Pattern> {
+pub fn tvg_id_pattern() -> Option<Pattern> {
     let pattern = std::env::var("TVGID_REGEX")
         .ok()
         .unwrap_or_else(|| "/[^a-zA-Z0-9_\\-\\.]/".into());
@@ -792,6 +792,13 @@ impl OutputChannel {
             linked_catchup_shift: None,
             epg_icon: None,
             epg_icon_custom: None,
+            epg_id: None,
+            epg_channel_key: None,
+            epg_lang: None,
+            network_id: None,
+            group_internal: None,
+            aed_profile_id: None,
+            group_aed_profile_id: None,
             custom_group_name: None,
             pivot_channel_number: None,
             pivot_channel_minor: None,

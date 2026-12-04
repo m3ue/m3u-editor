@@ -11,7 +11,10 @@
  * (00000000-0000-4000-9000-0000000000NN, numbered as in http_requests.tsv), so the requests
  * can name them.
  *
- * Usage: DB_DATABASE=<copy> php http.php setup
+ * The EPG outputs read programme caches (`epg-cache/{uuid}/v2`) written here under
+ * PARITY_HTTP_DISK, relative to the pinned PARITY_NOW the servers also run at.
+ *
+ * Usage: DB_DATABASE=<copy> PARITY_HTTP_DISK=<dir> PARITY_NOW=<instant> php http.php setup
  *        DB_DATABASE=<copy> php http.php sql <uuid>          (the channel query the M3U runs)
  *        DB_DATABASE=<copy> php http.php series-sql <uuid>   (its series pages' queries)
  */
@@ -332,5 +335,135 @@ $alias([
     'group_filter' => json_encode(['selected_groups' => array_map(fn ($name) => ['playlist_id' => $numbers->id, 'name' => $name], array_slice($liveGroupNames, 0, 8)),
         'selected_categories' => [['playlist_id' => 1, 'name' => DB::table('source_categories')->where('playlist_id', 1)->orderBy('id')->value('name')]]]),
 ]);
+
+
+// EPG outputs. The clock is pinned (PARITY_NOW) and the programme caches go to PARITY_HTTP_DISK,
+// which the harness copies to each server's local disk.
+$tz = config('app.timezone');
+$pinned = Carbon\Carbon::parse(getenv('PARITY_NOW') ?: '2026-12-01T14:23:45Z')->setTimezone($tz);
+Carbon\Carbon::setTestNow($pinned);
+$disk = getenv('PARITY_HTTP_DISK') ?: sys_get_temp_dir().'/parity-http-disk';
+$writeStore = function (string $uuid, array $rows) use ($disk, $pinned, $tz): void {
+    $directory = "{$disk}/epg-cache/{$uuid}/v2";
+    $store = new App\Services\EpgProgrammeStore;
+    $store->beginWrite("{$directory}/programmes.sqlite");
+    foreach ($rows as [$channel, $start, $stop, $programme]) {
+        $store->insert($channel, Carbon\Carbon::createFromTimestamp($start, $tz)->format('Y-m-d'), $start, $stop, $programme);
+    }
+    $store->finish();
+    file_put_contents("{$directory}/metadata.json", json_encode(['cache_created' => $pinned->getTimestamp()]));
+};
+$cachedEpg = ['is_cached' => true, 'status' => 'completed', 'processing_phase' => null];
+DB::table('epgs')->where('id', $epgId)->update($cachedEpg);
+
+// Programmes a day either side of the window, two a day, with every field the output reads
+$programmes = function (string $channel, int $k) use ($pinned): array {
+    $rows = [];
+    $day = $pinned->copy()->startOfDay();
+    for ($offset = -3; $offset <= 9; $offset++) {
+        foreach ([6, 18] as $slot => $hour) {
+            $start = $day->copy()->addDays($offset)->addHours($hour)->addMinutes(($k * 7) % 50)->getTimestamp();
+            $stop = $start + 5400;
+            $art = "https://art.test/{$k}";
+            $programme = match (($k + $offset + $slot + 3) % 8) {
+                0 => ['title' => "Show {$k} & <Friends>", 'subtitle' => 'Part "1"', 'desc' => "It's on", 'category' => 'News', 'rating' => 'TV-14', 'new' => true,
+                    'episode_nums' => [['system' => 'xmltv_ns', 'value' => '1.2.0/1'], ['system' => 'onscreen', 'value' => 'S02E03']]],
+                1 => ['title' => '0', 'category' => '0', 'episode_nums' => [['system' => 'xmltv_ns', 'value' => 'x.y'], ['system' => null, 'value' => ' 7 '], ['system' => 5, 'value' => '1'], 'loose']],
+                2 => ['title' => "Poster {$k}", 'icon' => "{$art}/poster.jpg", 'images' => [
+                    ['url' => "{$art}/poster.jpg", 'type' => 'poster', 'width' => 600, 'height' => 900],
+                    ['url' => "{$art}/wide.jpg", 'type' => '', 'width' => 1920, 'height' => 1080],
+                    ['url' => "{$art}/still.jpg", 'type' => 'still', 'width' => 1280, 'height' => 720],
+                    ['url' => "{$art}/person.jpg", 'type' => 'person'],
+                ]],
+                3 => ['title' => "Icons {$k}", 'icon' => "{$art}/icon.png", 'images' => [
+                    ['url' => "{$art}/icon.png", 'width' => 100, 'height' => 100],
+                    ['url' => "{$art}/icon.png", 'width' => 200, 'height' => 200],
+                    ['url' => 'ftp://art.test/x.jpg', 'type' => 'poster', 'width' => 2, 'height' => 3],
+                    ['url' => 'not a url', 'type' => 'backdrop'],
+                ]],
+                4 => ['title' => "Open ended {$k}"],
+                5 => ['title' => "Map {$k}", 'images' => ['a' => ['url' => "{$art}/back.jpg", 'type' => 'backdrop', 'orient' => 'l'],
+                    'b' => ['url' => "{$art}/tall.jpg", 'type' => 'poster', 'orient' => 'p', 'size' => 2]]],
+                6 => ['title' => "Tie A {$k}", 'desc' => '0'],
+                default => ['title' => "Plain {$k}"],
+            };
+            $rows[] = [$channel, $start, $programme['title'] === "Open ended {$k}" ? null : $stop, $programme];
+            if ($programme['title'] === "Tie A {$k}") {
+                $rows[] = [$channel, $start, $stop, ['title' => "Tie B {$k}"]];
+            }
+        }
+    }
+
+    return $rows;
+};
+
+// The EPG's channels: every fourth gets programmes, a numeric id and an unnamed one too, and
+// two shifted channels share mapped EPG channels
+$numericEpgChannel = DB::table('epg_channels')->insertGetId(['name' => 'numeric', 'channel_id' => '100', 'epg_id' => $epgId, 'user_id' => $userId, 'lang' => 'fr', 'created_at' => $now, 'updated_at' => $now]);
+$unnamedEpgChannel = DB::table('epg_channels')->insertGetId(['name' => 'unnamed', 'channel_id' => null, 'epg_id' => $epgId, 'user_id' => $userId, 'created_at' => $now, 'updated_at' => $now]);
+$set($live[100], ['epg_channel_id' => $numericEpgChannel, 'logo_type' => 'channel', 'logo' => '']);
+$set($live[101], ['epg_channel_id' => $unnamedEpgChannel]);
+$epgChannelRows = DB::table('epg_channels')->where('epg_id', $epgId)->orderBy('id')->get();
+$set($live[8], ['epg_channel_id' => $epgChannelRows[0]->id]);
+$set($live[31], ['epg_channel_id' => $epgChannelRows[4]->id, 'tvg_shift' => '+3']);
+$rows = [];
+foreach ($epgChannelRows as $position => $row) {
+    if ($position % 4 === 0 || $row->channel_id === '100') {
+        array_push($rows, ...$programmes((string) $row->channel_id, $position));
+    }
+}
+$writeStore('00000000-0000-4000-9000-000000000021', $rows);
+
+// A Schedules Direct EPG on the logo-proxied playlist: its own image route stays unproxied
+$sdUuid = '00000000-0000-4000-9200-000000000001';
+$sdEpgId = DB::table('epgs')->insertGetId(['name' => 'Parity SD', 'user_id' => $userId, 'uuid' => $sdUuid, 'source_type' => 'schedules_direct', ...$cachedEpg, 'created_at' => $now, 'updated_at' => $now]);
+$sdChannel = DB::table('epg_channels')->insertGetId(['name' => 'sd', 'channel_id' => 'sd.1', 'epg_id' => $sdEpgId, 'user_id' => $userId, 'lang' => 'en', 'created_at' => $now, 'updated_at' => $now]);
+$numbersChannels = DB::table('channels')->where('playlist_id', $numbers->id)->where('is_vod', false)->orderBy('id')->pluck('id')->all();
+DB::table('channels')->where('id', $numbersChannels[1])->update(['epg_channel_id' => $sdChannel]);
+$sdImage = "http://editor.test:36400/schedules-direct/{$sdUuid}/image";
+$writeStore($sdUuid, array_map(fn (int $index) => ['sd.1', $pinned->getTimestamp() + $index * 3600, $pinned->getTimestamp() + ($index + 1) * 3600, [
+    'title' => "SD {$index}",
+    'icon' => [$sdImage.'/abc_1.jpg?v=5', 'https://img.sd.test/x.jpg', $sdImage.'/abc.jpg?v=x', $sdImage.'/..', 'https://u:p@editor.test/schedules-direct/'.$sdUuid.'/image/a.jpg'][$index],
+]], range(0, 4)));
+
+// Guides the editor makes itself: an uncached EPG, and a channel with an AED profile
+$uncachedEpgId = DB::table('epgs')->insertGetId(['name' => 'Parity Uncached', 'user_id' => $userId, 'uuid' => '00000000-0000-4000-9200-000000000002', 'is_cached' => false, 'created_at' => $now, 'updated_at' => $now]);
+$uncached = $copy('00000000-0000-4000-9000-000000000022', [], 400);
+DB::table('channels')->where('playlist_id', $uncached->id)->orderBy('id')->limit(1)->update(['epg_channel_id' => DB::table('epg_channels')->insertGetId(['name' => 'u', 'channel_id' => 'u.1', 'epg_id' => $uncachedEpgId, 'user_id' => $userId, 'created_at' => $now, 'updated_at' => $now])]);
+$aed = $copy('00000000-0000-4000-9000-000000000023', [], 400);
+$aedProfile = DB::table('aed_profiles')->insertGetId(['name' => 'Parity AED', 'user_id' => $userId, 'created_at' => $now, 'updated_at' => $now]);
+DB::table('channels')->where('playlist_id', $aed->id)->orderBy('id')->limit(1)->update(['aed_profile_id' => $aedProfile]);
+
+// Dummy guides: by number then name (90 minute slots, categories), and by stream id then an
+// unknown method; the second's channels carry networks
+$dummy = $copy('00000000-0000-4000-9000-000000000024', ['dummy_epg' => true, 'dummy_epg_length' => '90', 'dummy_epg_days' => 2, 'dummy_epg_category' => true,
+    'dummy_epg_fallback_order' => [['method' => 'number'], ['method' => 'name']], 'auto_channel_increment' => true, 'channel_start' => 3], 97);
+DB::table('channels')->where('playlist_id', $dummy->id)->orderBy('id')->limit(2)->update(['channel' => 0, 'name_custom' => 'Named & Co']);
+$dummyStream = $copy('00000000-0000-4000-9000-000000000025', ['dummy_epg' => true, 'dummy_epg_length' => '600', 'dummy_epg_days' => 1, 'enable_logo_proxy' => true,
+    'dummy_epg_fallback_order' => [['method' => 'stream_id'], ['method' => 'nope'], ['other' => 'title']]], 113);
+$networkIds = DB::table('networks')->where('network_playlist_id', $network->id)->orderBy('id')->pluck('id')->all();
+$dummyChannels = DB::table('channels')->where('playlist_id', $dummyStream->id)->orderBy('id')->pluck('id')->all();
+DB::table('channels')->where('id', $dummyChannels[0])->update(['network_id' => $networkIds[0], 'stream_id' => null]);
+DB::table('channels')->where('id', $dummyChannels[1])->update(['network_id' => $networkIds[1], 'stream_id' => 'net.custom']);
+$episodeId = DB::table('episodes')->orderBy('id')->value('id');
+$local = fn (int $hours) => $pinned->copy()->addHours($hours)->format('Y-m-d H:i:s');
+foreach ([[-60, -48, 'Long gone', null, null], [-30, -20, 'Yesterday & more', 'Seen it', 'https://img.test/net.jpg'], [-1, 2, 'On now', '0', null], [2, 4, 'Later <tonight>', null, 'http://127.0.0.1/n.png']] as $index => [$from, $to, $title, $description, $image]) {
+    DB::table('network_programmes')->insert([
+        'network_id' => $networkIds[$index % 2], 'title' => $title, 'description' => $description, 'image' => $image,
+        'start_time' => $local($from), 'end_time' => $local($to), 'duration_seconds' => ($to - $from) * 3600,
+        'contentable_type' => $index % 2 ? 'App\Models\Episode' : 'App\Models\Channel', 'contentable_id' => $index % 2 ? $episodeId : $vod[0],
+        'created_at' => $now, 'updated_at' => $now,
+    ]);
+}
+
+// Guides already on disk: a fresh one the servers send as it is, and one past its six hours
+$planted = "{$disk}/playlist-epg-files";
+@mkdir($planted, 0755, true);
+file_put_contents("{$planted}/playlist_aliases-{$customAlias}-epg.xml.gz", gzencode('<planted/>'));
+file_put_contents("{$planted}/playlists-{$raw->id}-epg.xml.gz", gzencode('<stale/>'));
+touch("{$planted}/playlists-{$raw->id}-epg.xml.gz", $pinned->getTimestamp() - 7 * 3600);
+
+// No guide for a playlist with the XMLTV output off
+DB::table('playlists')->where('uuid', '00000000-0000-4000-9000-000000000007')->update(['xmltv_enabled' => false]);
 
 echo "http fixtures ready\n";

@@ -21,6 +21,11 @@
 #   18 alias-expired
 #   19 alias-custom
 #   20 alias-merged
+#   21 the EPG (its uuid; the cached guides' channels map to it)
+#   22 epg-uncached (a channel on an EPG with no programme cache)
+#   23 epg-aed (a channel with an AED profile)
+#   24 dummy (by number, then name)
+#   25 dummy-stream (by stream id, logo proxy, network channels)
 m3u-standard	/00000000-0000-4000-9000-000000000001/playlist.m3u
 m3u-standard-proxy-true	/00000000-0000-4000-9000-000000000001/playlist.m3u?proxy=true
 m3u-numbers	/00000000-0000-4000-9000-000000000002/playlist.m3u
@@ -77,3 +82,29 @@ hdhr-lineup-status-unknown	/no-such-playlist/hdhr/lineup_status.json
 m3u-forwarded-proxy	/00000000-0000-4000-9000-000000000004/playlist.m3u	Host: 10.0.0.5:36400	X-Forwarded-Host: tv.example.com	X-Forwarded-Proto: https	X-Forwarded-Prefix: /m3u/
 lineup-forwarded-port	/00000000-0000-4000-9000-000000000004/hdhr/lineup.json	X-Forwarded-Host: tv.example.com:9000	X-Forwarded-Port: 8443
 m3u-forwarded-list	/00000000-0000-4000-9000-000000000002/playlist.m3u	X-Forwarded-Host: a.example.com, b.example.com	X-Forwarded-Port: 443
+# EPG outputs (the cached ones fill on the first request; 19's .gz and 3's stale .gz are planted)
+epg-standard	/00000000-0000-4000-9000-000000000001/epg.xml
+epg-standard-cached	/00000000-0000-4000-9000-000000000001/epg.xml
+epg-standard-gz	/00000000-0000-4000-9000-000000000001/epg.xml.gz
+epg-numbers	/00000000-0000-4000-9000-000000000002/epg.xml
+epg-raw	/00000000-0000-4000-9000-000000000003/epg.xml
+epg-raw-stale-gz	/00000000-0000-4000-9000-000000000003/epg.xml.gz
+epg-title-gz	/00000000-0000-4000-9000-000000000004/epg.xml.gz
+epg-proxied	/00000000-0000-4000-9000-000000000005/epg.xml
+epg-disabled	/00000000-0000-4000-9000-000000000007/epg.xml
+epg-auths	/00000000-0000-4000-9000-000000000009/epg.xml
+epg-network	/00000000-0000-4000-9000-000000000012/epg.xml	@editor
+epg-network-gz	/00000000-0000-4000-9000-000000000012/epg.xml.gz
+epg-custom	/00000000-0000-4000-9000-000000000014/epg.xml
+epg-custom-numbers	/00000000-0000-4000-9000-000000000015/epg.xml
+epg-merged	/00000000-0000-4000-9000-000000000016/epg.xml
+epg-alias	/00000000-0000-4000-9000-000000000017/epg.xml
+epg-alias-custom	/00000000-0000-4000-9000-000000000019/epg.xml
+epg-alias-custom-planted-gz	/00000000-0000-4000-9000-000000000019/epg.xml.gz
+epg-alias-merged	/00000000-0000-4000-9000-000000000020/epg.xml
+epg-uncached	/00000000-0000-4000-9000-000000000022/epg.xml	@editor
+epg-aed	/00000000-0000-4000-9000-000000000023/epg.xml	@editor
+epg-dummy	/00000000-0000-4000-9000-000000000024/epg.xml
+epg-dummy-gz	/00000000-0000-4000-9000-000000000024/epg.xml.gz
+epg-dummy-stream	/00000000-0000-4000-9000-000000000025/epg.xml	Host: 10.0.0.5:36400	X-Forwarded-Host: tv.example.com	X-Forwarded-Proto: https
+epg-missing	/00000000-0000-4000-9000-000000000099/epg.xml

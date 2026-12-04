@@ -1,5 +1,5 @@
 //! Strings as the editor's PHP handles them: `trim()`'s character set, PHP falsiness,
-//! `str_ireplace()` and `Str::limit()` (measured with mbstring's display widths).
+//! `str_ireplace()`, `Str::limit()` (measured with mbstring's display widths) and `Str::slug()`.
 
 /// PHP's default `trim()` character set: space, `\t`, `\n`, `\r`, `\0` and `\x0B`.
 pub fn trim(value: &str) -> &str {
@@ -198,6 +198,29 @@ pub fn str_limit(value: &str, limit: usize) -> String {
         .to_string()
 }
 
+/// `Str::slug($title)`: ASCII, lowercase, words joined by `-`. Laravel transliterates with
+/// voku's tables; this decomposes accented letters and drops what isn't ASCII, which agrees
+/// for Latin text.
+pub fn slug(title: &str) -> String {
+    use unicode_normalization::UnicodeNormalization;
+
+    let ascii: String = title.nfkd().filter(char::is_ascii).collect();
+    let mut slug = String::with_capacity(ascii.len());
+    let mut separator = false;
+    for character in ascii.replace('_', "-").replace('@', "-at-").to_lowercase().chars() {
+        if character.is_ascii_alphanumeric() {
+            if separator && !slug.is_empty() {
+                slug.push('-');
+            }
+            separator = false;
+            slug.push(character);
+        } else if character == '-' || character.is_ascii_whitespace() || character == '\x0B' {
+            separator = true;
+        }
+    }
+    slug
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -219,5 +242,12 @@ mod tests {
             "https://a/https://b"
         );
         assert_eq!(str_ireplace("É", "x", "éÉ"), "éx");
+    }
+
+    #[test]
+    fn slugs_like_laravel() {
+        assert_eq!(slug("  My Playlist_2 (HD) @ Home! "), "my-playlist-2-hd-at-home");
+        assert_eq!(slug("Télé--Québec"), "tele-quebec");
+        assert_eq!(slug("a.b"), "ab");
     }
 }

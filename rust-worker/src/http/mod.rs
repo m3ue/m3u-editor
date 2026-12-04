@@ -4,6 +4,7 @@
 
 mod base_url;
 mod cache_control;
+mod epg;
 mod hdhr;
 mod playlist;
 mod query;
@@ -18,6 +19,7 @@ use laravel::routing::Router;
 /// The moved routes. They run without the `web` group: the editor's session and CSRF cookies
 /// mean nothing to the players and devices that call them.
 pub fn routes(router: &mut Router) {
+    epg::routes(router);
     hdhr::routes(router);
     playlist::routes(router);
 }

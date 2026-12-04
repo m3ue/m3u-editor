@@ -5,6 +5,7 @@
 pub mod alias;
 pub mod auth;
 pub mod channels;
+pub mod epg;
 pub mod m3u;
 pub mod numbering;
 pub mod series;
@@ -101,16 +102,64 @@ pub struct Owner {
     pub can_use_proxy: bool,
 }
 
+/// The dummy EPG settings (an alias reads its target playlist's).
+#[derive(Debug, Clone)]
+pub struct DummyEpg {
+    pub enabled: bool,
+    /// Minutes per programme (`(int) ($playlist->dummy_epg_length ?? 120)`).
+    pub length: i64,
+    pub days: i64,
+    pub category: bool,
+    /// The fallback order's truthy `method`s.
+    pub fallback_order: Vec<Value>,
+}
+
+impl DummyEpg {
+    fn new(
+        enabled: bool,
+        length: Option<&str>,
+        days: Option<i16>,
+        category: bool,
+        fallback_order: Option<&Value>,
+    ) -> Self {
+        Self {
+            enabled,
+            length: crate::support::numbers::int(length.unwrap_or("120")),
+            days: days.map_or(5, i64::from),
+            category,
+            fallback_order: items(fallback_order)
+                .iter()
+                .filter_map(|entry| entry.get("method").cloned())
+                .filter(crate::support::json::truthy)
+                .collect(),
+        }
+    }
+
+    /// An alias without a target playlist.
+    fn orphan_alias() -> Self {
+        Self {
+            enabled: false,
+            length: 120,
+            days: 5,
+            category: false,
+            fallback_order: Vec::new(),
+        }
+    }
+}
+
 /// A playlist as its outputs see it.
 #[derive(Debug, Clone)]
 pub struct Playlist {
     pub kind: Kind,
     pub id: i64,
+    pub user_id: i64,
     pub uuid: String,
     pub name: String,
     pub owner: Option<Owner>,
     pub m3u_enabled: bool,
     pub hdhr_enabled: bool,
+    pub xmltv_enabled: bool,
+    pub dummy_epg: DummyEpg,
     /// The `enable_proxy` accessor: the column, and only while the owner may use the proxy.
     pub enable_proxy: bool,
     pub enable_logo_proxy: bool,
@@ -155,12 +204,21 @@ pub async fn resolve(uuid: &str) -> laravel::Result<Option<Playlist>> {
         return Ok(Some(Playlist {
             kind: Kind::Merged,
             id: row.id,
+            user_id: row.user_id,
             uuid: row.uuid,
             name: row.name,
             enable_proxy: row.enable_proxy && owner.as_ref().is_some_and(|owner| owner.can_use_proxy),
             owner,
             m3u_enabled: row.m3u_enabled,
             hdhr_enabled: row.hdhr_enabled,
+            xmltv_enabled: row.xmltv_enabled,
+            dummy_epg: DummyEpg::new(
+                row.dummy_epg,
+                row.dummy_epg_length.as_deref(),
+                row.dummy_epg_days,
+                false,
+                row.dummy_epg_fallback_order.as_ref(),
+            ),
             enable_logo_proxy: row.enable_logo_proxy,
             output_tvg_type: row.output_tvg_type,
             disable_m3u_xtream_format: row.disable_m3u_xtream_format,
@@ -196,12 +254,21 @@ async fn standard(row: OutputPlaylist) -> laravel::Result<Playlist> {
     Ok(Playlist {
         kind: Kind::Standard,
         id: row.id,
+        user_id: row.user_id,
         uuid: row.uuid,
         name: row.name,
         enable_proxy: row.enable_proxy && owner.as_ref().is_some_and(|owner| owner.can_use_proxy),
         owner,
         m3u_enabled: row.m3u_enabled,
         hdhr_enabled: row.hdhr_enabled,
+        xmltv_enabled: row.xmltv_enabled,
+        dummy_epg: DummyEpg::new(
+            row.dummy_epg,
+            row.dummy_epg_length.as_deref(),
+            row.dummy_epg_days,
+            row.dummy_epg_category,
+            row.dummy_epg_fallback_order.as_ref(),
+        ),
         enable_logo_proxy: row.enable_logo_proxy,
         output_tvg_type: row.output_tvg_type,
         disable_m3u_xtream_format: row.disable_m3u_xtream_format,
@@ -229,12 +296,21 @@ async fn custom(row: OutputCustomPlaylist) -> laravel::Result<Playlist> {
     Ok(Playlist {
         kind: Kind::Custom,
         id: row.id,
+        user_id: row.user_id,
         uuid: row.uuid,
         name: row.name,
         enable_proxy: row.enable_proxy && owner.as_ref().is_some_and(|owner| owner.can_use_proxy),
         owner,
         m3u_enabled: row.m3u_enabled,
         hdhr_enabled: row.hdhr_enabled,
+        xmltv_enabled: row.xmltv_enabled,
+        dummy_epg: DummyEpg::new(
+            row.dummy_epg,
+            row.dummy_epg_length.as_deref(),
+            row.dummy_epg_days,
+            false,
+            row.dummy_epg_fallback_order.as_ref(),
+        ),
         enable_logo_proxy: row.enable_logo_proxy,
         output_tvg_type: row.output_tvg_type,
         disable_m3u_xtream_format: row.disable_m3u_xtream_format,
@@ -264,9 +340,17 @@ async fn alias_playlist(row: OutputPlaylistAlias) -> laravel::Result<Playlist> {
     let mut target_xtream_config = None;
     let mut custom_playlist_uuid = None;
     let mut numbering = None;
+    let mut dummy_epg = None;
     if let Some(id) = row.playlist_id
         && let Some(target) = OutputPlaylist::query().find(id).await?
     {
+        dummy_epg = Some(DummyEpg::new(
+            target.dummy_epg,
+            target.dummy_epg_length.as_deref(),
+            target.dummy_epg_days,
+            target.dummy_epg_category,
+            target.dummy_epg_fallback_order.as_ref(),
+        ));
         target_xtream_config = target.xtream_config.clone().filter(|config| !config.is_null());
         numbering = Some(Numbering::through_alias(
             target.include_vod_in_m3u,
@@ -282,6 +366,15 @@ async fn alias_playlist(row: OutputPlaylistAlias) -> laravel::Result<Playlist> {
         && let Some(target) = OutputCustomPlaylist::query().find(id).await?
     {
         custom_playlist_uuid = Some(target.uuid.clone());
+        dummy_epg = dummy_epg.or_else(|| {
+            Some(DummyEpg::new(
+                target.dummy_epg,
+                target.dummy_epg_length.as_deref(),
+                target.dummy_epg_days,
+                false,
+                target.dummy_epg_fallback_order.as_ref(),
+            ))
+        });
         numbering = numbering.or(Some(Numbering::through_alias(
             target.include_vod_in_m3u,
             target.include_series_in_m3u,
@@ -296,6 +389,13 @@ async fn alias_playlist(row: OutputPlaylistAlias) -> laravel::Result<Playlist> {
         && let Some(id) = row.merged_playlist_id
         && let Some(target) = OutputMergedPlaylist::query().find(id).await?
     {
+        dummy_epg = Some(DummyEpg::new(
+            target.dummy_epg,
+            target.dummy_epg_length.as_deref(),
+            target.dummy_epg_days,
+            false,
+            target.dummy_epg_fallback_order.as_ref(),
+        ));
         numbering = Some(Numbering::through_alias(
             target.include_vod_in_m3u,
             target.include_series_in_m3u,
@@ -332,12 +432,15 @@ async fn alias_playlist(row: OutputPlaylistAlias) -> laravel::Result<Playlist> {
     Ok(Playlist {
         kind: Kind::Alias,
         id: row.id,
+        user_id: row.user_id,
         uuid: row.uuid,
         name: row.name,
         enable_proxy: row.enable_proxy && owner.as_ref().is_some_and(|owner| owner.can_use_proxy),
         owner,
         m3u_enabled: row.m3u_enabled,
         hdhr_enabled: row.hdhr_enabled,
+        xmltv_enabled: row.xmltv_enabled,
+        dummy_epg: dummy_epg.unwrap_or_else(DummyEpg::orphan_alias),
         enable_logo_proxy: row.enable_logo_proxy,
         output_tvg_type: false,
         disable_m3u_xtream_format: false,

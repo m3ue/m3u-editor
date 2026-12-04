@@ -1,6 +1,10 @@
 """Compare the http suite's responses: identical, or the first differing lines of each.
 
-Usage: http_compare.py <php dir> <rust dir>
+A request marked `@editor` in the requests file is one the worker hands back to the editor
+(an X-Accel-Redirect to nginx's internal /@php location, which runs PHP for it): it passes
+when the worker's response does exactly that. Unmarked requests must never be handed back.
+
+Usage: http_compare.py <php dir> <rust dir> <requests file>
 """
 
 import difflib
@@ -9,13 +13,26 @@ import sys
 
 
 def main() -> int:
-    php, rust = sys.argv[1], sys.argv[2]
+    php, rust, requests = sys.argv[1], sys.argv[2], sys.argv[3]
+    handed_back = set()
+    for line in open(requests, encoding="utf-8"):
+        fields = line.rstrip("\n").split("\t")
+        if not line.startswith("#") and "@editor" in fields[2:]:
+            handed_back.add(f"{fields[0]}.txt")
     names = sorted(name for name in os.listdir(php) if name.endswith(".txt"))
     failed = 0
+    editor = 0
     for name in names:
         left = open(os.path.join(php, name), "rb").read()
         right_path = os.path.join(rust, name)
         right = open(right_path, "rb").read() if os.path.exists(right_path) else b""
+        if name in handed_back:
+            if b"\nx-accel-redirect: /@php" in right.split(b"\n\n", 1)[0]:
+                editor += 1
+                continue
+            failed += 1
+            print(f"  NOT HANDED BACK: {name[:-4]}")
+            continue
         if left == right:
             continue
         failed += 1
@@ -30,7 +47,7 @@ def main() -> int:
         )
         for line in list(diff)[2:14]:
             print(f"    {line[:200]}")
-    print(f"  {len(names) - failed} of {len(names)} responses identical")
+    print(f"  {len(names) - failed - editor} of {len(names) - editor} responses identical, {editor} handed back to the editor")
     return 1 if failed else 0
 
 

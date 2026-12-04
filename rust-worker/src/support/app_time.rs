@@ -24,14 +24,23 @@ pub fn timezone(name: Option<&str>) -> TimeZone {
         .unwrap_or(TimeZone::UTC)
 }
 
+/// The current instant: the system clock, or `PARITY_NOW` (an RFC 3339 instant) so the
+/// parity suites can run both apps at the same moment. The container never sets it.
+pub fn instant() -> Timestamp {
+    static PINNED: std::sync::OnceLock<Option<Timestamp>> = std::sync::OnceLock::new();
+    PINNED
+        .get_or_init(|| std::env::var("PARITY_NOW").ok().and_then(|value| value.parse().ok()))
+        .unwrap_or_else(Timestamp::now)
+}
+
 /// Now, as the editor would write it into a `timestamp without time zone` column.
 pub fn now(timezone: &TimeZone) -> Timestamp {
-    wall_clock(Timestamp::now(), timezone)
+    wall_clock(instant(), timezone)
 }
 
 /// `now()->toIso8601String()`: `2026-12-02T19:36:07-07:00` in the editor's timezone.
 pub fn iso8601(timezone: &TimeZone) -> String {
-    Timestamp::now()
+    instant()
         .to_zoned_datetime(timezone.clone())
         .strftime("%Y-%m-%dT%H:%M:%S%:z")
         .to_string()

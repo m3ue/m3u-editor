@@ -791,9 +791,20 @@ HTTP_OVERRIDES=(DISABLE_M3U_XTREAM_FORMAT=true PROXY_URL_OVERRIDE=https://overri
 suite_http() {
     echo "### http: the public routes the worker serves (responses compared with PHP's)"
     local php_port=${PARITY_HTTP_PHP_PORT:-18781} rust_port=${PARITY_HTTP_RUST_PORT:-18782} pass settings
+    # Both servers (and the fixtures) run at one pinned instant, before any file the run writes,
+    # so a guide cached on disk is fresh for its six hours unless the setup aged it. Each server
+    # gets its own local disk, a copy of the fixtures' (the EPG caches and planted guides).
+    export PARITY_NOW=2026-12-01T14:23:45Z PARITY_HTTP_DISK="$OUT/http-fixture-disk"
+    local php_disk="$OUT/http-php-storage/app/private" rust_storage="$OUT/http-rust-storage"
     imported_db
     copy_db "${PREFIX}_imported" "${PREFIX}_php"
     php_setup http http.php setup | grep -v "\\] local\\."
+    if [ "$MODE" = record ]; then
+        tar -czf "$GOLDEN/http-disk.tar.gz" -C "$PARITY_HTTP_DISK" .
+    elif [ "$MODE" = check ]; then
+        mkdir -p "$PARITY_HTTP_DISK"
+        tar -xzf "$GOLDEN/http-disk.tar.gz" -C "$PARITY_HTTP_DISK" || { echo "no golden http disk"; FAILED=1; return; }
+    fi
     trap 'stop_http; kill $PROVIDER_PID 2>/dev/null' EXIT
     mkdir -p "$OUT/http-php" "$OUT/http-rust"
     [ "$MODE" = check ] && { tar -xzf "$GOLDEN/http.tar.gz" -C "$OUT/http-php" || { echo "no golden http responses"; FAILED=1; return; }; }
@@ -802,19 +813,26 @@ suite_http() {
         [ "$pass" = overrides ] && settings=("${HTTP_OVERRIDES[@]}")
         mkdir -p "$OUT/http-php/$pass" "$OUT/http-rust/$pass"
         if [ "$MODE" != check ]; then
-            start_http_php "${PREFIX}_php" "$php_port" ${settings[@]+"${settings[@]}"}
+            http_disk "$php_disk"
+            start_http_php "${PREFIX}_php" "$php_port" PARITY_LOCAL_DISK="$php_disk" PARITY_NOW="$PARITY_NOW" ${settings[@]+"${settings[@]}"}
             wait_http "$php_port"
             python3 -I "$LIB/http_fetch.py" "$php_port" "$LIB/http_requests.tsv" "$OUT/http-php/$pass"
             stop_http
         fi
-        start_http_rust "${PREFIX}_php" "$rust_port" ${settings[@]+"${settings[@]}"}
+        http_disk "$rust_storage/app/private"
+        start_http_rust "${PREFIX}_php" "$rust_port" STORAGE_PATH="$rust_storage" PARITY_NOW="$PARITY_NOW" ${settings[@]+"${settings[@]}"}
         wait_http "$rust_port"
         python3 -I "$LIB/http_fetch.py" "$rust_port" "$LIB/http_requests.tsv" "$OUT/http-rust/$pass"
         stop_http
         echo "== $pass"
-        python3 -I "$LIB/http_compare.py" "$OUT/http-php/$pass" "$OUT/http-rust/$pass" || FAILED=1
+        python3 -I "$LIB/http_compare.py" "$OUT/http-php/$pass" "$OUT/http-rust/$pass" "$LIB/http_requests.tsv" || FAILED=1
     done
     [ "$MODE" = record ] && tar -czf "$GOLDEN/http.tar.gz" -C "$OUT/http-php" .
+}
+
+# A server's local disk, reset to a copy of the fixtures' (file times kept)
+http_disk() {
+    python3 -I -c 'import shutil, sys; shutil.rmtree(sys.argv[1], ignore_errors=True); shutil.copytree(sys.argv[2], sys.argv[1])' "$1" "$PARITY_HTTP_DISK"
 }
 
 [ $# -gt 0 ] || set -- all
