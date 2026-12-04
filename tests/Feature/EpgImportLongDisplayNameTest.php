@@ -3,7 +3,6 @@
 use App\Models\Epg;
 use App\Models\EpgChannel;
 use App\Models\User;
-use Illuminate\Support\Str;
 
 // GitHub issue #1318: EPG sync succeeded but the subsequent EPG Cache
 // generation failed with "value too long for type character varying(255)".
@@ -12,16 +11,8 @@ use Illuminate\Support\Str;
 // values with Str::limit($rawDisplayName, 255), which appends a 3-char
 // "..." suffix and returns a string up to 258 characters long — 3 chars
 // over the epg_channels.name varchar(255) limit. channel_id/lang were
-// also unbounded varchar(255) with no truncation at all.
-
-it('truncates long display names to fit within the configured limit', function () {
-    $rawDisplayName = str_repeat('a', 600);
-
-    // Mirrors the truncation call in ProcessEpgImport::handle().
-    $name = Str::limit($rawDisplayName, 500, '');
-
-    expect(mb_strlen($name))->toBeLessThanOrEqual(500);
-});
+// also unbounded varchar(255) with no truncation at all. The import (now the
+// Rust worker's) caps names at 500 characters: see the epg-import parity suite.
 
 it('persists epg_channels with long name, lang, and channel_id values', function () {
     $user = User::factory()->create();

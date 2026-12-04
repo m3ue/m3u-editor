@@ -5,7 +5,6 @@ namespace App\Jobs;
 use App\Enums\Status;
 use App\Events\SyncCompleted;
 use App\Models\EpgChannel;
-use App\Models\Job;
 use App\Models\User;
 use Carbon\Carbon;
 use Filament\Notifications\Notification;
@@ -60,9 +59,6 @@ class ProcessEpgImportComplete implements ShouldQueue
             ['epg_id', $epg->id],
             ['import_batch_no', '!=', $this->batchNo],
         ])->delete();
-
-        // Clear out the jobs
-        Job::where('batch_no', $this->batchNo)->delete();
 
         // Before marking complete, check if we need to auto-resync due to 0 channels.
         // This must happen before mapping is triggered.

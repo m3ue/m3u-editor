@@ -1,6 +1,6 @@
-//! The Rust half of the editor's `EpgImportParityTest`: both imports must turn
-//! `tests/Fixtures/epg-import-parity/guide.xml` into exactly `expected.json`, which the PHP
-//! import generates. A failure here means the Rust parser drifted from the PHP job.
+//! The EPG channel import must turn `tests/Fixtures/epg-import-parity/guide.xml` into exactly
+//! `expected.json`, which the PHP import generated before the import moved to the worker. A
+//! failure here means the parser changed what it reads.
 
 use std::fs::File;
 use std::io::BufReader;

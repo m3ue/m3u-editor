@@ -14,7 +14,8 @@ use Throwable;
 
 /**
  * Pushed onto the `import` queue by the Rust worker's `epg.import-channels` job once it has
- * imported an EPG's channels. Picks up where ProcessEpgImport's chunk chain would have ended.
+ * imported an EPG's channels: installs the download as the guide file and runs
+ * ProcessEpgImportComplete.
  *
  * The worker pushes a raw `Class@method` payload, so this is a plain handler rather than a
  * queued job class, and it deletes its own queue job.

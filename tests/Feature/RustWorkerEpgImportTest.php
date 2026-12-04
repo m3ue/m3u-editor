@@ -1,15 +1,14 @@
 <?php
 
 /**
- * The opt-in hand-off of ProcessEpgImport's channel parse to the Rust worker, and the two
- * handlers the worker queues back (App\Jobs\RustWorker). The Rust side's parsing is covered by
- * rust-worker's own tests and EpgImportParityTest.
+ * The hand-off of ProcessEpgImport's channel parse to the Rust worker, and the two handlers the
+ * worker queues back (App\Jobs\RustWorker). The Rust side's parsing is covered by rust-worker's
+ * own tests and the epg-import parity suite.
  */
 
 use App\Enums\Status;
 use App\Jobs\Middleware\SkipIfSyncReset;
 use App\Jobs\ProcessEpgImport;
-use App\Jobs\ProcessEpgImportChunk;
 use App\Jobs\ProcessEpgImportComplete;
 use App\Jobs\RustWorker\EpgChannelsImported;
 use App\Jobs\RustWorker\EpgChannelsImportFailed;
@@ -79,7 +78,6 @@ it('pushes jobs in the Laravel for Rust queue format without the key prefix', fu
 it('hands the parse to the Rust worker and keeps the download for it', function () {
     Http::fake(['epg.example.test/*' => Http::response('<tv><channel id="a"><display-name>A</display-name></channel></tv>')]);
     $this->mock(RustWorker::class, function ($mock) {
-        $mock->shouldReceive('isEnabled')->andReturnTrue();
         $mock->shouldReceive('importEpgChannels')->once()->withArgs(
             fn (Epg $epg, string $file, ?string $download) => $epg->is($this->epg)
                 && $download === "{$this->epg->file_path}.download"
@@ -89,23 +87,10 @@ it('hands the parse to the Rust worker and keeps the download for it', function 
 
     (new ProcessEpgImport($this->epg->fresh(), force: true))->handle(app(SchedulesDirectService::class));
 
-    Bus::assertNotDispatched(ProcessEpgImportChunk::class);
     Bus::assertNotDispatched(ProcessEpgImportComplete::class);
     expect(Storage::disk('local')->exists("{$this->epg->file_path}.download"))->toBeTrue()
         ->and($this->epg->fresh()->progress)->toEqual(10)
         ->and($this->epg->fresh()->channels()->count())->toBe(0);
-});
-
-it('keeps the PHP import when the worker is disabled', function () {
-    Http::fake(['epg.example.test/*' => Http::response('<tv><channel id="a"><display-name>A</display-name></channel></tv>')]);
-    $this->mock(RustWorker::class, function ($mock) {
-        $mock->shouldReceive('isEnabled')->andReturnFalse();
-        $mock->shouldNotReceive('importEpgChannels');
-    });
-
-    (new ProcessEpgImport($this->epg->fresh(), force: true))->handle(app(SchedulesDirectService::class));
-
-    Bus::assertDispatched(ProcessEpgImportChunk::class);
 });
 
 it('completes the import the worker reports and installs the download as the guide file', function () {

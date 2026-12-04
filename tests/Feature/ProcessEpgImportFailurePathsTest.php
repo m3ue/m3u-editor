@@ -1,35 +1,25 @@
 <?php
 
 /**
- * Drives ProcessEpgImport and its chunk/complete chain against synthetic
- * XMLTV files, covering the multi-chunk happy path and the failure paths
- * that must leave a previously imported EPG intact.
+ * Drives ProcessEpgImport up to its hand-off to the Rust worker: resolving the XMLTV file
+ * (local, or a fresh download beside the guide file) and the failures that must leave a
+ * previously imported EPG intact. The parse itself is covered by the epg-import parity suite.
  */
 
 use App\Enums\Status;
-use App\Jobs\GenerateEpgCache;
 use App\Jobs\ProcessEpgImport;
-use App\Jobs\ProcessEpgImportChunk;
-use App\Jobs\ProcessEpgImportComplete;
+use App\Jobs\RustWorker\EpgChannelsImportFailed;
 use App\Models\Epg;
 use App\Models\EpgChannel;
-use App\Models\Job;
 use App\Models\User;
+use App\Services\RustWorker;
 use App\Services\SchedulesDirectService;
+use Illuminate\Contracts\Queue\Job as QueueJob;
 use Illuminate\Support\Facades\Bus;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 
 beforeEach(function () {
-    $this->tempJobsDb = sys_get_temp_dir().'/jobs_test_'.uniqid('', true).'.sqlite';
-    touch($this->tempJobsDb);
-    config(['database.connections.jobs.database' => $this->tempJobsDb]);
-    DB::purge('jobs');
-
-    $migration = require database_path('migrations/2025_02_13_215803_create_jobs_table.php');
-    $migration->up();
-
     Bus::fake();
 
     $this->user = User::factory()->create();
@@ -39,93 +29,31 @@ beforeEach(function () {
         'uploads' => null,
         'auto_resync_on_failure' => false,
     ]);
+    $this->existing = EpgChannel::factory()->for($this->user)->for($this->epg)->create(['import_batch_no' => 'previous-batch']);
 
-    // Runs the import, then the chunk/complete chain exactly as it was dispatched
-    $this->runImport = function (?int $maxItems = null) {
-        $import = new ProcessEpgImport($this->epg->fresh(), force: true);
-        $import->maxItems = $maxItems ?? $import->maxItems;
-        $import->handle(app(SchedulesDirectService::class));
-
-        $first = Bus::dispatched(ProcessEpgImportChunk::class)->first()
-            ?? Bus::dispatched(ProcessEpgImportComplete::class)->first();
-        if ($first === null) {
-            return;
-        }
-
-        foreach ([$first, ...array_map('unserialize', $first->chained)] as $job) {
-            $job->handle();
-        }
-    };
+    $this->runImport = fn () => (new ProcessEpgImport($this->epg->fresh(), force: true))->handle(app(SchedulesDirectService::class));
 });
 
 afterEach(function () {
-    DB::purge('jobs');
-    config(['database.connections.jobs.database' => database_path('jobs.sqlite')]);
-
-    foreach ([$this->tempJobsDb ?? null, $this->xmltvPath ?? null] as $path) {
-        if ($path && file_exists($path)) {
-            @unlink($path);
-        }
+    if (file_exists($this->xmltvPath)) {
+        @unlink($this->xmltvPath);
     }
 });
 
-/**
- * Writes one element per line like a real XMLTV feed. Every 40th channel reuses the id
- * "dup.test", so duplicates land in each 50-channel chunk.
- *
- * With $cutMidProgramme the file stops inside a programme title after a run of programmes,
- * like a guide cut off partway. Keeping the cut well past the channels matters: libxml 2.9
- * (CI) reads ahead while expanding a channel and throws if the end is already in view.
- */
-function writeXmltv(string $path, int $channelCount, bool $cutMidProgramme = false): void
-{
-    $lines = ['<?xml version="1.0" encoding="UTF-8"?>', '<tv>'];
-    foreach (range(1, $channelCount) as $i) {
-        $channelId = $i % 40 === 0 ? 'dup.test' : "ch{$i}.test";
-        $lines[] = "<channel id=\"{$channelId}\"><display-name lang=\"en\">Channel {$i}</display-name></channel>";
-    }
-    foreach (range(1, $cutMidProgramme ? 200 : 1) as $i) {
-        $lines[] = "<programme start=\"20260101000000 +0000\" stop=\"20260101010000 +0000\" channel=\"ch1.test\"><title>Show {$i}</title></programme>";
-    }
-    $lines[] = $cutMidProgramme
-        ? '<programme start="20260101010000 +0000" stop="20260101020000 +0000" channel="ch1.test"><title>Sh'
-        : '</tv>';
-
-    file_put_contents($path, implode("\n", $lines));
-}
-
-it('imports every channel of a feed spanning several 50-channel chunks and drops channels the feed no longer lists', function () {
-    $stale = EpgChannel::factory()->for($this->user)->for($this->epg)->create(['import_batch_no' => 'previous-batch']);
-    writeXmltv($this->xmltvPath, 120);
+it('hands a local XMLTV file to the Rust worker', function () {
+    file_put_contents($this->xmltvPath, '<tv></tv>');
 
     ($this->runImport)();
 
-    // A completed import hands the EPG straight over to cache generation
-    $epg = $this->epg->fresh();
-    expect($epg->errors)->toBeNull()
-        ->and($epg->synced)->not->toBeNull()
-        ->and($epg->channel_count)->toBe(120)
-        ->and($epg->programme_count)->toBe(1)
-        ->and($epg->channels()->count())->toBe(120)
-        ->and($epg->channels()->where('channel_id', 'dup.test')->pluck('name')->sort()->values()->all())
-        ->toBe(['Channel 120', 'Channel 40', 'Channel 80'])
-        ->and(EpgChannel::find($stale->id))->toBeNull();
-    Bus::assertDispatched(GenerateEpgCache::class);
-});
-
-it('keeps channel rows and source ids stable when the same feed is imported again', function () {
-    writeXmltv($this->xmltvPath, 120);
-    ($this->runImport)();
-    $firstImport = $this->epg->channels()->pluck('source_id', 'id')->all();
-
-    Bus::fake();
-    ($this->runImport)();
-
-    expect($this->epg->channels()->pluck('source_id', 'id')->all())->toEqual($firstImport);
+    $pushed = app(RustWorker::class)->pushed;
+    expect($pushed)->toHaveCount(1)
+        ->and($pushed[0]['job'])->toBe('epg.import-channels')
+        ->and($pushed[0]['data']['file'])->toBe($this->xmltvPath)
+        ->and($pushed[0]['data']['context']['download_path'])->toBeNull()
+        ->and($this->epg->fresh()->processing)->toBeTrue();
 });
 
 it('fails without touching existing channels when the XMLTV file cannot be read', function () {
-    $existing = EpgChannel::factory()->for($this->user)->for($this->epg)->create(['import_batch_no' => 'previous-batch']);
     $this->epg->updateQuietly(['url' => null]);
 
     ($this->runImport)();
@@ -134,116 +62,36 @@ it('fails without touching existing channels when the XMLTV file cannot be read'
     expect($epg->status)->toBe(Status::Failed)
         ->and($epg->errors)->toContain('Invalid EPG file')
         ->and($epg->processing)->toBeFalse()
-        ->and(EpgChannel::find($existing->id))->not->toBeNull()
-        ->and(Job::query()->count())->toBe(0);
-    Bus::assertNotDispatched(ProcessEpgImportComplete::class);
+        ->and(EpgChannel::find($this->existing->id))->not->toBeNull()
+        ->and(app(RustWorker::class)->pushed)->toBe([]);
 });
 
-it('fails and keeps the existing channels when the XMLTV download is truncated', function () {
-    $existing = EpgChannel::factory()->for($this->user)->for($this->epg)->create(['import_batch_no' => 'previous-batch']);
-    file_put_contents($this->xmltvPath, '<?xml version="1.0"?><tv><channel id="ch1.test"><display-na');
+it('fails the EPG when the hand-off throws', function () {
+    file_put_contents($this->xmltvPath, '<tv></tv>');
+    $this->mock(RustWorker::class)->shouldReceive('importEpgChannels')->andThrow(new RuntimeException('Redis is down'));
 
     ($this->runImport)();
 
     $epg = $this->epg->fresh();
     expect($epg->status)->toBe(Status::Failed)
-        ->and($epg->errors)->toContain('parser error')
+        ->and($epg->errors)->toBe('Redis is down')
         ->and($epg->processing)->toBeFalse()
-        ->and(EpgChannel::find($existing->id))->not->toBeNull();
-    Bus::assertNotDispatched(ProcessEpgImportComplete::class);
+        ->and(EpgChannel::find($this->existing->id))->not->toBeNull();
 });
 
-it('fails and keeps the existing channels when the source returns an HTML error page instead of XMLTV', function () {
-    $existing = EpgChannel::factory()->for($this->user)->for($this->epg)->create(['import_batch_no' => 'previous-batch']);
-    file_put_contents($this->xmltvPath, '<html><body><h1>503 Service Unavailable</h1></body></html>');
-
-    ($this->runImport)();
-
-    $epg = $this->epg->fresh();
-    expect($epg->status)->toBe(Status::Failed)
-        ->and($epg->errors)->toContain('No channels found in the EPG file')
-        ->and($epg->processing)->toBeFalse()
-        ->and(EpgChannel::find($existing->id))->not->toBeNull();
-    Bus::assertNotDispatched(ProcessEpgImportComplete::class);
-});
-
-it('schedules a resync when an HTML error page replaces a previously imported EPG', function () {
-    EpgChannel::factory()->for($this->user)->for($this->epg)->create(['import_batch_no' => 'previous-batch']);
+it('schedules a resync when the worker reports a failed import', function () {
     $this->epg->updateQuietly(['auto_resync_on_failure' => true, 'auto_resync_retries' => 3, 'resync_attempt' => 0]);
-    file_put_contents($this->xmltvPath, '<html><body><h1>503 Service Unavailable</h1></body></html>');
+    $job = Mockery::mock(QueueJob::class);
+    $job->shouldReceive('delete')->once();
 
-    ($this->runImport)();
+    (new EpgChannelsImportFailed)->handle($job, [
+        'epg_id' => $this->epg->id,
+        'error' => 'No channels found in the EPG file. The source may have returned an error page instead of XMLTV guide data. The existing EPG data was kept.',
+        'context' => ['download_path' => null, 'queued_at' => microtime(true) - 5, 'started_at' => (float) now()->format('U.u')],
+    ]);
 
     expect($this->epg->fresh()->resync_attempt)->toBe(1);
     Bus::assertDispatched(ProcessEpgImport::class);
-});
-
-it('still completes an empty feed for an EPG that has no channels yet', function () {
-    file_put_contents($this->xmltvPath, '<?xml version="1.0"?><tv></tv>');
-
-    ($this->runImport)();
-
-    $epg = $this->epg->fresh();
-    expect($epg->errors)->toBeNull()
-        ->and($epg->channel_count)->toBe(0)
-        ->and($epg->synced)->not->toBeNull();
-    Bus::assertDispatched(ProcessEpgImportComplete::class);
-});
-
-it('fails and keeps the existing guide when the file is cut off partway through the programmes', function () {
-    $existing = EpgChannel::factory()->for($this->user)->for($this->epg)->create(['import_batch_no' => 'previous-batch']);
-    writeXmltv($this->xmltvPath, 120, cutMidProgramme: true);
-
-    ($this->runImport)();
-
-    $epg = $this->epg->fresh();
-    expect($epg->status)->toBe(Status::Failed)
-        ->and($epg->errors)->toStartWith('The EPG file ended early or is malformed (line ')
-        ->and($epg->channels()->pluck('id')->all())->toBe([$existing->id])
-        ->and(Job::query()->count())->toBe(0);
-    Bus::assertNotDispatched(ProcessEpgImportChunk::class);
-});
-
-it('imports what parsed from a cut off file for an EPG that has no guide yet', function () {
-    writeXmltv($this->xmltvPath, 120, cutMidProgramme: true);
-
-    ($this->runImport)();
-
-    $epg = $this->epg->fresh();
-    expect($epg->errors)->toBeNull()
-        ->and($epg->channel_count)->toBe(120)
-        ->and($epg->channels()->count())->toBe(120);
-});
-
-it('treats a feed that stops at the channel limit as complete', function () {
-    EpgChannel::factory()->for($this->user)->for($this->epg)->create(['import_batch_no' => 'previous-batch']);
-    writeXmltv($this->xmltvPath, 120);
-
-    ($this->runImport)(maxItems: 100);
-
-    $epg = $this->epg->fresh();
-    expect($epg->errors)->toBeNull()
-        ->and($epg->channel_count)->toBe(100)
-        ->and($epg->channels()->count())->toBe(100);
-});
-
-it('drops the chunk rows it already queued when the import throws partway through', function () {
-    writeXmltv($this->xmltvPath, 120);
-
-    // Fail while queueing the third 50-channel chunk, after two rows were saved
-    $queued = 0;
-    Job::creating(function () use (&$queued) {
-        if (++$queued === 3) {
-            throw new RuntimeException('Simulated failure while queueing chunks');
-        }
-    });
-
-    ($this->runImport)();
-
-    $epg = $this->epg->fresh();
-    expect($epg->status)->toBe(Status::Failed)
-        ->and($epg->errors)->toBe('Simulated failure while queueing chunks')
-        ->and(Job::query()->count())->toBe(0);
 });
 
 describe('URL download', function () {
@@ -251,23 +99,25 @@ describe('URL download', function () {
         Storage::fake('local');
         Http::preventStrayRequests();
         $this->epg->updateQuietly(['url' => 'http://epg.example.test/guide.xml']);
-        EpgChannel::factory()->for($this->user)->for($this->epg)->create(['import_batch_no' => 'previous-batch']);
         Storage::disk('local')->put($this->epg->file_path, 'last good guide');
     });
 
-    it('replaces the guide file once the new download parses as XMLTV', function () {
-        writeXmltv($this->xmltvPath, 3);
-        Http::fake(['epg.example.test/*' => Http::response(file_get_contents($this->xmltvPath))]);
+    it('hands the download to the worker beside the guide file it may replace', function () {
+        Http::fake(['epg.example.test/*' => Http::response('<tv><channel id="a"><display-name>A</display-name></channel></tv>')]);
 
         ($this->runImport)();
 
-        expect(Storage::disk('local')->get($this->epg->file_path))->toBe(file_get_contents($this->xmltvPath))
-            ->and(Storage::disk('local')->exists("{$this->epg->file_path}.download"))->toBeFalse()
-            ->and($this->epg->fresh()->channels()->count())->toBe(3);
+        $pushed = app(RustWorker::class)->pushed;
+        $download = "{$this->epg->file_path}.download";
+        expect($pushed)->toHaveCount(1)
+            ->and($pushed[0]['data']['file'])->toBe(Storage::disk('local')->path($download))
+            ->and($pushed[0]['data']['context']['download_path'])->toBe($download)
+            ->and(Storage::disk('local')->exists($download))->toBeTrue()
+            ->and(Storage::disk('local')->get($this->epg->file_path))->toBe('last good guide');
     });
 
-    it('keeps the last good guide file when the download fails or is not XMLTV', function (Closure $response) {
-        Http::fake(['epg.example.test/*' => $response]);
+    it('keeps the last good guide file when the download fails', function () {
+        Http::fake(['epg.example.test/*' => Http::response('<html><body>503</body></html>', 503)]);
 
         ($this->runImport)();
 
@@ -275,11 +125,7 @@ describe('URL download', function () {
         expect($epg->status)->toBe(Status::Failed)
             ->and($epg->channels()->count())->toBe(1)
             ->and(Storage::disk('local')->get($epg->file_path))->toBe('last good guide')
-            ->and(Storage::disk('local')->exists("{$epg->file_path}.download"))->toBeFalse();
-    })->with([
-        'HTML error page' => fn () => fn () => Http::response('<html><body><h1>Maintenance</h1></body></html>'),
-        'truncated download' => fn () => fn () => Http::response('<?xml version="1.0"?><tv><channel id="ch1.test"><display-na'),
-        'cut off mid-programme' => fn () => fn () => Http::response('<?xml version="1.0"?><tv><channel id="ch1.test"><display-name>One</display-name></channel><programme channel="ch1.test"><title>Sh'),
-        'HTTP 503' => fn () => fn () => Http::response('<html><body>503</body></html>', 503),
-    ]);
+            ->and(Storage::disk('local')->exists("{$epg->file_path}.download"))->toBeFalse()
+            ->and(app(RustWorker::class)->pushed)->toBe([]);
+    });
 });

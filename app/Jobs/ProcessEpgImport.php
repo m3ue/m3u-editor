@@ -10,7 +10,6 @@ use App\Exceptions\SchedulesDirectRateLimitException;
 use App\Jobs\Middleware\SkipIfSyncReset;
 use App\Models\Epg;
 use App\Models\EpgChannel;
-use App\Models\Job;
 use App\Services\RustWorker;
 use App\Services\SchedulesDirectService;
 use App\Traits\ProviderRequestDelay;
@@ -21,14 +20,11 @@ use Filament\Notifications\Notification;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Foundation\Queue\Queueable;
-use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\LazyCollection;
 use Illuminate\Support\Str;
-use Throwable;
 use XMLReader;
 use XMLWriter;
 
@@ -36,11 +32,6 @@ class ProcessEpgImport implements ShouldQueue
 {
     use ProviderRequestDelay;
     use Queueable;
-
-    // To prevent errors when processing large files, limit imported channels to 50,000
-    // NOTE: this only applies to M3U+ files
-    //       Xtream API files are not limited
-    public $maxItems = 50000;
 
     // Don't retry the job on failure
     public $tries = 1;
@@ -57,24 +48,6 @@ class ProcessEpgImport implements ShouldQueue
 
     // When the import was queued (microtime); null for jobs queued before this was tracked
     public ?float $queuedAt = null;
-
-    /**
-     * Sanitize UTF-8 string to remove invalid sequences
-     */
-    private function sanitizeUtf8(?string $value): ?string
-    {
-        if ($value === null) {
-            return null;
-        }
-
-        // Convert to UTF-8, replacing invalid sequences
-        $sanitized = mb_convert_encoding($value, 'UTF-8', 'UTF-8');
-
-        // Remove control characters except newlines and tabs
-        $sanitized = preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/u', '', $sanitized);
-
-        return $sanitized;
-    }
 
     /**
      * Create a new job instance.
@@ -165,16 +138,9 @@ class ProcessEpgImport implements ShouldQueue
         // Path of a fresh URL download that hasn't replaced the guide file yet
         $downloadPath = null;
 
-        // Import batch, so a failed import can drop the chunk rows it already queued
-        $batchNo = null;
-
-        // Process EPG XMLTV based on standard format
-        // Info: https://wiki.xmltv.org/index.php/XMLTVFormat
+        // Resolve the XMLTV file (https://wiki.xmltv.org/index.php/XMLTVFormat) for the worker
         try {
             $epg = $this->epg;
-            $epgId = $epg->id;
-            $userId = $epg->user_id;
-            $batchNo = Str::uuid7()->toString();
 
             if ($epg->isMerged()) {
                 $this->processMergedEpg($epg, $start);
@@ -182,7 +148,6 @@ class ProcessEpgImport implements ShouldQueue
                 return;
             }
 
-            $channelReader = null;
             $filePath = null;
             if ($epg->source_type === EpgSourceType::SCHEDULES_DIRECT) {
                 if (! $epg->hasSchedulesDirectCredentials()) {
@@ -275,233 +240,19 @@ class ProcessEpgImport implements ShouldQueue
             // Update progress
             $epg->update(['progress' => 5]); // set to 5% to start
 
-            // Opt-in: the Rust worker parses and upserts the channels, then queues the same
-            // completion (or failure) handling back onto the import queue
-            $rustWorker = app(RustWorker::class);
-            if ($filePath && $rustWorker->isEnabled()) {
-                $epg->update(['progress' => 10]);
-                $rustWorker->importEpgChannels($epg, $filePath, $downloadPath, $this->queuedAt ?? microtime(true), $start);
-
-                // The worker's completion now owns the download: it becomes the guide file or is dropped
-                $downloadPath = null;
-
-                return;
-            }
-
-            // If we have XML data, let's process it
-            if ($filePath) {
-                // Setup the XML readers
-                $channelReader = new XMLReader;
-                $channelReader->open('compress.zlib://'.$filePath);
-            } else {
+            if (! $filePath) {
                 $this->failImport('Invalid EPG file. Unable to read or download your EPG file. Please check the URL or uploaded file and try again.');
 
                 return;
             }
 
-            // If reader valid, process the data!
-            if ($channelReader) {
-                // Default data structures
-                $defaultChannelData = [
-                    'name' => null,
-                    'display_name' => null,
-                    'lang' => null,
-                    'icon' => null,
-                    'channel_id' => null,
-                    'epg_id' => $epgId,
-                    'user_id' => $userId,
-                    'import_batch_no' => $batchNo,
-                    'additional_display_names' => null,
-                ];
+            // The Rust worker parses and upserts the channels, then queues the completion (or
+            // failure) handling back onto the import queue
+            $epg->update(['progress' => 10]);
+            app(RustWorker::class)->importEpgChannels($epg, $filePath, $downloadPath, $this->queuedAt ?? microtime(true), $start);
 
-                // Update progress
-                $epg->update(['progress' => 10]);
-                $channelCount = 0;
-                $programmeCount = 0;
-                $seen = [];
-
-                // Read errors are suppressed below, so a file cut off or broken partway through
-                // just stops reading. Track whether the reader got to the end of the guide.
-                $readToEnd = false;
-                libxml_clear_errors();
-
-                // Create a lazy collection to process the XML data
-                LazyCollection::make(function () use (&$programmeCount, &$channelCount, &$seen, &$readToEnd, $channelReader, $defaultChannelData) {
-                    // Loop through the XML data
-                    $channelCount = 0;
-                    while (@$channelReader->read()) {
-                        // Limit the number of items to process
-                        if ($channelCount >= $this->maxItems) {
-                            $readToEnd = true;
-                            break;
-                        }
-
-                        if ($channelReader->name === 'tv'
-                            && ($channelReader->nodeType == XMLReader::END_ELEMENT
-                                || ($channelReader->nodeType == XMLReader::ELEMENT && $channelReader->isEmptyElement))
-                        ) {
-                            $readToEnd = true;
-                        }
-
-                        // Only consider XML elements and channel nodes
-                        if ($channelReader->nodeType == XMLReader::ELEMENT && $channelReader->name === 'channel') {
-                            // Get the channel id
-                            $channelId = trim($channelReader->getAttribute('id'));
-
-                            // Setup parser for inner nodes
-                            $innerXML = $channelReader->readOuterXml();
-                            $innerReader = new XMLReader;
-                            $innerReader->xml($innerXML);
-
-                            // Set the default data
-                            $elementData = [
-                                ...$defaultChannelData,
-                            ];
-
-                            // Get the node data
-                            $additionalDisplayNames = [];
-                            while (@$innerReader->read()) {
-                                if ($innerReader->nodeType == XMLReader::ELEMENT) {
-                                    switch ($innerReader->name) {
-                                        case 'channel':
-                                            $elementData['channel_id'] = $this->sanitizeUtf8($channelId);
-                                            break;
-                                        case 'display-name':
-                                            if (! $elementData['display_name']) {
-                                                // Only use the first display-name element (could be multiple)
-                                                $rawDisplayName = trim($innerReader->readString());
-                                                $elementData['name'] = $this->sanitizeUtf8(Str::limit($rawDisplayName, 500, ''));
-                                                $elementData['display_name'] = $this->sanitizeUtf8($rawDisplayName);
-                                                $elementData['lang'] = trim($innerReader->getAttribute('lang'));
-                                            } else {
-                                                // If we already have a display name, add to additional display names
-                                                $additionalDisplayNames[] = $this->sanitizeUtf8(trim($innerReader->readString()));
-                                            }
-                                            break;
-                                        case 'icon':
-                                            $elementData['icon'] = trim($innerReader->getAttribute('src'));
-                                            break;
-                                    }
-                                }
-                            }
-                            if (count($additionalDisplayNames) > 0) {
-                                $elementData['additional_display_names'] = json_encode($additionalDisplayNames);
-                            }
-
-                            // Close the inner XMLReader
-                            $innerReader->close();
-
-                            // Only return valid channels. The XMLTV DTD allows any nonempty
-                            // string as a channel id, including "0", so this must check for an
-                            // empty string rather than PHP truthiness.
-                            if ($elementData['channel_id'] !== '' && $elementData['channel_id'] !== null) {
-                                // Collision-relative hashing: first occurrence gets the base md5;
-                                // duplicates in the same feed get a :dup:N suffix so all survive
-                                // as distinct records. epg_id/user_id are included in the hash for
-                                // global DB uniqueness but excluded from the $seen tracking key
-                                // because they are constant within a single import.
-                                $globalKey = "{$elementData['channel_id']}|{$elementData['epg_id']}|{$elementData['user_id']}";
-                                $count = $seen[$elementData['channel_id']] ?? 0;
-                                $elementData['source_id'] = $count === 0
-                                    ? md5($globalKey)
-                                    : md5("{$globalKey}:dup:{$count}");
-                                $seen[$elementData['channel_id']] = $count + 1;
-                                $channelCount++;
-                                yield $elementData;
-                            }
-                        }
-                        if ($channelReader->nodeType == XMLReader::ELEMENT && $channelReader->name === 'programme') {
-                            // Increment the programme count
-                            $programmeCount++;
-                        }
-                    }
-                })->chunk(50)->each(function (LazyCollection $chunk) use ($epg, $batchNo) {
-                    Job::create([
-                        'title' => "Processing import for EPG: {$epg->name}",
-                        'batch_no' => $batchNo,
-                        'payload' => $chunk->toArray(),
-                        'variables' => [
-                            'epgId' => $epg->id,
-                        ],
-                    ]);
-                });
-
-                // Close the XMLReaders, all done!
-                $channelReader->close();
-
-                // Parse errors are suppressed above, so an HTML error page or other non-XMLTV
-                // body reads as zero channels. Completing that import would delete every
-                // existing EPG channel and its mappings, so fail and keep the current data.
-                $hasExistingChannels = $epg->channels()->exists();
-                if ($channelCount === 0 && $hasExistingChannels) {
-                    $this->failImport('No channels found in the EPG file. The source may have returned an error page instead of XMLTV guide data. The existing EPG data was kept.', $batchNo);
-
-                    return;
-                }
-
-                // A file that stops partway through would replace the guide with a shorter one.
-                // Keep the existing guide when there is one; a new EPG still imports what parsed,
-                // so a feed that is always malformed at some point still gives a partial guide.
-                if (! $readToEnd && $hasExistingChannels) {
-                    $xmlError = libxml_get_last_error();
-                    $detail = $xmlError ? " (line {$xmlError->line}: ".trim($xmlError->message).')' : '';
-                    $this->failImport("The EPG file ended early or is malformed{$detail}. The existing EPG data was kept.", $batchNo);
-
-                    return;
-                }
-
-                // The download parsed as XMLTV, so it becomes the EPG's guide file
-                if ($downloadPath !== null) {
-                    Storage::disk('local')->move($downloadPath, $epg->file_path);
-                }
-
-                // Update progress
-                $epg->update([
-                    'progress' => 15,
-                    'channel_count' => $channelCount,
-                    'programme_count' => $programmeCount,
-                ]);
-
-                // Get the jobs for the batch
-                $jobs = [];
-                $batchCount = Job::where('batch_no', $batchNo)->count();
-                $jobsBatch = Job::where('batch_no', $batchNo)->select('id')->cursor();
-                $jobsBatch->chunk(100)->each(function ($chunk) use (&$jobs, $batchCount) {
-                    $jobs[] = new ProcessEpgImportChunk($chunk->pluck('id')->toArray(), $batchCount);
-                });
-
-                // Run completion after channels imported
-                $jobs[] = new ProcessEpgImportComplete($userId, $epgId, $batchNo, $start);
-                Bus::chain($this->syncResetGuard()->guard($jobs))
-                    ->onConnection('redis') // force to use redis connection
-                    ->onQueue('import')
-                    ->catch(function (Throwable $e) use ($epg) {
-                        $error = "Error processing \"{$epg->name}\": {$e->getMessage()}";
-                        Notification::make()
-                            ->danger()
-                            ->title("Error processing \"{$epg->name}\"")
-                            ->body('Please view your notifications for details.')
-                            ->broadcast($epg->user);
-                        Notification::make()
-                            ->danger()
-                            ->title("Error processing \"{$epg->name}\"")
-                            ->body($error)
-                            ->sendToDatabase($epg->user);
-                        $epg->update([
-                            'status' => Status::Failed,
-                            'synced' => now(),
-                            'errors' => $error,
-                            'progress' => 100,
-                            'processing' => false,
-                            'processing_started_at' => null,
-                            'processing_phase' => null,
-                        ]);
-                        event(new SyncCompleted($epg));
-                        ProcessEpgImport::scheduleResyncIfNeeded($epg);
-                    })->dispatch();
-            } else {
-                $this->failImport('Invalid EPG file. Unable to read or download your EPG file. Please check the URL or uploaded file and try again.');
-            }
+            // The worker's completion now owns the download: it becomes the guide file or is dropped
+            $downloadPath = null;
         } catch (SchedulesDirectRateLimitException $e) {
             // Schedules Direct login limit (4009/4010) or server-error backoff.
             // The cooldown is already recorded on the EPG, so do NOT run the
@@ -530,7 +281,7 @@ class ProcessEpgImport implements ShouldQueue
 
             $this->failSchedulesDirectSync("SchedulesDirect login rejected for \"{$this->epg->name}\"", $e->getMessage());
         } catch (Exception $e) {
-            $this->failImport($e->getMessage(), $batchNo);
+            $this->failImport($e->getMessage());
         } finally {
             // Drop a download that never became the guide file (failed, truncated or not XMLTV)
             if ($downloadPath !== null) {
@@ -573,16 +324,11 @@ class ProcessEpgImport implements ShouldQueue
 
     /**
      * Mark the import as failed, notify the owner and queue a resync when the EPG allows it.
-     * Chunk rows already queued for $batchNo are dropped, since no chain will process them.
      * Also used by App\Jobs\RustWorker\EpgChannelsImportFailed for the Rust worker's import.
      */
-    public function failImport(string $error, ?string $batchNo = null): void
+    public function failImport(string $error): void
     {
         logger()->error("Error processing \"{$this->epg->name}\": {$error}");
-
-        if ($batchNo !== null) {
-            Job::where('batch_no', $batchNo)->delete();
-        }
 
         Notification::make()
             ->danger()

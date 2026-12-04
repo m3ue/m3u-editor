@@ -6,8 +6,8 @@ use serde_json::{Value, json};
 use crate::epg::import;
 use crate::support::{app_time, callbacks};
 
-/// Queued by the editor's `ProcessEpgImport` (when `RUST_WORKER_ENABLED=true`) in place of
-/// its XMLTV parse and `ProcessEpgImportChunk` jobs. The outcome goes back to the editor's
+/// Queued by the editor's `ProcessEpgImport` once it has the XMLTV file: parses the channels and
+/// upserts them. The outcome goes back to the editor's
 /// `import` queue, which runs the usual completion or failure handling.
 #[derive(Queueable)]
 pub struct ImportEpgChannels {

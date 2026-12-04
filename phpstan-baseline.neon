@@ -7171,12 +7171,6 @@ parameters:
 			path: app/Jobs/ProcessEpgImport.php
 
 		-
-			message: '#^If condition is always true\.$#'
-			identifier: if.alwaysTrue
-			count: 1
-			path: app/Jobs/ProcessEpgImport.php
-
-		-
 			message: '#^Parameter \#2 \$sourceEpgs of method App\\Jobs\\ProcessEpgImport\:\:buildMergedEpgFile\(\) expects Illuminate\\Database\\Eloquent\\Collection\<int, App\\Models\\Epg\>, Illuminate\\Database\\Eloquent\\Collection\<int, Illuminate\\Database\\Eloquent\\Model\> given\.$#'
 			identifier: argument.type
 			count: 1
