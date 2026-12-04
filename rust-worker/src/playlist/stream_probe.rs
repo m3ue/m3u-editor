@@ -460,7 +460,13 @@ pub async fn plan_vod(options: &VodOptions, timezone: &TimeZone) -> laravel::Res
             .filter(|column| matches!(*column, "season_id" | "series_id"));
         let candidates = episode_candidates(options, group_column, retry_before);
         match group_column {
-            None => episode_ids = Episode::query().filter(candidates).order_by(Episode::id).pluck(Episode::id).await?,
+            None => {
+                episode_ids = Episode::query()
+                    .filter(candidates)
+                    .order_by(Episode::id)
+                    .pluck(Episode::id)
+                    .await?
+            }
             Some(group_column) => {
                 let plan = plan_sampled_episodes(options, group_column, candidates, timezone).await?;
                 episode_ids = plan.sample_ids;

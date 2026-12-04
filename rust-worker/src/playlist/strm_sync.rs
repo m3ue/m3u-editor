@@ -406,7 +406,12 @@ pub async fn sync_vod(options: &VodOptions, timezone: &TimeZone) -> laravel::Res
         query = query.filter(models::Channel::user_id.eq(user_id));
     }
     let ids: Vec<i64> = match options.channel_ids.as_deref() {
-        None => query.order_by(models::Channel::id.asc()).pluck(models::Channel::id).await?,
+        None => {
+            query
+                .order_by(models::Channel::id.asc())
+                .pluck(models::Channel::id)
+                .await?
+        }
         Some(selected) => {
             let mut ids = Vec::new();
             for chunk in selected.chunks(ID_CHUNK) {
@@ -2091,7 +2096,12 @@ pub async fn sync_series(options: &SeriesOptions, timezone: &TimeZone) -> larave
             & models::Series::playlist_id.eq(options.playlist_id),
     );
     let ids: Vec<i64> = match options.series_ids.as_deref() {
-        None => query.order_by(models::Series::id.asc()).pluck(models::Series::id).await?,
+        None => {
+            query
+                .order_by(models::Series::id.asc())
+                .pluck(models::Series::id)
+                .await?
+        }
         Some(selected) => {
             let mut ids = Vec::new();
             for chunk in selected.chunks(ID_CHUNK) {
@@ -2116,7 +2126,14 @@ pub async fn sync_series(options: &SeriesOptions, timezone: &TimeZone) -> larave
     }
 
     let only = options.series_ids.as_deref().map(|ids| ("series_id", ids));
-    let locations = mapped_locations(EPISODE_MORPH, "episodes", Some(options.user_id), options.playlist_id, only).await?;
+    let locations = mapped_locations(
+        EPISODE_MORPH,
+        "episodes",
+        Some(options.user_id),
+        options.playlist_id,
+        only,
+    )
+    .await?;
     counts.sync_locations = locations.len();
     for location in &locations {
         counts.orphans_removed += cleanup_orphaned(EPISODE_MORPH, location).await?;

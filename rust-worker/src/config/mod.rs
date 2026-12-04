@@ -14,7 +14,10 @@ pub(crate) fn queue_name() -> String {
 
 /// A whole-number setting from the environment, or `default` when unset or invalid.
 pub(crate) fn env_number<T: std::str::FromStr>(name: &str, default: T) -> T {
-    std::env::var(name).ok().and_then(|value| value.trim().parse().ok()).unwrap_or(default)
+    std::env::var(name)
+        .ok()
+        .and_then(|value| value.trim().parse().ok())
+        .unwrap_or(default)
 }
 
 /// Percent-encodes a URL userinfo component, so passwords such as `p@ss` survive.
