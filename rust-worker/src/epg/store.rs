@@ -128,3 +128,185 @@ impl Store {
 fn json_list(values: &[String]) -> String {
     serde_json::to_string(values).unwrap_or_else(|_| "[]".into())
 }
+
+/// `EpgProgrammeStore::EMPTY_PROGRAMME`'s keys and values, in order.
+fn empty_programme() -> serde_json::Map<String, Value> {
+    let mut programme = serde_json::Map::new();
+    for (key, value) in [
+        ("channel", Value::from("")),
+        ("start", Value::Null),
+        ("stop", Value::Null),
+        ("title", Value::from("")),
+        ("subtitle", Value::from("")),
+        ("desc", Value::from("")),
+        ("category", Value::from("")),
+        ("episode_num", Value::from("")),
+        ("episode_nums", Value::Array(Vec::new())),
+        ("rating", Value::from("")),
+        ("icon", Value::from("")),
+        ("images", Value::Array(Vec::new())),
+        ("new", Value::Bool(false)),
+        ("previously_shown", Value::Bool(false)),
+        ("premiere", Value::Bool(false)),
+        ("urls", Value::Array(Vec::new())),
+        ("production_year", Value::Null),
+    ] {
+        programme.insert(key.into(), value);
+    }
+    programme
+}
+
+/// `EpgProgrammeStore::hydrate()`: the stored blob over the empty programme, with its channel
+/// and UTC times.
+pub fn hydrate(stored: &Value, channel_id: &str, start_ts: Option<i64>, stop_ts: Option<i64>) -> Value {
+    let mut programme = empty_programme();
+    if let Value::Object(stored) = stored {
+        for (key, value) in stored {
+            programme.insert(key.clone(), value.clone());
+        }
+    }
+    let iso = |timestamp: Option<i64>| {
+        timestamp
+            .and_then(|timestamp| laravel::time::Timestamp::from_second(timestamp).ok())
+            .map_or(Value::Null, |at| {
+                Value::from(format!("{}.000000Z", at.strftime("%Y-%m-%dT%H:%M:%S")))
+            })
+    };
+    programme.insert("channel".into(), Value::from(channel_id));
+    programme.insert("start".into(), iso(start_ts));
+    programme.insert("stop".into(), iso(stop_ts));
+    Value::Object(programme)
+}
+
+impl Store {
+    /// `EpgProgrammeStore::read()`: a date's programmes of the channels (all of them without
+    /// any), hydrated, by channel then start.
+    pub fn read(&self, date: &str, channel_ids: &[String]) -> rusqlite::Result<Vec<(String, Value)>> {
+        let mut sql = "SELECT channel_id, start_ts, stop_ts, data FROM programmes WHERE date = ?1".to_owned();
+        if !channel_ids.is_empty() {
+            sql.push_str(" AND channel_id IN (SELECT value FROM json_each(?2))");
+        }
+        sql.push_str(" ORDER BY channel_id, start_ts");
+        let mut statement = self.connection.prepare_cached(&sql)?;
+        let map = |row: &rusqlite::Row<'_>| {
+            let channel_id: String = row.get(0)?;
+            let data: String = row.get(3)?;
+            let stored = serde_json::from_str(&data).unwrap_or(Value::Null);
+            let programme = hydrate(&stored, &channel_id, row.get(1)?, row.get(2)?);
+            Ok((channel_id, programme))
+        };
+        if channel_ids.is_empty() {
+            statement.query_map(params![date], map)?.collect()
+        } else {
+            statement
+                .query_map(params![date, json_list(channel_ids)], map)?
+                .collect()
+        }
+    }
+}
+
+/// An EPG's cached programmes as `EpgCacheService` reads them: its SQLite store, or, for a
+/// cache written before the store, the day's JSONL file.
+pub enum ProgrammeCache {
+    Store(Store),
+    Legacy(PathBuf),
+}
+
+/// Programmes by channel id, in the order PHP's array first met each channel.
+pub type ByChannel = Vec<(String, Vec<Value>)>;
+
+fn push(by_channel: &mut ByChannel, channel_id: String, programmes: impl IntoIterator<Item = Value>) {
+    match by_channel.iter_mut().find(|(id, _)| *id == channel_id) {
+        Some((_, existing)) => existing.extend(programmes),
+        None => by_channel.push((channel_id, programmes.into_iter().collect())),
+    }
+}
+
+impl ProgrammeCache {
+    /// `programmeStore()`, else the legacy files of the active cache directory.
+    pub fn open(disk: &Path, uuid: &str) -> Self {
+        match Store::open(disk, uuid) {
+            Some(store) => Self::Store(store),
+            None => Self::Legacy(active_dir(disk, uuid)),
+        }
+    }
+
+    /// `getCachedProgrammes()`: a date's programmes of the channels (all of them without
+    /// any). Read errors are logged and read as none.
+    pub fn programmes(&self, date: &str, channel_ids: &[String]) -> ByChannel {
+        let mut by_channel = ByChannel::new();
+        match self {
+            Self::Store(store) => match store.read(date, channel_ids) {
+                Ok(rows) => {
+                    for (channel_id, programme) in rows {
+                        push(&mut by_channel, channel_id, [programme]);
+                    }
+                }
+                Err(error) => tracing::error!("Error reading programme store for date {date}: {error}"),
+            },
+            Self::Legacy(directory) => {
+                let Ok(file) = std::fs::read_to_string(directory.join(format!("programmes-{date}.jsonl"))) else {
+                    return by_channel;
+                };
+                for line in file
+                    .lines()
+                    .map(str::trim)
+                    .filter(|line| !line.is_empty() && *line != "0")
+                {
+                    let Ok(record) = serde_json::from_str::<Value>(line) else {
+                        continue;
+                    };
+                    let (Some(channel), Some(programme)) = (
+                        record.get("channel").filter(|value| !value.is_null()),
+                        record.get("programme").filter(|value| !value.is_null()),
+                    ) else {
+                        continue;
+                    };
+                    if !crate::support::json::truthy(&record) {
+                        continue;
+                    }
+                    let channel_id = crate::support::json::to_string(channel);
+                    if !channel_ids.is_empty() && !channel_ids.contains(&channel_id) {
+                        continue;
+                    }
+                    push(&mut by_channel, channel_id, [programme.clone()]);
+                }
+            }
+        }
+        by_channel
+    }
+
+    /// `getCachedProgrammesRange()`: each date's programmes from `start` to `end`, each
+    /// channel's then sorted by start (as strings, ties kept in order).
+    pub fn programmes_range(
+        &self,
+        start: laravel::time::civil::Date,
+        end: laravel::time::civil::Date,
+        channel_ids: &[String],
+    ) -> ByChannel {
+        let mut by_channel = ByChannel::new();
+        let mut date = start;
+        while date <= end {
+            for (channel_id, programmes) in self.programmes(&date.strftime("%Y-%m-%d").to_string(), channel_ids) {
+                push(&mut by_channel, channel_id, programmes);
+            }
+            let Ok(next) = date.tomorrow() else {
+                break;
+            };
+            date = next;
+        }
+        for (_, programmes) in &mut by_channel {
+            programmes.sort_by_key(start_text);
+        }
+        by_channel
+    }
+}
+
+/// A programme's `start` as `strcmp()` reads it.
+pub fn start_text(programme: &Value) -> String {
+    programme
+        .get("start")
+        .filter(|start| !start.is_null())
+        .map(crate::support::json::to_string)
+        .unwrap_or_default()
+}

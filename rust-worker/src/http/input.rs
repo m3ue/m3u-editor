@@ -73,6 +73,18 @@ impl Input {
         self.get(key).is_some_and(json::filled)
     }
 
+    /// `$request->boolean($key)`: `FILTER_VALIDATE_BOOLEAN`'s true values.
+    pub fn boolean(&self, key: &str) -> bool {
+        match self.get(key) {
+            Some(Value::Bool(flag)) => *flag,
+            Some(Value::Number(number)) => number.as_f64() == Some(1.0),
+            Some(Value::String(text)) => {
+                matches!(text.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes")
+            }
+            _ => false,
+        }
+    }
+
     /// `$request->has($key)`.
     pub fn has(&self, key: &str) -> bool {
         self.get(key).is_some()

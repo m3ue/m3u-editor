@@ -4,6 +4,7 @@
 mod categories;
 mod client_config;
 mod dvr_fields;
+mod epg;
 mod features;
 mod info;
 pub mod login;
@@ -65,6 +66,8 @@ pub struct Reply {
     pub status: u16,
     pub body: Value,
     pub headers: Vec<(&'static str, String)>,
+    /// Encoded as Laravel renders an exception (`JSON_PRETTY_PRINT`).
+    pub pretty: bool,
 }
 
 impl Reply {
@@ -77,6 +80,16 @@ impl Reply {
             status,
             body,
             headers: Vec::new(),
+            pretty: false,
+        }
+    }
+
+    /// `{"message":"Server Error"}`: an exception the editor doesn't catch, as Laravel
+    /// renders it without debug mode.
+    pub fn server_error() -> Self {
+        Self {
+            pretty: true,
+            ..Self::status(500, json!({ "message": "Server Error" }))
         }
     }
 
@@ -168,6 +181,9 @@ pub async fn handle_as(context: Context) -> laravel::Result<Outcome> {
         "get_vod_info" => info::vod(&context).await?,
         "get_series_info" => info::series(&context).await?,
         "get_actor_filmography" => info::filmography(&context).await?,
+        "get_short_epg" => epg::short_epg(&context).await?,
+        "get_simple_data_table" => epg::simple_data_table(&context).await?,
+        "get_epg_batch" => epg::batch(&context).await?,
         "get_live_categories" => categories::channel_categories(&context, false).await?,
         "get_vod_categories" => categories::channel_categories(&context, true).await?,
         "get_series_categories" => categories::series_categories(&context).await?,

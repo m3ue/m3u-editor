@@ -52,8 +52,29 @@ async fn guide(request: Request) -> laravel::Result<Response> {
 }
 
 /// A reply as `response()->json()` sends it.
+/// `JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES`, as Laravel renders an exception.
+fn pretty_json(status: u16, body: &serde_json::Value) -> Response {
+    let mut out = Vec::new();
+    let mut serializer =
+        serde_json::Serializer::with_formatter(&mut out, serde_json::ser::PrettyFormatter::with_indent(b"    "));
+    if serde::Serialize::serialize(body, &mut serializer).is_err() {
+        out = b"{}".to_vec();
+    }
+    let mut response =
+        Response::new(out).with_status(StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR));
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        header::HeaderValue::from_static("application/json"),
+    );
+    response
+}
+
 pub(super) fn reply_response(reply: Reply) -> Response {
-    let mut response = php_json(reply.status, &reply.body);
+    let mut response = if reply.pretty {
+        pretty_json(reply.status, &reply.body)
+    } else {
+        php_json(reply.status, &reply.body)
+    };
     for (name, value) in reply.headers {
         if let (Ok(name), Ok(value)) = (
             header::HeaderName::from_bytes(name.as_bytes()),

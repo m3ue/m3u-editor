@@ -77,7 +77,7 @@ pub fn poster<'a>(images: &[&'a Value], selected: Option<&Value>) -> Option<&'a 
 }
 
 /// `wide()`: the landscape image closest to 16:9, the widest on ties.
-fn wide<'a>(images: &[&'a Value]) -> Option<&'a Value> {
+pub fn wide<'a>(images: &[&'a Value]) -> Option<&'a Value> {
     let mut best = None;
     let mut best_distance: Option<f64> = None;
     let mut best_width = 0;
@@ -119,6 +119,22 @@ pub fn backdrop<'a>(images: &[&'a Value]) -> Option<&'a Value> {
     wide(&backdrops)
         .or_else(|| backdrops.first().copied())
         .or_else(|| wide(&programme_images))
+}
+
+/// `still()`: a landscape (or unsized) still, closest to 16:9.
+pub fn still<'a>(images: &[&'a Value]) -> Option<&'a Value> {
+    let stills: Vec<&Value> = valid_images(images)
+        .into_iter()
+        .filter(|image| {
+            kind(image) == "still"
+                && match orientation(image).as_deref() {
+                    Some("L") => true,
+                    None => int(image, "width") <= 0 || int(image, "height") <= 0,
+                    _ => false,
+                }
+        })
+        .collect();
+    wide(&stills).or_else(|| stills.first().copied())
 }
 
 /// `orientation()`: `P` or `L` from known dimensions, else the declared `orient`.

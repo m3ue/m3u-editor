@@ -2,7 +2,7 @@
 //! scheduler's view of the guide) from its SQLite programme store, for the window from the
 //! start of yesterday to the end of 30 days from now in the app timezone.
 
-mod normalize;
+pub(crate) mod normalize;
 
 use std::path::Path;
 

@@ -245,47 +245,9 @@ async fn finish(
 ) -> laravel::Result<Sql> {
     let tag_type = tag_type.to_owned();
     sql.push(" from \"channels\"");
-    match relation(playlist) {
-        Relation::CustomPivot { .. } => {
-            sql.push(" inner join \"channel_custom_playlist\" on \"channels\".\"id\" = \"channel_custom_playlist\".\"channel_id\"");
-        }
-        Relation::Merged(_) => {
-            sql.push(" inner join \"merged_playlist_playlist\" on \"merged_playlist_playlist\".\"playlist_id\" = \"channels\".\"playlist_id\"");
-        }
-        Relation::ThroughPlaylist(_) => {
-            sql.push(" inner join \"playlists\" on \"playlists\".\"id\" = \"channels\".\"playlist_id\"");
-        }
-        Relation::Own(_) => {}
-    }
+    relation_join(playlist, &mut sql);
     sql.push(" left join \"groups\" on \"channels\".\"group_id\" = \"groups\".\"id\" left join \"groups\" as \"parent_groups\" on \"groups\".\"parent_id\" = \"parent_groups\".\"id\" left join \"epg_channels\" on \"channels\".\"epg_channel_id\" = \"epg_channels\".\"id\" where ");
-
-    match relation(playlist) {
-        Relation::Own(id) => {
-            sql.push("\"channels\".\"playlist_id\" = ")
-                .int(id)
-                .push(" and \"channels\".\"playlist_id\" is not null");
-        }
-        Relation::CustomPivot { .. } => {
-            let id = playlist
-                .alias
-                .as_ref()
-                .and_then(|alias| alias.custom_playlist_id)
-                .unwrap_or(playlist.id);
-            sql.push("\"channel_custom_playlist\".\"custom_playlist_id\" = ")
-                .int(id);
-        }
-        Relation::Merged(id) => {
-            sql.push("\"merged_playlist_playlist\".\"merged_playlist_id\" = ")
-                .int(id);
-            merged_channel_rules(&mut sql);
-        }
-        Relation::ThroughPlaylist(id) => {
-            sql.push("\"playlists\".\"id\" = ").int(id);
-        }
-    }
-    if let Some(alias) = &playlist.alias {
-        alias.channel_filters(&mut sql).await?;
-    }
+    relation_constraints(playlist, &mut sql).await?;
 
     sql.push(" and \"channels\".\"enabled\" = ").bool(true);
     match vod {
@@ -404,6 +366,67 @@ async fn finish(
     }
     sql.push(" order by ");
     sql.push(&orders.join(", "));
+    Ok(sql)
+}
+
+/// The relation's joins.
+fn relation_join(playlist: &Playlist, sql: &mut Sql) {
+    match relation(playlist) {
+        Relation::CustomPivot { .. } => {
+            sql.push(" inner join \"channel_custom_playlist\" on \"channels\".\"id\" = \"channel_custom_playlist\".\"channel_id\"");
+        }
+        Relation::Merged(_) => {
+            sql.push(" inner join \"merged_playlist_playlist\" on \"merged_playlist_playlist\".\"playlist_id\" = \"channels\".\"playlist_id\"");
+        }
+        Relation::ThroughPlaylist(_) => {
+            sql.push(" inner join \"playlists\" on \"playlists\".\"id\" = \"channels\".\"playlist_id\"");
+        }
+        Relation::Own(_) => {}
+    }
+}
+
+/// The relation's constraints, then an alias's content filters.
+async fn relation_constraints(playlist: &Playlist, sql: &mut Sql) -> laravel::Result<()> {
+    match relation(playlist) {
+        Relation::Own(id) => {
+            sql.push("\"channels\".\"playlist_id\" = ")
+                .int(id)
+                .push(" and \"channels\".\"playlist_id\" is not null");
+        }
+        Relation::CustomPivot { .. } => {
+            let id = playlist
+                .alias
+                .as_ref()
+                .and_then(|alias| alias.custom_playlist_id)
+                .unwrap_or(playlist.id);
+            sql.push("\"channel_custom_playlist\".\"custom_playlist_id\" = ")
+                .int(id);
+        }
+        Relation::Merged(id) => {
+            sql.push("\"merged_playlist_playlist\".\"merged_playlist_id\" = ")
+                .int(id);
+            merged_channel_rules(sql);
+        }
+        Relation::ThroughPlaylist(id) => {
+            sql.push("\"playlists\".\"id\" = ").int(id);
+        }
+    }
+    if let Some(alias) = &playlist.alias {
+        alias.channel_filters(sql).await?;
+    }
+    Ok(())
+}
+
+/// `$playlist->channels()` as a plain relation query (the clone scope last), with the
+/// caller's conditions and no ordering, for lookups whose row order is the table's.
+pub async fn relation_query(playlist: &Playlist, filter: Clause<'_>) -> laravel::Result<Sql> {
+    let mut sql = Sql::default();
+    sql.push("select \"channels\".* from \"channels\"");
+    relation_join(playlist, &mut sql);
+    sql.push(" where ");
+    relation_constraints(playlist, &mut sql).await?;
+    filter(&mut sql);
+    sql.push(" and \"channels\".\"is_aio_failover_clone\" = ").bool(false);
     Ok(sql)
 }
 

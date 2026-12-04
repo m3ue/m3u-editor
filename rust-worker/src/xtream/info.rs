@@ -19,7 +19,7 @@ use crate::support::{app_time, numbers};
 
 /// Laravel's rendering of an uncaught exception on these routes.
 fn server_error() -> Reply {
-    Reply::status(500, json!({ "message": "Server Error" }))
+    Reply::server_error()
 }
 
 /// A playlist's `auto_fetch_vod_metadata` / `auto_fetch_series_metadata` (only standard

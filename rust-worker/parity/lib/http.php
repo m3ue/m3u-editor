@@ -589,4 +589,63 @@ $proxyAuth = $auth('proxied guest', 'proxied', 'guest', null);
 DB::table('playlist_auths')->where('id', $proxyAuth)->update(['proxy_enabled' => true, 'proxy_profile_access' => 'selected', 'proxy_stream_profile_ids' => json_encode([(string) $profileIds[0], $profileIds[2]])]);
 $assign($proxyAuth, 'playlist', $proxied->id);
 
+// Xtream guide actions. Catch-up on a mapped channel and a linked one; channels at fixed ids
+// (990001+): on the AED playlist, one per kind of AED profile (timed with padding and teams,
+// dated with year snapping, past and far-off events, untimed through a group, the no-event
+// fallback, none at all, ignored for a mapped channel without Override, an invalid pattern);
+// on the standard playlist, one on the uncached EPG; on the logo-proxied playlist, a mapped
+// one. A network on the network playlist with a day's schedule, and a disabled one.
+$set($live[2], ['catchup' => 'default']);
+$set($live[100], ['catchup_channel_id' => $live[6]]);
+$template = (array) DB::table('channels')->where('id', $live[2])->first();
+$fixed = function (int $id, int $playlistId, string $title, array $values = []) use ($template): void {
+    DB::table('channels')->insert(array_merge($template, [
+        'id' => $id, 'uuid' => "00000000-0000-4000-9300-000000{$id}", 'playlist_id' => $playlistId, 'source_id' => "fixed-{$id}",
+        'enabled' => true, 'title' => $title, 'title_custom' => null, 'name' => "fixed {$id}", 'epg_channel_id' => null,
+        'aed_profile_id' => null, 'catchup' => null, 'catchup_channel_id' => null, 'tvg_shift' => null,
+    ], $values));
+};
+$profile = fn (array $values) => DB::table('aed_profiles')->insertGetId(array_merge(['name' => 'Parity AED '.count($values), 'user_id' => $userId, 'created_at' => $now, 'updated_at' => $now], $values));
+$timed = $profile(['override' => true, 'title_regex' => '^(.+?) vs (.+?) @', 'team_delimiter' => ' vs ', 'time_regex' => '@ (\d{1,2}:\d{2}(?: [AP]M)?)',
+    'time_format' => 'g:i A|H:i', 'source_timezone' => 'America/New_York', 'output_timezone' => 'UTC', 'title_format' => '{team1} at {team2} ({time})',
+    'description_format' => 'Live: {title} on {channel}, {date}', 'pre_event_format' => 'Starts in {time_until}', 'post_event_format' => 'Ended: {title} {time}',
+    'event_duration_minutes' => 150, 'logo_url' => 'https://logos.test/aed.png', 'category' => 'Sports']);
+$dated = $profile(['title_regex' => '^Final', 'date_regex' => '(\d{2}/\d{2})', 'date_format' => 'd/m|m/d', 'time_regex' => '(\d{1,2}[:.]\d{2})', 'time_format' => 'H:i|H.i',
+    'source_timezone' => 'Europe/London', 'output_timezone' => 'America/Chicago', 'title_format' => '{title} {date} {time}', 'pre_event_format' => 'In {time_until}: {title}',
+    'event_duration_minutes' => 90]);
+$untimed = $profile(['title_regex' => '^(\w+)', 'title_format' => '{title} Live', 'event_duration_minutes' => 240]);
+$fallback = $profile(['title_regex' => '^ZZZ', 'no_event_format' => 'Nothing on {channel}', 'category' => 'Filler', 'logo_url' => '']);
+$noEvent = $profile(['title_regex' => '^ZZZ']);
+$invalid = $profile(['title_regex' => 'a/b(', 'no_event_format' => 'Broken {channel}']);
+$aedGroup = (array) DB::table('groups')->where('id', $template['group_id'])->first();
+unset($aedGroup['id']);
+$aedGroupId = DB::table('groups')->insertGetId(array_merge($aedGroup, ['name' => 'AED Group', 'name_internal' => 'AED Group', 'playlist_id' => $aed->id, 'aed_profile_id' => $untimed]));
+$fixed(990001, $aed->id, 'Bears vs Packers @ 8:30 PM', ['aed_profile_id' => $timed, 'epg_channel_id' => $epgChannelRows[0]->id]);
+$fixed(990002, $aed->id, 'Final 02/12 18.00', ['aed_profile_id' => $dated]);
+$fixed(990003, $aed->id, 'Final 30/11 09:00', ['aed_profile_id' => $dated, 'catchup' => 'default']);
+$fixed(990004, $aed->id, 'Rugby Weekly', ['group_id' => $aedGroupId]);
+$fixed(990005, $aed->id, 'Quiet One', ['aed_profile_id' => $fallback]);
+$fixed(990006, $aed->id, 'Quiet Two', ['aed_profile_id' => $noEvent]);
+$fixed(990007, $aed->id, 'Final 01/12 16:00', ['aed_profile_id' => $dated, 'epg_channel_id' => $epgChannelRows[0]->id]);
+$fixed(990008, $aed->id, 'Broken Feed', ['aed_profile_id' => $invalid]);
+$fixed(990009, $aed->id, 'Final 25/12 18:00', ['aed_profile_id' => $dated]);
+$fixed(990010, 1, 'Uncached guide', ['epg_channel_id' => DB::table('epg_channels')->where('epg_id', $uncachedEpgId)->value('id')]);
+$fixed(990011, $numbers->id, 'Proxied art', ['epg_channel_id' => $epgChannelRows[0]->id]);
+$set($vod[5], ['movie_data' => json_encode(['info' => ['plot' => 'Movie plot']])]);
+foreach ([[779, true], [780, false]] as [$id, $enabled]) {
+    DB::table('networks')->insert([
+        'id' => $id, 'name' => "Guide Network {$id}", 'enabled' => $enabled, 'user_id' => $userId, 'network_playlist_id' => $network->id,
+        'uuid' => "00000000-0000-4000-9100-000000000{$id}", 'created_at' => $now, 'updated_at' => $now,
+    ]);
+}
+foreach ([[-15, -13, 'Earlier today', 'Seen'], [-5, -3, 'Ended', null], [-1, 1, 'On now', ''], [1, 2, 'Next', 'Its own'], [2, 3, 'Movie', null, 'App\Models\Channel', $vod[5]],
+    [3, 4, 'Missing', null, 'App\Models\Channel', 999999], [4, 5, 'Later', '0'], [5, 6, 'Late', null], [30, 31, 'Tomorrow', null]] as $slot) {
+    [$from, $to, $title, $description] = $slot;
+    DB::table('network_programmes')->insert([
+        'network_id' => 779, 'title' => $title, 'description' => $description, 'start_time' => $local($from), 'end_time' => $local($to),
+        'duration_seconds' => ($to - $from) * 3600, 'contentable_type' => $slot[4] ?? 'App\Models\Episode', 'contentable_id' => $slot[5] ?? $richEpisode,
+        'created_at' => $now, 'updated_at' => $now,
+    ]);
+}
+
 echo "http fixtures ready\n";

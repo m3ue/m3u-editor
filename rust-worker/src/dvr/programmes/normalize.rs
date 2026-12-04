@@ -23,7 +23,7 @@ static DESCRIPTION_PREFIX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^[ \t\n\x0B\x0C\r]*[Ss]([0-9]{1,4})[ \t\n\x0B\x0C\r]?[Ee]([0-9]{1,6})(?:[ \t\n\x0B\x0C\r]+|$)")
         .unwrap()
 });
-static ONSCREEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[Ss]([0-9]+)[Ee]([0-9]+)").unwrap());
+pub(crate) static ONSCREEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[Ss]([0-9]+)[Ee]([0-9]+)").unwrap());
 static NS_SEGMENT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^[ \t\n\x0B\x0C\r]*([0-9]*)(?:[ \t\n\x0B\x0C\r]*/[ \t\n\x0B\x0C\r]*[0-9]+)?[ \t\n\x0B\x0C\r]*$")
         .unwrap()
@@ -123,7 +123,7 @@ fn from_raw(raw: &str) -> (Option<i64>, Option<i64>) {
 
 /// Strict xmltv_ns "S.E[.P]", each part empty or a number with an optional "/total".
 /// `None` when the value isn't in that shape.
-fn xmltv_ns(value: &str) -> Option<(Option<i64>, Option<i64>)> {
+pub(crate) fn xmltv_ns(value: &str) -> Option<(Option<i64>, Option<i64>)> {
     if !value.contains('.') {
         return None;
     }
