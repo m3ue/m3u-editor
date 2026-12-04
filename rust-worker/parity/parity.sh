@@ -3,7 +3,7 @@
 # database, against the api-tester's parity provider, and compare the rows they leave.
 #
 # Usage: rust-worker/parity/parity.sh <suite>...   (suites: xtream m3u complete vod-metadata
-#        series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm, or all). See README.md for the settings.
+#        series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm tmdb, or all). See README.md for the settings.
 set -uo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -575,8 +575,26 @@ suite_strm() {
     done
 }
 
+# FetchTmdbIds against the api-tester's parity TMDB, case after case on one database
+suite_tmdb() {
+    echo "### tmdb: FetchTmdbIds (playlists, named items, groups and categories, every playlist)"
+    imported_db
+    copy_db "${PREFIX}_imported" "${PREFIX}_php"
+    [ "$MODE" = check ] || php_on "${PREFIX}_php" scenario.php base > /dev/null
+    php_setup tmdb tmdb.php setup "$XTREAM" | grep -v "\] local\."
+    copy_db "${PREFIX}_php" "${PREFIX}_rust"
+    local case
+    for case in $(php_on "${PREFIX}_php" tmdb.php cases | tail -1); do
+        echo "== $case"
+        php_side tmdb.php php "$XTREAM" "$case" "$PROVIDER" | grep -v "\] local\."
+        php_on "${PREFIX}_rust" tmdb.php options "$XTREAM" "$case" "$PROVIDER" "$OUT/tmdb.json" | grep -v "\] local\."
+        worker "${PREFIX}_rust" playlist:fetch-tmdb-ids "$OUT/tmdb.json" | cut -c1-200
+        compare tmdb "$XTREAM" "tmdb-$case"
+    done
+}
+
 [ $# -gt 0 ] || set -- all
-[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm
+[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm tmdb
 [ -x "$WORKER" ] || { echo "worker not built: $WORKER (cargo build --release, or set WORKER)"; exit 1; }
 
 FAILED=0

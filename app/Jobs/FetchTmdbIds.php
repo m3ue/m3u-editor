@@ -204,8 +204,55 @@ class FetchTmdbIds implements ShouldQueue
     }
 
     /**
-     * Determine whether this run should be split into multiple chunk jobs.
+     * The Rust worker's options for this lookup (`playlist.fetch-tmdb-ids`): a single playlist's
+     * VOD channels or series (the sync pipeline's phases) as a playlist run, any other scope as
+     * the VOD channel and series ids buildVodQuery() and buildSeriesQuery() resolve it to.
+     *
+     * @return array<string, mixed>
      */
+    public function rustOptions(TmdbService $tmdb): array
+    {
+        $settings = app(GeneralSettings::class);
+        $options = [
+            'user_id' => $this->user?->id,
+            'lookup_scope' => $this->lookupScope,
+            'overwrite_existing' => $this->overwriteExisting,
+            'backfill_enrichment' => $this->backfillEnrichment,
+            'auto_create_groups' => (bool) $settings->tmdb_auto_create_groups,
+            'vod_name_filter_enabled' => (bool) ($settings->vod_stream_file_sync_name_filter_enabled ?? false),
+            'vod_name_filter_patterns' => array_values((array) ($settings->vod_stream_file_sync_name_filter_patterns ?? [])),
+            'series_name_filter_enabled' => (bool) ($settings->stream_file_sync_name_filter_enabled ?? false),
+            'series_name_filter_patterns' => array_values((array) ($settings->stream_file_sync_name_filter_patterns ?? [])),
+            'tmdb' => $tmdb->rustConfig(),
+            'confidence_threshold' => (int) ($settings->tmdb_confidence_threshold ?? 70),
+        ];
+
+        if ($this->isPlaylistRun()) {
+            return [
+                'kind' => $this->vodPlaylistId !== null ? 'vod' : 'series',
+                'playlist_id' => $this->vodPlaylistId ?? $this->seriesPlaylistId,
+                ...$options,
+            ];
+        }
+
+        return [
+            'channel_ids' => $this->buildVodQuery()?->orderBy('id')->pluck('id')->map(fn ($id): int => (int) $id)->all() ?? [],
+            'series_ids' => $this->buildSeriesQuery()?->orderBy('id')->pluck('id')->map(fn ($id): int => (int) $id)->all() ?? [],
+            ...$options,
+        ];
+    }
+
+    /**
+     * One playlist's VOD channels or series, and nothing else.
+     */
+    protected function isPlaylistRun(): bool
+    {
+        return ($this->vodPlaylistId !== null) !== ($this->seriesPlaylistId !== null)
+            && ! $this->allVodPlaylists && ! $this->allSeriesPlaylists
+            && empty($this->vodChannelIds) && empty($this->seriesIds)
+            && empty($this->vodGroupIds) && empty($this->seriesCategoryIds);
+    }
+
     /**
      * A sync pipeline phase's lookup runs on the Rust worker when it's enabled: it covers one
      * playlist's VOD channels or series, and TmdbIdsFetched finishes the phase as this job
@@ -214,35 +261,18 @@ class FetchTmdbIds implements ShouldQueue
     protected function handOffToRustWorker(TmdbService $tmdb): bool
     {
         $rustWorker = app(RustWorker::class);
-        $isVod = $this->vodPlaylistId !== null && $this->seriesPlaylistId === null;
-        $isSeries = $this->seriesPlaylistId !== null && $this->vodPlaylistId === null;
-        if ($this->isChunkJob || ! $this->syncRunId || ! $this->completionPhase || ! ($isVod || $isSeries) || ! $rustWorker->isEnabled()) {
+        if ($this->isChunkJob || ! $this->syncRunId || ! $this->completionPhase || ! $this->isPlaylistRun() || ! $rustWorker->isEnabled()) {
             return false;
         }
 
+        $isVod = $this->vodPlaylistId !== null;
         $count = ($isVod ? $this->buildVodQuery() : $this->buildSeriesQuery())?->count() ?? 0;
         if ($count === 0) {
             return false;
         }
 
         $batched = $this->shouldRunAsBatchedChunks();
-        $rustWorker->fetchTmdbIds([
-            'kind' => $isVod ? 'vod' : 'series',
-            'playlist_id' => $isVod ? $this->vodPlaylistId : $this->seriesPlaylistId,
-            'user_id' => $this->user?->id,
-            'lookup_scope' => $this->lookupScope,
-            'overwrite_existing' => $this->overwriteExisting,
-            'backfill_enrichment' => $this->backfillEnrichment,
-            'auto_create_groups' => $this->autoCreateGroups,
-            'name_filter_enabled' => (bool) ($isVod
-                ? ($this->settings->vod_stream_file_sync_name_filter_enabled ?? false)
-                : ($this->settings->stream_file_sync_name_filter_enabled ?? false)),
-            'name_filter_patterns' => array_values((array) ($isVod
-                ? ($this->settings->vod_stream_file_sync_name_filter_patterns ?? [])
-                : ($this->settings->stream_file_sync_name_filter_patterns ?? []))),
-            'tmdb' => $tmdb->rustConfig(),
-            'confidence_threshold' => (int) ($this->settings->tmdb_confidence_threshold ?? 70),
-        ], [
+        $rustWorker->fetchTmdbIds($this->rustOptions($tmdb), [
             'sync_run_id' => $this->syncRunId,
             'completion_phase' => $this->completionPhase->value,
             'batched' => $batched,
@@ -292,6 +322,9 @@ class FetchTmdbIds implements ShouldQueue
         $notification->broadcast($user)->sendToDatabase($user);
     }
 
+    /**
+     * Determine whether this run should be split into multiple chunk jobs.
+     */
     protected function shouldRunAsBatchedChunks(): bool
     {
         $vodCount = $this->buildVodQuery()?->count() ?? 0;

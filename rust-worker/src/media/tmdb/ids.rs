@@ -1,7 +1,8 @@
-//! `FetchTmdbIds` for a playlist's VOD channels or series (the sync pipeline's VOD/Series TMDB
-//! phases): match each item to TMDB, store its ids and TMDB details, and enrich a matched
-//! series' seasons and episodes. The editor sends the job's settings; afterwards it notifies,
-//! reclassifies genre groups and completes the phase.
+//! `FetchTmdbIds`: match VOD channels and series to TMDB, store their ids and TMDB details, and
+//! enrich a matched series' seasons and episodes. A run covers a playlist's VOD channels or
+//! series (the sync pipeline's VOD/Series TMDB phases), or the VOD channels and series the
+//! editor resolved a lookup's scope to. The editor sends the job's settings; afterwards it
+//! notifies, reclassifies genre groups and completes the phase or runs what follows.
 
 use laravel::model::create;
 use laravel::stream::TryStreamExt;
@@ -18,12 +19,20 @@ use crate::support::{app_time, json, numbers, pcre::Pattern, strings};
 /// `EPISODE_RECHECK_DAYS`
 const EPISODE_RECHECK_DAYS: i64 = 7;
 
-/// `FetchTmdbIds`' properties for one pipeline phase, with the settings `handle()` reads.
+/// `FetchTmdbIds`' properties for one run, with the settings `handle()` reads.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Options {
-    /// `vod` (vodPlaylistId) or `series` (seriesPlaylistId).
+    /// `vod` (vodPlaylistId) or `series` (seriesPlaylistId), for a playlist run.
+    #[serde(default)]
     pub kind: String,
+    #[serde(default)]
     pub playlist_id: i64,
+    /// The VOD channels of a resolved scope (`buildVodQuery()`), in place of a playlist.
+    #[serde(default)]
+    pub channel_ids: Option<Vec<i64>>,
+    /// The series of a resolved scope (`buildSeriesQuery()`), looked up after the channels.
+    #[serde(default)]
+    pub series_ids: Option<Vec<i64>>,
     #[serde(default)]
     pub user_id: Option<i64>,
     #[serde(default = "default_scope")]
@@ -35,11 +44,15 @@ pub struct Options {
     /// `tmdb_auto_create_groups`
     #[serde(default)]
     pub auto_create_groups: bool,
-    /// `cleanTitleForSearch()`'s name filter for this kind (VOD or series STRM settings).
+    /// `cleanTitleForSearch()`'s name filters: the VOD and the series STRM settings'.
     #[serde(default)]
-    pub name_filter_enabled: bool,
+    pub vod_name_filter_enabled: bool,
     #[serde(default)]
-    pub name_filter_patterns: Vec<Value>,
+    pub vod_name_filter_patterns: Vec<Value>,
+    #[serde(default)]
+    pub series_name_filter_enabled: bool,
+    #[serde(default)]
+    pub series_name_filter_patterns: Vec<Value>,
     pub tmdb: Config,
     #[serde(default = "default_threshold")]
     pub confidence_threshold: i64,
@@ -209,10 +222,21 @@ impl<'a> Lookup<'a> {
     }
 
     /// `cleanTitleForSearch()`
-    fn clean_title(&self, title: Option<&str>) -> String {
+    fn clean_title(&self, title: Option<&str>, is_series: bool) -> String {
         let mut title = title.unwrap_or("").to_string();
-        if self.options.name_filter_enabled && !self.options.name_filter_patterns.is_empty() {
-            for pattern in &self.options.name_filter_patterns {
+        let (enabled, patterns) = if is_series {
+            (
+                self.options.series_name_filter_enabled,
+                &self.options.series_name_filter_patterns,
+            )
+        } else {
+            (
+                self.options.vod_name_filter_enabled,
+                &self.options.vod_name_filter_patterns,
+            )
+        };
+        if enabled && !patterns.is_empty() {
+            for pattern in patterns {
                 let pattern = json::to_string(pattern);
                 if !pattern.is_empty() {
                     title = title.replace(&pattern, "");
@@ -226,6 +250,9 @@ impl<'a> Lookup<'a> {
     /// `processVodChannels()` / `processSeries()` over the playlist, 100 at a time by id.
     pub async fn run(&mut self) -> Result<(), Failure> {
         let options = self.options;
+        if options.channel_ids.is_some() || options.series_ids.is_some() {
+            return self.run_ids().await;
+        }
         if options.kind == "series" {
             let mut query = Series::query().filter(Series::playlist_id.eq(options.playlist_id));
             if let Some(user_id) = options.user_id {
@@ -269,6 +296,49 @@ impl<'a> Lookup<'a> {
                             "FetchTmdbIds: Error processing VOD channel: {error}"
                         );
                     }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// A resolved scope: its VOD channels, then its series, 100 at a time in id order.
+    async fn run_ids(&mut self) -> Result<(), Failure> {
+        let options = self.options;
+        let mut channel_ids = options.channel_ids.clone().unwrap_or_default();
+        channel_ids.sort_unstable();
+        channel_ids.dedup();
+        for chunk in channel_ids.chunks(100) {
+            let page = Channel::query()
+                .filter(Channel::id.is_in(chunk.iter().copied()) & Channel::is_aio_failover_clone.eq(false))
+                .order_by(Channel::id.asc())
+                .get()
+                .await
+                .map_err(fail)?;
+            for channel in page {
+                if let Err(error) = self.vod_channel(channel.clone()).await {
+                    self.counts.errors += 1;
+                    tracing::error!(
+                        channel_id = channel.id,
+                        "FetchTmdbIds: Error processing VOD channel: {error}"
+                    );
+                }
+            }
+        }
+        let mut series_ids = options.series_ids.clone().unwrap_or_default();
+        series_ids.sort_unstable();
+        series_ids.dedup();
+        for chunk in series_ids.chunks(100) {
+            let page = Series::query()
+                .filter(Series::id.is_in(chunk.iter().copied()))
+                .order_by(Series::id.asc())
+                .get()
+                .await
+                .map_err(fail)?;
+            for series in page {
+                if let Err(error) = self.series(series.clone()).await {
+                    self.counts.errors += 1;
+                    tracing::error!(series_id = series.id, "FetchTmdbIds: Error processing series: {error}");
                 }
             }
         }
@@ -440,7 +510,7 @@ impl<'a> Lookup<'a> {
             .or(recording_title)
             .or(channel.title.clone())
             .or(channel.name.clone());
-        let title = self.clean_title(raw_title.as_deref());
+        let title = self.clean_title(raw_title.as_deref(), false);
         // `$channel->year ?? $channel->info['year'] ?? extractYearFromTitle()`, as the ?int parameter takes it
         let year = match (&channel.year, at(&info, "year")) {
             (Some(year), _) => Some(numbers::int(year)),
@@ -736,7 +806,7 @@ impl<'a> Lookup<'a> {
             return Ok(());
         }
 
-        let name = self.clean_title(series.name.as_deref());
+        let name = self.clean_title(series.name.as_deref(), true);
         let mut year = series
             .release_date
             .as_deref()

@@ -27,6 +27,8 @@
  *                    (PARITY_DVR_DIR/<database>)
  *   media-server     the media server playlists' channels, groups, categories, series, seasons
  *                    and episodes, the integrations' sync state and the playlists' status
+ *   tmdb             every VOD channel's, series', episode's and season's TMDB ids and metadata
+ *                    (when episodes were last checked masked), and every group and category
  *   probes           the playlist's channels' and episodes' stream stats (keys sorted), when
  *                    they were probed (never, in this run, earlier) and what an episode's stats
  *                    were inferred from
@@ -316,5 +318,26 @@ if ($kind === 'import') {
     }
     foreach (DB::table('playlists')->whereIn('id', $playlists)->orderBy('id')->get(['id', 'status', 'synced', 'errors', 'processing']) as $row) {
         echo "playlist\t", $json($row), "\n";
+    }
+} elseif ($kind === 'tmdb') {
+    // When a series' episodes were last checked is the run's clock time
+    $mask = fn ($value) => $value === null ? 'NULL' : preg_replace('/"tmdb_episodes_checked_at": "[^"]*"/', '"tmdb_episodes_checked_at": "TS"', (string) $value);
+    foreach (DB::table('channels')->where('is_vod', true)->orderBy('id')->get(['id', 'enabled', 'tmdb_id', 'imdb_id', 'year', 'logo', 'logo_internal', 'group', 'group_internal', 'group_id', DB::raw('info::text as i'), DB::raw('last_metadata_fetch is not null as f')]) as $row) {
+        echo "channel\t{$row->id}\t".var_export($row->enabled, true)."\t{$row->tmdb_id}\t{$row->imdb_id}\t{$row->year}\t".$hash($row->logo)."\t".$hash($row->logo_internal)."\t{$row->group}\t{$row->group_internal}\t{$row->group_id}\t".var_export($row->f, true)."\t".$mask($row->i)."\n";
+    }
+    foreach (DB::table('series')->orderBy('id')->get(['id', 'tmdb_id', 'tvdb_id', 'imdb_id', 'cover', 'plot', 'genre', 'release_date', 'rating', 'cast', 'director', 'youtube_trailer', 'category_id', 'source_category_id', DB::raw('backdrop_path::text as b'), DB::raw('metadata::text as m'), DB::raw('last_metadata_fetch is not null as f')]) as $row) {
+        echo "series\t".implode("\t", array_map(fn ($value) => var_export($value, true), array_slice((array) $row, 0, 15)))."\t".$mask($row->m)."\t".var_export($row->f, true)."\n";
+    }
+    foreach (DB::table('episodes')->orderBy('id')->get(['id', 'title', 'tmdb_id', 'plot', 'cover', DB::raw('info::text as i')]) as $row) {
+        echo "episode\t{$row->id}\t{$row->title}\t{$row->tmdb_id}\t{$row->plot}\t{$row->cover}\t".$mask($row->i)."\n";
+    }
+    foreach (DB::table('seasons')->orderBy('id')->get(['id', 'cover', 'cover_big', DB::raw('metadata::text as m')]) as $row) {
+        echo "season\t{$row->id}\t{$row->cover}\t{$row->cover_big}\t".$mask($row->m)."\n";
+    }
+    foreach (DB::table('groups')->orderBy('id')->get(['id', 'playlist_id', 'name', 'name_internal', 'type', 'user_id']) as $row) {
+        echo "group\t".implode("\t", (array) $row)."\n";
+    }
+    foreach (DB::table('categories')->orderBy('id')->get(['id', 'playlist_id', 'name', 'name_internal', 'user_id']) as $row) {
+        echo "category\t".implode("\t", (array) $row)."\n";
     }
 }
