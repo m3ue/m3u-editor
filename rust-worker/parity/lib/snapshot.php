@@ -22,7 +22,8 @@
  *                    every channel, series and episode failover link
  *   strm             the STRM file mappings and every file under the side's directory
  *                    (PARITY_STRM_DIR/<database>, written as <root>), with its contents' hash
- *   copy-attributes  the "Parity Target" playlist's channels and groups, custom playlist links and tags
+ *   copy-attributes  the "Parity Target" playlist's channels and groups, custom playlist links and
+ *                    tags, and each run's results and migration report
  *   network-schedule every network programme, and the networks' generation stamps
  *   dvr-retention    DVR recordings' state, and the files left in the side's DVR disk
  *                    (PARITY_DVR_DIR/<database>)
@@ -326,6 +327,10 @@ if ($kind === 'import') {
     }
     foreach (DB::table('taggables')->orderBy('taggable_id')->orderBy('tag_id')->get() as $row) {
         echo "taggable\t", $json($row), "\n";
+    }
+    // Each run's results and migration report, as the suite kept them
+    foreach (DB::table('cache')->where('key', 'like', 'parity-copy-report-%')->orderBy('key')->get(['key', 'value']) as $row) {
+        echo "report\t", $row->key, "\t", $row->value, "\n";
     }
 } elseif ($kind === 'network-schedule') {
     foreach (DB::table('network_programmes')->orderBy('id')->get() as $row) {

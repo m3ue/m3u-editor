@@ -424,18 +424,25 @@ suite_custom_playlist() {
 
 # Attributes copied from the imported playlist onto a changed duplicate of it
 suite_copy_attributes() {
-    echo "### copy-attributes: CopyAttributesToPlaylist (attribute copy, creating missing channels, provider migration)"
+    echo "### copy-attributes: CopyAttributesToPlaylist (attribute copy, creating missing channels, provider migrations)"
     imported_db
-    local case
-    for case in overwrite create migration; do
+    local case run runs
+    for case in overwrite create migration resolved repeat; do
         echo "== $case"
         copy_db "${PREFIX}_imported" "${PREFIX}_php"
+        if [ "$MODE" != check ]; then
+            php_on "${PREFIX}_php" copy_attributes.php duplicate-options "$XTREAM" "$OUT/copy-duplicate.json" | grep -v "\] local\."
+            worker "${PREFIX}_php" playlist:duplicate "$OUT/copy-duplicate.json" > /dev/null
+        fi
         php_setup "copy-attributes-$case" copy_attributes.php setup "$XTREAM" > /dev/null
         copy_db "${PREFIX}_php" "${PREFIX}_rust"
         php_side copy_attributes.php php "$XTREAM" "$case" | grep -v "\] local\."
-        php_on "${PREFIX}_rust" copy_attributes.php options "$XTREAM" "$case" "$OUT/copy-attributes.json" | grep -v "\] local\."
-        worker_log "${PREFIX}_rust" playlist:copy-attributes "$OUT/copy-attributes.json.options" > "$OUT/copy-attributes-out.txt"
-        php_on "${PREFIX}_rust" copy_attributes.php callback "$OUT/copy-attributes.json" "$OUT/copy-attributes-out.txt" | grep -v "\] local\."
+        runs=1; [ "$case" = repeat ] && runs=2
+        for run in $(seq "$runs"); do
+            php_on "${PREFIX}_rust" copy_attributes.php options "$XTREAM" "$case" "$OUT/copy-attributes.json" | grep -v "\] local\."
+            worker_log "${PREFIX}_rust" playlist:copy-attributes "$OUT/copy-attributes.json.options" > "$OUT/copy-attributes-out.txt"
+            php_on "${PREFIX}_rust" copy_attributes.php callback "$OUT/copy-attributes.json" "$OUT/copy-attributes-out.txt" | grep -v "\] local\."
+        done
         compare copy-attributes "$XTREAM" "copy-attributes-$case"
     done
 }
