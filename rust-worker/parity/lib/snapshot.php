@@ -28,6 +28,7 @@
  *   media-server     the media server playlists' channels, groups, categories, series, seasons
  *                    and episodes, the integrations' sync state and the playlists' status
  *   dynamic-groups   the playlist's dynamic groups (when synced, as set or not) and their members
+ *   media-match      the playlist's media source matches
  *   tmdb             every VOD channel's, series', episode's and season's TMDB ids and metadata
  *                    (when episodes were last checked masked), and every group and category
  *   probes           the playlist's channels' and episodes' stream stats (keys sorted), when
@@ -347,5 +348,9 @@ if ($kind === 'import') {
     }
     foreach (DB::table('dynamic_group_items')->join('dynamic_groups', 'dynamic_groups.id', '=', 'dynamic_group_items.dynamic_group_id')->where('dynamic_groups.playlist_id', $id)->orderBy('dynamic_group_items.dynamic_group_id')->orderBy('dynamic_group_items.item_type')->orderBy('dynamic_group_items.item_id')->get(['dynamic_group_items.dynamic_group_id', 'dynamic_group_items.item_type', 'dynamic_group_items.item_id', 'dynamic_group_items.position']) as $row) {
         echo "item\t{$row->dynamic_group_id}\t{$row->item_type}\t{$row->item_id}\t{$row->position}\n";
+    }
+} elseif ($kind === 'media-match') {
+    foreach (DB::table('media_source_matches')->where('playlist_id', $id)->orderBy('channel_id')->orderBy('episode_id')->get(['media_server_integration_id', 'channel_id', 'episode_id', 'media_channel_id', 'media_episode_id', 'match_key']) as $row) {
+        echo "match\t", $json($row), "\n";
     }
 }

@@ -3,7 +3,7 @@
 # database, against the api-tester's parity provider, and compare the rows they leave.
 #
 # Usage: rust-worker/parity/parity.sh <suite>...   (suites: xtream m3u complete vod-metadata
-#        series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm tmdb dynamic-groups, or all). See README.md for the settings.
+#        series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm tmdb dynamic-groups media-match, or all). See README.md for the settings.
 set -uo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -611,8 +611,25 @@ suite_dynamic_groups() {
     done
 }
 
+# MatchMediaServerSources' rebuild, case after case on one database
+suite_media_match() {
+    echo "### media-match: MatchMediaServerSources (rebuild, unchanged, changed ids and libraries, toggle off)"
+    imported_db
+    copy_db "${PREFIX}_imported" "${PREFIX}_php"
+    php_setup media-match media_match.php setup "$XTREAM" | grep -v "\] local\."
+    copy_db "${PREFIX}_php" "${PREFIX}_rust"
+    local case
+    for case in $(php_on "${PREFIX}_php" media_match.php cases | tail -1); do
+        echo "== $case"
+        on_both media_match.php prepare "$XTREAM" "$case"
+        php_side media_match.php php "$XTREAM" | grep -v "\] local\."
+        worker "${PREFIX}_rust" playlist:media-source-match "$XTREAM" | cut -c1-200
+        compare media-match "$XTREAM" "media-match-$case"
+    done
+}
+
 [ $# -gt 0 ] || set -- all
-[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm tmdb dynamic-groups
+[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm tmdb dynamic-groups media-match
 [ -x "$WORKER" ] || { echo "worker not built: $WORKER (cargo build --release, or set WORKER)"; exit 1; }
 
 FAILED=0
