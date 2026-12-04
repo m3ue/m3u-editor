@@ -223,7 +223,7 @@ async fn page(playlist: &Playlist, cursor: &Cursor) -> laravel::Result<Vec<Outpu
 
 /// `MergedPlaylist::series()`' rules (`includesSeriesFromSource('series')`,
 /// `onlyUnmatchedSeries('series')`).
-fn merged_series_rules(sql: &mut Sql) {
+pub(crate) fn merged_series_rules(sql: &mut Sql) {
     sql.push(" and (\"merged_playlist_playlist\".\"include_series\" = ")
         .bool(true)
         .push(" or (\"series\".\"import_batch_no\" = ")

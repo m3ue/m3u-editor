@@ -553,6 +553,25 @@ foreach (['Zeta HD', 'Alpha Transcode', 'Mid'] as $index => $name) {
     $profileIds[] = DB::table('stream_profiles')->insertGetId(['user_id' => $proxyUserId, 'name' => $name, 'description' => $index === 1 ? null : "{$name} profile",
         'format' => $index === 2 ? 'mkv' : 'ts', 'args' => '-c copy', 'created_at' => $now, 'updated_at' => $now]);
 }
+// TMDB dynamic groups on the standard playlist: two VOD groups (one with only a disabled
+// member, so it isn't listed), a series group, and a disabled group
+$vodIds = DB::table('channels')->where('playlist_id', 1)->where('is_vod', true)->orderBy('id')->limit(4)->pluck('id')->all();
+$seriesIds = DB::table('series')->where('playlist_id', 1)->where('enabled', true)->orderBy('id')->limit(2)->pluck('id')->all();
+$dynamic = fn (string $type, string $name, int $sort, bool $enabled = true) => DB::table('dynamic_groups')->insertGetId([
+    'playlist_id' => 1, 'user_id' => $userId, 'type' => $type, 'source' => 'tmdb', 'name' => $name, 'sort_order' => $sort, 'enabled' => $enabled,
+    'created_at' => $now, 'updated_at' => $now,
+]);
+$member = fn (int $groupId, string $type, int $itemId, int $position) => DB::table('dynamic_group_items')->insert([
+    'dynamic_group_id' => $groupId, 'item_type' => $type, 'item_id' => $itemId, 'position' => $position,
+]);
+$popular = $dynamic('vod', 'Popular / Now', 2);
+$member($popular, App\Models\Channel::class, $vodIds[1], 1);
+$member($popular, App\Models\Channel::class, $vodIds[0], 0);
+DB::table('channels')->where('id', $vodIds[3])->update(['enabled' => false]);
+$member($dynamic('vod', 'Hidden', 1), App\Models\Channel::class, $vodIds[3], 0);
+$member($dynamic('series', 'Trending', 0), App\Models\Series::class, $seriesIds[0], 0);
+$member($dynamic('series', 'Off', 0, false), App\Models\Series::class, $seriesIds[1], 0);
+
 $proxyAuth = $auth('proxied guest', 'proxied', 'guest', null);
 DB::table('playlist_auths')->where('id', $proxyAuth)->update(['proxy_enabled' => true, 'proxy_profile_access' => 'selected', 'proxy_stream_profile_ids' => json_encode([(string) $profileIds[0], $profileIds[2]])]);
 $assign($proxyAuth, 'playlist', $proxied->id);

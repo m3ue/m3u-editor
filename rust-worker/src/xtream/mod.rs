@@ -1,6 +1,7 @@
 //! The Xtream Codes API (`XtreamApiController`): `/player_api.php` (and `/get.php`, which
 //! answers the same actions), and `/xmltv.php`.
 
+mod categories;
 mod client_config;
 mod features;
 pub mod login;
@@ -154,6 +155,9 @@ pub async fn handle_as(context: Context) -> laravel::Result<Outcome> {
     let reply = match action.as_str() {
         _ if empty_action => panel::panel(&context).await?,
         "panel" | "get_user_info" | "get_account_info" | "get_server_info" => panel::panel(&context).await?,
+        "get_live_categories" => categories::channel_categories(&context, false).await?,
+        "get_vod_categories" => categories::channel_categories(&context, true).await?,
+        "get_series_categories" => categories::series_categories(&context).await?,
         "m3u_plus" => return Ok(Outcome::M3u(context.login.playlist.uuid.clone())),
         client_config::ACTION => {
             let row_kinds = match context.input.get("row_kinds") {

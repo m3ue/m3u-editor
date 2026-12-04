@@ -241,6 +241,68 @@ impl Alias {
         Ok(())
     }
 
+    /// `getAllowed{Live,Vod}GroupNames()` / `getAllowedCategoryNames()`: the allow-list's
+    /// names (an empty list when the type has no allow-list).
+    pub fn allowed_names(&self, content: ContentType) -> Vec<String> {
+        match self.allow_set(content) {
+            Selection::Names(names) => names,
+            Selection::Pairs(pairs) => {
+                let mut names: Vec<String> = Vec::new();
+                for (_, name) in pairs {
+                    if !names.contains(&name) {
+                        names.push(name);
+                    }
+                }
+                names
+            }
+        }
+    }
+
+    /// `groups()`' scope for a merged alias: each filtered type's groups limited to the
+    /// allowed source groups (and not the blocked ones), an unfiltered type left whole.
+    pub fn merged_groups_filter(&self, sql: &mut Sql) {
+        if self.merged_playlist_id.is_none() {
+            return;
+        }
+        let filtered = [
+            ("live", ContentType::Live, self.is_content_filtered(ContentType::Live)),
+            ("vod", ContentType::Vod, self.is_content_filtered(ContentType::Vod)),
+        ];
+        if !filtered.iter().any(|(_, _, is_filtered)| *is_filtered) {
+            return;
+        }
+        sql.push(" and (");
+        for (index, (kind, content, is_filtered)) in filtered.iter().enumerate() {
+            if index > 0 {
+                sql.push(" or ");
+            }
+            sql.push("(\"groups\".\"type\" = ").text(*kind);
+            if *is_filtered {
+                if self.has_allow_list(*content)
+                    && let Selection::Pairs(pairs) = self.allow_set(*content)
+                {
+                    sql.push(" and (");
+                    groups_to_source_groups(sql, &pairs);
+                    sql.push(")");
+                }
+                if let Selection::Pairs(pairs) = self.block_set(*content)
+                    && !pairs.is_empty()
+                {
+                    sql.push(" and not (");
+                    groups_to_source_groups(sql, &pairs);
+                    sql.push(")");
+                }
+            }
+            sql.push(")");
+        }
+        sql.push(")");
+    }
+
+    /// `applyContentFilter()` as its own clause (the caller wraps it).
+    pub async fn content_filter_clause(&self, sql: &mut Sql, content: ContentType) -> laravel::Result<()> {
+        self.content_filter(sql, content).await
+    }
+
     /// `applyContentFilter()`: the allow-list, minus what a block bouquet hides.
     async fn content_filter(&self, sql: &mut Sql, content: ContentType) -> laravel::Result<()> {
         let mut any = false;
@@ -715,6 +777,27 @@ fn channels_to_source_groups(sql: &mut Sql, pairs: &[(i64, String)], include_ung
                 .push(" and \"channels\".\"group\" is null)");
         }
         sql.push("))");
+    }
+    sql.push(")");
+}
+
+/// `constrainGroupsToSourceGroups()`.
+fn groups_to_source_groups(sql: &mut Sql, pairs: &[(i64, String)]) {
+    let grouped = names_by_playlist(pairs);
+    if grouped.is_empty() {
+        sql.push("1 = 0");
+        return;
+    }
+    sql.push("(");
+    for (index, (playlist_id, names)) in grouped.iter().enumerate() {
+        if index > 0 {
+            sql.push(" or ");
+        }
+        sql.push("(\"groups\".\"playlist_id\" = ")
+            .int(*playlist_id)
+            .push(" and \"groups\".\"name_internal\" is not null and ");
+        sql.in_texts("\"groups\".\"name_internal\"", names);
+        sql.push(")");
     }
     sql.push(")");
 }

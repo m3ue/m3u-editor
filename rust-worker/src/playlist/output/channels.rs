@@ -96,6 +96,12 @@ impl Sql {
     }
 
     /// The statement, owning its text and binds.
+    /// Runs the statement and returns its rows.
+    pub async fn fetch_all(self) -> laravel::Result<Vec<PgRow>> {
+        let pool = sql::pool().await?;
+        Ok(self.into_query().fetch_all(&pool).await?)
+    }
+
     pub fn into_query(self) -> sqlx::query::Query<'static, Postgres, sqlx::postgres::PgArguments> {
         let mut query = sqlx::query(sqlx::AssertSqlSafe(self.text));
         for bind in self.binds {
@@ -385,7 +391,14 @@ fn merged_channel_rules(sql: &mut Sql) {
         .push(" and \"merged_playlist_playlist\".\"include_vod\" = ")
         .bool(true)
         .push("))");
-    sql.push(" and (\"merged_playlist_playlist\".\"only_unmatched\" = ")
+    sql.push(" and ");
+    only_unmatched_channels(sql);
+}
+
+/// `MergedPlaylist::onlyUnmatchedChannels()`: a source's `only_unmatched` movies hidden while
+/// an enabled provider movie in the merge serves them.
+pub fn only_unmatched_channels(sql: &mut Sql) {
+    sql.push("(\"merged_playlist_playlist\".\"only_unmatched\" = ")
         .bool(false)
         .push(" or (not exists (");
     enabled_movie_matches(sql);
