@@ -9,8 +9,6 @@ use App\Jobs\ProbeChannelStreams;
 use App\Jobs\ProcessM3uImport;
 use App\Jobs\ProcessM3uImportSeries;
 use App\Jobs\ProcessVodChannels;
-use App\Jobs\SyncSeriesStrmFiles;
-use App\Jobs\SyncVodStrmFiles;
 use App\Models\Channel;
 use App\Models\Episode;
 use App\Models\Playlist;
@@ -305,8 +303,9 @@ it('completePhase dispatches SyncVodStrmFiles after VodMetadata completes', func
 
     $this->service->completePhase($run->id, SyncRunPhase::VodMetadata);
 
-    Bus::assertDispatched(SyncVodStrmFiles::class, fn ($job) => $job->syncRunId === $run->id
-        && $job->completionPhase === SyncRunPhase::VodStrm);
+    expect(pipelineHandOff('playlist.sync-vod-strm'))
+        ->context->sync_run_id->toBe($run->id)
+        ->context->completion_phase->toBe(SyncRunPhase::VodStrm->value);
 });
 
 it('completePhase dispatches FetchTmdbIds for VodTmdb phase on startRun', function () {
@@ -347,8 +346,9 @@ it('completePhase dispatches SyncSeriesStrmFiles for SeriesStrm phase', function
 
     $this->service->startRun($run);
 
-    Bus::assertDispatched(SyncSeriesStrmFiles::class, fn ($job) => $job->syncRunId === $run->id
-        && $job->completionPhase === SyncRunPhase::SeriesStrm);
+    expect(pipelineHandOff('playlist.sync-series-strm'))
+        ->context->sync_run_id->toBe($run->id)
+        ->context->completion_phase->toBe(SyncRunPhase::SeriesStrm->value);
 });
 
 it('completePhase finishes the run and fires SyncCompleted when all phases done', function () {

@@ -76,12 +76,6 @@ it('sends the settings and proxy URL prefix the Rust worker needs', function () 
         ->and($options['legacy_settings'])->not->toHaveKey('sync_location');
 });
 
-it('keeps the PHP STRM sync when the worker is disabled', function () {
-    app(SyncPipelineService::class)->dispatchPhase($this->run, SyncRunPhase::VodStrm);
-
-    Bus::assertDispatched(SyncVodStrmFiles::class);
-});
-
 it('finishes the sync with a notification, the post-process event and the phase', function () {
     $pipeline = Mockery::mock(SyncPipelineService::class);
     $pipeline->shouldReceive('completePhase')->once()->with($this->run->id, SyncRunPhase::VodStrm);

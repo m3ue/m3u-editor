@@ -185,7 +185,7 @@ it('chains TMDB fetch before SyncSeriesStrmFiles', function () {
 });
 
 // ──────────────────────────────────────────────────────────────────────────────
-// SyncSeriesStrmFiles (isCleanupJob) — dispatches FireStreamFilesSyncedEvent at terminal
+// SyncSeriesStrmFiles::finishSync() - dispatches FireStreamFilesSyncedEvent at terminal
 // ──────────────────────────────────────────────────────────────────────────────
 
 it('SyncSeriesStrmFiles cleanup dispatches FireStreamFilesSyncedEvent for the playlist', function () {
@@ -198,8 +198,8 @@ it('SyncSeriesStrmFiles cleanup dispatches FireStreamFilesSyncedEvent for the pl
         notify: false,
         playlist_id: $this->playlist->id,
         user_id: $this->user->id,
-        isCleanupJob: true,
-    ))->handle(app(GeneralSettings::class));
+
+    ))->finishSync(app(GeneralSettings::class));
 
     Bus::assertDispatched(FireStreamFilesSyncedEvent::class, function (FireStreamFilesSyncedEvent $job): bool {
         return $job->playlist->id === $this->playlist->id;
@@ -216,14 +216,14 @@ it('SyncSeriesStrmFiles cleanup does not dispatch FireStreamFilesSyncedEvent whe
         notify: false,
         all_playlists: true,
         user_id: $this->user->id,
-        isCleanupJob: true,
-    ))->handle(app(GeneralSettings::class));
+
+    ))->finishSync(app(GeneralSettings::class));
 
     Bus::assertNotDispatched(FireStreamFilesSyncedEvent::class);
 });
 
 // ──────────────────────────────────────────────────────────────────────────────
-// SyncVodStrmFiles (isCleanupJob) — dispatches FireStreamFilesSyncedEvent at terminal
+// SyncVodStrmFiles::finishSync() - dispatches FireStreamFilesSyncedEvent at terminal
 // ──────────────────────────────────────────────────────────────────────────────
 
 it('SyncVodStrmFiles cleanup dispatches FireStreamFilesSyncedEvent for the playlist', function () {
@@ -235,8 +235,8 @@ it('SyncVodStrmFiles cleanup dispatches FireStreamFilesSyncedEvent for the playl
     (new SyncVodStrmFiles(
         notify: false,
         playlist: $this->playlist,
-        isCleanupJob: true,
-    ))->handle(app(GeneralSettings::class));
+
+    ))->finishSync(app(GeneralSettings::class));
 
     Bus::assertDispatched(FireStreamFilesSyncedEvent::class, function (FireStreamFilesSyncedEvent $job): bool {
         return $job->playlist->id === $this->playlist->id;
@@ -253,8 +253,8 @@ it('SyncVodStrmFiles cleanup does not dispatch FireStreamFilesSyncedEvent when a
         notify: false,
         all_playlists: true,
         user_id: $this->user->id,
-        isCleanupJob: true,
-    ))->handle(app(GeneralSettings::class));
+
+    ))->finishSync(app(GeneralSettings::class));
 
     Bus::assertNotDispatched(FireStreamFilesSyncedEvent::class);
 });

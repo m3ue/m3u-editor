@@ -13,6 +13,7 @@ use App\Models\Playlist;
 use App\Models\SyncRun;
 use App\Models\User;
 use App\Services\MediaSourceMatchService;
+use App\Services\RustWorker;
 use App\Services\SyncPipelineService;
 use App\Services\TmdbService;
 use App\Settings\GeneralSettings;
@@ -174,9 +175,12 @@ it('skips STRM regeneration when matches are unchanged, STRM sync is off, or the
     (new MatchMediaServerSources($playlist->id, $run->id, SyncRunPhase::MediaSourceMatch))->handle();
 
     Bus::assertNotDispatched(SyncSeriesStrmFiles::class);
-    // The only VOD STRM dispatch is the pipeline's own VodStrm phase.
-    Bus::assertDispatchedTimes(SyncVodStrmFiles::class, 1);
-    Bus::assertDispatched(SyncVodStrmFiles::class, fn (SyncVodStrmFiles $job) => $job->syncRunId === $run->id);
+    // The only VOD STRM sync is the pipeline's own VodStrm phase, handed to the Rust worker
+    Bus::assertNotDispatched(SyncVodStrmFiles::class);
+    $strmSyncs = array_values(array_filter(app(RustWorker::class)->pushed, fn (array $entry): bool => str_contains($entry['job'], 'strm')));
+    expect($strmSyncs)->toHaveCount(1)
+        ->and($strmSyncs[0]['job'])->toBe('playlist.sync-vod-strm')
+        ->and($strmSyncs[0]['data']['context']['sync_run_id'])->toBe($run->id);
 });
 
 it('dispatches MatchMediaServerSources when an emby sync finishes', function () {

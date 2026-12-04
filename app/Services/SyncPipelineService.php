@@ -327,14 +327,7 @@ class SyncPipelineService
             completionPhase: SyncRunPhase::VodStrm,
         );
 
-        $rustWorker = app(RustWorker::class);
-        if ($rustWorker->isEnabled()) {
-            $rustWorker->syncVodStrmFiles($sync, ['sync_run_id' => $run->id, 'completion_phase' => SyncRunPhase::VodStrm->value, 'notify' => $sync->notify]);
-
-            return;
-        }
-
-        dispatch($sync);
+        app(RustWorker::class)->syncVodStrmFiles($sync, ['sync_run_id' => $run->id, 'completion_phase' => SyncRunPhase::VodStrm->value, 'notify' => $sync->notify]);
     }
 
     private function dispatchVodStrmPostProbe(SyncRun $run, Playlist $playlist): void
@@ -346,14 +339,7 @@ class SyncPipelineService
             completionPhase: SyncRunPhase::VodStrmPostProbe,
         );
 
-        $rustWorker = app(RustWorker::class);
-        if ($rustWorker->isEnabled()) {
-            $rustWorker->syncVodStrmFiles($sync, ['sync_run_id' => $run->id, 'completion_phase' => SyncRunPhase::VodStrmPostProbe->value, 'notify' => $sync->notify]);
-
-            return;
-        }
-
-        dispatch($sync);
+        app(RustWorker::class)->syncVodStrmFiles($sync, ['sync_run_id' => $run->id, 'completion_phase' => SyncRunPhase::VodStrmPostProbe->value, 'notify' => $sync->notify]);
     }
 
     private function dispatchProbe(SyncRun $run, Playlist $playlist, bool $isSeriesProbe): void
@@ -406,14 +392,7 @@ class SyncPipelineService
             completionPhase: SyncRunPhase::SeriesStrm,
         );
 
-        $rustWorker = app(RustWorker::class);
-        if ($rustWorker->isEnabled()) {
-            $rustWorker->syncSeriesStrmFiles($sync, ['sync_run_id' => $run->id, 'completion_phase' => SyncRunPhase::SeriesStrm->value, 'notify' => true]);
-
-            return;
-        }
-
-        dispatch($sync);
+        app(RustWorker::class)->syncSeriesStrmFiles($sync, ['sync_run_id' => $run->id, 'completion_phase' => SyncRunPhase::SeriesStrm->value, 'notify' => true]);
     }
 
     private function dispatchSeriesStrmPostProbe(SyncRun $run, Playlist $playlist): void
@@ -427,14 +406,7 @@ class SyncPipelineService
             completionPhase: SyncRunPhase::SeriesStrmPostProbe,
         );
 
-        $rustWorker = app(RustWorker::class);
-        if ($rustWorker->isEnabled()) {
-            $rustWorker->syncSeriesStrmFiles($sync, ['sync_run_id' => $run->id, 'completion_phase' => SyncRunPhase::SeriesStrmPostProbe->value, 'notify' => false]);
-
-            return;
-        }
-
-        dispatch($sync);
+        app(RustWorker::class)->syncSeriesStrmFiles($sync, ['sync_run_id' => $run->id, 'completion_phase' => SyncRunPhase::SeriesStrmPostProbe->value, 'notify' => false]);
     }
 
     private function dispatchFindReplace(SyncRun $run, Playlist $playlist): void

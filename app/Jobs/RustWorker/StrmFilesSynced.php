@@ -3,8 +3,7 @@
 namespace App\Jobs\RustWorker;
 
 use App\Enums\SyncRunPhase;
-use App\Jobs\CheckSeriesStrmProgress;
-use App\Jobs\CheckVodStrmProgress;
+use App\Jobs\ProbeStreams;
 use App\Jobs\SyncSeriesStrmFiles;
 use App\Jobs\SyncVodStrmFiles;
 use App\Models\Playlist;
@@ -25,7 +24,7 @@ use Illuminate\Support\Facades\Log;
 class StrmFilesSynced
 {
     /**
-     * @param  array{playlist_id: int, kind: string, stage: string, result: array<string, mixed>, context: array{sync_run_id: ?int, completion_phase: ?string, notify?: bool}}  $data
+     * @param  array{playlist_id: int, kind: string, stage: string, result: array<string, mixed>, context: array{sync_run_id: ?int, completion_phase: ?string, notify?: bool, channel_ids?: ?list<int>, series_ids?: ?list<int>}}  $data
      */
     public function handle(Job $job, array $data): void
     {
@@ -59,18 +58,21 @@ class StrmFilesSynced
                 }
             }
 
+            // A selection finishes as the sync action did: refresh, notification, no playlist
+            // post-processes or probe
+            $seriesIds = $data['context']['series_ids'] ?? null;
             (new SyncSeriesStrmFiles(
                 notify: (bool) ($data['context']['notify'] ?? true),
-                playlist_id: $data['playlist_id'],
+                playlist_id: $seriesIds === null ? $data['playlist_id'] : null,
                 user_id: $playlist?->user_id,
-                isCleanupJob: true,
+                series_ids: $seriesIds,
                 syncRunId: $runId,
                 completionPhase: $phase,
             ))->finishSync(app(GeneralSettings::class));
 
-            // Outside the pipeline, the sync's auto-probe follows, as CheckSeriesStrmProgress queues it
-            if ($runId === null) {
-                (new CheckSeriesStrmProgress(currentOffset: 0, totalSeries: 0, playlist_id: $data['playlist_id']))->dispatchSeriesProbe();
+            // Outside the pipeline, a playlist's sync is followed by its auto-probe
+            if ($runId === null && $seriesIds === null && $playlist?->auto_probe_vod_streams) {
+                dispatch(new ProbeStreams(playlistId: $playlist->id, isSeriesProbe: true));
             }
 
             $job->delete();
@@ -78,18 +80,19 @@ class StrmFilesSynced
             return;
         }
 
+        $channelIds = $data['context']['channel_ids'] ?? null;
         (new SyncVodStrmFiles(
             notify: (bool) ($data['context']['notify'] ?? true),
-            playlist_id: $data['playlist_id'],
+            playlist_id: $channelIds === null ? $data['playlist_id'] : null,
             user_id: $playlist?->user_id,
-            isCleanupJob: true,
+            channel_ids: $channelIds,
             syncRunId: $runId,
             completionPhase: $phase,
         ))->finishSync(app(GeneralSettings::class));
 
-        // Outside the pipeline, the sync's auto-probe follows, as CheckVodStrmProgress queues it
-        if ($runId === null) {
-            (new CheckVodStrmProgress(currentOffset: 0, totalChannels: 0, playlist_id: $data['playlist_id']))->dispatchVodProbe();
+        // Outside the pipeline, a playlist's sync is followed by its auto-probe
+        if ($runId === null && $channelIds === null && $playlist?->auto_probe_vod_streams) {
+            dispatch(new ProbeStreams(playlistId: $playlist->id, isSeriesProbe: false));
         }
 
         $job->delete();

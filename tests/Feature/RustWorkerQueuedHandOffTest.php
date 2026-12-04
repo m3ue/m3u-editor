@@ -14,6 +14,7 @@ use App\Jobs\RustWorker\MediaSourcesMatched;
 use App\Jobs\RustWorker\StrmFilesSynced;
 use App\Jobs\SyncSeriesStrmFiles;
 use App\Jobs\SyncVodStrmFiles;
+use App\Models\Channel;
 use App\Models\Playlist;
 use App\Models\Series;
 use App\Models\User;
@@ -68,15 +69,19 @@ it('hands a playlist\'s VOD probe to the Rust worker', function () {
     Bus::assertNothingDispatched();
 });
 
-it('hands a playlist-wide STRM sync to the Rust worker, and keeps filtered syncs in PHP', function () {
+it('hands a playlist-wide STRM sync to the Rust worker, and a filtered one per playlist with its ids', function () {
+    $movie = Channel::factory()->for($this->playlist)->for($this->user)->create(['is_vod' => true]);
+    $series = Series::factory()->create(['user_id' => $this->user->id, 'playlist_id' => $this->playlist->id]);
     $worker = ($this->worker)();
-    $worker->shouldReceive('syncVodStrmFiles')->once()->withArgs(fn (SyncVodStrmFiles $sync, array $context): bool => $context === ['sync_run_id' => null, 'completion_phase' => null, 'notify' => true]);
-    $worker->shouldReceive('syncSeriesStrmFiles')->once()->withArgs(fn (SyncSeriesStrmFiles $sync, array $context): bool => $context === ['sync_run_id' => null, 'completion_phase' => null, 'notify' => false]);
+    $worker->shouldReceive('syncVodStrmFiles')->once()->withArgs(fn (SyncVodStrmFiles $sync, array $context): bool => $context === ['sync_run_id' => null, 'completion_phase' => null, 'notify' => true, 'channel_ids' => null]);
+    $worker->shouldReceive('syncSeriesStrmFiles')->once()->withArgs(fn (SyncSeriesStrmFiles $sync, array $context): bool => $context === ['sync_run_id' => null, 'completion_phase' => null, 'notify' => false, 'series_ids' => null]);
+    $worker->shouldReceive('syncVodStrmFiles')->once()->withArgs(fn (SyncVodStrmFiles $sync, array $context): bool => $context['channel_ids'] === [$movie->id] && $sync->playlist_id === $this->playlist->id);
+    $worker->shouldReceive('syncSeriesStrmFiles')->once()->withArgs(fn (SyncSeriesStrmFiles $sync, array $context): bool => $context['series_ids'] === [$series->id] && $sync->playlist_id === $this->playlist->id);
 
-    ($this->queued)(new SyncVodStrmFiles(playlist: $this->playlist))->handle(app(GeneralSettings::class));
-    ($this->queued)(new SyncSeriesStrmFiles(notify: false, playlist_id: $this->playlist->id, user_id: $this->user->id))->handle(app(GeneralSettings::class));
-    ($this->queued)(new SyncVodStrmFiles(playlist: $this->playlist, channel_ids: [1]))->handle(app(GeneralSettings::class));
-    ($this->queued)(new SyncSeriesStrmFiles(playlist_id: $this->playlist->id, user_id: $this->user->id, series_ids: [1]))->handle(app(GeneralSettings::class));
+    ($this->queued)(new SyncVodStrmFiles(playlist: $this->playlist))->handle();
+    ($this->queued)(new SyncSeriesStrmFiles(notify: false, playlist_id: $this->playlist->id, user_id: $this->user->id))->handle();
+    ($this->queued)(new SyncVodStrmFiles(playlist: $this->playlist, channel_ids: [$movie->id]))->handle();
+    ($this->queued)(new SyncSeriesStrmFiles(playlist_id: $this->playlist->id, user_id: $this->user->id, series_ids: [$series->id]))->handle();
 });
 
 it('queues the playlist\'s auto-probe after a STRM sync queued outside the pipeline', function () {

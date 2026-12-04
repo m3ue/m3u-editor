@@ -23,14 +23,12 @@ use App\Models\Group;
 use App\Models\Playlist;
 use App\Models\PlaylistAlias;
 use App\Models\PlaylistAuth;
-use App\Models\StreamFileSetting;
 use App\Models\User;
 use App\Services\PlaylistCredentialResolver;
 use App\Services\PlaylistService;
-use App\Settings\GeneralSettings;
+use App\Services\RustWorker;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
-use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\URL;
@@ -383,14 +381,6 @@ it('plays a guest\'s own DVR recording with the guest\'s credentials, never the 
 // --- STRM files ---
 
 it('writes the internal password into proxy STRM files', function () {
-    $syncDir = sys_get_temp_dir().'/strm-default-auth-'.uniqid();
-    File::ensureDirectoryExists($syncDir);
-    $setting = StreamFileSetting::factory()->for($this->user)->create([
-        'type' => 'vod',
-        'enabled' => true,
-        'location' => $syncDir,
-        'url_type' => 'proxy',
-    ]);
     defaultAuthSetMode($this->playlist, DefaultAuthMode::Disabled);
     $movie = Channel::factory()->for($this->playlist)->for($this->user)->create([
         'enabled' => true,
@@ -398,19 +388,13 @@ it('writes the internal password into proxy STRM files', function () {
         'title' => 'Token Movie',
         'name' => 'Token Movie',
         'container_extension' => 'mkv',
-        'stream_file_setting_id' => $setting->id,
     ]);
 
-    (new SyncVodStrmFiles(channel: $movie))->handle(app(GeneralSettings::class));
+    (new SyncVodStrmFiles(channel: $movie))->handle();
 
-    $contents = collect(File::allFiles($syncDir))
-        ->filter(fn ($file): bool => $file->getExtension() === 'strm')
-        ->map(fn ($file): string => $file->getContents())
-        ->implode("\n");
-    File::deleteDirectory($syncDir);
-
-    expect($contents)
-        ->toContain('/movie/owner/'.$this->playlist->fresh()->getInternalAuthToken()."/{$movie->id}.mkv")
+    // The Rust worker writes the files with the URL prefix the editor hands it
+    expect(app(RustWorker::class)->pushed[0]['data']['options']['proxy_url_prefix'])
+        ->toEndWith('/movie/owner/'.$this->playlist->fresh()->getInternalAuthToken().'/')
         ->not->toContain($this->playlist->uuid.'/');
 });
 

@@ -6,15 +6,13 @@
  * (65535 on Postgres, 32766 on SQLite) and the job failed before writing any file.
  */
 
-use App\Jobs\CheckSeriesStrmProgress;
-use App\Jobs\CheckVodStrmProgress;
 use App\Jobs\SyncSeriesStrmFiles;
 use App\Jobs\SyncVodStrmFiles;
 use App\Models\Channel;
 use App\Models\Playlist;
 use App\Models\Series;
 use App\Models\User;
-use App\Settings\GeneralSettings;
+use App\Services\RustWorker;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
 
@@ -35,13 +33,11 @@ it('syncs VOD with more selected ids than the database parameter limit', functio
 
     $channelIds = [$channel->id, ...range(10_000_000, 10_070_000)];
 
-    (new SyncVodStrmFiles(user_id: $this->user->id, channel_ids: $channelIds))
-        ->handle(app(GeneralSettings::class));
+    (new SyncVodStrmFiles(user_id: $this->user->id, channel_ids: $channelIds))->handle();
 
-    Bus::assertChained([
-        SyncVodStrmFiles::class,
-        fn (CheckVodStrmProgress $job) => $job->totalChannels === 1,
-    ]);
+    // One Rust run for the playlist, with the selected ids that exist
+    expect(app(RustWorker::class)->pushed)->toHaveCount(1)
+        ->and(app(RustWorker::class)->pushed[0]['data']['options']['channel_ids'])->toBe([$channel->id]);
 });
 
 it('syncs series with more selected ids than the database parameter limit', function () {
@@ -53,11 +49,8 @@ it('syncs series with more selected ids than the database parameter limit', func
 
     $seriesIds = [$series->id, ...range(10_000_000, 10_070_000)];
 
-    (new SyncSeriesStrmFiles(user_id: $this->user->id, series_ids: $seriesIds))
-        ->handle(app(GeneralSettings::class));
+    (new SyncSeriesStrmFiles(user_id: $this->user->id, series_ids: $seriesIds))->handle();
 
-    Bus::assertChained([
-        SyncSeriesStrmFiles::class,
-        fn (CheckSeriesStrmProgress $job) => $job->totalSeries === 1,
-    ]);
+    expect(app(RustWorker::class)->pushed)->toHaveCount(1)
+        ->and(app(RustWorker::class)->pushed[0]['data']['options']['series_ids'])->toBe([$series->id]);
 });
