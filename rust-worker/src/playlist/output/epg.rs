@@ -308,7 +308,7 @@ fn mapped_icon(channel: &OutputChannel) -> String {
 
 /// The dummy display title from the fallback order: the first non-empty value, else the last
 /// one tried (`null` when none was, or a method isn't known).
-fn dummy_title(channel: &OutputChannel, dummy: &DummyEpg, number: Option<&Number>) -> Option<String> {
+pub fn dummy_title(channel: &OutputChannel, dummy: &DummyEpg, number: Option<&Number>) -> Option<String> {
     let mut title = None;
     for method in &dummy.fallback_order {
         title = match method.as_str() {

@@ -41,11 +41,21 @@ pub struct AedProfile {
 impl AedProfile {
     /// The user's profiles among `ids`.
     pub async fn find_for_user(ids: Vec<i64>, user_id: i64) -> laravel::Result<Vec<Self>> {
+        Self::find_many(ids, Some(user_id)).await
+    }
+
+    /// `AedProfile::whereIn('id', $ids)->get()`: the profiles among `ids`, the user's only
+    /// when one is given.
+    pub async fn find_many(ids: Vec<i64>, user_id: Option<i64>) -> laravel::Result<Vec<Self>> {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
+        let mut filter = col("id").is_in(ids);
+        if let Some(user_id) = user_id {
+            filter &= col("user_id").eq(user_id);
+        }
         db::table("aed_profiles")
-            .filter(col("id").is_in(ids) & col("user_id").eq(user_id))
+            .filter(filter)
             .select([
                 "id",
                 "user_id",

@@ -850,6 +850,7 @@ impl OutputChannel {
             epg_id: None,
             epg_channel_key: None,
             epg_lang: None,
+            epg_channel_id: None,
             network_id: None,
             group_internal: None,
             aed_profile_id: None,

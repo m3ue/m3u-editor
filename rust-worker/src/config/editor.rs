@@ -82,6 +82,11 @@ pub struct Editor {
     #[env("APP_NAME")]
     pub app_name: Option<String>,
 
+    /// `env('AUTO_LOGIN', false)`: every request signed in as the admin
+    /// (`AutoLoginMiddleware`).
+    #[env("AUTO_LOGIN")]
+    pub auto_login: Option<String>,
+
     /// `env('APP_ENV', 'production')`.
     #[env("APP_ENV")]
     pub app_env: Option<String>,

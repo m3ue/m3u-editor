@@ -31,6 +31,15 @@ pub fn active_dir(disk: &Path, uuid: &str) -> PathBuf {
         .unwrap_or_else(|| directory(CACHE_VERSIONS[0]))
 }
 
+/// `getCacheMetadata()`: the active cache's metadata, `None` when it has none (or it isn't
+/// JSON, which PHP's `json_decode()` reads as `null`).
+pub fn metadata(disk: &Path, uuid: &str) -> Option<Value> {
+    let text = std::fs::read_to_string(active_dir(disk, uuid).join(METADATA_FILE)).ok()?;
+    serde_json::from_str::<Value>(&text)
+        .ok()
+        .filter(|value| !value.is_null())
+}
+
 /// `isCacheValid()`: not mid-rebuild, with metadata, and built after the source file last
 /// changed (a missing source file leaves the cache valid).
 pub fn is_valid(disk: &Path, epg: &CachedEpg) -> bool {

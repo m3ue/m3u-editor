@@ -1,9 +1,13 @@
 //! Output channel numbers (`ChannelNumber`, `ChannelNumberSequence`): a channel's own number
 //! ("5", or "5.1" with a sub-channel), or the next in the playlist's sequence.
 
+use std::collections::HashMap;
 use std::fmt;
 
-use super::{IdChannelBy, Numbering};
+use laravel::db::sqlx::Row as _;
+
+use super::channels::{self, Options, Vod};
+use super::{IdChannelBy, Numbering, Playlist};
 
 /// `int|string|null`: a whole number, or a "major.minor" string.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,6 +99,64 @@ impl Sequence {
         self.current += 1;
         self.current
     }
+}
+
+/// `ChannelNumberSequence::isPositional()`.
+pub fn is_positional(playlist: &Playlist) -> bool {
+    let numbering = &playlist.numbering;
+    numbering.force_channel_numbering
+        || numbering.auto_channel_increment
+        || numbering.id_channel_by == IdChannelBy::Number
+}
+
+/// The second half of `ChannelNumberSequence::numbersFor()`: the numbers the `wanted`
+/// channels get in the full listing's sequence, walking a light copy of the full query.
+pub async fn numbers_in_sequence<V>(
+    playlist: &Playlist,
+    full: Vod,
+    wanted: &HashMap<i64, V>,
+    custom: bool,
+) -> laravel::Result<HashMap<i64, Option<Number>>> {
+    let mut numbers = HashMap::new();
+    if wanted.is_empty() {
+        return Ok(numbers);
+    }
+    let full_sql = channels::query_with(
+        playlist,
+        full,
+        Options {
+            light: true,
+            ..Options::default()
+        },
+    )
+    .await?;
+    let mut sequence = Sequence::new(&playlist.numbering);
+    for row in full_sql.fetch_all().await? {
+        let id: i64 = row.try_get("id")?;
+        let pivot = |column: &str| -> laravel::Result<Option<i64>> {
+            Ok(if custom {
+                match column {
+                    "pivot_channel_number" => row.try_get::<Option<i32>, _>(column)?.map(i64::from),
+                    _ => row.try_get::<Option<i16>, _>(column)?.map(i64::from),
+                }
+            } else {
+                None
+            })
+        };
+        let number = sequence.next(resolve(
+            row.try_get::<Option<i32>, _>("channel")?.map(i64::from),
+            row.try_get::<Option<i16>, _>("channel_minor")?.map(i64::from),
+            pivot("pivot_channel_number")?,
+            pivot("pivot_channel_minor")?,
+        ));
+        if wanted.contains_key(&id) {
+            numbers.insert(id, number);
+            if numbers.len() == wanted.len() {
+                break;
+            }
+        }
+    }
+    Ok(numbers)
 }
 
 #[cfg(test)]

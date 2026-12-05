@@ -109,6 +109,52 @@ epg-dummy	/00000000-0000-4000-9000-000000000024/epg.xml
 epg-dummy-gz	/00000000-0000-4000-9000-000000000024/epg.xml.gz
 epg-dummy-stream	/00000000-0000-4000-9000-000000000025/epg.xml	Host: 10.0.0.5:36400	X-Forwarded-Host: tv.example.com	X-Forwarded-Proto: https
 epg-missing	/00000000-0000-4000-9000-000000000099/epg.xml
+# The EPG viewer API (`EpgApiController`): an EPG's channels and programmes (paged, searched,
+# merged), a playlist's group tabs and its metadata-only guide. Callers the editor may verify
+# (a cookie, credentials) and network playlists are the editor's. All share one 60/minute limit.
+epgapi-data	/api/epg/00000000-0000-4000-9000-000000000021/data
+epgapi-data-page	/api/epg/00000000-0000-4000-9000-000000000021/data?page=2&per_page=5
+epgapi-data-search	/api/epg/00000000-0000-4000-9000-000000000021/data?search=EPG%201&per_page=3
+epgapi-data-swapped	/api/epg/00000000-0000-4000-9000-000000000021/data?start_date=2026-12-03&end_date=2026-12-02&per_page=4
+epgapi-data-range	/api/epg/00000000-0000-4000-9000-000000000021/data?start_date=2026-11-30&end_date=2026-12-02&per_page=2&page=0
+epgapi-data-offset	/api/epg/00000000-0000-4000-9000-000000000021/data?start_date=2026-12-01T23:30:00%2B05:00&per_page=2
+epgapi-data-unlimited	/api/epg/00000000-0000-4000-9000-000000000021/data?per_page=-1&search=numeric
+epgapi-data-none	/api/epg/00000000-0000-4000-9000-000000000021/data?per_page=0&start_date=2026-12-02
+epgapi-data-bad-date	/api/epg/00000000-0000-4000-9000-000000000021/data?start_date=whenever	@editor
+epgapi-data-sd	/api/epg/00000000-0000-4000-9200-000000000001/data
+epgapi-data-uncached	/api/epg/00000000-0000-4000-9200-000000000002/data
+epgapi-data-merged	/api/epg/00000000-0000-4000-9200-000000000010/data?per_page=6
+epgapi-data-merged-search	/api/epg/00000000-0000-4000-9200-000000000010/data?search=SD
+epgapi-data-merged-empty	/api/epg/00000000-0000-4000-9200-000000000011/data
+epgapi-data-missing	/api/epg/00000000-0000-4000-9200-0000000000ff/data	@editor
+epgapi-data-not-uuid	/api/epg/abc/data	@editor
+epgapi-groups	/api/epg/playlist/00000000-0000-4000-9000-000000000001/groups
+epgapi-groups-vod	/api/epg/playlist/00000000-0000-4000-9000-000000000016/groups?vod=1
+epgapi-groups-custom	/api/epg/playlist/00000000-0000-4000-9000-000000000014/groups
+epgapi-groups-alias	/api/epg/playlist/00000000-0000-4000-9000-000000000017/groups
+epgapi-groups-alias-custom	/api/epg/playlist/00000000-0000-4000-9000-000000000019/groups?vod=true
+epgapi-groups-missing	/api/epg/playlist/00000000-0000-4000-9000-0000000000ff/groups
+epgapi-playlist	/api/epg/playlist/00000000-0000-4000-9000-000000000001/data
+epgapi-playlist-search	/api/epg/playlist/00000000-0000-4000-9000-000000000001/data?search=CHANNEL&group=0&per_page=7&page=2
+epgapi-playlist-numbers	/api/epg/playlist/00000000-0000-4000-9000-000000000002/data?per_page=4&page=3&start_date=2026-12-02
+epgapi-playlist-proxied	/api/epg/playlist/00000000-0000-4000-9000-000000000005/data?per_page=5
+epgapi-playlist-custom	/api/epg/playlist/00000000-0000-4000-9000-000000000014/data?per_page=6&vod=1
+epgapi-playlist-custom-numbers	/api/epg/playlist/00000000-0000-4000-9000-000000000015/data?per_page=4&page=2
+epgapi-playlist-merged	/api/epg/playlist/00000000-0000-4000-9000-000000000016/data?per_page=5&vod=yes
+epgapi-playlist-alias	/api/epg/playlist/00000000-0000-4000-9000-000000000017/data?per_page=5
+epgapi-playlist-alias-merged	/api/epg/playlist/00000000-0000-4000-9000-000000000020/data?per_page=5
+epgapi-playlist-uncached	/api/epg/playlist/00000000-0000-4000-9000-000000000022/data?per_page=3
+epgapi-playlist-aed	/api/epg/playlist/00000000-0000-4000-9000-000000000023/data?per_page=3&start_date=2026-12-02&end_date=2026-12-03
+epgapi-playlist-dummy	/api/epg/playlist/00000000-0000-4000-9000-000000000024/data?per_page=3&page=2
+epgapi-playlist-dummy-search	/api/epg/playlist/00000000-0000-4000-9000-000000000024/data?per_page=2&search=named
+epgapi-playlist-dummy-stream	/api/epg/playlist/00000000-0000-4000-9000-000000000025/data?per_page=3	Host: 10.0.0.5:36400	X-Forwarded-Host: tv.example.com
+epgapi-playlist-one-credential	/api/epg/playlist/00000000-0000-4000-9000-000000000001/data?per_page=2&username=Parity
+epgapi-playlist-credentials	/api/epg/playlist/00000000-0000-4000-9000-000000000001/data?username=Parity&password=00000000-0000-4000-9000-000000000001	@editor
+epgapi-playlist-cookie	/api/epg/playlist/00000000-0000-4000-9000-000000000001/data	Cookie: m3u_editor_session=abc	@editor
+epgapi-playlist-network	/api/epg/playlist/00000000-0000-4000-9000-000000000012/data	@editor
+epgapi-playlist-bad-date	/api/epg/playlist/00000000-0000-4000-9000-000000000001/data?end_date=nope	@editor
+epgapi-playlist-missing	/api/epg/playlist/00000000-0000-4000-9000-0000000000ff/data
+epgapi-playlist-missing-bad-date	/api/epg/playlist/00000000-0000-4000-9000-0000000000ff/data?end_date=nope
 # Network guides (by uuid or id; not found, disabled and malformed ones are the editor's)
 network-epg	/network/00000000-0000-4000-9100-000000000000/epg.xml
 network-epg-gz	/network/00000000-0000-4000-9100-000000000001/epg.xml.gz

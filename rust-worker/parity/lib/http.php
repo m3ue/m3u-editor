@@ -1130,4 +1130,16 @@ $recording(45, ['id' => 995545, 'channel_id' => 6082, 'status' => 'scheduled', '
 $recording(46, ['id' => 995546, 'status' => 'failed', 'title' => 'API Failed', 'error_message' => 'boom', 'scheduled_start' => $at(-8)]);
 $recording(47, ['id' => 995547, 'status' => 'completed', 'user_cancelled' => true, 'title' => 'API Stopped', 'scheduled_start' => $at(-9)]);
 
+// The EPG viewer API: a merged EPG over the SD EPG then the parity EPG (which also carries an
+// `sd.1` channel the SD one wins), and a merged EPG without sources
+DB::table('epg_channels')->insert(['name' => 'sd twin', 'display_name' => 'SD Twin', 'channel_id' => 'sd.1', 'epg_id' => $epgId, 'user_id' => $userId, 'icon' => 'https://epg.test/twin.png', 'created_at' => $now, 'updated_at' => $now]);
+$mergedEpgId = DB::table('epgs')->insertGetId(['name' => 'Parity Merged EPG', 'user_id' => $userId, 'uuid' => '00000000-0000-4000-9200-000000000010', 'is_merged' => true,
+    'channel_count' => 77, 'created_at' => $now, 'updated_at' => $now]);
+DB::table('merged_epg_epg')->insert([
+    ['merged_epg_id' => $mergedEpgId, 'epg_id' => $epgId, 'sort_order' => 1],
+    ['merged_epg_id' => $mergedEpgId, 'epg_id' => $sdEpgId, 'sort_order' => 0],
+]);
+DB::table('epgs')->insert(['name' => 'Parity Empty Merged', 'user_id' => $userId, 'uuid' => '00000000-0000-4000-9200-000000000011', 'is_merged' => true,
+    'created_at' => $now, 'updated_at' => $now]);
+
 echo "http fixtures ready\n";

@@ -98,7 +98,7 @@ fn token_pair(request: &Request, payload: Map<String, Value>) -> Response {
 }
 
 /// `get_class($playlist)`.
-fn class_name(kind: Kind) -> &'static str {
+pub(super) fn class_name(kind: Kind) -> &'static str {
     match kind {
         Kind::Standard => "App\\Models\\Playlist",
         Kind::Custom => "App\\Models\\CustomPlaylist",

@@ -11,6 +11,7 @@ mod dvr_api;
 mod dvr_callback;
 mod dvr_stream;
 mod epg;
+mod epg_api;
 mod files;
 mod hdhr;
 mod images;
@@ -44,6 +45,7 @@ pub fn routes(router: &mut Router) {
     dvr_callback::routes(router);
     dvr_stream::routes(router);
     epg::routes(router);
+    epg_api::routes(router);
     files::routes(router);
     hdhr::routes(router);
     images::routes(router);

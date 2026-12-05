@@ -17,7 +17,7 @@ use crate::playlist::output::channels::{
 use crate::playlist::output::m3u::{self, Environment};
 use crate::playlist::output::numbering::{self, Number, Sequence};
 use crate::playlist::output::series::merged_series_rules;
-use crate::playlist::output::{IdChannelBy, Kind, Playlist};
+use crate::playlist::output::{Kind, Playlist};
 use crate::support::json::{self, json_encode_ascii};
 use crate::support::{app_time, numbers, php_url};
 
@@ -265,14 +265,6 @@ fn major(number: Option<&Number>) -> Value {
     }
 }
 
-/// `ChannelNumberSequence::isPositional()`.
-fn is_positional(playlist: &Playlist) -> bool {
-    let numbering = &playlist.numbering;
-    numbering.force_channel_numbering
-        || numbering.auto_channel_increment
-        || numbering.id_channel_by == IdChannelBy::Number
-}
-
 /// `ChannelNumberSequence::numbersFor()`: the numbers the subset's channels get in the full
 /// listing's sequence.
 async fn numbers_for(
@@ -308,45 +300,7 @@ async fn numbers_for(
     for row in wanted_sql.fetch_all().await? {
         wanted.insert(row.try_get(0)?, ());
     }
-    let mut numbers = HashMap::new();
-    if wanted.is_empty() {
-        return Ok(numbers);
-    }
-
-    let full_sql = channels::query_with(
-        playlist,
-        full,
-        Options {
-            light: true,
-            ..Options::default()
-        },
-    )
-    .await?;
-    let mut sequence = Sequence::new(&playlist.numbering);
-    for row in full_sql.fetch_all().await? {
-        let id: i64 = row.try_get("id")?;
-        let number = sequence.next(numbering::resolve(
-            row.try_get::<Option<i32>, _>("channel")?.map(i64::from),
-            row.try_get::<Option<i16>, _>("channel_minor")?.map(i64::from),
-            if custom {
-                row.try_get::<Option<i32>, _>("pivot_channel_number")?.map(i64::from)
-            } else {
-                None
-            },
-            if custom {
-                row.try_get::<Option<i16>, _>("pivot_channel_minor")?.map(i64::from)
-            } else {
-                None
-            },
-        ));
-        if wanted.contains_key(&id) {
-            numbers.insert(id, number);
-            if numbers.len() == wanted.len() {
-                break;
-            }
-        }
-    }
-    Ok(numbers)
+    numbering::numbers_in_sequence(playlist, full, &wanted, custom).await
 }
 
 /// `applyDynamicGroupFilter()`'s ordering: the group's member positions, then id.
@@ -410,11 +364,12 @@ pub async fn live(context: &Context) -> laravel::Result<Listing> {
         Some(category) => Some(channel_filter(&playlist, category, false).await?),
         None => None,
     };
-    let numbers = if is_positional(&playlist) && (category.is_some() || playlist.numbering.include_vod_in_m3u) {
-        Some(numbers_for(&playlist, Vod::PerPlaylist, Vod::None, filter.as_ref(), custom).await?)
-    } else {
-        None
-    };
+    let numbers =
+        if numbering::is_positional(&playlist) && (category.is_some() || playlist.numbering.include_vod_in_m3u) {
+            Some(numbers_for(&playlist, Vod::PerPlaylist, Vod::None, filter.as_ref(), custom).await?)
+        } else {
+            None
+        };
 
     let tag_type = tag_type(&playlist);
     let ccp_id = custom_playlist_id(&playlist);
@@ -589,16 +544,17 @@ pub async fn vod(context: &Context) -> laravel::Result<Listing> {
         None => None,
     };
     let dynamic_id = filter.as_ref().and_then(ChannelFilter::reorder);
-    let numbers = if is_positional(&playlist) && (category.is_some() || playlist.numbering.include_vod_in_m3u) {
-        let full = if playlist.numbering.include_vod_in_m3u {
-            Vod::PerPlaylist
+    let numbers =
+        if numbering::is_positional(&playlist) && (category.is_some() || playlist.numbering.include_vod_in_m3u) {
+            let full = if playlist.numbering.include_vod_in_m3u {
+                Vod::PerPlaylist
+            } else {
+                Vod::Only
+            };
+            Some(numbers_for(&playlist, full, Vod::Only, filter.as_ref(), custom).await?)
         } else {
-            Vod::Only
+            None
         };
-        Some(numbers_for(&playlist, full, Vod::Only, filter.as_ref(), custom).await?)
-    } else {
-        None
-    };
     let aliases_filter_vod = playlist
         .alias
         .as_ref()

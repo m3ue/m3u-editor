@@ -197,6 +197,21 @@ pub fn carbon_parse(text: &str, now: Timestamp, timezone: &TimeZone) -> Option<T
         .map(|at| at.timestamp())
 }
 
+/// `Carbon::parse($text)` with the timezone it prints in, `None` where Carbon throws.
+pub fn carbon_parse_zoned(text: &str, now: Timestamp, timezone: &TimeZone) -> Option<ZonedDateTime> {
+    Clock { now, timezone }.parse(Some(&Value::String(text.to_owned())))
+}
+
+/// `EpgCacheService::shiftProgrammes()` at this clock: `None` where Carbon throws.
+pub fn shift_programmes_at(
+    programmes: Vec<Value>,
+    hours: i64,
+    now: Timestamp,
+    timezone: &TimeZone,
+) -> Option<Vec<Value>> {
+    shift_programmes(programmes, hours, &Clock { now, timezone })
+}
+
 struct Clock<'a> {
     now: Timestamp,
     timezone: &'a TimeZone,

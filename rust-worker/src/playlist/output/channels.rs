@@ -569,6 +569,8 @@ pub struct OutputChannel {
     pub epg_id: Option<i64>,
     pub epg_channel_key: Option<String>,
     pub epg_lang: Option<String>,
+    /// The channel's own `epg_channel_id` column.
+    pub epg_channel_id: Option<i64>,
     pub network_id: Option<i64>,
     pub group_internal: Option<String>,
     pub aed_profile_id: Option<i64>,
@@ -641,6 +643,7 @@ impl OutputChannel {
             epg_id: optional(row, "epg_id")?,
             epg_channel_key: optional(row, "epg_channel_key")?,
             epg_lang: optional(row, "epg_lang")?,
+            epg_channel_id: optional(row, "epg_channel_id")?,
             network_id: row.try_get("network_id")?,
             group_internal: row.try_get("group_internal")?,
             aed_profile_id: row.try_get("aed_profile_id")?,
