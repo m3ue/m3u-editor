@@ -826,14 +826,29 @@ suite_http() {
         fi
         http_disk "$rust_storage/app/private"
         copy_db "${PREFIX}_http" "${PREFIX}_rust"
-        start_http_rust "${PREFIX}_rust" "$rust_port" STORAGE_PATH="$rust_storage" EDITOR_BASE_PATH="$EDITOR" PARITY_NOW="$PARITY_NOW" ${settings[@]+"${settings[@]}"}
+        # Its Redis writes (the cache, queued callbacks and broadcasts) go to databases of their
+        # own, emptied first, so nothing reaches the editor's queues
+        http_redis_reset
+        start_http_rust "${PREFIX}_rust" "$rust_port" STORAGE_PATH="$rust_storage" EDITOR_BASE_PATH="$EDITOR" PARITY_NOW="$PARITY_NOW" \
+            REDIS_DB="$HTTP_REDIS_DB" REDIS_CACHE_DB="$HTTP_REDIS_CACHE_DB" ${settings[@]+"${settings[@]}"}
         wait_http "$rust_port"
         python3 -I "$LIB/http_fetch.py" "$rust_port" "$LIB/http_requests.tsv" "$OUT/http-rust/$pass"
         stop_http
         echo "== $pass"
         python3 -I "$LIB/http_compare.py" "$OUT/http-php/$pass" "$OUT/http-rust/$pass" "$LIB/http_requests.tsv" || FAILED=1
     done
+    http_redis_reset
     [ "$MODE" = record ] && tar -czf "$GOLDEN/http.tar.gz" -C "$OUT/http-php" .
+}
+
+# The Redis databases the http suite's Rust server uses (the editor's are 0 and 1)
+HTTP_REDIS_DB=${PARITY_HTTP_REDIS_DB:-13}
+HTTP_REDIS_CACHE_DB=${PARITY_HTTP_REDIS_CACHE_DB:-14}
+http_redis_reset() {
+    local database
+    for database in "$HTTP_REDIS_DB" "$HTTP_REDIS_CACHE_DB"; do
+        redis-cli -p "$(dotenv REDIS_SERVER_PORT)" -n "$database" flushdb > /dev/null
+    done
 }
 
 # A server's local disk, reset to a copy of the fixtures' (file times kept)

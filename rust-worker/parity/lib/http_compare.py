@@ -1,6 +1,7 @@
 """Compare the http suite's responses: identical, or the first differing lines of each.
 
-A request marked `@editor` in the requests file is one the worker hands back to the editor
+A request marked `@ulid` compares with ULIDs masked (viewers the request made have random
+ones on each server). A request marked `@editor` in the requests file is one the worker hands back to the editor
 (an X-Accel-Redirect to nginx's internal /@php location, which runs PHP for it): it passes
 when the worker's response does exactly that. Unmarked requests must never be handed back.
 
@@ -9,16 +10,23 @@ Usage: http_compare.py <php dir> <rust dir> <requests file>
 
 import difflib
 import os
+import re
 import sys
+
+# A ULID (`Str::ulid()`): random on each server, so `@ulid` requests compare without them
+ULID = re.compile(rb"\b[0-9A-HJKMNP-TV-Z]{26}\b")
 
 
 def main() -> int:
     php, rust, requests = sys.argv[1], sys.argv[2], sys.argv[3]
     handed_back = set()
+    masked = set()
     for line in open(requests, encoding="utf-8"):
         fields = line.rstrip("\n").split("\t")
         if not line.startswith("#") and "@editor" in fields[2:]:
             handed_back.add(f"{fields[0]}.txt")
+        if not line.startswith("#") and "@ulid" in fields[2:]:
+            masked.add(f"{fields[0]}.txt")
     names = sorted(name for name in os.listdir(php) if name.endswith(".txt"))
     failed = 0
     editor = 0
@@ -33,6 +41,8 @@ def main() -> int:
             failed += 1
             print(f"  NOT HANDED BACK: {name[:-4]}")
             continue
+        if name in masked:
+            left, right = ULID.sub(b"<ulid>", left), ULID.sub(b"<ulid>", right)
         if left == right:
             continue
         failed += 1

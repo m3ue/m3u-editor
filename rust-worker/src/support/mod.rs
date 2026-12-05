@@ -6,6 +6,7 @@
 
 pub mod app_time;
 pub mod callbacks;
+pub mod eloquent;
 pub mod hash;
 pub mod json;
 pub mod lock;

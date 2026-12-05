@@ -315,3 +315,48 @@ xt-epg-batch-null-channel	/player_api.php?username=Parity&password=00000000-0000
 xt-epg-batch-details-clean	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=get_epg_batch&stream_ids=3&details=yes
 xt-simple-table-null-channel	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=get_simple_data_table&stream_id=102
 xt-short-epg-null-channel	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=get_short_epg&stream_id=102
+xt-viewers	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=get_viewers
+xt-viewers-guest	/player_api.php?username=xtream&password=x%20pass&action=get_viewers	@ulid
+xt-viewers-guest-again	/player_api.php?username=xtream&password=x%20pass&action=get_viewers&viewer_id=01JQ00000000000000000000GS	@ulid
+xt-create-viewer	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=create_viewer&name=%20Teen%20	@ulid
+xt-create-viewer-blank	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=create_viewer&name=%20
+xt-viewers-after	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=get_viewers	@ulid
+xt-progress	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=get_progress&content_type=vod&stream_id=3001
+xt-progress-none	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=get_progress&content_type=vod&stream_id=5
+xt-progress-missing	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=get_progress&content_type=vod
+xt-progress-kids	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=get_progress&content_type=vod&stream_id=3005&viewer_id=01JQ00000000000000000000KD
+xt-progress-foreign-viewer	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=get_progress&content_type=vod&stream_id=3001&viewer_id=01JQ00000000000000000000GS
+xt-progress-viewer-array	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=get_progress&content_type=vod&stream_id=3001&viewer_id[]=x
+xt-update-progress-new	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=update_progress&content_type=vod&stream_id=3003&position_seconds=3300&duration_seconds=3600
+xt-update-progress-existing	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=update_progress&content_type=vod&stream_id=3001&position_seconds=900&duration_seconds=3600&completed=false
+xt-update-progress-same	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=update_progress&content_type=vod&stream_id=3001&position_seconds=900&duration_seconds=3600
+xt-update-progress-episode	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=update_progress&content_type=episode&stream_id=2&series_id=1&season_number=1&episode_number=2&position_seconds=10&completed=1
+xt-update-progress-live-new	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=update_progress&content_type=live&stream_id=3
+xt-update-progress-live-again	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=update_progress&content_type=live&stream_id=3
+xt-update-progress-dvr	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=update_progress&content_type=dvr_recording&stream_id=1
+xt-update-progress-aio-new	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=update_progress&content_type=aiostreams&aio_item_id=tt7654321&title=New%20Addon&year=2021&position_seconds=60&duration_seconds=6000&aio_integration_id=4
+xt-update-progress-aio-existing	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=update_progress&content_type=aiostreams&aio_item_id=tt1234567&title=Addon%20Movie&position_seconds=5000&duration_seconds=5400
+xt-update-progress-missing	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=update_progress&content_type=aiostreams
+xt-update-progress-guest	/player_api.php?username=xtream&password=x%20pass&action=update_progress&content_type=vod&stream_id=3001&position_seconds=60&client_scrobblers=trakt	@ulid
+xt-series-progress	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=get_series_progress&series_id=1
+xt-series-progress-missing	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=get_series_progress
+xt-recently-watched	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=get_recently_watched
+xt-recently-watched-vod	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=get_recently_watched&type=vod
+xt-recently-watched-up-next	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=get_recently_watched&type=episode&include_up_next=1
+xt-recently-watched-all-up-next	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=get_recently_watched&include_up_next=true&limit=4
+xt-recently-watched-dvr	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=get_recently_watched&type=dvr_recording
+xt-recently-watched-last	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=get_recently_watched&limit=-2
+xt-recently-watched-proxied	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000002&action=get_recently_watched
+xt-favorites	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=get_favorites
+xt-favorites-vod	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=get_favorites&content_type=vod
+xt-favorites-imdb	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=get_favorites&imdb_id=tt0000001
+xt-toggle-favorite-vod	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=toggle_favorite&content_type=vod&stream_id=3003&imdb_id=tt9999999
+xt-toggle-favorite-series	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=toggle_favorite&content_type=series&stream_id=2
+xt-toggle-favorite-off	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=toggle_favorite&content_type=live&stream_id=1&favorited=0
+xt-toggle-favorite-aio	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=toggle_favorite&content_type=aiostreams&aio_item_id=tt5555555&title=Addon&item_type=movie&aio_integration_id=2
+xt-toggle-favorite-again	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=toggle_favorite&content_type=vod&stream_id=3001
+xt-toggle-favorite-type	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=toggle_favorite&content_type=movie&stream_id=1
+xt-toggle-favorite-missing	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=toggle_favorite&content_type=vod
+xt-favorites-after	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=get_favorites
+xt-sync-favorites	POST /player_api.php	Content-Type: application/json	@body {"username":"Parity","password":"00000000-0000-4000-9000-000000000001","action":"sync_favorites","favorites":[{"content_type":"vod","stream_id":"3005"},{"content_type":"aiostreams","aio_item_id":"x1","title":"T","imdb_id":"tt42"},{"content_type":"live"},"junk",{"content_type":"series","stream_id":3,"imdb_id":7}]}
+xt-sync-favorites-invalid	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=sync_favorites&favorites=nope

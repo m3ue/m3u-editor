@@ -5,6 +5,7 @@ mod categories;
 mod client_config;
 mod dvr_fields;
 mod epg;
+mod favorites;
 mod features;
 mod info;
 pub mod login;
@@ -13,6 +14,7 @@ mod series_info;
 mod sports;
 mod stream_stats;
 mod streams;
+mod viewers;
 
 use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
@@ -184,6 +186,15 @@ pub async fn handle_as(context: Context) -> laravel::Result<Outcome> {
         "get_short_epg" => epg::short_epg(&context).await?,
         "get_simple_data_table" => epg::simple_data_table(&context).await?,
         "get_epg_batch" => epg::batch(&context).await?,
+        "get_viewers" => viewers::viewers(&context).await?,
+        "create_viewer" => viewers::create_viewer(&context).await?,
+        "get_progress" => viewers::progress(&context).await?,
+        "update_progress" => viewers::update_progress(&context).await?,
+        "get_series_progress" => viewers::series_progress(&context).await?,
+        "get_recently_watched" => viewers::recently_watched(&context).await?,
+        "get_favorites" => favorites::favorites(&context).await?,
+        "toggle_favorite" => favorites::toggle(&context).await?,
+        "sync_favorites" => favorites::sync(&context).await?,
         "get_live_categories" => categories::channel_categories(&context, false).await?,
         "get_vod_categories" => categories::channel_categories(&context, true).await?,
         "get_series_categories" => categories::series_categories(&context).await?,

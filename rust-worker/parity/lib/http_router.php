@@ -19,8 +19,13 @@ $root = dirname(__DIR__, 3);
 require $root.'/vendor/autoload.php';
 $app = require $root.'/bootstrap/app.php';
 $app->booted(function (): void {
-    // Production renders an uncaught exception as `{"message":"Server Error"}`
-    config(['cache.default' => 'array', 'session.driver' => 'array', 'app.debug' => false]);
+    // Production renders an uncaught exception as `{"message":"Server Error"}`. Queued jobs and
+    // broadcasts are dropped so nothing reaches the app's queues.
+    config([
+        'cache.default' => 'array', 'session.driver' => 'array', 'app.debug' => false,
+        'queue.connections.parity_null' => ['driver' => 'null'], 'queue.default' => 'parity_null',
+        'broadcasting.default' => 'null',
+    ]);
     // The suite's own disk and clock (the Rust server gets the same)
     if ($disk = getenv('PARITY_LOCAL_DISK')) {
         config(['filesystems.disks.local.root' => $disk]);

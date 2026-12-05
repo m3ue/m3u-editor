@@ -7,6 +7,7 @@
  */
 
 use App\Jobs\PushWatchHistoryProgress;
+use App\Jobs\RustWorker\WatchProgressRecorded;
 use App\Models\Channel;
 use App\Models\Episode;
 use App\Models\Playlist;
@@ -20,6 +21,7 @@ use App\Models\WatchHistorySyncState;
 use App\Services\WatchHistory\SimklClient;
 use App\Services\WatchHistory\WatchHistoryScrobbler;
 use App\Settings\GeneralSettings;
+use Illuminate\Contracts\Queue\Job;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Bus;
@@ -289,4 +291,38 @@ it('signs the account out when its refresh token is rejected', function () {
     expect($this->trakt->fresh())
         ->isConnected()->toBeFalse()
         ->last_error->not->toBeNull();
+});
+
+it('queues the pushes for progress the Rust app recorded', function () {
+    Bus::fake();
+    $simkl = WatchHistoryIntegration::factory()->simkl()->for($this->user)->create();
+    $simkl->playlistAuths()->attach($this->playlistAuth);
+    $progress = watchHistoryProgress();
+    $queueJob = Mockery::mock(Job::class);
+    $queueJob->shouldReceive('delete')->once();
+
+    (new WatchProgressRecorded)->handle($queueJob, [
+        'progress_id' => $progress->id,
+        'playlist_auth_id' => $this->playlistAuth->id,
+        'client_scrobblers' => 'simkl',
+    ]);
+
+    Bus::assertDispatchedTimes(PushWatchHistoryProgress::class, 1);
+    Bus::assertDispatched(PushWatchHistoryProgress::class, fn (PushWatchHistoryProgress $job): bool => $job->integrationId === $this->trakt->id
+        && $job->progressId === $progress->id
+        && $job->delay !== null);
+});
+
+it('drops a recorded progress row that no longer exists', function () {
+    Bus::fake();
+    $queueJob = Mockery::mock(Job::class);
+    $queueJob->shouldReceive('delete')->once();
+
+    (new WatchProgressRecorded)->handle($queueJob, [
+        'progress_id' => 999999,
+        'playlist_auth_id' => $this->playlistAuth->id,
+        'client_scrobblers' => null,
+    ]);
+
+    Bus::assertNotDispatched(PushWatchHistoryProgress::class);
 });

@@ -648,4 +648,37 @@ foreach ([[-15, -13, 'Earlier today', 'Seen'], [-5, -3, 'Ended', null], [-1, 1, 
     ]);
 }
 
+// Xtream viewers, progress and favorites. On the standard playlist: the owner's admin viewer,
+// a profile and another login's viewer; the progress rows recently watched reads (a movie,
+// one to relink by TMDB id, an orphan, a finished episode with an unstarted next one, one to
+// relink by its series and numbers, live, AIOStreams, a recording); favorites.
+$viewer = fn (string $ulid, string $name, bool $admin, ?int $authId = null) => DB::table('playlist_viewers')->insertGetId([
+    'ulid' => $ulid, 'name' => $name, 'is_admin' => $admin, 'playlist_auth_id' => $authId, 'viewerable_type' => 'playlist', 'viewerable_id' => 1,
+    'created_at' => $now, 'updated_at' => $now,
+]);
+$adminViewer = $viewer('01JQ0000000000000000000ADM', 'Owner', true);
+$kidsViewer = $viewer('01JQ00000000000000000000KD', 'Kids', false);
+$viewer('01JQ00000000000000000000GS', 'Guest Login', false, $xtreamAuth);
+$set($vod[4], ['tmdb_id' => '4242', 'user_id' => $userId]);
+$firstEpisodes = DB::table('episodes')->where('series_id', $series[0]->id)->orderBy('episode_num')->pluck('id')->all();
+$progressRow = fn (int $viewerId, string $type, ?int $streamId, int $minutesAgo, array $values = []) => DB::table('viewer_watch_progress')->insert(array_merge([
+    'playlist_viewer_id' => $viewerId, 'content_type' => $type, 'stream_id' => $streamId, 'position_seconds' => 0, 'completed' => false, 'watch_count' => 1,
+    'last_watched_at' => $pinned->copy()->subMinutes($minutesAgo)->format('Y-m-d H:i:s'), 'created_at' => $now, 'updated_at' => $now,
+], $values));
+$progressRow($adminViewer, 'vod', $vod[0], 60, ['position_seconds' => 600, 'duration_seconds' => 3600]);
+$progressRow($adminViewer, 'vod', 888888, 120, ['tmdb_id' => 4242, 'position_seconds' => 100]);
+$progressRow($adminViewer, 'vod', 777777, 30);
+$progressRow($adminViewer, 'episode', $firstEpisodes[0], 180, ['series_id' => $series[0]->id, 'season_number' => 1, 'episode_number' => 1, 'completed' => true, 'position_seconds' => 1500, 'duration_seconds' => 1500]);
+$progressRow($adminViewer, 'episode', 666666, 240, ['series_id' => $series[1]->id, 'season_number' => 1, 'episode_number' => 2, 'position_seconds' => 50]);
+$progressRow($adminViewer, 'live', $live[0], 300, ['watch_count' => 3]);
+$progressRow($adminViewer, 'aiostreams', null, 360, ['aio_item_id' => 'tt1234567', 'title' => 'Addon Movie', 'duration_seconds' => 5400, 'year' => '2020', 'plot' => 'From an addon']);
+$progressRow($adminViewer, 'dvr_recording', 1, 10, ['position_seconds' => 30]);
+$progressRow($kidsViewer, 'vod', $vod[2], 15, ['position_seconds' => 5]);
+foreach ([['live', $live[0], null, null], ['vod', $vod[0], 'tt0000001', '7000'], ['series', $series[0]->id, null, null]] as $index => [$type, $streamId, $imdb, $tmdb]) {
+    DB::table('viewer_favorites')->insert([
+        'playlist_viewer_id' => $adminViewer, 'content_type' => $type, 'stream_id' => $streamId, 'imdb_id' => $imdb, 'tmdb_id' => $tmdb,
+        'favorited_at' => $pinned->copy()->subDays($index + 1)->format('Y-m-d H:i:s'), 'created_at' => $now, 'updated_at' => $now,
+    ]);
+}
+
 echo "http fixtures ready\n";
