@@ -542,7 +542,7 @@ fn archive_duration(channel: &OutputChannel, disable_catchup: bool, supports_cat
 }
 
 /// `Channel::getEmbyStreamStats()`: the probed video and audio streams in Emby's shape.
-fn emby_stream_stats(stats: Option<&Value>) -> Option<Value> {
+pub(crate) fn emby_stream_stats(stats: Option<&Value>) -> Option<Value> {
     let entries = crate::playlist::output::items(stats);
     if entries.is_empty() {
         return None;

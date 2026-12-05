@@ -20,7 +20,11 @@
  */
 
 use App\Http\Controllers\PlaylistGenerateController;
+use App\Models\Channel;
+use App\Models\CustomPlaylist;
 use App\Models\Playlist;
+use App\Models\Series;
+use App\Services\EpgProgrammeStore;
 use App\Services\PlaylistService;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Crypt;
@@ -43,7 +47,7 @@ if ($mode === 'series-sql') {
     // The queries the M3U series section runs (pages, episodes, categories, tags)
     $playlist = app(PlaylistService::class)->resolvePlaylistByUuid($argv[2]);
     DB::enableQueryLog();
-    $type = $playlist instanceof App\Models\CustomPlaylist ? $playlist->uuid.'-category' : null;
+    $type = $playlist instanceof CustomPlaylist ? $playlist->uuid.'-category' : null;
     $query = $playlist->series()->where('series.enabled', true)->with(array_filter([
         'category.parent', $type !== null ? 'tags' : null, 'episodes' => fn ($q) => $q->where('episodes.enabled', true),
     ]));
@@ -51,7 +55,7 @@ if ($mode === 'series-sql') {
     foreach (PlaylistGenerateController::seriesKeysetLazy($query, 50) as $series) {
         $count++;
     }
-    foreach (array_filter(DB::getQueryLog(), fn ($entry) => str_contains($entry["query"], "limit 51")) as $entry) {
+    foreach (array_filter(DB::getQueryLog(), fn ($entry) => str_contains($entry['query'], 'limit 51')) as $entry) {
         echo $entry['query'], "\n  ", json_encode($entry['bindings']), "\n";
     }
     echo "series: {$count}\n";
@@ -188,7 +192,7 @@ DB::table('categories')->where('id', $series[0]->category_id)->update(['parent_i
  * A small copy of the imported playlist: its groups and every $nth channel (with its
  * group), owned by $owner, with $values set.
  */
-$copy = function (string $uuid, array $values, int $nth, int $owner = 1) use ($source, $now): Playlist {
+$copy = function (string $uuid, array $values, int $nth, int $owner = 1) use ($source): Playlist {
     $playlist = $source->replicate(['uuid']);
     $playlist->forceFill(['uuid' => $uuid, 'name' => 'Parity '.substr($uuid, -2), 'user_id' => $owner, ...$values]);
     $playlist->saveQuietly();
@@ -277,13 +281,13 @@ foreach (array_values($picked) as $index => $channelId) {
         'sort' => $index % 3 === 0 ? 100 - $index : null,
     ]);
     if ($index % 3 !== 2) {
-        DB::table('taggables')->insert(['tag_id' => $index % 2 ? $tagFirst : $tagSecond, 'taggable_type' => App\Models\Channel::class, 'taggable_id' => $channelId]);
+        DB::table('taggables')->insert(['tag_id' => $index % 2 ? $tagFirst : $tagSecond, 'taggable_type' => Channel::class, 'taggable_id' => $channelId]);
     }
 }
 foreach ($series as $index => $row) {
     DB::table('series_custom_playlist')->insert(['series_id' => $row->id, 'custom_playlist_id' => $customPlaylistId]);
     if ($index === 1) {
-        DB::table('taggables')->insert(['tag_id' => $tagCategory, 'taggable_type' => App\Models\Series::class, 'taggable_id' => $row->id]);
+        DB::table('taggables')->insert(['tag_id' => $tagCategory, 'taggable_type' => Series::class, 'taggable_id' => $row->id]);
     }
 }
 $customNumbers = DB::table('custom_playlists')->insertGetId([
@@ -338,7 +342,6 @@ $alias([
         'selected_categories' => [['playlist_id' => 1, 'name' => DB::table('source_categories')->where('playlist_id', 1)->orderBy('id')->value('name')]]]),
 ]);
 
-
 // EPG outputs. The clock is pinned (PARITY_NOW) and the programme caches go to PARITY_HTTP_DISK,
 // which the harness copies to each server's local disk.
 $tz = config('app.timezone');
@@ -347,7 +350,7 @@ Carbon\Carbon::setTestNow($pinned);
 $disk = getenv('PARITY_HTTP_DISK') ?: sys_get_temp_dir().'/parity-http-disk';
 $writeStore = function (string $uuid, array $rows) use ($disk, $pinned, $tz): void {
     $directory = "{$disk}/epg-cache/{$uuid}/v2";
-    $store = new App\Services\EpgProgrammeStore;
+    $store = new EpgProgrammeStore;
     $store->beginWrite("{$directory}/programmes.sqlite");
     foreach ($rows as [$channel, $start, $stop, $programme]) {
         $store->insert($channel, Carbon\Carbon::createFromTimestamp($start, $tz)->format('Y-m-d'), $start, $stop, $programme);
@@ -539,11 +542,10 @@ $assign($approver, 'playlist', $withAuths->id);
 // started, a series with monitored seasons (all with files, then one without), pending,
 // rejected, one without an external id (matched by title), one on an integration guests can't
 // use, and another login's
-$mediaRequest = fn (int $authId, string $integration, string $type, ?string $externalId, string $title, string $status, string $requestedAt, array $payload = [])
-    => DB::table('media_requests')->insertGetId([
-        'playlist_auth_id' => $authId, 'arr_integration_id' => $arr[$integration], 'title' => $title, 'external_id' => $externalId, 'request_type' => $type,
-        'payload' => json_encode($payload), 'status' => $status, 'requested_at' => $requestedAt, 'created_at' => $requestedAt, 'updated_at' => $requestedAt,
-    ]);
+$mediaRequest = fn (int $authId, string $integration, string $type, ?string $externalId, string $title, string $status, string $requestedAt, array $payload = []) => DB::table('media_requests')->insertGetId([
+    'playlist_auth_id' => $authId, 'arr_integration_id' => $arr[$integration], 'title' => $title, 'external_id' => $externalId, 'request_type' => $type,
+    'payload' => json_encode($payload), 'status' => $status, 'requested_at' => $requestedAt, 'created_at' => $requestedAt, 'updated_at' => $requestedAt,
+]);
 $mediaRequest($xtreamAuth, 'Beta Radarr', 'movie', '2001', 'Queued Movie', 'approved', '2026-11-20 10:00:00');
 $mediaRequest($xtreamAuth, 'Beta Radarr', 'movie', '2002', 'Imported Movie', 'approved', '2026-11-21 10:00:00');
 $mediaRequest($xtreamAuth, 'Beta Radarr', 'movie', '2003', 'Webhook Movie', 'approved', '2026-11-22 10:00:00');
@@ -614,12 +616,12 @@ $member = fn (int $groupId, string $type, int $itemId, int $position) => DB::tab
     'dynamic_group_id' => $groupId, 'item_type' => $type, 'item_id' => $itemId, 'position' => $position,
 ]);
 $popular = $dynamic('vod', 'Popular / Now', 2);
-$member($popular, App\Models\Channel::class, $vodIds[1], 1);
-$member($popular, App\Models\Channel::class, $vodIds[0], 0);
+$member($popular, Channel::class, $vodIds[1], 1);
+$member($popular, Channel::class, $vodIds[0], 0);
 DB::table('channels')->where('id', $vodIds[3])->update(['enabled' => false]);
-$member($dynamic('vod', 'Hidden', 1), App\Models\Channel::class, $vodIds[3], 0);
-$member($dynamic('series', 'Trending', 0), App\Models\Series::class, $seriesIds[0], 0);
-$member($dynamic('series', 'Off', 0, false), App\Models\Series::class, $seriesIds[1], 0);
+$member($dynamic('vod', 'Hidden', 1), Channel::class, $vodIds[3], 0);
+$member($dynamic('series', 'Trending', 0), Series::class, $seriesIds[0], 0);
+$member($dynamic('series', 'Off', 0, false), Series::class, $seriesIds[1], 0);
 
 // Probe results on two live channels: a full TS probe (video bit rate derived from the
 // container's) and an audio-only one
@@ -935,5 +937,18 @@ $standardSeason = DB::table('seasons')->where('series_id', $series[0]->id)->orde
 DB::table('episodes')->insert(['id' => 996002, 'title' => 'Plain Episode', 'import_batch_no' => 'parity', 'user_id' => $userId, 'playlist_id' => 1,
     'series_id' => $series[0]->id, 'season_id' => $standardSeason->id, 'episode_num' => 9, 'season' => 1, 'container_extension' => 'mkv',
     'url' => $streamUrl('series', 996002, 'mkv'), 'enabled' => true, 'created_at' => $now, 'updated_at' => $now]);
+
+// The m3u-proxy callbacks: watch history and a fail condition on, and recordings for the DVR
+// callback (recording, a manual rule's scheduled one, a completed one)
+foreach (['proxy_track_watch_history' => 'true', 'failover_fail_conditions_enabled' => 'true',
+    'failover_fail_conditions' => json_encode(['502']), 'failover_fail_conditions_timeout' => '5'] as $name => $payload) {
+    DB::table('settings')->updateOrInsert(['group' => 'general', 'name' => $name], ['payload' => $payload, 'locked' => false]);
+}
+$recording(20, ['id' => 990020, 'channel_id' => 6059, 'status' => 'recording', 'title' => 'Callback Live', 'scheduled_start' => $at(-1), 'scheduled_end' => $at(1),
+    'actual_start' => $at(-1), 'proxy_network_id' => 'net-20']);
+$recording(21, ['id' => 990021, 'channel_id' => 6060, 'dvr_recording_rule_id' => $manualRule, 'status' => 'scheduled', 'title' => 'Callback Manual',
+    'scheduled_start' => $at(5), 'scheduled_end' => $at(6), 'proxy_network_id' => 'net-21']);
+$recording(22, ['id' => 990022, 'channel_id' => 6071, 'status' => 'completed', 'title' => 'Callback Done', 'scheduled_start' => $at(-9), 'scheduled_end' => $at(-8),
+    'actual_end' => $at(-8)]);
 
 echo "http fixtures ready\n";

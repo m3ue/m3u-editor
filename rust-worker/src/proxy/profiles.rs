@@ -411,6 +411,60 @@ pub async fn cancel_reservation(profile_id: i64, reservation: &str) {
     }
 }
 
+/// `decrementConnections()`: the stream leaves the profile's set and its reverse key goes;
+/// the channel's stream key goes too while it still names this stream (a newer stream on a
+/// quick channel switch keeps its own).
+pub async fn decrement_connections(profile: &PlaylistProfile, stream_id: &str) {
+    let channel_value: laravel::Result<Option<String>> = script(
+        "return redis.call('get', KEYS[1])",
+        &[stream_channel_key(stream_id)],
+        &[],
+    )
+    .await;
+    let outcome: laravel::Result<()> = async {
+        let channel_value = channel_value?;
+        script::<()>(
+            "redis.call('srem', KEYS[1], ARGV[1]) redis.call('del', KEYS[2])",
+            &[profile_streams_key(profile.id), stream_channel_key(stream_id)],
+            &[stream_id.to_owned()],
+        )
+        .await?;
+        // `{streamType}:{channelId}:{playlistUuid}`, or the legacy `{channelId}:{playlistUuid}`
+        let coordinates = channel_value.and_then(|value| {
+            let parts: Vec<&str> = value.splitn(3, ':').collect();
+            match parts.as_slice() {
+                [kind, channel, uuid] => Some(((*kind).to_owned(), (*channel).to_owned(), (*uuid).to_owned())),
+                [channel, uuid] => Some(("channel".to_owned(), (*channel).to_owned(), (*uuid).to_owned())),
+                _ => None,
+            }
+        });
+        if let Some((kind, channel, uuid)) = coordinates {
+            let key = channel_stream_key(php::int(&Value::String(channel)), &uuid, &kind);
+            script::<()>(
+                "if redis.call('get', KEYS[1]) == ARGV[1] then redis.call('del', KEYS[1]) end",
+                &[key],
+                &[stream_id.to_owned()],
+            )
+            .await?;
+        }
+        Ok(())
+    }
+    .await;
+    match outcome {
+        Ok(()) => tracing::info!(
+            profile_id = profile.id,
+            profile_name = profile.name.as_deref().unwrap_or(""),
+            stream_id,
+            "Cleaned up stream tracking for profile"
+        ),
+        Err(error) => tracing::error!(
+            stream_id,
+            "Failed to clean up stream for profile {}: {error}",
+            profile.id
+        ),
+    }
+}
+
 /// `isChannelStreamActive()`: an active stream or a pending reservation.
 pub async fn is_channel_stream_active(channel_id: i64, playlist_uuid: &str, stream_type: &str) -> bool {
     script::<i64>(

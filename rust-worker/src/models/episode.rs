@@ -34,6 +34,8 @@ pub struct Episode {
     pub stream_stats_probed_at: Option<Timestamp>,
     pub stream_stats_inferred_from_id: Option<i64>,
     #[default]
+    pub is_custom: bool,
+    #[default]
     pub is_aio_failover_clone: bool,
     pub created_at: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,

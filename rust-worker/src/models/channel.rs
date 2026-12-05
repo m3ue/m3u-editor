@@ -11,6 +11,7 @@ use serde_json::Value;
 pub struct Channel {
     pub id: i64,
     pub playlist_id: Option<i64>,
+    pub custom_playlist_id: Option<i64>,
     pub user_id: Option<i64>,
     pub group_id: Option<i64>,
     pub group: Option<String>,

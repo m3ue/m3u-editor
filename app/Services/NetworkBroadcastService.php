@@ -1044,6 +1044,308 @@ class NetworkBroadcastService
     }
 
     /**
+     * Handle programme ended callback - transition to next programme.
+     *
+     * When the proxy includes `auto_transitioned=true` it has already started the
+     * next FFmpeg process (zero-round-trip transition). In that case we update DB
+     * state atomically to reflect the new running programme without calling start()
+     * again. For the normal path we set `broadcast_restart_locked` to prevent the
+     * tick loop from racing while start() is in flight.
+     */
+    public function handleProgrammeEnded(Network $network, array $data): void
+    {
+        $finalSegment = $data['final_segment_number'] ?? 0;
+        $durationStreamed = $data['duration_streamed'] ?? 0;
+        $autoTransitioned = $data['auto_transitioned'] ?? false;
+        $newPid = $data['new_pid'] ?? null;
+
+        Log::info('Programme completed via proxy', [
+            'network_id' => $network->id,
+            'final_segment' => $finalSegment,
+            'duration_streamed' => $durationStreamed,
+            'auto_transitioned' => $autoTransitioned,
+        ]);
+
+        // Clean up Plex transcode session before transitioning to next programme
+        $this->cleanupTranscodeSession($network);
+
+        if ($autoTransitioned && $newPid !== null) {
+            // The proxy already started the next programme — update DB state atomically
+            // to reflect the running broadcast without an intermediate null state that
+            // the tick loop could misread as "stopped".
+            $endedProgrammeId = $network->broadcast_programme_id;
+            $network->refresh();
+
+            // Guard: getCurrentProgramme() uses end_time > now(), so a callback that
+            // arrives before the wall clock crosses end_time returns the just-ended
+            // programme. Skip it so we always resolve the next one.
+            $nextProgramme = $network->getCurrentProgramme();
+            if ($nextProgramme?->id === $endedProgrammeId) {
+                $nextProgramme = null;
+            }
+            $nextProgramme ??= $network->getNextProgramme();
+
+            $network->update([
+                'broadcast_segment_sequence' => $finalSegment + 1,
+                'broadcast_started_at' => now(),
+                'broadcast_pid' => $newPid,
+                'broadcast_programme_id' => $nextProgramme?->id,
+                'broadcast_initial_offset_seconds' => 0,
+                'broadcast_error' => null,
+                'broadcast_fail_count' => 0,
+                'broadcast_last_exit_code' => null,
+                'broadcast_transcode_session_id' => null,
+                'broadcast_restart_locked' => false,
+            ]);
+
+            $network->increment('broadcast_discontinuity_sequence');
+
+            Log::info('Auto-transitioned to next programme', [
+                'network_id' => $network->id,
+                'new_pid' => $newPid,
+                'next_programme_id' => $nextProgramme?->id,
+            ]);
+
+            return;
+        }
+
+        // Normal transition: clear current programme state and start next.
+        // Set restart lock to prevent tick loop from also trying to start while
+        // this handler's start() call is in flight.
+        $network->update([
+            'broadcast_segment_sequence' => $finalSegment + 1,
+            'broadcast_started_at' => null,
+            'broadcast_pid' => null,
+            'broadcast_programme_id' => null,
+            'broadcast_initial_offset_seconds' => null,
+            'broadcast_error' => null,
+            'broadcast_fail_count' => 0,
+            'broadcast_last_exit_code' => null,
+            'broadcast_transcode_session_id' => null,
+            'broadcast_restart_locked' => true,
+        ]);
+
+        // Increment discontinuity sequence for transition
+        $network->increment('broadcast_discontinuity_sequence');
+
+        $network->refresh();
+        $nextProgramme = $network->getCurrentProgramme() ?? $network->getNextProgramme();
+
+        try {
+            if ($nextProgramme && $network->broadcast_requested) {
+                Log::info('Starting next programme via proxy', [
+                    'network_id' => $network->id,
+                    'programme_id' => $nextProgramme->id,
+                ]);
+
+                $this->start($network);
+            } else {
+                Log::info('No next programme to broadcast', [
+                    'network_id' => $network->id,
+                    'broadcast_requested' => $network->broadcast_requested,
+                ]);
+            }
+        } finally {
+            $network->update(['broadcast_restart_locked' => false]);
+        }
+    }
+
+    /**
+     * Handle broadcast failed callback - attempt recovery with exit code awareness.
+     *
+     * Fatal exit codes (no retry):
+     *   127 = command not found (ffmpeg binary missing)
+     *   126 = permission denied on binary
+     *   125 = command itself fails (e.g. bad container setup)
+     *
+     * Transient exit codes (retry with backoff):
+     *   8  = generic FFmpeg error (often stream negotiation failure)
+     *   1  = generic error
+     *   69 = service unavailable
+     *   -1 = unknown / not reported
+     *
+     * Max retries: 5 with exponential backoff (10s, 20s, 40s, 80s, 120s).
+     * For 5XX server errors: longer base (15s, 30s, 60s, 120s, 120s).
+     */
+    public function handleBroadcastFailed(Network $network, array $data): void
+    {
+        $error = $data['error'] ?? 'Unknown error';
+        $exitCode = $data['exit_code'] ?? -1;
+        $finalSegment = $data['final_segment_number'] ?? 0;
+        $errorType = $data['error_type'] ?? null;
+
+        // The proxy sends TWO callbacks per FFmpeg failure:
+        // 1. Primary: contains exit_code and final_segment_number (the real FFmpeg exit)
+        // 2. Detail: contains error_type="input_error" (supplementary error context)
+        // Only the primary callback should drive retry logic and increment fail_count.
+        // The detail callback is logged for observability but otherwise ignored.
+        $isDetailCallback = $errorType === 'input_error';
+
+        $isFatal = in_array($exitCode, [125, 126, 127], true);
+        $isBootRecovery = $network->broadcast_boot_recovery_until && now()->lt($network->broadcast_boot_recovery_until);
+
+        Log::warning('Broadcast failed via proxy', [
+            'network_id' => $network->id,
+            'exit_code' => $exitCode,
+            'fatal' => $isFatal,
+            'final_segment' => $finalSegment,
+            'boot_recovery' => $isBootRecovery,
+            'detail_only' => $isDetailCallback,
+        ]);
+
+        // Detail callbacks (error_type=input_error) are supplementary context from the
+        // proxy — e.g. "Server returned 400 Bad Request". They arrive alongside the
+        // primary callback that has the real exit_code. Only update the error message
+        // for observability; do not modify fail_count or trigger retry logic.
+        if ($isDetailCallback) {
+            $network->update([
+                'broadcast_error' => $error,
+            ]);
+
+            return;
+        }
+
+        // During boot recovery, the tick loop is the sole retry mechanism. The callback
+        // handler must NOT increment fail_count or modify retry state because the tick
+        // loop retries unconditionally every tick during the grace period.
+        // We only update the error message for observability, preserving all other state.
+        if ($isBootRecovery) {
+            $network->update([
+                'broadcast_error' => $error,
+                'broadcast_last_exit_code' => $exitCode,
+            ]);
+
+            Log::info('Boot recovery: skipping callback state changes — tick loop handles retries', [
+                'network_id' => $network->id,
+                'exit_code' => $exitCode,
+                'grace_period_until' => $network->broadcast_boot_recovery_until->toIso8601String(),
+            ]);
+
+            return;
+        }
+
+        $failCount = ($network->broadcast_fail_count ?? 0) + 1;
+        $maxRetries = 5;
+
+        // Clean up Plex transcode session (the old session is dead, free the slot)
+        $this->cleanupTranscodeSession($network);
+
+        // Update network state with error and retry tracking
+        $network->update([
+            'broadcast_segment_sequence' => max($finalSegment, $network->broadcast_segment_sequence ?? 0),
+            'broadcast_started_at' => null,
+            'broadcast_pid' => null,
+            'broadcast_error' => $error,
+            'broadcast_fail_count' => $failCount,
+            'broadcast_last_failed_at' => now(),
+            'broadcast_last_exit_code' => $exitCode,
+            'broadcast_transcode_session_id' => null,
+        ]);
+
+        // Add explanatory text for common scenarios
+        $integration = $network->mediaServerIntegration;
+        if ($integration instanceof MediaServerIntegration && $integration->isPlex() && $exitCode === 8) {
+            // Check if this might be a recent boot recovery issue
+            $recentBootRecovery = $network->broadcast_boot_recovery_until &&
+                $network->broadcast_boot_recovery_until->diffInMinutes(now()) < 10;
+
+            if ($recentBootRecovery) {
+                $additionalInfo = ' — If the container just rebooted, Plex may still be releasing the previous transcode session. This is normal and will be retried automatically.';
+            } else {
+                $additionalInfo = ' — Plex returned 400 Bad Request, likely due to an orphaned transcode session. Will retry with backoff.';
+            }
+
+            // Update error message with additional context
+            $network->update([
+                'broadcast_error' => $error.$additionalInfo,
+            ]);
+        }
+
+        // Fatal exit code — stop retrying entirely
+        if ($isFatal) {
+            Log::error('Broadcast failed with fatal exit code — stopping retries', [
+                'network_id' => $network->id,
+                'exit_code' => $exitCode,
+            ]);
+
+            $network->update([
+                'broadcast_requested' => false,
+                'broadcast_error' => "Fatal error (exit code {$exitCode}): {$error}. Retries disabled — check your m3u-proxy container.",
+            ]);
+
+            return;
+        }
+
+        // Max retries exceeded — stop retrying
+        if ($failCount >= $maxRetries) {
+            Log::error('Broadcast exceeded max retries — stopping', [
+                'network_id' => $network->id,
+                'fail_count' => $failCount,
+                'max_retries' => $maxRetries,
+                'last_exit_code' => $exitCode,
+            ]);
+
+            // Build error message with context
+            $errorMessage = "Failed after {$failCount} retries (last exit code {$exitCode}): {$error}";
+
+            // Add explanatory text for common scenarios
+            $integration = $network->mediaServerIntegration;
+            if ($integration instanceof MediaServerIntegration && $integration->isPlex() && $exitCode === 8) {
+                // Check if this might be a recent boot recovery issue
+                $recentBootRecovery = $network->broadcast_boot_recovery_until &&
+                    $network->broadcast_boot_recovery_until->diffInMinutes(now()) < 10;
+
+                if ($recentBootRecovery) {
+                    $errorMessage .= ' — If the container just rebooted, Plex may still be releasing the previous transcode session. This is normal and should resolve in 2-3 minutes.';
+                } else {
+                    $errorMessage .= ' — Plex returned 400 Bad Request, likely due to an orphaned transcode session. Try stopping and restarting the broadcast.';
+                }
+            }
+
+            $network->update([
+                'broadcast_requested' => false,
+                'broadcast_error' => $errorMessage,
+            ]);
+
+            return;
+        }
+
+        // Transient failure — retry with exponential backoff.
+        // The proxy has already burned through its own 3 rapid retries before
+        // calling this callback, so we start with a longer base delay to give
+        // the media server time to recover (especially for 5XX errors).
+        $network->refresh();
+        $currentProgramme = $network->getCurrentProgramme();
+
+        if ($currentProgramme && $network->broadcast_requested) {
+
+            // Acquire restart lock to prevent tick loop from also restarting
+            $network->update(['broadcast_restart_locked' => true]);
+
+            // Use a higher base for server errors (5XX) since the server is struggling
+            $isServerError = str_contains($error, '5XX') || str_contains($error, 'Server Error');
+            $baseDelay = $isServerError ? 15 : 10;
+            $backoffSeconds = min($baseDelay * (int) pow(2, $failCount - 1), 120);
+
+            Log::info('Attempting broadcast recovery via proxy with backoff', [
+                'network_id' => $network->id,
+                'programme_id' => $currentProgramme->id,
+                'fail_count' => $failCount,
+                'backoff_seconds' => $backoffSeconds,
+            ]);
+
+            sleep($backoffSeconds);
+
+            try {
+                $this->start($network);
+            } finally {
+                // Always release the lock
+                $network->update(['broadcast_restart_locked' => false]);
+            }
+        }
+    }
+
+    /**
      * Clean up an active Plex transcode session for a network.
      *
      * This calls the Plex `/video/:/transcode/universal/stop` endpoint to

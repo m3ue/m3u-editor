@@ -7,14 +7,17 @@ Usage: http_fetch.py <port> <requests file> <out dir>
 Each request is one tab-separated line: a name, the path (with any query), and optional
 `Header: value` fields (`@editor` marks a request the worker hands back to the editor, see
 http_compare.py; `@body <text>` sends a request body; `@provider` sends the request to the
-provider, `PARITY_PROVIDER_PORT`, instead: its stand-in m3u-proxy's call log). Lines starting with # are comments.
+provider, `PARITY_PROVIDER_PORT`, instead: its stand-in m3u-proxy's call log). A path of
+`SQL <query>` reads the server's database instead. Lines starting with # are comments.
 Gzipped bodies are written unzipped (the two apps' compressors differ byte for byte).
 """
 
 import gzip
 import http.client
 import os
+import subprocess
 import sys
+import time
 
 HEADERS = (
     "location",
@@ -45,6 +48,17 @@ def main() -> int:
         method = "GET"
         if " " in path:
             method, path = path.split(" ", 1)
+        if method == "SQL":
+            # A query on the server's database (`PARITY_HTTP_DB`), for what a request wrote;
+            # a moment first, for work a server finishes after its response
+            time.sleep(1)
+            rows = subprocess.run(
+                [os.path.join(os.environ.get("PG_BIN", ""), "psql"), "-d", os.environ["PARITY_HTTP_DB"], "-At", "-c", path],
+                capture_output=True, check=False,
+            )
+            with open(os.path.join(out, f"{name}.txt"), "wb") as file:
+                file.write(f"SQL {path}\n\n".encode() + rows.stdout + rows.stderr)
+            continue
         headers = {"Host": "editor.test:36400"}
         body = None
         target = port

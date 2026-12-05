@@ -49,6 +49,31 @@ pub struct Editor {
     #[env("M3U_PROXY_TOKEN")]
     pub m3u_proxy_token: Option<String>,
 
+    /// `env('M3U_PROXY_ALLOW_UNAUTHENTICATED_CALLBACKS', false)`: accept the proxy's callbacks
+    /// without a token when none is configured.
+    #[env("M3U_PROXY_ALLOW_UNAUTHENTICATED_CALLBACKS")]
+    pub m3u_proxy_allow_unauthenticated_callbacks: Option<String>,
+
+    /// `env('M3U_PROXY_ISOLATED_CALLBACK_RATE_LIMITS', false)`: a bucket per callback route.
+    #[env("M3U_PROXY_ISOLATED_CALLBACK_RATE_LIMITS")]
+    pub m3u_proxy_isolated_callback_rate_limits: Option<String>,
+
+    /// `env('M3U_PROXY_CALLBACK_RESOLVER_PER_MINUTE', 120)`.
+    #[env("M3U_PROXY_CALLBACK_RESOLVER_PER_MINUTE")]
+    pub m3u_proxy_callback_resolver_per_minute: Option<String>,
+
+    /// `env('M3U_PROXY_CALLBACK_WEBHOOK_PER_MINUTE', 120)`.
+    #[env("M3U_PROXY_CALLBACK_WEBHOOK_PER_MINUTE")]
+    pub m3u_proxy_callback_webhook_per_minute: Option<String>,
+
+    /// `env('M3U_PROXY_CALLBACK_BROADCAST_PER_MINUTE', 120)`.
+    #[env("M3U_PROXY_CALLBACK_BROADCAST_PER_MINUTE")]
+    pub m3u_proxy_callback_broadcast_per_minute: Option<String>,
+
+    /// `env('M3U_PROXY_CALLBACK_DVR_PER_MINUTE', 120)`.
+    #[env("M3U_PROXY_CALLBACK_DVR_PER_MINUTE")]
+    pub m3u_proxy_callback_dvr_per_minute: Option<String>,
+
     /// `env('DEFAULT_EPG_CATCHUP_DAYS', 7)`: the archive window reported when catch-up has no
     /// known duration.
     #[env("DEFAULT_EPG_CATCHUP_DAYS")]

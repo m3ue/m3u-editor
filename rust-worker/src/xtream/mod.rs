@@ -9,7 +9,7 @@ pub use dvr::normalize_series_title;
 pub use library::channel_proxy_url;
 pub(crate) use streams::series_relation as streams_series_relation;
 mod dvr_fields;
-mod epg;
+pub(crate) mod epg;
 mod favorites;
 pub mod features;
 mod info;
@@ -20,7 +20,7 @@ mod requests;
 mod series_info;
 mod sports;
 mod stream_stats;
-mod streams;
+pub(crate) mod streams;
 mod validation;
 mod viewers;
 

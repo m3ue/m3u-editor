@@ -122,20 +122,23 @@ impl Environment {
         }
     }
 
+    /// `generateProxyUrl($url, internal: true)`: on this server's URL, never the override.
+    pub fn internal_logo_proxy_url(&self, original: &str) -> String {
+        if original.is_empty() || !php_url::is_valid(original) {
+            return self.placeholder_url();
+        }
+        format!("{}/logo-proxy/{}", self.root_url, logo_proxy_path(original))
+    }
+
     fn logo_proxy_target(&self, original: &str) -> String {
-        let encoded = crate::support::hash::base64_encode(original.as_bytes())
-            .replace('+', "-")
-            .replace('/', "_")
-            .trim_end_matches('=')
-            .to_owned();
-        let filename = proxy_filename(original);
+        let path = logo_proxy_path(original);
         let include_logos = match env_value(crate::config::editor().proxy_url_override_include_logos) {
             Some(value) => value,
             None => self.settings.bool("url_override_include_logos", true),
         };
         match self.url_override().filter(|_| include_logos) {
-            Some(base) => format!("{}/logo-proxy/{encoded}/{filename}", base.trim_end_matches('/')),
-            None => format!("{}/logo-proxy/{encoded}/{filename}", self.root_url),
+            Some(base) => format!("{}/logo-proxy/{path}", base.trim_end_matches('/')),
+            None => format!("{}/logo-proxy/{path}", self.root_url),
         }
     }
 
@@ -185,6 +188,16 @@ fn env_value(value: Option<String>) -> Option<bool> {
 /// `config('app.disable_m3u_xtream_format')` (`DISABLE_M3U_XTREAM_FORMAT`).
 pub fn xtream_format_disabled_globally() -> bool {
     env_value(crate::config::editor().disable_m3u_xtream_format).unwrap_or(false)
+}
+
+/// The logo proxy's `{encoded}/{filename}` for a URL.
+fn logo_proxy_path(original: &str) -> String {
+    let encoded = crate::support::hash::base64_encode(original.as_bytes())
+        .replace('+', "-")
+        .replace('/', "_")
+        .trim_end_matches('=')
+        .to_owned();
+    format!("{encoded}/{}", proxy_filename(original))
 }
 
 /// `LogoCacheService::buildProxyFilename($url)`.

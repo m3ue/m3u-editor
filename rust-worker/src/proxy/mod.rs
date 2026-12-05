@@ -5,7 +5,9 @@
 pub mod cached;
 pub mod client;
 pub mod controller;
+pub mod failover;
 pub mod failover_repair;
+pub mod history;
 pub mod media_server;
 pub mod media_source;
 pub mod playlist;

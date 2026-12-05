@@ -827,7 +827,7 @@ suite_http() {
             start_http_php "${PREFIX}_php" "$php_port" PARITY_LOCAL_DISK="$php_disk" PARITY_NOW="$PARITY_NOW" \
                 REDIS_DB="$HTTP_REDIS_DB" REDIS_CACHE_DB="$HTTP_REDIS_CACHE_DB" "${HTTP_STREMIO[@]}" ${settings[@]+"${settings[@]}"}
             wait_http "$php_port"
-            python3 -I "$LIB/http_fetch.py" "$php_port" "$LIB/http_requests.tsv" "$OUT/http-php/$pass"
+            PARITY_HTTP_DB="${PREFIX}_php" python3 -I "$LIB/http_fetch.py" "$php_port" "$LIB/http_requests.tsv" "$OUT/http-php/$pass"
             stop_http
         fi
         http_disk "$rust_storage/app/private"
@@ -839,7 +839,7 @@ suite_http() {
         start_http_rust "${PREFIX}_rust" "$rust_port" STORAGE_PATH="$rust_storage" EDITOR_BASE_PATH="$EDITOR" PARITY_NOW="$PARITY_NOW" \
             REDIS_DB="$HTTP_REDIS_DB" REDIS_CACHE_DB="$HTTP_REDIS_CACHE_DB" "${HTTP_STREMIO[@]}" ${settings[@]+"${settings[@]}"}
         wait_http "$rust_port"
-        python3 -I "$LIB/http_fetch.py" "$rust_port" "$LIB/http_requests.tsv" "$OUT/http-rust/$pass"
+        PARITY_HTTP_DB="${PREFIX}_rust" python3 -I "$LIB/http_fetch.py" "$rust_port" "$LIB/http_requests.tsv" "$OUT/http-rust/$pass"
         stop_http
         echo "== $pass"
         python3 -I "$LIB/http_compare.py" "$OUT/http-php/$pass" "$OUT/http-rust/$pass" "$LIB/http_requests.tsv" || FAILED=1

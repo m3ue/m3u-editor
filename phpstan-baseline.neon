@@ -5455,12 +5455,6 @@ parameters:
 			path: app/Http/Controllers/Api/M3uProxyApiController.php
 
 		-
-			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Model\:\:isPlex\(\)\.$#'
-			identifier: method.notFound
-			count: 2
-			path: app/Http/Controllers/Api/M3uProxyApiController.php
-
-		-
 			message: '#^Parameter \#1 \$playlist of method App\\Services\\M3uProxyService\:\:getEpisodeUrl\(\) expects App\\Models\\CustomPlaylist\|App\\Models\\MergedPlaylist\|App\\Models\\Playlist\|App\\Models\\PlaylistAlias, Illuminate\\Database\\Eloquent\\Model\|null given\.$#'
 			identifier: argument.type
 			count: 2

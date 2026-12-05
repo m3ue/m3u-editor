@@ -23,6 +23,7 @@ mod season;
 mod series;
 mod source_category;
 mod source_group;
+mod stream_watch_session;
 mod strm_file_mapping;
 mod viewer;
 
@@ -54,5 +55,6 @@ pub use season::Season;
 pub use series::Series;
 pub use source_category::SourceCategory;
 pub use source_group::SourceGroup;
+pub use stream_watch_session::StreamWatchSession;
 pub use strm_file_mapping::StrmFileMapping;
 pub use viewer::{PlaylistViewer, ViewerFavorite, ViewerSportsFollow, ViewerWatchProgress, serialize_date};

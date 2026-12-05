@@ -4,12 +4,14 @@
 
 mod base_url;
 mod cache_control;
+mod dvr_callback;
 mod epg;
 mod hdhr;
 pub mod input;
 mod media_proxy;
 mod network;
 mod playlist;
+mod proxy_callback;
 mod query;
 mod response;
 mod signature;
@@ -25,11 +27,13 @@ use laravel::prelude::*;
 /// The moved routes. They run without the `web` group: the editor's session and CSRF cookies
 /// mean nothing to the players and devices that call them.
 pub fn routes(router: &mut Router) {
+    dvr_callback::routes(router);
     epg::routes(router);
     hdhr::routes(router);
     media_proxy::routes(router);
     network::routes(router);
     playlist::routes(router);
+    proxy_callback::routes(router);
     xtream::routes(router);
     stream::routes(router);
 }

@@ -430,7 +430,7 @@ pub fn aiostreams_config_enabled() -> bool {
 }
 
 /// An `env()` value's PHP truthiness.
-fn php_env_truthy(value: &str) -> bool {
+pub fn php_env_truthy(value: &str) -> bool {
     !matches!(
         value.trim().to_lowercase().as_str(),
         "false" | "(false)" | "" | "(empty)" | "null" | "(null)" | "0"
