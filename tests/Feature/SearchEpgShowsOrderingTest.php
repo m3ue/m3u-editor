@@ -442,3 +442,17 @@ it('deduplicates airing_now by channel when overlapping EPG data lists two in-pr
     expect($airingNow)->toHaveCount(1);
     expect($airingNow[0]['start_time'])->toBe($now->copy()->subMinutes(5)->toIso8601String());
 });
+
+it('matches LIKE wildcards in the search text literally', function () {
+    ($this->makeProgramme)('100% Hits', now()->addDay());
+    ($this->makeProgramme)('1000 Hits', now()->addDays(2));
+    ($this->makeProgramme)('Snake_Case Show', now()->addDays(3));
+    ($this->makeProgramme)('SnakeXCase Show', now()->addDays(4));
+
+    $titles = fn (string $q): array => collect($this->postJson(searchShowsUrl('credential-a', 'password-a', $q))
+        ->assertOk()
+        ->json())->pluck('display_title')->all();
+
+    expect($titles('100%'))->toBe(['100% Hits'])
+        ->and($titles('snake_case'))->toBe(['Snake_Case Show']);
+});

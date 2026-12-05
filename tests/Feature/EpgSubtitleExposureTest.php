@@ -191,7 +191,7 @@ it('exposes the EPG programme subtitle on get_epg_batch epg_listings (base64-enc
         'stream_ids' => (string) $channel->id,
     ]))->assertOk();
 
-    $listings = $response->json((string) $channel->id.'.epg_listings');
+    $listings = epgBatchProgrammeListings($response->json((string) $channel->id.'.epg_listings'));
 
     expect($listings)->toBeArray()
         ->and($listings)->not->toBeEmpty()

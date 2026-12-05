@@ -2210,7 +2210,7 @@ class XtreamApiController extends Controller
             // Group channels by EPG source so each JSONL file is read once
             $epgGroups = [];
             foreach ($channels as $channel) {
-                if (! $channel->epgChannel || isset($aedProgrammes[$channel->id])) {
+                if (! $channel->epgChannel || $channel->epgChannel->channel_id === null || isset($aedProgrammes[$channel->id])) {
                     continue;
                 }
                 $epgId = $channel->epgChannel->epg_id;
@@ -3129,10 +3129,11 @@ class XtreamApiController extends Controller
             $finalEnd = Carbon::parse($nextDate)->endOfDay();
 
             foreach ($channelProgrammes as $prog) {
-                $start = Carbon::parse($prog['start']);
-                $stop = Carbon::parse($prog['stop']);
+                // In the app timezone, as the dummy slots print their wall clock
+                $start = Carbon::parse($prog['start'])->setTimezone($finalEnd->getTimezone());
+                $stop = Carbon::parse($prog['stop'])->setTimezone($finalEnd->getTimezone());
 
-                if ($start->gt($lastEnd) && $start->diffInMinutes($lastEnd) > 1) {
+                if ($start->gt($lastEnd) && $lastEnd->diffInMinutes($start) > 1) {
                     $gapStart = $lastEnd->copy();
                     while ($gapStart->lt($start)) {
                         $gapEnd = $gapStart->copy()->addHour();
@@ -3159,7 +3160,7 @@ class XtreamApiController extends Controller
                 }
             }
 
-            if ($finalEnd->gt($lastEnd) && $finalEnd->diffInMinutes($lastEnd) > 1) {
+            if ($finalEnd->gt($lastEnd) && $lastEnd->diffInMinutes($finalEnd) > 1) {
                 $gapStart = $lastEnd->copy();
                 while ($gapStart->lt($finalEnd)) {
                     $gapEnd = $gapStart->copy()->addHour();
@@ -3238,7 +3239,13 @@ class XtreamApiController extends Controller
             }
         }
 
-        [$season, $episode] = EpisodeNumberParser::fromProgramme($programme);
+        // Malformed episode numbers (a non-array entry, an array value) only lose the
+        // season and episode, never the whole batch
+        try {
+            [$season, $episode] = EpisodeNumberParser::fromProgramme($programme);
+        } catch (\Throwable) {
+            [$season, $episode] = [null, null];
+        }
         if ($season !== null) {
             $details['season'] = $season;
         }
@@ -5128,7 +5135,8 @@ class XtreamApiController extends Controller
                 $query->where('start_time', '>=', $cutoff)
                     ->orWhere('end_time', '>', $now);
             })
-            ->whereRaw('LOWER(title) LIKE LOWER(?)', ['%'.$q.'%'])
+            // The search text matched literally: its LIKE wildcards escaped
+            ->whereRaw("LOWER(title) LIKE LOWER(?) ESCAPE '\\'", ['%'.addcslashes($q, '%_\\').'%'])
             ->limit(500)
             ->get();
 
@@ -5392,8 +5400,9 @@ class XtreamApiController extends Controller
         }
 
         foreach (['start_early_seconds', 'end_late_seconds'] as $paddingField) {
+            // Blank means inherit, as in create_dvr_series_rule
             $padding = $request->input($paddingField);
-            if ($padding !== null && filter_var($padding, FILTER_VALIDATE_INT, ['options' => ['min_range' => -DvrPaddingFields::MAX_SECONDS, 'max_range' => DvrPaddingFields::MAX_SECONDS]]) === false) {
+            if ($padding !== null && $padding !== '' && filter_var($padding, FILTER_VALIDATE_INT, ['options' => ['min_range' => -DvrPaddingFields::MAX_SECONDS, 'max_range' => DvrPaddingFields::MAX_SECONDS]]) === false) {
                 return $this->scheduleDvrRejection('invalid_padding', "{$paddingField} must be a whole number of seconds between -".DvrPaddingFields::MAX_SECONDS.' and '.DvrPaddingFields::MAX_SECONDS);
             }
         }
@@ -5455,8 +5464,8 @@ class XtreamApiController extends Controller
             'match_mode' => DvrMatchMode::Exact,
             'manual_start' => $manualStart,
             'manual_end' => $manualEnd,
-            'start_early_seconds' => DvrPaddingFields::clampSeconds((int) $request->input('start_early_seconds', $dvrSetting->default_start_early_seconds ?? 0)),
-            'end_late_seconds' => DvrPaddingFields::clampSeconds((int) $request->input('end_late_seconds', $dvrSetting->default_end_late_seconds ?? 0)),
+            'start_early_seconds' => DvrPaddingFields::clampSeconds((int) ($request->filled('start_early_seconds') ? $request->input('start_early_seconds') : ($dvrSetting->default_start_early_seconds ?? 0))),
+            'end_late_seconds' => DvrPaddingFields::clampSeconds((int) ($request->filled('end_late_seconds') ? $request->input('end_late_seconds') : ($dvrSetting->default_end_late_seconds ?? 0))),
             'enabled' => true,
         ]);
 
@@ -5825,9 +5834,17 @@ class XtreamApiController extends Controller
             return null;
         }
 
-        $baseUrl = ProxyFacade::getBaseUrl();
+        return $this->dvrRecordingUrl($recording, $username, $password, '/edl');
+    }
 
-        return "{$baseUrl}/dvr/{$username}/{$password}/{$recording->uuid}/edl";
+    /**
+     * A recording's URL under /dvr/{username}/{password}/{uuid}, the credentials encoded as
+     * path segments. Same base URL as every other Xtream stream URL (URL override, or
+     * APP_URL plus APP_PORT), so clients reach the app on the right port.
+     */
+    private function dvrRecordingUrl(DvrRecording $recording, string $username, string $password, string $suffix): string
+    {
+        return ProxyFacade::getBaseUrl().'/dvr/'.rawurlencode($username).'/'.rawurlencode($password)."/{$recording->uuid}{$suffix}";
     }
 
     /**
@@ -5846,16 +5863,14 @@ class XtreamApiController extends Controller
             ? ($recording->dvrSetting?->dvr_output_format ?? 'mp4')
             : 'mp4';
 
-        // Same base URL as every other Xtream stream URL (URL override, or
-        // APP_URL plus APP_PORT), so clients reach the app on the right port.
         $baseUrl = ProxyFacade::getBaseUrl();
 
         $streamUrl = $isCompleted
-            ? "{$baseUrl}/dvr/{$username}/{$password}/{$recording->uuid}.{$format}"
+            ? $this->dvrRecordingUrl($recording, $username, $password, ".{$format}")
             : null;
 
         $liveUrl = $hasLivePlaylist
-            ? "{$baseUrl}/dvr/{$username}/{$password}/{$recording->uuid}/live.m3u8"
+            ? $this->dvrRecordingUrl($recording, $username, $password, '/live.m3u8')
             : null;
 
         $edlUrl = $this->dvrEdlUrl($recording, $username, $password);
@@ -6124,7 +6139,8 @@ class XtreamApiController extends Controller
             $validated['type'],
             (int) $validated['integration_id'],
             (int) $validated['external_id'],
-            $validated['seasons'] ?? null,
+            // Query-string seasons arrive as strings
+            isset($validated['seasons']) ? array_map(intval(...), $validated['seasons']) : null,
         );
 
         if (! $result['ok']) {

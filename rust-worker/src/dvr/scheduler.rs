@@ -289,24 +289,21 @@ impl Scheduler<'_> {
         Ok(!sql.fetch_all().await?.is_empty())
     }
 
-    /// `alreadyHaveEpisodeOnDate()`: had within the window before the airing. Carbon binds
-    /// the app timezone's wall clock, which the database reads in its session timezone.
+    /// `alreadyHaveEpisodeOnDate()`: had within the window (calendar days back in the app
+    /// timezone) before the airing.
     async fn already_have_on_date(&self, key: &str, date: Timestamp, window_days: i64) -> laravel::Result<bool> {
-        let config = crate::config::editor();
-        let session = config.db_timezone.or(config.tz).unwrap_or_else(|| "UTC".into());
-        let from = Timestamp::from_second(date.as_second() - window_days * 86_400).unwrap_or(date);
+        let from = date
+            .to_zoned_datetime(self.timezone.clone())
+            .checked_sub(laravel::time::Span::new().days(window_days))
+            .map_or(date, |from| from.timestamp());
         let mut sql = Sql::default();
         sql.push("select 1 from dvr_recordings where series_key = ")
             .text(key.to_owned())
-            .push(" and scheduled_start between (")
-            .text(self.wall(from))
-            .push("::timestamp at time zone ")
-            .text(session.clone())
-            .push(") and (")
-            .text(self.wall(date))
-            .push("::timestamp at time zone ")
-            .text(session)
-            .push(") and status in ")
+            .push(" and scheduled_start between ")
+            .text(Self::utc(from))
+            .push("::timestamptz and ")
+            .text(Self::utc(date))
+            .push("::timestamptz and status in ")
             .push(HAD)
             .push(" limit 1");
         Ok(!sql.fetch_all().await?.is_empty())

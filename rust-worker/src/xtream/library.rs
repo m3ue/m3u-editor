@@ -308,7 +308,7 @@ pub async fn channel_proxy_url(
 }
 
 /// `PlaylistService::getBaseUrl()`'s base: the URL override, else `APP_URL` with `APP_PORT`
-/// added when it isn't HTTPS and doesn't name the port already.
+/// added when it isn't HTTPS, isn't port 80 and doesn't name the port already.
 fn base_url(settings: &crate::support::settings::GeneralSettings) -> Override {
     if let Some(url) = url_override(settings) {
         return Override::Url(url.trim_end_matches('/').to_owned());
@@ -320,7 +320,7 @@ fn base_url(settings: &crate::support::settings::GeneralSettings) -> Override {
         .trim_end_matches('/')
         .to_owned();
     let port = editor.app_port.unwrap_or_else(|| "36400".into());
-    if !url.contains("https") && !strings::falsy(&port) && !url.contains(&format!(":{port}")) {
+    if !url.contains("https") && !strings::falsy(&port) && port != "80" && !url.contains(&format!(":{port}")) {
         url.push(':');
         url.push_str(&port);
     }

@@ -219,7 +219,7 @@ class DvrRecordingRule extends Model
         $from = (new CarbonImmutable($date))->subDays($windowDays);
 
         $recording = DvrRecording::where('series_key', $seriesKey)
-            ->whereBetween('scheduled_start', [$from, $date])
+            ->whereBetween('scheduled_start', [UtcDateTime::forQuery($from), UtcDateTime::forQuery($date)])
             ->whereIn('status', [
                 DvrRecordingStatus::Scheduled,
                 DvrRecordingStatus::Recording,

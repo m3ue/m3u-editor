@@ -98,12 +98,15 @@ it('serves imported poster geometry and separate stills through the Xtream HTTP 
         $action === 'get_epg_batch' ? 'stream_ids' : 'stream_id' => (string) $this->channel->id,
     ];
     $response = $this->getJson(route('xtream.api.player').'?'.http_build_query($params))->assertOk();
-    $prefix = $action === 'get_epg_batch' ? $this->channel->id.'.' : '';
-    $response->assertJsonPath($prefix.'epg_listings.0.poster_url', 'https://example.com/poster.jpg')
-        ->assertJsonPath($prefix.'epg_listings.0.poster_width', 500)
-        ->assertJsonPath($prefix.'epg_listings.0.poster_height', 750)
-        ->assertJsonPath($prefix.'epg_listings.0.backdrop_url', 'https://example.com/backdrop.jpg')
-        ->assertJsonPath($prefix.'epg_listings.0.still_url', 'https://example.com/still.jpg')
-        ->assertJsonPath($prefix.'epg_listings.0.still_width', 1920)
-        ->assertJsonPath($prefix.'epg_listings.0.still_height', 1080);
+    $listing = $action === 'get_epg_batch'
+        ? epgBatchProgrammeListings($response->json($this->channel->id.'.epg_listings'))[0]
+        : $response->json('epg_listings.0');
+    expect($listing)
+        ->poster_url->toBe('https://example.com/poster.jpg')
+        ->poster_width->toBe(500)
+        ->poster_height->toBe(750)
+        ->backdrop_url->toBe('https://example.com/backdrop.jpg')
+        ->still_url->toBe('https://example.com/still.jpg')
+        ->still_width->toBe(1920)
+        ->still_height->toBe(1080);
 })->with(['get_short_epg', 'get_simple_data_table', 'get_epg_batch']);

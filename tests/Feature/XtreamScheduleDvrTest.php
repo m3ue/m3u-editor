@@ -57,7 +57,7 @@ beforeEach(function () {
         ->for($this->group)
         ->create(['enabled' => true, 'title_custom' => 'News 24']);
 
-    DvrSetting::factory()
+    $this->dvrSetting = DvrSetting::factory()
         ->enabled()
         ->for($this->user)
         ->for($this->playlist)
@@ -318,6 +318,26 @@ it('stores negative padding (start late / finish early) from schedule_dvr', func
     expect(DvrRecordingRule::find($response->json('rule_id')))
         ->start_early_seconds->toBe(-3600)
         ->end_late_seconds->toBe(-600);
+});
+
+it('treats blank padding on schedule_dvr as the DVR setting default, like series rules', function () {
+    $this->dvrSetting->update(['default_start_early_seconds' => 120, 'default_end_late_seconds' => 300]);
+    $start = now()->addHour()->startOfMinute();
+
+    $response = $this->postJson(scheduleDvrUrl($this->username, $this->password), [
+        'channel_id' => (string) $this->channel->id,
+        'title' => 'Blank Padding',
+        'start_time' => $start->toIso8601String(),
+        'end_time' => $start->copy()->addHour()->toIso8601String(),
+        'start_early_seconds' => '',
+        'end_late_seconds' => null,
+    ]);
+
+    $response->assertOk();
+
+    expect(DvrRecordingRule::find($response->json('rule_id')))
+        ->start_early_seconds->toBe(120)
+        ->end_late_seconds->toBe(300);
 });
 
 it('clamps out-of-range padding on series rule creation to 24 hours', function () {

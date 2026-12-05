@@ -75,11 +75,21 @@ pub async fn edl_url(recording: &Recording, context: &Context) -> laravel::Resul
     if recording.status.as_deref() != Some("completed") || !recording.runs_comskip {
         return Ok(None);
     }
-    Ok(Some(format!(
-        "{}/dvr/{}/{}/{}/edl",
-        context.base_url,
-        context.login.username,
-        context.login.password,
-        recording.uuid.clone().unwrap_or_default()
+    Ok(Some(recording_url(
+        context,
+        recording.uuid.as_deref().unwrap_or_default(),
+        "/edl",
     )))
+}
+
+/// `dvrRecordingUrl()`: a recording's URL under `/dvr/{username}/{password}/{uuid}`, the
+/// credentials encoded as path segments.
+pub fn recording_url(context: &Context, uuid: &str, suffix: &str) -> String {
+    use crate::support::url::rawurlencode;
+    format!(
+        "{}/dvr/{}/{}/{uuid}{suffix}",
+        context.base_url,
+        rawurlencode(&context.login.username),
+        rawurlencode(&context.login.password),
+    )
 }

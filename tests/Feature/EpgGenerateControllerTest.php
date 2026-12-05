@@ -1285,3 +1285,49 @@ test('channels sharing a tvg id are emitted once so players can group them as al
         ->and($xpath->query('//programme[@channel="ard.de"]'))->toHaveCount(1)
         ->and($xpath->query('//channel[@id="356630"] | //channel[@id="4678"]'))->toHaveCount(0);
 });
+
+test('a shifted channel keeps a programme with no stop time without one', function () {
+    $user = User::factory()->create();
+    $playlist = Playlist::factory()->for($user)->create(['dummy_epg' => false]);
+    $epg = Epg::factory()->for($user)->create(['is_cached' => true]);
+    $epgChannel = EpgChannel::factory()->for($user)->for($epg)->create([
+        'channel_id' => 'source.open-ended',
+        'display_name' => 'Open Ended',
+        'lang' => 'en',
+    ]);
+    Channel::factory()->for($user)->for($playlist)->create([
+        'enabled' => true,
+        'is_vod' => false,
+        'epg_channel_id' => $epgChannel->id,
+        'stream_id' => 'open-ended',
+        'title' => 'Open Ended',
+        'channel' => 1,
+        'group_id' => null,
+        'tvg_shift' => '2',
+    ]);
+    $start = now()->startOfDay()->addHour();
+    seedEpgProgrammeCache($epg, [
+        ['source.open-ended', [
+            'start' => $start->toISOString(),
+            'stop' => null,
+            'title' => 'No Stop',
+            'subtitle' => '',
+            'desc' => '',
+            'category' => '',
+            'rating' => '',
+            'new' => false,
+            'icon' => '',
+            'images' => [],
+        ]],
+    ]);
+
+    $response = $this->get("/{$playlist->uuid}/epg.xml.gz")->assertOk();
+
+    $document = new DOMDocument;
+    expect($document->loadXML(gzdecode($response->streamedContent())))->toBeTrue();
+    $programme = (new DOMXPath($document))->query('//programme[title="No Stop"]')->item(0);
+
+    expect($programme)->not->toBeNull()
+        ->and($programme->getAttribute('start'))->toBe($start->copy()->utc()->addHours(2)->format('YmdHis O'))
+        ->and($programme->hasAttribute('stop'))->toBeFalse();
+});

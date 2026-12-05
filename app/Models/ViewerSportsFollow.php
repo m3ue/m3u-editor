@@ -27,6 +27,15 @@ class ViewerSportsFollow extends Model
         'followed_at' => 'datetime',
     ];
 
+    protected static function booted(): void
+    {
+        // Stamped in the app's timezone like created_at: the column's CURRENT_TIMESTAMP
+        // default is the database session's clock, read back offset by the difference
+        static::creating(function (self $follow): void {
+            $follow->followed_at ??= $follow->freshTimestamp();
+        });
+    }
+
     public function viewer(): BelongsTo
     {
         return $this->belongsTo(PlaylistViewer::class, 'playlist_viewer_id');

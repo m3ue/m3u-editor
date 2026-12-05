@@ -370,9 +370,8 @@ pub async fn write(prepared: Prepared, sender: mpsc::Sender<String>) -> laravel:
         let sender = sender.clone();
         let environment = environment.clone();
         let window = window.clone();
-        let timezone = timezone.clone();
         laravel::task::spawn_blocking(move || {
-            programmes(&epg, &window, &environment, logo_proxy, now, &timezone, |chunk| {
+            programmes(&epg, &window, &environment, logo_proxy, |chunk| {
                 sender
                     .blocking_send(chunk)
                     .map_err(|_| laravel::Error::msg("the EPG response closed"))
@@ -440,8 +439,6 @@ fn programmes(
     dates: &[String],
     environment: &Environment,
     logo_proxy: bool,
-    now: Timestamp,
-    timezone: &TimeZone,
     mut send: impl FnMut(String) -> laravel::Result<()>,
 ) -> laravel::Result<()> {
     let order = epg
@@ -460,7 +457,7 @@ fn programmes(
         for row in &rows {
             let artwork = artwork_xml(row, epg, environment, logo_proxy);
             for mapped in mappings {
-                buffer.push_str(&programme_xml(row, mapped, &artwork, now, timezone));
+                buffer.push_str(&programme_xml(row, mapped, &artwork));
             }
             if buffer.len() > 65_536 {
                 send(std::mem::take(&mut buffer))?;
@@ -474,24 +471,14 @@ fn programmes(
 }
 
 /// One cached programme for one mapped channel.
-fn programme_xml(
-    row: &StoredProgramme,
-    mapped: &Mapped,
-    artwork: &(String, String),
-    now: Timestamp,
-    timezone: &TimeZone,
-) -> String {
+fn programme_xml(row: &StoredProgramme, mapped: &Mapped, artwork: &(String, String)) -> String {
     let data = &row.data;
     let field = |key: &str| data.get(key).filter(|value| json::truthy(value)).map(json::to_string);
 
-    // The cache's times are UTC; a shifted programme with no stop gets now (shifted)
+    // The cache's times are UTC; a programme with no stop has none, shifted or not
     let utc = |ts: i64| format_time(ts + mapped.tvg_shift * 3600, &TimeZone::UTC);
     let start = utc(row.start_ts);
-    let stop = match row.stop_ts {
-        Some(stop) => Some(utc(stop)),
-        None if mapped.tvg_shift != 0 => Some(format_time(now.as_second() + mapped.tvg_shift * 3600, timezone)),
-        None => None,
-    };
+    let stop = row.stop_ts.map(utc);
 
     let mut xml = format!(
         "  <programme channel=\"{}\" start=\"{start}\"",

@@ -155,7 +155,7 @@ pub struct ViewerSportsFollow {
     pub league_id: String,
     pub team_id: String,
     pub name: String,
-    /// The database's `CURRENT_TIMESTAMP` when the follow was made.
+    /// When the follow was made (the app's wall clock, like the other timestamps).
     #[default]
     pub followed_at: Timestamp,
     pub created_at: Option<Timestamp>,

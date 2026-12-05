@@ -186,3 +186,18 @@ function oversizedPng(int $side = 4200): string
         .$chunk('IDAT', $data)
         .$chunk('IEND', '');
 }
+
+/**
+ * A get_epg_batch channel's listings without the "No information available"
+ * slots that fill the gaps around its programmes.
+ *
+ * @param  list<array<string, mixed>>  $listings
+ * @return list<array<string, mixed>>
+ */
+function epgBatchProgrammeListings(array $listings): array
+{
+    return array_values(array_filter(
+        $listings,
+        fn (array $listing): bool => ! str_starts_with((string) $listing['id'], 'dummy-'),
+    ));
+}

@@ -126,8 +126,10 @@ it('returns a top-level map keyed by stream_id with a nested epg_listings shape'
         $key => ['epg_listings' => [['id', 'epg_id', 'title', 'description', 'lang', 'start', 'end', 'channel_id', 'start_timestamp', 'stop_timestamp', 'now_playing', 'has_archive']]],
     ]);
 
-    expect($response->json("{$key}.epg_listings.0.title"))->toBe(base64_encode('Morning Show'))
-        ->and($response->json("{$key}.epg_listings.0.channel_id"))->toBe('channel.one');
+    $programme = epgBatchProgrammeListings($response->json("{$key}.epg_listings"))[0];
+
+    expect($programme['title'])->toBe(base64_encode('Morning Show'))
+        ->and($programme['channel_id'])->toBe('channel.one');
 });
 
 it('includes an empty epg_listings entry for a requested channel with no EPG mapping', function () {
@@ -166,8 +168,8 @@ it('resolves programmes independently from multiple EPG sources in one request',
         'stream_ids' => $ctxA['channel']->id.','.$ctxB['channel']->id,
     ]))->assertOk();
 
-    expect($response->json((string) $ctxA['channel']->id.'.epg_listings.0.title'))->toBe(base64_encode('Show A'))
-        ->and($response->json((string) $ctxB['channel']->id.'.epg_listings.0.title'))->toBe(base64_encode('Show B'));
+    expect(epgBatchProgrammeListings($response->json((string) $ctxA['channel']->id.'.epg_listings'))[0]['title'])->toBe(base64_encode('Show A'))
+        ->and(epgBatchProgrammeListings($response->json((string) $ctxB['channel']->id.'.epg_listings'))[0]['title'])->toBe(base64_encode('Show B'));
 });
 
 it('merges the requested day and the following day into one listing', function () {
@@ -286,7 +288,7 @@ it('round-trips unicode titles and descriptions through base64 unmodified', func
         'stream_ids' => (string) $ctx['channel']->id,
     ]))->assertOk();
 
-    $listing = $response->json((string) $ctx['channel']->id.'.epg_listings.0');
+    $listing = epgBatchProgrammeListings($response->json((string) $ctx['channel']->id.'.epg_listings'))[0];
 
     expect(base64_decode($listing['title']))->toBe('深夜劇場 — 東京')
         ->and(base64_decode($listing['description']))->toBe('Café münüde şöyle yazıyor: 你好');
@@ -677,4 +679,83 @@ it('serves the AED event on get_short_epg', function () {
             'start' => '2026-08-13 14:00:00',
             'epg_id' => 'aed-'.$profile->id,
         ]);
+});
+
+it('fills the gaps before, between and after programmes with hour-long slots', function (string $timezone) {
+    $previous = date_default_timezone_get();
+    date_default_timezone_set($timezone);
+
+    try {
+        $ctx = makeBatchChannel($this->user, $this->playlist, 'channel.gaps');
+        foreach ([['a', '10:00', '11:00'], ['b', '13:30', '14:00'], ['c', '14:00:30', '15:00']] as [$id, $start, $stop]) {
+            putProgramme($ctx['epg'], '2026-08-13', 'channel.gaps', [
+                'id' => $id, 'title' => "Show {$id}", 'desc' => '',
+                'start' => Carbon::parse("2026-08-13 {$start}", $timezone)->toIso8601String(),
+                'stop' => Carbon::parse("2026-08-13 {$stop}", $timezone)->toIso8601String(),
+                'lang' => 'en',
+            ]);
+        }
+
+        $listings = $this->getJson(batchUrl($this->username, $this->password, [
+            'stream_ids' => (string) $ctx['channel']->id,
+            'date' => '2026-08-13',
+        ]))->assertOk()->json((string) $ctx['channel']->id.'.epg_listings');
+
+        $titles = array_map(fn (array $listing): string => base64_decode($listing['title']), $listings);
+        $at = fn (string $time): string => (string) Carbon::parse($time, $timezone)->timestamp;
+
+        // Hour-long slots up to the first programme, between them and to the end of the
+        // next day; the half-minute gap before Show c is left alone
+        expect(array_search('Show a', $titles))->toBe(10)
+            ->and(array_search('Show b', $titles))->toBe(14)
+            ->and($titles[15])->toBe('Show c')
+            ->and($titles[11])->toBe($ctx['channel']->name)
+            ->and($listings[0]['start_timestamp'])->toBe($at('2026-08-13 00:00:00'))
+            ->and($listings[11]['start_timestamp'])->toBe($at('2026-08-13 11:00:00'))
+            ->and($listings[13]['stop_timestamp'])->toBe($at('2026-08-13 13:30:00'))
+            ->and($listings[16]['start_timestamp'])->toBe($at('2026-08-13 15:00:00'))
+            ->and($listings[array_key_last($listings)]['stop_timestamp'])->toBe($at('2026-08-14 23:59:59'));
+        foreach ($listings as $index => $listing) {
+            if ($index > 0 && $titles[$index] !== 'Show c') {
+                expect($listing['start_timestamp'])->toBe($listings[$index - 1]['stop_timestamp']);
+            }
+        }
+    } finally {
+        date_default_timezone_set($previous);
+    }
+})->with(['UTC', 'America/New_York']);
+
+it('gives a channel whose EPG mapping has no XMLTV id an empty listing', function () {
+    $ctx = makeBatchChannel($this->user, $this->playlist, 'channel.none');
+    EpgChannel::whereKey($ctx['channel']->epg_channel_id)->update(['channel_id' => null]);
+    $other = makeBatchChannel($this->user, $this->playlist, 'channel.other');
+
+    $response = $this->getJson(batchUrl($this->username, $this->password, [
+        'stream_ids' => $ctx['channel']->id.','.$other['channel']->id,
+    ]))->assertOk();
+
+    expect($response->json($ctx['channel']->id.'.epg_listings'))->toBe([])
+        ->and($response->json($other['channel']->id.'.epg_listings'))->not->toBeEmpty();
+});
+
+it('lists a programme with malformed episode numbers without its season and episode', function () {
+    $ctx = makeBatchChannel($this->user, $this->playlist, 'channel.junk');
+    putProgramme($ctx['epg'], '2026-08-13', 'channel.junk', [
+        'id' => 'junk-1', 'title' => 'Odd Numbers', 'desc' => '',
+        'start' => '2026-08-13T12:30:00+00:00',
+        'stop' => '2026-08-13T13:00:00+00:00',
+        'episode_nums' => ['not an entry'],
+        'category' => 'News',
+        'lang' => 'en',
+    ]);
+
+    $response = $this->getJson(batchUrl($this->username, $this->password, [
+        'stream_ids' => (string) $ctx['channel']->id,
+        'details' => 1,
+    ]))->assertOk();
+
+    $listing = epgBatchProgrammeListings($response->json($ctx['channel']->id.'.epg_listings'))[0];
+    expect(base64_decode($listing['title']))->toBe('Odd Numbers')
+        ->and($listing['category'])->toBe('News')
+        ->and($listing)->not->toHaveKeys(['season', 'episode']);
 });

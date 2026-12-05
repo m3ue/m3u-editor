@@ -357,11 +357,9 @@ impl ListingContext<'_> {
     }
 
     /// `epgProgrammeDetails()`: the guide preview's extra metadata, each only when present.
-    /// `false` where the editor throws (see [`episode_numbers_throw`]).
-    fn details(&self, programme: &Value, listing: &mut Map<String, Value>) -> bool {
-        if episode_numbers_throw(programme) {
-            return false;
-        }
+    /// Episode numbers the parser can't read (see [`episode_numbers_throw`]) give no season
+    /// or episode.
+    fn details(&self, programme: &Value, listing: &mut Map<String, Value>) {
         self.artwork(programme, listing);
         let images = artwork::values(programme.get("images"));
         let icon = artwork::wide(&images)
@@ -383,6 +381,26 @@ impl ListingContext<'_> {
             if !value.is_empty() {
                 listing.insert(key.into(), json!(value));
             }
+        }
+        self.episode(programme, listing);
+        for (source, key) in [
+            ("new", "is_new"),
+            ("premiere", "premiere"),
+            ("previously_shown", "previously_shown"),
+        ] {
+            if programme.get(source).is_some_and(php::truthy) {
+                listing.insert(key.into(), json!(1));
+            }
+        }
+        if let Some(year) = programme.get("production_year").filter(|year| php::truthy(year)) {
+            listing.insert("year".into(), json!(php::int(year)));
+        }
+    }
+
+    /// The season and episode `EpisodeNumberParser::fromProgramme()` reads, when it can.
+    fn episode(&self, programme: &Value, listing: &mut Map<String, Value>) {
+        if episode_numbers_throw(programme) {
+            return;
         }
         let numbers: Vec<(Option<String>, String)> = crate::playlist::output::items(programme.get("episode_nums"))
             .iter()
@@ -419,19 +437,6 @@ impl ListingContext<'_> {
         if let Some(episode) = episode {
             listing.insert("episode".into(), json!(episode));
         }
-        for (source, key) in [
-            ("new", "is_new"),
-            ("premiere", "premiere"),
-            ("previously_shown", "previously_shown"),
-        ] {
-            if programme.get(source).is_some_and(php::truthy) {
-                listing.insert(key.into(), json!(1));
-            }
-        }
-        if let Some(year) = programme.get("production_year").filter(|year| php::truthy(year)) {
-            listing.insert("year".into(), json!(php::int(year)));
-        }
-        true
     }
 }
 
@@ -959,7 +964,8 @@ pub async fn batch(context: &Context) -> laravel::Result<Reply> {
         let Some((epg_id, epg_channel_id)) = &channel.epg_channel else {
             continue;
         };
-        if aed.iter().any(|(id, _, _)| *id == channel.id) {
+        // A mapping with no XMLTV id has nothing to read (the channel gets no listings)
+        if channel.epg_channel_id_null || aed.iter().any(|(id, _, _)| *id == channel.id) {
             continue;
         }
         let index = match groups.iter().position(|group| group.epg_id == *epg_id) {
@@ -1050,11 +1056,6 @@ pub async fn batch(context: &Context) -> laravel::Result<Reply> {
             let Some(channel) = channel_by_id(*stream_id) else {
                 continue;
             };
-            // `epgBatchListings()` takes the EPG channel id as a string: a null one is a
-            // TypeError that fails the whole batch
-            if channel.epg_channel_id_null {
-                return Ok(server_error());
-            }
             let own = programmes
                 .iter()
                 .find(|(id, _)| id == epg_channel_id)
@@ -1117,13 +1118,75 @@ pub async fn batch(context: &Context) -> laravel::Result<Reply> {
     Ok(Reply::ok(super::info::php_list(result)))
 }
 
-/// `epgBatchListings()`: the programmes by start, or, with none, hour-long "No information
-/// available" slots across the two days. (Carbon 3's signed `diffInMinutes()` keeps the gap
-/// filling between and after programmes from ever running.)
+/// The programmes by start with the gaps of more than a minute before, between and after
+/// them filled with dummy slots (in the app timezone); none where a time doesn't parse.
+fn fill_gaps(
+    listing: &ListingContext<'_>,
+    mut programmes: Vec<Value>,
+    channel: &GuideChannel,
+    day_start: &ZonedDateTime,
+    window_end: &ZonedDateTime,
+) -> Option<Vec<Value>> {
+    let mut filled = Vec::new();
+    if programmes.is_empty() {
+        dummy_slots(&mut filled, channel, day_start, window_end)?;
+        return Some(filled);
+    }
+    programmes.sort_by_key(crate::epg::store::start_text);
+    let timezone = listing.clock.timezone;
+    let longer_than_a_minute = |from: &ZonedDateTime, to: &ZonedDateTime| {
+        to.timestamp().as_nanosecond() - from.timestamp().as_nanosecond() > 60_000_000_000
+    };
+    let mut last_end = day_start.clone();
+    for programme in programmes {
+        let start = listing
+            .clock
+            .parse(programme.get("start"))?
+            .with_time_zone(timezone.clone());
+        let stop = listing
+            .clock
+            .parse(programme.get("stop"))?
+            .with_time_zone(timezone.clone());
+        if start > last_end && longer_than_a_minute(&last_end, &start) {
+            dummy_slots(&mut filled, channel, &last_end, &start)?;
+        }
+        filled.push(programme);
+        if stop > last_end {
+            last_end = stop;
+        }
+    }
+    if *window_end > last_end && longer_than_a_minute(&last_end, window_end) {
+        dummy_slots(&mut filled, channel, &last_end, window_end)?;
+    }
+    Some(filled)
+}
+
+/// Hour-long "No information available" slots from `from` up to `to`.
+fn dummy_slots(out: &mut Vec<Value>, channel: &GuideChannel, from: &ZonedDateTime, to: &ZonedDateTime) -> Option<()> {
+    let title = channel.name.clone().unwrap_or_else(|| "Unknown Channel".into());
+    let mut current = from.clone();
+    while current < *to {
+        let next = add(&current, Span::new().hours(1))?;
+        let chunk_end = if next > *to { to.clone() } else { next };
+        out.push(json!({
+            "id": format!("dummy-{}", hash::md5(&format!("{}{}", channel.id, current.timestamp().as_second()))),
+            "title": title,
+            "desc": "No information available",
+            "start": wall(&current),
+            "stop": wall(&chunk_end),
+            "lang": "en",
+        }));
+        current = chunk_end;
+    }
+    Some(())
+}
+
+/// `epgBatchListings()`: the programmes by start, with hour-long "No information available"
+/// slots filling the two days wherever nothing airs for more than a minute.
 #[allow(clippy::too_many_arguments)]
 async fn batch_listings(
     listing: &ListingContext<'_>,
-    mut programmes: Vec<Value>,
+    programmes: Vec<Value>,
     channel: &GuideChannel,
     day_start: &ZonedDateTime,
     window_end: &ZonedDateTime,
@@ -1131,34 +1194,9 @@ async fn batch_listings(
     epg_channel_id: &str,
     include_details: bool,
 ) -> laravel::Result<Option<Vec<Value>>> {
-    if programmes.is_empty() {
-        let title = channel.name.clone().unwrap_or_else(|| "Unknown Channel".into());
-        let mut current = day_start.clone();
-        while current < *window_end {
-            let Some(next) = add(&current, Span::new().hours(1)) else {
-                return Ok(None);
-            };
-            let chunk_end = if next > *window_end { window_end.clone() } else { next };
-            programmes.push(json!({
-                "id": format!("dummy-{}", hash::md5(&format!("{}{}", channel.id, current.timestamp().as_second()))),
-                "title": title,
-                "desc": "No information available",
-                "start": wall(&current),
-                "stop": wall(&chunk_end),
-                "lang": "en",
-            }));
-            current = chunk_end;
-        }
-    } else {
-        programmes.sort_by_key(crate::epg::store::start_text);
-        for programme in &programmes {
-            if listing.clock.parse(programme.get("start")).is_none()
-                || listing.clock.parse(programme.get("stop")).is_none()
-            {
-                return Ok(None);
-            }
-        }
-    }
+    let Some(programmes) = fill_gaps(listing, programmes, channel, day_start, window_end) else {
+        return Ok(None);
+    };
 
     let is_now_playing = now_playing(listing.context, channel.id).await;
     let now = listing.clock.now();
@@ -1190,8 +1228,8 @@ async fn batch_listings(
         item.insert("stop_timestamp".into(), json!(end.timestamp().as_second().to_string()));
         item.insert("now_playing".into(), json!(i32::from(is_current && is_now_playing)));
         item.insert("has_archive".into(), json!(archived));
-        if include_details && !listing.details(programme, &mut item) {
-            return Ok(None);
+        if include_details {
+            listing.details(programme, &mut item);
         }
         listings.push(Value::Object(item));
     }

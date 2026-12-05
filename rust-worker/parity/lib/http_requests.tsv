@@ -554,6 +554,7 @@ xt-dvr-schedule-duplicate	/player_api.php?username=xtream&password=x%20pass&acti
 xt-dvr-schedule	/player_api.php?username=xtream&password=x%20pass&action=schedule_dvr&channel_id=6083&title=%20Late%20Show%20&start_time=2026-12-01T21:00:00Z&end_time=2026-12-01T22:00:00Z&start_early_seconds=120
 xt-dvr-schedule-now	/player_api.php?username=xtream&password=x%20pass&action=schedule_dvr&channel_id=6094&title=Right%20Now&start_time=2026-12-01T14:00:00Z&end_time=2026-12-01T15:00:00Z
 xt-dvr-schedule-local	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000009&action=schedule_dvr&channel_id=6071&title=Local&start_time=2026-12-01%2018:00:00&end_time=2026-12-01%2019:00
+xt-dvr-schedule-blank-padding	/player_api.php?username=xtream&password=x%20pass&action=schedule_dvr&channel_id=6083&title=Blank%20Padding&start_time=2026-12-01T23:00:00Z&end_time=2026-12-01T23:30:00Z&start_early_seconds=&end_late_seconds=
 xt-dvr-recordings-after-schedule	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000009&action=get_dvr_recordings&limit=60	@uuid
 xt-dvr-cancel-missing	/player_api.php?username=xtream&password=x%20pass&action=cancel_dvr_recording
 xt-dvr-cancel-not-uuid	/player_api.php?username=xtream&password=x%20pass&action=cancel_dvr_recording&recording_id=nope

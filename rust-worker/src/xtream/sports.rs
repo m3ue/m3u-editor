@@ -367,6 +367,7 @@ async fn store_follow(
                 league_id: league_id.to_owned(),
                 team_id: team_id.to_owned(),
                 name: name.to_owned(),
+                followed_at: now,
                 created_at: Some(now),
                 updated_at: Some(now),
             })

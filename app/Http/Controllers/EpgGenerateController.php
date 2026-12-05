@@ -366,10 +366,11 @@ class EpgGenerateController extends Controller
                                 $mappedChannelId = $mappedData['tvg_id'];
                                 $tvgShift = $mappedData['tvg_shift'];
 
-                                // Apply tvg_shift offset to programme times if set
+                                // Apply tvg_shift offset to programme times if set (a missing
+                                // time stays missing rather than parsing as now)
                                 if ($tvgShift !== 0) {
-                                    $start = Carbon::parse($programme['start'])->addHours($tvgShift)->format('YmdHis O');
-                                    $stop = Carbon::parse($programme['stop'])->addHours($tvgShift)->format('YmdHis O');
+                                    $start = $programme['start'] ? Carbon::parse($programme['start'])->addHours($tvgShift)->format('YmdHis O') : null;
+                                    $stop = $programme['stop'] ? Carbon::parse($programme['stop'])->addHours($tvgShift)->format('YmdHis O') : null;
                                 } else {
                                     $start = $this->formatXmltvDateTime($programme['start']);
                                     $stop = $this->formatXmltvDateTime($programme['stop']);

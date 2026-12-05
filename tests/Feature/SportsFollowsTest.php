@@ -172,3 +172,13 @@ it('drops a viewer\'s follows with the viewer', function () {
 
     expect(ViewerSportsFollow::count())->toBe(0);
 });
+
+it('stamps a new follow in the app timezone, like its created_at', function () {
+    sportsSettings(true);
+
+    ownerSports(['action' => 'toggle_sports_follow', 'viewer_id' => $this->viewer->ulid, 'team_key' => 'hockey/nhl:21', 'name' => 'Toronto Maple Leafs'])
+        ->assertOk();
+
+    $follow = ViewerSportsFollow::sole();
+    expect($follow->followed_at->equalTo($follow->created_at))->toBeTrue();
+});

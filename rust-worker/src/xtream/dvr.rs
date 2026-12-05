@@ -134,13 +134,13 @@ fn format_recording(row: &PgRow, context: &Context, full: bool) -> laravel::Resu
         "mp4".into()
     };
     let base_url = &context.base_url;
-    let (username, password) = (&context.login.username, &context.login.password);
-    let stream_url = is_completed.then(|| format!("{base_url}/dvr/{username}/{password}/{uuid}.{format}"));
-    let live_url = has_live_playlist.then(|| format!("{base_url}/dvr/{username}/{password}/{uuid}/live.m3u8"));
+    let url = |suffix: &str| super::dvr_fields::recording_url(context, &uuid, suffix);
+    let stream_url = is_completed.then(|| url(&format!(".{format}")));
+    let live_url = has_live_playlist.then(|| url("/live.m3u8"));
     let rule_comskip: Option<bool> = row.try_get("rule_comskip")?;
     let setting_comskip: Option<bool> = row.try_get("setting_comskip")?;
     let runs_comskip = rule_comskip.unwrap_or_else(|| setting_comskip.unwrap_or(false));
-    let edl_url = (is_completed && runs_comskip).then(|| format!("{base_url}/dvr/{username}/{password}/{uuid}/edl"));
+    let edl_url = (is_completed && runs_comskip).then(|| url("/edl"));
 
     let actual_start: Option<OffsetDateTime> = row.try_get("actual_start")?;
     let actual_end: Option<OffsetDateTime> = row.try_get("actual_end")?;
@@ -912,7 +912,8 @@ async fn schedule(context: &Context, playlist: &Playlist) -> laravel::Result<Rep
         ));
     }
     for field in ["start_early_seconds", "end_late_seconds"] {
-        if let Some(value) = context.input.get(field).filter(|value| !value.is_null()) {
+        // Blank means inherit, as in create_dvr_series_rule
+        if let Some(value) = given(context, field) {
             let valid = super::validation::is_integer(value) && (-86_400..=86_400).contains(&php::int(value));
             if !valid {
                 return Ok(schedule_rejection(
@@ -975,7 +976,8 @@ async fn schedule(context: &Context, playlist: &Playlist) -> laravel::Result<Rep
         ));
     }
     // `(int) $request->input($field, $default)`: a field given as null is 0
-    let padding = |field: &str, default: i16| match context.input.get(field) {
+    // `$request->filled()`: absent, null or blank inherits the setting's default
+    let padding = |field: &str, default: i16| match context.input.get(field).filter(|value| php::filled(value)) {
         None => i64::from(default),
         Some(value) => php::int(value),
     };
@@ -1353,8 +1355,8 @@ async fn search_epg_shows(context: &Context, playlist: &Playlist, setting_ids: &
         .push("::timestamp or \"end_time\" > ")
         .text(wall(now))
         .push("::timestamp) and LOWER(title) LIKE LOWER(")
-        .text(format!("%{query}%"))
-        .push(") limit 500");
+        .text(format!("%{}%", like_literal(&query)))
+        .push(") ESCAPE '\\' limit 500");
     let mut programmes = Vec::new();
     for row in sql.fetch_all().await? {
         let local = |column: &str| -> laravel::Result<Option<Timestamp>> {
@@ -1533,9 +1535,27 @@ async fn channel_lookup(playlist: &Playlist, programmes: &[Programme]) -> larave
     Ok(lookup)
 }
 
+/// `addcslashes($text, '%_\\')`: the text as a literal LIKE pattern.
+fn like_literal(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for character in text.chars() {
+        if matches!(character, '%' | '_' | '\\') {
+            escaped.push('\\');
+        }
+        escaped.push(character);
+    }
+    escaped
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn escapes_like_wildcards_as_addcslashes_does() {
+        assert_eq!(like_literal("100% a_b \\ c"), "100\\% a\\_b \\\\ c");
+        assert_eq!(like_literal("plain"), "plain");
+    }
 
     #[test]
     fn normalizes_series_titles_as_series_key_does() {

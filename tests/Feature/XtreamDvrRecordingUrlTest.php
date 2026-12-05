@@ -148,3 +148,21 @@ it('uses the url override for recording urls when one is set', function () {
 
     expect($item['stream_url'])->toBe("https://tv.example.com/dvr/dvr-user/dvr-pass/{$recording->uuid}.mp4");
 });
+
+it('encodes the credentials as path segments in recording urls', function () {
+    useXtreamDvrUrlOverride();
+    $this->auth->update(['username' => 'dvr user', 'password' => 'p#ss?w&rd']);
+    $completed = makeXtreamDvrUrlRecording($this, DvrRecordingStatus::Completed);
+    $live = makeXtreamDvrUrlRecording($this, DvrRecordingStatus::Recording);
+
+    $items = collect($this->postJson('http://192.168.1.50:36400/player_api.php?'.http_build_query([
+        'username' => 'dvr user',
+        'password' => 'p#ss?w&rd',
+        'action' => 'get_dvr_recordings',
+    ]))->assertOk()->json())->keyBy('id');
+
+    $base = 'http://192.168.1.50:36400/dvr/dvr%20user/p%23ss%3Fw%26rd';
+    expect($items[$completed->id]['stream_url'])->toBe("{$base}/{$completed->uuid}.mp4")
+        ->and($items[$completed->id]['edl_url'])->toBe("{$base}/{$completed->uuid}/edl")
+        ->and($items[$live->id]['live_url'])->toBe("{$base}/{$live->uuid}/live.m3u8");
+});

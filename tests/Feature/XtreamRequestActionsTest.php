@@ -430,6 +430,28 @@ it('creates pending movie and series requests from canonical arr metadata', func
     ]],
 ]);
 
+it('monitors the seasons selected in the query string, which arrive as strings', function () {
+    Http::fake([
+        '*' => Http::response([[
+            'tvdbId' => 81189,
+            'title' => 'Breaking Bad',
+            'titleSlug' => 'breaking-bad',
+            'images' => [],
+            'seasons' => [['seasonNumber' => 1], ['seasonNumber' => 2], ['seasonNumber' => 3]],
+        ]]),
+    ]);
+
+    $this->postJson(requestActionUrl('request_submit', [
+        'type' => 'series',
+        'integration_id' => $this->sonarr->id,
+        'external_id' => 81189,
+        'seasons' => ['1', '3'],
+    ]))->assertCreated();
+
+    expect(collect(MediaRequest::sole()->payload['seasons'])->pluck('monitored', 'seasonNumber')->all())
+        ->toBe([1 => true, 2 => false, 3 => true]);
+});
+
 it('submits directly to arr when the playlist auth auto approves requests', function () {
     $this->auth->update(['auto_approve_requests' => true]);
 

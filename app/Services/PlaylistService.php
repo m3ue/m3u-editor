@@ -104,10 +104,11 @@ class PlaylistService
             return rtrim($proxyUrlOverride, '/').($path ? '/'.ltrim($path, '/') : '');
         }
 
-        // Manually construct base URL to ensure port is included (if not using HTTPS)
+        // Manually construct base URL to ensure port is included (if not using HTTPS, and
+        // not HTTP's default port 80)
         $url = rtrim(config('app.url'), '/');
         $port = config('app.port');
-        if (! Str::contains($url, 'https') && $port && ! Str::contains($url, ':'.$port)) {
+        if (! Str::contains($url, 'https') && $port && (string) $port !== '80' && ! Str::contains($url, ':'.$port)) {
             $url .= ':'.$port;
         }
 

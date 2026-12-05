@@ -36,6 +36,7 @@ use App\Models\User;
 use App\Services\DvrSchedulerService;
 use App\Services\M3uProxyService;
 use App\Support\SeriesKey;
+use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
 
@@ -2174,4 +2175,23 @@ it('does not resume a recording that only just started', function () {
     $this->service->tick();
 
     Queue::assertNotPushed(StartDvrRecording::class);
+});
+
+it('finds a sports airing already had within the dedup window whatever the app timezone', function () {
+    config(['app.timezone' => 'America/Los_Angeles']);
+    $rule = DvrRecordingRule::factory()->series()->for($this->setting, 'dvrSetting')->for($this->user)->create();
+    $seriesKey = "setting:{$this->setting->id}|title:my show";
+    $record = fn (string $utc) => DvrRecording::factory()
+        ->completed()
+        ->for($this->setting, 'dvrSetting')
+        ->for($this->user)
+        ->for($rule, 'recordingRule')
+        ->create(['series_key' => $seriesKey, 'scheduled_start' => Carbon::parse($utc, 'UTC')]);
+    $airing = Carbon::parse('2026-08-13 21:00:00', 'UTC')->setTimezone('America/Los_Angeles');
+
+    $record('2026-08-13 21:30:00');
+    expect($rule->alreadyHaveEpisodeOnDate($seriesKey, $airing, 1))->toBeFalse();
+
+    $record('2026-08-13 20:00:00');
+    expect($rule->alreadyHaveEpisodeOnDate($seriesKey, $airing, 1))->toBeTrue();
 });

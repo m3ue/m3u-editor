@@ -531,18 +531,16 @@ pub async fn submit(context: &Context) -> laravel::Result<Reply> {
         let item_seasons = items(field("seasons").as_ref());
         let number = |season: &Value| php::int(&season.get("seasonNumber").cloned().unwrap_or(Value::Null));
         let available: Vec<String> = item_seasons.iter().map(|season| number(season).to_string()).collect();
-        // `array_diff()` compares as strings
-        if selected
-            .iter()
-            .any(|season| !available.contains(&php::to_string(season)))
-        {
+        // The selections as integers (query-string ones arrive as strings); `array_diff()`
+        // compares as strings
+        let selected: Vec<i64> = selected.iter().map(php::int).collect();
+        if selected.iter().any(|season| !available.contains(&season.to_string())) {
             return Ok(submit_error(
                 "invalid_seasons",
                 "One or more selected seasons are unavailable.",
             ));
         }
-        // `in_array(..., true)`: only selections sent as integers match
-        let monitored = |number: i64| selected.iter().any(|season| season.as_i64() == Some(number));
+        let monitored = |number: i64| selected.contains(&number);
         payload.insert(
             "seasons".into(),
             Value::Array(
