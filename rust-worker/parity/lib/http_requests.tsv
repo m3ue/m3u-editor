@@ -755,3 +755,36 @@ aio-proxy-streams-broken	/xtream/x%20pass/aiostreams/2/stream/movie/tt9999999.js
 aio-proxy-other-integration	/xtream/x%20pass/aiostreams/3/meta/movie/tt1000002.json
 aio-proxy-bad-login	/xtream/nope/aiostreams/2/meta/movie/tt1000002.json
 aio-proxy-not-numeric	/xtream/x%20pass/aiostreams/two/meta/movie/tt1000002.json	@editor
+# The TV app's API (owner and guest of playlist 27, stops through the auths playlist): notifications and the
+# device registry, read receipts, Reverb auth, push tokens, stopping a stream, log uploads
+tv-notifications-owner	/api/tv/Parity/00000000-0000-4000-9000-000000000027/notifications?device_id=tv-1&device_name=Shield&platform=android&app_version=1.4.0
+tv-notifications-owner-again	/api/tv/Parity/00000000-0000-4000-9000-000000000027/notifications?device_id=tv-1&device_name=Shield&platform=android&app_version=1.4.0
+tv-notifications-guest	/api/tv/tvguest/tv%20pass/notifications?device_id=tv-2&platform=ios
+tv-notifications-guest-channels	/api/tv/tvguest/tv%20pass/notifications?channels[]=dvr
+tv-notifications-revoked	/api/tv/Parity/00000000-0000-4000-9000-000000000027/notifications?device_id=revoked-tv
+tv-notifications-bad-login	/api/tv/Parity/00000000-0000-4000-9000-000000000027-x/notifications	@editor
+tv-read-owner	POST /api/tv/Parity/00000000-0000-4000-9000-000000000027/notifications/00000000-0000-4000-9500-000000000001/read
+tv-read-guest-broadcast	POST /api/tv/tvguest/tv%20pass/notifications/00000000-0000-4000-9500-000000000004/read
+tv-read-guest-broadcast-again	POST /api/tv/tvguest/tv%20pass/notifications/00000000-0000-4000-9500-000000000004/read
+tv-read-guest-own	POST /api/tv/tvguest/tv%20pass/notifications/00000000-0000-4000-9500-000000000005/read
+tv-read-admin-only-as-guest	POST /api/tv/tvguest/tv%20pass/notifications/00000000-0000-4000-9500-000000000002/read	@editor
+tv-read-not-uuid	POST /api/tv/tvguest/tv%20pass/notifications/nope/read	@editor
+tv-notifications-guest-after	/api/tv/tvguest/tv%20pass/notifications
+tv-broadcast-auth	POST /api/tv/tvguest/tv%20pass/broadcasting/auth	Content-Type: application/json	@body {"socket_id":"1234.5678","channel_name":"private-tv.playlist.00000000-0000-4000-9000-000000000027.12"}
+tv-push-subscribe	POST /api/tv/tvguest/tv%20pass/push/subscribe	Content-Type: application/json	@body {"token":"tok-1","platform":"android","device_id":"tv-2","device_name":"Phone"}
+tv-push-subscribe-again	POST /api/tv/Parity/00000000-0000-4000-9000-000000000027/push/subscribe	Content-Type: application/json	@body {"token":"tok-1","platform":"ios"}
+tv-push-subscribe-invalid	POST /api/tv/Parity/00000000-0000-4000-9000-000000000027/push/subscribe	Content-Type: application/json	@body {"token":"tok-2","platform":"web"}	@editor
+tv-push-unsubscribe	DELETE /api/tv/Parity/00000000-0000-4000-9000-000000000027/push/unsubscribe	Content-Type: application/json	@body {"token":"tok-1"}
+tv-stop-stream	POST /api/tv/Parity/00000000-0000-4000-9000-000000000009/player-stream/stop	Content-Type: application/json	@body {"type":"live","stream_id":995011,"client_id":"tv-client"}
+tv-stop-stream-foreign	POST /api/tv/Parity/00000000-0000-4000-9000-000000000009/player-stream/stop	Content-Type: application/json	@body {"type":"vod","stream_id":1,"client_id":"tv-client"}
+tv-stop-stream-series	POST /api/tv/Parity/00000000-0000-4000-9000-000000000009/player-stream/stop	Content-Type: application/json	@body {"type":"series","episode_id":996002,"client_id":"tv-client"}
+tv-stop-stream-invalid	POST /api/tv/Parity/00000000-0000-4000-9000-000000000009/player-stream/stop	Content-Type: application/json	@body {"type":"live","client_id":"bad id"}	@editor
+tv-stop-log	/m3u-proxy-api/_log	@provider
+tv-logs	POST /api/tv/Parity/00000000-0000-4000-9000-000000000027/logs?device_id=tv-1	Content-Type: application/json	@body {"log":"line one\nline two"}
+tv-logs-unknown-device	POST /api/tv/Parity/00000000-0000-4000-9000-000000000027/logs?device_id=nobody-yet	Content-Type: application/json	@body {"log":"x"}
+tv-logs-revoked	POST /api/tv/Parity/00000000-0000-4000-9000-000000000027/logs?device_id=revoked-tv	Content-Type: application/json	@body {"log":"x"}	@editor
+tv-rows	SQL select device_id, notifiable_type, notifiable_id, playlist_auth_id, device_name, platform, app_version, last_ip, last_seen_at, created_at from tv_devices order by device_id
+tv-push-rows	SQL select notifiable_type, notifiable_id, token, platform, playlist_auth_id, device_id, device_name, last_seen_at from push_device_tokens order by id
+tv-read-rows	SQL select tv_notification_id, playlist_auth_id, read_at from tv_notification_reads order by id
+tv-notification-rows	SQL select id, read_at, updated_at from tv_notifications where id::text like '00000000-%' order by id
+tv-log-rows	SQL select d.device_id, l.app_version, l.size_bytes, l.content from tv_device_logs l join tv_devices d on d.id = l.tv_device_id order by l.id

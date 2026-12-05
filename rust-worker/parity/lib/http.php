@@ -1021,4 +1021,28 @@ $recording(24, ['playlist_auth_id' => $xtreamAuth, 'channel_id' => 6071, 'status
 $recording(23, ['playlist_auth_id' => $xtreamAuth, 'channel_id' => 6059, 'status' => 'recording', 'title' => 'Gone Broadcast', 'scheduled_start' => $at(-1),
     'scheduled_end' => $at(1), 'actual_start' => $at(-1), 'proxy_network_id' => 'gone-23']);
 
+// The TV app's API, on a playlist nothing else touches: its owner's notification, an
+// admin-only one, one read already, a broadcast one, its guest's own, and a revoked device
+$tvPlaylist = $copy('00000000-0000-4000-9000-000000000027', ['default_auth_mode' => 'uuid'], 500);
+$tvGuest = $auth('tv guest', 'tvguest', 'tv pass', null);
+$assign($tvGuest, 'playlist', $tvPlaylist->id);
+DB::table('playlist_auths')->where('id', $tvGuest)->update(['dvr_enabled' => true]);
+foreach ([
+    [1, null, false, null, 'dvr', 'Owner Notice', -60],
+    [2, null, true, null, 'system', 'Admin Notice', -50],
+    [3, null, false, '2026-12-01 06:00:00', 'dvr', 'Read Notice', -40],
+    [4, $tvGuest, false, null, 'requests', 'Guest Notice', -30],
+    [5, $tvGuest, false, null, 'dvr', 'Second Guest Notice', -20],
+] as [$n, $authId, $adminOnly, $readAt, $channel, $title, $minutes]) {
+    DB::table('tv_notifications')->insert([
+        'id' => sprintf('00000000-0000-4000-9500-%012d', $n), 'notifiable_type' => 'playlist', 'notifiable_id' => $tvPlaylist->id,
+        'channel' => $channel, 'admin_only' => $adminOnly, 'status' => 'info', 'title' => $title, 'body' => "{$title} body",
+        'read_at' => $readAt, 'playlist_auth_id' => $authId, 'metadata' => json_encode(['n' => $n]),
+        'created_at' => date('Y-m-d H:i:s', strtotime("2026-12-01 07:00:00 {$minutes} minutes")), 'updated_at' => $now,
+    ]);
+}
+DB::table('tv_notifications')->where('id', '00000000-0000-4000-9500-000000000004')->update(['playlist_auth_id' => null]);
+DB::table('tv_devices')->insert(['device_id' => 'revoked-tv', 'notifiable_type' => 'playlist', 'notifiable_id' => $tvPlaylist->id,
+    'revoked_at' => '2026-11-01 00:00:00', 'created_at' => $now, 'updated_at' => $now]);
+
 echo "http fixtures ready\n";

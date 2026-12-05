@@ -74,6 +74,10 @@ pub struct Editor {
     #[env("M3U_PROXY_CALLBACK_DVR_PER_MINUTE")]
     pub m3u_proxy_callback_dvr_per_minute: Option<String>,
 
+    /// `env('REVERB_APP_SECRET')`: the secret Reverb channel authorizations are signed with.
+    #[env("REVERB_APP_SECRET")]
+    pub reverb_app_secret: Option<String>,
+
     /// `env('APP_NAME', 'm3u editor')`.
     #[env("APP_NAME")]
     pub app_name: Option<String>,

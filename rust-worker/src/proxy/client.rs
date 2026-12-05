@@ -207,6 +207,41 @@ async fn invalidate_count(field: &str, value: &str) {
     crate::support::php_cache::forget_many(&[format!("m3u_proxy_active_count:{field}:{value}")]).await;
 }
 
+/// `stopStreamsByMetadata()` (as `stopStreamSafely()` calls it): the matching streams stopped
+/// (`force` false keeps any with other clients, after dropping `client_id`'s).
+pub async fn stop_by_metadata(field: &str, value: &str, force: bool, client_id: Option<&str>) {
+    let mut query = vec![
+        ("field", field.to_owned()),
+        ("value", value.to_owned()),
+        ("force", if force { "true" } else { "false" }.to_owned()),
+    ];
+    if let Some(client_id) = client_id {
+        query.push(("client_id", client_id.to_owned()));
+    }
+    let query = query
+        .iter()
+        .map(|(name, value)| {
+            format!(
+                "{}={}",
+                crate::support::url::urlencode(name),
+                crate::support::url::urlencode(value)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("&");
+    let Some(url) = endpoint(&format!("/streams/by-metadata?{query}")) else {
+        return;
+    };
+    match request(client::delete(url), 5).await {
+        Ok(response) if response.successful() => invalidate_count(field, value).await,
+        Ok(response) => tracing::warn!(
+            "Failed to stop streams by metadata: HTTP {}",
+            response.status().as_u16()
+        ),
+        Err(_) => tracing::warn!(metadata_field = field, "Failed to stop streams by metadata"),
+    }
+}
+
 /// `stopOldestStreamByMetadata()` (and `stopOldestPlaylistStream()`, its `playlist_uuid`
 /// form): how many streams the proxy stopped.
 pub async fn stop_oldest_by_metadata(field: &str, value: &str, exclude_channel_id: Option<i64>) -> i64 {

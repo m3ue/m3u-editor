@@ -20,6 +20,7 @@ mod query;
 mod response;
 mod signature;
 mod stream;
+mod tv_api;
 mod xtream;
 
 pub(crate) use base_url::{root_url, scheme_and_host};
@@ -44,6 +45,7 @@ pub fn routes(router: &mut Router) {
     proxy_callback::routes(router);
     xtream::routes(router);
     stream::routes(router);
+    tv_api::routes(router);
 }
 
 /// The editor's global middleware. Its `bootstrap/app.php` replaces Laravel's default global

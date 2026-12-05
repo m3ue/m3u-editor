@@ -11,6 +11,11 @@ pub(crate) struct SymfonyCacheControl;
 impl Middleware for SymfonyCacheControl {
     async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
         let mut response = next.run(request).await;
+        // `Response::prepare()`: an empty (204 or 304) response has no body headers
+        if matches!(response.status(), StatusCode::NO_CONTENT | StatusCode::NOT_MODIFIED) {
+            response.headers_mut().remove(header::CONTENT_TYPE);
+            response.headers_mut().remove(header::CONTENT_LENGTH);
+        }
         // `RedirectResponse` drops the header from a 301 that didn't set its own
         if response.status() == StatusCode::MOVED_PERMANENTLY && !response.headers().contains_key(header::CACHE_CONTROL)
         {

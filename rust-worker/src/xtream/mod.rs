@@ -21,7 +21,7 @@ mod series_info;
 mod sports;
 mod stream_stats;
 pub(crate) mod streams;
-mod validation;
+pub(crate) mod validation;
 mod viewers;
 
 use laravel::time::Timestamp;
