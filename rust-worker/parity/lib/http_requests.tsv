@@ -469,3 +469,25 @@ xt-sports-follow-unknown-league	/player_api.php?username=Parity&password=0000000
 xt-sports-sync	POST /player_api.php	Content-Type: application/json	@body {"username":"Parity","password":"00000000-0000-4000-9000-000000000001","action":"sync_sports_follows","follows":[{"team_key":"soccer/eng.1:359","name":"Arsenal"},{"team_key":"soccer/eng.1:359","name":"Gunners"},{"team_key":"bad","name":"x"},{"team_key":"football/nfl:24","name":""},"junk",{"team_key":"football/nfl:24","name":"Chargers"}]}	@followed
 xt-sports-sync-invalid	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=sync_sports_follows&follows=nope
 xt-sports-guest-follows	/player_api.php?username=xtream&password=x%20pass&action=get_sports_follows	@ulid
+xt-aio-catalog	/player_api.php?username=xtream&password=x%20pass&action=get_aiostreams_catalog&integration_id=2&type=movie&catalog_id=top
+xt-aio-catalog-extra	/player_api.php?username=xtream&password=x%20pass&action=get_aiostreams_catalog&integration_id=2&type=series&catalog_id=top&skip=20&search=caf%C3%A9%20%26%20co&genre=Sci-Fi
+xt-aio-catalog-skip-zero	/player_api.php?username=xtream&password=x%20pass&action=get_aiostreams_catalog&integration_id=2&type=movie&catalog_id=top&skip=0&search=&genre=
+xt-aio-catalog-broken	/player_api.php?username=xtream&password=x%20pass&action=get_aiostreams_catalog&integration_id=2&type=movie&catalog_id=broken
+xt-aio-catalog-invalid	/player_api.php?username=xtream&password=x%20pass&action=get_aiostreams_catalog&integration_id=x&type=mo%20vie&skip=-1&search[]=a&id=a/b
+xt-aio-catalog-missing	/player_api.php?username=xtream&password=x%20pass&action=get_aiostreams_catalog
+xt-aio-meta-missing	/player_api.php?username=xtream&password=x%20pass&action=get_aiostreams_meta&integration_id=2&type=movie&catalog_id=a/b
+xt-aio-wrong-integration	/player_api.php?username=xtream&password=x%20pass&action=get_aiostreams_meta&integration_id=3&type=movie&id=tt1000002
+xt-aio-other-playlist	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=get_aiostreams_meta&integration_id=2&type=movie&id=tt1000002
+xt-aio-meta	/player_api.php?username=xtream&password=x%20pass&action=get_aiostreams_meta&integration_id=2&type=movie&id=tt1000002
+xt-aio-meta-series	/player_api.php?username=xtream&password=x%20pass&action=get_aiostreams_meta&integration_id=2&type=series&id=tt1000001
+xt-aio-meta-cinemeta	/player_api.php?username=xtream&password=x%20pass&action=get_aiostreams_meta&integration_id=2&type=movie&id=tt2000002
+xt-aio-meta-envelope	/player_api.php?username=xtream&password=x%20pass&action=get_aiostreams_meta&integration_id=2&type=movie&id=tt3000003
+xt-aio-meta-kitsu	/player_api.php?username=xtream&password=x%20pass&action=get_aiostreams_meta&integration_id=2&type=series&id=kitsu:42
+xt-aio-meta-tmdb	/player_api.php?username=xtream&password=x%20pass&action=get_aiostreams_meta&integration_id=2&type=movie&id=tmdb:603
+xt-aio-meta-unknown	/player_api.php?username=xtream&password=x%20pass&action=get_aiostreams_meta&integration_id=2&type=movie&id=imdb123
+xt-aio-meta-proxied	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000002&action=get_aiostreams_meta&integration_id=2&type=series&id=tt1000001
+xt-aio-meta-proxied-kitsu	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000002&action=get_aiostreams_meta&integration_id=2&type=movie&id=kitsu:7
+xt-aio-streams	/player_api.php?username=xtream&password=x%20pass&action=get_aiostreams_streams&integration_id=2&type=movie&id=tt1000002	@aio
+xt-aio-streams-series	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000002&action=get_aiostreams_streams&integration_id=2&type=series&id=tt1000001:1:2	@aio
+xt-aio-streams-tmdb	/player_api.php?username=xtream&password=x%20pass&action=get_aiostreams_streams&integration_id=2&type=series&id=tmdb:1399:1:1	@aio
+xt-aio-streams-broken	/player_api.php?username=xtream&password=x%20pass&action=get_aiostreams_streams&integration_id=2&type=movie&id=tt9999999

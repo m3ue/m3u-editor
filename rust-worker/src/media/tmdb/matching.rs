@@ -542,6 +542,14 @@ impl Tmdb {
     /// one when both kinds match and it is at least as popular. (TMDB ids, which `/find`
     /// doesn't take, are the editor's own detail lookups.)
     pub async fn find_tmdb_id(&self, id: &str, source: &str) -> Option<Value> {
+        self.find_by_external_id(id, source)
+            .await
+            .map(|found| found.get("tmdb_id").cloned().unwrap_or(Value::Null))
+    }
+
+    /// `findByExternalId($id, 'imdb_id'|'tvdb_id')`: TMDB's `/find` result, normalized
+    /// (`normalizeFindResult()`).
+    pub async fn find_by_external_id(&self, id: &str, source: &str) -> Option<Value> {
         let id = strings::trim(id);
         let source = strings::trim(source);
         if id.is_empty() || !matches!(source, "imdb_id" | "tvdb_id") {
@@ -564,20 +572,95 @@ impl Tmdb {
                 .cloned()
         };
         let (tv, movie) = (first("tv_results"), first("movie_results"));
-        let chosen = match (tv, movie) {
+        let (chosen, media_type) = match (tv, movie) {
             (None, None) => return None,
-            (Some(tv), None) => tv,
-            (None, Some(movie)) => movie,
+            (Some(tv), None) => (tv, "tv"),
+            (None, Some(movie)) => (movie, "movie"),
             (Some(tv), Some(movie)) => {
                 let popularity = |result: &Value| get(result, "popularity").map_or(0.0, json::float);
                 if popularity(&tv) >= popularity(&movie) {
-                    tv
+                    (tv, "tv")
                 } else {
-                    movie
+                    (movie, "movie")
                 }
             }
         };
-        Some(get(&chosen, "id").cloned().unwrap_or(Value::Null))
+        let field = |key: &str| get(&chosen, key).cloned().unwrap_or(Value::Null);
+        let path = |key: &str, size: &str| {
+            get(&chosen, key)
+                .filter(|path| !empty(Some(path)))
+                .map_or(Value::Null, |path| {
+                    json!(format!("https://image.tmdb.org/t/p/{size}{}", json::to_string(path)))
+                })
+        };
+        Some(json!({
+            "tmdb_id": field("id"),
+            "name": field("name"),
+            "title": field("title"),
+            "original_name": field("original_name"),
+            "original_title": field("original_title"),
+            "first_air_date": field("first_air_date"),
+            "release_date": field("release_date"),
+            "overview": field("overview"),
+            "poster_url": path("poster_path", "w500"),
+            "backdrop_url": path("backdrop_path", "original"),
+            "popularity": field("popularity"),
+            "_media_type": media_type,
+            "_confidence": field("_confidence"),
+        }))
+    }
+
+    /// `getAllSeasons($id, $withEpisodesFor)`: the series' seasons, with the episodes of up to
+    /// 20 of them appended. Empty when TMDB doesn't have the series or the request fails.
+    pub async fn all_seasons(&self, id: i64, with_episodes_for: &[i64]) -> Vec<Value> {
+        let mut append: Vec<i64> = Vec::new();
+        for number in with_episodes_for {
+            if !append.contains(number) {
+                append.push(*number);
+            }
+        }
+        append.truncate(20);
+        let append = append
+            .iter()
+            .map(|number| format!("season/{number}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        let mut query = vec![self.key(), ("language", self.config.language.clone())];
+        query.retain(|(_, value)| !value.is_empty());
+        if !append.is_empty() {
+            query.push(("append_to_response", append));
+        }
+        let Some(reply) = self.request(&format!("/tv/{id}"), &query).await else {
+            return Vec::new();
+        };
+        if reply.status == 404 && get(&reply.json, "status_code").is_some_and(|code| code.as_i64() == Some(34)) {
+            return Vec::new();
+        }
+        if !reply.successful() {
+            tracing::warn!(
+                tmdb_id = id,
+                status = reply.status,
+                "TMDB: Failed to get TV series for seasons"
+            );
+            return Vec::new();
+        }
+        let Some(seasons) = get(&reply.json, "seasons").filter(|seasons| seasons.is_array() || seasons.is_object())
+        else {
+            return Vec::new();
+        };
+        items(Some(seasons))
+            .into_iter()
+            .map(|mut season| {
+                let number = get(&season, "season_number").map(json::to_string).unwrap_or_default();
+                if let Some(episodes) = get(&reply.json, &format!("season/{number}"))
+                    .and_then(|appended| get(appended, "episodes"))
+                    .filter(|episodes| episodes.is_array() || episodes.is_object())
+                {
+                    season["episodes"] = episodes.clone();
+                }
+                season
+            })
+            .collect()
     }
 
     /// `getMovieDetails()`

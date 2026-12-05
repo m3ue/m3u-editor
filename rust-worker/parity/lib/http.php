@@ -565,12 +565,17 @@ foreach ([['grabbing', '2026-11-22 09:00:00', 10], ['completed', '2026-11-23 08:
 }
 DB::table('media_server_integrations')->insert(['name' => 'Parity Emby', 'type' => 'emby', 'user_id' => $userId, 'enabled' => true, 'created_at' => $now, 'updated_at' => $now]);
 $aioId = DB::table('media_server_integrations')->insertGetId([
-    'name' => 'Parity AIO', 'type' => 'aiostreams', 'user_id' => $userId, 'enabled' => true, 'manifest_url' => 'http://aio.test/manifest.json',
+    'name' => 'Parity AIO', 'type' => 'aiostreams', 'user_id' => $userId, 'enabled' => true, 'manifest_url' => "{$provider}/aio/Manifest.JSON", 'aiostreams_meta_id_prefixes' => json_encode(['tt', 5, '']),
     'aiostreams_logo' => 'http://aio.test/logo.png', 'aiostreams_enable_all_catalogs' => false,
     'aiostreams_catalogs' => json_encode([['id' => 'top', 'type' => 'movie', 'name' => 'Top / Movies'], ['id' => 'top', 'type' => 'series', 'name' => 'Top Series'], ['id' => 'new', 'type' => 'movie', 'name' => 'New']]),
     'aiostreams_selected_catalog_ids' => json_encode(['top_series', 'new_movie']), 'created_at' => $now, 'updated_at' => $now,
 ]);
 DB::table('playlists')->where('id', $withAuths->id)->update(['aiostreams_integration_id' => $aioId]);
+// The same integration on the logo-proxied playlist 02 (its meta images go through the proxy),
+// and a disabled one the login can't reach
+DB::table('playlists')->where('id', $numbers->id)->update(['aiostreams_integration_id' => $aioId]);
+DB::table('media_server_integrations')->insert(['name' => 'Parity AIO off', 'type' => 'aiostreams', 'user_id' => $userId, 'enabled' => false,
+    'manifest_url' => "{$provider}/aio/manifest.json", 'created_at' => $now, 'updated_at' => $now]);
 $pushing = DB::table('watch_history_integrations')->insertGetId(['user_id' => $userId, 'name' => 'Trakt', 'provider' => 'trakt', 'enabled' => true,
     'push_progress' => true, 'account_name' => 'parity-trakt', 'access_token' => 'token', 'created_at' => $now, 'updated_at' => $now]);
 $idle = DB::table('watch_history_integrations')->insertGetId(['user_id' => $userId, 'name' => 'SIMKL', 'provider' => 'simkl', 'enabled' => true,

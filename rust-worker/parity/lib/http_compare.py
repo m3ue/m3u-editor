@@ -2,7 +2,8 @@
 
 A request marked `@ulid` compares with ULIDs masked (viewers the request made have random
 ones on each server), and one marked `@followed` with follow times masked (the database's
-clock). A request marked `@editor` in the requests file is one the worker hands back to the editor
+clock), and one marked `@aio` with AIOStreams playback tokens masked (random on each server). A
+request marked `@editor` in the requests file is one the worker hands back to the editor
 (an X-Accel-Redirect to nginx's internal /@php location, which runs PHP for it): it passes
 when the worker's response does exactly that. Unmarked requests must never be handed back.
 
@@ -18,6 +19,8 @@ import sys
 ULID = re.compile(rb"\b[0-9A-HJKMNP-TV-Z]{26}\b")
 # When a follow was made: the database's clock, so `@followed` requests compare without it
 FOLLOWED = re.compile(rb'"followed_at":"[^"]*"')
+# An AIOStreams playback token (`Str::random(40)`), so `@aio` requests compare without them
+AIO_TOKEN = re.compile(rb"aio-(\d+)-[A-Za-z0-9]{40}\.")
 
 
 def main() -> int:
@@ -25,6 +28,7 @@ def main() -> int:
     handed_back = set()
     masked = set()
     followed = set()
+    tokens = set()
     for line in open(requests, encoding="utf-8"):
         fields = line.rstrip("\n").split("\t")
         if not line.startswith("#") and "@editor" in fields[2:]:
@@ -33,6 +37,8 @@ def main() -> int:
             masked.add(f"{fields[0]}.txt")
         if not line.startswith("#") and "@followed" in fields[2:]:
             followed.add(f"{fields[0]}.txt")
+        if not line.startswith("#") and "@aio" in fields[2:]:
+            tokens.add(f"{fields[0]}.txt")
     names = sorted(name for name in os.listdir(php) if name.endswith(".txt"))
     failed = 0
     editor = 0
@@ -51,6 +57,8 @@ def main() -> int:
             left, right = ULID.sub(b"<ulid>", left), ULID.sub(b"<ulid>", right)
         if name in followed:
             left, right = FOLLOWED.sub(b'"followed_at":"<now>"', left), FOLLOWED.sub(b'"followed_at":"<now>"', right)
+        if name in tokens:
+            left, right = AIO_TOKEN.sub(rb"aio-\1-<token>.", left), AIO_TOKEN.sub(rb"aio-\1-<token>.", right)
         if left == right:
             continue
         failed += 1

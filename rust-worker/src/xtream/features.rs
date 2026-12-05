@@ -42,6 +42,23 @@ pub struct Integration {
     pub aiostreams_logo: Option<String>,
     pub aiostreams_enable_all_catalogs: Option<bool>,
     pub aiostreams_selected_catalog_ids: Option<Value>,
+    pub aiostreams_tmdb_enrich: Option<bool>,
+    /// The id prefixes the manifest's `meta` resource serves (`null` before a sync).
+    pub aiostreams_meta_id_prefixes: Option<Value>,
+}
+
+impl Integration {
+    /// `manifest_base_url`: the manifest URL without `/manifest.json` and trailing slashes.
+    pub fn manifest_base_url(&self) -> Option<String> {
+        let url = self.manifest_url.as_deref().filter(|url| !url.is_empty())?;
+        let lower = url.to_ascii_lowercase();
+        let base = if lower.ends_with("/manifest.json") {
+            &url[..url.len() - "/manifest.json".len()]
+        } else {
+            url
+        };
+        Some(base.trim_end_matches('/').to_owned())
+    }
 }
 
 #[model(table = "stream_profiles")]

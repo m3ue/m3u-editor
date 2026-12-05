@@ -54,6 +54,19 @@ pub struct Editor {
     #[env("DEFAULT_EPG_CATCHUP_DAYS")]
     pub default_epg_catchup_days: Option<String>,
 
+    /// `env('STREMIO_CINEMETA_URL', 'https://v3-cinemeta.strem.io')`: the public meta addon
+    /// for IMDb ids.
+    #[env("STREMIO_CINEMETA_URL")]
+    pub stremio_cinemeta_url: Option<String>,
+
+    /// `env('STREMIO_KITSU_URL', 'https://anime-kitsu.strem.fun')`: for `kitsu:` ids.
+    #[env("STREMIO_KITSU_URL")]
+    pub stremio_kitsu_url: Option<String>,
+
+    /// `env('STREMIO_TMDB_ADDON_URL', '')`: for `tmdb:` ids.
+    #[env("STREMIO_TMDB_ADDON_URL")]
+    pub stremio_tmdb_addon_url: Option<String>,
+
     /// `env('DVR_ENABLED', true)`.
     #[env("DVR_ENABLED")]
     pub dvr_enabled: Option<String>,

@@ -824,7 +824,7 @@ suite_http() {
             # moves the cache into memory) goes to the suite's own databases too
             http_redis_reset
             start_http_php "${PREFIX}_php" "$php_port" PARITY_LOCAL_DISK="$php_disk" PARITY_NOW="$PARITY_NOW" \
-                REDIS_DB="$HTTP_REDIS_DB" REDIS_CACHE_DB="$HTTP_REDIS_CACHE_DB" ${settings[@]+"${settings[@]}"}
+                REDIS_DB="$HTTP_REDIS_DB" REDIS_CACHE_DB="$HTTP_REDIS_CACHE_DB" "${HTTP_STREMIO[@]}" ${settings[@]+"${settings[@]}"}
             wait_http "$php_port"
             python3 -I "$LIB/http_fetch.py" "$php_port" "$LIB/http_requests.tsv" "$OUT/http-php/$pass"
             stop_http
@@ -835,7 +835,7 @@ suite_http() {
         # own, emptied first, so nothing reaches the editor's queues
         http_redis_reset
         start_http_rust "${PREFIX}_rust" "$rust_port" STORAGE_PATH="$rust_storage" EDITOR_BASE_PATH="$EDITOR" PARITY_NOW="$PARITY_NOW" \
-            REDIS_DB="$HTTP_REDIS_DB" REDIS_CACHE_DB="$HTTP_REDIS_CACHE_DB" ${settings[@]+"${settings[@]}"}
+            REDIS_DB="$HTTP_REDIS_DB" REDIS_CACHE_DB="$HTTP_REDIS_CACHE_DB" "${HTTP_STREMIO[@]}" ${settings[@]+"${settings[@]}"}
         wait_http "$rust_port"
         python3 -I "$LIB/http_fetch.py" "$rust_port" "$LIB/http_requests.tsv" "$OUT/http-rust/$pass"
         stop_http
@@ -846,6 +846,8 @@ suite_http() {
     [ "$MODE" = record ] && tar -czf "$GOLDEN/http.tar.gz" -C "$OUT/http-php" .
 }
 
+# The public Stremio meta addons AIOStreams falls back to: the provider's (app/aiostreams.py)
+HTTP_STREMIO=(STREMIO_CINEMETA_URL="$PROVIDER/cinemeta" STREMIO_KITSU_URL="$PROVIDER/kitsu" STREMIO_TMDB_ADDON_URL=)
 # The Redis databases the http suite's Rust server uses (the editor's are 0 and 1)
 HTTP_REDIS_DB=${PARITY_HTTP_REDIS_DB:-13}
 HTTP_REDIS_CACHE_DB=${PARITY_HTTP_REDIS_CACHE_DB:-14}
