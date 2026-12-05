@@ -1,4 +1,4 @@
-//! The `Cache-Control` header Symfony gives every editor response.
+//! The `Cache-Control` header Symfony gives every editor response (but a bare 301 redirect).
 
 use laravel::http::{HeaderValue, Middleware, Next, header};
 use laravel::prelude::*;
@@ -11,6 +11,11 @@ pub(crate) struct SymfonyCacheControl;
 impl Middleware for SymfonyCacheControl {
     async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
         let mut response = next.run(request).await;
+        // `RedirectResponse` drops the header from a 301 that didn't set its own
+        if response.status() == StatusCode::MOVED_PERMANENTLY && !response.headers().contains_key(header::CACHE_CONTROL)
+        {
+            return Ok(response);
+        }
         let headers = response.headers_mut();
         let value = match headers.get(header::CACHE_CONTROL).and_then(|value| value.to_str().ok()) {
             Some(value) => compute(Some(value), false),

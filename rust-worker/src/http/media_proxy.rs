@@ -279,10 +279,28 @@ async fn local_media(request: Request, integration_id: String, item: String) -> 
     let size = std::fs::metadata(file).map(|meta| meta.len()).unwrap_or(0);
     let extension = crate::support::php_url::extension(&path).to_lowercase();
     let filename = crate::support::php_url::basename(&path).to_owned();
-    let mime = container_type(&extension);
-    let disposition = format!("inline; filename=\"{filename}\"");
+    Ok(serve_local_file(
+        &path,
+        size,
+        container_type(&extension),
+        &filename,
+        request.header("range"),
+        &[("x-content-duration", "unknown")],
+    ))
+}
 
-    let range = request.header("range").filter(|range| !range.is_empty());
+/// `StreamLocalFile::serve()`: the whole file, or the single range asked for (416 when it
+/// can't be satisfied).
+pub(crate) fn serve_local_file(
+    path: &str,
+    size: u64,
+    mime: &str,
+    filename: &str,
+    range: Option<&str>,
+    extra: &[(&'static str, &str)],
+) -> Response {
+    let disposition = format!("inline; filename=\"{filename}\"");
+    let range = range.filter(|range| !range.is_empty());
     let (status, start, length, content_range) = match range.and_then(|range| local_range(range, size)) {
         Some(Err(())) => {
             let mut response = Response::new("").with_status(StatusCode::RANGE_NOT_SATISFIABLE);
@@ -290,7 +308,7 @@ async fn local_media(request: Request, integration_id: String, item: String) -> 
             set_header(&mut response, "content-range", &format!("bytes */{size}"));
             set_header(&mut response, "accept-ranges", "bytes");
             set_header(&mut response, "content-disposition", &disposition);
-            return Ok(response);
+            return response;
         }
         Some(Ok((start, end))) => (
             StatusCode::PARTIAL_CONTENT,
@@ -300,16 +318,18 @@ async fn local_media(request: Request, integration_id: String, item: String) -> 
         ),
         None => (StatusCode::OK, 0, size, None),
     };
-    let mut response = Response::new(file_body(path.clone(), start, length)).with_status(status);
+    let mut response = Response::new(file_body(path.to_owned(), start, length)).with_status(status);
     set_header(&mut response, "content-type", mime);
     set_header(&mut response, "accept-ranges", "bytes");
     set_header(&mut response, "content-disposition", &disposition);
-    set_header(&mut response, "x-content-duration", "unknown");
+    for (name, value) in extra {
+        set_header(&mut response, name, value);
+    }
     set_header(&mut response, "content-length", &length.to_string());
     if let Some(content_range) = content_range {
         set_header(&mut response, "content-range", &content_range);
     }
-    Ok(response)
+    response
 }
 
 /// `streamWebDavMedia()`: the file from the WebDAV server, with its size from a HEAD.

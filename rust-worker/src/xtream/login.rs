@@ -114,6 +114,18 @@ async fn resolve(username: &str, password: &str, now: Timestamp) -> laravel::Res
         .map(|playlist| (playlist, AuthMethod::OwnerAuth)))
 }
 
+/// `PlaylistCredentialResolver::resolve()`: an active Playlist Auth's assigned playlist, else
+/// the owner's default login (no alias logins).
+pub async fn resolve_credentials(username: &str, password: &str, now: Timestamp) -> laravel::Result<Option<Playlist>> {
+    if let Some(auth) = matching_playlist_auth(username, password).await?
+        && !has_expired(auth.expires_at, now)
+        && let Some(playlist) = assigned_playlist(auth.id).await?
+    {
+        return Ok(Some(playlist));
+    }
+    default_login(username, password).await
+}
+
 /// The first enabled Playlist Auth with these credentials (expired or not).
 async fn matching_playlist_auth(username: &str, password: &str) -> laravel::Result<Option<PlaylistAuth>> {
     PlaylistAuth::query()

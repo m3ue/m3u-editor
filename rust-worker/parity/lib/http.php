@@ -986,4 +986,28 @@ ob_start();
 imagepng($canvas(300, 450));
 $plantLogo('media-server://990100/cached/Primary', (string) ob_get_clean(), 'png', 'image/png');
 
+// Short URLs (forwarding the query, a used single-use one, a deactivated one, one with a
+// query of its own) and cached VOD files (a completed one on the local disk, one still
+// downloading) with caching on
+$shortUrl = fn (array $row) => DB::table('short_urls')->insertGetId([
+    'default_short_url' => 'http://editor.test:36400/s/'.$row['url_key'], 'single_use' => false, 'track_visits' => false,
+    'redirect_status_code' => 301, 'forward_query_params' => true, 'activated_at' => '2020-01-01 00:00:00', 'created_at' => $now, 'updated_at' => $now, ...$row,
+]);
+$shortUrl(['url_key' => 'parity1', 'destination_url' => 'http://editor.test:36400/00000000-0000-4000-9000-000000000001/playlist.m3u']);
+$usedShortUrl = $shortUrl(['url_key' => 'parity2', 'destination_url' => 'http://editor.test:36400/used', 'single_use' => true]);
+DB::table('short_url_visits')->insert(['short_url_id' => $usedShortUrl, 'visited_at' => $now, 'created_at' => $now, 'updated_at' => $now]);
+$shortUrl(['url_key' => 'parity3', 'destination_url' => 'http://editor.test:36400/gone', 'deactivated_at' => '2020-01-01 00:00:00']);
+$shortUrl(['url_key' => 'parity4', 'destination_url' => 'https://user:pw@other.test:8443/base/?a=1#frag', 'redirect_status_code' => 302,
+    'forward_query_params' => false]);
+DB::table('settings')->updateOrInsert(['group' => 'general', 'name' => 'enable_cache'], ['payload' => 'true', 'locked' => false]);
+@mkdir("{$disk}/cache/parity", 0755, true);
+file_put_contents("{$disk}/cache/parity/one.mp4", str_repeat('0123456789', 100));
+foreach ([[1, 'completed', 'cache/parity/one.mp4'], [2, 'downloading', 'cache/parity/two.mp4']] as [$n, $status, $path]) {
+    DB::table('cached_content_files')->insert([
+        'uuid' => sprintf('00000000-0000-4000-9400-%012d', $n), 'user_id' => $userId, 'playlist_id' => $withAuths->id, 'cacheable_type' => 'channel',
+        'cacheable_id' => 995010 + $n, 'content_type' => 'movie', 'content_fingerprint' => "parity-{$n}", 'status' => $status, 'disk' => 'local',
+        'file_path' => $path, 'failure_count' => 0, 'source' => 'manual', 'created_at' => $now, 'updated_at' => $now,
+    ]);
+}
+
 echo "http fixtures ready\n";

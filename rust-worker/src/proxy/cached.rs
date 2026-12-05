@@ -159,7 +159,7 @@ pub async fn find_playable(item: Item<'_>) -> laravel::Result<Option<Servable>> 
 }
 
 /// A Laravel disk's root.
-fn disk_root(disk: &str) -> Option<PathBuf> {
+pub(crate) fn disk_root(disk: &str) -> Option<PathBuf> {
     match disk {
         "cache" => Some(
             std::env::var("CACHE_STORAGE_PATH")

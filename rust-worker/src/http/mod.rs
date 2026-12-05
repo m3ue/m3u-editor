@@ -6,6 +6,7 @@ mod base_url;
 mod cache_control;
 mod dvr_callback;
 mod epg;
+mod files;
 mod hdhr;
 mod images;
 pub mod input;
@@ -30,6 +31,7 @@ use laravel::prelude::*;
 pub fn routes(router: &mut Router) {
     dvr_callback::routes(router);
     epg::routes(router);
+    files::routes(router);
     hdhr::routes(router);
     images::routes(router);
     media_proxy::routes(router);

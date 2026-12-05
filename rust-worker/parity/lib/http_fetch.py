@@ -37,6 +37,7 @@ HEADERS = (
     "x-epg-cache",
     "x-accel-redirect",
     "retry-after",
+    "content-range",
 )
 
 

@@ -696,3 +696,27 @@ img-media-unsigned	/media-server/990100/image/item1?v=1	@editor
 img-repository	/logo-repository
 img-repository-json	/logo-repository/index.json
 img-repository-file	/logo-repository/logos/plain-live.png
+# Short URLs (parity1-4), the M3U TV web app (not installed) and cached VOD files (as the
+# auths playlist's owner)
+short-forward	/s/parity1
+short-forward-query	/s/parity1?x=1&y[]=2&y[]=3
+short-forward-path	/s/parity1/hdhr/device.xml
+short-used	/s/parity2	@editor
+short-deactivated	/s/parity3	@editor
+short-missing	/s/nothing	@editor
+short-bad-key	/s/bad_key	@editor
+short-own-query-path	/s/parity4/sub/file.xml?z=1
+short-visits	SQL select short_url_id, visited_at, ip_address, referer_url, created_at from short_url_visits order by id
+webapp-not-installed	/m3u-tv/
+webapp-not-installed-file	/m3u-tv/main.dart.js
+cc-full	/cached-content/Parity/00000000-0000-4000-9000-000000000009/00000000-0000-4000-9400-000000000001.mp4
+cc-no-format	/cached-content/Parity/00000000-0000-4000-9000-000000000009/00000000-0000-4000-9400-000000000001
+cc-range	/cached-content/Parity/00000000-0000-4000-9000-000000000009/00000000-0000-4000-9400-000000000001.mp4	Range: bytes=10-19
+cc-suffix	/cached-content/Parity/00000000-0000-4000-9000-000000000009/00000000-0000-4000-9400-000000000001.mp4	Range: bytes=-5
+cc-open-ended	/cached-content/Parity/00000000-0000-4000-9000-000000000009/00000000-0000-4000-9400-000000000001.mp4	Range: bytes=995-
+cc-unsatisfiable	/cached-content/Parity/00000000-0000-4000-9000-000000000009/00000000-0000-4000-9400-000000000001.mp4	Range: bytes=5000-
+cc-malformed-range	/cached-content/Parity/00000000-0000-4000-9000-000000000009/00000000-0000-4000-9400-000000000001.mp4	Range: bytes=a-b
+cc-downloading	/cached-content/Parity/00000000-0000-4000-9000-000000000009/00000000-0000-4000-9400-000000000002.mp4	@editor
+cc-bad-login	/cached-content/Parity/wrong/00000000-0000-4000-9400-000000000001.mp4	@editor
+cc-bad-uuid	/cached-content/Parity/00000000-0000-4000-9000-000000000009/not-a-uuid.mp4	@editor
+cc-unknown	/cached-content/Parity/00000000-0000-4000-9000-000000000009/00000000-0000-4000-9400-000000000099.mp4	@editor
