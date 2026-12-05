@@ -668,3 +668,31 @@ cb-dvr-bad-network	POST /api/dvr/callback	Content-Type: application/json	X-API-T
 cb-dvr-unhandled	POST /api/dvr/callback	Content-Type: application/json	X-API-Token: parity-token	@body {"network_id":"net-20","event":"weird","data":{"recording_db_id":990020}}
 cb-dvr-rows	SQL select id, status, actual_end is not null, error_message, proxy_network_id, updated_at from dvr_recordings where id >= 990020 order by id
 cb-dvr-rules	SQL select count(*) from dvr_recording_rules where type = 'manual'
+# The artwork routes: the logo proxy over planted caches (a small PNG; a 1200px JPEG the
+# poster profile downscales, compared without its pixels), placeholders for what it won't or
+# can't fetch, the media server image proxy (integration 990100 on the provider, 990101
+# disabled) and the logo repository
+img-logo-small	/logo-proxy/aHR0cHM6Ly9sb2dvcy5wYXJpdHkudGVzdC9zbWFsbC5wbmc/small.png	@expires
+img-logo-small-poster	/logo-proxy/aHR0cHM6Ly9sb2dvcy5wYXJpdHkudGVzdC9zbWFsbC5wbmc/small.png?p=poster	@expires
+img-logo-small-no-name	/logo-proxy/aHR0cHM6Ly9sb2dvcy5wYXJpdHkudGVzdC9zbWFsbC5wbmc	@expires
+img-logo-big-poster	/logo-proxy/aHR0cHM6Ly9sb2dvcy5wYXJpdHkudGVzdC9iaWcuanBn/big.jpg?p=poster	@image
+img-logo-big-poster-again	/logo-proxy/aHR0cHM6Ly9sb2dvcy5wYXJpdHkudGVzdC9iaWcuanBn/big.jpg?p=poster	@image
+img-logo-big-height	/logo-proxy/aHR0cHM6Ly9sb2dvcy5wYXJpdHkudGVzdC9iaWcuanBn/big.jpg?h=40	@image
+img-logo-big-wide	/logo-proxy/aHR0cHM6Ly9sb2dvcy5wYXJpdHkudGVzdC9iaWcuanBn/big.jpg?w=1300	@expires
+img-logo-big-unknown-profile	/logo-proxy/aHR0cHM6Ly9sb2dvcy5wYXJpdHkudGVzdC9iaWcuanBn/big.jpg?p=huge	@expires
+img-logo-invalid	/logo-proxy/notaurl/x.png
+img-logo-private	/logo-proxy/aHR0cDovLzEyNy4wLjAuMS94LnBuZw/x.png
+img-logo-unresolvable	/logo-proxy/aHR0cHM6Ly9sb2dvcy5wYXJpdHkudGVzdC9ub25lLnBuZw/none.png
+img-media-cached	/media-server/990100/image/cached?v=1	@sign	@expires
+img-media-fetched	/media-server/990100/image/item1/Backdrop?v=1	@sign	@expires
+img-media-fetched-again	/media-server/990100/image/item1/Backdrop?v=1	@sign	@expires
+img-media-logo	/media-server/990100/image/item2/Logo?v=1	@sign	@expires
+img-media-missing	/media-server/990100/image/missing?v=1	@sign
+img-media-broken	/media-server/990100/image/broken/Primary?v=1	@sign
+img-media-disabled	/media-server/990101/image/item1?v=1	@sign
+img-media-unknown	/media-server/999999/image/item1?v=1	@sign
+img-media-stale	/media-server/990100/image/item1?v=7	@sign
+img-media-unsigned	/media-server/990100/image/item1?v=1	@editor
+img-repository	/logo-repository
+img-repository-json	/logo-repository/index.json
+img-repository-file	/logo-repository/logos/plain-live.png

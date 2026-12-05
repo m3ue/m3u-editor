@@ -1,7 +1,6 @@
 //! The media proxy routes (`MediaServerProxyController`): signed, never-expiring URLs that
 //! stream a media server item, a local or WebDAV file, or an AIOStreams resolved URL without
-//! showing the client the server's credentials. Images still go to the editor, which
-//! resizes and caches them (`LogoCacheService`).
+//! showing the client the server's credentials. Images are `images.rs`.
 
 use std::sync::LazyLock;
 
@@ -21,14 +20,6 @@ use crate::proxy::upstream::{aiostreams_live_cache_key, php_base64_decode};
 use crate::support::{json as php, numbers, php_cache};
 
 pub(super) fn routes(router: &mut Router) {
-    router.get(
-        "/media-server/{integration}/image/{item}",
-        |request: Request| async move { Ok::<_, laravel::Error>(editor(&request)) },
-    );
-    router.get(
-        "/media-server/{integration}/image/{item}/{kind}",
-        |request: Request| async move { Ok::<_, laravel::Error>(editor(&request)) },
-    );
     router.get(
         "/media-server/{integration}/stream/{segment}",
         |Params((integration, segment)): Params<(String, String)>, request: Request| {

@@ -27,6 +27,12 @@ pub fn json_encode_unescaped(value: &impl Serialize) -> String {
         .replace('\u{2029}', "\\u2029")
 }
 
+/// `json_encode($value, JSON_UNESCAPED_SLASHES)`: non-ASCII escaped, `/` kept. A `\/` in the
+/// escaped output only ever stands for a `/` (backslashes themselves are doubled).
+pub fn json_encode_unescaped_slashes(value: &impl Serialize) -> String {
+    json_encode_ascii(value).replace("\\/", "/")
+}
+
 /// `json_encode($value)` with no flags, as Eloquent's `array` cast stores it: escaped `/`,
 /// and every non-ASCII character as `\uXXXX` (UTF-16, so astral characters as a pair).
 pub fn json_encode_ascii(value: &impl Serialize) -> String {

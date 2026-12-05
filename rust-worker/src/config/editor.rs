@@ -74,6 +74,14 @@ pub struct Editor {
     #[env("M3U_PROXY_CALLBACK_DVR_PER_MINUTE")]
     pub m3u_proxy_callback_dvr_per_minute: Option<String>,
 
+    /// `env('APP_NAME', 'm3u editor')`.
+    #[env("APP_NAME")]
+    pub app_name: Option<String>,
+
+    /// `env('APP_ENV', 'production')`.
+    #[env("APP_ENV")]
+    pub app_env: Option<String>,
+
     /// `env('DEFAULT_EPG_CATCHUP_DAYS', 7)`: the archive window reported when catch-up has no
     /// known duration.
     #[env("DEFAULT_EPG_CATCHUP_DAYS")]

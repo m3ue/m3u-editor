@@ -7,6 +7,7 @@ mod cache_control;
 mod dvr_callback;
 mod epg;
 mod hdhr;
+mod images;
 pub mod input;
 mod media_proxy;
 mod network;
@@ -30,6 +31,7 @@ pub fn routes(router: &mut Router) {
     dvr_callback::routes(router);
     epg::routes(router);
     hdhr::routes(router);
+    images::routes(router);
     media_proxy::routes(router);
     network::routes(router);
     playlist::routes(router);

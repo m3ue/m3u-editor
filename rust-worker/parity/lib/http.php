@@ -951,4 +951,39 @@ $recording(21, ['id' => 990021, 'channel_id' => 6060, 'dvr_recording_rule_id' =>
 $recording(22, ['id' => 990022, 'channel_id' => 6071, 'status' => 'completed', 'title' => 'Callback Done', 'scheduled_start' => $at(-9), 'scheduled_end' => $at(-8),
     'actual_end' => $at(-8)]);
 
+// The artwork routes: planted logo proxy caches (a small PNG, a wide JPEG to downscale), a
+// media server whose images the provider serves (app/main.py /Items/{id}/Images), a disabled
+// one, and a planted media server image
+DB::table('settings')->updateOrInsert(['group' => 'general', 'name' => 'logo_repository_enabled'], ['payload' => 'true', 'locked' => false]);
+$logoDir = "{$disk}/cached-logos";
+@mkdir($logoDir, 0755, true);
+$plantLogo = function (string $url, string $bytes, string $extension, string $contentType) use ($logoDir, $pinned): void {
+    $base = 'logo_'.md5($url);
+    file_put_contents("{$logoDir}/{$base}.{$extension}", $bytes);
+    file_put_contents("{$logoDir}/{$base}.meta.json", json_encode(['file' => "cached-logos/{$base}.{$extension}", 'extension' => $extension,
+        'content_type' => $contentType, 'cached_at' => $pinned->format(DATE_ATOM)], JSON_UNESCAPED_SLASHES));
+};
+$canvas = function (int $width, int $height): GdImage {
+    $image = imagecreatetruecolor($width, $height);
+    for ($x = 0; $x < $width; $x += 40) {
+        imagefilledrectangle($image, $x, 0, $x + 19, $height - 1, imagecolorallocate($image, ($x * 7) % 256, 90, 160));
+    }
+
+    return $image;
+};
+ob_start();
+imagepng($canvas(64, 32));
+$plantLogo('https://logos.parity.test/small.png', (string) ob_get_clean(), 'png', 'image/png');
+ob_start();
+imagejpeg($canvas(1200, 600), null, 90);
+$plantLogo('https://logos.parity.test/big.jpg', (string) ob_get_clean(), 'jpg', 'image/jpeg');
+$providerParts = parse_url($provider);
+DB::table('media_server_integrations')->insert(['id' => 990100, 'name' => 'Parity Images', 'type' => 'emby', 'user_id' => $userId, 'enabled' => true,
+    'host' => $providerParts['host'], 'port' => $providerParts['port'], 'ssl' => false, 'api_key' => 'parity-images', 'created_at' => $now, 'updated_at' => $now]);
+DB::table('media_server_integrations')->insert(['id' => 990101, 'name' => 'Parity Images Off', 'type' => 'emby', 'user_id' => $userId, 'enabled' => false,
+    'host' => $providerParts['host'], 'port' => $providerParts['port'], 'ssl' => false, 'api_key' => 'parity-images', 'created_at' => $now, 'updated_at' => $now]);
+ob_start();
+imagepng($canvas(300, 450));
+$plantLogo('media-server://990100/cached/Primary', (string) ob_get_clean(), 'png', 'image/png');
+
 echo "http fixtures ready\n";

@@ -4,6 +4,8 @@
 pub mod aiostreams;
 pub mod arr;
 pub mod cached_content;
+pub mod logo_cache;
+pub mod logos;
 pub mod on_demand;
 pub mod series_metadata;
 pub mod server_sync;

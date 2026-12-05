@@ -3,7 +3,9 @@
 A request marked `@ulid` compares with ULIDs masked (viewers the request made have random
 ones on each server), and one marked `@followed` with follow times masked (the database's
 clock), one marked `@aio` with AIOStreams playback tokens masked (random on each server), and one
-marked `@uuid` with uuids masked other than the fixtures' (00000000-...). A
+marked `@uuid` with uuids masked other than the fixtures' (00000000-...), one marked
+`@expires` with its Expires header masked, and one marked `@image` with that and its body (a
+resized image) masked. A
 request marked `@editor` in the requests file is one the worker hands back to the editor
 (an X-Accel-Redirect to nginx's internal /@php location, which runs PHP for it): it passes
 when the worker's response does exactly that. Unmarked requests must never be handed back.
@@ -22,6 +24,10 @@ ULID = re.compile(rb"\b[0-9A-HJKMNP-TV-Z]{26}\b")
 FOLLOWED = re.compile(rb'"followed_at":"[^"]*"')
 # An AIOStreams playback token (`Str::random(40)`), so `@aio` requests compare without them
 AIO_TOKEN = re.compile(rb"aio-(\d+)-[A-Za-z0-9]{40}\.")
+# A response's Expires header (the real clock plus its lifetime), masked for `@expires` and
+# `@image` requests; an `@image` request's body is a resized image, which the two apps'
+# encoders don't make byte for byte alike
+EXPIRES = re.compile(rb"\nexpires: [^\n]*")
 # A uuid a request made (`Str::uuid()`), random on each server; the fixtures' start 00000000-
 UUID = re.compile(rb"\b(?!00000000-)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b")
 
@@ -33,6 +39,8 @@ def main() -> int:
     followed = set()
     tokens = set()
     uuids = set()
+    expires = set()
+    images = set()
     for line in open(requests, encoding="utf-8"):
         fields = line.rstrip("\n").split("\t")
         if not line.startswith("#") and "@editor" in fields[2:]:
@@ -45,6 +53,10 @@ def main() -> int:
             tokens.add(f"{fields[0]}.txt")
         if not line.startswith("#") and "@uuid" in fields[2:]:
             uuids.add(f"{fields[0]}.txt")
+        if not line.startswith("#") and "@expires" in fields[2:]:
+            expires.add(f"{fields[0]}.txt")
+        if not line.startswith("#") and "@image" in fields[2:]:
+            images.add(f"{fields[0]}.txt")
     names = sorted(name for name in os.listdir(php) if name.endswith(".txt"))
     failed = 0
     editor = 0
@@ -67,6 +79,10 @@ def main() -> int:
             left, right = AIO_TOKEN.sub(rb"aio-\1-<token>.", left), AIO_TOKEN.sub(rb"aio-\1-<token>.", right)
         if name in uuids:
             left, right = UUID.sub(b"<uuid>", left), UUID.sub(b"<uuid>", right)
+        if name in expires or name in images:
+            left, right = EXPIRES.sub(b"\nexpires: <masked>", left), EXPIRES.sub(b"\nexpires: <masked>", right)
+        if name in images:
+            left, right = left.split(b"\n\n", 1)[0] + b"\n\n<image>", right.split(b"\n\n", 1)[0] + b"\n\n<image>"
         if left == right:
             continue
         failed += 1

@@ -854,6 +854,8 @@ HTTP_STREMIO=(STREMIO_CINEMETA_URL="$PROVIDER/cinemeta" STREMIO_KITSU_URL="$PROV
     M3U_PROXY_HOST="$PROVIDER/m3u-proxy-api" M3U_PROXY_PORT= M3U_PROXY_TOKEN=parity-token
     M3U_PROXY_PUBLIC_URL=https://proxy.test M3U_PROXY_FAILOVER_RESOLVER_URL=)
 export PARITY_PROVIDER_PORT=$PORT
+# The app key the http suite's signed URLs (`@sign`) are signed with
+export PARITY_APP_KEY="$(dotenv APP_KEY)"
 # Forgets the stand-in m3u-proxy's streams and call log, before each server runs
 m3u_proxy_reset() { curl -s -X POST -o /dev/null "$PROVIDER/m3u-proxy-api/_reset"; }
 # The Redis databases the http suite's Rust server uses (the editor's are 0 and 1)

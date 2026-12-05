@@ -7,13 +7,14 @@ use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
 use serde_json::{Map, Value};
 
+use crate::media::logos::Logos;
 use crate::models::{Channel, EpgChannel, Episode, PlaylistAuth, PlaylistViewer, Series, StreamWatchSession};
 use crate::playlist::output::channels::Sql;
 use crate::playlist::output::m3u::Environment;
-use crate::playlist::output::{self, Kind, Playlist};
+use crate::playlist::output::{self, Playlist};
 use crate::support::json as php;
 use crate::support::settings::GeneralSettings;
-use crate::support::{app_time, php_url, storage};
+use crate::support::{app_time, storage};
 
 /// What a webhook's recording needs from the request.
 pub struct Recorder {
@@ -27,6 +28,12 @@ impl Recorder {
         Self {
             environment: Environment::new(root_url, settings),
             timezone,
+        }
+    }
+
+    fn logos(&self) -> Logos<'_> {
+        Logos {
+            environment: &self.environment,
         }
     }
 
@@ -329,7 +336,7 @@ impl Recorder {
             .as_deref()
             .filter(|year| is_vod && php_truthy_str(year))
             .map(crate::support::numbers::int);
-        let thumbnail_url = self.channel_logo_url(&channel).await?;
+        let thumbnail_url = self.logos().channel_logo_url(&channel).await?;
         Ok(Content {
             user_id: channel.user_id.unwrap_or(0),
             content_type: if is_vod { "vod" } else { "live" },
@@ -363,8 +370,8 @@ impl Recorder {
             .as_ref()
             .filter(|series| series.cover.as_deref().is_some_and(php_truthy_str))
         {
-            Some(series) => self.series_logo_url(series).await?,
-            None => self.episode_logo_url(&episode).await?,
+            Some(series) => self.logos().series_logo_url(series).await?,
+            None => self.logos().episode_logo_url(&episode).await?,
         };
         Ok(Content {
             user_id: episode.user_id.unwrap_or(0),
@@ -386,78 +393,6 @@ impl Recorder {
             thumbnail_url: Some(thumbnail_url),
             media_info: None,
         })
-    }
-
-    /// `LogoService::getChannelLogoUrl()`.
-    async fn channel_logo_url(&self, channel: &Channel) -> laravel::Result<String> {
-        let logo = preferred_channel_logo(channel).await?;
-        if logo.is_empty() {
-            let kind = if channel.is_vod.unwrap_or(false) {
-                "poster"
-            } else {
-                "logo"
-            };
-            return Ok(self.environment.placeholder(kind));
-        }
-        if self.is_local(&logo) {
-            return Ok(logo);
-        }
-        let proxied = match channel.playlist_id {
-            Some(id) => logo_proxy_enabled(Kind::Standard, id).await?,
-            None => None,
-        };
-        let proxied = match (proxied, channel.custom_playlist_id) {
-            (Some(enabled), _) => enabled,
-            (None, Some(id)) => logo_proxy_enabled(Kind::Custom, id).await?.unwrap_or(false),
-            (None, None) => false,
-        };
-        Ok(self.proxied(logo, proxied))
-    }
-
-    /// `LogoService::getSeriesLogoUrl()`.
-    async fn series_logo_url(&self, series: &Series) -> laravel::Result<String> {
-        let logo = series.cover.clone().unwrap_or_default();
-        if self.is_local(&logo) {
-            return Ok(logo);
-        }
-        let proxied = match series.playlist_id {
-            Some(id) => logo_proxy_enabled(Kind::Standard, id).await?.unwrap_or(false),
-            None => false,
-        };
-        Ok(self.proxied(logo, proxied))
-    }
-
-    /// `LogoService::getEpisodeLogoUrl()`.
-    async fn episode_logo_url(&self, episode: &Episode) -> laravel::Result<String> {
-        let Some(info) = episode.info.as_ref().filter(|info| php::truthy(info)) else {
-            return Ok(self.environment.placeholder("episode"));
-        };
-        let logo = info
-            .get("movie_image")
-            .filter(|value| !value.is_null())
-            .or_else(|| info.get("cover_big").filter(|value| !value.is_null()))
-            .map(php::to_string)
-            .unwrap_or_default();
-        if self.is_local(&logo) {
-            return Ok(logo);
-        }
-        let proxied = logo_proxy_enabled(Kind::Standard, episode.playlist_id)
-            .await?
-            .unwrap_or(false);
-        Ok(self.proxied(logo, proxied))
-    }
-
-    /// Not an absolute URL, or one on this server.
-    fn is_local(&self, logo: &str) -> bool {
-        !php_url::is_valid(logo) || logo.starts_with(&self.environment.root_url)
-    }
-
-    fn proxied(&self, logo: String, enabled: bool) -> String {
-        if enabled {
-            self.environment.internal_logo_proxy_url(&logo)
-        } else {
-            logo
-        }
     }
 }
 
@@ -593,50 +528,6 @@ async fn resolve_viewer_id(auth_id: i64, playlist: Option<&Playlist>) -> laravel
     Ok(matched
         .map(|viewer| viewer.id)
         .or_else(|| (viewers.len() == 1).then(|| viewers[0].id)))
-}
-
-/// `LogoService::preferredChannelLogo()`: the logo override, then the logo the logo type
-/// prefers, then any other.
-async fn preferred_channel_logo(channel: &Channel) -> laravel::Result<String> {
-    let epg = match channel.epg_channel_id {
-        Some(id) => epg_icons(id).await?,
-        None => (None, None),
-    };
-    let (icon_custom, icon) = epg;
-    let logo = if channel.logo.as_deref().is_some_and(php_truthy_str) {
-        channel.logo.clone()
-    } else if channel.logo_type.as_deref() == Some("channel") {
-        channel.logo_internal.clone()
-    } else {
-        icon_custom
-            .clone()
-            .or_else(|| icon.clone())
-            .or_else(|| channel.logo.clone())
-            .or_else(|| channel.logo_internal.clone())
-    };
-    if logo.as_deref().is_some_and(|logo| !logo.is_empty() && logo != "0") {
-        return Ok(logo.unwrap_or_default());
-    }
-    Ok(channel
-        .logo
-        .clone()
-        .or_else(|| channel.logo_internal.clone())
-        .or(icon_custom)
-        .or(icon)
-        .unwrap_or_default())
-}
-
-/// The channel's EPG channel's `icon_custom` and `icon`.
-async fn epg_icons(epg_channel_id: i64) -> laravel::Result<(Option<String>, Option<String>)> {
-    let Some(row) = crate::models::EpgChannelCustom::query().find(epg_channel_id).await? else {
-        return Ok((None, None));
-    };
-    Ok((row.icon_custom, row.icon))
-}
-
-/// A playlist's `enable_logo_proxy`, or `None` when it's gone.
-async fn logo_proxy_enabled(kind: Kind, id: i64) -> laravel::Result<Option<bool>> {
-    Ok(output::find(kind, id).await?.map(|playlist| playlist.enable_logo_proxy))
 }
 
 /// `Channel::getTmdbId()`.

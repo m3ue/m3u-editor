@@ -8,11 +8,14 @@ Each request is one tab-separated line: a name, the path (with any query), and o
 `Header: value` fields (`@editor` marks a request the worker hands back to the editor, see
 http_compare.py; `@body <text>` sends a request body; `@provider` sends the request to the
 provider, `PARITY_PROVIDER_PORT`, instead: its stand-in m3u-proxy's call log). A path of
-`SQL <query>` reads the server's database instead. Lines starting with # are comments.
+`SQL <query>` reads the server's database instead; `@sign` signs the path as Laravel's
+relative signed URLs are (with `PARITY_APP_KEY`). Lines starting with # are comments.
 Gzipped bodies are written unzipped (the two apps' compressors differ byte for byte).
 """
 
 import gzip
+import hashlib
+import hmac
 import http.client
 import os
 import subprocess
@@ -65,6 +68,12 @@ def main() -> int:
         for field in fields:
             if field == "@provider":
                 target = int(os.environ.get("PARITY_PROVIDER_PORT", "18780"))
+                continue
+            if field == "@sign":
+                # Laravel's relative signed URL: the path and query signed with the app key
+                key = os.environ.get("PARITY_APP_KEY", "").encode()
+                signature = hmac.new(key, path.encode(), hashlib.sha256).hexdigest()
+                path = f"{path}{'&' if '?' in path else '?'}signature={signature}"
                 continue
             if field.startswith("@body "):
                 body = field[len("@body "):].encode()
