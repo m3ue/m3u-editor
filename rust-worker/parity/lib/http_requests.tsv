@@ -491,3 +491,28 @@ xt-aio-streams	/player_api.php?username=xtream&password=x%20pass&action=get_aios
 xt-aio-streams-series	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000002&action=get_aiostreams_streams&integration_id=2&type=series&id=tt1000001:1:2	@aio
 xt-aio-streams-tmdb	/player_api.php?username=xtream&password=x%20pass&action=get_aiostreams_streams&integration_id=2&type=series&id=tmdb:1399:1:1	@aio
 xt-aio-streams-broken	/player_api.php?username=xtream&password=x%20pass&action=get_aiostreams_streams&integration_id=2&type=movie&id=tt9999999
+xt-dvr-denied	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=get_dvr_recordings
+xt-dvr-recordings	/player_api.php?username=xtream&password=x%20pass&action=get_dvr_recordings
+xt-dvr-recordings-owner	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000009&action=get_dvr_recordings
+xt-dvr-recordings-completed	/player_api.php?username=xtream&password=x%20pass&action=get_dvr_recordings&status=completed
+xt-dvr-recordings-bogus-status	/player_api.php?username=xtream&password=x%20pass&action=get_dvr_recordings&status=bogus&limit=3
+xt-dvr-recordings-page	/player_api.php?username=xtream&password=x%20pass&action=get_dvr_recordings&limit=2&offset=4
+xt-dvr-recordings-negative	/player_api.php?username=xtream&password=x%20pass&action=get_dvr_recordings&limit=-1&offset=-5
+xt-dvr-recordings-zero	/player_api.php?username=xtream&password=x%20pass&action=get_dvr_recordings&limit=0
+xt-dvr-recording	/player_api.php?username=xtream&password=x%20pass&action=get_dvr_recording&recording_id=00000000-0000-4000-9300-000000000001
+xt-dvr-recording-live	/player_api.php?username=xtream&password=x%20pass&action=get_dvr_recording&recording_id=00000000-0000-4000-9300-000000000002
+xt-dvr-recording-others	/player_api.php?username=xtream&password=x%20pass&action=get_dvr_recording&recording_id=00000000-0000-4000-9300-000000000009
+xt-dvr-recording-owner	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000009&action=get_dvr_recording&recording_id=00000000-0000-4000-9300-000000000009
+xt-dvr-recording-missing	/player_api.php?username=xtream&password=x%20pass&action=get_dvr_recording
+xt-dvr-recording-zero	/player_api.php?username=xtream&password=x%20pass&action=get_dvr_recording&recording_id=0
+xt-dvr-recording-not-uuid	/player_api.php?username=xtream&password=x%20pass&action=get_dvr_recording&recording_id=nope
+xt-dvr-recording-unknown	/player_api.php?username=xtream&password=x%20pass&action=get_dvr_recording&recording_id=00000000-0000-4000-9300-999999999999
+xt-dvr-storage	/player_api.php?username=xtream&password=x%20pass&action=get_dvr_storage
+xt-dvr-storage-owner	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000009&action=get_dvr_storage
+xt-dvr-series-rules	/player_api.php?username=xtream&password=x%20pass&action=list_dvr_series_rules
+xt-dvr-series-rules-owner	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000009&action=list_dvr_series_rules
+xt-dvr-search	/player_api.php?username=xtream&password=x%20pass&action=search_epg_shows&q=news
+xt-dvr-search-owner	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000009&action=search_epg_shows&q=%20NEWS%20
+xt-dvr-search-short	/player_api.php?username=xtream&password=x%20pass&action=search_epg_shows&q=%20n%20
+xt-dvr-search-none	/player_api.php?username=xtream&password=x%20pass&action=search_epg_shows&q=zzz
+xt-dvr-search-cooking	/player_api.php?username=xtream&password=x%20pass&action=search_epg_shows&q=co%25k

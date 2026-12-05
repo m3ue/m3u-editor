@@ -815,4 +815,68 @@ foreach ([['football/nfl:12', 'football/nfl', '12', 'Chiefs', '2026-11-20 10:00:
         'name' => $name, 'followed_at' => $at, 'created_at' => $now, 'updated_at' => $now]);
 }
 
+// DVR on playlist 09 (its setting from above): series rules (the Playlist Auth's, one
+// disabled, the owner's any-channel one), recordings in every status (the guest's and the
+// owner's; two sharing a file and a missing file for the storage count; one with the same
+// start as another for the paging tie-break), library items made from them, quotas, and guide
+// programmes on the playlist's mapped channels (EPG 1) for the show search
+$dvrSettingId = DB::table('dvr_settings')->where('playlist_id', $withAuths->id)->value('id');
+DB::table('dvr_settings')->where('id', $dvrSettingId)->update(['dvr_output_format' => 'mkv', 'global_disk_quota_gb' => 10]);
+DB::table('playlist_auths')->where('id', $xtreamAuth)->update(['dvr_storage_quota_gb' => 5]);
+$at = fn (float $hours): string => $pinned->copy()->addMinutes((int) round($hours * 60))->utc()->format('Y-m-d H:i:sP');
+$wall = fn (float $hours): string => $pinned->copy()->addMinutes((int) round($hours * 60))->format('Y-m-d H:i:s');
+$dvrRule = fn (array $row): int => DB::table('dvr_recording_rules')->insertGetId([
+    'user_id' => $userId, 'dvr_setting_id' => $dvrSettingId, 'type' => 'series', 'enabled' => true, 'created_at' => $wall(-200), 'updated_at' => $wall(-100), ...$row,
+]);
+$newsRule = $dvrRule(['playlist_auth_id' => $xtreamAuth, 'series_title' => 'The News Hour (2019)', 'normalized_title' => 'news hour', 'channel_id' => 6059,
+    'match_mode' => 'exact', 'series_mode' => 'new_flag', 'keep_last' => 3, 'priority' => 60, 'enable_comskip' => true, 'start_early_seconds' => -30, 'end_late_seconds' => 120]);
+$dvrRule(['playlist_auth_id' => $xtreamAuth, 'series_title' => 'Old Show', 'normalized_title' => 'old show', 'enabled' => false, 'created_at' => $wall(-50)]);
+$dvrRule(['playlist_auth_id' => $xtreamAuth, 'series_title' => 'News at Ten', 'normalized_title' => 'news at ten', 'channel_id' => 6082, 'enable_comskip' => false, 'created_at' => $wall(-300)]);
+$cookingRule = $dvrRule(['series_title' => 'Cooking & Co', 'normalized_title' => 'cooking and co', 'created_at' => $wall(-200)]);
+$dvrRule(['playlist_auth_id' => $xtreamAuth, 'type' => 'manual', 'series_title' => 'Manual', 'channel_id' => 6060, 'manual_start' => $at(5), 'manual_end' => $at(6)]);
+$recording = function (int $n, array $row) use ($userId, $dvrSettingId, $now): int {
+    return DB::table('dvr_recordings')->insertGetId([
+        'uuid' => sprintf('00000000-0000-4000-9300-%012d', $n), 'user_id' => $userId, 'dvr_setting_id' => $dvrSettingId,
+        'scheduled_end' => $row['scheduled_end'] ?? $row['scheduled_start'], 'created_at' => $now, 'updated_at' => $now, ...$row,
+    ]);
+};
+$completed = $recording(1, ['playlist_auth_id' => $xtreamAuth, 'dvr_recording_rule_id' => $newsRule, 'channel_id' => 6071, 'status' => 'completed', 'title' => 'The News Hour',
+    'subtitle' => 'Ep / 1', 'season' => 2, 'episode' => 5, 'scheduled_start' => $at(-30), 'scheduled_end' => $at(-29), 'actual_start' => $at(-30.02), 'actual_end' => $at(-29),
+    'programme_start' => $at(-30), 'duration_seconds' => 3660, 'file_path' => 'dvr/news-hour.mkv', 'file_size_bytes' => 2147483648,
+    'metadata' => json_encode(['tmdb' => ['id' => 42, 'rating' => 7.0], 'empty' => []]), 'epg_programme_data' => json_encode(['category' => 'News', 'icon' => null])]);
+$recording(2, ['playlist_auth_id' => $xtreamAuth, 'channel_id' => 6059, 'status' => 'recording', 'title' => 'Live Now', 'scheduled_start' => $at(-1), 'scheduled_end' => $at(1),
+    'actual_start' => $at(-0.75), 'proxy_network_id' => 'net-2']);
+$recording(3, ['playlist_auth_id' => $xtreamAuth, 'channel_id' => 6082, 'status' => 'post_processing', 'title' => 'Wrapping Up', 'scheduled_start' => $at(-3), 'scheduled_end' => $at(-2),
+    'actual_start' => $at(-3), 'actual_end' => $at(-2.5), 'proxy_network_id' => 'net-3']);
+$recording(4, ['playlist_auth_id' => $xtreamAuth, 'channel_id' => 6060, 'status' => 'scheduled', 'title' => 'Tie A', 'scheduled_start' => $at(4), 'scheduled_end' => $at(5)]);
+$recording(5, ['playlist_auth_id' => $xtreamAuth, 'channel_id' => 6060, 'status' => 'scheduled', 'title' => 'Tie B', 'scheduled_start' => $at(4), 'scheduled_end' => $at(5)]);
+$recording(6, ['playlist_auth_id' => $xtreamAuth, 'channel_id' => 6083, 'status' => 'post_processing', 'title' => 'No Proxy', 'scheduled_start' => $at(-6), 'actual_start' => $at(-6)]);
+$recording(7, ['playlist_auth_id' => $xtreamAuth, 'status' => 'completed', 'title' => 'Shared File', 'scheduled_start' => $at(-40), 'file_path' => 'dvr/news-hour.mkv', 'file_size_bytes' => 1000]);
+$recording(8, ['playlist_auth_id' => $xtreamAuth, 'status' => 'completed', 'title' => 'Missing File', 'scheduled_start' => $at(-50), 'file_path' => 'dvr/gone.mkv',
+    'file_size_bytes' => 5000, 'file_missing_since' => $wall(-10)]);
+$ownerCompleted = $recording(9, ['dvr_recording_rule_id' => $cookingRule, 'channel_id' => 6094, 'status' => 'completed', 'title' => 'Cooking & Co', 'scheduled_start' => $at(-20),
+    'file_path' => 'dvr/cooking.ts', 'file_size_bytes' => 1073741824]);
+$recording(10, ['status' => 'failed', 'title' => 'Broken', 'scheduled_start' => $at(-10), 'error_message' => 'ffmpeg exited 1']);
+$recording(11, ['playlist_auth_id' => $xtreamAuth, 'status' => 'cancelled', 'title' => 'Cancelled', 'scheduled_start' => $at(-12), 'user_cancelled' => true]);
+$recording(12, ['playlist_auth_id' => $xtreamAuth, 'status' => 'purged', 'title' => 'Purged', 'scheduled_start' => $at(-60), 'file_size_bytes' => 9000]);
+DB::table('channels')->where('id', 6101)->update(['dvr_recording_id' => $completed, 'logo' => 'dvr-art/news-hour.jpg']);
+DB::table('channels')->where('id', 6102)->update(['dvr_recording_id' => $ownerCompleted, 'logo' => 'https://img.test/cooking.jpg']);
+$guide = fn (string $channel, float $start, ?float $end, string $title, array $extra = []) => DB::table('epg_programmes')->insert([
+    'epg_id' => 1, 'epg_channel_id' => $channel, 'title' => $title, 'start_time' => $wall($start), 'end_time' => $end === null ? null : $wall($end),
+    'created_at' => $now, 'updated_at' => $now, ...$extra,
+]);
+$guide('epg.71', 3, 4, 'The News Hour', ['subtitle' => 'Tonight', 'season' => 2, 'episode' => 6, 'description' => 'Héadlines']);
+$guide('epg.923', 1.5, 2.5, 'The News Hour');
+$guide('epg.71', -22, -21, 'the news hour (2019)');
+$guide('epg.71', -0.5, 0.5, 'News at Ten');
+$guide('epg.71', -0.25, 0.75, 'News at Ten', ['subtitle' => 'Correction']);
+$guide('epg.1704', -1, 1, 'NEWS AT TEN!');
+$guide('epg.142', -30, 1, 'News Marathon');
+$guide('epg.142', -30, -25, 'News Marathon Old');
+$guide('epg.142', -2, null, 'Breaking News');
+$guide('epg.2556', 6, 7, 'Newsroom US 2019');
+$guide('epg.2556', 8, 9, 'Cooking & Co News');
+$guide('epg.1775', 2, 3, 'The News Hour');
+$guide('epg.9999', 2, 3, 'News Unmapped');
+
 echo "http fixtures ready\n";

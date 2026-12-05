@@ -4,6 +4,7 @@
 mod aiostreams;
 mod categories;
 mod client_config;
+mod dvr;
 mod dvr_fields;
 mod epg;
 mod favorites;
@@ -213,6 +214,7 @@ pub async fn handle_as(context: Context) -> laravel::Result<Outcome> {
         "m3u_editor_sync_result" => library::sync_result(&context).await?,
         action if sports::ACTIONS.contains(&action) => sports::handle(&context, action).await?,
         action if aiostreams::ACTIONS.contains(&action) => aiostreams::handle(&context, action).await?,
+        action if dvr::ACTIONS.contains(&action) => dvr::handle(&context, action).await?,
         "get_live_categories" => categories::channel_categories(&context, false).await?,
         "get_vod_categories" => categories::channel_categories(&context, true).await?,
         "get_series_categories" => categories::series_categories(&context).await?,

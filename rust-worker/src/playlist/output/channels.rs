@@ -429,13 +429,28 @@ async fn relation_constraints(playlist: &Playlist, sql: &mut Sql) -> laravel::Re
 /// caller's conditions and no ordering, for lookups whose row order is the table's.
 pub async fn relation_query(playlist: &Playlist, filter: Clause<'_>) -> laravel::Result<Sql> {
     let mut sql = Sql::default();
-    sql.push("select \"channels\".* from \"channels\"");
-    relation_join(playlist, &mut sql);
-    sql.push(" where ");
-    relation_constraints(playlist, &mut sql).await?;
-    filter(&mut sql);
-    sql.push(" and \"channels\".\"is_aio_failover_clone\" = ").bool(false);
+    relation_select(playlist, "\"channels\".*", "", &mut sql, filter).await?;
     Ok(sql)
+}
+
+/// `$playlist->channels()->getQuery()` selecting `columns`, with the caller's joins after the
+/// relation's and its conditions before the clone scope, pushed onto `sql` (as a subquery of
+/// a larger statement, or the whole of one).
+pub async fn relation_select(
+    playlist: &Playlist,
+    columns: &str,
+    joins: &str,
+    sql: &mut Sql,
+    filter: Clause<'_>,
+) -> laravel::Result<()> {
+    sql.push("select ").push(columns).push(" from \"channels\"");
+    relation_join(playlist, sql);
+    sql.push(joins);
+    sql.push(" where ");
+    relation_constraints(playlist, sql).await?;
+    filter(sql);
+    sql.push(" and \"channels\".\"is_aio_failover_clone\" = ").bool(false);
+    Ok(())
 }
 
 /// The relation a playlist's channels come through.
