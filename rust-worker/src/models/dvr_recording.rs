@@ -33,11 +33,37 @@ pub struct DvrSetting {
     pub retention_days: Option<i16>,
 }
 
-/// The editor's `dvr_recording_rules` table, limited to the keep-last policy columns.
+/// The editor's `dvr_recording_rules` table. `created_at` and `updated_at` are plain
+/// `timestamp` columns holding the app timezone's wall clock (read here as UTC);
+/// `manual_start` and `manual_end` are `timestamp with time zone`.
 #[model]
+#[derive(PartialEq)]
 pub struct DvrRecordingRule {
     pub id: i64,
+    pub user_id: Option<i64>,
     pub dvr_setting_id: i64,
+    pub playlist_auth_id: Option<i64>,
+    pub r#type: String,
+    pub programme_id: Option<String>,
+    pub series_title: Option<String>,
+    pub channel_id: Option<i64>,
+    pub epg_channel_id: Option<i64>,
+    pub source_channel_id: Option<i64>,
+    pub new_only: bool,
+    pub priority: i16,
+    pub start_early_seconds: Option<i32>,
+    pub end_late_seconds: Option<i32>,
     pub keep_last: Option<i16>,
+    pub enabled: bool,
+    pub manual_start: Option<Timestamp>,
+    pub manual_end: Option<Timestamp>,
     pub series_key: Option<String>,
+    pub normalized_title: Option<String>,
+    pub series_mode: String,
+    pub match_mode: String,
+    pub tmdb_id: Option<String>,
+    pub enable_comskip: Option<bool>,
+    pub sports_dedup_days: Option<i16>,
+    pub created_at: Option<Timestamp>,
+    pub updated_at: Option<Timestamp>,
 }

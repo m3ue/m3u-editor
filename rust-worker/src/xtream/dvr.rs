@@ -7,21 +7,25 @@ use std::collections::HashMap;
 use laravel::db::sqlx::Row as _;
 use laravel::db::sqlx::postgres::PgRow;
 use laravel::db::sqlx::types::time::OffsetDateTime;
+use laravel::model::update;
 use laravel::time::Timestamp;
 use serde_json::{Map, Value, json};
 
 use super::{Context, Reply, features};
+use crate::models::DvrRecordingRule;
 use crate::playlist::output::Playlist;
 use crate::playlist::output::channels::{self, Sql};
 use crate::support::{app_time, json as php, numbers, pcre::Pattern, php_url};
 
 /// The actions this module serves (`DVR_ACTIONS` less the writes still to come).
-pub const ACTIONS: [&str; 5] = [
+pub const ACTIONS: [&str; 7] = [
     "get_dvr_recordings",
     "get_dvr_recording",
     "get_dvr_storage",
     "list_dvr_series_rules",
     "search_epg_shows",
+    "update_dvr_series_rule",
+    "delete_dvr_series_rule",
 ];
 
 /// `MAX_RECENT_EPISODES`.
@@ -42,6 +46,8 @@ pub async fn handle(context: &Context, action: &str) -> laravel::Result<Reply> {
         "get_dvr_recording" => recording(context, &setting_ids).await?,
         "get_dvr_storage" => storage(context, &setting_ids).await?,
         "list_dvr_series_rules" => series_rules(context, &setting_ids).await?,
+        "update_dvr_series_rule" => update_series_rule(context, &playlist, &setting_ids).await?,
+        "delete_dvr_series_rule" => delete_series_rule(context, &setting_ids).await?,
         _ => search_epg_shows(context, &playlist, &setting_ids).await?,
     })
 }
@@ -452,6 +458,157 @@ async fn series_rules(context: &Context, setting_ids: &[i64]) -> laravel::Result
         }));
     }
     Ok(Reply::ok(Value::Array(formatted)))
+}
+
+/// The series rule `rule_id` names, among the login's (`(int) $request->input('rule_id')`),
+/// or the error reply.
+async fn find_series_rule(context: &Context, setting_ids: &[i64]) -> laravel::Result<Result<DvrRecordingRule, Reply>> {
+    let rule_id = context.input.get("rule_id").map_or(0, php::int);
+    if rule_id == 0 {
+        return Ok(Err(Reply::error(400, "rule_id parameter is required")));
+    }
+    if setting_ids.is_empty() {
+        return Ok(Err(Reply::error(404, "DVR not configured for this playlist")));
+    }
+    let mut query = DvrRecordingRule::query().filter(
+        DvrRecordingRule::dvr_setting_id.is_in(setting_ids.iter().copied())
+            & DvrRecordingRule::id.eq(rule_id)
+            & DvrRecordingRule::r#type.eq("series"),
+    );
+    if let Some(auth) = auth_id(context) {
+        query = query.filter(DvrRecordingRule::playlist_auth_id.eq(auth));
+    }
+    Ok(query
+        .first()
+        .await?
+        .ok_or_else(|| Reply::error(404, "Series rule not found")))
+}
+
+/// `delete_dvr_series_rule`: the rule goes; its recordings stay, unlinked by the database.
+async fn delete_series_rule(context: &Context, setting_ids: &[i64]) -> laravel::Result<Reply> {
+    let rule = match find_series_rule(context, setting_ids).await? {
+        Ok(rule) => rule,
+        Err(reply) => return Ok(reply),
+    };
+    DvrRecordingRule::query()
+        .filter(DvrRecordingRule::id.eq(rule.id))
+        .delete()
+        .await?;
+    Ok(Reply::ok(json!({ "success": true })))
+}
+
+/// `DvrPaddingFields::clampSeconds()`.
+fn clamp_padding(seconds: i64) -> i32 {
+    seconds.clamp(-86_400, 86_400) as i32
+}
+
+/// `$request->input($key)` when it is neither null nor blank.
+fn given<'a>(context: &'a Context, key: &str) -> Option<&'a Value> {
+    context
+        .input
+        .get(key)
+        .filter(|value| !value.is_null() && value.as_str() != Some(""))
+}
+
+/// `DvrRecordingRule`'s `saving` hook: a series rule's normalized title and series key from
+/// its title, and `series_mode` kept in step with the legacy `new_only` flag.
+pub fn saving_rule(rule: &mut DvrRecordingRule) {
+    if rule.r#type == "series"
+        && rule
+            .series_title
+            .as_deref()
+            .is_some_and(|title| !crate::support::strings::falsy(title))
+        && rule.dvr_setting_id != 0
+    {
+        let title = rule.series_title.clone().unwrap_or_default();
+        let normalized = normalize_series_title(&title);
+        rule.series_key =
+            (!normalized.is_empty()).then(|| format!("setting:{}|title:{normalized}", rule.dvr_setting_id));
+        rule.normalized_title = (!crate::support::strings::falsy(&normalized)).then_some(normalized);
+    }
+    if rule.new_only && rule.series_mode != "new_flag" {
+        rule.series_mode = "new_flag".into();
+    } else if !rule.new_only && rule.series_mode == "new_flag" {
+        rule.series_mode = "all".into();
+    }
+}
+
+/// Whether a playlist channel (through the playlist's channel relation) has this id.
+async fn playlist_has_channel(playlist: &Playlist, channel_id: i64) -> laravel::Result<bool> {
+    let sql = channels::relation_query(playlist, &|sql: &mut Sql| {
+        sql.push(" and \"channels\".\"id\" = ").int(channel_id);
+    })
+    .await?;
+    Ok(!sql.fetch_all().await?.is_empty())
+}
+
+/// `update_dvr_series_rule`: only the fields the request carries change (omit to inherit).
+async fn update_series_rule(context: &Context, playlist: &Playlist, setting_ids: &[i64]) -> laravel::Result<Reply> {
+    let original = match find_series_rule(context, setting_ids).await? {
+        Ok(rule) => rule,
+        Err(reply) => return Ok(reply),
+    };
+    let mut rule = original.clone();
+    // `$request->exists('channel_id')`: present at all, a blank value meaning any channel
+    if let Some(raw) = context.input.get("channel_id") {
+        let channel_id = match raw {
+            Value::Null => None,
+            Value::String(text) if text.is_empty() => None,
+            value => Some(php::int(value)),
+        };
+        if let Some(channel_id) = channel_id
+            && !playlist_has_channel(playlist, channel_id).await?
+        {
+            return Ok(Reply::error(404, "Channel not found"));
+        }
+        rule.channel_id = channel_id;
+    }
+    let enum_value = |key: &str, cases: &[&str]| -> Option<String> {
+        let value = context.input.get(key)?;
+        let text = match value {
+            Value::Null => String::new(),
+            other => php::to_string(other),
+        };
+        cases.contains(&text.as_str()).then_some(text)
+    };
+    if let Some(mode) = enum_value("match_mode", &["contains", "exact", "starts_with", "tmdb"]) {
+        rule.match_mode = mode;
+    }
+    if let Some(mode) = enum_value("series_mode", &["all", "new_flag", "unique_se"]) {
+        rule.new_only = mode == "new_flag";
+        rule.series_mode = mode;
+    }
+    if let Some(keep_last) = context.input.get("keep_last").filter(|value| php::is_numeric(value)) {
+        rule.keep_last = Some(php::int(keep_last) as i16);
+    }
+    if let Some(priority) = context.input.get("priority").filter(|value| php::is_numeric(value)) {
+        rule.priority = php::int(priority).clamp(0, 100) as i16;
+    }
+    if let Some(seconds) = given(context, "start_early_seconds") {
+        rule.start_early_seconds = Some(clamp_padding(php::int(seconds)));
+    }
+    if let Some(seconds) = given(context, "end_late_seconds") {
+        rule.end_late_seconds = Some(clamp_padding(php::int(seconds)));
+    }
+    saving_rule(&mut rule);
+    // Eloquent saves only a changed model (and only then touches updated_at)
+    if rule != original {
+        update!(DvrRecordingRule::query().filter(DvrRecordingRule::id.eq(rule.id)) {
+            channel_id: rule.channel_id,
+            match_mode: rule.match_mode.clone(),
+            series_mode: rule.series_mode.clone(),
+            new_only: rule.new_only,
+            keep_last: rule.keep_last,
+            priority: rule.priority,
+            start_early_seconds: rule.start_early_seconds,
+            end_late_seconds: rule.end_late_seconds,
+            normalized_title: rule.normalized_title.clone(),
+            series_key: rule.series_key.clone(),
+            updated_at: Some(app_time::to_second(context.wall_clock())),
+        })
+        .await?;
+    }
+    Ok(Reply::ok(json!({ "success": true, "rule_id": rule.id })))
 }
 
 /// `SeriesKey::normalize()`: the show-title form series rules match on.
