@@ -1010,4 +1010,15 @@ foreach ([[1, 'completed', 'cache/parity/one.mp4'], [2, 'downloading', 'cache/pa
     ]);
 }
 
+// DVR streams: the completed recording's file and commercial cuts on the DVR disk (each
+// server's DVR_STORAGE_PATH is its copy of dvr-disk/), and a recording whose broadcast the
+// proxy no longer has
+@mkdir("{$disk}/dvr-disk/dvr", 0755, true);
+file_put_contents("{$disk}/dvr-disk/dvr/news-hour.mkv", str_repeat('news', 500));
+file_put_contents("{$disk}/dvr-disk/dvr/news-hour.edl", "0.00\t30.50\t0\n\n61\t90\t3\n120.25 180 0\nbroken line\n");
+$recording(24, ['playlist_auth_id' => $xtreamAuth, 'channel_id' => 6071, 'status' => 'completed', 'title' => 'Kept Recording', 'scheduled_start' => $at(-30),
+    'scheduled_end' => $at(-29), 'actual_end' => $at(-29), 'file_path' => 'dvr/news-hour.mkv']);
+$recording(23, ['playlist_auth_id' => $xtreamAuth, 'channel_id' => 6059, 'status' => 'recording', 'title' => 'Gone Broadcast', 'scheduled_start' => $at(-1),
+    'scheduled_end' => $at(1), 'actual_start' => $at(-1), 'proxy_network_id' => 'gone-23']);
+
 echo "http fixtures ready\n";

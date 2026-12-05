@@ -824,7 +824,7 @@ suite_http() {
             # moves the cache into memory) goes to the suite's own databases too
             http_redis_reset
             m3u_proxy_reset
-            start_http_php "${PREFIX}_php" "$php_port" PARITY_LOCAL_DISK="$php_disk" PARITY_NOW="$PARITY_NOW" \
+            start_http_php "${PREFIX}_php" "$php_port" PARITY_LOCAL_DISK="$php_disk" PARITY_NOW="$PARITY_NOW" DVR_STORAGE_PATH="$php_disk/dvr-disk" \
                 REDIS_DB="$HTTP_REDIS_DB" REDIS_CACHE_DB="$HTTP_REDIS_CACHE_DB" "${HTTP_STREMIO[@]}" ${settings[@]+"${settings[@]}"}
             wait_http "$php_port"
             PARITY_HTTP_DB="${PREFIX}_php" python3 -I "$LIB/http_fetch.py" "$php_port" "$LIB/http_requests.tsv" "$OUT/http-php/$pass"
@@ -837,6 +837,7 @@ suite_http() {
         http_redis_reset
         m3u_proxy_reset
         start_http_rust "${PREFIX}_rust" "$rust_port" STORAGE_PATH="$rust_storage" EDITOR_BASE_PATH="$EDITOR" PARITY_NOW="$PARITY_NOW" \
+            DVR_STORAGE_PATH="$rust_storage/app/private/dvr-disk" \
             REDIS_DB="$HTTP_REDIS_DB" REDIS_CACHE_DB="$HTTP_REDIS_CACHE_DB" "${HTTP_STREMIO[@]}" ${settings[@]+"${settings[@]}"}
         wait_http "$rust_port"
         PARITY_HTTP_DB="${PREFIX}_rust" python3 -I "$LIB/http_fetch.py" "$rust_port" "$LIB/http_requests.tsv" "$OUT/http-rust/$pass"

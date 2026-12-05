@@ -5,6 +5,7 @@
 mod base_url;
 mod cache_control;
 mod dvr_callback;
+mod dvr_stream;
 mod epg;
 mod files;
 mod hdhr;
@@ -30,6 +31,7 @@ use laravel::prelude::*;
 /// mean nothing to the players and devices that call them.
 pub fn routes(router: &mut Router) {
     dvr_callback::routes(router);
+    dvr_stream::routes(router);
     epg::routes(router);
     files::routes(router);
     hdhr::routes(router);

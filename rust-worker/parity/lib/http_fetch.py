@@ -71,9 +71,13 @@ def main() -> int:
                 target = int(os.environ.get("PARITY_PROVIDER_PORT", "18780"))
                 continue
             if field == "@sign":
-                # Laravel's relative signed URL: the path and query signed with the app key
+                # Laravel's relative signed URL: the path and query signed with the app key,
+                # without the parameters the editor's routes ignore (`client_id`, `proxy`)
                 key = os.environ.get("PARITY_APP_KEY", "").encode()
-                signature = hmac.new(key, path.encode(), hashlib.sha256).hexdigest()
+                base, _, query = path.partition("?")
+                kept = [part for part in query.split("&") if part and part.split("=")[0] not in ("client_id", "proxy")]
+                signed = base + ("?" + "&".join(kept) if kept else "")
+                signature = hmac.new(key, signed.encode(), hashlib.sha256).hexdigest()
                 path = f"{path}{'&' if '?' in path else '?'}signature={signature}"
                 continue
             if field.startswith("@body "):

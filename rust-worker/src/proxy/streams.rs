@@ -122,8 +122,17 @@ fn with_callback_token(url: &str) -> String {
 
 /// `getPublicUrl()`.
 fn public_url(request: &StreamRequest, settings: &Settings) -> String {
-    if settings.auto_resolve {
-        return format!("{}/m3u-proxy", request.scheme_and_host.trim_end_matches('/'));
+    public_url_for(&request.scheme_and_host, &request.base_url, settings.auto_resolve)
+}
+
+/// `getPublicUrl()` for a request's scheme and host and `ProxyFacade::getBaseUrl()`.
+pub fn proxy_public_url(scheme_and_host: &str, base_url: &str, settings: &GeneralSettings) -> String {
+    public_url_for(scheme_and_host, base_url, Settings::load(settings).auto_resolve)
+}
+
+fn public_url_for(scheme_and_host: &str, base_url: &str, auto_resolve: bool) -> String {
+    if auto_resolve {
+        return format!("{}/m3u-proxy", scheme_and_host.trim_end_matches('/'));
     }
     if let Some(public) = crate::config::editor()
         .m3u_proxy_public_url
@@ -131,7 +140,7 @@ fn public_url(request: &StreamRequest, settings: &Settings) -> String {
     {
         return format!("{}/m3u-proxy", public.trim_end_matches('/'));
     }
-    format!("{}/m3u-proxy", request.base_url)
+    format!("{base_url}/m3u-proxy")
 }
 
 /// `buildProxyUrl()`: the stream's URL for its format, with the viewer's username.
