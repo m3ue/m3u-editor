@@ -1068,4 +1068,41 @@ DB::table('arr_integrations')->where('id', $arr['Alpha Sonarr'])->update(['webho
 DB::table('arr_queue_events')->insert(['arr_integration_id' => $arr['Beta Radarr'], 'user_id' => $userId, 'external_id' => '3001', 'title' => 'Monitored Movie',
     'event_type' => 'MovieAdded', 'status' => 'monitored', 'size' => 0, 'progress' => 0, 'last_event_at' => $now, 'created_at' => $now, 'updated_at' => $now]);
 
+// The Dispatcharr API: a small playlist of hand-made channels (probe stats, sub-channel and
+// zero numbers, numeric and other provider ids, a disabled channel, an ungrouped one, movies
+// enabled and not), and a custom playlist of some of them whose tags are attached to it (one
+// carried by no channel, one carried only by the disabled one)
+$dispatcharr = $copy('00000000-0000-4000-9000-000000000029', [], 100000);
+[$groupA, $groupB] = DB::table('groups')->where('playlist_id', $dispatcharr->id)->where('type', 'live')->orderBy('id')->limit(2)->pluck('id')->all();
+$liveRow = (array) DB::table('channels')->where('id', $liveIds[0])->first();
+$vodRow = (array) DB::table('channels')->where('playlist_id', 1)->where('is_vod', true)->orderBy('id')->first();
+unset($liveRow['id'], $vodRow['id']);
+$dispatcharrChannel = fn (array $row, int $n, array $values) => DB::table('channels')->insertGetId([...$row, 'playlist_id' => $dispatcharr->id,
+    'uuid' => sprintf('00000000-0000-4000-9600-%012d', $n), 'catchup_channel_id' => null, 'enabled' => true, ...$values]);
+$dc = [
+    1 => $dispatcharrChannel($liveRow, 1, ['channel' => 7, 'channel_minor' => null, 'group_id' => $groupA, 'source_id' => '9101', 'name_custom' => 'Custom Seven']),
+    2 => $dispatcharrChannel($liveRow, 2, ['channel' => 5, 'channel_minor' => 1, 'group_id' => $groupA, 'source_id' => 'abc', 'name_custom' => null, 'name' => 'Five One',
+        'stream_stats' => json_encode([['codec_type' => 'audio', 'codec_name' => 'mp3', 'channel_layout' => 'stereo', 'bit_rate' => 0]])]),
+    3 => $dispatcharrChannel($liveRow, 3, ['channel' => 5, 'channel_minor' => null, 'group_id' => $groupB, 'source_id' => null, 'stream_id' => 'stream-3', 'name_custom' => null, 'name' => 'Five', 'stream_stats' => null]),
+    4 => $dispatcharrChannel($liveRow, 4, ['channel' => 0, 'channel_minor' => 2, 'group_id' => $groupB, 'source_id' => null, 'stream_id' => null, 'name_custom' => null, 'name' => 'Zero', 'stream_stats' => null]),
+    5 => $dispatcharrChannel($liveRow, 5, ['channel' => 3, 'group_id' => $groupB, 'enabled' => false, 'source_id' => '9105', 'name_custom' => 'Off']),
+    6 => $dispatcharrChannel($liveRow, 6, ['channel' => 12, 'channel_minor' => 10, 'group_id' => null, 'source_id' => '12.5', 'name_custom' => 'Ungrouped']),
+    7 => $dispatcharrChannel($vodRow, 7, ['source_id' => '9201', 'name_custom' => 'Dispatch Movie']),
+    8 => $dispatcharrChannel($vodRow, 8, ['source_id' => '9202', 'enabled' => false]),
+];
+$dispatcharrCustom = DB::table('custom_playlists')->insertGetId([
+    'name' => 'Parity Dispatcharr', 'uuid' => '00000000-0000-4000-9000-000000000028', 'user_id' => $userId, 'created_at' => $now, 'updated_at' => $now,
+]);
+$customType = '00000000-0000-4000-9000-000000000028';
+[$tagB, $tagA, $tagEmpty, $tagOff] = [$tag('Dispatch B', $customType, 2), $tag('Dispatch A', $customType, 1), $tag('Dispatch Empty', $customType, 0), $tag('Dispatch Off', $customType, 3)];
+foreach ([$tagB, $tagA, $tagEmpty, $tagOff] as $tagId) {
+    DB::table('taggables')->insert(['tag_id' => $tagId, 'taggable_type' => 'custom_playlist', 'taggable_id' => $dispatcharrCustom]);
+}
+foreach ([[1, $tagB], [2, $tagA], [3, $tagB], [5, $tagOff], [6, null], [7, $tagA]] as [$n, $tagId]) {
+    DB::table('channel_custom_playlist')->insert(['channel_id' => $dc[$n], 'custom_playlist_id' => $dispatcharrCustom]);
+    if ($tagId) {
+        DB::table('taggables')->insert(['tag_id' => $tagId, 'taggable_type' => Channel::class, 'taggable_id' => $dc[$n]]);
+    }
+}
+
 echo "http fixtures ready\n";

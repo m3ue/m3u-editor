@@ -9,11 +9,15 @@ Each request is one tab-separated line: a name, the path (with any query), and o
 http_compare.py; `@body <text>` sends a request body; `@provider` sends the request to the
 provider, `PARITY_PROVIDER_PORT`, instead: its stand-in m3u-proxy's call log). A path of
 `SQL <query>` reads the server's database instead; `@sign` signs the path as Laravel's
-relative signed URLs are (with `PARITY_APP_KEY`). Lines starting with # are comments.
+relative signed URLs are (with `PARITY_APP_KEY`); `@jwt <claims>` mints an HS256 token of
+those claims with the app key (as the Dispatcharr API's are), put wherever the path, headers
+or body say `{JWT}`. Lines starting with # are comments.
 Gzipped bodies are written unzipped (the two apps' compressors differ byte for byte).
 """
 
+import base64
 import gzip
+import json
 import hashlib
 import hmac
 import http.client
@@ -38,7 +42,31 @@ HEADERS = (
     "x-accel-redirect",
     "retry-after",
     "content-range",
+    "x-total-count",
 )
+
+
+def psql(query: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [os.path.join(os.environ.get("PG_BIN", ""), "psql"), "-d", os.environ["PARITY_HTTP_DB"], "-At", "-c", query],
+        capture_output=True, check=False,
+    )
+
+
+def jwt(claims: str) -> str:
+    """An HS256 token of these claims, signed as `DispatcharrAuthMiddleware` signs (with the
+    app key, a `base64:` one decoded)."""
+    claims = json.loads(claims)
+    for name, value in claims.items():
+        # `"id:<table>:<uuid>"`: that row's id on the server's database
+        if isinstance(value, str) and value.startswith("id:"):
+            _, table, uuid = value.split(":", 2)
+            claims[name] = int(psql(f"select id from {table} where uuid = '{uuid}'").stdout.strip() or 0)
+    key = os.environ.get("PARITY_APP_KEY", "")
+    secret = base64.b64decode(key[7:]) if key.startswith("base64:") else key.encode()
+    encode = lambda data: base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+    signing_input = encode(b'{"typ":"JWT","alg":"HS256"}') + "." + encode(json.dumps(claims, separators=(",", ":")).encode())
+    return signing_input + "." + encode(hmac.new(secret, signing_input.encode(), hashlib.sha256).digest())
 
 
 def main() -> int:
@@ -49,6 +77,10 @@ def main() -> int:
         if not line.strip() or line.startswith("#"):
             continue
         name, path, *fields = line.split("\t")
+        token = next((jwt(field[len("@jwt "):]) for field in fields if field.startswith("@jwt ")), None)
+        if token:
+            path = path.replace("{JWT}", token)
+            fields = [field.replace("{JWT}", token) if not field.startswith("@jwt ") else field for field in fields]
         method = "GET"
         if " " in path:
             method, path = path.split(" ", 1)
@@ -56,10 +88,7 @@ def main() -> int:
             # A query on the server's database (`PARITY_HTTP_DB`), for what a request wrote;
             # a moment first, for work a server finishes after its response
             time.sleep(1)
-            rows = subprocess.run(
-                [os.path.join(os.environ.get("PG_BIN", ""), "psql"), "-d", os.environ["PARITY_HTTP_DB"], "-At", "-c", path],
-                capture_output=True, check=False,
-            )
+            rows = psql(path)
             with open(os.path.join(out, f"{name}.txt"), "wb") as file:
                 file.write(f"SQL {path}\n\n".encode() + rows.stdout + rows.stderr)
             continue

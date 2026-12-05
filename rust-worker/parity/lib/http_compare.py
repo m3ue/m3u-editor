@@ -5,7 +5,9 @@ ones on each server), and one marked `@followed` with follow times masked (the d
 clock), one marked `@aio` with AIOStreams playback tokens masked (random on each server), and one
 marked `@uuid` with uuids masked other than the fixtures' (00000000-...), one marked
 `@expires` with its Expires header masked, and one marked `@image` with that and its body (a
-resized image) masked, and one marked `@device` with its device pairing codes masked. A
+resized image) masked, one marked `@device` with its device pairing codes masked, and one
+marked `@jwt-out` with the tokens it issued replaced by their claims without `iat` and `exp`
+(the real clock, to the microsecond). A
 request marked `@editor` in the requests file is one the worker hands back to the editor
 (an X-Accel-Redirect to nginx's internal /@php location, which runs PHP for it): it passes
 when the worker's response does exactly that. Unmarked requests must never be handed back.
@@ -13,7 +15,9 @@ when the worker's response does exactly that. Unmarked requests must never be ha
 Usage: http_compare.py <php dir> <rust dir> <requests file>
 """
 
+import base64
 import difflib
+import json
 import os
 import re
 import sys
@@ -34,6 +38,17 @@ EXPIRES = re.compile(rb"\nexpires: [^\n]*")
 # A device pairing's codes (`DeviceCodeGeneratorService`), random on each server
 DEVICE_CODE = re.compile(rb'"device_code":"[A-Za-z0-9]{64}"')
 USER_CODE = re.compile(rb"[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}")
+# An issued JWT (`DispatcharrAuthMiddleware::createToken()`), compared by its header and claims
+JWT = re.compile(rb'"(eyJ[A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)\.[A-Za-z0-9_-]+"')
+
+
+def jwt_claims(match: re.Match) -> bytes:
+    decode = lambda part: base64.urlsafe_b64decode(part + b"=" * (-len(part) % 4))
+    claims = json.loads(decode(match.group(2)))
+    kinds = {key: type(claims.pop(key)).__name__ for key in ("iat", "exp") if key in claims}
+    return b'"<jwt ' + decode(match.group(1)) + b" " + json.dumps(claims).encode() + b" " + json.dumps(kinds).encode() + b'>"'
+
+
 # A uuid a request made (`Str::uuid()`), random on each server; the fixtures' start 00000000-
 UUID = re.compile(rb"\b(?!00000000-)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b")
 
@@ -48,6 +63,7 @@ def main() -> int:
     expires = set()
     images = set()
     devices = set()
+    tokens_out = set()
     for line in open(requests, encoding="utf-8"):
         fields = line.rstrip("\n").split("\t")
         if not line.startswith("#") and "@editor" in fields[2:]:
@@ -66,6 +82,8 @@ def main() -> int:
             images.add(f"{fields[0]}.txt")
         if not line.startswith("#") and "@device" in fields[2:]:
             devices.add(f"{fields[0]}.txt")
+        if not line.startswith("#") and "@jwt-out" in fields[2:]:
+            tokens_out.add(f"{fields[0]}.txt")
     names = sorted(name for name in os.listdir(php) if name.endswith(".txt"))
     failed = 0
     editor = 0
@@ -90,6 +108,8 @@ def main() -> int:
             right = AIO_LIVE.sub(rb"live/<token>/stream?v=\1&signature=<signed>", right)
         if name in uuids:
             left, right = UUID.sub(b"<uuid>", left), UUID.sub(b"<uuid>", right)
+        if name in tokens_out:
+            left, right = JWT.sub(jwt_claims, left), JWT.sub(jwt_claims, right)
         if name in devices:
             left, right = DEVICE_CODE.sub(b'"device_code":"<code>"', left), DEVICE_CODE.sub(b'"device_code":"<code>"', right)
             left, right = USER_CODE.sub(b"<user-code>", left), USER_CODE.sub(b"<user-code>", right)

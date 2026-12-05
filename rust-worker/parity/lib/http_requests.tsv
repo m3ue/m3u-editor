@@ -820,3 +820,55 @@ arr-series-grab	POST /api/webhooks/arr/parity-sonarr-hook	Content-Type: applicat
 arr-series-download	POST /api/webhooks/arr/parity-sonarr-hook	Content-Type: application/json	@body {"eventType":"Download","series":{"title":"Added Show","tvdbId":5001},"episodeFile":{"quality":{"quality":{"name":"HDTV-720p"}}}}
 arr-form	POST /api/webhooks/arr/parity-sonarr-hook	Content-Type: application/x-www-form-urlencoded	@body eventType=SeriesAdd&series[title]=Form%20Show&series[tvdbId]=5002
 arr-rows	SQL select arr_integration_id, user_id, download_id, external_id, title, event_type, status, quality, release_title, size, progress, last_event_at, created_at, updated_at from arr_queue_events order by arr_integration_id, title, id
+dsp-login	POST /api/accounts/token/	Content-Type: application/json	@body {"username":"Parity","password":"00000000-0000-4000-9000-000000000029"}	@jwt-out
+dsp-login-guest	POST /api/accounts/token	Content-Type: application/json	@body {"username":"xtream","password":"x pass"}	@jwt-out
+dsp-login-alias	POST /api/accounts/token/	Content-Type: application/x-www-form-urlencoded	@body username=alias%20user&password=alias%2Fpass	@jwt-out
+dsp-login-bad	POST /api/accounts/token/	Content-Type: application/json	@body {"username":"Parity","password":"nope"}
+dsp-login-missing	POST /api/accounts/token/	Content-Type: application/json	@body {"username":"Parity"}	@editor
+dsp-login-array	POST /api/accounts/token/	Content-Type: application/json	@body {"username":["Parity"],"password":"x"}	@editor
+dsp-refresh	POST /api/accounts/token/refresh/	Content-Type: application/json	@body {"refresh":"{JWT}"}	@jwt {"iat":1764599025,"exp":4102444800,"playlist_id":"id:playlists:00000000-0000-4000-9000-000000000029","playlist_type":"App\\Models\\Playlist","user_id":1,"type":"refresh","foo":["bar"],"nbf":1,"sub":"x"}	@jwt-out
+dsp-refresh-access	POST /api/accounts/token/refresh	Content-Type: application/json	@body {"refresh":"{JWT}"}	@jwt {"iat":1764599025,"exp":4102444800,"playlist_id":"id:playlists:00000000-0000-4000-9000-000000000029","playlist_type":"App\\Models\\Playlist","user_id":1}
+dsp-refresh-expired	POST /api/accounts/token/refresh/	Content-Type: application/json	@body {"refresh":"{JWT}"}	@jwt {"exp":1000,"type":"refresh","playlist_id":1}
+dsp-refresh-string-exp	POST /api/accounts/token/refresh/	Content-Type: application/json	@body {"refresh":"{JWT}"}	@jwt {"exp":"4102444800.5","iat":"x","type":"refresh"}
+dsp-refresh-garbage	POST /api/accounts/token/refresh/	Content-Type: application/json	@body {"refresh":"a.b.c"}
+dsp-refresh-missing	POST /api/accounts/token/refresh/	Content-Type: application/json	@body {}	@editor
+dsp-profiles-no-auth	/api/channels/profiles/
+dsp-profiles-bad-token	/api/channels/profiles/	Authorization: Bearer abc.def.ghi
+dsp-profiles-expired	/api/channels/profiles/	Authorization: Bearer {JWT}	@jwt {"exp":1000,"playlist_id":1,"playlist_type":"App\\Models\\Playlist"}
+dsp-profiles-no-exp	/api/channels/profiles/	Authorization: Bearer {JWT}	@jwt {"playlist_id":1,"playlist_type":"App\\Models\\Playlist"}
+dsp-profiles-unknown-type	/api/channels/profiles/	Authorization: Bearer {JWT}	@jwt {"exp":4102444800,"playlist_id":1,"playlist_type":"Playlist"}
+dsp-profiles-missing-playlist	/api/channels/profiles/	Authorization: Bearer {JWT}	@jwt {"exp":4102444800,"playlist_id":999999,"playlist_type":"App\\Models\\Playlist"}
+dsp-profiles-lowercase-bearer	/api/channels/profiles	Authorization: bearer {JWT}	@jwt {"iat":1764599025,"exp":4102444800,"playlist_id":"id:playlists:00000000-0000-4000-9000-000000000029","playlist_type":"App\\Models\\Playlist","user_id":1}
+dsp-profiles-std	/api/channels/profiles/	Authorization: Bearer {JWT}	@jwt {"iat":1764599025,"exp":4102444800,"playlist_id":"id:playlists:00000000-0000-4000-9000-000000000029","playlist_type":"App\\Models\\Playlist","user_id":1}
+dsp-profiles-custom	/api/channels/profiles/	Authorization: Bearer {JWT}	@jwt {"iat":1764599025,"exp":4102444800,"playlist_id":"id:custom_playlists:00000000-0000-4000-9000-000000000028","playlist_type":"App\\Models\\CustomPlaylist","user_id":1}
+dsp-profiles-custom-untagged	/api/channels/profiles/	Authorization: Bearer {JWT}	@jwt {"iat":1764599025,"exp":4102444800,"playlist_id":"id:custom_playlists:00000000-0000-4000-9000-000000000014","playlist_type":"App\\Models\\CustomPlaylist","user_id":1}
+dsp-profiles-merged	/api/channels/profiles/	Authorization: Bearer {JWT}	@jwt {"iat":1764599025,"exp":4102444800,"playlist_id":"id:merged_playlists:00000000-0000-4000-9000-000000000016","playlist_type":"App\\Models\\MergedPlaylist","user_id":1}
+dsp-profiles-alias	/api/channels/profiles/	Authorization: Bearer {JWT}	@jwt {"iat":1764599025,"exp":4102444800,"playlist_id":"id:playlist_aliases:00000000-0000-4000-9000-000000000017","playlist_type":"App\\Models\\PlaylistAlias","user_id":1}
+dsp-profiles-alias-custom	/api/channels/profiles/	Authorization: Bearer {JWT}	@jwt {"iat":1764599025,"exp":4102444800,"playlist_id":"id:playlist_aliases:00000000-0000-4000-9000-000000000019","playlist_type":"App\\Models\\PlaylistAlias","user_id":1}
+dsp-profiles-alias-merged	/api/channels/profiles/	Authorization: Bearer {JWT}	@jwt {"iat":1764599025,"exp":4102444800,"playlist_id":"id:playlist_aliases:00000000-0000-4000-9000-000000000020","playlist_type":"App\\Models\\PlaylistAlias","user_id":1}
+dsp-channels-std	/api/channels/channels/	Authorization: Bearer {JWT}	@jwt {"iat":1764599025,"exp":4102444800,"playlist_id":"id:playlists:00000000-0000-4000-9000-000000000029","playlist_type":"App\\Models\\Playlist","user_id":1}
+dsp-channels-std-streams	/api/channels/channels/?include_streams=true	Authorization: Bearer {JWT}	@jwt {"iat":1764599025,"exp":4102444800,"playlist_id":"id:playlists:00000000-0000-4000-9000-000000000029","playlist_type":"App\\Models\\Playlist","user_id":1}
+dsp-channels-std-page	/api/channels/channels?limit=2&offset=1&include_streams=1	Authorization: Bearer {JWT}	@jwt {"iat":1764599025,"exp":4102444800,"playlist_id":"id:playlists:00000000-0000-4000-9000-000000000029","playlist_type":"App\\Models\\Playlist","user_id":1}
+dsp-channels-std-negative	/api/channels/channels/?limit=-1&offset=-4	Authorization: Bearer {JWT}	@jwt {"iat":1764599025,"exp":4102444800,"playlist_id":"id:playlists:00000000-0000-4000-9000-000000000029","playlist_type":"App\\Models\\Playlist","user_id":1}
+dsp-channels-std-zero	/api/channels/channels/?limit=0	Authorization: Bearer {JWT}	@jwt {"iat":1764599025,"exp":4102444800,"playlist_id":"id:playlists:00000000-0000-4000-9000-000000000029","playlist_type":"App\\Models\\Playlist","user_id":1}
+dsp-channels-custom	/api/channels/channels/?include_streams=yes	Authorization: Bearer {JWT}	@jwt {"iat":1764599025,"exp":4102444800,"playlist_id":"id:custom_playlists:00000000-0000-4000-9000-000000000028","playlist_type":"App\\Models\\CustomPlaylist","user_id":1}
+dsp-channels-one	/api/channels/channels/?limit=4&offset=100&include_streams=on	Authorization: Bearer {JWT}	@jwt {"iat":1764599025,"exp":4102444800,"playlist_id":"id:playlists:00000000-0000-4000-9000-000000000001","playlist_type":"App\\Models\\Playlist","user_id":1}
+dsp-channels-merged	/api/channels/channels/?limit=5	Authorization: Bearer {JWT}	@jwt {"iat":1764599025,"exp":4102444800,"playlist_id":"id:merged_playlists:00000000-0000-4000-9000-000000000016","playlist_type":"App\\Models\\MergedPlaylist","user_id":1}
+dsp-channels-alias	/api/channels/channels/?limit=5&offset=2	Authorization: Bearer {JWT}	@jwt {"iat":1764599025,"exp":4102444800,"playlist_id":"id:playlist_aliases:00000000-0000-4000-9000-000000000017","playlist_type":"App\\Models\\PlaylistAlias","user_id":1}
+dsp-channels-alias-custom	/api/channels/channels/	Authorization: Bearer {JWT}	@jwt {"iat":1764599025,"exp":4102444800,"playlist_id":"id:playlist_aliases:00000000-0000-4000-9000-000000000019","playlist_type":"App\\Models\\PlaylistAlias","user_id":1}
+dsp-channels-alias-merged	/api/channels/channels/?limit=5	Authorization: Bearer {JWT}	@jwt {"iat":1764599025,"exp":4102444800,"playlist_id":"id:playlist_aliases:00000000-0000-4000-9000-000000000020","playlist_type":"App\\Models\\PlaylistAlias","user_id":1}
+dsp-movie-source	/api/vod/movies/9201/	Authorization: Bearer {JWT}	@jwt {"iat":1764599025,"exp":4102444800,"playlist_id":"id:playlists:00000000-0000-4000-9000-000000000029","playlist_type":"App\\Models\\Playlist","user_id":1}
+dsp-movie-disabled	/api/vod/movies/9202	Authorization: Bearer {JWT}	@jwt {"iat":1764599025,"exp":4102444800,"playlist_id":"id:playlists:00000000-0000-4000-9000-000000000029","playlist_type":"App\\Models\\Playlist","user_id":1}
+dsp-movie-missing	/api/vod/movies/1/	Authorization: Bearer {JWT}	@jwt {"iat":1764599025,"exp":4102444800,"playlist_id":"id:playlists:00000000-0000-4000-9000-000000000029","playlist_type":"App\\Models\\Playlist","user_id":1}
+dsp-movie-custom	/api/vod/movies/9201/	Authorization: Bearer {JWT}	@jwt {"iat":1764599025,"exp":4102444800,"playlist_id":"id:custom_playlists:00000000-0000-4000-9000-000000000028","playlist_type":"App\\Models\\CustomPlaylist","user_id":1}
+dsp-movie-providers	/api/vod/movies/9201/providers/	Authorization: Bearer {JWT}	@jwt {"iat":1764599025,"exp":4102444800,"playlist_id":"id:playlists:00000000-0000-4000-9000-000000000029","playlist_type":"App\\Models\\Playlist","user_id":1}
+dsp-movie-providers-missing	/api/vod/movies/9202/providers	Authorization: Bearer {JWT}	@jwt {"iat":1764599025,"exp":4102444800,"playlist_id":"id:playlists:00000000-0000-4000-9000-000000000029","playlist_type":"App\\Models\\Playlist","user_id":1}
+dsp-movie-no-auth	/api/vod/movies/9201/
+dsp-movie-not-number	/api/vod/movies/abc/	Authorization: Bearer {JWT}	@jwt {"iat":1764599025,"exp":4102444800,"playlist_id":"id:playlists:00000000-0000-4000-9000-000000000029","playlist_type":"App\\Models\\Playlist","user_id":1}	@editor
+dsp-stream-own	/proxy/ts/stream/00000000-0000-4000-9600-000000000001
+dsp-stream-token	/proxy/ts/stream/00000000-0000-4000-9600-000000000003	Authorization: Bearer {JWT}	@jwt {"iat":1764599025,"exp":4102444800,"playlist_id":"id:custom_playlists:00000000-0000-4000-9000-000000000028","playlist_type":"App\\Models\\CustomPlaylist","user_id":1}
+dsp-stream-proxied	/proxy/ts/stream/00000000-0000-4000-9600-000000000002?client_id=dsp-1&username=someone	Authorization: Bearer {JWT}	@jwt {"iat":1764599025,"exp":4102444800,"playlist_id":"id:playlists:00000000-0000-4000-9000-000000000005","playlist_type":"App\\Models\\Playlist","user_id":1}
+dsp-stream-expired-token	/proxy/ts/stream/00000000-0000-4000-9600-000000000001	Authorization: Bearer {JWT}	@jwt {"exp":1000,"playlist_id":"id:playlists:00000000-0000-4000-9000-000000000005","playlist_type":"App\\Models\\Playlist"}
+dsp-stream-disabled	/proxy/ts/stream/00000000-0000-4000-9600-000000000005
+dsp-stream-unknown	/proxy/ts/stream/00000000-0000-4000-9600-999999999999
+dsp-stream-not-uuid	/proxy/ts/stream/nope	@editor

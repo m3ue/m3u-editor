@@ -48,6 +48,10 @@ pub(super) fn routes(router: &mut Router) {
         "/{username}/{password}/{stream}",
         |Params(path): Params<(String, String, String)>, request: Request| entry(request, path, Kind_::Direct),
     );
+    router.get(
+        "/proxy/ts/stream/{uuid}",
+        |Params(uuid): Params<String>, request: Request| dispatcharr_stream(request, uuid),
+    );
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -848,4 +852,79 @@ async fn aiostreams_playback(
         return Ok(error(401, "Unauthorized"));
     };
     super::media_proxy::aiostreams_live_token(request, integration.id, &m[2]).await
+}
+
+/// `DispatcharrController::proxyStream()`: a channel by its UUID, streamed for the playlist
+/// of a valid Dispatcharr token (else the channel's own playlist), through the proxy when
+/// the playlist uses it, else redirected to its URL.
+async fn dispatcharr_stream(request: Request, uuid: String) -> laravel::Result<Response> {
+    // The route's `where('uuid', ...)`: a lowercase UUID, else no route of the editor's
+    let shape = [8, 4, 4, 4, 12];
+    let parts: Vec<&str> = uuid.split('-').collect();
+    let is_uuid = parts.len() == shape.len()
+        && parts.iter().zip(shape).all(|(part, length)| {
+            part.len() == length && part.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        });
+    if !is_uuid {
+        return Ok(editor(&request));
+    }
+    let mut sql = Sql::default();
+    sql.push("select \"id\", \"enabled\", \"playlist_id\" from \"channels\" where \"uuid\" = ")
+        .text(uuid)
+        .push(" and \"channels\".\"is_aio_failover_clone\" = ")
+        .bool(false)
+        .push(" limit 1");
+    let rows = sql.fetch_all().await?;
+    let Some(row) = rows
+        .first()
+        .filter(|row| row.try_get::<bool, _>("enabled").unwrap_or(false))
+    else {
+        return Ok(error(404, "Channel not found"));
+    };
+    let channel_id: i64 = row.try_get("id")?;
+    let own_playlist_id: Option<i64> = row.try_get("playlist_id")?;
+
+    let mut playlist = None;
+    if let Some(bearer) = super::dispatcharr::bearer_token(&request)
+        && let Some(payload) = super::dispatcharr::verify_token(&bearer)
+        // `($payload['exp'] ?? 0) >= time()`, on the real clock
+        && payload.get("exp").map_or(0, php::int) >= laravel::time::Timestamp::now().as_second()
+    {
+        playlist = super::dispatcharr::payload_playlist(&payload).await?;
+    }
+    if playlist.is_none()
+        && let Some(id) = own_playlist_id
+    {
+        playlist = output::find(Kind::Standard, id).await?;
+    }
+    let Some(playlist) = playlist else {
+        return Ok(error(404, "Playlist not found"));
+    };
+
+    if playlist.enable_proxy {
+        let stream = stream_request(&request).await?;
+        // `$request->input('username', $request->header('X-Username'))`
+        let username = match stream.input.get("username").filter(|value| !value.is_null()) {
+            Some(value) => Some(php::to_string(value)),
+            None => request.header("x-username").map(str::to_owned),
+        };
+        let playlist_auth_id = stream
+            .input
+            .get("playlist_auth_id")
+            .filter(|value| php::truthy(value))
+            .map(php::int);
+        let call = ProxyCall {
+            id: channel_id,
+            uuid: Some(playlist.uuid.clone()),
+            username,
+            playlist_auth_id,
+            client_profile: None,
+        };
+        return Ok(respond(&request, controller::channel(stream, call, false).await));
+    }
+    let Some(channel) = StreamChannel::find(channel_id, false).await? else {
+        return Ok(editor(&request));
+    };
+    let url = source::channel_url(&channel, &playlist).await?;
+    Ok(redirect(&url, None))
 }

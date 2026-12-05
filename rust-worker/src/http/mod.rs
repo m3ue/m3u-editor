@@ -6,6 +6,7 @@ mod aiostreams_proxy;
 mod base_url;
 mod cache_control;
 mod client_api;
+mod dispatcharr;
 mod dvr_callback;
 mod dvr_stream;
 mod epg;
@@ -36,6 +37,7 @@ use laravel::prelude::*;
 pub fn routes(router: &mut Router) {
     aiostreams_proxy::routes(router);
     client_api::routes(router);
+    dispatcharr::routes(router);
     dvr_callback::routes(router);
     dvr_stream::routes(router);
     epg::routes(router);
