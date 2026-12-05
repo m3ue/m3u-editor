@@ -24,6 +24,13 @@ pub fn version() -> String {
         .clone()
 }
 
+/// `config('dev.' . $key)`: a string from `config/dev.php`.
+pub fn dev_config(key: &str) -> Option<String> {
+    std::fs::read_to_string(base_path().join("config").join("dev.php"))
+        .ok()
+        .and_then(|config| config_string(&config, key))
+}
+
 /// The editor's `base_path()`: `EDITOR_BASE_PATH`, else the directory above its `storage`
 /// directory.
 pub fn base_path() -> PathBuf {

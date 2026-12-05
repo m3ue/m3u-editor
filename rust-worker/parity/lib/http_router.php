@@ -18,6 +18,10 @@ if (! str_starts_with($database, $prefix.'_')) {
 $root = dirname(__DIR__, 3);
 require $root.'/vendor/autoload.php';
 $app = require $root.'/bootstrap/app.php';
+// Laravel Boost's local-only browser logger script, which production pages don't carry
+$app->afterBootstrapping(Illuminate\Foundation\Bootstrap\LoadConfiguration::class, function ($app): void {
+    $app['config']->set('boost.browser_logs_watcher', false);
+});
 $app->booted(function (): void {
     // Production renders an uncaught exception as `{"message":"Server Error"}`. Queued jobs and
     // broadcasts are dropped so nothing reaches the app's queues.

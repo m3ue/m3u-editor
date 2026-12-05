@@ -1246,7 +1246,7 @@ fn php_list(map: Map<String, Value>) -> Value {
 }
 
 /// The series relation's statement up to its conditions (`$playlist->series()`).
-pub(super) async fn series_relation(playlist: &Playlist, custom: bool) -> laravel::Result<Sql> {
+pub(crate) async fn series_relation(playlist: &Playlist, custom: bool) -> laravel::Result<Sql> {
     let mut sql = Sql::default();
     let alias = playlist.alias.as_ref();
     let floats = "\"series\".\"sort\"::text as \"sort_text\"";

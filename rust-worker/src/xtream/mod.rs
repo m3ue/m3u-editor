@@ -1,12 +1,13 @@
 //! The Xtream Codes API (`XtreamApiController`): `/player_api.php` (and `/get.php`, which
 //! answers the same actions), and `/xmltv.php`.
 
-mod aiostreams;
+pub mod aiostreams;
 mod categories;
 mod client_config;
 mod dvr;
 pub use dvr::normalize_series_title;
 pub use library::channel_proxy_url;
+pub(crate) use streams::series_relation as streams_series_relation;
 mod dvr_fields;
 mod epg;
 mod favorites;

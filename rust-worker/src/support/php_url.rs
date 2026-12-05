@@ -224,6 +224,12 @@ pub fn filename(path: &str) -> &str {
     name.rfind('.').map_or(name, |dot| &name[..dot])
 }
 
+/// `parse_url($url, PHP_URL_QUERY)`: the text after `?` (up to any `#`), `None` without one.
+pub fn query(url: &str) -> Option<&str> {
+    let rest = &url[url.find('?')? + 1..];
+    Some(&rest[..rest.find('#').unwrap_or(rest.len())])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

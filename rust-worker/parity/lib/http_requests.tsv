@@ -576,3 +576,55 @@ xt-dvr-delete-owner	/player_api.php?username=Parity&password=00000000-0000-4000-
 xt-dvr-recordings-after-delete	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000009&action=get_dvr_recordings&limit=60	@uuid
 xt-dvr-rules-after-recording-delete	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000009&action=list_dvr_series_rules
 xt-dvr-storage-after-delete	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000009&action=get_dvr_storage
+# Stream routes (XtreamStreamController). The proxy is the provider's stand-in m3u-proxy
+# (M3U_PROXY_HOST): each proxied request creates (or reuses) a stream there, and
+# stream-proxy-log reads the calls each editor made since the last read. Fixed channels
+# 995001+ are listed in lib/http.php.
+stream-live-invalid-id	/live/proxied/guest/abc.ts
+stream-live-bad-login	/live/proxied/nope/995001.ts
+stream-live-foreign	/live/proxied/guest/995011.ts
+stream-live-proxy	/live/proxied/guest/995001.ts?client_id=tab-1
+stream-live-proxy-pooled	/live/proxy%20owner/00000000-0000-4000-9000-000000000005/995001.ts
+stream-live-headers	/live/proxied/guest/995003.m3u8
+stream-live-channel-profile	/live/proxied/guest/995004.ts
+stream-live-client-profile	/live/proxied/guest/995005.ts?profile=none
+stream-live-dvr-reuse	/live/proxy%20owner/00000000-0000-4000-9000-000000000005/995005
+stream-live-catchup	/live/proxied/guest/995001.ts?utc=1764590400&lutc=1764594000
+stream-live-catchup-again	/live/proxied/guest/995001.ts?utc=1764590400&lutc=1764594000
+stream-timeshift-proxy	/timeshift/proxied/guest/45/2026-12-01:12-00-00/995001.ts
+stream-timeshift-unix	/timeshift/proxied/guest/45/1764590400/995001.ts
+stream-proxy-log-1	/m3u-proxy-api/_log	@provider
+stream-vod-proxy	/movie/proxied/guest/995002.mkv
+stream-vod-client-profile	/movie/proxied/guest/995002.mkv?profile=999
+stream-series-proxy	/series/proxied/guest/996001.m3u8
+stream-series-player	/series/proxied/guest/996001.m3u8?player=true
+stream-direct-proxy	/proxied/guest/995002.mkv
+stream-proxy-log-2	/m3u-proxy-api/_log	@provider
+stream-limited-first	/live/proxy%20owner/00000000-0000-4000-9000-000000000026/995030.ts
+stream-limited-failover	/live/proxy%20owner/00000000-0000-4000-9000-000000000026/995031.ts
+stream-limited-full	/live/proxy%20owner/00000000-0000-4000-9000-000000000026/995034.ts
+stream-limited-full-json	/live/proxy%20owner/00000000-0000-4000-9000-000000000026/995034.ts	Accept: application/json
+stream-proxy-log-3	/m3u-proxy-api/_log	@provider
+stream-direct-live	/live/Parity/00000000-0000-4000-9000-000000000009/995011.ts
+stream-direct-live-mediaflow	/Parity/00000000-0000-4000-9000-000000000009/995011
+stream-direct-catchup-shift	/live/Parity/00000000-0000-4000-9000-000000000009/995010.m3u8?utc=1764590400&lutc=1764594000
+stream-direct-catchup-linked	/live/Parity/00000000-0000-4000-9000-000000000009/995012.ts?utc=1764590400&lutc=1764597600
+stream-direct-timeshift	/timeshift/Parity/00000000-0000-4000-9000-000000000009/30/2026-12-01:12-30-00/995011.ts
+stream-direct-timeshift-bad-duration	/timeshift/Parity/00000000-0000-4000-9000-000000000009/half/2026-12-01:12-30-00/995011.ts	@editor
+stream-direct-episode	/series/Parity/00000000-0000-4000-9000-000000000001/996002.mkv
+stream-direct-episode-foreign	/series/Parity/00000000-0000-4000-9000-000000000009/996002.mkv
+stream-direct-unknown	/Parity/00000000-0000-4000-9000-000000000009/999999999.ts
+stream-direct-not-numeric	/Parity/00000000-0000-4000-9000-000000000009/x1.ts
+stream-redirect-first	/live/redirect-first/pw/995020.ts
+stream-redirect-first-again	/live/redirect-first/pw/995020.ts
+stream-redirect-second	/live/redirect-second/pw/995020.ts
+stream-redirect-third	/live/redirect-third/pw/995020.ts
+stream-network-off	/live/Parity/00000000-0000-4000-9000-000000000012/995040.ts
+stream-network-on	/live/Parity/00000000-0000-4000-9000-000000000012/995041.ts
+stream-network-missing	/live/Parity/00000000-0000-4000-9000-000000000012/995011.ts
+stream-aio-invalid	/movie/proxied/guest/aio-1-abc.mkv
+stream-aio-unauthorized	/movie/proxied/guest/aio-2-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.mkv
+stream-aio-unknown-token	/series/xtream/x%20pass/aio-2-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.mkv
+media-stream-bad-signature	/media-server/1/stream/abc.mkv?v=1&signature=bad	@editor
+media-image-handed-back	/media-server/1/image/abc/Primary?v=1&signature=bad	@editor
+media-aio-live-bad-signature	/aiostreams-media/2/live/tok/stream?v=1&signature=bad&client_id=x	@editor

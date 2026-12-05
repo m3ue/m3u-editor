@@ -1,19 +1,27 @@
 //! The m3u-proxy's API, as `M3uProxyService` calls it.
 
-use laravel::http::client;
+use laravel::http::client::{self, PendingRequest};
 use laravel::time::ToSpan;
 use serde_json::Value;
 
+use crate::playlist::output::items;
+use crate::support::json;
+
 /// `M3uProxyService::$apiBaseUrl`: `M3U_PROXY_HOST` (without its trailing slash) and
-/// `M3U_PROXY_PORT`. Guzzle sends a host without a scheme over http.
+/// `M3U_PROXY_PORT` when it's set. Guzzle sends a host without a scheme over http.
 pub fn api_base_url() -> Option<String> {
     let editor = crate::config::editor();
     let mut base = editor
         .m3u_proxy_host
+        .clone()
         .unwrap_or_else(|| "localhost".into())
         .trim_end_matches('/')
         .to_owned();
-    if let Some(port) = editor.m3u_proxy_port.or_else(|| Some("8085".into())) {
+    // `if ($port = config('proxy.m3u_proxy_port'))`: an empty value adds no port
+    if let Some(port) = editor
+        .m3u_proxy_port()
+        .filter(|port| crate::playlist::output::m3u::php_truthy(port))
+    {
         base.push(':');
         base.push_str(&port);
     }
@@ -26,83 +34,251 @@ pub fn api_base_url() -> Option<String> {
     Some(base)
 }
 
+/// `M3uProxyService::$apiToken`.
+pub fn api_token() -> Option<String> {
+    crate::config::editor()
+        .m3u_proxy_token
+        .filter(|token| !token.is_empty())
+}
+
+/// A request to the API: JSON accepted, the token header when one is configured.
+fn request(request: PendingRequest, seconds: i64) -> PendingRequest {
+    let mut request = request.timeout(seconds.seconds()).accept_json();
+    if let Some(token) = api_token() {
+        request = request.header("X-API-Token", token);
+    }
+    request
+}
+
+fn endpoint(path: &str) -> Option<String> {
+    api_base_url().map(|base| format!("{base}{path}"))
+}
+
+/// A GET's JSON body when the proxy answered 2xx.
+async fn get_json(path: &str, query: &[(&str, &str)], seconds: i64) -> Option<Value> {
+    let url = endpoint(path)?;
+    let response = request(client::get(url), seconds).query(query).await.ok()?;
+    if !response.successful() {
+        return None;
+    }
+    Some(response.json::<Value>().unwrap_or(Value::Null))
+}
+
+/// `GET /streams/by-metadata?field&value&active_only=1`: the matching streams, `None` when
+/// the proxy can't say.
+pub async fn streams_by_metadata(field: &str, value: &str) -> Option<Vec<Value>> {
+    let data = get_json(
+        "/streams/by-metadata",
+        &[("field", field), ("value", value), ("active_only", "1")],
+        5,
+    )
+    .await?;
+    Some(items(data.get("matching_streams")))
+}
+
+/// `getActiveStreamsCountByMetadata()`: the matching streams (upstream connections), 0 when
+/// the proxy can't say.
+pub async fn count_by_metadata(field: &str, value: &str) -> i64 {
+    let Some(data) = get_json(
+        "/streams/by-metadata",
+        &[("field", field), ("value", value), ("active_only", "1")],
+        5,
+    )
+    .await
+    else {
+        return 0;
+    };
+    data.get("total_matching")
+        .filter(|total| !total.is_null())
+        .map_or(0, json::int)
+}
+
+/// `getActiveStreamsCountsBatch()`: each value's stream count (0 when missing or the proxy
+/// can't say).
+pub async fn counts_by_metadata(field: &str, values: &[String]) -> Vec<(String, i64)> {
+    if values.is_empty() {
+        return Vec::new();
+    }
+    let joined = values.join(",");
+    let counts = get_json(
+        "/streams/counts-by-metadata",
+        &[("field", field), ("values", &joined), ("active_only", "1")],
+        5,
+    )
+    .await
+    .and_then(|data| data.get("counts").cloned())
+    .unwrap_or(Value::Null);
+    values
+        .iter()
+        .map(|value| (value.clone(), counts.get(value).map_or(0, json::int)))
+        .collect()
+}
+
+/// `getActiveLiveChannelIds()` / `getActiveLiveEpisodeIds()`: the distinct channel (or
+/// episode) ids streamed under the playlist, directly or through a wrapper.
+pub async fn active_live_ids(playlist_uuid: &str, kind: &str) -> Vec<i64> {
+    let mut ids: Vec<i64> = Vec::new();
+    let id_field = format!("{kind}_id");
+    for field in ["playlist_uuid", "source_playlist_uuid"] {
+        let Some(streams) = streams_by_metadata(field, playlist_uuid).await else {
+            continue;
+        };
+        for stream in streams {
+            let metadata = stream.get("metadata").cloned().unwrap_or(Value::Null);
+            if metadata.get("type").and_then(Value::as_str) != Some(kind) {
+                continue;
+            }
+            let id = metadata
+                .get(&id_field)
+                .filter(|id| !id.is_null())
+                .or_else(|| metadata.get("id").filter(|id| !id.is_null()));
+            if let Some(id) = id {
+                let id = json::int(id);
+                if !ids.contains(&id) {
+                    ids.push(id);
+                }
+            }
+        }
+    }
+    ids
+}
+
+/// One stream `getActiveLiveStreams()` lists.
+#[derive(Debug, Clone)]
+pub struct LiveStream {
+    pub stream_id: String,
+    pub created_at: Option<Value>,
+    pub metadata: Value,
+}
+
+/// `getActiveLiveStreams()`: the proxy's active streams with clients.
+pub async fn active_live_streams() -> Vec<LiveStream> {
+    let Some(data) = get_json("/streams", &[], 5).await else {
+        return Vec::new();
+    };
+    items(data.get("streams"))
+        .into_iter()
+        .filter(|stream| {
+            stream.get("is_active").is_some_and(json::truthy) && stream.get("client_count").map_or(0, json::int) != 0
+        })
+        .map(|stream| LiveStream {
+            stream_id: stream.get("stream_id").map(json::to_string).unwrap_or_default(),
+            created_at: stream.get("created_at").filter(|value| !value.is_null()).cloned(),
+            metadata: stream.get("metadata").cloned().unwrap_or(Value::Null),
+        })
+        .collect()
+}
+
+/// `streamExists()`: whether the proxy still has the stream.
+pub async fn stream_exists(stream_id: &str) -> bool {
+    let Some(url) = endpoint(&format!("/streams/{stream_id}")) else {
+        return false;
+    };
+    match request(client::get(url), 5).await {
+        Ok(response) => response.successful(),
+        Err(_) => {
+            tracing::warn!(stream_id, "Error checking proxy stream");
+            false
+        }
+    }
+}
+
+/// `stopStream()`: whether the proxy stopped it.
+pub async fn stop_stream(stream_id: &str) -> bool {
+    let Some(url) = endpoint(&format!("/streams/{stream_id}")) else {
+        tracing::warn!("M3U Proxy base URL not configured");
+        return false;
+    };
+    match request(client::delete(url), 10).await {
+        Ok(response) if response.successful() => true,
+        Ok(response) => {
+            tracing::warn!(stream_id, status = response.status().as_u16(), "Failed to stop stream");
+            false
+        }
+        Err(_) => {
+            tracing::error!(stream_id, "Error stopping stream");
+            false
+        }
+    }
+}
+
+/// `invalidateMetadataCache()`: forgets the cached count for a field and value.
+async fn invalidate_count(field: &str, value: &str) {
+    crate::support::php_cache::forget_many(&[format!("m3u_proxy_active_count:{field}:{value}")]).await;
+}
+
+/// `stopOldestStreamByMetadata()` (and `stopOldestPlaylistStream()`, its `playlist_uuid`
+/// form): how many streams the proxy stopped.
+pub async fn stop_oldest_by_metadata(field: &str, value: &str, exclude_channel_id: Option<i64>) -> i64 {
+    let mut query = vec![("field", field.to_owned()), ("value", value.to_owned())];
+    if let Some(exclude) = exclude_channel_id {
+        query.push(("exclude_channel_id", exclude.to_string()));
+    }
+    let query = query
+        .iter()
+        .map(|(name, value)| {
+            format!(
+                "{}={}",
+                crate::support::url::urlencode(name),
+                crate::support::url::urlencode(value)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("&");
+    let Some(url) = endpoint(&format!("/streams/oldest-by-metadata?{query}")) else {
+        return 0;
+    };
+    let Ok(response) = request(client::delete(url), 5).await else {
+        tracing::warn!(metadata_field = field, "Failed to stop oldest stream by metadata");
+        return 0;
+    };
+    if !response.successful() {
+        return 0;
+    }
+    let data = response.json::<Value>().unwrap_or(Value::Null);
+    let deleted = data.get("deleted_count").map_or(0, json::int);
+    if deleted > 0 {
+        invalidate_count(field, value).await;
+    }
+    deleted
+}
+
+/// `POST /streams` or `POST /transcode` with the payload: the new stream's id.
+pub async fn create(path: &str, payload: &Value) -> laravel::Result<String> {
+    let url = endpoint(path).ok_or_else(|| laravel::Error::msg("M3U Proxy base URL is not configured"))?;
+    let response = request(client::post(url), 10).json(payload).await?;
+    if !response.successful() {
+        let body = response.text().into_owned();
+        return Err(laravel::Error::msg(format!("Failed to create stream: {body}")));
+    }
+    let data = response.json::<Value>().unwrap_or(Value::Null);
+    match data.get("stream_id").filter(|id| !id.is_null()) {
+        Some(id) => Ok(json::to_string(id)),
+        None => Err(laravel::Error::msg("Stream ID not found in API response")),
+    }
+}
+
 /// `M3uProxyService::getPlaylistActiveStreamsCount()`: the playlist's active upstream
 /// streams, or 0 when the proxy can't say.
 pub async fn playlist_active_streams(uuid: &str) -> i64 {
-    let Some(base) = api_base_url() else {
-        return 0;
-    };
-    let mut request = client::get(format!("{base}/streams/by-metadata"))
-        .timeout(5.seconds())
-        .accept_json()
-        .query([("field", "playlist_uuid"), ("value", uuid), ("active_only", "1")]);
-    if let Some(token) = crate::config::editor()
-        .m3u_proxy_token
-        .filter(|token| !token.is_empty())
-    {
-        request = request.header("X-API-Token", token);
-    }
-    match request.await {
-        Ok(response) if response.successful() => response
-            .json::<Value>()
-            .ok()
-            .and_then(|data| data.get("total_matching").cloned())
-            .filter(|total| !total.is_null())
-            .map_or(0, |total| crate::support::json::int(&total)),
-        Ok(response) => {
-            tracing::warn!(
-                "Failed to fetch playlist streams from m3u-proxy: HTTP {}",
-                response.status().as_u16()
-            );
-            0
-        }
-        Err(_) => {
-            tracing::warn!(playlist_uuid = uuid, "Failed to fetch playlist streams from m3u-proxy");
-            0
-        }
-    }
+    count_by_metadata("playlist_uuid", uuid).await
 }
 
 /// `M3uProxyService::isChannelActive()`: whether a client is watching the channel through
 /// the proxy, `false` when the proxy can't say.
 pub async fn is_channel_active(channel_id: i64) -> bool {
-    let Some(base) = api_base_url() else {
+    let Some(streams) = streams_by_metadata("type", "channel").await else {
         return false;
     };
-    let mut request = client::get(format!("{base}/streams/by-metadata"))
-        .timeout(5.seconds())
-        .accept_json()
-        .query([("field", "type"), ("value", "channel"), ("active_only", "1")]);
-    if let Some(token) = crate::config::editor()
-        .m3u_proxy_token
-        .filter(|token| !token.is_empty())
-    {
-        request = request.header("X-API-Token", token);
-    }
-    let Ok(response) = request.await else {
-        tracing::warn!(channel_id, "Failed to check channel active status");
-        return false;
-    };
-    if !response.successful() {
-        return false;
-    }
-    let data = response.json::<Value>().unwrap_or(Value::Null);
-    crate::playlist::output::items(data.get("matching_streams"))
-        .iter()
-        .any(|stream| {
-            // `$stream['metadata']['id'] == $channel->id && $stream['client_count'] > 0`
-            let matches_id = stream
-                .get("metadata")
-                .and_then(|metadata| metadata.get("id"))
-                .filter(|id| !id.is_null())
-                .is_some_and(|id| match id {
-                    Value::Number(_) => crate::support::json::float(id) == channel_id as f64,
-                    Value::String(text) => crate::support::numbers::numeric(text) == Some(channel_id as f64),
-                    Value::Bool(flag) => *flag == (channel_id != 0),
-                    _ => false,
-                });
-            matches_id && stream.get("client_count").map_or(0.0, crate::support::json::float) > 0.0
-        })
+    streams.iter().any(|stream| {
+        // `$stream['metadata']['id'] == $channel->id && $stream['client_count'] > 0`
+        let matches_id = stream
+            .get("metadata")
+            .and_then(|metadata| metadata.get("id"))
+            .filter(|id| !id.is_null())
+            .is_some_and(|id| json::loose_eq(id, &Value::from(channel_id)));
+        matches_id && stream.get("client_count").map_or(0.0, json::float) > 0.0
+    })
 }
 
 /// A DVR broadcast request to the proxy (`stopDvrBroadcast()` posts to `/stop`,
@@ -115,20 +291,13 @@ async fn dvr_broadcast(network_id: &str, stop: bool) -> bool {
         return false;
     };
     let endpoint = format!("{base}/broadcast/{}", crate::support::url::rawurlencode(network_id));
-    let mut request = if stop {
-        client::post(format!("{endpoint}/stop"))
+    // `Http::post($url)` sends an empty JSON array
+    let pending = if stop {
+        request(client::post(format!("{endpoint}/stop")), 10).json(serde_json::json!([]))
     } else {
-        client::delete(endpoint)
-    }
-    .timeout(10.seconds())
-    .accept_json();
-    if let Some(token) = crate::config::editor()
-        .m3u_proxy_token
-        .filter(|token| !token.is_empty())
-    {
-        request = request.header("X-API-Token", token);
-    }
-    match request.await {
+        request(client::delete(endpoint), 10)
+    };
+    match pending.await {
         Ok(response) if response.successful() => true,
         Ok(response) => {
             tracing::warn!(

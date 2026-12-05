@@ -823,6 +823,7 @@ suite_http() {
             # Redis the editor still reaches (its rate limiter, resolved before the router
             # moves the cache into memory) goes to the suite's own databases too
             http_redis_reset
+            m3u_proxy_reset
             start_http_php "${PREFIX}_php" "$php_port" PARITY_LOCAL_DISK="$php_disk" PARITY_NOW="$PARITY_NOW" \
                 REDIS_DB="$HTTP_REDIS_DB" REDIS_CACHE_DB="$HTTP_REDIS_CACHE_DB" "${HTTP_STREMIO[@]}" ${settings[@]+"${settings[@]}"}
             wait_http "$php_port"
@@ -834,6 +835,7 @@ suite_http() {
         # Its Redis writes (the cache, queued callbacks and broadcasts) go to databases of their
         # own, emptied first, so nothing reaches the editor's queues
         http_redis_reset
+        m3u_proxy_reset
         start_http_rust "${PREFIX}_rust" "$rust_port" STORAGE_PATH="$rust_storage" EDITOR_BASE_PATH="$EDITOR" PARITY_NOW="$PARITY_NOW" \
             REDIS_DB="$HTTP_REDIS_DB" REDIS_CACHE_DB="$HTTP_REDIS_CACHE_DB" "${HTTP_STREMIO[@]}" ${settings[@]+"${settings[@]}"}
         wait_http "$rust_port"
@@ -846,8 +848,14 @@ suite_http() {
     [ "$MODE" = record ] && tar -czf "$GOLDEN/http.tar.gz" -C "$OUT/http-php" .
 }
 
-# The public Stremio meta addons AIOStreams falls back to: the provider's (app/aiostreams.py)
-HTTP_STREMIO=(STREMIO_CINEMETA_URL="$PROVIDER/cinemeta" STREMIO_KITSU_URL="$PROVIDER/kitsu" STREMIO_TMDB_ADDON_URL=)
+# The public Stremio meta addons AIOStreams falls back to: the provider's (app/aiostreams.py),
+# and its stand-in m3u-proxy (app/m3u_proxy.py) the stream routes create streams on
+HTTP_STREMIO=(STREMIO_CINEMETA_URL="$PROVIDER/cinemeta" STREMIO_KITSU_URL="$PROVIDER/kitsu" STREMIO_TMDB_ADDON_URL=
+    M3U_PROXY_HOST="$PROVIDER/m3u-proxy-api" M3U_PROXY_PORT= M3U_PROXY_TOKEN=parity-token
+    M3U_PROXY_PUBLIC_URL=https://proxy.test M3U_PROXY_FAILOVER_RESOLVER_URL=)
+export PARITY_PROVIDER_PORT=$PORT
+# Forgets the stand-in m3u-proxy's streams and call log, before each server runs
+m3u_proxy_reset() { curl -s -X POST -o /dev/null "$PROVIDER/m3u-proxy-api/_reset"; }
 # The Redis databases the http suite's Rust server uses (the editor's are 0 and 1)
 HTTP_REDIS_DB=${PARITY_HTTP_REDIS_DB:-13}
 HTTP_REDIS_CACHE_DB=${PARITY_HTTP_REDIS_CACHE_DB:-14}

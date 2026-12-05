@@ -643,6 +643,15 @@ impl Alias {
         Some((entry.clone(), source))
     }
 
+    /// `replaceProviderUrl()`: only the provider URL swapped for the matching entry's, keeping
+    /// the URL's credentials.
+    pub fn replace_provider_url(&self, url: &str, playlist_config: Option<&Value>) -> String {
+        let Some((entry, source)) = self.match_provider(url, playlist_config) else {
+            return url.to_owned();
+        };
+        swap_provider_base_url(url, &string(source.get("url")), &entry).unwrap_or_else(|| url.to_owned())
+    }
+
     /// `transformStreamUrl()`: a channel's or episode's URL rewritten for the matching entry.
     pub fn transform_stream_url(&self, original: &str, playlist_config: Option<&Value>) -> String {
         let Some((entry, source)) = self.match_provider(original, playlist_config) else {

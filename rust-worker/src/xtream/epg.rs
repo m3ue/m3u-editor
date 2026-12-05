@@ -19,7 +19,8 @@ use crate::models::NetworkProgramme;
 use crate::playlist::output::Playlist;
 use crate::playlist::output::channels::{self, Sql};
 use crate::playlist::output::m3u::Environment;
-use crate::support::{hash, json as php, numbers, php_url, proxy, storage, strings};
+use crate::proxy::client as proxy;
+use crate::support::{hash, json as php, numbers, php_url, storage, strings};
 
 fn server_error() -> Reply {
     Reply::server_error()

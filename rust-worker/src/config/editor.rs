@@ -99,6 +99,48 @@ pub struct Editor {
     /// `env('APP_TIMEZONE')`: the timezone when neither `TZ` nor the setting names one.
     #[env("APP_TIMEZONE")]
     pub app_timezone: Option<String>,
+
+    /// `env('M3U_PROXY_PUBLIC_URL')`: the proxy's public address.
+    #[env("M3U_PROXY_PUBLIC_URL")]
+    pub m3u_proxy_public_url: Option<String>,
+
+    /// `env('M3U_PROXY_FAILOVER_RESOLVER_URL')`: the editor's address for the proxy's
+    /// callbacks, over the failover resolver settings.
+    #[env("M3U_PROXY_FAILOVER_RESOLVER_URL")]
+    pub m3u_proxy_failover_resolver_url: Option<String>,
+
+    /// `env('MEDIA_SERVER_PROXY_URL_VERSION', 1)`: the version every media proxy URL carries.
+    #[env("MEDIA_SERVER_PROXY_URL_VERSION")]
+    pub media_server_proxy_url_version: Option<String>,
+
+    /// `env('M3U_PROXY_NORMALIZE_LIVE_OUTPUT', false)`.
+    #[env("M3U_PROXY_NORMALIZE_LIVE_OUTPUT")]
+    pub m3u_proxy_normalize_live_output: Option<String>,
+}
+
+impl Editor {
+    /// `config('proxy.media_server_url_version')`.
+    pub fn media_server_url_version(&self) -> i64 {
+        self.media_server_proxy_url_version
+            .as_deref()
+            .map_or(1, crate::support::numbers::int)
+    }
+
+    /// `env('M3U_PROXY_PORT', 8085)`: set but empty is an empty port (PHP's `env()` keeps
+    /// the empty string), which the section can't tell from unset.
+    pub fn m3u_proxy_port(&self) -> Option<String> {
+        match std::env::var_os("M3U_PROXY_PORT") {
+            Some(_) => Some(self.m3u_proxy_port.clone().unwrap_or_default()),
+            None => Some("8085".into()),
+        }
+    }
+
+    /// `config('proxy.normalize_live_output')`: `filter_var(..., FILTER_VALIDATE_BOOLEAN)`.
+    pub fn normalize_live_output(&self) -> bool {
+        self.m3u_proxy_normalize_live_output
+            .as_deref()
+            .is_some_and(|value| matches!(value.trim().to_lowercase().as_str(), "1" | "true" | "on" | "yes"))
+    }
 }
 
 /// The section, from the running application's configuration.

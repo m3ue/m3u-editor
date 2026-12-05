@@ -61,12 +61,17 @@ pub async fn authenticate(
     let (Some(Value::String(username)), Some(Value::String(password))) = (username, password) else {
         return Ok(None);
     };
+    Ok(credentials(username, password, now)
+        .await?
+        .filter(|login| login.playlist.xapi_enabled))
+}
+
+/// `PlaylistService::authenticate()` then `activePlaylistAuth()`, whether or not the
+/// playlist's Xtream output is on.
+pub async fn credentials(username: &str, password: &str, now: Timestamp) -> laravel::Result<Option<Login>> {
     let Some((playlist, method)) = resolve(username, password, now).await? else {
         return Ok(None);
     };
-    if !playlist.xapi_enabled {
-        return Ok(None);
-    }
     let playlist_auth = match method {
         AuthMethod::PlaylistAuth => active_playlist_auth(username, password, now).await?,
         _ => None,
@@ -74,8 +79,8 @@ pub async fn authenticate(
     Ok(Some(Login {
         playlist,
         method,
-        username: username.clone(),
-        password: password.clone(),
+        username: username.to_owned(),
+        password: password.to_owned(),
         playlist_auth,
     }))
 }
@@ -131,7 +136,7 @@ pub async fn active_playlist_auth(
 }
 
 /// `PlaylistAuth::getAssignedModel()`: the playlist its one `authenticatables` row names.
-async fn assigned_playlist(playlist_auth_id: i64) -> laravel::Result<Option<Playlist>> {
+pub(crate) async fn assigned_playlist(playlist_auth_id: i64) -> laravel::Result<Option<Playlist>> {
     let row = db::table("authenticatables")
         .select(["authenticatable_type", "authenticatable_id"])
         .filter(col("playlist_auth_id").eq(playlist_auth_id))
@@ -145,13 +150,23 @@ async fn assigned_playlist(playlist_auth_id: i64) -> laravel::Result<Option<Play
 
 /// `resolveDefaultLogin()`: across the four playlist kinds, the first whose owner is the
 /// username and whose default password (or internal token) is the password.
-async fn default_login(username: &str, password: &str) -> laravel::Result<Option<Playlist>> {
+pub async fn default_login(username: &str, password: &str) -> laravel::Result<Option<Playlist>> {
+    default_login_among(
+        username,
+        password,
+        &[Kind::Standard, Kind::Merged, Kind::Custom, Kind::Alias],
+    )
+    .await
+}
+
+/// `resolveDefaultLogin($username, $password, $types)`: limited to these kinds.
+pub async fn default_login_among(username: &str, password: &str, kinds: &[Kind]) -> laravel::Result<Option<Playlist>> {
     if username.is_empty() || password.is_empty() {
         return Ok(None);
     }
     let token_uuid = uuid_from_internal_token(password);
 
-    for kind in [Kind::Standard, Kind::Merged, Kind::Custom, Kind::Alias] {
+    for kind in kinds.iter().copied() {
         for id in candidates(kind, password, token_uuid.as_deref()).await? {
             let Some(playlist) = output::find(kind, id).await? else {
                 continue;

@@ -6,7 +6,8 @@ use serde_json::{Value, json};
 
 use super::{AuthMethod, Context, Reply, client_config, features};
 use crate::playlist::output::Kind;
-use crate::support::{app_time, json, php_url, proxy, version};
+use crate::proxy::client as proxy;
+use crate::support::{app_time, json, php_url, version};
 
 pub async fn panel(context: &Context) -> laravel::Result<Reply> {
     let playlist = &context.login.playlist;

@@ -1102,7 +1102,7 @@ async fn cancel_recording(context: &Context, setting_ids: &[i64]) -> laravel::Re
         .as_deref()
         .is_some_and(|network| !crate::support::strings::falsy(network));
     if let Some(network) = target.proxy_network_id.as_deref().filter(|_| had_footage) {
-        crate::support::proxy::stop_dvr_broadcast(network).await;
+        crate::proxy::client::stop_dvr_broadcast(network).await;
     }
     if let Some((rule_id, kind)) = rule_type(target.rule_id).await?
         && kind == "once"
@@ -1177,7 +1177,7 @@ async fn delete_recording(context: &Context, setting_ids: &[i64]) -> laravel::Re
         .as_deref()
         .filter(|network| !crate::support::strings::falsy(network))
     {
-        crate::support::proxy::cleanup_dvr_broadcast(network).await;
+        crate::proxy::client::cleanup_dvr_broadcast(network).await;
     }
     let event = crate::dvr::events::recorded(target.id, &context.timezone).await?;
     // The library items made from the recording (`vodChannel`, `vodEpisode`)

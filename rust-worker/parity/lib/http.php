@@ -879,4 +879,61 @@ $guide('epg.2556', 8, 9, 'Cooking & Co News');
 $guide('epg.1775', 2, 3, 'The News Hour');
 $guide('epg.9999', 2, 3, 'News Unmapped');
 
+// Stream routes (XtreamStreamController): provider profiles on the proxied playlist and
+// Redirect-mode ones (counted locally) on the redirect playlist, with a guest login each;
+// transcoding profiles as the proxied playlist's VOD default and on one channel; fixed
+// channels (995001+) for catchup, headers, DVR reuse, capacity failovers and networks; and a
+// series with an episode on the proxied playlist
+DB::table('playlists')->where('id', $proxied->id)->update(['default_auth_mode' => 'uuid', 'vod_stream_profile_id' => $profileIds[2]]);
+DB::table('playlists')->where('id', $redirect->id)->update(['profiles_redirect_poll_provider' => false, 'xtream' => true,
+    'xtream_config' => json_encode(['url' => 'http://127.0.0.1:18780', 'username' => 'parity', 'password' => 'base', 'output' => 'ts'])]);
+$providerProfile = fn (int $playlistId, int $owner, string $name, string $username, string $password, int $max, int $priority, bool $primary) => DB::table('playlist_profiles')->insertGetId([
+    'playlist_id' => $playlistId, 'user_id' => $owner, 'name' => $name, 'username' => $username, 'password' => $password, 'max_streams' => $max,
+    'priority' => $priority, 'enabled' => true, 'is_primary' => $primary, 'created_at' => $now, 'updated_at' => $now,
+]);
+$providerProfile($proxied->id, $proxyUserId, 'Primary', 'parity', 'base', 5, 0, true);
+$providerProfile($proxied->id, $proxyUserId, 'Second', 'second', 'pass 2', 1, 1, false);
+$providerProfile($redirect->id, 1, 'R1', 'parity', 'base', 1, 0, true);
+$providerProfile($redirect->id, 1, 'R2', 'r2', 'pw2', 1, 1, false);
+foreach (['first', 'second', 'third'] as $viewer) {
+    $assign($auth("redirect {$viewer}", "redirect-{$viewer}", 'pw', null), 'playlist', $redirect->id);
+}
+$streamUrl = fn (string $kind, int $id, string $ext) => "http://127.0.0.1:18780/{$kind}/parity/base/{$id}.{$ext}";
+$fixed(995001, $proxied->id, 'Proxy Live', ['url' => $streamUrl('live', 995001, 'ts'), 'catchup' => 'default', 'user_id' => $proxyUserId]);
+$fixed(995002, $proxied->id, 'Proxy Movie', ['url' => $streamUrl('movie', 995002, 'mkv'), 'is_vod' => true, 'user_id' => $proxyUserId]);
+$fixed(995003, $proxied->id, 'Proxy Headers', ['url' => $streamUrl('live', 995003, 'm3u8'), 'user_id' => $proxyUserId,
+    'extvlcopt' => json_encode([['key' => 'http-user-agent', 'value' => 'VLC/3.0'], ['key' => 'http-referrer', 'value' => 'https://ref.test/'], ['key' => 'http-origin', 'value' => '']]),
+    'kodidrop' => json_encode([['key' => 'inputstream.adaptive.stream_headers', 'value' => 'Cookie=a%3Db&amp;User-Agent=Kodi/21']])]);
+$fixed(995004, $proxied->id, 'Proxy Transcode', ['url' => $streamUrl('live', 995004, 'ts'), 'stream_profile_id' => $profileIds[0], 'user_id' => $proxyUserId]);
+$fixed(995005, $proxied->id, 'Proxy Recording', ['url' => $streamUrl('live', 995005, 'ts'), 'user_id' => $proxyUserId]);
+$fixed(995010, $withAuths->id, 'Shift Catchup', ['url' => 'http://cdn.test/hls/995010/index.m3u8', 'catchup' => 'shift']);
+$fixed(995011, $withAuths->id, 'Plain Live', ['url' => $streamUrl('live', 995011, 'ts')]);
+$fixed(995012, $withAuths->id, 'Linked Catchup', ['url' => $streamUrl('live', 995012, 'ts'), 'catchup_channel_id' => 995011]);
+DB::table('channels')->where('id', 995011)->update(['catchup' => 'xc']);
+$fixed(995020, $redirect->id, 'Redirect Live', ['url' => $streamUrl('live', 995020, 'ts')]);
+$limited = $copy('00000000-0000-4000-9000-000000000026', ['enable_proxy' => true, 'available_streams' => 1, 'default_auth_mode' => 'uuid'], 100000, $proxyUserId);
+$fixed(995030, $limited->id, 'Limited One', ['url' => $streamUrl('live', 995030, 'ts'), 'user_id' => $proxyUserId]);
+$fixed(995031, $limited->id, 'Limited Two', ['url' => $streamUrl('live', 995031, 'ts'), 'user_id' => $proxyUserId]);
+$fixed(995032, $limited->id, 'Limited Backup', ['url' => $streamUrl('live', 995032, 'ts'), 'user_id' => $proxyUserId]);
+$fixed(995033, $proxied->id, 'Unlimited Backup', ['url' => $streamUrl('live', 995033, 'ts'), 'user_id' => $proxyUserId]);
+$fixed(995034, $limited->id, 'Limited Three', ['url' => $streamUrl('live', 995034, 'ts'), 'user_id' => $proxyUserId]);
+foreach ([[995031, 995032, 0], [995031, 995033, 1]] as [$master, $backup, $sort]) {
+    DB::table('channel_failovers')->insert(['user_id' => $proxyUserId, 'channel_id' => $master, 'channel_failover_id' => $backup, 'sort' => $sort, 'created_at' => $now, 'updated_at' => $now]);
+}
+$fixed(995040, $network->id, 'Network Off', ['network_id' => $networkIds[0]]);
+$fixed(995041, $network->id, 'Network On', ['network_id' => $networkIds[1]]);
+$recording(13, ['channel_id' => 995005, 'status' => 'recording', 'title' => 'Proxy Recording', 'scheduled_start' => $at(-1), 'scheduled_end' => $at(1),
+    'actual_start' => $at(-1), 'proxy_network_id' => 'net-13']);
+$proxySeries = DB::table('series')->insertGetId(['name' => 'Proxy Series', 'import_batch_no' => 'parity', 'user_id' => $proxyUserId, 'playlist_id' => $proxied->id,
+    'enabled' => true, 'created_at' => $now, 'updated_at' => $now]);
+$proxySeason = DB::table('seasons')->insertGetId(['name' => 'Season 1', 'import_batch_no' => 'parity', 'user_id' => $proxyUserId, 'playlist_id' => $proxied->id,
+    'series_id' => $proxySeries, 'season_number' => 1, 'created_at' => $now, 'updated_at' => $now]);
+DB::table('episodes')->insert(['id' => 996001, 'title' => 'Proxy Episode', 'import_batch_no' => 'parity', 'user_id' => $proxyUserId, 'playlist_id' => $proxied->id,
+    'series_id' => $proxySeries, 'season_id' => $proxySeason, 'episode_num' => 1, 'season' => 1, 'container_extension' => 'mkv',
+    'url' => $streamUrl('series', 996001, 'm3u8'), 'enabled' => true, 'created_at' => $now, 'updated_at' => $now]);
+$standardSeason = DB::table('seasons')->where('series_id', $series[0]->id)->orderBy('id')->first();
+DB::table('episodes')->insert(['id' => 996002, 'title' => 'Plain Episode', 'import_batch_no' => 'parity', 'user_id' => $userId, 'playlist_id' => 1,
+    'series_id' => $series[0]->id, 'season_id' => $standardSeason->id, 'episode_num' => 9, 'season' => 1, 'container_extension' => 'mkv',
+    'url' => $streamUrl('series', 996002, 'mkv'), 'enabled' => true, 'created_at' => $now, 'updated_at' => $now]);
+
 echo "http fixtures ready\n";

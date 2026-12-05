@@ -7,10 +7,13 @@ mod cache_control;
 mod epg;
 mod hdhr;
 pub mod input;
+mod media_proxy;
 mod network;
 mod playlist;
 mod query;
 mod response;
+mod signature;
+mod stream;
 mod xtream;
 
 pub(crate) use base_url::{root_url, scheme_and_host};
@@ -24,9 +27,11 @@ use laravel::prelude::*;
 pub fn routes(router: &mut Router) {
     epg::routes(router);
     hdhr::routes(router);
+    media_proxy::routes(router);
     network::routes(router);
     playlist::routes(router);
     xtream::routes(router);
+    stream::routes(router);
 }
 
 /// The editor's global middleware. Its `bootstrap/app.php` replaces Laravel's default global

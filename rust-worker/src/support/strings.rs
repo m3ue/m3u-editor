@@ -221,6 +221,30 @@ pub fn slug(title: &str) -> String {
     slug
 }
 
+/// PHP's `strtr($text, $pairs)`: at each position the longest matching key is replaced, and
+/// replaced text is never scanned again. Empty keys are ignored.
+pub fn strtr(text: &str, pairs: &[(String, String)]) -> String {
+    let mut pairs: Vec<&(String, String)> = pairs.iter().filter(|(key, _)| !key.is_empty()).collect();
+    pairs.sort_by_key(|pair| std::cmp::Reverse(pair.0.len()));
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    'outer: while !rest.is_empty() {
+        for (key, value) in &pairs {
+            if let Some(after) = rest.strip_prefix(key.as_str()) {
+                out.push_str(value);
+                rest = after;
+                continue 'outer;
+            }
+        }
+        let mut chars = rest.chars();
+        if let Some(next) = chars.next() {
+            out.push(next);
+        }
+        rest = chars.as_str();
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -53,7 +53,7 @@ async fn guide(request: Request) -> laravel::Result<Response> {
 
 /// A reply as `response()->json()` sends it.
 /// `JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES`, as Laravel renders an exception.
-fn pretty_json(status: u16, body: &serde_json::Value) -> Response {
+pub(super) fn pretty_json(status: u16, body: &serde_json::Value) -> Response {
     let mut out = Vec::new();
     let mut serializer =
         serde_json::Serializer::with_formatter(&mut out, serde_json::ser::PrettyFormatter::with_indent(b"    "));

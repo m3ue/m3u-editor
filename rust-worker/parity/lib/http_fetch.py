@@ -6,7 +6,8 @@ Usage: http_fetch.py <port> <requests file> <out dir>
 
 Each request is one tab-separated line: a name, the path (with any query), and optional
 `Header: value` fields (`@editor` marks a request the worker hands back to the editor, see
-http_compare.py; `@body <text>` sends a request body). Lines starting with # are comments.
+http_compare.py; `@body <text>` sends a request body; `@provider` sends the request to the
+provider, `PARITY_PROVIDER_PORT`, instead: its stand-in m3u-proxy's call log). Lines starting with # are comments.
 Gzipped bodies are written unzipped (the two apps' compressors differ byte for byte).
 """
 
@@ -46,7 +47,11 @@ def main() -> int:
             method, path = path.split(" ", 1)
         headers = {"Host": "editor.test:36400"}
         body = None
+        target = port
         for field in fields:
+            if field == "@provider":
+                target = int(os.environ.get("PARITY_PROVIDER_PORT", "18780"))
+                continue
             if field.startswith("@body "):
                 body = field[len("@body "):].encode()
                 continue
@@ -54,7 +59,7 @@ def main() -> int:
                 continue
             key, _, value = field.partition(":")
             headers[key.strip()] = value.strip()
-        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=120)
+        connection = http.client.HTTPConnection("127.0.0.1", target, timeout=120)
         connection.request(method, path, body=body, headers=headers)
         response = connection.getresponse()
         body = response.read()

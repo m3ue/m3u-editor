@@ -49,7 +49,7 @@ pub async fn handle(context: &Context, action: &str) -> laravel::Result<Reply> {
     }
 
     let integration_id = context.input.get("integration_id").map_or(0, php::int);
-    let Some(integration) = authorized_integration(context, integration_id).await? else {
+    let Some(integration) = authorized_integration(&context.login, integration_id).await? else {
         return Ok(Reply::error(401, "Unauthorized"));
     };
     let kind = context.input.string("type").unwrap_or_default();
@@ -74,12 +74,15 @@ pub async fn handle(context: &Context, action: &str) -> laravel::Result<Reply> {
 }
 
 /// `AIOStreamsAuthorizationService::authorizedIntegration()`.
-async fn authorized_integration(context: &Context, integration_id: i64) -> laravel::Result<Option<Integration>> {
+pub async fn authorized_integration(
+    login: &crate::xtream::Login,
+    integration_id: i64,
+) -> laravel::Result<Option<Integration>> {
     if !features::aiostreams_config_enabled() {
         return Ok(None);
     }
-    let effective = features::effective_playlist(&context.login.playlist).await?;
-    if !features::aiostreams_enabled(effective.as_ref(), &context.login).await? {
+    let effective = features::effective_playlist(&login.playlist).await?;
+    if !features::aiostreams_enabled(effective.as_ref(), login).await? {
         return Ok(None);
     }
     if effective.and_then(|playlist| playlist.aiostreams_integration_id) != Some(integration_id) {

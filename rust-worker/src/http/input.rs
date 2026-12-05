@@ -34,6 +34,11 @@ impl Input {
         Self(merged)
     }
 
+    /// `$request->merge([$key => $value])`.
+    pub fn merge(&mut self, key: &str, value: Value) {
+        self.0.insert(key.to_owned(), value);
+    }
+
     /// An input built from values (tests and internal calls).
     pub fn from_map(map: Map<String, Value>) -> Self {
         Self(map)
