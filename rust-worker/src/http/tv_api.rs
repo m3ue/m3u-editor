@@ -10,6 +10,7 @@ use serde_json::{Map, Value, json};
 
 use super::input::Input;
 use super::response::{editor, php_json};
+use super::throttle::throttle;
 use crate::playlist::output::channels::{self, Sql};
 use crate::playlist::output::{Kind, Playlist};
 use crate::support::eloquent::{self, Cast, Shape};
@@ -165,6 +166,9 @@ async fn push_notifiable_scope(sql: &mut Sql, playlist: &Playlist) -> laravel::R
 /// `notifications()`: the login's unread notifications (newest 50), the configured channels,
 /// whether the device was revoked, and how to reach Reverb.
 async fn notifications(request: Request, username: String, password: String) -> laravel::Result<Response> {
+    if let Some(response) = throttle(&request, 60, 1, "tv-api").await {
+        return Ok(response);
+    }
     let Some(auth) = resolve_auth(&username, &password).await? else {
         return Ok(editor(&request));
     };
@@ -382,6 +386,9 @@ fn push_optional_text(sql: &mut Sql, value: Option<String>) {
 /// `markRead()`: the login's own notification marked read, or a broadcast one recorded as
 /// read for its Playlist Auth.
 async fn mark_read(request: Request, username: String, password: String, id: String) -> laravel::Result<Response> {
+    if let Some(response) = throttle(&request, 60, 1, "tv-api").await {
+        return Ok(response);
+    }
     let Some(auth) = resolve_auth(&username, &password).await? else {
         return Ok(editor(&request));
     };
@@ -454,6 +461,9 @@ async fn mark_read(request: Request, username: String, password: String, id: Str
 
 /// `broadcastingAuth()`: Reverb's signature for the login's own private channel.
 async fn broadcasting_auth(request: Request, username: String, password: String) -> laravel::Result<Response> {
+    if let Some(response) = throttle(&request, 60, 1, "tv-api").await {
+        return Ok(response);
+    }
     let Some(auth) = resolve_auth(&username, &password).await? else {
         return Ok(editor(&request));
     };
@@ -479,6 +489,9 @@ async fn broadcasting_auth(request: Request, username: String, password: String)
 
 /// `registerPushToken()`: the device's push token recorded for the login.
 async fn register_push_token(request: Request, username: String, password: String) -> laravel::Result<Response> {
+    if let Some(response) = throttle(&request, 60, 1, "tv-api").await {
+        return Ok(response);
+    }
     let Some(auth) = resolve_auth(&username, &password).await? else {
         return Ok(editor(&request));
     };
@@ -580,6 +593,9 @@ async fn register_push_token(request: Request, username: String, password: Strin
 
 /// `unregisterPushToken()`.
 async fn unregister_push_token(request: Request, username: String, password: String) -> laravel::Result<Response> {
+    if let Some(response) = throttle(&request, 60, 1, "tv-api").await {
+        return Ok(response);
+    }
     let Some(auth) = resolve_auth(&username, &password).await? else {
         return Ok(editor(&request));
     };
@@ -610,6 +626,9 @@ async fn unregister_push_token(request: Request, username: String, password: Str
 /// `stopPlayerStream()`: the stream the TV asked for stopped (by the id it asked for), when
 /// that item belongs to the playlist.
 async fn stop_player_stream(request: Request, username: String, password: String) -> laravel::Result<Response> {
+    if let Some(response) = throttle(&request, 60, 1, "tv-api").await {
+        return Ok(response);
+    }
     let Some(auth) = resolve_auth(&username, &password).await? else {
         return Ok(editor(&request));
     };
@@ -694,6 +713,12 @@ async fn episode_belongs(playlist: &Playlist, id: i64) -> laravel::Result<bool> 
 
 /// `uploadLogs()`: the device's log kept (its newest ten).
 async fn upload_logs(request: Request, username: String, password: String) -> laravel::Result<Response> {
+    if let Some(response) = throttle(&request, 60, 1, "tv-api").await {
+        return Ok(response);
+    }
+    if let Some(response) = throttle(&request, 6, 1, "tv-logs").await {
+        return Ok(response);
+    }
     let Some(auth) = resolve_auth(&username, &password).await? else {
         return Ok(editor(&request));
     };

@@ -1045,4 +1045,27 @@ DB::table('tv_notifications')->where('id', '00000000-0000-4000-9500-000000000004
 DB::table('tv_devices')->insert(['device_id' => 'revoked-tv', 'notifiable_type' => 'playlist', 'notifiable_id' => $tvPlaylist->id,
     'revoked_at' => '2026-11-01 00:00:00', 'created_at' => $now, 'updated_at' => $now]);
 
+// Device pairing: a pending code (polled twice, the second too soon), one polled long ago, an
+// expired one, a denied one, approvals granting two logins, the legacy single login, a missing
+// login, and one already handed out
+$deviceAuth = fn (string $code, string $status, string $expires, array $values = []) => DB::table('device_authorizations')->insert([
+    'device_code' => $code, 'user_code' => strtoupper(substr(md5($code), 0, 4)).'-'.strtoupper(substr(md5($code), 4, 4)), 'status' => $status,
+    'expires_at' => $expires, 'created_at' => $now, 'updated_at' => $now, ...$values,
+]);
+$deviceAuth('device-pending', 'pending', '2026-12-02 23:00:00');
+$deviceAuth('device-polled', 'pending', '2026-12-02 23:00:00', ['last_polled_at' => '2026-11-30 10:00:00', 'poll_attempts' => 3, 'interval_seconds' => 10]);
+$deviceAuth('device-expired', 'pending', '2026-11-01 00:00:00');
+$deviceAuth('device-denied', 'denied', '2026-12-02 23:00:00');
+$deviceAuth('device-approved', 'approved', '2026-12-02 23:00:00', ['playlist_auth_id' => $tvGuest, 'playlist_auth_ids' => json_encode([(string) $tvGuest, $xtreamAuth, $tvGuest])]);
+$deviceAuth('device-legacy', 'approved', '2026-12-02 23:00:00', ['playlist_auth_id' => $xtreamAuth]);
+$deviceAuth('device-missing', 'approved', '2026-12-02 23:00:00', ['playlist_auth_ids' => json_encode([999999])]);
+$deviceAuth('device-consumed', 'approved', '2026-12-02 23:00:00', ['playlist_auth_id' => $xtreamAuth, 'consumed_at' => '2026-11-30 10:00:00']);
+
+// Arr webhooks: secrets for the Beta Radarr and Alpha Sonarr servers, and a monitored movie a
+// grab replaces
+DB::table('arr_integrations')->where('id', $arr['Beta Radarr'])->update(['webhook_secret' => 'parity-radarr-hook']);
+DB::table('arr_integrations')->where('id', $arr['Alpha Sonarr'])->update(['webhook_secret' => 'parity-sonarr-hook']);
+DB::table('arr_queue_events')->insert(['arr_integration_id' => $arr['Beta Radarr'], 'user_id' => $userId, 'external_id' => '3001', 'title' => 'Monitored Movie',
+    'event_type' => 'MovieAdded', 'status' => 'monitored', 'size' => 0, 'progress' => 0, 'last_event_at' => $now, 'created_at' => $now, 'updated_at' => $now]);
+
 echo "http fixtures ready\n";

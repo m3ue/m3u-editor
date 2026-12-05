@@ -5,7 +5,7 @@ ones on each server), and one marked `@followed` with follow times masked (the d
 clock), one marked `@aio` with AIOStreams playback tokens masked (random on each server), and one
 marked `@uuid` with uuids masked other than the fixtures' (00000000-...), one marked
 `@expires` with its Expires header masked, and one marked `@image` with that and its body (a
-resized image) masked. A
+resized image) masked, and one marked `@device` with its device pairing codes masked. A
 request marked `@editor` in the requests file is one the worker hands back to the editor
 (an X-Accel-Redirect to nginx's internal /@php location, which runs PHP for it): it passes
 when the worker's response does exactly that. Unmarked requests must never be handed back.
@@ -31,6 +31,9 @@ AIO_LIVE = re.compile(rb"live\\?/[A-Za-z0-9]{40}\\?/stream\?v=(\d+)&signature=[0
 # `@image` requests; an `@image` request's body is a resized image, which the two apps'
 # encoders don't make byte for byte alike
 EXPIRES = re.compile(rb"\nexpires: [^\n]*")
+# A device pairing's codes (`DeviceCodeGeneratorService`), random on each server
+DEVICE_CODE = re.compile(rb'"device_code":"[A-Za-z0-9]{64}"')
+USER_CODE = re.compile(rb"[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}")
 # A uuid a request made (`Str::uuid()`), random on each server; the fixtures' start 00000000-
 UUID = re.compile(rb"\b(?!00000000-)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b")
 
@@ -44,6 +47,7 @@ def main() -> int:
     uuids = set()
     expires = set()
     images = set()
+    devices = set()
     for line in open(requests, encoding="utf-8"):
         fields = line.rstrip("\n").split("\t")
         if not line.startswith("#") and "@editor" in fields[2:]:
@@ -60,6 +64,8 @@ def main() -> int:
             expires.add(f"{fields[0]}.txt")
         if not line.startswith("#") and "@image" in fields[2:]:
             images.add(f"{fields[0]}.txt")
+        if not line.startswith("#") and "@device" in fields[2:]:
+            devices.add(f"{fields[0]}.txt")
     names = sorted(name for name in os.listdir(php) if name.endswith(".txt"))
     failed = 0
     editor = 0
@@ -84,6 +90,9 @@ def main() -> int:
             right = AIO_LIVE.sub(rb"live/<token>/stream?v=\1&signature=<signed>", right)
         if name in uuids:
             left, right = UUID.sub(b"<uuid>", left), UUID.sub(b"<uuid>", right)
+        if name in devices:
+            left, right = DEVICE_CODE.sub(b'"device_code":"<code>"', left), DEVICE_CODE.sub(b'"device_code":"<code>"', right)
+            left, right = USER_CODE.sub(b"<user-code>", left), USER_CODE.sub(b"<user-code>", right)
         if name in expires or name in images:
             left, right = EXPIRES.sub(b"\nexpires: <masked>", left), EXPIRES.sub(b"\nexpires: <masked>", right)
         if name in images:

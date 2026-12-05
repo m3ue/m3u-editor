@@ -788,3 +788,35 @@ tv-push-rows	SQL select notifiable_type, notifiable_id, token, platform, playlis
 tv-read-rows	SQL select tv_notification_id, playlist_auth_id, read_at from tv_notification_reads order by id
 tv-notification-rows	SQL select id, read_at, updated_at from tv_notifications where id::text like '00000000-%' order by id
 tv-log-rows	SQL select d.device_id, l.app_version, l.size_bytes, l.content from tv_device_logs l join tv_devices d on d.id = l.tv_device_id order by l.id
+device-code	POST /api/device/code	@device
+device-poll-pending	POST /api/device/token	Content-Type: application/json	@body {"device_code":"device-pending"}
+device-poll-too-soon	POST /api/device/token	Content-Type: application/json	@body {"device_code":"device-pending"}
+device-poll-polled	POST /api/device/token	Content-Type: application/json	@body {"device_code":"device-polled"}
+device-poll-expired	POST /api/device/token	Content-Type: application/json	@body {"device_code":"device-expired"}
+device-poll-expired-again	POST /api/device/token	Content-Type: application/json	@body {"device_code":"device-expired"}
+device-poll-denied	POST /api/device/token	Content-Type: application/json	@body {"device_code":"device-denied"}
+device-poll-approved	POST /api/device/token	Content-Type: application/json	@body {"device_code":"device-approved"}
+device-poll-approved-again	POST /api/device/token	Content-Type: application/json	@body {"device_code":"device-approved"}
+device-poll-legacy	POST /api/device/token	Content-Type: application/json	@body {"device_code":"device-legacy"}
+device-poll-missing	POST /api/device/token	Content-Type: application/json	@body {"device_code":"device-missing"}
+device-poll-consumed	POST /api/device/token	Content-Type: application/json	@body {"device_code":"device-consumed"}
+device-poll-form	POST /api/device/token	Content-Type: application/x-www-form-urlencoded	@body device_code=nope
+device-poll-no-code	POST /api/device/token	Content-Type: application/json	@body {}	@editor
+device-rows	SQL select case when device_code like 'device-%' then device_code else 'new' end, length(device_code), user_code ~ '^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$', status, playlist_auth_id, requested_ip, poll_attempts, last_polled_at, interval_seconds, expires_at, consumed_at, created_at, updated_at from device_authorizations order by 1
+arr-unknown-secret	POST /api/webhooks/arr/nope	Content-Type: application/json	@body {"eventType":"Test"}	@editor
+arr-test	POST /api/webhooks/arr/parity-radarr-hook	Content-Type: application/json	@body {"eventType":"Test"}
+arr-movie-added	POST /api/webhooks/arr/parity-radarr-hook	Content-Type: application/json	@body {"eventType":"MovieAdded","movie":{"title":"Added Movie","tmdbId":3002}}
+arr-movie-added-again	POST /api/webhooks/arr/parity-radarr-hook	Content-Type: application/json	@body {"eventType":"MovieAdded","movie":{"title":"Added Movie","tmdbId":3002}}
+arr-movie-added-zero	POST /api/webhooks/arr/parity-radarr-hook	Content-Type: application/json	@body {"eventType":"MovieAdded","movie":{"title":"Zero Movie","tmdbId":"0"}}
+arr-grab	POST /api/webhooks/arr/parity-radarr-hook	Content-Type: application/json	@body {"eventType":"Grab","downloadId":"dl-3001","movie":{"title":"Monitored Movie","tmdbId":3001},"release":{"quality":{"quality":{"name":"Bluray-1080p"}},"releaseTitle":"Monitored.Movie.1080p","size":"123456"}}
+arr-grab-remote	POST /api/webhooks/arr/parity-radarr-hook	Content-Type: application/json	@body {"eventType":"Grab","downloadId":"dl-3003","remoteMovie":{"title":"Remote Movie"},"release":{"qualityVersion":"v2"}}
+arr-download	POST /api/webhooks/arr/parity-radarr-hook	Content-Type: application/json	@body {"eventType":"Download","downloadId":"dl-3001","movie":{"title":"Monitored Movie","tmdbId":3001},"movieFile":{"quality":{"quality":{"name":"Bluray-1080p"}}}}
+arr-download-no-id	POST /api/webhooks/arr/parity-radarr-hook	Content-Type: application/json	@body {"eventType":"Download","downloadId":"0","movie":{"title":"Added Movie","tmdbId":3002}}
+arr-manual	POST /api/webhooks/arr/parity-radarr-hook	Content-Type: application/json	@body {"eventType":"ManualInteractionRequired","downloadId":"dl-3003","remoteMovie":{"title":"Remote Movie"}}
+arr-no-title	POST /api/webhooks/arr/parity-radarr-hook	Content-Type: application/json	@body {"eventType":"Grab","downloadId":"dl-x","movie":{"title":"0"}}
+arr-unhandled	POST /api/webhooks/arr/parity-radarr-hook	Content-Type: application/json	@body {"eventType":"Rename","movie":{"title":"Renamed"}}
+arr-series-add	POST /api/webhooks/arr/parity-sonarr-hook	Content-Type: application/json	@body {"eventType":"SeriesAdd","series":{"title":"Added Show","tvdbId":5001}}
+arr-series-grab	POST /api/webhooks/arr/parity-sonarr-hook	Content-Type: application/json	@body {"eventType":"Grab","downloadId":"dl-5001","series":{"title":"Added Show","tvdbId":5001},"release":{"size":42}}
+arr-series-download	POST /api/webhooks/arr/parity-sonarr-hook	Content-Type: application/json	@body {"eventType":"Download","series":{"title":"Added Show","tvdbId":5001},"episodeFile":{"quality":{"quality":{"name":"HDTV-720p"}}}}
+arr-form	POST /api/webhooks/arr/parity-sonarr-hook	Content-Type: application/x-www-form-urlencoded	@body eventType=SeriesAdd&series[title]=Form%20Show&series[tvdbId]=5002
+arr-rows	SQL select arr_integration_id, user_id, download_id, external_id, title, event_type, status, quality, release_title, size, progress, last_event_at, created_at, updated_at from arr_queue_events order by arr_integration_id, title, id

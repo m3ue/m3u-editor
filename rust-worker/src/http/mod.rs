@@ -5,6 +5,7 @@
 mod aiostreams_proxy;
 mod base_url;
 mod cache_control;
+mod client_api;
 mod dvr_callback;
 mod dvr_stream;
 mod epg;
@@ -20,6 +21,7 @@ mod query;
 mod response;
 mod signature;
 mod stream;
+mod throttle;
 mod tv_api;
 mod xtream;
 
@@ -33,6 +35,7 @@ use laravel::prelude::*;
 /// mean nothing to the players and devices that call them.
 pub fn routes(router: &mut Router) {
     aiostreams_proxy::routes(router);
+    client_api::routes(router);
     dvr_callback::routes(router);
     dvr_stream::routes(router);
     epg::routes(router);
