@@ -551,7 +551,27 @@ xt-dvr-schedule-bad-padding	/player_api.php?username=xtream&password=x%20pass&ac
 xt-dvr-schedule-big-padding	/player_api.php?username=xtream&password=x%20pass&action=schedule_dvr&channel_id=6060&title=Show&start_time=2026-12-01T15:00:00Z&end_time=2026-12-01T16:00:00Z&start_early_seconds=86401
 xt-dvr-schedule-bad-channel	/player_api.php?username=xtream&password=x%20pass&action=schedule_dvr&channel_id=1&title=Show&start_time=2026-12-01T15:00:00Z&end_time=2026-12-01T16:00:00Z
 xt-dvr-schedule-duplicate	/player_api.php?username=xtream&password=x%20pass&action=schedule_dvr&channel_id=6060&title=Show&start_time=2026-12-01T19:00:00Z&end_time=2026-12-01T19:30:00Z
-xt-dvr-schedule	/player_api.php?username=xtream&password=x%20pass&action=schedule_dvr&channel_id=6083&title=%20Late%20Show%20&start_time=2026-12-01T21:00:00Z&end_time=2026-12-01T22:00:00Z&start_early_seconds=120&end_late_seconds=
+xt-dvr-schedule	/player_api.php?username=xtream&password=x%20pass&action=schedule_dvr&channel_id=6083&title=%20Late%20Show%20&start_time=2026-12-01T21:00:00Z&end_time=2026-12-01T22:00:00Z&start_early_seconds=120
 xt-dvr-schedule-now	/player_api.php?username=xtream&password=x%20pass&action=schedule_dvr&channel_id=6094&title=Right%20Now&start_time=2026-12-01T14:00:00Z&end_time=2026-12-01T15:00:00Z
 xt-dvr-schedule-local	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000009&action=schedule_dvr&channel_id=6071&title=Local&start_time=2026-12-01%2018:00:00&end_time=2026-12-01%2019:00
 xt-dvr-recordings-after-schedule	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000009&action=get_dvr_recordings&limit=60	@uuid
+xt-dvr-cancel-missing	/player_api.php?username=xtream&password=x%20pass&action=cancel_dvr_recording
+xt-dvr-cancel-not-uuid	/player_api.php?username=xtream&password=x%20pass&action=cancel_dvr_recording&recording_id=nope
+xt-dvr-cancel-completed	/player_api.php?username=xtream&password=x%20pass&action=cancel_dvr_recording&recording_id=00000000-0000-4000-9300-000000000001
+xt-dvr-cancel-scheduled	/player_api.php?username=xtream&password=x%20pass&action=cancel_dvr_recording&recording_id=00000000-0000-4000-9300-000000000004
+xt-dvr-cancel-manual	/player_api.php?username=xtream&password=x%20pass&action=cancel_dvr_recording&recording_id=00000000-0000-4000-9300-000000000005
+xt-dvr-cancel-live	/player_api.php?username=xtream&password=x%20pass&action=cancel_dvr_recording&recording_id=00000000-0000-4000-9300-000000000002
+xt-dvr-cancel-again	/player_api.php?username=xtream&password=x%20pass&action=cancel_dvr_recording&recording_id=00000000-0000-4000-9300-000000000004
+xt-dvr-recording-after-cancel	/player_api.php?username=xtream&password=x%20pass&action=get_dvr_recording&recording_id=00000000-0000-4000-9300-000000000004
+xt-dvr-recording-after-cancel-live	/player_api.php?username=xtream&password=x%20pass&action=get_dvr_recording&recording_id=00000000-0000-4000-9300-000000000002
+xt-dvr-schedule-after-cancel	/player_api.php?username=xtream&password=x%20pass&action=schedule_dvr&channel_id=6060&title=Show&start_time=2026-12-01T19:00:00Z&end_time=2026-12-01T19:30:00Z
+xt-dvr-delete-missing	/player_api.php?username=xtream&password=x%20pass&action=delete_dvr_recording&recording_id=
+xt-dvr-delete-scheduled	/player_api.php?username=xtream&password=x%20pass&action=delete_dvr_recording&recording_id=00000000-0000-4000-9300-000000000012
+xt-dvr-delete-others	/player_api.php?username=xtream&password=x%20pass&action=delete_dvr_recording&recording_id=00000000-0000-4000-9300-000000000009
+xt-dvr-delete	/player_api.php?username=xtream&password=x%20pass&action=delete_dvr_recording&recording_id=00000000-0000-4000-9300-000000000001
+xt-dvr-delete-again	/player_api.php?username=xtream&password=x%20pass&action=delete_dvr_recording&recording_id=00000000-0000-4000-9300-000000000001
+xt-dvr-delete-post-processing	/player_api.php?username=xtream&password=x%20pass&action=delete_dvr_recording&recording_id=00000000-0000-4000-9300-000000000003
+xt-dvr-delete-owner	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000009&action=delete_dvr_recording&recording_id=00000000-0000-4000-9300-000000000009
+xt-dvr-recordings-after-delete	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000009&action=get_dvr_recordings&limit=60	@uuid
+xt-dvr-rules-after-recording-delete	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000009&action=list_dvr_series_rules
+xt-dvr-storage-after-delete	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000009&action=get_dvr_storage

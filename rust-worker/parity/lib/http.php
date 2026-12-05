@@ -833,7 +833,7 @@ $newsRule = $dvrRule(['playlist_auth_id' => $xtreamAuth, 'series_title' => 'The 
 $dvrRule(['playlist_auth_id' => $xtreamAuth, 'series_title' => 'Old Show', 'normalized_title' => 'old show', 'enabled' => false, 'created_at' => $wall(-50)]);
 $dvrRule(['playlist_auth_id' => $xtreamAuth, 'series_title' => 'News at Ten', 'normalized_title' => 'news at ten', 'channel_id' => 6082, 'enable_comskip' => false, 'created_at' => $wall(-300)]);
 $cookingRule = $dvrRule(['series_title' => 'Cooking & Co', 'normalized_title' => 'cooking and co', 'created_at' => $wall(-200)]);
-$dvrRule(['playlist_auth_id' => $xtreamAuth, 'type' => 'manual', 'series_title' => 'Manual', 'channel_id' => 6060, 'manual_start' => $at(5), 'manual_end' => $at(6)]);
+$manualRule = $dvrRule(['playlist_auth_id' => $xtreamAuth, 'type' => 'manual', 'series_title' => 'Manual', 'channel_id' => 6060, 'manual_start' => $at(5), 'manual_end' => $at(6)]);
 $recording = function (int $n, array $row) use ($userId, $dvrSettingId, $now): int {
     return DB::table('dvr_recordings')->insertGetId([
         'uuid' => sprintf('00000000-0000-4000-9300-%012d', $n), 'user_id' => $userId, 'dvr_setting_id' => $dvrSettingId,
@@ -849,7 +849,7 @@ $recording(2, ['playlist_auth_id' => $xtreamAuth, 'channel_id' => 6059, 'status'
 $recording(3, ['playlist_auth_id' => $xtreamAuth, 'channel_id' => 6082, 'status' => 'post_processing', 'title' => 'Wrapping Up', 'scheduled_start' => $at(-3), 'scheduled_end' => $at(-2),
     'actual_start' => $at(-3), 'actual_end' => $at(-2.5), 'proxy_network_id' => 'net-3']);
 $recording(4, ['playlist_auth_id' => $xtreamAuth, 'channel_id' => 6060, 'status' => 'scheduled', 'title' => 'Tie A', 'scheduled_start' => $at(4), 'scheduled_end' => $at(5)]);
-$recording(5, ['playlist_auth_id' => $xtreamAuth, 'channel_id' => 6060, 'status' => 'scheduled', 'title' => 'Tie B', 'scheduled_start' => $at(4), 'scheduled_end' => $at(5)]);
+$recording(5, ['playlist_auth_id' => $xtreamAuth, 'dvr_recording_rule_id' => $manualRule, 'channel_id' => 6060, 'status' => 'scheduled', 'title' => 'Tie B', 'scheduled_start' => $at(4), 'scheduled_end' => $at(5)]);
 $recording(6, ['playlist_auth_id' => $xtreamAuth, 'channel_id' => 6083, 'status' => 'post_processing', 'title' => 'No Proxy', 'scheduled_start' => $at(-6), 'actual_start' => $at(-6)]);
 $recording(7, ['playlist_auth_id' => $xtreamAuth, 'status' => 'completed', 'title' => 'Shared File', 'scheduled_start' => $at(-40), 'file_path' => 'dvr/news-hour.mkv', 'file_size_bytes' => 1000]);
 $recording(8, ['playlist_auth_id' => $xtreamAuth, 'status' => 'completed', 'title' => 'Missing File', 'scheduled_start' => $at(-50), 'file_path' => 'dvr/gone.mkv',

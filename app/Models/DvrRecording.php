@@ -112,83 +112,8 @@ class DvrRecording extends Model
                 ]);
             }
 
-            // Delete the physical file from disk using the storage facade (file_path is relative).
-            // Recordings post-processed before output paths were made unique can share one
-            // file with another row (same title, same day); never delete a file another
-            // recording still points at.
-            if ($recording->file_path && $recording->fileIsSharedWithOtherRecordings()) {
-                Log::info("DvrRecording deleting hook: keeping {$recording->file_path}, another recording still uses it", [
-                    'recording_id' => $recording->id,
-                ]);
-            } elseif ($recording->file_path) {
-                $disk = $recording->dvrSetting?->storage_disk ?: config('dvr.storage_disk', 'local');
-
-                try {
-                    if (Storage::disk($disk)->exists($recording->file_path)) {
-                        Storage::disk($disk)->delete($recording->file_path);
-                    }
-
-                    // Delete comskip sidecar files: .edl, .txt, and .logo.txt
-                    $basePath = preg_replace('/\.[^.]+$/', '', $recording->file_path);
-                    foreach (['.edl', '.txt', '.logo.txt'] as $ext) {
-                        $sidecarPath = $basePath.$ext;
-                        if (Storage::disk($disk)->exists($sidecarPath)) {
-                            Storage::disk($disk)->delete($sidecarPath);
-                        }
-                    }
-                } catch (\Throwable $e) {
-                    Log::warning("DvrRecording deleting hook: could not delete file {$recording->file_path}: {$e->getMessage()}", [
-                        'recording_id' => $recording->id,
-                    ]);
-                }
-            }
-
-            // Cascade to VOD channel and episode inside a transaction so both nulls + deletes
-            // are atomic. The dvr_recording_id is nulled first so the Channel/Episode deleting
-            // hooks don't attempt to re-delete this recording (re-entrance guard).
-            try {
-                DB::transaction(function () use ($recording): void {
-                    if ($vodChannel = $recording->vodChannel) {
-                        $vodChannel->dvr_recording_id = null;
-                        $vodChannel->save();
-                        $vodChannel->delete();
-                    }
-
-                    if ($vodEpisode = $recording->vodEpisode) {
-                        // Capture the parent IDs BEFORE the delete so we can prune
-                        // an empty parent if this episode was the last in its Series
-                        // (issue #1372: the TV app was listing series with no
-                        // remaining episodes). FK cascade on
-                        // seasons.series_id / episodes.series_id takes care of any
-                        // lingering Season/Episode rows when the Series itself is
-                        // removed, so we never hand-roll that teardown.
-                        $seriesId = $vodEpisode->series_id;
-                        $seasonId = $vodEpisode->season_id;
-
-                        $vodEpisode->dvr_recording_id = null;
-                        $vodEpisode->save();
-                        $vodEpisode->delete();
-
-                        if ($seriesId !== null && Episode::where('series_id', $seriesId)->doesntExist()) {
-                            // Series has zero remaining episodes — drop it. The
-                            // shared "DVR Recordings" Category is intentionally
-                            // NOT touched here: findOrCreateDvrCategory() reuses
-                            // one Category per playlist across every DVR series.
-                            Series::find($seriesId)?->delete();
-                        } elseif ($seasonId !== null && Episode::where('season_id', $seasonId)->doesntExist()) {
-                            // Series survives but this episode's Season is now
-                            // empty — prune the empty Season row. Seasons
-                            // accumulate per series via Season::firstOrCreate,
-                            // so empty rows would otherwise linger.
-                            Season::find($seasonId)?->delete();
-                        }
-                    }
-                });
-            } catch (\Throwable $e) {
-                Log::warning("DvrRecording deleting hook: could not cascade-delete VOD channel/episode: {$e->getMessage()}", [
-                    'recording_id' => $recording->id,
-                ]);
-            }
+            $recording->deleteRecordedFiles();
+            self::deleteLibraryItems($recording->vodChannel, $recording->vodEpisode, $recording->id);
 
             // Cascade to the recording rule that produced this recording.
             // - Once / Manual rules: always remove (one-shot).
@@ -206,13 +131,114 @@ class DvrRecording extends Model
                 }
             }
 
-            // Best-effort: prune now-empty parent directories up to (but not including)
-            // the library root, so the storage tree doesn't accumulate empty Year/Title dirs.
-            if ($recording->file_path) {
-                $disk = $recording->dvrSetting?->storage_disk ?: config('dvr.storage_disk', 'local');
-                self::pruneEmptyParentDirs($disk, $recording->file_path, 'library');
-            }
+            $recording->pruneRecordedDirs();
         });
+    }
+
+    /**
+     * The deleting hook's file cleanup: the recording's file and its comskip sidecars on
+     * the setting's disk, unless another recording still points at the file. Also run by
+     * the Rust app's DvrRecordingDeleted callback for recordings it deleted.
+     */
+    public function deleteRecordedFiles(): void
+    {
+        // Delete the physical file from disk using the storage facade (file_path is relative).
+        // Recordings post-processed before output paths were made unique can share one
+        // file with another row (same title, same day); never delete a file another
+        // recording still points at.
+        if ($this->file_path && $this->fileIsSharedWithOtherRecordings()) {
+            Log::info("DvrRecording deleting hook: keeping {$this->file_path}, another recording still uses it", [
+                'recording_id' => $this->id,
+            ]);
+        } elseif ($this->file_path) {
+            $disk = $this->dvrSetting?->storage_disk ?: config('dvr.storage_disk', 'local');
+
+            try {
+                if (Storage::disk($disk)->exists($this->file_path)) {
+                    Storage::disk($disk)->delete($this->file_path);
+                }
+
+                // Delete comskip sidecar files: .edl, .txt, and .logo.txt
+                $basePath = preg_replace('/\.[^.]+$/', '', $this->file_path);
+                foreach (['.edl', '.txt', '.logo.txt'] as $ext) {
+                    $sidecarPath = $basePath.$ext;
+                    if (Storage::disk($disk)->exists($sidecarPath)) {
+                        Storage::disk($disk)->delete($sidecarPath);
+                    }
+                }
+            } catch (\Throwable $e) {
+                Log::warning("DvrRecording deleting hook: could not delete file {$this->file_path}: {$e->getMessage()}", [
+                    'recording_id' => $this->id,
+                ]);
+            }
+        }
+    }
+
+    /**
+     * The deleting hook's library cascade: the VOD channel and episode made from the
+     * recording, then the episode's series (or season) once it has no episodes left.
+     */
+    public static function deleteLibraryItems(?Channel $vodChannel, ?Episode $vodEpisode, ?int $recordingId): void
+    {
+        // Cascade to VOD channel and episode inside a transaction so both nulls + deletes
+        // are atomic. The dvr_recording_id is nulled first so the Channel/Episode deleting
+        // hooks don't attempt to re-delete this recording (re-entrance guard).
+        try {
+            DB::transaction(function () use ($vodChannel, $vodEpisode): void {
+                if ($vodChannel) {
+                    $vodChannel->dvr_recording_id = null;
+                    $vodChannel->save();
+                    $vodChannel->delete();
+                }
+
+                if ($vodEpisode) {
+                    // Capture the parent IDs BEFORE the delete so we can prune
+                    // an empty parent if this episode was the last in its Series
+                    // (issue #1372: the TV app was listing series with no
+                    // remaining episodes). FK cascade on
+                    // seasons.series_id / episodes.series_id takes care of any
+                    // lingering Season/Episode rows when the Series itself is
+                    // removed, so we never hand-roll that teardown.
+                    $seriesId = $vodEpisode->series_id;
+                    $seasonId = $vodEpisode->season_id;
+
+                    $vodEpisode->dvr_recording_id = null;
+                    $vodEpisode->save();
+                    $vodEpisode->delete();
+
+                    if (Episode::where('series_id', $seriesId)->doesntExist()) {
+                        // Series has zero remaining episodes - drop it. The
+                        // shared "DVR Recordings" Category is intentionally
+                        // NOT touched here: findOrCreateDvrCategory() reuses
+                        // one Category per playlist across every DVR series.
+                        Series::find($seriesId)?->delete();
+                    } elseif (Episode::where('season_id', $seasonId)->doesntExist()) {
+                        // Series survives but this episode's Season is now
+                        // empty - prune the empty Season row. Seasons
+                        // accumulate per series via Season::firstOrCreate,
+                        // so empty rows would otherwise linger.
+                        Season::find($seasonId)?->delete();
+                    }
+                }
+            });
+        } catch (\Throwable $e) {
+            Log::warning("DvrRecording deleting hook: could not cascade-delete VOD channel/episode: {$e->getMessage()}", [
+                'recording_id' => $recordingId,
+            ]);
+        }
+    }
+
+    /**
+     * The deleting hook's last step: now-empty library directories above the file pruned.
+     */
+    public function pruneRecordedDirs(): void
+    {
+        // Best-effort: prune now-empty parent directories up to (but not including)
+        // the library root, so the storage tree doesn't accumulate empty Year/Title dirs.
+        if ($this->file_path) {
+            $disk = $this->dvrSetting?->storage_disk ?: config('dvr.storage_disk', 'local');
+            self::pruneEmptyParentDirs($disk, $this->file_path, 'library');
+        }
     }
 
     /**
@@ -424,13 +450,21 @@ class DvrRecording extends Model
         return $this->belongsTo(Channel::class);
     }
 
-    /** The VOD Channel created from this recording (movie integration). */
+    /**
+     * The VOD Channel created from this recording (movie integration).
+     *
+     * @return HasOne<Channel, $this>
+     */
     public function vodChannel(): HasOne
     {
         return $this->hasOne(Channel::class, 'dvr_recording_id');
     }
 
-    /** The VOD Episode created from this recording (TV series integration). */
+    /**
+     * The VOD Episode created from this recording (TV series integration).
+     *
+     * @return HasOne<Episode, $this>
+     */
     public function vodEpisode(): HasOne
     {
         return $this->hasOne(Episode::class, 'dvr_recording_id');

@@ -17,8 +17,8 @@ use crate::playlist::output::Playlist;
 use crate::playlist::output::channels::{self, Sql};
 use crate::support::{app_time, json as php, numbers, pcre::Pattern, php_url};
 
-/// The actions this module serves (`DVR_ACTIONS` less the writes still to come).
-pub const ACTIONS: [&str; 9] = [
+/// The actions this module serves (`DVR_ACTIONS`).
+pub const ACTIONS: [&str; 11] = [
     "get_dvr_recordings",
     "get_dvr_recording",
     "get_dvr_storage",
@@ -28,6 +28,8 @@ pub const ACTIONS: [&str; 9] = [
     "delete_dvr_series_rule",
     "create_dvr_series_rule",
     "schedule_dvr",
+    "cancel_dvr_recording",
+    "delete_dvr_recording",
 ];
 
 /// `MAX_RECENT_EPISODES`.
@@ -52,6 +54,8 @@ pub async fn handle(context: &Context, action: &str) -> laravel::Result<Reply> {
         "delete_dvr_series_rule" => delete_series_rule(context, &setting_ids).await?,
         "create_dvr_series_rule" => create_series_rule(context, &playlist).await?,
         "schedule_dvr" => schedule(context, &playlist).await?,
+        "cancel_dvr_recording" => cancel_recording(context, &setting_ids).await?,
+        "delete_dvr_recording" => delete_recording(context, &setting_ids).await?,
         _ => search_epg_shows(context, &playlist, &setting_ids).await?,
     })
 }
@@ -1007,6 +1011,230 @@ async fn schedule(context: &Context, playlist: &Playlist) -> laravel::Result<Rep
         "rule_id": rule.id,
         "message": format!("Recording scheduled: {title}"),
     })))
+}
+
+/// A recording a cancel or delete acts on.
+struct Target {
+    id: i64,
+    dvr_setting_id: i64,
+    file_path: Option<String>,
+    proxy_network_id: Option<String>,
+    rule_id: Option<i64>,
+}
+
+/// The login's recording `recording_id` names, in one of `statuses`, or the error reply.
+async fn find_target(
+    context: &Context,
+    setting_ids: &[i64],
+    statuses: &str,
+    missing: &str,
+) -> laravel::Result<Result<Target, Reply>> {
+    let uuid = context.input.get("recording_id").filter(|uuid| php::truthy(uuid));
+    let Some(uuid) = uuid.map(php::to_string) else {
+        return Ok(Err(Reply::error(400, "recording_id parameter is required")));
+    };
+    if setting_ids.is_empty() {
+        return Ok(Err(Reply::error(404, "DVR not configured for this playlist")));
+    }
+    let mut sql = Sql::default();
+    sql.push(
+        "select id, dvr_setting_id, file_path, proxy_network_id, dvr_recording_rule_id from dvr_recordings where ",
+    );
+    sql.in_ints("dvr_setting_id", setting_ids);
+    sql.push(" and uuid = cast(").text(uuid).push(" as uuid)");
+    if let Some(auth) = auth_id(context) {
+        sql.push(" and playlist_auth_id = ").int(auth);
+    }
+    sql.push(" and status in ").push(statuses).push(" limit 1");
+    let Ok(rows) = sql.fetch_all().await else {
+        return Ok(Err(Reply::server_error()));
+    };
+    let Some(row) = rows.first() else {
+        return Ok(Err(Reply::error(404, missing)));
+    };
+    Ok(Ok(Target {
+        id: row.try_get("id")?,
+        dvr_setting_id: row.try_get("dvr_setting_id")?,
+        file_path: row.try_get("file_path")?,
+        proxy_network_id: row.try_get("proxy_network_id")?,
+        rule_id: row.try_get("dvr_recording_rule_id")?,
+    }))
+}
+
+/// A rule's type, when the rule still exists.
+async fn rule_type(rule_id: Option<i64>) -> laravel::Result<Option<(i64, String)>> {
+    let Some(rule_id) = rule_id else {
+        return Ok(None);
+    };
+    Ok(DvrRecordingRule::query()
+        .find(rule_id)
+        .await?
+        .map(|rule| (rule.id, rule.r#type)))
+}
+
+async fn delete_rule(rule_id: i64) -> laravel::Result<()> {
+    DvrRecordingRule::query()
+        .filter(DvrRecordingRule::id.eq(rule_id))
+        .delete()
+        .await?;
+    Ok(())
+}
+
+/// `cancel_dvr_recording` (`DvrRecorderService::cancel()`): the proxy's broadcast stopped, a
+/// once rule removed, then a recording with no footage cancelled outright, or one with
+/// footage stopped into post-processing so what was captured is kept.
+async fn cancel_recording(context: &Context, setting_ids: &[i64]) -> laravel::Result<Reply> {
+    let target = match find_target(
+        context,
+        setting_ids,
+        "('scheduled', 'recording')",
+        "Recording not found or not cancellable",
+    )
+    .await?
+    {
+        Ok(target) => target,
+        Err(reply) => return Ok(reply),
+    };
+    let had_footage = target
+        .proxy_network_id
+        .as_deref()
+        .is_some_and(|network| !crate::support::strings::falsy(network));
+    if let Some(network) = target.proxy_network_id.as_deref().filter(|_| had_footage) {
+        crate::support::proxy::stop_dvr_broadcast(network).await;
+    }
+    if let Some((rule_id, kind)) = rule_type(target.rule_id).await?
+        && kind == "once"
+    {
+        delete_rule(rule_id).await?;
+    }
+    let utc_now = context
+        .now
+        .to_zoned_datetime(laravel::time::tz::TimeZone::UTC)
+        .strftime("%Y-%m-%d %H:%M:%S+00:00")
+        .to_string();
+    let wall = app_time::to_second(context.wall_clock())
+        .to_zoned_datetime(laravel::time::tz::TimeZone::UTC)
+        .strftime("%Y-%m-%d %H:%M:%S")
+        .to_string();
+    let mut sql = Sql::default();
+    sql.push("update dvr_recordings set ");
+    if !had_footage {
+        sql.push("status = 'cancelled', proxy_network_id = null, ");
+    }
+    sql.push("actual_end = cast(")
+        .text(utc_now)
+        .push(" as timestamptz), error_message = 'Cancelled by user', user_cancelled = true, updated_at = cast(")
+        .text(wall.clone())
+        .push(" as timestamp) where id = ")
+        .int(target.id);
+    sql.fetch_all().await?;
+    if had_footage {
+        // `finalizeStop()`: still recording, so into post-processing
+        let mut stop = Sql::default();
+        stop.push("update dvr_recordings set status = 'post_processing', updated_at = cast(")
+            .text(wall)
+            .push(" as timestamp) where id = ")
+            .int(target.id)
+            .push(" and status not in ('cancelled', 'failed')");
+        stop.fetch_all().await?;
+    }
+    crate::dvr::events::broadcast_status(target.id, None, &context.timezone).await;
+    if !had_footage
+        && let Some((rule_id, kind)) = rule_type(target.rule_id).await?
+        && matches!(kind.as_str(), "once" | "manual")
+    {
+        // The `updated` hook: a cancelled recording's spent one-shot rule goes
+        delete_rule(rule_id).await?;
+    }
+    crate::support::callbacks::push(
+        "default",
+        "App\\Jobs\\RustWorker\\DvrRecordingCancelled@handle",
+        json!({ "recording_id": target.id, "post_process": had_footage }),
+    )
+    .await?;
+    Ok(Reply::ok(json!({ "success": true })))
+}
+
+/// `delete_dvr_recording`: a finished (or post-processing) recording's proxy resources
+/// released, its rule removed when spent, the row deleted and the deletion broadcast; the
+/// editor deletes the file and the library items made from it (`DvrRecordingDeleted`).
+async fn delete_recording(context: &Context, setting_ids: &[i64]) -> laravel::Result<Reply> {
+    let target = match find_target(
+        context,
+        setting_ids,
+        "('completed', 'failed', 'cancelled', 'post_processing')",
+        "Recording not found or not deletable",
+    )
+    .await?
+    {
+        Ok(target) => target,
+        Err(reply) => return Ok(reply),
+    };
+    if let Some(network) = target
+        .proxy_network_id
+        .as_deref()
+        .filter(|network| !crate::support::strings::falsy(network))
+    {
+        crate::support::proxy::cleanup_dvr_broadcast(network).await;
+    }
+    let event = crate::dvr::events::recorded(target.id, &context.timezone).await?;
+    // The library items made from the recording (`vodChannel`, `vodEpisode`)
+    let linked = |table: &str, clone_scope: bool| {
+        let mut sql = Sql::default();
+        sql.push("select id from ")
+            .push(table)
+            .push(" where dvr_recording_id = ")
+            .int(target.id);
+        if clone_scope {
+            sql.push(" and is_aio_failover_clone = false");
+        }
+        sql.push(" limit 1");
+        sql
+    };
+    let vod_channel: Option<i64> = linked("channels", true)
+        .fetch_all()
+        .await?
+        .first()
+        .map(|row| row.try_get("id"))
+        .transpose()?;
+    let vod_episode: Option<i64> = linked("episodes", false)
+        .fetch_all()
+        .await?
+        .first()
+        .map(|row| row.try_get("id"))
+        .transpose()?;
+    if let Some((rule_id, kind)) = rule_type(target.rule_id).await? {
+        let mut siblings = Sql::default();
+        siblings
+            .push("select 1 from dvr_recordings where dvr_recording_rule_id = ")
+            .int(rule_id)
+            .push(" and id != ")
+            .int(target.id)
+            .push(" limit 1");
+        let has_siblings = !siblings.fetch_all().await?.is_empty();
+        if matches!(kind.as_str(), "once" | "manual") || !has_siblings {
+            delete_rule(rule_id).await?;
+        }
+    }
+    let mut delete = Sql::default();
+    delete.push("delete from dvr_recordings where id = ").int(target.id);
+    delete.fetch_all().await?;
+    if let Some(event) = event {
+        event.send(Some("deleted"), &context.timezone).await;
+    }
+    crate::support::callbacks::push(
+        "default",
+        "App\\Jobs\\RustWorker\\DvrRecordingDeleted@handle",
+        json!({
+            "recording_id": target.id,
+            "dvr_setting_id": target.dvr_setting_id,
+            "file_path": target.file_path,
+            "vod_channel_id": vod_channel,
+            "vod_episode_id": vod_episode,
+        }),
+    )
+    .await?;
+    Ok(Reply::ok(json!({ "success": true })))
 }
 
 /// `SeriesKey::normalize()`: the show-title form series rules match on.

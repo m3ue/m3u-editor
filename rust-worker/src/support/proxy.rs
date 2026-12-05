@@ -104,3 +104,53 @@ pub async fn is_channel_active(channel_id: i64) -> bool {
             matches_id && stream.get("client_count").map_or(0.0, crate::support::json::float) > 0.0
         })
 }
+
+/// A DVR broadcast request to the proxy (`stopDvrBroadcast()` posts to `/stop`,
+/// `cleanupDvrBroadcast()` deletes the broadcast): whether the proxy took it.
+async fn dvr_broadcast(network_id: &str, stop: bool) -> bool {
+    let Some(base) = api_base_url() else {
+        if stop {
+            tracing::warn!("DVR stop: M3U Proxy base URL not configured");
+        }
+        return false;
+    };
+    let endpoint = format!("{base}/broadcast/{}", crate::support::url::rawurlencode(network_id));
+    let mut request = if stop {
+        client::post(format!("{endpoint}/stop"))
+    } else {
+        client::delete(endpoint)
+    }
+    .timeout(10.seconds())
+    .accept_json();
+    if let Some(token) = crate::config::editor()
+        .m3u_proxy_token
+        .filter(|token| !token.is_empty())
+    {
+        request = request.header("X-API-Token", token);
+    }
+    match request.await {
+        Ok(response) if response.successful() => true,
+        Ok(response) => {
+            tracing::warn!(
+                "Failed to {} DVR broadcast {network_id}: HTTP {}",
+                if stop { "stop" } else { "clean up" },
+                response.status().as_u16()
+            );
+            false
+        }
+        Err(error) => {
+            tracing::warn!("DVR: Could not reach the proxy for broadcast {network_id}: {error}");
+            false
+        }
+    }
+}
+
+/// `M3uProxyService::stopDvrBroadcast()`.
+pub async fn stop_dvr_broadcast(network_id: &str) -> bool {
+    dvr_broadcast(network_id, true).await
+}
+
+/// `M3uProxyService::cleanupDvrBroadcast()`.
+pub async fn cleanup_dvr_broadcast(network_id: &str) -> bool {
+    dvr_broadcast(network_id, false).await
+}

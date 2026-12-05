@@ -8107,15 +8107,15 @@ parameters:
 			path: app/Models/DvrRecording.php
 
 		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$dvr_output_format\.$#'
+			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$cover\.$#'
 			identifier: property.notFound
 			count: 1
 			path: app/Models/DvrRecording.php
 
 		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$dvr_recording_id\.$#'
+			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$dvr_output_format\.$#'
 			identifier: property.notFound
-			count: 2
+			count: 1
 			path: app/Models/DvrRecording.php
 
 		-
@@ -8139,31 +8139,13 @@ parameters:
 		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$logo\.$#'
 			identifier: property.notFound
-			count: 2
+			count: 1
 			path: app/Models/DvrRecording.php
 
 		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$name\.$#'
 			identifier: property.notFound
 			count: 2
-			path: app/Models/DvrRecording.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$season_id\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Models/DvrRecording.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$series\.$#'
-			identifier: property.notFound
-			count: 2
-			path: app/Models/DvrRecording.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$series_id\.$#'
-			identifier: property.notFound
-			count: 1
 			path: app/Models/DvrRecording.php
 
 		-
