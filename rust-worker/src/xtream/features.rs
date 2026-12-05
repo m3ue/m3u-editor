@@ -7,6 +7,7 @@ use laravel::model::model;
 use serde_json::{Value, json};
 
 use super::Login;
+use crate::models::ArrIntegration;
 use crate::playlist::output::{self, Kind, Playlist};
 use crate::support::json;
 
@@ -27,16 +28,6 @@ pub struct RequestSetting {
     pub custom_playlist_id: Option<i64>,
     pub merged_playlist_id: Option<i64>,
     pub enabled: Option<bool>,
-}
-
-#[model(table = "arr_integrations")]
-pub struct ArrIntegration {
-    pub id: i64,
-    pub name: Option<String>,
-    pub r#type: Option<String>,
-    pub user_id: Option<i64>,
-    pub enabled: Option<bool>,
-    pub guest_enabled: Option<bool>,
 }
 
 #[model(table = "media_server_integrations")]

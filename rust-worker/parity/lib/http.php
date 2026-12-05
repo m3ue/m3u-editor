@@ -23,6 +23,7 @@ use App\Http\Controllers\PlaylistGenerateController;
 use App\Models\Playlist;
 use App\Services\PlaylistService;
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 
 require __DIR__.'/bootstrap.php';
@@ -63,6 +64,7 @@ if ($mode !== 'setup') {
 }
 
 $now = '2026-12-01 12:00:00';
+$provider = $argv[2];
 $userId = 1;
 $source = Playlist::findOrFail(1);
 
@@ -515,9 +517,51 @@ DB::table('playlist_auths')->where('id', $xtreamAuth)->update([
 ]);
 DB::table('dvr_settings')->insert(['user_id' => $userId, 'playlist_id' => $withAuths->id, 'enabled' => true, 'created_at' => $now, 'updated_at' => $now]);
 DB::table('playlist_request_settings')->insert(['user_id' => $userId, 'playlist_id' => $withAuths->id, 'enabled' => true, 'created_at' => $now, 'updated_at' => $now]);
-foreach ([['Zed Radarr', 'radarr', true], ['Alpha Sonarr', 'sonarr', false], ['Beta Radarr', 'radarr', true]] as [$name, $type, $guest]) {
-    DB::table('arr_integrations')->insert(['name' => $name, 'type' => $type, 'url' => 'http://arr.test', 'api_key' => 'key', 'user_id' => $userId,
+// Content requests: the owner's Radarr and Sonarr servers are the api-tester's parity Arr
+// (app/arr.py), with the key it expects stored encrypted; Zed has no quality profile, so an
+// auto-approved add to it fails before reaching the Arr, and Hidden isn't offered to guests
+$arrKey = Crypt::encryptString('parity-arr-key');
+foreach ([['Zed Radarr', 'radarr', true, 'radarr-b', null], ['Alpha Sonarr', 'sonarr', true, 'sonarr', 2], ['Beta Radarr', 'radarr', true, 'radarr/', 1],
+    ['Hidden Radarr', 'radarr', false, 'radarr', 1]] as [$name, $type, $guest, $scenario, $profile]) {
+    $arr[$name] = DB::table('arr_integrations')->insertGetId(['name' => $name, 'type' => $type, 'url' => "{$provider}/arr/{$scenario}", 'api_key' => $arrKey,
+        'quality_profile_id' => $profile, 'root_folder_path' => $type === 'radarr' ? '/movies' : '/tv', 'user_id' => $userId,
         'enabled' => true, 'guest_enabled' => $guest, 'created_at' => $now, 'updated_at' => $now]);
+}
+// Two more requesters on the playlist: one whose requests wait for approval, and another that
+// is approved at once (the Rust app rate-limits submissions to five a minute per login)
+$requester = $auth('requester', 'requester', 'r pass', null);
+$approver = $auth('approver', 'approver', 'a pass', null);
+DB::table('playlist_auths')->where('id', $requester)->update(['request_enabled' => true, 'auto_approve_requests' => false]);
+DB::table('playlist_auths')->where('id', $approver)->update(['request_enabled' => true, 'auto_approve_requests' => true]);
+$assign($requester, 'playlist', $withAuths->id);
+$assign($approver, 'playlist', $withAuths->id);
+// Requests (ids 1 to 10, in this order): queued, imported, finished by a webhook event, not
+// started, a series with monitored seasons (all with files, then one without), pending,
+// rejected, one without an external id (matched by title), one on an integration guests can't
+// use, and another login's
+$mediaRequest = fn (int $authId, string $integration, string $type, ?string $externalId, string $title, string $status, string $requestedAt, array $payload = [])
+    => DB::table('media_requests')->insertGetId([
+        'playlist_auth_id' => $authId, 'arr_integration_id' => $arr[$integration], 'title' => $title, 'external_id' => $externalId, 'request_type' => $type,
+        'payload' => json_encode($payload), 'status' => $status, 'requested_at' => $requestedAt, 'created_at' => $requestedAt, 'updated_at' => $requestedAt,
+    ]);
+$mediaRequest($xtreamAuth, 'Beta Radarr', 'movie', '2001', 'Queued Movie', 'approved', '2026-11-20 10:00:00');
+$mediaRequest($xtreamAuth, 'Beta Radarr', 'movie', '2002', 'Imported Movie', 'approved', '2026-11-21 10:00:00');
+$mediaRequest($xtreamAuth, 'Beta Radarr', 'movie', '2003', 'Webhook Movie', 'approved', '2026-11-22 10:00:00');
+$mediaRequest($xtreamAuth, 'Beta Radarr', 'movie', '2004', 'Waiting Movie', 'approved', '2026-11-23 10:00:00');
+$mediaRequest($xtreamAuth, 'Alpha Sonarr', 'series', '4001', 'Season Show', 'approved', '2026-11-24 10:00:00',
+    ['tvdbId' => 4001, 'seasons' => [['seasonNumber' => 1, 'monitored' => true], ['seasonNumber' => 2, 'monitored' => false]]]);
+$mediaRequest($xtreamAuth, 'Alpha Sonarr', 'series', '4002', 'Partial Show', 'approved', '2026-11-25 10:00:00',
+    ['tvdbId' => 4002, 'seasons' => [['seasonNumber' => 1, 'monitored' => true], ['seasonNumber' => 2, 'monitored' => '1']]]);
+$mediaRequest($xtreamAuth, 'Beta Radarr', 'movie', '2007', 'Pending Movie', 'pending', '2026-11-26 10:00:00');
+$mediaRequest($xtreamAuth, 'Zed Radarr', 'movie', '2008', 'Rejected Movie', 'rejected', '2026-11-27 10:00:00');
+$mediaRequest($xtreamAuth, 'Beta Radarr', 'movie', null, 'Loose Title', 'approved', '2026-11-28 10:00:00');
+$mediaRequest($xtreamAuth, 'Hidden Radarr', 'movie', '2010', 'Hidden Movie', 'approved', '2026-11-29 10:00:00');
+$mediaRequest($requester, 'Beta Radarr', 'movie', '2011', 'Not Yours', 'approved', '2026-11-29 11:00:00');
+// Webhook events: one before request 3 was made (ignored), the later one completing it
+foreach ([['grabbing', '2026-11-22 09:00:00', 10], ['completed', '2026-11-23 08:00:00', 100]] as [$status, $at, $progress]) {
+    DB::table('arr_queue_events')->insert(['arr_integration_id' => $arr['Beta Radarr'], 'user_id' => $userId, 'download_id' => "dl-{$status}", 'external_id' => '2003',
+        'title' => 'Webhook Movie', 'event_type' => 'Download', 'status' => $status, 'quality' => 'WEBDL-1080p', 'size' => 5000, 'progress' => $progress,
+        'last_event_at' => $at, 'created_at' => $at, 'updated_at' => $at]);
 }
 DB::table('media_server_integrations')->insert(['name' => 'Parity Emby', 'type' => 'emby', 'user_id' => $userId, 'enabled' => true, 'created_at' => $now, 'updated_at' => $now]);
 $aioId = DB::table('media_server_integrations')->insertGetId([

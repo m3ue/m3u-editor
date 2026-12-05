@@ -11,6 +11,7 @@
 use App\Events\MediaRequestStatusEvent;
 use App\Events\PlaylistCreated;
 use App\Events\TvNotificationEvent;
+use App\Jobs\RustWorker\MediaRequestCompleted;
 use App\Jobs\SendPushNotificationRelay;
 use App\Livewire\ArrQueueMonitor;
 use App\Models\ArrIntegration;
@@ -20,6 +21,7 @@ use App\Models\Playlist;
 use App\Models\PlaylistAuth;
 use App\Models\User;
 use App\Services\ContentRequestService;
+use Illuminate\Contracts\Queue\Job;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Routing\Middleware\ThrottleRequestsWithRedis;
 use Illuminate\Support\Facades\Bus;
@@ -231,4 +233,30 @@ it('serializes the wire payload with snake_case keys matching formatRequest() on
         'requested_at' => $mediaRequest->fresh()->requested_at->toIso8601String(),
         'can_dismiss' => false,
     ]);
+});
+
+it('announces a request the Rust app completed', function () {
+    $mediaRequest = makeMediaRequest(['status' => 'completed']);
+    Event::fake([MediaRequestStatusEvent::class, TvNotificationEvent::class]);
+    $queueJob = Mockery::mock(Job::class);
+    $queueJob->shouldReceive('delete')->once();
+
+    (new MediaRequestCompleted)->handle($queueJob, ['request_id' => $mediaRequest->id]);
+
+    Event::assertDispatched(
+        MediaRequestStatusEvent::class,
+        fn (MediaRequestStatusEvent $event) => $event->id === $mediaRequest->id
+            && $event->status === 'completed'
+    );
+    Event::assertDispatched(TvNotificationEvent::class);
+});
+
+it('drops a completed request that no longer exists', function () {
+    Event::fake([MediaRequestStatusEvent::class, TvNotificationEvent::class]);
+    $queueJob = Mockery::mock(Job::class);
+    $queueJob->shouldReceive('delete')->once();
+
+    (new MediaRequestCompleted)->handle($queueJob, ['request_id' => 999999]);
+
+    Event::assertNotDispatched(MediaRequestStatusEvent::class);
 });

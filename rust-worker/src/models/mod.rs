@@ -1,3 +1,4 @@
+mod arr_integration;
 mod cached_content_file;
 mod category;
 mod channel;
@@ -10,6 +11,7 @@ mod epg_programme;
 mod episode;
 mod group;
 mod media_failover;
+mod media_request;
 mod media_server;
 mod media_source_match;
 mod network;
@@ -23,6 +25,7 @@ mod source_group;
 mod strm_file_mapping;
 mod viewer;
 
+pub use arr_integration::ArrIntegration;
 pub use cached_content_file::CachedContentFile;
 pub use category::Category;
 pub use channel::Channel;
@@ -35,6 +38,7 @@ pub use epg_programme::EpgProgramme;
 pub use episode::Episode;
 pub use group::Group;
 pub use media_failover::{EpisodeFailover, SeriesFailover};
+pub use media_request::{ArrQueueEvent, MediaRequest};
 pub use media_server::{MediaServerChannel, MediaServerSyncProgress};
 pub use media_source_match::{MediaServerIntegration, MediaSourceMatch};
 pub use network::{Network, NetworkContent, NetworkProgramme};

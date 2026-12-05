@@ -91,3 +91,67 @@ mod tests {
         assert_eq!(super::parse_carbon(denver), Some(at));
     }
 }
+
+/// Laravel's `RateLimiter` on the editor's cache, where its counters and timers are plain
+/// integers (`RedisStore` stores numbers unserialized).
+pub mod rate_limiter {
+    use super::{CONNECTION, key};
+    use laravel::redis::{self, client::AsyncCommands};
+    use laravel::time::Timestamp;
+
+    async fn integer(name: &str) -> Option<i64> {
+        let mut connection = redis::connection(CONNECTION).ok()?;
+        let value: Option<String> = AsyncCommands::get(&mut connection, key(name)).await.ok()?;
+        value?.trim().parse().ok()
+    }
+
+    /// `RateLimiter::tooManyAttempts()`: the attempts reached the limit while the timer runs
+    /// (an expired timer resets them).
+    pub async fn too_many_attempts(name: &str, max_attempts: i64) -> bool {
+        if integer(name).await.unwrap_or(0) < max_attempts {
+            return false;
+        }
+        if integer(&format!("{name}:timer")).await.is_some() {
+            return true;
+        }
+        if let Ok(mut connection) = redis::connection(CONNECTION) {
+            let _: Result<(), _> = AsyncCommands::del(&mut connection, key(name)).await;
+        }
+        false
+    }
+
+    /// `RateLimiter::hit()`: the timer and counter added for the decay when missing, then
+    /// counted.
+    pub async fn hit(name: &str, decay_seconds: u64, now: Timestamp) {
+        let Ok(mut connection) = redis::connection(CONNECTION) else {
+            return;
+        };
+        // `Cache::add()`: set only when missing
+        let add = "return redis.call('exists',KEYS[1])<1 and redis.call('setex',KEYS[1],ARGV[2],ARGV[1])";
+        let available_at = now.as_second() + decay_seconds as i64;
+        let _: Result<Option<String>, _> = connection
+            .eval(add)
+            .key(key(&format!("{name}:timer")))
+            .arg(available_at)
+            .arg(decay_seconds)
+            .await;
+        let added: Option<String> = connection
+            .eval(add)
+            .key(key(name))
+            .arg(0)
+            .arg(decay_seconds)
+            .await
+            .ok()
+            .flatten();
+        let hits: i64 = AsyncCommands::incr(&mut connection, key(name), 1).await.unwrap_or(0);
+        if added.is_none() && hits == 1 {
+            let _: Result<(), _> = AsyncCommands::set_ex(&mut connection, key(name), 1, decay_seconds).await;
+        }
+    }
+
+    /// `RateLimiter::availableIn()`: seconds until the timer runs out.
+    pub async fn available_in(name: &str, now: Timestamp) -> i64 {
+        let available_at = integer(&format!("{name}:timer")).await.unwrap_or(0);
+        (available_at - now.as_second()).max(0)
+    }
+}

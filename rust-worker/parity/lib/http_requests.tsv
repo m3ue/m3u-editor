@@ -360,3 +360,57 @@ xt-toggle-favorite-missing	/player_api.php?username=Parity&password=00000000-000
 xt-favorites-after	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=get_favorites
 xt-sync-favorites	POST /player_api.php	Content-Type: application/json	@body {"username":"Parity","password":"00000000-0000-4000-9000-000000000001","action":"sync_favorites","favorites":[{"content_type":"vod","stream_id":"3005"},{"content_type":"aiostreams","aio_item_id":"x1","title":"T","imdb_id":"tt42"},{"content_type":"live"},"junk",{"content_type":"series","stream_id":3,"imdb_id":7}]}
 xt-sync-favorites-invalid	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=sync_favorites&favorites=nope
+# Content requests: the owner's integrations are the api-tester's parity Radarr/Sonarr
+# (app/arr.py); ids 1 Zed Radarr, 2 Alpha Sonarr, 3 Beta Radarr, 4 Hidden Radarr. Each login
+# gets five submissions a minute; the sixth is turned away.
+xt-req-history	/player_api.php?username=xtream&password=x%20pass&action=request_history
+xt-req-history-page	/player_api.php?username=xtream&password=x%20pass&action=request_history&page=2&per_page=3
+xt-req-history-page-blank	/player_api.php?username=xtream&password=x%20pass&action=request_history&page=&per_page=4
+xt-req-history-per-page-blank	/player_api.php?username=xtream&password=x%20pass&action=request_history&per_page=
+xt-req-history-invalid	/player_api.php?username=xtream&password=x%20pass&action=request_history&page=0&per_page=51
+xt-req-history-owner	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000009&action=request_history
+xt-req-search	/player_api.php?username=xtream&password=x%20pass&action=request_search&query=parity
+xt-req-search-movies	/player_api.php?username=xtream&password=x%20pass&action=request_search&query=parity&type=movie&page=2&per_page=2
+xt-req-search-series	/player_api.php?username=xtream&password=x%20pass&action=request_search&query=parity&type=series
+xt-req-search-type-blank	/player_api.php?username=xtream&password=x%20pass&action=request_search&query=parity&type=
+xt-req-search-page-blank	/player_api.php?username=xtream&password=x%20pass&action=request_search&query=parity&type=series&page=
+xt-req-search-per-page-blank	/player_api.php?username=xtream&password=x%20pass&action=request_search&query=parity&type=series&per_page=
+xt-req-search-invalid	/player_api.php?username=xtream&password=x%20pass&action=request_search&query=%20a%20&type=tv&page=0&per_page=99
+xt-req-search-missing	/player_api.php?username=xtream&password=x%20pass&action=request_search&query[]=x
+xt-req-search-outage	/player_api.php?username=xtream&password=x%20pass&action=request_search&query=outage&type=movie
+xt-req-search-blackout	/player_api.php?username=xtream&password=x%20pass&action=request_search&query=blackout&type=series
+xt-req-search-owner	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000009&action=request_search&query=parity
+xt-req-status-queued	/player_api.php?username=xtream&password=x%20pass&action=request_status&request_id=1
+xt-req-status-imported	/player_api.php?username=xtream&password=x%20pass&action=request_status&request_id=2
+xt-req-status-webhook	/player_api.php?username=xtream&password=x%20pass&action=request_status&request_id=3
+xt-req-status-waiting	/player_api.php?username=xtream&password=x%20pass&action=request_status&request_id=4
+xt-req-status-seasons	/player_api.php?username=xtream&password=x%20pass&action=request_status&request_id=5
+xt-req-status-partial	/player_api.php?username=xtream&password=x%20pass&action=request_status&request_id=6
+xt-req-status-pending	/player_api.php?username=xtream&password=x%20pass&action=request_status&request_id=7
+xt-req-status-loose	/player_api.php?username=xtream&password=x%20pass&action=request_status&request_id=9
+xt-req-status-hidden	/player_api.php?username=xtream&password=x%20pass&action=request_status&request_id=10
+xt-req-status-others	/player_api.php?username=xtream&password=x%20pass&action=request_status&request_id=11
+xt-req-status-invalid	/player_api.php?username=xtream&password=x%20pass&action=request_status&request_id=abc
+xt-req-status-imported-again	/player_api.php?username=xtream&password=x%20pass&action=request_status&request_id=2
+xt-req-dismiss-pending	/player_api.php?username=xtream&password=x%20pass&action=request_dismiss&request_id=7
+xt-req-dismiss-rejected	/player_api.php?username=xtream&password=x%20pass&action=request_dismiss&request_id=8
+xt-req-dismiss-again	/player_api.php?username=xtream&password=x%20pass&action=request_dismiss&request_id=8
+xt-req-dismiss-missing	/player_api.php?username=xtream&password=x%20pass&action=request_dismiss
+xt-req-submit-movie	/player_api.php?username=xtream&password=x%20pass&action=request_submit&type=movie&integration_id=3&external_id=1001
+xt-req-submit-again	/player_api.php?username=xtream&password=x%20pass&action=request_submit&type=movie&integration_id=3&external_id=1001
+xt-req-submit-available	/player_api.php?username=xtream&password=x%20pass&action=request_submit&type=movie&integration_id=3&external_id=1002
+xt-req-submit-series	/player_api.php?username=xtream&password=x%20pass&action=request_submit&type=series&integration_id=2&external_id=3002&seasons[]=1&seasons[]=2
+xt-req-submit-rejected	/player_api.php?username=xtream&password=x%20pass&action=request_submit&type=movie&integration_id=3&external_id=1007
+xt-req-submit-limited	/player_api.php?username=xtream&password=x%20pass&action=request_submit&type=movie&integration_id=3&external_id=1001
+xt-req-submit-no-profile	/player_api.php?username=approver&password=a%20pass&action=request_submit&type=movie&integration_id=1&external_id=1003
+xt-req-submit-not-found	/player_api.php?username=approver&password=a%20pass&action=request_submit&type=movie&integration_id=3&external_id=9404
+xt-req-submit-wrong-type	/player_api.php?username=approver&password=a%20pass&action=request_submit&type=series&integration_id=3&external_id=5
+xt-req-submit-hidden	/player_api.php?username=approver&password=a%20pass&action=request_submit&type=movie&integration_id=4&external_id=5
+xt-req-submit-json	POST /player_api.php	Content-Type: application/json	@body {"username":"approver","password":"a pass","action":"request_submit","type":"series","integration_id":2,"external_id":3003,"seasons":[1,3]}
+xt-req-submit-invalid	/player_api.php?username=requester&password=r%20pass&action=request_submit&type=tv&integration_id=0&external_id=abc&seasons[]=1&seasons[]=1&seasons[]=-1&seasons[]=x
+xt-req-submit-bad-seasons	POST /player_api.php	Content-Type: application/json	@body {"username":"requester","password":"r pass","action":"request_submit","type":"series","integration_id":2,"external_id":3002,"seasons":[1,9]}
+xt-req-submit-empty-seasons	POST /player_api.php	Content-Type: application/json	@body {"username":"requester","password":"r pass","action":"request_submit","type":"series","integration_id":2,"external_id":3002,"seasons":[]}
+xt-req-submit-pending	POST /player_api.php	Content-Type: application/json	@body {"username":"requester","password":"r pass","action":"request_submit","type":"movie","integration_id":"3","external_id":1001.0}
+xt-req-submit-pending-series	/player_api.php?username=requester&password=r%20pass&action=request_submit&type=series&integration_id=2&external_id=3002
+xt-req-history-requester	/player_api.php?username=requester&password=r%20pass&action=request_history
+xt-req-history-after	/player_api.php?username=xtream&password=x%20pass&action=request_history&per_page=50

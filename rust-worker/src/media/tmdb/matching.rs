@@ -51,6 +51,11 @@ fn rawurlencode(value: &str) -> String {
     encoded
 }
 
+/// `urlencode()`: spaces as `+`.
+fn urlencode(value: &str) -> String {
+    rawurlencode(value).replace("%20", "+")
+}
+
 /// `$array[$key] ?? null`
 fn get<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
     match value {
@@ -531,6 +536,48 @@ impl Tmdb {
             return Some(single);
         }
         None
+    }
+
+    /// `findByExternalId($id, 'imdb_id'|'tvdb_id')`'s TMDB id: TMDB's `/find` result, the TV
+    /// one when both kinds match and it is at least as popular. (TMDB ids, which `/find`
+    /// doesn't take, are the editor's own detail lookups.)
+    pub async fn find_tmdb_id(&self, id: &str, source: &str) -> Option<Value> {
+        let id = strings::trim(id);
+        let source = strings::trim(source);
+        if id.is_empty() || !matches!(source, "imdb_id" | "tvdb_id") {
+            return None;
+        }
+        let query = [
+            self.key(),
+            ("external_source", source.to_owned()),
+            ("language", self.config.language.clone()),
+        ];
+        let reply = self.request(&format!("/find/{}", urlencode(id)), &query).await?;
+        if !reply.successful() {
+            tracing::warn!(id, source, status = reply.status, "TMDB find by external id failed");
+            return None;
+        }
+        let first = |key: &str| {
+            get(&reply.json, key)
+                .and_then(|results| get(results, "0"))
+                .filter(|result| result.is_object())
+                .cloned()
+        };
+        let (tv, movie) = (first("tv_results"), first("movie_results"));
+        let chosen = match (tv, movie) {
+            (None, None) => return None,
+            (Some(tv), None) => tv,
+            (None, Some(movie)) => movie,
+            (Some(tv), Some(movie)) => {
+                let popularity = |result: &Value| get(result, "popularity").map_or(0.0, json::float);
+                if popularity(&tv) >= popularity(&movie) {
+                    tv
+                } else {
+                    movie
+                }
+            }
+        };
+        Some(get(&chosen, "id").cloned().unwrap_or(Value::Null))
     }
 
     /// `getMovieDetails()`

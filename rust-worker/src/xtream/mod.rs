@@ -10,6 +10,7 @@ mod features;
 mod info;
 pub mod login;
 mod panel;
+mod requests;
 mod series_info;
 mod sports;
 mod stream_stats;
@@ -174,6 +175,10 @@ pub async fn handle_as(context: Context) -> laravel::Result<Outcome> {
     let action = context.action();
     let empty_action = !context.input.get("action").is_some_and(crate::support::json::truthy);
 
+    if let Some(reply) = requests::rate_limit(&context, &action).await? {
+        return Ok(Outcome::Reply(reply));
+    }
+
     let reply = match action.as_str() {
         _ if empty_action => panel::panel(&context).await?,
         "panel" | "get_user_info" | "get_account_info" | "get_server_info" => panel::panel(&context).await?,
@@ -195,6 +200,11 @@ pub async fn handle_as(context: Context) -> laravel::Result<Outcome> {
         "get_favorites" => favorites::favorites(&context).await?,
         "toggle_favorite" => favorites::toggle(&context).await?,
         "sync_favorites" => favorites::sync(&context).await?,
+        "request_search" => requests::search(&context).await?,
+        "request_submit" => requests::submit(&context).await?,
+        "request_history" => requests::history(&context).await?,
+        "request_status" => requests::status(&context).await?,
+        "request_dismiss" => requests::dismiss(&context).await?,
         "get_live_categories" => categories::channel_categories(&context, false).await?,
         "get_vod_categories" => categories::channel_categories(&context, true).await?,
         "get_series_categories" => categories::series_categories(&context).await?,

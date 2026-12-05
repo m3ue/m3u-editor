@@ -727,6 +727,15 @@ class ContentRequestService
         }
 
         $request->refresh();
+        $this->announceTransition($request, $notificationTitle, $notificationStatus);
+    }
+
+    /**
+     * Broadcasts a request's new status and notifies its requester, once a transition has
+     * been written (here, or by the Rust app's request_status).
+     */
+    public function announceTransition(MediaRequest $request, string $notificationTitle, string $notificationStatus): void
+    {
         $request->broadcastStatus();
         $playlist = $request->playlistAuth?->getAssignedModel();
         if ($playlist) {

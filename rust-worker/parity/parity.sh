@@ -798,7 +798,7 @@ suite_http() {
     local php_disk="$OUT/http-php-storage/app/private" rust_storage="$OUT/http-rust-storage"
     imported_db
     copy_db "${PREFIX}_imported" "${PREFIX}_php"
-    php_setup http http.php setup | grep -v "\\] local\\."
+    php_setup http http.php setup "$PROVIDER" | grep -v "\\] local\\."
     grep -q "http fixtures ready" "$OUT/setup.out" 2>/dev/null || [ "$MODE" = check ] || { echo "http fixtures failed"; FAILED=1; return; }
     if [ "$MODE" = record ]; then
         tar -czf "$GOLDEN/http-disk.tar.gz" -C "$PARITY_HTTP_DISK" .
@@ -819,7 +819,11 @@ suite_http() {
         if [ "$MODE" != check ]; then
             http_disk "$php_disk"
             copy_db "${PREFIX}_http" "${PREFIX}_php"
-            start_http_php "${PREFIX}_php" "$php_port" PARITY_LOCAL_DISK="$php_disk" PARITY_NOW="$PARITY_NOW" ${settings[@]+"${settings[@]}"}
+            # Redis the editor still reaches (its rate limiter, resolved before the router
+            # moves the cache into memory) goes to the suite's own databases too
+            http_redis_reset
+            start_http_php "${PREFIX}_php" "$php_port" PARITY_LOCAL_DISK="$php_disk" PARITY_NOW="$PARITY_NOW" \
+                REDIS_DB="$HTTP_REDIS_DB" REDIS_CACHE_DB="$HTTP_REDIS_CACHE_DB" ${settings[@]+"${settings[@]}"}
             wait_http "$php_port"
             python3 -I "$LIB/http_fetch.py" "$php_port" "$LIB/http_requests.tsv" "$OUT/http-php/$pass"
             stop_http
