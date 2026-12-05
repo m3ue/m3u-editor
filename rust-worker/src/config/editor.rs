@@ -12,6 +12,15 @@ pub struct Editor {
     #[env("PROXY_URL_OVERRIDE_INCLUDE_LOGOS")]
     pub proxy_url_override_include_logos: Option<String>,
 
+    /// `env('APP_URL', 'http://localhost')`: the editor's configured address
+    /// (`PlaylistService::getBaseUrl()` builds proxy URLs on it).
+    #[env("APP_URL")]
+    pub app_url: Option<String>,
+
+    /// `env('APP_PORT', 36400)`.
+    #[env("APP_PORT")]
+    pub app_port: Option<String>,
+
     /// `env('M3U_PROXY_INTEGRATION_ENABLED', true)`.
     #[env("M3U_PROXY_INTEGRATION_ENABLED")]
     pub proxy_integration_enabled: Option<String>,

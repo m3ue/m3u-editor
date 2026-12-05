@@ -767,7 +767,8 @@ start_http_rust() {
     dir=$(mktemp -d)
     (cd "$dir" && exec env -i PATH="$HERE/bin:/usr/bin:/bin" HOME="$HOME" TZ="$APP_TZ" \
         DB_HOST="$PGHOST" DB_PORT="$PGPORT" DB_DATABASE="$1" DB_USERNAME="$PGUSER" DB_PASSWORD="$PGPASSWORD" \
-        REDIS_SERVER_PORT="$(dotenv REDIS_SERVER_PORT)" APP_KEY="$(dotenv APP_KEY)" "${@:3}" \
+        REDIS_SERVER_PORT="$(dotenv REDIS_SERVER_PORT)" APP_KEY="$(dotenv APP_KEY)" \
+        APP_URL="$(dotenv APP_URL)" APP_PORT="$(dotenv APP_PORT)" "${@:3}" \
         "$WORKER" serve --host 127.0.0.1 --port "$2" > "$OUT/http-rust.log" 2>&1) &
     HTTP_PIDS="${HTTP_PIDS:-} $!"
 }

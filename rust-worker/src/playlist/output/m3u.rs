@@ -155,7 +155,7 @@ impl Environment {
 }
 
 /// `PROXY_URL_OVERRIDE`, else the `url_override` setting (when either is filled).
-fn url_override(settings: &GeneralSettings) -> Option<String> {
+pub(crate) fn url_override(settings: &GeneralSettings) -> Option<String> {
     crate::config::editor()
         .proxy_url_override
         .filter(|value| php_truthy(value))

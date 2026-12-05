@@ -414,3 +414,28 @@ xt-req-submit-pending	POST /player_api.php	Content-Type: application/json	@body 
 xt-req-submit-pending-series	/player_api.php?username=requester&password=r%20pass&action=request_submit&type=series&integration_id=2&external_id=3002
 xt-req-history-requester	/player_api.php?username=requester&password=r%20pass&action=request_history
 xt-req-history-after	/player_api.php?username=xtream&password=x%20pass&action=request_history&per_page=50
+# Managed library publishing on the Parity Emby integration (id 1); sync results first, as
+# the catalog plans new revisions
+xt-lib-register	/player_api.php?username=xtream&password=x%20pass&action=m3u_editor_register_publisher&api_version=1&integration_id=1&writable_paths[]=%20/mnt/media%20&writable_paths[]=/managed/root&writable_paths[]=D:/Shows
+xt-lib-register-invalid	/player_api.php?username=xtream&password=x%20pass&action=m3u_editor_register_publisher&api_version=1&integration_id=1&writable_paths[]=relative/path
+xt-lib-register-repeated	/player_api.php?username=xtream&password=x%20pass&action=m3u_editor_register_publisher&api_version=1&integration_id=1&writable_paths[]=/a&writable_paths[]=%20/a
+xt-lib-register-keyed	/player_api.php?username=xtream&password=x%20pass&action=m3u_editor_register_publisher&api_version=1&integration_id=1&writable_paths[x]=/a
+xt-lib-register-version	/player_api.php?username=xtream&password=x%20pass&action=m3u_editor_register_publisher&api_version=2&integration_id=1&writable_paths[]=/a
+xt-lib-register-unknown	/player_api.php?username=xtream&password=x%20pass&action=m3u_editor_register_publisher&api_version=1&integration_id=999&writable_paths[]=/a
+xt-lib-register-json	POST /player_api.php	Content-Type: application/json	@body {"username":"xtream","password":"x pass","action":"m3u_editor_register_publisher","api_version":"1","integration_id":1,"writable_paths":{"0":"/x","1":"\\\\nas\\share"}}
+xt-lib-register-denied	/player_api.php?username=requester&password=r%20pass&action=m3u_editor_register_publisher&api_version=1&integration_id=1&writable_paths[]=/a
+xt-lib-sync	/player_api.php?username=xtream&password=x%20pass&action=m3u_editor_sync_result&api_version=1&integration_id=1&mapping_uuid=0190f2c1-0000-7000-8000-000000000014&revision=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&status=success&summary=Done%20https://emby.test/x%20token%3Dsecret
+xt-lib-sync-duplicate	/player_api.php?username=xtream&password=x%20pass&action=m3u_editor_sync_result&api_version=1&integration_id=1&mapping_uuid=0190f2c1-0000-7000-8000-000000000014&revision=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&status=success
+xt-lib-sync-stale	/player_api.php?username=xtream&password=x%20pass&action=m3u_editor_sync_result&api_version=1&integration_id=1&mapping_uuid=0190f2c1-0000-7000-8000-000000000014&revision=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb&status=success
+xt-lib-sync-quiet	/player_api.php?username=xtream&password=x%20pass&action=m3u_editor_sync_result&api_version=1&integration_id=1&mapping_uuid=0190f2c1-0000-7000-8000-000000000015&revision=cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc&status=success&summary=%20%20
+xt-lib-sync-failed	/player_api.php?username=xtream&password=x%20pass&action=m3u_editor_sync_result&api_version=1&integration_id=1&mapping_uuid=0190f2c1-0000-7000-8000-000000000014&revision=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&status=failed&error=password:%20hunter2%0Afailed
+xt-lib-sync-upper	/player_api.php?username=xtream&password=x%20pass&action=m3u_editor_sync_result&api_version=1&integration_id=1&mapping_uuid=0190F2C1-0000-7000-8000-000000000014&revision=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&status=success
+xt-lib-sync-missing	/player_api.php?username=xtream&password=x%20pass&action=m3u_editor_sync_result&api_version=1&integration_id=1&mapping_uuid=0190f2c1-0000-7000-8000-000000000099&revision=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&status=success
+xt-lib-sync-other-integration	/player_api.php?username=xtream&password=x%20pass&action=m3u_editor_sync_result&api_version=1&integration_id=2&mapping_uuid=0190f2c1-0000-7000-8000-000000000014&revision=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&status=success
+xt-lib-sync-invalid	/player_api.php?username=xtream&password=x%20pass&action=m3u_editor_sync_result&api_version=1&integration_id=1&mapping_uuid=nope&revision=xyz&status=maybe
+xt-lib-sync-version	/player_api.php?username=xtream&password=x%20pass&action=m3u_editor_sync_result&api_version=1.0&integration_id=1&mapping_uuid=0190f2c1-0000-7000-8000-000000000014&revision=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&status=success
+xt-lib-sync-denied	/player_api.php?username=requester&password=r%20pass&action=m3u_editor_sync_result&api_version=1&integration_id=1&mapping_uuid=0190f2c1-0000-7000-8000-000000000014&revision=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&status=success
+xt-lib-catalog-version	/player_api.php?username=xtream&password=x%20pass&action=m3u_editor_catalog
+xt-lib-catalog	/player_api.php?username=xtream&password=x%20pass&action=m3u_editor_catalog&api_version=1
+xt-lib-catalog-again	/player_api.php?username=xtream&password=x%20pass&action=m3u_editor_catalog&api_version=%201
+xt-lib-catalog-owner	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000009&action=m3u_editor_catalog&api_version=1

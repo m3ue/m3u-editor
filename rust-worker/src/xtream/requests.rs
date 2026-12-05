@@ -9,6 +9,7 @@ use laravel::model::create;
 use laravel::prelude::*;
 use serde_json::{Map, Value, json};
 
+use super::validation::{Rule, failing_fields, php_trim};
 use super::{Context, Reply, features, request_error, request_success, request_validation_error};
 use crate::media::arr::{Arr, EpisodeStatus, Kind};
 use crate::media::on_demand;
@@ -72,136 +73,6 @@ fn access_denied() -> Reply {
     )
 }
 
-/// A validation rule, as the controller's `Validator::make()` rules use them.
-#[derive(Clone, Copy)]
-enum Rule {
-    Required,
-    Nullable,
-    String,
-    Integer,
-    Array,
-    Min(f64),
-    Max(f64),
-    In(&'static [&'static str]),
-    Distinct,
-}
-
-/// PHP's `trim()` of a string with its default characters.
-fn php_trim(text: &str) -> &str {
-    text.trim_matches([' ', '\t', '\n', '\r', '\0', '\x0B'])
-}
-
-/// `FILTER_VALIDATE_INT`.
-fn is_integer(value: &Value) -> bool {
-    match value {
-        Value::Bool(flag) => *flag,
-        Value::Number(number) => {
-            number.is_i64()
-                || number
-                    .as_f64()
-                    .is_some_and(|float| float.fract() == 0.0 && float.abs() < 9.2e18)
-        }
-        Value::String(text) => {
-            let text = text.trim_matches([' ', '\t', '\n', '\r', '\x0B']);
-            let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
-            !digits.is_empty()
-                && digits.bytes().all(|byte| byte.is_ascii_digit())
-                && (digits == "0" || !digits.starts_with('0'))
-                && text.parse::<i64>().is_ok()
-        }
-        _ => false,
-    }
-}
-
-/// `Validator::make($request->all(), $rules)->errors()->keys()`: the attributes that fail,
-/// in rule order (a `.*` rule expanded over the array's keys where it stands).
-fn failing_fields(context: &Context, rules: &[(&str, &[Rule])]) -> Vec<String> {
-    let mut attributes: Vec<(String, &[Rule])> = Vec::new();
-    for (name, rules) in rules {
-        match name.strip_suffix(".*") {
-            Some(parent) => {
-                let keys: Vec<String> = match context.input.get(parent) {
-                    Some(Value::Array(items)) => (0..items.len()).map(|index| index.to_string()).collect(),
-                    Some(Value::Object(map)) => map.keys().cloned().collect(),
-                    _ => Vec::new(),
-                };
-                attributes.extend(keys.into_iter().map(|key| (format!("{parent}.{key}"), *rules)));
-            }
-            None => attributes.push(((*name).to_owned(), *rules)),
-        }
-    }
-    attributes
-        .into_iter()
-        .filter(|(attribute, rules)| !passes(context, attribute, rules))
-        .map(|(attribute, _)| attribute)
-        .collect()
-}
-
-fn passes(context: &Context, attribute: &str, rules: &[Rule]) -> bool {
-    let value = context.input.get(attribute);
-    let nullable = rules.iter().any(|rule| matches!(rule, Rule::Nullable));
-    let numeric = rules.iter().any(|rule| matches!(rule, Rule::Integer));
-    // `getSize()`: a number for numeric rules, a count for arrays, else the length
-    let size = |value: &Value| match value {
-        _ if numeric && php::is_numeric(value) => php::float(value),
-        Value::Array(items) => items.len() as f64,
-        Value::Object(map) => map.len() as f64,
-        other => php::to_string(other).chars().count() as f64,
-    };
-    for rule in rules {
-        if let Rule::Required = rule {
-            let filled = match value {
-                None | Some(Value::Null) => false,
-                Some(Value::String(text)) => !php_trim(text).is_empty(),
-                Some(Value::Array(items)) => !items.is_empty(),
-                Some(Value::Object(map)) => !map.is_empty(),
-                Some(_) => true,
-            };
-            if !filled {
-                return false;
-            }
-            continue;
-        }
-        // Other rules skip a missing or blank value, and a null one when nullable
-        let Some(value) = value else {
-            continue;
-        };
-        if matches!(value, Value::String(text) if php_trim(text).is_empty()) || (nullable && value.is_null()) {
-            continue;
-        }
-        let ok = match rule {
-            Rule::Required | Rule::Nullable => true,
-            Rule::String => value.is_string(),
-            Rule::Integer => is_integer(value),
-            Rule::Array => value.is_array() || value.is_object(),
-            Rule::Min(min) => size(value) >= *min,
-            Rule::Max(max) => size(value) <= *max,
-            Rule::In(allowed) => {
-                !(value.is_array() || value.is_object()) && allowed.contains(&php::to_string(value).as_str())
-            }
-            Rule::Distinct => {
-                let (parent, key) = attribute.rsplit_once('.').unwrap_or(("", attribute));
-                let siblings: Vec<(String, Value)> = match context.input.get(parent) {
-                    Some(Value::Array(items)) => items
-                        .iter()
-                        .enumerate()
-                        .map(|(index, item)| (index.to_string(), item.clone()))
-                        .collect(),
-                    Some(Value::Object(map)) => map.iter().map(|(key, item)| (key.clone(), item.clone())).collect(),
-                    _ => Vec::new(),
-                };
-                !siblings
-                    .iter()
-                    .any(|(other, item)| other != key && php::loose_eq(value, item))
-            }
-        };
-        if !ok {
-            return false;
-        }
-    }
-    true
-}
-
 /// `(int) ($validated[$key] ?? $default)`.
 fn int_or(context: &Context, key: &str, default: i64) -> i64 {
     context
@@ -241,7 +112,7 @@ pub async fn search(context: &Context) -> laravel::Result<Reply> {
         return Ok(access_denied());
     };
     let failing = failing_fields(
-        context,
+        &context.input,
         &[
             (
                 "query",
@@ -563,7 +434,7 @@ pub async fn submit(context: &Context) -> laravel::Result<Reply> {
         return Ok(access_denied());
     };
     let failing = failing_fields(
-        context,
+        &context.input,
         &[
             ("type", &[Rule::Required, Rule::String, Rule::In(&["movie", "series"])]),
             ("integration_id", &[Rule::Required, Rule::Integer, Rule::Min(1.0)]),
@@ -755,7 +626,7 @@ pub async fn history(context: &Context) -> laravel::Result<Reply> {
         return Ok(access_denied());
     };
     let failing = failing_fields(
-        context,
+        &context.input,
         &[
             ("page", &[Rule::Nullable, Rule::Integer, Rule::Min(1.0)]),
             (
@@ -835,7 +706,7 @@ pub async fn status(context: &Context) -> laravel::Result<Reply> {
     let Some((_, auth)) = authorized(context).await? else {
         return Ok(access_denied());
     };
-    let failing = failing_fields(context, &request_id_rules());
+    let failing = failing_fields(&context.input, &request_id_rules());
     if !failing.is_empty() {
         return Ok(validation_error(&failing));
     }
@@ -1028,7 +899,7 @@ pub async fn dismiss(context: &Context) -> laravel::Result<Reply> {
     let Some((_, auth)) = authorized(context).await? else {
         return Ok(access_denied());
     };
-    let failing = failing_fields(context, &request_id_rules());
+    let failing = failing_fields(&context.input, &request_id_rules());
     if !failing.is_empty() {
         return Ok(validation_error(&failing));
     }
@@ -1057,32 +928,6 @@ pub async fn dismiss(context: &Context) -> laravel::Result<Reply> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn validates_integers_as_filter_var_does() {
-        for valid in [
-            json!(5),
-            json!("12"),
-            json!(" 7 "),
-            json!("+3"),
-            json!("-0"),
-            json!(2.0),
-            json!(true),
-        ] {
-            assert!(is_integer(&valid), "{valid}");
-        }
-        for invalid in [
-            json!("012"),
-            json!("1.5"),
-            json!(2.5),
-            json!(false),
-            json!(null),
-            json!("abc"),
-            json!([1]),
-        ] {
-            assert!(!is_integer(&invalid), "{invalid}");
-        }
-    }
 
     #[test]
     fn slices_as_array_slice_does() {

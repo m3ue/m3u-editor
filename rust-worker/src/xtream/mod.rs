@@ -8,6 +8,7 @@ mod epg;
 mod favorites;
 mod features;
 mod info;
+mod library;
 pub mod login;
 mod panel;
 mod requests;
@@ -15,6 +16,7 @@ mod series_info;
 mod sports;
 mod stream_stats;
 mod streams;
+mod validation;
 mod viewers;
 
 use laravel::time::Timestamp;
@@ -205,6 +207,9 @@ pub async fn handle_as(context: Context) -> laravel::Result<Outcome> {
         "request_history" => requests::history(&context).await?,
         "request_status" => requests::status(&context).await?,
         "request_dismiss" => requests::dismiss(&context).await?,
+        "m3u_editor_register_publisher" => library::register_publisher(&context).await?,
+        "m3u_editor_catalog" => library::catalog(&context).await?,
+        "m3u_editor_sync_result" => library::sync_result(&context).await?,
         "get_live_categories" => categories::channel_categories(&context, false).await?,
         "get_vod_categories" => categories::channel_categories(&context, true).await?,
         "get_series_categories" => categories::series_categories(&context).await?,

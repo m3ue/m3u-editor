@@ -725,4 +725,61 @@ foreach ([['live', $live[0], null, null], ['vod', $vod[0], 'tt0000001', '7000'],
     ]);
 }
 
+// Managed library publishing on the Parity Emby integration: a managed root, a mapping of
+// each source kind (all VOD, a VOD group, a custom playlist group by tag and by group name, a
+// dynamic group, a series category, a series custom playlist group, a series dynamic group,
+// an unknown kind), a managed one without its library yet, one cleaning up, a disabled one,
+// one on a Jellyfin server, and two with revisions planned for the sync results (one asking
+// for a refresh, one not). VOD failovers (enabled, disabled, live, another owner's), a TMDB id
+// two channels share, two untitled-by-id channels with one folder, probes, an edition, and
+// an episode failover.
+$emby = DB::table('media_server_integrations')->where('name', 'Parity Emby')->value('id');
+DB::table('media_server_integrations')->where('id', $emby)->update(['emby_managed_setup_root' => '/managed/root']);
+$jellyfin = DB::table('media_server_integrations')->insertGetId(['name' => 'Parity Jellyfin', 'type' => 'jellyfin', 'user_id' => $userId, 'enabled' => true,
+    'created_at' => $now, 'updated_at' => $now]);
+DB::table('dynamic_groups')->whereIn('name', ['Popular / Now', 'Trending'])->update(['last_synced_at' => $now]);
+$trending = DB::table('dynamic_groups')->where('name', 'Trending')->value('id');
+$libraryMapping = fn (string $suffix, string $kind, string $identifier, string $label, string $collection, array $values = []) => DB::table('emby_library_mappings')->insert(array_merge([
+    'uuid' => "0190f2c1-0000-7000-8000-0000000000{$suffix}", 'media_server_integration_id' => $emby, 'user_id' => $userId, 'enabled' => true,
+    'source_kind' => $kind, 'source_identifier' => $identifier, 'source_label' => $label, 'target_library_id' => "lib-{$suffix}",
+    'target_library_name' => "Parity {$label}", 'collection_type' => $collection, 'output_path' => "/managed/root/{$suffix}", 'is_managed' => false,
+    'options' => json_encode(['naming' => ['style' => 'plain/v1'], 'refresh' => true]), 'status' => 'idle', 'created_at' => $now, 'updated_at' => $now,
+], $values));
+$libraryMapping('01', 'all', '*', 'All Movies', 'movies', ['options' => '[]']);
+$libraryMapping('02', 'vod_group', (string) DB::table('channels')->where('id', $vod[0])->value('group_id'), 'Group Movies', 'movies');
+$libraryMapping('03', 'custom_playlist_group', (string) $customPlaylistId, 'Custom First', 'movies');
+$libraryMapping('04', 'custom_playlist_group', (string) $customPlaylistId, (string) DB::table('channels')->where('id', $vod[2])->value('group'), 'movies');
+$libraryMapping('05', 'dynamic_group', (string) $popular, 'Popular', 'movies', ['status' => 'synced', 'status_summary' => 'Old']);
+$libraryMapping('06', 'series_category', (string) $series[0]->category_id, 'Category Shows', 'tvshows');
+$libraryMapping('07', 'custom_playlist_group', (string) $customPlaylistId, 'Custom Shows', 'tvshows');
+$libraryMapping('08', 'dynamic_group', (string) $trending, 'Trending', 'tvshows', ['status' => 'drifted']);
+$libraryMapping('09', 'channels', '1', 'Unknown Kind', 'movies');
+$libraryMapping('10', 'all', '*', 'Managed Pending', 'tvshows', ['is_managed' => true, 'target_library_id' => null, 'last_planned_revision' => str_repeat('d', 64)]);
+$libraryMapping('11', 'vod_group', '1', 'Cleaning Up', 'movies', ['status' => 'cleanup_pending']);
+$libraryMapping('12', 'vod_group', '2', 'Disabled', 'movies', ['enabled' => false]);
+$libraryMapping('13', 'vod_group', '3', 'On Jellyfin', 'movies', ['media_server_integration_id' => $jellyfin]);
+$libraryMapping('14', 'vod_group', '999999', 'Sync Target', 'movies', ['last_planned_revision' => str_repeat('a', 64), 'options' => json_encode(['naming' => 'x'])]);
+$libraryMapping('15', 'vod_group', '999998', 'Quiet Target', 'movies', ['last_planned_revision' => str_repeat('c', 64), 'options' => json_encode(['refresh' => false])]);
+$failover = fn (int $channelId, int $failoverId, ?int $sort, int $owner = 1) => DB::table('channel_failovers')->insert([
+    'user_id' => $owner, 'channel_id' => $channelId, 'channel_failover_id' => $failoverId, 'sort' => $sort, 'created_at' => $now, 'updated_at' => $now,
+]);
+$failover($vod[0], $vodIds[3], 0);
+$failover($vod[0], $vod[1], 1);
+$failover($vod[0], $liveIds[0], 2);
+$failover($vod[1], $vod[0], 0);
+if ($othersChannel = DB::table('channels')->where('user_id', '!=', $userId)->where('is_vod', true)->orderBy('id')->value('id')) {
+    $failover($vod[0], $othersChannel, 3);
+}
+$probe = fn (int $height, string $transfer, string $codec, string $language) => json_encode([
+    ['stream' => ['codec_type' => 'audio', 'codec_name' => 'eac3', 'tags' => ['language' => $language]]],
+    ['stream' => ['codec_type' => 'video', 'codec_name' => $codec, 'height' => $height, 'color_transfer' => $transfer, 'r_frame_rate' => '24000/1001', 'duration' => 25.0]],
+]);
+$set($vod[10], ['tmdb_id' => '777001', 'stream_stats' => $probe(2160, 'smpte2084', 'hevc', 'eng')]);
+$set($vod[11], ['tmdb_id' => null, 'info' => json_encode(['tmdb' => '777001', 'genre' => 'Drama, Uncategorized, Drama', 'original_title' => 'Lé Original']), 'stream_stats' => $probe(1080, 'bt709', 'h264', 'fra')]);
+$set($vod[12], ['tmdb_id' => null, 'imdb_id' => null, 'title_custom' => 'Twin Title', 'year' => '2001', 'edition' => "Director's Cut"]);
+$set($vod[13], ['tmdb_id' => null, 'imdb_id' => null, 'title_custom' => 'Twin Title', 'year' => '2001-05-01']);
+DB::table('episode_failovers')->insert(['user_id' => $userId, 'episode_id' => $firstEpisodes[0], 'episode_failover_id' => $firstEpisodes[1], 'sort' => 0,
+    'created_at' => $now, 'updated_at' => $now]);
+DB::table('episodes')->where('id', $firstEpisodes[1])->update(['stream_stats' => $probe(720, '', 'h264', 'eng'), 'info' => json_encode(['tvdb_id' => 9001, 'plot' => 'Second'])]);
+
 echo "http fixtures ready\n";
