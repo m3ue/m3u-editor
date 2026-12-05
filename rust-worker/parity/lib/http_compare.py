@@ -24,6 +24,9 @@ ULID = re.compile(rb"\b[0-9A-HJKMNP-TV-Z]{26}\b")
 FOLLOWED = re.compile(rb'"followed_at":"[^"]*"')
 # An AIOStreams playback token (`Str::random(40)`), so `@aio` requests compare without them
 AIO_TOKEN = re.compile(rb"aio-(\d+)-[A-Za-z0-9]{40}\.")
+# A signed AIOStreams live proxy URL: its token (and so its signature) random on each server
+# (`/` escaped as `\/` in JSON)
+AIO_LIVE = re.compile(rb"live\\?/[A-Za-z0-9]{40}\\?/stream\?v=(\d+)&signature=[0-9a-f]{64}")
 # A response's Expires header (the real clock plus its lifetime), masked for `@expires` and
 # `@image` requests; an `@image` request's body is a resized image, which the two apps'
 # encoders don't make byte for byte alike
@@ -77,6 +80,8 @@ def main() -> int:
             left, right = FOLLOWED.sub(b'"followed_at":"<now>"', left), FOLLOWED.sub(b'"followed_at":"<now>"', right)
         if name in tokens:
             left, right = AIO_TOKEN.sub(rb"aio-\1-<token>.", left), AIO_TOKEN.sub(rb"aio-\1-<token>.", right)
+            left = AIO_LIVE.sub(rb"live/<token>/stream?v=\1&signature=<signed>", left)
+            right = AIO_LIVE.sub(rb"live/<token>/stream?v=\1&signature=<signed>", right)
         if name in uuids:
             left, right = UUID.sub(b"<uuid>", left), UUID.sub(b"<uuid>", right)
         if name in expires or name in images:

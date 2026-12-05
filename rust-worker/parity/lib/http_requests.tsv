@@ -738,3 +738,20 @@ dvr-unknown	/dvr/Parity/00000000-0000-4000-9000-000000000009/00000000-0000-4000-
 dvr-signed-file	/dvr/signed/00000000-0000-4000-9300-000000000024.mkv	@sign
 dvr-signed-live	/dvr/signed/00000000-0000-4000-9300-000000000002/live.m3u8?client_id=abc	@sign
 dvr-signed-bad	/dvr/signed/00000000-0000-4000-9300-000000000024.mkv?signature=nope	@editor
+# The AIOStreams proxy routes (integration 2, for the xtream login's playlist): catalogs, meta
+# and streams as Stremio JSON, stream candidates as signed live proxy URLs
+aio-proxy-catalog	/xtream/x%20pass/aiostreams/2/catalog/movie/top.json
+aio-proxy-catalog-extra	/xtream/x%20pass/aiostreams/2/catalog/series/top.json?skip=20&search=caf%C3%A9%20%26%20co&genre=Sci-Fi
+aio-proxy-catalog-dotted	/xtream/x%20pass/aiostreams/2/catalog/movie/c54e3b0.tmdb.top.json
+aio-proxy-catalog-broken	/xtream/x%20pass/aiostreams/2/catalog/movie/broken.json
+aio-proxy-meta	/xtream/x%20pass/aiostreams/2/meta/movie/tt1000002.json
+aio-proxy-meta-kitsu	/xtream/x%20pass/aiostreams/2/meta/series/kitsu:42.json
+aio-proxy-meta-tmdb	/xtream/x%20pass/aiostreams/2/meta/movie/tmdb:603.json
+aio-proxy-meta-proxied	/Parity/00000000-0000-4000-9000-000000000002/aiostreams/2/meta/series/tt1000001.json
+aio-proxy-meta-unknown	/xtream/x%20pass/aiostreams/2/meta/movie/imdb123.json
+aio-proxy-streams	/xtream/x%20pass/aiostreams/2/stream/movie/tt1000002.json	@aio
+aio-proxy-streams-tmdb	/xtream/x%20pass/aiostreams/2/stream/series/tmdb:1399:1:1.json	@aio
+aio-proxy-streams-broken	/xtream/x%20pass/aiostreams/2/stream/movie/tt9999999.json
+aio-proxy-other-integration	/xtream/x%20pass/aiostreams/3/meta/movie/tt1000002.json
+aio-proxy-bad-login	/xtream/nope/aiostreams/2/meta/movie/tt1000002.json
+aio-proxy-not-numeric	/xtream/x%20pass/aiostreams/two/meta/movie/tt1000002.json	@editor

@@ -2,6 +2,7 @@
 //! app. nginx sends each moved route here (`docker/8.4/nginx/laravel.conf`); every other
 //! request still goes to PHP-FPM.
 
+mod aiostreams_proxy;
 mod base_url;
 mod cache_control;
 mod dvr_callback;
@@ -30,6 +31,7 @@ use laravel::prelude::*;
 /// The moved routes. They run without the `web` group: the editor's session and CSRF cookies
 /// mean nothing to the players and devices that call them.
 pub fn routes(router: &mut Router) {
+    aiostreams_proxy::routes(router);
     dvr_callback::routes(router);
     dvr_stream::routes(router);
     epg::routes(router);

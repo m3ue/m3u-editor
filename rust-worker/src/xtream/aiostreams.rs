@@ -69,7 +69,7 @@ pub async fn handle(context: &Context, action: &str) -> laravel::Result<Reply> {
             .await
         }
         "get_aiostreams_meta" => meta(context, &integration, &kind, &input("id")).await,
-        _ => streams(context, &integration, &kind, &input("id")).await,
+        _ => streams(context, &integration, &kind, &input("id"), Playback::Xtream).await,
     })
 }
 
@@ -96,7 +96,7 @@ pub async fn authorized_integration(
 }
 
 /// `catalogResponse()`.
-async fn catalog(
+pub(crate) async fn catalog(
     integration: &Integration,
     kind: &str,
     catalog_id: &str,
@@ -143,7 +143,7 @@ async fn catalog(
 }
 
 /// `metaResponse()`.
-async fn meta(context: &Context, integration: &Integration, kind: &str, id: &str) -> Reply {
+pub(crate) async fn meta(context: &Context, integration: &Integration, kind: &str, id: &str) -> Reply {
     let key = format!("aiostreams.meta.{}.{kind}.{id}", integration.id);
     let mut data = match php_cache::get(&key).await.filter(|cached| !cached.is_null()) {
         Some(cached) => cached,
@@ -208,8 +208,23 @@ fn split_stremio_id(id: &str) -> (String, String) {
     (base, suffix)
 }
 
-/// `streamResponse()` with `generateAioStreamsXtreamPlaybackUrls()`.
-async fn streams(context: &Context, integration: &Integration, kind: &str, id: &str) -> Reply {
+/// How `streamResponse()` hands each candidate back.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Playback {
+    /// `generateAioStreamsXtreamPlaybackUrls()`: an Xtream `aio-` stream URL.
+    Xtream,
+    /// `generateAioStreamsLiveProxyUrls()`: the signed `/aiostreams-media/.../live/` route.
+    Live,
+}
+
+/// `streamResponse()`.
+pub(crate) async fn streams(
+    context: &Context,
+    integration: &Integration,
+    kind: &str,
+    id: &str,
+    mode: Playback,
+) -> Reply {
     let mut resolved = id.to_owned();
     if id.starts_with("tmdb:") {
         let (tmdb_id, suffix) = split_stremio_id(id);
@@ -257,6 +272,9 @@ async fn streams(context: &Context, integration: &Integration, kind: &str, id: &
             format!("aiostreams-live-proxy:{}:{token}", integration.id),
             url.to_owned(),
         ));
+        if mode == Playback::Live {
+            return live_proxy_url(&context.base_url, integration.id, &token);
+        }
         format!(
             "{}/{route_prefix}/{user}/{pass}/aio-{}-{token}.{extension}",
             context.base_url, integration.id
@@ -289,6 +307,24 @@ async fn streams(context: &Context, integration: &Integration, kind: &str, id: &
         data = Value::Object(Map::new());
     }
     Reply::ok(data)
+}
+
+/// `URL::signedRoute('aiostreams-media.live.stream', [...], absolute: false)` behind
+/// `ProxyFacade::getBaseUrl()`.
+fn live_proxy_url(base_url: &str, integration_id: i64, token: &str) -> String {
+    use hmac::{Hmac, KeyInit, Mac};
+    let version = crate::config::editor().media_server_url_version();
+    let unsigned = format!(
+        "/aiostreams-media/{integration_id}/live/{}/stream?v={version}",
+        rawurlencode(token)
+    );
+    let key = laravel::config().app.key.clone().unwrap_or_default();
+    let mut mac = <Hmac<sha2::Sha256> as KeyInit>::new_from_slice(key.as_bytes()).expect("HMAC takes any key length");
+    mac.update(unsigned.as_bytes());
+    format!(
+        "{base_url}{unsigned}&signature={}",
+        hex::encode(mac.finalize().into_bytes())
+    )
 }
 
 /// `aioStreamsPlaybackExtension()`: the resolved URL's video extension, else `mkv`.
