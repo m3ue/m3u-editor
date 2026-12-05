@@ -51,7 +51,7 @@ pub(super) fn routes(router: &mut Router) {
 }
 
 /// A recording, with the columns the routes read.
-struct Recording {
+pub(super) struct Recording {
     status: String,
     file_path: Option<String>,
     proxy_network_id: Option<String>,
@@ -152,6 +152,27 @@ async fn find(uuid: &str, viewer: Option<&Viewer>, live_only: bool) -> laravel::
     })))
 }
 
+/// A recording by id (the Dispatcharr-style DVR API's `findRecording()` has scoped it).
+pub(super) async fn by_id(id: i64) -> laravel::Result<Option<Recording>> {
+    let mut sql = Sql::default();
+    sql.push(
+        "select r.status, r.file_path, r.proxy_network_id, s.enabled as setting_enabled, s.storage_disk \
+         from dvr_recordings r left join dvr_settings s on s.id = r.dvr_setting_id where r.id = ",
+    )
+    .int(id);
+    let rows = sql.fetch_all().await?;
+    let Some(row) = rows.first() else {
+        return Ok(None);
+    };
+    Ok(Some(Recording {
+        status: row.try_get("status")?,
+        file_path: row.try_get("file_path")?,
+        proxy_network_id: row.try_get("proxy_network_id")?,
+        setting_enabled: row.try_get("setting_enabled")?,
+        storage_disk: row.try_get("storage_disk")?,
+    }))
+}
+
 /// `DvrCapabilityGate::granted()`.
 fn granted(recording: &Recording, viewer: Option<&Viewer>) -> bool {
     if !crate::xtream::features::dvr_enabled() || !crate::xtream::features::proxy_integration_enabled() {
@@ -236,7 +257,7 @@ async fn signed_live(request: Request, uuid: String) -> laravel::Result<Response
 
 /// `serveRecording()`: a recording still in progress (or finalizing) as its live playlist,
 /// else its finished file.
-async fn serve_recording(request: &Request, recording: &Recording) -> laravel::Result<Response> {
+pub(super) async fn serve_recording(request: &Request, recording: &Recording) -> laravel::Result<Response> {
     if recording.serves_live_playlist() {
         return serve_live_playlist(request, recording).await;
     }
@@ -265,7 +286,7 @@ async fn serve_recording(request: &Request, recording: &Recording) -> laravel::R
 
 /// `serveLivePlaylist()`: the proxy's playlist for the broadcast, its segment names made
 /// absolute URLs on the proxy's public address. Any failure is the editor's 503.
-async fn serve_live_playlist(request: &Request, recording: &Recording) -> laravel::Result<Response> {
+pub(super) async fn serve_live_playlist(request: &Request, recording: &Recording) -> laravel::Result<Response> {
     static SEGMENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^(live\d+\.ts)\r?$").unwrap());
     let network = recording.proxy_network_id.clone().unwrap_or_default();
     let encoded = crate::support::url::rawurlencode(&network);

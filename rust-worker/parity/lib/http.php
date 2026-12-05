@@ -1105,4 +1105,29 @@ foreach ([[1, $tagB], [2, $tagA], [3, $tagB], [5, $tagOff], [6, null], [7, $tagA
     }
 }
 
+// The Dispatcharr-style DVR API: Sanctum tokens for the owner (every ability, view only,
+// expired, one a playlist holds), one for a user without DVR, and recordings at fixed ids on
+// playlist 09's setting (a completed one with its file and artwork, a live one, scheduled
+// ones to stop, extend and remove, a failed one, a stopped one)
+$personalToken = fn (int $id, string $type, int $owner, string $secret, array $abilities, ?string $expires = null) => DB::table('personal_access_tokens')->insert([
+    'id' => $id, 'tokenable_type' => $type, 'tokenable_id' => $owner, 'name' => "parity {$id}", 'token' => hash('sha256', $secret),
+    'abilities' => json_encode($abilities), 'expires_at' => $expires, 'created_at' => $now, 'updated_at' => $now,
+]);
+$personalToken(9001, 'App\\Models\\User', $userId, 'parity-dvr-all', ['*']);
+$personalToken(9002, 'App\\Models\\User', $userId, 'parity-dvr-view', ['view']);
+$personalToken(9003, 'App\\Models\\User', $userId, 'parity-dvr-expired', ['*'], '2026-11-01 00:00:00');
+$personalToken(9004, 'App\\Models\\Playlist', $userId, 'parity-dvr-playlist', ['*']);
+$personalToken(9005, 'App\\Models\\User', $proxyUserId, 'parity-dvr-other', ['*']);
+$recording(41, ['id' => 995541, 'channel_id' => 6071, 'status' => 'completed', 'title' => 'API Done', 'subtitle' => 'Part 1', 'description' => 'Done once',
+    'season' => 1, 'episode' => 2, 'scheduled_start' => $at(-5), 'scheduled_end' => $at(-4), 'programme_start' => $at(-4.9), 'programme_end' => $at(-4.1),
+    'actual_start' => $at(-5), 'actual_end' => $at(-4), 'file_path' => 'dvr/news-hour.mkv', 'file_size_bytes' => 2000,
+    'metadata' => json_encode(['tmdb' => ['poster_url' => 'https://img.test/api-done.jpg']]), 'epg_programme_data' => json_encode(['epg_channel_id' => 'epg.71', 'rating' => 'TV-PG'])]);
+$recording(42, ['id' => 995542, 'channel_id' => 6059, 'status' => 'recording', 'title' => 'API Live', 'scheduled_start' => $at(-1), 'scheduled_end' => $at(1),
+    'actual_start' => $at(-1), 'proxy_network_id' => 'net-2', 'epg_programme_data' => json_encode(['icon' => 'https://img.test/live-icon.png'])]);
+$recording(43, ['id' => 995543, 'channel_id' => 6060, 'status' => 'scheduled', 'title' => 'API Stop', 'scheduled_start' => $at(10), 'scheduled_end' => $at(11)]);
+$recording(44, ['id' => 995544, 'channel_id' => 6060, 'status' => 'scheduled', 'title' => 'API Extend', 'scheduled_start' => $at(12), 'scheduled_end' => $at(13)]);
+$recording(45, ['id' => 995545, 'channel_id' => 6082, 'status' => 'scheduled', 'title' => 'API Bulk', 'normalized_title' => 'api bulk', 'scheduled_start' => $at(14), 'scheduled_end' => $at(15)]);
+$recording(46, ['id' => 995546, 'status' => 'failed', 'title' => 'API Failed', 'error_message' => 'boom', 'scheduled_start' => $at(-8)]);
+$recording(47, ['id' => 995547, 'status' => 'completed', 'user_cancelled' => true, 'title' => 'API Stopped', 'scheduled_start' => $at(-9)]);
+
 echo "http fixtures ready\n";

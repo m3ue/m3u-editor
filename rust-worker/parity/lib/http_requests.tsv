@@ -872,3 +872,82 @@ dsp-stream-expired-token	/proxy/ts/stream/00000000-0000-4000-9600-000000000001	A
 dsp-stream-disabled	/proxy/ts/stream/00000000-0000-4000-9600-000000000005
 dsp-stream-unknown	/proxy/ts/stream/00000000-0000-4000-9600-999999999999
 dsp-stream-not-uuid	/proxy/ts/stream/nope	@editor
+dvrapi-no-token	/recordings
+dvrapi-bad-token	/recordings	X-API-Key: nope
+dvrapi-expired	/recordings	Authorization: Bearer parity-dvr-expired
+dvrapi-playlist-token	/recordings	X-API-Key: parity-dvr-playlist
+dvrapi-bad-id	/recordings	Authorization: Bearer abc|parity-dvr-all	@editor
+dvrapi-wrong-secret	/recordings	Authorization: Bearer 9001|nope
+dvrapi-other-user	/recordings	X-API-Key: parity-dvr-other
+dvrapi-view-only-write	POST /recordings	X-API-Key: parity-dvr-view	Content-Type: application/json	@body {}
+dvrapi-index	/recordings	Authorization: ApiKey parity-dvr-all	@uuid
+dvrapi-index-query	/recordings/?token=parity-dvr-view	@uuid
+dvrapi-tokens	SQL select id, last_used_at, updated_at from personal_access_tokens order by id
+dvrapi-show	/recordings/995541	Authorization: Bearer 9001|parity-dvr-all
+dvrapi-show-live	/recordings/995542/	X-API-Key: parity-dvr-all
+dvrapi-show-missing	/recordings/999	X-API-Key: parity-dvr-all
+dvrapi-show-stopped	/recordings/995547	X-API-Key: parity-dvr-all
+dvrapi-show-not-number	/recordings/abc	X-API-Key: parity-dvr-all	@editor
+dvrapi-file	/recordings/995541/file/	X-API-Key: parity-dvr-all
+dvrapi-file-range	/recordings/995541/file	X-API-Key: parity-dvr-all	Range: bytes=0-9
+dvrapi-file-missing	/recordings/995546/file	X-API-Key: parity-dvr-all	@editor
+dvrapi-hls-live	/recordings/995542/hls/index.m3u8	X-API-Key: parity-dvr-all
+dvrapi-hls-done-query	/recordings/995541/hls/index.m3u8?token=parity-dvr-all
+dvrapi-hls-done	/recordings/995541/hls/a/b.m3u8	X-API-Key: parity-dvr-all
+dvrapi-hls-not-m3u8	/recordings/995541/hls/x.ts	X-API-Key: parity-dvr-all
+dvrapi-hls-scheduled	/recordings/995543/hls/index.m3u8	X-API-Key: parity-dvr-all
+dvrapi-store-empty	POST /recordings	X-API-Key: parity-dvr-all	Content-Type: application/json	@body {}
+dvrapi-store-types	POST /recordings	X-API-Key: parity-dvr-all	Content-Type: application/json	@body {"channel":"abc","start_time":["x"],"end_time":true,"custom_properties":"x"}
+dvrapi-store-order	POST /recordings	X-API-Key: parity-dvr-all	Content-Type: application/json	@body {"channel":6060,"start_time":"2026-12-02T10:00:00Z","end_time":"2026-12-02T09:00:00Z"}
+dvrapi-store-unparsed	POST /recordings	X-API-Key: parity-dvr-all	Content-Type: application/json	@body {"channel":6060,"start_time":"11/02/2026","end_time":"2026-11-02T09:00:00Z"}	@editor
+dvrapi-store-unknown-channel	POST /recordings	X-API-Key: parity-dvr-all	Content-Type: application/json	@body {"channel":999999,"start_time":"2026-12-03T10:00:00Z","end_time":"2026-12-03T11:00:00Z"}
+dvrapi-store-past	POST /recordings	X-API-Key: parity-dvr-all	Content-Type: application/json	@body {"channel":6060,"start_time":"2026-11-03T10:00:00Z","end_time":"2026-11-03T11:00:00Z"}
+dvrapi-store	POST /recordings/	X-API-Key: parity-dvr-all	Content-Type: application/json	@body {"channel":"6060","start_time":"2026-12-03T10:00:00+02:00","end_time":"2026-12-03T11:00:00+02:00","custom_properties":{"program":{"title":"  API Show "}}}	@uuid
+dvrapi-store-duplicate	POST /recordings	X-API-Key: parity-dvr-all	Content-Type: application/json	@body {"channel":6060,"start_time":"2026-12-03T08:30:00Z","end_time":"2026-12-03T08:45:00Z"}
+dvrapi-store-local	POST /recordings	X-API-Key: parity-dvr-all	Content-Type: application/json	@body {"channel":6082,"start_time":"2026-12-04 10:00:00","end_time":"2026-12-04 10:30","custom_properties":null}	@uuid
+dvrapi-manual-rules	SQL select type, series_title, channel_id, manual_start, manual_end, start_early_seconds, end_late_seconds, enabled from dvr_recording_rules where type = 'manual' order by id
+dvrapi-stop	POST /recordings/995543/stop	X-API-Key: parity-dvr-all
+dvrapi-stop-again	POST /recordings/995543/stop	X-API-Key: parity-dvr-all
+dvrapi-stop-completed	POST /recordings/995541/stop	X-API-Key: parity-dvr-all
+dvrapi-stop-stopped	POST /recordings/995547/stop	X-API-Key: parity-dvr-all
+dvrapi-extend-invalid	POST /recordings/995544/extend	X-API-Key: parity-dvr-all	Content-Type: application/json	@body {"extra_minutes":"1.5"}
+dvrapi-extend	POST /recordings/995544/extend	X-API-Key: parity-dvr-all	Content-Type: application/json	@body {"extra_minutes":"30"}
+dvrapi-extend-live	POST /recordings/995542/extend	X-API-Key: parity-dvr-all	Content-Type: application/json	@body {"extra_minutes":5}
+dvrapi-extend-done	POST /recordings/995541/extend	X-API-Key: parity-dvr-all	Content-Type: application/json	@body {"extra_minutes":5}
+dvrapi-metadata-none	POST /recordings/995541/update-metadata	X-API-Key: parity-dvr-all	Content-Type: application/json	@body {}
+dvrapi-metadata-blank	POST /recordings/995541/update-metadata	X-API-Key: parity-dvr-all	Content-Type: application/json	@body {"title":"  ","description":null}
+dvrapi-metadata	POST /recordings/995541/update-metadata	X-API-Key: parity-dvr-all	Content-Type: application/json	@body {"title":" API Renamed ","description":""}
+dvrapi-metadata-scheduled	POST /recordings/995544/update-metadata	X-API-Key: parity-dvr-all	Content-Type: application/json	@body {"description":"Later"}
+dvrapi-artwork	POST /recordings/995541/refresh-artwork	X-API-Key: parity-dvr-all
+dvrapi-artwork-scheduled	POST /recordings/995544/refresh-artwork	X-API-Key: parity-dvr-all
+dvrapi-comskip	POST /recordings/995541/comskip	X-API-Key: parity-dvr-all
+dvrapi-comskip-scheduled	POST /recordings/995544/comskip	X-API-Key: parity-dvr-all
+dvrapi-recordings	SQL select id, status, title, description, scheduled_end, user_cancelled, error_message, actual_end, updated_at from dvr_recordings where id >= 995541 order by id
+dvrapi-rules	/series-rules	X-API-Key: parity-dvr-all
+dvrapi-rule-update	POST /series-rules	X-API-Key: parity-dvr-all	Content-Type: application/json	@body {"title":"Cooking & Co","mode":"NEW","title_mode":"Contains"}	@uuid
+dvrapi-rule-create	POST /series-rules/	X-API-Key: parity-dvr-all	Content-Type: application/json	@body {"title":"API Series","tvg_id":"epg.71","title_mode":"search"}
+dvrapi-rule-any	POST /series-rules	X-API-Key: parity-dvr-all	Content-Type: application/json	@body {"title":"Newsroom US 2019","mode":"all"}
+dvrapi-rule-bad-mode	POST /series-rules	X-API-Key: parity-dvr-all	Content-Type: application/json	@body {"title":"X","mode":"some"}
+dvrapi-rule-regex	POST /series-rules	X-API-Key: parity-dvr-all	Content-Type: application/json	@body {"title":"X","title_mode":"regex"}
+dvrapi-rule-description	POST /series-rules	X-API-Key: parity-dvr-all	Content-Type: application/json	@body {"title":"X","description":"y"}
+dvrapi-rule-no-title	POST /series-rules	X-API-Key: parity-dvr-all	Content-Type: application/json	@body {"title":"  "}
+dvrapi-rule-bad-channel	POST /series-rules	X-API-Key: parity-dvr-all	Content-Type: application/json	@body {"title":"X","channel_id":999999}
+dvrapi-rule-unmapped	POST /series-rules	X-API-Key: parity-dvr-all	Content-Type: application/json	@body {"title":"X","tvg_id":"epg.none"}
+dvrapi-rules-after	SQL select type, series_title, normalized_title, series_key, channel_id, match_mode, series_mode, new_only, keep_last, enabled from dvr_recording_rules where type = 'series' order by id
+dvrapi-preview	POST /series-rules/preview	X-API-Key: parity-dvr-all	Content-Type: application/json	@body {"title":"News","title_mode":"contains","limit":"3"}
+dvrapi-preview-pinned	POST /series-rules/preview	X-API-Key: parity-dvr-all	Content-Type: application/json	@body {"title":"The News Hour","tvg_id":"epg.71","limit":0}
+dvrapi-preview-new	POST /series-rules/preview	X-API-Key: parity-dvr-all	Content-Type: application/json	@body {"title":"news","title_mode":"contains","mode":"new","limit":500}
+dvrapi-evaluate	POST /series-rules/evaluate	X-API-Key: parity-dvr-all	Content-Type: application/json	@body {"tvg_id":"epg.71"}
+dvrapi-evaluate-none	POST /series-rules/evaluate	X-API-Key: parity-dvr-all	Content-Type: application/json	@body {"tvg_id":"epg.9999"}
+dvrapi-rule-delete-missing	DELETE /series-rules	X-API-Key: parity-dvr-all
+dvrapi-rule-delete	DELETE /series-rules?title=API%20Series	X-API-Key: parity-dvr-all
+dvrapi-bulk-remove-none	POST /series-rules/bulk-remove	X-API-Key: parity-dvr-all	Content-Type: application/json	@body {}
+dvrapi-bulk-remove-scope	POST /series-rules/bulk-remove	X-API-Key: parity-dvr-all	Content-Type: application/json	@body {"title":"API Bulk","scope":"all"}
+dvrapi-bulk-remove-channel	POST /series-rules/bulk-remove	X-API-Key: parity-dvr-all	Content-Type: application/json	@body {"title":"API Bulk","scope":"Channel"}
+dvrapi-bulk-remove	POST /series-rules/bulk-remove	X-API-Key: parity-dvr-all	Content-Type: application/json	@body {"title":"API Bulk"}
+dvrapi-destroy-failed	DELETE /recordings/995546	X-API-Key: parity-dvr-all
+dvrapi-destroy-scheduled	DELETE /recordings/995544	X-API-Key: parity-dvr-all
+dvrapi-destroy-missing	DELETE /recordings/995546	X-API-Key: parity-dvr-all
+dvrapi-bulk-upcoming	POST /recordings/bulk-delete-upcoming	X-API-Key: parity-dvr-all
+dvrapi-recordings-after	SQL select id, status, title, user_cancelled, error_message from dvr_recordings where status in ('scheduled', 'cancelled') or id >= 995541 order by id
+dvrapi-rules-final	SQL select type, series_title, channel_id, enabled from dvr_recording_rules order by id

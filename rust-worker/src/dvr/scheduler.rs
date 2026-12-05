@@ -40,6 +40,7 @@ pub struct Scheduler<'a> {
 
 /// A guide programme a rule matched.
 struct Programme {
+    id: i64,
     epg_id: i64,
     channel: Option<String>,
     title: String,
@@ -54,6 +55,40 @@ struct Programme {
     end: Timestamp,
     season: Option<i16>,
     episode: Option<i16>,
+}
+
+/// What `matchSeriesRuleDryRun()` reports: the programmes a rule would schedule and those
+/// it would skip, by id.
+#[derive(Debug, Default)]
+pub struct DryRun {
+    pub scheduled: Vec<i64>,
+    pub skipped: Vec<i64>,
+    /// `scheduled_keys`: the dedup keys of the programmes scheduled so far.
+    keys: Vec<String>,
+}
+
+impl DryRun {
+    /// `DvrRecordingRule::sportsAlreadyScheduled()`: an airing of this event already
+    /// scheduled within the window (calendar days back) before this date.
+    fn sports_already_scheduled(&self, key: &str, date: &str, window_days: i64) -> bool {
+        if window_days == 0 {
+            return self.keys.iter().any(|scheduled| *scheduled == format!("{key}|{date}|"));
+        }
+        let day = |text: &str| laravel::time::civil::Date::strptime("%Y-%m-%d", text).ok();
+        let Some(airing) = day(date) else {
+            return false;
+        };
+        let prefix = format!("{key}|");
+        self.keys.iter().any(|scheduled| {
+            let Some(rest) = scheduled.strip_prefix(&prefix) else {
+                return false;
+            };
+            day(rest.trim_end_matches('|')).is_some_and(|scheduled| {
+                let days = (airing - scheduled).get_days();
+                scheduled <= airing && i64::from(days) <= window_days
+            })
+        })
+    }
 }
 
 /// `SeriesKey::for()`.
@@ -111,6 +146,29 @@ impl Scheduler<'_> {
 
     /// `matchSeriesRule()`: every matching airing in the lookahead that isn't had yet.
     async fn match_series_rule(&self, rule: &DvrRecordingRule) -> laravel::Result<()> {
+        self.match_series(rule, INITIAL_LOOKAHEAD_DAYS * 1440, None).await
+    }
+
+    /// `matchSeriesRuleDryRun()`: the programmes a (possibly unsaved) series rule would
+    /// schedule within the lookahead, and those it would skip as already had, creating
+    /// nothing.
+    pub async fn match_series_rule_dry_run(
+        &self,
+        rule: &DvrRecordingRule,
+        lookahead_minutes: i64,
+    ) -> laravel::Result<DryRun> {
+        let mut dry_run = DryRun::default();
+        self.match_series(rule, lookahead_minutes, Some(&mut dry_run)).await?;
+        Ok(dry_run)
+    }
+
+    /// `matchSeriesRule()`.
+    async fn match_series(
+        &self,
+        rule: &DvrRecordingRule,
+        lookahead_minutes: i64,
+        mut dry_run: Option<&mut DryRun>,
+    ) -> laravel::Result<()> {
         let Some(title) = rule
             .series_title
             .clone()
@@ -131,8 +189,7 @@ impl Scheduler<'_> {
             return Ok(());
         }
 
-        let lookahead =
-            Timestamp::from_second(self.now.as_second() + INITIAL_LOOKAHEAD_DAYS * 86_400).unwrap_or(self.now);
+        let lookahead = Timestamp::from_second(self.now.as_second() + lookahead_minutes * 60).unwrap_or(self.now);
         let mut sql = Sql::default();
         sql.push("select * from \"epg_programmes\" where exists (select 1 from \"epg_channels\" where \"epg_channels\".\"epg_id\" = \"epg_programmes\".\"epg_id\" and \"epg_channels\".\"channel_id\" = \"epg_programmes\".\"epg_channel_id\" and \"epg_channels\".\"id\" in (");
         scope.push(&mut sql).await?;
@@ -199,11 +256,41 @@ impl Scheduler<'_> {
                 Some(key) if has_season_episode => self.already_have_episode(key, programme).await?,
                 Some(key) => self.already_have_on_date(key, programme.start, window_days).await?,
             };
-            if already {
-                continue;
+            let date = programme
+                .start
+                .to_zoned_datetime(self.timezone.clone())
+                .strftime("%Y-%m-%d")
+                .to_string();
+            let dedup_key = format!(
+                "{}|{}",
+                key.as_deref().unwrap_or(""),
+                if has_season_episode {
+                    format!(
+                        "{}|{}",
+                        programme.season.unwrap_or_default(),
+                        programme.episode.unwrap_or_default()
+                    )
+                } else {
+                    format!("{date}|")
+                }
+            );
+            let already_scheduled = match (&dry_run, &key) {
+                (Some(dry_run), Some(key)) if has_season_episode => dry_run.keys.contains(&dedup_key),
+                (Some(dry_run), Some(key)) => dry_run.sports_already_scheduled(key, &date, window_days),
+                _ => false,
+            };
+            match dry_run.as_deref_mut() {
+                Some(dry_run) if already || already_scheduled => dry_run.skipped.push(programme.id),
+                Some(dry_run) => {
+                    dry_run.scheduled.push(programme.id);
+                    dry_run.keys.push(dedup_key);
+                }
+                None if already => {}
+                None => {
+                    self.schedule_programme(rule, &setting, owner.as_ref(), programme)
+                        .await?
+                }
             }
-            self.schedule_programme(rule, &setting, owner.as_ref(), programme)
-                .await?;
         }
         Ok(())
     }
@@ -217,6 +304,7 @@ impl Scheduler<'_> {
             return Ok(None);
         };
         Ok(Some(Programme {
+            id: row.try_get("id")?,
             epg_id: row.try_get("epg_id")?,
             channel: row.try_get("epg_channel_id")?,
             title: row.try_get::<Option<String>, _>("title")?.unwrap_or_default(),
