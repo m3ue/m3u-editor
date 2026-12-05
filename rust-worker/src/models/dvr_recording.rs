@@ -22,15 +22,25 @@ pub struct DvrRecording {
     pub updated_at: Option<Timestamp>,
 }
 
-/// The editor's `dvr_settings` table, limited to the retention policy columns.
+/// The editor's `dvr_settings` table: its owner, retention policy and scheduling defaults.
 #[model]
 pub struct DvrSetting {
     pub id: i64,
     pub user_id: i64,
+    pub playlist_id: Option<i64>,
+    pub custom_playlist_id: Option<i64>,
+    pub merged_playlist_id: Option<i64>,
     pub enabled: bool,
     pub storage_disk: String,
     pub global_disk_quota_gb: Option<i32>,
     pub retention_days: Option<i16>,
+    pub max_concurrent_recordings: i16,
+    pub default_start_early_seconds: i16,
+    pub default_end_late_seconds: i16,
+    pub use_proxy: bool,
+    pub default_series_mode: Option<String>,
+    pub default_series_keep_last: Option<i16>,
+    pub sports_dedup_days: Option<i16>,
 }
 
 /// The editor's `dvr_recording_rules` table. `created_at` and `updated_at` are plain

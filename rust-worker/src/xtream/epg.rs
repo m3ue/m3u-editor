@@ -189,6 +189,13 @@ async fn cached_epg(epg_id: i64) -> laravel::Result<Option<String>> {
 }
 
 /// Carbon's view of a programme time: its instant and the timezone it prints in.
+/// `Carbon::parse($text)` as an instant, `None` where Carbon throws (see `Clock::parse()`).
+pub fn carbon_parse(text: &str, now: Timestamp, timezone: &TimeZone) -> Option<Timestamp> {
+    Clock { now, timezone }
+        .parse(Some(&Value::String(text.to_owned())))
+        .map(|at| at.timestamp())
+}
+
 struct Clock<'a> {
     now: Timestamp,
     timezone: &'a TimeZone,

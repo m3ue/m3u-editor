@@ -821,7 +821,7 @@ foreach ([['football/nfl:12', 'football/nfl', '12', 'Chiefs', '2026-11-20 10:00:
 // start as another for the paging tie-break), library items made from them, quotas, and guide
 // programmes on the playlist's mapped channels (EPG 1) for the show search
 $dvrSettingId = DB::table('dvr_settings')->where('playlist_id', $withAuths->id)->value('id');
-DB::table('dvr_settings')->where('id', $dvrSettingId)->update(['dvr_output_format' => 'mkv', 'global_disk_quota_gb' => 10]);
+DB::table('dvr_settings')->where('id', $dvrSettingId)->update(['dvr_output_format' => 'mkv', 'global_disk_quota_gb' => 10, 'max_concurrent_recordings' => 10]);
 DB::table('playlist_auths')->where('id', $xtreamAuth)->update(['dvr_storage_quota_gb' => 5]);
 $at = fn (float $hours): string => $pinned->copy()->addMinutes((int) round($hours * 60))->utc()->format('Y-m-d H:i:sP');
 $wall = fn (float $hours): string => $pinned->copy()->addMinutes((int) round($hours * 60))->format('Y-m-d H:i:s');

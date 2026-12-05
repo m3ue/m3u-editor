@@ -12,13 +12,13 @@ use laravel::time::Timestamp;
 use serde_json::{Map, Value, json};
 
 use super::{Context, Reply, features};
-use crate::models::DvrRecordingRule;
+use crate::models::{DvrRecordingRule, DvrSetting};
 use crate::playlist::output::Playlist;
 use crate::playlist::output::channels::{self, Sql};
 use crate::support::{app_time, json as php, numbers, pcre::Pattern, php_url};
 
 /// The actions this module serves (`DVR_ACTIONS` less the writes still to come).
-pub const ACTIONS: [&str; 7] = [
+pub const ACTIONS: [&str; 9] = [
     "get_dvr_recordings",
     "get_dvr_recording",
     "get_dvr_storage",
@@ -26,6 +26,8 @@ pub const ACTIONS: [&str; 7] = [
     "search_epg_shows",
     "update_dvr_series_rule",
     "delete_dvr_series_rule",
+    "create_dvr_series_rule",
+    "schedule_dvr",
 ];
 
 /// `MAX_RECENT_EPISODES`.
@@ -48,6 +50,8 @@ pub async fn handle(context: &Context, action: &str) -> laravel::Result<Reply> {
         "list_dvr_series_rules" => series_rules(context, &setting_ids).await?,
         "update_dvr_series_rule" => update_series_rule(context, &playlist, &setting_ids).await?,
         "delete_dvr_series_rule" => delete_series_rule(context, &setting_ids).await?,
+        "create_dvr_series_rule" => create_series_rule(context, &playlist).await?,
+        "schedule_dvr" => schedule(context, &playlist).await?,
         _ => search_epg_shows(context, &playlist, &setting_ids).await?,
     })
 }
@@ -512,8 +516,8 @@ fn given<'a>(context: &'a Context, key: &str) -> Option<&'a Value> {
 
 /// `DvrRecordingRule`'s `saving` hook: a series rule's normalized title and series key from
 /// its title, and `series_mode` kept in step with the legacy `new_only` flag.
-pub fn saving_rule(rule: &mut DvrRecordingRule) {
-    if rule.r#type == "series"
+pub fn saving_rule(rule: &mut SavingFields) {
+    if rule.kind == "series"
         && rule
             .series_title
             .as_deref()
@@ -530,6 +534,31 @@ pub fn saving_rule(rule: &mut DvrRecordingRule) {
         rule.series_mode = "new_flag".into();
     } else if !rule.new_only && rule.series_mode == "new_flag" {
         rule.series_mode = "all".into();
+    }
+}
+
+/// The rule attributes the `saving` hook reads and writes.
+pub struct SavingFields {
+    pub kind: String,
+    pub series_title: Option<String>,
+    pub dvr_setting_id: i64,
+    pub new_only: bool,
+    pub series_mode: String,
+    pub normalized_title: Option<String>,
+    pub series_key: Option<String>,
+}
+
+impl SavingFields {
+    fn of(rule: &DvrRecordingRule) -> Self {
+        Self {
+            kind: rule.r#type.clone(),
+            series_title: rule.series_title.clone(),
+            dvr_setting_id: rule.dvr_setting_id,
+            new_only: rule.new_only,
+            series_mode: rule.series_mode.clone(),
+            normalized_title: rule.normalized_title.clone(),
+            series_key: rule.series_key.clone(),
+        }
     }
 }
 
@@ -590,7 +619,11 @@ async fn update_series_rule(context: &Context, playlist: &Playlist, setting_ids:
     if let Some(seconds) = given(context, "end_late_seconds") {
         rule.end_late_seconds = Some(clamp_padding(php::int(seconds)));
     }
-    saving_rule(&mut rule);
+    let mut saving = SavingFields::of(&rule);
+    saving_rule(&mut saving);
+    rule.series_mode = saving.series_mode;
+    rule.normalized_title = saving.normalized_title;
+    rule.series_key = saving.series_key;
     // Eloquent saves only a changed model (and only then touches updated_at)
     if rule != original {
         update!(DvrRecordingRule::query().filter(DvrRecordingRule::id.eq(rule.id)) {
@@ -609,6 +642,371 @@ async fn update_series_rule(context: &Context, playlist: &Playlist, setting_ids:
         .await?;
     }
     Ok(Reply::ok(json!({ "success": true, "rule_id": rule.id })))
+}
+
+/// `DvrAccessScope::settingForWriteOnPlaylist()`: the enabled setting of the channel's own
+/// playlist, else the playlist's own setting (enabled or not), else its first enabled one.
+async fn setting_for_write(playlist: &Playlist, channel_id: Option<i64>) -> laravel::Result<Option<DvrSetting>> {
+    if let Some(channel_id) = channel_id {
+        let sql = channels::relation_query(playlist, &|sql: &mut Sql| {
+            sql.push(" and \"channels\".\"id\" = ").int(channel_id);
+        })
+        .await?;
+        let rows = sql.fetch_all().await?;
+        let owner: Option<i64> = match rows.first() {
+            Some(row) => row.try_get("playlist_id")?,
+            None => None,
+        };
+        if let Some(owner) = owner
+            && let Some(setting) = DvrSetting::query()
+                .filter(DvrSetting::playlist_id.eq(owner))
+                .first()
+                .await?
+            && setting.enabled
+        {
+            return Ok(Some(setting));
+        }
+    }
+    if let Some(own) = features::dvr_setting(playlist).await? {
+        return DvrSetting::query().find(own.id).await;
+    }
+    let ids = features::dvr_setting_ids(playlist).await?;
+    if ids.is_empty() {
+        return Ok(None);
+    }
+    DvrSetting::query()
+        .filter(DvrSetting::id.is_in(ids) & DvrSetting::enabled.eq(true))
+        .first()
+        .await
+}
+
+/// `(string) $request->input($key, '')` trimmed.
+fn trimmed(context: &Context, key: &str) -> String {
+    let text = context.input.get(key).map(php::to_string).unwrap_or_default();
+    super::validation::php_trim(&text).to_owned()
+}
+
+/// A rule `DvrRecordingRule::create()` inserts: the given attributes (the rest take the
+/// column defaults), stamped now; the `created` hook then schedules it.
+async fn create_rule(context: &Context, columns: Vec<(&str, RuleValue)>) -> laravel::Result<DvrRecordingRule> {
+    let wall = app_time::to_second(context.wall_clock())
+        .to_zoned_datetime(laravel::time::tz::TimeZone::UTC)
+        .strftime("%Y-%m-%d %H:%M:%S")
+        .to_string();
+    let mut sql = Sql::default();
+    sql.push("insert into dvr_recording_rules (");
+    for (column, _) in &columns {
+        sql.push(column).push(", ");
+    }
+    sql.push("updated_at, created_at) values (");
+    for (_, value) in columns {
+        match value {
+            RuleValue::Int(Some(value)) => {
+                sql.int(value);
+            }
+            RuleValue::Text(Some(value)) => {
+                sql.text(value);
+            }
+            RuleValue::Bool(value) => {
+                sql.bool(value);
+            }
+            RuleValue::Instant(at) => {
+                sql.push("cast(")
+                    .text(
+                        at.to_zoned_datetime(laravel::time::tz::TimeZone::UTC)
+                            .strftime("%Y-%m-%d %H:%M:%S+00:00")
+                            .to_string(),
+                    )
+                    .push(" as timestamptz)");
+            }
+            RuleValue::Int(None) | RuleValue::Text(None) => {
+                sql.push("null");
+            }
+        }
+        sql.push(", ");
+    }
+    sql.push("cast(")
+        .text(wall.clone())
+        .push(" as timestamp), cast(")
+        .text(wall)
+        .push(" as timestamp)) returning id");
+    let id: i64 = sql
+        .fetch_all()
+        .await?
+        .first()
+        .ok_or_else(|| laravel::Error::msg("the rule insert returned no id"))?
+        .try_get("id")?;
+    let rule = DvrRecordingRule::query()
+        .find(id)
+        .await?
+        .ok_or_else(|| laravel::Error::msg("the new rule is missing"))?;
+    if rule.enabled {
+        crate::dvr::scheduler::Scheduler {
+            now: context.now,
+            timezone: context.timezone.clone(),
+            settings: &context.settings,
+        }
+        .schedule_rule_immediately(&rule)
+        .await;
+    }
+    Ok(rule)
+}
+
+/// A column value for `create_rule()`.
+enum RuleValue {
+    Int(Option<i64>),
+    Text(Option<String>),
+    Bool(bool),
+    Instant(Timestamp),
+}
+
+/// `create_dvr_series_rule`: a series rule for a show (any channel when none is given); the
+/// optional fields omitted inherit (the column default, or the setting at record time).
+async fn create_series_rule(context: &Context, playlist: &Playlist) -> laravel::Result<Reply> {
+    let channel_id = match context.input.get("channel_id") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(text)) if text.is_empty() => None,
+        Some(value) => Some(php::int(value)),
+    };
+    let title = trimmed(context, "title");
+    if crate::support::strings::falsy(&title) {
+        return Ok(Reply::error(400, "title is required"));
+    }
+    let Some(setting) = setting_for_write(playlist, channel_id)
+        .await?
+        .filter(|setting| setting.enabled)
+    else {
+        return Ok(Reply::error(422, "DVR is not enabled for this playlist"));
+    };
+    let normalized = normalize_series_title(&title);
+    let mut duplicate = DvrRecordingRule::query().filter(
+        DvrRecordingRule::dvr_setting_id.eq(setting.id)
+            & DvrRecordingRule::r#type.eq("series")
+            & DvrRecordingRule::normalized_title.eq(normalized.clone()),
+    );
+    if let Some(auth) = auth_id(context) {
+        duplicate = duplicate.filter(DvrRecordingRule::playlist_auth_id.eq(auth));
+    }
+    if let Some(existing) = duplicate.first().await? {
+        return Ok(Reply::status(
+            409,
+            json!({ "error": "A series rule for this show already exists", "rule_id": existing.id, "duplicate": true }),
+        ));
+    }
+    if let Some(channel_id) = channel_id
+        && !playlist_has_channel(playlist, channel_id).await?
+    {
+        return Ok(Reply::error(404, "Channel not found"));
+    }
+    let enum_input = |key: &str, default: &str, cases: &[&str]| -> Option<String> {
+        let text = match context.input.get(key) {
+            None => default.to_owned(),
+            Some(Value::Null) => String::new(),
+            Some(value) => php::to_string(value),
+        };
+        cases.contains(&text.as_str()).then_some(text)
+    };
+    let match_mode = enum_input("match_mode", "contains", &["contains", "exact", "starts_with", "tmdb"])
+        .unwrap_or_else(|| "contains".into());
+    let default_series_mode = setting.default_series_mode.clone().unwrap_or_else(|| "all".into());
+    let series_mode = enum_input("series_mode", &default_series_mode, &["all", "new_flag", "unique_se"])
+        .unwrap_or_else(|| "all".into());
+    let keep_last = match context.input.get("keep_last").filter(|value| php::is_numeric(value)) {
+        Some(value) => Some(php::int(value)),
+        None => setting.default_series_keep_last.map(i64::from),
+    };
+    let mut rule = SavingFields {
+        kind: "series".into(),
+        series_title: Some(title.clone()),
+        dvr_setting_id: setting.id,
+        new_only: series_mode == "new_flag",
+        series_mode,
+        normalized_title: None,
+        series_key: None,
+    };
+    saving_rule(&mut rule);
+    let mut columns = vec![
+        ("user_id", RuleValue::Int(Some(setting.user_id))),
+        ("dvr_setting_id", RuleValue::Int(Some(setting.id))),
+        ("playlist_auth_id", RuleValue::Int(auth_id(context))),
+        ("type", RuleValue::Text(Some("series".into()))),
+        ("channel_id", RuleValue::Int(channel_id)),
+        ("series_title", RuleValue::Text(Some(title.clone()))),
+        ("match_mode", RuleValue::Text(Some(match_mode))),
+        ("series_mode", RuleValue::Text(Some(rule.series_mode.clone()))),
+        ("new_only", RuleValue::Bool(rule.new_only)),
+        ("keep_last", RuleValue::Int(keep_last)),
+        ("enabled", RuleValue::Bool(true)),
+    ];
+    if let Some(priority) = context.input.get("priority").filter(|value| php::is_numeric(value)) {
+        columns.push(("priority", RuleValue::Int(Some(php::int(priority).clamp(0, 100)))));
+    }
+    if let Some(seconds) = given(context, "start_early_seconds") {
+        columns.push((
+            "start_early_seconds",
+            RuleValue::Int(Some(i64::from(clamp_padding(php::int(seconds))))),
+        ));
+    }
+    if let Some(seconds) = given(context, "end_late_seconds") {
+        columns.push((
+            "end_late_seconds",
+            RuleValue::Int(Some(i64::from(clamp_padding(php::int(seconds))))),
+        ));
+    }
+    columns.push(("normalized_title", RuleValue::Text(rule.normalized_title.clone())));
+    columns.push(("series_key", RuleValue::Text(rule.series_key.clone())));
+    let created = create_rule(context, columns).await?;
+    Ok(Reply::ok(json!({ "success": true, "rule_id": created.id })))
+}
+
+/// A `schedule_dvr` refusal: the legacy `error` string with a stable `code`.
+fn schedule_rejection(code: &str, message: &str) -> Reply {
+    Reply::status(422, json!({ "error": message, "code": code }))
+}
+
+/// `schedule_dvr`: a manual rule recording one channel for a window (a known guide entry).
+async fn schedule(context: &Context, playlist: &Playlist) -> laravel::Result<Reply> {
+    let channel_id = context.input.get("channel_id").map_or(0, php::int);
+    let title = trimmed(context, "title");
+    let start = context.input.get("start_time").filter(|value| php::truthy(value));
+    let end = context.input.get("end_time").filter(|value| php::truthy(value));
+    let (Some(start), Some(end)) = (start, end) else {
+        return Ok(Reply::error(
+            400,
+            "channel_id, title, start_time, and end_time are required",
+        ));
+    };
+    if channel_id == 0 || crate::support::strings::falsy(&title) {
+        return Ok(Reply::error(
+            400,
+            "channel_id, title, start_time, and end_time are required",
+        ));
+    }
+    let parse = |value: &Value| super::epg::carbon_parse(&php::to_string(value), context.now, &context.timezone);
+    let (Some(start), Some(end)) = (parse(start), parse(end)) else {
+        return Ok(schedule_rejection(
+            "invalid_datetime",
+            "start_time and end_time must be ISO 8601 date-times",
+        ));
+    };
+    if end <= start {
+        return Ok(schedule_rejection(
+            "invalid_time_window",
+            "end_time must be after start_time",
+        ));
+    }
+    if end <= context.now {
+        return Ok(schedule_rejection(
+            "window_in_past",
+            "The requested recording window has already ended",
+        ));
+    }
+    if end.as_nanosecond() - start.as_nanosecond() > 86_400 * 1_000_000_000 {
+        return Ok(schedule_rejection(
+            "duration_too_long",
+            "Recordings can be at most 24 hours long",
+        ));
+    }
+    for field in ["start_early_seconds", "end_late_seconds"] {
+        if let Some(value) = context.input.get(field).filter(|value| !value.is_null()) {
+            let valid = super::validation::is_integer(value) && (-86_400..=86_400).contains(&php::int(value));
+            if !valid {
+                return Ok(schedule_rejection(
+                    "invalid_padding",
+                    &format!("{field} must be a whole number of seconds between -86400 and 86400"),
+                ));
+            }
+        }
+    }
+    let Some(setting) = setting_for_write(playlist, Some(channel_id))
+        .await?
+        .filter(|setting| setting.enabled)
+    else {
+        return Ok(Reply::error(422, "DVR is not enabled for this playlist"));
+    };
+    if let Some(auth) = context.login.playlist_auth.as_ref()
+        && let Some(limit) = auth.dvr_max_concurrent_recordings
+    {
+        let mut sql = Sql::default();
+        sql.push("select count(*) as count from dvr_recordings where playlist_auth_id = ")
+            .int(auth.id)
+            .push(" and status in ('recording', 'post_processing')");
+        let active: i64 = sql
+            .fetch_all()
+            .await?
+            .first()
+            .map_or(Ok(0), |row| row.try_get("count"))?;
+        if active >= i64::from(limit) {
+            return Ok(Reply::error(422, "Concurrent recording limit reached"));
+        }
+    }
+    if !playlist_has_channel(playlist, channel_id).await? {
+        return Ok(Reply::error(404, "Channel not found"));
+    }
+    let utc = |at: Timestamp| {
+        at.to_zoned_datetime(laravel::time::tz::TimeZone::UTC)
+            .strftime("%Y-%m-%d %H:%M:%S+00:00")
+            .to_string()
+    };
+    let mut duplicate = Sql::default();
+    duplicate
+        .push("select id from dvr_recording_rules where dvr_setting_id = ")
+        .int(setting.id)
+        .push(" and type = 'manual' and enabled = true and channel_id = ")
+        .int(channel_id)
+        .push(" and manual_start < cast(")
+        .text(utc(end))
+        .push(" as timestamptz) and manual_end > cast(")
+        .text(utc(start))
+        .push(" as timestamptz)");
+    if let Some(auth) = auth_id(context) {
+        duplicate.push(" and playlist_auth_id = ").int(auth);
+    }
+    duplicate.push(" limit 1");
+    if let Some(row) = duplicate.fetch_all().await?.first() {
+        let id: i64 = row.try_get("id")?;
+        return Ok(Reply::status(
+            409,
+            json!({ "error": "A recording for this airing already exists", "rule_id": id, "duplicate": true }),
+        ));
+    }
+    // `(int) $request->input($field, $default)`: a field given as null is 0
+    let padding = |field: &str, default: i16| match context.input.get(field) {
+        None => i64::from(default),
+        Some(value) => php::int(value),
+    };
+    let columns = vec![
+        ("user_id", RuleValue::Int(Some(setting.user_id))),
+        ("dvr_setting_id", RuleValue::Int(Some(setting.id))),
+        ("playlist_auth_id", RuleValue::Int(auth_id(context))),
+        ("type", RuleValue::Text(Some("manual".into()))),
+        ("channel_id", RuleValue::Int(Some(channel_id))),
+        ("series_title", RuleValue::Text(Some(title.clone()))),
+        ("match_mode", RuleValue::Text(Some("exact".into()))),
+        ("manual_start", RuleValue::Instant(start)),
+        ("manual_end", RuleValue::Instant(end)),
+        (
+            "start_early_seconds",
+            RuleValue::Int(Some(i64::from(clamp_padding(padding(
+                "start_early_seconds",
+                setting.default_start_early_seconds,
+            ))))),
+        ),
+        (
+            "end_late_seconds",
+            RuleValue::Int(Some(i64::from(clamp_padding(padding(
+                "end_late_seconds",
+                setting.default_end_late_seconds,
+            ))))),
+        ),
+        ("enabled", RuleValue::Bool(true)),
+    ];
+    let rule = create_rule(context, columns).await?;
+    Ok(Reply::ok(json!({
+        "success": true,
+        "rule_id": rule.id,
+        "message": format!("Recording scheduled: {title}"),
+    })))
 }
 
 /// `SeriesKey::normalize()`: the show-title form series rules match on.

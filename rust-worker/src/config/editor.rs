@@ -92,6 +92,11 @@ pub struct Editor {
     #[env("TMDB_BASE_URL")]
     pub tmdb_base_url: Option<String>,
 
+    /// `DB_TIMEZONE`: the database session's timezone (`config('database.connections.pgsql.timezone')`,
+    /// which falls back to `TZ`, then UTC).
+    #[env("DB_TIMEZONE")]
+    pub db_timezone: Option<String>,
+
     /// `TZ`, which wins over the `app_timezone` setting.
     #[env("TZ")]
     pub tz: Option<String>,

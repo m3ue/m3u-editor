@@ -532,3 +532,26 @@ xt-dvr-rule-delete	/player_api.php?username=xtream&password=x%20pass&action=dele
 xt-dvr-rule-delete-again	/player_api.php?username=xtream&password=x%20pass&action=delete_dvr_series_rule&rule_id=1
 xt-dvr-recording-after-rule-delete	/player_api.php?username=xtream&password=x%20pass&action=get_dvr_recording&recording_id=00000000-0000-4000-9300-000000000001
 xt-dvr-rules-after-delete	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000009&action=list_dvr_series_rules
+xt-dvr-create-missing	/player_api.php?username=xtream&password=x%20pass&action=create_dvr_series_rule&title=%20%20
+xt-dvr-create-zero-title	/player_api.php?username=xtream&password=x%20pass&action=create_dvr_series_rule&title=0
+xt-dvr-create-duplicate	/player_api.php?username=xtream&password=x%20pass&action=create_dvr_series_rule&title=NEWS%20AT%20TEN!
+xt-dvr-create-bad-channel	/player_api.php?username=xtream&password=x%20pass&action=create_dvr_series_rule&title=Something&channel_id=1
+xt-dvr-create-pinned	/player_api.php?username=xtream&password=x%20pass&action=create_dvr_series_rule&title=The%20News%20Hour&channel_id=6059&series_mode=all&priority=70&start_early_seconds=60&end_late_seconds=
+xt-dvr-create-any	/player_api.php?username=xtream&password=x%20pass&action=create_dvr_series_rule&title=News&keep_last=2
+xt-dvr-create-tmdb	/player_api.php?username=xtream&password=x%20pass&action=create_dvr_series_rule&title=Matrix&match_mode=tmdb&series_mode=bogus
+xt-dvr-create-owner	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000009&action=create_dvr_series_rule&title=Breaking%20News&match_mode=exact&series_mode=new_flag
+xt-dvr-recordings-after-create	/player_api.php?username=xtream&password=x%20pass&action=get_dvr_recordings&limit=50	@uuid
+xt-dvr-rules-after-create	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000009&action=list_dvr_series_rules
+xt-dvr-schedule-missing	/player_api.php?username=xtream&password=x%20pass&action=schedule_dvr&channel_id=6060&title=Show
+xt-dvr-schedule-bad-time	/player_api.php?username=xtream&password=x%20pass&action=schedule_dvr&channel_id=6060&title=Show&start_time=nope&end_time=2026-12-01T20:00:00Z
+xt-dvr-schedule-backwards	/player_api.php?username=xtream&password=x%20pass&action=schedule_dvr&channel_id=6060&title=Show&start_time=2026-12-01T20:00:00Z&end_time=2026-12-01T19:00:00Z
+xt-dvr-schedule-past	/player_api.php?username=xtream&password=x%20pass&action=schedule_dvr&channel_id=6060&title=Show&start_time=2026-12-01T10:00:00Z&end_time=2026-12-01T11:00:00Z
+xt-dvr-schedule-too-long	/player_api.php?username=xtream&password=x%20pass&action=schedule_dvr&channel_id=6060&title=Show&start_time=2026-12-01T15:00:00Z&end_time=2026-12-02T15:00:01Z
+xt-dvr-schedule-bad-padding	/player_api.php?username=xtream&password=x%20pass&action=schedule_dvr&channel_id=6060&title=Show&start_time=2026-12-01T15:00:00Z&end_time=2026-12-01T16:00:00Z&end_late_seconds=1.5
+xt-dvr-schedule-big-padding	/player_api.php?username=xtream&password=x%20pass&action=schedule_dvr&channel_id=6060&title=Show&start_time=2026-12-01T15:00:00Z&end_time=2026-12-01T16:00:00Z&start_early_seconds=86401
+xt-dvr-schedule-bad-channel	/player_api.php?username=xtream&password=x%20pass&action=schedule_dvr&channel_id=1&title=Show&start_time=2026-12-01T15:00:00Z&end_time=2026-12-01T16:00:00Z
+xt-dvr-schedule-duplicate	/player_api.php?username=xtream&password=x%20pass&action=schedule_dvr&channel_id=6060&title=Show&start_time=2026-12-01T19:00:00Z&end_time=2026-12-01T19:30:00Z
+xt-dvr-schedule	/player_api.php?username=xtream&password=x%20pass&action=schedule_dvr&channel_id=6083&title=%20Late%20Show%20&start_time=2026-12-01T21:00:00Z&end_time=2026-12-01T22:00:00Z&start_early_seconds=120&end_late_seconds=
+xt-dvr-schedule-now	/player_api.php?username=xtream&password=x%20pass&action=schedule_dvr&channel_id=6094&title=Right%20Now&start_time=2026-12-01T14:00:00Z&end_time=2026-12-01T15:00:00Z
+xt-dvr-schedule-local	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000009&action=schedule_dvr&channel_id=6071&title=Local&start_time=2026-12-01%2018:00:00&end_time=2026-12-01%2019:00
+xt-dvr-recordings-after-schedule	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000009&action=get_dvr_recordings&limit=60	@uuid

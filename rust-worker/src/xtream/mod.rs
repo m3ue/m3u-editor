@@ -5,6 +5,8 @@ mod aiostreams;
 mod categories;
 mod client_config;
 mod dvr;
+pub use dvr::normalize_series_title;
+pub use library::channel_proxy_url;
 mod dvr_fields;
 mod epg;
 mod favorites;

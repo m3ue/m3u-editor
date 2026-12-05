@@ -286,6 +286,27 @@ pub async fn catalog(context: &Context) -> laravel::Result<Reply> {
     })
 }
 
+/// `Channel::getProxyUrl()` without credentials for a channel's columns (`url`, `url_custom`,
+/// `is_vod`, `user_id`, `playlist_id`, `custom_playlist_id`, `container_extension`, `id`), or
+/// `None` where PHP throws (no playlist).
+pub async fn channel_proxy_url(
+    settings: &crate::support::settings::GeneralSettings,
+    timezone: &laravel::time::tz::TimeZone,
+    now: Timestamp,
+    channel: &Map<String, Value>,
+) -> laravel::Result<Option<String>> {
+    let mut builder = Builder {
+        user_id: 0,
+        timezone: timezone.clone(),
+        now,
+        base_url: base_url(settings),
+        playlists: HashMap::new(),
+        custom_playlists: HashMap::new(),
+        users: HashMap::new(),
+    };
+    builder.channel_proxy_url(channel).await
+}
+
 /// `PlaylistService::getBaseUrl()`'s base: the URL override, else `APP_URL` with `APP_PORT`
 /// added when it isn't HTTPS and doesn't name the port already.
 fn base_url(settings: &crate::support::settings::GeneralSettings) -> Override {
