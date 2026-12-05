@@ -1,0 +1,303 @@
+{
+ "events": {
+  "football/tsdb.4391": [
+   {
+    "id": "9",
+    "league_id": "football/tsdb.4391",
+    "start": "2026-12-01T18:00:00Z",
+    "state": "finished",
+    "status_detail": "Final",
+    "name": "Away @ Home",
+    "broadcasts": [],
+    "venue": "Field",
+    "home": {
+     "score": "3",
+     "winner": true,
+     "team": {
+      "id": "1",
+      "display_name": "Home",
+      "short_name": "Home",
+      "nickname": "Home",
+      "aliases": [],
+      "abbreviation": "",
+      "location": null,
+      "logo": "https://b.test/1.png",
+      "color": null,
+      "alternate_color": null
+     }
+    },
+    "away": {
+     "score": "1",
+     "winner": false,
+     "team": {
+      "id": "2",
+      "display_name": "Away",
+      "short_name": "Away",
+      "nickname": "Away",
+      "aliases": [],
+      "abbreviation": "",
+      "location": null,
+      "logo": null,
+      "color": null,
+      "alternate_color": null
+     }
+    },
+    "league_logo": "https://r2.thesportsdb.com/images/media/league/badge/0z0j131793688031.png"
+   },
+   {
+    "id": "10",
+    "league_id": "football/tsdb.4391",
+    "start": "2026-12-01T14:00:00Z",
+    "state": "live",
+    "status_detail": "2H",
+    "name": null,
+    "broadcasts": [],
+    "venue": null,
+    "home": {
+     "score": null,
+     "winner": false,
+     "team": {
+      "id": "3",
+      "display_name": "Live A",
+      "short_name": "Live A",
+      "nickname": "Live A",
+      "aliases": [],
+      "abbreviation": "",
+      "location": null,
+      "logo": null,
+      "color": null,
+      "alternate_color": null
+     }
+    },
+    "away": {
+     "score": null,
+     "winner": false,
+     "team": {
+      "id": "4",
+      "display_name": "Live B",
+      "short_name": "Live B",
+      "nickname": "Live B",
+      "aliases": [],
+      "abbreviation": "",
+      "location": null,
+      "logo": null,
+      "color": null,
+      "alternate_color": null
+     }
+    },
+    "league_logo": "https://r2.thesportsdb.com/images/media/league/badge/0z0j131793688031.png"
+   },
+   {
+    "id": "11",
+    "league_id": "football/tsdb.4391",
+    "start": "2026-12-02T01:00:00Z",
+    "state": "postponed",
+    "status_detail": "Postponed",
+    "name": null,
+    "broadcasts": [],
+    "venue": null,
+    "home": {
+     "score": null,
+     "winner": false,
+     "team": {
+      "id": "5",
+      "display_name": "Later",
+      "short_name": "Later",
+      "nickname": "Later",
+      "aliases": [],
+      "abbreviation": "",
+      "location": null,
+      "logo": null,
+      "color": null,
+      "alternate_color": null
+     }
+    },
+    "away": {
+     "score": null,
+     "winner": false,
+     "team": {
+      "id": "6",
+      "display_name": "Soon",
+      "short_name": "Soon",
+      "nickname": "Soon",
+      "aliases": [],
+      "abbreviation": "",
+      "location": null,
+      "logo": null,
+      "color": null,
+      "alternate_color": null
+     }
+    },
+    "league_logo": "https://r2.thesportsdb.com/images/media/league/badge/0z0j131793688031.png"
+   },
+   {
+    "id": "12",
+    "league_id": "football/tsdb.4391",
+    "start": "2026-11-29T12:00:00Z",
+    "state": "scheduled",
+    "status_detail": "",
+    "name": null,
+    "broadcasts": [],
+    "venue": null,
+    "home": {
+     "score": null,
+     "winner": false,
+     "team": {
+      "id": "7",
+      "display_name": "Old",
+      "short_name": "Old",
+      "nickname": "Old",
+      "aliases": [],
+      "abbreviation": "",
+      "location": null,
+      "logo": null,
+      "color": null,
+      "alternate_color": null
+     }
+    },
+    "away": {
+     "score": null,
+     "winner": false,
+     "team": {
+      "id": "8",
+      "display_name": "Gone",
+      "short_name": "Gone",
+      "nickname": "Gone",
+      "aliases": [],
+      "abbreviation": "",
+      "location": null,
+      "logo": null,
+      "color": null,
+      "alternate_color": null
+     }
+    },
+    "league_logo": "https://r2.thesportsdb.com/images/media/league/badge/0z0j131793688031.png"
+   }
+  ]
+ },
+ "teams": [
+  {
+   "id": "1",
+   "display_name": "Ants",
+   "short_name": "Ants",
+   "nickname": "Ants",
+   "aliases": [],
+   "abbreviation": "",
+   "location": null,
+   "logo": null,
+   "color": null,
+   "alternate_color": null
+  },
+  {
+   "id": "2",
+   "display_name": "zebras",
+   "short_name": "zebras",
+   "nickname": "Stripes",
+   "aliases": [
+    "The Zebras"
+   ],
+   "abbreviation": "ZEB",
+   "location": null,
+   "logo": "https://b.test/z.png",
+   "color": "00ff00",
+   "alternate_color": null
+  }
+ ],
+ "live": {
+  "10": {
+   "status": "2H",
+   "progress": "67",
+   "home": "1",
+   "away": "0"
+  }
+ },
+ "details": {
+  "fixture": {
+   "id": "9",
+   "league_id": "football/tsdb.4391",
+   "start": "2026-12-01T18:00:00Z",
+   "state": "finished",
+   "status_detail": "Final",
+   "name": "Away @ Home",
+   "broadcasts": [],
+   "venue": "Field",
+   "home": {
+    "score": "3",
+    "winner": true,
+    "team": {
+     "id": "1",
+     "display_name": "Home",
+     "short_name": "Home",
+     "nickname": "Home",
+     "aliases": [],
+     "abbreviation": "",
+     "location": null,
+     "logo": "https://b.test/1.png",
+     "color": null,
+     "alternate_color": null
+    }
+   },
+   "away": {
+    "score": "1",
+    "winner": false,
+    "team": {
+     "id": "2",
+     "display_name": "Away",
+     "short_name": "Away",
+     "nickname": "Away",
+     "aliases": [],
+     "abbreviation": "",
+     "location": null,
+     "logo": null,
+     "color": null,
+     "alternate_color": null
+    }
+   },
+   "league_logo": "https://r2.thesportsdb.com/images/media/league/badge/0z0j131793688031.png"
+  },
+  "line_score": null,
+  "events": [
+   {
+    "kind": "score",
+    "time": "23'",
+    "side": "home",
+    "text": "Scorer - Helper",
+    "home_score": null,
+    "away_score": null
+   },
+   {
+    "kind": "red_card",
+    "time": null,
+    "side": "away",
+    "text": "Fouler - Red Card",
+    "home_score": null,
+    "away_score": null
+   },
+   {
+    "kind": "substitution",
+    "time": null,
+    "side": null,
+    "text": "On / Off",
+    "home_score": null,
+    "away_score": null
+   }
+  ],
+  "stats": [
+   {
+    "label": "Shots",
+    "home": "10",
+    "away": "4"
+   }
+  ],
+  "leaders": [],
+  "info": {
+   "venue": "Field",
+   "location": null,
+   "attendance": null,
+   "officials": [],
+   "series": null,
+   "home_record": null,
+   "away_record": null
+  }
+ }
+}

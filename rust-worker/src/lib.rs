@@ -10,6 +10,7 @@ pub mod media;
 pub mod models;
 pub mod network;
 pub mod playlist;
+pub mod sports;
 pub mod support;
 pub mod xtream;
 

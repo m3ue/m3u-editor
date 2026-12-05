@@ -165,6 +165,8 @@ pub struct Options<'a> {
     pub filter: Option<Clause<'a>>,
     /// A replacement ordering (`reorder()->orderBy(...)`), pushed with ` order by `.
     pub reorder: Option<Clause<'a>>,
+    /// `reorder()` alone: no ordering at all.
+    pub unordered: bool,
 }
 
 /// The statement for `getChannelQuery($playlist, $isVod)`.
@@ -187,6 +189,9 @@ pub async fn query_with(playlist: &Playlist, vod: Vod, options: Options<'_>) -> 
             }
         }
         sql.push(&columns);
+        if let Some(select) = options.select {
+            select(&mut sql);
+        }
         return finish(playlist, vod, options, sql, custom, &tag_type).await;
     }
 
@@ -269,6 +274,9 @@ async fn finish(
     if let Some(reorder) = options.reorder {
         sql.push(" order by ");
         reorder(&mut sql);
+        return Ok(sql);
+    }
+    if options.unordered {
         return Ok(sql);
     }
 

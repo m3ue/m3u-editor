@@ -439,3 +439,33 @@ xt-lib-catalog-version	/player_api.php?username=xtream&password=x%20pass&action=
 xt-lib-catalog	/player_api.php?username=xtream&password=x%20pass&action=m3u_editor_catalog&api_version=1
 xt-lib-catalog-again	/player_api.php?username=xtream&password=x%20pass&action=m3u_editor_catalog&api_version=%201
 xt-lib-catalog-owner	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000009&action=m3u_editor_catalog&api_version=1
+# Sports from the parity ESPN (2026-12-01 is the pinned day); the guide and AED requests
+# come after the fixtures that cache the day's games
+xt-sports-teams	/player_api.php?username=xtream&password=x%20pass&action=get_sports_teams&league=football/nfl
+xt-sports-teams-unknown	/player_api.php?username=xtream&password=x%20pass&action=get_sports_teams&league=football/nope
+xt-sports-teams-cricket	/player_api.php?username=xtream&password=x%20pass&action=get_sports_teams&league=cricket/8048
+xt-sports-fixtures	/player_api.php?username=xtream&password=x%20pass&action=get_sports_fixtures&leagues=football/nfl,soccer/eng.1,%20,nope/x&from=1796083200&to=1796256000
+xt-sports-fixtures-wide	/player_api.php?username=xtream&password=x%20pass&action=get_sports_fixtures&leagues=soccer/eng.1&from=1795996800&to=1799539200
+xt-sports-fixtures-invalid	/player_api.php?username=xtream&password=x%20pass&action=get_sports_fixtures&leagues=&from=-1&to=x
+xt-sports-fixtures-order	/player_api.php?username=xtream&password=x%20pass&action=get_sports_fixtures&leagues=football/nfl&from=10&to=5
+xt-sports-fixtures-missing-from	/player_api.php?username=xtream&password=x%20pass&action=get_sports_fixtures&leagues=football/nfl&to=5
+xt-sports-details	/player_api.php?username=xtream&password=x%20pass&action=get_sports_fixture_details&league=football/nfl&fixture=402
+xt-sports-details-again	/player_api.php?username=xtream&password=x%20pass&action=get_sports_fixture_details&league=football/nfl&fixture=402
+xt-sports-details-missing	/player_api.php?username=xtream&password=x%20pass&action=get_sports_fixture_details&league=football/nfl&fixture=999
+xt-sports-details-unknown	/player_api.php?username=xtream&password=x%20pass&action=get_sports_fixture_details&league=football/nope&fixture=402
+xt-sports-details-invalid	/player_api.php?username=xtream&password=x%20pass&action=get_sports_fixture_details&league=football/nfl&fixture=bad%2Fid
+xt-sports-channels	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=get_sports_channels&leagues=football/nfl,soccer/eng.1&from=1796083200&to=1796169600
+xt-sports-channels-again	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=get_sports_channels&leagues=soccer/eng.1,football/nfl&from=1796083200&to=1796169600
+xt-sports-channels-empty	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=get_sports_channels&leagues=hockey/nhl&from=1796083200&to=1796169600
+xt-sports-channels-wide	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=get_sports_channels&leagues=football/nfl&from=1796083200&to=1796342400
+xt-short-epg-sports-aed	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=get_short_epg&stream_id=990204&limit=5
+xt-sports-follows	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=get_sports_follows
+xt-sports-follow	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=toggle_sports_follow&team_key=football/nfl:7&name=Broncos	@followed
+xt-sports-follow-rename	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=toggle_sports_follow&team_key=football/nfl:7&name=Denver	@followed
+xt-sports-unfollow	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=toggle_sports_follow&team_key=football/nfl:12&followed=0	@followed
+xt-sports-follow-invalid	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=toggle_sports_follow&team_key=bad
+xt-sports-follow-nameless	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=toggle_sports_follow&team_key=football/nfl:13
+xt-sports-follow-unknown-league	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=toggle_sports_follow&team_key=football/nope:1&name=x
+xt-sports-sync	POST /player_api.php	Content-Type: application/json	@body {"username":"Parity","password":"00000000-0000-4000-9000-000000000001","action":"sync_sports_follows","follows":[{"team_key":"soccer/eng.1:359","name":"Arsenal"},{"team_key":"soccer/eng.1:359","name":"Gunners"},{"team_key":"bad","name":"x"},{"team_key":"football/nfl:24","name":""},"junk",{"team_key":"football/nfl:24","name":"Chargers"}]}	@followed
+xt-sports-sync-invalid	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001&action=sync_sports_follows&follows=nope
+xt-sports-guest-follows	/player_api.php?username=xtream&password=x%20pass&action=get_sports_follows	@ulid

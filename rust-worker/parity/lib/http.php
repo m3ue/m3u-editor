@@ -782,4 +782,32 @@ DB::table('episode_failovers')->insert(['user_id' => $userId, 'episode_id' => $f
     'created_at' => $now, 'updated_at' => $now]);
 DB::table('episodes')->where('id', $firstEpisodes[1])->update(['stream_stats' => $probe(720, '', 'h264', 'eng'), 'info' => json_encode(['tvdb_id' => 9001, 'plot' => 'Second'])]);
 
+// Sports from the parity ESPN (api-tester app/espn.py): turned on, a guide naming the day's
+// game on a mapped channel (a pre-game show, the game in a subtitle, an open-ended show),
+// channels naming games in their titles (one through a sports AED profile), and the owner's
+// admin viewer's follows (one of a league no provider offers)
+foreach (['sports_espn_enabled' => 'true', 'sports_espn_api_url' => json_encode("{$provider}/espn")] as $name => $payload) {
+    DB::table('settings')->updateOrInsert(['group' => 'general', 'name' => $name], ['payload' => $payload, 'locked' => false]);
+}
+$sportsEpgUuid = '00000000-0000-4000-9200-000000000003';
+$sportsEpgId = DB::table('epgs')->insertGetId(['name' => 'Parity Sports', 'user_id' => $userId, 'uuid' => $sportsEpgUuid, ...$cachedEpg, 'created_at' => $now, 'updated_at' => $now]);
+$sportsGuide = DB::table('epg_channels')->insertGetId(['name' => 'sports', 'channel_id' => 'sports.1', 'epg_id' => $sportsEpgId, 'user_id' => $userId,
+    'created_at' => $now, 'updated_at' => $now]);
+$kickoff = Carbon\Carbon::parse('2026-12-01T21:00:00Z')->getTimestamp();
+$writeStore($sportsEpgUuid, [
+    ['sports.1', $kickoff - 3600, $kickoff, ['title' => 'Pregame: Broncos at Chiefs']],
+    ['sports.1', $kickoff, $kickoff + 10800, ['title' => 'NFL Football', 'subtitle' => 'Denver Broncos at Kansas City Chiefs']],
+    ['sports.1', $kickoff + 10800, null, ['title' => 'Postgame']],
+]);
+$fixed(990201, 1, 'Sports One', ['epg_channel_id' => $sportsGuide]);
+$fixed(990202, 1, 'NFL: Raiders @ Chargers');
+$fixed(990203, 1, 'Premier League: Arsenal v Chelsea');
+$sportsAed = $profile(['sports_matching' => true, 'sports_league_ids' => json_encode(['football/nfl']), 'output_timezone' => 'America/Denver',
+    'title_regex' => '^ZZZ', 'event_duration_minutes' => 60]);
+$fixed(990204, 1, 'NFL 12/01: Denver Broncos vs Kansas City Chiefs', ['aed_profile_id' => $sportsAed]);
+foreach ([['football/nfl:12', 'football/nfl', '12', 'Chiefs', '2026-11-20 10:00:00'], ['baseball/nope:1', 'baseball/nope', '1', 'Gone', '2026-11-21 10:00:00']] as [$key, $league, $team, $name, $at]) {
+    DB::table('viewer_sports_follows')->insert(['playlist_viewer_id' => $adminViewer, 'team_key' => $key, 'league_id' => $league, 'team_id' => $team,
+        'name' => $name, 'followed_at' => $at, 'created_at' => $now, 'updated_at' => $now]);
+}
+
 echo "http fixtures ready\n";

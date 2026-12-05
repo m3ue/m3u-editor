@@ -33,6 +33,9 @@ pub struct AedProfile {
     pub r#override: bool,
     pub dummy_epg_days: Option<i16>,
     pub sports_matching: bool,
+    pub sports_league_ids: Option<serde_json::Value>,
+    pub sports_event_duration_minutes: Option<i16>,
+    pub sports_title_format: Option<String>,
 }
 
 impl AedProfile {
@@ -65,6 +68,9 @@ impl AedProfile {
                 "override",
                 "dummy_epg_days",
                 "sports_matching",
+                "sports_league_ids",
+                "sports_event_duration_minutes",
+                "sports_title_format",
             ])
             .get()
             .await
@@ -147,11 +153,19 @@ fn first_or_whole(groups: &[String]) -> &str {
 /// The extractor for one guide build, at `now`.
 pub struct Extractor {
     now: Timestamp,
+    /// The sports resolver, for profiles that match sports.
+    sports: Option<crate::sports::aed::SportsAed>,
 }
 
 impl Extractor {
     pub fn new(now: Timestamp) -> Self {
-        Self { now }
+        Self { now, sports: None }
+    }
+
+    /// With the sports resolver this build's sports-matching profiles use.
+    pub fn with_sports(mut self, sports: crate::sports::aed::SportsAed) -> Self {
+        self.sports = Some(sports);
+        self
     }
 
     /// `resolve()`: the game the title names when the profile matches sports, else the
@@ -163,8 +177,15 @@ impl Extractor {
         days: i64,
     ) -> laravel::Result<Option<AedEvent>> {
         if profile.sports_matching
-            && let Some(event) =
-                sports_event(profile, channel_title, self.start_time(profile, channel_title), days).await?
+            && let Some(sports) = self.sports.as_ref().filter(|sports| sports.applies())
+            && let Some(event) = sports
+                .event(
+                    profile,
+                    channel_title,
+                    self.start_time(profile, channel_title).as_ref(),
+                    days,
+                )
+                .await?
         {
             return Ok(Some(event));
         }
@@ -386,21 +407,8 @@ fn fallback(profile: &AedProfile, channel_title: &str) -> Option<AedEvent> {
     })
 }
 
-/// `SportsAedResolver::match()` for a profile that matches sports.
-///
-/// The sports resolver comes with the Sports port; until then sports profiles use their
-/// pattern extraction.
-async fn sports_event(
-    _profile: &AedProfile,
-    _channel_title: &str,
-    _start: Option<ZonedDateTime>,
-    _days: i64,
-) -> laravel::Result<Option<AedEvent>> {
-    Ok(None)
-}
-
 /// `M j, Y` and `g:i A` of an event start.
-fn date_and_time(start: Option<&ZonedDateTime>) -> (String, String) {
+pub(crate) fn date_and_time(start: Option<&ZonedDateTime>) -> (String, String) {
     start.map_or_else(Default::default, |start| {
         (
             start.strftime("%b %-d, %Y").to_string(),
@@ -410,7 +418,7 @@ fn date_and_time(start: Option<&ZonedDateTime>) -> (String, String) {
 }
 
 /// `str_replace()` with arrays: each search in turn, over what the previous ones left.
-fn replace_each(template: &str, pairs: &[(&str, &str)]) -> String {
+pub(crate) fn replace_each(template: &str, pairs: &[(&str, &str)]) -> String {
     pairs.iter().fold(template.to_owned(), |text, (search, replace)| {
         text.replace(search, replace)
     })

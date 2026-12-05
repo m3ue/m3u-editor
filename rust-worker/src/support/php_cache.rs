@@ -80,6 +80,157 @@ fn parse_carbon(serialized: &str) -> Option<Timestamp> {
     local.to_zoned_datetime(timezone).ok().map(|zoned| zoned.timestamp())
 }
 
+/// `Cache::get($key)`: the unserialized value (a number the store kept unserialized reads as
+/// its text, as PHP's does), or `None` when missing or unreadable.
+pub async fn get(name: &str) -> Option<serde_json::Value> {
+    let mut connection = redis::connection(CONNECTION).ok()?;
+    let value: Option<Vec<u8>> = AsyncCommands::get(&mut connection, key(name)).await.ok()?;
+    decode(&value?)
+}
+
+fn decode(bytes: &[u8]) -> Option<serde_json::Value> {
+    let text = String::from_utf8_lossy(bytes);
+    if crate::support::numbers::numeric(&text).is_some() {
+        return Some(serde_json::Value::String(text.into_owned()));
+    }
+    crate::support::php_serialize::unserialize(&text)
+}
+
+/// `Cache::many($keys)`: each key's value, in order, read in one round trip.
+pub async fn many(names: &[String]) -> Vec<Option<serde_json::Value>> {
+    if names.is_empty() {
+        return Vec::new();
+    }
+    let Ok(mut connection) = redis::connection(CONNECTION) else {
+        return vec![None; names.len()];
+    };
+    let keys: Vec<String> = names.iter().map(|name| key(name)).collect();
+    let values: Vec<Option<Vec<u8>>> = redis::client::cmd("MGET")
+        .arg(&keys)
+        .query_async(&mut connection)
+        .await
+        .unwrap_or_else(|_| vec![None; names.len()]);
+    values
+        .into_iter()
+        .map(|value| value.and_then(|bytes| decode(&bytes)))
+        .collect()
+}
+
+/// `Cache::has($key)`.
+pub async fn has(name: &str) -> bool {
+    get(name).await.is_some()
+}
+
+/// `Cache::put($key, $value, $seconds)`: serialized, numbers as their text; a lifetime that
+/// isn't positive forgets the key instead.
+pub async fn put(name: &str, value: &serde_json::Value, seconds: i64) {
+    let Ok(mut connection) = redis::connection(CONNECTION) else {
+        return;
+    };
+    if seconds <= 0 {
+        let _: Result<(), _> = AsyncCommands::del(&mut connection, key(name)).await;
+        return;
+    }
+    let stored = match value {
+        serde_json::Value::Number(number) => number.to_string(),
+        other => crate::support::php_serialize::serialize(other),
+    };
+    let _: Result<(), _> = AsyncCommands::set_ex(&mut connection, key(name), stored, seconds as u64).await;
+}
+
+/// `Cache::add($key, $number, $seconds)` of a number: set only when missing.
+pub async fn add_number(name: &str, value: i64, seconds: i64) {
+    if let Ok(connection) = redis::connection(CONNECTION) {
+        let _: Result<Option<String>, _> = connection
+            .eval("return redis.call('exists',KEYS[1])<1 and redis.call('setex',KEYS[1],ARGV[2],ARGV[1])")
+            .key(key(name))
+            .arg(value)
+            .arg(seconds.max(1))
+            .await;
+    }
+}
+
+/// `Cache::increment($key, $by)`: the new count.
+pub async fn increment(name: &str, by: i64) -> i64 {
+    match redis::connection(CONNECTION) {
+        Ok(mut connection) => AsyncCommands::incr(&mut connection, key(name), by).await.unwrap_or(by),
+        Err(_) => by,
+    }
+}
+
+/// `Cache::deleteMultiple($keys)`.
+pub async fn forget_many(names: &[String]) {
+    if names.is_empty() {
+        return;
+    }
+    let Ok(mut connection) = redis::connection(CONNECTION) else {
+        return;
+    };
+    let keys: Vec<String> = names.iter().map(|name| key(name)).collect();
+    let _: Result<(), _> = AsyncCommands::del(&mut connection, keys).await;
+}
+
+/// `Cache::lock($name, $seconds)`: the editor's cache lock (on its default Redis connection,
+/// under the cache prefix), so the two apps never hold one at once.
+pub struct CacheLock {
+    key: String,
+    owner: String,
+}
+
+impl CacheLock {
+    /// `->block($wait)`: tries every 250ms for up to `wait_seconds`, `None` when it timed out.
+    pub async fn block(name: &str, seconds: u64, wait_seconds: u64) -> Option<Self> {
+        let key = key(name);
+        let owner = laravel::str::random(16);
+        let started = std::time::Instant::now();
+        loop {
+            let acquired: bool = redis::default_connection()
+                .ok()?
+                .eval("return redis.call('set', KEYS[1], ARGV[1], 'EX', ARGV[2], 'NX') and 1 or 0")
+                .key(&key)
+                .arg(&owner)
+                .arg(seconds)
+                .await
+                .unwrap_or(false);
+            if acquired {
+                return Some(Self { key, owner });
+            }
+            if started.elapsed().as_millis() as u64 + 250 >= wait_seconds * 1000 {
+                return None;
+            }
+            laravel::task::sleep(std::time::Duration::from_millis(250)).await;
+        }
+    }
+
+    /// `->get()`: the lock when it's free now, without waiting.
+    pub async fn try_acquire(name: &str, seconds: u64) -> Option<Self> {
+        let key = key(name);
+        let owner = laravel::str::random(16);
+        let acquired: bool = redis::default_connection()
+            .ok()?
+            .eval("return redis.call('set', KEYS[1], ARGV[1], 'EX', ARGV[2], 'NX') and 1 or 0")
+            .key(&key)
+            .arg(&owner)
+            .arg(seconds)
+            .await
+            .unwrap_or(false);
+        acquired.then_some(Self { key, owner })
+    }
+
+    /// `->release()`: only while this process still owns it.
+    pub async fn release(self) {
+        if let Ok(connection) = redis::default_connection() {
+            let _: Result<(), _> = connection
+                .eval(
+                    "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end",
+                )
+                .key(&self.key)
+                .arg(&self.owner)
+                .await;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

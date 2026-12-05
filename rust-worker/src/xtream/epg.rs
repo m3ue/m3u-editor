@@ -526,8 +526,9 @@ async fn aed_programmes(
     playlist: &Playlist,
     window_start: &ZonedDateTime,
     window_end: &ZonedDateTime,
-    clock: &Clock<'_>,
+    listing: &ListingContext<'_>,
 ) -> laravel::Result<Vec<(i64, i64, Vec<Value>)>> {
+    let clock = &listing.clock;
     let mut group_ids: Vec<i64> = channels
         .iter()
         .filter_map(|channel| channel.group_id.filter(|id| *id != 0))
@@ -565,7 +566,12 @@ async fn aed_programmes(
         return Ok(Vec::new());
     }
     let profiles = AedProfile::find_for_user(profile_ids, playlist.user_id).await?;
-    let extractor = Extractor::new(clock.now);
+    let extractor = Extractor::new(clock.now).with_sports(crate::sports::aed::SportsAed::new(
+        &listing.context.settings,
+        clock.now,
+        clock.timezone.clone(),
+        listing.environment.clone(),
+    ));
 
     let mut result = Vec::new();
     for channel in channels {
@@ -656,7 +662,7 @@ pub async fn short_epg(context: &Context) -> laravel::Result<Reply> {
         playlist,
         &today,
         &tomorrow_end,
-        &listing.clock,
+        &listing,
     )
     .await?;
     if let Some((_, profile_id, programmes)) = aed.into_iter().next() {
@@ -932,7 +938,7 @@ pub async fn batch(context: &Context) -> laravel::Result<Reply> {
     let Some(window_end) = end_of_day(&next_day) else {
         return Ok(server_error());
     };
-    let aed = aed_programmes(&channels, playlist, &day_start, &window_end, &listing.clock).await?;
+    let aed = aed_programmes(&channels, playlist, &day_start, &window_end, &listing).await?;
 
     // Channels by EPG, each EPG's cache read once
     struct EpgGroup {

@@ -55,4 +55,4 @@ pub use series::Series;
 pub use source_category::SourceCategory;
 pub use source_group::SourceGroup;
 pub use strm_file_mapping::StrmFileMapping;
-pub use viewer::{PlaylistViewer, ViewerFavorite, ViewerWatchProgress, serialize_date};
+pub use viewer::{PlaylistViewer, ViewerFavorite, ViewerSportsFollow, ViewerWatchProgress, serialize_date};

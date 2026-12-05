@@ -210,6 +210,7 @@ pub async fn handle_as(context: Context) -> laravel::Result<Outcome> {
         "m3u_editor_register_publisher" => library::register_publisher(&context).await?,
         "m3u_editor_catalog" => library::catalog(&context).await?,
         "m3u_editor_sync_result" => library::sync_result(&context).await?,
+        action if sports::ACTIONS.contains(&action) => sports::handle(&context, action).await?,
         "get_live_categories" => categories::channel_categories(&context, false).await?,
         "get_vod_categories" => categories::channel_categories(&context, true).await?,
         "get_series_categories" => categories::series_categories(&context).await?,

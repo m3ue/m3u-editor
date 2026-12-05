@@ -30,6 +30,8 @@ pub enum Rule {
     Regex(&'static str),
     /// A closure rule.
     Check(fn(&Value) -> bool),
+    /// `gt:<field>`.
+    Gt(&'static str),
 }
 
 /// PHP's `trim()` of a string with its default characters.
@@ -94,6 +96,25 @@ fn siblings(input: &Input, attribute: &str) -> (String, Vec<(String, Value)>) {
         _ => Vec::new(),
     };
     (key.to_owned(), siblings)
+}
+
+/// The validator's `isNumeric()`: `is_numeric()`, without vertical tabs or form feeds.
+fn validator_numeric(value: &Value) -> bool {
+    php::is_numeric(value) && value.as_str().is_none_or(|text| !text.contains(['\x0B', '\x0C']))
+}
+
+/// `validateGt()` against another field: numerically when both are numbers, else by size when
+/// both are the same PHP type.
+fn greater_than(value: &Value, other: Option<&Value>, numeric_rule: bool, size: &dyn Fn(&Value) -> f64) -> bool {
+    let Some(other) = other else {
+        return false;
+    };
+    if numeric_rule && validator_numeric(value) && validator_numeric(other) {
+        return php::float(value) > php::float(other);
+    }
+    let same_type = std::mem::discriminant(value) == std::mem::discriminant(other)
+        && (!value.is_number() || value.is_f64() == other.is_f64());
+    same_type && size(value) > size(other)
 }
 
 /// `Validator::make($data, $rules)->errors()->keys()`: the attributes that fail, in rule
@@ -182,6 +203,7 @@ fn passes(input: &Input, attribute: &str, rules: &[Rule]) -> bool {
                     && Pattern::compile(pattern).is_ok_and(|pattern| pattern.is_match(&php::to_string(value)))
             }
             Rule::Check(check) => check(value),
+            Rule::Gt(other) => greater_than(value, input.get(other), numeric, &size),
         };
         if !ok {
             return false;

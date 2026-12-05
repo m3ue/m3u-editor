@@ -119,6 +119,22 @@ impl Pattern {
         )
     }
 
+    /// `preg_match($pattern, $subject, $matches)`'s numbered groups (the whole match first; a
+    /// group that didn't take part is empty), or `None` when it doesn't match.
+    pub fn groups(&self, subject: &str) -> Option<Vec<String>> {
+        let captures = self.0.captures(subject.as_bytes()).ok()??;
+        Some(
+            (0..captures.len())
+                .map(|index| {
+                    captures
+                        .get(index)
+                        .map(|matched| String::from_utf8_lossy(matched.as_bytes()).into_owned())
+                        .unwrap_or_default()
+                })
+                .collect(),
+        )
+    }
+
     /// `preg_replace()` with PHP's replacement syntax (`\1`, `$1`, `${1}`; missing groups are
     /// empty). `None` when matching fails, as `preg_replace()` returns `null`.
     pub fn replace_all(&self, subject: &str, replacement: &str) -> Option<String> {

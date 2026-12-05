@@ -3,6 +3,7 @@
 use App\Filament\Resources\AedProfiles\Pages\CreateAedProfile;
 use App\Filament\Resources\AedProfiles\Pages\ListAedProfiles;
 use App\Jobs\RefreshSportsAedProfile;
+use App\Jobs\RustWorker\SportsAedRefreshNeeded;
 use App\Models\AedProfile;
 use App\Models\Channel;
 use App\Models\Epg;
@@ -16,6 +17,7 @@ use App\Services\Sports\SportsAedRefresher;
 use App\Services\Sports\SportsTeamMatcher;
 use App\Settings\GeneralSettings;
 use Filament\Actions\Testing\TestAction;
+use Illuminate\Contracts\Queue\Job;
 use Illuminate\Http\Client\Request as HttpRequest;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
@@ -445,4 +447,14 @@ it('saves the sports fields from the AED profile form', function () {
         ->sports_league_ids->toBe(['hockey/nhl'])
         ->sports_title_format->toBe('{away} @ {home}')
         ->sports_event_duration_minutes->toBe(180);
+});
+
+it('queues the refresh the Rust app found a sports profile needs', function () {
+    Queue::fake();
+    $queueJob = Mockery::mock(Job::class);
+    $queueJob->shouldReceive('delete')->once();
+
+    (new SportsAedRefreshNeeded)->handle($queueJob, ['profile_id' => 42]);
+
+    Queue::assertPushed(RefreshSportsAedProfile::class, fn (RefreshSportsAedProfile $job): bool => $job->profileId === 42 && ! $job->force);
 });

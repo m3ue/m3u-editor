@@ -72,6 +72,16 @@ pub struct StoredProgramme {
 }
 
 /// An EPG's open programme store.
+/// A programme `readAiring()` yields.
+#[derive(Debug, Clone)]
+pub struct Airing {
+    pub channel_id: String,
+    pub start_ts: i64,
+    pub stop_ts: Option<i64>,
+    pub title: String,
+    pub subtitle: String,
+}
+
 pub struct Store {
     connection: Connection,
 }
@@ -102,6 +112,39 @@ impl Store {
              GROUP BY channel_id ORDER BY first_date, channel_id",
         )?;
         let rows = statement.query_map(params![json_list(dates), json_list(channel_ids)], |row| row.get(0))?;
+        rows.collect()
+    }
+
+    /// `readAiring()`: the programmes on air at some point in `[from, to)` on the dates, with
+    /// their title and subtitle, in the store's own order (the editor's query has none, so this
+    /// one is written the same way).
+    pub fn airing(&self, dates: &[String], from: i64, to: i64) -> rusqlite::Result<Vec<Airing>> {
+        let placeholders = vec!["?"; dates.len()].join(",");
+        let mut statement = self.connection.prepare(&format!(
+            "SELECT channel_id, start_ts, stop_ts, json_extract(data, '$.title') AS title, json_extract(data, '$.subtitle') AS subtitle \
+             FROM programmes WHERE date IN ({placeholders}) AND start_ts < ? AND (stop_ts IS NULL OR stop_ts > ?)"
+        ))?;
+        let mut values: Vec<rusqlite::types::Value> = dates
+            .iter()
+            .map(|date| rusqlite::types::Value::Text(date.clone()))
+            .collect();
+        values.push(rusqlite::types::Value::Integer(to));
+        values.push(rusqlite::types::Value::Integer(from));
+        let text = |value: rusqlite::types::Value| match value {
+            rusqlite::types::Value::Text(text) => text,
+            rusqlite::types::Value::Integer(number) => number.to_string(),
+            rusqlite::types::Value::Real(number) => crate::support::numbers::float_to_string(number),
+            _ => String::new(),
+        };
+        let rows = statement.query_map(rusqlite::params_from_iter(values), |row| {
+            Ok(Airing {
+                channel_id: text(row.get(0)?),
+                start_ts: row.get::<_, Option<i64>>(1)?.unwrap_or(0),
+                stop_ts: row.get(2)?,
+                title: text(row.get(3)?),
+                subtitle: text(row.get(4)?),
+            })
+        })?;
         rows.collect()
     }
 

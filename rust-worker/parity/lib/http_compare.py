@@ -1,7 +1,8 @@
 """Compare the http suite's responses: identical, or the first differing lines of each.
 
 A request marked `@ulid` compares with ULIDs masked (viewers the request made have random
-ones on each server). A request marked `@editor` in the requests file is one the worker hands back to the editor
+ones on each server), and one marked `@followed` with follow times masked (the database's
+clock). A request marked `@editor` in the requests file is one the worker hands back to the editor
 (an X-Accel-Redirect to nginx's internal /@php location, which runs PHP for it): it passes
 when the worker's response does exactly that. Unmarked requests must never be handed back.
 
@@ -15,18 +16,23 @@ import sys
 
 # A ULID (`Str::ulid()`): random on each server, so `@ulid` requests compare without them
 ULID = re.compile(rb"\b[0-9A-HJKMNP-TV-Z]{26}\b")
+# When a follow was made: the database's clock, so `@followed` requests compare without it
+FOLLOWED = re.compile(rb'"followed_at":"[^"]*"')
 
 
 def main() -> int:
     php, rust, requests = sys.argv[1], sys.argv[2], sys.argv[3]
     handed_back = set()
     masked = set()
+    followed = set()
     for line in open(requests, encoding="utf-8"):
         fields = line.rstrip("\n").split("\t")
         if not line.startswith("#") and "@editor" in fields[2:]:
             handed_back.add(f"{fields[0]}.txt")
         if not line.startswith("#") and "@ulid" in fields[2:]:
             masked.add(f"{fields[0]}.txt")
+        if not line.startswith("#") and "@followed" in fields[2:]:
+            followed.add(f"{fields[0]}.txt")
     names = sorted(name for name in os.listdir(php) if name.endswith(".txt"))
     failed = 0
     editor = 0
@@ -43,6 +49,8 @@ def main() -> int:
             continue
         if name in masked:
             left, right = ULID.sub(b"<ulid>", left), ULID.sub(b"<ulid>", right)
+        if name in followed:
+            left, right = FOLLOWED.sub(b'"followed_at":"<now>"', left), FOLLOWED.sub(b'"followed_at":"<now>"', right)
         if left == right:
             continue
         failed += 1

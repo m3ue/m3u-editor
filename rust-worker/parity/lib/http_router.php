@@ -3,9 +3,8 @@
 /**
  * The editor under PHP's built-in server (`php -S ... http_router.php`), for the http suite:
  * the real web code path (not the console's), against a parity database copy only, with the
- * cache and session kept in memory so nothing lands in the app's shared Redis, the `local` disk
- * at PARITY_LOCAL_DISK and the clock at PARITY_NOW. The rate limiter is resolved before the
- * cache moves, so it stays on Redis: the suite starts the server on Redis databases of its own.
+ * session kept in memory, the cache on the suite's own Redis database (as the worker's), the
+ * `local` disk at PARITY_LOCAL_DISK and the clock at PARITY_NOW.
  */
 $prefix = getenv('PARITY_DB_PREFIX') ?: 'm3ue_parity';
 $database = (string) getenv('DB_DATABASE');
@@ -23,7 +22,7 @@ $app->booted(function (): void {
     // Production renders an uncaught exception as `{"message":"Server Error"}`. Queued jobs and
     // broadcasts are dropped so nothing reaches the app's queues.
     config([
-        'cache.default' => 'array', 'session.driver' => 'array', 'app.debug' => false,
+        'cache.default' => 'redis', 'session.driver' => 'array', 'app.debug' => false,
         'queue.connections.parity_null' => ['driver' => 'null'], 'queue.default' => 'parity_null',
         'broadcasting.default' => 'null',
     ]);

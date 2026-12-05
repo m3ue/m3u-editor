@@ -145,3 +145,19 @@ pub fn serialize_date(at: Option<Timestamp>, timezone: &TimeZone) -> Value {
         )
     })
 }
+
+/// The editor's `viewer_sports_follows` table: a team a viewer follows on the TV's Sports screen.
+#[model]
+pub struct ViewerSportsFollow {
+    pub id: i64,
+    pub playlist_viewer_id: i64,
+    pub team_key: String,
+    pub league_id: String,
+    pub team_id: String,
+    pub name: String,
+    /// The database's `CURRENT_TIMESTAMP` when the follow was made.
+    #[default]
+    pub followed_at: Timestamp,
+    pub created_at: Option<Timestamp>,
+    pub updated_at: Option<Timestamp>,
+}
