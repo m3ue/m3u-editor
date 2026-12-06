@@ -5,10 +5,12 @@ use App\Http\Middleware\DispatcharrAuthMiddleware;
 use App\Http\Middleware\DispatcharrDvrAuthMiddleware;
 use App\Http\Middleware\ProxyRateLimitMiddleware;
 use App\Http\Middleware\VerifyM3uProxyCallback;
+use App\Http\Middleware\VerifyPanelSignature;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Route;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -17,6 +19,11 @@ return Application::configure(basePath: dirname(__DIR__))
         commands: __DIR__.'/../routes/console.php',
         channels: __DIR__.'/../routes/channels.php',
         health: '/up',
+        then: function () {
+            Route::middleware(VerifyPanelSignature::class)
+                ->prefix('internal/panel')
+                ->group(base_path('routes/panel.php'));
+        },
     )
     ->withMiddleware(function (Middleware $middleware) {
         $middleware

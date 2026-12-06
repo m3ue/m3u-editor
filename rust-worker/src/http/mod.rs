@@ -18,6 +18,7 @@ mod images;
 pub mod input;
 mod media_proxy;
 mod network;
+mod panel;
 mod playlist;
 mod proxy_callback;
 mod query;
@@ -52,6 +53,7 @@ pub fn routes(router: &mut Router) {
     images::routes(router);
     media_proxy::routes(router);
     network::routes(router);
+    panel::routes(router);
     playlist::routes(router);
     proxy_callback::routes(router);
     sanctum_api::routes(router);

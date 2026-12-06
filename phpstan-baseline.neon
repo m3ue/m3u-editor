@@ -8827,12 +8827,6 @@ parameters:
 			path: app/Models/PlaylistAlias.php
 
 		-
-			message: '#^Property App\\Models\\PlaylistAlias\:\:\$short_urls \(string\|null\) does not accept array\<int, array\<string, int\|string\>\>\.$#'
-			identifier: assign.propertyType
-			count: 1
-			path: app/Models/PlaylistAlias.php
-
-		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$authenticatable\.$#'
 			identifier: property.notFound
 			count: 2

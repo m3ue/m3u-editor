@@ -101,6 +101,8 @@ return [
     */
     'rust_worker' => [
         'queue' => env('RUST_WORKER_QUEUE', 'rust'),
+        // The worker's HTTP server (`serve`), which answers the panel API (App\Services\RustPanel)
+        'http_url' => env('RUST_HTTP_URL', 'http://127.0.0.1:'.env('RUST_HTTP_PORT', 36402)),
     ],
 
     /*

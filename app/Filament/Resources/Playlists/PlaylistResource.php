@@ -51,6 +51,8 @@ use App\Models\PlaylistProfile;
 use App\Models\SourceCategory;
 use App\Models\SourceGroup;
 use App\Models\StreamProfile;
+use App\Panel\Playlists\ResetPlaylistProcessing;
+use App\Panel\Playlists\ResetPlaylists;
 use App\Rules\CheckIfUrlOrLocalPath;
 use App\Rules\Cron;
 use App\Rules\UrlIsAllowed;
@@ -61,6 +63,7 @@ use App\Services\DateFormatService;
 use App\Services\EpgCacheService;
 use App\Services\M3uProxyService;
 use App\Services\ProfileService;
+use App\Services\RustPanel;
 use App\Services\SyncPipelineService;
 use App\Services\TmdbService;
 use App\Services\XtreamService;
@@ -478,25 +481,8 @@ class PlaylistResource extends Resource implements CopilotResource
                         ->label(__('Reset status'))
                         ->icon('heroicon-o-arrow-uturn-left')
                         ->color('warning')
-                        ->action(function ($records) {
-                            foreach ($records as $record) {
-                                // Stop the sync still in flight, so a new one doesn't run beside it
-                                app(SyncPipelineService::class)->cancelActiveRuns($record);
-                                $record->update([
-                                    'status' => Status::Pending,
-                                    'processing' => [
-                                        'live_processing' => false,
-                                        'vod_processing' => false,
-                                        'series_processing' => false,
-                                    ],
-                                    'progress' => 0,
-                                    'series_progress' => 0,
-                                    'vod_progress' => 0,
-                                    'channels' => 0,
-                                    'synced' => null,
-                                    'errors' => null,
-                                ]);
-                            }
+                        ->action(function (Collection $records) {
+                            app(RustPanel::class)->run(ResetPlaylists::class, ['ids' => $records->modelKeys()]);
                         })->after(function () {
                             Notification::make()
                                 ->success()
@@ -666,17 +652,7 @@ class PlaylistResource extends Resource implements CopilotResource
                     ->modalDescription(__('This will clear any stuck processing locks and allow new syncs to run. Use this if syncs appear stuck.'))
                     ->modalSubmitActionLabel(__('Reset'))
                     ->action(function ($record) {
-                        // Stop the sync still in flight, so a new one doesn't run beside it
-                        app(SyncPipelineService::class)->cancelActiveRuns($record);
-
-                        // Clear processing flag
-                        $record->update([
-                            'processing' => [
-                                'live_processing' => false,
-                                'vod_processing' => false,
-                                'series_processing' => false,
-                            ],
-                        ]);
+                        app(RustPanel::class)->run(ResetPlaylistProcessing::class, ['ids' => [$record->id]]);
 
                         Notification::make()
                             ->success()
@@ -726,22 +702,7 @@ class PlaylistResource extends Resource implements CopilotResource
                     ->icon('heroicon-o-arrow-uturn-left')
                     ->color('warning')
                     ->action(function ($record) {
-                        // Stop the sync still in flight, so a new one doesn't run beside it
-                        app(SyncPipelineService::class)->cancelActiveRuns($record);
-                        $record->update([
-                            'status' => Status::Pending,
-                            'processing' => [
-                                'live_processing' => false,
-                                'vod_processing' => false,
-                                'series_processing' => false,
-                            ],
-                            'progress' => 0,
-                            'series_progress' => 0,
-                            'vod_progress' => 0,
-                            'channels' => 0,
-                            'synced' => null,
-                            'errors' => null,
-                        ]);
+                        app(RustPanel::class)->run(ResetPlaylists::class, ['ids' => [$record->id]]);
                     })->after(function () {
                         Notification::make()
                             ->success()
@@ -4485,17 +4446,7 @@ class PlaylistResource extends Resource implements CopilotResource
                     ->modalDescription(__('This will clear any stuck processing locks and allow new syncs to run. Use this if syncs appear stuck.'))
                     ->modalSubmitActionLabel(__('Reset'))
                     ->action(function (Playlist $record) {
-                        // Stop the sync still in flight, so a new one doesn't run beside it
-                        app(SyncPipelineService::class)->cancelActiveRuns($record);
-
-                        // Clear processing flag
-                        $record->update([
-                            'processing' => [
-                                'live_processing' => false,
-                                'vod_processing' => false,
-                                'series_processing' => false,
-                            ],
-                        ]);
+                        app(RustPanel::class)->run(ResetPlaylistProcessing::class, ['ids' => [$record->id]]);
 
                         Notification::make()
                             ->success()
@@ -4774,22 +4725,7 @@ class PlaylistResource extends Resource implements CopilotResource
                     ->icon('heroicon-o-arrow-uturn-left')
                     ->color('warning')
                     ->action(function ($record) {
-                        // Stop the sync still in flight, so a new one doesn't run beside it
-                        app(SyncPipelineService::class)->cancelActiveRuns($record);
-                        $record->update([
-                            'status' => Status::Pending,
-                            'processing' => [
-                                'live_processing' => false,
-                                'vod_processing' => false,
-                                'series_processing' => false,
-                            ],
-                            'progress' => 0,
-                            'series_progress' => 0,
-                            'vod_progress' => 0,
-                            'channels' => 0,
-                            'synced' => null,
-                            'errors' => null,
-                        ]);
+                        app(RustPanel::class)->run(ResetPlaylists::class, ['ids' => [$record->id]]);
                     })->after(function () {
                         Notification::make()
                             ->success()

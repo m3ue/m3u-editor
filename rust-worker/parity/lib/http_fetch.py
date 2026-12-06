@@ -11,7 +11,10 @@ provider, `PARITY_PROVIDER_PORT`, instead: its stand-in m3u-proxy's call log). A
 `SQL <query>` reads the server's database instead; `@sign` signs the path as Laravel's
 relative signed URLs are (with `PARITY_APP_KEY`); `@jwt <claims>` mints an HS256 token of
 those claims with the app key (as the Dispatcharr API's are), put wherever the path, headers
-or body say `{JWT}`. Lines starting with # are comments.
+or body say `{JWT}`. `{id:<table>:<uuid>}` anywhere in the path or fields is that row's id on
+the server's database. `@panel <user>` signs the request as the editor's panel API client does
+(the editor's RustPanel), as that user id (or `email:<address>`'s). Lines starting with # are
+comments.
 Gzipped bodies are written unzipped (the two apps' compressors differ byte for byte).
 """
 
@@ -22,6 +25,7 @@ import hashlib
 import hmac
 import http.client
 import os
+import re
 import subprocess
 import sys
 import time
@@ -69,6 +73,29 @@ def jwt(claims: str) -> str:
     return signing_input + "." + encode(hmac.new(secret, signing_input.encode(), hashlib.sha256).digest())
 
 
+def row_ids(text: str) -> str:
+    """`{id:<table>:<uuid>}` placeholders as those rows' ids."""
+    return re.sub(
+        r"\{id:([a-z_]+):([0-9a-f-]+)\}",
+        lambda match: psql(f"select id from {match[1]} where uuid = '{match[2]}'").stdout.decode().strip() or "0",
+        text,
+    )
+
+
+def panel_headers(user: str, method: str, path: str, body: bytes) -> dict:
+    """RustPanel's signature headers for the request, as `user`."""
+    if user.startswith("email:"):
+        user = psql(f"select id from users where email = '{user[len('email:'):]}'").stdout.decode().strip() or "0"
+    timestamp = str(int(time.time()))
+    message = "\n".join([timestamp, user, method, path.partition("?")[0]]).encode() + b"\n" + body
+    key = os.environ.get("PARITY_APP_KEY", "").encode()
+    return {
+        "X-Panel-User": user,
+        "X-Panel-Timestamp": timestamp,
+        "X-Panel-Signature": hmac.new(key, message, hashlib.sha256).hexdigest(),
+    }
+
+
 def main() -> int:
     port, requests, out = int(sys.argv[1]), sys.argv[2], sys.argv[3]
     os.makedirs(out, exist_ok=True)
@@ -77,6 +104,8 @@ def main() -> int:
         if not line.strip() or line.startswith("#"):
             continue
         name, path, *fields = line.split("\t")
+        if "{id:" in line:
+            path, fields = row_ids(path), [row_ids(field) for field in fields]
         token = next((jwt(field[len("@jwt "):]) for field in fields if field.startswith("@jwt ")), None)
         if token:
             path = path.replace("{JWT}", token)
@@ -116,6 +145,9 @@ def main() -> int:
                 continue
             key, _, value = field.partition(":")
             headers[key.strip()] = value.strip()
+        panel = next((field[len("@panel "):] for field in fields if field.startswith("@panel ")), None)
+        if panel:
+            headers.update(panel_headers(panel, method, path, body or b""))
         connection = http.client.HTTPConnection("127.0.0.1", target, timeout=120)
         connection.request(method, path, body=body, headers=headers)
         response = connection.getresponse()

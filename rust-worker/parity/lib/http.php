@@ -1221,4 +1221,19 @@ DB::table('stream_profiles')->insert(['id' => 997030, 'user_id' => $userId, 'nam
 $tokenEpisode = (array) DB::table('episodes')->where('playlist_id', 1)->whereRaw("info::text <> '[]'")->orderBy('id')->first();
 DB::table('episodes')->insert(['id' => 997031, 'title' => 'Token Proxy Episode', 'enabled' => false] + $tokenEpisode);
 
+// Panel API: two playlists mid-sync, each with a running and a finished sync run
+foreach (['40', '41'] as $n) {
+    $panel = $copy("00000000-0000-4000-9000-0000000000{$n}", [
+        'status' => 'processing', 'progress' => 40, 'vod_progress' => 10, 'series_progress' => 0, 'channels' => 12,
+        'synced' => '2026-11-30 10:00:00', 'errors' => 'Parity error',
+        'processing' => ['live_processing' => true, 'vod_processing' => true, 'series_processing' => false],
+    ], 100000);
+    foreach (['running', 'completed'] as $status) {
+        DB::table('sync_runs')->insert([
+            'playlist_id' => $panel->id, 'user_id' => $userId, 'status' => $status, 'phases' => '[]', 'phase_statuses' => '{}', 'context' => '{}',
+            'started_at' => '2026-12-01 11:00:00', 'created_at' => $now, 'updated_at' => $now,
+        ]);
+    }
+}
+
 echo "http fixtures ready\n";
