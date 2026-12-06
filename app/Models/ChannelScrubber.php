@@ -6,11 +6,16 @@ use App\Enums\Status;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class ChannelScrubber extends Model
 {
     use HasFactory;
+
+    protected $attributes = [
+        'scan_in_use' => false,
+    ];
 
     protected function casts(): array
     {
@@ -20,6 +25,7 @@ class ChannelScrubber extends Model
             'progress' => 'float',
             'include_vod' => 'boolean',
             'scan_all' => 'boolean',
+            'scan_in_use' => 'boolean',
             'recurring' => 'boolean',
             'use_batching' => 'boolean',
             'probe_timeout' => 'integer',
@@ -49,5 +55,10 @@ class ChannelScrubber extends Model
     public function logs(): HasMany
     {
         return $this->hasMany(ChannelScrubberLog::class);
+    }
+
+    public function recoveryChannels(): BelongsToMany
+    {
+        return $this->belongsToMany(Channel::class, 'channel_scrubber_recoveries');
     }
 }

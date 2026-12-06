@@ -11,6 +11,15 @@
 
 return [
 
+    'scrubber' => [
+        'enable_live_hint' => 'Channels found healthy can be made visible again. Disabled backups remain hidden when failover protection is enabled.',
+        'enable_live_help' => 'Re-enable working channels checked by this scan. Keep this off when auto-merge manages which primary is visible.',
+        'reset_recovery' => 'Reset recovery retries',
+        'reset_recovery_help' => 'Stop retrying channels retained from failed checks. Enabled channels and linked failovers will still be checked. Use this after intentionally retiring streams.',
+        'scan_in_use' => 'Scan enabled channels and failovers',
+        'scan_in_use_help' => 'Check enabled channels and native failovers in this playlist, including disabled backups. Failed streams stay in this scrubber’s recovery retry list until enabled again or the list is reset. Unrelated disabled channels are skipped.',
+    ],
+
     'models' => [
         'channel' => 'Channel',
         'media_server' => 'Media Server',

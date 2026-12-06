@@ -17,6 +17,7 @@ use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Pool;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -31,6 +32,9 @@ class ProcessChannelScrubberChunk implements ShouldQueue
     public $tries = 1;
 
     public $deleteWhenMissingModels = true;
+
+    /** A property default also applies to jobs serialized before scoped scans existed. */
+    public bool $trackRecovery = false;
 
     public $timeout = 60 * 60;
 
@@ -50,7 +54,10 @@ class ProcessChannelScrubberChunk implements ShouldQueue
         public bool $disableDead = true,
         public bool $enableLive = false,
         public bool $protectFailoverChannels = true,
-    ) {}
+        bool $trackRecovery = false,
+    ) {
+        $this->trackRecovery = $trackRecovery;
+    }
 
     /**
      * Backfill properties that did not exist when older jobs were serialized into the queue.
@@ -81,7 +88,12 @@ class ProcessChannelScrubberChunk implements ShouldQueue
             return;
         }
 
-        $channels = Channel::whereIn('id', $this->channelIds)->get();
+        $channels = Channel::whereIn('id', $this->channelIds)
+            ->when($this->trackRecovery, fn ($query) => $query
+                ->where('playlist_id', $scrubber->playlist_id)
+                ->where('user_id', $scrubber->user_id)
+                ->when(! $scrubber->include_vod, fn ($q) => $q->where('is_vod', false)))
+            ->get();
 
         // Snapshot enabled state before probing so we know which were disabled going in
         $wasEnabled = $channels->pluck('enabled', 'id')->map(fn ($v) => (bool) $v)->all();
@@ -97,6 +109,13 @@ class ProcessChannelScrubberChunk implements ShouldQueue
         $deadCount = count($deadIds);
         $disabledCount = 0;
         $checkedAt = now();
+
+        if ($this->trackRecovery && $deadIds !== []) {
+            DB::table('channel_scrubber_recoveries')->insertOrIgnore(array_map(
+                fn (int $channelId): array => ['channel_scrubber_id' => $scrubber->id, 'channel_id' => $channelId],
+                $deadIds,
+            ));
+        }
 
         // Process dead channels
         foreach ($deadIds as $channelId) {
@@ -157,6 +176,9 @@ class ProcessChannelScrubberChunk implements ShouldQueue
 
             try {
                 $channel->update($updates);
+                if ($this->trackRecovery && $channel->enabled) {
+                    $scrubber->recoveryChannels()->detach($channel->id);
+                }
             } catch (Exception $e) {
                 Log::warning("Channel scrubber: error updating live channel state #{$channel->id}: {$e->getMessage()}");
             }

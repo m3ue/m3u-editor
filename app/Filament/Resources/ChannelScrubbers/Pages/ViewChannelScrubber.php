@@ -3,6 +3,8 @@
 namespace App\Filament\Resources\ChannelScrubbers\Pages;
 
 use App\Filament\Resources\ChannelScrubbers\ChannelScrubberResource;
+use App\Models\ChannelScrubber;
+use Filament\Actions\Action;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\EditAction;
 use Filament\Infolists;
@@ -24,6 +26,16 @@ class ViewChannelScrubber extends ViewRecord
     {
         return [
             EditAction::make(),
+            Action::make('resetRecoveryChannels')
+                ->label(__('resources.scrubber.reset_recovery'))
+                ->modalDescription(__('resources.scrubber.reset_recovery_help'))
+                ->requiresConfirmation()
+                ->visible(fn (ChannelScrubber $record): bool => $record->scan_in_use)
+                ->disabled(fn (ChannelScrubber $record): bool => $record->processing)
+                ->action(function (ChannelScrubber $record): void {
+                    abort_if($record->fresh()->processing, 409);
+                    $record->recoveryChannels()->detach();
+                }),
             DeleteAction::make(),
         ];
     }
@@ -56,6 +68,10 @@ class ViewChannelScrubber extends ViewRecord
                         ->boolean(),
                     Infolists\Components\IconEntry::make('scan_all')
                         ->label(__('Scans All Channels'))
+                        ->visible(fn (ChannelScrubber $record): bool => ! $record->scan_in_use)
+                        ->boolean(),
+                    Infolists\Components\IconEntry::make('scan_in_use')
+                        ->label(__('resources.scrubber.scan_in_use'))
                         ->boolean(),
                     Infolists\Components\IconEntry::make('recurring')
                         ->label(__('Recurring'))
