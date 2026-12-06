@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 
 use futures_util::StreamExt;
+use laravel::db::{self, col};
 use serde_json::Value;
 
 use super::channels::{self, OutputChannel, Vod};
@@ -351,25 +352,17 @@ pub async fn channel_url(
 
 /// `$channel->failoverChannels()->first()`.
 async fn first_failover(channel_id: i64) -> laravel::Result<Option<OutputChannel>> {
-    let mut sql = channels::Sql::default();
-    sql.push("select \"channels\".*, \"channel_failovers\".\"channel_id\" as \"laravel_through_key\" from \"channels\" inner join \"channel_failovers\" on \"channel_failovers\".\"channel_failover_id\" = \"channels\".\"id\" where \"channel_failovers\".\"channel_id\" = ")
-        .int(channel_id)
-        .push(" order by \"channel_failovers\".\"sort\" asc limit 1");
-    let mut found = channels::rows(sql, |row| {
-        use laravel::db::sqlx::Row;
-        Ok(OutputChannel {
-            id: row.try_get("id")?,
-            user_id: row.try_get("user_id")?,
-            playlist_id: row.try_get("playlist_id")?,
-            custom_playlist_id: row.try_get("custom_playlist_id")?,
-            url: row.try_get("url")?,
-            url_custom: row.try_get("url_custom")?,
-            is_custom: row.try_get::<Option<bool>, _>("is_custom")?.unwrap_or(false),
-            ..OutputChannel::blank()
-        })
-    })
-    .await?;
-    found.next().await.transpose()
+    db::table("channels")
+        .join(
+            "channel_failovers",
+            col("channel_failovers.channel_failover_id").eq(col("channels.id")),
+        )
+        .select(["channels.*"])
+        .add_select([col("channel_failovers.channel_id").alias("laravel_through_key")])
+        .filter(col("channel_failovers.channel_id").eq(channel_id))
+        .order_by(col("channel_failovers.sort").asc())
+        .first::<OutputChannel>()
+        .await
 }
 
 /// `$episode`'s URL for the playlist (`PlaylistUrlService::getEpisodeUrl()`).

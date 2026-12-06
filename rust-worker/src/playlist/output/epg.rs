@@ -11,14 +11,15 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use futures_util::StreamExt;
-use laravel::db::{self, col, sqlx::Row};
+use laravel::db::{self, col};
+use laravel::str::Uuid;
 use laravel::time::civil::DateTime;
 use laravel::time::tz::TimeZone;
 use laravel::time::{Timestamp, ZonedDateTime};
 use serde_json::Value;
 use tokio::sync::mpsc;
 
-use super::channels::{self, OutputChannel, Sql, Vod};
+use super::channels::{self, OutputChannel, Vod};
 use super::m3u::{self, Environment, php_truthy};
 use super::numbering::{Number, Sequence};
 use super::{DummyEpg, Playlist};
@@ -227,26 +228,22 @@ pub async fn prepare(playlist: &Playlist, environment: Environment, disk: &Path)
     let mut epgs = Vec::new();
     if !epg_channels.is_empty() {
         let ids: Vec<i64> = epg_channels.iter().map(|(id, _)| *id).collect();
-        let mut sql = Sql::default();
-        sql.push("select \"id\", \"uuid\"::text as \"uuid\", \"is_cached\", \"processing_phase\", \"status\", \"source_type\" from \"epgs\" where ")
-            .in_ints("\"id\"", &ids);
-        let rows: Vec<(i64, CachedEpg, bool, Option<String>)> = channels::rows(sql, |row| {
-            Ok((
-                row.try_get("id")?,
-                CachedEpg {
-                    uuid: row.try_get("uuid")?,
-                    processing_phase: row.try_get("processing_phase")?,
-                    status: row.try_get("status")?,
-                },
-                row.try_get::<Option<bool>, _>("is_cached")?.unwrap_or(false),
-                row.try_get("source_type")?,
-            ))
-        })
-        .await?
-        .collect::<Vec<_>>()
-        .await
-        .into_iter()
-        .collect::<laravel::Result<_>>()?;
+        // Not the `Epg` model: the import saves that whole, and these columns are the editor's
+        let rows: Vec<(i64, CachedEpg, bool, Option<String>)> = db::table("epgs")
+            .select(["id", "uuid", "is_cached", "processing_phase", "status", "source_type"])
+            .filter(col("id").is_in(ids))
+            .get::<(i64, Uuid, Option<bool>, Option<String>, Option<String>, Option<String>)>()
+            .await?
+            .into_iter()
+            .map(|(id, uuid, is_cached, processing_phase, status, source_type)| {
+                let epg = CachedEpg {
+                    uuid: Some(uuid.to_string()),
+                    processing_phase,
+                    status,
+                };
+                (id, epg, is_cached.unwrap_or(false), source_type)
+            })
+            .collect();
 
         for (id, epg, is_cached, source_type) in rows {
             let Some((_, list)) = epg_channels.iter().find(|(epg_id, _)| *epg_id == id) else {

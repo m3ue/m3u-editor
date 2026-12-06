@@ -4,13 +4,12 @@
 use std::collections::HashMap;
 
 use futures_util::TryStreamExt;
-use laravel::db::sqlx::Row;
+use laravel::db::{self, Condition};
 use laravel::time::civil::DateTime;
 use laravel::time::tz::TimeZone;
 use serde_json::Value;
 
 use crate::models::{Channel, Episode, NetworkProgramme, Series};
-use crate::playlist::output::channels::{self, Sql};
 use crate::playlist::output::epg::local;
 use crate::playlist::output::m3u::php_truthy;
 use crate::support::{json, numbers, xml};
@@ -27,22 +26,23 @@ pub struct GuideNetwork {
     pub enabled: bool,
 }
 
-/// Networks by a statement selecting the guide's columns (`uuid` isn't one).
-pub async fn networks(where_clause: impl FnOnce(&mut Sql)) -> laravel::Result<Vec<GuideNetwork>> {
-    let mut sql = Sql::default();
-    sql.push("select \"id\", \"name\", \"channel_number\", \"logo\", \"enabled\" from \"networks\" where ");
-    where_clause(&mut sql);
-    let rows = channels::rows(sql, |row| {
-        Ok(GuideNetwork {
-            id: row.try_get("id")?,
-            name: row.try_get("name")?,
-            channel_number: row.try_get("channel_number")?,
-            logo: row.try_get("logo")?,
-            enabled: row.try_get::<Option<bool>, _>("enabled")?.unwrap_or(false),
+/// The networks matching the condition, with the guide's columns (`uuid` isn't one).
+pub async fn networks(condition: Condition) -> laravel::Result<Vec<GuideNetwork>> {
+    let rows = db::table("networks")
+        .select(["id", "name", "channel_number", "logo", "enabled"])
+        .filter(condition)
+        .get::<(i64, String, Option<i32>, Option<String>, Option<bool>)>()
+        .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, name, channel_number, logo, enabled)| GuideNetwork {
+            id,
+            name,
+            channel_number,
+            logo,
+            enabled: enabled.unwrap_or(false),
         })
-    })
-    .await?;
-    rows.try_collect().await
+        .collect())
 }
 
 /// What the guide needs from the request.

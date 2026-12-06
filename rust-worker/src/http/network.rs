@@ -6,6 +6,7 @@ use std::io::Write;
 use flate2::Compression;
 use flate2::write::GzEncoder;
 use laravel::http::{HeaderValue, Streamed, header};
+use laravel::db::col;
 use laravel::prelude::*;
 
 use super::response::editor;
@@ -45,19 +46,13 @@ async fn network_guide(value: String, compressed: bool, request: Request) -> lar
             _ => character.is_ascii_hexdigit(),
         });
     let found = if is_uuid {
-        let uuid = value.clone();
-        networks(move |sql| {
-            sql.push("\"uuid\" = ").text(uuid).push("::uuid limit 1");
-        })
-        .await?
+        let uuid = laravel::str::Uuid::try_parse(&value).map_err(|error| laravel::Error::msg(error.to_string()))?;
+        networks(col("uuid").eq(uuid)).await?
     } else if let Some(id) = (!value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
         .then(|| value.parse::<i64>().ok())
         .flatten()
     {
-        networks(move |sql| {
-            sql.push("\"id\" = ").int(id).push(" limit 1");
-        })
-        .await?
+        networks(col("id").eq(id)).await?
     } else {
         return Ok(editor(&request));
     };
@@ -109,12 +104,11 @@ async fn network_guide(value: String, compressed: bool, request: Request) -> lar
 /// isn't switched off with the playlist's XMLTV output.
 pub(super) async fn playlist_guide(playlist: &Playlist, request: &Request) -> laravel::Result<Response> {
     let playlist_id = playlist.id;
-    let found: Vec<GuideNetwork> = networks(move |sql| {
-        sql.push("\"networks\".\"network_playlist_id\" = ")
-            .int(playlist_id)
-            .push(" and \"networks\".\"network_playlist_id\" is not null and \"enabled\" = ")
-            .bool(true);
-    })
+    let found: Vec<GuideNetwork> = networks(
+        col("networks.network_playlist_id").eq(playlist_id)
+            & col("networks.network_playlist_id").is_not_null()
+            & col("enabled").eq(true),
+    )
     .await?;
     if found.is_empty() {
         let mut response = Response::new(
