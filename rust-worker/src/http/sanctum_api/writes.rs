@@ -30,16 +30,16 @@ pub(super) fn readable(request: &Request) -> bool {
 }
 
 /// A validated field: `None` when absent, `Some(None)` for an explicit null.
-type Field<T> = Option<Option<T>>;
+pub(super) type Field<T> = Option<Option<T>>;
 
 /// The editor's for any value the rule might refuse.
-fn refuse<T>() -> Result<T, Refused> {
+pub(super) fn refuse<T>() -> Result<T, Refused> {
     Err(Refused::Editor)
 }
 
 /// `sometimes|nullable|string|max:$max`, for text `TrimStrings` and
 /// `ConvertEmptyStringsToNull` leave alone.
-fn string(input: &Map<String, Value>, key: &str, max: usize) -> Result<Field<String>, Refused> {
+pub(super) fn string(input: &Map<String, Value>, key: &str, max: usize) -> Result<Field<String>, Refused> {
     match input.get(key) {
         None => Ok(None),
         Some(Value::Null) => Ok(Some(None)),
@@ -51,7 +51,7 @@ fn string(input: &Map<String, Value>, key: &str, max: usize) -> Result<Field<Str
 }
 
 /// `sometimes|nullable|integer|min:$min|max:$max`, for a JSON integer.
-fn integer(input: &Map<String, Value>, key: &str, min: i64, max: i64) -> Result<Field<i64>, Refused> {
+pub(super) fn integer(input: &Map<String, Value>, key: &str, min: i64, max: i64) -> Result<Field<i64>, Refused> {
     match input.get(key) {
         None => Ok(None),
         Some(Value::Null) => Ok(Some(None)),
@@ -64,7 +64,7 @@ fn integer(input: &Map<String, Value>, key: &str, min: i64, max: i64) -> Result<
 }
 
 /// `sometimes|boolean`, for a JSON boolean.
-fn boolean(input: &Map<String, Value>, key: &str) -> Result<Option<bool>, Refused> {
+pub(super) fn boolean(input: &Map<String, Value>, key: &str) -> Result<Option<bool>, Refused> {
     match input.get(key) {
         None => Ok(None),
         Some(Value::Bool(value)) => Ok(Some(*value)),
@@ -74,7 +74,7 @@ fn boolean(input: &Map<String, Value>, key: &str) -> Result<Option<bool>, Refuse
 
 /// A `numeric|min:0` JSON number and the text PHP binds for it (`(string)` of the int or
 /// float): only floats whose text PHP's 14-digit precision writes the same way.
-fn numeric(input: &Map<String, Value>, key: &str) -> Result<Field<(Number, String)>, Refused> {
+pub(super) fn numeric(input: &Map<String, Value>, key: &str) -> Result<Field<(Number, String)>, Refused> {
     match input.get(key) {
         None => Ok(None),
         Some(Value::Null) => Ok(Some(None)),
@@ -146,7 +146,7 @@ fn ids(value: Option<&Value>) -> Result<Vec<i64>, Refused> {
 }
 
 /// `Rule::exists($table, 'id')->where('user_id', $user)` for each id (trashed rows count).
-async fn all_exist(table: &str, ids: &[i64], user_id: i64) -> Result<(), Refused> {
+pub(super) async fn all_exist(table: &str, ids: &[i64], user_id: i64) -> Result<(), Refused> {
     let mut sql = Sql::default();
     sql.push(&format!("select distinct \"id\" from \"{table}\" where \"user_id\" = "))
         .int(user_id)
@@ -370,7 +370,7 @@ impl ChannelInput {
 }
 
 /// Maps a handler's refusal to the editor.
-fn answer(call: &Call<'_>, result: Result<Response, Refused>) -> laravel::Result<Response> {
+pub(super) fn answer(call: &Call<'_>, result: Result<Response, Refused>) -> laravel::Result<Response> {
     match result {
         Ok(response) => Ok(response),
         Err(Refused::Editor) => Ok(editor(call.request)),
@@ -378,12 +378,12 @@ fn answer(call: &Call<'_>, result: Result<Response, Refused>) -> laravel::Result
     }
 }
 
-fn unprocessable(message: &str) -> Response {
+pub(super) fn unprocessable(message: &str) -> Response {
     php_json(422, &json!({ "success": false, "message": message }))
 }
 
 /// `freshTimestamp()` as the `updated_at` column stores it.
-fn fresh_timestamp(call: &Call<'_>) -> String {
+pub(super) fn fresh_timestamp(call: &Call<'_>) -> String {
     crate::support::app_time::to_second(crate::support::app_time::wall_clock(call.now, &call.timezone))
         .to_zoned_datetime(laravel::time::tz::TimeZone::UTC)
         .strftime("%Y-%m-%d %H:%M:%S")

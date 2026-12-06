@@ -1169,7 +1169,8 @@ $failover(997001, 997002, 1);
 DB::table('channel_custom_playlist')->insert(['channel_id' => 997002, 'custom_playlist_id' => $dispatcharrCustom, 'channel_number' => 12, 'channel_minor' => 3, 'sort' => 4.25]);
 DB::table('taggables')->insert(['tag_id' => $tagA, 'taggable_type' => Channel::class, 'taggable_id' => 997002]);
 // The token API's writes: disabled channels to edit (they end disabled, out of the other
-// suites' outputs), a merged group a channel can't join, and a group to move channels into
+// suites' outputs), a merged group a channel can't join, a group to move channels into, and
+// groups to change and delete (a VOD one, a provider one, empty and full custom ones)
 DB::table('groups')->insert(array_merge($groupRow, [
     'id' => 997103, 'name' => 'Token Merged', 'name_internal' => 'token internal 997103', 'user_id' => $userId, 'playlist_id' => $source->id,
     'sort_order' => 4, 'type' => 'live', 'enabled' => true, 'custom' => true, 'deleted_at' => null, 'source_group_id' => null, 'is_merged' => true, 'parent_id' => null,
@@ -1178,6 +1179,20 @@ DB::table('groups')->insert(array_merge($groupRow, [
     'id' => 997104, 'name' => 'Token Target', 'name_internal' => 'token internal 997104', 'user_id' => $userId, 'playlist_id' => $source->id,
     'sort_order' => 5, 'type' => 'live', 'enabled' => true, 'custom' => true, 'deleted_at' => null, 'source_group_id' => null, 'is_merged' => false, 'parent_id' => null,
 ]));
+foreach ([
+    [997105, 'Token Vod', 'vod', true],
+    [997106, 'Token Provider', 'live', false],
+    [997107, 'Token Doomed', 'live', true],
+    [997108, 'Token Doomed Full', 'live', true],
+    [997109, 'Token Doomed Forced', 'live', true],
+] as [$groupId, $groupName, $groupType, $groupCustom]) {
+    DB::table('groups')->insert(array_merge($groupRow, [
+        'id' => $groupId, 'name' => $groupName, 'name_internal' => "token internal {$groupId}", 'user_id' => $userId, 'playlist_id' => $source->id,
+        'sort_order' => 6, 'type' => $groupType, 'enabled' => true, 'custom' => $groupCustom, 'deleted_at' => null, 'source_group_id' => null, 'is_merged' => false, 'parent_id' => null,
+    ]));
+}
+$fixed(997008, $source->id, 'Token Doomed One', ['enabled' => false, 'group_id' => 997108, 'group' => 'Token Doomed Full']);
+$fixed(997009, $source->id, 'Token Doomed Two', ['enabled' => false, 'group_id' => 997109, 'group' => 'Token Doomed Forced']);
 $fixed(997006, $source->id, 'Token Write', ['enabled' => false, 'group_id' => 997100, 'group' => 'Token Group', 'sort' => 1.25, 'tvg_shift' => '1', 'channel' => 40, 'channel_minor' => 2]);
 $fixed(997007, $source->id, 'Token Write Two', ['enabled' => false, 'group_id' => 997100, 'group' => 'Token Group']);
 

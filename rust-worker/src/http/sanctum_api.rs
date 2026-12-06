@@ -26,6 +26,7 @@ use crate::support::settings::GeneralSettings;
 use crate::support::{app_time, eloquent, json as php, php_url};
 use crate::xtream::ProxyUrls;
 
+mod group_writes;
 mod writes;
 
 pub(super) fn routes(router: &mut Router) {
@@ -64,7 +65,23 @@ pub(super) fn routes(router: &mut Router) {
         guarded(request, Action::ChannelBulkUpdate)
     });
 
+    router.post("/group", |request: Request| guarded(request, Action::GroupStore));
+    router.patch("/group/{id}", |Params(id): Params<String>, request: Request| {
+        with_id(request, id, Action::GroupUpdate)
+    });
+    router.post(
+        "/group/{id}/move-channels",
+        |Params(id): Params<String>, request: Request| with_id(request, id, Action::GroupMoveChannels),
+    );
+    router.delete("/group/{id}", |Params(id): Params<String>, request: Request| {
+        with_id(request, id, Action::GroupDestroy)
+    });
+
     // The editor's 405 for the POST-only paths
+    router.get("/group", |request: Request| async move { editor(&request) });
+    router.get("/group/{id}/move-channels", |request: Request| async move {
+        editor(&request)
+    });
     router.get("/channel/toggle", |request: Request| async move { editor(&request) });
     router.get(
         "/channel/bulk-update",
@@ -72,8 +89,6 @@ pub(super) fn routes(router: &mut Router) {
     );
 
     // The same paths' writes, not ported yet
-    router.patch("/group/{id}", |request: Request| async move { editor(&request) });
-    router.delete("/group/{id}", |request: Request| async move { editor(&request) });
     router.post("/custom-playlist/{uuid}/channels", |request: Request| async move {
         editor(&request)
     });
@@ -98,14 +113,26 @@ enum Action {
     ChannelUpdate(i64),
     ChannelToggle,
     ChannelBulkUpdate,
+    GroupStore,
+    GroupUpdate(i64),
+    GroupMoveChannels(i64),
+    GroupDestroy(i64),
 }
 
 impl Action {
     /// A write, whose JSON body is its input.
     fn writes(&self) -> bool {
-        matches!(
+        !matches!(
             self,
-            Self::ChannelUpdate(_) | Self::ChannelToggle | Self::ChannelBulkUpdate
+            Self::UserPlaylists
+                | Self::UserEpgs
+                | Self::Channels
+                | Self::Channel(_)
+                | Self::Groups
+                | Self::Group(_)
+                | Self::PlaylistStats(_)
+                | Self::CustomChannels(_)
+                | Self::CustomGroups(_)
         )
     }
 }
@@ -180,6 +207,10 @@ async fn guarded(request: Request, action: Action) -> laravel::Result<Response> 
         Action::ChannelUpdate(id) => writes::channel_update(&call, id).await,
         Action::ChannelToggle => writes::channel_toggle(&call).await,
         Action::ChannelBulkUpdate => writes::channel_bulk_update(&call).await,
+        Action::GroupStore => group_writes::group_store(&call).await,
+        Action::GroupUpdate(id) => group_writes::group_update(&call, id).await,
+        Action::GroupMoveChannels(id) => group_writes::group_move_channels(&call, id).await,
+        Action::GroupDestroy(id) => group_writes::group_destroy(&call, id).await,
     }
 }
 
@@ -1027,8 +1058,22 @@ async fn group_index(call: &Call<'_>) -> laravel::Result<Response> {
 
 /// `GroupController::show()` (`GroupResource`).
 async fn group_show(call: &Call<'_>, id: i64) -> laravel::Result<Response> {
+    let Some(row) = group_row(id).await? else {
+        return Ok(not_found("Group not found"));
+    };
+    if row.try_get::<Option<i64>, _>("user_id")? != Some(call.user_id) {
+        return Ok(forbidden("You do not have permission to access this group"));
+    }
+    Ok(php_json(
+        200,
+        &json!({ "success": true, "data": group_resource(&row).await? }),
+    ))
+}
+
+/// A group that isn't trashed, with `loadGroupMeta()`'s counts.
+async fn group_row(id: i64) -> laravel::Result<Option<PgRow>> {
     let mut sql = Sql::default();
-    sql.push("select \"groups\".\"id\", \"groups\".\"user_id\", \"groups\".\"name\", \"groups\".\"name_internal\", \"groups\".\"sort_order\"::text as \"sort_order\", \"groups\".\"type\", \"groups\".\"enabled\", \"groups\".\"custom\", \"groups\".\"playlist_id\"");
+    sql.push("select \"groups\".\"id\", \"groups\".\"user_id\", \"groups\".\"name\", \"groups\".\"name_internal\", \"groups\".\"sort_order\"::text as \"sort_order\", \"groups\".\"type\", \"groups\".\"enabled\", \"groups\".\"custom\", \"groups\".\"playlist_id\", \"groups\".\"parent_id\", \"groups\".\"is_merged\"");
     push_group_counts(
         &mut sql,
         &[
@@ -1040,13 +1085,11 @@ async fn group_show(call: &Call<'_>, id: i64) -> laravel::Result<Response> {
     sql.push(" from \"groups\" where \"groups\".\"id\" = ")
         .int(id)
         .push(" and \"groups\".\"deleted_at\" is null limit 1");
-    let rows = sql.fetch_all().await?;
-    let Some(row) = rows.first() else {
-        return Ok(not_found("Group not found"));
-    };
-    if row.try_get::<Option<i64>, _>("user_id")? != Some(call.user_id) {
-        return Ok(forbidden("You do not have permission to access this group"));
-    }
+    Ok(sql.fetch_all().await?.into_iter().next())
+}
+
+/// `GroupResource` of a `group_row()`.
+async fn group_resource(row: &PgRow) -> laravel::Result<Map<String, Value>> {
     let playlist = match row.try_get::<Option<i64>, _>("playlist_id")? {
         Some(playlist_id) => group_playlists(vec![playlist_id]).await?.remove(&playlist_id),
         None => None,
@@ -1055,7 +1098,7 @@ async fn group_show(call: &Call<'_>, id: i64) -> laravel::Result<Response> {
         .try_get::<Option<String>, _>("name")?
         .or(row.try_get::<Option<String>, _>("name_internal")?);
     let kind = row.try_get::<Option<String>, _>("type")?;
-    let group = json!({
+    let Value::Object(group) = json!({
         "id": row.try_get::<i64, _>("id")?,
         "name": name,
         "sort_order": text_column(row, "sort_order")?,
@@ -1067,8 +1110,10 @@ async fn group_show(call: &Call<'_>, id: i64) -> laravel::Result<Response> {
         "live_channels": row.try_get::<i64, _>("live_channels_count")?,
         "vod_channels": row.try_get::<i64, _>("vod_channels_count")?,
         "playlist": playlist,
-    });
-    Ok(php_json(200, &json!({ "success": true, "data": group })))
+    }) else {
+        unreachable!("a JSON object")
+    };
+    Ok(group)
 }
 
 /// `PlaylistController::stats()`, for a standard playlist (the other kinds' relations are

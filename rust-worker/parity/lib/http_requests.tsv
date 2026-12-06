@@ -211,8 +211,8 @@ tok-group	/group/997100	Authorization: Bearer parity-dvr-all
 tok-group-other-owner	/group/997102	Authorization: Bearer parity-dvr-other
 tok-group-other	/group/997102	Authorization: Bearer parity-dvr-all
 tok-group-trashed	/group/997101	Authorization: Bearer parity-dvr-all
-tok-group-patch	PATCH /group/999999999	Authorization: Bearer parity-dvr-all	@editor
-tok-group-delete	DELETE /group/999999999	Authorization: Bearer parity-dvr-all	@editor
+tok-group-patch	PATCH /group/999999999	Authorization: Bearer parity-dvr-all
+tok-group-delete	DELETE /group/999999999	Authorization: Bearer parity-dvr-all
 tok-playlist-stats	/playlist/00000000-0000-4000-9000-000000000001/stats	Authorization: Bearer parity-dvr-all
 tok-playlist-stats-proxied	/playlist/00000000-0000-4000-9000-000000000005/stats	Authorization: Bearer parity-dvr-all
 tok-playlist-stats-raw	/playlist/00000000-0000-4000-9000-000000000003/stats	Authorization: Bearer parity-dvr-other
@@ -274,6 +274,49 @@ tok-channel-bulk-unused	POST /channel/bulk-update	Authorization: Bearer parity-d
 tok-channel-bulk-no-updates	POST /channel/bulk-update	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"ids":[997006]}	@editor
 tok-channel-bulk-other	POST /channel/bulk-update	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"ids":[997004],"updates":{"title":"x"}}	@editor
 tok-channel-bulk-reset	POST /channel/bulk-update	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"ids":[997006,997007],"updates":{"enabled":false}}
+# Token API group writes (on fixed groups; a handed-back write must leave the database alone)
+tok-group-store	POST /group	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"name":"Token New","playlist_uuid":"00000000-0000-4000-9000-000000000001","sort_order":2.5,"enabled":false,"type":"vod","name_internal":null}
+tok-group-store-defaults	POST /group	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"name":"Token Default","playlist_uuid":"00000000-0000-4000-9000-000000000001"}
+tok-group-store-sql	SQL select name, name_internal, type, sort_order::text, enabled, custom, new, created_at = updated_at from groups where name in ('Token New', 'Token Default') order by name
+tok-group-store-unknown	POST /group	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"name":"Token Lost","playlist_uuid":"nope"}
+tok-group-store-other	POST /group	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"name":"Token Lost","playlist_uuid":"00000000-0000-4000-9000-000000000003"}
+tok-group-store-nameless	POST /group	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"playlist_uuid":"00000000-0000-4000-9000-000000000001"}	@editor
+tok-group-store-no-playlist	POST /group	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"name":"Token Lost"}	@editor
+tok-group-store-other-id	POST /group	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"name":"Token Lost","playlist_id":999999999}	@editor
+tok-group-store-get	/group	Authorization: Bearer parity-dvr-all	@editor
+tok-group-update	PATCH /group/997104	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"name":"Token Target Renamed","sort_order":6,"enabled":true}
+tok-group-update-sql	SQL select name, sort_order::text, enabled, updated_at > created_at from groups where id = 997104
+tok-group-update-clear-name	PATCH /group/997104	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"name":null}
+tok-group-update-same	PATCH /group/997104	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"enabled":true,"type":"live"}
+tok-group-update-opposite	PATCH /group/997104	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"type":"vod"}
+tok-group-update-merged-type	PATCH /group/997103	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"type":"vod"}
+tok-group-update-merged-back	PATCH /group/997103	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"type":"live","sort_order":4}
+tok-group-update-sql-2	SQL select id, name, type, sort_order::text from groups where id in (997103, 997104) order by id
+tok-group-update-other	PATCH /group/997102	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"enabled":false}
+tok-group-update-trashed	PATCH /group/997101	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"enabled":false}
+tok-group-update-null-sort	PATCH /group/997104	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"sort_order":null}	@editor
+tok-group-update-bad-type	PATCH /group/997104	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"type":"radio"}	@editor
+tok-group-move	POST /group/997104/move-channels	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"target_group_id":997100}
+tok-group-move-sql	SQL select id, "group", group_id from channels where id in (997006, 997007) order by id
+tok-group-move-empty	POST /group/997104/move-channels	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"target_group_id":997100}
+tok-group-move-self	POST /group/997100/move-channels	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"target_group_id":997100}
+tok-group-move-merged	POST /group/997100/move-channels	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"target_group_id":997103}
+tok-group-move-trashed	POST /group/997100/move-channels	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"target_group_id":997101}
+tok-group-move-vod	POST /group/997100/move-channels	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"target_group_id":997105}
+tok-group-move-missing	POST /group/999999999/move-channels	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"target_group_id":997100}
+tok-group-move-other	POST /group/997100/move-channels	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"target_group_id":997102}	@editor
+tok-group-move-get	/group/997100/move-channels	Authorization: Bearer parity-dvr-all	@editor
+tok-group-destroy-provider	DELETE /group/997106	Authorization: Bearer parity-dvr-all
+tok-group-destroy-full	DELETE /group/997108	Authorization: Bearer parity-dvr-all
+tok-group-destroy-self	DELETE /group/997108	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"target_group_id":997108}
+tok-group-destroy-vod	DELETE /group/997108	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"target_group_id":997105}
+tok-group-destroy-move	DELETE /group/997108	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"target_group_id":997104}
+tok-group-destroy-empty	DELETE /group/997107	Authorization: Bearer parity-dvr-all
+tok-group-destroy-forced	DELETE /group/997109	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"force":true}
+tok-group-destroy-sql	SQL select id, "group", group_id from channels where id in (997008, 997009) order by id
+tok-group-destroy-sql-2	SQL select id from groups where id between 997105 and 997109 order by id
+tok-group-destroy-other	DELETE /group/997102	Authorization: Bearer parity-dvr-all
+tok-group-destroy-bad-force	DELETE /group/997104	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"force":"maybe"}	@editor
 tok-proxy-log	/m3u-proxy-api/_log	@provider	@distinct
 
 # Network guides (by uuid or id; not found, disabled and malformed ones are the editor's)
