@@ -70,6 +70,8 @@ class PlaylistAlias extends Model
         'm3u_enabled' => 'boolean',
         'xapi_enabled' => 'boolean',
         'xmltv_enabled' => 'boolean',
+        'short_urls' => 'array',
+        'short_urls_enabled' => 'boolean',
     ];
 
     /**
