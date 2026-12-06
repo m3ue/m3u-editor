@@ -257,13 +257,12 @@ async fn bulk_set_failovers_response(call: &Call<'_>) -> Result<Response, Refuse
             metadata: metadata(item.get("metadata"))?,
         });
     }
-    // `distinct` compares a wildcard's values across the whole list: the primaries, and the
-    // failovers of every mapping together
-    let distinct = |ids: Vec<i64>| -> Result<Vec<i64>, Refused> {
-        distinct_ids(Some(&Value::Array(ids.into_iter().map(Value::from).collect())))
-    };
-    let primaries = distinct(mappings.iter().map(|mapping| mapping.primary).collect())?;
-    let failovers = distinct(mappings.iter().flat_map(|mapping| mapping.failovers.clone()).collect())?;
+    // `distinct` compares the primaries across the whole list; failovers are only distinct
+    // within their own mapping, so mappings can share a failover channel
+    let primaries = distinct_ids(Some(&Value::Array(
+        mappings.iter().map(|mapping| Value::from(mapping.primary)).collect(),
+    )))?;
+    let failovers: Vec<i64> = mappings.iter().flat_map(|mapping| mapping.failovers.clone()).collect();
     all_exist("channels", &primaries, call.user_id).await?;
     all_exist("channels", &failovers, call.user_id).await?;
     let deactivate = boolean(input, "deactivate_failover_channels")?.unwrap_or(false);

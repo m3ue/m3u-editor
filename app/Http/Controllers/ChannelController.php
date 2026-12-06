@@ -11,6 +11,7 @@ use App\Models\Channel;
 use App\Models\ChannelFailover;
 use App\Models\Group;
 use App\Services\M3uProxyService;
+use Closure;
 use Dedoc\Scramble\Attributes\BodyParameter;
 use Dedoc\Scramble\Attributes\Group as ApiGroup;
 use Dedoc\Scramble\Attributes\QueryParameter;
@@ -1168,10 +1169,20 @@ class ChannelController extends Controller
                 'distinct',
                 Rule::exists('channels', 'id')->where('user_id', $user->id),
             ],
-            'mappings.*.failover_channel_ids' => 'required|array|min:1',
+            'mappings.*.failover_channel_ids' => [
+                'required',
+                'array',
+                'min:1',
+                // `distinct` on the wildcard below would compare every mapping's failovers
+                // together, so a channel could not be a failover for two primaries
+                function (string $attribute, mixed $value, Closure $fail): void {
+                    if (is_array($value) && collect($value)->duplicates()->isNotEmpty()) {
+                        $fail('validation.distinct')->translate();
+                    }
+                },
+            ],
             'mappings.*.failover_channel_ids.*' => [
                 'integer',
-                'distinct',
                 Rule::exists('channels', 'id')->where('user_id', $user->id),
             ],
             'mappings.*.metadata' => 'sometimes|nullable|array',

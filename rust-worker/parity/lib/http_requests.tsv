@@ -411,7 +411,9 @@ tok-failovers-bulk	POST /channel/bulk-set-failovers	Authorization: Bearer parity
 tok-failovers-bulk-sql	SQL select channel_id, channel_failover_id, sort, metadata::text from channel_failovers where channel_id in (997006, 997007, 997012) order by channel_id, sort
 tok-failovers-bulk-enabled	SQL select id, enabled from channels where id between 997010 and 997016 order by id
 tok-failovers-bulk-self	POST /channel/bulk-set-failovers	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"mappings":[{"primary_channel_id":997007,"failover_channel_ids":[997011]},{"primary_channel_id":997006,"failover_channel_ids":[997006]}]}
-tok-failovers-bulk-shared	POST /channel/bulk-set-failovers	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"mappings":[{"primary_channel_id":997007,"failover_channel_ids":[997011]},{"primary_channel_id":997006,"failover_channel_ids":[997011]}]}	@editor
+tok-failovers-bulk-shared	POST /channel/bulk-set-failovers	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"mappings":[{"primary_channel_id":997007,"failover_channel_ids":[997011]},{"primary_channel_id":997006,"failover_channel_ids":[997011]}]}
+tok-failovers-bulk-shared-sql	SQL select channel_id, channel_failover_id, sort from channel_failovers where channel_id in (997006, 997007) order by channel_id, sort
+tok-failovers-bulk-repeat	POST /channel/bulk-set-failovers	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"mappings":[{"primary_channel_id":997007,"failover_channel_ids":[997011,997011]},{"primary_channel_id":997006,"failover_channel_ids":[997011]}]}	@editor
 tok-failovers-bulk-empty	POST /channel/bulk-set-failovers	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"mappings":[]}	@editor
 tok-failovers-bulk-get	/channel/bulk-set-failovers	Authorization: Bearer parity-dvr-all	@editor
 # Trigger failover: two streams of 997010 on the stand-in m3u-proxy, one it refuses to switch
