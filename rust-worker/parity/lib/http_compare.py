@@ -7,7 +7,9 @@ marked `@uuid` with uuids masked other than the fixtures' (00000000-...), one ma
 `@expires` with its Expires header masked, and one marked `@image` with that and its body (a
 resized image) masked, one marked `@device` with its device pairing codes masked, and one
 marked `@jwt-out` with the tokens it issued replaced by their claims without `iat` and `exp`
-(the real clock, to the microsecond). A
+(the real clock, to the microsecond), and one marked `@distinct` (a provider's call log)
+with each call kept once, in first-call order (lookups the editors cache for a few real
+seconds may or may not repeat). A
 request marked `@editor` in the requests file is one the worker hands back to the editor
 (an X-Accel-Redirect to nginx's internal /@php location, which runs PHP for it): it passes
 when the worker's response does exactly that. Unmarked requests must never be handed back.
@@ -53,6 +55,22 @@ def jwt_claims(match: re.Match) -> bytes:
 UUID = re.compile(rb"\b(?!00000000-)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b")
 
 
+def distinct_calls(response: bytes) -> bytes:
+    """A call log response with each call kept once, in first-call order."""
+    head, _, body = response.partition(b"\n\n")
+    try:
+        calls = json.loads(body)
+    except ValueError:
+        return response
+    seen, kept = set(), []
+    for call in calls:
+        key = json.dumps(call, sort_keys=True)
+        if key not in seen:
+            seen.add(key)
+            kept.append(call)
+    return head + b"\n\n" + json.dumps(kept).encode()
+
+
 def main() -> int:
     php, rust, requests = sys.argv[1], sys.argv[2], sys.argv[3]
     handed_back = set()
@@ -64,6 +82,7 @@ def main() -> int:
     images = set()
     devices = set()
     tokens_out = set()
+    distinct = set()
     for line in open(requests, encoding="utf-8"):
         fields = line.rstrip("\n").split("\t")
         if not line.startswith("#") and "@editor" in fields[2:]:
@@ -84,6 +103,8 @@ def main() -> int:
             devices.add(f"{fields[0]}.txt")
         if not line.startswith("#") and "@jwt-out" in fields[2:]:
             tokens_out.add(f"{fields[0]}.txt")
+        if not line.startswith("#") and "@distinct" in fields[2:]:
+            distinct.add(f"{fields[0]}.txt")
     names = sorted(name for name in os.listdir(php) if name.endswith(".txt"))
     failed = 0
     editor = 0
@@ -110,6 +131,8 @@ def main() -> int:
             left, right = UUID.sub(b"<uuid>", left), UUID.sub(b"<uuid>", right)
         if name in tokens_out:
             left, right = JWT.sub(jwt_claims, left), JWT.sub(jwt_claims, right)
+        if name in distinct:
+            left, right = distinct_calls(left), distinct_calls(right)
         if name in devices:
             left, right = DEVICE_CODE.sub(b'"device_code":"<code>"', left), DEVICE_CODE.sub(b'"device_code":"<code>"', right)
             left, right = USER_CODE.sub(b"<user-code>", left), USER_CODE.sub(b"<user-code>", right)

@@ -1142,4 +1142,31 @@ DB::table('merged_epg_epg')->insert([
 DB::table('epgs')->insert(['name' => 'Parity Empty Merged', 'user_id' => $userId, 'uuid' => '00000000-0000-4000-9200-000000000011', 'is_merged' => true,
     'created_at' => $now, 'updated_at' => $now]);
 
+// The token API (the `auth:sanctum` routes): fixed groups (the owner's, a trashed one, another
+// user's), and fixed channels (a mapped one with metadata and failovers out of
+// sort order, a custom playlist's movie, an AIO clone, another user's, one in the trashed group)
+$groupRow = (array) DB::table('groups')->where('playlist_id', $source->id)->orderBy('id')->first();
+foreach ([
+    [997100, 'Token Group', $userId, $source->id, 2.5, null],
+    [997101, 'Token Trashed', $userId, $source->id, 3, $now],
+    [997102, 'Token Other Group', $proxyUserId, $source->id, 0, null],
+] as [$groupId, $groupName, $groupOwner, $groupPlaylist, $groupSort, $deletedAt]) {
+    DB::table('groups')->insert(array_merge($groupRow, [
+        'id' => $groupId, 'name' => $groupName, 'name_internal' => "token internal {$groupId}", 'user_id' => $groupOwner, 'playlist_id' => $groupPlaylist,
+        'sort_order' => $groupSort, 'type' => 'live', 'enabled' => true, 'custom' => true, 'deleted_at' => $deletedAt, 'source_group_id' => null, 'is_merged' => false, 'parent_id' => null,
+    ]));
+}
+$fixed(997001, $source->id, 'Token Detail', ['title_custom' => 'Token Detail Custom', 'epg_channel_id' => $epgChannelRows[0]->id, 'group_id' => 997100, 'group' => 'Token Group',
+    'info' => json_encode(['plot' => 'Detail']), 'rating' => '7.5', 'rating_5based' => 4.0, 'year' => '2020', 'logo_type' => 'epg', 'shift' => null, 'sort' => 3.5,
+    'tvg_type' => 'live', 'stream_type' => 'live', 'created_at' => $wall(-30), 'updated_at' => $wall(-2)]);
+$fixed(997002, $source->id, 'Token Movie', ['playlist_id' => null, 'custom_playlist_id' => $dispatcharrCustom, 'is_vod' => true, 'container_extension' => 'mp4',
+    'url' => 'http://127.0.0.1:18780/movie/parity/base/997002', 'group_id' => null, 'info' => null, 'movie_data' => json_encode(['name' => 'Token Movie'])]);
+$fixed(997003, $source->id, 'Token Clone', ['is_aio_failover_clone' => true]);
+$fixed(997004, $source->id, 'Token Other', ['user_id' => $proxyUserId]);
+$fixed(997005, $source->id, 'Token Trashed Group', ['group_id' => 997101, 'title_custom' => '']);
+$failover(997001, 997003, 2);
+$failover(997001, 997002, 1);
+DB::table('channel_custom_playlist')->insert(['channel_id' => 997002, 'custom_playlist_id' => $dispatcharrCustom, 'channel_number' => 12, 'channel_minor' => 3, 'sort' => 4.25]);
+DB::table('taggables')->insert(['tag_id' => $tagA, 'taggable_type' => Channel::class, 'taggable_id' => 997002]);
+
 echo "http fixtures ready\n";

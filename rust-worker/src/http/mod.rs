@@ -23,6 +23,7 @@ mod proxy_callback;
 mod query;
 mod response;
 mod sanctum;
+mod sanctum_api;
 mod signature;
 mod stream;
 mod throttle;
@@ -53,6 +54,7 @@ pub fn routes(router: &mut Router) {
     network::routes(router);
     playlist::routes(router);
     proxy_callback::routes(router);
+    sanctum_api::routes(router);
     xtream::routes(router);
     stream::routes(router);
     tv_api::routes(router);

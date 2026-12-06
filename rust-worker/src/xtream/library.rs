@@ -295,16 +295,33 @@ pub async fn channel_proxy_url(
     now: Timestamp,
     channel: &Map<String, Value>,
 ) -> laravel::Result<Option<String>> {
-    let mut builder = Builder {
-        user_id: 0,
-        timezone: timezone.clone(),
-        now,
-        base_url: base_url(settings),
-        playlists: HashMap::new(),
-        custom_playlists: HashMap::new(),
-        users: HashMap::new(),
-    };
-    builder.channel_proxy_url(channel).await
+    ProxyUrls::new(settings, timezone, now).channel(channel).await
+}
+
+/// `Channel::getProxyUrl()` for many channels, sharing their playlist and owner lookups.
+pub struct ProxyUrls(Builder);
+
+impl ProxyUrls {
+    pub fn new(
+        settings: &crate::support::settings::GeneralSettings,
+        timezone: &laravel::time::tz::TimeZone,
+        now: Timestamp,
+    ) -> Self {
+        Self(Builder {
+            user_id: 0,
+            timezone: timezone.clone(),
+            now,
+            base_url: base_url(settings),
+            playlists: HashMap::new(),
+            custom_playlists: HashMap::new(),
+            users: HashMap::new(),
+        })
+    }
+
+    /// See [`channel_proxy_url`].
+    pub async fn channel(&mut self, channel: &Map<String, Value>) -> laravel::Result<Option<String>> {
+        self.0.channel_proxy_url(channel).await
+    }
 }
 
 /// `PlaylistService::getBaseUrl()`'s base: the URL override, else `APP_URL` with `APP_PORT`

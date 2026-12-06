@@ -155,6 +155,82 @@ epgapi-playlist-network	/api/epg/playlist/00000000-0000-4000-9000-000000000012/d
 epgapi-playlist-bad-date	/api/epg/playlist/00000000-0000-4000-9000-000000000001/data?end_date=nope	@editor
 epgapi-playlist-missing	/api/epg/playlist/00000000-0000-4000-9000-0000000000ff/data
 epgapi-playlist-missing-bad-date	/api/epg/playlist/00000000-0000-4000-9000-0000000000ff/data?end_date=nope
+# The token API (the `auth:sanctum` routes): the owner's token (9001, also in its id form) and
+# another user's (9005). No token, a bad, expired or playlist-owned one, a cookie or an Origin
+# (the editor might sign the caller in or answer CORS), input the validator might refuse, and
+# the writes on the same paths (to missing rows, so nothing changes) are the editor's.
+# The active stream counts the proxied playlists look up are cached for 5 real seconds, so the
+# proxy calls they made compare as distinct calls.
+tok-user-playlists	/user/playlists	Authorization: Bearer parity-dvr-all
+tok-user-playlists-id-form	/user/playlists	Authorization: Bearer 9001|parity-dvr-all
+tok-user-playlists-other	/user/playlists	Authorization: Bearer parity-dvr-other
+tok-user-epgs	/user/epgs	Authorization: Bearer parity-dvr-all
+tok-user-epgs-other	/user/epgs	Authorization: Bearer parity-dvr-other
+tok-no-token	/user/epgs	@editor
+tok-bad-token	/user/epgs	Authorization: Bearer nope	@editor
+tok-expired	/user/epgs	Authorization: Bearer parity-dvr-expired	@editor
+tok-playlist-token	/user/epgs	Authorization: Bearer parity-dvr-playlist	@editor
+tok-bad-id	/user/epgs	Authorization: Bearer x1|parity-dvr-all	@editor
+tok-cookie	/user/epgs	Authorization: Bearer parity-dvr-all	Cookie: parity=1	@editor
+tok-origin	/user/epgs	Authorization: Bearer parity-dvr-all	Origin: https://elsewhere.test	@editor
+tok-channels	/channel/get	Authorization: Bearer parity-dvr-all
+tok-channels-title-desc	/channel/get?limit=3&offset=2&sort=title&order=desc	Authorization: Bearer parity-dvr-all
+tok-channels-name	/channel/get?limit=5&sort=name	Authorization: Bearer parity-dvr-all
+tok-channels-number	/channel/get?limit=5&sort=channel&order=desc	Authorization: Bearer parity-dvr-all
+tok-channels-created	/channel/get?limit=4&offset=10&sort=created_at	Authorization: Bearer parity-dvr-all
+tok-channels-filters	/channel/get?enabled=yes&is_vod=0&group_id=997100&playlist_uuid=00000000-0000-4000-9000-000000000001	Authorization: Bearer parity-dvr-all
+tok-channels-vod	/channel/get?is_vod=true&limit=3	Authorization: Bearer parity-dvr-all
+tok-channels-disabled	/channel/get?enabled=off&limit=3&offset=%2B1	Authorization: Bearer parity-dvr-all
+tok-channels-search	/channel/get?search=Token	Authorization: Bearer parity-dvr-all
+tok-channels-unknown-playlist	/channel/get?playlist_uuid=nope&limit=2	Authorization: Bearer parity-dvr-all
+tok-channels-custom-uuid	/channel/get?playlist_uuid=00000000-0000-4000-9000-000000000028&limit=2	Authorization: Bearer parity-dvr-all
+tok-channels-other	/channel/get	Authorization: Bearer parity-dvr-other
+tok-channels-zero-limit	/channel/get?limit=0	Authorization: Bearer parity-dvr-all	@editor
+tok-channels-big-limit	/channel/get?limit=1001	Authorization: Bearer parity-dvr-all	@editor
+tok-channels-padded-limit	/channel/get?limit=007	Authorization: Bearer parity-dvr-all	@editor
+tok-channels-negative-offset	/channel/get?offset=-1	Authorization: Bearer parity-dvr-all	@editor
+tok-channels-bad-sort	/channel/get?sort=bogus	Authorization: Bearer parity-dvr-all	@editor
+tok-channels-upper-order	/channel/get?order=DESC	Authorization: Bearer parity-dvr-all	@editor
+tok-channels-blank-search	/channel/get?search=	Authorization: Bearer parity-dvr-all	@editor
+tok-channels-array	/channel/get?enabled[]=1	Authorization: Bearer parity-dvr-all	@editor
+tok-channel	/channel/997001	Authorization: Bearer parity-dvr-all
+tok-channel-custom	/channel/997002	Authorization: Bearer parity-dvr-all
+tok-channel-trashed-group	/channel/997005	Authorization: Bearer parity-dvr-all
+tok-channel-clone	/channel/997003	Authorization: Bearer parity-dvr-all
+tok-channel-other	/channel/997004	Authorization: Bearer parity-dvr-all
+tok-channel-missing	/channel/999999999	Authorization: Bearer parity-dvr-all
+tok-channel-not-numeric	/channel/abc	Authorization: Bearer parity-dvr-all	@editor
+tok-channel-patch	PATCH /channel/999999999	Authorization: Bearer parity-dvr-all	@editor
+tok-groups	/group/get	Authorization: Bearer parity-dvr-all
+tok-groups-no-counts	/group/get?with_channels=0	Authorization: Bearer parity-dvr-all
+tok-groups-playlist	/group/get?playlist_uuid=00000000-0000-4000-9000-000000000001	Authorization: Bearer parity-dvr-all
+tok-groups-unknown-playlist	/group/get?playlist_uuid=nope&with_channels=1	Authorization: Bearer parity-dvr-all
+tok-groups-other	/group/get	Authorization: Bearer parity-dvr-other
+tok-groups-bad-flag	/group/get?with_channels=true	Authorization: Bearer parity-dvr-all	@editor
+tok-group	/group/997100	Authorization: Bearer parity-dvr-all
+tok-group-other-owner	/group/997102	Authorization: Bearer parity-dvr-other
+tok-group-other	/group/997102	Authorization: Bearer parity-dvr-all
+tok-group-trashed	/group/997101	Authorization: Bearer parity-dvr-all
+tok-group-patch	PATCH /group/999999999	Authorization: Bearer parity-dvr-all	@editor
+tok-group-delete	DELETE /group/999999999	Authorization: Bearer parity-dvr-all	@editor
+tok-playlist-stats	/playlist/00000000-0000-4000-9000-000000000001/stats	Authorization: Bearer parity-dvr-all
+tok-playlist-stats-proxied	/playlist/00000000-0000-4000-9000-000000000005/stats	Authorization: Bearer parity-dvr-all
+tok-playlist-stats-raw	/playlist/00000000-0000-4000-9000-000000000003/stats	Authorization: Bearer parity-dvr-other
+tok-playlist-stats-missing	/playlist/nope/stats	Authorization: Bearer parity-dvr-all
+tok-playlist-stats-custom	/playlist/00000000-0000-4000-9000-000000000014/stats	Authorization: Bearer parity-dvr-all	@editor
+tok-custom-channels	/custom-playlist/00000000-0000-4000-9000-000000000028/channels	Authorization: Bearer parity-dvr-all
+tok-custom-channels-page	/custom-playlist/00000000-0000-4000-9000-000000000028/channels?per_page=2&page=2	Authorization: Bearer parity-dvr-all
+tok-custom-channels-past	/custom-playlist/00000000-0000-4000-9000-000000000028/channels?per_page=200&page=9	Authorization: Bearer parity-dvr-all
+tok-custom-channels-bad-page	/custom-playlist/00000000-0000-4000-9000-000000000028/channels?per_page=3&page=zero	Authorization: Bearer parity-dvr-all
+tok-custom-channels-other	/custom-playlist/00000000-0000-4000-9000-000000000028/channels	Authorization: Bearer parity-dvr-other
+tok-custom-channels-standard	/custom-playlist/00000000-0000-4000-9000-000000000001/channels	Authorization: Bearer parity-dvr-all
+tok-custom-channels-big	/custom-playlist/00000000-0000-4000-9000-000000000028/channels?per_page=201	Authorization: Bearer parity-dvr-all	@editor
+tok-custom-channels-post	POST /custom-playlist/nope/channels	Authorization: Bearer parity-dvr-all	@editor
+tok-custom-groups	/custom-playlist/00000000-0000-4000-9000-000000000028/groups	Authorization: Bearer parity-dvr-all
+tok-custom-groups-14	/custom-playlist/00000000-0000-4000-9000-000000000014/groups	Authorization: Bearer parity-dvr-all
+tok-custom-groups-missing	/custom-playlist/nope/groups	Authorization: Bearer parity-dvr-all
+tok-proxy-log	/m3u-proxy-api/_log	@provider	@distinct
+
 # Network guides (by uuid or id; not found, disabled and malformed ones are the editor's)
 network-epg	/network/00000000-0000-4000-9100-000000000000/epg.xml
 network-epg-gz	/network/00000000-0000-4000-9100-000000000001/epg.xml.gz
