@@ -8,155 +8,13 @@
 
 use futures_util::StreamExt;
 use futures_util::stream::BoxStream;
-use laravel::db::sqlx::{self, Postgres, Row, postgres::PgRow};
-use laravel::db::{self, AnyRow, Builder, Condition, IntoCondition, Raw, Selection, col};
+use laravel::db::{self, AnyRow, Builder, Condition, Raw, Selection, col};
 use serde_json::Value;
 
 use super::{Kind, Playlist};
-use crate::playlist::import::sql;
 
 pub const CHANNEL_MORPH: &str = "App\\Models\\Channel";
 pub const SERIES_MORPH: &str = "App\\Models\\Series";
-
-/// A value bound to a statement, typed as PHP's PDO binds it.
-#[derive(Debug, Clone)]
-pub enum Bind {
-    Bool(bool),
-    Int(i64),
-    Text(String),
-    Null,
-}
-
-/// A statement under construction: its text and its `$n` binds.
-#[derive(Debug, Default, Clone)]
-pub struct Sql {
-    pub text: String,
-    pub binds: Vec<Bind>,
-}
-
-impl Sql {
-    pub fn push(&mut self, text: &str) -> &mut Self {
-        self.text.push_str(text);
-        self
-    }
-
-    pub fn bind(&mut self, value: Bind) -> &mut Self {
-        self.binds.push(value);
-        self.text.push_str(&format!("${}", self.binds.len()));
-        self
-    }
-
-    pub fn bool(&mut self, value: bool) -> &mut Self {
-        self.bind(Bind::Bool(value))
-    }
-
-    pub fn int(&mut self, value: i64) -> &mut Self {
-        self.bind(Bind::Int(value))
-    }
-
-    pub fn text(&mut self, value: impl Into<String>) -> &mut Self {
-        self.bind(Bind::Text(value.into()))
-    }
-
-    /// `where $column = $value`, or `is null` for a null value (as Laravel compiles it).
-    pub fn equals_text(&mut self, column: &str, value: Option<&str>) -> &mut Self {
-        match value {
-            Some(value) => self.push(&format!("{column} = ")).text(value),
-            None => self.push(&format!("{column} is null")),
-        }
-    }
-
-    /// `whereIn($column, $values)`: `0 = 1` for an empty list, as Laravel compiles it.
-    pub fn in_texts(&mut self, column: &str, values: &[String]) -> &mut Self {
-        if values.is_empty() {
-            return self.push("0 = 1");
-        }
-        self.push(&format!("{column} in ("));
-        for (index, value) in values.iter().enumerate() {
-            if index > 0 {
-                self.push(", ");
-            }
-            self.text(value.clone());
-        }
-        self.push(")")
-    }
-
-    /// `whereIn()` over integers.
-    pub fn in_ints(&mut self, column: &str, values: &[i64]) -> &mut Self {
-        if values.is_empty() {
-            return self.push("0 = 1");
-        }
-        self.push(&format!("{column} in ("));
-        for (index, value) in values.iter().enumerate() {
-            if index > 0 {
-                self.push(", ");
-            }
-            self.int(*value);
-        }
-        self.push(")")
-    }
-
-    /// A query builder condition, compiled by the framework and appended in parentheses with
-    /// its binds renumbered after this statement's. It bridges the statements not yet on the
-    /// query builder to the conditions that are.
-    pub fn condition(&mut self, condition: impl IntoCondition) -> laravel::Result<&mut Self> {
-        const PREFIX: &str = "select * from \"channels\" where ";
-        let compiled = db::table("channels").filter(condition).to_sql()?;
-        let Some(text) = compiled.text().strip_prefix(PREFIX) else {
-            return Ok(self.push("1 = 1"));
-        };
-        let offset = self.binds.len();
-        let mut renumbered = String::with_capacity(text.len());
-        let mut rest = text;
-        while let Some(at) = rest.find('$') {
-            renumbered.push_str(&rest[..at]);
-            let digits = rest[at + 1..].chars().take_while(char::is_ascii_digit).count();
-            let number: usize = rest[at + 1..at + 1 + digits].parse().unwrap_or(0);
-            renumbered.push_str(&format!("${}", number + offset));
-            rest = &rest[at + 1 + digits..];
-        }
-        renumbered.push_str(rest);
-        self.text.push('(');
-        self.text.push_str(&renumbered);
-        self.text.push(')');
-        for value in compiled.bindings() {
-            self.binds.push(match value {
-                db::Value::Boolean(Some(value)) => Bind::Bool(*value),
-                db::Value::SmallInteger(Some(value)) => Bind::Int(i64::from(*value)),
-                db::Value::Integer(Some(value)) => Bind::Int(i64::from(*value)),
-                db::Value::BigInteger(Some(value)) => Bind::Int(*value),
-                db::Value::Text(Some(value)) => Bind::Text(value.to_string()),
-                db::Value::Boolean(None)
-                | db::Value::SmallInteger(None)
-                | db::Value::Integer(None)
-                | db::Value::BigInteger(None)
-                | db::Value::Text(None) => Bind::Null,
-                other => return Err(laravel::Error::msg(format!("unsupported bind {other:?}"))),
-            });
-        }
-        Ok(self)
-    }
-
-    /// The statement, owning its text and binds.
-    /// Runs the statement and returns its rows.
-    pub async fn fetch_all(self) -> laravel::Result<Vec<PgRow>> {
-        let pool = sql::pool().await?;
-        Ok(self.into_query().fetch_all(&pool).await?)
-    }
-
-    pub fn into_query(self) -> sqlx::query::Query<'static, Postgres, sqlx::postgres::PgArguments> {
-        let mut query = sqlx::query(sqlx::AssertSqlSafe(self.text));
-        for bind in self.binds {
-            query = match bind {
-                Bind::Bool(value) => query.bind(value),
-                Bind::Int(value) => query.bind(value),
-                Bind::Text(value) => query.bind(value),
-                Bind::Null => query.bind(None::<String>),
-            };
-        }
-        query
-    }
-}
 
 /// The tag type a custom context's group tags carry: the custom playlist's uuid.
 pub fn tag_type(playlist: &Playlist) -> String {
@@ -186,9 +44,6 @@ pub enum Vod {
     None,
     PerPlaylist,
 }
-
-/// A clause a caller adds to a statement not yet on the query builder.
-pub type Clause<'a> = &'a (dyn Fn(&mut Sql) + Sync);
 
 /// `getChannelQuery($playlist, $isVod)`'s joins and conditions, without its columns or
 /// ordering: the playlist's enabled channels of the asked types, for a caller selecting its
@@ -324,22 +179,6 @@ fn custom_minor_order() -> Raw {
     )
 }
 
-/// The relation's joins, for a statement not yet on the query builder.
-fn relation_join(playlist: &Playlist, sql: &mut Sql) {
-    match relation(playlist) {
-        Relation::CustomPivot { .. } => {
-            sql.push(" inner join \"channel_custom_playlist\" on \"channels\".\"id\" = \"channel_custom_playlist\".\"channel_id\"");
-        }
-        Relation::Merged(_) => {
-            sql.push(" inner join \"merged_playlist_playlist\" on \"merged_playlist_playlist\".\"playlist_id\" = \"channels\".\"playlist_id\"");
-        }
-        Relation::ThroughPlaylist(_) => {
-            sql.push(" inner join \"playlists\" on \"playlists\".\"id\" = \"channels\".\"playlist_id\"");
-        }
-        Relation::Own(_) => {}
-    }
-}
-
 /// The relation's joins.
 fn join_relation<M>(playlist: &Playlist, query: Builder<M>) -> Builder<M> {
     match relation(playlist) {
@@ -385,34 +224,6 @@ pub async fn related(playlist: &Playlist) -> laravel::Result<Builder> {
     Ok(join_relation(playlist, db::table("channels"))
         .filter(relation_condition(playlist).await?)
         .filter(col("channels.is_aio_failover_clone").eq(false)))
-}
-
-/// `$playlist->channels()` as a plain relation query (the clone scope last), with the
-/// caller's conditions and no ordering, for lookups whose row order is the table's.
-pub async fn relation_query(playlist: &Playlist, filter: Clause<'_>) -> laravel::Result<Sql> {
-    let mut sql = Sql::default();
-    relation_select(playlist, "\"channels\".*", "", &mut sql, filter).await?;
-    Ok(sql)
-}
-
-/// `$playlist->channels()->getQuery()` selecting `columns`, with the caller's joins after the
-/// relation's and its conditions before the clone scope, pushed onto `sql` (as a subquery of
-/// a larger statement, or the whole of one).
-pub async fn relation_select(
-    playlist: &Playlist,
-    columns: &str,
-    joins: &str,
-    sql: &mut Sql,
-    filter: Clause<'_>,
-) -> laravel::Result<()> {
-    sql.push("select ").push(columns).push(" from \"channels\"");
-    relation_join(playlist, sql);
-    sql.push(joins);
-    sql.push(" where ");
-    sql.condition(relation_condition(playlist).await?)?;
-    filter(sql);
-    sql.push(" and \"channels\".\"is_aio_failover_clone\" = ").bool(false);
-    Ok(())
 }
 
 /// The relation a playlist's channels come through.
@@ -644,14 +455,6 @@ fn optional_column<T: db::Decode>(row: &AnyRow, selected: bool, column: &str) ->
     }
 }
 
-/// A `timestamp without time zone` column, as the wall-clock reading models give
-/// (`Timestamp` read as UTC).
-pub fn wall_clock(row: &PgRow, column: &str) -> Result<Option<laravel::time::Timestamp>, sqlx::Error> {
-    let value: Option<sqlx::types::time::PrimitiveDateTime> = row.try_get(column)?;
-    Ok(value
-        .and_then(|value| laravel::time::Timestamp::from_nanosecond(value.assume_utc().unix_timestamp_nanos()).ok()))
-}
-
 /// The playlist's channels in output order, read as the editor's `cursor()` reads them: a
 /// task streams the rows, a page ahead of the response.
 pub async fn stream(
@@ -678,28 +481,4 @@ pub fn prefetch<T: Send + 'static>(
         receiver.recv().await.map(|item| (item, receiver))
     })
     .boxed()
-}
-
-/// A statement not yet on the query builder: its rows, decoded, streamed from a task that
-/// runs it.
-pub async fn rows<T: Send + 'static>(
-    statement: Sql,
-    decode: impl Fn(&PgRow) -> Result<T, sqlx::Error> + Send + 'static,
-) -> laravel::Result<BoxStream<'static, laravel::Result<T>>> {
-    let pool = sql::pool().await?;
-    let (sender, receiver) = tokio::sync::mpsc::channel::<laravel::Result<T>>(256);
-    laravel::task::spawn(async move {
-        let mut rows = statement.into_query().fetch(&pool);
-        while let Some(row) = rows.next().await {
-            let item = row.and_then(|row| decode(&row)).map_err(laravel::Error::from);
-            let failed = item.is_err();
-            if sender.send(item).await.is_err() || failed {
-                break;
-            }
-        }
-    });
-    Ok(futures_util::stream::unfold(receiver, |mut receiver| async move {
-        receiver.recv().await.map(|item| (item, receiver))
-    })
-    .boxed())
 }

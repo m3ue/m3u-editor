@@ -8,7 +8,7 @@ use laravel::db::{self, Builder, Condition, col};
 use laravel::time::Timestamp;
 use serde_json::{Map, Value};
 
-use super::channels::{CHANNEL_MORPH, SERIES_MORPH, Sql};
+use super::channels::{CHANNEL_MORPH, SERIES_MORPH};
 use super::filled;
 use crate::models::{Bouquet, OutputPlaylistAlias, Tag};
 use crate::support::json;
@@ -237,22 +237,6 @@ impl Alias {
         Ok(Some(self.content_condition(ContentType::Series).await?))
     }
 
-    /// `applyChannelFilters()` pushed onto a statement not yet on the query builder.
-    pub async fn channel_filters(&self, sql: &mut Sql) -> laravel::Result<()> {
-        if let Some(condition) = self.channel_condition().await? {
-            sql.push(" and ").condition(condition)?;
-        }
-        Ok(())
-    }
-
-    /// `series_condition()` pushed onto a statement not yet on the query builder.
-    pub async fn series_filters(&self, sql: &mut Sql) -> laravel::Result<()> {
-        if let Some(condition) = self.series_condition().await? {
-            sql.push(" and ").condition(condition)?;
-        }
-        Ok(())
-    }
-
     /// `getAllowed{Live,Vod}GroupNames()` / `getAllowedCategoryNames()`: the allow-list's
     /// names (an empty list when the type has no allow-list).
     pub fn allowed_names(&self, content: ContentType) -> Vec<String> {
@@ -297,21 +281,6 @@ impl Alias {
             }
             condition
         })))
-    }
-
-    /// `merged_groups_condition()` pushed onto a statement not yet on the query builder.
-    pub fn merged_groups_filter(&self, sql: &mut Sql) -> laravel::Result<()> {
-        if let Some(condition) = self.merged_groups_condition() {
-            sql.push(" and ").condition(condition)?;
-        }
-        Ok(())
-    }
-
-    /// `applyContentFilter()` pushed onto a statement not yet on the query builder (the
-    /// caller wraps it).
-    pub async fn content_filter_clause(&self, sql: &mut Sql, content: ContentType) -> laravel::Result<()> {
-        sql.condition(self.content_condition(content).await?)?;
-        Ok(())
     }
 
     /// `applyContentFilter()`: the allow-list, minus what a block bouquet hides.
