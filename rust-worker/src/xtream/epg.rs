@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use laravel::db::{self, col, sqlx::Row, sqlx::postgres::PgRow};
+use laravel::db::{self, AnyRow, col};
 use laravel::time::civil::{self, Date, DateTime};
 use laravel::time::tz::{Offset, TimeZone};
 use laravel::time::{Span, Timestamp, ZonedDateTime};
@@ -15,9 +15,9 @@ use crate::dvr::programmes::normalize::{EpisodeNum, season_episode};
 use crate::epg::aed::{AedProfile, Extractor};
 use crate::epg::artwork;
 use crate::epg::store::{ByChannel, ProgrammeCache};
-use crate::models::NetworkProgramme;
+use crate::models::{Epg, NetworkProgramme};
 use crate::playlist::output::Playlist;
-use crate::playlist::output::channels::{self, Sql};
+use crate::playlist::output::channels;
 use crate::playlist::output::m3u::Environment;
 use crate::proxy::client as proxy;
 use crate::support::{hash, json as php, numbers, php_url, storage, strings};
@@ -39,14 +39,16 @@ struct GuideChannel {
     catchup_channel_id: Option<i64>,
     is_vod: bool,
     user_id: Option<i64>,
+    /// `epg_channel_id`: the mapped EPG channel's row.
+    epg_channel_row: Option<i64>,
     /// The mapped EPG channel's EPG and channel id (`""` for a null one).
     epg_channel: Option<(i64, String)>,
     /// Whether the mapped EPG channel's id is null.
     epg_channel_id_null: bool,
 }
 
-impl GuideChannel {
-    fn from_row(row: &PgRow) -> laravel::Result<Self> {
+impl db::FromRow for GuideChannel {
+    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
         let tvg_shift: Option<String> = row.try_get("tvg_shift")?;
         Ok(Self {
             id: row.try_get("id")?,
@@ -58,13 +60,16 @@ impl GuideChannel {
             aed_profile_id: row.try_get("aed_profile_id")?,
             catchup: row.try_get("catchup")?,
             catchup_channel_id: row.try_get("catchup_channel_id")?,
-            is_vod: row.try_get::<Option<bool>, _>("is_vod")?.unwrap_or(false),
+            is_vod: row.try_get::<Option<bool>>("is_vod")?.unwrap_or(false),
             user_id: row.try_get("user_id")?,
+            epg_channel_row: row.try_get("epg_channel_id")?,
             epg_channel: None,
             epg_channel_id_null: false,
         })
     }
+}
 
+impl GuideChannel {
     /// `(string) ($channel->title_custom ?? $channel->title)`.
     fn display_title(&self) -> String {
         self.title_custom
@@ -127,31 +132,18 @@ fn bigint_input(value: &Value) -> Option<i64> {
 /// The playlist's enabled channels among `ids`, in the relation query's row order, with
 /// their EPG channels.
 async fn guide_channels(playlist: &Playlist, ids: &[i64]) -> laravel::Result<Vec<GuideChannel>> {
-    let filter = |sql: &mut Sql| {
-        sql.push(" and \"enabled\" = ").bool(true);
-        if let [id] = ids {
-            sql.push(" and \"channels\".\"id\" = ").int(*id);
-        } else {
-            sql.push(" and \"channels\".\"id\" in (");
-            for (index, id) in ids.iter().enumerate() {
-                if index > 0 {
-                    sql.push(", ");
-                }
-                sql.int(*id);
-            }
-            sql.push(")");
-        }
+    let wanted = match ids {
+        [id] => col("channels.id").eq(*id),
+        ids => col("channels.id").is_in(ids.to_vec()),
     };
-    let rows = channels::relation_query(playlist, &filter).await?.fetch_all().await?;
-    let mut found = rows
-        .iter()
-        .map(GuideChannel::from_row)
-        .collect::<laravel::Result<Vec<_>>>()?;
+    let mut found: Vec<GuideChannel> = channels::related(playlist)
+        .await?
+        .select(["channels.*"])
+        .filter(col("enabled").eq(true) & wanted)
+        .get()
+        .await?;
 
-    let epg_channel_ids: Vec<i64> = rows
-        .iter()
-        .filter_map(|row| row.try_get::<Option<i64>, _>("epg_channel_id").ok().flatten())
-        .collect();
+    let epg_channel_ids: Vec<i64> = found.iter().filter_map(|channel| channel.epg_channel_row).collect();
     if !epg_channel_ids.is_empty() {
         #[derive(db::FromRow)]
         struct Mapped {
@@ -164,9 +156,8 @@ async fn guide_channels(playlist: &Playlist, ids: &[i64]) -> laravel::Result<Vec
             .select(["id", "epg_id", "channel_id"])
             .get()
             .await?;
-        for (channel, row) in found.iter_mut().zip(&rows) {
-            let epg_channel_id: Option<i64> = row.try_get("epg_channel_id")?;
-            let found = mapped.iter().find(|mapped| Some(mapped.id) == epg_channel_id);
+        for channel in &mut found {
+            let found = mapped.iter().find(|mapped| Some(mapped.id) == channel.epg_channel_row);
             channel.epg_channel_id_null = found.is_some_and(|mapped| mapped.channel_id.is_none());
             channel.epg_channel = found.map(|mapped| (mapped.epg_id, mapped.channel_id.clone().unwrap_or_default()));
         }
@@ -176,17 +167,11 @@ async fn guide_channels(playlist: &Playlist, ids: &[i64]) -> laravel::Result<Vec
 
 /// `Epg::find()` and its `is_cached` flag: the uuid of a cached EPG.
 async fn cached_epg(epg_id: i64) -> laravel::Result<Option<String>> {
-    // `uuid` is a Postgres uuid, read as text
-    let mut sql = Sql::default();
-    sql.push("select \"uuid\"::text as \"uuid\", \"is_cached\" from \"epgs\" where \"id\" = ")
-        .int(epg_id);
-    let rows = sql.fetch_all().await?;
-    let Some(row) = rows.first() else {
-        return Ok(None);
-    };
-    let is_cached: Option<bool> = row.try_get("is_cached")?;
-    let uuid: Option<String> = row.try_get("uuid")?;
-    Ok(is_cached.unwrap_or(false).then(|| uuid.unwrap_or_default()))
+    Ok(Epg::query()
+        .find(epg_id)
+        .await?
+        .filter(|epg| epg.is_cached.unwrap_or(false))
+        .map(|epg| epg.uuid.to_string()))
 }
 
 /// Carbon's view of a programme time: its instant and the timezone it prints in.
@@ -1258,19 +1243,15 @@ fn is_network_playlist(playlist: &Playlist) -> bool {
 
 /// `$playlist->networks()->where('enabled', true)->where('id', $streamId)->first()`.
 async fn network(playlist_id: i64, stream_id: i64) -> laravel::Result<Option<i64>> {
-    let mut sql = Sql::default();
-    sql.push("select * from \"networks\" where \"networks\".\"network_playlist_id\" = ")
-        .int(playlist_id)
-        .push(" and \"networks\".\"network_playlist_id\" is not null and \"enabled\" = ")
-        .bool(true)
-        .push(" and \"id\" = ")
-        .int(stream_id)
-        .push(" limit 1");
-    let rows = sql.fetch_all().await?;
-    rows.first()
-        .map(|row| row.try_get("id"))
-        .transpose()
-        .map_err(Into::into)
+    db::table("networks")
+        .filter(
+            col("networks.network_playlist_id").eq(playlist_id)
+                & col("networks.network_playlist_id").is_not_null()
+                & col("enabled").eq(true)
+                & col("id").eq(stream_id),
+        )
+        .value::<i64>("id")
+        .await
 }
 
 /// The network a stream id names, or the reply that ends the action.
@@ -1383,21 +1364,21 @@ async fn content_description(programme: &NetworkProgramme) -> laravel::Result<Op
         "App\\Models\\Channel" => ("channels", true),
         _ => return Ok(None),
     };
-    let mut sql = Sql::default();
-    sql.push(&format!(
-        "select info{} from \"{table}\" where id = ",
-        if has_movie_data { ", movie_data" } else { "" }
-    ))
-    .int(programme.contentable_id);
-    let rows = sql.fetch_all().await?;
-    let Some(row) = rows.first() else {
-        return Ok(None);
-    };
-    let info: Option<Value> = row.try_get("info")?;
-    let movie_data: Option<Value> = if has_movie_data {
-        row.try_get("movie_data")?
+    let content = db::table(table).filter(col("id").eq(programme.contentable_id));
+    let found = if has_movie_data {
+        content
+            .select(["info", "movie_data"])
+            .first::<(Option<Value>, Option<Value>)>()
+            .await?
     } else {
-        None
+        content
+            .select(["info"])
+            .first::<(Option<Value>,)>()
+            .await?
+            .map(|(info,)| (info, None))
+    };
+    let Some((info, movie_data)) = found else {
+        return Ok(None);
     };
     let field = |value: Option<&Value>, key: &str| {
         value

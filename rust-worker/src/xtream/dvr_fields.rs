@@ -2,13 +2,12 @@
 //! channel it was recorded, and its commercial-skip EDL (`dvrRecordedFields()`, `dvrEdlUrl()`,
 //! `dvrRecordingVisibleToCaller()`).
 
-use laravel::db::sqlx::Row;
+use laravel::db::{self, Selection, col};
 use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
 use serde_json::{Value, json};
 
 use super::{Context, Login};
-use crate::playlist::output::channels::Sql;
 
 /// A recording as these fields read it.
 pub struct Recording {
@@ -23,25 +22,49 @@ pub struct Recording {
     pub runs_comskip: bool,
 }
 
+/// The recording's columns these fields read, with its channel's, rule's and DVR setting's.
+#[derive(db::FromRow)]
+struct RecordingRow {
+    uuid: Option<laravel::str::Uuid>,
+    status: Option<String>,
+    playlist_auth_id: Option<i64>,
+    programme_start: Option<Timestamp>,
+    actual_start: Option<Timestamp>,
+    scheduled_start: Option<Timestamp>,
+    channel_title: Option<String>,
+    channel_name: Option<String>,
+    rule_comskip: Option<bool>,
+    setting_comskip: Option<bool>,
+}
+
 /// The recording, with its channel, rule and DVR setting.
 pub async fn recording(id: i64) -> laravel::Result<Option<Recording>> {
-    let mut sql = Sql::default();
-    sql.push("select r.uuid::text as uuid, r.status, r.playlist_auth_id, coalesce(r.programme_start, r.actual_start, r.scheduled_start) as recorded_at, coalesce(c.title, c.name) as channel_name, rule.enable_comskip as rule_comskip, setting.enable_comskip as setting_comskip from dvr_recordings r left join channels c on c.id = r.channel_id left join dvr_recording_rules rule on rule.id = r.dvr_recording_rule_id left join dvr_settings setting on setting.id = r.dvr_setting_id where r.id = ")
-        .int(id);
-    let rows = sql.fetch_all().await?;
-    let Some(row) = rows.first() else {
-        return Ok(None);
-    };
-    let recorded_at: Option<laravel::db::sqlx::types::time::OffsetDateTime> = row.try_get("recorded_at")?;
-    let rule: Option<bool> = row.try_get("rule_comskip")?;
-    let setting: Option<bool> = row.try_get("setting_comskip")?;
-    Ok(Some(Recording {
-        uuid: row.try_get("uuid")?,
-        status: row.try_get("status")?,
-        playlist_auth_id: row.try_get("playlist_auth_id")?,
-        recorded_at: recorded_at.and_then(|at| Timestamp::from_nanosecond(at.unix_timestamp_nanos()).ok()),
-        channel_name: row.try_get("channel_name")?,
-        runs_comskip: rule.unwrap_or_else(|| setting.unwrap_or(false)),
+    let row = db::table("dvr_recordings as r")
+        .left_join("channels as c", col("c.id").eq(col("r.channel_id")))
+        .left_join("dvr_recording_rules as rule", col("rule.id").eq(col("r.dvr_recording_rule_id")))
+        .left_join("dvr_settings as setting", col("setting.id").eq(col("r.dvr_setting_id")))
+        .select([
+            col("r.uuid").into(),
+            col("r.status").into(),
+            col("r.playlist_auth_id").into(),
+            col("r.programme_start").into(),
+            col("r.actual_start").into(),
+            col("r.scheduled_start").into(),
+            col("c.title").alias("channel_title"),
+            col("c.name").alias("channel_name"),
+            col("rule.enable_comskip").alias("rule_comskip"),
+            col("setting.enable_comskip").alias("setting_comskip"),
+        ] as [Selection; 10])
+        .filter(col("r.id").eq(id))
+        .first::<RecordingRow>()
+        .await?;
+    Ok(row.map(|row| Recording {
+        uuid: row.uuid.map(|uuid| uuid.to_string()),
+        status: row.status,
+        playlist_auth_id: row.playlist_auth_id,
+        recorded_at: row.programme_start.or(row.actual_start).or(row.scheduled_start),
+        channel_name: row.channel_title.or(row.channel_name),
+        runs_comskip: row.rule_comskip.unwrap_or_else(|| row.setting_comskip.unwrap_or(false)),
     }))
 }
 

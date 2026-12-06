@@ -3,14 +3,14 @@
 //! authenticates the credentials in the path, checks the stream belongs to the playlist,
 //! then redirects to the proxy, a cached copy, or the provider.
 
-use laravel::db::sqlx::Row as _;
+use laravel::db::{self, col};
 use laravel::http::{HeaderValue, header};
 use laravel::prelude::*;
 use serde_json::{Value, json};
 
 use super::response::{editor, expects_json, php_json, redirect};
 use crate::models::{OutputPlaylistAlias, PlaylistAuth};
-use crate::playlist::output::channels::{self, Sql};
+use crate::playlist::output::channels;
 use crate::playlist::output::m3u::Environment;
 use crate::playlist::output::{self, Kind, Playlist, has_expired};
 use crate::proxy::controller::{self, ClientProfile, Played, ProxyCall};
@@ -191,20 +191,13 @@ async fn playlist_channel(playlist: &Playlist, stream_id: &str) -> laravel::Resu
     let Some(id) = numeric_id(stream_id) else {
         return Ok(None);
     };
-    let sql = channels::relation_query(playlist, &|sql: &mut Sql| {
-        sql.push(" and \"channels\".\"id\" = ")
-            .int(id)
-            .push(" and \"enabled\" = ")
-            .bool(true);
-    })
-    .await?;
-    let rows = {
-        let mut sql = sql;
-        sql.push(" limit 1");
-        sql.fetch_all().await?
-    };
-    match rows.first() {
-        Some(row) => StreamChannel::find(row.try_get::<i64, _>("id")?, true).await,
+    let found = channels::related(playlist)
+        .await?
+        .filter(col("channels.id").eq(id) & col("enabled").eq(true))
+        .value::<i64>("channels.id")
+        .await?;
+    match found {
+        Some(id) => StreamChannel::find(id, true).await,
         None => Ok(None),
     }
 }
@@ -217,22 +210,19 @@ async fn playlist_episode(playlist: &Playlist, stream_id: &str) -> laravel::Resu
     let Some(episode) = StreamEpisode::find(id).await? else {
         return Ok(None);
     };
-    let mut sql = Sql::default();
-    sql.push("select series.id, series.enabled from seasons inner join series on series.id = seasons.series_id where seasons.id = ")
-        .int(episode.row.season_id)
-        .push(" limit 1");
-    let rows = sql.fetch_all().await?;
-    let Some(row) = rows.first() else {
+    let series = db::table("seasons")
+        .join("series", col("series.id").eq(col("seasons.series_id")))
+        .select(["series.id", "series.enabled"])
+        .filter(col("seasons.id").eq(episode.row.season_id))
+        .first::<(i64, Option<bool>)>()
+        .await?;
+    let Some((series_id, Some(true))) = series else {
         return Ok(None);
     };
-    let series_id: i64 = row.try_get("id")?;
-    if !row.try_get::<Option<bool>, _>("enabled")?.unwrap_or(false) {
-        return Ok(None);
-    }
     let custom = channels::is_custom_context(playlist);
     let listed = crate::xtream::streams_series_relation(playlist, custom)
         .await?
-        .filter(laravel::db::col("series.id").eq(series_id))
+        .filter(col("series.id").eq(series_id))
         .exists()
         .await?;
     Ok(listed.then_some(episode))
@@ -796,31 +786,41 @@ async fn timeshift_entry(
     ))
 }
 
+/// A network's broadcast columns.
+#[derive(db::FromRow)]
+struct BroadcastState {
+    uuid: Option<laravel::str::Uuid>,
+    broadcast_enabled: Option<bool>,
+    broadcast_requested: Option<bool>,
+    broadcast_started_at: Option<laravel::time::Timestamp>,
+    broadcast_pid: Option<i64>,
+}
+
 /// `handleNetworkStream()`: an enabled network's HLS (while broadcasting) or TS stream.
 async fn network_stream(stream: &StreamRequest, playlist: &Playlist, network_id: i64) -> laravel::Result<Response> {
-    let mut sql = Sql::default();
-    sql.push(
-        "select uuid::text as uuid, broadcast_enabled, broadcast_requested, \
-              (broadcast_started_at is not null and broadcast_pid is not null) as broadcasting \
-              from networks where network_playlist_id = ",
-    )
-    .int(playlist.id)
-    .push(" and id = ")
-    .int(network_id)
-    .push(" and enabled = ")
-    .bool(true)
-    .push(" limit 1");
-    let rows = sql.fetch_all().await?;
-    let Some(row) = rows.first() else {
+    let network = db::table("networks")
+        .select([
+            "uuid",
+            "broadcast_enabled",
+            "broadcast_requested",
+            "broadcast_started_at",
+            "broadcast_pid",
+        ])
+        .filter(
+            col("network_playlist_id").eq(playlist.id) & col("id").eq(network_id) & col("enabled").eq(true),
+        )
+        .first::<BroadcastState>()
+        .await?;
+    let Some(network) = network else {
         return Ok(error(404, "Network not found or not enabled"));
     };
-    let enabled = row.try_get::<Option<bool>, _>("broadcast_enabled")?.unwrap_or(false);
-    if !enabled {
+    if !network.broadcast_enabled.unwrap_or(false) {
         return Ok(error(503, "Network broadcast not enabled"));
     }
-    let uuid: String = row.try_get::<Option<String>, _>("uuid")?.unwrap_or_default();
-    let broadcasting = row.try_get::<Option<bool>, _>("broadcasting")?.unwrap_or(false);
-    let requested = row.try_get::<Option<bool>, _>("broadcast_requested")?.unwrap_or(false);
+    let uuid = network.uuid.map(|uuid| uuid.to_string()).unwrap_or_default();
+    // `isBroadcasting()`: started, with a process
+    let broadcasting = network.broadcast_started_at.is_some() && network.broadcast_pid.is_some();
+    let requested = network.broadcast_requested.unwrap_or(false);
     let url = if broadcasting || requested {
         format!("{}/network/{uuid}/live.m3u8", stream.root_url)
     } else {
@@ -871,21 +871,14 @@ async fn dispatcharr_stream(request: Request, uuid: String) -> laravel::Result<R
     if !is_uuid {
         return Ok(editor(&request));
     }
-    let mut sql = Sql::default();
-    sql.push("select \"id\", \"enabled\", \"playlist_id\" from \"channels\" where \"uuid\" = ")
-        .text(uuid)
-        .push(" and \"channels\".\"is_aio_failover_clone\" = ")
-        .bool(false)
-        .push(" limit 1");
-    let rows = sql.fetch_all().await?;
-    let Some(row) = rows
-        .first()
-        .filter(|row| row.try_get::<bool, _>("enabled").unwrap_or(false))
-    else {
+    let channel = db::table("channels")
+        .select(["id", "enabled", "playlist_id"])
+        .filter(col("uuid").eq(uuid) & col("channels.is_aio_failover_clone").eq(false))
+        .first::<(i64, Option<bool>, Option<i64>)>()
+        .await?;
+    let Some((channel_id, Some(true), own_playlist_id)) = channel else {
         return Ok(error(404, "Channel not found"));
     };
-    let channel_id: i64 = row.try_get("id")?;
-    let own_playlist_id: Option<i64> = row.try_get("playlist_id")?;
 
     let mut playlist = None;
     if let Some(bearer) = super::dispatcharr::bearer_token(&request)
