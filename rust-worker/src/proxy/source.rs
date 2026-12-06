@@ -4,14 +4,14 @@
 
 use std::sync::LazyLock;
 
-use laravel::db::sqlx::Row as _;
+use laravel::db::{self, AnyRow, col};
 use regex::Regex;
 use serde_json::Value;
 
 use super::playlist::{Pool, Streaming};
 use super::profiles::PlaylistProfile;
 use crate::models::Episode;
-use crate::playlist::output::channels::{OutputChannel, Sql};
+use crate::playlist::output::channels::OutputChannel;
 use crate::playlist::output::m3u::{self, Sources};
 use crate::playlist::output::series::OutputEpisode;
 use crate::playlist::output::{Kind, Playlist};
@@ -40,43 +40,29 @@ impl StreamChannel {
         self.is_vod.unwrap_or(false)
     }
 
-    fn from_row(row: &laravel::db::sqlx::postgres::PgRow) -> laravel::Result<Self> {
-        Ok(Self {
-            row: OutputChannel::from_plain_row(row)?,
-            is_vod: row.try_get("is_vod")?,
-            enabled: row.try_get::<Option<bool>, _>("enabled")?.unwrap_or(false),
-            proxy_options: row.try_get("proxy_options")?,
-            catchup_channel_id: row.try_get("catchup_channel_id")?,
-            aio_integration_id: row.try_get("aio_integration_id")?,
-            is_aio_failover_clone: row
-                .try_get::<Option<bool>, _>("is_aio_failover_clone")?
-                .unwrap_or(false),
-            stream_profile_id: row.try_get("stream_profile_id")?,
-        })
-    }
-
     /// `Channel::find($id)` (failover clones excluded), or with them (`withoutGlobalScope`).
     pub async fn find(id: i64, with_clones: bool) -> laravel::Result<Option<Self>> {
-        let mut sql = Sql::default();
-        sql.push("select * from channels where id = ").int(id);
-        if !with_clones {
-            sql.push(" and is_aio_failover_clone = ").bool(false);
-        }
-        sql.push(" limit 1");
-        let rows = sql.fetch_all().await?;
-        rows.first().map(Self::from_row).transpose()
+        db::table("channels")
+            .filter(col("id").eq(id))
+            .when(!with_clones, |query| {
+                query.filter(col("is_aio_failover_clone").eq(false))
+            })
+            .first()
+            .await
     }
 
     /// `$channel->failoverChannels()` (clones included), by their sort.
     pub async fn failovers(channel_id: i64) -> laravel::Result<Vec<Self>> {
-        let mut sql = Sql::default();
-        sql.push(
-            "select channels.* from channels inner join channel_failovers on channel_failovers.channel_failover_id = channels.id \
-             where channel_failovers.channel_id = ",
-        )
-        .int(channel_id)
-        .push(" order by channel_failovers.sort asc");
-        sql.fetch_all().await?.iter().map(Self::from_row).collect()
+        db::table("channels")
+            .select(["channels.*"])
+            .join(
+                "channel_failovers",
+                col("channel_failovers.channel_failover_id").eq(col("channels.id")),
+            )
+            .filter(col("channel_failovers.channel_id").eq(channel_id))
+            .order_by(col("channel_failovers.sort").asc())
+            .get()
+            .await
     }
 
     /// A failover as the proxy path selects it (`id`, `url`, `url_custom`, `playlist_id`,
@@ -104,6 +90,21 @@ impl StreamChannel {
     }
 }
 
+impl db::FromRow for StreamChannel {
+    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
+        Ok(Self {
+            row: OutputChannel::from_row(row)?,
+            is_vod: row.try_get("is_vod")?,
+            enabled: row.try_get::<Option<bool>>("enabled")?.unwrap_or(false),
+            proxy_options: row.try_get("proxy_options")?,
+            catchup_channel_id: row.try_get("catchup_channel_id")?,
+            aio_integration_id: row.try_get("aio_integration_id")?,
+            is_aio_failover_clone: row.try_get::<Option<bool>>("is_aio_failover_clone")?.unwrap_or(false),
+            stream_profile_id: row.try_get("stream_profile_id")?,
+        })
+    }
+}
+
 /// An episode row.
 #[derive(Debug, Clone)]
 pub struct StreamEpisode {
@@ -126,16 +127,18 @@ impl StreamEpisode {
 
     /// `$episode->failoverEpisodes()`, in their order.
     pub async fn failovers(episode_id: i64) -> laravel::Result<Vec<Self>> {
-        let mut sql = Sql::default();
-        sql.push(
-            "select episodes.id from episodes inner join episode_failovers on episode_failovers.episode_failover_id = episodes.id \
-             where episode_failovers.episode_id = ",
-        )
-        .int(episode_id)
-        .push(" order by episode_failovers.sort asc");
+        let ids: Vec<i64> = db::table("episodes")
+            .join(
+                "episode_failovers",
+                col("episode_failovers.episode_failover_id").eq(col("episodes.id")),
+            )
+            .filter(col("episode_failovers.episode_id").eq(episode_id))
+            .order_by(col("episode_failovers.sort").asc())
+            .pluck("episodes.id")
+            .await?;
         let mut episodes = Vec::new();
-        for row in sql.fetch_all().await? {
-            if let Some(episode) = Episode::query().find(row.try_get::<i64, _>("id")?).await? {
+        for id in ids {
+            if let Some(episode) = Episode::query().find(id).await? {
                 episodes.push(Self { row: episode });
             }
         }
@@ -271,45 +274,23 @@ async fn internal_url(
         }
         Target::Channel(channel) => {
             let vod = channel.is_vod();
-            let mut sql = Sql::default();
-            sql.push("select * from channels where playlist_id = ")
-                .int(target_playlist.id)
-                .push(" and source_id = ")
-                .text(source_id.clone())
-                .push(" and is_vod = ")
-                .bool(vod)
-                .push(" and enabled = ")
-                .bool(true)
-                .push(" and is_aio_failover_clone = ")
-                .bool(false)
-                .push(" limit 1");
-            let mut found = sql
-                .fetch_all()
-                .await?
+            let in_target = || {
+                db::table("channels").filter(
+                    col("playlist_id").eq(target_playlist.id)
+                        & col("enabled").eq(true)
+                        & col("is_vod").eq(vod)
+                        & col("is_aio_failover_clone").eq(false),
+                )
+            };
+            let mut found: Option<StreamChannel> = in_target()
+                .filter(col("source_id").eq(source_id.clone()))
                 .first()
-                .map(StreamChannel::from_row)
-                .transpose()?;
+                .await?;
             if found.is_none()
                 && let Some(name) = channel.row.name.clone()
                 && m3u::php_truthy(&name)
             {
-                let mut sql = Sql::default();
-                sql.push("select * from channels where playlist_id = ")
-                    .int(target_playlist.id)
-                    .push(" and enabled = ")
-                    .bool(true)
-                    .push(" and is_vod = ")
-                    .bool(vod)
-                    .push(" and name = ")
-                    .text(name)
-                    .push(" and is_aio_failover_clone = ")
-                    .bool(false);
-                let candidates: Vec<StreamChannel> = sql
-                    .fetch_all()
-                    .await?
-                    .iter()
-                    .map(StreamChannel::from_row)
-                    .collect::<laravel::Result<_>>()?;
+                let candidates: Vec<StreamChannel> = in_target().filter(col("name").eq(name)).get().await?;
                 if candidates.len() == 1 {
                     found = candidates.into_iter().next();
                 } else if candidates.len() > 1

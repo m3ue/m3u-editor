@@ -9,8 +9,6 @@
 
 use std::collections::HashMap;
 
-use laravel::db::sqlx::Row as _;
-use laravel::db::sqlx::postgres::PgRow;
 use laravel::http::header;
 use laravel::prelude::*;
 use laravel::time::civil::{self, Date};
@@ -23,7 +21,8 @@ use super::response::{editor, php_json};
 use super::throttle::throttle;
 use crate::epg::aed::{AedProfile, Extractor};
 use crate::epg::store::{self, ProgrammeCache};
-use crate::playlist::output::channels::{self, Options, OutputChannel, Sql, Vod};
+use crate::models::Epg;
+use crate::playlist::output::channels::{self, OutputChannel, Vod};
 use crate::playlist::output::m3u::{self, Environment};
 use crate::playlist::output::numbering::{self, Number, Sequence};
 use crate::playlist::output::{self, IdChannelBy, Kind, Playlist};
@@ -31,6 +30,8 @@ use crate::support::json::{self as php, Key};
 use crate::support::settings::GeneralSettings;
 use crate::support::{app_time, php_url, storage};
 use crate::xtream::epg::{carbon_parse_zoned, shift_programmes_at};
+use laravel::db::{self, Builder, Condition, col};
+use laravel::str::Uuid;
 
 pub(super) fn routes(router: &mut Router) {
     router.get(
@@ -88,11 +89,12 @@ impl Paging {
     }
 
     /// `->limit($perPage)->offset($skip)`: a negative limit is no limit.
-    fn push_window(&self, sql: &mut Sql) {
-        if self.per_page >= 0 {
-            sql.push(&format!(" limit {}", self.per_page));
+    fn window(&self, query: Builder) -> Builder {
+        let query = query.offset(u64::try_from(self.skip).unwrap_or(0));
+        match u64::try_from(self.per_page) {
+            Ok(per_page) => query.limit(per_page),
+            Err(_) => query,
         }
-        sql.push(&format!(" offset {}", self.skip));
     }
 
     /// The `pagination` block, from where the page ends (`$end`) and the total.
@@ -224,72 +226,72 @@ struct EpgRow {
     channel_count: Option<i64>,
 }
 
-/// `Epg::where('uuid', $uuid)->first()`. `Err` for a uuid Postgres rejects.
+/// `Epg::where('uuid', $uuid)->first()`. `Err` for a uuid that doesn't parse.
 async fn find_epg(uuid: &str) -> Result<Option<EpgRow>, laravel::Error> {
-    let mut sql = Sql::default();
-    sql.push("select id, name, uuid::text as uuid, is_cached, is_merged, channel_count from epgs where uuid = cast(")
-        .text(uuid)
-        .push(" as uuid) limit 1");
-    let rows = sql.fetch_all().await?;
-    let Some(row) = rows.first() else {
-        return Ok(None);
-    };
-    Ok(Some(EpgRow {
-        id: row.try_get("id")?,
-        name: row.try_get("name")?,
-        uuid: row.try_get::<Option<String>, _>("uuid")?.unwrap_or_default(),
-        is_cached: row.try_get::<Option<bool>, _>("is_cached")?.unwrap_or(false),
-        is_merged: row.try_get::<Option<bool>, _>("is_merged")?.unwrap_or(false),
-        channel_count: row
-            .try_get::<Option<i32>, _>("channel_count")
-            .map(|count| count.map(i64::from))
-            .or_else(|_| row.try_get::<Option<i64>, _>("channel_count"))?,
-    }))
+    let uuid = Uuid::try_parse(uuid).map_err(|error| laravel::Error::msg(error.to_string()))?;
+    Ok(Epg::query()
+        .filter(Epg::uuid.eq(uuid))
+        .first()
+        .await?
+        .map(|epg| EpgRow {
+            id: epg.id,
+            name: Some(epg.name),
+            uuid: epg.uuid.to_string(),
+            is_cached: epg.is_cached.unwrap_or(false),
+            is_merged: epg.is_merged.unwrap_or(false),
+            channel_count: Some(i64::from(epg.channel_count)),
+        }))
 }
 
 /// The search condition on EPG channels' names.
-fn push_channel_search(sql: &mut Sql, search: &str) {
+fn channel_search(search: &str) -> Condition {
     let pattern = format!("%{search}%");
-    sql.push(" and (LOWER(name) LIKE ")
-        .text(pattern.clone())
-        .push(" or LOWER(display_name) LIKE ")
-        .text(pattern)
-        .push(")");
+    db::expr(db::raw!("LOWER(name)")).like_case_sensitive(pattern.clone())
+        | db::expr(db::raw!("LOWER(display_name)")).like_case_sensitive(pattern)
 }
 
 /// A merged EPG's sources (`sourceEpgs()` by `sort_order`): their ids and uuids, and
 /// whether each is cached.
 async fn source_epgs(merged_id: i64) -> laravel::Result<Vec<(i64, String, bool)>> {
-    let mut sql = Sql::default();
-    sql.push("select epgs.id, epgs.uuid::text as uuid, epgs.is_cached from epgs inner join merged_epg_epg on epgs.id = merged_epg_epg.epg_id where merged_epg_epg.merged_epg_id = ")
-        .int(merged_id)
-        .push(" order by merged_epg_epg.sort_order asc");
-    sql.fetch_all()
-        .await?
-        .iter()
-        .map(|row| {
-            Ok((
-                row.try_get("id")?,
-                row.try_get::<Option<String>, _>("uuid")?.unwrap_or_default(),
-                row.try_get::<Option<bool>, _>("is_cached")?.unwrap_or(false),
-            ))
-        })
-        .collect()
+    let sources: Vec<Epg> = Epg::query()
+        .join("merged_epg_epg", col("epgs.id").eq(col("merged_epg_epg.epg_id")))
+        .filter(col("merged_epg_epg.merged_epg_id").eq(merged_id))
+        .order_by(col("merged_epg_epg.sort_order").asc())
+        .get()
+        .await?;
+    Ok(sources
+        .into_iter()
+        .map(|epg| (epg.id, epg.uuid.to_string(), epg.is_cached.unwrap_or(false)))
+        .collect())
 }
 
-/// The `DISTINCT ON (channel_id)` subquery over the sources' channels, the first source in
-/// `sort_order` winning.
-fn push_dedupe_subquery(sql: &mut Sql, source_ids: &[i64]) {
-    let ids = source_ids.iter().map(ToString::to_string).collect::<Vec<_>>().join(",");
-    let priority = source_ids
-        .iter()
-        .enumerate()
-        .map(|(index, id)| format!("WHEN {id} THEN {index}"))
-        .collect::<Vec<_>>()
-        .join(" ");
-    sql.push(&format!(
-        "(SELECT DISTINCT ON (channel_id) * FROM epg_channels WHERE epg_id IN ({ids}) ORDER BY channel_id, CASE epg_id {priority} ELSE 999 END) as epg_channels"
-    ));
+/// An EPG's channels: its own, or a merged EPG's sources' deduplicated by `channel_id`
+/// (`DISTINCT ON`, which the builder has no form for), the first source in `sort_order`
+/// winning.
+fn epg_channels(epg_id: i64, merged_sources: Option<&[i64]>) -> Builder {
+    match merged_sources {
+        Some(source_ids) => {
+            let deduplicated = db::table("epg_channels")
+                .select([db::raw!("DISTINCT ON (channel_id) *")])
+                .filter(col("epg_id").is_in(source_ids.to_vec()))
+                .order_by("channel_id")
+                .in_order_of("epg_id", source_ids.to_vec());
+            db::table(db::sub(deduplicated, "epg_channels"))
+        }
+        None => db::table("epg_channels")
+            .filter(col("epg_channels.epg_id").eq(epg_id) & col("epg_channels.epg_id").is_not_null()),
+    }
+}
+
+/// An EPG channel as the listing reads it.
+#[derive(db::FromRow)]
+struct EpgChannelRow {
+    id: i64,
+    channel_id: Option<String>,
+    display_name: Option<String>,
+    name: Option<String>,
+    icon: Option<String>,
+    lang: Option<String>,
 }
 
 async fn epg_data(uuid: String, request: Request) -> laravel::Result<Response> {
@@ -325,37 +327,30 @@ async fn epg_data(uuid: String, request: Request) -> laravel::Result<Response> {
     let source_ids: Vec<i64> = sources.iter().map(|(id, _, _)| *id).collect();
 
     // The page of EPG channels, by name then channel id
-    let rows: Vec<PgRow> = if epg.is_merged && source_ids.is_empty() {
+    let rows: Vec<EpgChannelRow> = if epg.is_merged && source_ids.is_empty() {
         Vec::new()
     } else {
-        let mut sql = Sql::default();
-        sql.push("select * from ");
-        if epg.is_merged {
-            push_dedupe_subquery(&mut sql, &source_ids);
-            sql.push(" where true");
-        } else {
-            sql.push("epg_channels where epg_channels.epg_id = ")
-                .int(epg.id)
-                .push(" and epg_channels.epg_id is not null");
-        }
-        if let Some(search) = &paging.search {
-            push_channel_search(&mut sql, search);
-        }
-        sql.push(" order by name asc, channel_id asc");
-        paging.push_window(&mut sql);
-        sql.fetch_all().await?
+        let query = epg_channels(epg.id, epg.is_merged.then_some(source_ids.as_slice()))
+            .when_some(paging.search.as_deref(), |query, search| {
+                query.filter(channel_search(search))
+            })
+            .order_by("name")
+            .order_by("channel_id");
+        paging.window(query).get().await?
     };
 
     let placeholder = format!("{}/placeholder.png", super::root_url(&request));
     let mut channel_ids: Vec<String> = Vec::new();
     let mut channels: Vec<(Key, Value)> = Vec::new();
-    for (index, row) in rows.iter().enumerate() {
-        let channel_id: Option<String> = row.try_get("channel_id")?;
-        let display_name: Option<String> = row.try_get("display_name")?;
-        let name: Option<String> = row.try_get("name")?;
-        let icon: Option<String> = row.try_get("icon")?;
-        let lang: Option<String> = row.try_get("lang")?;
-        let id: i64 = row.try_get("id")?;
+    for (index, row) in rows.into_iter().enumerate() {
+        let EpgChannelRow {
+            id,
+            channel_id,
+            display_name,
+            name,
+            icon,
+            lang,
+        } = row;
         channel_ids.push(channel_id.clone().unwrap_or_default());
         channels.push((
             Key::from_php_string(channel_id.as_deref().unwrap_or_default()),
@@ -410,24 +405,22 @@ async fn epg_data(uuid: String, request: Request) -> laravel::Result<Response> {
     let total = if epg.is_merged {
         match (&paging.search, source_ids.is_empty()) {
             (Some(search), false) => {
-                let mut sql = Sql::default();
-                sql.push("select count(*) as aggregate from ");
-                push_dedupe_subquery(&mut sql, &source_ids);
-                sql.push(" where true");
-                push_channel_search(&mut sql, search);
-                count(sql).await?
+                let count = epg_channels(epg.id, Some(&source_ids))
+                    .filter(channel_search(search))
+                    .count()
+                    .await?;
+                i64::try_from(count).unwrap_or(i64::MAX)
             }
             _ => epg.channel_count.unwrap_or(0),
         }
     } else {
-        let mut sql = Sql::default();
-        sql.push("select count(*) as aggregate from epg_channels where epg_channels.epg_id = ")
-            .int(epg.id)
-            .push(" and epg_channels.epg_id is not null");
-        if let Some(search) = &paging.search {
-            push_channel_search(&mut sql, search);
-        }
-        count(sql).await?
+        let count = epg_channels(epg.id, None)
+            .when_some(paging.search.as_deref(), |query, search| {
+                query.filter(channel_search(search))
+            })
+            .count()
+            .await?;
+        i64::try_from(count).unwrap_or(i64::MAX)
     };
 
     let channels = php_keyed(channels);
@@ -458,21 +451,9 @@ async fn epg_data(uuid: String, request: Request) -> laravel::Result<Response> {
     Ok(php_json(200, &Value::Object(body)))
 }
 
-async fn count(sql: Sql) -> laravel::Result<i64> {
-    Ok(sql
-        .fetch_all()
-        .await?
-        .first()
-        .map(|row| row.try_get::<i64, _>("aggregate"))
-        .transpose()?
-        .unwrap_or(0))
-}
-
 // ---------------------------------------------------------------------------------------
 // `getGroupsForPlaylist()`
 // ---------------------------------------------------------------------------------------
-
-const EFFECTIVE_GROUP: &str = "COALESCE(\"channels\".\"group\", \"channels\".\"group_internal\")";
 
 async fn playlist_groups(uuid: String, request: Request) -> laravel::Result<Response> {
     if let Some(response) = limited(&request).await {
@@ -483,33 +464,19 @@ async fn playlist_groups(uuid: String, request: Request) -> laravel::Result<Resp
     };
     let input = super::xtream::input(&request);
     let include_vod = input.boolean("vod") && playlist.numbering.include_vod_in_m3u;
-    let filter = move |sql: &mut Sql| {
-        if !include_vod {
-            sql.push(" and \"channels\".\"is_vod\" = ").bool(false);
-        }
-        sql.push(" and \"channels\".\"enabled\" = ").bool(true);
-        sql.push(&format!(
-            " and {EFFECTIVE_GROUP} IS NOT NULL and {EFFECTIVE_GROUP} != ''"
-        ));
-    };
-    let mut sql = Sql::default();
-    channels::relation_select(
-        &playlist,
-        &format!("{EFFECTIVE_GROUP} as effective_group"),
-        "",
-        &mut sql,
-        &filter,
-    )
-    .await?;
-    sql.push(&format!(
-        " group by {EFFECTIVE_GROUP} order by LOWER({EFFECTIVE_GROUP})"
-    ));
-    let groups = sql
-        .fetch_all()
+    let effective_group = || db::raw!("COALESCE(\"channels\".\"group\", \"channels\".\"group_internal\")");
+    let groups: Vec<Option<String>> = channels::related(&playlist)
         .await?
-        .iter()
-        .map(|row| row.try_get::<Option<String>, _>("effective_group"))
-        .collect::<Result<Vec<_>, _>>()?;
+        .select([effective_group().alias("effective_group")])
+        .when(!include_vod, |query| query.filter(col("channels.is_vod").eq(false)))
+        .filter(col("channels.enabled").eq(true))
+        .filter(db::expr(effective_group()).is_not_null() & db::expr(effective_group()).ne(""))
+        .group_by([effective_group()])
+        .order_by(db::raw!(
+            "LOWER(COALESCE(\"channels\".\"group\", \"channels\".\"group_internal\"))"
+        ))
+        .get()
+        .await?;
     Ok(php_json(200, &json!({ "groups": groups })))
 }
 
@@ -580,21 +547,22 @@ struct ChannelFilter {
 }
 
 impl ChannelFilter {
-    fn push(&self, sql: &mut Sql) {
+    fn condition(&self) -> Condition {
+        let mut condition = db::all(Vec::<Condition>::new());
         if let Some(search) = &self.search {
             let pattern = format!("%{search}%");
-            sql.push(" and (LOWER(channels.name) LIKE ").text(pattern.clone());
-            for column in ["name_custom", "title", "title_custom"] {
-                sql.push(&format!(" or LOWER(channels.{column}) LIKE "))
-                    .text(pattern.clone());
-            }
-            sql.push(")");
+            condition &= db::any([
+                db::expr(db::raw!("LOWER(channels.name)")).like_case_sensitive(pattern.clone()),
+                db::expr(db::raw!("LOWER(channels.name_custom)")).like_case_sensitive(pattern.clone()),
+                db::expr(db::raw!("LOWER(channels.title)")).like_case_sensitive(pattern.clone()),
+                db::expr(db::raw!("LOWER(channels.title_custom)")).like_case_sensitive(pattern),
+            ]);
         }
         if let Some(group) = &self.group {
-            sql.push(" and LOWER(COALESCE(\"channels\".\"group\", \"channels\".\"group_internal\")) = LOWER(")
-                .text(group.clone())
-                .push(")");
+            condition &=
+                db::raw!("LOWER(COALESCE(\"channels\".\"group\", \"channels\".\"group_internal\")) = LOWER({group})");
         }
+        condition
     }
 }
 
@@ -694,24 +662,14 @@ async fn guide(
     };
 
     // The page of channels
-    let page_filter = filter.clone();
-    let push_page_filter = move |sql: &mut Sql| page_filter.push(sql);
-    let mut page_sql = channels::query_with(
-        playlist,
-        Vod::PerPlaylist,
-        Options {
-            filter: Some(&push_page_filter),
-            ..Options::default()
-        },
-    )
-    .await?;
-    paging.push_window(&mut page_sql);
-    let page: Vec<OutputChannel> = page_sql
-        .fetch_all()
-        .await?
-        .iter()
-        .map(|row| OutputChannel::from_row(row, custom))
-        .collect::<Result<_, _>>()?;
+    let page: Vec<OutputChannel> = paging
+        .window(
+            channels::query(playlist, Vod::PerPlaylist)
+                .await?
+                .filter(filter.condition()),
+        )
+        .get()
+        .await?;
 
     // Each page numbered as in the full output
     let page_numbers = if numbering::is_positional(playlist)
@@ -858,29 +816,13 @@ async fn guide(
     }
 
     // The total, with the same filters (and live channels only unless asked for VOD)
-    let count_filter = filter.clone();
-    let push_count_filter = move |sql: &mut Sql| {
-        count_filter.push(sql);
-        if !vod {
-            sql.push(" and \"channels\".\"is_vod\" = ").bool(false);
-        }
-    };
-    let ids_sql = channels::query_with(
-        playlist,
-        Vod::PerPlaylist,
-        Options {
-            ids_only: true,
-            filter: Some(&push_count_filter),
-            ..Options::default()
-        },
-    )
-    .await?;
-    // `count()` over the same statement (its binds keep their numbers)
-    let total = count(Sql {
-        text: format!("select count(*) as aggregate from ({}) as counted", ids_sql.text),
-        binds: ids_sql.binds,
-    })
-    .await?;
+    let total = channels::scope(playlist, Vod::PerPlaylist)
+        .await?
+        .filter(filter.condition())
+        .when(!vod, |query| query.filter(col("channels.is_vod").eq(false)))
+        .count()
+        .await?;
+    let total = i64::try_from(total).unwrap_or(i64::MAX);
 
     // The cached programmes of the page's mapped channels, shifted per channel
     let disk = storage::local_disk();
@@ -1035,18 +977,11 @@ async fn guide(
 
 /// `Epg::find($id)` when it's cached: its uuid.
 async fn cached_epg_uuid(epg_id: i64) -> laravel::Result<Option<String>> {
-    let mut sql = Sql::default();
-    sql.push("select uuid::text as uuid, is_cached from epgs where id = ")
-        .int(epg_id);
-    let rows = sql.fetch_all().await?;
-    let Some(row) = rows.first() else {
-        return Ok(None);
-    };
-    let cached = row.try_get::<Option<bool>, _>("is_cached")?.unwrap_or(false);
-    Ok(cached
-        .then(|| row.try_get::<Option<String>, _>("uuid"))
-        .transpose()?
-        .flatten())
+    Ok(Epg::query()
+        .find(epg_id)
+        .await?
+        .filter(|epg| epg.is_cached.unwrap_or(false))
+        .map(|epg| epg.uuid.to_string()))
 }
 
 #[cfg(test)]

@@ -203,7 +203,7 @@ async fn profiles(request: Request) -> laravel::Result<Response> {
             sql.push("select \"groups\".\"id\", \"groups\".\"name\" from \"groups\" inner join \"merged_playlist_playlist\" on \"merged_playlist_playlist\".\"playlist_id\" = \"groups\".\"playlist_id\" where \"merged_playlist_playlist\".\"merged_playlist_id\" = ")
                 .int(merged_id);
             if let Some(alias) = &playlist.alias {
-                alias.merged_groups_filter(&mut sql);
+                alias.merged_groups_filter(&mut sql)?;
             }
         }
         // An alias without a target has no groups query: the editor's error

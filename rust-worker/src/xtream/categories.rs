@@ -234,8 +234,7 @@ async fn channel_constraint(
         None => {}
     }
     if hides_unmatched {
-        sql.push(" and ");
-        only_unmatched_channels(sql);
+        sql.push(" and ").condition(only_unmatched_channels())?;
     }
     sql.push(" and \"channels\".\"is_aio_failover_clone\" = ")
         .bool(false)
@@ -261,7 +260,7 @@ async fn group_categories(playlist: &Playlist, is_vod: bool, alias_filter: &[Str
             sql.push("select \"groups\".*, \"merged_playlist_playlist\".\"merged_playlist_id\" as \"laravel_through_key\", \"groups\".\"sort_order\"::float8 as \"sort_order_float\" from \"groups\" inner join \"merged_playlist_playlist\" on \"merged_playlist_playlist\".\"playlist_id\" = \"groups\".\"playlist_id\" where \"merged_playlist_playlist\".\"merged_playlist_id\" = ")
                 .int(merged_playlist_id);
             if let Some(alias) = alias {
-                alias.merged_groups_filter(&mut sql);
+                alias.merged_groups_filter(&mut sql)?;
             }
         }
         _ => return Ok(Vec::new()),

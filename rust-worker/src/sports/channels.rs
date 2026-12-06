@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use laravel::db::sqlx::Row as _;
+use laravel::db;
 use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
 use serde_json::{Map, Value, json};
@@ -12,7 +12,8 @@ use serde_json::{Map, Value, json};
 use super::Sports;
 use super::matching::{Game, Games, best_game, prepare};
 use crate::epg::store::Store;
-use crate::playlist::output::channels::{self, Options, Sql, Vod};
+use crate::models::Epg;
+use crate::playlist::output::channels::{self, Vod};
 use crate::playlist::output::{Kind, Playlist};
 use crate::support::{php_cache, storage};
 
@@ -24,6 +25,16 @@ const TIME_BUDGET_SECONDS: u64 = 20;
 const MATCH_PROGRAMME_TITLE: i64 = 0;
 const MATCH_CHANNEL_TITLE: i64 = 1;
 const MATCH_PROGRAMME_SUBTITLE: i64 = 2;
+
+/// A live channel as matching reads it: its titles and mapped guide channel.
+#[derive(db::FromRow)]
+struct LiveChannel {
+    id: i64,
+    title: Option<String>,
+    title_custom: Option<String>,
+    epg_id: Option<i64>,
+    epg_channel_key: Option<String>,
+}
 
 /// The model class a playlist's cache key names.
 fn class(playlist: &Playlist) -> &'static str {
@@ -139,35 +150,25 @@ async fn matched(
         })
     };
 
-    let select = |sql: &mut Sql| {
-        sql.push(", \"channels\".\"title\", \"channels\".\"title_custom\", \"epg_channels\".\"epg_id\" as \"epg_id\", \"epg_channels\".\"channel_id\" as \"epg_channel_key\"");
-    };
-    let rows = channels::query_with(
-        playlist,
-        Vod::None,
-        Options {
-            ids_only: true,
-            select: Some(&select),
-            unordered: true,
-            ..Options::default()
-        },
-    )
-    .await?
-    .fetch_all()
-    .await?;
+    let rows: Vec<LiveChannel> = channels::scope(playlist, Vod::None)
+        .await?
+        .select([
+            "channels.id",
+            "channels.title",
+            "channels.title_custom",
+            "epg_channels.epg_id as epg_id",
+            "epg_channels.channel_id as epg_channel_key",
+        ])
+        .get()
+        .await?;
     let mut by_guide: Vec<(i64, GuideChannels)> = Vec::new();
-    for row in &rows {
-        let id: i64 = row.try_get("id")?;
-        let title = row
-            .try_get::<Option<String>, _>("title_custom")?
-            .or(row.try_get::<Option<String>, _>("title")?)
-            .unwrap_or_default();
+    for row in rows {
+        let id = row.id;
+        let title = row.title_custom.or(row.title).unwrap_or_default();
         if let Some(index) = game_for(&title) {
             record(&mut found, &games.games[index], id, MATCH_CHANNEL_TITLE, None);
         }
-        let epg_id: Option<i64> = row.try_get("epg_id")?;
-        let key: Option<String> = row.try_get("epg_channel_key")?;
-        if let (Some(epg_id), Some(key)) = (epg_id, key) {
+        if let (Some(epg_id), Some(key)) = (row.epg_id, row.epg_channel_key) {
             let guide = match by_guide.iter().position(|(id, _)| *id == epg_id) {
                 Some(index) => &mut by_guide[index].1,
                 None => {
@@ -189,12 +190,12 @@ async fn matched(
     let (from_ts, to_ts) = (first + AIRS_FROM_SECONDS, last + AIRS_UNTIL_SECONDS);
     let mut finished = true;
     if !by_guide.is_empty() {
-        let mut sql = Sql::default();
-        sql.push("select \"id\", \"uuid\"::text as \"uuid\" from \"epgs\" where ");
-        sql.in_ints("\"id\"", &by_guide.iter().map(|(id, _)| *id).collect::<Vec<_>>());
-        'epgs: for row in sql.fetch_all().await? {
-            let epg_id: i64 = row.try_get("id")?;
-            let uuid: String = row.try_get("uuid")?;
+        let epgs = Epg::query()
+            .filter(Epg::id.is_in(by_guide.iter().map(|(id, _)| *id).collect::<Vec<_>>()))
+            .get()
+            .await?;
+        'epgs: for epg in epgs {
+            let (epg_id, uuid) = (epg.id, epg.uuid.to_string());
             let Some((_, guide_channels)) = by_guide.iter().find(|(id, _)| *id == epg_id) else {
                 continue;
             };

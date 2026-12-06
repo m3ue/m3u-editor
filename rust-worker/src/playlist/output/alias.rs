@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use laravel::db::{self, col};
+use laravel::db::{self, Builder, Condition, col};
 use laravel::time::Timestamp;
 use serde_json::{Map, Value};
 
@@ -219,24 +219,36 @@ impl Alias {
     }
 
     /// `applyChannelFilters()`: each filtered channel type limited to what the alias delivers.
-    pub async fn channel_filters(&self, sql: &mut Sql) -> laravel::Result<()> {
+    pub async fn channel_condition(&self) -> laravel::Result<Option<Condition>> {
+        let mut parts = Vec::new();
         for (content, is_vod) in [(ContentType::Live, false), (ContentType::Vod, true)] {
-            if !self.is_content_filtered(content) {
-                continue;
+            if self.is_content_filtered(content) {
+                parts.push(col("channels.is_vod").eq(!is_vod) | self.content_condition(content).await?);
             }
-            sql.push(" and (\"channels\".\"is_vod\" = ").bool(!is_vod).push(" or (");
-            self.content_filter(sql, content).await?;
-            sql.push("))");
+        }
+        Ok((!parts.is_empty()).then(|| db::all(parts)))
+    }
+
+    /// `applyContentFilter()` on a series query, when the alias filters series.
+    pub async fn series_condition(&self) -> laravel::Result<Option<Condition>> {
+        if !self.is_content_filtered(ContentType::Series) {
+            return Ok(None);
+        }
+        Ok(Some(self.content_condition(ContentType::Series).await?))
+    }
+
+    /// `applyChannelFilters()` pushed onto a statement not yet on the query builder.
+    pub async fn channel_filters(&self, sql: &mut Sql) -> laravel::Result<()> {
+        if let Some(condition) = self.channel_condition().await? {
+            sql.push(" and ").condition(condition)?;
         }
         Ok(())
     }
 
-    /// `applyContentFilter()` on a series query, when the alias filters series.
+    /// `series_condition()` pushed onto a statement not yet on the query builder.
     pub async fn series_filters(&self, sql: &mut Sql) -> laravel::Result<()> {
-        if self.is_content_filtered(ContentType::Series) {
-            sql.push(" and (");
-            self.content_filter(sql, ContentType::Series).await?;
-            sql.push(")");
+        if let Some(condition) = self.series_condition().await? {
+            sql.push(" and ").condition(condition)?;
         }
         Ok(())
     }
@@ -260,193 +272,161 @@ impl Alias {
 
     /// `groups()`' scope for a merged alias: each filtered type's groups limited to the
     /// allowed source groups (and not the blocked ones), an unfiltered type left whole.
-    pub fn merged_groups_filter(&self, sql: &mut Sql) {
-        if self.merged_playlist_id.is_none() {
-            return;
-        }
+    pub fn merged_groups_condition(&self) -> Option<Condition> {
+        self.merged_playlist_id?;
         let filtered = [
             ("live", ContentType::Live, self.is_content_filtered(ContentType::Live)),
             ("vod", ContentType::Vod, self.is_content_filtered(ContentType::Vod)),
         ];
         if !filtered.iter().any(|(_, _, is_filtered)| *is_filtered) {
-            return;
+            return None;
         }
-        sql.push(" and (");
-        for (index, (kind, content, is_filtered)) in filtered.iter().enumerate() {
-            if index > 0 {
-                sql.push(" or ");
-            }
-            sql.push("(\"groups\".\"type\" = ").text(*kind);
-            if *is_filtered {
-                if self.has_allow_list(*content)
-                    && let Selection::Pairs(pairs) = self.allow_set(*content)
+        Some(db::any(filtered.map(|(kind, content, is_filtered)| {
+            let mut condition = col("groups.type").eq(kind);
+            if is_filtered {
+                if self.has_allow_list(content)
+                    && let Selection::Pairs(pairs) = self.allow_set(content)
                 {
-                    sql.push(" and (");
-                    groups_to_source_groups(sql, &pairs);
-                    sql.push(")");
+                    condition &= groups_to_source_groups(&pairs);
                 }
-                if let Selection::Pairs(pairs) = self.block_set(*content)
+                if let Selection::Pairs(pairs) = self.block_set(content)
                     && !pairs.is_empty()
                 {
-                    sql.push(" and not (");
-                    groups_to_source_groups(sql, &pairs);
-                    sql.push(")");
+                    condition &= !groups_to_source_groups(&pairs);
                 }
             }
-            sql.push(")");
-        }
-        sql.push(")");
+            condition
+        })))
     }
 
-    /// `applyContentFilter()` as its own clause (the caller wraps it).
+    /// `merged_groups_condition()` pushed onto a statement not yet on the query builder.
+    pub fn merged_groups_filter(&self, sql: &mut Sql) -> laravel::Result<()> {
+        if let Some(condition) = self.merged_groups_condition() {
+            sql.push(" and ").condition(condition)?;
+        }
+        Ok(())
+    }
+
+    /// `applyContentFilter()` pushed onto a statement not yet on the query builder (the
+    /// caller wraps it).
     pub async fn content_filter_clause(&self, sql: &mut Sql, content: ContentType) -> laravel::Result<()> {
-        self.content_filter(sql, content).await
+        sql.condition(self.content_condition(content).await?)?;
+        Ok(())
     }
 
     /// `applyContentFilter()`: the allow-list, minus what a block bouquet hides.
-    async fn content_filter(&self, sql: &mut Sql, content: ContentType) -> laravel::Result<()> {
-        let mut any = false;
+    pub async fn content_condition(&self, content: ContentType) -> laravel::Result<Condition> {
+        let mut parts = Vec::new();
         if self.has_allow_list(content) {
-            let allow = self.allow_set(content);
-            sql.push("(");
-            self.match_content(sql, content, &allow, true).await?;
-            sql.push(")");
-            any = true;
+            parts.push(self.match_content(content, &self.allow_set(content), true).await?);
         }
         let block = self.block_set(content);
         if !block.is_empty() {
-            if any {
-                sql.push(" and ");
-            }
-            sql.push("not (");
-            self.match_content(sql, content, &block, false).await?;
-            sql.push(")");
-            any = true;
+            parts.push(!self.match_content(content, &block, false).await?);
         }
-        if !any {
-            sql.push("1 = 1");
-        }
-        Ok(())
+        Ok(db::all(parts))
     }
 
     /// `matchContent()`: the matcher for the alias's target kind.
     async fn match_content(
         &self,
-        sql: &mut Sql,
         content: ContentType,
         set: &Selection,
         is_allow_list: bool,
-    ) -> laravel::Result<()> {
+    ) -> laravel::Result<Condition> {
         let series = content == ContentType::Series;
-        match set {
+        Ok(match set {
             Selection::Pairs(pairs) if self.merged_playlist_id.is_some() => {
                 if series {
-                    self.series_to_source_categories(sql, pairs).await
+                    self.series_to_source_categories(pairs).await?
                 } else {
-                    channels_to_source_groups(sql, pairs, is_allow_list);
-                    Ok(())
+                    channels_to_source_groups(pairs, is_allow_list)
                 }
             }
             Selection::Names(names) if self.custom_playlist_id.is_some() => {
                 if series {
-                    self.series_to_custom_categories(sql, names).await
+                    self.series_to_custom_categories(names).await?
                 } else {
-                    self.channels_to_custom_groups(sql, names).await
+                    self.channels_to_custom_groups(names).await?
                 }
             }
             Selection::Names(names) => {
                 if series {
-                    self.series_to_playlist_categories(sql, names).await
+                    self.series_to_playlist_categories(names).await?
                 } else {
-                    self.channels_to_playlist_groups(sql, names, is_allow_list);
-                    Ok(())
+                    self.channels_to_playlist_groups(names, is_allow_list)
                 }
             }
-            Selection::Pairs(_) => {
-                sql.push("1 = 0");
-                Ok(())
-            }
-        }
+            Selection::Pairs(_) => never(),
+        })
     }
 
     /// `constrainChannelsToPlaylistGroups()`.
-    fn channels_to_playlist_groups(&self, sql: &mut Sql, names: &[String], include_ungrouped_custom: bool) {
+    fn channels_to_playlist_groups(&self, names: &[String], include_ungrouped_custom: bool) -> Condition {
         if names.is_empty() {
-            sql.push("1 = 0");
-            return;
+            return never();
         }
-        sql.push("((\"channels\".\"group_internal\" is not null and ");
-        sql.in_texts("\"channels\".\"group_internal\"", names);
-        sql.push(") or (\"channels\".\"is_custom\" = ")
-            .bool(true)
-            .push(" and \"channels\".\"group\" is not null and ");
-        sql.in_texts("\"channels\".\"group\"", names);
-        sql.push(") or (\"channels\".\"group_id\" is not null and \"channels\".\"group_id\" in (");
-        self.custom_group_ids(sql, names);
-        sql.push("))");
+        let mut condition = (col("channels.group_internal").is_not_null()
+            & col("channels.group_internal").is_in(names.to_vec()))
+            | (col("channels.is_custom").eq(true)
+                & col("channels.group").is_not_null()
+                & col("channels.group").is_in(names.to_vec()))
+            | (col("channels.group_id").is_not_null() & col("channels.group_id").is_in(self.custom_group_ids(names)));
         if include_ungrouped_custom {
-            sql.push(" or (\"channels\".\"is_custom\" = ")
-                .bool(true)
-                .push(" and \"channels\".\"group\" is null)");
+            condition |= col("channels.is_custom").eq(true) & col("channels.group").is_null();
         }
-        sql.push(")");
+        condition
     }
 
     /// `customGroupIds()`: the playlist's custom groups by `name_internal`, and the groups
     /// folded into them.
-    fn custom_group_ids(&self, sql: &mut Sql, names: &[String]) {
+    fn custom_group_ids(&self, names: &[String]) -> Builder {
         let playlist_id = self.playlist_id.unwrap_or(0);
-        let named = |sql: &mut Sql| {
-            sql.push("select \"id\" from \"groups\" where \"playlist_id\" = ")
-                .int(playlist_id)
-                .push(" and \"custom\" = ")
-                .bool(true)
-                .push(" and not exists (select 1 from \"source_groups\" where \"source_groups\".\"playlist_id\" = \"groups\".\"playlist_id\" and \"source_groups\".\"type\" = \"groups\".\"type\" and \"source_groups\".\"name\" = \"groups\".\"name_internal\") and ");
-            sql.in_texts("\"name_internal\"", names);
-            sql.push(" and \"groups\".\"deleted_at\" is null");
-        };
-        sql.push("select \"id\" from \"groups\" where \"playlist_id\" = ")
-            .int(playlist_id)
-            .push(" and (\"id\" in (");
-        named(sql);
-        sql.push(") or \"parent_id\" in (");
-        named(sql);
-        sql.push(")) and \"groups\".\"deleted_at\" is null");
+        let named = db::table("groups").select(["id"]).filter(
+            col("playlist_id").eq(playlist_id)
+                & col("custom").eq(true)
+                & !db::exists(db::table("source_groups").filter(
+                    col("source_groups.playlist_id").eq(col("groups.playlist_id"))
+                        & col("source_groups.type").eq(col("groups.type"))
+                        & col("source_groups.name").eq(col("groups.name_internal")),
+                ))
+                & col("name_internal").is_in(names.to_vec())
+                & col("groups.deleted_at").is_null(),
+        );
+        db::table("groups").select(["id"]).filter(
+            col("playlist_id").eq(playlist_id)
+                & (col("id").is_in(named.clone()) | col("parent_id").is_in(named))
+                & col("groups.deleted_at").is_null(),
+        )
     }
 
     /// `constrainSeriesToPlaylistCategories()`.
-    async fn series_to_playlist_categories(&self, sql: &mut Sql, names: &[String]) -> laravel::Result<()> {
+    async fn series_to_playlist_categories(&self, names: &[String]) -> laravel::Result<Condition> {
         if names.is_empty() {
-            sql.push("1 = 0");
-            return Ok(());
+            return Ok(never());
         }
         let playlist_id = self.playlist_id.unwrap_or(0);
         let ids: Vec<i64> = db::table("source_categories")
             .filter(col("playlist_id").eq(playlist_id) & col("name").is_in(names.to_vec()))
             .pluck("source_category_id")
             .await?;
-
-        sql.push("(");
-        if !ids.is_empty() {
-            sql.push("(\"series\".\"source_category_id\" is not null and ");
-            sql.in_ints("\"series\".\"source_category_id\"", &ids);
-            sql.push(") or ");
-        }
-        sql.push("(\"series\".\"category_id\" is not null and \"series\".\"category_id\" in (");
-        let named = |sql: &mut Sql| {
-            sql.push("select \"id\" from \"categories\" where \"playlist_id\" = ")
-                .int(playlist_id)
-                .push(" and not exists (select 1 from \"source_categories\" where \"source_categories\".\"playlist_id\" = \"categories\".\"playlist_id\" and \"source_categories\".\"name\" = \"categories\".\"name_internal\") and ");
-            sql.in_texts("\"name_internal\"", names);
-        };
-        sql.push("select \"id\" from \"categories\" where \"playlist_id\" = ")
-            .int(playlist_id)
-            .push(" and (\"id\" in (");
-        named(sql);
-        sql.push(") or \"parent_id\" in (");
-        named(sql);
-        sql.push("))))");
-        Ok(())
+        let named = db::table("categories").select(["id"]).filter(
+            col("playlist_id").eq(playlist_id)
+                & !db::exists(db::table("source_categories").filter(
+                    col("source_categories.playlist_id").eq(col("categories.playlist_id"))
+                        & col("source_categories.name").eq(col("categories.name_internal")),
+                ))
+                & col("name_internal").is_in(names.to_vec()),
+        );
+        let categories = db::table("categories").select(["id"]).filter(
+            col("playlist_id").eq(playlist_id) & (col("id").is_in(named.clone()) | col("parent_id").is_in(named)),
+        );
+        let by_category = col("series.category_id").is_not_null() & col("series.category_id").is_in(categories);
+        Ok(if ids.is_empty() {
+            by_category
+        } else {
+            (col("series.source_category_id").is_not_null() & col("series.source_category_id").is_in(ids)) | by_category
+        })
     }
 
     /// `resolveCustomTagIds()`: tag ids of a type by display name.
@@ -473,64 +453,63 @@ impl Alias {
 
     /// `constrainChannelsToCustomGroups()`: the channel's group tag, or (untagged) its
     /// provider group name.
-    async fn channels_to_custom_groups(&self, sql: &mut Sql, names: &[String]) -> laravel::Result<()> {
+    async fn channels_to_custom_groups(&self, names: &[String]) -> laravel::Result<Condition> {
         let tag_type = self.custom_playlist_uuid.clone();
         let tag_ids = self.custom_tag_ids(tag_type.as_deref(), names).await?;
-        sql.push("(exists (select 1 from \"taggables\" where \"taggables\".\"taggable_id\" = \"channels\".\"id\" and \"taggables\".\"taggable_type\" = ")
-            .text(CHANNEL_MORPH)
-            .push(" and ");
-        sql.in_ints("\"taggables\".\"tag_id\"", &tag_ids);
-        sql.push(") or (not exists (select 1 from \"taggables\" inner join \"tags\" on \"tags\".\"id\" = \"taggables\".\"tag_id\" where \"taggables\".\"taggable_id\" = \"channels\".\"id\" and \"taggables\".\"taggable_type\" = ")
-            .text(CHANNEL_MORPH)
-            .push(" and ");
-        sql.equals_text("\"tags\".\"type\"", tag_type.as_deref());
-        sql.push(") and \"channels\".\"group\" is not null and ");
-        sql.in_texts("\"channels\".\"group\"", names);
-        sql.push("))");
-        Ok(())
+        let tagged = db::exists(db::table("taggables").filter(
+            col("taggables.taggable_id").eq(col("channels.id"))
+                & col("taggables.taggable_type").eq(CHANNEL_MORPH)
+                & col("taggables.tag_id").is_in(tag_ids),
+        ));
+        let untyped = db::exists(
+            db::table("taggables")
+                .join("tags", col("tags.id").eq(col("taggables.tag_id")))
+                .filter(
+                    col("taggables.taggable_id").eq(col("channels.id"))
+                        & col("taggables.taggable_type").eq(CHANNEL_MORPH)
+                        & col("tags.type").eq(tag_type),
+                ),
+        );
+        Ok(tagged | (!untyped & col("channels.group").is_not_null() & col("channels.group").is_in(names.to_vec())))
     }
 
     /// `constrainSeriesToCustomCategories()`.
-    async fn series_to_custom_categories(&self, sql: &mut Sql, names: &[String]) -> laravel::Result<()> {
+    async fn series_to_custom_categories(&self, names: &[String]) -> laravel::Result<Condition> {
         let tag_type = format!("{}-category", self.custom_playlist_uuid.clone().unwrap_or_default());
         let tag_ids = self.custom_tag_ids(Some(&tag_type), names).await?;
-        sql.push("(exists (select 1 from \"taggables\" where \"taggables\".\"taggable_id\" = \"series\".\"id\" and \"taggables\".\"taggable_type\" = ")
-            .text(SERIES_MORPH)
-            .push(" and ");
-        sql.in_ints("\"taggables\".\"tag_id\"", &tag_ids);
-        sql.push(") or (not exists (select 1 from \"taggables\" inner join \"tags\" on \"tags\".\"id\" = \"taggables\".\"tag_id\" where \"taggables\".\"taggable_id\" = \"series\".\"id\" and \"taggables\".\"taggable_type\" = ")
-            .text(SERIES_MORPH)
-            .push(" and \"tags\".\"type\" = ")
-            .text(tag_type)
-            .push(") and exists (select 1 from \"categories\" where \"categories\".\"id\" = \"series\".\"category_id\" and ");
-        sql.in_texts("\"categories\".\"name\"", names);
-        sql.push(")))");
-        Ok(())
+        let tagged = db::exists(db::table("taggables").filter(
+            col("taggables.taggable_id").eq(col("series.id"))
+                & col("taggables.taggable_type").eq(SERIES_MORPH)
+                & col("taggables.tag_id").is_in(tag_ids),
+        ));
+        let untyped = db::exists(
+            db::table("taggables")
+                .join("tags", col("tags.id").eq(col("taggables.tag_id")))
+                .filter(
+                    col("taggables.taggable_id").eq(col("series.id"))
+                        & col("taggables.taggable_type").eq(SERIES_MORPH)
+                        & col("tags.type").eq(tag_type),
+                ),
+        );
+        let in_category =
+            db::exists(db::table("categories").filter(
+                col("categories.id").eq(col("series.category_id")) & col("categories.name").is_in(names.to_vec()),
+            ));
+        Ok(tagged | (!untyped & in_category))
     }
 
     /// `constrainSeriesToSourceCategories()`: each source's own provider category ids.
-    async fn series_to_source_categories(&self, sql: &mut Sql, pairs: &[(i64, String)]) -> laravel::Result<()> {
+    async fn series_to_source_categories(&self, pairs: &[(i64, String)]) -> laravel::Result<Condition> {
         let by_playlist = names_by_playlist(pairs);
         let mut ids: Vec<(i64, Vec<i64>)> = Vec::new();
         if !by_playlist.is_empty() {
-            let mut lookup = Sql::default();
-            lookup.push("select \"playlist_id\", \"source_category_id\" from \"source_categories\" where (");
-            for (index, (playlist_id, names)) in by_playlist.iter().enumerate() {
-                if index > 0 {
-                    lookup.push(" or ");
-                }
-                lookup.push("(\"playlist_id\" = ").int(*playlist_id).push(" and ");
-                lookup.in_texts("\"name\"", names);
-                lookup.push(")");
-            }
-            lookup.push(")");
-            let pool = crate::playlist::import::sql::pool().await?;
-            let rows: Vec<(i64, i64)> =
-                laravel::db::sqlx::query_as(laravel::db::sqlx::AssertSqlSafe(lookup.text.clone()))
-                    .bind_all(&lookup)
-                    .fetch_all(&pool)
-                    .await
-                    .map_err(laravel::Error::from)?;
+            let rows: Vec<(i64, i64)> = db::table("source_categories")
+                .select(["playlist_id", "source_category_id"])
+                .filter(db::any(by_playlist.iter().map(|(playlist_id, names)| {
+                    col("playlist_id").eq(*playlist_id) & col("name").is_in(names.clone())
+                })))
+                .get()
+                .await?;
             for (playlist_id, source_category_id) in rows {
                 match ids.iter_mut().find(|(id, _)| *id == playlist_id) {
                     Some((_, list)) => {
@@ -542,23 +521,11 @@ impl Alias {
                 }
             }
         }
-        if ids.is_empty() {
-            sql.push("1 = 0");
-            return Ok(());
-        }
-        sql.push("(");
-        for (index, (playlist_id, source_ids)) in ids.iter().enumerate() {
-            if index > 0 {
-                sql.push(" or ");
-            }
-            sql.push("(\"series\".\"playlist_id\" = ")
-                .int(*playlist_id)
-                .push(" and \"series\".\"source_category_id\" is not null and ");
-            sql.in_ints("\"series\".\"source_category_id\"", source_ids);
-            sql.push(")");
-        }
-        sql.push(")");
-        Ok(())
+        Ok(db::any(ids.into_iter().map(|(playlist_id, source_ids)| {
+            col("series.playlist_id").eq(playlist_id)
+                & col("series.source_category_id").is_not_null()
+                & col("series.source_category_id").is_in(source_ids)
+        })))
     }
 
     // -- Stream URLs ------------------------------------------------------------------
@@ -759,56 +726,33 @@ fn names_by_playlist(pairs: &[(i64, String)]) -> Vec<(i64, Vec<String>)> {
     grouped
 }
 
+/// A condition no row meets (Laravel's `1 = 0`).
+fn never() -> Condition {
+    db::any(Vec::<Condition>::new())
+}
+
 /// `constrainChannelsToSourceGroups()`.
-fn channels_to_source_groups(sql: &mut Sql, pairs: &[(i64, String)], include_ungrouped_custom: bool) {
-    let grouped = names_by_playlist(pairs);
-    if grouped.is_empty() {
-        sql.push("1 = 0");
-        return;
-    }
-    sql.push("(");
-    for (index, (playlist_id, names)) in grouped.iter().enumerate() {
-        if index > 0 {
-            sql.push(" or ");
-        }
-        sql.push("(\"channels\".\"playlist_id\" = ")
-            .int(*playlist_id)
-            .push(" and ((\"channels\".\"group_internal\" is not null and ");
-        sql.in_texts("\"channels\".\"group_internal\"", names);
-        sql.push(") or (\"channels\".\"is_custom\" = ")
-            .bool(true)
-            .push(" and \"channels\".\"group\" is not null and ");
-        sql.in_texts("\"channels\".\"group\"", names);
-        sql.push(")");
+fn channels_to_source_groups(pairs: &[(i64, String)], include_ungrouped_custom: bool) -> Condition {
+    db::any(names_by_playlist(pairs).into_iter().map(|(playlist_id, names)| {
+        let mut grouped = (col("channels.group_internal").is_not_null()
+            & col("channels.group_internal").is_in(names.clone()))
+            | (col("channels.is_custom").eq(true)
+                & col("channels.group").is_not_null()
+                & col("channels.group").is_in(names));
         if include_ungrouped_custom {
-            sql.push(" or (\"channels\".\"is_custom\" = ")
-                .bool(true)
-                .push(" and \"channels\".\"group\" is null)");
+            grouped |= col("channels.is_custom").eq(true) & col("channels.group").is_null();
         }
-        sql.push("))");
-    }
-    sql.push(")");
+        col("channels.playlist_id").eq(playlist_id) & grouped
+    }))
 }
 
 /// `constrainGroupsToSourceGroups()`.
-fn groups_to_source_groups(sql: &mut Sql, pairs: &[(i64, String)]) {
-    let grouped = names_by_playlist(pairs);
-    if grouped.is_empty() {
-        sql.push("1 = 0");
-        return;
-    }
-    sql.push("(");
-    for (index, (playlist_id, names)) in grouped.iter().enumerate() {
-        if index > 0 {
-            sql.push(" or ");
-        }
-        sql.push("(\"groups\".\"playlist_id\" = ")
-            .int(*playlist_id)
-            .push(" and \"groups\".\"name_internal\" is not null and ");
-        sql.in_texts("\"groups\".\"name_internal\"", names);
-        sql.push(")");
-    }
-    sql.push(")");
+fn groups_to_source_groups(pairs: &[(i64, String)]) -> Condition {
+    db::any(names_by_playlist(pairs).into_iter().map(|(playlist_id, names)| {
+        col("groups.playlist_id").eq(playlist_id)
+            & col("groups.name_internal").is_not_null()
+            & col("groups.name_internal").is_in(names)
+    }))
 }
 
 /// A Spatie tag's display name: its `en` translation (`getAttributeValue('name')` in the
@@ -930,25 +874,4 @@ fn string(value: Option<&Value>) -> String {
 /// PHP truthiness of a string ("" and "0" are false).
 fn php_truthy(value: &str) -> bool {
     !value.is_empty() && value != "0"
-}
-
-trait BindAll<'q> {
-    fn bind_all(self, sql: &Sql) -> Self;
-}
-
-impl<'q, O> BindAll<'q>
-    for laravel::db::sqlx::query::QueryAs<'q, laravel::db::sqlx::Postgres, O, laravel::db::sqlx::postgres::PgArguments>
-{
-    fn bind_all(mut self, sql: &Sql) -> Self {
-        use super::channels::Bind;
-        for bind in &sql.binds {
-            self = match bind {
-                Bind::Bool(value) => self.bind(*value),
-                Bind::Int(value) => self.bind(*value),
-                Bind::Text(value) => self.bind(value.clone()),
-                Bind::Null => self.bind(None::<String>),
-            };
-        }
-        self
-    }
 }

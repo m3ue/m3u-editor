@@ -4,9 +4,10 @@
 use std::collections::HashMap;
 use std::fmt;
 
-use laravel::db::sqlx::Row as _;
+use laravel::db::{self, AnyRow};
+use laravel::stream::TryStreamExt;
 
-use super::channels::{self, Options, Vod};
+use super::channels::{self, Vod};
 use super::{IdChannelBy, Numbering, Playlist};
 
 /// `int|string|null`: a whole number, or a "major.minor" string.
@@ -109,6 +110,37 @@ pub fn is_positional(playlist: &Playlist) -> bool {
         || numbering.id_channel_by == IdChannelBy::Number
 }
 
+/// A channel's own numbers, as the light copy of the output query reads them (a custom
+/// playlist's pivot numbers too).
+struct NumberedChannel {
+    id: i64,
+    channel: Option<i64>,
+    channel_minor: Option<i64>,
+    pivot_channel_number: Option<i64>,
+    pivot_channel_minor: Option<i64>,
+}
+
+impl db::FromRow for NumberedChannel {
+    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
+        let pivot = row.column_names().contains(&"pivot_channel_number");
+        Ok(Self {
+            id: row.try_get("id")?,
+            channel: row.try_get("channel")?,
+            channel_minor: row.try_get("channel_minor")?,
+            pivot_channel_number: if pivot {
+                row.try_get("pivot_channel_number")?
+            } else {
+                None
+            },
+            pivot_channel_minor: if pivot {
+                row.try_get("pivot_channel_minor")?
+            } else {
+                None
+            },
+        })
+    }
+}
+
 /// The second half of `ChannelNumberSequence::numbersFor()`: the numbers the `wanted`
 /// channels get in the full listing's sequence, walking a light copy of the full query.
 pub async fn numbers_in_sequence<V>(
@@ -121,33 +153,23 @@ pub async fn numbers_in_sequence<V>(
     if wanted.is_empty() {
         return Ok(numbers);
     }
-    let full_sql = channels::query_with(
-        playlist,
-        full,
-        Options {
-            light: true,
-            ..Options::default()
-        },
-    )
-    .await?;
+    let mut columns = vec!["channels.id", "channels.channel", "channels.channel_minor"];
+    if custom {
+        columns.extend([
+            "channel_custom_playlist.channel_number as pivot_channel_number",
+            "channel_custom_playlist.channel_minor as pivot_channel_minor",
+        ]);
+    }
+    let full_query = channels::order(playlist, channels::scope(playlist, full).await?.select(columns));
+    let mut rows = full_query.cursor::<NumberedChannel>();
     let mut sequence = Sequence::new(&playlist.numbering);
-    for row in full_sql.fetch_all().await? {
-        let id: i64 = row.try_get("id")?;
-        let pivot = |column: &str| -> laravel::Result<Option<i64>> {
-            Ok(if custom {
-                match column {
-                    "pivot_channel_number" => row.try_get::<Option<i32>, _>(column)?.map(i64::from),
-                    _ => row.try_get::<Option<i16>, _>(column)?.map(i64::from),
-                }
-            } else {
-                None
-            })
-        };
+    while let Some(row) = rows.try_next().await? {
+        let id = row.id;
         let number = sequence.next(resolve(
-            row.try_get::<Option<i32>, _>("channel")?.map(i64::from),
-            row.try_get::<Option<i16>, _>("channel_minor")?.map(i64::from),
-            pivot("pivot_channel_number")?,
-            pivot("pivot_channel_minor")?,
+            row.channel,
+            row.channel_minor,
+            row.pivot_channel_number,
+            row.pivot_channel_minor,
         ));
         if wanted.contains_key(&id) {
             numbers.insert(id, number);

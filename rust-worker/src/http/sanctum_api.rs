@@ -529,7 +529,7 @@ async fn group_count(playlist: &Playlist, target: Option<&Playlist>) -> laravel:
             sql.push("select count(*) as \"aggregate\" from \"groups\" inner join \"merged_playlist_playlist\" on \"merged_playlist_playlist\".\"playlist_id\" = \"groups\".\"playlist_id\" where \"merged_playlist_playlist\".\"merged_playlist_id\" = ")
                 .int(id);
             if let Some(alias) = &playlist.alias {
-                alias.merged_groups_filter(&mut sql);
+                alias.merged_groups_filter(&mut sql)?;
             }
             sql.push(" and \"groups\".\"deleted_at\" is null");
         }

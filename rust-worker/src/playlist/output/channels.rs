@@ -9,6 +9,7 @@
 use futures_util::StreamExt;
 use futures_util::stream::BoxStream;
 use laravel::db::sqlx::{self, Postgres, Row, postgres::PgRow};
+use laravel::db::{self, AnyRow, Builder, Condition, IntoCondition, Raw, Selection, col};
 use serde_json::Value;
 
 use super::{Kind, Playlist};
@@ -95,6 +96,47 @@ impl Sql {
         self.push(")")
     }
 
+    /// A query builder condition, compiled by the framework and appended in parentheses with
+    /// its binds renumbered after this statement's. It bridges the statements not yet on the
+    /// query builder to the conditions that are.
+    pub fn condition(&mut self, condition: impl IntoCondition) -> laravel::Result<&mut Self> {
+        const PREFIX: &str = "select * from \"channels\" where ";
+        let compiled = db::table("channels").filter(condition).to_sql()?;
+        let Some(text) = compiled.text().strip_prefix(PREFIX) else {
+            return Ok(self.push("1 = 1"));
+        };
+        let offset = self.binds.len();
+        let mut renumbered = String::with_capacity(text.len());
+        let mut rest = text;
+        while let Some(at) = rest.find('$') {
+            renumbered.push_str(&rest[..at]);
+            let digits = rest[at + 1..].chars().take_while(char::is_ascii_digit).count();
+            let number: usize = rest[at + 1..at + 1 + digits].parse().unwrap_or(0);
+            renumbered.push_str(&format!("${}", number + offset));
+            rest = &rest[at + 1 + digits..];
+        }
+        renumbered.push_str(rest);
+        self.text.push('(');
+        self.text.push_str(&renumbered);
+        self.text.push(')');
+        for value in compiled.bindings() {
+            self.binds.push(match value {
+                db::Value::Boolean(Some(value)) => Bind::Bool(*value),
+                db::Value::SmallInteger(Some(value)) => Bind::Int(i64::from(*value)),
+                db::Value::Integer(Some(value)) => Bind::Int(i64::from(*value)),
+                db::Value::BigInteger(Some(value)) => Bind::Int(*value),
+                db::Value::Text(Some(value)) => Bind::Text(value.to_string()),
+                db::Value::Boolean(None)
+                | db::Value::SmallInteger(None)
+                | db::Value::Integer(None)
+                | db::Value::BigInteger(None)
+                | db::Value::Text(None) => Bind::Null,
+                other => return Err(laravel::Error::msg(format!("unsupported bind {other:?}"))),
+            });
+        }
+        Ok(self)
+    }
+
     /// The statement, owning its text and binds.
     /// Runs the statement and returns its rows.
     pub async fn fetch_all(self) -> laravel::Result<Vec<PgRow>> {
@@ -115,9 +157,6 @@ impl Sql {
         query
     }
 }
-
-/// `CUSTOM_CHANNEL_MINOR_ORDER`.
-const CUSTOM_CHANNEL_MINOR_ORDER: &str = "COALESCE(CASE WHEN NULLIF(channel_custom_playlist.channel_number, 0) IS NOT NULL THEN channel_custom_playlist.channel_minor ELSE channels.channel_minor END, 0)";
 
 /// The tag type a custom context's group tags carry: the custom playlist's uuid.
 pub fn tag_type(playlist: &Playlist) -> String {
@@ -148,236 +187,144 @@ pub enum Vod {
     PerPlaylist,
 }
 
-/// A clause a caller adds to the channel query.
+/// A clause a caller adds to a statement not yet on the query builder.
 pub type Clause<'a> = &'a (dyn Fn(&mut Sql) + Sync);
 
-/// How a caller changes the channel query.
-#[derive(Default, Clone, Copy)]
-pub struct Options<'a> {
-    /// `select('channels.id', 'channels.channel', 'channels.channel_minor')` (and a custom
-    /// playlist's pivot numbers) in place of the output columns.
-    pub light: bool,
-    /// `select('channels.id')`.
-    pub ids_only: bool,
-    /// More output columns (`selectRaw()`), each pushed with its leading comma.
-    pub select: Option<Clause<'a>>,
-    /// More conditions, each pushed with its leading ` and `.
-    pub filter: Option<Clause<'a>>,
-    /// A replacement ordering (`reorder()->orderBy(...)`), pushed with ` order by `.
-    pub reorder: Option<Clause<'a>>,
-    /// `reorder()` alone: no ordering at all.
-    pub unordered: bool,
+/// `getChannelQuery($playlist, $isVod)`'s joins and conditions, without its columns or
+/// ordering: the playlist's enabled channels of the asked types, for a caller selecting its
+/// own columns.
+pub async fn scope(playlist: &Playlist, vod: Vod) -> laravel::Result<Builder> {
+    let is_vod = match vod {
+        Vod::Only => Some(true),
+        Vod::None => Some(false),
+        Vod::PerPlaylist if !playlist.numbering.include_vod_in_m3u => Some(false),
+        Vod::PerPlaylist => None,
+    };
+    Ok(join_relation(playlist, db::table("channels"))
+        .left_join("groups", col("channels.group_id").eq(col("groups.id")))
+        .left_join(
+            "groups as parent_groups",
+            col("groups.parent_id").eq(col("parent_groups.id")),
+        )
+        .left_join(
+            "epg_channels",
+            col("channels.epg_channel_id").eq(col("epg_channels.id")),
+        )
+        .filter(relation_condition(playlist).await?)
+        .filter(col("channels.enabled").eq(true))
+        .when_some(is_vod, |query, is_vod| query.filter(col("channels.is_vod").eq(is_vod)))
+        .filter(col("channels.is_aio_failover_clone").eq(false)))
 }
 
-/// The statement for `getChannelQuery($playlist, $isVod)`.
-pub async fn query(playlist: &Playlist, vod: Vod) -> laravel::Result<Sql> {
-    query_with(playlist, vod, Options::default()).await
+/// `getChannelQuery($playlist, $isVod)`: the output columns, in output order.
+pub async fn query(playlist: &Playlist, vod: Vod) -> laravel::Result<Builder> {
+    let query = scope(playlist, vod).await?.select(columns(playlist));
+    Ok(order(playlist, query))
 }
 
-/// `getChannelQuery()` with a caller's changes.
-pub async fn query_with(playlist: &Playlist, vod: Vod, options: Options<'_>) -> laravel::Result<Sql> {
-    let custom = is_custom_context(playlist);
-    let tag_type = tag_type(playlist);
-    let mut sql = Sql::default();
-
-    if options.ids_only || options.light {
-        let mut columns = "select \"channels\".\"id\"".to_owned();
-        if options.light {
-            columns.push_str(", \"channels\".\"channel\", \"channels\".\"channel_minor\"");
-            if custom {
-                columns.push_str(", \"channel_custom_playlist\".\"channel_number\" as \"pivot_channel_number\", \"channel_custom_playlist\".\"channel_minor\" as \"pivot_channel_minor\"");
-            }
-        }
-        sql.push(&columns);
-        if let Some(select) = options.select {
-            select(&mut sql);
-        }
-        return finish(playlist, vod, options, sql, custom, &tag_type).await;
+/// The output query's columns: the channel, its group, linked catch-up and EPG channel, a
+/// custom playlist's group tag, and the relation's own columns (`BelongsToMany`'s pivot,
+/// `HasManyThrough`'s through key).
+fn columns(playlist: &Playlist) -> Vec<Selection> {
+    let mut columns: Vec<Selection> = vec![
+        "channels.*".into(),
+        "groups.name as group_name".into(),
+        "parent_groups.name as merged_group_name".into(),
+        "parent_groups.id as merged_group_id".into(),
+        db::raw!("COALESCE(parent_groups.sort_order, groups.sort_order)").alias("group_sort_order"),
+        "groups.aed_profile_id as group_aed_profile_id".into(),
+        db::raw!("(SELECT linked.catchup FROM channels linked WHERE linked.id = channels.catchup_channel_id AND linked.id != channels.id AND linked.user_id = channels.user_id AND linked.is_vod = false AND channels.is_vod = false)").alias("linked_catchup"),
+        db::raw!("(SELECT linked.shift FROM channels linked WHERE linked.id = channels.catchup_channel_id AND linked.id != channels.id AND linked.user_id = channels.user_id AND linked.is_vod = false AND channels.is_vod = false)").alias("linked_catchup_shift"),
+        "epg_channels.epg_id as epg_id".into(),
+        "epg_channels.icon as epg_icon".into(),
+        "epg_channels.icon_custom as epg_icon_custom".into(),
+        "epg_channels.channel_id as epg_channel_key".into(),
+        "epg_channels.lang as epg_lang".into(),
+    ];
+    if is_custom_context(playlist) {
+        let (morph, tag_type) = (CHANNEL_MORPH, tag_type(playlist));
+        columns.push(db::raw!("(SELECT MIN(t.order_column) FROM taggables tb INNER JOIN tags t ON t.id = tb.tag_id WHERE tb.taggable_id = channels.id AND tb.taggable_type = {morph} AND t.type = {tag_type})").alias("custom_order"));
+        columns.push(db::raw!("(SELECT t.name FROM taggables tb INNER JOIN tags t ON t.id = tb.tag_id WHERE tb.taggable_id = channels.id AND tb.taggable_type = {morph} AND t.type = {tag_type} ORDER BY t.order_column ASC LIMIT 1)").alias("custom_group_name"));
     }
-
-    sql.push("select channels.*, groups.name as group_name, parent_groups.name as merged_group_name, parent_groups.id as merged_group_id, COALESCE(parent_groups.sort_order, groups.sort_order) as group_sort_order, groups.aed_profile_id as group_aed_profile_id, ");
-    for (index, column) in ["catchup", "shift"].iter().enumerate() {
-        sql.push(&format!(
-            "(SELECT linked.{column} FROM channels linked WHERE linked.id = channels.catchup_channel_id AND linked.id != channels.id AND linked.user_id = channels.user_id AND linked.is_vod = "
-        ))
-        .bool(false)
-        .push(" AND channels.is_vod = ")
-        .bool(false)
-        .push(if index == 0 { ") as linked_catchup, " } else { ") as linked_catchup_shift, " });
-    }
-    sql.push("epg_channels.epg_id as epg_id, epg_channels.icon as epg_icon, epg_channels.icon_custom as epg_icon_custom, epg_channels.channel_id as epg_channel_key, epg_channels.lang as epg_lang");
-    if custom {
-        sql.push(", (SELECT MIN(t.order_column) FROM taggables tb INNER JOIN tags t ON t.id = tb.tag_id WHERE tb.taggable_id = channels.id AND tb.taggable_type = ")
-            .text(CHANNEL_MORPH)
-            .push(" AND t.type = ")
-            .text(&tag_type)
-            .push(") as custom_order, (SELECT t.name FROM taggables tb INNER JOIN tags t ON t.id = tb.tag_id WHERE tb.taggable_id = channels.id AND tb.taggable_type = ")
-            .text(CHANNEL_MORPH)
-            .push(" AND t.type = ")
-            .text(&tag_type)
-            .push(" ORDER BY t.order_column ASC LIMIT 1) as custom_group_name");
-    }
-    // The relation's own columns (BelongsToMany's pivot, HasManyThrough's through key)
     match relation(playlist) {
         Relation::CustomPivot { with_sort } => {
-            sql.push(", \"channel_custom_playlist\".\"channel_id\" as \"pivot_channel_id\", \"channel_custom_playlist\".\"custom_playlist_id\" as \"pivot_custom_playlist_id\", \"channel_custom_playlist\".\"channel_number\" as \"pivot_channel_number\", \"channel_custom_playlist\".\"channel_minor\" as \"pivot_channel_minor\"");
+            columns.extend([
+                "channel_custom_playlist.channel_id as pivot_channel_id".into(),
+                "channel_custom_playlist.custom_playlist_id as pivot_custom_playlist_id".into(),
+                "channel_custom_playlist.channel_number as pivot_channel_number".into(),
+                "channel_custom_playlist.channel_minor as pivot_channel_minor".into(),
+            ]);
             if with_sort {
-                sql.push(", \"channel_custom_playlist\".\"sort\" as \"pivot_sort\"");
+                columns.push("channel_custom_playlist.sort as pivot_sort".into());
             }
         }
         Relation::Merged(_) => {
-            sql.push(", \"merged_playlist_playlist\".\"merged_playlist_id\" as \"laravel_through_key\"");
+            columns.push("merged_playlist_playlist.merged_playlist_id as laravel_through_key".into())
         }
-        Relation::ThroughPlaylist(_) => {
-            sql.push(", \"playlists\".\"id\" as \"laravel_through_key\"");
-        }
+        Relation::ThroughPlaylist(_) => columns.push("playlists.id as laravel_through_key".into()),
         Relation::Own(_) => {}
     }
-    if let Some(select) = options.select {
-        select(&mut sql);
-    }
-    finish(playlist, vod, options, sql, custom, &tag_type).await
+    columns
 }
 
-/// The query's joins, conditions and ordering.
-async fn finish(
-    playlist: &Playlist,
-    vod: Vod,
-    options: Options<'_>,
-    mut sql: Sql,
-    custom: bool,
-    tag_type: &str,
-) -> laravel::Result<Sql> {
-    let tag_type = tag_type.to_owned();
-    sql.push(" from \"channels\"");
-    relation_join(playlist, &mut sql);
-    sql.push(" left join \"groups\" on \"channels\".\"group_id\" = \"groups\".\"id\" left join \"groups\" as \"parent_groups\" on \"groups\".\"parent_id\" = \"parent_groups\".\"id\" left join \"epg_channels\" on \"channels\".\"epg_channel_id\" = \"epg_channels\".\"id\" where ");
-    relation_constraints(playlist, &mut sql).await?;
-
-    sql.push(" and \"channels\".\"enabled\" = ").bool(true);
-    match vod {
-        Vod::Only => {
-            sql.push(" and \"channels\".\"is_vod\" = ").bool(true);
-        }
-        Vod::None => {
-            sql.push(" and \"channels\".\"is_vod\" = ").bool(false);
-        }
-        Vod::PerPlaylist if !playlist.numbering.include_vod_in_m3u => {
-            sql.push(" and \"channels\".\"is_vod\" = ").bool(false);
-        }
-        Vod::PerPlaylist => {}
-    }
-    sql.push(" and \"channels\".\"is_aio_failover_clone\" = ").bool(false);
-    if let Some(filter) = options.filter {
-        filter(&mut sql);
-    }
-    if let Some(reorder) = options.reorder {
-        sql.push(" order by ");
-        reorder(&mut sql);
-        return Ok(sql);
-    }
-    if options.unordered {
-        return Ok(sql);
-    }
-
-    // Ordering
-    let mut orders: Vec<String> = Vec::new();
-    let mut order = |sql: &mut Sql, build: &dyn Fn(&mut Sql)| {
-        let mut part = Sql {
-            text: String::new(),
-            binds: std::mem::take(&mut sql.binds),
-        };
-        build(&mut part);
-        sql.binds = part.binds;
-        orders.push(part.text);
-    };
+/// The output ordering: by channel number when the playlist sorts by it, then by an alias's
+/// group order, the group (a custom playlist's tag), the channel's sort, number and title.
+pub fn order(playlist: &Playlist, query: Builder) -> Builder {
+    let custom = is_custom_context(playlist);
+    let mut query = query;
     if playlist.numbering.sort_by_channel_number {
-        if custom {
-            order(&mut sql, &|sql| {
-                sql.push("CASE WHEN COALESCE(NULLIF(channel_custom_playlist.channel_number, 0), NULLIF(channels.channel, 0)) IS NULL THEN 1 ELSE 0 END");
-            });
-            order(&mut sql, &|sql| {
-                sql.push("COALESCE(NULLIF(channel_custom_playlist.channel_number, 0), NULLIF(channels.channel, 0))");
-            });
-            order(&mut sql, &|sql| {
-                sql.push(CUSTOM_CHANNEL_MINOR_ORDER);
-            });
+        query = if custom {
+            query
+                .order_by(db::raw!("CASE WHEN COALESCE(NULLIF(channel_custom_playlist.channel_number, 0), NULLIF(channels.channel, 0)) IS NULL THEN 1 ELSE 0 END"))
+                .order_by(db::raw!("COALESCE(NULLIF(channel_custom_playlist.channel_number, 0), NULLIF(channels.channel, 0))"))
+                .order_by(custom_minor_order())
         } else {
-            order(&mut sql, &|sql| {
-                sql.push("CASE WHEN NULLIF(channels.channel, 0) IS NULL THEN 1 ELSE 0 END");
-            });
-            order(&mut sql, &|sql| {
-                sql.push("NULLIF(channels.channel, 0)");
-            });
-            order(&mut sql, &|sql| {
-                sql.push("COALESCE(channels.channel_minor, 0)");
-            });
-        }
+            query
+                .order_by(db::raw!(
+                    "CASE WHEN NULLIF(channels.channel, 0) IS NULL THEN 1 ELSE 0 END"
+                ))
+                .order_by(db::raw!("NULLIF(channels.channel, 0)"))
+                .order_by(db::raw!("COALESCE(channels.channel_minor, 0)"))
+        };
     }
 
-    let custom_sort = playlist.alias.as_ref().and_then(|alias| alias.live_group_sort_order());
+    let group_order = playlist
+        .alias
+        .as_ref()
+        .and_then(|alias| alias.live_group_sort_order())
+        .unwrap_or_default();
     if custom {
-        if let Some(group_order) = &custom_sort {
-            order(&mut sql, &|sql| {
-                sql.push("CASE COALESCE((SELECT \"t\".\"name\"->>'en' FROM taggables tb INNER JOIN tags t ON t.id = tb.tag_id WHERE tb.taggable_id = channels.id AND tb.taggable_type = ")
-                    .text(CHANNEL_MORPH)
-                    .push(" AND t.type = ")
-                    .text(&tag_type)
-                    .push(" ORDER BY t.order_column ASC LIMIT 1), \"channels\".\"group\")");
-                for (index, name) in group_order.iter().enumerate() {
-                    sql.push(" WHEN ").text(name.clone()).push(&format!(" THEN {index}"));
-                }
-                sql.push(&format!(" ELSE {} END", group_order.len()));
-            });
-        }
-        order(&mut sql, &|sql| {
-            sql.push("COALESCE((SELECT MIN(t.order_column) FROM taggables tb INNER JOIN tags t ON t.id = tb.tag_id WHERE tb.taggable_id = channels.id AND tb.taggable_type = ")
-                .text(CHANNEL_MORPH)
-                .push(" AND t.type = ")
-                .text(&tag_type)
-                .push("), groups.sort_order)");
-        });
-        order(&mut sql, &|sql| {
-            sql.push("COALESCE(channel_custom_playlist.sort, channels.sort)");
-        });
-        order(&mut sql, &|sql| {
-            sql.push("COALESCE(channel_custom_playlist.channel_number, channels.channel)");
-        });
-        order(&mut sql, &|sql| {
-            sql.push(CUSTOM_CHANNEL_MINOR_ORDER);
-        });
-        order(&mut sql, &|sql| {
-            sql.push("\"channels\".\"title\" asc");
-        });
+        let (morph, tag_type) = (CHANNEL_MORPH, tag_type(playlist));
+        query
+            .in_order_of(
+                db::raw!("COALESCE((SELECT \"t\".\"name\"->>'en' FROM taggables tb INNER JOIN tags t ON t.id = tb.tag_id WHERE tb.taggable_id = channels.id AND tb.taggable_type = {morph} AND t.type = {tag_type} ORDER BY t.order_column ASC LIMIT 1), \"channels\".\"group\")"),
+                group_order,
+            )
+            .order_by(db::raw!("COALESCE((SELECT MIN(t.order_column) FROM taggables tb INNER JOIN tags t ON t.id = tb.tag_id WHERE tb.taggable_id = channels.id AND tb.taggable_type = {morph} AND t.type = {tag_type}), groups.sort_order)"))
+            .order_by(db::raw!("COALESCE(channel_custom_playlist.sort, channels.sort)"))
+            .order_by(db::raw!("COALESCE(channel_custom_playlist.channel_number, channels.channel)"))
+            .order_by(custom_minor_order())
+            .order_by(col("channels.title").asc())
     } else {
-        if let Some(group_order) = &custom_sort {
-            order(&mut sql, &|sql| {
-                sql.push("CASE channels.group_internal");
-                for (index, name) in group_order.iter().enumerate() {
-                    sql.push(" WHEN ").text(name.clone()).push(&format!(" THEN {index}"));
-                }
-                sql.push(&format!(" ELSE {} END", group_order.len()));
-            });
-        }
-        for expression in [
-            "COALESCE(parent_groups.sort_order, groups.sort_order)",
-            "\"groups\".\"sort_order\" asc",
-            "\"channels\".\"sort\" asc",
-            "\"channels\".\"channel\" asc",
-            "COALESCE(channels.channel_minor, 0)",
-            "\"channels\".\"title\" asc",
-        ] {
-            order(&mut sql, &|sql| {
-                sql.push(expression);
-            });
-        }
+        query
+            .in_order_of("channels.group_internal", group_order)
+            .order_by(db::raw!("COALESCE(parent_groups.sort_order, groups.sort_order)"))
+            .order_by(col("groups.sort_order").asc())
+            .order_by(col("channels.sort").asc())
+            .order_by(col("channels.channel").asc())
+            .order_by(db::raw!("COALESCE(channels.channel_minor, 0)"))
+            .order_by(col("channels.title").asc())
     }
-    sql.push(" order by ");
-    sql.push(&orders.join(", "));
-    Ok(sql)
 }
 
-/// The relation's joins.
+/// `CUSTOM_CHANNEL_MINOR_ORDER`.
+fn custom_minor_order() -> Raw {
+    db::raw!(
+        "COALESCE(CASE WHEN NULLIF(channel_custom_playlist.channel_number, 0) IS NOT NULL THEN channel_custom_playlist.channel_minor ELSE channels.channel_minor END, 0)"
+    )
+}
+
+/// The relation's joins, for a statement not yet on the query builder.
 fn relation_join(playlist: &Playlist, sql: &mut Sql) {
     match relation(playlist) {
         Relation::CustomPivot { .. } => {
@@ -393,36 +340,51 @@ fn relation_join(playlist: &Playlist, sql: &mut Sql) {
     }
 }
 
-/// The relation's constraints, then an alias's content filters.
-async fn relation_constraints(playlist: &Playlist, sql: &mut Sql) -> laravel::Result<()> {
+/// The relation's joins.
+fn join_relation<M>(playlist: &Playlist, query: Builder<M>) -> Builder<M> {
     match relation(playlist) {
-        Relation::Own(id) => {
-            sql.push("\"channels\".\"playlist_id\" = ")
-                .int(id)
-                .push(" and \"channels\".\"playlist_id\" is not null");
-        }
+        Relation::CustomPivot { .. } => query.join(
+            "channel_custom_playlist",
+            col("channels.id").eq(col("channel_custom_playlist.channel_id")),
+        ),
+        Relation::Merged(_) => query.join(
+            "merged_playlist_playlist",
+            col("merged_playlist_playlist.playlist_id").eq(col("channels.playlist_id")),
+        ),
+        Relation::ThroughPlaylist(_) => query.join("playlists", col("playlists.id").eq(col("channels.playlist_id"))),
+        Relation::Own(_) => query,
+    }
+}
+
+/// The relation's constraints, then an alias's content filters.
+async fn relation_condition(playlist: &Playlist) -> laravel::Result<Condition> {
+    let mut condition = match relation(playlist) {
+        Relation::Own(id) => col("channels.playlist_id").eq(id) & col("channels.playlist_id").is_not_null(),
         Relation::CustomPivot { .. } => {
             let id = playlist
                 .alias
                 .as_ref()
                 .and_then(|alias| alias.custom_playlist_id)
                 .unwrap_or(playlist.id);
-            sql.push("\"channel_custom_playlist\".\"custom_playlist_id\" = ")
-                .int(id);
+            col("channel_custom_playlist.custom_playlist_id").eq(id)
         }
-        Relation::Merged(id) => {
-            sql.push("\"merged_playlist_playlist\".\"merged_playlist_id\" = ")
-                .int(id);
-            merged_channel_rules(sql);
-        }
-        Relation::ThroughPlaylist(id) => {
-            sql.push("\"playlists\".\"id\" = ").int(id);
-        }
+        Relation::Merged(id) => col("merged_playlist_playlist.merged_playlist_id").eq(id) & merged_channel_rules(),
+        Relation::ThroughPlaylist(id) => col("playlists.id").eq(id),
+    };
+    if let Some(alias) = &playlist.alias
+        && let Some(filters) = alias.channel_condition().await?
+    {
+        condition &= filters;
     }
-    if let Some(alias) = &playlist.alias {
-        alias.channel_filters(sql).await?;
-    }
-    Ok(())
+    Ok(condition)
+}
+
+/// `$playlist->channels()`: the relation's joins and conditions, with the clone scope, for the
+/// caller to filter, select from or count.
+pub async fn related(playlist: &Playlist) -> laravel::Result<Builder> {
+    Ok(join_relation(playlist, db::table("channels"))
+        .filter(relation_condition(playlist).await?)
+        .filter(col("channels.is_aio_failover_clone").eq(false)))
 }
 
 /// `$playlist->channels()` as a plain relation query (the clone scope last), with the
@@ -447,7 +409,7 @@ pub async fn relation_select(
     relation_join(playlist, sql);
     sql.push(joins);
     sql.push(" where ");
-    relation_constraints(playlist, sql).await?;
+    sql.condition(relation_condition(playlist).await?)?;
     filter(sql);
     sql.push(" and \"channels\".\"is_aio_failover_clone\" = ").bool(false);
     Ok(())
@@ -486,40 +448,48 @@ fn relation(playlist: &Playlist) -> Relation {
 /// `MergedPlaylist::channels()`' rules: each source's live / VOD toggles, and its
 /// `only_unmatched` movies hidden while an enabled provider movie in the merge serves them
 /// (`onlyUnmatchedChannels()`).
-fn merged_channel_rules(sql: &mut Sql) {
-    sql.push(" and ((\"channels\".\"is_vod\" = ")
-        .bool(false)
-        .push(" and \"merged_playlist_playlist\".\"include_live\" = ")
-        .bool(true)
-        .push(") or (\"channels\".\"is_vod\" = ")
-        .bool(true)
-        .push(" and \"merged_playlist_playlist\".\"include_vod\" = ")
-        .bool(true)
-        .push("))");
-    sql.push(" and ");
-    only_unmatched_channels(sql);
+fn merged_channel_rules() -> Condition {
+    ((col("channels.is_vod").eq(false) & col("merged_playlist_playlist.include_live").eq(true))
+        | (col("channels.is_vod").eq(true) & col("merged_playlist_playlist.include_vod").eq(true)))
+        & only_unmatched_channels()
 }
 
 /// `MergedPlaylist::onlyUnmatchedChannels()`: a source's `only_unmatched` movies hidden while
 /// an enabled provider movie in the merge serves them.
-pub fn only_unmatched_channels(sql: &mut Sql) {
-    sql.push("(\"merged_playlist_playlist\".\"only_unmatched\" = ")
-        .bool(false)
-        .push(" or (not exists (");
-    enabled_movie_matches(sql);
-    sql.push(" and \"media_source_matches\".\"media_channel_id\" = \"channels\".\"id\") and not exists (select 1 from \"channels\" as \"copies\" where \"copies\".\"playlist_id\" in (select \"merge_copies\".\"playlist_id\" from \"merged_playlist_playlist\" as \"merge_copies\" where \"merge_copies\".\"merged_playlist_id\" = \"merged_playlist_playlist\".\"merged_playlist_id\") and \"copies\".\"tmdb_id\" = \"channels\".\"tmdb_id\" and \"copies\".\"id\" != \"channels\".\"id\" and exists (");
-    enabled_movie_matches(sql);
-    sql.push(" and \"media_source_matches\".\"media_channel_id\" = \"copies\".\"id\" and \"media_source_matches\".\"playlist_id\" != \"channels\".\"playlist_id\"))))");
+pub fn only_unmatched_channels() -> Condition {
+    let merge_copies = db::table("merged_playlist_playlist as merge_copies")
+        .select(["merge_copies.playlist_id"])
+        .filter(col("merge_copies.merged_playlist_id").eq(col("merged_playlist_playlist.merged_playlist_id")));
+    let served_elsewhere = db::table("channels as copies").filter(
+        col("copies.playlist_id").is_in(merge_copies)
+            & col("copies.tmdb_id").eq(col("channels.tmdb_id"))
+            & col("copies.id").ne(col("channels.id"))
+            & db::exists(enabled_movie_matches().filter(
+                col("media_source_matches.media_channel_id").eq(col("copies.id"))
+                    & col("media_source_matches.playlist_id").ne(col("channels.playlist_id")),
+            )),
+    );
+    col("merged_playlist_playlist.only_unmatched").eq(false)
+        | (!db::exists(
+            enabled_movie_matches().filter(col("media_source_matches.media_channel_id").eq(col("channels.id"))),
+        ) & !db::exists(served_elsewhere))
 }
 
 /// `enabledMovieMatches()`: matches whose provider movie is enabled and whose provider
 /// contributes VOD to the merge.
-fn enabled_movie_matches(sql: &mut Sql) {
-    sql.push("select 1 from \"media_source_matches\" inner join \"channels\" as \"provider_channels\" on \"provider_channels\".\"id\" = \"media_source_matches\".\"channel_id\" where \"provider_channels\".\"enabled\" = ")
-        .bool(true)
-        .push(" and \"media_source_matches\".\"playlist_id\" in (select \"merge_sources\".\"playlist_id\" from \"merged_playlist_playlist\" as \"merge_sources\" where \"merge_sources\".\"merged_playlist_id\" = \"merged_playlist_playlist\".\"merged_playlist_id\" and \"merge_sources\".\"include_vod\" = ")
-        .bool(true)
-        .push(")");
+fn enabled_movie_matches() -> Builder {
+    let vod_sources = db::table("merged_playlist_playlist as merge_sources")
+        .select(["merge_sources.playlist_id"])
+        .filter(
+            col("merge_sources.merged_playlist_id").eq(col("merged_playlist_playlist.merged_playlist_id"))
+                & col("merge_sources.include_vod").eq(true),
+        );
+    db::table("media_source_matches")
+        .join(
+            "channels as provider_channels",
+            col("provider_channels.id").eq(col("media_source_matches.channel_id")),
+        )
+        .filter(col("provider_channels.enabled").eq(true) & col("media_source_matches.playlist_id").is_in(vod_sources))
 }
 
 /// A channel as the outputs read it.
@@ -592,13 +562,12 @@ pub struct OutputChannel {
     pub ccp_channel_minor: Option<i16>,
 }
 
-impl OutputChannel {
-    /// A plain `channels` row (`select *`), without the output query's joined columns.
-    pub fn from_plain_row(row: &PgRow) -> Result<Self, sqlx::Error> {
-        Self::from_row(row, false)
-    }
-
-    pub fn from_row(row: &PgRow, custom: bool) -> Result<Self, sqlx::Error> {
+impl db::FromRow for OutputChannel {
+    /// A `channels` row, with whichever of the output query's joined columns the statement
+    /// selected.
+    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
+        let columns = row.column_names();
+        let optional = |column: &str| columns.contains(&column);
         Ok(Self {
             id: row.try_get("id")?,
             user_id: row.try_get("user_id")?,
@@ -610,9 +579,9 @@ impl OutputChannel {
             name_custom: row.try_get("name_custom")?,
             url: row.try_get("url")?,
             url_custom: row.try_get("url_custom")?,
-            is_custom: row.try_get::<Option<bool>, _>("is_custom")?.unwrap_or(false),
-            is_vod: row.try_get::<Option<bool>, _>("is_vod")?.unwrap_or(false),
-            enable_proxy: row.try_get::<Option<bool>, _>("enable_proxy")?.unwrap_or(false),
+            is_custom: row.try_get::<Option<bool>>("is_custom")?.unwrap_or(false),
+            is_vod: row.try_get::<Option<bool>>("is_vod")?.unwrap_or(false),
+            enable_proxy: row.try_get::<Option<bool>>("enable_proxy")?.unwrap_or(false),
             logo: row.try_get("logo")?,
             logo_internal: row.try_get("logo_internal")?,
             logo_type: row.try_get("logo_type")?,
@@ -635,46 +604,43 @@ impl OutputChannel {
             tvg_type: row.try_get("tvg_type")?,
             stream_type: row.try_get("stream_type")?,
             group: row.try_get("group")?,
-            merged_group_name: optional(row, "merged_group_name")?,
-            linked_catchup: optional(row, "linked_catchup")?,
-            linked_catchup_shift: optional(row, "linked_catchup_shift")?,
-            epg_icon: optional(row, "epg_icon")?,
-            epg_icon_custom: optional(row, "epg_icon_custom")?,
-            epg_id: optional(row, "epg_id")?,
-            epg_channel_key: optional(row, "epg_channel_key")?,
-            epg_lang: optional(row, "epg_lang")?,
-            epg_channel_id: optional(row, "epg_channel_id")?,
+            merged_group_name: optional_column(row, optional("merged_group_name"), "merged_group_name")?,
+            linked_catchup: optional_column(row, optional("linked_catchup"), "linked_catchup")?,
+            linked_catchup_shift: optional_column(row, optional("linked_catchup_shift"), "linked_catchup_shift")?,
+            epg_icon: optional_column(row, optional("epg_icon"), "epg_icon")?,
+            epg_icon_custom: optional_column(row, optional("epg_icon_custom"), "epg_icon_custom")?,
+            epg_id: optional_column(row, optional("epg_id"), "epg_id")?,
+            epg_channel_key: optional_column(row, optional("epg_channel_key"), "epg_channel_key")?,
+            epg_lang: optional_column(row, optional("epg_lang"), "epg_lang")?,
+            epg_channel_id: optional_column(row, optional("epg_channel_id"), "epg_channel_id")?,
             network_id: row.try_get("network_id")?,
             group_internal: row.try_get("group_internal")?,
             aed_profile_id: row.try_get("aed_profile_id")?,
-            group_aed_profile_id: optional(row, "group_aed_profile_id")?,
-            custom_group_name: if custom {
-                row.try_get("custom_group_name")?
-            } else {
-                None
-            },
-            pivot_channel_number: if custom {
-                row.try_get("pivot_channel_number")?
-            } else {
-                None
-            },
-            pivot_channel_minor: if custom {
-                row.try_get("pivot_channel_minor")?
-            } else {
-                None
-            },
-            created_at: wall_clock(row, "created_at")?,
+            group_aed_profile_id: optional_column(row, optional("group_aed_profile_id"), "group_aed_profile_id")?,
+            custom_group_name: optional_column(row, optional("custom_group_name"), "custom_group_name")?,
+            pivot_channel_number: optional_column(row, optional("pivot_channel_number"), "pivot_channel_number")?,
+            pivot_channel_minor: optional_column(row, optional("pivot_channel_minor"), "pivot_channel_minor")?,
+            created_at: row.try_get("created_at")?,
             group_id: row.try_get("group_id")?,
-            merged_group_id: optional(row, "merged_group_id")?,
+            merged_group_id: optional_column(row, optional("merged_group_id"), "merged_group_id")?,
             stream_stats: row.try_get("stream_stats")?,
             rating: row.try_get("rating")?,
             rating_5based: row.try_get("rating_5based")?,
-            source_added_at: wall_clock(row, "source_added_at")?,
+            source_added_at: row.try_get("source_added_at")?,
             year: row.try_get("year")?,
-            custom_group_id: optional(row, "custom_group_id")?,
-            ccp_channel_number: optional(row, "ccp_channel_number")?,
-            ccp_channel_minor: optional(row, "ccp_channel_minor")?,
+            custom_group_id: optional_column(row, optional("custom_group_id"), "custom_group_id")?,
+            ccp_channel_number: optional_column(row, optional("ccp_channel_number"), "ccp_channel_number")?,
+            ccp_channel_minor: optional_column(row, optional("ccp_channel_minor"), "ccp_channel_minor")?,
         })
+    }
+}
+
+/// A column only some statements select.
+fn optional_column<T: db::Decode>(row: &AnyRow, selected: bool, column: &str) -> laravel::Result<Option<T>> {
+    if selected {
+        row.try_get::<Option<T>>(column)
+    } else {
+        Ok(None)
     }
 }
 
@@ -686,34 +652,36 @@ pub fn wall_clock(row: &PgRow, column: &str) -> Result<Option<laravel::time::Tim
         .and_then(|value| laravel::time::Timestamp::from_nanosecond(value.assume_utc().unix_timestamp_nanos()).ok()))
 }
 
-/// A column only some statements select.
-fn optional<'r, T>(row: &'r PgRow, column: &str) -> Result<Option<T>, sqlx::Error>
-where
-    T: sqlx::Decode<'r, Postgres> + sqlx::Type<Postgres>,
-{
-    if row
-        .columns()
-        .iter()
-        .any(|candidate| sqlx::Column::name(candidate) == column)
-    {
-        row.try_get(column)
-    } else {
-        Ok(None)
-    }
-}
-
 /// The playlist's channels in output order, read as the editor's `cursor()` reads them: a
 /// task streams the rows, a page ahead of the response.
 pub async fn stream(
     playlist: &Playlist,
     vod: Vod,
 ) -> laravel::Result<BoxStream<'static, laravel::Result<OutputChannel>>> {
-    let statement = query(playlist, vod).await?;
-    let custom = matches!(relation(playlist), Relation::CustomPivot { .. });
-    rows(statement, move |row| OutputChannel::from_row(row, custom)).await
+    Ok(prefetch(query(playlist, vod).await?.cursor()))
 }
 
-/// A statement's rows, decoded, streamed from a task that runs it.
+/// A query's rows, read by a task a page ahead of the consumer.
+pub fn prefetch<T: Send + 'static>(
+    mut rows: BoxStream<'static, laravel::Result<T>>,
+) -> BoxStream<'static, laravel::Result<T>> {
+    let (sender, receiver) = tokio::sync::mpsc::channel::<laravel::Result<T>>(256);
+    laravel::task::spawn(async move {
+        while let Some(item) = rows.next().await {
+            let failed = item.is_err();
+            if sender.send(item).await.is_err() || failed {
+                break;
+            }
+        }
+    });
+    futures_util::stream::unfold(receiver, |mut receiver| async move {
+        receiver.recv().await.map(|item| (item, receiver))
+    })
+    .boxed()
+}
+
+/// A statement not yet on the query builder: its rows, decoded, streamed from a task that
+/// runs it.
 pub async fn rows<T: Send + 'static>(
     statement: Sql,
     decode: impl Fn(&PgRow) -> Result<T, sqlx::Error> + Send + 'static,

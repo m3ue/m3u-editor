@@ -5,6 +5,7 @@ use std::collections::HashMap;
 
 use futures_util::StreamExt;
 use laravel::db::sqlx::Row;
+use laravel::db::{self, Builder, Condition, Selection, col};
 use laravel::http::{Response, Streamed};
 use serde_json::{Map, Value, json};
 
@@ -12,7 +13,7 @@ use super::categories::{CUSTOM_FALLBACK_OFFSET, DYNAMIC_GROUP_OFFSET};
 use super::{Context, Reply};
 use crate::playlist::output::alias::ContentType;
 use crate::playlist::output::channels::{
-    self, CHANNEL_MORPH, Options, OutputChannel, SERIES_MORPH, Sql, Vod, is_custom_context, tag_type, wall_clock,
+    self, CHANNEL_MORPH, OutputChannel, SERIES_MORPH, Sql, Vod, is_custom_context, tag_type, wall_clock,
 };
 use crate::playlist::output::m3u::{self, Environment};
 use crate::playlist::output::numbering::{self, Number, Sequence};
@@ -83,18 +84,13 @@ fn custom_playlist_id(playlist: &Playlist) -> i64 {
 }
 
 /// The columns a custom playlist's listing adds: its first tag, and its pivot numbers.
-fn custom_columns(sql: &mut Sql, tag_type: &str, custom_playlist_id: i64) {
-    sql.push(", (SELECT t.id FROM taggables tb INNER JOIN tags t ON t.id = tb.tag_id WHERE tb.taggable_id = channels.id AND tb.taggable_type = ")
-        .text(CHANNEL_MORPH)
-        .push(" AND t.type = ")
-        .text(tag_type)
-        .push(" ORDER BY t.order_column ASC LIMIT 1) as custom_group_id")
-        .push(", (SELECT ccp.channel_number FROM channel_custom_playlist ccp WHERE ccp.channel_id = channels.id AND ccp.custom_playlist_id = ")
-        .int(custom_playlist_id)
-        .push(") as ccp_channel_number")
-        .push(", (SELECT ccp.channel_minor FROM channel_custom_playlist ccp WHERE ccp.channel_id = channels.id AND ccp.custom_playlist_id = ")
-        .int(custom_playlist_id)
-        .push(") as ccp_channel_minor");
+fn custom_columns(tag_type: &str, custom_playlist_id: i64) -> Vec<Selection> {
+    let morph = CHANNEL_MORPH;
+    vec![
+        db::raw!("(SELECT t.id FROM taggables tb INNER JOIN tags t ON t.id = tb.tag_id WHERE tb.taggable_id = channels.id AND tb.taggable_type = {morph} AND t.type = {tag_type} ORDER BY t.order_column ASC LIMIT 1)").alias("custom_group_id"),
+        db::raw!("(SELECT ccp.channel_number FROM channel_custom_playlist ccp WHERE ccp.channel_id = channels.id AND ccp.custom_playlist_id = {custom_playlist_id})").alias("ccp_channel_number"),
+        db::raw!("(SELECT ccp.channel_minor FROM channel_custom_playlist ccp WHERE ccp.channel_id = channels.id AND ccp.custom_playlist_id = {custom_playlist_id})").alias("ccp_channel_minor"),
+    ]
 }
 
 /// A category filter on a channel listing.
@@ -113,42 +109,35 @@ enum ChannelFilter {
 }
 
 impl ChannelFilter {
-    fn push(&self, sql: &mut Sql) {
+    fn condition(&self) -> Condition {
         match self {
             Self::Custom {
                 tag_type,
                 tag_id,
                 fallback_group,
             } => {
-                sql.push(" and (exists (select * from \"tags\" inner join \"taggables\" on \"tags\".\"id\" = \"taggables\".\"tag_id\" where \"channels\".\"id\" = \"taggables\".\"taggable_id\" and \"taggables\".\"taggable_type\" = ")
-                    .text(CHANNEL_MORPH)
-                    .push(" and \"type\" = ")
-                    .text(tag_type.clone())
-                    .push(" and \"id\" = ")
-                    .int(*tag_id)
-                    .push(")");
+                let tags = || {
+                    db::table("tags")
+                        .join("taggables", col("tags.id").eq(col("taggables.tag_id")))
+                        .filter(
+                            col("channels.id").eq(col("taggables.taggable_id"))
+                                & col("taggables.taggable_type").eq(CHANNEL_MORPH)
+                                & col("tags.type").eq(tag_type.clone()),
+                        )
+                };
+                let mut condition = db::exists(tags().filter(col("tags.id").eq(*tag_id)));
                 if let Some(group_id) = fallback_group {
-                    sql.push(" or (not exists (select * from \"tags\" inner join \"taggables\" on \"tags\".\"id\" = \"taggables\".\"tag_id\" where \"channels\".\"id\" = \"taggables\".\"taggable_id\" and \"taggables\".\"taggable_type\" = ")
-                        .text(CHANNEL_MORPH)
-                        .push(" and \"type\" = ")
-                        .text(tag_type.clone())
-                        .push(") and \"group_id\" = ")
-                        .int(*group_id)
-                        .push(")");
+                    condition |= !db::exists(tags()) & col("channels.group_id").eq(*group_id);
                 }
-                sql.push(")");
+                condition
             }
-            Self::Groups(ids) => {
-                sql.push(" and ");
-                sql.in_ints("\"group_id\"", ids);
-            }
-            Self::Dynamic(id) => {
-                sql.push(" and \"channels\".\"id\" in (select \"item_id\" from \"dynamic_group_items\" where \"dynamic_group_id\" = ")
-                    .int(*id)
-                    .push(" and \"item_type\" = ")
-                    .text(CHANNEL_MORPH)
-                    .push(")");
-            }
+            Self::Groups(ids) => col("channels.group_id").is_in(ids.clone()),
+            Self::Dynamic(id) => col("channels.id")
+                .is_in(
+                    db::table("dynamic_group_items")
+                        .select(["item_id"])
+                        .filter(col("dynamic_group_id").eq(*id) & col("item_type").eq(CHANNEL_MORPH)),
+                ),
         }
     }
 
@@ -274,33 +263,28 @@ async fn numbers_for(
     filter: Option<&ChannelFilter>,
     custom: bool,
 ) -> laravel::Result<HashMap<i64, Option<Number>>> {
-    let push_filter = |sql: &mut Sql| {
-        if let Some(filter) = filter {
-            filter.push(sql);
-        }
-    };
-    let reorder_id = filter.and_then(ChannelFilter::reorder);
-    let push_reorder = |sql: &mut Sql| {
-        if let Some(id) = reorder_id {
-            dynamic_order(sql, "channels", CHANNEL_MORPH, id);
-        }
-    };
-    let wanted_sql = channels::query_with(
-        playlist,
-        subset,
-        Options {
-            ids_only: true,
-            filter: Some(&push_filter),
-            reorder: reorder_id.is_some().then_some(&push_reorder as channels::Clause),
-            ..Options::default()
-        },
-    )
-    .await?;
-    let mut wanted: HashMap<i64, ()> = HashMap::new();
-    for row in wanted_sql.fetch_all().await? {
-        wanted.insert(row.try_get(0)?, ());
-    }
+    let wanted_ids: Vec<i64> = channels::scope(playlist, subset)
+        .await?
+        .select(["channels.id"])
+        .when_some(filter, |query, filter| query.filter(filter.condition()))
+        .get()
+        .await?;
+    let wanted: HashMap<i64, ()> = wanted_ids.into_iter().map(|id| (id, ())).collect();
     numbering::numbers_in_sequence(playlist, full, &wanted, custom).await
+}
+
+/// `applyDynamicGroupFilter()`'s ordering on a channel listing: the group's member
+/// positions, then id.
+fn dynamic_channel_order(query: Builder, dynamic_group_id: i64) -> Builder {
+    let position = db::table("dynamic_group_items").select(["position"]).filter(
+        col("dynamic_group_id").eq(dynamic_group_id)
+            & col("item_type").eq(CHANNEL_MORPH)
+            & col("item_id").eq(col("channels.id")),
+    );
+    query
+        .unordered()
+        .order_by(position.asc())
+        .order_by(col("channels.id").asc())
 }
 
 /// `applyDynamicGroupFilter()`'s ordering: the group's member positions, then id.
@@ -373,23 +357,11 @@ pub async fn live(context: &Context) -> laravel::Result<Listing> {
 
     let tag_type = tag_type(&playlist);
     let ccp_id = custom_playlist_id(&playlist);
-    let select = |sql: &mut Sql| custom_columns(sql, &tag_type, ccp_id);
-    let push_filter = |sql: &mut Sql| {
-        if let Some(filter) = &filter {
-            filter.push(sql);
-        }
-    };
-    let statement = channels::query_with(
-        &playlist,
-        Vod::None,
-        Options {
-            select: custom.then_some(&select as channels::Clause),
-            filter: Some(&push_filter),
-            ..Options::default()
-        },
-    )
-    .await?;
-    let mut rows = channels::rows(statement, move |row| OutputChannel::from_row(row, custom)).await?;
+    let query = channels::query(&playlist, Vod::None)
+        .await?
+        .when(custom, |query| query.add_select(custom_columns(&tag_type, ccp_id)))
+        .when_some(filter.as_ref(), |query, filter| query.filter(filter.condition()));
+    let mut rows = channels::prefetch(query.cursor::<OutputChannel>());
 
     let environment = Environment::new(context.root_url.clone(), context.settings.clone());
     let base_url = context.base_url.clone();
@@ -568,29 +540,12 @@ pub async fn vod(context: &Context) -> laravel::Result<Listing> {
 
     let tag_type = tag_type(&playlist);
     let ccp_id = custom_playlist_id(&playlist);
-    let select = |sql: &mut Sql| custom_columns(sql, &tag_type, ccp_id);
-    let push_filter = |sql: &mut Sql| {
-        if let Some(filter) = &filter {
-            filter.push(sql);
-        }
-    };
-    let push_reorder = |sql: &mut Sql| {
-        if let Some(id) = dynamic_id {
-            dynamic_order(sql, "channels", CHANNEL_MORPH, id);
-        }
-    };
-    let statement = channels::query_with(
-        &playlist,
-        Vod::Only,
-        Options {
-            select: custom.then_some(&select as channels::Clause),
-            filter: Some(&push_filter),
-            reorder: dynamic_id.is_some().then_some(&push_reorder as channels::Clause),
-            ..Options::default()
-        },
-    )
-    .await?;
-    let mut rows = channels::rows(statement, move |row| OutputChannel::from_row(row, custom)).await?;
+    let query = channels::query(&playlist, Vod::Only)
+        .await?
+        .when(custom, |query| query.add_select(custom_columns(&tag_type, ccp_id)))
+        .when_some(filter.as_ref(), |query, filter| query.filter(filter.condition()))
+        .when_some(dynamic_id, dynamic_channel_order);
+    let mut rows = channels::prefetch(query.cursor::<OutputChannel>());
 
     let environment = Environment::new(context.root_url.clone(), context.settings.clone());
     let base_url = context.base_url.clone();

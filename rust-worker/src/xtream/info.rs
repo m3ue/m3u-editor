@@ -4,14 +4,14 @@
 use std::collections::HashMap;
 
 use laravel::db::sqlx::Row;
-use laravel::db::sqlx::postgres::PgRow;
+use laravel::db::{self, AnyRow, col};
 use laravel::time::Timestamp;
 use serde_json::{Map, Value, json};
 
 use super::streams::{RatingContext, movie_year, raster_logo_url};
 use super::{Context, Reply, features};
 use crate::media::on_demand::{self, SeriesFetch, VodFetch};
-use crate::playlist::output::channels::{self, Options, Sql, Vod, wall_clock};
+use crate::playlist::output::channels::{self, Sql, Vod, wall_clock};
 use crate::playlist::output::m3u::{Environment, php_truthy};
 use crate::playlist::output::{Kind, Playlist};
 use crate::support::json as php;
@@ -50,27 +50,23 @@ struct VodRow {
     imdb_id: Option<String>,
 }
 
-async fn vod_row(id: i64) -> laravel::Result<Option<VodRow>> {
-    let mut sql = Sql::default();
-    sql.push("select * from \"channels\" where \"id\" = ").int(id);
-    let rows = sql.fetch_all().await?;
-    let Some(row) = rows.first() else {
-        return Ok(None);
-    };
-    Ok(Some(VodRow {
-        id,
-        playlist_id: row.try_get("playlist_id")?,
-        enabled: row.try_get::<Option<bool>, _>("enabled")?.unwrap_or(false),
-        last_metadata_fetch: wall_clock(row, "last_metadata_fetch")?,
-        dvr_recording_id: row.try_get("dvr_recording_id")?,
-        imdb_id: row.try_get("imdb_id")?,
-        channel: channel_from(row)?,
-    }))
+impl db::FromRow for VodRow {
+    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            playlist_id: row.try_get("playlist_id")?,
+            enabled: row.try_get::<Option<bool>>("enabled")?.unwrap_or(false),
+            last_metadata_fetch: row.try_get("last_metadata_fetch")?,
+            dvr_recording_id: row.try_get("dvr_recording_id")?,
+            imdb_id: row.try_get("imdb_id")?,
+            channel: <channels::OutputChannel as db::FromRow>::from_row(row)?,
+        })
+    }
 }
 
-/// The output channel's columns, as `channels.*` gives them.
-fn channel_from(row: &PgRow) -> laravel::Result<channels::OutputChannel> {
-    Ok(channels::OutputChannel::from_plain_row(row)?)
+/// The channel row by id, failover clones included.
+async fn vod_row(id: i64) -> laravel::Result<Option<VodRow>> {
+    db::table("channels").filter(col("id").eq(id)).first().await
 }
 
 /// `get_vod_info`.
@@ -89,26 +85,12 @@ pub async fn vod(context: &Context) -> laravel::Result<Reply> {
     let channel_id = php::int(requested);
 
     // `$playlist->channels()->where('enabled', true)->where('channels.id', ...)->where('is_vod', true)`
-    let push_filter = |sql: &mut Sql| {
-        sql.push(" and \"channels\".\"id\" = ").int(channel_id);
-    };
-    let found = channels::query_with(
-        playlist,
-        Vod::Only,
-        Options {
-            ids_only: true,
-            filter: Some(&push_filter),
-            ..Options::default()
-        },
-    )
-    .await?
-    .fetch_all()
-    .await?;
-    let Some(row) = (if found.is_empty() {
-        None
-    } else {
-        vod_row(channel_id).await?
-    }) else {
+    let found = channels::scope(playlist, Vod::Only)
+        .await?
+        .filter(col("channels.id").eq(channel_id))
+        .exists()
+        .await?;
+    let Some(row) = (if found { vod_row(channel_id).await? } else { None }) else {
         return Ok(Reply::error(404, "VOD not found"));
     };
 
@@ -505,34 +487,21 @@ async fn library_movies(playlist: &Playlist, tmdb_ids: &[i64]) -> laravel::Resul
         return Ok(found);
     }
     let texts: Vec<String> = tmdb_ids.iter().map(i64::to_string).collect();
-    let push_filter = |sql: &mut Sql| {
-        sql.push(" and ");
-        sql.in_texts("\"channels\".\"tmdb_id\"", &texts);
-    };
-    let statement = channels::query_with(
-        playlist,
-        Vod::Only,
-        Options {
-            filter: Some(&push_filter),
-            ..Options::default()
-        },
-    )
-    .await?;
-    for row in statement.fetch_all().await? {
-        let Some(tmdb_id) = row.try_get::<Option<String>, _>("tmdb_id")?.map(|id| numbers::int(&id)) else {
+    let movies: Vec<channels::OutputChannel> = channels::query(playlist, Vod::Only)
+        .await?
+        .filter(col("channels.tmdb_id").is_in(texts))
+        .get()
+        .await?;
+    for movie in movies {
+        let Some(tmdb_id) = movie.tmdb_id.as_deref().map(numbers::int) else {
             continue;
         };
-        let title_custom: Option<String> = row.try_get("title_custom")?;
-        let title: Option<String> = row.try_get("title")?;
-        let name: Option<String> = row.try_get("name")?;
-        let logo: Option<String> = row.try_get("logo")?;
-        let logo_internal: Option<String> = row.try_get("logo_internal")?;
         found.insert(
             tmdb_id,
             LibraryItem {
-                id: row.try_get("id")?,
-                name: title_custom.or(title).or(name),
-                cover: logo.filter(|logo| php_truthy(logo)).or(logo_internal),
+                id: movie.id,
+                name: movie.title_custom.or(movie.title).or(movie.name),
+                cover: movie.logo.filter(|logo| php_truthy(logo)).or(movie.logo_internal),
             },
         );
     }
