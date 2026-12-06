@@ -4,18 +4,16 @@
 
 use std::collections::HashMap;
 
-use laravel::db::sqlx::Row as _;
-use laravel::db::sqlx::postgres::PgRow;
-use laravel::db::sqlx::types::time::OffsetDateTime;
+use laravel::db::{self, Builder, Condition, Selection, Values, col};
 use laravel::model::update;
 use laravel::time::Timestamp;
 use serde_json::{Map, Value, json};
 
 use super::{Context, Reply, features};
-use crate::dvr::actions::{self, RuleValue, Target};
-use crate::models::{DvrRecordingRule, DvrSetting};
+use crate::dvr::actions::{self, Clock, Target};
+use crate::models::{DvrRecording, DvrRecordingRule, DvrSetting, EpgProgramme};
 use crate::playlist::output::Playlist;
-use crate::playlist::output::channels::{self, Sql};
+use crate::playlist::output::channels;
 use crate::support::{app_time, json as php, numbers, pcre::Pattern, php_url};
 
 /// The actions this module serves (`DVR_ACTIONS`).
@@ -66,12 +64,9 @@ fn auth_id(context: &Context) -> Option<i64> {
     context.login.playlist_auth.as_ref().map(|auth| auth.id)
 }
 
-/// A `timestamp with time zone` column as `toIso8601String()` in the app's timezone.
-fn iso(row: &PgRow, column: &str, context: &Context) -> laravel::Result<Value> {
-    let value: Option<OffsetDateTime> = row.try_get(column)?;
-    Ok(value
-        .and_then(|at| Timestamp::from_nanosecond(at.unix_timestamp_nanos()).ok())
-        .map_or(Value::Null, |at| json!(iso_at(at, context))))
+/// An instant as `toIso8601String()` in the app's timezone.
+fn iso(at: Option<Timestamp>, context: &Context) -> Value {
+    at.map_or(Value::Null, |at| json!(iso_at(at, context)))
 }
 
 fn iso_at(at: Timestamp, context: &Context) -> String {
@@ -81,10 +76,8 @@ fn iso_at(at: Timestamp, context: &Context) -> String {
 }
 
 /// A `timestamp without time zone` column (a `datetime` cast: the app timezone's wall clock).
-fn iso_wall(row: &PgRow, column: &str, context: &Context) -> laravel::Result<Value> {
-    Ok(channels::wall_clock(row, column)?
-        .map(|at| app_time::from_wall_clock(at, &context.timezone))
-        .map_or(Value::Null, |at| json!(iso_at(at, context))))
+fn iso_wall(at: Option<Timestamp>, context: &Context) -> Value {
+    iso(at.map(|at| app_time::from_wall_clock(at, &context.timezone)), context)
 }
 
 /// `dvrImageUrl()`: stored URLs as they are, relative paths off the Xtream base URL.
@@ -96,41 +89,111 @@ fn image_url(path: Option<String>, base_url: &str) -> Value {
     }
 }
 
-/// A JSON column as its `array` cast reads it.
-fn json_column(row: &PgRow, column: &str) -> laravel::Result<Value> {
-    let text: Option<String> = row.try_get(column)?;
-    Ok(text
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .map_or(Value::Null, php::decoded_as_array))
-}
-
 /// What `formatDvrRecording()` reads: the recording with its channel (and EPG channel), DVR
 /// setting, rule and the library items made from it.
-const RECORDING_COLUMNS: &str = "select r.id, r.uuid::text as uuid, r.title, r.subtitle, r.status, r.channel_id, r.season, r.episode, \
-    r.scheduled_start, r.scheduled_end, r.actual_start, r.actual_end, r.duration_seconds, r.file_size_bytes, r.proxy_network_id, \
-    r.metadata::text as metadata, r.epg_programme_data::text as epg_programme_data, r.error_message, \
-    c.id as channel_found, c.title as channel_title, c.name as channel_name, c.logo as channel_logo, ec.icon_custom as epg_icon_custom, ec.icon as epg_icon, \
-    setting.id as setting_found, setting.dvr_output_format, setting.enable_comskip as setting_comskip, rule.enable_comskip as rule_comskip, \
-    (select se.cover from episodes e left join series se on se.id = e.series_id where e.dvr_recording_id = r.id order by e.id limit 1) as episode_cover, \
-    (select vc.logo from channels vc where vc.dvr_recording_id = r.id and vc.is_aio_failover_clone = false order by vc.id limit 1) as vod_logo \
-    from dvr_recordings r \
-    left join channels c on c.id = r.channel_id and c.is_aio_failover_clone = false \
-    left join epg_channels ec on ec.id = c.epg_channel_id \
-    left join dvr_settings setting on setting.id = r.dvr_setting_id \
-    left join dvr_recording_rules rule on rule.id = r.dvr_recording_rule_id";
+#[derive(db::FromRow)]
+struct RecordingRow {
+    id: i64,
+    uuid: Option<laravel::str::Uuid>,
+    title: Option<String>,
+    subtitle: Option<String>,
+    status: String,
+    channel_id: Option<i64>,
+    season: Option<i16>,
+    episode: Option<i16>,
+    scheduled_start: Option<Timestamp>,
+    scheduled_end: Option<Timestamp>,
+    actual_start: Option<Timestamp>,
+    actual_end: Option<Timestamp>,
+    duration_seconds: Option<i32>,
+    file_size_bytes: Option<i64>,
+    proxy_network_id: Option<String>,
+    metadata: Option<Value>,
+    epg_programme_data: Option<Value>,
+    error_message: Option<String>,
+    channel_found: Option<i64>,
+    channel_title: Option<String>,
+    channel_name: Option<String>,
+    channel_logo: Option<String>,
+    epg_icon_custom: Option<String>,
+    epg_icon: Option<String>,
+    dvr_output_format: Option<String>,
+    setting_comskip: Option<bool>,
+    rule_comskip: Option<bool>,
+    episode_cover: Option<String>,
+    vod_logo: Option<String>,
+}
+
+/// The recordings with what `RecordingRow` reads.
+fn recording_query() -> Builder {
+    let episode_cover = db::table("episodes as e")
+        .left_join("series as se", col("se.id").eq(col("e.series_id")))
+        .select(["se.cover"])
+        .filter(col("e.dvr_recording_id").eq(col("r.id")))
+        .order_by(col("e.id").asc())
+        .limit(1);
+    let vod_logo = db::table("channels as vc")
+        .select(["vc.logo"])
+        .filter(col("vc.dvr_recording_id").eq(col("r.id")) & col("vc.is_aio_failover_clone").eq(false))
+        .order_by(col("vc.id").asc())
+        .limit(1);
+    let mut columns: Vec<Selection> = [
+        "id",
+        "uuid",
+        "title",
+        "subtitle",
+        "status",
+        "channel_id",
+        "season",
+        "episode",
+        "scheduled_start",
+        "scheduled_end",
+        "actual_start",
+        "actual_end",
+        "duration_seconds",
+        "file_size_bytes",
+        "proxy_network_id",
+        "metadata",
+        "epg_programme_data",
+        "error_message",
+    ]
+    .into_iter()
+    .map(|column| col(format!("r.{column}").as_str()).into())
+    .collect();
+    columns.extend([
+        col("c.id").alias("channel_found"),
+        col("c.title").alias("channel_title"),
+        col("c.name").alias("channel_name"),
+        col("c.logo").alias("channel_logo"),
+        col("ec.icon_custom").alias("epg_icon_custom"),
+        col("ec.icon").alias("epg_icon"),
+        col("setting.dvr_output_format").into(),
+        col("setting.enable_comskip").alias("setting_comskip"),
+        col("rule.enable_comskip").alias("rule_comskip"),
+        db::expr(episode_cover).alias("episode_cover"),
+        db::expr(vod_logo).alias("vod_logo"),
+    ]);
+    db::table("dvr_recordings as r")
+        .left_join(
+            "channels as c",
+            col("c.id").eq(col("r.channel_id")) & col("c.is_aio_failover_clone").eq(false),
+        )
+        .left_join("epg_channels as ec", col("ec.id").eq(col("c.epg_channel_id")))
+        .left_join("dvr_settings as setting", col("setting.id").eq(col("r.dvr_setting_id")))
+        .left_join("dvr_recording_rules as rule", col("rule.id").eq(col("r.dvr_recording_rule_id")))
+        .select(columns)
+}
 
 /// `formatDvrRecording()`.
-fn format_recording(row: &PgRow, context: &Context, full: bool) -> laravel::Result<Value> {
-    let status: String = row.try_get("status")?;
-    let uuid: String = row.try_get::<Option<String>, _>("uuid")?.unwrap_or_default();
+fn format_recording(row: RecordingRow, context: &Context, full: bool) -> Value {
+    let status = row.status.as_str();
+    let uuid = row.uuid.map(|uuid| uuid.to_string()).unwrap_or_default();
     let is_recording = status == "recording";
     let is_completed = status == "completed";
-    let proxy_network_id: Option<String> = row.try_get("proxy_network_id")?;
     let has_live_playlist =
-        is_recording || (proxy_network_id.is_some() && matches!(status.as_str(), "recording" | "post_processing"));
+        is_recording || (row.proxy_network_id.is_some() && matches!(status, "recording" | "post_processing"));
     let format = if is_completed {
-        row.try_get::<Option<String>, _>("dvr_output_format")?
-            .unwrap_or_else(|| "mp4".into())
+        row.dvr_output_format.clone().unwrap_or_else(|| "mp4".into())
     } else {
         "mp4".into()
     };
@@ -138,90 +201,64 @@ fn format_recording(row: &PgRow, context: &Context, full: bool) -> laravel::Resu
     let url = |suffix: &str| super::dvr_fields::recording_url(context, &uuid, suffix);
     let stream_url = is_completed.then(|| url(&format!(".{format}")));
     let live_url = has_live_playlist.then(|| url("/live.m3u8"));
-    let rule_comskip: Option<bool> = row.try_get("rule_comskip")?;
-    let setting_comskip: Option<bool> = row.try_get("setting_comskip")?;
-    let runs_comskip = rule_comskip.unwrap_or_else(|| setting_comskip.unwrap_or(false));
+    let runs_comskip = row.rule_comskip.unwrap_or_else(|| row.setting_comskip.unwrap_or(false));
     let edl_url = (is_completed && runs_comskip).then(|| url("/edl"));
 
-    let actual_start: Option<OffsetDateTime> = row.try_get("actual_start")?;
-    let actual_end: Option<OffsetDateTime> = row.try_get("actual_end")?;
-    let elapsed = match (has_live_playlist, actual_start) {
+    let elapsed = match (has_live_playlist, row.actual_start) {
         (true, Some(start)) => {
-            let end = actual_end.map_or(context.now.as_second(), OffsetDateTime::unix_timestamp);
-            json!((end - start.unix_timestamp()).max(0))
+            let end = row.actual_end.map_or(context.now.as_second(), |end| end.as_second());
+            json!((end - start.as_second()).max(0))
         }
         _ => Value::Null,
     };
 
-    let channel_found: Option<i64> = row.try_get("channel_found")?;
-    let channel_title: Option<String> = row.try_get("channel_title")?;
-    let channel_name = channel_found.and(channel_title.or(row.try_get("channel_name")?));
+    let channel_name = row.channel_found.and(row.channel_title.or(row.channel_name));
     // `getChannelIconAttribute()`: the EPG channel's custom icon, its icon, the channel logo
-    let channel_icon = channel_found.and_then(|_| {
-        let pick = |column: &str| {
-            row.try_get::<Option<String>, _>(column)
-                .ok()
-                .flatten()
-                .filter(|icon| !crate::support::strings::falsy(icon))
-        };
-        pick("epg_icon_custom")
-            .or_else(|| pick("epg_icon"))
-            .or_else(|| pick("channel_logo"))
+    let channel_icon = row.channel_found.and_then(|_| {
+        [row.epg_icon_custom, row.epg_icon, row.channel_logo]
+            .into_iter()
+            .flatten()
+            .find(|icon| !crate::support::strings::falsy(icon))
     });
-    let poster = [
-        row.try_get::<Option<String>, _>("episode_cover")?,
-        row.try_get("vod_logo")?,
-    ]
-    .into_iter()
-    .flatten()
-    .find(|path| !crate::support::strings::falsy(path));
+    let poster = [row.episode_cover, row.vod_logo]
+        .into_iter()
+        .flatten()
+        .find(|path| !crate::support::strings::falsy(path));
 
-    let int = |column: &str| -> laravel::Result<Value> {
-        Ok(row
-            .try_get::<Option<i64>, _>(column)?
-            .map_or(Value::Null, |value| json!(value)))
-    };
-    let small = |column: &str| -> laravel::Result<Value> {
-        Ok(row
-            .try_get::<Option<i16>, _>(column)?
-            .map_or(Value::Null, |value| json!(value)))
-    };
-    let int32 = |column: &str| -> laravel::Result<Value> {
-        Ok(row
-            .try_get::<Option<i32>, _>(column)?
-            .map_or(Value::Null, |value| json!(value)))
-    };
     let mut data = Map::new();
-    data.insert("id".into(), json!(row.try_get::<i64, _>("id")?));
+    data.insert("id".into(), json!(row.id));
     data.insert("uuid".into(), json!(uuid));
-    data.insert("title".into(), json!(row.try_get::<Option<String>, _>("title")?));
-    data.insert("subtitle".into(), json!(row.try_get::<Option<String>, _>("subtitle")?));
+    data.insert("title".into(), json!(row.title));
+    data.insert("subtitle".into(), json!(row.subtitle));
     data.insert("status".into(), json!(status));
     data.insert("channel_name".into(), json!(channel_name));
-    data.insert("channel_id".into(), int("channel_id")?);
+    data.insert("channel_id".into(), json!(row.channel_id));
     data.insert("channel_icon".into(), image_url(channel_icon, base_url));
     data.insert("poster".into(), image_url(poster, base_url));
-    for column in ["scheduled_start", "scheduled_end", "actual_start", "actual_end"] {
-        data.insert(column.into(), iso(row, column, context)?);
+    for (column, at) in [
+        ("scheduled_start", row.scheduled_start),
+        ("scheduled_end", row.scheduled_end),
+        ("actual_start", row.actual_start),
+        ("actual_end", row.actual_end),
+    ] {
+        data.insert(column.into(), iso(at, context));
     }
-    data.insert("duration_seconds".into(), int32("duration_seconds")?);
+    data.insert("duration_seconds".into(), json!(row.duration_seconds));
     data.insert("elapsed_seconds".into(), elapsed);
-    data.insert("file_size_bytes".into(), int("file_size_bytes")?);
-    data.insert("season".into(), small("season")?);
-    data.insert("episode".into(), small("episode")?);
+    data.insert("file_size_bytes".into(), json!(row.file_size_bytes));
+    data.insert("season".into(), json!(row.season));
+    data.insert("episode".into(), json!(row.episode));
     data.insert("stream_url".into(), json!(stream_url));
     data.insert("live_url".into(), json!(live_url));
     data.insert("edl_url".into(), json!(edl_url));
     data.insert("has_edl".into(), json!(edl_url.is_some()));
     if full {
-        data.insert("metadata".into(), json_column(row, "metadata")?);
-        data.insert("epg_programme_data".into(), json_column(row, "epg_programme_data")?);
-        data.insert(
-            "error_message".into(),
-            json!(row.try_get::<Option<String>, _>("error_message")?),
-        );
+        let array = |value: Option<Value>| value.map_or(Value::Null, php::decoded_as_array);
+        data.insert("metadata".into(), array(row.metadata));
+        data.insert("epg_programme_data".into(), array(row.epg_programme_data));
+        data.insert("error_message".into(), json!(row.error_message));
     }
-    Ok(Value::Object(data))
+    Value::Object(data)
 }
 
 /// `DvrRecordingStatus::tryFrom()`.
@@ -239,31 +276,27 @@ async fn recordings(context: &Context, setting_ids: &[i64]) -> laravel::Result<R
     }
     let limit = context.input.get("limit").map_or(50, php::int).min(200);
     let offset = context.input.get("offset").map_or(0, php::int).max(0);
-    let mut sql = Sql::default();
-    sql.push(RECORDING_COLUMNS).push(" where ");
-    sql.in_ints("r.dvr_setting_id", setting_ids);
-    if let Some(auth) = auth_id(context) {
-        sql.push(" and r.playlist_auth_id = ").int(auth);
-    }
-    if let Some(status) = context.input.get("status").filter(|status| php::truthy(status)) {
-        let status = php::to_string(status);
-        if known_status(&status) {
-            sql.push(" and r.status = ").text(status);
-        }
-    }
-    sql.push(" order by r.scheduled_start desc, r.id desc");
-    // Laravel ignores a negative limit
-    if limit >= 0 {
-        sql.push(" limit ").int(limit);
-    }
-    if offset > 0 {
-        sql.push(" offset ").int(offset);
-    }
-    let rows = sql.fetch_all().await?;
+    let status = context
+        .input
+        .get("status")
+        .filter(|status| php::truthy(status))
+        .map(php::to_string)
+        .filter(|status| known_status(status));
+    let rows = recording_query()
+        .filter(col("r.dvr_setting_id").is_in(setting_ids.to_vec()))
+        .when_some(auth_id(context), |query, auth| query.filter(col("r.playlist_auth_id").eq(auth)))
+        .when_some(status, |query, status| query.filter(col("r.status").eq(status)))
+        .order_by(col("r.scheduled_start").desc())
+        .order_by(col("r.id").desc())
+        // Laravel ignores a negative limit
+        .when_some(u64::try_from(limit).ok(), |query, limit| query.limit(limit))
+        .when(offset > 0, |query| query.offset(u64::try_from(offset).unwrap_or(0)))
+        .get::<RecordingRow>()
+        .await?;
     let formatted = rows
-        .iter()
+        .into_iter()
         .map(|row| format_recording(row, context, false))
-        .collect::<laravel::Result<Vec<_>>>()?;
+        .collect::<Vec<_>>();
     Ok(Reply::ok(Value::Array(formatted)))
 }
 
@@ -276,31 +309,55 @@ async fn recording(context: &Context, setting_ids: &[i64]) -> laravel::Result<Re
     if setting_ids.is_empty() {
         return Ok(Reply::error(404, "DVR not configured for this playlist"));
     }
-    let mut sql = Sql::default();
-    sql.push(RECORDING_COLUMNS).push(" where ");
-    sql.in_ints("r.dvr_setting_id", setting_ids);
     // The column is a uuid: an id Postgres can't read as one fails the query, as it does
-    // the editor's
-    sql.push(" and r.uuid = cast(").text(uuid).push(" as uuid)");
-    if let Some(auth) = auth_id(context) {
-        sql.push(" and r.playlist_auth_id = ").int(auth);
+    // the editor's, so the cast stays in the SQL
+    let found = recording_query()
+        .filter(col("r.dvr_setting_id").is_in(setting_ids.to_vec()))
+        .filter(col("r.uuid").eq(db::raw!("cast({uuid} as uuid)")))
+        .when_some(auth_id(context), |query, auth| query.filter(col("r.playlist_auth_id").eq(auth)))
+        .first::<RecordingRow>()
+        .await;
+    match found {
+        Err(_) => Ok(Reply::server_error()),
+        Ok(None) => Ok(Reply::error(404, "Recording not found")),
+        Ok(Some(row)) => Ok(Reply::ok(format_recording(row, context, true))),
     }
-    sql.push(" limit 1");
-    let Ok(rows) = sql.fetch_all().await else {
-        return Ok(Reply::server_error());
-    };
-    let Some(row) = rows.first() else {
-        return Ok(Reply::error(404, "Recording not found"));
-    };
-    Ok(Reply::ok(format_recording(row, context, true)?))
 }
 
 /// `scopeCountedForStorage()`'s condition on `dvr_recordings r`: completed recordings with a
 /// file still on disk, each file counted once (its largest recording).
-const COUNTED_FOR_STORAGE: &str = "r.status = 'completed' and r.file_path is not null and r.file_missing_since is null \
-    and r.id = (select largest.id from dvr_recordings as largest where largest.file_path = r.file_path \
-    and largest.dvr_setting_id = r.dvr_setting_id and largest.status = 'completed' \
-    order by coalesce(largest.file_size_bytes, -1) desc, largest.id desc limit 1)";
+fn counted_for_storage() -> Condition {
+    let largest = db::table("dvr_recordings as largest")
+        .select(["largest.id"])
+        .filter(
+            col("largest.file_path").eq(col("r.file_path"))
+                & col("largest.dvr_setting_id").eq(col("r.dvr_setting_id"))
+                & col("largest.status").eq("completed"),
+        )
+        // The builder has no `coalesce()`, so the size ordering (no bindings) is raw
+        .order_by(db::expr(db::raw!("coalesce(largest.file_size_bytes, -1)")).desc())
+        .order_by(col("largest.id").desc())
+        .limit(1);
+    col("r.status").eq("completed")
+        & col("r.file_path").is_not_null()
+        & col("r.file_missing_since").is_null()
+        & col("r.id").eq(largest)
+}
+
+/// The bytes the recordings `scope` selects use on disk (`sum('file_size_bytes')`).
+async fn used_bytes(scope: Condition) -> laravel::Result<i64> {
+    let used = db::table("dvr_recordings as r")
+        .filter(scope & counted_for_storage())
+        .sum::<laravel::numeric::Decimal>("r.file_size_bytes")
+        .await?;
+    Ok(used.and_then(|used| used.to_i64()).unwrap_or(0))
+}
+
+/// The recordings `scope` selects (`count()`).
+async fn recording_count(scope: Condition) -> laravel::Result<i64> {
+    let count = DvrRecording::query().filter(scope).count().await?;
+    Ok(i64::try_from(count).unwrap_or(i64::MAX))
+}
 
 /// `round($used / $quota * 100, 1)` capped at 100, as PHP's `min()` and `json_encode()` write it.
 fn percent(used: i64, quota: i64) -> Value {
@@ -314,25 +371,8 @@ fn percent(used: i64, quota: i64) -> Value {
 /// `get_dvr_storage`: a guest's own usage, or the account's across its DVR settings.
 async fn storage(context: &Context, setting_ids: &[i64]) -> laravel::Result<Reply> {
     if let Some(auth) = context.login.playlist_auth.as_ref() {
-        let mut sql = Sql::default();
-        sql.push("select coalesce(sum(r.file_size_bytes), 0)::bigint as used from dvr_recordings r where r.playlist_auth_id = ")
-            .int(auth.id)
-            .push(" and ")
-            .push(COUNTED_FOR_STORAGE);
-        let used: i64 = sql
-            .fetch_all()
-            .await?
-            .first()
-            .map_or(Ok(0), |row| row.try_get("used"))?;
-        let mut count = Sql::default();
-        count
-            .push("select count(*) as count from dvr_recordings where playlist_auth_id = ")
-            .int(auth.id);
-        let recording_count: i64 = count
-            .fetch_all()
-            .await?
-            .first()
-            .map_or(Ok(0), |row| row.try_get("count"))?;
+        let used = used_bytes(col("r.playlist_auth_id").eq(auth.id)).await?;
+        let recording_count = recording_count(col("playlist_auth_id").eq(auth.id)).await?;
         let quota = auth.dvr_storage_quota_gb.map(|gb| i64::from(gb) * 1024_i64.pow(3));
         let percent_used = match quota {
             Some(quota) if quota > 0 => percent(used, quota),
@@ -356,24 +396,11 @@ async fn storage(context: &Context, setting_ids: &[i64]) -> laravel::Result<Repl
             "scope": "account",
         })));
     }
-    let mut sql = Sql::default();
-    sql.push("select coalesce(sum(r.file_size_bytes), 0)::bigint as used from dvr_recordings r where ");
-    sql.in_ints("r.dvr_setting_id", setting_ids);
-    sql.push(" and ").push(COUNTED_FOR_STORAGE);
-    let used: i64 = sql
-        .fetch_all()
-        .await?
-        .first()
-        .map_or(Ok(0), |row| row.try_get("used"))?;
-    let mut quotas = Sql::default();
-    quotas.push("select global_disk_quota_gb from dvr_settings where ");
-    quotas.in_ints("id", setting_ids);
-    let quotas: Vec<Option<i32>> = quotas
-        .fetch_all()
-        .await?
-        .iter()
-        .map(|row| row.try_get("global_disk_quota_gb"))
-        .collect::<Result<_, _>>()?;
+    let used = used_bytes(col("r.dvr_setting_id").is_in(setting_ids.to_vec())).await?;
+    let quotas: Vec<Option<i32>> = DvrSetting::query()
+        .filter(DvrSetting::id.is_in(setting_ids.to_vec()))
+        .pluck(DvrSetting::global_disk_quota_gb)
+        .await?;
     let quota = if quotas.iter().any(|quota| !quota.is_some_and(|gb| gb > 0)) {
         None
     } else {
@@ -385,14 +412,7 @@ async fn storage(context: &Context, setting_ids: &[i64]) -> laravel::Result<Repl
                 .sum::<i64>(),
         )
     };
-    let mut count = Sql::default();
-    count.push("select count(*) as count from dvr_recordings where ");
-    count.in_ints("dvr_setting_id", setting_ids);
-    let recording_count: i64 = count
-        .fetch_all()
-        .await?
-        .first()
-        .map_or(Ok(0), |row| row.try_get("count"))?;
+    let recording_count = recording_count(col("dvr_setting_id").is_in(setting_ids.to_vec())).await?;
     Ok(Reply::ok(json!({
         "used_bytes": used,
         "quota_bytes": quota,
@@ -402,68 +422,73 @@ async fn storage(context: &Context, setting_ids: &[i64]) -> laravel::Result<Repl
     })))
 }
 
+/// A series rule as `list_dvr_series_rules` lists it, with its recording count.
+#[derive(db::FromRow)]
+struct ListedRule {
+    id: i64,
+    channel_id: Option<i64>,
+    series_title: Option<String>,
+    match_mode: Option<String>,
+    series_mode: Option<String>,
+    keep_last: Option<i16>,
+    priority: Option<i16>,
+    enabled: Option<bool>,
+    enable_comskip: Option<bool>,
+    start_early_seconds: Option<i32>,
+    end_late_seconds: Option<i32>,
+    created_at: Option<Timestamp>,
+    updated_at: Option<Timestamp>,
+    recordings_count: i64,
+}
+
 /// `list_dvr_series_rules`: the enabled series rules, newest first.
 async fn series_rules(context: &Context, setting_ids: &[i64]) -> laravel::Result<Reply> {
     if setting_ids.is_empty() {
         return Ok(Reply::ok(json!([])));
     }
-    // The editor's query text, for its row order among rules made at the same time
-    let mut sql = Sql::default();
-    sql.push("select \"dvr_recording_rules\".*, (select count(*) from \"dvr_recordings\" where \"dvr_recording_rules\".\"id\" = \"dvr_recordings\".\"dvr_recording_rule_id\") as \"recordings_count\" from \"dvr_recording_rules\" where ");
-    sql.in_ints("\"dvr_setting_id\"", setting_ids);
-    sql.push(" and \"type\" = ")
-        .text("series")
-        .push(" and \"enabled\" = ")
-        .bool(true);
-    if let Some(auth) = auth_id(context) {
-        sql.push(" and \"playlist_auth_id\" = ").int(auth);
-    }
-    sql.push(" order by \"created_at\" desc");
-    let rows = sql.fetch_all().await?;
-    let channel_ids: Vec<i64> = rows
-        .iter()
-        .filter_map(|row| row.try_get::<Option<i64>, _>("channel_id").ok().flatten())
-        .collect();
+    // The editor's `withCount('recordings')` query, for its row order among rules made at the
+    // same time
+    let recordings_count = db::table("dvr_recordings")
+        .select([col("*").count()])
+        .filter(col("dvr_recording_rules.id").eq(col("dvr_recordings.dvr_recording_rule_id")));
+    let rows = db::table("dvr_recording_rules")
+        .select([col("dvr_recording_rules.*").into(), db::expr(recordings_count).alias("recordings_count")] as [Selection; 2])
+        .filter(col("dvr_setting_id").is_in(setting_ids.to_vec()))
+        .filter(col("type").eq("series") & col("enabled").eq(true))
+        .when_some(auth_id(context), |query, auth| query.filter(col("playlist_auth_id").eq(auth)))
+        .order_by(col("created_at").desc())
+        .get::<ListedRule>()
+        .await?;
+    let channel_ids: Vec<i64> = rows.iter().filter_map(|row| row.channel_id).collect();
     let mut names: HashMap<i64, Option<String>> = HashMap::new();
     if !channel_ids.is_empty() {
-        let mut channels = Sql::default();
-        channels.push("select id, title, name from channels where ");
-        channels.in_ints("id", &channel_ids);
-        channels.push(" and is_aio_failover_clone = ").bool(false);
-        for row in channels.fetch_all().await? {
-            let title: Option<String> = row.try_get("title")?;
-            names.insert(row.try_get("id")?, title.or(row.try_get("name")?));
+        let channels = db::table("channels")
+            .select(["id", "title", "name"])
+            .filter(col("id").is_in(channel_ids) & col("is_aio_failover_clone").eq(false))
+            .get::<(i64, Option<String>, Option<String>)>()
+            .await?;
+        for (id, title, name) in channels {
+            names.insert(id, title.or(name));
         }
     }
     let mut formatted = Vec::new();
-    for row in &rows {
-        let channel_id: Option<i64> = row.try_get("channel_id")?;
-        let small = |column: &str| -> laravel::Result<Value> {
-            Ok(row
-                .try_get::<Option<i16>, _>(column)?
-                .map_or(Value::Null, |value| json!(value)))
-        };
-        let int32 = |column: &str| -> laravel::Result<Value> {
-            Ok(row
-                .try_get::<Option<i32>, _>(column)?
-                .map_or(Value::Null, |value| json!(value)))
-        };
+    for row in rows {
         formatted.push(json!({
-            "id": row.try_get::<i64, _>("id")?,
-            "channel_id": channel_id,
-            "channel_name": channel_id.and_then(|id| names.get(&id).cloned().flatten()),
-            "series_title": row.try_get::<Option<String>, _>("series_title")?,
-            "match_mode": row.try_get::<Option<String>, _>("match_mode")?,
-            "series_mode": row.try_get::<Option<String>, _>("series_mode")?,
-            "keep_last": small("keep_last")?,
-            "priority": small("priority")?,
-            "enabled": row.try_get::<Option<bool>, _>("enabled")?.unwrap_or(false),
-            "enable_comskip": row.try_get::<Option<bool>, _>("enable_comskip")?.unwrap_or(false),
-            "start_early_seconds": int32("start_early_seconds")?,
-            "end_late_seconds": int32("end_late_seconds")?,
-            "created_at": iso_wall(row, "created_at", context)?,
-            "updated_at": iso_wall(row, "updated_at", context)?,
-            "recording_count": row.try_get::<i64, _>("recordings_count")?,
+            "id": row.id,
+            "channel_id": row.channel_id,
+            "channel_name": row.channel_id.and_then(|id| names.get(&id).cloned().flatten()),
+            "series_title": row.series_title,
+            "match_mode": row.match_mode,
+            "series_mode": row.series_mode,
+            "keep_last": row.keep_last,
+            "priority": row.priority,
+            "enabled": row.enabled.unwrap_or(false),
+            "enable_comskip": row.enable_comskip.unwrap_or(false),
+            "start_early_seconds": row.start_early_seconds,
+            "end_late_seconds": row.end_late_seconds,
+            "created_at": iso_wall(row.created_at, context),
+            "updated_at": iso_wall(row.updated_at, context),
+            "recording_count": row.recordings_count,
         }));
     }
     Ok(Reply::ok(Value::Array(formatted)))
@@ -569,11 +594,11 @@ impl SavingFields {
 
 /// Whether a playlist channel (through the playlist's channel relation) has this id.
 async fn playlist_has_channel(playlist: &Playlist, channel_id: i64) -> laravel::Result<bool> {
-    let sql = channels::relation_query(playlist, &|sql: &mut Sql| {
-        sql.push(" and \"channels\".\"id\" = ").int(channel_id);
-    })
-    .await?;
-    Ok(!sql.fetch_all().await?.is_empty())
+    channels::related(playlist)
+        .await?
+        .filter(col("channels.id").eq(channel_id))
+        .exists()
+        .await
 }
 
 /// `update_dvr_series_rule`: only the fields the request carries change (omit to inherit).
@@ -653,15 +678,11 @@ async fn update_series_rule(context: &Context, playlist: &Playlist, setting_ids:
 /// playlist, else the playlist's own setting (enabled or not), else its first enabled one.
 async fn setting_for_write(playlist: &Playlist, channel_id: Option<i64>) -> laravel::Result<Option<DvrSetting>> {
     if let Some(channel_id) = channel_id {
-        let sql = channels::relation_query(playlist, &|sql: &mut Sql| {
-            sql.push(" and \"channels\".\"id\" = ").int(channel_id);
-        })
-        .await?;
-        let rows = sql.fetch_all().await?;
-        let owner: Option<i64> = match rows.first() {
-            Some(row) => row.try_get("playlist_id")?,
-            None => None,
-        };
+        let owner = channels::related(playlist)
+            .await?
+            .filter(col("channels.id").eq(channel_id))
+            .value::<i64>("channels.playlist_id")
+            .await?;
         if let Some(owner) = owner
             && let Some(setting) = DvrSetting::query()
                 .filter(DvrSetting::playlist_id.eq(owner))
@@ -758,37 +779,31 @@ async fn create_series_rule(context: &Context, playlist: &Playlist) -> laravel::
         series_key: None,
     };
     saving_rule(&mut rule);
-    let mut columns = vec![
-        ("user_id", RuleValue::Int(Some(setting.user_id))),
-        ("dvr_setting_id", RuleValue::Int(Some(setting.id))),
-        ("playlist_auth_id", RuleValue::Int(auth_id(context))),
-        ("type", RuleValue::Text(Some("series".into()))),
-        ("channel_id", RuleValue::Int(channel_id)),
-        ("series_title", RuleValue::Text(Some(title.clone()))),
-        ("match_mode", RuleValue::Text(Some(match_mode))),
-        ("series_mode", RuleValue::Text(Some(rule.series_mode.clone()))),
-        ("new_only", RuleValue::Bool(rule.new_only)),
-        ("keep_last", RuleValue::Int(keep_last)),
-        ("enabled", RuleValue::Bool(true)),
-    ];
+    let mut attributes = Values::new()
+        .set("user_id", setting.user_id)
+        .set("dvr_setting_id", setting.id)
+        .set("playlist_auth_id", auth_id(context))
+        .set("type", "series")
+        .set("channel_id", channel_id)
+        .set("series_title", title.as_str())
+        .set("match_mode", match_mode)
+        .set("series_mode", rule.series_mode.as_str())
+        .set("new_only", rule.new_only)
+        .set("keep_last", keep_last)
+        .set("enabled", true);
     if let Some(priority) = context.input.get("priority").filter(|value| php::is_numeric(value)) {
-        columns.push(("priority", RuleValue::Int(Some(php::int(priority).clamp(0, 100)))));
+        attributes = attributes.set("priority", php::int(priority).clamp(0, 100));
     }
     if let Some(seconds) = given(context, "start_early_seconds") {
-        columns.push((
-            "start_early_seconds",
-            RuleValue::Int(Some(i64::from(clamp_padding(php::int(seconds))))),
-        ));
+        attributes = attributes.set("start_early_seconds", clamp_padding(php::int(seconds)));
     }
     if let Some(seconds) = given(context, "end_late_seconds") {
-        columns.push((
-            "end_late_seconds",
-            RuleValue::Int(Some(i64::from(clamp_padding(php::int(seconds))))),
-        ));
+        attributes = attributes.set("end_late_seconds", clamp_padding(php::int(seconds)));
     }
-    columns.push(("normalized_title", RuleValue::Text(rule.normalized_title.clone())));
-    columns.push(("series_key", RuleValue::Text(rule.series_key.clone())));
-    let created = actions::create_rule(&clock(context), columns).await?;
+    let attributes = attributes
+        .set("normalized_title", rule.normalized_title.clone())
+        .set("series_key", rule.series_key.clone());
+    let created = actions::create_rule(&clock(context), attributes).await?;
     Ok(Reply::ok(json!({ "success": true, "rule_id": created.id })))
 }
 
@@ -861,15 +876,10 @@ async fn schedule(context: &Context, playlist: &Playlist) -> laravel::Result<Rep
     if let Some(auth) = context.login.playlist_auth.as_ref()
         && let Some(limit) = auth.dvr_max_concurrent_recordings
     {
-        let mut sql = Sql::default();
-        sql.push("select count(*) as count from dvr_recordings where playlist_auth_id = ")
-            .int(auth.id)
-            .push(" and status in ('recording', 'post_processing')");
-        let active: i64 = sql
-            .fetch_all()
-            .await?
-            .first()
-            .map_or(Ok(0), |row| row.try_get("count"))?;
+        let active = recording_count(
+            col("playlist_auth_id").eq(auth.id) & col("status").is_in(["recording", "post_processing"]),
+        )
+        .await?;
         if active >= i64::from(limit) {
             return Ok(Reply::error(422, "Concurrent recording limit reached"));
         }
@@ -877,28 +887,21 @@ async fn schedule(context: &Context, playlist: &Playlist) -> laravel::Result<Rep
     if !playlist_has_channel(playlist, channel_id).await? {
         return Ok(Reply::error(404, "Channel not found"));
     }
-    let utc = |at: Timestamp| {
-        at.to_zoned_datetime(laravel::time::tz::TimeZone::UTC)
-            .strftime("%Y-%m-%d %H:%M:%S+00:00")
-            .to_string()
-    };
-    let mut duplicate = Sql::default();
-    duplicate
-        .push("select id from dvr_recording_rules where dvr_setting_id = ")
-        .int(setting.id)
-        .push(" and type = 'manual' and enabled = true and channel_id = ")
-        .int(channel_id)
-        .push(" and manual_start < cast(")
-        .text(utc(end))
-        .push(" as timestamptz) and manual_end > cast(")
-        .text(utc(start))
-        .push(" as timestamptz)");
-    if let Some(auth) = auth_id(context) {
-        duplicate.push(" and playlist_auth_id = ").int(auth);
-    }
-    duplicate.push(" limit 1");
-    if let Some(row) = duplicate.fetch_all().await?.first() {
-        let id: i64 = row.try_get("id")?;
+    let duplicate = DvrRecordingRule::query()
+        .filter(
+            DvrRecordingRule::dvr_setting_id.eq(setting.id)
+                & DvrRecordingRule::r#type.eq("manual")
+                & DvrRecordingRule::enabled.eq(true)
+                & DvrRecordingRule::channel_id.eq(channel_id)
+                & DvrRecordingRule::manual_start.lt(Clock::utc(end))
+                & DvrRecordingRule::manual_end.gt(Clock::utc(start)),
+        )
+        .when_some(auth_id(context), |query, auth| {
+            query.filter(DvrRecordingRule::playlist_auth_id.eq(auth))
+        })
+        .value(DvrRecordingRule::id)
+        .await?;
+    if let Some(id) = duplicate {
         return Ok(Reply::status(
             409,
             json!({ "error": "A recording for this airing already exists", "rule_id": id, "duplicate": true }),
@@ -910,33 +913,26 @@ async fn schedule(context: &Context, playlist: &Playlist) -> laravel::Result<Rep
         None => i64::from(default),
         Some(value) => php::int(value),
     };
-    let columns = vec![
-        ("user_id", RuleValue::Int(Some(setting.user_id))),
-        ("dvr_setting_id", RuleValue::Int(Some(setting.id))),
-        ("playlist_auth_id", RuleValue::Int(auth_id(context))),
-        ("type", RuleValue::Text(Some("manual".into()))),
-        ("channel_id", RuleValue::Int(Some(channel_id))),
-        ("series_title", RuleValue::Text(Some(title.clone()))),
-        ("match_mode", RuleValue::Text(Some("exact".into()))),
-        ("manual_start", RuleValue::Instant(start)),
-        ("manual_end", RuleValue::Instant(end)),
-        (
+    let attributes = Values::new()
+        .set("user_id", setting.user_id)
+        .set("dvr_setting_id", setting.id)
+        .set("playlist_auth_id", auth_id(context))
+        .set("type", "manual")
+        .set("channel_id", channel_id)
+        .set("series_title", title.as_str())
+        .set("match_mode", "exact")
+        .set("manual_start", Clock::utc(start))
+        .set("manual_end", Clock::utc(end))
+        .set(
             "start_early_seconds",
-            RuleValue::Int(Some(i64::from(clamp_padding(padding(
-                "start_early_seconds",
-                setting.default_start_early_seconds,
-            ))))),
-        ),
-        (
+            clamp_padding(padding("start_early_seconds", setting.default_start_early_seconds)),
+        )
+        .set(
             "end_late_seconds",
-            RuleValue::Int(Some(i64::from(clamp_padding(padding(
-                "end_late_seconds",
-                setting.default_end_late_seconds,
-            ))))),
-        ),
-        ("enabled", RuleValue::Bool(true)),
-    ];
-    let rule = actions::create_rule(&clock(context), columns).await?;
+            clamp_padding(padding("end_late_seconds", setting.default_end_late_seconds)),
+        )
+        .set("enabled", true);
+    let rule = actions::create_rule(&clock(context), attributes).await?;
     Ok(Reply::ok(json!({
         "success": true,
         "rule_id": rule.id,
@@ -948,7 +944,7 @@ async fn schedule(context: &Context, playlist: &Playlist) -> laravel::Result<Rep
 async fn find_target(
     context: &Context,
     setting_ids: &[i64],
-    statuses: &str,
+    statuses: &[&str],
     missing: &str,
 ) -> laravel::Result<Result<Target, Reply>> {
     let uuid = context.input.get("recording_id").filter(|uuid| php::truthy(uuid));
@@ -958,23 +954,20 @@ async fn find_target(
     if setting_ids.is_empty() {
         return Ok(Err(Reply::error(404, "DVR not configured for this playlist")));
     }
-    let mut sql = Sql::default();
-    sql.push(
-        "select id, dvr_setting_id, file_path, proxy_network_id, dvr_recording_rule_id from dvr_recordings where ",
-    );
-    sql.in_ints("dvr_setting_id", setting_ids);
-    sql.push(" and uuid = cast(").text(uuid).push(" as uuid)");
-    if let Some(auth) = auth_id(context) {
-        sql.push(" and playlist_auth_id = ").int(auth);
+    // `uuid = cast(? as uuid)`: a malformed id fails the query, which the editor answers
+    // with a server error
+    let found = Target::query()
+        .filter(col("dvr_setting_id").is_in(setting_ids.to_vec()))
+        .filter(col("uuid").eq(db::raw!("cast({uuid} as uuid)")))
+        .when_some(auth_id(context), |query, auth| query.filter(col("playlist_auth_id").eq(auth)))
+        .filter(col("status").is_in(statuses.to_vec()))
+        .first::<Target>()
+        .await;
+    match found {
+        Err(_) => Ok(Err(Reply::server_error())),
+        Ok(None) => Ok(Err(Reply::error(404, missing))),
+        Ok(Some(target)) => Ok(Ok(target)),
     }
-    sql.push(" and status in ").push(statuses).push(" limit 1");
-    let Ok(rows) = sql.fetch_all().await else {
-        return Ok(Err(Reply::server_error()));
-    };
-    let Some(row) = rows.first() else {
-        return Ok(Err(Reply::error(404, missing)));
-    };
-    Ok(Ok(Target::from_row(row)?))
 }
 
 /// `cancel_dvr_recording` (`DvrRecorderService::cancel()`): the proxy's broadcast stopped, a
@@ -984,7 +977,7 @@ async fn cancel_recording(context: &Context, setting_ids: &[i64]) -> laravel::Re
     let target = match find_target(
         context,
         setting_ids,
-        "('scheduled', 'recording')",
+        &["scheduled", "recording"],
         "Recording not found or not cancellable",
     )
     .await?
@@ -1003,7 +996,7 @@ async fn delete_recording(context: &Context, setting_ids: &[i64]) -> laravel::Re
     let target = match find_target(
         context,
         setting_ids,
-        "('completed', 'failed', 'cancelled', 'post_processing')",
+        &["completed", "failed", "cancelled", "post_processing"],
         "Recording not found or not deletable",
     )
     .await?
@@ -1087,82 +1080,68 @@ async fn search_epg_shows(context: &Context, playlist: &Playlist, setting_ids: &
     let enabled = if setting_ids.is_empty() {
         false
     } else {
-        let mut sql = Sql::default();
-        sql.push("select exists(select * from dvr_settings where ");
-        sql.in_ints("id", setting_ids);
-        sql.push(" and enabled = ").bool(true).push(") as found");
-        sql.fetch_all()
+        DvrSetting::query()
+            .filter(DvrSetting::id.is_in(setting_ids.to_vec()) & DvrSetting::enabled.eq(true))
+            .exists()
             .await?
-            .first()
-            .map_or(Ok(false), |row| row.try_get("found"))?
     };
     if !enabled {
         return Ok(Reply::error(422, "DVR is not enabled for this playlist"));
     }
 
     // `pluck('id', 'normalized_title')`: a later rule with the same title wins
-    let mut rules = Sql::default();
-    rules.push("select \"id\", \"normalized_title\" from \"dvr_recording_rules\" where ");
-    rules.in_ints("\"dvr_setting_id\"", setting_ids);
-    rules.push(" and \"type\" = ").text("series");
-    if let Some(auth) = auth_id(context) {
-        rules.push(" and \"playlist_auth_id\" = ").int(auth);
-    }
+    let rules = db::table("dvr_recording_rules")
+        .select(["id", "normalized_title"])
+        .filter(col("dvr_setting_id").is_in(setting_ids.to_vec()) & col("type").eq("series"))
+        .when_some(auth_id(context), |query, auth| query.filter(col("playlist_auth_id").eq(auth)))
+        .get::<(i64, Option<String>)>()
+        .await?;
     let mut rule_titles: HashMap<String, i64> = HashMap::new();
-    for row in rules.fetch_all().await? {
-        let title: Option<String> = row.try_get("normalized_title")?;
-        rule_titles.insert(title.unwrap_or_default(), row.try_get("id")?);
+    for (id, title) in rules {
+        rule_titles.insert(title.unwrap_or_default(), id);
     }
 
     let now = context.now;
+    // A Carbon binding for a `timestamp` column: its wall clock, to the second
     let wall = |at: Timestamp| {
-        app_time::wall_clock(at, &context.timezone)
+        app_time::to_second(app_time::wall_clock(at, &context.timezone))
             .to_zoned_datetime(laravel::time::tz::TimeZone::UTC)
-            .strftime("%Y-%m-%d %H:%M:%S")
-            .to_string()
+            .datetime()
     };
     let cutoff = Timestamp::from_second(now.as_second() - 86_400).unwrap_or(now);
-    // The editor's query text (its row order: no ordering, 500 rows at most)
-    let mut sql = Sql::default();
-    sql.push("select * from \"epg_programmes\" where exists (select 1 from \"epg_channels\" where \"epg_channels\".\"epg_id\" = \"epg_programmes\".\"epg_id\" and \"epg_channels\".\"channel_id\" = \"epg_programmes\".\"epg_channel_id\" and \"epg_channels\".\"id\" in (");
-    channels::relation_select(
-        playlist,
-        "\"channels\".\"epg_channel_id\"",
-        "",
-        &mut sql,
-        &|sql: &mut Sql| {
-            sql.push(" and \"channels\".\"epg_channel_id\" is not null");
-        },
-    )
-    .await?;
-    sql.push(")) and (\"start_time\" >= ")
-        .text(wall(cutoff))
-        .push("::timestamp or \"end_time\" > ")
-        .text(wall(now))
-        .push("::timestamp) and LOWER(title) LIKE LOWER(")
-        .text(format!("%{}%", like_literal(&query)))
-        .push(") ESCAPE '\\' limit 500");
-    let mut programmes = Vec::new();
-    for row in sql.fetch_all().await? {
-        let local = |column: &str| -> laravel::Result<Option<Timestamp>> {
-            Ok(channels::wall_clock(&row, column)?.map(|at| app_time::from_wall_clock(at, &context.timezone)))
-        };
-        let Some(start) = local("start_time")? else {
-            // `$p->start_time->gt()` on a null start: the editor fails
-            return Ok(Reply::server_error());
-        };
-        programmes.push(Programme {
-            epg_id: row.try_get("epg_id")?,
-            channel: row.try_get::<Option<String>, _>("epg_channel_id")?.unwrap_or_default(),
-            title: row.try_get::<Option<String>, _>("title")?.unwrap_or_default(),
-            subtitle: row.try_get("subtitle")?,
-            description: row.try_get("description")?,
-            start,
-            end: local("end_time")?,
-            season: row.try_get("season")?,
-            episode: row.try_get("episode")?,
-        });
-    }
+    // The editor's query (its row order: no ordering, 500 rows at most)
+    let mapped = channels::related(playlist)
+        .await?
+        .select(["channels.epg_channel_id"])
+        .filter(col("channels.epg_channel_id").is_not_null());
+    let guide_channel = db::table("epg_channels").filter(
+        col("epg_channels.epg_id").eq(col("epg_programmes.epg_id"))
+            & col("epg_channels.channel_id").eq(col("epg_programmes.epg_channel_id"))
+            & col("epg_channels.id").is_in(mapped),
+    );
+    let pattern = format!("%{}%", like_literal(&query));
+    let rows = EpgProgramme::query()
+        .filter(db::exists(guide_channel))
+        .filter(col("start_time").ge(wall(cutoff)) | col("end_time").gt(wall(now)))
+        // `LOWER()` on both sides, as the editor's `whereRaw()` matches it
+        .filter(db::expr(db::raw!("LOWER(title)")).like_case_sensitive(db::raw!("LOWER({pattern})")))
+        .limit(500)
+        .get()
+        .await?;
+    let programmes: Vec<Programme> = rows
+        .into_iter()
+        .map(|row| Programme {
+            epg_id: row.epg_id,
+            channel: row.epg_channel_id,
+            title: row.title,
+            subtitle: row.subtitle,
+            description: row.description,
+            start: app_time::from_wall_clock(row.start_time, &context.timezone),
+            end: row.end_time.map(|at| app_time::from_wall_clock(at, &context.timezone)),
+            season: row.season,
+            episode: row.episode,
+        })
+        .collect();
     let lookup = channel_lookup(playlist, &programmes).await?;
 
     // Grouped by series title, in first-seen order
@@ -1281,41 +1260,34 @@ async fn channel_lookup(playlist: &Playlist, programmes: &[Programme]) -> larave
             by_epg[index].1.push(programme.channel.clone());
         }
     }
-    let pairs = |sql: &mut Sql| {
-        sql.push(" and (");
-        for (index, (epg_id, xmltv_ids)) in by_epg.iter().enumerate() {
-            if index > 0 {
-                sql.push(" or ");
-            }
-            sql.push("(\"epg_channels\".\"epg_id\" = ").int(*epg_id).push(" and ");
-            sql.in_texts("\"epg_channels\".\"channel_id\"", xmltv_ids);
-            sql.push(")");
-        }
-        sql.push(")");
-    };
-    let mut sql = Sql::default();
-    channels::relation_select(
-        playlist,
-        "\"channels\".\"id\", \"channels\".\"title\", \"channels\".\"name\", \"epg_channels\".\"epg_id\", \"epg_channels\".\"channel_id\" as \"xmltv_id\"",
-        " inner join \"epg_channels\" on \"epg_channels\".\"id\" = \"channels\".\"epg_channel_id\"",
-        &mut sql,
-        &pairs,
-    )
-    .await?;
-    sql.push(" order by \"channels\".\"enabled\" desc, \"channels\".\"id\" asc");
-    for row in sql.fetch_all().await? {
-        let epg_id: i64 = row.try_get("epg_id")?;
-        let xmltv_id: Option<String> = row.try_get("xmltv_id")?;
+    let pairs = db::any(by_epg.iter().map(|(epg_id, xmltv_ids)| {
+        col("epg_channels.epg_id").eq(*epg_id) & col("epg_channels.channel_id").is_in(xmltv_ids.clone())
+    }));
+    let rows = channels::related(playlist)
+        .await?
+        .join("epg_channels", col("epg_channels.id").eq(col("channels.epg_channel_id")))
+        .select([
+            col("channels.id").into(),
+            col("channels.title").into(),
+            col("channels.name").into(),
+            col("epg_channels.epg_id").into(),
+            col("epg_channels.channel_id").alias("xmltv_id"),
+        ] as [Selection; 5])
+        .filter(pairs)
+        .order_by(col("channels.enabled").desc())
+        .order_by(col("channels.id").asc())
+        .get::<(i64, Option<String>, Option<String>, i64, Option<String>)>()
+        .await?;
+    for (id, title, name, epg_id, xmltv_id) in rows {
         let key = format!("{epg_id}|{}", xmltv_id.unwrap_or_default());
         if lookup.contains_key(&key) {
             continue;
         }
-        let title: Option<String> = row.try_get("title")?;
         let name = title
             .filter(|title| !crate::support::strings::falsy(title))
-            .or(row.try_get("name")?)
+            .or(name)
             .unwrap_or_default();
-        lookup.insert(key, (row.try_get("id")?, name));
+        lookup.insert(key, (id, name));
     }
     Ok(lookup)
 }

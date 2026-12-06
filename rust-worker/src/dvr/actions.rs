@@ -2,13 +2,13 @@
 //! DVR API): `DvrRecorderService::cancel()`, deleting a recording (`releaseProxyResources()`
 //! then the model's delete hooks), and creating a rule (its `created` hook scheduling it).
 
-use laravel::db::sqlx::Row as _;
+use laravel::db::{self, Builder, Selection, Values, col};
 use laravel::time::Timestamp;
+use laravel::time::civil::DateTime;
 use laravel::time::tz::TimeZone;
 use serde_json::json;
 
-use crate::models::DvrRecordingRule;
-use crate::playlist::output::channels::Sql;
+use crate::models::{DvrRecording, DvrRecordingRule};
 use crate::support::app_time;
 use crate::support::settings::GeneralSettings;
 
@@ -27,23 +27,21 @@ impl Clock<'_> {
         app_time::wall_clock(self.now, &self.timezone)
     }
 
-    /// The wall clock as a `timestamp` literal.
-    pub fn wall(&self) -> String {
+    /// The wall clock to the second, for a `timestamp` column.
+    pub fn wall(&self) -> DateTime {
         app_time::to_second(self.wall_clock())
             .to_zoned_datetime(TimeZone::UTC)
-            .strftime("%Y-%m-%d %H:%M:%S")
-            .to_string()
+            .datetime()
     }
 
-    /// An instant as a `timestamptz` literal.
-    pub fn utc(at: Timestamp) -> String {
-        at.to_zoned_datetime(TimeZone::UTC)
-            .strftime("%Y-%m-%d %H:%M:%S+00:00")
-            .to_string()
+    /// An instant to the second, for a `timestamptz` column (`UtcDateTime::forQuery()`).
+    pub fn utc(at: Timestamp) -> Timestamp {
+        app_time::to_second(at)
     }
 }
 
 /// A recording a cancel or delete acts on.
+#[derive(db::FromRow)]
 pub struct Target {
     pub id: i64,
     pub dvr_setting_id: i64,
@@ -53,27 +51,20 @@ pub struct Target {
 }
 
 impl Target {
-    /// The recording with this id, as it is now.
-    pub async fn find(id: i64) -> laravel::Result<Option<Self>> {
-        let mut sql = Sql::default();
-        sql.push(
-            "select id, dvr_setting_id, file_path, proxy_network_id, dvr_recording_rule_id from dvr_recordings where id = ",
-        )
-        .int(id);
-        Ok(match sql.fetch_all().await?.first() {
-            Some(row) => Some(Self::from_row(row)?),
-            None => None,
-        })
+    /// The recordings, with the columns a target reads.
+    pub fn query() -> Builder {
+        db::table("dvr_recordings").select([
+            col("id").into(),
+            col("dvr_setting_id").into(),
+            col("file_path").into(),
+            col("proxy_network_id").into(),
+            col("dvr_recording_rule_id").alias("rule_id"),
+        ] as [Selection; 5])
     }
 
-    pub fn from_row(row: &laravel::db::sqlx::postgres::PgRow) -> laravel::Result<Self> {
-        Ok(Self {
-            id: row.try_get("id")?,
-            dvr_setting_id: row.try_get("dvr_setting_id")?,
-            file_path: row.try_get("file_path")?,
-            proxy_network_id: row.try_get("proxy_network_id")?,
-            rule_id: row.try_get("dvr_recording_rule_id")?,
-        })
+    /// The recording with this id, as it is now.
+    pub async fn find(id: i64) -> laravel::Result<Option<Self>> {
+        Self::query().filter(col("id").eq(id)).first().await
     }
 }
 
@@ -115,27 +106,28 @@ pub async fn cancel(clock: &Clock<'_>, target: &Target) -> laravel::Result<()> {
         delete_rule(rule_id).await?;
     }
     let wall = clock.wall();
-    let mut sql = Sql::default();
-    sql.push("update dvr_recordings set ");
+    let mut changes = Values::new();
     if !had_footage {
-        sql.push("status = 'cancelled', proxy_network_id = null, ");
+        changes = changes
+            .set("status", "cancelled")
+            .set("proxy_network_id", None::<String>);
     }
-    sql.push("actual_end = cast(")
-        .text(Clock::utc(clock.now))
-        .push(" as timestamptz), error_message = 'Cancelled by user', user_cancelled = true, updated_at = cast(")
-        .text(wall.clone())
-        .push(" as timestamp) where id = ")
-        .int(target.id);
-    sql.fetch_all().await?;
+    DvrRecording::query()
+        .filter(DvrRecording::id.eq(target.id))
+        .update_values(
+            changes
+                .set("actual_end", Clock::utc(clock.now))
+                .set("error_message", "Cancelled by user")
+                .set("user_cancelled", true)
+                .set("updated_at", wall),
+        )
+        .await?;
     if had_footage {
         // `finalizeStop()`: still recording, so into post-processing
-        let mut stop = Sql::default();
-        stop.push("update dvr_recordings set status = 'post_processing', updated_at = cast(")
-            .text(wall)
-            .push(" as timestamp) where id = ")
-            .int(target.id)
-            .push(" and status not in ('cancelled', 'failed')");
-        stop.fetch_all().await?;
+        DvrRecording::query()
+            .filter(DvrRecording::id.eq(target.id) & DvrRecording::status.is_not_in(["cancelled", "failed"]))
+            .update_values(Values::new().set("status", "post_processing").set("updated_at", wall))
+            .await?;
     }
     crate::dvr::events::broadcast_status(target.id, None, &clock.timezone).await;
     if !had_footage
@@ -167,46 +159,27 @@ pub async fn delete(clock: &Clock<'_>, target: &Target) -> laravel::Result<()> {
     }
     let event = crate::dvr::events::recorded(target.id, &clock.timezone).await?;
     // The library items made from the recording (`vodChannel`, `vodEpisode`)
-    let linked = |table: &str, clone_scope: bool| {
-        let mut sql = Sql::default();
-        sql.push("select id from ")
-            .push(table)
-            .push(" where dvr_recording_id = ")
-            .int(target.id);
-        if clone_scope {
-            sql.push(" and is_aio_failover_clone = false");
-        }
-        sql.push(" limit 1");
-        sql
-    };
-    let vod_channel: Option<i64> = linked("channels", true)
-        .fetch_all()
-        .await?
-        .first()
-        .map(|row| row.try_get("id"))
-        .transpose()?;
-    let vod_episode: Option<i64> = linked("episodes", false)
-        .fetch_all()
-        .await?
-        .first()
-        .map(|row| row.try_get("id"))
-        .transpose()?;
+    let vod_channel = db::table("channels")
+        .filter(col("dvr_recording_id").eq(target.id) & col("is_aio_failover_clone").eq(false))
+        .value::<i64>("id")
+        .await?;
+    let vod_episode = db::table("episodes")
+        .filter(col("dvr_recording_id").eq(target.id))
+        .value::<i64>("id")
+        .await?;
     if let Some((rule_id, kind)) = rule_type(target.rule_id).await? {
-        let mut siblings = Sql::default();
-        siblings
-            .push("select 1 from dvr_recordings where dvr_recording_rule_id = ")
-            .int(rule_id)
-            .push(" and id != ")
-            .int(target.id)
-            .push(" limit 1");
-        let has_siblings = !siblings.fetch_all().await?.is_empty();
+        let has_siblings = DvrRecording::query()
+            .filter(DvrRecording::dvr_recording_rule_id.eq(rule_id) & DvrRecording::id.ne(target.id))
+            .exists()
+            .await?;
         if matches!(kind.as_str(), "once" | "manual") || !has_siblings {
             delete_rule(rule_id).await?;
         }
     }
-    let mut delete = Sql::default();
-    delete.push("delete from dvr_recordings where id = ").int(target.id);
-    delete.fetch_all().await?;
+    DvrRecording::query()
+        .filter(DvrRecording::id.eq(target.id))
+        .delete()
+        .await?;
     if let Some(event) = event {
         event.send(Some("deleted"), &clock.timezone).await;
     }
@@ -225,55 +198,13 @@ pub async fn delete(clock: &Clock<'_>, target: &Target) -> laravel::Result<()> {
     Ok(())
 }
 
-/// A column value for `create_rule()`.
-pub enum RuleValue {
-    Int(Option<i64>),
-    Text(Option<String>),
-    Bool(bool),
-    Instant(Timestamp),
-}
-
-/// `DvrRecordingRule::create()`: the rule inserted, then (enabled) scheduled at once by its
-/// `created` hook.
-pub async fn create_rule(clock: &Clock<'_>, columns: Vec<(&str, RuleValue)>) -> laravel::Result<DvrRecordingRule> {
+/// `DvrRecordingRule::create()`: the rule inserted with its timestamps, then (enabled)
+/// scheduled at once by its `created` hook.
+pub async fn create_rule(clock: &Clock<'_>, attributes: Values) -> laravel::Result<DvrRecordingRule> {
     let wall = clock.wall();
-    let mut sql = Sql::default();
-    sql.push("insert into dvr_recording_rules (");
-    for (column, _) in &columns {
-        sql.push(column).push(", ");
-    }
-    sql.push("updated_at, created_at) values (");
-    for (_, value) in columns {
-        match value {
-            RuleValue::Int(Some(value)) => {
-                sql.int(value);
-            }
-            RuleValue::Text(Some(value)) => {
-                sql.text(value);
-            }
-            RuleValue::Bool(value) => {
-                sql.bool(value);
-            }
-            RuleValue::Instant(at) => {
-                sql.push("cast(").text(Clock::utc(at)).push(" as timestamptz)");
-            }
-            RuleValue::Int(None) | RuleValue::Text(None) => {
-                sql.push("null");
-            }
-        }
-        sql.push(", ");
-    }
-    sql.push("cast(")
-        .text(wall.clone())
-        .push(" as timestamp), cast(")
-        .text(wall)
-        .push(" as timestamp)) returning id");
-    let id: i64 = sql
-        .fetch_all()
-        .await?
-        .first()
-        .ok_or_else(|| laravel::Error::msg("the rule insert returned no id"))?
-        .try_get("id")?;
+    let id = db::table("dvr_recording_rules")
+        .insert_get_id(attributes.set("updated_at", wall).set("created_at", wall), "id")
+        .await?;
     let rule = DvrRecordingRule::query()
         .find(id)
         .await?
