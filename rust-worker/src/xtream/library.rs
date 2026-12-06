@@ -6,8 +6,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use laravel::db::sqlx::Row as _;
-use laravel::db::{self, Raw};
+use laravel::db::{self, Condition, Raw, Selection, col};
 use laravel::model::update;
 use laravel::str::Uuid;
 use laravel::time::Timestamp;
@@ -18,7 +17,6 @@ use super::validation::{Rule, failing_fields, php_trim};
 use super::{Context, Reply, features, login::internal_token, request_error, request_success};
 use crate::http::input::Input;
 use crate::models::{EmbyLibraryMapping, PublishingIntegration};
-use crate::playlist::output::channels::Sql;
 use crate::playlist::output::{Playlist, m3u::url_override};
 use crate::support::eloquent::{self, CHANNEL, EPISODE};
 use crate::support::pcre::Pattern;
@@ -398,17 +396,45 @@ fn nested<'a>(row: &'a Row, column: &str, key: &str) -> Option<&'a Value> {
         .filter(|value| !value.is_null())
 }
 
-/// Rows read with `row_to_json()`, the model's casts applied.
+/// A row read whole as JSON, with the id it was loaded through.
+#[derive(db::FromRow)]
+struct Encoded {
+    row: String,
+    through: Option<i64>,
+}
+
+/// `alias` read whole as JSON (`row`), the way `eloquent::to_array()` applies the model's
+/// casts, and `through` (the id it was loaded through). The builder has no row-to-JSON
+/// selection, so that column is raw.
+fn encoded(alias: Alias, through: &str) -> [Selection; 2] {
+    let row = match alias {
+        Alias::Channel => db::raw!("row_to_json(c)::text"),
+        Alias::Episode => db::raw!("row_to_json(e)::text"),
+        Alias::Item => db::raw!("row_to_json(t)::text"),
+    };
+    [row.alias("row"), col(through).alias("through")]
+}
+
+/// The table aliases the catalog reads whole rows from.
+#[derive(Clone, Copy)]
+enum Alias {
+    /// `channels c` (failover channels).
+    Channel,
+    /// `episodes e`.
+    Episode,
+    /// `channels t` or `series t` (a mapping's items).
+    Item,
+}
+
+/// Rows read with `encoded()`, the model's casts applied.
 async fn rows(
-    sql: Sql,
+    query: db::Builder,
     shape: &eloquent::Shape,
     timezone: &laravel::time::tz::TimeZone,
 ) -> laravel::Result<Vec<(Row, Option<i64>)>> {
     let mut found = Vec::new();
-    for row in sql.fetch_all().await? {
-        let encoded: String = row.try_get("row")?;
-        let through: Option<i64> = row.try_get("through").ok();
-        if let Ok(Value::Object(columns)) = serde_json::from_str::<Value>(&encoded) {
+    for Encoded { row, through } in query.get::<Encoded>().await? {
+        if let Ok(Value::Object(columns)) = serde_json::from_str::<Value>(&row) {
             found.push((eloquent::to_array(shape, columns, timezone), through));
         }
     }
@@ -439,31 +465,30 @@ enum Filter {
 }
 
 impl Filter {
-    fn push(&self, sql: &mut Sql, mapping: &EmbyLibraryMapping, series: bool) {
+    /// The constraint on `channels t` (or `series t`).
+    fn condition(&self, mapping: &EmbyLibraryMapping, series: bool) -> Option<Condition> {
         let (table, morph) = if series {
             ("series", SERIES_MORPH)
         } else {
             ("channels", CHANNEL_MORPH)
         };
+        let table_id = format!("{table}.id");
         let label = mapping.source_label.as_str();
         match self {
-            Self::All => {}
-            Self::Column(id) => {
-                sql.push(if series {
-                    " and t.\"category_id\" = "
-                } else {
-                    " and t.\"group_id\" = "
-                })
-                .int(*id);
-            }
+            Self::All => None,
+            Self::Column(id) => Some(col(if series { "t.category_id" } else { "t.group_id" }).eq(*id)),
             Self::DynamicGroup(id) => {
-                sql.push(&format!(
-                    " and t.\"id\" in (select \"{table}\".\"id\" from \"{table}\" inner join \"dynamic_group_items\" on \"{table}\".\"id\" = \"dynamic_group_items\".\"item_id\" where \"dynamic_group_items\".\"dynamic_group_id\" = "
-                ))
-                .int(*id)
-                .push(" and \"dynamic_group_items\".\"item_type\" = ")
-                .text(morph)
-                .push(")");
+                let members = db::table(table)
+                    .join(
+                        "dynamic_group_items",
+                        col(table_id.as_str()).eq(col("dynamic_group_items.item_id")),
+                    )
+                    .select([table_id.as_str()])
+                    .filter(
+                        col("dynamic_group_items.dynamic_group_id").eq(*id)
+                            & col("dynamic_group_items.item_type").eq(morph),
+                    );
+                Some(col("t.id").is_in(members))
             }
             Self::CustomPlaylist { id, uuid } => {
                 // Series groups are tagged `{uuid}-category`, channel groups `{uuid}`
@@ -472,38 +497,36 @@ impl Filter {
                 } else {
                     uuid.clone()
                 };
-                let pivot = if series {
-                    "series_custom_playlist"
+                let (pivot, key) = if series {
+                    ("series_custom_playlist", "series_id")
                 } else {
-                    "channel_custom_playlist"
+                    ("channel_custom_playlist", "channel_id")
                 };
-                let key = if series { "series_id" } else { "channel_id" };
-                let tags = |sql: &mut Sql, labelled: bool| {
-                    sql.push(" exists (select * from \"tags\" inner join \"taggables\" on \"tags\".\"id\" = \"taggables\".\"tag_id\" where t.\"id\" = \"taggables\".\"taggable_id\" and \"taggables\".\"taggable_type\" = ")
-                        .text(morph)
-                        .push(" and \"type\" = ")
-                        .text(tag_type.as_str());
-                    if labelled {
-                        sql.push(" and \"name\"->>'en' = ").text(label);
-                    }
-                    sql.push(")");
+                let members = db::table(table)
+                    .join(pivot, col(table_id.as_str()).eq(col(format!("{pivot}.{key}").as_str())))
+                    .select([table_id.as_str()])
+                    .filter(col(format!("{pivot}.custom_playlist_id").as_str()).eq(*id));
+                let tagged = |labelled: bool| {
+                    db::exists(
+                        db::table("tags")
+                            .join("taggables", col("tags.id").eq(col("taggables.tag_id")))
+                            .filter(
+                                col("t.id").eq(col("taggables.taggable_id"))
+                                    & col("taggables.taggable_type").eq(morph)
+                                    & col("type").eq(tag_type.as_str()),
+                            )
+                            .when(labelled, |query| query.filter(col("name->en").eq(label))),
+                    )
                 };
-                sql.push(&format!(
-                    " and t.\"id\" in (select \"{table}\".\"id\" from \"{table}\" inner join \"{pivot}\" on \"{table}\".\"id\" = \"{pivot}\".\"{key}\" where \"{pivot}\".\"custom_playlist_id\" = "
-                ))
-                .int(*id)
-                .push(") and (");
-                tags(sql, true);
-                if series {
-                    sql.push(" or (exists (select * from \"categories\" where t.\"category_id\" = \"categories\".\"id\" and \"name\" = ")
-                        .text(label)
-                        .push(")");
+                let in_group = if series {
+                    db::exists(
+                        db::table("categories")
+                            .filter(col("t.category_id").eq(col("categories.id")) & col("name").eq(label)),
+                    )
                 } else {
-                    sql.push(" or (t.\"group\" = ").text(label);
-                }
-                sql.push(" and not");
-                tags(sql, false);
-                sql.push("))");
+                    col("t.group").eq(label)
+                };
+                Some(col("t.id").is_in(members) & (tagged(true) | (in_group & !tagged(false))))
             }
         }
     }
@@ -702,17 +725,11 @@ impl Builder {
         let Some(id) = bigint(identifier) else {
             return Ok(Err(Fatal));
         };
-        let mut sql = Sql::default();
-        sql.push("select \"uuid\" from \"custom_playlists\" where \"user_id\" = ")
-            .int(self.user_id)
-            .push(" and \"custom_playlists\".\"id\" = ")
-            .int(id)
-            .push(" limit 1");
-        let rows = sql.fetch_all().await?;
-        Ok(Ok(rows
-            .first()
-            .and_then(|row| row.try_get::<Option<String>, _>("uuid").ok().flatten())
-            .map(|uuid| (id, uuid))))
+        let uuid = db::table("custom_playlists")
+            .filter(col("user_id").eq(self.user_id) & col("custom_playlists.id").eq(id))
+            .value::<String>("uuid")
+            .await?;
+        Ok(Ok(uuid.map(|uuid| (id, uuid))))
     }
 
     /// The mapping's source as a constraint on its items, `None` for a source with no items,
@@ -748,19 +765,21 @@ impl Builder {
         let Some(id) = bigint(identifier) else {
             return Ok(Err(Fatal));
         };
-        let mut sql = Sql::default();
-        sql.push("select \"id\" from \"dynamic_groups\" where \"user_id\" = ")
-            .int(self.user_id)
-            .push(" and \"enabled\" = ")
-            .bool(true)
-            .push(" and \"last_synced_at\" is not null and exists (select * from \"playlists\" where \"dynamic_groups\".\"playlist_id\" = \"playlists\".\"id\" and \"user_id\" = ")
-            .int(self.user_id)
-            .push(") and \"type\" = ")
-            .text(kind)
-            .push(" and \"dynamic_groups\".\"id\" = ")
-            .int(id)
-            .push(" limit 1");
-        Ok(Ok(sql.fetch_all().await?.first().map(|_| id)))
+        let owned_playlist = db::table("playlists").filter(
+            col("dynamic_groups.playlist_id").eq(col("playlists.id")) & col("user_id").eq(self.user_id),
+        );
+        let found = db::table("dynamic_groups")
+            .filter(
+                col("user_id").eq(self.user_id)
+                    & col("enabled").eq(true)
+                    & col("last_synced_at").is_not_null()
+                    & db::exists(owned_playlist)
+                    & col("type").eq(kind)
+                    & col("dynamic_groups.id").eq(id),
+            )
+            .exists()
+            .await?;
+        Ok(Ok(found.then_some(id)))
     }
 
     /// `buildMovies()`: the mapping's VOD channels by canonical id, each with its variants.
@@ -774,30 +793,31 @@ impl Builder {
         let mut movies: BTreeMap<String, MovieEntry> = BTreeMap::new();
         let mut last_id = 0;
         loop {
-            let mut sql = Sql::default();
-            sql.push("select row_to_json(t)::text as row from \"channels\" t where t.\"user_id\" = ")
-                .int(mapping.user_id)
-                .push(" and t.\"enabled\" = ")
-                .bool(true)
-                .push(" and t.\"is_vod\" = ")
-                .bool(true)
-                .push(" and t.\"is_aio_failover_clone\" = ")
-                .bool(false);
-            filter.push(&mut sql, mapping, false);
-            sql.push(" and t.\"id\" > ")
-                .int(last_id)
-                .push(" order by t.\"id\" asc limit 500");
-            let chunk = rows(sql, &CHANNEL, &self.timezone).await?;
+            let query = db::table("channels as t")
+                .select(encoded(Alias::Item, "t.id"))
+                .filter(
+                    col("t.user_id").eq(mapping.user_id)
+                        & col("t.enabled").eq(true)
+                        & col("t.is_vod").eq(true)
+                        & col("t.is_aio_failover_clone").eq(false),
+                )
+                .filter(filter.condition(mapping, false))
+                .filter(col("t.id").gt(last_id))
+                .order_by(col("t.id").asc())
+                .limit(500);
+            let chunk = rows(query, &CHANNEL, &self.timezone).await?;
             let Some((last, _)) = chunk.last() else {
                 break;
             };
             last_id = int(last, "id").unwrap_or(last_id);
             let ids: Vec<i64> = chunk.iter().filter_map(|(channel, _)| int(channel, "id")).collect();
             let mut failovers: HashMap<i64, Vec<Row>> = HashMap::new();
-            let mut sql = Sql::default();
-            sql.push("select row_to_json(c)::text as row, f.\"channel_id\" as through from \"channels\" c inner join \"channel_failovers\" f on f.\"channel_failover_id\" = c.\"id\" where ");
-            sql.in_ints("f.\"channel_id\"", &ids).push(" order by f.\"sort\" asc");
-            for (failover, through) in rows(sql, &CHANNEL, &self.timezone).await? {
+            let query = db::table("channels as c")
+                .join("channel_failovers as f", col("f.channel_failover_id").eq(col("c.id")))
+                .select(encoded(Alias::Channel, "f.channel_id"))
+                .filter(col("f.channel_id").is_in(ids))
+                .order_by(col("f.sort").asc());
+            for (failover, through) in rows(query, &CHANNEL, &self.timezone).await? {
                 if let Some(through) = through {
                     failovers.entry(through).or_default().push(failover);
                 }
@@ -877,16 +897,14 @@ impl Builder {
         let mut shows: BTreeMap<String, ShowEntry> = BTreeMap::new();
         let mut last_id = 0;
         loop {
-            let mut sql = Sql::default();
-            sql.push("select row_to_json(t)::text as row from \"series\" t where t.\"user_id\" = ")
-                .int(mapping.user_id)
-                .push(" and t.\"enabled\" = ")
-                .bool(true);
-            filter.push(&mut sql, mapping, true);
-            sql.push(" and t.\"id\" > ")
-                .int(last_id)
-                .push(" order by t.\"id\" asc limit 100");
-            let chunk = rows(sql, &SERIES, &self.timezone).await?;
+            let query = db::table("series as t")
+                .select(encoded(Alias::Item, "t.id"))
+                .filter(col("t.user_id").eq(mapping.user_id) & col("t.enabled").eq(true))
+                .filter(filter.condition(mapping, true))
+                .filter(col("t.id").gt(last_id))
+                .order_by(col("t.id").asc())
+                .limit(100);
+            let chunk = rows(query, &SERIES, &self.timezone).await?;
             let Some((last, _)) = chunk.last() else {
                 break;
             };
@@ -898,15 +916,17 @@ impl Builder {
                 .collect();
             let categories = self.category_names(&category_ids).await?;
 
-            let mut sql = Sql::default();
-            sql.push("select row_to_json(e)::text as row, e.\"series_id\" as through from \"episodes\" e where ");
-            sql.in_ints("e.\"series_id\"", &series_ids)
-                .push(" and e.\"enabled\" = ")
-                .bool(true)
-                .push(" and e.\"is_aio_failover_clone\" = ")
-                .bool(false)
-                .push(" order by e.\"season\" asc, e.\"episode_num\" asc, e.\"id\" asc");
-            let episodes = rows(sql, &EPISODE, &self.timezone).await?;
+            let query = db::table("episodes as e")
+                .select(encoded(Alias::Episode, "e.series_id"))
+                .filter(
+                    col("e.series_id").is_in(series_ids)
+                        & col("e.enabled").eq(true)
+                        & col("e.is_aio_failover_clone").eq(false),
+                )
+                .order_by(col("e.season").asc())
+                .order_by(col("e.episode_num").asc())
+                .order_by(col("e.id").asc());
+            let episodes = rows(query, &EPISODE, &self.timezone).await?;
             let episode_ids: Vec<i64> = episodes.iter().filter_map(|(episode, _)| int(episode, "id")).collect();
             let mut by_series: HashMap<i64, Vec<&Row>> = HashMap::new();
             for (episode, through) in &episodes {
@@ -916,11 +936,12 @@ impl Builder {
             }
             let mut failovers: HashMap<i64, Vec<Row>> = HashMap::new();
             if !episode_ids.is_empty() {
-                let mut sql = Sql::default();
-                sql.push("select row_to_json(e)::text as row, f.\"episode_id\" as through from \"episodes\" e inner join \"episode_failovers\" f on f.\"episode_failover_id\" = e.\"id\" where ");
-                sql.in_ints("f.\"episode_id\"", &episode_ids)
-                    .push(" order by f.\"sort\" asc");
-                for (failover, through) in rows(sql, &EPISODE, &self.timezone).await? {
+                let query = db::table("episodes as e")
+                    .join("episode_failovers as f", col("f.episode_failover_id").eq(col("e.id")))
+                    .select(encoded(Alias::Episode, "f.episode_id"))
+                    .filter(col("f.episode_id").is_in(episode_ids))
+                    .order_by(col("f.sort").asc());
+                for (failover, through) in rows(query, &EPISODE, &self.timezone).await? {
                     if let Some(through) = through {
                         failovers.entry(through).or_default().push(failover);
                     }
@@ -994,12 +1015,12 @@ impl Builder {
         if ids.is_empty() {
             return Ok(names);
         }
-        let mut sql = Sql::default();
-        sql.push("select \"id\", \"name\" from \"categories\" where ");
-        sql.in_ints("\"id\"", ids);
-        for row in sql.fetch_all().await? {
-            let id: i64 = row.try_get("id")?;
-            let name: Option<String> = row.try_get("name")?;
+        let categories = db::table("categories")
+            .select(["id", "name"])
+            .filter(col("id").is_in(ids.to_vec()))
+            .get::<(i64, Option<String>)>()
+            .await?;
+        for (id, name) in categories {
             if let Some(name) = name {
                 names.insert(id, name);
             }
@@ -1119,28 +1140,28 @@ impl Builder {
             &mut self.playlists
         };
         if cache.get(&id).is_none() {
-            let mut sql = Sql::default();
-            if custom {
-                sql.push("select \"uuid\", false as \"xtream\", null::jsonb as \"xtream_config\", \"default_auth_mode\", \"internal_auth_secret\" from \"custom_playlists\" where \"id\" = ");
+            let row = if custom {
+                // A custom playlist is never an Xtream source
+                db::table("custom_playlists")
+                    .select(["uuid", "default_auth_mode", "internal_auth_secret"])
+                    .filter(col("id").eq(id))
+                    .first::<(String, Option<String>, Option<String>)>()
+                    .await?
+                    .map(|(uuid, mode, secret)| (uuid, None, None, mode, secret))
             } else {
-                sql.push("select \"uuid\", \"xtream\", \"xtream_config\"::jsonb as \"xtream_config\", \"default_auth_mode\", \"internal_auth_secret\" from \"playlists\" where \"id\" = ");
-            }
-            sql.int(id).push(" limit 1");
-            let found = match sql.fetch_all().await?.first() {
-                Some(row) => {
-                    let config: Option<Value> = row.try_get("xtream_config").ok().flatten();
-                    let mode: Option<String> = row.try_get("default_auth_mode").ok().flatten();
-                    Some(ProxyPlaylist {
-                        uuid: row.try_get("uuid")?,
-                        xtream: row.try_get::<Option<bool>, _>("xtream").ok().flatten().unwrap_or(false),
-                        output: config
-                            .and_then(|config| config.get("output").filter(|value| !value.is_null()).cloned()),
-                        uuid_login: !matches!(mode.as_deref(), Some("disabled" | "custom")),
-                        internal_auth_secret: row.try_get("internal_auth_secret").ok().flatten(),
-                    })
-                }
-                None => None,
+                db::table("playlists")
+                    .select(["uuid", "xtream", "xtream_config", "default_auth_mode", "internal_auth_secret"])
+                    .filter(col("id").eq(id))
+                    .first::<(String, Option<bool>, Option<Value>, Option<String>, Option<String>)>()
+                    .await?
             };
+            let found = row.map(|(uuid, xtream, config, mode, internal_auth_secret)| ProxyPlaylist {
+                uuid,
+                xtream: xtream.unwrap_or(false),
+                output: config.and_then(|config| config.get("output").filter(|value| !value.is_null()).cloned()),
+                uuid_login: !matches!(mode.as_deref(), Some("disabled" | "custom")),
+                internal_auth_secret,
+            });
             cache.insert(id, found);
         }
         Ok(cache.get(&id).and_then(Option::as_ref))
@@ -1154,15 +1175,10 @@ impl Builder {
         let name = match self.users.get(&user_id) {
             Some(name) => name.clone(),
             None => {
-                let mut sql = Sql::default();
-                sql.push("select \"name\" from \"users\" where \"id\" = ")
-                    .int(user_id)
-                    .push(" limit 1");
-                let name = sql
-                    .fetch_all()
-                    .await?
-                    .first()
-                    .and_then(|row| row.try_get::<Option<String>, _>("name").ok().flatten());
+                let name = db::table("users")
+                    .filter(col("id").eq(user_id))
+                    .value::<String>("name")
+                    .await?;
                 self.users.insert(user_id, name.clone());
                 name
             }
