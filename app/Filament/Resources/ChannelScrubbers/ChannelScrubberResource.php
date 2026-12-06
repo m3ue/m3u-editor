@@ -349,6 +349,11 @@ class ChannelScrubberResource extends Resource implements CopilotResource
                         ->columnSpanFull()
                         ->columns(2)
                         ->schema([
+                            Toggle::make('scan_in_use')
+                                ->label(__('resources.scrubber.scan_in_use'))
+                                ->helperText(__('resources.scrubber.scan_in_use_help'))
+                                ->live()
+                                ->default(false),
                             Toggle::make('scan_all')
                                 ->label(__('Scan all channels (including disabled)'))
                                 ->hintIcon(
@@ -356,6 +361,7 @@ class ChannelScrubberResource extends Resource implements CopilotResource
                                     tooltip: __('By default, only enabled channels are checked. Enabling this will also scan disabled channels. '),
                                 )
                                 ->helperText(__('Warning: this can result in a very large number of connections to the provider and significantly longer run times.'))
+                                ->hidden(fn (Get $get): bool => (bool) $get('scan_in_use'))
                                 ->live()
                                 ->default(false),
                             Toggle::make('include_vod')
@@ -374,11 +380,11 @@ class ChannelScrubberResource extends Resource implements CopilotResource
                                 ->label(__('Re-enable live channels'))
                                 ->hintIcon(
                                     'heroicon-s-information-circle',
-                                    tooltip: __('Only useful when scanning all channels (including disabled). Channels that were previously disabled but are now responding will be re-enabled.'),
+                                    tooltip: __('resources.scrubber.enable_live_hint'),
                                 )
-                                ->helperText(__('Re-enable disabled channels that are found to be live. Requires "Scan all channels" to be on.'))
+                                ->helperText(__('resources.scrubber.enable_live_help'))
                                 ->default(false)
-                                ->visible(fn (Get $get): bool => (bool) $get('scan_all')),
+                                ->visible(fn (Get $get): bool => (bool) $get('scan_all') || (bool) $get('scan_in_use')),
                             Toggle::make('protect_failover_channels')
                                 ->label(__('Keep failover channels hidden'))
                                 ->hintIcon(
@@ -387,7 +393,7 @@ class ChannelScrubberResource extends Resource implements CopilotResource
                                 )
                                 ->helperText(__('Prevents the scrubber from undoing auto-merge failover deactivation while still counting live failover channels as live.'))
                                 ->default(true)
-                                ->visible(fn (Get $get): bool => (bool) $get('scan_all') && (bool) $get('enable_live')),
+                                ->visible(fn (Get $get): bool => ((bool) $get('scan_all') || (bool) $get('scan_in_use')) && (bool) $get('enable_live')),
                             Toggle::make('rebuild_failovers_after_scan')
                                 ->label(__('Rebuild failovers after scan'))
                                 ->columnSpanFull()
