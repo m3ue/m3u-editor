@@ -245,6 +245,7 @@ it('lets the owner reset recovery retries without removing enabled channels or b
     $this->scrubber->recoveryChannels()->attach($retired->id);
 
     Livewire::test(ViewChannelScrubber::class, ['record' => $this->scrubber->id])
+        ->assertActionVisible('resetRecoveryChannels')
         ->callAction('resetRecoveryChannels');
 
     expect($this->scrubber->recoveryChannels()->count())->toBe(0)
@@ -254,6 +255,7 @@ it('lets the owner reset recovery retries without removing enabled channels or b
 it('disables recovery reset while a scan is processing', function () {
     $this->scrubber->update(['processing' => true]);
     Livewire::test(ViewChannelScrubber::class, ['record' => $this->scrubber->id])
+        ->assertActionVisible('resetRecoveryChannels')
         ->assertActionDisabled('resetRecoveryChannels');
 });
 
