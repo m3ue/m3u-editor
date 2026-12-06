@@ -1,4 +1,5 @@
 use laravel::config::Section;
+use serde_json::Value;
 
 /// The editor's own settings the public routes read, under the PHP app's variable names. The
 /// switches stay text, read with PHP's `env()` rules (`(false)`, `null`, ...) where they're used.
@@ -40,6 +41,11 @@ pub struct Editor {
     /// `env('M3U_PROXY_HOST', 'localhost')`: the m3u-proxy's API host.
     #[env("M3U_PROXY_HOST")]
     pub m3u_proxy_host: Option<String>,
+
+    /// `env('M3U_PROXY_ENABLED', false)`: the embedded proxy (`external_proxy_enabled` is
+    /// its opposite).
+    #[env("M3U_PROXY_ENABLED")]
+    pub m3u_proxy_enabled: Option<String>,
 
     /// `env('M3U_PROXY_PORT', 8085)`.
     #[env("M3U_PROXY_PORT")]
@@ -178,6 +184,29 @@ impl Editor {
         match std::env::var_os("M3U_PROXY_PORT") {
             Some(_) => Some(self.m3u_proxy_port.clone().unwrap_or_default()),
             None => Some("8085".into()),
+        }
+    }
+
+    /// `config('proxy.external_proxy_enabled')`: `! env('M3U_PROXY_ENABLED', false)`.
+    pub fn external_proxy_enabled(&self) -> bool {
+        !self
+            .m3u_proxy_enabled
+            .as_deref()
+            .is_some_and(crate::xtream::features::php_env_truthy)
+    }
+
+    /// `config('proxy.m3u_proxy_host')` as `env('M3U_PROXY_HOST', 'localhost')` returns it:
+    /// set but empty is `""`, and the `env()` keywords are their values.
+    pub fn m3u_proxy_host_config(&self) -> Value {
+        match std::env::var("M3U_PROXY_HOST") {
+            Err(_) => Value::from("localhost"),
+            Ok(value) => match value.to_lowercase().as_str() {
+                "true" | "(true)" => Value::Bool(true),
+                "false" | "(false)" => Value::Bool(false),
+                "empty" | "(empty)" => Value::from(""),
+                "null" | "(null)" => Value::Null,
+                _ => Value::from(value),
+            },
         }
     }
 

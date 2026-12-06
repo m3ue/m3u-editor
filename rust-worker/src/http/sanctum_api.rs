@@ -1,5 +1,6 @@
 //! The token API: the `auth:sanctum` routes in `routes/web.php` (`UserController`,
-//! `ChannelController`, `GroupController`, `PlaylistController`, `CustomPlaylistController`)
+//! `ChannelController`, `GroupController`, `PlaylistController`, `CustomPlaylistController`,
+//! `ProxyController`)
 //! for callers with a Sanctum personal access token. The `web` guard comes first there, so a
 //! caller the editor might sign in (any cookie, or `AUTO_LOGIN`) is the editor's, as is one
 //! the token doesn't authenticate (its 401 or login redirect), input the validator might
@@ -30,6 +31,7 @@ mod checks;
 mod custom_writes;
 mod failover_writes;
 mod group_writes;
+mod proxy_status;
 mod writes;
 
 pub(super) fn routes(router: &mut Router) {
@@ -140,8 +142,15 @@ pub(super) fn routes(router: &mut Router) {
     router.post("/channel/trigger-failover", |request: Request| {
         guarded(request, Action::TriggerFailover)
     });
+    // Registered only while the proxy integration is enabled
+    router.get("/proxy/status", |request: Request| {
+        guarded(request, Action::ProxyStatus)
+    });
+    router.get("/proxy/streams/active", |request: Request| {
+        guarded(request, Action::ProxyStreams)
+    });
 
-    // The editor's 405 for the POST-only paths
+    // The editor's 405 for the methods these paths don't take
     router.get("/channel/check-availability", |request: Request| async move {
         editor(&request)
     });
@@ -169,6 +178,11 @@ pub(super) fn routes(router: &mut Router) {
         editor(&request)
     });
     router.get("/channel/toggle", |request: Request| async move { editor(&request) });
+    router.post("/proxy/status", |request: Request| async move { editor(&request) });
+    router.post(
+        "/proxy/streams/active",
+        |request: Request| async move { editor(&request) },
+    );
     router.get(
         "/channel/bulk-update",
         |request: Request| async move { editor(&request) },
@@ -208,6 +222,8 @@ enum Action {
     FailoversClear(i64),
     FailoversBulkSet,
     TriggerFailover,
+    ProxyStatus,
+    ProxyStreams,
 }
 
 impl Action {
@@ -227,6 +243,8 @@ impl Action {
                 | Self::Health(_)
                 | Self::HealthSearch(..)
                 | Self::Availability(_)
+                | Self::ProxyStatus
+                | Self::ProxyStreams
         )
     }
 }
@@ -256,7 +274,9 @@ struct Call<'a> {
 
 /// `auth:sanctum` (`Laravel\Sanctum\Guard`), then the controller action.
 async fn guarded(request: Request, action: Action) -> laravel::Result<Response> {
-    if editor_may_know_caller(&request, action.writes()) {
+    let unrouted = matches!(action, Action::ProxyStatus | Action::ProxyStreams)
+        && !crate::xtream::features::proxy_integration_enabled();
+    if unrouted || editor_may_know_caller(&request, action.writes()) {
         return Ok(editor(&request));
     }
     let Some(plain_text) = super::dispatcharr::bearer_token(&request) else {
@@ -319,6 +339,8 @@ async fn guarded(request: Request, action: Action) -> laravel::Result<Response> 
         Action::FailoversClear(id) => failover_writes::clear_failovers(&call, id).await,
         Action::FailoversBulkSet => failover_writes::bulk_set_failovers(&call).await,
         Action::TriggerFailover => failover_writes::trigger_failover(&call).await,
+        Action::ProxyStatus => proxy_status::status(&call).await,
+        Action::ProxyStreams => proxy_status::streams(&call).await,
     }
 }
 

@@ -166,6 +166,28 @@ pub fn round(value: f64, places: i32) -> f64 {
     }
 }
 
+/// `number_format($value, $decimals)`: rounded as `round()` does, with `,` between thousands
+/// and `.` before the decimals (no minus sign on a value that rounds to zero).
+pub fn number_format(value: f64, decimals: usize) -> String {
+    let rounded = round(value, decimals as i32);
+    let text = format!("{:.*}", decimals, rounded.abs());
+    let (whole, fraction) = text
+        .split_once('.')
+        .map_or((text.as_str(), None), |(whole, fraction)| (whole, Some(fraction)));
+    let mut grouped = String::new();
+    for (index, digit) in whole.chars().enumerate() {
+        if index > 0 && (whole.len() - index) % 3 == 0 {
+            grouped.push(',');
+        }
+        grouped.push(digit);
+    }
+    let sign = if rounded < 0.0 { "-" } else { "" };
+    match fraction {
+        Some(fraction) => format!("{sign}{grouped}.{fraction}"),
+        None => format!("{sign}{grouped}"),
+    }
+}
+
 /// PHP's `(float)` of a string: its leading number (after ASCII whitespace), else 0.
 pub fn float(value: &str) -> f64 {
     let trimmed = value.trim_start_matches([' ', '\t', '\n', '\r', '\x0B', '\x0C']);
@@ -205,6 +227,22 @@ mod tests {
         assert_eq!(round(33.333333, 1), 33.3);
         assert_eq!(round(-2.5, 0), -3.0);
         assert_eq!(round(66.66666666666667, 1), 66.7);
+    }
+
+    #[test]
+    fn formats_numbers_like_number_format() {
+        for (value, expected) in [
+            (0.0, "0.00"),
+            (1.0, "1.00"),
+            (2.0 / 3.0, "0.67"),
+            (1234567.891, "1,234,567.89"),
+            (999.995, "1,000.00"),
+            (-0.001, "0.00"),
+            (-1234.5, "-1,234.50"),
+        ] {
+            assert_eq!(number_format(value, 2), expected, "{value}");
+        }
+        assert_eq!(number_format(1234.5, 0), "1,235");
     }
 
     #[test]

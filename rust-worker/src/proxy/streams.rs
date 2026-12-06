@@ -69,6 +69,11 @@ pub struct StreamRequest {
     pub requested_episode_id: Option<i64>,
 }
 
+/// `M3uProxyService::usingResolver()`.
+pub fn using_resolver(settings: &GeneralSettings) -> bool {
+    Settings::load(settings).using_resolver
+}
+
 /// The proxy settings `M3uProxyService`'s constructor reads.
 struct Settings {
     stop_oldest_on_limit: bool,

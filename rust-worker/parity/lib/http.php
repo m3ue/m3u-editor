@@ -1207,5 +1207,10 @@ $fixed(997015, $source->id, 'Token Check Clone', ['url' => $checkUrl(1), 'is_aio
 $fixed(997016, $source->id, 'Token Check No Url', ['url' => null]);
 $failover(997012, 997013, 0);
 $failover(997012, 997014, 1);
+// Proxy streams: an HLS transcoding profile and a (disabled) episode the stand-in m3u-proxy's
+// streams name
+DB::table('stream_profiles')->insert(['id' => 997030, 'user_id' => $userId, 'name' => 'Token HLS', 'format' => 'm3u8', 'args' => '-c copy', 'created_at' => $now, 'updated_at' => $now]);
+$tokenEpisode = (array) DB::table('episodes')->where('playlist_id', 1)->whereRaw("info::text <> '[]'")->orderBy('id')->first();
+DB::table('episodes')->insert(['id' => 997031, 'title' => 'Token Proxy Episode', 'enabled' => false] + $tokenEpisode);
 
 echo "http fixtures ready\n";

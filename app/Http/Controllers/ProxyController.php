@@ -5,12 +5,13 @@ namespace App\Http\Controllers;
 use App\Facades\LogoFacade;
 use App\Models\Channel;
 use App\Models\Episode;
-use App\Models\Playlist;
 use App\Models\StreamProfile;
 use App\Services\M3uProxyService;
 use Carbon\Carbon;
 use Dedoc\Scramble\Attributes\Group;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 
 #[Group('Proxy', 'm3u-proxy status and active streams. Only available when the proxy integration is enabled.', weight: 70)]
 class ProxyController extends Controller
@@ -38,7 +39,7 @@ class ProxyController extends Controller
      *     health: string
      * }
      */
-    public function status(): JsonResponse
+    public function status(Request $request): JsonResponse
     {
         $proxyEnabled = config('proxy.external_proxy_enabled', false);
         $proxyService = new M3uProxyService;
@@ -70,9 +71,12 @@ class ProxyController extends Controller
             }
         }
 
-        // Fetch playlist names
+        // Fetch playlist names: the streams are on any of the user's playlists, custom, merged
+        // and alias playlists included
         if (! empty($playlistUuids)) {
-            $playlists = Playlist::whereIn('uuid', $playlistUuids)->pluck('name', 'uuid');
+            $user = $request->user();
+            $playlists = collect([$user->playlists(), $user->customPlaylists(), $user->mergedPlaylists(), $user->playlistAliases()])
+                ->reduce(fn (Collection $names, $relation) => $names->merge($relation->whereIn('uuid', $playlistUuids)->pluck('name', 'uuid')), collect());
             foreach ($streamsByPlaylist as $uuid => &$data) {
                 $data['playlist_name'] = $playlists[$uuid] ?? 'Unknown';
             }

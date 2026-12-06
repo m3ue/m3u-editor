@@ -64,6 +64,55 @@ async fn get_json(path: &str, query: &[(&str, &str)], seconds: i64) -> Option<Va
     Some(response.json::<Value>().unwrap_or(Value::Null))
 }
 
+/// What `fetchActiveStreams()` or `fetchActiveClients()` got from the proxy.
+pub enum Listing {
+    /// The answer's body as `$response->json() ?: []` holds it (any falsy value is `[]`).
+    Body(Value),
+    /// The call's `error` message.
+    Failed(String),
+}
+
+/// `fetchActiveStreams()` (`/streams`) or `fetchActiveClients()` (`/clients`): two attempts
+/// when the connection fails, within a 2 second connect and 3 second total timeout. `what`
+/// names the listing in an unexpected error's message.
+pub async fn listing(path: &str, what: &str) -> Listing {
+    let Some(url) = endpoint(path) else {
+        return Listing::Failed("M3U Proxy base URL is not configured".into());
+    };
+    let pending = request(client::get(url), 3)
+        .configure_transport(|transport| transport.connect_timeout(std::time::Duration::from_secs(2)))
+        .retry(2, 100.milliseconds())
+        .retry_when(|error, _| matches!(error, client::Error::Connection(_)));
+    match pending.await {
+        Ok(response) => Listing::Body(decoded_body(&response)),
+        Err(client::Error::Status(response)) => {
+            Listing::Failed(format!("M3U Proxy returned HTTP {}", response.status().as_u16()))
+        }
+        Err(client::Error::Connection(_)) => {
+            Listing::Failed("M3U Proxy unreachable (timeout or connection refused)".into())
+        }
+        Err(error) => Listing::Failed(format!("Unexpected error fetching {what}: {error}")),
+    }
+}
+
+/// `getProxyInfo()`: the proxy's `/info` (`$response->json() ?: []`), `None` when it didn't
+/// answer 2xx.
+pub async fn proxy_info() -> Option<Value> {
+    let url = endpoint("/info")?;
+    let response = request(client::get(url), 5).await.ok()?;
+    response.successful().then(|| decoded_body(&response))
+}
+
+/// `$response->json() ?: []`, as PHP's arrays hold it.
+fn decoded_body(response: &client::Response) -> Value {
+    let value = serde_json::from_slice::<Value>(response.bytes()).unwrap_or(Value::Null);
+    if json::truthy(&value) {
+        json::decoded_as_array(value)
+    } else {
+        Value::Array(Vec::new())
+    }
+}
+
 /// `GET /streams/by-metadata?field&value&active_only=1`: the matching streams, `None` when
 /// the proxy can't say.
 pub async fn streams_by_metadata(field: &str, value: &str) -> Option<Vec<Value>> {
