@@ -237,10 +237,11 @@ class ChannelController extends Controller
             ], 403);
         }
 
-        // Search for channels in the playlist
-        // Search across title, name, and stream_id fields (both original and custom)
+        // Search the playlist's own channels (a custom, merged or alias playlist reaches them
+        // through its relation, not `channels.playlist_id`) across title, name, and stream_id
+        // fields (both original and custom)
         $channels = Channel::where('user_id', $user->id)
-            ->where('playlist_id', $playlist->id)
+            ->whereIn('id', $playlist->channels()->getQuery()->select('channels.id'))
             ->where(function ($query) use ($search) {
                 $query->where('title', 'LIKE', "%{$search}%")
                     ->orWhere('title_custom', 'LIKE', "%{$search}%")

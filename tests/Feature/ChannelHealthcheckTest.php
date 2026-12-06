@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\Channel;
+use App\Models\CustomPlaylist;
 use App\Models\Playlist;
 use App\Models\User;
 
@@ -160,4 +161,22 @@ it('searches across title name and stream_id fields', function () {
 
     $this->getJson("/channel/playlist/{$uuid}/health/match-by-streamid-unique")
         ->assertJsonPath('meta.total', 1);
+});
+
+it('searches a custom playlist through its own channels', function () {
+    $custom = CustomPlaylist::factory()->for($this->user)->createQuietly();
+    $attached = Channel::factory()->for($this->playlist)->create([
+        'user_id' => $this->user->id,
+        'title' => 'CustomSearchUnique Attached',
+    ]);
+    Channel::factory()->for($this->playlist)->create([
+        'user_id' => $this->user->id,
+        'title' => 'CustomSearchUnique Elsewhere',
+    ]);
+    $custom->channels()->attach($attached->id);
+
+    $this->getJson("/channel/playlist/{$custom->uuid}/health/CustomSearchUnique")
+        ->assertOk()
+        ->assertJsonPath('meta.total', 1)
+        ->assertJsonPath('data.0.channel_id', $attached->id);
 });
