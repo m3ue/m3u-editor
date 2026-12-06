@@ -787,7 +787,7 @@ async fn plan_sampled_episodes(
         query
             .group_by([group_column])
             .select([group_alias.as_str()])
-            .add_select([db::raw!("min(id)").alias("source_id")])
+            .add_select([col("id").min().alias("source_id")])
             .get::<GroupSource>()
             .await?
             .into_iter()
