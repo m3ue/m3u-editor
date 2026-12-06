@@ -200,7 +200,7 @@ tok-channel-clone	/channel/997003	Authorization: Bearer parity-dvr-all
 tok-channel-other	/channel/997004	Authorization: Bearer parity-dvr-all
 tok-channel-missing	/channel/999999999	Authorization: Bearer parity-dvr-all
 tok-channel-not-numeric	/channel/abc	Authorization: Bearer parity-dvr-all	@editor
-tok-channel-patch	PATCH /channel/999999999	Authorization: Bearer parity-dvr-all	@editor
+tok-channel-patch	PATCH /channel/999999999	Authorization: Bearer parity-dvr-all
 tok-groups	/group/get	Authorization: Bearer parity-dvr-all
 tok-groups-no-counts	/group/get?with_channels=0	Authorization: Bearer parity-dvr-all
 tok-groups-playlist	/group/get?playlist_uuid=00000000-0000-4000-9000-000000000001	Authorization: Bearer parity-dvr-all
@@ -229,6 +229,51 @@ tok-custom-channels-post	POST /custom-playlist/nope/channels	Authorization: Bear
 tok-custom-groups	/custom-playlist/00000000-0000-4000-9000-000000000028/groups	Authorization: Bearer parity-dvr-all
 tok-custom-groups-14	/custom-playlist/00000000-0000-4000-9000-000000000014/groups	Authorization: Bearer parity-dvr-all
 tok-custom-groups-missing	/custom-playlist/nope/groups	Authorization: Bearer parity-dvr-all
+# Token API channel writes (on 997006 and 997007, left disabled). A handed-back write must
+# leave the database alone, since the editor runs it on its side only; the refusals that
+# would write are unit tests in sanctum_api/writes.rs
+tok-channel-update-missing	PATCH /channel/999999999	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"title":"x"}
+tok-channel-update-clone	PATCH /channel/997003	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"title":"x"}
+tok-channel-update-other	PATCH /channel/997004	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"title":"x"}
+tok-channel-update-empty	PATCH /channel/997006	Authorization: Bearer parity-dvr-all
+tok-channel-update-same	PATCH /channel/997006	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"title":null,"sort_order":1.25,"tvg_shift":1,"enabled":false,"group_id":997100}
+tok-channel-update-same-sql	SQL select title_custom, sort::text, tvg_shift, updated_at = created_at from channels where id = 997006
+tok-channel-update	PATCH /channel/997006	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"title":"Write Title","name":"Write Name","logo":"https://img.test/w.png","stream_id":"w-1","group_id":997104,"epg_channel_id":null,"channel_number":7,"sort_order":2.5,"use_epg_logo":true,"epg_map_enabled":false,"tvg_shift":"-1.5","ignored":1}
+tok-channel-update-sql	SQL select title_custom, name_custom, logo, stream_id_custom, "group", group_id, channel, channel_minor, sort::text, logo_type, epg_map_enabled, tvg_shift, enabled, updated_at > created_at from channels where id = 997006
+tok-channel-update-ungroup	PATCH /channel/997006	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"group_id":null,"group":"Loose","channel_minor":5,"sort_order":0,"logo_type":"channel","enabled":true}
+tok-channel-update-enable-job	SQL select count(*) from channels where id = 997006 and enabled
+tok-channel-update-number	PATCH /channel/997006	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"channel_number":null,"channel_minor":3,"tvg_shift":null,"sort_order":null,"enabled":false}
+tok-channel-update-number-sql	SQL select channel, channel_minor, sort, tvg_shift, "group", group_id, enabled from channels where id = 997006
+tok-channel-update-trashed-group	PATCH /channel/997007	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"group_id":997101}
+tok-channel-update-trashed-group-sql	SQL select "group", group_id from channels where id = 997007
+tok-channel-update-merged	PATCH /channel/997007	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"group_id":997103}	@editor
+tok-channel-update-blank	PATCH /channel/997007	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"title":""}	@editor
+tok-channel-update-long	PATCH /channel/997007	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"title":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}	@editor
+tok-channel-update-other-group	PATCH /channel/997007	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"group_id":997102}	@editor
+tok-channel-update-bad-minor	PATCH /channel/997007	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"channel_minor":0}	@editor
+tok-channel-update-bad-logo-type	PATCH /channel/997007	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"logo_type":"other"}	@editor
+tok-channel-update-list	PATCH /channel/997007	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body ["x"]	@editor
+tok-channel-toggle	POST /channel/toggle	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"ids":[997006,997007,997006],"enabled":true}
+tok-channel-toggle-sql	SQL select id, enabled, updated_at > created_at from channels where id in (997006, 997007) order by id
+tok-channel-toggle-off	POST /channel/toggle	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"ids":[997007,997006],"enabled":false}
+tok-channel-toggle-clone	POST /channel/toggle	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"ids":[997003],"enabled":false}
+tok-channel-toggle-clone-sql	SQL select enabled from channels where id = 997003
+tok-channel-toggle-other	POST /channel/toggle	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"ids":[997004],"enabled":false}	@editor
+tok-channel-toggle-empty	POST /channel/toggle	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"ids":[],"enabled":false}	@editor
+tok-channel-toggle-no-enabled	POST /channel/toggle	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"ids":[997006]}	@editor
+tok-channel-toggle-get	/channel/toggle	Authorization: Bearer parity-dvr-all	@editor
+tok-channel-bulk	POST /channel/bulk-update	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"ids":[997006,997007],"updates":{"title":"Bulk","group_id":997104,"channel_number":9,"channel_minor":1,"sort_order":3,"channel":4,"sort":1}}
+tok-channel-bulk-sql	SQL select id, title_custom, "group", group_id, channel, channel_minor, sort::text, enabled from channels where id in (997006, 997007) order by id
+tok-channel-bulk-again	POST /channel/bulk-update	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"ids":[997006,997007],"updates":{"title":"Bulk","group_id":997104}}
+tok-channel-bulk-filter	POST /channel/bulk-update	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"filter":{"playlist_uuid":"00000000-0000-4000-9000-000000000001","group_id":997104,"enabled":false,"is_vod":false},"updates":{"title":null,"logo_type":"epg","tvg_shift":"2"}}
+tok-channel-bulk-filter-sql	SQL select id, title_custom, logo_type, tvg_shift from channels where id in (997006, 997007) order by id
+tok-channel-bulk-unknown-playlist	POST /channel/bulk-update	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"filter":{"playlist_uuid":"nope","group_id":997104},"updates":{"stream_id":"bulk-s"}}
+tok-channel-bulk-unknown-playlist-sql	SQL select id, stream_id_custom from channels where id in (997006, 997007) order by id
+tok-channel-bulk-none	POST /channel/bulk-update	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"updates":{"title":"x"}}
+tok-channel-bulk-unused	POST /channel/bulk-update	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"ids":[997006],"updates":{"channel":3}}
+tok-channel-bulk-no-updates	POST /channel/bulk-update	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"ids":[997006]}	@editor
+tok-channel-bulk-other	POST /channel/bulk-update	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"ids":[997004],"updates":{"title":"x"}}	@editor
+tok-channel-bulk-reset	POST /channel/bulk-update	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"ids":[997006,997007],"updates":{"enabled":false}}
 tok-proxy-log	/m3u-proxy-api/_log	@provider	@distinct
 
 # Network guides (by uuid or id; not found, disabled and malformed ones are the editor's)

@@ -26,6 +26,8 @@ use crate::support::settings::GeneralSettings;
 use crate::support::{app_time, eloquent, json as php, php_url};
 use crate::xtream::ProxyUrls;
 
+mod writes;
+
 pub(super) fn routes(router: &mut Router) {
     router.get("/user/playlists", |request: Request| {
         guarded(request, Action::UserPlaylists)
@@ -52,8 +54,24 @@ pub(super) fn routes(router: &mut Router) {
         |Params(uuid): Params<String>, request: Request| guarded(request, Action::CustomGroups(uuid)),
     );
 
+    router.patch("/channel/{id}", |Params(id): Params<String>, request: Request| {
+        with_id(request, id, Action::ChannelUpdate)
+    });
+    router.post("/channel/toggle", |request: Request| {
+        guarded(request, Action::ChannelToggle)
+    });
+    router.post("/channel/bulk-update", |request: Request| {
+        guarded(request, Action::ChannelBulkUpdate)
+    });
+
+    // The editor's 405 for the POST-only paths
+    router.get("/channel/toggle", |request: Request| async move { editor(&request) });
+    router.get(
+        "/channel/bulk-update",
+        |request: Request| async move { editor(&request) },
+    );
+
     // The same paths' writes, not ported yet
-    router.patch("/channel/{id}", |request: Request| async move { editor(&request) });
     router.patch("/group/{id}", |request: Request| async move { editor(&request) });
     router.delete("/group/{id}", |request: Request| async move { editor(&request) });
     router.post("/custom-playlist/{uuid}/channels", |request: Request| async move {
@@ -77,6 +95,19 @@ enum Action {
     PlaylistStats(String),
     CustomChannels(String),
     CustomGroups(String),
+    ChannelUpdate(i64),
+    ChannelToggle,
+    ChannelBulkUpdate,
+}
+
+impl Action {
+    /// A write, whose JSON body is its input.
+    fn writes(&self) -> bool {
+        matches!(
+            self,
+            Self::ChannelUpdate(_) | Self::ChannelToggle | Self::ChannelBulkUpdate
+        )
+    }
 }
 
 /// A `{id}` constrained to `[0-9]+`; anything else matches no route of the group.
@@ -104,7 +135,7 @@ struct Call<'a> {
 
 /// `auth:sanctum` (`Laravel\Sanctum\Guard`), then the controller action.
 async fn guarded(request: Request, action: Action) -> laravel::Result<Response> {
-    if editor_may_know_caller(&request) {
+    if editor_may_know_caller(&request, action.writes()) {
         return Ok(editor(&request));
     }
     let Some(plain_text) = super::dispatcharr::bearer_token(&request) else {
@@ -146,13 +177,17 @@ async fn guarded(request: Request, action: Action) -> laravel::Result<Response> 
         Action::PlaylistStats(uuid) => playlist_stats(&call, &uuid).await,
         Action::CustomChannels(uuid) => custom_channels(&call, &uuid).await,
         Action::CustomGroups(uuid) => custom_groups(&call, &uuid).await,
+        Action::ChannelUpdate(id) => writes::channel_update(&call, id).await,
+        Action::ChannelToggle => writes::channel_toggle(&call).await,
+        Action::ChannelBulkUpdate => writes::channel_bulk_update(&call).await,
     }
 }
 
 /// Requests the editor answers differently than a token alone would: `AUTO_LOGIN` signs every
 /// request in and a cookie may carry a panel session (the `web` guard wins over the token),
-/// `HandleCors` answers an `Origin`, and a body would join the query string as input.
-fn editor_may_know_caller(request: &Request) -> bool {
+/// `HandleCors` answers an `Origin`, and a body would join the query string as input (a
+/// write reads only a JSON body, with no query string).
+fn editor_may_know_caller(request: &Request, writes: bool) -> bool {
     let auto_login = crate::config::editor()
         .auto_login
         .as_deref()
@@ -161,7 +196,21 @@ fn editor_may_know_caller(request: &Request) -> bool {
     auto_login
         || headers.contains_key(header::COOKIE)
         || headers.contains_key(header::ORIGIN)
-        || request.content().is_some_and(|body| !body.is_empty())
+        || if writes {
+            !writes::readable(request)
+        } else {
+            request.content().is_some_and(|body| !body.is_empty())
+        }
+}
+
+/// Queues `TokenApiJobRequested` for work that stays in the editor's jobs.
+async fn request_job(job: &str, data: Value) -> laravel::Result<()> {
+    crate::support::callbacks::push(
+        "default",
+        "App\\Jobs\\RustWorker\\TokenApiJobRequested@handle",
+        json!({ "job": job, "data": data }),
+    )
+    .await
 }
 
 /// A query value the validator and `TrimStrings` / `ConvertEmptyStringsToNull` leave as it
