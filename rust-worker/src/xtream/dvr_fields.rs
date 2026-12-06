@@ -41,7 +41,10 @@ struct RecordingRow {
 pub async fn recording(id: i64) -> laravel::Result<Option<Recording>> {
     let row = db::table("dvr_recordings as r")
         .left_join("channels as c", col("c.id").eq(col("r.channel_id")))
-        .left_join("dvr_recording_rules as rule", col("rule.id").eq(col("r.dvr_recording_rule_id")))
+        .left_join(
+            "dvr_recording_rules as rule",
+            col("rule.id").eq(col("r.dvr_recording_rule_id")),
+        )
         .left_join("dvr_settings as setting", col("setting.id").eq(col("r.dvr_setting_id")))
         .select([
             col("r.uuid").into(),

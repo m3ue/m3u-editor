@@ -751,9 +751,7 @@ pub async fn channel_url(
 
     if reuse_dvr_recording && !is_timeshift {
         let recording = db::table("dvr_recordings")
-            .filter(
-                col("channel_id").eq(id) & col("status").eq("recording") & col("proxy_network_id").is_not_null(),
-            )
+            .filter(col("channel_id").eq(id) & col("status").eq("recording") & col("proxy_network_id").is_not_null())
             .order_by(col("created_at").desc())
             .value::<laravel::str::Uuid>("uuid")
             .await?;

@@ -5,8 +5,8 @@ use std::io::Write;
 
 use flate2::Compression;
 use flate2::write::GzEncoder;
-use laravel::http::{HeaderValue, Streamed, header};
 use laravel::db::col;
+use laravel::http::{HeaderValue, Streamed, header};
 use laravel::prelude::*;
 
 use super::response::editor;

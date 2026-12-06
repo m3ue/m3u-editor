@@ -12,8 +12,8 @@ use std::collections::hash_map::Entry;
 use laravel::db::{self, Builder, Condition, Selection, col};
 use laravel::http::header;
 use laravel::numeric::Decimal;
-use laravel::str::Uuid;
 use laravel::prelude::*;
+use laravel::str::Uuid;
 use laravel::time::Timestamp;
 use laravel::time::civil::DateTime;
 use laravel::time::tz::TimeZone;
@@ -440,8 +440,6 @@ fn iso_text(value: Option<&Value>, timezone: &TimeZone) -> Value {
         .map_or(Value::Null, |zoned| json!(iso(zoned.timestamp(), timezone)))
 }
 
-
-
 /// A column's value, `null` when missing.
 fn value(row: &Map<String, Value>, key: &str) -> Value {
     row.get(key).cloned().unwrap_or(Value::Null)
@@ -469,12 +467,13 @@ async fn cached_active_streams(uuid: &str) -> i64 {
     count
 }
 
-
-
 /// `$playlist->channels()` (with a filter) `->count()`.
 async fn channel_count(playlist: &Playlist, filter: Option<Condition>) -> laravel::Result<i64> {
     let query = channels::related(playlist).await?;
-    Ok(query.when_some(filter, |query, filter| query.filter(filter)).count().await? as i64)
+    Ok(query
+        .when_some(filter, |query, filter| query.filter(filter))
+        .count()
+        .await? as i64)
 }
 
 /// The playlist an alias reads through (`getEffectivePlaylist()`), when exactly one is set
@@ -517,7 +516,10 @@ async fn group_count(playlist: &Playlist, target: Option<&Playlist>) -> laravel:
                 .await?
         }
         Kind::Merged => {
-            let filters = playlist.alias.as_ref().and_then(|alias| alias.merged_groups_condition());
+            let filters = playlist
+                .alias
+                .as_ref()
+                .and_then(|alias| alias.merged_groups_condition());
             Group::query()
                 .join(
                     "merged_playlist_playlist",
@@ -718,8 +720,15 @@ impl ChannelFilters {
             // `where(..., 'like', ...)`: Postgres compares the column as text, with case
             let pattern = format!("%{search}%");
             condition &= db::any(
-                ["title", "title_custom", "name", "name_custom", "stream_id", "stream_id_custom"]
-                    .map(|column| col(column).like_case_sensitive(pattern.clone())),
+                [
+                    "title",
+                    "title_custom",
+                    "name",
+                    "name_custom",
+                    "stream_id",
+                    "stream_id_custom",
+                ]
+                .map(|column| col(column).like_case_sensitive(pattern.clone())),
             );
         }
         condition & col("channels.is_aio_failover_clone").eq(false)

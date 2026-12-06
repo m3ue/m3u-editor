@@ -68,7 +68,6 @@ impl db::FromRow for Checked {
 }
 
 impl Checked {
-
     /// `$channel->title_custom ?? $channel->title`.
     fn display_title(&self) -> Option<&str> {
         self.title_custom.as_deref().or(self.title.as_deref())
@@ -193,8 +192,15 @@ pub(super) async fn health_search(call: &Call<'_>, uuid: &str, search: &str) -> 
     // `like`: the Postgres grammar casts the column to text, and compares case
     let pattern = format!("%{search}%");
     let matches = db::any(
-        ["title", "title_custom", "name", "name_custom", "stream_id", "stream_id_custom"]
-            .map(|column| col(column).like_case_sensitive(pattern.clone())),
+        [
+            "title",
+            "title_custom",
+            "name",
+            "name_custom",
+            "stream_id",
+            "stream_id_custom",
+        ]
+        .map(|column| col(column).like_case_sensitive(pattern.clone())),
     );
     let channels = checked_channels()
         .filter(col("user_id").eq(call.user_id))

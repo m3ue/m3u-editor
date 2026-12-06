@@ -222,11 +222,7 @@ async fn channel_constraint(
         None => None,
     };
     let channels = db::table("channels")
-        .filter(
-            col(group_column).eq(col("channels.group_id"))
-                & col("enabled").eq(true)
-                & col("is_vod").eq(is_vod),
-        )
+        .filter(col(group_column).eq(col("channels.group_id")) & col("enabled").eq(true) & col("is_vod").eq(is_vod))
         .filter(alias_condition)
         .when(hides_unmatched, |query| query.filter(only_unmatched_channels()))
         .filter(col("channels.is_aio_failover_clone").eq(false));
@@ -263,8 +259,7 @@ async fn group_categories(playlist: &Playlist, is_vod: bool, alias_filter: &[Str
     );
     let groups: Vec<GroupRow> = owned
         .filter(
-            channel_constraint(playlist, "groups.id", is_vod, alias_filter, hides_unmatched).await?
-                | db::exists(child),
+            channel_constraint(playlist, "groups.id", is_vod, alias_filter, hides_unmatched).await? | db::exists(child),
         )
         .filter(col("groups.deleted_at").is_null())
         .get()
@@ -344,9 +339,7 @@ async fn custom_channel_ids(playlist: &Playlist, custom_playlist_id: i64, is_vod
         )
         .filter(col("channel_custom_playlist.custom_playlist_id").eq(custom_playlist_id))
         .filter(alias_condition)
-        .filter(
-            col("enabled").eq(true) & col("is_vod").eq(is_vod) & col("channels.is_aio_failover_clone").eq(false),
-        )
+        .filter(col("enabled").eq(true) & col("is_vod").eq(is_vod) & col("channels.is_aio_failover_clone").eq(false))
         .pluck::<i64>("channels.id")
         .await
 }
@@ -491,7 +484,9 @@ async fn tagged_ids(
         );
     db::table(table)
         .filter(col("id").is_in(item_ids.to_vec()) & db::exists(tagged))
-        .when(is_channel, |query| query.filter(col("channels.is_aio_failover_clone").eq(false)))
+        .when(is_channel, |query| {
+            query.filter(col("channels.is_aio_failover_clone").eq(false))
+        })
         .pluck::<i64>("id")
         .await
 }
@@ -664,7 +659,9 @@ pub async fn dynamic_categories(source_playlist_id: i64, is_vod: bool) -> larave
                 & col("dynamic_group_items.item_type").eq(morph)
                 & col("enabled").eq(true),
         )
-        .when(is_vod, |query| query.filter(col("channels.is_aio_failover_clone").eq(false)));
+        .when(is_vod, |query| {
+            query.filter(col("channels.is_aio_failover_clone").eq(false))
+        });
     let groups = db::table("dynamic_groups")
         .filter(
             col("playlist_id").eq(source_playlist_id)

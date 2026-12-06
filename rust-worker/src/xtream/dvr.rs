@@ -180,7 +180,10 @@ fn recording_query() -> Builder {
         )
         .left_join("epg_channels as ec", col("ec.id").eq(col("c.epg_channel_id")))
         .left_join("dvr_settings as setting", col("setting.id").eq(col("r.dvr_setting_id")))
-        .left_join("dvr_recording_rules as rule", col("rule.id").eq(col("r.dvr_recording_rule_id")))
+        .left_join(
+            "dvr_recording_rules as rule",
+            col("rule.id").eq(col("r.dvr_recording_rule_id")),
+        )
         .select(columns)
 }
 
@@ -284,7 +287,9 @@ async fn recordings(context: &Context, setting_ids: &[i64]) -> laravel::Result<R
         .filter(|status| known_status(status));
     let rows = recording_query()
         .filter(col("r.dvr_setting_id").is_in(setting_ids.to_vec()))
-        .when_some(auth_id(context), |query, auth| query.filter(col("r.playlist_auth_id").eq(auth)))
+        .when_some(auth_id(context), |query, auth| {
+            query.filter(col("r.playlist_auth_id").eq(auth))
+        })
         .when_some(status, |query, status| query.filter(col("r.status").eq(status)))
         .order_by(col("r.scheduled_start").desc())
         .order_by(col("r.id").desc())
@@ -314,7 +319,9 @@ async fn recording(context: &Context, setting_ids: &[i64]) -> laravel::Result<Re
     let found = recording_query()
         .filter(col("r.dvr_setting_id").is_in(setting_ids.to_vec()))
         .filter(col("r.uuid").eq(db::raw!("cast({uuid} as uuid)")))
-        .when_some(auth_id(context), |query, auth| query.filter(col("r.playlist_auth_id").eq(auth)))
+        .when_some(auth_id(context), |query, auth| {
+            query.filter(col("r.playlist_auth_id").eq(auth))
+        })
         .first::<RecordingRow>()
         .await;
     match found {
@@ -452,10 +459,15 @@ async fn series_rules(context: &Context, setting_ids: &[i64]) -> laravel::Result
         .select([col("*").count()])
         .filter(col("dvr_recording_rules.id").eq(col("dvr_recordings.dvr_recording_rule_id")));
     let rows = db::table("dvr_recording_rules")
-        .select([col("dvr_recording_rules.*").into(), db::expr(recordings_count).alias("recordings_count")] as [Selection; 2])
+        .select([
+            col("dvr_recording_rules.*").into(),
+            db::expr(recordings_count).alias("recordings_count"),
+        ] as [Selection; 2])
         .filter(col("dvr_setting_id").is_in(setting_ids.to_vec()))
         .filter(col("type").eq("series") & col("enabled").eq(true))
-        .when_some(auth_id(context), |query, auth| query.filter(col("playlist_auth_id").eq(auth)))
+        .when_some(auth_id(context), |query, auth| {
+            query.filter(col("playlist_auth_id").eq(auth))
+        })
         .order_by(col("created_at").desc())
         .get::<ListedRule>()
         .await?;
@@ -959,7 +971,9 @@ async fn find_target(
     let found = Target::query()
         .filter(col("dvr_setting_id").is_in(setting_ids.to_vec()))
         .filter(col("uuid").eq(db::raw!("cast({uuid} as uuid)")))
-        .when_some(auth_id(context), |query, auth| query.filter(col("playlist_auth_id").eq(auth)))
+        .when_some(auth_id(context), |query, auth| {
+            query.filter(col("playlist_auth_id").eq(auth))
+        })
         .filter(col("status").is_in(statuses.to_vec()))
         .first::<Target>()
         .await;
@@ -1093,7 +1107,9 @@ async fn search_epg_shows(context: &Context, playlist: &Playlist, setting_ids: &
     let rules = db::table("dvr_recording_rules")
         .select(["id", "normalized_title"])
         .filter(col("dvr_setting_id").is_in(setting_ids.to_vec()) & col("type").eq("series"))
-        .when_some(auth_id(context), |query, auth| query.filter(col("playlist_auth_id").eq(auth)))
+        .when_some(auth_id(context), |query, auth| {
+            query.filter(col("playlist_auth_id").eq(auth))
+        })
         .get::<(i64, Option<String>)>()
         .await?;
     let mut rule_titles: HashMap<String, i64> = HashMap::new();
@@ -1265,7 +1281,10 @@ async fn channel_lookup(playlist: &Playlist, programmes: &[Programme]) -> larave
     }));
     let rows = channels::related(playlist)
         .await?
-        .join("epg_channels", col("epg_channels.id").eq(col("channels.epg_channel_id")))
+        .join(
+            "epg_channels",
+            col("epg_channels.id").eq(col("channels.epg_channel_id")),
+        )
         .select([
             col("channels.id").into(),
             col("channels.title").into(),

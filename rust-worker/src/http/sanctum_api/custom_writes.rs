@@ -12,9 +12,9 @@ use serde_json::{Map, Value, json};
 use super::super::response::php_json;
 use super::writes::{Field, all_exist, answer, fresh_timestamp, integer, numeric, refuse, string, unprocessable};
 use super::{Call, Refused, not_found, owned_custom_playlist};
+use crate::models::Tag;
 use crate::playlist::output::Playlist;
 use crate::playlist::output::alias::tag_name;
-use crate::models::Tag;
 
 /// The morph types the tag pivot (`taggables`) stores.
 const CHANNEL_MORPH: &str = "App\\Models\\Channel";

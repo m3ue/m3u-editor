@@ -315,10 +315,12 @@ async fn cached_content(
         return Ok(editor(&request));
     }
     // `uuid` is a Postgres uuid: one that isn't fails the query, as in PHP
-    let owner = db::table("playlists").select(["user_id"]).filter(col("id").eq(playlist.id));
-    let sharing = db::table("playlists").select(["id"]).filter(
-        col("share_cache_across_playlists").eq(true) & col("id").ne(playlist.id) & col("user_id").eq(owner),
-    );
+    let owner = db::table("playlists")
+        .select(["user_id"])
+        .filter(col("id").eq(playlist.id));
+    let sharing = db::table("playlists")
+        .select(["id"])
+        .filter(col("share_cache_across_playlists").eq(true) & col("id").ne(playlist.id) & col("user_id").eq(owner));
     let found = db::table("cached_content_files")
         .select(["disk", "file_path"])
         .filter(col("uuid").eq(db::raw!("cast({uuid} as uuid)")) & col("status").eq("completed"))

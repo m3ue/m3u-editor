@@ -120,10 +120,12 @@ pub async fn find_playable(item: Item<'_>) -> laravel::Result<Option<Servable>> 
     let Some((morph, id, playlist_id, fingerprint)) = identity(&item).await? else {
         return Ok(None);
     };
-    let owner = db::table("playlists").select(["user_id"]).filter(col("id").eq(playlist_id));
-    let sharing = db::table("playlists").select(["id"]).filter(
-        col("share_cache_across_playlists").eq(true) & col("id").ne(playlist_id) & col("user_id").eq(owner),
-    );
+    let owner = db::table("playlists")
+        .select(["user_id"])
+        .filter(col("id").eq(playlist_id));
+    let sharing = db::table("playlists")
+        .select(["id"])
+        .filter(col("share_cache_across_playlists").eq(true) & col("id").ne(playlist_id) & col("user_id").eq(owner));
     let found = db::table("cached_content_files")
         .select(["id", "uuid", "disk", "file_path", "status", "last_played_at"])
         .filter(col("status").eq("completed"))
@@ -132,7 +134,9 @@ pub async fn find_playable(item: Item<'_>) -> laravel::Result<Option<Servable>> 
                 | (col("content_fingerprint").eq(fingerprint) & col("playlist_id").is_in(sharing)),
         )
         // The editor's `orderByRaw()`: the item's own file first
-        .order_by(db::raw!("CASE WHEN cacheable_type = {morph} AND cacheable_id = {id} THEN 0 ELSE 1 END"))
+        .order_by(db::raw!(
+            "CASE WHEN cacheable_type = {morph} AND cacheable_id = {id} THEN 0 ELSE 1 END"
+        ))
         .first::<CachedFile>()
         .await?;
     let Some(row) = found else {

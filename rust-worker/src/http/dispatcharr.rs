@@ -198,7 +198,12 @@ async fn profiles(request: Request) -> laravel::Result<Response> {
                     col("merged_playlist_playlist.playlist_id").eq(col("groups.playlist_id")),
                 )
                 .filter(col("merged_playlist_playlist.merged_playlist_id").eq(merged_id))
-                .filter(playlist.alias.as_ref().and_then(|alias| alias.merged_groups_condition()))
+                .filter(
+                    playlist
+                        .alias
+                        .as_ref()
+                        .and_then(|alias| alias.merged_groups_condition()),
+                )
         }
         // An alias without a target has no groups query: the editor's error
         _ => return Ok(editor(&request)),
@@ -253,9 +258,9 @@ async fn custom_profiles(playlist: &Playlist, custom_playlist_id: i64, tag_type:
         .pluck::<i64>("channels.id")
         .await?;
 
-    let carried = db::table("taggables").select(["tag_id"]).filter(
-        col("taggable_type").eq(channels::CHANNEL_MORPH) & col("taggable_id").is_in(channel_ids.clone()),
-    );
+    let carried = db::table("taggables")
+        .select(["tag_id"])
+        .filter(col("taggable_type").eq(channels::CHANNEL_MORPH) & col("taggable_id").is_in(channel_ids.clone()));
     let tags: Vec<(i64, Option<Value>)> = db::table("tags")
         .join("taggables", col("tags.id").eq(col("taggables.tag_id")))
         .select(["tags.id", "tags.name"])

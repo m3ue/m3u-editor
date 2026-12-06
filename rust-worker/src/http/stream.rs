@@ -806,9 +806,7 @@ async fn network_stream(stream: &StreamRequest, playlist: &Playlist, network_id:
             "broadcast_started_at",
             "broadcast_pid",
         ])
-        .filter(
-            col("network_playlist_id").eq(playlist.id) & col("id").eq(network_id) & col("enabled").eq(true),
-        )
+        .filter(col("network_playlist_id").eq(playlist.id) & col("id").eq(network_id) & col("enabled").eq(true))
         .first::<BroadcastState>()
         .await?;
     let Some(network) = network else {

@@ -199,7 +199,10 @@ pub(crate) fn merged_series_condition() -> Condition {
         .select(["merge_copies.playlist_id"])
         .filter(col("merge_copies.merged_playlist_id").eq(col("merged_playlist_playlist.merged_playlist_id")));
     let served_elsewhere = db::table("series as copies")
-        .join("series as own_series", col("own_series.tmdb_id").eq(col("copies.tmdb_id")))
+        .join(
+            "series as own_series",
+            col("own_series.tmdb_id").eq(col("copies.tmdb_id")),
+        )
         .filter(
             col("own_series.id").eq(col("series.id"))
                 & col("copies.playlist_id").is_in(merge_copies)

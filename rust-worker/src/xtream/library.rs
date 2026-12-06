@@ -765,9 +765,8 @@ impl Builder {
         let Some(id) = bigint(identifier) else {
             return Ok(Err(Fatal));
         };
-        let owned_playlist = db::table("playlists").filter(
-            col("dynamic_groups.playlist_id").eq(col("playlists.id")) & col("user_id").eq(self.user_id),
-        );
+        let owned_playlist = db::table("playlists")
+            .filter(col("dynamic_groups.playlist_id").eq(col("playlists.id")) & col("user_id").eq(self.user_id));
         let found = db::table("dynamic_groups")
             .filter(
                 col("user_id").eq(self.user_id)
@@ -1150,7 +1149,13 @@ impl Builder {
                     .map(|(uuid, mode, secret)| (uuid, None, None, mode, secret))
             } else {
                 db::table("playlists")
-                    .select(["uuid", "xtream", "xtream_config", "default_auth_mode", "internal_auth_secret"])
+                    .select([
+                        "uuid",
+                        "xtream",
+                        "xtream_config",
+                        "default_auth_mode",
+                        "internal_auth_secret",
+                    ])
                     .filter(col("id").eq(id))
                     .first::<(String, Option<bool>, Option<Value>, Option<String>, Option<String>)>()
                     .await?

@@ -327,7 +327,11 @@ struct RecordingRow {
 impl RecordingRow {
     /// `hasFilePath()`.
     fn has_file(&self) -> bool {
-        self.status == "completed" && self.file_path.as_deref().is_some_and(|path| !path.is_empty() && path != "0")
+        self.status == "completed"
+            && self
+                .file_path
+                .as_deref()
+                .is_some_and(|path| !path.is_empty() && path != "0")
     }
 
     fn user_cancelled(&self) -> bool {
@@ -485,7 +489,12 @@ async fn recording_resource(call: &Call<'_>, row: &RecordingRow) -> laravel::Res
 
 /// `posterUrl()`: the best artwork (TMDB, TVMaze, the programme's icon, the channel's),
 /// through the logo proxy when the setting's owning playlist uses it.
-async fn poster_url(call: &Call<'_>, row: &RecordingRow, metadata: &Value, programme_data: &Value) -> laravel::Result<Value> {
+async fn poster_url(
+    call: &Call<'_>,
+    row: &RecordingRow,
+    metadata: &Value,
+    programme_data: &Value,
+) -> laravel::Result<Value> {
     let nested = |source: &str| {
         metadata
             .get(source)
@@ -502,7 +511,10 @@ async fn poster_url(call: &Call<'_>, row: &RecordingRow, metadata: &Value, progr
         } else if filled(&row.epg_icon) {
             row.epg_icon.clone().map(Value::from)
         } else {
-            row.channel_logo.clone().filter(|logo| !logo.is_empty() && logo != "0").map(Value::from)
+            row.channel_logo
+                .clone()
+                .filter(|logo| !logo.is_empty() && logo != "0")
+                .map(Value::from)
         }
     } else {
         None
@@ -573,9 +585,7 @@ async fn find_channel(call: &Call<'_>, channel_id: i64) -> laravel::Result<Optio
     db::table("channels")
         .select(["playlist_id", "title", "title_custom", "name"])
         .filter(
-            col("user_id").eq(call.scope.user_id)
-                & col("id").eq(channel_id)
-                & col("is_aio_failover_clone").eq(false),
+            col("user_id").eq(call.scope.user_id) & col("id").eq(channel_id) & col("is_aio_failover_clone").eq(false),
         )
         .first()
         .await
@@ -783,7 +793,11 @@ async fn store(call: &Call<'_>) -> laravel::Result<Response> {
         _ => String::new(),
     };
     let title = if crate::support::strings::falsy(&program_title) {
-        channel.title_custom.or(channel.title).or(channel.name).unwrap_or_default()
+        channel
+            .title_custom
+            .or(channel.title)
+            .or(channel.name)
+            .unwrap_or_default()
     } else {
         program_title
     };

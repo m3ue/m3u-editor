@@ -5,8 +5,8 @@
 
 use std::sync::LazyLock;
 
-use regex::Regex;
 use laravel::db::{self, col};
+use regex::Regex;
 use serde_json::{Value, json};
 
 use super::media_server::Integration;

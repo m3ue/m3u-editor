@@ -124,7 +124,6 @@ pub fn series_key(setting_id: i64, title: &str) -> Option<String> {
     (!normalized.is_empty()).then(|| format!("setting:{setting_id}|title:{normalized}"))
 }
 
-
 impl Scheduler<'_> {
     /// A `timestamp with time zone` binding to the second, as `UtcDateTime::forQuery()`
     /// writes it.
@@ -135,7 +134,9 @@ impl Scheduler<'_> {
     /// A Carbon binding for a plain `timestamp` column: its wall clock in the app timezone,
     /// to the second.
     fn wall(&self, at: Timestamp) -> DateTime {
-        app_time::to_second(at).to_zoned_datetime(self.timezone.clone()).datetime()
+        app_time::to_second(at)
+            .to_zoned_datetime(self.timezone.clone())
+            .datetime()
     }
 
     /// `scheduleRuleImmediately()`: failures are logged, never raised.
@@ -257,7 +258,9 @@ impl Scheduler<'_> {
             .filter(col("epg_id").is_in(user_epgs))
             .filter(col("end_time").gt(self.wall(self.now)) & col("start_time").le(self.wall(lookahead)))
             .filter(title_match)
-            .when(rule.series_mode == "new_flag", |query| query.filter(col("is_new").eq(true)))
+            .when(rule.series_mode == "new_flag", |query| {
+                query.filter(col("is_new").eq(true))
+            })
             .order_by(col("start_time").asc())
             .get()
             .await?
@@ -348,7 +351,10 @@ impl Scheduler<'_> {
     /// `resolveSeriesEpgScope()`: the EPG channels a series rule matches on.
     async fn series_scope(&self, rule: &DvrRecordingRule, owner: Option<&Playlist>) -> laravel::Result<Option<Scope>> {
         if let Some(epg_channel_id) = rule.epg_channel_id {
-            let found = EpgChannel::query().filter(col("id").eq(epg_channel_id)).exists().await?;
+            let found = EpgChannel::query()
+                .filter(col("id").eq(epg_channel_id))
+                .exists()
+                .await?;
             return Ok(found.then_some(Scope::Ids(vec![epg_channel_id])));
         }
         let pinned = rule.channel_id.or(rule.source_channel_id);
@@ -487,9 +493,8 @@ impl Scheduler<'_> {
         let key = series_key(setting.id, &programme.title);
         let normalized = crate::xtream::normalize_series_title(&programme.title);
         let uid = Self::programme_uid(programme);
-        let same_airing = || {
-            DvrRecording::query().filter(Self::same_airing(programme, &uid, key.as_deref(), rule, setting))
-        };
+        let same_airing =
+            || DvrRecording::query().filter(Self::same_airing(programme, &uid, key.as_deref(), rule, setting));
         let failed = || {
             same_airing().filter(
                 col("status").eq("failed")
@@ -701,7 +706,10 @@ impl Scheduler<'_> {
             };
             let wall = app_time::to_second(app_time::wall_clock(self.now, &self.timezone));
             let proxy_url = crate::xtream::channel_proxy_url(self.settings, &self.timezone, wall, &row).await?;
-            return Ok((proxy_url.filter(|url| !url.is_empty()).or(channel.url), Some(channel.id)));
+            return Ok((
+                proxy_url.filter(|url| !url.is_empty()).or(channel.url),
+                Some(channel.id),
+            ));
         }
         Ok((channel.url, Some(channel.id)))
     }

@@ -182,7 +182,11 @@ impl RecordedEvent {
             .get::<AssignedAuth>()
             .await?;
         for auth in auths {
-            let uuid = auth.playlist_uuid.or(auth.custom_uuid).or(auth.merged_uuid).or(auth.alias_uuid);
+            let uuid = auth
+                .playlist_uuid
+                .or(auth.custom_uuid)
+                .or(auth.merged_uuid)
+                .or(auth.alias_uuid);
             let Some(uuid) = uuid else {
                 continue;
             };

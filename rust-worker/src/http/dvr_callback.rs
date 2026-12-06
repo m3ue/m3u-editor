@@ -51,7 +51,9 @@ async fn handle(request: Request) -> laravel::Result<Response> {
         // `uuid` is a Postgres uuid, so a network id that isn't one fails the query, as in PHP
         let network = network_id.clone();
         let found = DvrRecording::query()
-            .filter(col("proxy_network_id").eq(network_id.as_str()) | col("uuid").eq(db::raw!("cast({network} as uuid)")))
+            .filter(
+                col("proxy_network_id").eq(network_id.as_str()) | col("uuid").eq(db::raw!("cast({network} as uuid)")),
+            )
             .first()
             .await;
         match found {

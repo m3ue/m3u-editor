@@ -5,8 +5,8 @@ use std::collections::HashMap;
 
 use futures_util::StreamExt;
 use laravel::db::{self, Builder, Condition, Selection, col};
-use laravel::numeric::Decimal;
 use laravel::http::{Response, Streamed};
+use laravel::numeric::Decimal;
 use serde_json::{Map, Value, json};
 
 use super::categories::{CUSTOM_FALLBACK_OFFSET, DYNAMIC_GROUP_OFFSET};
@@ -132,12 +132,11 @@ impl ChannelFilter {
                 condition
             }
             Self::Groups(ids) => col("channels.group_id").is_in(ids.clone()),
-            Self::Dynamic(id) => col("channels.id")
-                .is_in(
-                    db::table("dynamic_group_items")
-                        .select(["item_id"])
-                        .filter(col("dynamic_group_id").eq(*id) & col("item_type").eq(CHANNEL_MORPH)),
-                ),
+            Self::Dynamic(id) => col("channels.id").is_in(
+                db::table("dynamic_group_items")
+                    .select(["item_id"])
+                    .filter(col("dynamic_group_id").eq(*id) & col("item_type").eq(CHANNEL_MORPH)),
+            ),
         }
     }
 
@@ -155,7 +154,9 @@ async fn group_filter_ids(table: &str, category: &Value) -> laravel::Result<Vec<
     let mut ids = vec![id];
     let children = db::table(table)
         .filter(col("parent_id").eq(id))
-        .when(table == "groups", |query| query.filter(col("groups.deleted_at").is_null()))
+        .when(table == "groups", |query| {
+            query.filter(col("groups.deleted_at").is_null())
+        })
         .pluck::<i64>("id")
         .await?;
     ids.extend(children);
@@ -302,7 +303,10 @@ async fn dynamic_category_ids(source_playlist_id: i64, is_vod: bool) -> laravel:
             "dynamic_groups",
             col("dynamic_groups.id").eq(col("dynamic_group_items.dynamic_group_id")),
         )
-        .join(table, col(format!("{table}.id").as_str()).eq(col("dynamic_group_items.item_id")))
+        .join(
+            table,
+            col(format!("{table}.id").as_str()).eq(col("dynamic_group_items.item_id")),
+        )
         .select(["dynamic_group_items.item_id", "dynamic_group_items.dynamic_group_id"])
         .filter(
             col("dynamic_groups.playlist_id").eq(source_playlist_id)

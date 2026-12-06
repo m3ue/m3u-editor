@@ -44,7 +44,9 @@ pub async fn find(shape: &Shape, id: i64, timezone: &TimeZone) -> laravel::Resul
     let found = db::table(format!("{} as t", shape.table).as_str())
         .select([db::raw!("row_to_json(t)::text").alias("row")])
         .filter(col("t.id").eq(id))
-        .when(shape.excludes_clones, |query| query.filter(col("t.is_aio_failover_clone").eq(false)))
+        .when(shape.excludes_clones, |query| {
+            query.filter(col("t.is_aio_failover_clone").eq(false))
+        })
         .first::<(String,)>()
         .await?;
     let Some((text,)) = found else {

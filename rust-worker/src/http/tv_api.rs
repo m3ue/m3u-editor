@@ -399,9 +399,9 @@ async fn mark_read(request: Request, username: String, password: String, id: Str
         (Some(auth_id), None) => {
             // `firstOrCreate()`
             let reads = db::table("tv_notification_reads");
-            let read = reads.clone().filter(
-                col("tv_notification_id").eq(notification_id) & col("playlist_auth_id").eq(auth_id),
-            );
+            let read = reads
+                .clone()
+                .filter(col("tv_notification_id").eq(notification_id) & col("playlist_auth_id").eq(auth_id));
             if !read.exists().await? {
                 reads
                     .insert(

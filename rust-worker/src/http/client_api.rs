@@ -513,9 +513,7 @@ async fn upsert_event(
             if !has_progress {
                 row = row.set("progress", 0_i64);
             }
-            events
-                .insert(row.set("updated_at", now).set("created_at", now))
-                .await?;
+            events.insert(row.set("updated_at", now).set("created_at", now)).await?;
         }
     }
     Ok(())
