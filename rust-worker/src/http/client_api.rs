@@ -3,15 +3,16 @@
 //! keeps the download queue the editor shows.
 
 use laravel::broadcast;
-use laravel::db::sqlx::Row as _;
+use laravel::db::{self, Expr, Values, col};
 use laravel::prelude::*;
+use laravel::time::Timestamp;
+use laravel::time::civil::DateTime;
 use laravel::time::tz::TimeZone;
 use serde_json::{Map, Value, json};
 
 use super::response::{editor, php_json};
 use super::throttle::throttle;
 use crate::models::{ArrIntegration, PlaylistAuth};
-use crate::playlist::output::channels::Sql;
 use crate::support::settings::GeneralSettings;
 use crate::support::{app_time, json as php};
 
@@ -35,11 +36,8 @@ fn pairing_enabled(settings: &GeneralSettings) -> bool {
 }
 
 /// A wall-clock `timestamp` column value for `now()` (to the second).
-fn stamp(at: laravel::time::Timestamp) -> String {
-    app_time::to_second(at)
-        .to_zoned_datetime(TimeZone::UTC)
-        .strftime("%Y-%m-%d %H:%M:%S")
-        .to_string()
+fn stamp(at: Timestamp) -> DateTime {
+    app_time::to_second(at).to_zoned_datetime(TimeZone::UTC).datetime()
 }
 
 /// `DeviceCodeGeneratorService::randomString()`: uniform picks from the alphabet, drawn from
@@ -62,11 +60,11 @@ fn random_string(alphabet: &[u8], length: usize) -> String {
 async fn unique_code(column: &str, generate: impl Fn() -> String) -> laravel::Result<String> {
     for _ in 0..10 {
         let code = generate();
-        let mut sql = Sql::default();
-        sql.push(&format!("select 1 from device_authorizations where {column} = "))
-            .text(code.clone())
-            .push(" limit 1");
-        if sql.fetch_all().await?.is_empty() {
+        let taken = db::table("device_authorizations")
+            .filter(col(column).eq(code.as_str()))
+            .exists()
+            .await?;
+        if !taken {
             return Ok(code);
         }
     }
@@ -94,22 +92,21 @@ async fn request_code(request: Request) -> laravel::Result<Response> {
     .await?;
     let now = app_time::now(&timezone);
     let expires = app_time::to_second(now).as_second() + CODE_TTL_SECONDS;
-    let expires_at = laravel::time::Timestamp::from_second(expires).unwrap_or(now);
-    let mut sql = Sql::default();
-    sql.push("insert into device_authorizations (device_code, user_code, status, requested_ip, interval_seconds, expires_at, poll_attempts, updated_at, created_at) values (")
-        .text(device_code.clone())
-        .push(", ")
-        .text(user_code.clone())
-        .push(", 'pending', ")
-        .text(request.ip().to_string())
-        .push(", 5, cast(")
-        .text(stamp(expires_at))
-        .push(" as timestamp), 0, cast(")
-        .text(stamp(now))
-        .push(" as timestamp), cast(")
-        .text(stamp(now))
-        .push(" as timestamp))");
-    sql.fetch_all().await?;
+    let expires_at = Timestamp::from_second(expires).unwrap_or(now);
+    db::table("device_authorizations")
+        .insert(
+            Values::new()
+                .set("device_code", device_code.as_str())
+                .set("user_code", user_code.as_str())
+                .set("status", "pending")
+                .set("requested_ip", request.ip().to_string())
+                .set("interval_seconds", 5)
+                .set("expires_at", stamp(expires_at))
+                .set("poll_attempts", 0)
+                .set("updated_at", stamp(now))
+                .set("created_at", stamp(now)),
+        )
+        .await?;
     // `now()->diffInSeconds($deviceAuth->expires_at)`: a float, from the stored second
     let instant = app_time::instant();
     let expires_instant = app_time::from_wall_clock(expires_at, &timezone);
@@ -141,30 +138,40 @@ async fn poll(request: Request) -> laravel::Result<Response> {
         return Ok(editor(&request));
     };
     let timezone = settings.timezone();
-    let mut sql = Sql::default();
-    sql.push(
-        "select id, status, playlist_auth_id, playlist_auth_ids::text as playlist_auth_ids, poll_attempts, \
-         last_polled_at, interval_seconds, expires_at, consumed_at from device_authorizations where device_code = ",
-    )
-    .text(device_code.clone())
-    .push(" limit 1");
-    let rows = sql.fetch_all().await?;
-    let Some(row) = rows.first() else {
+    let pairings = db::table("device_authorizations");
+    let pairing = pairings
+        .clone()
+        .select([
+            "id",
+            "status",
+            "playlist_auth_id",
+            "playlist_auth_ids",
+            "last_polled_at",
+            "interval_seconds",
+            "expires_at",
+            "consumed_at",
+        ])
+        .filter(col("device_code").eq(device_code.as_str()))
+        .first::<Pairing>()
+        .await?;
+    let Some(Pairing {
+        id,
+        status,
+        playlist_auth_id,
+        playlist_auth_ids,
+        last_polled_at: last_polled,
+        interval_seconds: interval,
+        expires_at,
+        consumed_at,
+    }) = pairing
+    else {
         return Ok(php_json(200, &json!({ "status": "pending" })));
     };
-    let id: i64 = row.try_get("id")?;
-    let status: String = row.try_get("status")?;
-    let expires_at = crate::playlist::output::channels::wall_clock(row, "expires_at")?;
-    let consumed = crate::playlist::output::channels::wall_clock(row, "consumed_at")?.is_some();
-    let last_polled = crate::playlist::output::channels::wall_clock(row, "last_polled_at")?;
-    let interval: i16 = row.try_get("interval_seconds")?;
+    let consumed = consumed_at.is_some();
     let now = app_time::now(&timezone);
 
-    let delete = || async {
-        let mut sql = Sql::default();
-        sql.push("delete from device_authorizations where id = ").int(id);
-        sql.fetch_all().await.map(|_| ())
-    };
+    let this = pairings.filter(col("id").eq(id));
+    let delete = || async { this.delete().await.map(|_| ()) };
     if expires_at.is_none_or(|expires| now >= expires) {
         delete().await?;
         return Ok(php_json(200, &json!({ "status": "expired" })));
@@ -174,9 +181,7 @@ async fn poll(request: Request) -> laravel::Result<Response> {
         return Ok(php_json(200, &json!({ "status": "denied" })));
     }
     if status == "approved" && !consumed {
-        let ids_text: Option<String> = row.try_get("playlist_auth_ids")?;
-        let single: Option<i64> = row.try_get("playlist_auth_id")?;
-        let auths = granted_auths(ids_text.as_deref(), single).await?;
+        let auths = granted_auths(playlist_auth_ids, playlist_auth_id).await?;
         if auths.is_empty() {
             delete().await?;
             return Ok(php_json(200, &json!({ "status": "expired" })));
@@ -201,27 +206,35 @@ async fn poll(request: Request) -> laravel::Result<Response> {
     // Still pending: a poll faster than the interval slows the device down
     let paced_too_fast = last_polled.is_some_and(|polled| now.as_second() - polled.as_second() < i64::from(interval));
     let interval = if paced_too_fast { interval + 5 } else { interval };
-    let mut update = Sql::default();
-    update
-        .push("update device_authorizations set poll_attempts = poll_attempts + 1, last_polled_at = cast(")
-        .text(stamp(now))
-        .push(" as timestamp), interval_seconds = ")
-        .int(i64::from(interval))
-        .push(", updated_at = cast(")
-        .text(stamp(now))
-        .push(" as timestamp) where id = ")
-        .int(id);
-    update.fetch_all().await?;
+    this.update(
+        Values::new()
+            .set("poll_attempts", col("poll_attempts") + 1)
+            .set("last_polled_at", stamp(now))
+            .set("interval_seconds", interval)
+            .set("updated_at", stamp(now)),
+    )
+    .await?;
     let status = if paced_too_fast { "slow_down" } else { "pending" };
     Ok(php_json(200, &json!({ "status": status, "interval": interval })))
 }
 
+/// A pairing as `poll()` reads it. The times are wall-clock `timestamp` columns.
+#[derive(db::FromRow)]
+struct Pairing {
+    id: i64,
+    status: String,
+    playlist_auth_id: Option<i64>,
+    playlist_auth_ids: Option<Value>,
+    last_polled_at: Option<Timestamp>,
+    interval_seconds: i16,
+    expires_at: Option<Timestamp>,
+    consumed_at: Option<Timestamp>,
+}
+
 /// `grantedPlaylistAuths()`: the granted logins in the admin's order (the single legacy id
 /// when there's no list), missing ones skipped.
-async fn granted_auths(ids_text: Option<&str>, single: Option<i64>) -> laravel::Result<Vec<PlaylistAuth>> {
-    let listed = ids_text
-        .and_then(|text| serde_json::from_str::<Value>(text).ok())
-        .filter(php::truthy);
+async fn granted_auths(listed: Option<Value>, single: Option<i64>) -> laravel::Result<Vec<PlaylistAuth>> {
+    let listed = listed.filter(php::truthy);
     let candidates: Vec<Value> = match listed {
         Some(Value::Array(ids)) => ids,
         Some(Value::Object(ids)) => ids.into_values().collect(),
@@ -249,15 +262,11 @@ async fn arr_webhook(request: Request, secret: String) -> laravel::Result<Respon
     if let Some(response) = throttle(&request, 120, 1, "arr-webhook").await {
         return Ok(response);
     }
-    let mut sql = Sql::default();
-    sql.push("select id from arr_integrations where webhook_secret = ")
-        .text(secret)
-        .push(" limit 1");
-    let rows = sql.fetch_all().await?;
-    let Some(id) = rows.first().map(|row| row.try_get::<i64, _>("id")).transpose()? else {
-        return Ok(editor(&request));
-    };
-    let Some(integration) = ArrIntegration::query().find(id).await? else {
+    let integration = ArrIntegration::query()
+        .filter(col("webhook_secret").eq(secret))
+        .first()
+        .await?;
+    let Some(integration) = integration else {
         return Ok(editor(&request));
     };
     let input = super::xtream::input(&request);
@@ -366,13 +375,14 @@ async fn process_event(
             let release_title = release(&["releaseTitle"]).map(|title| php::to_string(&title));
             let size = release(&["size"]).map_or(0, |size| php::int(&size));
             if let Some(external) = external_id.as_ref().filter(|id| truthy(id)) {
-                let mut sql = Sql::default();
-                sql.push("delete from arr_queue_events where arr_integration_id = ")
-                    .int(integration.id)
-                    .push(" and external_id = ")
-                    .text(external.clone())
-                    .push(" and status = 'monitored'");
-                sql.fetch_all().await?;
+                db::table("arr_queue_events")
+                    .filter(
+                        col("arr_integration_id").eq(integration.id)
+                            & col("external_id").eq(external.as_str())
+                            & col("status").eq("monitored"),
+                    )
+                    .delete()
+                    .await?;
             }
             upsert_event(
                 integration,
@@ -439,135 +449,74 @@ async fn upsert_event(
     timezone: &TimeZone,
 ) -> laravel::Result<()> {
     let now = stamp(app_time::now(timezone));
-    let mut lookup = Sql::default();
-    lookup
-        .push("select id from arr_queue_events where arr_integration_id = ")
-        .int(integration.id);
+    let events = db::table("arr_queue_events");
+    let mut matching = events.clone().filter(col("arr_integration_id").eq(integration.id));
     for (column, value) in key {
-        lookup.push(&format!(" and {column} "));
-        match value {
-            Some(value) => {
-                lookup.push("= ").text(value.clone());
-            }
-            None => {
-                lookup.push("is null");
-            }
-        }
+        matching = matching.filter(col(column).eq(value.clone()));
     }
-    lookup.push(" limit 1");
-    let existing = lookup
-        .fetch_all()
-        .await?
-        .first()
-        .map(|row| row.try_get::<i64, _>("id"))
-        .transpose()?;
+    let existing = matching.value::<i64>("id").await?;
 
     // The columns `updateOrCreate()` sets, beyond the key
-    let mut columns: Vec<(&str, Option<String>)> = vec![
-        ("user_id", Some(integration.user_id.unwrap_or(0).to_string())),
-        ("external_id", values.external_id),
-        ("title", Some(values.title)),
-        ("event_type", Some(values.event_type.to_owned())),
-        ("status", Some(values.status.to_owned())),
+    let mut columns: Vec<(&str, Expr)> = vec![
+        ("user_id", db::expr(integration.user_id.unwrap_or(0))),
+        ("external_id", db::expr(values.external_id)),
+        ("title", db::expr(values.title)),
+        ("event_type", db::expr(values.event_type)),
+        ("status", db::expr(values.status)),
     ];
     if let Some(quality) = values.quality {
-        columns.push(("quality", quality));
+        columns.push(("quality", db::expr(quality)));
     }
     if let Some(release_title) = values.release_title {
-        columns.push(("release_title", release_title));
+        columns.push(("release_title", db::expr(release_title)));
     }
     if let Some(size) = values.size {
-        columns.push(("size", Some(size.to_string())));
+        columns.push(("size", db::expr(size)));
     }
     if let Some(progress) = values.progress {
-        columns.push(("progress", Some(progress.to_string())));
+        columns.push(("progress", db::expr(progress)));
     }
-    columns.push(("last_event_at", Some(now.clone())));
-    let cast = |column: &str| match column {
-        "user_id" | "size" | "progress" => "bigint",
-        "last_event_at" => "timestamp",
-        _ => "varchar",
-    };
+    columns.push(("last_event_at", db::expr(now)));
 
-    let mut sql = Sql::default();
     match existing {
         Some(id) => {
-            sql.push("update arr_queue_events set ");
-            for (column, value) in &columns {
-                sql.push(&format!("{column} = "));
-                match value {
-                    Some(value) => {
-                        sql.push("cast(")
-                            .text(value.clone())
-                            .push(&format!(" as {}), ", cast(column)));
-                    }
-                    None => {
-                        sql.push("null, ");
-                    }
-                }
+            // Eloquent saves only a changed model
+            let changed = db::any(
+                columns
+                    .iter()
+                    .map(|(column, value)| col(column).is_distinct_from(value.clone())),
+            );
+            let mut changes = Values::new();
+            for (column, value) in columns {
+                changes = changes.set(column, value);
             }
-            sql.push("updated_at = cast(")
-                .text(now)
-                .push(" as timestamp) where id = ")
-                .int(id)
-                .push(" and (false");
-            for (column, value) in &columns {
-                sql.push(&format!(" or {column} is distinct from "));
-                match value {
-                    Some(value) => {
-                        sql.push("cast(")
-                            .text(value.clone())
-                            .push(&format!(" as {})", cast(column)));
-                    }
-                    None => {
-                        sql.push("null");
-                    }
-                }
-            }
-            sql.push(")");
+            events
+                .filter(col("id").eq(id) & changed)
+                .update(changes.set("updated_at", now))
+                .await?;
         }
         None => {
-            let mut all: Vec<(&str, Option<String>)> = vec![("arr_integration_id", Some(integration.id.to_string()))];
-            all.extend(key.iter().cloned());
+            let mut row = Values::new().set("arr_integration_id", integration.id);
+            for (column, value) in key {
+                if !columns.iter().any(|(name, _)| name == column) {
+                    row = row.set(column, value.clone());
+                }
+            }
+            let has = |name: &str| columns.iter().any(|(column, _)| *column == name);
+            let (has_size, has_progress) = (has("size"), has("progress"));
             for (column, value) in columns {
-                if let Some(existing) = all.iter_mut().find(|(name, _)| *name == column) {
-                    existing.1 = value;
-                } else {
-                    all.push((column, value));
-                }
+                row = row.set(column, value);
             }
-            if !all.iter().any(|(column, _)| *column == "size") {
-                all.push(("size", Some("0".into())));
+            if !has_size {
+                row = row.set("size", 0_i64);
             }
-            if !all.iter().any(|(column, _)| *column == "progress") {
-                all.push(("progress", Some("0".into())));
+            if !has_progress {
+                row = row.set("progress", 0_i64);
             }
-            sql.push("insert into arr_queue_events (");
-            for (column, _) in &all {
-                sql.push(column).push(", ");
-            }
-            sql.push("updated_at, created_at) values (");
-            for (column, value) in &all {
-                let cast = match *column {
-                    "arr_integration_id" => "bigint",
-                    other => cast(other),
-                };
-                match value {
-                    Some(value) => {
-                        sql.push("cast(").text(value.clone()).push(&format!(" as {cast}), "));
-                    }
-                    None => {
-                        sql.push("null, ");
-                    }
-                }
-            }
-            sql.push("cast(")
-                .text(now.clone())
-                .push(" as timestamp), cast(")
-                .text(now)
-                .push(" as timestamp))");
+            events
+                .insert(row.set("updated_at", now).set("created_at", now))
+                .await?;
         }
     }
-    sql.fetch_all().await?;
     Ok(())
 }
