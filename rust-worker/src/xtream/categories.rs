@@ -1,20 +1,21 @@
 //! `get_live_categories`, `get_vod_categories` and `get_series_categories`
 //! (`XtreamCategoryService`).
 //!
-//! Raw SQL: these lists come out in the order PostgreSQL returns the editor's unordered
-//! Eloquent queries, then stably sorted, so ties keep that order. The statements keep the
-//! editor's text so they plan (and return rows) the same way.
+//! These lists come out in the order PostgreSQL returns the editor's unordered Eloquent
+//! queries, then stably sorted, so ties keep that order. The builder writes the same
+//! statements Eloquent does, so they plan (and return rows) the same way.
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
-use laravel::db::sqlx::Row;
+use laravel::db::{self, Builder, Condition, col};
+use laravel::numeric::Decimal;
 use serde_json::{Value, json};
 
 use super::{Context, Reply};
 use crate::playlist::output::alias::{ContentType, tag_name};
-use crate::playlist::output::channels::{CHANNEL_MORPH, SERIES_MORPH, Sql, only_unmatched_channels};
-use crate::playlist::output::series::merged_series_rules;
+use crate::playlist::output::channels::{CHANNEL_MORPH, SERIES_MORPH, only_unmatched_channels};
+use crate::playlist::output::series::merged_series_condition;
 use crate::playlist::output::{Kind, Playlist};
 
 /// `XtreamCategoryService::CUSTOM_PLAYLIST_FALLBACK_ID_OFFSET`.
@@ -177,69 +178,64 @@ fn filter_by_name(categories: Vec<Value>, allowed: &[String]) -> Vec<Value> {
         .collect()
 }
 
-#[derive(Debug, Clone)]
+/// A group (or category) as the categories read it.
+#[derive(Debug, Clone, db::FromRow)]
 struct GroupRow {
     id: i64,
-    name: String,
+    name: Option<String>,
     name_internal: Option<String>,
     parent_id: Option<i64>,
-    sort_order: Option<f64>,
+    sort_order: Option<Decimal>,
 }
 
 impl GroupRow {
-    fn from_row(row: &laravel::db::sqlx::postgres::PgRow) -> Result<Self, laravel::db::sqlx::Error> {
-        Ok(Self {
-            id: row.try_get("id")?,
-            name: row.try_get::<Option<String>, _>("name")?.unwrap_or_default(),
-            name_internal: row.try_get("name_internal")?,
-            parent_id: row.try_get("parent_id")?,
-            sort_order: numeric(row, "sort_order")?,
-        })
+    fn name(&self) -> String {
+        self.name.clone().unwrap_or_default()
+    }
+
+    /// The `numeric` sort order as PHP compares it.
+    fn sort_order(&self) -> Option<f64> {
+        self.sort_order.as_ref().and_then(Decimal::to_f64)
     }
 }
 
-/// A `numeric` column as PHP compares it (selected again as `{column}_float`).
-fn numeric(row: &laravel::db::sqlx::postgres::PgRow, column: &str) -> Result<Option<f64>, laravel::db::sqlx::Error> {
-    row.try_get::<Option<f64>, _>(format!("{column}_float").as_str())
+/// The groups, with what `GroupRow` reads.
+fn groups() -> Builder {
+    db::table("groups").select([
+        "groups.id",
+        "groups.name",
+        "groups.name_internal",
+        "groups.parent_id",
+        "groups.sort_order",
+    ])
 }
 
 /// The channels-exist condition `groupCategories()` puts on a group (the channel table is
 /// correlated through `group_column`).
 async fn channel_constraint(
-    sql: &mut Sql,
     playlist: &Playlist,
     group_column: &str,
     is_vod: bool,
     alias_filter: &[String],
     hides_unmatched: bool,
-) -> laravel::Result<()> {
-    sql.push(&format!(
-        "exists (select * from \"channels\" where {group_column} = \"channels\".\"group_id\" and \"enabled\" = "
-    ))
-    .bool(true)
-    .push(" and \"is_vod\" = ")
-    .bool(is_vod);
+) -> laravel::Result<Condition> {
     let content = if is_vod { ContentType::Vod } else { ContentType::Live };
-    match playlist.alias.as_ref() {
-        Some(alias) if alias.is_content_filtered(content) => {
-            sql.push(" and (");
-            alias.content_filter_clause(sql, content).await?;
-            sql.push(")");
-        }
-        Some(_) => {}
-        None if !alias_filter.is_empty() => {
-            sql.push(" and ");
-            sql.in_texts("\"group_internal\"", alias_filter);
-        }
-        None => {}
-    }
-    if hides_unmatched {
-        sql.push(" and ").condition(only_unmatched_channels())?;
-    }
-    sql.push(" and \"channels\".\"is_aio_failover_clone\" = ")
-        .bool(false)
-        .push(")");
-    Ok(())
+    let alias_condition = match playlist.alias.as_ref() {
+        Some(alias) if alias.is_content_filtered(content) => Some(alias.content_condition(content).await?),
+        Some(_) => None,
+        None if !alias_filter.is_empty() => Some(col("group_internal").is_in(alias_filter.to_vec())),
+        None => None,
+    };
+    let channels = db::table("channels")
+        .filter(
+            col(group_column).eq(col("channels.group_id"))
+                & col("enabled").eq(true)
+                & col("is_vod").eq(is_vod),
+        )
+        .filter(alias_condition)
+        .when(hides_unmatched, |query| query.filter(only_unmatched_channels()))
+        .filter(col("channels.is_aio_failover_clone").eq(false));
+    Ok(db::exists(channels))
 }
 
 /// `groupCategories()`: the playlist's groups with enabled channels of the type (directly or
@@ -249,50 +245,34 @@ async fn group_categories(playlist: &Playlist, is_vod: bool, alias_filter: &[Str
     let is_merged = matches!(source(playlist), Source::Merged { .. });
     let hides_unmatched = is_vod && is_merged;
 
-    let mut sql = Sql::default();
-    match source(playlist) {
+    let owned = match source(playlist) {
         Source::Standard { playlist_id } => {
-            sql.push("select *, \"groups\".\"sort_order\"::float8 as \"sort_order_float\" from \"groups\" where \"groups\".\"playlist_id\" = ")
-                .int(playlist_id)
-                .push(" and \"groups\".\"playlist_id\" is not null");
+            groups().filter(col("groups.playlist_id").eq(playlist_id) & col("groups.playlist_id").is_not_null())
         }
-        Source::Merged { merged_playlist_id } => {
-            sql.push("select \"groups\".*, \"merged_playlist_playlist\".\"merged_playlist_id\" as \"laravel_through_key\", \"groups\".\"sort_order\"::float8 as \"sort_order_float\" from \"groups\" inner join \"merged_playlist_playlist\" on \"merged_playlist_playlist\".\"playlist_id\" = \"groups\".\"playlist_id\" where \"merged_playlist_playlist\".\"merged_playlist_id\" = ")
-                .int(merged_playlist_id);
-            if let Some(alias) = alias {
-                alias.merged_groups_filter(&mut sql)?;
-            }
-        }
+        Source::Merged { merged_playlist_id } => groups()
+            .join(
+                "merged_playlist_playlist",
+                col("merged_playlist_playlist.playlist_id").eq(col("groups.playlist_id")),
+            )
+            .filter(col("merged_playlist_playlist.merged_playlist_id").eq(merged_playlist_id))
+            .filter(alias.and_then(|alias| alias.merged_groups_condition())),
         _ => return Ok(Vec::new()),
-    }
-    sql.push(" and (");
-    channel_constraint(
-        &mut sql,
-        playlist,
-        "\"groups\".\"id\"",
-        is_vod,
-        alias_filter,
-        hides_unmatched,
-    )
-    .await?;
-    sql.push(" or exists (select * from \"groups\" as \"laravel_reserved_0\" where \"groups\".\"id\" = \"laravel_reserved_0\".\"parent_id\" and ");
-    channel_constraint(
-        &mut sql,
-        playlist,
-        "\"laravel_reserved_0\".\"id\"",
-        is_vod,
-        alias_filter,
-        hides_unmatched,
-    )
-    .await?;
-    sql.push(" and \"laravel_reserved_0\".\"deleted_at\" is null)) and \"groups\".\"deleted_at\" is null");
-
-    let groups: Vec<GroupRow> = sql
-        .fetch_all()
-        .await?
-        .iter()
-        .map(GroupRow::from_row)
-        .collect::<Result<_, _>>()?;
+    };
+    // `whereHas('channels')` on the group or one of its children (Eloquent's alias for the
+    // self-relation)
+    let child = db::table("groups as laravel_reserved_0").filter(
+        col("groups.id").eq(col("laravel_reserved_0.parent_id"))
+            & channel_constraint(playlist, "laravel_reserved_0.id", is_vod, alias_filter, hides_unmatched).await?
+            & col("laravel_reserved_0.deleted_at").is_null(),
+    );
+    let groups: Vec<GroupRow> = owned
+        .filter(
+            channel_constraint(playlist, "groups.id", is_vod, alias_filter, hides_unmatched).await?
+                | db::exists(child),
+        )
+        .filter(col("groups.deleted_at").is_null())
+        .get()
+        .await?;
     let parents = parent_groups(groups.iter().filter_map(|group| group.parent_id).collect()).await?;
 
     // An alias's custom live group order: names in order, the last of a repeated name winning
@@ -313,8 +293,8 @@ async fn group_categories(playlist: &Playlist, is_vod: bool, alias_filter: &[Str
         let parent = group.parent_id.and_then(|id| parents.get(&id));
         let id = group.parent_id.unwrap_or(group.id).to_string();
         let default_sort = parent
-            .and_then(|parent| parent.sort_order)
-            .or(group.sort_order)
+            .and_then(GroupRow::sort_order)
+            .or_else(|| group.sort_order())
             .unwrap_or(999_999.0);
         let sort = match (&custom_order, group.name_internal.as_ref()) {
             (Some(order), Some(name)) if order.contains_key(name) => order[name] as f64,
@@ -326,7 +306,7 @@ async fn group_categories(playlist: &Playlist, is_vod: bool, alias_filter: &[Str
         }
         entries.push(Entry {
             id,
-            name: parent.map_or_else(|| group.name.clone(), |parent| parent.name.clone()),
+            name: parent.map_or_else(|| group.name(), GroupRow::name),
             sort,
         });
     }
@@ -338,66 +318,59 @@ async fn parent_groups(ids: Vec<i64>) -> laravel::Result<HashMap<i64, GroupRow>>
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
-    let mut sql = Sql::default();
-    sql.push(&format!(
-        "select *, \"groups\".\"sort_order\"::float8 as \"sort_order_float\" from \"groups\" where \"groups\".\"id\" in ({}) and \"groups\".\"deleted_at\" is null",
-        eager_ids(ids)
-    ));
-    Ok(sql
-        .fetch_all()
+    Ok(groups()
+        .filter(col("groups.id").is_in(eager_ids(ids)) & col("groups.deleted_at").is_null())
+        .get::<GroupRow>()
         .await?
-        .iter()
-        .map(GroupRow::from_row)
-        .collect::<Result<Vec<_>, _>>()?
         .into_iter()
         .map(|group| (group.id, group))
         .collect())
 }
 
-/// Ids as Eloquent eager loads them: unique and ascending, inlined.
-fn eager_ids(ids: impl IntoIterator<Item = i64>) -> String {
+/// Ids as Eloquent eager loads them: unique and ascending.
+fn eager_ids(ids: impl IntoIterator<Item = i64>) -> Vec<i64> {
     let mut ids: Vec<i64> = ids.into_iter().collect();
     ids.sort_unstable();
     ids.dedup();
-    ids.iter().map(i64::to_string).collect::<Vec<_>>().join(", ")
+    ids
 }
 
 /// The custom playlist's channels (`$playlist->channels()`), enabled and of the type, by id.
 async fn custom_channel_ids(playlist: &Playlist, custom_playlist_id: i64, is_vod: bool) -> laravel::Result<Vec<i64>> {
-    let mut sql = Sql::default();
-    sql.push("select \"id\" from \"channels\" inner join \"channel_custom_playlist\" on \"channels\".\"id\" = \"channel_custom_playlist\".\"channel_id\" where \"channel_custom_playlist\".\"custom_playlist_id\" = ")
-        .int(custom_playlist_id);
-    if let Some(alias) = playlist.alias.as_ref() {
-        alias.channel_filters(&mut sql).await?;
-    }
-    sql.push(" and \"enabled\" = ")
-        .bool(true)
-        .push(" and \"is_vod\" = ")
-        .bool(is_vod)
-        .push(" and \"channels\".\"is_aio_failover_clone\" = ")
-        .bool(false);
-    ids(sql).await
+    let alias_condition = match playlist.alias.as_ref() {
+        Some(alias) => alias.channel_condition().await?,
+        None => None,
+    };
+    db::table("channels")
+        .join(
+            "channel_custom_playlist",
+            col("channels.id").eq(col("channel_custom_playlist.channel_id")),
+        )
+        .filter(col("channel_custom_playlist.custom_playlist_id").eq(custom_playlist_id))
+        .filter(alias_condition)
+        .filter(
+            col("enabled").eq(true) & col("is_vod").eq(is_vod) & col("channels.is_aio_failover_clone").eq(false),
+        )
+        .pluck::<i64>("channels.id")
+        .await
 }
 
 /// The custom playlist's series (`$playlist->series()`), enabled, by id.
 async fn custom_series_ids(playlist: &Playlist, custom_playlist_id: i64) -> laravel::Result<Vec<i64>> {
-    let mut sql = Sql::default();
-    sql.push("select \"id\" from \"series\" inner join \"series_custom_playlist\" on \"series\".\"id\" = \"series_custom_playlist\".\"series_id\" where \"series_custom_playlist\".\"custom_playlist_id\" = ")
-        .int(custom_playlist_id);
-    if let Some(alias) = playlist.alias.as_ref() {
-        alias.series_filters(&mut sql).await?;
-    }
-    sql.push(" and \"enabled\" = ").bool(true);
-    ids(sql).await
-}
-
-async fn ids(sql: Sql) -> laravel::Result<Vec<i64>> {
-    Ok(sql
-        .fetch_all()
-        .await?
-        .iter()
-        .map(|row| row.try_get::<i64, _>(0))
-        .collect::<Result<_, _>>()?)
+    let alias_condition = match playlist.alias.as_ref() {
+        Some(alias) => alias.series_condition().await?,
+        None => None,
+    };
+    db::table("series")
+        .join(
+            "series_custom_playlist",
+            col("series.id").eq(col("series_custom_playlist.series_id")),
+        )
+        .filter(col("series_custom_playlist.custom_playlist_id").eq(custom_playlist_id))
+        .filter(alias_condition)
+        .filter(col("enabled").eq(true))
+        .pluck::<i64>("series.id")
+        .await
 }
 
 /// A custom playlist's live or VOD categories: its tags on those channels (by tag order),
@@ -447,27 +420,24 @@ async fn tag_entries(
     morph: &str,
     item_ids: &[i64],
 ) -> laravel::Result<Vec<Entry>> {
-    let mut sql = Sql::default();
-    sql.push("select \"tags\".*, \"taggables\".\"taggable_id\" as \"pivot_taggable_id\", \"taggables\".\"tag_id\" as \"pivot_tag_id\", \"taggables\".\"taggable_type\" as \"pivot_taggable_type\" from \"tags\" inner join \"taggables\" on \"tags\".\"id\" = \"taggables\".\"tag_id\" where \"taggables\".\"taggable_id\" = ")
-        .int(custom_playlist_id)
-        .push(" and \"taggables\".\"taggable_type\" = ")
-        .text("custom_playlist")
-        .push(" and \"type\" = ")
-        .text(tag_type)
-        .push(" and \"id\" in (select \"tag_id\" from \"taggables\" where \"taggable_type\" = ")
-        .text(morph)
-        .push(" and ");
-    sql.in_ints("\"taggable_id\"", item_ids);
-    sql.push(")");
-
-    let mut tags: Vec<(i64, Value, Option<i64>)> = Vec::new();
-    for row in sql.fetch_all().await? {
-        tags.push((
-            row.try_get("id")?,
-            row.try_get::<Option<Value>, _>("name")?.unwrap_or(Value::Null),
-            row.try_get::<Option<i32>, _>("order_column")?.map(i64::from),
-        ));
-    }
+    let carried = db::table("taggables")
+        .select(["tag_id"])
+        .filter(col("taggable_type").eq(morph) & col("taggable_id").is_in(item_ids.to_vec()));
+    let rows = db::table("tags")
+        .join("taggables", col("tags.id").eq(col("taggables.tag_id")))
+        .select(["tags.id", "tags.name", "tags.order_column"])
+        .filter(
+            col("taggables.taggable_id").eq(custom_playlist_id)
+                & col("taggables.taggable_type").eq("custom_playlist")
+                & col("type").eq(tag_type)
+                & col("id").is_in(carried),
+        )
+        .get::<(i64, Option<Value>, Option<i32>)>()
+        .await?;
+    let mut tags: Vec<(i64, Value, Option<i64>)> = rows
+        .into_iter()
+        .map(|(id, name, order)| (id, name.unwrap_or(Value::Null), order.map(i64::from)))
+        .collect();
     // PHP compares null with an integer as booleans
     tags.sort_by(|left, right| php_compare_order(left.2, right.2));
     Ok(tags
@@ -501,20 +471,18 @@ async fn tagged_ids(
     if item_ids.is_empty() {
         return Ok(Vec::new());
     }
-    let mut sql = Sql::default();
-    sql.push(&format!("select \"id\" from \"{table}\" where "));
-    sql.in_ints("\"id\"", item_ids);
-    sql.push(&format!(
-        " and exists (select * from \"tags\" inner join \"taggables\" on \"tags\".\"id\" = \"taggables\".\"tag_id\" where \"{table}\".\"id\" = \"taggables\".\"taggable_id\" and \"taggables\".\"taggable_type\" = "
-    ))
-    .text(morph)
-    .push(" and \"type\" = ")
-    .text(tag_type)
-    .push(")");
-    if is_channel {
-        sql.push(" and \"channels\".\"is_aio_failover_clone\" = ").bool(false);
-    }
-    ids(sql).await
+    let tagged = db::table("tags")
+        .join("taggables", col("tags.id").eq(col("taggables.tag_id")))
+        .filter(
+            col(format!("{table}.id").as_str()).eq(col("taggables.taggable_id"))
+                & col("taggables.taggable_type").eq(morph)
+                & col("type").eq(tag_type),
+        );
+    db::table(table)
+        .filter(col("id").is_in(item_ids.to_vec()) & db::exists(tagged))
+        .when(is_channel, |query| query.filter(col("channels.is_aio_failover_clone").eq(false)))
+        .pluck::<i64>("id")
+        .await
 }
 
 /// The provider groups (or categories) of the untagged items, by their sort order.
@@ -525,25 +493,22 @@ async fn fallback_rows(
     item_ids: &[i64],
     soft_deletes: bool,
 ) -> laravel::Result<Vec<(i64, String, Option<f64>)>> {
-    let mut sql = Sql::default();
-    sql.push(&format!(
-        "select *, \"{table}\".\"sort_order\"::float8 as \"sort_order_float\" from \"{table}\" where \"id\" in (select \"{column}\" from \"{item_table}\" where "
-    ));
-    sql.in_ints("\"id\"", item_ids);
-    sql.push(&format!(" and \"{column}\" is not null)"));
-    if soft_deletes {
-        sql.push(&format!(" and \"{table}\".\"deleted_at\" is null"));
-    }
-    sql.push(" order by \"sort_order\" asc");
-    let mut rows = Vec::new();
-    for row in sql.fetch_all().await? {
-        rows.push((
-            row.try_get("id")?,
-            row.try_get::<Option<String>, _>("name")?.unwrap_or_default(),
-            numeric(&row, "sort_order")?,
-        ));
-    }
-    Ok(rows)
+    let used = db::table(item_table)
+        .select([column])
+        .filter(col("id").is_in(item_ids.to_vec()) & col(column).is_not_null());
+    let rows = db::table(table)
+        .select(["id", "name", "sort_order"])
+        .filter(col("id").is_in(used))
+        .when(soft_deletes, |query| {
+            query.filter(col(format!("{table}.deleted_at").as_str()).is_null())
+        })
+        .order_by(col("sort_order").asc())
+        .get::<(i64, Option<String>, Option<Decimal>)>()
+        .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, name, sort)| (id, name.unwrap_or_default(), sort.as_ref().and_then(Decimal::to_f64)))
+        .collect())
 }
 
 /// The tags, then each fallback row not already listed, stably sorted by their order.
@@ -564,33 +529,32 @@ fn finish_custom(mut entries: Vec<Entry>, fallback: Vec<(i64, String, Option<f64
 /// `seriesCategories()`: the categories of the playlist's enabled series (each folded into
 /// its parent), first seen first.
 async fn provider_series_categories(playlist: &Playlist) -> laravel::Result<Vec<Entry>> {
-    let mut sql = Sql::default();
-    match (source(playlist), playlist.kind) {
+    let series = db::table("series").select(["series.category_id"]);
+    let owned = match (source(playlist), playlist.kind) {
         (Source::Standard { playlist_id }, Kind::Standard) => {
-            sql.push("select \"series\".\"category_id\" from \"series\" where \"series\".\"playlist_id\" = ")
-                .int(playlist_id)
-                .push(" and \"series\".\"playlist_id\" is not null");
+            series.filter(col("series.playlist_id").eq(playlist_id) & col("series.playlist_id").is_not_null())
         }
-        (Source::Standard { playlist_id }, _) => {
-            sql.push("select \"series\".\"category_id\" from \"series\" inner join \"playlists\" on \"playlists\".\"id\" = \"series\".\"playlist_id\" where \"playlists\".\"id\" = ")
-                .int(playlist_id);
-        }
-        (Source::Merged { merged_playlist_id }, _) => {
-            sql.push("select \"series\".\"category_id\" from \"series\" inner join \"merged_playlist_playlist\" on \"merged_playlist_playlist\".\"playlist_id\" = \"series\".\"playlist_id\" where \"merged_playlist_playlist\".\"merged_playlist_id\" = ")
-                .int(merged_playlist_id);
-            merged_series_rules(&mut sql);
-        }
+        (Source::Standard { playlist_id }, _) => series
+            .join("playlists", col("playlists.id").eq(col("series.playlist_id")))
+            .filter(col("playlists.id").eq(playlist_id)),
+        (Source::Merged { merged_playlist_id }, _) => series
+            .join(
+                "merged_playlist_playlist",
+                col("merged_playlist_playlist.playlist_id").eq(col("series.playlist_id")),
+            )
+            .filter(col("merged_playlist_playlist.merged_playlist_id").eq(merged_playlist_id))
+            .filter(merged_series_condition()),
         _ => return Ok(Vec::new()),
-    }
-    if let Some(alias) = playlist.alias.as_ref() {
-        alias.series_filters(&mut sql).await?;
-    }
-    sql.push(" and \"enabled\" = ").bool(true);
-
-    let mut category_ids: Vec<Option<i64>> = Vec::new();
-    for row in sql.fetch_all().await? {
-        category_ids.push(row.try_get("category_id")?);
-    }
+    };
+    let alias_condition = match playlist.alias.as_ref() {
+        Some(alias) => alias.series_condition().await?,
+        None => None,
+    };
+    let category_ids: Vec<Option<i64>> = owned
+        .filter(alias_condition)
+        .filter(col("enabled").eq(true))
+        .pluck::<Option<i64>>("series.category_id")
+        .await?;
     let categories = categories_by_id(category_ids.iter().flatten().copied().collect()).await?;
     let parents = categories_by_id(categories.values().filter_map(|category| category.parent_id).collect()).await?;
 
@@ -606,43 +570,46 @@ async fn provider_series_categories(playlist: &Playlist) -> laravel::Result<Vec<
         }
         entries.push(Entry {
             id,
-            name: parent.map_or_else(|| category.name.clone(), |parent| parent.name.clone()),
+            name: parent.map_or_else(|| category.name(), CategoryRow::name),
             sort: parent
-                .and_then(|parent| parent.sort_order)
-                .or(category.sort_order)
+                .and_then(CategoryRow::sort_order)
+                .or_else(|| category.sort_order())
                 .unwrap_or(999_999.0),
         });
     }
     Ok(entries)
 }
 
+/// A series category as `seriesCategories()` reads it.
+#[derive(db::FromRow)]
 struct CategoryRow {
     id: i64,
-    name: String,
+    name: Option<String>,
     parent_id: Option<i64>,
-    sort_order: Option<f64>,
+    sort_order: Option<Decimal>,
+}
+
+impl CategoryRow {
+    fn name(&self) -> String {
+        self.name.clone().unwrap_or_default()
+    }
+
+    /// The `numeric` sort order as PHP compares it.
+    fn sort_order(&self) -> Option<f64> {
+        self.sort_order.as_ref().and_then(Decimal::to_f64)
+    }
 }
 
 async fn categories_by_id(ids: Vec<i64>) -> laravel::Result<HashMap<i64, CategoryRow>> {
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
-    let mut sql = Sql::default();
-    sql.push(&format!(
-        "select *, \"categories\".\"sort_order\"::float8 as \"sort_order_float\" from \"categories\" where \"categories\".\"id\" in ({})",
-        eager_ids(ids)
-    ));
-    let mut categories = HashMap::new();
-    for row in sql.fetch_all().await? {
-        let category = CategoryRow {
-            id: row.try_get("id")?,
-            name: row.try_get::<Option<String>, _>("name")?.unwrap_or_default(),
-            parent_id: row.try_get("parent_id")?,
-            sort_order: numeric(&row, "sort_order")?,
-        };
-        categories.insert(category.id, category);
-    }
-    Ok(categories)
+    let rows = db::table("categories")
+        .select(["categories.id", "categories.name", "categories.parent_id", "categories.sort_order"])
+        .filter(col("categories.id").is_in(eager_ids(ids)))
+        .get::<CategoryRow>()
+        .await?;
+    Ok(rows.into_iter().map(|category| (category.id, category)).collect())
 }
 
 /// `prependDynamicGroups()`: the source playlist's TMDB dynamic groups first, unless the
@@ -678,47 +645,54 @@ pub async fn dynamic_categories(source_playlist_id: i64, is_vod: bool) -> larave
     } else {
         ("series", SERIES_MORPH)
     };
-    let mut sql = Sql::default();
-    sql.push("select * from \"dynamic_groups\" where \"playlist_id\" = ")
-        .int(source_playlist_id)
-        .push(" and \"type\" = ")
-        .text(if is_vod { "vod" } else { "series" })
-        .push(" and \"enabled\" = ")
-        .bool(true)
-        .push(&format!(
-            " and exists (select * from \"{table}\" inner join \"dynamic_group_items\" on \"{table}\".\"id\" = \"dynamic_group_items\".\"item_id\" where \"dynamic_groups\".\"id\" = \"dynamic_group_items\".\"dynamic_group_id\" and \"dynamic_group_items\".\"item_type\" = "
-        ))
-        .text(morph)
-        .push(" and \"enabled\" = ")
-        .bool(true);
-    if is_vod {
-        sql.push(" and \"channels\".\"is_aio_failover_clone\" = ").bool(false);
-    }
-    sql.push(") order by \"sort_order\" asc");
-    let mut categories = Vec::new();
-    for row in sql.fetch_all().await? {
-        let id: i64 = row.try_get("id")?;
-        categories.push(json!({
-            "category_id": (DYNAMIC_GROUP_OFFSET + id).to_string(),
-            "category_name": row.try_get::<Option<String>, _>("name")?,
-            "parent_id": 0,
-        }));
-    }
-    Ok(categories)
+    let members = db::table(table)
+        .join(
+            "dynamic_group_items",
+            col(format!("{table}.id").as_str()).eq(col("dynamic_group_items.item_id")),
+        )
+        .filter(
+            col("dynamic_groups.id").eq(col("dynamic_group_items.dynamic_group_id"))
+                & col("dynamic_group_items.item_type").eq(morph)
+                & col("enabled").eq(true),
+        )
+        .when(is_vod, |query| query.filter(col("channels.is_aio_failover_clone").eq(false)));
+    let groups = db::table("dynamic_groups")
+        .select(["id", "name"])
+        .filter(
+            col("playlist_id").eq(source_playlist_id)
+                & col("type").eq(if is_vod { "vod" } else { "series" })
+                & col("enabled").eq(true)
+                & db::exists(members),
+        )
+        .order_by(col("sort_order").asc())
+        .get::<(i64, Option<String>)>()
+        .await?;
+    Ok(groups
+        .into_iter()
+        .map(|(id, name)| {
+            json!({
+                "category_id": (DYNAMIC_GROUP_OFFSET + id).to_string(),
+                "category_name": name,
+                "parent_id": 0,
+            })
+        })
+        .collect())
 }
 
 /// `getNetworkLiveCategories()`: one category per network group name that has a group row.
 async fn network_categories(playlist_id: i64) -> laravel::Result<Value> {
-    let mut sql = Sql::default();
-    sql.push("select * from \"networks\" where \"networks\".\"network_playlist_id\" = ")
-        .int(playlist_id)
-        .push(" and \"networks\".\"network_playlist_id\" is not null and \"enabled\" = ")
-        .bool(true)
-        .push(" order by \"channel_number\" asc");
+    let group_names = db::table("networks")
+        .filter(
+            col("networks.network_playlist_id").eq(playlist_id)
+                & col("networks.network_playlist_id").is_not_null()
+                & col("enabled").eq(true),
+        )
+        .order_by(col("channel_number").asc())
+        .pluck::<Option<String>>("group_name")
+        .await?;
     let mut names: Vec<String> = Vec::new();
-    for row in sql.fetch_all().await? {
-        let name = row
-            .try_get::<Option<String>, _>("group_name")?
+    for name in group_names {
+        let name = name
             .filter(|name| !name.is_empty() && name != "0")
             .unwrap_or_else(|| "Networks".into());
         if !names.contains(&name) {
@@ -747,17 +721,18 @@ pub async fn network_category_map(playlist_id: i64, names: &[String]) -> laravel
     if names.is_empty() {
         return Ok(group_ids);
     }
-    let mut sql = Sql::default();
-    sql.push("select \"id\", \"name\" from \"groups\" where \"groups\".\"playlist_id\" = ")
-        .int(playlist_id)
-        .push(" and \"groups\".\"playlist_id\" is not null and ");
-    sql.in_texts("\"name\"", names);
-    sql.push(" and \"groups\".\"deleted_at\" is null");
-    for row in sql.fetch_all().await? {
-        group_ids.insert(
-            row.try_get::<Option<String>, _>("name")?.unwrap_or_default(),
-            row.try_get("id")?,
-        );
+    let rows = db::table("groups")
+        .select(["id", "name"])
+        .filter(
+            col("groups.playlist_id").eq(playlist_id)
+                & col("groups.playlist_id").is_not_null()
+                & col("name").is_in(names.to_vec())
+                & col("groups.deleted_at").is_null(),
+        )
+        .get::<(i64, Option<String>)>()
+        .await?;
+    for (id, name) in rows {
+        group_ids.insert(name.unwrap_or_default(), id);
     }
     Ok(group_ids)
 }

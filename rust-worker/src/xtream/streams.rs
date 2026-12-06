@@ -1176,13 +1176,13 @@ pub(crate) async fn series_relation(playlist: &Playlist, custom: bool) -> larave
         (Kind::Merged, _) => {
             sql.push(&format!("select \"series\".*, {floats} from \"series\" inner join \"merged_playlist_playlist\" on \"merged_playlist_playlist\".\"playlist_id\" = \"series\".\"playlist_id\" where \"merged_playlist_playlist\".\"merged_playlist_id\" = "))
                 .int(playlist.id);
-            merged_series_rules(&mut sql);
+            merged_series_rules(&mut sql)?;
         }
         (Kind::Alias, Some(alias)) => {
             if let Some(merged) = alias.merged_playlist_id {
                 sql.push(&format!("select \"series\".*, {floats} from \"series\" inner join \"merged_playlist_playlist\" on \"merged_playlist_playlist\".\"playlist_id\" = \"series\".\"playlist_id\" where \"merged_playlist_playlist\".\"merged_playlist_id\" = "))
                     .int(merged);
-                merged_series_rules(&mut sql);
+                merged_series_rules(&mut sql)?;
             } else if let Some(custom_id) = alias.custom_playlist_id.filter(|_| custom) {
                 // An alias's pivot has no `sort`, so its series sort on their own
                 sql.push(&format!("select \"series\".*, null::float8 as \"pivot_sort_float\", {floats} from \"series\" inner join \"series_custom_playlist\" on \"series\".\"id\" = \"series_custom_playlist\".\"series_id\" where \"series_custom_playlist\".\"custom_playlist_id\" = "))

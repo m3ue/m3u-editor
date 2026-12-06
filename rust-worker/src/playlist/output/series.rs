@@ -9,6 +9,7 @@ use std::collections::HashMap;
 
 use futures_util::TryStreamExt;
 use laravel::db::sqlx::{Row, postgres::PgRow};
+use laravel::db::{self, Builder, Condition, col};
 use serde_json::Value;
 
 use super::alias::tag_name;
@@ -179,7 +180,7 @@ async fn page(playlist: &Playlist, cursor: &Cursor) -> laravel::Result<Vec<Outpu
     } else if let Some(id) = merged {
         sql.push(" inner join \"merged_playlist_playlist\" on \"merged_playlist_playlist\".\"playlist_id\" = \"series\".\"playlist_id\" where \"merged_playlist_playlist\".\"merged_playlist_id\" = ")
             .int(id);
-        merged_series_rules(&mut sql);
+        merged_series_rules(&mut sql)?;
     } else if playlist.kind == Kind::Alias {
         sql.push(" inner join \"playlists\" on \"playlists\".\"id\" = \"series\".\"playlist_id\" where \"playlists\".\"id\" = ")
             .int(alias.and_then(|alias| alias.playlist_id).unwrap_or(0));
@@ -223,33 +224,65 @@ async fn page(playlist: &Playlist, cursor: &Cursor) -> laravel::Result<Vec<Outpu
 
 /// `MergedPlaylist::series()`' rules (`includesSeriesFromSource('series')`,
 /// `onlyUnmatchedSeries('series')`).
-pub(crate) fn merged_series_rules(sql: &mut Sql) {
-    sql.push(" and (\"merged_playlist_playlist\".\"include_series\" = ")
-        .bool(true)
-        .push(" or (\"series\".\"import_batch_no\" = ")
-        .text("dvr")
-        .push(" and (\"merged_playlist_playlist\".\"include_live\" = ")
-        .bool(true)
-        .push(" or \"merged_playlist_playlist\".\"include_vod\" = ")
-        .bool(true)
-        .push("))) and (\"merged_playlist_playlist\".\"only_unmatched\" = ")
-        .bool(false)
-        .push(" or (not exists (");
-    enabled_episode_matches(sql);
-    sql.push(" and \"matched_episodes\".\"series_id\" = \"series\".\"id\") and not exists (select 1 from \"series\" as \"copies\" inner join \"series\" as \"own_series\" on \"own_series\".\"tmdb_id\" = \"copies\".\"tmdb_id\" where \"own_series\".\"id\" = \"series\".\"id\" and \"copies\".\"playlist_id\" in (select \"merge_copies\".\"playlist_id\" from \"merged_playlist_playlist\" as \"merge_copies\" where \"merge_copies\".\"merged_playlist_id\" = \"merged_playlist_playlist\".\"merged_playlist_id\") and \"copies\".\"id\" != \"series\".\"id\" and exists (");
-    enabled_episode_matches(sql);
-    sql.push(" and \"matched_episodes\".\"series_id\" = \"copies\".\"id\" and \"media_source_matches\".\"playlist_id\" != \"series\".\"playlist_id\"))))");
+pub(crate) fn merged_series_rules(sql: &mut Sql) -> laravel::Result<()> {
+    sql.push(" and ").condition(merged_series_condition())?;
+    Ok(())
+}
+
+/// `MergedPlaylist::series()`'s rules: a source's series when it includes series (or its DVR
+/// series when it includes live or VOD), less `only_unmatched` series an enabled provider
+/// series in the merge serves.
+pub(crate) fn merged_series_condition() -> Condition {
+    let merge_copies = db::table("merged_playlist_playlist as merge_copies")
+        .select(["merge_copies.playlist_id"])
+        .filter(col("merge_copies.merged_playlist_id").eq(col("merged_playlist_playlist.merged_playlist_id")));
+    let served_elsewhere = db::table("series as copies")
+        .join("series as own_series", col("own_series.tmdb_id").eq(col("copies.tmdb_id")))
+        .filter(
+            col("own_series.id").eq(col("series.id"))
+                & col("copies.playlist_id").is_in(merge_copies)
+                & col("copies.id").ne(col("series.id"))
+                & db::exists(enabled_episode_matches().filter(
+                    col("matched_episodes.series_id").eq(col("copies.id"))
+                        & col("media_source_matches.playlist_id").ne(col("series.playlist_id")),
+                )),
+        );
+    let included = col("merged_playlist_playlist.include_series").eq(true)
+        | (col("series.import_batch_no").eq("dvr")
+            & (col("merged_playlist_playlist.include_live").eq(true)
+                | col("merged_playlist_playlist.include_vod").eq(true)));
+    let unmatched = col("merged_playlist_playlist.only_unmatched").eq(false)
+        | (!db::exists(enabled_episode_matches().filter(col("matched_episodes.series_id").eq(col("series.id"))))
+            & !db::exists(served_elsewhere));
+    included & unmatched
 }
 
 /// `enabledEpisodeMatches()`.
-fn enabled_episode_matches(sql: &mut Sql) {
-    sql.push("select 1 from \"media_source_matches\" inner join \"episodes\" as \"matched_episodes\" on \"matched_episodes\".\"id\" = \"media_source_matches\".\"media_episode_id\" inner join \"episodes\" as \"provider_episodes\" on \"provider_episodes\".\"id\" = \"media_source_matches\".\"episode_id\" inner join \"series\" as \"provider_series\" on \"provider_series\".\"id\" = \"provider_episodes\".\"series_id\" where \"provider_episodes\".\"enabled\" = ")
-        .bool(true)
-        .push(" and \"provider_series\".\"enabled\" = ")
-        .bool(true)
-        .push(" and \"media_source_matches\".\"playlist_id\" in (select \"merge_sources\".\"playlist_id\" from \"merged_playlist_playlist\" as \"merge_sources\" where \"merge_sources\".\"merged_playlist_id\" = \"merged_playlist_playlist\".\"merged_playlist_id\" and \"merge_sources\".\"include_series\" = ")
-        .bool(true)
-        .push(")");
+fn enabled_episode_matches() -> Builder {
+    let series_sources = db::table("merged_playlist_playlist as merge_sources")
+        .select(["merge_sources.playlist_id"])
+        .filter(
+            col("merge_sources.merged_playlist_id").eq(col("merged_playlist_playlist.merged_playlist_id"))
+                & col("merge_sources.include_series").eq(true),
+        );
+    db::table("media_source_matches")
+        .join(
+            "episodes as matched_episodes",
+            col("matched_episodes.id").eq(col("media_source_matches.media_episode_id")),
+        )
+        .join(
+            "episodes as provider_episodes",
+            col("provider_episodes.id").eq(col("media_source_matches.episode_id")),
+        )
+        .join(
+            "series as provider_series",
+            col("provider_series.id").eq(col("provider_episodes.series_id")),
+        )
+        .filter(
+            col("provider_episodes.enabled").eq(true)
+                & col("provider_series.enabled").eq(true)
+                & col("media_source_matches.playlist_id").is_in(series_sources),
+        )
 }
 
 #[derive(laravel::db::FromRow)]
