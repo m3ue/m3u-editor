@@ -299,6 +299,66 @@ pub async fn playlist_active_streams(uuid: &str) -> i64 {
     count_by_metadata("playlist_uuid", uuid).await
 }
 
+/// `triggerFailover()`: whether the proxy switched the stream to its next source.
+pub async fn trigger_failover(stream_id: &str) -> bool {
+    let Some(url) = endpoint(&format!("/streams/{stream_id}/failover")) else {
+        tracing::warn!("M3U Proxy base URL not configured");
+        return false;
+    };
+    match request(client::post(url), 10).json(serde_json::json!([])).await {
+        Ok(response) if response.successful() => true,
+        Ok(response) => {
+            tracing::warn!(
+                stream_id,
+                status = response.status().as_u16(),
+                "Failed to trigger failover"
+            );
+            false
+        }
+        Err(_) => {
+            tracing::error!(stream_id, "Error triggering failover");
+            false
+        }
+    }
+}
+
+/// `triggerFailoverForChannel()`: the ids of the channel's streams the proxy switched, or
+/// why it couldn't be asked.
+pub async fn trigger_failover_for_channel(channel_id: i64, active_only: bool) -> Result<Vec<Value>, String> {
+    let Some(url) = endpoint("/streams/by-metadata") else {
+        return Err("M3U Proxy base URL not configured".into());
+    };
+    let mut query = vec![("field", "type"), ("value", "channel")];
+    if active_only {
+        query.push(("active_only", "1"));
+    }
+    let response = request(client::get(url), 5).query(&query).await.map_err(|error| {
+        tracing::error!(channel_id, "Error triggering failover for channel");
+        error.to_string()
+    })?;
+    if !response.successful() {
+        return Err("Failed to fetch streams from proxy".into());
+    }
+    let data = response.json::<Value>().unwrap_or(Value::Null);
+    // `($stream['metadata']['id'] ?? null) == $channelId`, then `pluck('stream_id')`
+    let channel = Value::from(channel_id);
+    let stream_ids: Vec<Value> = items(data.get("matching_streams"))
+        .into_iter()
+        .filter(|stream| {
+            let id = stream.get("metadata").and_then(|metadata| metadata.get("id"));
+            json::loose_eq(id.unwrap_or(&Value::Null), &channel)
+        })
+        .map(|stream| stream.get("stream_id").cloned().unwrap_or(Value::Null))
+        .collect();
+    let mut triggered = Vec::new();
+    for stream_id in stream_ids {
+        if trigger_failover(&json::to_string(&stream_id)).await {
+            triggered.push(stream_id);
+        }
+    }
+    Ok(triggered)
+}
+
 /// `M3uProxyService::isChannelActive()`: whether a client is watching the channel through
 /// the proxy, `false` when the proxy can't say.
 pub async fn is_channel_active(channel_id: i64) -> bool {

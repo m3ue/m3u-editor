@@ -26,7 +26,9 @@ use crate::support::settings::GeneralSettings;
 use crate::support::{app_time, eloquent, json as php, php_url};
 use crate::xtream::ProxyUrls;
 
+mod checks;
 mod custom_writes;
+mod failover_writes;
 mod group_writes;
 mod writes;
 
@@ -103,7 +105,59 @@ pub(super) fn routes(router: &mut Router) {
         },
     );
 
+    router.get(
+        "/channel/{id}/health",
+        |Params(id): Params<String>, request: Request| with_id(request, id, Action::Health),
+    );
+    router.get(
+        "/channel/playlist/{uuid}/health/{search}",
+        |Params((uuid, search)): Params<(String, String)>, request: Request| {
+            guarded(request, Action::HealthSearch(uuid, search))
+        },
+    );
+    router.get(
+        "/channel/{id}/availability",
+        |Params(id): Params<String>, request: Request| with_id(request, id, Action::Availability),
+    );
+    router.post("/channel/check-availability", |request: Request| {
+        guarded(request, Action::BatchAvailability)
+    });
+    router.post(
+        "/channel/{id}/stability-test",
+        |Params(id): Params<String>, request: Request| with_id(request, id, Action::Stability),
+    );
+    router.post(
+        "/channel/{id}/failovers",
+        |Params(id): Params<String>, request: Request| with_id(request, id, Action::FailoversSet),
+    );
+    router.delete(
+        "/channel/{id}/failovers",
+        |Params(id): Params<String>, request: Request| with_id(request, id, Action::FailoversClear),
+    );
+    router.post("/channel/bulk-set-failovers", |request: Request| {
+        guarded(request, Action::FailoversBulkSet)
+    });
+    router.post("/channel/trigger-failover", |request: Request| {
+        guarded(request, Action::TriggerFailover)
+    });
+
     // The editor's 405 for the POST-only paths
+    router.get("/channel/check-availability", |request: Request| async move {
+        editor(&request)
+    });
+    router.get("/channel/{id}/stability-test", |request: Request| async move {
+        editor(&request)
+    });
+    router.get(
+        "/channel/{id}/failovers",
+        |request: Request| async move { editor(&request) },
+    );
+    router.get("/channel/bulk-set-failovers", |request: Request| async move {
+        editor(&request)
+    });
+    router.get("/channel/trigger-failover", |request: Request| async move {
+        editor(&request)
+    });
     router.get("/custom-playlist/{uuid}/channels/{id}", |request: Request| async move {
         editor(&request)
     });
@@ -145,6 +199,15 @@ enum Action {
     CustomPivot(String, i64),
     CustomGroupStore(String),
     CustomGroupUpdate(String, i64),
+    Health(i64),
+    HealthSearch(String, String),
+    Availability(i64),
+    BatchAvailability,
+    Stability(i64),
+    FailoversSet(i64),
+    FailoversClear(i64),
+    FailoversBulkSet,
+    TriggerFailover,
 }
 
 impl Action {
@@ -161,6 +224,9 @@ impl Action {
                 | Self::PlaylistStats(_)
                 | Self::CustomChannels(_)
                 | Self::CustomGroups(_)
+                | Self::Health(_)
+                | Self::HealthSearch(..)
+                | Self::Availability(_)
         )
     }
 }
@@ -244,6 +310,15 @@ async fn guarded(request: Request, action: Action) -> laravel::Result<Response> 
         Action::CustomPivot(uuid, id) => custom_writes::update_channel_pivot(&call, &uuid, id).await,
         Action::CustomGroupStore(uuid) => custom_writes::create_group(&call, &uuid).await,
         Action::CustomGroupUpdate(uuid, id) => custom_writes::update_group(&call, &uuid, id).await,
+        Action::Health(id) => checks::health(&call, id).await,
+        Action::HealthSearch(uuid, search) => checks::health_search(&call, &uuid, &search).await,
+        Action::Availability(id) => checks::availability(&call, id).await,
+        Action::BatchAvailability => checks::batch_availability(&call).await,
+        Action::Stability(id) => checks::stability(&call, id).await,
+        Action::FailoversSet(id) => failover_writes::set_failovers(&call, id).await,
+        Action::FailoversClear(id) => failover_writes::clear_failovers(&call, id).await,
+        Action::FailoversBulkSet => failover_writes::bulk_set_failovers(&call).await,
+        Action::TriggerFailover => failover_writes::trigger_failover(&call).await,
     }
 }
 
@@ -907,23 +982,7 @@ async fn channel_show_response(call: &Call<'_>, id: i64) -> Result<Response, Ref
         }
         None => Value::Null,
     };
-    // `failoverChannels`: through `channel_failovers`, clones included, by its `sort`,
-    // which is also each failover's priority
-    let mut sql = Sql::default();
-    sql.push("select \"channels\".\"id\", \"channels\".\"title\", \"channels\".\"title_custom\", coalesce(\"channel_failovers\".\"sort\", 0)::bigint as \"failover_priority\" from \"channels\" inner join \"channel_failovers\" on \"channel_failovers\".\"channel_failover_id\" = \"channels\".\"id\" where \"channel_failovers\".\"channel_id\" = ")
-        .int(id)
-        .push(" order by \"channel_failovers\".\"sort\" asc");
-    let mut failovers = Vec::new();
-    for failover in sql.fetch_all().await? {
-        let title = failover
-            .try_get::<Option<String>, _>("title_custom")?
-            .or(failover.try_get::<Option<String>, _>("title")?);
-        failovers.push(json!({
-            "id": failover.try_get::<i64, _>("id")?,
-            "title": title,
-            "priority": failover.try_get::<i64, _>("failover_priority")?,
-        }));
-    }
+    let failovers = failover_resources(id).await?;
     let has_info = row.get("info").is_some_and(php::truthy) || row.get("movie_data").is_some_and(php::truthy);
 
     let mut resource = Map::new();
@@ -976,6 +1035,27 @@ async fn channel_show_response(call: &Call<'_>, id: i64) -> Result<Response, Ref
     resource.insert("created_at".into(), value(&row, "created_at"));
     resource.insert("updated_at".into(), value(&row, "updated_at"));
     Ok(php_json(200, &json!({ "success": true, "data": resource })))
+}
+
+/// `failoverChannels` as `ChannelFailoverResource`s: through `channel_failovers`, clones
+/// included, by its `sort`, which is also each failover's priority.
+async fn failover_resources(id: i64) -> laravel::Result<Vec<Value>> {
+    let mut sql = Sql::default();
+    sql.push("select \"channels\".\"id\", \"channels\".\"title\", \"channels\".\"title_custom\", coalesce(\"channel_failovers\".\"sort\", 0)::bigint as \"failover_priority\" from \"channels\" inner join \"channel_failovers\" on \"channel_failovers\".\"channel_failover_id\" = \"channels\".\"id\" where \"channel_failovers\".\"channel_id\" = ")
+        .int(id)
+        .push(" order by \"channel_failovers\".\"sort\" asc");
+    let mut failovers = Vec::new();
+    for failover in sql.fetch_all().await? {
+        let title = failover
+            .try_get::<Option<String>, _>("title_custom")?
+            .or(failover.try_get::<Option<String>, _>("title")?);
+        failovers.push(json!({
+            "id": failover.try_get::<i64, _>("id")?,
+            "title": title,
+            "priority": failover.try_get::<i64, _>("failover_priority")?,
+        }));
+    }
+    Ok(failovers)
 }
 
 /// `$this->attribute ?? $default`.

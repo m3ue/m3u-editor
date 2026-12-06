@@ -1195,5 +1195,17 @@ $fixed(997008, $source->id, 'Token Doomed One', ['enabled' => false, 'group_id' 
 $fixed(997009, $source->id, 'Token Doomed Two', ['enabled' => false, 'group_id' => 997109, 'group' => 'Token Doomed Forced']);
 $fixed(997006, $source->id, 'Token Write', ['enabled' => false, 'group_id' => 997100, 'group' => 'Token Group', 'sort' => 1.25, 'tvg_shift' => '1', 'channel' => 40, 'channel_minor' => 2]);
 $fixed(997007, $source->id, 'Token Write Two', ['enabled' => false, 'group_id' => 997100, 'group' => 'Token Group']);
+// Stream checks: the provider answers /live/parity/base/<n>.ts by its index (1 plays, 6 is a
+// 404, 8 a 500, 31 redirects once, 59 redirects past what an HTTP client follows)
+$checkUrl = fn (int $index) => "{$provider}/live/parity/base/{$index}.ts";
+$fixed(997010, $source->id, 'Token Check Online', ['url' => $checkUrl(1), 'stream_id' => 'tokcheck-1', 'title_custom' => 'Token Check Online Custom']);
+$fixed(997011, $source->id, 'Token Check Dead', ['url' => $checkUrl(1), 'url_custom' => $checkUrl(6)]);
+$fixed(997012, $source->id, 'Token Check Error', ['url' => $checkUrl(8)]);
+$fixed(997013, $source->id, 'Token Check Redirect', ['url' => $checkUrl(31)]);
+$fixed(997014, $source->id, 'Token Check Loop', ['url' => $checkUrl(59)]);
+$fixed(997015, $source->id, 'Token Check Clone', ['url' => $checkUrl(1), 'is_aio_failover_clone' => true]);
+$fixed(997016, $source->id, 'Token Check No Url', ['url' => null]);
+$failover(997012, 997013, 0);
+$failover(997012, 997014, 1);
 
 echo "http fixtures ready\n";

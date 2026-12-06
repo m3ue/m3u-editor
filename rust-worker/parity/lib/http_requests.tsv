@@ -352,6 +352,77 @@ tok-custom-group-update-sql	SQL select id, name::text, slug::text, order_column 
 tok-custom-group-update-empty	PATCH /custom-playlist/00000000-0000-4000-9000-000000000028/groups/6	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {}
 tok-custom-group-update-missing	PATCH /custom-playlist/00000000-0000-4000-9000-000000000028/groups/999999	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"name":"x"}
 tok-custom-group-update-null	PATCH /custom-playlist/00000000-0000-4000-9000-000000000028/groups/6	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"name":null}	@editor
+# Stream checks on the provider's stream answers (997010 plays, 997011's custom URL is a 404,
+# 997012 a 500, 997013 redirects once, 997014 loops, 997015 a clone, 997016 has no URL);
+# measured durations masked. A failed request's `error` (Guzzle's message in PHP) isn't compared.
+tok-health	/channel/997010/health	Authorization: Bearer parity-dvr-all
+tok-health-dead	/channel/997011/health	Authorization: Bearer parity-dvr-all
+tok-health-no-url	/channel/997016/health	Authorization: Bearer parity-dvr-all
+tok-health-clone	/channel/997015/health	Authorization: Bearer parity-dvr-all
+tok-health-other	/channel/997010/health	Authorization: Bearer parity-dvr-other
+tok-health-missing	/channel/999999999/health	Authorization: Bearer parity-dvr-all
+tok-health-word	/channel/abc/health	Authorization: Bearer parity-dvr-all	@editor
+tok-health-search	/channel/playlist/00000000-0000-4000-9000-000000000001/health/Check%20On	Authorization: Bearer parity-dvr-all
+tok-health-search-stream	/channel/playlist/00000000-0000-4000-9000-000000000001/health/tokcheck	Authorization: Bearer parity-dvr-all
+tok-health-search-like	/channel/playlist/00000000-0000-4000-9000-000000000001/health/Check_No%25Url	Authorization: Bearer parity-dvr-all
+tok-health-search-none	/channel/playlist/00000000-0000-4000-9000-000000000001/health/NoSuchChannelAnywhere	Authorization: Bearer parity-dvr-all
+tok-health-search-other	/channel/playlist/00000000-0000-4000-9000-000000000001/health/Check	Authorization: Bearer parity-dvr-other
+tok-health-search-missing	/channel/playlist/nope/health/Check	Authorization: Bearer parity-dvr-all
+tok-health-search-custom	/channel/playlist/00000000-0000-4000-9000-000000000028/health/Token	Authorization: Bearer parity-dvr-all	@editor
+tok-health-search-slash	/channel/playlist/00000000-0000-4000-9000-000000000001/health/a%2Fb	Authorization: Bearer parity-dvr-all	@editor
+tok-avail	/channel/997010/availability	Authorization: Bearer parity-dvr-all	@timing
+tok-avail-dead	/channel/997011/availability	Authorization: Bearer parity-dvr-all	@timing
+tok-avail-error	/channel/997012/availability	Authorization: Bearer parity-dvr-all	@timing
+tok-avail-redirect	/channel/997013/availability	Authorization: Bearer parity-dvr-all	@timing
+tok-avail-loop	/channel/997014/availability	Authorization: Bearer parity-dvr-all	@timing
+tok-avail-no-url	/channel/997016/availability	Authorization: Bearer parity-dvr-all	@editor
+tok-avail-clone	/channel/997015/availability	Authorization: Bearer parity-dvr-all
+tok-avail-other	/channel/997010/availability	Authorization: Bearer parity-dvr-other
+tok-avail-missing	/channel/999999999/availability	Authorization: Bearer parity-dvr-all
+tok-avail-batch	POST /channel/check-availability	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"channel_ids":[997014,997010,997011,997015,997013,997012]}	@timing
+tok-avail-batch-no-url	POST /channel/check-availability	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"channel_ids":[997010,997016]}	@editor
+tok-avail-batch-empty	POST /channel/check-availability	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"channel_ids":[]}	@editor
+tok-avail-batch-foreign	POST /channel/check-availability	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"channel_ids":[997004]}	@editor
+tok-avail-batch-get	/channel/check-availability	Authorization: Bearer parity-dvr-all	@editor
+tok-stability	POST /channel/997010/stability-test	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"duration":1,"checks":2,"pause_between":0}	@timing
+tok-stability-defaults	POST /channel/997010/stability-test	Authorization: Bearer parity-dvr-all	@timing
+tok-stability-dead	POST /channel/997011/stability-test	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"duration":1,"checks":1,"pause_between":0}	@timing
+tok-stability-frames	POST /channel/997012/stability-test	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"duration":1,"checks":3,"pause_between":0}	@timing
+tok-stability-invalid	POST /channel/997010/stability-test	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"duration":0}	@editor
+tok-stability-missing	POST /channel/999999999/stability-test	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"duration":0}
+tok-stability-other	POST /channel/997010/stability-test	Authorization: Bearer parity-dvr-other
+tok-stability-get	/channel/997010/stability-test	Authorization: Bearer parity-dvr-all	@editor
+# Failovers. Metadata PHP would change (padded or empty text, an object PHP lists) is
+# covered by the worker's unit tests: the editor would store it, so the databases would drift.
+tok-failovers-set	POST /channel/997006/failovers	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"failover_channel_ids":[997011,997010,997003],"metadata":{"source":"api/x","rank":[1,2.5,null,true],"é":{"a":1}}}
+tok-failovers-set-sql	SQL select channel_id, channel_failover_id, sort, metadata::text, created_at = updated_at as stamped from channel_failovers where channel_id in (997006, 997007, 997012) order by channel_id, sort
+tok-failovers-set-again	POST /channel/997006/failovers	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"failover_channel_ids":[997013,997015],"deactivate_failover_channels":true,"metadata":[]}
+tok-failovers-set-again-sql	SQL select id, enabled from channels where id between 997010 and 997016 order by id
+tok-failovers-self	POST /channel/997006/failovers	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"failover_channel_ids":[997010,997006]}
+tok-failovers-missing	POST /channel/999999999/failovers	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"failover_channel_ids":[997010]}
+tok-failovers-foreign-channel	POST /channel/997004/failovers	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"failover_channel_ids":[997010]}
+tok-failovers-dupe	POST /channel/997006/failovers	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"failover_channel_ids":[997010,997010]}	@editor
+tok-failovers-foreign	POST /channel/997006/failovers	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"failover_channel_ids":[997004]}	@editor
+tok-failovers-get	/channel/997006/failovers	Authorization: Bearer parity-dvr-all	@editor
+tok-failovers-clear	DELETE /channel/997012/failovers	Authorization: Bearer parity-dvr-all
+tok-failovers-clear-again	DELETE /channel/997012/failovers	Authorization: Bearer parity-dvr-all
+tok-failovers-clear-missing	DELETE /channel/999999999/failovers	Authorization: Bearer parity-dvr-all
+tok-failovers-bulk	POST /channel/bulk-set-failovers	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"mappings":[{"primary_channel_id":997007,"failover_channel_ids":[997010,997011]},{"primary_channel_id":997006,"failover_channel_ids":[997012],"metadata":{"k":"v"}}],"deactivate_failover_channels":true}
+tok-failovers-bulk-sql	SQL select channel_id, channel_failover_id, sort, metadata::text from channel_failovers where channel_id in (997006, 997007, 997012) order by channel_id, sort
+tok-failovers-bulk-enabled	SQL select id, enabled from channels where id between 997010 and 997016 order by id
+tok-failovers-bulk-self	POST /channel/bulk-set-failovers	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"mappings":[{"primary_channel_id":997007,"failover_channel_ids":[997011]},{"primary_channel_id":997006,"failover_channel_ids":[997006]}]}
+tok-failovers-bulk-shared	POST /channel/bulk-set-failovers	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"mappings":[{"primary_channel_id":997007,"failover_channel_ids":[997011]},{"primary_channel_id":997006,"failover_channel_ids":[997011]}]}	@editor
+tok-failovers-bulk-empty	POST /channel/bulk-set-failovers	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"mappings":[]}	@editor
+tok-failovers-bulk-get	/channel/bulk-set-failovers	Authorization: Bearer parity-dvr-all	@editor
+# Trigger failover: two streams of 997010 on the stand-in m3u-proxy, one it refuses to switch
+tok-trigger-stream	POST /m3u-proxy-api/streams	@provider	Content-Type: application/json	@body {"url":"http://trigger.test/a.ts","metadata":{"id":997010,"type":"channel"}}
+tok-trigger-stream-refused	POST /m3u-proxy-api/streams	@provider	Content-Type: application/json	@body {"url":"http://trigger.test/failover-refused.ts","metadata":{"id":997010,"type":"channel"}}
+tok-trigger	POST /channel/trigger-failover	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"channel_id":997010}
+tok-trigger-all	POST /channel/trigger-failover	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"channel_id":997010,"active_only":false}
+tok-trigger-none	POST /channel/trigger-failover	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"channel_id":997011}
+tok-trigger-missing	POST /channel/trigger-failover	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"channel_id":999999999}
+tok-trigger-invalid	POST /channel/trigger-failover	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"channel_id":"997010"}	@editor
+tok-trigger-get	/channel/trigger-failover	Authorization: Bearer parity-dvr-all	@editor
 tok-proxy-log	/m3u-proxy-api/_log	@provider	@distinct
 
 # Network guides (by uuid or id; not found, disabled and malformed ones are the editor's)

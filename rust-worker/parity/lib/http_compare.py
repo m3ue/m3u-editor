@@ -9,7 +9,8 @@ resized image) masked, one marked `@device` with its device pairing codes masked
 marked `@jwt-out` with the tokens it issued replaced by their claims without `iat` and `exp`
 (the real clock, to the microsecond), and one marked `@distinct` (a provider's call log)
 with each call kept once, in first-call order (lookups the editors cache for a few real
-seconds may or may not repeat). A
+seconds may or may not repeat), and one marked `@timing` with its measured durations
+(`*_ms` fields, the real clock) masked. A
 request marked `@editor` in the requests file is one the worker hands back to the editor
 (an X-Accel-Redirect to nginx's internal /@php location, which runs PHP for it): it passes
 when the worker's response does exactly that. Unmarked requests must never be handed back.
@@ -51,6 +52,10 @@ def jwt_claims(match: re.Match) -> bytes:
     return b'"<jwt ' + decode(match.group(1)) + b" " + json.dumps(claims).encode() + b" " + json.dumps(kinds).encode() + b'>"'
 
 
+# A duration a stream check measured (`round((microtime(true) - $start) * 1000)`), masked
+# for `@timing` requests
+TIMING = re.compile(rb'"([a-z_]+_ms)":[0-9.]+')
+
 # A uuid a request made (`Str::uuid()`), random on each server; the fixtures' start 00000000-
 UUID = re.compile(rb"\b(?!00000000-)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b")
 
@@ -83,6 +88,7 @@ def main() -> int:
     devices = set()
     tokens_out = set()
     distinct = set()
+    timing = set()
     for line in open(requests, encoding="utf-8"):
         fields = line.rstrip("\n").split("\t")
         if not line.startswith("#") and "@editor" in fields[2:]:
@@ -105,6 +111,8 @@ def main() -> int:
             tokens_out.add(f"{fields[0]}.txt")
         if not line.startswith("#") and "@distinct" in fields[2:]:
             distinct.add(f"{fields[0]}.txt")
+        if not line.startswith("#") and "@timing" in fields[2:]:
+            timing.add(f"{fields[0]}.txt")
     names = sorted(name for name in os.listdir(php) if name.endswith(".txt"))
     failed = 0
     editor = 0
@@ -133,6 +141,8 @@ def main() -> int:
             left, right = JWT.sub(jwt_claims, left), JWT.sub(jwt_claims, right)
         if name in distinct:
             left, right = distinct_calls(left), distinct_calls(right)
+        if name in timing:
+            left, right = TIMING.sub(rb'"\1":<ms>', left), TIMING.sub(rb'"\1":<ms>', right)
         if name in devices:
             left, right = DEVICE_CODE.sub(b'"device_code":"<code>"', left), DEVICE_CODE.sub(b'"device_code":"<code>"', right)
             left, right = USER_CODE.sub(b"<user-code>", left), USER_CODE.sub(b"<user-code>", right)

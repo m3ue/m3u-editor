@@ -5,6 +5,8 @@ PHP's Channel::probeStreamStats() and the Rust worker both run
 `ffprobe -v quiet -print_format json -show_streams -show_format <url>`. This answers from the
 URL's last number (a stream, movie or episode id), so both sides see the same media: failures,
 empty output, common and HDR video, audio only, streams without a codec, format-only output.
+The stability test's frame count (`-count_frames`) answers from the id too: a failure, nothing,
+or a count after a line that isn't one.
 """
 import json
 import re
@@ -37,6 +39,13 @@ def audio(codec, channels, layout, rate="48000", language="eng", **extra):
 
 
 fmt = {"format_name": "mpegts", "bit_rate": str(1_000_000 + key * 1_000)}
+
+if "-count_frames" in sys.argv:
+    if kind == 0:
+        sys.exit(1)
+    if kind != 1:
+        print(f"N/A\n{key * 25 + kind}")
+    sys.exit(0)
 
 if kind == 0:
     sys.stderr.write(f"{url}: Server returned 404 Not Found\n")

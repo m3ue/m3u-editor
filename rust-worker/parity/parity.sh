@@ -759,7 +759,8 @@ suite_cached_content() {
 # The http suite's servers: the editor under PHP's built-in server, and the worker's `serve`
 # (each takes the database, the port, then any NAME=value settings to start it with)
 start_http_php() {
-    (cd "$EDITOR/public" && exec env DB_DATABASE="$1" "${@:3}" "$PHP" -S "127.0.0.1:$2" "$LIB/http_router.php" > "$OUT/http-php.log" 2>&1) &
+    # The parity ffprobe first, as the worker's PATH has it
+    (cd "$EDITOR/public" && exec env PATH="$HERE/bin:$PATH" DB_DATABASE="$1" "${@:3}" "$PHP" -S "127.0.0.1:$2" "$LIB/http_router.php" > "$OUT/http-php.log" 2>&1) &
     HTTP_PIDS="${HTTP_PIDS:-} $!"
 }
 start_http_rust() {
