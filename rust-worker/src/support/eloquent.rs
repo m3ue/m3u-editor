@@ -2,12 +2,11 @@
 //! it: every column in table order, the model's casts and accessors applied, and dates as
 //! UTC ISO 8601 strings with microseconds.
 
-use laravel::db::sqlx::Row;
+use laravel::db::{self, col};
 use laravel::time::civil::DateTime;
 use laravel::time::tz::TimeZone;
 use serde_json::{Map, Value, json};
 
-use crate::playlist::output::channels::Sql;
 use crate::support::{json as php, numbers};
 
 /// A model attribute cast.
@@ -42,20 +41,15 @@ pub struct Shape {
 pub async fn find(shape: &Shape, id: i64, timezone: &TimeZone) -> laravel::Result<Option<Map<String, Value>>> {
     // `row_to_json()` reads every column in table order with its type, which the query
     // builder can't select generically
-    let mut sql = Sql::default();
-    sql.push(&format!(
-        "select row_to_json(t)::text as row from \"{}\" t where t.\"id\" = ",
-        shape.table
-    ))
-    .int(id);
-    if shape.excludes_clones {
-        sql.push(" and t.\"is_aio_failover_clone\" = ").bool(false);
-    }
-    let rows = sql.fetch_all().await?;
-    let Some(row) = rows.first() else {
+    let found = db::table(format!("{} as t", shape.table).as_str())
+        .select([db::raw!("row_to_json(t)::text").alias("row")])
+        .filter(col("t.id").eq(id))
+        .when(shape.excludes_clones, |query| query.filter(col("t.is_aio_failover_clone").eq(false)))
+        .first::<(String,)>()
+        .await?;
+    let Some((text,)) = found else {
         return Ok(None);
     };
-    let text: String = row.try_get("row")?;
     let Ok(Value::Object(columns)) = serde_json::from_str::<Value>(&text) else {
         return Ok(None);
     };
