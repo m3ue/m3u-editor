@@ -2440,6 +2440,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "laravel-sanctum"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a2344d98b57d8dd8f3b9a7ef03b11ae2ebdeb1fd77501ab004ab40104a707bb1"
+dependencies = [
+ "crc32fast",
+ "hex",
+ "laravel-rust",
+ "serde",
+ "serde_json",
+ "sha2",
+ "subtle",
+ "thiserror",
+]
+
+[[package]]
 name = "laravel-vite-rust"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2542,6 +2558,7 @@ dependencies = [
  "image",
  "laravel-horizon",
  "laravel-rust",
+ "laravel-sanctum",
  "md-5",
  "mimalloc",
  "pcre2",

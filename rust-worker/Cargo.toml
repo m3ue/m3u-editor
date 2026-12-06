@@ -17,6 +17,8 @@ image = { version = "0.25.10", default-features = false, features = ["jpeg", "pn
 # Pinned exactly while Laravel for Rust is pre-1.0 (releases may break APIs); upgrade deliberately.
 # Community port of laravel/horizon (pinned exactly; the official crate replaces it when it ships).
 laravel-horizon = "=0.2.0"
+# Community port of laravel/sanctum (pinned exactly; token model only, the guard is not registered).
+laravel-sanctum = { version = "=0.2.0", default-features = false, features = ["postgres"] }
 laravel-rust = { version = "=0.2.0", default-features = false, features = ["database-postgres", "redis", "reverb"] }
 md-5 = "0.11.0"
 mimalloc = "0.1"

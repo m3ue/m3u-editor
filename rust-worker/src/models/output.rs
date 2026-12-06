@@ -145,7 +145,7 @@ pub struct OutputPlaylistAlias {
 }
 
 /// A playlist's owner.
-#[model(table = "users")]
+#[model(table = "users", morph = "App\\Models\\User")]
 pub struct OutputUser {
     pub id: i64,
     pub name: String,
