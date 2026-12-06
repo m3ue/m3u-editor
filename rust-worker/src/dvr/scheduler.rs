@@ -5,14 +5,14 @@
 //!
 //! The Xtream API makes series and manual rules only; once rules stay with the editor.
 
-use laravel::db::sqlx::Row as _;
-use laravel::db::sqlx::postgres::PgRow;
+use laravel::db::{self, Builder, Condition, Values, col};
 use laravel::time::Timestamp;
+use laravel::time::civil::DateTime;
 use laravel::time::tz::TimeZone;
 use serde_json::{Value, json};
 
-use crate::models::{DvrRecordingRule, DvrSetting};
-use crate::playlist::output::channels::{self, Sql};
+use crate::models::{DvrRecording, DvrRecordingRule, DvrSetting, EpgChannel, EpgProgramme};
+use crate::playlist::output::channels;
 use crate::playlist::output::{self, Kind, Playlist};
 use crate::support::settings::GeneralSettings;
 use crate::support::{app_time, callbacks, hash, json as php};
@@ -24,10 +24,25 @@ const INITIAL_LOOKAHEAD_DAYS: i64 = 14;
 const MAX_ATTEMPTS_PER_AIRING: i64 = 3;
 
 /// The statuses that hold an airing (`Scheduled`, `Recording`, `PostProcessing`).
-const ACTIVE: &str = "('scheduled', 'recording', 'post_processing')";
+const ACTIVE: [&str; 3] = ["scheduled", "recording", "post_processing"];
+
+/// The statuses that count against a concurrency limit (`Recording`, `PostProcessing`).
+const RUNNING: [&str; 2] = ["recording", "post_processing"];
 
 /// The statuses that mean an episode is had (active, completed or purged).
-const HAD: &str = "('scheduled', 'recording', 'post_processing', 'completed', 'purged')";
+const HAD: [&str; 5] = ["scheduled", "recording", "post_processing", "completed", "purged"];
+
+/// The channel columns `resolveStreamUrl()` reads.
+const CHANNEL_COLUMNS: [&str; 8] = [
+    "channels.id",
+    "channels.url",
+    "channels.url_custom",
+    "channels.is_vod",
+    "channels.user_id",
+    "channels.playlist_id",
+    "channels.custom_playlist_id",
+    "channels.container_extension",
+];
 
 /// One scheduling run's clock and timezones.
 pub struct Scheduler<'a> {
@@ -42,7 +57,7 @@ pub struct Scheduler<'a> {
 struct Programme {
     id: i64,
     epg_id: i64,
-    channel: Option<String>,
+    channel: String,
     title: String,
     subtitle: Option<String>,
     description: Option<String>,
@@ -57,7 +72,19 @@ struct Programme {
     episode: Option<i16>,
 }
 
-/// What `matchSeriesRuleDryRun()` reports: the programmes a rule would schedule and those
+/// The channel a recording streams from (`CHANNEL_COLUMNS`).
+#[derive(db::FromRow)]
+struct RecordedChannel {
+    id: i64,
+    url: Option<String>,
+    url_custom: Option<String>,
+    is_vod: Option<bool>,
+    user_id: Option<i64>,
+    playlist_id: Option<i64>,
+    custom_playlist_id: Option<i64>,
+    container_extension: Option<String>,
+}
+
 /// it would skip, by id.
 #[derive(Debug, Default)]
 pub struct DryRun {
@@ -97,19 +124,18 @@ pub fn series_key(setting_id: i64, title: &str) -> Option<String> {
     (!normalized.is_empty()).then(|| format!("setting:{setting_id}|title:{normalized}"))
 }
 
+
 impl Scheduler<'_> {
-    /// A `timestamp with time zone` binding as `UtcDateTime::forQuery()` writes it.
-    fn utc(at: Timestamp) -> String {
-        at.to_zoned_datetime(TimeZone::UTC)
-            .strftime("%Y-%m-%d %H:%M:%S+00:00")
-            .to_string()
+    /// A `timestamp with time zone` binding to the second, as `UtcDateTime::forQuery()`
+    /// writes it.
+    fn utc(at: Timestamp) -> Timestamp {
+        app_time::to_second(at)
     }
 
-    /// A Carbon binding in the app timezone (`Y-m-d H:i:s`, its wall clock).
-    fn wall(&self, at: Timestamp) -> String {
-        at.to_zoned_datetime(self.timezone.clone())
-            .strftime("%Y-%m-%d %H:%M:%S")
-            .to_string()
+    /// A Carbon binding for a plain `timestamp` column: its wall clock in the app timezone,
+    /// to the second.
+    fn wall(&self, at: Timestamp) -> DateTime {
+        app_time::to_second(at).to_zoned_datetime(self.timezone.clone()).datetime()
     }
 
     /// `scheduleRuleImmediately()`: failures are logged, never raised.
@@ -190,59 +216,60 @@ impl Scheduler<'_> {
         }
 
         let lookahead = Timestamp::from_second(self.now.as_second() + lookahead_minutes * 60).unwrap_or(self.now);
-        let mut sql = Sql::default();
-        sql.push("select * from \"epg_programmes\" where exists (select 1 from \"epg_channels\" where \"epg_channels\".\"epg_id\" = \"epg_programmes\".\"epg_id\" and \"epg_channels\".\"channel_id\" = \"epg_programmes\".\"epg_channel_id\" and \"epg_channels\".\"id\" in (");
-        scope.push(&mut sql).await?;
-        sql.push(")) and \"epg_id\" in (select \"id\" from \"epgs\" where \"user_id\" = ")
-            .int(setting.user_id)
-            .push(") and \"end_time\" > ")
-            .text(self.wall(self.now))
-            .push("::timestamp and \"start_time\" <= ")
-            .text(self.wall(lookahead))
-            .push("::timestamp");
-        match rule.match_mode.as_str() {
+        let scoped_channel = db::table("epg_channels").filter(
+            col("epg_channels.epg_id").eq(col("epg_programmes.epg_id"))
+                & col("epg_channels.channel_id").eq(col("epg_programmes.epg_channel_id"))
+                & scope.condition("epg_channels.id").await?,
+        );
+        let user_epgs = db::table("epgs")
+            .select(["id"])
+            .filter(col("user_id").eq(setting.user_id));
+        let title_match = match rule.match_mode.as_str() {
             "tmdb" => {
                 let Some(tmdb_id) = rule.tmdb_id.clone().filter(|id| !crate::support::strings::falsy(id)) else {
                     return Ok(());
                 };
-                sql.push(" and \"tmdb_id\" = ").text(tmdb_id);
+                col("tmdb_id").eq(tmdb_id)
             }
             mode => {
+                // `lower(title)` on both sides, as the editor's `whereRaw()` matches it
+                let lowered = || db::expr(db::raw!("lower(title)"));
                 // `addcslashes($title, '\\%_')`: the title matched literally
                 let escaped = title.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
                 match mode {
                     "exact" => {
-                        sql.push(" and lower(title) = lower(").text(title.clone()).push(")");
+                        let title = title.clone();
+                        lowered().eq(db::raw!("lower({title})"))
                     }
                     "starts_with" => {
-                        sql.push(" and lower(title) LIKE lower(")
-                            .text(format!("{escaped}%"))
-                            .push(") ESCAPE '\\'");
+                        let pattern = format!("{escaped}%");
+                        lowered().like_case_sensitive(db::raw!("lower({pattern})"))
                     }
                     _ => {
-                        sql.push(" and lower(title) LIKE lower(")
-                            .text(format!("%{escaped}%"))
-                            .push(") ESCAPE '\\'");
+                        let pattern = format!("%{escaped}%");
+                        lowered().like_case_sensitive(db::raw!("lower({pattern})"))
                     }
                 }
             }
-        }
-        if rule.series_mode == "new_flag" {
-            sql.push(" and \"is_new\" = ").bool(true);
-        }
-        sql.push(" order by \"start_time\" asc");
-        let programmes = sql
-            .fetch_all()
+        };
+        let programmes = EpgProgramme::query()
+            .filter(db::exists(scoped_channel))
+            .filter(col("epg_id").is_in(user_epgs))
+            .filter(col("end_time").gt(self.wall(self.now)) & col("start_time").le(self.wall(lookahead)))
+            .filter(title_match)
+            .when(rule.series_mode == "new_flag", |query| query.filter(col("is_new").eq(true)))
+            .order_by(col("start_time").asc())
+            .get()
             .await?
-            .iter()
-            .map(|row| self.programme(row))
-            .collect::<laravel::Result<Vec<_>>>()?;
+            .into_iter()
+            .filter_map(|row| self.programme(row))
+            .collect::<Vec<_>>();
 
         let window_days = rule
             .sports_dedup_days
             .map(|days| i64::from(days).max(0))
             .unwrap_or_else(|| setting.sports_dedup_days.map_or(2, |days| i64::from(days).max(0)));
-        for programme in programmes.iter().flatten() {
+        for programme in &programmes {
             let has_season_episode = programme.season.is_some() && programme.episode.is_some();
             let key = if rule.series_mode == "all" {
                 None
@@ -295,39 +322,34 @@ impl Scheduler<'_> {
         Ok(())
     }
 
-    /// A programme row (none when a time is missing, which PHP's Carbon comparisons need).
-    fn programme(&self, row: &PgRow) -> laravel::Result<Option<Programme>> {
-        let local = |column: &str| -> laravel::Result<Option<Timestamp>> {
-            Ok(channels::wall_clock(row, column)?.map(|at| app_time::from_wall_clock(at, &self.timezone)))
-        };
-        let (Some(start), Some(end)) = (local("start_time")?, local("end_time")?) else {
-            return Ok(None);
-        };
-        Ok(Some(Programme {
-            id: row.try_get("id")?,
-            epg_id: row.try_get("epg_id")?,
-            channel: row.try_get("epg_channel_id")?,
-            title: row.try_get::<Option<String>, _>("title")?.unwrap_or_default(),
-            subtitle: row.try_get("subtitle")?,
-            description: row.try_get("description")?,
-            category: row.try_get("category")?,
-            episode_num: row.try_get("episode_num")?,
-            icon: row.try_get("icon")?,
-            rating: row.try_get("rating")?,
-            is_new: row.try_get::<Option<bool>, _>("is_new")?.unwrap_or(false),
-            start,
-            end,
-            season: row.try_get("season")?,
-            episode: row.try_get("episode")?,
-        }))
+    /// A guide row in the app timezone (none without an end, which PHP's Carbon comparisons
+    /// need).
+    fn programme(&self, row: EpgProgramme) -> Option<Programme> {
+        let local = |at: Timestamp| app_time::from_wall_clock(at, &self.timezone);
+        Some(Programme {
+            id: row.id,
+            epg_id: row.epg_id,
+            channel: row.epg_channel_id,
+            title: row.title,
+            subtitle: row.subtitle,
+            description: row.description,
+            category: row.category,
+            episode_num: row.episode_num,
+            icon: row.icon,
+            rating: row.rating,
+            is_new: row.is_new,
+            start: local(row.start_time),
+            end: local(row.end_time?),
+            season: row.season,
+            episode: row.episode,
+        })
     }
 
     /// `resolveSeriesEpgScope()`: the EPG channels a series rule matches on.
     async fn series_scope(&self, rule: &DvrRecordingRule, owner: Option<&Playlist>) -> laravel::Result<Option<Scope>> {
         if let Some(epg_channel_id) = rule.epg_channel_id {
-            let mut sql = Sql::default();
-            sql.push("select 1 from epg_channels where id = ").int(epg_channel_id);
-            return Ok((!sql.fetch_all().await?.is_empty()).then_some(Scope::Ids(vec![epg_channel_id])));
+            let found = EpgChannel::query().filter(col("id").eq(epg_channel_id)).exists().await?;
+            return Ok(found.then_some(Scope::Ids(vec![epg_channel_id])));
         }
         let pinned = rule.channel_id.or(rule.source_channel_id);
         let Some(owner) = owner.cloned() else {
@@ -335,20 +357,17 @@ impl Scheduler<'_> {
         };
         match pinned {
             Some(channel_id) => {
-                let mut sql = Sql::default();
-                sql.push("select \"title\", \"name\" from \"channels\" where \"channels\".\"id\" = ")
-                    .int(channel_id)
-                    .push(" and \"channels\".\"is_aio_failover_clone\" = ")
-                    .bool(false)
-                    .push(" limit 1");
-                let rows = sql.fetch_all().await?;
-                let Some(row) = rows.first() else {
+                let names = db::table("channels")
+                    .select(["title", "name"])
+                    .filter(col("channels.id").eq(channel_id) & col("channels.is_aio_failover_clone").eq(false))
+                    .first::<(Option<String>, Option<String>)>()
+                    .await?;
+                let Some((title, name)) = names else {
                     return Ok(None);
                 };
-                let title: Option<String> = row.try_get("title")?;
                 let label = title
                     .filter(|title| !crate::support::strings::falsy(title))
-                    .or(row.try_get("name")?)
+                    .or(name)
                     .unwrap_or_default();
                 Ok(Some(Scope::Owner {
                     owner: Box::new(owner),
@@ -364,17 +383,15 @@ impl Scheduler<'_> {
 
     /// `alreadyHaveEpisode()` with a season and episode.
     async fn already_have_episode(&self, key: &str, programme: &Programme) -> laravel::Result<bool> {
-        let mut sql = Sql::default();
-        sql.push("select 1 from dvr_recordings where series_key = ")
-            .text(key.to_owned())
-            .push(" and season = ")
-            .int(i64::from(programme.season.unwrap_or_default()))
-            .push(" and episode = ")
-            .int(i64::from(programme.episode.unwrap_or_default()))
-            .push(" and status in ")
-            .push(HAD)
-            .push(" limit 1");
-        Ok(!sql.fetch_all().await?.is_empty())
+        DvrRecording::query()
+            .filter(
+                col("series_key").eq(key)
+                    & col("season").eq(programme.season.unwrap_or_default())
+                    & col("episode").eq(programme.episode.unwrap_or_default())
+                    & col("status").is_in(HAD),
+            )
+            .exists()
+            .await
     }
 
     /// `alreadyHaveEpisodeOnDate()`: had within the window (calendar days back in the app
@@ -384,31 +401,23 @@ impl Scheduler<'_> {
             .to_zoned_datetime(self.timezone.clone())
             .checked_sub(laravel::time::Span::new().days(window_days))
             .map_or(date, |from| from.timestamp());
-        let mut sql = Sql::default();
-        sql.push("select 1 from dvr_recordings where series_key = ")
-            .text(key.to_owned())
-            .push(" and scheduled_start between ")
-            .text(Self::utc(from))
-            .push("::timestamptz and ")
-            .text(Self::utc(date))
-            .push("::timestamptz and status in ")
-            .push(HAD)
-            .push(" limit 1");
-        Ok(!sql.fetch_all().await?.is_empty())
+        DvrRecording::query()
+            .filter(
+                col("series_key").eq(key)
+                    & col("scheduled_start").between(Self::utc(from), Self::utc(date))
+                    & col("status").is_in(HAD),
+            )
+            .exists()
+            .await
     }
 
     /// `isAtCapacity()`.
     async fn at_capacity(setting: &DvrSetting) -> laravel::Result<bool> {
-        let mut sql = Sql::default();
-        sql.push("select count(*) as count from dvr_recordings where dvr_setting_id = ")
-            .int(setting.id)
-            .push(" and status in ('recording', 'post_processing')");
-        let active: i64 = sql
-            .fetch_all()
-            .await?
-            .first()
-            .map_or(Ok(0), |row| row.try_get("count"))?;
-        Ok(active >= i64::from(setting.max_concurrent_recordings))
+        let active = DvrRecording::query()
+            .filter(col("dvr_setting_id").eq(setting.id) & col("status").is_in(RUNNING))
+            .count()
+            .await?;
+        Ok(active >= u64::try_from(setting.max_concurrent_recordings).unwrap_or(0))
     }
 
     /// `$rule->playlistAuth?->hasReachedConcurrentLimit()`.
@@ -416,23 +425,25 @@ impl Scheduler<'_> {
         let Some(auth_id) = rule.playlist_auth_id else {
             return Ok(false);
         };
-        let mut sql = Sql::default();
-        sql.push("select dvr_max_concurrent_recordings, (select count(*) from dvr_recordings where playlist_auth_id = playlist_auths.id and status in ('recording', 'post_processing')) as active from playlist_auths where id = ")
-            .int(auth_id);
-        let rows = sql.fetch_all().await?;
-        let Some(row) = rows.first() else {
+        let limit = db::table("playlist_auths")
+            .filter(col("id").eq(auth_id))
+            .value::<i16>("dvr_max_concurrent_recordings")
+            .await?;
+        let Some(limit) = limit else {
             return Ok(false);
         };
-        let limit: Option<i16> = row.try_get("dvr_max_concurrent_recordings")?;
-        let active: i64 = row.try_get("active")?;
-        Ok(limit.is_some_and(|limit| active >= i64::from(limit)))
+        let active = DvrRecording::query()
+            .filter(col("playlist_auth_id").eq(auth_id) & col("status").is_in(RUNNING))
+            .count()
+            .await?;
+        Ok(i64::try_from(active).unwrap_or(i64::MAX) >= i64::from(limit))
     }
 
     /// `buildProgrammeUid()`.
     fn programme_uid(programme: &Programme) -> String {
         hash::md5(&format!(
             "{}|{}|{}|{}",
-            programme.channel.clone().unwrap_or_default(),
+            programme.channel,
             programme.title,
             programme.season.map(|season| season.to_string()).unwrap_or_default(),
             programme.episode.map(|episode| episode.to_string()).unwrap_or_default(),
@@ -443,33 +454,23 @@ impl Scheduler<'_> {
     /// the programme start on the same guide channel; then the series key (or the rule for
     /// keyless rows), else the DVR setting.
     fn same_airing(
-        &self,
-        sql: &mut Sql,
         programme: &Programme,
         uid: &str,
         key: Option<&str>,
         rule: &DvrRecordingRule,
         setting: &DvrSetting,
-    ) {
-        sql.push("(programme_uid = ")
-            .text(uid.to_owned())
-            .push(" or (programme_uid is null and programme_start = ")
-            .text(Self::utc(programme.start))
-            .push("::timestamptz and (epg_programme_data->>'epg_channel_id') = ")
-            .text(programme.channel.clone().unwrap_or_default())
-            .push("))");
-        match key {
+    ) -> Condition {
+        let airing = col("programme_uid").eq(uid)
+            | (col("programme_uid").is_null()
+                & col("programme_start").eq(Self::utc(programme.start))
+                & col("epg_programme_data->epg_channel_id").eq(programme.channel.as_str()));
+        let owner = match key {
             Some(key) => {
-                sql.push(" and (series_key = ")
-                    .text(key.to_owned())
-                    .push(" or (series_key is null and dvr_recording_rule_id = ")
-                    .int(rule.id)
-                    .push("))");
+                col("series_key").eq(key) | (col("series_key").is_null() & col("dvr_recording_rule_id").eq(rule.id))
             }
-            None => {
-                sql.push(" and dvr_setting_id = ").int(setting.id);
-            }
-        }
+            None => col("dvr_setting_id").eq(setting.id),
+        };
+        airing & owner
     }
 
     /// `createScheduledRecordingFromProgramme()`.
@@ -486,49 +487,36 @@ impl Scheduler<'_> {
         let key = series_key(setting.id, &programme.title);
         let normalized = crate::xtream::normalize_series_title(&programme.title);
         let uid = Self::programme_uid(programme);
+        let same_airing = || {
+            DvrRecording::query().filter(Self::same_airing(programme, &uid, key.as_deref(), rule, setting))
+        };
+        let failed = || {
+            same_airing().filter(
+                col("status").eq("failed")
+                    & col("user_cancelled").eq(false)
+                    & col("scheduled_end").gt(Self::utc(self.now)),
+            )
+        };
 
         // A failed recording of this airing with attempts left is retried in place
-        let mut retriable = Sql::default();
-        retriable.push("select id from dvr_recordings where ");
-        self.same_airing(&mut retriable, programme, &uid, key.as_deref(), rule, setting);
-        retriable
-            .push(" and status = 'failed' and user_cancelled = false and scheduled_end > ")
-            .text(Self::utc(self.now))
-            .push("::timestamptz and attempt_count < ")
-            .int(MAX_ATTEMPTS_PER_AIRING)
-            .push(" limit 1");
-        if let Some(row) = retriable.fetch_all().await?.first() {
-            let id: i64 = row.try_get("id")?;
+        let retriable = failed()
+            .filter(col("attempt_count").lt(MAX_ATTEMPTS_PER_AIRING))
+            .value(DvrRecording::id)
+            .await?;
+        if let Some(id) = retriable {
             self.update_status(id, "scheduled", true).await?;
             if programme.start <= self.now {
                 start_recording(id).await?;
             }
             return Ok(());
         }
-        let mut exhausted = Sql::default();
-        exhausted.push("select 1 from dvr_recordings where ");
-        self.same_airing(&mut exhausted, programme, &uid, key.as_deref(), rule, setting);
-        exhausted
-            .push(" and status = 'failed' and user_cancelled = false and scheduled_end > ")
-            .text(Self::utc(self.now))
-            .push("::timestamptz and attempt_count >= ")
-            .int(MAX_ATTEMPTS_PER_AIRING)
-            .push(" limit 1");
-        if !exhausted.fetch_all().await?.is_empty() {
-            return Ok(());
-        }
-        let mut active = Sql::default();
-        active.push("select 1 from dvr_recordings where ");
-        self.same_airing(&mut active, programme, &uid, key.as_deref(), rule, setting);
-        active.push(" and status in ").push(ACTIVE).push(" limit 1");
-        if !active.fetch_all().await?.is_empty() {
-            return Ok(());
-        }
-        let mut cancelled = Sql::default();
-        cancelled.push("select 1 from dvr_recordings where ");
-        self.same_airing(&mut cancelled, programme, &uid, key.as_deref(), rule, setting);
-        cancelled.push(" and user_cancelled = true limit 1");
-        if !cancelled.fetch_all().await?.is_empty() {
+        if failed()
+            .filter(col("attempt_count").ge(MAX_ATTEMPTS_PER_AIRING))
+            .exists()
+            .await?
+            || same_airing().filter(col("status").is_in(ACTIVE)).exists().await?
+            || same_airing().filter(col("user_cancelled").eq(true)).exists().await?
+        {
             return Ok(());
         }
 
@@ -561,20 +549,21 @@ impl Scheduler<'_> {
             title: programme.title.clone(),
             series_key: key,
             normalized_title: (!crate::support::strings::falsy(&normalized)).then_some(normalized),
-            subtitle: programme.subtitle.clone(),
-            description: programme.description.clone(),
-            season: programme.season,
-            episode: programme.episode,
             scheduled_start,
             scheduled_end,
             programme_start: programme.start,
             programme_end: programme.end,
             stream_url,
-            programme_uid: Some(uid),
-            attempt_count: true,
-            epg_programme_data: Some(programme_data),
+            from_programme: Some(FromProgramme {
+                subtitle: programme.subtitle.clone(),
+                description: programme.description.clone(),
+                season: programme.season,
+                episode: programme.episode,
+                programme_uid: uid,
+                epg_programme_data: programme_data,
+            }),
         };
-        let id = self.create_recording(&recording).await?;
+        let id = self.create_recording(recording).await?;
         if scheduled_start <= self.now {
             start_recording(id).await?;
         }
@@ -603,34 +592,27 @@ impl Scheduler<'_> {
         {
             Some(title) => title,
             None => match rule.channel_id {
-                Some(channel_id) => {
-                    let mut sql = Sql::default();
-                    sql.push("select title_custom, title from channels where id = ")
-                        .int(channel_id)
-                        .push(" and is_aio_failover_clone = false limit 1");
-                    match sql.fetch_all().await?.first() {
-                        Some(row) => row
-                            .try_get::<Option<String>, _>("title_custom")?
-                            .or(row.try_get("title")?)
-                            .unwrap_or_else(|| "Manual Recording".into()),
-                        None => "Manual Recording".into(),
-                    }
-                }
+                Some(channel_id) => db::table("channels")
+                    .select(["title_custom", "title"])
+                    .filter(col("id").eq(channel_id) & col("is_aio_failover_clone").eq(false))
+                    .first::<(Option<String>, Option<String>)>()
+                    .await?
+                    .and_then(|(custom, title)| custom.or(title))
+                    .unwrap_or_else(|| "Manual Recording".into()),
                 None => "Manual Recording".into(),
             },
         };
         let key = series_key(setting.id, &title).unwrap_or_else(|| format!("setting:{}|rule:{}", setting.id, rule.id));
         let normalized = crate::xtream::normalize_series_title(&title);
-        let mut exists = Sql::default();
-        exists
-            .push("select 1 from dvr_recordings where series_key = ")
-            .text(key.clone())
-            .push(" and programme_start = ")
-            .text(Self::utc(manual_start))
-            .push("::timestamptz and status in ")
-            .push(ACTIVE)
-            .push(" limit 1");
-        if !exists.fetch_all().await?.is_empty() {
+        let scheduled = DvrRecording::query()
+            .filter(
+                col("series_key").eq(key.as_str())
+                    & col("programme_start").eq(Self::utc(manual_start))
+                    & col("status").is_in(ACTIVE),
+            )
+            .exists()
+            .await?;
+        if scheduled {
             return Ok(());
         }
         let start_early = rule
@@ -653,20 +635,14 @@ impl Scheduler<'_> {
             title,
             series_key: Some(key),
             normalized_title: (!crate::support::strings::falsy(&normalized)).then_some(normalized),
-            subtitle: None,
-            description: None,
-            season: None,
-            episode: None,
             scheduled_start,
             scheduled_end,
             programme_start: manual_start,
             programme_end: manual_end,
             stream_url,
-            programme_uid: None,
-            attempt_count: false,
-            epg_programme_data: None,
+            from_programme: None,
         };
-        let id = self.create_recording(&recording).await?;
+        let id = self.create_recording(recording).await?;
         if scheduled_start <= self.now {
             start_recording(id).await?;
         }
@@ -683,26 +659,17 @@ impl Scheduler<'_> {
         owner: Option<&Playlist>,
         programme: Option<&Programme>,
     ) -> laravel::Result<(Option<String>, Option<i64>)> {
-        let columns = "\"channels\".\"id\", \"channels\".\"url\", \"channels\".\"url_custom\", \"channels\".\"is_vod\", \"channels\".\"user_id\", \"channels\".\"playlist_id\", \"channels\".\"custom_playlist_id\", \"channels\".\"container_extension\"";
         let channel = if let Some(id) = rule.channel_id.or(rule.source_channel_id) {
-            let mut sql = Sql::default();
-            sql.push("select ")
-                .push(columns)
-                .push(" from channels where id = ")
-                .int(id)
-                .push(" and is_aio_failover_clone = false limit 1");
-            sql.fetch_all().await?.into_iter().next()
+            db::table("channels")
+                .select(CHANNEL_COLUMNS)
+                .filter(col("id").eq(id) & col("is_aio_failover_clone").eq(false))
+                .first::<RecordedChannel>()
+                .await?
         } else if let (Some(programme), Some(owner)) = (programme, owner) {
-            match programme
-                .channel
-                .clone()
-                .filter(|channel| !crate::support::strings::falsy(channel))
-            {
-                Some(guide_channel) => {
-                    self.channel_for_programme(owner, programme.epg_id, &guide_channel, columns)
-                        .await?
-                }
-                None => None,
+            if crate::support::strings::falsy(&programme.channel) {
+                None
+            } else {
+                Self::channel_for_programme(owner, programme.epg_id, &programme.channel).await?
             }
         } else {
             None
@@ -710,69 +677,57 @@ impl Scheduler<'_> {
         let Some(channel) = channel else {
             return Ok((None, None));
         };
-        let id: i64 = channel.try_get("id")?;
-        let url: Option<String> = channel.try_get("url")?;
         let proxied = match setting.playlist_id {
-            Some(playlist_id) if setting.use_proxy => {
-                let mut sql = Sql::default();
-                sql.push("select proxy_options::text as proxy_options from playlists where id = ")
-                    .int(playlist_id);
-                sql.fetch_all()
-                    .await?
-                    .first()
-                    .and_then(|row| row.try_get::<Option<String>, _>("proxy_options").ok().flatten())
-                    .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-                    .is_some_and(|options| php::truthy(&options["enabled"]))
-            }
+            Some(playlist_id) if setting.use_proxy => db::table("playlists")
+                .filter(col("id").eq(playlist_id))
+                .value::<Value>("proxy_options")
+                .await?
+                .is_some_and(|options| php::truthy(&options["enabled"])),
             _ => false,
         };
         if proxied {
-            let mut row = serde_json::Map::new();
-            row.insert("id".into(), json!(id));
-            for column in ["url", "url_custom", "container_extension"] {
-                row.insert(column.into(), json!(channel.try_get::<Option<String>, _>(column)?));
-            }
-            for column in ["user_id", "playlist_id", "custom_playlist_id"] {
-                row.insert(column.into(), json!(channel.try_get::<Option<i64>, _>(column)?));
-            }
-            row.insert("is_vod".into(), json!(channel.try_get::<Option<bool>, _>("is_vod")?));
+            let row = json!({
+                "id": channel.id,
+                "url": channel.url,
+                "url_custom": channel.url_custom,
+                "container_extension": channel.container_extension,
+                "user_id": channel.user_id,
+                "playlist_id": channel.playlist_id,
+                "custom_playlist_id": channel.custom_playlist_id,
+                "is_vod": channel.is_vod,
+            });
+            let Value::Object(row) = row else {
+                unreachable!("json! builds an object")
+            };
             let wall = app_time::to_second(app_time::wall_clock(self.now, &self.timezone));
             let proxy_url = crate::xtream::channel_proxy_url(self.settings, &self.timezone, wall, &row).await?;
-            return Ok((proxy_url.filter(|url| !url.is_empty()).or(url), Some(id)));
+            return Ok((proxy_url.filter(|url| !url.is_empty()).or(channel.url), Some(channel.id)));
         }
-        Ok((url, Some(id)))
+        Ok((channel.url, Some(channel.id)))
     }
 
     /// `EpgProgrammeChannelResolver::channelForProgramme()`: the owner's channel mapped to the
     /// programme's guide channel (enabled first), else one whose stream id is that channel.
     async fn channel_for_programme(
-        &self,
         owner: &Playlist,
         epg_id: i64,
         guide_channel: &str,
-        columns: &str,
-    ) -> laravel::Result<Option<PgRow>> {
-        let ids = channels::relation_select;
-        for mapped in [true, false] {
-            let mut sql = Sql::default();
-            sql.push("select ")
-                .push(columns)
-                .push(" from \"channels\" where \"id\" in (");
-            ids(owner, "\"channels\".\"id\"", "", &mut sql, &|_: &mut Sql| {}).await?;
-            if mapped {
-                sql.push(") and \"epg_channel_id\" in (select \"id\" from \"epg_channels\" where \"epg_id\" = ")
-                    .int(epg_id)
-                    .push(" and \"channel_id\" = ")
-                    .text(guide_channel.to_owned())
-                    .push(")");
-            } else {
-                sql.push(") and \"stream_id\" = ").text(guide_channel.to_owned());
-            }
-            sql.push(" and \"channels\".\"is_aio_failover_clone\" = ")
-                .bool(false)
-                .push(" order by \"enabled\" desc limit 1");
-            if let Some(row) = sql.fetch_all().await?.into_iter().next() {
-                return Ok(Some(row));
+    ) -> laravel::Result<Option<RecordedChannel>> {
+        let owned = || async { Ok::<_, laravel::Error>(channels::related(owner).await?.select(["channels.id"])) };
+        let mapped = db::table("epg_channels")
+            .select(["id"])
+            .filter(col("epg_id").eq(epg_id) & col("channel_id").eq(guide_channel));
+        for condition in [col("epg_channel_id").is_in(mapped), col("stream_id").eq(guide_channel)] {
+            let channel = db::table("channels")
+                .select(CHANNEL_COLUMNS)
+                .filter(col("id").is_in(owned().await?))
+                .filter(condition)
+                .filter(col("channels.is_aio_failover_clone").eq(false))
+                .order_by(col("enabled").desc())
+                .first::<RecordedChannel>()
+                .await?;
+            if channel.is_some() {
+                return Ok(channel);
             }
         }
         Ok(None)
@@ -780,125 +735,57 @@ impl Scheduler<'_> {
 
     /// A status change Eloquent saves (`update()`), with the `updated` hook's broadcast.
     async fn update_status(&self, id: i64, status: &str, clear_error: bool) -> laravel::Result<()> {
-        let mut sql = Sql::default();
-        sql.push("update dvr_recordings set status = ").text(status.to_owned());
+        let mut changes = Values::new().set("status", status);
         if clear_error {
-            sql.push(", error_message = null");
+            changes = changes.set("error_message", None::<String>);
         }
-        sql.push(", updated_at = ")
-            .text(self.wall(self.now))
-            .push("::timestamp where id = ")
-            .int(id);
-        sql.fetch_all().await?;
+        DvrRecording::query()
+            .filter(col("id").eq(id))
+            .update_values(changes.set("updated_at", self.wall(self.now)))
+            .await?;
         super::events::broadcast_status(id, None, &self.timezone).await;
         Ok(())
     }
 
     /// `DvrRecording::create()`: a fresh uuid, then the `created` hook's broadcast.
-    async fn create_recording(&self, recording: &NewRecording<'_>) -> laravel::Result<i64> {
+    async fn create_recording(&self, recording: NewRecording<'_>) -> laravel::Result<i64> {
         let wall = self.wall(self.now);
-        let mut sql = Sql::default();
-        sql.push("insert into dvr_recordings (uuid, user_id, dvr_setting_id, dvr_recording_rule_id, playlist_auth_id, channel_id, status, title, series_key, normalized_title");
-        if recording.epg_programme_data.is_some() {
-            sql.push(", subtitle, description, season, episode");
+        let mut row = Values::new()
+            .set("uuid", laravel::str::uuid())
+            .set("user_id", recording.setting.user_id)
+            .set("dvr_setting_id", recording.setting.id)
+            .set("dvr_recording_rule_id", recording.rule.id)
+            .set("playlist_auth_id", recording.rule.playlist_auth_id)
+            .set("channel_id", recording.channel_id)
+            .set("status", "scheduled")
+            .set("title", recording.title)
+            .set("series_key", recording.series_key)
+            .set("normalized_title", recording.normalized_title)
+            .set("scheduled_start", Self::utc(recording.scheduled_start))
+            .set("scheduled_end", Self::utc(recording.scheduled_end))
+            .set("programme_start", Self::utc(recording.programme_start))
+            .set("programme_end", Self::utc(recording.programme_end))
+            .set("stream_url", recording.stream_url);
+        // A manual window leaves these to their column defaults
+        if let Some(programme) = recording.from_programme {
+            // The `array` cast writes `json_encode()`'s text (escaped slashes and unicode)
+            // into a `json` column, which keeps it verbatim
+            let data = php::json_encode_ascii(&programme.epg_programme_data);
+            row = row
+                .set("subtitle", programme.subtitle)
+                .set("description", programme.description)
+                .set("season", programme.season)
+                .set("episode", programme.episode)
+                .set("attempt_count", 1)
+                .set("programme_uid", programme.programme_uid)
+                .set("epg_programme_data", db::raw!("cast({data} as json)"));
         }
-        sql.push(", scheduled_start, scheduled_end, programme_start, programme_end, stream_url");
-        if recording.epg_programme_data.is_some() {
-            sql.push(", attempt_count, programme_uid, epg_programme_data");
-        }
-        sql.push(", updated_at, created_at) values (cast(")
-            .text(laravel::str::uuid().to_string())
-            .push(" as uuid), ")
-            .int(recording.setting.user_id)
-            .push(", ")
-            .int(recording.setting.id)
-            .push(", ")
-            .int(recording.rule.id)
-            .push(", ");
-        optional_int(&mut sql, recording.rule.playlist_auth_id);
-        sql.push(", ");
-        optional_int(&mut sql, recording.channel_id);
-        sql.push(", 'scheduled', ").text(recording.title.clone()).push(", ");
-        optional_text(&mut sql, recording.series_key.clone());
-        sql.push(", ");
-        optional_text(&mut sql, recording.normalized_title.clone());
-        if let Some(data) = &recording.epg_programme_data {
-            sql.push(", ");
-            optional_text(&mut sql, recording.subtitle.clone());
-            sql.push(", ");
-            optional_text(&mut sql, recording.description.clone());
-            sql.push(", ");
-            optional_int(&mut sql, recording.season.map(i64::from));
-            sql.push(", ");
-            optional_int(&mut sql, recording.episode.map(i64::from));
-            sql.push(", ");
-            push_times(&mut sql, recording);
-            sql.push(", ");
-            optional_text(&mut sql, recording.stream_url.clone());
-            sql.push(", 1, ");
-            optional_text(&mut sql, recording.programme_uid.clone());
-            sql.push(", cast(").text(php::json_encode_ascii(data)).push(" as json)");
-        } else {
-            sql.push(", ");
-            push_times(&mut sql, recording);
-            sql.push(", ");
-            optional_text(&mut sql, recording.stream_url.clone());
-        }
-        let _ = recording.attempt_count;
-        sql.push(", ")
-            .text(wall.clone())
-            .push("::timestamp, ")
-            .text(wall)
-            .push("::timestamp) returning id");
-        let id: i64 = sql
-            .fetch_all()
-            .await?
-            .first()
-            .ok_or_else(|| laravel::Error::msg("the recording insert returned no id"))?
-            .try_get("id")?;
+        // The model maps only the columns the worker reads, so the insert names the table
+        let id = db::table("dvr_recordings")
+            .insert_get_id(row.set("updated_at", wall).set("created_at", wall), "id")
+            .await?;
         super::events::broadcast_status(id, None, &self.timezone).await;
         Ok(id)
-    }
-}
-
-fn push_times(sql: &mut Sql, recording: &NewRecording<'_>) {
-    for (index, at) in [
-        recording.scheduled_start,
-        recording.scheduled_end,
-        recording.programme_start,
-        recording.programme_end,
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        if index > 0 {
-            sql.push(", ");
-        }
-        sql.push("cast(")
-            .text(Scheduler::<'static>::utc(at))
-            .push(" as timestamptz)");
-    }
-}
-
-fn optional_int(sql: &mut Sql, value: Option<i64>) {
-    match value {
-        Some(value) => {
-            sql.int(value);
-        }
-        None => {
-            sql.push("null");
-        }
-    }
-}
-
-fn optional_text(sql: &mut Sql, value: Option<String>) {
-    match value {
-        Some(value) => {
-            sql.text(value);
-        }
-        None => {
-            sql.push("null");
-        }
     }
 }
 
@@ -910,20 +797,23 @@ struct NewRecording<'a> {
     title: String,
     series_key: Option<String>,
     normalized_title: Option<String>,
-    subtitle: Option<String>,
-    description: Option<String>,
-    season: Option<i16>,
-    episode: Option<i16>,
     scheduled_start: Timestamp,
     scheduled_end: Timestamp,
     programme_start: Timestamp,
     programme_end: Timestamp,
     stream_url: Option<String>,
-    programme_uid: Option<String>,
-    /// Whether `attempt_count` is set (from a programme); a manual window leaves it to the
-    /// column default.
-    attempt_count: bool,
-    epg_programme_data: Option<Value>,
+    /// The guide attributes a programme's recording adds.
+    from_programme: Option<FromProgramme>,
+}
+
+/// The attributes `createScheduledRecordingFromProgramme()` adds to a recording.
+struct FromProgramme {
+    subtitle: Option<String>,
+    description: Option<String>,
+    season: Option<i16>,
+    episode: Option<i16>,
+    programme_uid: String,
+    epg_programme_data: Value,
 }
 
 /// A series rule's EPG channel scope (`resolveSeriesEpgScope()`'s ids or subquery).
@@ -937,52 +827,31 @@ enum Scope {
 }
 
 impl Scope {
-    /// Pushes the scope's `epg_channels.id` values (a list or a subquery).
-    async fn push(&self, sql: &mut Sql) -> laravel::Result<()> {
-        match self {
-            Self::Ids(ids) => {
-                for (index, id) in ids.iter().enumerate() {
-                    if index > 0 {
-                        sql.push(", ");
-                    }
-                    sql.int(*id);
-                }
-            }
-            Self::Owner { owner, label } => {
-                sql.push("select \"channels\".\"epg_channel_id\" from \"channels\" where \"channels\".\"id\" in (");
-                channels::relation_select(owner, "\"channels\".\"id\"", "", sql, &|_: &mut Sql| {}).await?;
-                sql.push(")");
-                if let Some(label) = label {
-                    sql.push(" and (\"channels\".\"title\" = ")
-                        .text(label.clone())
-                        .push(" or \"channels\".\"name\" = ")
-                        .text(label.clone())
-                        .push(")");
-                }
-                sql.push(
-                    " and \"channels\".\"epg_channel_id\" is not null and \"channels\".\"is_aio_failover_clone\" = ",
-                )
-                .bool(false);
-            }
-        }
-        Ok(())
+    /// The owner's mapped channels' `epg_channel_id`s.
+    async fn owner_query(owner: &Playlist, label: Option<&str>) -> laravel::Result<Builder> {
+        let owned = channels::related(owner).await?.select(["channels.id"]);
+        Ok(db::table("channels")
+            .select(["channels.epg_channel_id"])
+            .filter(col("channels.id").is_in(owned))
+            .when_some(label, |query, label| {
+                query.filter(col("channels.title").eq(label) | col("channels.name").eq(label))
+            })
+            .filter(col("channels.epg_channel_id").is_not_null() & col("channels.is_aio_failover_clone").eq(false)))
+    }
+
+    /// `column` among the scope's `epg_channels.id` values (a list or a subquery).
+    async fn condition(&self, column: &str) -> laravel::Result<Condition> {
+        Ok(match self {
+            Self::Ids(ids) => col(column).is_in(ids.clone()),
+            Self::Owner { owner, label } => col(column).is_in(Self::owner_query(owner, label.as_deref()).await?),
+        })
     }
 
     /// `(clone $scope)->exists()`.
     async fn exists(&self) -> laravel::Result<bool> {
         match self {
             Self::Ids(ids) => Ok(!ids.is_empty()),
-            Self::Owner { .. } => {
-                let mut sql = Sql::default();
-                sql.push("select exists(");
-                self.push(&mut sql).await?;
-                sql.push(") as found");
-                Ok(sql
-                    .fetch_all()
-                    .await?
-                    .first()
-                    .map_or(Ok(false), |row| row.try_get("found"))?)
-            }
+            Self::Owner { owner, label } => Self::owner_query(owner, label.as_deref()).await?.exists().await,
         }
     }
 }
