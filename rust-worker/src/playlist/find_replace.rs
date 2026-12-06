@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use futures_util::stream::BoxStream;
 use futures_util::{StreamExt, TryStreamExt};
-use laravel::db::sqlx::{self, PgPool};
+use laravel::db::sqlx::AssertSqlSafe;
 use laravel::db::{Builder, Condition, Values, col};
 use laravel::model::Model;
 use laravel::time::tz::TimeZone;
@@ -16,7 +16,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::models::{Category, Channel, EpgChannelCustom, Group, Series};
 use crate::playlist::import::sql;
-use crate::playlist::import::xtream::wall_clock;
 use crate::support::{app_time, json, pcre::Pattern, strings};
 
 /// Rows read (and ids updated) per chunk, as the PHP jobs' `chunkById(1000)` and
@@ -85,7 +84,6 @@ pub struct Counts {
 
 /// Run one Find & Replace job (or its reset).
 pub async fn run(options: &Options, timezone: &TimeZone) -> Result<Counts, String> {
-    let pool = sql::pool().await.map_err(|error| error.to_string())?;
     let started = Instant::now();
     let scope = &options.scope;
     let column = options.column.as_deref().unwrap_or("title");
@@ -101,11 +99,11 @@ pub async fn run(options: &Options, timezone: &TimeZone) -> Result<Counts, Strin
     } else {
         let replacer = Replacer::new(&options.find_replace, &options.replace_with, options.use_regex)?;
         match options.target.as_str() {
-            "channels" => channels(&pool, scope, column, &replacer, timezone).await,
-            "series" => names(&pool, "series", column, scope, &replacer, true, timezone).await,
-            "groups" => names(&pool, "groups", "name", scope, &replacer, false, timezone).await,
-            "categories" => names(&pool, "categories", "name", scope, &replacer, false, timezone).await,
-            "epg_channels" => epg_channels(&pool, scope, column, &replacer, timezone).await,
+            "channels" => channels(scope, column, &replacer, timezone).await,
+            "series" => names("series", column, scope, &replacer, true, timezone).await,
+            "groups" => names("groups", "name", scope, &replacer, false, timezone).await,
+            "categories" => names("categories", "name", scope, &replacer, false, timezone).await,
+            "epg_channels" => epg_channels(scope, column, &replacer, timezone).await,
             target => Err(format!("unknown find & replace target: {target}")),
         }
     }?;
@@ -163,10 +161,6 @@ impl Replacer {
     }
 }
 
-fn now(timezone: &TimeZone) -> String {
-    wall_clock(app_time::instant(), timezone)
-}
-
 /// The scope's rows a page at a time: a selection by id in chunks of 1000 (`array_chunk()` then
 /// `whereKey()`), otherwise `chunkById(1000)` over the filtered query.
 fn pages<M: Model>(
@@ -215,13 +209,7 @@ fn channel_custom_column(column: &str) -> String {
 }
 
 /// `ChannelFindAndReplace`.
-pub async fn channels(
-    pool: &PgPool,
-    scope: &Scope,
-    column: &str,
-    replacer: &Replacer,
-    timezone: &TimeZone,
-) -> Result<u64, String> {
+pub async fn channels(scope: &Scope, column: &str, replacer: &Replacer, timezone: &TimeZone) -> Result<u64, String> {
     let json_key = column.strip_prefix("info->");
     let custom_column = channel_custom_column(column);
 
@@ -263,7 +251,7 @@ pub async fn channels(
                 ),
                 None => format!("\"{custom_column}\" = \"updates\".\"value\""),
             };
-            updated += batch_update(pool, "channels", &set, &ids, &values, timezone)
+            updated += batch_update("channels", &set, &ids, &values, timezone)
                 .await
                 .map_err(|error| error.to_string())?;
         }
@@ -285,29 +273,32 @@ fn channel_columns(channel: &Channel, column: &str) -> (Option<String>, Option<S
 /// `performBatchUpdate()`: one `UPDATE … SET column = CASE id …` per chunk, which PHP runs with
 /// `DB::statement()`; here the ids and values are bound instead of quoted into the SQL.
 async fn batch_update(
-    pool: &PgPool,
     table: &str,
     set: &str,
     ids: &[i64],
     values: &[String],
     timezone: &TimeZone,
-) -> Result<u64, sqlx::Error> {
-    Ok(sqlx::query(sqlx::AssertSqlSafe(format!(
-        "update \"{table}\" set {set}, \"updated_at\" = $3::timestamp \
-         from unnest($1::bigint[], $2::text[]) as \"updates\"(\"id\", \"value\") where \"{table}\".\"id\" = \"updates\".\"id\""
-    )))
-    .bind(ids)
-    .bind(values)
-    .bind(now(timezone))
-    .execute(pool)
-    .await?
-    .rows_affected())
+) -> laravel::Result<u64> {
+    sql::connection()?
+        .query(AssertSqlSafe(format!(
+            "update \"{table}\" set {set}, \"updated_at\" = $3::timestamp \
+             from unnest($1::bigint[], $2::text[]) as \"updates\"(\"id\", \"value\") where \"{table}\".\"id\" = \"updates\".\"id\""
+        )))
+        .bind(ids)
+        .bind(values)
+        // A native query binds SQLx types: the wall clock as text
+        .bind(
+            app_time::column(app_time::instant(), timezone)
+                .strftime("%Y-%m-%d %H:%M:%S")
+                .to_string(),
+        )
+        .update()
+        .await
 }
 
 /// `SeriesFindAndReplace`, `GroupFindAndReplace` and `CategoryFindAndReplace`: the column edited
 /// in place. Group and category names are never blanked; a series value may be.
 pub async fn names(
-    pool: &PgPool,
     table: &str,
     column: &str,
     scope: &Scope,
@@ -324,7 +315,7 @@ pub async fn names(
             let mut pages = $pages;
             while let Some(page) = pages.try_next().await.map_err(error)? {
                 let page = page.into_iter().map(|$row| ($row.id, $value)).collect();
-                updated += replace_page(pool, table, column, page, replacer, allow_empty, timezone).await?;
+                updated += replace_page(table, column, page, replacer, allow_empty, timezone).await?;
             }
         }};
     }
@@ -389,7 +380,6 @@ pub async fn names(
 
 /// One page of (id, value) rows replaced in place.
 async fn replace_page(
-    pool: &PgPool,
     table: &str,
     column: &str,
     page: Vec<(i64, Option<String>)>,
@@ -414,20 +404,14 @@ async fn replace_page(
         return Ok(0);
     }
     let set = format!("\"{column}\" = \"updates\".\"value\"");
-    batch_update(pool, table, &set, &ids, &values, timezone)
+    batch_update(table, &set, &ids, &values, timezone)
         .await
         .map_err(|error| error.to_string())
 }
 
 /// `EpgChannelFindAndReplace`: the column's `_custom` override, from the override or else the
 /// provider value. Not scoped to the user, as the PHP job isn't.
-async fn epg_channels(
-    pool: &PgPool,
-    scope: &Scope,
-    column: &str,
-    replacer: &Replacer,
-    timezone: &TimeZone,
-) -> Result<u64, String> {
+async fn epg_channels(scope: &Scope, column: &str, replacer: &Replacer, timezone: &TimeZone) -> Result<u64, String> {
     let custom_column = epg_custom_column(column)?;
     let mut query = EpgChannelCustom::query();
     if scope.ids.is_none()
@@ -457,7 +441,7 @@ async fn epg_channels(
         }
         if !ids.is_empty() {
             let set = format!("\"{custom_column}\" = \"updates\".\"value\"");
-            updated += batch_update(pool, "epg_channels", &set, &ids, &values, timezone)
+            updated += batch_update("epg_channels", &set, &ids, &values, timezone)
                 .await
                 .map_err(|error| error.to_string())?;
         }

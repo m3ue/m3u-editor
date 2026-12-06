@@ -8,7 +8,7 @@
 
 use std::time::Instant;
 
-use laravel::db::sqlx::{self, PgPool};
+use laravel::db::sqlx::AssertSqlSafe;
 use laravel::model::update;
 use laravel::stream::TryStreamExt;
 use laravel::time::tz::TimeZone;
@@ -56,7 +56,6 @@ pub async fn find_replace(
     rules: &[FindReplaceRule],
     timezone: &TimeZone,
 ) -> Result<FindReplaceCounts, String> {
-    let pool = sql::pool().await.map_err(|error| error.to_string())?;
     let started = Instant::now();
     let mut counts = FindReplaceCounts::default();
 
@@ -88,12 +87,12 @@ pub async fn find_replace(
                     is_vod: Some(target == "vod_channels"),
                     ..playlist
                 };
-                find_replace::channels(&pool, &scope, column, &replacer, timezone).await
+                find_replace::channels(&scope, column, &replacer, timezone).await
             }
             "series" => {
                 counts.series += 1;
                 let column = rule.column.as_deref().unwrap_or("name");
-                find_replace::names(&pool, "series", column, &playlist, &replacer, true, timezone).await
+                find_replace::names("series", column, &playlist, &replacer, true, timezone).await
             }
             "groups" | "vod_groups" => {
                 let group_type = if target == "groups" { "live" } else { "vod" };
@@ -107,11 +106,11 @@ pub async fn find_replace(
                     group_type: Some(group_type.to_string()),
                     ..playlist
                 };
-                find_replace::names(&pool, "groups", "name", &scope, &replacer, false, timezone).await
+                find_replace::names("groups", "name", &scope, &replacer, false, timezone).await
             }
             "categories" => {
                 counts.categories += 1;
-                find_replace::names(&pool, "categories", "name", &playlist, &replacer, false, timezone).await
+                find_replace::names("categories", "name", &playlist, &replacer, false, timezone).await
             }
             _ => Ok(0),
         };
@@ -271,10 +270,9 @@ pub struct SortCounts {
 
 /// `RunPlaylistSortAlpha::handle()`, issuing `SortService`'s PostgreSQL statements.
 pub async fn sort_alpha(playlist_id: i64, rules: &[SortRule], timezone: &TimeZone) -> Result<SortCounts, String> {
-    let pool = sql::pool().await.map_err(|error| error.to_string())?;
     let started = Instant::now();
     let mut counts = SortCounts::default();
-    let database = |error: sqlx::Error| error.to_string();
+    let database = |error: laravel::Error| error.to_string();
 
     for rule in rules.iter().filter(|rule| rule.enabled) {
         let target = rule.target.as_deref().unwrap_or("live_groups");
@@ -304,14 +302,14 @@ pub async fn sort_alpha(playlist_id: i64, rules: &[SortRule], timezone: &TimeZon
                     .await
                     .map_err(|error| error.to_string())?
                 {
-                    sort_group_channels(&pool, group, direction, column).await?;
+                    sort_group_channels(group, direction, column).await?;
                 }
                 counts.live += 1;
             }
             "vod_groups" => {
                 match column {
                     "release_date" | "rating" if all => {
-                        sort_channels_by(&pool, column, ChannelScope::Playlist, playlist_id, direction)
+                        sort_channels_by(column, ChannelScope::Playlist, playlist_id, direction)
                             .await
                             .map_err(database)?;
                     }
@@ -320,7 +318,7 @@ pub async fn sort_alpha(playlist_id: i64, rules: &[SortRule], timezone: &TimeZon
                             .await
                             .map_err(|error| error.to_string())?
                         {
-                            sort_channels_by(&pool, column, ChannelScope::Group, group, direction)
+                            sort_channels_by(column, ChannelScope::Group, group, direction)
                                 .await
                                 .map_err(database)?;
                         }
@@ -330,7 +328,7 @@ pub async fn sort_alpha(playlist_id: i64, rules: &[SortRule], timezone: &TimeZon
                             .await
                             .map_err(|error| error.to_string())?
                         {
-                            sort_group_channels(&pool, group, direction, column).await?;
+                            sort_group_channels(group, direction, column).await?;
                         }
                     }
                 }
@@ -339,7 +337,7 @@ pub async fn sort_alpha(playlist_id: i64, rules: &[SortRule], timezone: &TimeZon
             "series_categories" => {
                 if matches!(column, "release_date" | "rating" | "recent_activity") {
                     if all {
-                        sort_series_by(&pool, column, "playlist_id", playlist_id, direction, timezone)
+                        sort_series_by(column, "playlist_id", playlist_id, direction, timezone)
                             .await
                             .map_err(database)?;
                     } else {
@@ -354,7 +352,7 @@ pub async fn sort_alpha(playlist_id: i64, rules: &[SortRule], timezone: &TimeZon
                             .await
                             .map_err(|error| error.to_string())?;
                         for category in categories {
-                            sort_series_by(&pool, column, "category_id", category, direction, timezone)
+                            sort_series_by(column, "category_id", category, direction, timezone)
                                 .await
                                 .map_err(database)?;
                         }
@@ -387,7 +385,7 @@ async fn group_ids(
 }
 
 /// `SortService::bulkSortGroupChannels()`: natural sort by title, name, stream id or number.
-async fn sort_group_channels(pool: &PgPool, group_id: i64, direction: &str, column: &str) -> Result<(), String> {
+async fn sort_group_channels(group_id: i64, direction: &str, column: &str) -> Result<(), String> {
     let order_by = match column {
         "title" => "COALESCE(title_custom, title)",
         "name" => "COALESCE(name_custom, name)",
@@ -401,12 +399,14 @@ async fn sort_group_channels(pool: &PgPool, group_id: i64, direction: &str, colu
     } else {
         format!(", id {direction}")
     };
-    sqlx::query(sqlx::AssertSqlSafe(format!(
+    sql::connection()
+        .map_err(|error| error.to_string())?
+        .query(AssertSqlSafe(format!(
         "UPDATE channels SET sort = t.rn FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY m3u_natural_sort_key(({order_by})::text) {direction}{tiebreak}) AS rn \
          FROM channels WHERE group_id = $1) t WHERE channels.id = t.id"
     )))
     .bind(group_id)
-    .execute(pool)
+    .update()
     .await
     .map_err(|error| error.to_string())?;
     Ok(())
@@ -422,13 +422,7 @@ enum ChannelScope {
 }
 
 /// `SortService`'s VOD release date and rating sorts.
-async fn sort_channels_by(
-    pool: &PgPool,
-    column: &str,
-    scope: ChannelScope,
-    id: i64,
-    direction: &str,
-) -> Result<(), sqlx::Error> {
+async fn sort_channels_by(column: &str, scope: ChannelScope, id: i64, direction: &str) -> laravel::Result<()> {
     let statement = if column == "release_date" {
         let expression = "COALESCE(
                 NULLIF(info->>'release_date', ''),
@@ -457,9 +451,10 @@ async fn sort_channels_by(
              FROM channels  WHERE {scope}) t WHERE channels.id = t.id"
         )
     };
-    sqlx::query(sqlx::AssertSqlSafe(statement))
+    sql::connection()?
+        .query(AssertSqlSafe(statement))
         .bind(id)
-        .execute(pool)
+        .update()
         .await?;
     Ok(())
 }
@@ -467,31 +462,30 @@ async fn sort_channels_by(
 /// The series sorts by release date, rating or most recent activity, for a category or the
 /// whole playlist (`scope_column` = `category_id` or `playlist_id`).
 async fn sort_series_by(
-    pool: &PgPool,
     column: &str,
     scope_column: &str,
     id: i64,
     direction: &str,
     timezone: &TimeZone,
-) -> Result<(), sqlx::Error> {
+) -> laravel::Result<()> {
     match column {
         "release_date" => {
             let expression = "COALESCE(NULLIF(release_date, ''), '')";
-            sqlx::query(sqlx::AssertSqlSafe(format!(
+            sql::connection()?.query(AssertSqlSafe(format!(
                 "UPDATE series SET sort = t.rn FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY {expression} {direction}, id {direction}) AS rn FROM series WHERE {scope_column} = $1) t WHERE series.id = t.id"
             )))
             .bind(id)
-            .execute(pool)
+            .update()
             .await?;
         }
         "rating" => {
             let raw = "NULLIF(rating, '')";
-            sqlx::query(sqlx::AssertSqlSafe(format!(
+            sql::connection()?.query(AssertSqlSafe(format!(
                 "UPDATE series SET sort = t.rn FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY {raw} IS NULL ASC, COALESCE({raw}, '0')::numeric {direction}, id) AS rn \
                  FROM series  WHERE {scope_column} = $1) t WHERE series.id = t.id"
             )))
             .bind(id)
-            .execute(pool)
+            .update()
             .await?;
         }
         _ => {
@@ -515,7 +509,7 @@ async fn sort_series_by(
                  WHERE s.{scope_column} = $3 GROUP BY s.id, s.release_date) series_activity ON series_activity.series_id = series.id"
             );
             let raw = "series_activity.latest_activity_date";
-            sqlx::query(sqlx::AssertSqlSafe(format!(
+            sql::connection()?.query(AssertSqlSafe(format!(
                 "UPDATE series SET sort = t.rn FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY {raw} IS NULL ASC, {raw} {direction}, id) AS rn \
                  FROM series {join} WHERE {scope_column} = $4) t WHERE series.id = t.id"
             )))
@@ -523,7 +517,7 @@ async fn sort_series_by(
             .bind(&today)
             .bind(id)
             .bind(id)
-            .execute(pool)
+            .update()
             .await?;
         }
     }

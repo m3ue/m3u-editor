@@ -52,6 +52,13 @@ pub fn required(value: &Value, column: &str) -> Result<String, String> {
     cell(value).ok_or_else(|| format!("null value in column \"{column}\" violates not-null constraint"))
 }
 
+/// The default connection, for the statements the query builder has no form for (window
+/// function updates, `unnest()` batches, set-based copies): the framework's raw queries, with
+/// PostgreSQL's own binds, joining a transaction the task has open.
+pub fn connection() -> laravel::Result<laravel::db::Connection<Postgres>> {
+    laravel::db::default_connection()?.typed::<Postgres>()
+}
+
 pub async fn pool() -> laravel::Result<PgPool> {
     laravel::db::default_connection()?
         .typed::<Postgres>()?

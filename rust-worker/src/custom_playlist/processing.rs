@@ -4,7 +4,8 @@
 
 use std::time::Instant;
 
-use laravel::db::sqlx::{self, PgPool};
+use laravel::db::sqlx::AssertSqlSafe;
+use laravel::db::{self, col};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -29,7 +30,6 @@ pub struct Counts {
 }
 
 pub async fn run(options: &Options) -> Result<Counts, String> {
-    let pool = sql::pool().await.map_err(|error| error.to_string())?;
     let started = Instant::now();
     let mut counts = Counts::default();
     for rule in &options.rules {
@@ -39,13 +39,12 @@ pub async fn run(options: &Options) -> Result<Counts, String> {
                 .map_or(default.to_string(), json::to_string)
         };
         let action = text("action", "sort_alpha");
-        let ids = channel_ids(&pool, options, rule).await?;
+        let ids = channel_ids(options, rule).await?;
         if ids.is_empty() {
             continue;
         }
         if action == "sort_alpha" {
             sort_alpha(
-                &pool,
                 options.custom_playlist_id,
                 &ids,
                 &text("sort", "ASC"),
@@ -57,7 +56,7 @@ pub async fn run(options: &Options) -> Result<Counts, String> {
             let start = rule
                 .get("start")
                 .map_or(1, |value| numbers::int(&json::to_string(value)));
-            recount(&pool, options.custom_playlist_id, &ids, start).await?;
+            recount(options.custom_playlist_id, &ids, start).await?;
             counts.renumber_rules += 1;
         }
     }
@@ -67,7 +66,7 @@ pub async fn run(options: &Options) -> Result<Counts, String> {
 
 /// The rule's channels: the playlist's (live, VOD or all; failover clones left out, as the
 /// model's scope does), in the selected groups (by tag name) unless "all".
-async fn channel_ids(pool: &PgPool, options: &Options, rule: &Value) -> Result<Vec<i64>, String> {
+async fn channel_ids(options: &Options, rule: &Value) -> Result<Vec<i64>, String> {
     let kind = rule.get("type").and_then(Value::as_str).unwrap_or("all");
     let groups: Vec<String> = match rule.get("groups") {
         None | Some(Value::Null) => vec!["all".into()],
@@ -76,27 +75,25 @@ async fn channel_ids(pool: &PgPool, options: &Options, rule: &Value) -> Result<V
     };
     let all_groups = groups.is_empty() || groups.iter().any(|group| group == "all");
 
-    let mut query = String::from(
-        "select channels.id from channels inner join channel_custom_playlist on channels.id = channel_custom_playlist.channel_id \
-         where channel_custom_playlist.custom_playlist_id = $1 and channels.is_aio_failover_clone = false",
-    );
-    match kind {
-        "live" => query.push_str(" and channels.is_vod = false"),
-        "vod" => query.push_str(" and channels.is_vod = true"),
-        _ => {}
-    }
-    if !all_groups {
-        query.push_str(
-            " and exists (select 1 from tags inner join taggables on tags.id = taggables.tag_id \
-             where channels.id = taggables.taggable_id and taggables.taggable_type = 'App\\Models\\Channel' \
-             and tags.type = $2 and tags.name->>'en' = any($3))",
-        );
-    }
-    let mut statement = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(query)).bind(options.custom_playlist_id);
-    if !all_groups {
-        statement = statement.bind(&options.uuid).bind(&groups);
-    }
-    statement.fetch_all(pool).await.map_err(|error| error.to_string())
+    let tagged = db::table("tags")
+        .join("taggables", col("tags.id").eq(col("taggables.tag_id")))
+        .filter(col("channels.id").eq(col("taggables.taggable_id")))
+        .filter(col("taggables.taggable_type").eq("App\\Models\\Channel"))
+        .filter(col("tags.type").eq(options.uuid.clone()))
+        .filter(col("tags.name->en").is_in(groups));
+    db::table("channels")
+        .join(
+            "channel_custom_playlist",
+            col("channels.id").eq(col("channel_custom_playlist.channel_id")),
+        )
+        .filter(col("channel_custom_playlist.custom_playlist_id").eq(options.custom_playlist_id))
+        .filter(col("channels.is_aio_failover_clone").eq(false))
+        .when(kind == "live", |query| query.filter(col("channels.is_vod").eq(false)))
+        .when(kind == "vod", |query| query.filter(col("channels.is_vod").eq(true)))
+        .when(!all_groups, |query| query.filter(db::exists(tagged)))
+        .pluck::<i64>("channels.id")
+        .await
+        .map_err(|error| error.to_string())
 }
 
 /// The unique ids as `SortService` inlines them.
@@ -110,7 +107,7 @@ fn id_list(ids: &[i64]) -> String {
 }
 
 /// `SortService::bulkSortAlphaCustomPlaylistChannels()` (PostgreSQL).
-async fn sort_alpha(pool: &PgPool, playlist_id: i64, ids: &[i64], order: &str, column: &str) -> Result<(), String> {
+async fn sort_alpha(playlist_id: i64, ids: &[i64], order: &str, column: &str) -> Result<(), String> {
     let direction = if order.to_uppercase() == "DESC" { "DESC" } else { "ASC" };
     let order_by = match column {
         "title" => "COALESCE(c.title_custom, c.title)",
@@ -130,26 +127,30 @@ async fn sort_alpha(pool: &PgPool, playlist_id: i64, ids: &[i64], order: &str, c
         }
     );
     let ids = id_list(ids);
-    sqlx::query(sqlx::AssertSqlSafe(format!(
-        "UPDATE channel_custom_playlist ccp SET sort = t.rn FROM (SELECT ccp2.channel_id, \
+    sql::connection()
+        .map_err(|error| error.to_string())?
+        .query(AssertSqlSafe(format!(
+            "UPDATE channel_custom_playlist ccp SET sort = t.rn FROM (SELECT ccp2.channel_id, \
          ROW_NUMBER() OVER (ORDER BY m3u_natural_sort_key(({order_by})::text) {direction}{tiebreak}) AS rn \
          FROM channel_custom_playlist ccp2 JOIN channels c ON c.id = ccp2.channel_id \
          WHERE ccp2.custom_playlist_id = $1 AND ccp2.channel_id IN ({ids})) t \
          WHERE ccp.custom_playlist_id = $2 AND ccp.channel_id = t.channel_id AND ccp.channel_id IN ({ids})"
-    )))
-    .bind(playlist_id)
-    .bind(playlist_id)
-    .execute(pool)
-    .await
-    .map_err(|error| error.to_string())?;
+        )))
+        .bind(playlist_id)
+        .bind(playlist_id)
+        .update()
+        .await
+        .map_err(|error| error.to_string())?;
     Ok(())
 }
 
 /// `SortService::bulkRecountCustomPlaylistChannels()` (PostgreSQL).
-async fn recount(pool: &PgPool, playlist_id: i64, ids: &[i64], start: i64) -> Result<(), String> {
+async fn recount(playlist_id: i64, ids: &[i64], start: i64) -> Result<(), String> {
     let offset = (start - 1).max(0);
     let ids = id_list(ids);
-    sqlx::query(sqlx::AssertSqlSafe(format!(
+    sql::connection()
+        .map_err(|error| error.to_string())?
+        .query(AssertSqlSafe(format!(
         "UPDATE channel_custom_playlist ccp SET channel_number = t.rn + $1, channel_minor = NULL FROM (SELECT ccp2.channel_id, \
          ROW_NUMBER() OVER (ORDER BY COALESCE(ccp2.sort, c.sort), c.channel, c.id) AS rn \
          FROM channel_custom_playlist ccp2 JOIN channels c ON c.id = ccp2.channel_id \
@@ -159,7 +160,7 @@ async fn recount(pool: &PgPool, playlist_id: i64, ids: &[i64], start: i64) -> Re
     .bind(offset)
     .bind(playlist_id)
     .bind(playlist_id)
-    .execute(pool)
+    .update()
     .await
     .map_err(|error| error.to_string())?;
     Ok(())
