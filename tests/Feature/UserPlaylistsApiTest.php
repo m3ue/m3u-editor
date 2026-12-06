@@ -6,6 +6,7 @@ use App\Models\Playlist;
 use App\Models\PlaylistAlias;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Spatie\Tags\Tag;
 
 uses(RefreshDatabase::class);
 
@@ -53,6 +54,19 @@ it('lists playlists, custom playlists, merged playlists, and playlist aliases wi
         'status' => null,
         'source_type' => null,
     ]);
+});
+
+it('counts a custom playlist\'s own groups', function () {
+    $customPlaylist = CustomPlaylist::factory()->for($this->user)->create();
+    $customPlaylist->attachTag(Tag::findOrCreate('News', $customPlaylist->uuid));
+    $customPlaylist->attachTag(Tag::findOrCreate('Sports', $customPlaylist->uuid));
+    // A category tag on the same playlist is not a group
+    $customPlaylist->attachTag(Tag::findOrCreate('Movies', $customPlaylist->uuid.'-category'));
+
+    $this->withToken($this->token)
+        ->getJson('/user/playlists')
+        ->assertOk()
+        ->assertJsonFragment(['uuid' => $customPlaylist->uuid, 'groups_count' => 2]);
 });
 
 it('does not return another user\'s custom playlists', function () {

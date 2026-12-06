@@ -395,7 +395,7 @@ class ChannelController extends Controller
         $user = $request->user();
 
         // Find the channel with relationships
-        $channel = Channel::with(['playlist', 'customPlaylist', 'group', 'epgChannel', 'failoverChannels'])
+        $channel = Channel::with(['playlist', 'customPlaylist', 'group', 'epgChannel', 'failoverChannels' => ChannelFailoverResource::withPriority(...)])
             ->find($id);
 
         if (! $channel) {
@@ -1098,7 +1098,7 @@ class ChannelController extends Controller
             }
         });
 
-        $channel->load('failoverChannels');
+        $channel->load(['failoverChannels' => ChannelFailoverResource::withPriority(...)]);
 
         return response()->json([
             'success' => true,

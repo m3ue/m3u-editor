@@ -4,12 +4,13 @@ namespace App\Http\Resources\Channel;
 
 use App\Models\Channel;
 use Dedoc\Scramble\Attributes\SchemaName;
+use Illuminate\Database\Eloquent\Relations\HasManyThrough;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
 /**
  * A failover channel attached to a primary channel, loaded through the
- * `failoverChannels` relation.
+ * `failoverChannels` relation constrained with withPriority().
  *
  * @mixin Channel
  */
@@ -30,7 +31,17 @@ class ChannelFailoverResource extends JsonResource
              *
              * @var int
              */
-            'priority' => $this->pivot->sort ?? 0,
+            'priority' => (int) ($this->failover_priority ?? 0),
         ];
+    }
+
+    /**
+     * Eager-load constraint that selects each failover's sort order. The relation runs
+     * through channel_failovers rather than a pivot, so the sort isn't loaded otherwise.
+     * The relation stops adding `channels.*` once a select is set, so it is named here.
+     */
+    public static function withPriority(HasManyThrough $query): void
+    {
+        $query->addSelect(['channels.*', 'channel_failovers.sort as failover_priority']);
     }
 }

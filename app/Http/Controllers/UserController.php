@@ -35,8 +35,11 @@ class UserController extends Controller
             ->withCount($this->channelCountScopes('groups'))
             ->get();
 
+        // groupTags is scoped by the custom playlist's own uuid, which withCount() can't
+        // see (it builds the relation on a blank model), so PlaylistSummaryResource counts
+        // custom playlist groups individually.
         $customPlaylists = $user->customPlaylists()
-            ->withCount($this->channelCountScopes('groupTags as groups_count'))
+            ->withCount($this->channelCountScopes())
             ->get();
 
         $mergedPlaylists = $user->mergedPlaylists()
@@ -61,11 +64,11 @@ class UserController extends Controller
 
     /**
      * Build the withCount() relation scopes shared by Playlists, Custom Playlists, and Merged
-     * Playlists. Only the groups relation/alias differs between them.
+     * Playlists. Only the groups relation differs between them (none for Custom Playlists).
      *
      * @return array<int|string, string|\Closure>
      */
-    private function channelCountScopes(string $groupsScope): array
+    private function channelCountScopes(?string $groupsScope = null): array
     {
         return [
             'channels',
@@ -78,7 +81,7 @@ class UserController extends Controller
             'channels as vod_channels_count' => function ($query) {
                 $query->where('is_vod', true);
             },
-            $groupsScope,
+            ...($groupsScope === null ? [] : [$groupsScope]),
         ];
     }
 

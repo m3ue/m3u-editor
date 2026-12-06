@@ -16,7 +16,8 @@ use Illuminate\Http\Resources\Json\JsonResource;
  *
  * Playlists, Custom Playlists and Merged Playlists are expected to carry the counts from
  * UserController::channelCountScopes(). Playlist Aliases resolve their relations
- * dynamically from the playlist they point to, so their counts are queried here.
+ * dynamically from the playlist they point to, so their counts are queried here, as are
+ * Custom Playlist group counts (scoped by the playlist's own uuid).
  *
  * @mixin Playlist|CustomPlaylist|MergedPlaylist|PlaylistAlias
  */
@@ -50,7 +51,7 @@ class PlaylistSummaryResource extends JsonResource
             /** @var int */
             'vod_channels' => $isAlias ? $this->channels()->where('channels.is_vod', true)->count() : $this->vod_channels_count,
             /** @var int */
-            'groups_count' => $isAlias ? $this->groups()->count() : $this->groups_count,
+            'groups_count' => $isAlias || $this->resource instanceof CustomPlaylist ? $this->groups()->count() : $this->groups_count,
             'proxy_enabled' => (bool) $this->enable_proxy,
             /** Active proxy streams (cached), or 0 when proxying is off. */
             'active_streams' => $this->activeStreamsCount(),

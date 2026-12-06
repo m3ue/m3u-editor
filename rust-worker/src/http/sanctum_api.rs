@@ -295,8 +295,8 @@ async fn alias_target(playlist: &Playlist) -> laravel::Result<Option<Playlist>> 
     output::find(target.0, target.1).await
 }
 
-/// `$playlist->groups()->count()`, and for a custom playlist `withCount('groupTags as
-/// groups_count')`, whose relation is built on a blank model (so `type is null`).
+/// `$playlist->groups()->count()`; a custom playlist's groups are its tags typed with its
+/// own uuid.
 async fn group_count(playlist: &Playlist, target: Option<&Playlist>) -> laravel::Result<i64> {
     let mut sql = Sql::default();
     let kind = target.map_or(playlist.kind, |target| target.kind);
@@ -312,10 +312,8 @@ async fn group_count(playlist: &Playlist, target: Option<&Playlist>) -> laravel:
                 .int(id)
                 .push(" and \"taggables\".\"taggable_type\" = ")
                 .text("custom_playlist");
-            match target {
-                Some(target) => sql.push(" and \"type\" = ").text(target.uuid.clone()),
-                None => sql.push(" and \"type\" is null"),
-            };
+            let uuid = target.map_or(&playlist.uuid, |target| &target.uuid);
+            sql.push(" and \"type\" = ").text(uuid.clone());
         }
         Kind::Merged => {
             sql.push("select count(*) as \"aggregate\" from \"groups\" inner join \"merged_playlist_playlist\" on \"merged_playlist_playlist\".\"playlist_id\" = \"groups\".\"playlist_id\" where \"merged_playlist_playlist\".\"merged_playlist_id\" = ")
@@ -796,10 +794,10 @@ async fn channel_show_response(call: &Call<'_>, id: i64) -> Result<Response, Ref
         }
         None => Value::Null,
     };
-    // `failoverChannels`: through `channel_failovers`, clones included, by its `sort`; a
-    // through relation has no pivot, so every priority reads as 0
+    // `failoverChannels`: through `channel_failovers`, clones included, by its `sort`,
+    // which is also each failover's priority
     let mut sql = Sql::default();
-    sql.push("select \"channels\".\"id\", \"channels\".\"title\", \"channels\".\"title_custom\" from \"channels\" inner join \"channel_failovers\" on \"channel_failovers\".\"channel_failover_id\" = \"channels\".\"id\" where \"channel_failovers\".\"channel_id\" = ")
+    sql.push("select \"channels\".\"id\", \"channels\".\"title\", \"channels\".\"title_custom\", coalesce(\"channel_failovers\".\"sort\", 0)::bigint as \"failover_priority\" from \"channels\" inner join \"channel_failovers\" on \"channel_failovers\".\"channel_failover_id\" = \"channels\".\"id\" where \"channel_failovers\".\"channel_id\" = ")
         .int(id)
         .push(" order by \"channel_failovers\".\"sort\" asc");
     let mut failovers = Vec::new();
@@ -810,7 +808,7 @@ async fn channel_show_response(call: &Call<'_>, id: i64) -> Result<Response, Ref
         failovers.push(json!({
             "id": failover.try_get::<i64, _>("id")?,
             "title": title,
-            "priority": 0,
+            "priority": failover.try_get::<i64, _>("failover_priority")?,
         }));
     }
     let has_info = row.get("info").is_some_and(php::truthy) || row.get("movie_data").is_some_and(php::truthy);
@@ -1034,7 +1032,7 @@ async fn playlist_stats(call: &Call<'_>, uuid: &str) -> laravel::Result<Response
         return Ok(editor(call.request));
     }
     let mut sql = Sql::default();
-    sql.push("select COUNT(*) as total, SUM(CASE WHEN enabled = TRUE THEN 1 ELSE 0 END) as enabled, SUM(CASE WHEN is_vod = FALSE THEN 1 ELSE 0 END) as live, SUM(CASE WHEN is_vod = FALSE AND enabled = TRUE THEN 1 ELSE 0 END) as live_enabled, SUM(CASE WHEN is_vod = TRUE THEN 1 ELSE 0 END) as vod, SUM(CASE WHEN is_vod = TRUE AND enabled = TRUE THEN 1 ELSE 0 END) as vod_enabled from \"channels\" where \"channels\".\"playlist_id\" = ")
+    sql.push("select COUNT(*) as total, SUM(CASE WHEN enabled = TRUE THEN 1 ELSE 0 END) as enabled_total, SUM(CASE WHEN is_vod = FALSE THEN 1 ELSE 0 END) as live, SUM(CASE WHEN is_vod = FALSE AND enabled = TRUE THEN 1 ELSE 0 END) as live_enabled, SUM(CASE WHEN is_vod = TRUE THEN 1 ELSE 0 END) as vod, SUM(CASE WHEN is_vod = TRUE AND enabled = TRUE THEN 1 ELSE 0 END) as vod_enabled from \"channels\" where \"channels\".\"playlist_id\" = ")
         .int(playlist.id)
         .push(" and \"channels\".\"playlist_id\" is not null and \"channels\".\"is_aio_failover_clone\" = ")
         .bool(false)
@@ -1046,8 +1044,7 @@ async fn playlist_stats(call: &Call<'_>, uuid: &str) -> laravel::Result<Response
             None => 0,
         })
     };
-    // The `enabled` alias takes the model's boolean cast, so it reads as 1 or 0
-    let (total, enabled) = (sum(&rows, "total")?, i64::from(sum(&rows, "enabled")? != 0));
+    let (total, enabled) = (sum(&rows, "total")?, sum(&rows, "enabled_total")?);
     let channels = json!({
         "total": total,
         "enabled": enabled,

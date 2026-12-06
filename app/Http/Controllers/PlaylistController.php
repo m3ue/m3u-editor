@@ -174,7 +174,7 @@ class PlaylistController extends Controller
         $channelCounts = $playlist->channels()
             ->selectRaw('
                 COUNT(*) as total,
-                SUM(CASE WHEN enabled = TRUE THEN 1 ELSE 0 END) as enabled,
+                SUM(CASE WHEN enabled = TRUE THEN 1 ELSE 0 END) as enabled_total,
                 SUM(CASE WHEN is_vod = FALSE THEN 1 ELSE 0 END) as live,
                 SUM(CASE WHEN is_vod = FALSE AND enabled = TRUE THEN 1 ELSE 0 END) as live_enabled,
                 SUM(CASE WHEN is_vod = TRUE THEN 1 ELSE 0 END) as vod,
@@ -183,7 +183,8 @@ class PlaylistController extends Controller
             ->first();
 
         $totalChannels = (int) ($channelCounts->total ?? 0);
-        $enabledChannels = (int) ($channelCounts->enabled ?? 0);
+        // Not aliased as `enabled`, which the Channel model would cast to a boolean
+        $enabledChannels = (int) ($channelCounts->enabled_total ?? 0);
         $liveChannels = (int) ($channelCounts->live ?? 0);
         $liveEnabledChannels = (int) ($channelCounts->live_enabled ?? 0);
         $vodChannels = (int) ($channelCounts->vod ?? 0);
