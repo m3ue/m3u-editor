@@ -3,15 +3,17 @@
 //! Reverb channel auth, push tokens, stopping its player stream, and log uploads.
 
 use hmac::{Hmac, KeyInit, Mac};
-use laravel::db::sqlx::Row as _;
+use laravel::db::{self, Builder, Condition, Values, col};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
+use laravel::time::civil::DateTime;
+use laravel::time::tz::TimeZone;
 use serde_json::{Map, Value, json};
 
 use super::input::Input;
 use super::response::{editor, php_json};
 use super::throttle::throttle;
-use crate::playlist::output::channels::{self, Sql};
+use crate::playlist::output::channels;
 use crate::playlist::output::{Kind, Playlist};
 use crate::support::eloquent::{self, Cast, Shape};
 use crate::support::settings::GeneralSettings;
@@ -121,15 +123,18 @@ async fn resolve_auth(username: &str, password: &str) -> laravel::Result<Option<
 }
 
 async fn user_is_admin(user_id: i64) -> laravel::Result<bool> {
-    let mut sql = Sql::default();
-    sql.push("select is_admin from users where id = ").int(user_id);
-    let rows = sql.fetch_all().await?;
-    Ok(rows
-        .first()
-        .map(|row| row.try_get::<Option<bool>, _>("is_admin"))
-        .transpose()?
-        .flatten()
+    Ok(db::table("users")
+        .filter(col("id").eq(user_id))
+        .value::<bool>("is_admin")
+        .await?
         .unwrap_or(false))
+}
+
+/// `now()` as the editor writes it into a `timestamp` column, to the second.
+fn stamp(timezone: &TimeZone) -> DateTime {
+    app_time::to_second(app_time::now(timezone))
+        .to_zoned_datetime(TimeZone::UTC)
+        .datetime()
 }
 
 fn input(request: &Request) -> Input {
@@ -142,25 +147,26 @@ fn query(request: &Request) -> Map<String, Value> {
 
 /// `scopeToNotifiable()`: the playlist's notifications, and an alias's target playlist's
 /// broadcast ones.
-async fn push_notifiable_scope(sql: &mut Sql, playlist: &Playlist) -> laravel::Result<()> {
-    sql.push("((notifiable_type = ")
-        .text(playlist.kind.morph())
-        .push(" and notifiable_id = ")
-        .int(playlist.id)
-        .push(")");
+async fn notifiable_scope(playlist: &Playlist) -> laravel::Result<Condition> {
+    let own = col("notifiable_type").eq(playlist.kind.morph()) & col("notifiable_id").eq(playlist.id);
     if playlist.kind == Kind::Alias
         && let Some(target) = crate::xtream::features::effective_playlist(playlist).await?
     {
-        sql.push(" or (notifiable_type = ")
-            .text(target.kind.morph())
-            .push(" and notifiable_id = ")
-            .int(target.id)
-            .push(" and playlist_auth_id is null and admin_only = ")
-            .bool(false)
-            .push(")");
+        return Ok(own
+            | (col("notifiable_type").eq(target.kind.morph())
+                & col("notifiable_id").eq(target.id)
+                & col("playlist_auth_id").is_null()
+                & col("admin_only").eq(false)));
     }
-    sql.push(")");
-    Ok(())
+    Ok(own)
+}
+
+/// The login's notifications: its playlist's (`scopeToNotifiable()`), less admin-only ones for
+/// anyone but an admin.
+async fn visible_notifications(auth: &Auth) -> laravel::Result<Builder> {
+    Ok(db::table("tv_notifications")
+        .filter(notifiable_scope(&auth.playlist).await?)
+        .when(!auth.is_admin, |query| query.filter(col("admin_only").eq(false))))
 }
 
 /// `notifications()`: the login's unread notifications (newest 50), the configured channels,
@@ -176,44 +182,36 @@ async fn notifications(request: Request, username: String, password: String) -> 
     let timezone = settings.timezone();
     let input = input(&request);
 
-    let mut sql = Sql::default();
-    sql.push("select row_to_json(t)::text as row from tv_notifications t where ");
-    push_notifiable_scope(&mut sql, &auth.playlist).await?;
-    if !auth.is_admin {
-        sql.push(" and admin_only = ").bool(false);
-    }
-    match auth.playlist_auth_id {
-        None => {
-            sql.push(" and playlist_auth_id is null and read_at is null");
-        }
+    let unread = match auth.playlist_auth_id {
+        None => col("playlist_auth_id").is_null() & col("read_at").is_null(),
         Some(id) => {
-            sql.push(" and ((playlist_auth_id = ")
-                .int(id)
-                .push(" and read_at is null) or (playlist_auth_id is null and not exists (select * from tv_notification_reads where t.id = tv_notification_reads.tv_notification_id and playlist_auth_id = ")
-                .int(id)
-                .push(")))");
+            let read = db::table("tv_notification_reads").filter(
+                col("tv_notifications.id").eq(col("tv_notification_reads.tv_notification_id"))
+                    & col("playlist_auth_id").eq(id),
+            );
+            (col("playlist_auth_id").eq(id) & col("read_at").is_null())
+                | (col("playlist_auth_id").is_null() & !db::exists(read))
         }
-    }
-    if input.filled("channels") {
-        let channels: Vec<String> = match input.get("channels") {
-            Some(Value::Array(items)) => items.iter().map(php::to_string).collect(),
-            Some(Value::Object(items)) => items.values().map(php::to_string).collect(),
-            Some(value) => vec![php::to_string(value)],
-            None => Vec::new(),
-        };
-        sql.push(" and channel in (");
-        for (index, channel) in channels.iter().enumerate() {
-            if index > 0 {
-                sql.push(", ");
-            }
-            sql.text(channel.clone());
-        }
-        sql.push(")");
-    }
-    sql.push(" order by created_at desc limit 50");
+    };
+    let channels = input.filled("channels").then(|| match input.get("channels") {
+        Some(Value::Array(items)) => items.iter().map(php::to_string).collect(),
+        Some(Value::Object(items)) => items.values().map(php::to_string).collect(),
+        Some(value) => vec![php::to_string(value)],
+        None => Vec::<String>::new(),
+    });
+    let rows = visible_notifications(&auth)
+        .await?
+        // Every column as JSON in table order, which `toArray()` (`eloquent::to_array()`)
+        // reads; the builder has no row-to-JSON selection
+        .select([db::raw!("row_to_json(tv_notifications)::text").alias("row")])
+        .filter(unread)
+        .when_some(channels, |query, channels| query.filter(col("channel").is_in(channels)))
+        .order_by(col("created_at").desc())
+        .limit(50)
+        .pluck::<String>("row")
+        .await?;
     let mut notifications = Vec::new();
-    for row in sql.fetch_all().await? {
-        let text: String = row.try_get("row")?;
+    for text in rows {
         if let Ok(Value::Object(columns)) = serde_json::from_str::<Value>(&text) {
             notifications.push(Value::Object(eloquent::to_array(&NOTIFICATION, columns, &timezone)));
         }
@@ -288,18 +286,21 @@ async fn touch_device(request: &Request, auth: &Auth, timezone: &laravel::time::
     if device_id.is_empty() || device_id.chars().count() > 128 {
         return Ok(false);
     }
-    let mut sql = Sql::default();
-    sql.push(
-        "select notifiable_type, notifiable_id, playlist_auth_id, device_name, platform, app_version, last_seen_at, revoked_at \
-         from tv_devices where device_id = ",
-    )
-    .text(device_id.clone())
-    .push(" limit 1");
-    let rows = sql.fetch_all().await?;
-    let existing = rows.first();
-    if let Some(row) = existing
-        && channels::wall_clock(row, "revoked_at")?.is_some()
-    {
+    let existing = db::table("tv_devices")
+        .select([
+            "notifiable_type",
+            "notifiable_id",
+            "playlist_auth_id",
+            "device_name",
+            "platform",
+            "app_version",
+            "last_seen_at",
+            "revoked_at",
+        ])
+        .filter(col("device_id").eq(device_id.as_str()))
+        .first::<TvDevice>()
+        .await?;
+    if existing.as_ref().is_some_and(|device| device.revoked_at.is_some()) {
         return Ok(true);
     }
     let device_name = limited(query.get("device_name"), 250);
@@ -307,80 +308,64 @@ async fn touch_device(request: &Request, auth: &Auth, timezone: &laravel::time::
     let app_version = limited(query.get("app_version"), 30);
     let now = app_time::to_second(app_time::now(timezone));
 
-    if let Some(row) = existing {
-        let last_seen: Option<Timestamp> = channels::wall_clock(row, "last_seen_at")?;
-        let stale = last_seen.is_none_or(|seen| seen.as_second() < now.as_second() - 300);
-        let text = |column: &str| -> laravel::Result<String> {
-            Ok(row.try_get::<Option<String>, _>(column)?.unwrap_or_default())
-        };
-        let int = |column: &str| -> laravel::Result<String> {
-            Ok(row
-                .try_get::<Option<i64>, _>(column)?
-                .map(|id| id.to_string())
-                .unwrap_or_default())
-        };
-        let unchanged = text("notifiable_type")? == auth.playlist.kind.morph()
-            && int("notifiable_id")? == auth.playlist.id.to_string()
-            && int("playlist_auth_id")? == auth.playlist_auth_id.map(|id| id.to_string()).unwrap_or_default()
-            && text("device_name")? == device_name.clone().unwrap_or_default()
-            && text("platform")? == platform.clone().unwrap_or_default()
-            && text("app_version")? == app_version.clone().unwrap_or_default();
+    if let Some(device) = existing {
+        let stale = device
+            .last_seen_at
+            .is_none_or(|seen| seen.as_second() < now.as_second() - 300);
+        let unchanged = device.notifiable_type.unwrap_or_default() == auth.playlist.kind.morph()
+            && device.notifiable_id == Some(auth.playlist.id)
+            && device.playlist_auth_id == auth.playlist_auth_id
+            && device.device_name.unwrap_or_default() == device_name.clone().unwrap_or_default()
+            && device.platform.unwrap_or_default() == platform.clone().unwrap_or_default()
+            && device.app_version.unwrap_or_default() == app_version.clone().unwrap_or_default();
         if !stale && unchanged {
             return Ok(false);
         }
     }
     // `upsert()`: insert, or update everything but `created_at` on the device id
-    let stamp = now
-        .to_zoned_datetime(laravel::time::tz::TimeZone::UTC)
-        .strftime("%Y-%m-%d %H:%M:%S")
-        .to_string();
-    let mut upsert = Sql::default();
-    upsert
-        .push("insert into tv_devices (notifiable_type, notifiable_id, playlist_auth_id, device_name, platform, app_version, last_ip, device_id, last_seen_at, created_at, updated_at) values (")
-        .text(auth.playlist.kind.morph())
-        .push(", ")
-        .int(auth.playlist.id)
-        .push(", ");
-    push_optional_int(&mut upsert, auth.playlist_auth_id);
-    upsert.push(", ");
-    push_optional_text(&mut upsert, device_name);
-    upsert.push(", ");
-    push_optional_text(&mut upsert, platform);
-    upsert.push(", ");
-    push_optional_text(&mut upsert, app_version);
-    upsert
-        .push(", ")
-        .text(request.ip().to_string())
-        .push(", ")
-        .text(device_id)
-        .push(", cast(")
-        .text(stamp.clone())
-        .push(" as timestamp), cast(")
-        .text(stamp.clone())
-        .push(" as timestamp), cast(")
-        .text(stamp)
-        .push(
-            " as timestamp)) on conflict (device_id) do update set notifiable_type = excluded.notifiable_type, \
-             notifiable_id = excluded.notifiable_id, playlist_auth_id = excluded.playlist_auth_id, \
-             device_name = excluded.device_name, platform = excluded.platform, app_version = excluded.app_version, \
-             last_ip = excluded.last_ip, last_seen_at = excluded.last_seen_at, updated_at = excluded.updated_at",
-        );
-    upsert.fetch_all().await?;
+    let stamp = stamp(timezone);
+    db::table("tv_devices")
+        .upsert(
+            Values::new()
+                .set("notifiable_type", auth.playlist.kind.morph())
+                .set("notifiable_id", auth.playlist.id)
+                .set("playlist_auth_id", auth.playlist_auth_id)
+                .set("device_name", device_name)
+                .set("platform", platform)
+                .set("app_version", app_version)
+                .set("last_ip", request.ip().to_string())
+                .set("device_id", device_id)
+                .set("last_seen_at", stamp)
+                .set("created_at", stamp)
+                .set("updated_at", stamp),
+            ["device_id"],
+            [
+                "notifiable_type",
+                "notifiable_id",
+                "playlist_auth_id",
+                "device_name",
+                "platform",
+                "app_version",
+                "last_ip",
+                "last_seen_at",
+                "updated_at",
+            ],
+        )
+        .await?;
     Ok(false)
 }
 
-fn push_optional_int(sql: &mut Sql, value: Option<i64>) {
-    match value {
-        Some(value) => sql.int(value),
-        None => sql.push("null"),
-    };
-}
-
-fn push_optional_text(sql: &mut Sql, value: Option<String>) {
-    match value {
-        Some(value) => sql.text(value),
-        None => sql.push("null"),
-    };
+/// A `tv_devices` row as `touchDeviceRegistry()` compares it.
+#[derive(db::FromRow)]
+struct TvDevice {
+    notifiable_type: Option<String>,
+    notifiable_id: Option<i64>,
+    playlist_auth_id: Option<i64>,
+    device_name: Option<String>,
+    platform: Option<String>,
+    app_version: Option<String>,
+    last_seen_at: Option<Timestamp>,
+    revoked_at: Option<Timestamp>,
 }
 
 /// `markRead()`: the login's own notification marked read, or a broadcast one recorded as
@@ -393,67 +378,46 @@ async fn mark_read(request: Request, username: String, password: String, id: Str
         return Ok(editor(&request));
     };
     // `tv_notifications.id` is a Postgres uuid: anything else fails the query, as in PHP
-    let mut sql = Sql::default();
-    sql.push("select id::text as id, playlist_auth_id from tv_notifications where id = cast(")
-        .text(id)
-        .push(" as uuid) and ");
-    push_notifiable_scope(&mut sql, &auth.playlist).await?;
-    if !auth.is_admin {
-        sql.push(" and admin_only = ").bool(false);
-    }
-    match auth.playlist_auth_id {
-        None => {
-            sql.push(" and playlist_auth_id is null");
-        }
-        Some(id) => {
-            sql.push(" and (playlist_auth_id = ")
-                .int(id)
-                .push(" or playlist_auth_id is null)");
-        }
-    }
-    sql.push(" limit 1");
-    let Ok(rows) = sql.fetch_all().await else {
+    // `tv_notifications.id` is a Postgres uuid: anything else fails the query, as in PHP, so
+    // the cast stays in the SQL
+    let owner_scope = match auth.playlist_auth_id {
+        None => col("playlist_auth_id").is_null(),
+        Some(id) => col("playlist_auth_id").eq(id) | col("playlist_auth_id").is_null(),
+    };
+    let found = visible_notifications(&auth)
+        .await?
+        .select(["id", "playlist_auth_id"])
+        .filter(col("id").eq(db::raw!("cast({id} as uuid)")))
+        .filter(owner_scope)
+        .first::<(laravel::str::Uuid, Option<i64>)>()
+        .await;
+    let Ok(Some((notification_id, owner))) = found else {
         return Ok(editor(&request));
     };
-    let Some(row) = rows.first() else {
-        return Ok(editor(&request));
-    };
-    let notification_id: String = row.try_get("id")?;
-    let owner: Option<i64> = row.try_get("playlist_auth_id")?;
-    let timezone = GeneralSettings::load().await?.timezone();
-    let stamp = app_time::to_second(app_time::now(&timezone))
-        .to_zoned_datetime(laravel::time::tz::TimeZone::UTC)
-        .strftime("%Y-%m-%d %H:%M:%S")
-        .to_string();
+    let stamp = stamp(&GeneralSettings::load().await?.timezone());
     match (auth.playlist_auth_id, owner) {
         (Some(auth_id), None) => {
             // `firstOrCreate()`
-            let mut insert = Sql::default();
-            insert
-                .push("insert into tv_notification_reads (tv_notification_id, playlist_auth_id, read_at) select cast(")
-                .text(notification_id.clone())
-                .push(" as uuid), ")
-                .int(auth_id)
-                .push(", cast(")
-                .text(stamp)
-                .push(" as timestamp) where not exists (select 1 from tv_notification_reads where tv_notification_id = cast(")
-                .text(notification_id)
-                .push(" as uuid) and playlist_auth_id = ")
-                .int(auth_id)
-                .push(")");
-            insert.fetch_all().await?;
+            let reads = db::table("tv_notification_reads");
+            let read = reads.clone().filter(
+                col("tv_notification_id").eq(notification_id) & col("playlist_auth_id").eq(auth_id),
+            );
+            if !read.exists().await? {
+                reads
+                    .insert(
+                        Values::new()
+                            .set("tv_notification_id", notification_id)
+                            .set("playlist_auth_id", auth_id)
+                            .set("read_at", stamp),
+                    )
+                    .await?;
+            }
         }
         _ => {
-            let mut update = Sql::default();
-            update
-                .push("update tv_notifications set read_at = cast(")
-                .text(stamp.clone())
-                .push(" as timestamp), updated_at = cast(")
-                .text(stamp)
-                .push(" as timestamp) where id = cast(")
-                .text(notification_id)
-                .push(" as uuid)");
-            update.fetch_all().await?;
+            db::table("tv_notifications")
+                .filter(col("id").eq(notification_id))
+                .update(Values::new().set("read_at", stamp).set("updated_at", stamp))
+                .await?;
         }
     }
     Ok(php_json(200, &json!({ "ok": true })))
@@ -521,73 +485,51 @@ async fn register_push_token(request: Request, username: String, password: Strin
         .get("device_name")
         .filter(|value| !value.is_null())
         .map(php::to_string);
-    let timezone = GeneralSettings::load().await?.timezone();
-    let stamp = app_time::to_second(app_time::now(&timezone))
-        .to_zoned_datetime(laravel::time::tz::TimeZone::UTC)
-        .strftime("%Y-%m-%d %H:%M:%S")
-        .to_string();
-
-    let mut lookup = Sql::default();
-    lookup
-        .push("select id from push_device_tokens where token = ")
-        .text(token.clone())
-        .push(" limit 1");
-    let existing = lookup
-        .fetch_all()
-        .await?
-        .first()
-        .map(|row| row.try_get::<i64, _>("id"))
-        .transpose()?;
-    let mut sql = Sql::default();
+    let stamp = stamp(&GeneralSettings::load().await?.timezone());
+    let tokens = db::table("push_device_tokens");
+    let existing = tokens
+        .clone()
+        .filter(col("token").eq(token.as_str()))
+        .value::<i64>("id")
+        .await?;
     match existing {
         None => {
-            sql.push("insert into push_device_tokens (notifiable_type, notifiable_id, token, platform, last_seen_at, playlist_auth_id, device_id, device_name, created_at, updated_at) values (")
-                .text(auth.playlist.kind.morph())
-                .push(", ")
-                .int(auth.playlist.id)
-                .push(", ")
-                .text(token)
-                .push(", ")
-                .text(platform)
-                .push(", cast(")
-                .text(stamp.clone())
-                .push(" as timestamp), ");
-            push_optional_int(&mut sql, auth.playlist_auth_id);
-            sql.push(", ");
-            push_optional_text(&mut sql, device_id);
-            sql.push(", ");
-            push_optional_text(&mut sql, device_name);
-            sql.push(", cast(")
-                .text(stamp.clone())
-                .push(" as timestamp), cast(")
-                .text(stamp)
-                .push(" as timestamp))");
+            tokens
+                .insert(
+                    Values::new()
+                        .set("notifiable_type", auth.playlist.kind.morph())
+                        .set("notifiable_id", auth.playlist.id)
+                        .set("token", token)
+                        .set("platform", platform)
+                        .set("last_seen_at", stamp)
+                        .set("playlist_auth_id", auth.playlist_auth_id)
+                        .set("device_id", device_id)
+                        .set("device_name", device_name)
+                        .set("created_at", stamp)
+                        .set("updated_at", stamp),
+                )
+                .await?;
         }
         Some(id) => {
-            sql.push("update push_device_tokens set notifiable_type = ")
-                .text(auth.playlist.kind.morph())
-                .push(", notifiable_id = ")
-                .int(auth.playlist.id)
-                .push(", platform = ")
-                .text(platform)
-                .push(", last_seen_at = cast(")
-                .text(stamp.clone())
-                .push(" as timestamp), playlist_auth_id = ");
-            push_optional_int(&mut sql, auth.playlist_auth_id);
+            let mut changes = Values::new()
+                .set("notifiable_type", auth.playlist.kind.morph())
+                .set("notifiable_id", auth.playlist.id)
+                .set("platform", platform)
+                .set("last_seen_at", stamp)
+                .set("playlist_auth_id", auth.playlist_auth_id);
             // Identity columns only change when the client sent them
             if let Some(device_id) = device_id {
-                sql.push(", device_id = ").text(device_id);
+                changes = changes.set("device_id", device_id);
             }
             if let Some(device_name) = device_name {
-                sql.push(", device_name = ").text(device_name);
+                changes = changes.set("device_name", device_name);
             }
-            sql.push(", updated_at = cast(")
-                .text(stamp)
-                .push(" as timestamp) where id = ")
-                .int(id);
+            tokens
+                .filter(col("id").eq(id))
+                .update(changes.set("updated_at", stamp))
+                .await?;
         }
     }
-    sql.fetch_all().await?;
     Ok(php_json(200, &json!({ "ok": true })))
 }
 
@@ -603,23 +545,15 @@ async fn unregister_push_token(request: Request, username: String, password: Str
     if !failing_fields(&input, &[("token", &[Rule::Required, Rule::String, Rule::Max(4096.0)])]).is_empty() {
         return Ok(editor(&request));
     }
-    let mut sql = Sql::default();
-    sql.push("delete from push_device_tokens where notifiable_type = ")
-        .text(auth.playlist.kind.morph())
-        .push(" and notifiable_id = ")
-        .int(auth.playlist.id)
-        .push(" and playlist_auth_id ");
-    match auth.playlist_auth_id {
-        Some(id) => {
-            sql.push("= ").int(id);
-        }
-        None => {
-            sql.push("is null");
-        }
-    }
-    sql.push(" and token = ")
-        .text(input.string("token").unwrap_or_default());
-    sql.fetch_all().await?;
+    db::table("push_device_tokens")
+        .filter(
+            col("notifiable_type").eq(auth.playlist.kind.morph())
+                & col("notifiable_id").eq(auth.playlist.id)
+                & col("playlist_auth_id").eq(auth.playlist_auth_id)
+                & col("token").eq(input.string("token").unwrap_or_default()),
+        )
+        .delete()
+        .await?;
     Ok(php_json(200, &json!({ "ok": true })))
 }
 
@@ -671,12 +605,11 @@ async fn stop_player_stream(request: Request, username: String, password: String
     let belongs = if is_series {
         episode_belongs(&auth.playlist, id).await?
     } else {
-        let mut sql = channels::relation_query(&auth.playlist, &|sql: &mut Sql| {
-            sql.push(" and \"channels\".\"id\" = ").int(id);
-        })
-        .await?;
-        sql.push(" limit 1");
-        !sql.fetch_all().await?.is_empty()
+        channels::related(&auth.playlist)
+            .await?
+            .filter(col("channels.id").eq(id))
+            .exists()
+            .await?
     };
     if belongs {
         let client_id = input.string("client_id");
@@ -688,27 +621,17 @@ async fn stop_player_stream(request: Request, username: String, password: String
 /// `$playlist->episodes()->whereKey($id)->exists()`: a standard playlist's own episodes, or a
 /// merged playlist's sources'. Other kinds have no episodes relation.
 async fn episode_belongs(playlist: &Playlist, id: i64) -> laravel::Result<bool> {
-    let mut sql = Sql::default();
-    match playlist.kind {
-        Kind::Standard => {
-            sql.push("select 1 from episodes where playlist_id = ")
-                .int(playlist.id)
-                .push(" and id = ")
-                .int(id);
-        }
-        Kind::Merged => {
-            sql.push(
-                "select 1 from episodes inner join merged_playlist_playlist on merged_playlist_playlist.playlist_id = episodes.playlist_id \
-                 where merged_playlist_playlist.merged_playlist_id = ",
+    let episodes = match playlist.kind {
+        Kind::Standard => db::table("episodes").filter(col("playlist_id").eq(playlist.id) & col("id").eq(id)),
+        Kind::Merged => db::table("episodes")
+            .join(
+                "merged_playlist_playlist",
+                col("merged_playlist_playlist.playlist_id").eq(col("episodes.playlist_id")),
             )
-            .int(playlist.id)
-            .push(" and episodes.id = ")
-            .int(id);
-        }
+            .filter(col("merged_playlist_playlist.merged_playlist_id").eq(playlist.id) & col("episodes.id").eq(id)),
         _ => return Ok(false),
-    }
-    sql.push(" and is_aio_failover_clone = ").bool(false).push(" limit 1");
-    Ok(!sql.fetch_all().await?.is_empty())
+    };
+    episodes.filter(col("is_aio_failover_clone").eq(false)).exists().await
 }
 
 /// `uploadLogs()`: the device's log kept (its newest ten).
@@ -736,53 +659,38 @@ async fn upload_logs(request: Request, username: String, password: String) -> la
         return Ok(editor(&request));
     }
     let device_id = query(&request).get("device_id").map(php::to_string).unwrap_or_default();
-    let mut lookup = Sql::default();
-    lookup
-        .push("select id, app_version from tv_devices where device_id = ")
-        .text(device_id)
-        .push(" limit 1");
-    let rows = lookup.fetch_all().await?;
-    let Some(device) = rows.first() else {
+    let device = db::table("tv_devices")
+        .select(["id", "app_version"])
+        .filter(col("device_id").eq(device_id))
+        .first::<(i64, Option<String>)>()
+        .await?;
+    let Some((device_id, app_version)) = device else {
         return Ok(editor(&request));
     };
-    let device_id: i64 = device.try_get("id")?;
-    let app_version: Option<String> = device.try_get("app_version")?;
     let log = input.string("log").unwrap_or_default();
-    let stamp = app_time::to_second(app_time::now(&timezone))
-        .to_zoned_datetime(laravel::time::tz::TimeZone::UTC)
-        .strftime("%Y-%m-%d %H:%M:%S")
-        .to_string();
-    let mut insert = Sql::default();
-    insert
-        .push("insert into tv_device_logs (tv_device_id, app_version, size_bytes, content, created_at, updated_at) values (")
-        .int(device_id)
-        .push(", ");
-    push_optional_text(&mut insert, app_version);
-    insert
-        .push(", ")
-        .int(log.len() as i64)
-        .push(", ")
-        .text(log)
-        .push(", cast(")
-        .text(stamp.clone())
-        .push(" as timestamp), cast(")
-        .text(stamp)
-        .push(" as timestamp)) returning id");
-    let id: i64 = insert
-        .fetch_all()
-        .await?
-        .first()
-        .map(|row| row.try_get("id"))
-        .transpose()?
-        .unwrap_or(0);
+    let stamp = stamp(&timezone);
+    let logs = db::table("tv_device_logs");
+    let id = logs
+        .insert_get_id(
+            Values::new()
+                .set("tv_device_id", device_id)
+                .set("app_version", app_version)
+                .set("size_bytes", log.len() as i64)
+                .set("content", log)
+                .set("created_at", stamp)
+                .set("updated_at", stamp),
+            "id",
+        )
+        .await?;
     // `$device->logs()` is newest id first: everything past the kept ones goes
-    let mut stale = Sql::default();
-    stale
-        .push("delete from tv_device_logs where tv_device_id = ")
-        .int(device_id)
-        .push(" and id not in (select id from tv_device_logs where tv_device_id = ")
-        .int(device_id)
-        .push(&format!(" order by id desc limit {LOGS_KEPT})"));
-    stale.fetch_all().await?;
+    let kept = logs
+        .clone()
+        .select(["id"])
+        .filter(col("tv_device_id").eq(device_id))
+        .order_by(col("id").desc())
+        .limit(LOGS_KEPT as u64);
+    logs.filter(col("tv_device_id").eq(device_id) & col("id").is_not_in(kept))
+        .delete()
+        .await?;
     Ok(php_json(200, &json!({ "ok": true, "id": id })))
 }
