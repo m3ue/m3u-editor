@@ -7,6 +7,10 @@
  */
 
 use App\Http\Controllers\Panel\PanelController;
+use App\Panel\Playlists\DuplicatePlaylists;
+use App\Panel\Playlists\ProcessPlaylists;
+use App\Panel\Playlists\ProcessPlaylistSeries;
+use App\Panel\Playlists\ProcessPlaylistVod;
 use App\Panel\Playlists\ResetPlaylistProcessing;
 use App\Panel\Playlists\ResetPlaylists;
 use Illuminate\Support\Facades\Route;
@@ -14,6 +18,10 @@ use Illuminate\Support\Facades\Route;
 foreach ([
     ResetPlaylists::class,
     ResetPlaylistProcessing::class,
+    ProcessPlaylists::class,
+    ProcessPlaylistSeries::class,
+    ProcessPlaylistVod::class,
+    DuplicatePlaylists::class,
 ] as $action) {
     Route::post($action::PATH, PanelController::class)->defaults('action', $action);
 }

@@ -26,12 +26,28 @@ pub(super) fn routes(router: &mut Router) {
     router.post("/internal/panel/playlists/reset-processing", |request: Request| {
         handle(request, Action::ResetPlaylistProcessing)
     });
+    router.post("/internal/panel/playlists/process", |request: Request| {
+        handle(request, Action::ProcessPlaylists)
+    });
+    router.post("/internal/panel/playlists/process-series", |request: Request| {
+        handle(request, Action::ProcessPlaylistSeries)
+    });
+    router.post("/internal/panel/playlists/process-vod", |request: Request| {
+        handle(request, Action::ProcessPlaylistVod)
+    });
+    router.post("/internal/panel/playlists/duplicate", |request: Request| {
+        handle(request, Action::DuplicatePlaylists)
+    });
 }
 
 #[derive(Debug, Clone, Copy)]
 enum Action {
     ResetPlaylists,
     ResetPlaylistProcessing,
+    ProcessPlaylists,
+    ProcessPlaylistSeries,
+    ProcessPlaylistVod,
+    DuplicatePlaylists,
 }
 
 /// `App\Services\RustPanel::SIGNATURE_LEEWAY`.
@@ -108,6 +124,10 @@ async fn handle(request: Request, action: Action) -> laravel::Result<Response> {
     match action {
         Action::ResetPlaylists => playlists::reset(&call).await,
         Action::ResetPlaylistProcessing => playlists::reset_processing(&call).await,
+        Action::ProcessPlaylists => playlists::process(&call).await,
+        Action::ProcessPlaylistSeries => playlists::process_series(&call).await,
+        Action::ProcessPlaylistVod => playlists::process_vod(&call).await,
+        Action::DuplicatePlaylists => playlists::duplicate(&call).await,
     }
 }
 

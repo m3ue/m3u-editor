@@ -27,11 +27,6 @@ use App\Filament\Support\DvrRequestsAiostreamsTabs;
 use App\Filament\Tables\SourceCategoriesTable;
 use App\Filament\Tables\SourceGroupsTable;
 use App\Jobs\CopyAttributesToPlaylist;
-use App\Jobs\DuplicatePlaylist;
-use App\Jobs\ProcessM3uImport;
-use App\Jobs\ProcessM3uImportSeries;
-use App\Jobs\ProcessVodChannels;
-use App\Jobs\SyncMediaServer;
 use App\Livewire\EpgViewer;
 use App\Livewire\MediaFlowProxyUrl;
 use App\Livewire\PlaylistEpgUrl;
@@ -51,6 +46,10 @@ use App\Models\PlaylistProfile;
 use App\Models\SourceCategory;
 use App\Models\SourceGroup;
 use App\Models\StreamProfile;
+use App\Panel\Playlists\DuplicatePlaylists;
+use App\Panel\Playlists\ProcessPlaylists;
+use App\Panel\Playlists\ProcessPlaylistSeries;
+use App\Panel\Playlists\ProcessPlaylistVod;
 use App\Panel\Playlists\ResetPlaylistProcessing;
 use App\Panel\Playlists\ResetPlaylists;
 use App\Rules\CheckIfUrlOrLocalPath;
@@ -64,7 +63,6 @@ use App\Services\EpgCacheService;
 use App\Services\M3uProxyService;
 use App\Services\ProfileService;
 use App\Services\RustPanel;
-use App\Services\SyncPipelineService;
 use App\Services\TmdbService;
 use App\Services\XtreamService;
 use App\Settings\GeneralSettings;
@@ -441,28 +439,7 @@ class PlaylistResource extends Resource implements CopilotResource
                     BulkAction::make('process')
                         ->label(__('Process selected'))
                         ->action(function (Collection $records): void {
-                            foreach ($records as $record) {
-                                // For media server playlists, dispatch the media server sync job
-                                if (in_array($record->source_type, [PlaylistSourceType::Emby, PlaylistSourceType::Jellyfin, PlaylistSourceType::AIOStreams])) {
-                                    $integration = MediaServerIntegration::where('playlist_id', $record->id)->first();
-                                    if ($integration) {
-                                        app('Illuminate\Contracts\Bus\Dispatcher')
-                                            ->dispatch(new SyncMediaServer($integration->id));
-
-                                        continue;
-                                    }
-                                }
-
-                                // For regular playlists, use the standard M3U import process
-                                $record->update([
-                                    'status' => Status::Processing,
-                                    'progress' => 0,
-                                    'resync_attempt' => 0,
-                                ]);
-                                $syncRun = app(SyncPipelineService::class)->startImport($record, trigger: 'filament_refresh');
-                                app('Illuminate\Contracts\Bus\Dispatcher')
-                                    ->dispatch(new ProcessM3uImport($record, force: true, syncRunId: $syncRun->id));
-                            }
+                            app(RustPanel::class)->run(ProcessPlaylists::class, ['ids' => $records->modelKeys()]);
                         })->after(function () {
                             Notification::make()
                                 ->success()
@@ -531,26 +508,7 @@ class PlaylistResource extends Resource implements CopilotResource
                     ->label(__('Sync and Process'))
                     ->icon('heroicon-o-arrow-path')
                     ->action(function ($record) {
-                        // For media server playlists, dispatch the media server sync job
-                        if (in_array($record->source_type, [PlaylistSourceType::Emby, PlaylistSourceType::Jellyfin, PlaylistSourceType::AIOStreams])) {
-                            $integration = MediaServerIntegration::where('playlist_id', $record->id)->first();
-                            if ($integration) {
-                                app('Illuminate\Contracts\Bus\Dispatcher')
-                                    ->dispatch(new SyncMediaServer($integration->id));
-
-                                return;
-                            }
-                        }
-
-                        // For regular playlists, use the standard M3U import process
-                        $record->update([
-                            'status' => Status::Processing,
-                            'progress' => 0,
-                            'resync_attempt' => 0,
-                        ]);
-                        $syncRun = app(SyncPipelineService::class)->startImport($record, trigger: 'filament_refresh');
-                        app('Illuminate\Contracts\Bus\Dispatcher')
-                            ->dispatch(new ProcessM3uImport($record, force: true, syncRunId: $syncRun->id));
+                        app(RustPanel::class)->run(ProcessPlaylists::class, ['ids' => [$record->id]]);
                     })->after(function ($record) {
                         $isMediaServer = in_array($record->source_type, [PlaylistSourceType::Emby, PlaylistSourceType::Jellyfin, PlaylistSourceType::AIOStreams]);
                         $message = $isMediaServer
@@ -586,12 +544,10 @@ class PlaylistResource extends Resource implements CopilotResource
                             ->default(false),
                     ])
                     ->action(function ($record, array $data) {
-                        $record->update([
-                            'status' => Status::Processing,
-                            'series_progress' => 0,
+                        app(RustPanel::class)->run(ProcessPlaylistSeries::class, [
+                            'ids' => [$record->id],
+                            'overwrite_existing' => (bool) ($data['overwrite_existing'] ?? false),
                         ]);
-                        app('Illuminate\Contracts\Bus\Dispatcher')
-                            ->dispatch(new ProcessM3uImportSeries($record, force: true, overwriteExisting: (bool) ($data['overwrite_existing'] ?? false)));
                     })->after(function () {
                         Notification::make()
                             ->success()
@@ -617,12 +573,10 @@ class PlaylistResource extends Resource implements CopilotResource
                             ->default(false),
                     ])
                     ->action(function ($record, array $data) {
-                        $record->update([
-                            'status' => Status::Processing,
-                            'progress' => 0,
+                        app(RustPanel::class)->run(ProcessPlaylistVod::class, [
+                            'ids' => [$record->id],
+                            'overwrite_existing' => (bool) ($data['overwrite_existing'] ?? false),
                         ]);
-                        app('Illuminate\Contracts\Bus\Dispatcher')
-                            ->dispatch(new ProcessVodChannels(playlist: $record, force: (bool) ($data['overwrite_existing'] ?? false)));
                     })->after(function () {
                         Notification::make()
                             ->success()
@@ -681,8 +635,7 @@ class PlaylistResource extends Resource implements CopilotResource
                             ->helperText(__('This will be the name of the duplicated playlist.')),
                     ])
                     ->action(function ($record, $data) {
-                        app('Illuminate\Contracts\Bus\Dispatcher')
-                            ->dispatch(new DuplicatePlaylist($record, $data['name']));
+                        app(RustPanel::class)->run(DuplicatePlaylists::class, ['ids' => [$record->id], 'name' => $data['name']]);
                     })->after(function () {
                         Notification::make()
                             ->success()
@@ -4376,32 +4329,7 @@ class PlaylistResource extends Resource implements CopilotResource
                     ->color('success')
                     ->icon('heroicon-o-arrow-path')
                     ->action(function ($record) {
-                        // For media server playlists, dispatch the media server sync job
-                        if (in_array($record->source_type, [
-                            PlaylistSourceType::Emby,
-                            PlaylistSourceType::Jellyfin,
-                            PlaylistSourceType::Plex,
-                            PlaylistSourceType::AIOStreams,
-                        ])) {
-                            $integration = MediaServerIntegration::where('playlist_id', $record->id)->first();
-                            if ($integration) {
-                                app('Illuminate\Contracts\Bus\Dispatcher')
-                                    ->dispatch(new SyncMediaServer($integration->id));
-
-                                return;
-                            }
-                        }
-
-                        // For regular playlists, use the standard M3U import process
-                        $record->update([
-                            'status' => Status::Processing,
-                            'progress' => 0,
-                            'vod_progress' => 0,
-                            'resync_attempt' => 0,
-                        ]);
-                        $syncRun = app(SyncPipelineService::class)->startImport($record, trigger: 'filament_refresh');
-                        app('Illuminate\Contracts\Bus\Dispatcher')
-                            ->dispatch(new ProcessM3uImport($record, force: true, syncRunId: $syncRun->id));
+                        app(RustPanel::class)->run(ProcessPlaylists::class, ['ids' => [$record->id]]);
                     })->after(function ($record) {
                         $isMediaServer = in_array($record->source_type, [
                             PlaylistSourceType::Emby,
@@ -4466,12 +4394,10 @@ class PlaylistResource extends Resource implements CopilotResource
                             ->default(false),
                     ])
                     ->action(function ($record, array $data) {
-                        $record->update([
-                            'status' => Status::Processing,
-                            'series_progress' => 0,
+                        app(RustPanel::class)->run(ProcessPlaylistSeries::class, [
+                            'ids' => [$record->id],
+                            'overwrite_existing' => (bool) ($data['overwrite_existing'] ?? false),
                         ]);
-                        app('Illuminate\Contracts\Bus\Dispatcher')
-                            ->dispatch(new ProcessM3uImportSeries($record, force: true, overwriteExisting: (bool) ($data['overwrite_existing'] ?? false)));
                     })->after(function () {
                         Notification::make()
                             ->success()
@@ -4497,12 +4423,10 @@ class PlaylistResource extends Resource implements CopilotResource
                             ->default(false),
                     ])
                     ->action(function ($record, array $data) {
-                        $record->update([
-                            'status' => Status::Processing,
-                            'progress' => 0,
+                        app(RustPanel::class)->run(ProcessPlaylistVod::class, [
+                            'ids' => [$record->id],
+                            'overwrite_existing' => (bool) ($data['overwrite_existing'] ?? false),
                         ]);
-                        app('Illuminate\Contracts\Bus\Dispatcher')
-                            ->dispatch(new ProcessVodChannels(playlist: $record, force: (bool) ($data['overwrite_existing'] ?? false)));
                     })->after(function () {
                         Notification::make()
                             ->success()
@@ -4576,8 +4500,7 @@ class PlaylistResource extends Resource implements CopilotResource
                             ->helperText(__('This will be the name of the duplicated playlist.')),
                     ])
                     ->action(function ($record, $data) {
-                        app('Illuminate\Contracts\Bus\Dispatcher')
-                            ->dispatch(new DuplicatePlaylist($record, $data['name']));
+                        app(RustPanel::class)->run(DuplicatePlaylists::class, ['ids' => [$record->id], 'name' => $data['name']]);
                     })->after(function () {
                         Notification::make()
                             ->success()

@@ -1,0 +1,67 @@
+<?php
+
+namespace App\Panel\Playlists;
+
+use App\Enums\PlaylistSourceType;
+use App\Enums\Status;
+use App\Jobs\ProcessM3uImport;
+use App\Jobs\SyncMediaServer;
+use App\Models\MediaServerIntegration;
+use App\Models\User;
+use App\Panel\PanelAction;
+use App\Services\SyncPipelineService;
+use Illuminate\Support\Facades\Bus;
+
+/**
+ * Sync and process playlists: a media server playlist with an integration syncs its
+ * library, any other starts a forced import in a new sync run.
+ */
+class ProcessPlaylists implements PanelAction
+{
+    use LoadsPlaylists;
+
+    public const PATH = 'playlists/process';
+
+    /** The source types a media server integration syncs. */
+    public const MEDIA_SERVER_SOURCES = [
+        PlaylistSourceType::Emby,
+        PlaylistSourceType::Jellyfin,
+        PlaylistSourceType::Plex,
+        PlaylistSourceType::AIOStreams,
+    ];
+
+    public function __construct(private SyncPipelineService $syncPipeline) {}
+
+    /**
+     * @param  array<string, mixed>  $input
+     * @return array{processing: list<int>, media_server: list<int>}
+     */
+    public function handle(User $user, array $input): array
+    {
+        $processing = [];
+        $mediaServer = [];
+        foreach ($this->playlists($user, $input) as $playlist) {
+            if (in_array($playlist->source_type, self::MEDIA_SERVER_SOURCES, true)) {
+                $integration = MediaServerIntegration::where('playlist_id', $playlist->id)->first();
+                if ($integration) {
+                    Bus::dispatch(new SyncMediaServer($integration->id));
+                    $mediaServer[] = $playlist->id;
+
+                    continue;
+                }
+            }
+
+            $playlist->update([
+                'status' => Status::Processing,
+                'progress' => 0,
+                'vod_progress' => 0,
+                'resync_attempt' => 0,
+            ]);
+            $syncRun = $this->syncPipeline->startImport($playlist, trigger: 'filament_refresh');
+            Bus::dispatch(new ProcessM3uImport($playlist, force: true, syncRunId: $syncRun->id));
+            $processing[] = $playlist->id;
+        }
+
+        return ['processing' => $processing, 'media_server' => $mediaServer];
+    }
+}

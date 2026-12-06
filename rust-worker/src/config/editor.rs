@@ -165,12 +165,24 @@ pub struct Editor {
     #[env("MEDIA_SERVER_PROXY_URL_VERSION")]
     pub media_server_proxy_url_version: Option<String>,
 
+    /// `env('SYNC_RUN_STALE_MINUTES', 20)`: how long a post-import sync run may go quiet
+    /// before a new import replaces it.
+    #[env("SYNC_RUN_STALE_MINUTES")]
+    pub sync_run_stale_minutes: Option<String>,
+
     /// `env('M3U_PROXY_NORMALIZE_LIVE_OUTPUT', false)`.
     #[env("M3U_PROXY_NORMALIZE_LIVE_OUTPUT")]
     pub m3u_proxy_normalize_live_output: Option<String>,
 }
 
 impl Editor {
+    /// `config('dev.sync_run_stale_minutes')`, as `(int)` reads it.
+    pub fn sync_run_stale_minutes(&self) -> i64 {
+        self.sync_run_stale_minutes
+            .as_deref()
+            .map_or(20, crate::support::numbers::int)
+    }
+
     /// `config('proxy.media_server_url_version')`.
     pub fn media_server_url_version(&self) -> i64 {
         self.media_server_proxy_url_version

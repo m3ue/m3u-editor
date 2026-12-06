@@ -1236,4 +1236,20 @@ foreach (['40', '41'] as $n) {
     }
 }
 
+// Panel API process (the proxy owner's): an Emby playlist with its integration (a library
+// sync), a Plex one without (imported like any other), and one whose import finished long
+// ago with its run left open (stale, so replaced)
+$panelEmby = $copy('00000000-0000-4000-9000-000000000042', ['source_type' => 'emby'], 100000, $proxyUserId);
+DB::table('media_server_integrations')->insert(['name' => 'Panel Emby', 'type' => 'emby', 'user_id' => $proxyUserId, 'enabled' => true,
+    'playlist_id' => $panelEmby->id, 'created_at' => $now, 'updated_at' => $now]);
+$copy('00000000-0000-4000-9000-000000000043', ['source_type' => 'plex', 'resync_attempt' => 2, 'progress' => 0], 100000, $proxyUserId);
+$panelStale = $copy('00000000-0000-4000-9000-000000000044', [
+    'status' => 'processing', 'progress' => 0, 'vod_progress' => 0, 'resync_attempt' => 0, 'updated_at' => '2026-11-01 00:00:00',
+], 100000, $proxyUserId);
+DB::table('sync_runs')->insert([
+    'playlist_id' => $panelStale->id, 'user_id' => $proxyUserId, 'status' => 'running', 'phases' => '["import"]',
+    'phase_statuses' => '{"import": "completed"}', 'context' => '{}', 'current_phase' => 'vod_metadata',
+    'started_at' => '2026-11-01 00:00:00', 'created_at' => '2026-11-01 00:00:00', 'updated_at' => '2026-11-01 00:00:00',
+]);
+
 echo "http fixtures ready\n";

@@ -12,6 +12,7 @@ pub mod rules;
 pub mod series_merge;
 pub mod stream_probe;
 pub mod strm_sync;
+pub mod sync_pipeline;
 pub mod sync_reset;
 pub mod unmerge;
 pub mod xtream_account;

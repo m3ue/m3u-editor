@@ -5,11 +5,22 @@
  * routes that serve them, and the client's handling of the Rust app's answers.
  */
 
+use App\Enums\PlaylistSourceType;
 use App\Enums\Status;
 use App\Enums\SyncRunStatus;
+use App\Jobs\DuplicatePlaylist;
+use App\Jobs\ProcessM3uImport;
+use App\Jobs\ProcessM3uImportSeries;
+use App\Jobs\ProcessVodChannels;
+use App\Jobs\SyncMediaServer;
+use App\Models\MediaServerIntegration;
 use App\Models\Playlist;
 use App\Models\SyncRun;
 use App\Models\User;
+use App\Panel\Playlists\DuplicatePlaylists;
+use App\Panel\Playlists\ProcessPlaylists;
+use App\Panel\Playlists\ProcessPlaylistSeries;
+use App\Panel\Playlists\ProcessPlaylistVod;
 use App\Panel\Playlists\ResetPlaylistProcessing;
 use App\Panel\Playlists\ResetPlaylists;
 use App\Services\RustPanel;
@@ -97,6 +108,56 @@ it('serves the signed route and refuses unsigned, tampered or stale requests', f
         ->assertOk()
         ->assertExactJson(['reset' => [$this->playlist->id]]);
     expect($this->playlist->fresh()->status)->toBe(Status::Pending);
+});
+
+it('starts a forced import in the playlist\'s running sync run', function () {
+    $this->playlist->update(['vod_progress' => 30, 'resync_attempt' => 2]);
+
+    $result = app(RustPanel::class)->run(ProcessPlaylists::class, ['ids' => [$this->playlist->id]], $this->user);
+
+    expect($result)->toBe(['processing' => [$this->playlist->id], 'media_server' => []]);
+    $playlist = $this->playlist->fresh();
+    expect($playlist->progress)->toEqual(0)
+        ->and($playlist->vod_progress)->toEqual(0)
+        ->and($playlist->resync_attempt)->toBe(0);
+    // The run still going is the one the import joins
+    Bus::assertDispatched(ProcessM3uImport::class, fn (ProcessM3uImport $job): bool => $job->force && $job->syncRunId === $this->run->id);
+});
+
+it('syncs a media server playlist\'s library, Plex included, and imports one without an integration', function () {
+    $plex = Playlist::factory()->for($this->user)->createQuietly(['source_type' => PlaylistSourceType::Plex]);
+    $integration = MediaServerIntegration::factory()->for($this->user)->create(['playlist_id' => $plex->id]);
+    $emby = Playlist::factory()->for($this->user)->createQuietly(['source_type' => PlaylistSourceType::Emby]);
+
+    $result = app(RustPanel::class)->run(ProcessPlaylists::class, ['ids' => [$plex->id, $emby->id]], $this->user);
+
+    expect($result)->toBe(['processing' => [$emby->id], 'media_server' => [$plex->id]]);
+    Bus::assertDispatched(SyncMediaServer::class, fn (SyncMediaServer $job): bool => $job->integrationId === $integration->id);
+    Bus::assertDispatched(ProcessM3uImport::class, 1);
+    expect(SyncRun::where('playlist_id', $emby->id)->where('trigger', 'filament_refresh')->exists())->toBeTrue();
+});
+
+it('fetches series and VOD metadata, overwriting only when asked', function () {
+    app(RustPanel::class)->run(ProcessPlaylistSeries::class, ['ids' => [$this->playlist->id], 'overwrite_existing' => true], $this->user);
+    app(RustPanel::class)->run(ProcessPlaylistVod::class, ['ids' => [$this->playlist->id]], $this->user);
+
+    Bus::assertDispatched(ProcessM3uImportSeries::class, fn (ProcessM3uImportSeries $job): bool => $job->overwriteExisting);
+    Bus::assertDispatched(ProcessVodChannels::class, fn (ProcessVodChannels $job): bool => ! $job->force);
+    expect($this->playlist->fresh()->progress)->toEqual(0)
+        ->and(fn () => app(RustPanel::class)->run(ProcessPlaylistVod::class, ['ids' => [$this->playlist->id], 'overwrite_existing' => 'yes'], $this->user))
+        ->toThrow(ValidationException::class);
+});
+
+it('duplicates a playlist under the name given', function () {
+    expect(app(RustPanel::class)->run(DuplicatePlaylists::class, ['ids' => [$this->playlist->id], 'name' => 'Copy'], $this->user))
+        ->toBe(['duplicating' => $this->playlist->id])
+        ->and(fn () => app(RustPanel::class)->run(DuplicatePlaylists::class, ['ids' => [$this->playlist->id]], $this->user))
+        ->toThrow(ValidationException::class)
+        ->and(fn () => app(RustPanel::class)->run(DuplicatePlaylists::class, ['ids' => [$this->playlist->id], 'name' => 'Copy'], User::factory()->create()))
+        ->toThrow(AuthorizationException::class);
+
+    Bus::assertDispatched(DuplicatePlaylist::class, fn (DuplicatePlaylist $job): bool => $job->name === 'Copy' && $job->playlist->is($this->playlist));
+    Bus::assertDispatchedTimes(DuplicatePlaylist::class, 1);
 });
 
 describe('with the worker enabled', function () {

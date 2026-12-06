@@ -3961,21 +3961,9 @@ parameters:
 			path: app/Filament/Resources/Playlists/Pages/ViewPlaylist.php
 
 		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$id\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Filament/Resources/Playlists/PlaylistResource.php
-
-		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$name\.$#'
 			identifier: property.notFound
 			count: 4
-			path: app/Filament/Resources/Playlists/PlaylistResource.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$source_type\.$#'
-			identifier: property.notFound
-			count: 1
 			path: app/Filament/Resources/Playlists/PlaylistResource.php
 
 		-
@@ -4016,18 +4004,6 @@ parameters:
 
 		-
 			message: '#^Parameter \#1 \$components of method Filament\\Schemas\\Components\\Component\:\:schema\(\) expects array\<Illuminate\\Contracts\\Support\\Htmlable\|string\>\|Closure\|Filament\\Schemas\\Schema, array\<int, Filament\\Forms\\Components\\Component\> given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Filament/Resources/Playlists/PlaylistResource.php
-
-		-
-			message: '#^Parameter \#1 \$playlist of class App\\Jobs\\ProcessM3uImport constructor expects App\\Models\\Playlist, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Filament/Resources/Playlists/PlaylistResource.php
-
-		-
-			message: '#^Parameter \#1 \$playlist of method App\\Services\\SyncPipelineService\:\:startImport\(\) expects App\\Models\\Playlist, Illuminate\\Database\\Eloquent\\Model given\.$#'
 			identifier: argument.type
 			count: 1
 			path: app/Filament/Resources/Playlists/PlaylistResource.php
