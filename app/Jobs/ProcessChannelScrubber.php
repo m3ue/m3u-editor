@@ -3,6 +3,7 @@
 namespace App\Jobs;
 
 use App\Enums\Status;
+use App\Models\ChannelFailover;
 use App\Models\ChannelScrubber;
 use App\Models\ChannelScrubberLog;
 use Carbon\Carbon;
@@ -10,6 +11,7 @@ use Exception;
 use Filament\Notifications\Notification;
 use Illuminate\Bus\Batch;
 use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Log;
@@ -72,7 +74,20 @@ class ProcessChannelScrubber implements ShouldQueue
 
             $query = $playlist->channels()
                 ->when(! $scrubber->include_vod, fn ($q) => $q->where('is_vod', false))
-                ->when(! $scrubber->scan_all, fn ($q) => $q->where('enabled', true));
+                ->when(! $scrubber->scan_in_use && ! $scrubber->scan_all, fn ($q) => $q->where('enabled', true));
+
+            if ($scrubber->scan_in_use) {
+                $failovers = ChannelFailover::query()
+                    ->where('user_id', $scrubber->user_id)
+                    ->whereHas('channel', fn (Builder $q) => $q->where('user_id', $scrubber->user_id))
+                    ->whereHas('channelFailover', fn (Builder $q) => $q->where('user_id', $scrubber->user_id));
+
+                $query->where('channels.user_id', $scrubber->user_id)
+                    ->where(fn (Builder $q) => $q->where('enabled', true)
+                        ->orWhereIn('channels.id', (clone $failovers)->select('channel_id'))
+                        ->orWhereIn('channels.id', (clone $failovers)->select('channel_failover_id'))
+                        ->orWhereIn('channels.id', $scrubber->recoveryChannels()->select('channels.id')));
+            }
 
             $channelCount = $query->count();
 
@@ -111,6 +126,7 @@ class ProcessChannelScrubber implements ShouldQueue
                     disableDead: $scrubber->disable_dead ?? true,
                     enableLive: $scrubber->enable_live ?? false,
                     protectFailoverChannels: $scrubber->protect_failover_channels ?? true,
+                    trackRecovery: $scrubber->scan_in_use,
                 ))
                 ->all();
 
