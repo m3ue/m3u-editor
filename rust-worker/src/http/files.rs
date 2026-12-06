@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-use laravel::db::{self, sqlx::Row as _, values};
+use laravel::db::{self, col, values};
 use laravel::http::{HeaderValue, header};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
@@ -15,7 +15,6 @@ use serde_json::{Map, Value};
 use super::media_proxy::serve_local_file;
 use super::response::{editor, redirect};
 use crate::playlist::output::Kind;
-use crate::playlist::output::channels::Sql;
 use crate::support::settings::GeneralSettings;
 use crate::support::{app_time, php_url, storage};
 
@@ -40,15 +39,17 @@ pub(super) fn routes(router: &mut Router) {
 }
 
 /// A short URL row.
+#[derive(db::FromRow)]
 struct ShortUrl {
     id: i64,
     destination_url: String,
-    redirect_status_code: u16,
+    redirect_status_code: i32,
     single_use: bool,
-    forward_query_params: bool,
+    forward_query_params: Option<bool>,
     track_visits: bool,
-    track_ip_address: bool,
-    track_referer_url: bool,
+    track_ip_address: Option<bool>,
+    track_referer_url: Option<bool>,
+    /// The editor's wall clock.
     activated_at: Option<Timestamp>,
     deactivated_at: Option<Timestamp>,
 }
@@ -60,28 +61,24 @@ async fn short_url(request: Request, key: String, path: Option<String>) -> larav
     if !KEY.is_match(&key) {
         return Ok(editor(&request));
     }
-    let mut sql = Sql::default();
-    sql.push(
-        "select id, destination_url, redirect_status_code, single_use, forward_query_params, track_visits, \
-         track_ip_address, track_referer_url, activated_at, deactivated_at from short_urls where url_key = ",
-    )
-    .text(key)
-    .push(" limit 1");
-    let rows = sql.fetch_all().await?;
-    let Some(row) = rows.first() else {
+    let url = db::table("short_urls")
+        .select([
+            "id",
+            "destination_url",
+            "redirect_status_code",
+            "single_use",
+            "forward_query_params",
+            "track_visits",
+            "track_ip_address",
+            "track_referer_url",
+            "activated_at",
+            "deactivated_at",
+        ])
+        .filter(col("url_key").eq(key))
+        .first::<ShortUrl>()
+        .await?;
+    let Some(url) = url else {
         return Ok(editor(&request));
-    };
-    let url = ShortUrl {
-        id: row.try_get("id")?,
-        destination_url: row.try_get("destination_url")?,
-        redirect_status_code: u16::try_from(row.try_get::<i32, _>("redirect_status_code")?).unwrap_or(301),
-        single_use: row.try_get("single_use")?,
-        forward_query_params: row.try_get::<Option<bool>, _>("forward_query_params")?.unwrap_or(false),
-        track_visits: row.try_get("track_visits")?,
-        track_ip_address: row.try_get::<Option<bool>, _>("track_ip_address")?.unwrap_or(false),
-        track_referer_url: row.try_get::<Option<bool>, _>("track_referer_url")?.unwrap_or(false),
-        activated_at: crate::playlist::output::channels::wall_clock(row, "activated_at")?,
-        deactivated_at: crate::playlist::output::channels::wall_clock(row, "deactivated_at")?,
     };
 
     let timezone = GeneralSettings::load().await?.timezone();
@@ -101,8 +98,8 @@ async fn short_url(request: Request, key: String, path: Option<String>) -> larav
     // `recordVisit()`: tracking is off unless a URL was made with it (the editor never does),
     // and only its address and referer are recorded here
     let stamp = app_time::to_second(now);
-    let ip = (url.track_visits && url.track_ip_address).then(|| request.ip().to_string());
-    let referer = (url.track_visits && url.track_referer_url)
+    let ip = (url.track_visits && url.track_ip_address.unwrap_or(false)).then(|| request.ip().to_string());
+    let referer = (url.track_visits && url.track_referer_url.unwrap_or(false))
         .then(|| request.header("referer").map(str::to_owned))
         .flatten();
     db::table("short_url_visits")
@@ -121,7 +118,7 @@ async fn short_url(request: Request, key: String, path: Option<String>) -> larav
 
     let query = crate::http::input::parse_str(request.uri().query().unwrap_or(""));
     let mut target = url.destination_url.clone();
-    if url.forward_query_params && !query.is_empty() {
+    if url.forward_query_params.unwrap_or(false) && !query.is_empty() {
         let separator = if php_url::query(&target).is_some_and(|query| !query.is_empty()) {
             '&'
         } else {
@@ -149,7 +146,10 @@ async fn short_url(request: Request, key: String, path: Option<String>) -> larav
         target = base;
     }
     let mut response = redirect(&target, None);
-    *response.status_mut() = StatusCode::from_u16(url.redirect_status_code).unwrap_or(StatusCode::MOVED_PERMANENTLY);
+    *response.status_mut() = u16::try_from(url.redirect_status_code)
+        .ok()
+        .and_then(|code| StatusCode::from_u16(code).ok())
+        .unwrap_or(StatusCode::MOVED_PERMANENTLY);
     Ok(response)
 }
 
@@ -315,29 +315,22 @@ async fn cached_content(
         return Ok(editor(&request));
     }
     // `uuid` is a Postgres uuid: one that isn't fails the query, as in PHP
-    let mut sql = Sql::default();
-    sql.push("select disk, file_path from cached_content_files where uuid = cast(")
-        .text(uuid)
-        .push(" as uuid) and status = ")
-        .text("completed")
-        .push(" and (playlist_id = ")
-        .int(playlist.id)
-        .push(" or playlist_id in (select id from playlists where share_cache_across_playlists = ")
-        .bool(true)
-        .push(" and id != ")
-        .int(playlist.id)
-        .push(" and user_id = (select user_id from playlists where id = ")
-        .int(playlist.id)
-        .push("))) limit 1");
-    let rows = match sql.fetch_all().await {
-        Ok(rows) => rows,
-        Err(_) => return Ok(editor(&request)),
-    };
-    let Some(row) = rows.first() else {
+    let owner = db::table("playlists").select(["user_id"]).filter(col("id").eq(playlist.id));
+    let sharing = db::table("playlists").select(["id"]).filter(
+        col("share_cache_across_playlists").eq(true) & col("id").ne(playlist.id) & col("user_id").eq(owner),
+    );
+    let found = db::table("cached_content_files")
+        .select(["disk", "file_path"])
+        .filter(col("uuid").eq(db::raw!("cast({uuid} as uuid)")) & col("status").eq("completed"))
+        .filter(col("playlist_id").eq(playlist.id) | col("playlist_id").is_in(sharing))
+        .first::<(Option<String>, Option<String>)>()
+        .await;
+    let Ok(found) = found else {
         return Ok(editor(&request));
     };
-    let disk: Option<String> = row.try_get("disk")?;
-    let file_path: Option<String> = row.try_get("file_path")?;
+    let Some((disk, file_path)) = found else {
+        return Ok(editor(&request));
+    };
     let Some(file_path) = file_path.filter(|path| !path.is_empty() && path != "0") else {
         return Ok(editor(&request));
     };

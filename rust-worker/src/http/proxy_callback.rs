@@ -2,13 +2,12 @@
 //! webhooks and the network broadcast callback. Each takes the proxy's shared token
 //! (`VerifyM3uProxyCallback`) and is throttled (`ThrottleM3uProxyCallback`).
 
-use laravel::db::sqlx::Row as _;
+use laravel::db::{self, col};
 use laravel::prelude::*;
 use serde_json::{Map, Value, json};
 
 use super::input::Input;
 use super::response::{editor, php_json};
-use crate::playlist::output::channels::Sql;
 use crate::proxy::failover::{self, Lookup};
 use crate::proxy::history::Recorder;
 use crate::proxy::profiles::{self, PlaylistProfile};
@@ -319,15 +318,15 @@ async fn broadcast_callback(request: Request) -> laravel::Result<Response> {
         return Ok(php_json(400, &json!({ "error": "Missing network_id" })));
     };
     // `networks.uuid` is a Postgres uuid: an invalid one is a query error, as in PHP
-    let mut sql = Sql::default();
-    sql.push("select id from networks where uuid = cast(")
-        .text(php::to_string(network_id))
-        .push(" as uuid) limit 1");
-    let rows = match sql.fetch_all().await {
-        Ok(rows) => rows,
-        Err(_) => return Ok(editor(&request)),
+    let network_uuid = php::to_string(network_id);
+    let found = db::table("networks")
+        .filter(col("uuid").eq(db::raw!("cast({network_uuid} as uuid)")))
+        .value::<i64>("id")
+        .await;
+    let Ok(found) = found else {
+        return Ok(editor(&request));
     };
-    let Some(id) = rows.first().map(|row| row.try_get::<i64, _>("id")).transpose()? else {
+    let Some(id) = found else {
         tracing::warn!("Broadcast callback for unknown network");
         return Ok(php_json(404, &json!({ "error": "Network not found" })));
     };
