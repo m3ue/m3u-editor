@@ -1,15 +1,14 @@
 //! `StreamHistoryRecorder`: Proxy > Watch History, a `StreamWatchSession` per player connection
 //! to a live channel, movie or episode, opened and closed from the proxy's webhooks.
 
-use laravel::db::{self, sqlx::Row as _, values};
+use laravel::db::{self, values};
 
 use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
 use serde_json::{Map, Value};
 
 use crate::media::logos::Logos;
-use crate::models::{Channel, EpgChannel, Episode, PlaylistAuth, PlaylistViewer, Series, StreamWatchSession};
-use crate::playlist::output::channels::Sql;
+use crate::models::{Channel, Epg, EpgChannel, Episode, PlaylistAuth, PlaylistViewer, Series, StreamWatchSession};
 use crate::playlist::output::m3u::Environment;
 use crate::playlist::output::{self, Playlist};
 use crate::support::json as php;
@@ -436,17 +435,10 @@ async fn record_programme(session_id: i64, timezone: &TimeZone) -> laravel::Resu
     let Some(epg_channel) = epg_channel else {
         return Ok(());
     };
-    // `uuid` is a Postgres uuid, read as text
-    let mut sql = Sql::default();
-    sql.push("select \"uuid\"::text as \"uuid\" from \"epgs\" where \"id\" = ")
-        .int(epg_channel.epg_id);
-    let Some(uuid) = sql
-        .fetch_all()
+    let Some(uuid) = Epg::query()
+        .find(epg_channel.epg_id)
         .await?
-        .first()
-        .map(|row| row.try_get::<Option<String>, _>("uuid"))
-        .transpose()?
-        .flatten()
+        .map(|epg| epg.uuid.to_string())
     else {
         return Ok(());
     };

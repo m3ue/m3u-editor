@@ -6,11 +6,11 @@
 use std::sync::LazyLock;
 
 use regex::Regex;
+use laravel::db::{self, col};
 use serde_json::{Value, json};
 
 use super::media_server::Integration;
 use super::streams::StreamRequest;
-use crate::playlist::output::channels::Sql;
 use crate::support::json as php;
 use crate::support::php_cache;
 
@@ -41,26 +41,9 @@ pub async fn resolve(url: &str, request: &StreamRequest) -> laravel::Result<Opti
             return Ok(None);
         }
         let resolved = match &m[2] {
-            "channel" => {
-                let mut sql = Sql::default();
-                sql.push("select movie_data from channels where id = ")
-                    .int(crate::support::numbers::int(&m[3]))
-                    .push(" and aio_integration_id = ")
-                    .int(integration.id)
-                    .push(" limit 1");
-                first_json(sql, "movie_data")
-                    .await?
-                    .and_then(|data| resolved_url(&data))
-            }
-            "episode" => {
-                let mut sql = Sql::default();
-                sql.push("select info from episodes where id = ")
-                    .int(crate::support::numbers::int(&m[3]))
-                    .push(" and exists (select 1 from series where series.id = episodes.series_id and series.aio_integration_id = ")
-                    .int(integration.id)
-                    .push(") limit 1");
-                first_json(sql, "info").await?.and_then(|data| resolved_url(&data))
-            }
+            kind @ ("channel" | "episode") => aio_item_data(kind, crate::support::numbers::int(&m[3]), integration.id)
+                .await?
+                .and_then(|data| resolved_url(&data)),
             _ => php_cache::get(&aiostreams_live_cache_key(integration.id, &m[3]))
                 .await
                 .and_then(|value| value.as_str().map(str::to_owned)),
@@ -136,12 +119,27 @@ fn resolved_url(data: &Value) -> Option<String> {
     data.get("aiostreams")?.get("resolved_url")?.as_str().map(str::to_owned)
 }
 
-async fn first_json(sql: Sql, column: &str) -> laravel::Result<Option<Value>> {
-    use laravel::db::sqlx::Row as _;
-    let rows = sql.fetch_all().await?;
-    Ok(rows
-        .first()
-        .and_then(|row| row.try_get::<Option<Value>, _>(column).ok().flatten()))
+/// An AIOStreams item's stored stream data: a channel's `movie_data` or an episode's `info`,
+/// when the item belongs to the integration (an episode through its series).
+pub async fn aio_item_data(kind: &str, item_id: i64, integration_id: i64) -> laravel::Result<Option<Value>> {
+    match kind {
+        "channel" => {
+            db::table("channels")
+                .filter(col("id").eq(item_id) & col("aio_integration_id").eq(integration_id))
+                .value::<Value>("movie_data")
+                .await
+        }
+        "episode" => {
+            let from_integration = db::table("series").filter(
+                col("series.id").eq(col("episodes.series_id")) & col("series.aio_integration_id").eq(integration_id),
+            );
+            db::table("episodes")
+                .filter(col("id").eq(item_id) & db::exists(from_integration))
+                .value::<Value>("info")
+                .await
+        }
+        _ => Ok(None),
+    }
 }
 
 /// `base64_decode()` (non-strict), as text.

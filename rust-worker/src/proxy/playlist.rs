@@ -2,11 +2,10 @@
 //! the four kinds, with its capacity, headers and stream profiles), and the standard
 //! playlist that pools provider profiles (`Pool`).
 
-use laravel::db::sqlx::Row as _;
+use laravel::db::{self, col};
 use laravel::model::model;
 use serde_json::Value;
 
-use crate::playlist::output::channels::Sql;
 use crate::playlist::output::{self, Kind, Playlist};
 
 /// The editor's `playlists` table, as provider profile selection and Redirect mode read it.
@@ -52,6 +51,19 @@ impl Pool {
             None => Ok(None),
         }
     }
+}
+
+/// The proxy columns every playlist table shares.
+#[derive(db::FromRow)]
+struct ProxyColumns {
+    available_streams: i64,
+    user_agent: Option<String>,
+    custom_headers: Option<Value>,
+    strict_live_ts: Option<bool>,
+    use_sticky_session: Option<bool>,
+    stream_profile_id: Option<i64>,
+    vod_stream_profile_id: Option<i64>,
+    proxy_options: Option<Value>,
 }
 
 /// A playlist a stream is requested through, with the columns the proxy path reads.
@@ -103,31 +115,34 @@ impl Streaming {
             Kind::Merged => "merged_playlists",
             Kind::Alias => "playlist_aliases",
         };
-        let mut sql = Sql::default();
-        sql.push(
-            "select available_streams, user_agent, custom_headers, strict_live_ts, use_sticky_session, \
-             stream_profile_id, vod_stream_profile_id, proxy_options from ",
-        )
-        .push(table)
-        .push(" where id = ")
-        .int(playlist.id);
-        let rows = sql.fetch_all().await?;
-        let row = rows
-            .first()
+        let row = db::table(table)
+            .select([
+                "available_streams",
+                "user_agent",
+                "custom_headers",
+                "strict_live_ts",
+                "use_sticky_session",
+                "stream_profile_id",
+                "vod_stream_profile_id",
+                "proxy_options",
+            ])
+            .filter(col("id").eq(playlist.id))
+            .first::<ProxyColumns>()
+            .await?
             .ok_or_else(|| laravel::Error::msg("The playlist no longer exists"))?;
         let pool = match playlist.kind {
             Kind::Standard => Pool::find_some(Some(playlist.id)).await?,
             _ => None,
         };
         Ok(Self {
-            available_streams: i64::from(row.try_get::<i32, _>("available_streams")?),
-            user_agent: row.try_get("user_agent")?,
-            custom_headers: row.try_get("custom_headers")?,
-            strict_live_ts: row.try_get::<Option<bool>, _>("strict_live_ts")?.unwrap_or(false),
-            use_sticky_session: row.try_get::<Option<bool>, _>("use_sticky_session")?.unwrap_or(false),
-            stream_profile_id: row.try_get("stream_profile_id")?,
-            vod_stream_profile_id: row.try_get("vod_stream_profile_id")?,
-            proxy_options: row.try_get("proxy_options")?,
+            available_streams: row.available_streams,
+            user_agent: row.user_agent,
+            custom_headers: row.custom_headers,
+            strict_live_ts: row.strict_live_ts.unwrap_or(false),
+            use_sticky_session: row.use_sticky_session.unwrap_or(false),
+            stream_profile_id: row.stream_profile_id,
+            vod_stream_profile_id: row.vod_stream_profile_id,
+            proxy_options: row.proxy_options,
             pool,
             playlist,
         })
@@ -149,13 +164,9 @@ impl Streaming {
             (Kind::Alias, None) => return Ok(None),
         };
         let Some(id) = id else { return Ok(None) };
-        let mut sql = Sql::default();
-        sql.push("select id from dvr_settings where ")
-            .push(column)
-            .push(" = ")
-            .int(id)
-            .push(" limit 1");
-        let rows = sql.fetch_all().await?;
-        Ok(rows.first().map(|row| row.try_get::<i64, _>("id")).transpose()?)
+        db::table("dvr_settings")
+            .filter(col(column).eq(id))
+            .value::<i64>("id")
+            .await
     }
 }

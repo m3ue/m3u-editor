@@ -16,7 +16,7 @@ use tokio::io::{AsyncReadExt as _, AsyncSeekExt as _};
 use super::response::{editor, php_json};
 use super::signature::valid_relative;
 use crate::proxy::media_server::Integration;
-use crate::proxy::upstream::{aiostreams_live_cache_key, php_base64_decode};
+use crate::proxy::upstream::{aio_item_data, aiostreams_live_cache_key, php_base64_decode};
 use crate::support::{json as php, numbers, php_cache};
 
 pub(super) fn routes(router: &mut Router) {
@@ -248,14 +248,10 @@ async fn local_media(request: Request, integration_id: String, item: String) -> 
     if !file.exists() {
         return Ok(error(404, "File not found"));
     }
-    let mut sql = crate::playlist::output::channels::Sql::default();
-    sql.push("select local_media_paths from media_server_integrations where id = ")
-        .int(integration.id);
-    let rows = sql.fetch_all().await?;
-    let configured: Option<Value> = rows.first().and_then(|row| {
-        use laravel::db::sqlx::Row as _;
-        row.try_get("local_media_paths").ok().flatten()
-    });
+    let configured = laravel::db::table("media_server_integrations")
+        .filter(laravel::db::col("id").eq(integration.id))
+        .value::<Value>("local_media_paths")
+        .await?;
     let real = std::fs::canonicalize(file).ok();
     let link_dir = file.parent().and_then(|dir| std::fs::canonicalize(dir).ok());
     let allowed = crate::playlist::output::items(configured.as_ref()).iter().any(|entry| {
@@ -474,40 +470,21 @@ async fn aiostreams_media(
         return Ok(response);
     }
     let resolved = match kind.as_str() {
-        "channel" => {
-            let mut sql = crate::playlist::output::channels::Sql::default();
-            sql.push("select movie_data from channels where id = ")
-                .int(item_id)
-                .push(" and aio_integration_id = ")
-                .int(integration_id)
-                .push(" limit 1");
-            resolved_from(sql, "movie_data").await?
-        }
-        "episode" => {
-            let mut sql = crate::playlist::output::channels::Sql::default();
-            sql.push("select info from episodes where id = ")
-                .int(item_id)
-                .push(" and exists (select 1 from series where series.id = episodes.series_id and series.aio_integration_id = ")
-                .int(integration_id)
-                .push(") limit 1");
-            resolved_from(sql, "info").await?
-        }
+        kind @ ("channel" | "episode") => resolved_from(aio_item_data(kind, item_id, integration_id).await?),
         _ => live_token_url(integration_id, &item).await,
     };
     Ok(proxy_resolved(&request, resolved).await)
 }
 
-async fn resolved_from(sql: crate::playlist::output::channels::Sql, column: &str) -> laravel::Result<Option<String>> {
-    use laravel::db::sqlx::Row as _;
-    let rows = sql.fetch_all().await?;
-    let data: Option<Value> = rows.first().and_then(|row| row.try_get(column).ok().flatten());
-    Ok(data.and_then(|data| {
+/// The resolved URL in an item's stored AIOStreams data (decoded when stored as JSON text).
+fn resolved_from(data: Option<Value>) -> Option<String> {
+    data.and_then(|data| {
         let data = match data {
             Value::String(text) => serde_json::from_str(&text).ok()?,
             other => other,
         };
         data.pointer("/aiostreams/resolved_url")?.as_str().map(str::to_owned)
-    }))
+    })
 }
 
 async fn live_token_url(integration_id: i64, token: &str) -> Option<String> {

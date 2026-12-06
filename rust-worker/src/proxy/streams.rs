@@ -6,7 +6,7 @@
 use std::time::Duration;
 
 use hmac::{Hmac, KeyInit, Mac};
-use laravel::db::sqlx::Row as _;
+use laravel::db::{self, col};
 use laravel::time::tz::TimeZone;
 use serde_json::{Map, Value, json};
 use sha2::Sha256;
@@ -20,7 +20,6 @@ use super::timeshift::{self, CatchupChannel};
 use crate::http::input::Input;
 use crate::models::PlaylistAuth;
 use crate::playlist::output::Kind;
-use crate::playlist::output::channels::Sql;
 use crate::support::json as php;
 use crate::support::php_cache;
 use crate::support::settings::GeneralSettings;
@@ -607,17 +606,11 @@ async fn recording_channel_ids(playlist: &Streaming) -> laravel::Result<Vec<i64>
     let Some(setting) = playlist.dvr_setting_id().await? else {
         return Ok(Vec::new());
     };
-    let mut sql = Sql::default();
-    sql.push("select channel_id from dvr_recordings where dvr_setting_id = ")
-        .int(setting)
-        .push(" and status = ")
-        .text("recording");
-    Ok(sql
-        .fetch_all()
-        .await?
-        .iter()
-        .map(|row| row.try_get::<Option<i64>, _>("channel_id").ok().flatten().unwrap_or(0))
-        .collect())
+    let channel_ids = db::table("dvr_recordings")
+        .filter(col("dvr_setting_id").eq(setting) & col("status").eq("recording"))
+        .pluck::<Option<i64>>("channel_id")
+        .await?;
+    Ok(channel_ids.into_iter().map(|id| id.unwrap_or(0)).collect())
 }
 
 /// Evicts the oldest live viewer stream of `kind` on the playlist (never `exclude` or a
@@ -757,15 +750,15 @@ pub async fn channel_url(
     }
 
     if reuse_dvr_recording && !is_timeshift {
-        let mut sql = Sql::default();
-        sql.push("select uuid::text as uuid from dvr_recordings where channel_id = ")
-            .int(id)
-            .push(" and status = ")
-            .text("recording")
-            .push(" and proxy_network_id is not null order by created_at desc limit 1");
-        if let Some(row) = sql.fetch_all().await?.first() {
-            let uuid: String = row.try_get("uuid").map_err(laravel::Error::from)?;
-            return Ok(dvr_signed_url(&request.root_url, &uuid));
+        let recording = db::table("dvr_recordings")
+            .filter(
+                col("channel_id").eq(id) & col("status").eq("recording") & col("proxy_network_id").is_not_null(),
+            )
+            .order_by(col("created_at").desc())
+            .value::<laravel::str::Uuid>("uuid")
+            .await?;
+        if let Some(uuid) = recording {
+            return Ok(dvr_signed_url(&request.root_url, &uuid.to_string()));
         }
     }
 
