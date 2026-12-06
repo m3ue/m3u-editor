@@ -8,7 +8,7 @@
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
-use laravel::db::{self, Builder, Condition, col};
+use laravel::db::{self, Builder, Condition, Selection, col};
 use laravel::numeric::Decimal;
 use serde_json::{Value, json};
 
@@ -199,15 +199,10 @@ impl GroupRow {
     }
 }
 
-/// The groups, with what `GroupRow` reads.
+/// The groups, every column selected as Eloquent selects them (the planner weighs row
+/// width, and these lists keep the order rows come back in).
 fn groups() -> Builder {
-    db::table("groups").select([
-        "groups.id",
-        "groups.name",
-        "groups.name_internal",
-        "groups.parent_id",
-        "groups.sort_order",
-    ])
+    db::table("groups").select(["groups.*"])
 }
 
 /// The channels-exist condition `groupCategories()` puts on a group (the channel table is
@@ -254,6 +249,7 @@ async fn group_categories(playlist: &Playlist, is_vod: bool, alias_filter: &[Str
                 "merged_playlist_playlist",
                 col("merged_playlist_playlist.playlist_id").eq(col("groups.playlist_id")),
             )
+            .add_select([col("merged_playlist_playlist.merged_playlist_id").alias("laravel_through_key")])
             .filter(col("merged_playlist_playlist.merged_playlist_id").eq(merged_playlist_id))
             .filter(alias.and_then(|alias| alias.merged_groups_condition())),
         _ => return Ok(Vec::new()),
@@ -423,20 +419,27 @@ async fn tag_entries(
     let carried = db::table("taggables")
         .select(["tag_id"])
         .filter(col("taggable_type").eq(morph) & col("taggable_id").is_in(item_ids.to_vec()));
+    // Every column, as `groupTags()` selects them (row width can change the order rows come
+    // back in, which ties keep)
     let rows = db::table("tags")
         .join("taggables", col("tags.id").eq(col("taggables.tag_id")))
-        .select(["tags.id", "tags.name", "tags.order_column"])
+        .select([
+            col("tags.*").into(),
+            col("taggables.taggable_id").alias("pivot_taggable_id"),
+            col("taggables.tag_id").alias("pivot_tag_id"),
+            col("taggables.taggable_type").alias("pivot_taggable_type"),
+        ] as [Selection; 4])
         .filter(
             col("taggables.taggable_id").eq(custom_playlist_id)
                 & col("taggables.taggable_type").eq("custom_playlist")
                 & col("type").eq(tag_type)
                 & col("id").is_in(carried),
         )
-        .get::<(i64, Option<Value>, Option<i32>)>()
+        .get::<TagRow>()
         .await?;
     let mut tags: Vec<(i64, Value, Option<i64>)> = rows
         .into_iter()
-        .map(|(id, name, order)| (id, name.unwrap_or(Value::Null), order.map(i64::from)))
+        .map(|tag| (tag.id, tag.name.unwrap_or(Value::Null), tag.order_column.map(i64::from)))
         .collect();
     // PHP compares null with an integer as booleans
     tags.sort_by(|left, right| php_compare_order(left.2, right.2));
@@ -448,6 +451,14 @@ async fn tag_entries(
             sort: order.map_or(999_999.0, |order| order as f64),
         })
         .collect())
+}
+
+/// A tag as the categories read it.
+#[derive(db::FromRow)]
+struct TagRow {
+    id: i64,
+    name: Option<Value>,
+    order_column: Option<i32>,
 }
 
 /// `<=>` between two nullable integers, as PHP 8 compares them.
@@ -497,17 +508,16 @@ async fn fallback_rows(
         .select([column])
         .filter(col("id").is_in(item_ids.to_vec()) & col(column).is_not_null());
     let rows = db::table(table)
-        .select(["id", "name", "sort_order"])
         .filter(col("id").is_in(used))
         .when(soft_deletes, |query| {
             query.filter(col(format!("{table}.deleted_at").as_str()).is_null())
         })
         .order_by(col("sort_order").asc())
-        .get::<(i64, Option<String>, Option<Decimal>)>()
+        .get::<CategoryRow>()
         .await?;
     Ok(rows
         .into_iter()
-        .map(|(id, name, sort)| (id, name.unwrap_or_default(), sort.as_ref().and_then(Decimal::to_f64)))
+        .map(|row| (row.id, row.name(), row.sort_order()))
         .collect())
 }
 
@@ -605,7 +615,6 @@ async fn categories_by_id(ids: Vec<i64>) -> laravel::Result<HashMap<i64, Categor
         return Ok(HashMap::new());
     }
     let rows = db::table("categories")
-        .select(["categories.id", "categories.name", "categories.parent_id", "categories.sort_order"])
         .filter(col("categories.id").is_in(eager_ids(ids)))
         .get::<CategoryRow>()
         .await?;
@@ -657,7 +666,6 @@ pub async fn dynamic_categories(source_playlist_id: i64, is_vod: bool) -> larave
         )
         .when(is_vod, |query| query.filter(col("channels.is_aio_failover_clone").eq(false)));
     let groups = db::table("dynamic_groups")
-        .select(["id", "name"])
         .filter(
             col("playlist_id").eq(source_playlist_id)
                 & col("type").eq(if is_vod { "vod" } else { "series" })
@@ -665,11 +673,11 @@ pub async fn dynamic_categories(source_playlist_id: i64, is_vod: bool) -> larave
                 & db::exists(members),
         )
         .order_by(col("sort_order").asc())
-        .get::<(i64, Option<String>)>()
+        .get::<IdName>()
         .await?;
     Ok(groups
         .into_iter()
-        .map(|(id, name)| {
+        .map(|IdName { id, name }| {
             json!({
                 "category_id": (DYNAMIC_GROUP_OFFSET + id).to_string(),
                 "category_name": name,
@@ -677,6 +685,13 @@ pub async fn dynamic_categories(source_playlist_id: i64, is_vod: bool) -> larave
             })
         })
         .collect())
+}
+
+/// A row's id and name.
+#[derive(db::FromRow)]
+struct IdName {
+    id: i64,
+    name: Option<String>,
 }
 
 /// `getNetworkLiveCategories()`: one category per network group name that has a group row.
@@ -688,11 +703,11 @@ async fn network_categories(playlist_id: i64) -> laravel::Result<Value> {
                 & col("enabled").eq(true),
         )
         .order_by(col("channel_number").asc())
-        .pluck::<Option<String>>("group_name")
+        .get::<GroupName>()
         .await?;
     let mut names: Vec<String> = Vec::new();
-    for name in group_names {
-        let name = name
+    for GroupName { group_name } in group_names {
+        let name = group_name
             .filter(|name| !name.is_empty() && name != "0")
             .unwrap_or_else(|| "Networks".into());
         if !names.contains(&name) {
@@ -712,6 +727,12 @@ async fn network_categories(playlist_id: i64) -> laravel::Result<Value> {
                 .map(|id| json!({ "category_id": id, "category_name": name, "parent_id": 0 })))
             .collect::<Vec<_>>()
     ))
+}
+
+/// A network's group name.
+#[derive(db::FromRow)]
+struct GroupName {
+    group_name: Option<String>,
 }
 
 /// `buildNetworkCategoryMap()`: each network group name's group id (`pluck('id', 'name')`,

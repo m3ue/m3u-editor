@@ -13,7 +13,7 @@ use super::response::{editor, php_json, redirect};
 use super::sanctum::{self, Lookup};
 use crate::dvr::actions::{self, Clock, Target};
 use crate::dvr::scheduler::Scheduler;
-use crate::models::{DvrRecording, DvrRecordingRule, DvrSetting, EpgProgramme};
+use crate::models::{DvrRecording, DvrRecordingRule, DvrSetting};
 use crate::playlist::output::channels;
 use crate::playlist::output::{self, Kind};
 use crate::support::settings::GeneralSettings;
@@ -1368,11 +1368,24 @@ async fn preview_series_rule(call: &Call<'_>) -> laravel::Result<Response> {
     let matched: Vec<i64> = result.scheduled.iter().chain(&result.skipped).copied().collect();
     let mut matches = Vec::new();
     if !matched.is_empty() {
-        let programmes = EpgProgramme::query()
-            .filter(EpgProgramme::id.is_in(matched.clone()))
-            .order_by(EpgProgramme::start_time.asc())
+        // The editor's columns (row width can change the order `start_time` ties come back in)
+        let programmes = db::table("epg_programmes")
+            .select([
+                "id",
+                "epg_channel_id",
+                "title",
+                "subtitle",
+                "description",
+                "start_time",
+                "end_time",
+                "season",
+                "episode",
+                "is_new",
+            ])
+            .filter(col("id").is_in(matched.clone()))
+            .order_by(col("start_time").asc())
             .limit(u64::try_from(limit).unwrap_or(25))
-            .get()
+            .get::<PreviewProgramme>()
             .await?;
         for programme in programmes {
             let local = |at: Timestamp| Value::from(call.iso(app_time::from_wall_clock(at, &call.timezone)));
@@ -1401,6 +1414,22 @@ async fn preview_series_rule(call: &Call<'_>) -> laravel::Result<Response> {
             "warn": matched.len() > 50,
         }),
     ))
+}
+
+/// A guide programme as the series rule preview lists it. Its times are the editor's wall
+/// clock.
+#[derive(db::FromRow)]
+struct PreviewProgramme {
+    id: i64,
+    epg_channel_id: String,
+    title: String,
+    subtitle: Option<String>,
+    description: Option<String>,
+    start_time: Timestamp,
+    end_time: Option<Timestamp>,
+    season: Option<i16>,
+    episode: Option<i16>,
+    is_new: bool,
 }
 
 /// A rule's recording count.
