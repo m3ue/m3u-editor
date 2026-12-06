@@ -230,9 +230,12 @@ async fn playlist_episode(playlist: &Playlist, stream_id: &str) -> laravel::Resu
         return Ok(None);
     }
     let custom = channels::is_custom_context(playlist);
-    let mut sql = crate::xtream::streams_series_relation(playlist, custom).await?;
-    sql.push(" and \"series\".\"id\" = ").int(series_id).push(" limit 1");
-    Ok((!sql.fetch_all().await?.is_empty()).then_some(episode))
+    let listed = crate::xtream::streams_series_relation(playlist, custom)
+        .await?
+        .filter(laravel::db::col("series.id").eq(series_id))
+        .exists()
+        .await?;
+    Ok(listed.then_some(episode))
 }
 
 /// A path id as the database compares it: a whole number (an id like `1e3` reads as 1000).

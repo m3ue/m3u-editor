@@ -4,12 +4,12 @@
 
 use std::collections::HashMap;
 
-use laravel::db::{self, Builder, Condition, col};
+use laravel::db::{self, Builder, Condition, Selection, col};
 use laravel::numeric::Decimal;
 use serde_json::Value;
 
 use super::alias::tag_name;
-use super::channels::{SERIES_MORPH, Sql};
+use super::channels::SERIES_MORPH;
 use super::{Kind, Playlist};
 
 /// A page's size (`seriesKeysetLazy($query, 50)`).
@@ -99,19 +99,12 @@ impl OutputSeries {
     }
 }
 
-impl OutputEpisode {
-    const COLUMNS: [&str; 10] = [
-        "id",
-        "series_id",
-        "playlist_id",
-        "title",
-        "url",
-        "container_extension",
-        "info",
-        "season",
-        "episode_num",
-        "tmdb_id",
-    ];
+/// A tag on one of a page's series.
+#[derive(db::FromRow)]
+struct SeriesTag {
+    pivot_taggable_id: i64,
+    r#type: Option<String>,
+    name: Value,
 }
 
 /// The custom playlist whose category tags apply (a custom playlist, or an alias of one).
@@ -197,14 +190,8 @@ async fn page(playlist: &Playlist, cursor: &Cursor) -> laravel::Result<Vec<Outpu
     paged.limit(PAGE as u64 + 1).get().await
 }
 
-/// `MergedPlaylist::series()`' rules (`includesSeriesFromSource('series')`,
-/// `onlyUnmatchedSeries('series')`).
-pub(crate) fn merged_series_rules(sql: &mut Sql) -> laravel::Result<()> {
-    sql.push(" and ").condition(merged_series_condition())?;
-    Ok(())
-}
-
-/// `MergedPlaylist::series()`'s rules: a source's series when it includes series (or its DVR
+/// `MergedPlaylist::series()`'s rules (`includesSeriesFromSource('series')`,
+/// `onlyUnmatchedSeries('series')`): a source's series when it includes series (or its DVR
 /// series when it includes live or VOD), less `only_unmatched` series an enabled provider
 /// series in the merge serves.
 pub(crate) fn merged_series_condition() -> Condition {
@@ -308,9 +295,16 @@ async fn load(playlist: &Playlist, page: Vec<OutputSeries>) -> laravel::Result<V
     let tag_type = category_tag_type(playlist);
     let mut tags: HashMap<i64, String> = HashMap::new();
     if let Some(tag_type) = &tag_type {
-        let found: Vec<(i64, Option<String>, Value)> = db::table("tags")
+        // Every column, as the eager load selects them (row width can change the order rows
+        // come back in, which `order_column` ties keep)
+        let found: Vec<SeriesTag> = db::table("tags")
             .join("taggables", col("tags.id").eq(col("taggables.tag_id")))
-            .select(["taggables.taggable_id", "tags.type", "tags.name"])
+            .select([
+                col("tags.*").into(),
+                col("taggables.taggable_id").alias("pivot_taggable_id"),
+                col("taggables.tag_id").alias("pivot_tag_id"),
+                col("taggables.taggable_type").alias("pivot_taggable_type"),
+            ] as [Selection; 4])
             .filter(
                 col("taggables.taggable_id").is_in(id_list(page.iter().map(|series| series.id)))
                     & col("taggables.taggable_type").eq(SERIES_MORPH),
@@ -318,7 +312,12 @@ async fn load(playlist: &Playlist, page: Vec<OutputSeries>) -> laravel::Result<V
             .order_by(col("order_column").asc())
             .get()
             .await?;
-        for (series_id, kind, name) in found {
+        for SeriesTag {
+            pivot_taggable_id: series_id,
+            r#type: kind,
+            name,
+        } in found
+        {
             if kind.as_deref() == Some(tag_type.as_str()) {
                 tags.entry(series_id).or_insert_with(|| tag_name(&name));
             }
@@ -327,8 +326,9 @@ async fn load(playlist: &Playlist, page: Vec<OutputSeries>) -> laravel::Result<V
 
     // episodes, enabled, by episode number
     let mut episodes: HashMap<i64, Vec<OutputEpisode>> = HashMap::new();
+    // Every column, as the eager load selects them (`episode_num` ties keep the order rows
+    // come back in)
     let found: Vec<OutputEpisode> = db::table("episodes")
-        .select(OutputEpisode::COLUMNS)
         .filter(
             col("episodes.series_id").is_in(id_list(page.iter().map(|series| series.id)))
                 & col("episodes.enabled").eq(true)

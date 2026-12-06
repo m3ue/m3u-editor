@@ -3,7 +3,6 @@
 
 use std::collections::HashMap;
 
-use laravel::db::sqlx::Row;
 use laravel::db::{self, AnyRow, col};
 use laravel::time::Timestamp;
 use serde_json::{Map, Value, json};
@@ -11,7 +10,7 @@ use serde_json::{Map, Value, json};
 use super::streams::{RatingContext, movie_year, raster_logo_url};
 use super::{Context, Reply, features};
 use crate::media::on_demand::{self, SeriesFetch, VodFetch};
-use crate::playlist::output::channels::{self, Sql, Vod, wall_clock};
+use crate::playlist::output::channels::{self, Vod};
 use crate::playlist::output::m3u::{Environment, php_truthy};
 use crate::playlist::output::{Kind, Playlist};
 use crate::support::json as php;
@@ -28,14 +27,10 @@ async fn auto_fetch(playlist: &Playlist, column: &str) -> laravel::Result<bool> 
     if playlist.kind != Kind::Standard {
         return Ok(false);
     }
-    let mut sql = Sql::default();
-    sql.push(&format!("select \"{column}\" from \"playlists\" where \"id\" = "))
-        .int(playlist.id);
-    Ok(sql
-        .fetch_all()
+    Ok(db::table("playlists")
+        .filter(col("id").eq(playlist.id))
+        .value::<bool>(column)
         .await?
-        .first()
-        .and_then(|row| row.try_get::<Option<bool>, _>(0).ok().flatten())
         .unwrap_or(false))
 }
 
@@ -516,21 +511,17 @@ async fn library_series(playlist: &Playlist, tmdb_ids: &[i64]) -> laravel::Resul
     }
     let texts: Vec<String> = tmdb_ids.iter().map(i64::to_string).collect();
     let custom = channels::is_custom_context(playlist);
-    let mut sql = super::streams::series_relation(playlist, custom).await?;
-    sql.push(" and \"series\".\"enabled\" = ").bool(true).push(" and ");
-    sql.in_texts("\"series\".\"tmdb_id\"", &texts);
-    for row in sql.fetch_all().await? {
-        let Some(tmdb_id) = row.try_get::<Option<String>, _>("tmdb_id")?.map(|id| numbers::int(&id)) else {
+    let rows = super::streams::series_relation(playlist, custom)
+        .await?
+        .select(["series.id", "series.name", "series.cover", "series.tmdb_id"])
+        .filter(col("series.enabled").eq(true) & col("series.tmdb_id").is_in(texts))
+        .get::<(i64, Option<String>, Option<String>, Option<String>)>()
+        .await?;
+    for (id, name, cover, tmdb_id) in rows {
+        let Some(tmdb_id) = tmdb_id.map(|id| numbers::int(&id)) else {
             continue;
         };
-        found.insert(
-            tmdb_id,
-            LibraryItem {
-                id: row.try_get("id")?,
-                name: row.try_get("name")?,
-                cover: row.try_get("cover")?,
-            },
-        );
+        found.insert(tmdb_id, LibraryItem { id, name, cover });
     }
     Ok(found)
 }
@@ -657,34 +648,34 @@ struct SeriesInfoRow {
     last_modified: Option<Timestamp>,
 }
 
+impl db::FromRow for SeriesInfoRow {
+    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            playlist_id: row.try_get("playlist_id")?,
+            enabled: row.try_get::<Option<bool>>("enabled")?.unwrap_or(false),
+            import_batch_no: row.try_get("import_batch_no")?,
+            name: row.try_get("name")?,
+            cover: row.try_get("cover")?,
+            plot: row.try_get("plot")?,
+            cast: row.try_get("cast")?,
+            director: row.try_get("director")?,
+            genre: row.try_get("genre")?,
+            release_date: row.try_get("release_date")?,
+            rating: row.try_get("rating")?,
+            backdrop_path: row.try_get("backdrop_path")?,
+            youtube_trailer: row.try_get("youtube_trailer")?,
+            metadata: row.try_get("metadata")?,
+            tmdb_id: row.try_get("tmdb_id")?,
+            imdb_id: row.try_get("imdb_id")?,
+            category_id: row.try_get("category_id")?,
+            last_modified: row.try_get("last_modified")?,
+        })
+    }
+}
+
 async fn series_info_row(id: i64) -> laravel::Result<Option<SeriesInfoRow>> {
-    let mut sql = Sql::default();
-    sql.push("select * from \"series\" where \"id\" = ").int(id);
-    let rows = sql.fetch_all().await?;
-    let Some(row) = rows.first() else {
-        return Ok(None);
-    };
-    Ok(Some(SeriesInfoRow {
-        id,
-        playlist_id: row.try_get("playlist_id")?,
-        enabled: row.try_get::<Option<bool>, _>("enabled")?.unwrap_or(false),
-        import_batch_no: row.try_get("import_batch_no")?,
-        name: row.try_get("name")?,
-        cover: row.try_get("cover")?,
-        plot: row.try_get("plot")?,
-        cast: row.try_get("cast")?,
-        director: row.try_get("director")?,
-        genre: row.try_get("genre")?,
-        release_date: row.try_get("release_date")?,
-        rating: row.try_get("rating")?,
-        backdrop_path: row.try_get("backdrop_path")?,
-        youtube_trailer: row.try_get("youtube_trailer")?,
-        metadata: row.try_get("metadata")?,
-        tmdb_id: row.try_get("tmdb_id")?,
-        imdb_id: row.try_get("imdb_id")?,
-        category_id: row.try_get("category_id")?,
-        last_modified: wall_clock(row, "last_modified")?,
-    }))
+    db::table("series").filter(col("id").eq(id)).first().await
 }
 
 /// `get_series_info`.
@@ -708,12 +699,12 @@ pub async fn series(context: &Context) -> laravel::Result<Reply> {
 
     // `$playlist->series()->where('enabled', true)->where('series.id', ...)`
     let custom = channels::is_custom_context(playlist);
-    let mut sql = super::streams::series_relation(playlist, custom).await?;
-    sql.push(" and \"series\".\"enabled\" = ")
-        .bool(true)
-        .push(" and \"series\".\"id\" = ")
-        .int(series_id);
-    if sql.fetch_all().await?.is_empty() {
+    let listed = super::streams::series_relation(playlist, custom)
+        .await?
+        .filter(col("series.enabled").eq(true) & col("series.id").eq(series_id))
+        .exists()
+        .await?;
+    if !listed {
         return Ok(Reply::error(404, "Series not found or not enabled"));
     }
     let Some(row) = series_info_row(series_id).await? else {

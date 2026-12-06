@@ -3,7 +3,7 @@
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
-use laravel::db::sqlx::Row;
+use laravel::db::{self, col};
 use laravel::time::Timestamp;
 use serde_json::{Map, Value, json};
 
@@ -12,7 +12,6 @@ use super::info::{
 };
 use super::streams::{RatingContext, content_rating, normalize_release_date, raster_logo_url, release_date};
 use super::{Context, dvr_fields, features};
-use crate::playlist::output::channels::{Sql, wall_clock};
 use crate::playlist::output::m3u::{Environment, php_truthy};
 use crate::support::json as php;
 use crate::support::{app_time, numbers, php_url};
@@ -38,6 +37,7 @@ pub struct SeriesRow {
     pub last_modified: Option<Timestamp>,
 }
 
+#[derive(db::FromRow)]
 struct Season {
     id: i64,
     season_number: Option<i32>,
@@ -47,6 +47,8 @@ struct Season {
     metadata: Option<Value>,
 }
 
+/// `created_at` is the editor's wall clock.
+#[derive(db::FromRow)]
 struct Episode {
     id: i64,
     season_id: Option<i64>,
@@ -104,14 +106,11 @@ pub async fn payload(context: &Context, series: &SeriesRow) -> laravel::Result<V
     // `category->effective_id`: a merged category reports its parent
     let category_id = match series.category_id {
         Some(id) => {
-            let mut sql = Sql::default();
-            sql.push("select \"id\", \"parent_id\" from \"categories\" where \"id\" = ")
-                .int(id);
-            let rows = sql.fetch_all().await?;
-            match rows.first() {
-                Some(row) => row.try_get::<Option<i64>, _>("parent_id")?.unwrap_or(id).to_string(),
-                None => id.to_string(),
-            }
+            let parent = db::table("categories")
+                .filter(col("id").eq(id))
+                .value::<i64>("parent_id")
+                .await?;
+            parent.unwrap_or(id).to_string()
         }
         None => "all".into(),
     };
@@ -358,22 +357,11 @@ async fn episode_item(
 }
 
 async fn seasons(series_id: i64) -> laravel::Result<Vec<Season>> {
-    let mut sql = Sql::default();
-    sql.push("select * from \"seasons\" where \"seasons\".\"series_id\" = ")
-        .int(series_id)
-        .push(" and \"seasons\".\"series_id\" is not null order by \"season_number\" asc");
-    let mut seasons = Vec::new();
-    for row in sql.fetch_all().await? {
-        seasons.push(Season {
-            id: row.try_get("id")?,
-            season_number: row.try_get("season_number")?,
-            episode_count: row.try_get("episode_count")?,
-            cover: row.try_get("cover")?,
-            cover_big: row.try_get("cover_big")?,
-            metadata: row.try_get("metadata")?,
-        });
-    }
-    Ok(seasons)
+    db::table("seasons")
+        .filter(col("seasons.series_id").eq(series_id) & col("seasons.series_id").is_not_null())
+        .order_by(col("season_number").asc())
+        .get()
+        .await
 }
 
 async fn episodes(season_ids: Vec<i64>) -> laravel::Result<Vec<Episode>> {
@@ -383,30 +371,11 @@ async fn episodes(season_ids: Vec<i64>) -> laravel::Result<Vec<Episode>> {
     let mut ids = season_ids;
     ids.sort_unstable();
     ids.dedup();
-    let mut sql = Sql::default();
-    sql.push(&format!(
-        "select * from \"episodes\" where \"episodes\".\"season_id\" in ({}) and \"episodes\".\"is_aio_failover_clone\" = ",
-        ids.iter().map(i64::to_string).collect::<Vec<_>>().join(", ")
-    ))
-    .bool(false);
-    let mut episodes = Vec::new();
-    for row in sql.fetch_all().await? {
-        episodes.push(Episode {
-            id: row.try_get("id")?,
-            season_id: row.try_get("season_id")?,
-            season: row.try_get("season")?,
-            episode_num: row.try_get("episode_num")?,
-            title: row.try_get("title")?,
-            plot: row.try_get("plot")?,
-            info: row.try_get("info")?,
-            container_extension: row.try_get("container_extension")?,
-            custom_sid: row.try_get("custom_sid")?,
-            added: row.try_get("added")?,
-            created_at: wall_clock(&row, "created_at")?,
-            dvr_recording_id: row.try_get("dvr_recording_id")?,
-        });
-    }
-    Ok(episodes)
+    // Every column, as the eager load selects them (these come back unordered)
+    db::table("episodes")
+        .filter(col("episodes.season_id").is_in(ids) & col("episodes.is_aio_failover_clone").eq(false))
+        .get()
+        .await
 }
 
 /// `Episode::getAddedAttribute()` as a Unix time: blank and `"0"` are missing, numeric text is
