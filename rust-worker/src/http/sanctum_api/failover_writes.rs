@@ -1,27 +1,23 @@
 //! The token API's failover writes: `ChannelController::setFailovers()`, `clearFailovers()`,
 //! `bulkSetFailovers()` and `triggerFailover()`, for the JSON bodies `writes.rs` reads.
 
-use laravel::db::sqlx::Row as _;
+use laravel::db::{self, Values, col};
 use laravel::prelude::*;
 use serde_json::{Map, Value, json};
 
 use super::super::response::php_json;
 use super::writes::{all_exist, answer, boolean, fresh_timestamp, refuse, unprocessable};
 use super::{Call, Refused, failover_resources, not_found, trimmed};
-use crate::playlist::import::sql;
-use crate::playlist::output::channels::Sql;
+use crate::models::{Channel, ChannelFailover};
 
 /// `Channel::where('user_id', $user)->find($id)` (clones excluded): whether it's found.
 async fn owned_channel_exists(call: &Call<'_>, id: i64) -> laravel::Result<bool> {
-    let mut sql = Sql::default();
-    sql.push("select \"id\" from \"channels\" where \"user_id\" = ")
-        .int(call.user_id)
-        .push(" and \"channels\".\"id\" = ")
-        .int(id)
-        .push(" and \"channels\".\"is_aio_failover_clone\" = ")
-        .bool(false)
-        .push(" limit 1");
-    Ok(!sql.fetch_all().await?.is_empty())
+    Channel::query()
+        .filter(col("user_id").eq(call.user_id))
+        .filter(Channel::id.eq(id))
+        .filter(Channel::is_aio_failover_clone.eq(false))
+        .exists()
+        .await
 }
 
 /// `array` of `integer|distinct` channel ids (a JSON list of integers, none repeated).
@@ -80,20 +76,9 @@ struct Mapping {
 
 /// Inserts each mapping's failover rows, then (when asked) disables the enabled failover
 /// channels, in one transaction: the deactivated count.
-async fn replace_failovers(call: &Call<'_>, mappings: &[Mapping], deactivate: bool) -> laravel::Result<i64> {
+async fn replace_failovers(call: &Call<'_>, mappings: &[Mapping], deactivate: bool) -> laravel::Result<u64> {
     let now = fresh_timestamp(call);
     let primaries: Vec<i64> = mappings.iter().map(|mapping| mapping.primary).collect();
-    let pool = sql::pool().await?;
-    let mut tx = pool.begin().await?;
-
-    let mut delete = Sql::default();
-    delete
-        .push("delete from \"channel_failovers\" where ")
-        .in_ints("\"channel_id\"", &primaries)
-        .push(" and \"user_id\" = ")
-        .int(call.user_id);
-    delete.into_query().execute(&mut *tx).await?;
-
     let rows: Vec<(&Mapping, usize, i64)> = mappings
         .iter()
         .flat_map(|mapping| {
@@ -104,64 +89,53 @@ async fn replace_failovers(call: &Call<'_>, mappings: &[Mapping], deactivate: bo
                 .map(move |(sort, id)| (mapping, sort, *id))
         })
         .collect();
-    // `array_chunk($records, 500)`
-    for chunk in rows.chunks(500) {
-        let mut insert = Sql::default();
-        insert.push("insert into \"channel_failovers\" (\"user_id\", \"channel_id\", \"channel_failover_id\", \"sort\", \"metadata\", \"created_at\", \"updated_at\") values ");
-        for (index, (mapping, sort, id)) in chunk.iter().enumerate() {
-            if index > 0 {
-                insert.push(", ");
-            }
-            insert
-                .push("(")
-                .int(call.user_id)
-                .push(", ")
-                .int(mapping.primary)
-                .push(", ")
-                .int(*id)
-                .push(", ")
-                .int(*sort as i64)
-                .push(", ");
-            match &mapping.metadata {
-                Some(metadata) => insert.push("cast(").text(metadata.clone()).push(" as jsonb)"),
-                None => insert.push("null"),
-            };
-            insert
-                .push(", cast(")
-                .text(now.clone())
-                .push(" as timestamp), cast(")
-                .text(now.clone())
-                .push(" as timestamp))");
-        }
-        insert.into_query().execute(&mut *tx).await?;
-    }
 
-    let mut deactivated = 0;
-    if deactivate {
+    db::transaction(async |_| {
+        ChannelFailover::query()
+            .filter(col("channel_id").is_in(primaries.clone()))
+            .filter(col("user_id").eq(call.user_id))
+            .delete()
+            .await?;
+
+        // `array_chunk($records, 500)`
+        for chunk in rows.chunks(500) {
+            let records: Vec<Values> = chunk
+                .iter()
+                .map(|(mapping, sort, id)| {
+                    // The stored JSON text, which `jsonb` normalizes either way
+                    let metadata = mapping
+                        .metadata
+                        .as_deref()
+                        .and_then(|text| serde_json::from_str::<Value>(text).ok());
+                    Values::new()
+                        .set("user_id", call.user_id)
+                        .set("channel_id", mapping.primary)
+                        .set("channel_failover_id", *id)
+                        .set("sort", *sort as i64)
+                        .set("metadata", metadata)
+                        .set("created_at", now)
+                        .set("updated_at", now)
+                })
+                .collect();
+            db::table("channel_failovers").insert(records).await?;
+        }
+
+        if !deactivate {
+            return Ok(0);
+        }
         // A mass update: `updated_at` and no observers, clones excluded by the global scope
         let mut failovers: Vec<i64> = rows.iter().map(|(_, _, id)| *id).collect();
         failovers.sort_unstable();
         failovers.dedup();
-        let mut update = Sql::default();
-        update
-            .push("with \"x\" as (update \"channels\" set \"enabled\" = ")
-            .bool(false)
-            .push(", \"updated_at\" = cast(")
-            .text(now)
-            .push(" as timestamp) where \"user_id\" = ")
-            .int(call.user_id)
-            .push(" and ")
-            .in_ints("\"id\"", &failovers)
-            .push(" and \"enabled\" = ")
-            .bool(true)
-            .push(" and \"channels\".\"is_aio_failover_clone\" = ")
-            .bool(false)
-            .push(" returning 1) select count(*) as \"aggregate\" from \"x\"");
-        let row = update.into_query().fetch_one(&mut *tx).await?;
-        deactivated = row.try_get::<i64, _>("aggregate")?;
-    }
-    tx.commit().await?;
-    Ok(deactivated)
+        Channel::query()
+            .filter(col("user_id").eq(call.user_id))
+            .filter(col("id").is_in(failovers))
+            .filter(col("enabled").eq(true))
+            .filter(Channel::is_aio_failover_clone.eq(false))
+            .update_values(Values::new().set("enabled", false).set("updated_at", now))
+            .await
+    })
+    .await
 }
 
 /// `ChannelController::setFailovers()`.
@@ -208,14 +182,11 @@ pub(super) async fn clear_failovers(call: &Call<'_>, id: i64) -> laravel::Result
     if !owned_channel_exists(call, id).await? {
         return Ok(not_found("Channel not found"));
     }
-    let mut delete = Sql::default();
-    delete
-        .push("with \"x\" as (delete from \"channel_failovers\" where \"channel_id\" = ")
-        .int(id)
-        .push(" and \"user_id\" = ")
-        .int(call.user_id)
-        .push(" returning 1) select count(*) as \"aggregate\" from \"x\"");
-    let removed = super::count(delete).await?;
+    let removed = ChannelFailover::query()
+        .filter(col("channel_id").eq(id))
+        .filter(col("user_id").eq(call.user_id))
+        .delete()
+        .await?;
     Ok(php_json(
         200,
         &json!({

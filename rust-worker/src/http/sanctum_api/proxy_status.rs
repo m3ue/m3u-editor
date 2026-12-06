@@ -5,7 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use laravel::db::sqlx::Row as _;
+use laravel::db::{self, Selection, col};
 use laravel::prelude::*;
 use laravel::time::{Timestamp, ZonedDateTime};
 use serde_json::{Map, Value, json};
@@ -15,7 +15,6 @@ use super::writes::{answer, refuse};
 use super::{Call, Refused};
 use crate::media::logos::Logos;
 use crate::models::{Channel, Episode};
-use crate::playlist::output::channels::Sql;
 use crate::playlist::output::m3u::Environment;
 use crate::proxy::client::{self, Listing};
 use crate::proxy::stream_profile::StreamProfile;
@@ -328,13 +327,17 @@ async fn model(stream: &Value, logos: &Logos<'_>) -> Result<Value, Refused> {
                 .await?;
             if let Some(channel) = channel {
                 // The `channel` number and the playlist's uuid, which the model doesn't hold
-                let mut sql = Sql::default();
-                sql.push("select \"channel\", (select \"uuid\"::text from \"playlists\" where \"playlists\".\"id\" = \"channels\".\"playlist_id\") as \"uuid\" from \"channels\" where \"id\" = ")
-                    .int(channel.id);
-                if let Some(row) = sql.fetch_all().await?.first() {
-                    let number: Option<i32> = row.try_get("channel")?;
+                let playlist_uuid = db::table("playlists")
+                    .select(["uuid"])
+                    .filter(col("playlists.id").eq(col("channels.playlist_id")));
+                let found = db::table("channels")
+                    .select([col("channel").into(), db::expr(playlist_uuid).alias("uuid")] as [Selection; 2])
+                    .filter(col("id").eq(channel.id))
+                    .first::<(Option<i32>, Option<String>)>()
+                    .await?;
+                if let Some((number, uuid)) = found {
                     model.insert("channel_number".into(), number.map_or(Value::Null, Value::from));
-                    if let Some(uuid) = row.try_get::<Option<String>, _>("uuid")? {
+                    if let Some(uuid) = uuid {
                         model.insert("playlist_uuid".into(), Value::from(uuid));
                     }
                 }
@@ -368,27 +371,17 @@ async fn model(stream: &Value, logos: &Logos<'_>) -> Result<Value, Refused> {
 
 /// The user's playlists of every kind (`getAllPlaylistUuids()`), uuid to name.
 async fn user_playlists(user_id: i64) -> laravel::Result<HashMap<String, Option<String>>> {
-    let mut sql = Sql::default();
-    for (index, table) in ["playlists", "custom_playlists", "merged_playlists", "playlist_aliases"]
-        .into_iter()
-        .enumerate()
-    {
-        if index > 0 {
-            sql.push(" union all ");
-        }
-        // A text uuid, whatever the column's type
-        sql.push(&format!(
-            "select \"uuid\"::text as \"uuid\", \"name\" from \"{table}\" where \"user_id\" = "
-        ))
-        .int(user_id);
-    }
     let mut playlists = HashMap::new();
-    for row in sql.fetch_all().await? {
-        let uuid: Option<String> = row.try_get("uuid")?;
-        if let Some(uuid) = uuid {
-            playlists
-                .entry(uuid)
-                .or_insert(row.try_get::<Option<String>, _>("name")?);
+    for table in ["playlists", "custom_playlists", "merged_playlists", "playlist_aliases"] {
+        let rows = db::table(table)
+            .select(["uuid", "name"])
+            .filter(col("user_id").eq(user_id))
+            .get::<(Option<String>, Option<String>)>()
+            .await?;
+        for (uuid, name) in rows {
+            if let Some(uuid) = uuid {
+                playlists.entry(uuid).or_insert(name);
+            }
         }
     }
     Ok(playlists)

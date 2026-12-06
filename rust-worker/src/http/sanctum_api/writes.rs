@@ -2,14 +2,15 @@
 //! `bulkUpdate()`. Only a JSON body the validator would pass is answered here; anything it
 //! might refuse (and the `url` rule's checks) stays the editor's.
 
-use laravel::db::sqlx::Row as _;
-use laravel::db::sqlx::postgres::PgRow;
+use laravel::db::{self, Condition, Expr, IntoExpr, Values, col};
+use laravel::numeric::Decimal;
 use laravel::prelude::*;
+use laravel::time::civil::DateTime;
 use serde_json::{Map, Number, Value, json};
 
 use super::super::response::{editor, php_json};
 use super::{Call, Refused, forbidden, not_found, trimmed};
-use crate::playlist::output::channels::Sql;
+use crate::models::{Channel, Group};
 use crate::playlist::output::{self, Kind};
 
 /// Whether a write's input is one this module reads: no query string (it would merge into
@@ -147,16 +148,17 @@ fn ids(value: Option<&Value>) -> Result<Vec<i64>, Refused> {
 
 /// `Rule::exists($table, 'id')->where('user_id', $user)` for each id (trashed rows count).
 pub(super) async fn all_exist(table: &str, ids: &[i64], user_id: i64) -> Result<(), Refused> {
-    let mut sql = Sql::default();
-    sql.push(&format!("select distinct \"id\" from \"{table}\" where \"user_id\" = "))
-        .int(user_id)
-        .push(" and ")
-        .in_ints("\"id\"", ids);
-    let found = sql.fetch_all().await?.len();
+    let mut found = db::table(table)
+        .filter(col("user_id").eq(user_id))
+        .filter(col("id").is_in(ids.to_vec()))
+        .pluck::<i64>("id")
+        .await?;
+    found.sort_unstable();
+    found.dedup();
     let mut unique = ids.to_vec();
     unique.sort_unstable();
     unique.dedup();
-    if found == unique.len() { Ok(()) } else { refuse() }
+    if found.len() == unique.len() { Ok(()) } else { refuse() }
 }
 
 /// A new column value, bound as the editor binds it.
@@ -170,29 +172,31 @@ enum Assign {
 }
 
 impl Assign {
-    fn bind(&self, sql: &mut Sql) {
+    /// The value as the editor binds it (`sort`'s number as a decimal).
+    fn expr(&self) -> Expr {
         match self {
-            Self::Text(Some(text)) => {
-                sql.text(text.clone());
-            }
-            Self::Int(Some(value)) => {
-                sql.int(*value);
-            }
-            Self::Bool(value) => {
-                sql.bool(*value);
-            }
-            Self::Numeric(Some(text)) => {
-                sql.push("cast(").text(text.clone()).push(" as numeric)");
-            }
-            Self::Text(None) | Self::Int(None) | Self::Numeric(None) => {
-                sql.push("null");
-            }
+            Self::Text(text) => text.clone().into_expr(),
+            Self::Int(value) => (*value).into_expr(),
+            Self::Bool(value) => (*value).into_expr(),
+            Self::Numeric(text) => text
+                .as_deref()
+                .and_then(|text| text.parse::<Decimal>().ok())
+                .into_expr(),
         }
     }
 
     fn is_null(&self) -> bool {
         matches!(self, Self::Text(None) | Self::Int(None) | Self::Numeric(None))
     }
+}
+
+/// The assignments, then `updated_at`.
+fn assignments(columns: &[(&str, Assign)], now: DateTime) -> Values {
+    let mut values = Values::new();
+    for (column, assign) in columns {
+        values = values.set(*column, assign.expr());
+    }
+    values.set("updated_at", now)
 }
 
 /// The validated input both `update()` and `bulkUpdate()` hand `buildChannelUpdates()`.
@@ -256,16 +260,13 @@ impl ChannelInput {
         let Some(Some(id)) = self.group_id else {
             return Ok(None);
         };
-        let mut sql = Sql::default();
-        sql.push("select \"id\", \"name\" from \"groups\" where \"user_id\" = ")
-            .int(user_id)
-            .push(" and \"groups\".\"id\" = ")
-            .int(id)
-            .push(" and \"groups\".\"deleted_at\" is null limit 1");
-        Ok(match sql.fetch_all().await?.first() {
-            Some(row) => row.try_get::<Option<String>, _>("name")?,
-            None => None,
-        })
+        let group = Group::query()
+            .filter(col("user_id").eq(user_id))
+            .filter(Group::id.eq(id))
+            .filter(Group::deleted_at.is_null())
+            .first()
+            .await?;
+        Ok(group.and_then(|group| group.name))
     }
 
     /// `buildChannelUpdates()`: the columns to write and the `updates_applied` echo.
@@ -382,12 +383,11 @@ pub(super) fn unprocessable(message: &str) -> Response {
     php_json(422, &json!({ "success": false, "message": message }))
 }
 
-/// `freshTimestamp()` as the `updated_at` column stores it.
-pub(super) fn fresh_timestamp(call: &Call<'_>) -> String {
+/// `freshTimestamp()` as the `updated_at` column stores it: the app timezone's wall clock.
+pub(super) fn fresh_timestamp(call: &Call<'_>) -> DateTime {
     crate::support::app_time::to_second(crate::support::app_time::wall_clock(call.now, &call.timezone))
         .to_zoned_datetime(laravel::time::tz::TimeZone::UTC)
-        .strftime("%Y-%m-%d %H:%M:%S")
-        .to_string()
+        .datetime()
 }
 
 /// `ChannelController::update()`.
@@ -396,16 +396,38 @@ pub(super) async fn channel_update(call: &Call<'_>, id: i64) -> laravel::Result<
 }
 
 async fn channel_update_response(call: &Call<'_>, id: i64) -> Result<Response, Refused> {
-    let mut sql = Sql::default();
-    sql.push("select \"id\", \"user_id\", \"title\", \"title_custom\", \"name\", \"name_custom\", \"logo\", \"logo_internal\", \"url\", \"url_custom\", \"stream_id\", \"stream_id_custom\", \"enabled\", \"channel\", \"channel_minor\", round(\"sort\", 4)::text as \"sort_scaled\", \"group\", \"group_id\", \"epg_channel_id\", \"logo_type\", \"epg_map_enabled\", \"tvg_shift\" from \"channels\" where \"channels\".\"id\" = ")
-        .int(id)
-        .push(" and \"channels\".\"is_aio_failover_clone\" = ")
-        .bool(false)
-        .push(" limit 1");
-    let Some(row) = sql.fetch_all().await?.into_iter().next() else {
+    let Some(current) = db::table("channels")
+        .select([
+            "user_id",
+            "title",
+            "title_custom",
+            "name",
+            "name_custom",
+            "logo",
+            "logo_internal",
+            "url",
+            "url_custom",
+            "stream_id",
+            "stream_id_custom",
+            "enabled",
+            "channel",
+            "channel_minor",
+            "sort",
+            "group",
+            "group_id",
+            "epg_channel_id",
+            "logo_type",
+            "epg_map_enabled",
+            "tvg_shift",
+        ])
+        .filter(col("channels.id").eq(id))
+        .filter(col("channels.is_aio_failover_clone").eq(false))
+        .first::<Current>()
+        .await?
+    else {
         return Ok(not_found("Channel not found"));
     };
-    if row.try_get::<i64, _>("user_id")? != call.user_id {
+    if current.user_id != call.user_id {
         return Ok(forbidden("You do not have permission to update this channel"));
     }
 
@@ -415,16 +437,12 @@ async fn channel_update_response(call: &Call<'_>, id: i64) -> Result<Response, R
     let (updates, _) = input.updates(group_name);
 
     // The attributes after assignment, and which of them `isDirty()` sees as changed
-    let current = Current::read(&row)?;
     let mut after = current.clone();
     let mut dirty = Vec::new();
     for (column, assign) in &updates {
         let changed = match (column, assign) {
             (&"sort", Assign::Numeric(text)) => {
-                let scaled = match text {
-                    Some(text) => scaled(text).await?,
-                    None => None,
-                };
+                let scaled = text.as_deref().and_then(scaled);
                 let changed = scaled != current.sort_scaled;
                 after.sort_scaled = scaled;
                 changed
@@ -442,30 +460,20 @@ async fn channel_update_response(call: &Call<'_>, id: i64) -> Result<Response, R
     if !dirty.is_empty() {
         // The Channel observer's `saving()`: a merged group can't own channels
         if let Some((_, Assign::Int(Some(group_id)))) = dirty.iter().find(|(column, _)| *column == "group_id") {
-            let mut merged = Sql::default();
-            merged
-                .push("select \"is_merged\" from \"groups\" where \"groups\".\"id\" = ")
-                .int(*group_id)
-                .push(" and \"groups\".\"deleted_at\" is null limit 1");
-            if let Some(row) = merged.fetch_all().await?.first()
-                && row.try_get::<Option<bool>, _>("is_merged")?.unwrap_or(false)
-            {
+            let is_merged = db::table("groups")
+                .filter(col("groups.id").eq(*group_id))
+                .filter(col("groups.deleted_at").is_null())
+                .value::<Option<bool>>("is_merged")
+                .await?
+                .flatten();
+            if is_merged.unwrap_or(false) {
                 return refuse();
             }
         }
-        let mut update = Sql::default();
-        update.push("update \"channels\" set ");
-        for (column, assign) in &dirty {
-            update.push(&format!("\"{column}\" = "));
-            assign.bind(&mut update);
-            update.push(", ");
-        }
-        update
-            .push("\"updated_at\" = cast(")
-            .text(fresh_timestamp(call))
-            .push(" as timestamp) where \"id\" = ")
-            .int(id);
-        update.fetch_all().await?;
+        Channel::query()
+            .filter(Channel::id.eq(id))
+            .update_values(assignments(&dirty, fresh_timestamp(call)))
+            .await?;
         // The observer's `updated()`: Plex DVR sync when `enabled` changed
         if dirty.iter().any(|(column, _)| *column == "enabled") {
             super::request_job("plex_dvr_sync", json!({})).await?;
@@ -482,22 +490,24 @@ async fn channel_update_response(call: &Call<'_>, id: i64) -> Result<Response, R
     ))
 }
 
-/// `$value` cast with `decimal:4`, as Postgres rounds it (half away from zero, as
-/// `RoundingMode::HalfUp` does for these non-negative values).
-async fn scaled(text: &str) -> laravel::Result<Option<String>> {
-    let mut sql = Sql::default();
-    sql.push("select round(cast(")
-        .text(text.to_owned())
-        .push(" as numeric), 4)::text as \"scaled\"");
-    Ok(match sql.fetch_all().await?.first() {
-        Some(row) => row.try_get::<Option<String>, _>("scaled")?,
-        None => None,
-    })
+/// `$value` cast with `decimal:4`, as Postgres rounds it: half away from zero (half up for
+/// these non-negative values), where `Decimal::round()` rounds half to even.
+fn scaled(text: &str) -> Option<String> {
+    let value: Decimal = text.parse().ok()?;
+    let truncated = value.with_scale(4);
+    let remainder = (value - truncated.clone()) * Decimal::from(20_000);
+    let rounded = if remainder >= Decimal::from(1) {
+        truncated + "0.0001".parse::<Decimal>().ok()?
+    } else {
+        truncated
+    };
+    Some(rounded.with_scale(4).to_string())
 }
 
 /// The channel attributes `update()` reads back for its response.
 #[derive(Clone)]
 struct Current {
+    user_id: i64,
     title: Option<String>,
     title_custom: Option<String>,
     name: Option<String>,
@@ -522,10 +532,11 @@ struct Current {
     tvg_shift_echo: Option<Value>,
 }
 
-impl Current {
-    fn read(row: &PgRow) -> laravel::Result<Self> {
-        let text = |column: &str| row.try_get::<Option<String>, _>(column);
+impl db::FromRow for Current {
+    fn from_row(row: &db::AnyRow) -> laravel::Result<Self> {
+        let text = |column: &str| row.try_get::<Option<String>>(column);
         Ok(Self {
+            user_id: row.try_get("user_id")?,
             title: text("title")?,
             title_custom: text("title_custom")?,
             name: text("name")?,
@@ -537,9 +548,10 @@ impl Current {
             stream_id: text("stream_id")?,
             stream_id_custom: text("stream_id_custom")?,
             enabled: row.try_get("enabled")?,
-            channel: row.try_get::<Option<i32>, _>("channel")?.map(i64::from),
-            channel_minor: row.try_get::<Option<i16>, _>("channel_minor")?.map(i64::from),
-            sort_scaled: text("sort_scaled")?,
+            channel: row.try_get::<Option<i32>>("channel")?.map(i64::from),
+            channel_minor: row.try_get::<Option<i16>>("channel_minor")?.map(i64::from),
+            // A `numeric(12,4)` column reads with its four places, as `decimal:4` writes it
+            sort_scaled: row.try_get::<Option<Decimal>>("sort")?.map(|sort| sort.to_string()),
             group: text("group")?,
             group_id: row.try_get("group_id")?,
             epg_channel_id: row.try_get("epg_channel_id")?,
@@ -549,7 +561,9 @@ impl Current {
             tvg_shift_echo: None,
         })
     }
+}
 
+impl Current {
     /// Assigns a column (all but `sort`), returning whether `originalIsEquivalent()` sees
     /// a change.
     fn assign(&mut self, column: &str, assign: &Assign) -> bool {
@@ -614,19 +628,16 @@ async fn channel_toggle_response(call: &Call<'_>) -> Result<Response, Refused> {
     };
     all_exist("channels", &ids, call.user_id).await?;
 
-    let mut sql = Sql::default();
-    sql.push("with \"updated\" as (update \"channels\" set \"enabled\" = ")
-        .bool(enabled)
-        .push(", \"updated_at\" = cast(")
-        .text(fresh_timestamp(call))
-        .push(" as timestamp) where \"user_id\" = ")
-        .int(call.user_id)
-        .push(" and ")
-        .in_ints("\"id\"", &ids)
-        .push(" and \"channels\".\"is_aio_failover_clone\" = ")
-        .bool(false)
-        .push(" returning 1) select count(*) as \"aggregate\" from \"updated\"");
-    let updated = super::count(sql).await?;
+    let updated = Channel::query()
+        .filter(col("user_id").eq(call.user_id))
+        .filter(col("id").is_in(ids.clone()))
+        .filter(col("channels.is_aio_failover_clone").eq(false))
+        .update_values(
+            Values::new()
+                .set("enabled", enabled)
+                .set("updated_at", fresh_timestamp(call)),
+        )
+        .await?;
 
     Ok(php_json(
         200,
@@ -710,52 +721,39 @@ async fn channel_bulk_update_response(call: &Call<'_>) -> Result<Response, Refus
         return Ok(unprocessable("No valid updates were provided"));
     }
 
-    let mut sql = Sql::default();
-    sql.push("with \"updated\" as (update \"channels\" set ");
-    for (column, assign) in &columns {
-        sql.push(&format!("\"{column}\" = "));
-        assign.bind(&mut sql);
-        sql.push(", ");
-    }
-    sql.push("\"updated_at\" = cast(")
-        .text(fresh_timestamp(call))
-        .push(" as timestamp) where \"user_id\" = ")
-        .int(call.user_id);
+    let mut scope = col("user_id").eq(call.user_id);
     if let Some(ids) = &ids {
-        sql.push(" and ").in_ints("\"id\"", ids);
+        scope &= col("id").is_in(ids.clone());
     }
     if let Some(playlist_id) = playlist_id {
-        sql.push(" and \"playlist_id\" = ").int(playlist_id);
+        scope &= col("playlist_id").eq(playlist_id);
     }
     if let Some(filter) = &filter {
         if let Some(group_id) = filter.group_id {
-            sql.push(" and \"group_id\" = ").int(group_id);
+            scope &= col("group_id").eq(group_id);
         }
         if let Some(enabled) = filter.enabled {
-            sql.push(" and \"enabled\" = ").bool(enabled);
+            scope &= col("enabled").eq(enabled);
         }
         if let Some(is_vod) = filter.is_vod {
-            sql.push(" and \"is_vod\" = ").bool(is_vod);
+            scope &= col("is_vod").eq(is_vod);
         }
     }
     // Only rows where at least one target column differs
-    sql.push(" and (");
-    for (index, (column, assign)) in columns.iter().enumerate() {
-        if index > 0 {
-            sql.push(" or ");
-        }
-        if assign.is_null() {
-            sql.push(&format!("\"{column}\" is not null"));
-        } else {
-            sql.push(&format!("(\"{column}\" is null or \"{column}\" != "));
-            assign.bind(&mut sql);
-            sql.push(")");
-        }
-    }
-    sql.push(") and \"channels\".\"is_aio_failover_clone\" = ")
-        .bool(false)
-        .push(" returning 1) select count(*) as \"aggregate\" from \"updated\"");
-    let updated = super::count(sql).await?;
+    let differs: Vec<Condition> = columns
+        .iter()
+        .map(|(column, assign)| {
+            if assign.is_null() {
+                col(*column).is_not_null()
+            } else {
+                col(*column).is_null() | col(*column).ne(assign.expr())
+            }
+        })
+        .collect();
+    let updated = Channel::query()
+        .filter(scope & db::any(differs) & col("channels.is_aio_failover_clone").eq(false))
+        .update_values(assignments(&columns, fresh_timestamp(call)))
+        .await?;
 
     Ok(php_json(
         200,

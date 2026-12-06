@@ -7,8 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use laravel::db::sqlx::Row as _;
-use laravel::db::sqlx::postgres::PgRow;
+use laravel::db::{self, Builder, col};
 use laravel::http::client::{self, reqwest};
 use laravel::prelude::*;
 use laravel::time::ToSpan;
@@ -17,15 +16,27 @@ use serde_json::{Map, Value, json};
 use super::super::response::{editor, php_json};
 use super::writes::{answer, refuse};
 use super::{Call, Refused, forbidden, not_found};
-use crate::playlist::output::channels::Sql;
 use crate::playlist::output::{self, Kind};
 use crate::playlist::stream_probe::probe_stream_stats;
 
 const AVAILABILITY_AGENT: &str = "Mozilla/5.0 (m3u-editor availability check)";
 const STABILITY_AGENT: &str = "Mozilla/5.0 (m3u-editor stability test)";
 
-/// The columns the checks read, `channel_id` first.
-const COLUMNS: &str = "\"id\", \"user_id\", \"title\", \"title_custom\", \"name\", \"name_custom\", \"url\", \"url_custom\", \"stream_id\", \"stream_id_custom\"";
+/// The channel columns the checks read, `channel_id` first.
+fn checked_channels() -> Builder {
+    db::table("channels").select([
+        "id",
+        "user_id",
+        "title",
+        "title_custom",
+        "name",
+        "name_custom",
+        "url",
+        "url_custom",
+        "stream_id",
+        "stream_id_custom",
+    ])
+}
 
 /// A checked channel's attributes.
 struct Checked {
@@ -39,10 +50,10 @@ struct Checked {
     stream_id: Option<String>,
 }
 
-impl Checked {
-    fn read(row: &PgRow) -> laravel::Result<Self> {
-        let url_custom = row.try_get::<Option<String>, _>("url_custom")?;
-        let stream_id_custom = row.try_get::<Option<String>, _>("stream_id_custom")?;
+impl db::FromRow for Checked {
+    fn from_row(row: &db::AnyRow) -> laravel::Result<Self> {
+        let url_custom = row.try_get::<Option<String>>("url_custom")?;
+        let stream_id_custom = row.try_get::<Option<String>>("stream_id_custom")?;
         Ok(Self {
             id: row.try_get("id")?,
             user_id: row.try_get("user_id")?,
@@ -54,6 +65,9 @@ impl Checked {
             stream_id: stream_id_custom.or(row.try_get("stream_id")?),
         })
     }
+}
+
+impl Checked {
 
     /// `$channel->title_custom ?? $channel->title`.
     fn display_title(&self) -> Option<&str> {
@@ -87,18 +101,14 @@ impl Checked {
 
 /// `Channel::find($id)` (clones excluded), with the owner check the checks share.
 async fn owned_channel(call: &Call<'_>, id: i64) -> laravel::Result<Result<Checked, Response>> {
-    let mut sql = Sql::default();
-    sql.push(&format!(
-        "select {COLUMNS} from \"channels\" where \"channels\".\"id\" = "
-    ))
-    .int(id)
-    .push(" and \"channels\".\"is_aio_failover_clone\" = ")
-    .bool(false)
-    .push(" limit 1");
-    let Some(row) = sql.fetch_all().await?.into_iter().next() else {
+    let Some(channel) = checked_channels()
+        .filter(col("channels.id").eq(id))
+        .filter(col("channels.is_aio_failover_clone").eq(false))
+        .first::<Checked>()
+        .await?
+    else {
         return Ok(Err(not_found("Channel not found")));
     };
-    let channel = Checked::read(&row)?;
     if channel.user_id != call.user_id {
         return Ok(Err(forbidden("You do not have permission to access this channel")));
     }
@@ -174,38 +184,28 @@ pub(super) async fn health_search(call: &Call<'_>, uuid: &str, search: &str) -> 
         return Ok(editor(call.request));
     }
 
-    // The Postgres grammar casts a `like` column to text
-    let pattern = format!("%{search}%");
-    let mut sql = Sql::default();
     // The playlist's `channels()` relation as a subquery, as the editor scopes the search
-    sql.push(&format!("select {COLUMNS} from \"channels\" where \"user_id\" = "))
-        .int(call.user_id)
-        .push(" and \"id\" in (select \"channels\".\"id\" from \"channels\" where \"channels\".\"playlist_id\" = ")
-        .int(playlist.id)
-        .push(" and \"channels\".\"playlist_id\" is not null and \"channels\".\"is_aio_failover_clone\" = ")
-        .bool(false)
-        .push(") and (");
-    for (index, column) in [
-        "title",
-        "title_custom",
-        "name",
-        "name_custom",
-        "stream_id",
-        "stream_id_custom",
-    ]
-    .iter()
-    .enumerate()
-    {
-        if index > 0 {
-            sql.push(" or ");
-        }
-        sql.push(&format!("\"{column}\"::text LIKE ")).text(pattern.clone());
-    }
-    sql.push(") and \"channels\".\"is_aio_failover_clone\" = ").bool(false);
+    let related = db::table("channels")
+        .select(["channels.id"])
+        .filter(col("channels.playlist_id").eq(playlist.id))
+        .filter(col("channels.playlist_id").is_not_null())
+        .filter(col("channels.is_aio_failover_clone").eq(false));
+    // `like`: the Postgres grammar casts the column to text, and compares case
+    let pattern = format!("%{search}%");
+    let matches = db::any(
+        ["title", "title_custom", "name", "name_custom", "stream_id", "stream_id_custom"]
+            .map(|column| col(column).like_case_sensitive(pattern.clone())),
+    );
+    let channels = checked_channels()
+        .filter(col("user_id").eq(call.user_id))
+        .filter(col("id").is_in(related))
+        .filter(matches)
+        .filter(col("channels.is_aio_failover_clone").eq(false))
+        .get::<Checked>()
+        .await?;
 
     let mut results = Vec::new();
-    for row in sql.fetch_all().await? {
-        let channel = Checked::read(&row)?;
+    for channel in channels {
         results.push(json!({
             "channel_id": channel.id,
             "title": channel.display_title(),
@@ -291,19 +291,12 @@ async fn batch_availability_response(call: &Call<'_>) -> Result<Response, Refuse
         .collect::<Result<Vec<_>, _>>()?;
     super::writes::all_exist("channels", &ids, call.user_id).await?;
 
-    let mut sql = Sql::default();
-    sql.push(&format!("select {COLUMNS} from \"channels\" where "))
-        .in_ints("\"id\"", &ids)
-        .push(" and \"user_id\" = ")
-        .int(call.user_id)
-        .push(" and \"channels\".\"is_aio_failover_clone\" = ")
-        .bool(false);
-    let channels = sql
-        .fetch_all()
-        .await?
-        .iter()
-        .map(Checked::read)
-        .collect::<laravel::Result<Vec<_>>>()?;
+    let channels = checked_channels()
+        .filter(col("id").is_in(ids.clone()))
+        .filter(col("user_id").eq(call.user_id))
+        .filter(col("channels.is_aio_failover_clone").eq(false))
+        .get::<Checked>()
+        .await?;
     for channel in &channels {
         channel.head_url()?;
     }

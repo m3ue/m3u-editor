@@ -4,7 +4,8 @@
 //! name this module would create or rename is printable ASCII in the `en` locale, so its
 //! JSON and slug read the same as the editor writes them.
 
-use laravel::db::sqlx::Row as _;
+use laravel::db::{self, Builder, Raw, Selection, Values, col};
+use laravel::numeric::Decimal;
 use laravel::prelude::*;
 use serde_json::{Map, Value, json};
 
@@ -13,7 +14,7 @@ use super::writes::{Field, all_exist, answer, fresh_timestamp, integer, numeric,
 use super::{Call, Refused, not_found, owned_custom_playlist};
 use crate::playlist::output::Playlist;
 use crate::playlist::output::alias::tag_name;
-use crate::playlist::output::channels::Sql;
+use crate::models::Tag;
 
 /// The morph types the tag pivot (`taggables`) stores.
 const CHANNEL_MORPH: &str = "App\\Models\\Channel";
@@ -89,6 +90,21 @@ fn translation(text: &str) -> String {
     json!({ "en": text }).to_string()
 }
 
+/// JSON text for a `json` column, stored as written: the builder binds JSON as `jsonb`,
+/// whose text Postgres respaces.
+fn json_text(text: String) -> Raw {
+    db::raw!("cast({text} as json)")
+}
+
+/// A tag's columns as `findOrCreate()` and `updateGroup()` compare them.
+#[derive(db::FromRow)]
+struct StoredTag {
+    id: i64,
+    name: Value,
+    slug: Value,
+    order_column: Option<i32>,
+}
+
 /// A tag row's id, `name` JSON and sort position.
 struct TagRow {
     id: i64,
@@ -103,84 +119,80 @@ impl TagRow {
     }
 }
 
-fn decoded(text: Option<String>) -> Value {
-    text.and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or(Value::Null)
-}
-
 /// `Tag::findOrCreate($name, $type)`: the first tag of the type whose `en` name or slug is
 /// the name, else a new one at the end of every tag's order.
 async fn find_or_create_tag(call: &Call<'_>, name: &str, kind: &str) -> Result<TagRow, Refused> {
-    let mut sql = Sql::default();
-    sql.push("select \"id\", \"name\"::text as \"name\", \"slug\"::text as \"slug\", \"order_column\" from \"tags\" where \"type\" = ")
-        .text(kind.to_owned())
-        .push(" and ((\"name\"->>'en') in (")
-        .text(name.to_owned())
-        .push(") or (\"slug\"->>'en') in (")
-        .text(name.to_owned())
-        .push("))");
-    for row in sql.fetch_all().await? {
-        let tag_name = decoded(row.try_get("name")?);
-        let tag_slug = decoded(row.try_get("slug")?);
+    let candidates = db::table("tags")
+        .select(["id", "name", "slug", "order_column"])
+        .filter(col("type").eq(kind))
+        .filter(col("name->en").eq(name) | col("slug->en").eq(name))
+        .get::<StoredTag>()
+        .await?;
+    for tag in candidates {
         // `matchesString()`
-        if tag_name.get("en").and_then(Value::as_str) == Some(name)
-            || tag_slug.get("en").and_then(Value::as_str) == Some(name)
+        if tag.name.get("en").and_then(Value::as_str) == Some(name)
+            || tag.slug.get("en").and_then(Value::as_str) == Some(name)
         {
             return Ok(TagRow {
-                id: row.try_get("id")?,
-                name: tag_name,
-                order_column: row.try_get::<Option<i32>, _>("order_column")?.map(i64::from),
+                id: tag.id,
+                name: tag.name,
+                order_column: tag.order_column.map(i64::from),
             });
         }
     }
 
+    // `SortableTrait`: one past the highest order of every tag
+    let order_column = db::table("tags").max::<i32>("order_column").await?.unwrap_or(0) + 1;
     let now = fresh_timestamp(call);
-    let mut insert = Sql::default();
-    insert
-        .push("insert into \"tags\" (\"name\", \"type\", \"slug\", \"order_column\", \"updated_at\", \"created_at\") values (cast(")
-        .text(translation(name))
-        .push(" as json), ")
-        .text(kind.to_owned())
-        .push(", cast(")
-        .text(translation(&slug(name)))
-        .push(" as json), (select coalesce(max(\"order_column\"), 0) + 1 from \"tags\"), cast(")
-        .text(now.clone())
-        .push(" as timestamp), cast(")
-        .text(now)
-        .push(" as timestamp)) returning \"id\", \"order_column\"");
-    let rows = insert.fetch_all().await?;
-    let Some(row) = rows.first() else {
-        return refuse();
-    };
+    let id = db::table("tags")
+        .insert_get_id(
+            Values::new()
+                .set("name", json_text(translation(name)))
+                .set("type", kind)
+                .set("slug", json_text(translation(&slug(name))))
+                .set("order_column", order_column)
+                .set("updated_at", now)
+                .set("created_at", now),
+            "id",
+        )
+        .await?;
     Ok(TagRow {
-        id: row.try_get("id")?,
+        id,
         name: json!({ "en": name }),
-        order_column: row.try_get::<Option<i32>, _>("order_column")?.map(i64::from),
+        order_column: Some(i64::from(order_column)),
     })
 }
 
 /// `attachTag()` (`syncWithoutDetaching()` on the tag pivot).
 async fn attach_tag(tag_id: i64, taggable_id: i64, morph: &str) -> laravel::Result<()> {
-    let mut sql = Sql::default();
-    sql.push("insert into \"taggables\" (\"tag_id\", \"taggable_id\", \"taggable_type\") values (")
-        .int(tag_id)
-        .push(", ")
-        .int(taggable_id)
-        .push(", ")
-        .text(morph.to_owned())
-        .push(") on conflict do nothing");
-    sql.fetch_all().await?;
+    db::table("taggables")
+        .insert_or_ignore(
+            Values::new()
+                .set("tag_id", tag_id)
+                .set("taggable_id", taggable_id)
+                .set("taggable_type", morph),
+        )
+        .await?;
     Ok(())
 }
 
-/// `$playlist->groupTags()` ids, as a subquery.
-fn group_tag_ids(sql: &mut Sql, playlist: &Playlist) {
-    sql.push("select \"tags\".\"id\" from \"tags\" inner join \"taggables\" on \"tags\".\"id\" = \"taggables\".\"tag_id\" where \"taggables\".\"taggable_id\" = ")
-        .int(playlist.id)
-        .push(" and \"taggables\".\"taggable_type\" = ")
-        .text(CUSTOM_PLAYLIST_MORPH)
-        .push(" and \"type\" = ")
-        .text(playlist.uuid.clone());
+/// `$playlist->groupTags()`.
+fn group_tags(playlist: &Playlist) -> Builder {
+    Tag::query()
+        .select_column("tags.id")
+        .join("taggables", col("tags.id").eq(col("taggables.tag_id")))
+        .filter(col("taggables.taggable_id").eq(playlist.id))
+        .filter(col("taggables.taggable_type").eq(CUSTOM_PLAYLIST_MORPH))
+        .filter(col("type").eq(playlist.uuid.clone()))
+}
+
+/// A channel's group tags in the playlist (`detachTags($playlist->groupTags()->get())`), as
+/// pivot rows.
+fn channel_tags(id: i64, playlist: &Playlist) -> Builder {
+    db::table("taggables")
+        .filter(col("taggable_type").eq(CHANNEL_MORPH))
+        .filter(col("taggable_id").eq(id))
+        .filter(col("tag_id").is_in(group_tags(playlist)))
 }
 
 /// `CustomPlaylistController::createGroup()`.
@@ -214,17 +226,12 @@ async fn update_group_response(call: &Call<'_>, uuid: &str, id: i64) -> Result<R
         Ok(playlist) => playlist,
         Err(response) => return Ok(response),
     };
-    let mut sql = Sql::default();
-    sql.push("select \"tags\".\"id\", \"tags\".\"name\"::text as \"name\", \"tags\".\"slug\"::text as \"slug\", \"tags\".\"order_column\" from \"tags\" inner join \"taggables\" on \"tags\".\"id\" = \"taggables\".\"tag_id\" where \"taggables\".\"taggable_id\" = ")
-        .int(playlist.id)
-        .push(" and \"taggables\".\"taggable_type\" = ")
-        .text(CUSTOM_PLAYLIST_MORPH)
-        .push(" and \"type\" = ")
-        .text(playlist.uuid.clone())
-        .push(" and \"tags\".\"id\" = ")
-        .int(id)
-        .push(" limit 1");
-    let Some(row) = sql.fetch_all().await?.into_iter().next() else {
+    let Some(row) = group_tags(&playlist)
+        .add_select(["tags.name", "tags.slug", "tags.order_column"])
+        .filter(col("tags.id").eq(id))
+        .first::<StoredTag>()
+        .await?
+    else {
         return Ok(not_found("Group not found"));
     };
 
@@ -247,49 +254,39 @@ async fn update_group_response(call: &Call<'_>, uuid: &str, id: i64) -> Result<R
         Value::Null => null_ok,
         _ => false,
     };
-    let current_name = decoded(row.try_get("name")?);
-    let current_slug = decoded(row.try_get("slug")?);
+    let (current_name, current_slug) = (row.name, row.slug);
     let Some(current_text) = current_name.get("en").and_then(Value::as_str).map(str::to_owned) else {
         return refuse();
     };
     if !only_english(&current_name, false) || !only_english(&current_slug, true) {
         return refuse();
     }
-    let current_order = row.try_get::<Option<i32>, _>("order_column")?.map(i64::from);
+    let current_order = row.order_column.map(i64::from);
 
     // `save()`: the `saving` hook regenerates the slug from the (new) name first
     let new_text = name.unwrap_or_else(|| current_text.clone());
     let new_slug = json!({ "en": slug(&new_text) });
-    let mut update = Sql::default();
-    update.push("update \"tags\" set ");
+    let mut values = Values::new();
     let mut dirty = false;
     if new_text != current_text {
-        update
-            .push("\"name\" = cast(")
-            .text(translation(&new_text))
-            .push(" as json), ");
+        values = values.set("name", json_text(translation(&new_text)));
         dirty = true;
     }
     if new_slug != current_slug {
-        update
-            .push("\"slug\" = cast(")
-            .text(new_slug.to_string())
-            .push(" as json), ");
+        values = values.set("slug", json_text(new_slug.to_string()));
         dirty = true;
     }
     if let Some(order) = order_column
         && Some(order) != current_order
     {
-        update.push("\"order_column\" = ").int(order).push(", ");
+        values = values.set("order_column", order);
         dirty = true;
     }
     if dirty {
-        update
-            .push("\"updated_at\" = cast(")
-            .text(fresh_timestamp(call))
-            .push(" as timestamp) where \"id\" = ")
-            .int(id);
-        update.fetch_all().await?;
+        Tag::query()
+            .filter(Tag::id.eq(id))
+            .update_values(values.set("updated_at", fresh_timestamp(call)))
+            .await?;
     }
 
     let tag = TagRow {
@@ -343,33 +340,27 @@ async fn attach_channels_response(call: &Call<'_>, uuid: &str) -> Result<Respons
     }
     if let Some(number) = channel_number {
         // The pivot row now, so the number applies before the queued attach runs
-        let mut sql = Sql::default();
-        sql.push("insert into \"channel_custom_playlist\" (\"channel_id\", \"custom_playlist_id\") select ")
-            .int(ids[0])
-            .push(", ")
-            .int(playlist.id)
-            .push(" where not exists (select 1 from \"channel_custom_playlist\" where \"custom_playlist_id\" = ")
-            .int(playlist.id)
-            .push(" and \"channel_id\" = ")
-            .int(ids[0])
-            .push(")");
-        sql.fetch_all().await?;
-        let mut update = Sql::default();
-        update
-            .push("update \"channel_custom_playlist\" set \"channel_number\" = ")
-            .int(number)
-            .push(", \"channel_minor\" = ");
-        match channel_minor {
-            Some(minor) => update.int(minor),
-            None => update.push("null"),
+        let pivot = || {
+            db::table("channel_custom_playlist")
+                .filter(col("custom_playlist_id").eq(playlist.id))
+                .filter(col("channel_id").eq(ids[0]))
         };
-        update
-            .push(" where \"custom_playlist_id\" = ")
-            .int(playlist.id)
-            .push(" and \"channel_id\" in (")
-            .int(ids[0])
-            .push(")");
-        update.fetch_all().await?;
+        if !pivot().exists().await? {
+            db::table("channel_custom_playlist")
+                .insert(
+                    Values::new()
+                        .set("channel_id", ids[0])
+                        .set("custom_playlist_id", playlist.id),
+                )
+                .await?;
+        }
+        pivot()
+            .update(
+                Values::new()
+                    .set("channel_number", number)
+                    .set("channel_minor", channel_minor),
+            )
+            .await?;
     }
 
     let mut data = json!({ "mode": "select" });
@@ -433,18 +424,18 @@ async fn update_channel_pivot_response(call: &Call<'_>, uuid: &str, id: i64) -> 
         Ok(playlist) => playlist,
         Err(response) => return Ok(response),
     };
-    let mut attached = Sql::default();
-    attached
-        .push("select \"channels\".\"id\" from \"channels\" inner join \"channel_custom_playlist\" on \"channels\".\"id\" = \"channel_custom_playlist\".\"channel_id\" where \"channel_custom_playlist\".\"custom_playlist_id\" = ")
-        .int(playlist.id)
-        .push(" and \"channels\".\"user_id\" = ")
-        .int(call.user_id)
-        .push(" and \"channels\".\"id\" = ")
-        .int(id)
-        .push(" and \"channels\".\"is_aio_failover_clone\" = ")
-        .bool(false)
-        .push(" limit 1");
-    if attached.fetch_all().await?.is_empty() {
+    let attached = db::table("channels")
+        .join(
+            "channel_custom_playlist",
+            col("channels.id").eq(col("channel_custom_playlist.channel_id")),
+        )
+        .filter(col("channel_custom_playlist.custom_playlist_id").eq(playlist.id))
+        .filter(col("channels.user_id").eq(call.user_id))
+        .filter(col("channels.id").eq(id))
+        .filter(col("channels.is_aio_failover_clone").eq(false))
+        .exists()
+        .await?;
+    if !attached {
         return Ok(not_found("Channel is not attached to this custom playlist"));
     }
 
@@ -462,97 +453,70 @@ async fn update_channel_pivot_response(call: &Call<'_>, uuid: &str, id: i64) -> 
         Some(number) => Some(number.and(channel_minor.flatten())),
         None => channel_minor,
     };
-    let mut pivot = Sql::default();
-    pivot.push("update \"channel_custom_playlist\" set ");
+    let mut values = Values::new();
     let mut assignments = 0;
     for (column, value) in [("channel_number", channel_number), ("channel_minor", channel_minor)] {
         if let Some(value) = value {
-            if assignments > 0 {
-                pivot.push(", ");
-            }
-            pivot.push(&format!("\"{column}\" = "));
-            match value {
-                Some(value) => pivot.int(value),
-                None => pivot.push("null"),
-            };
+            values = values.set(column, value);
             assignments += 1;
         }
     }
     if let Some(sort) = &sort {
-        if assignments > 0 {
-            pivot.push(", ");
-        }
-        match sort {
-            Some((_, text)) => pivot.push("\"sort\" = cast(").text(text.clone()).push(" as numeric)"),
-            None => pivot.push("\"sort\" = null"),
-        };
+        let sort = sort.as_ref().and_then(|(_, text)| text.parse::<Decimal>().ok());
+        values = values.set("sort", sort);
         assignments += 1;
     }
     if assignments > 0 {
-        pivot
-            .push(" where \"custom_playlist_id\" = ")
-            .int(playlist.id)
-            .push(" and \"channel_id\" in (")
-            .int(id)
-            .push(")");
-        pivot.fetch_all().await?;
+        db::table("channel_custom_playlist")
+            .filter(col("custom_playlist_id").eq(playlist.id))
+            .filter(col("channel_id").eq(id))
+            .update(values)
+            .await?;
     }
 
     match group {
         // `detachTags($playlist->groupTags()->get())`
         Some(None) => {
-            let mut detach = Sql::default();
-            detach
-                .push("delete from \"taggables\" where \"taggable_type\" = ")
-                .text(CHANNEL_MORPH)
-                .push(" and \"taggable_id\" = ")
-                .int(id)
-                .push(" and \"tag_id\" in (");
-            group_tag_ids(&mut detach, &playlist);
-            detach.push(")");
-            detach.fetch_all().await?;
+            channel_tags(id, &playlist).delete().await?;
         }
         // `retagItems()` onto the (new) tag
         Some(Some(name)) => {
             let tag = find_or_create_tag(call, &name, &playlist.uuid).await?;
             attach_tag(tag.id, playlist.id, CUSTOM_PLAYLIST_MORPH).await?;
-            let mut untag = Sql::default();
-            untag
-                .push("delete from \"taggables\" where \"taggable_type\" = ")
-                .text(CHANNEL_MORPH)
-                .push(" and \"taggable_id\" in (")
-                .int(id)
-                .push(") and \"tag_id\" in (");
-            group_tag_ids(&mut untag, &playlist);
-            untag.push(")");
-            untag.fetch_all().await?;
+            channel_tags(id, &playlist).delete().await?;
             attach_tag(tag.id, id, CHANNEL_MORPH).await?;
         }
         None => {}
     }
 
-    let mut reload = Sql::default();
-    reload
-        .push("select \"channel_number\", \"channel_minor\", \"sort\"::float8 as \"sort\", (select \"tags\".\"name\"::text from \"tags\" inner join \"taggables\" on \"tags\".\"id\" = \"taggables\".\"tag_id\" where \"taggables\".\"taggable_id\" = ")
-        .int(id)
-        .push(" and \"taggables\".\"taggable_type\" = ")
-        .text(CHANNEL_MORPH)
-        .push(" and \"type\" = ")
-        .text(playlist.uuid.clone())
-        .push(" order by \"order_column\" asc limit 1) as \"tag\" from \"channel_custom_playlist\" where \"custom_playlist_id\" = ")
-        .int(playlist.id)
-        .push(" and \"channel_id\" = ")
-        .int(id)
-        .push(" limit 1");
-    let Some(row) = reload.fetch_all().await?.into_iter().next() else {
+    let tag = Tag::query()
+        .select_column("tags.name")
+        .join("taggables", col("tags.id").eq(col("taggables.tag_id")))
+        .filter(col("taggables.taggable_id").eq(id))
+        .filter(col("taggables.taggable_type").eq(CHANNEL_MORPH))
+        .filter(col("type").eq(playlist.uuid.clone()))
+        .order_by(col("order_column").asc())
+        .limit(1);
+    let Some((channel_number, channel_minor, sort, tag)) = db::table("channel_custom_playlist")
+        .select([
+            col("channel_number").into(),
+            col("channel_minor").into(),
+            col("sort").into(),
+            db::expr(tag).alias("tag"),
+        ] as [Selection; 4])
+        .filter(col("custom_playlist_id").eq(playlist.id))
+        .filter(col("channel_id").eq(id))
+        .first::<(Option<i32>, Option<i16>, Option<Decimal>, Option<Value>)>()
+        .await?
+    else {
         return refuse();
     };
-    let sort = row.try_get::<Option<f64>, _>("sort")?;
+    // `(float)` of the decimal: its nearest double, as `::float8` reads it
+    let sort = sort.and_then(|sort| sort.to_f64());
     // PHP writes other floats in exponent form
     if sort.is_some_and(|sort| sort.abs() >= 1e15 || (sort != 0.0 && sort.abs() < 1e-4)) {
         return refuse();
     }
-    let tag: Option<String> = row.try_get("tag")?;
     Ok(php_json(
         200,
         &json!({
@@ -560,9 +524,9 @@ async fn update_channel_pivot_response(call: &Call<'_>, uuid: &str, id: i64) -> 
             "message": "Channel updated successfully",
             "data": {
                 "id": id,
-                "group": tag.map(|name| tag_name(&decoded(Some(name)))),
-                "channel_number": row.try_get::<Option<i32>, _>("channel_number")?,
-                "channel_minor": row.try_get::<Option<i16>, _>("channel_minor")?,
+                "group": tag.map(|name| tag_name(&name)),
+                "channel_number": channel_number,
+                "channel_minor": channel_minor,
                 "sort": sort,
             },
         }),

@@ -9,9 +9,10 @@
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
-use laravel::db::sqlx::Row as _;
-use laravel::db::sqlx::postgres::PgRow;
+use laravel::db::{self, Builder, Condition, Selection, col};
 use laravel::http::header;
+use laravel::numeric::Decimal;
+use laravel::str::Uuid;
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use laravel::time::civil::DateTime;
@@ -21,7 +22,8 @@ use serde_json::{Map, Value, json};
 use super::input::Input;
 use super::response::{editor, php_json};
 use super::sanctum::{self, Lookup};
-use crate::playlist::output::channels::{self, Sql};
+use crate::models::{Channel, EpgChannel, Group, Series, Tag};
+use crate::playlist::output::channels;
 use crate::playlist::output::{self, Kind, Playlist};
 use crate::support::settings::GeneralSettings;
 use crate::support::{app_time, eloquent, json as php, php_url};
@@ -424,10 +426,9 @@ fn iso(at: Timestamp, timezone: &TimeZone) -> String {
 }
 
 /// A `datetime` cast column (the app timezone's wall clock) as `?->toIso8601String()`.
-fn iso_column(row: &PgRow, column: &str, timezone: &TimeZone) -> laravel::Result<Value> {
-    Ok(channels::wall_clock(row, column)?
-        .map(|at| app_time::from_wall_clock(at, timezone))
-        .map_or(Value::Null, |at| json!(iso(at, timezone))))
+fn iso_column(at: Option<Timestamp>, timezone: &TimeZone) -> Value {
+    at.map(|at| app_time::from_wall_clock(at, timezone))
+        .map_or(Value::Null, |at| json!(iso(at, timezone)))
 }
 
 /// A wall-clock time as `row_to_json()` writes it, as `?->toIso8601String()`.
@@ -439,11 +440,7 @@ fn iso_text(value: Option<&Value>, timezone: &TimeZone) -> Value {
         .map_or(Value::Null, |zoned| json!(iso(zoned.timestamp(), timezone)))
 }
 
-fn text_column(row: &PgRow, column: &str) -> laravel::Result<Value> {
-    Ok(row
-        .try_get::<Option<String>, _>(column)?
-        .map_or(Value::Null, Value::from))
-}
+
 
 /// A column's value, `null` when missing.
 fn value(row: &Map<String, Value>, key: &str) -> Value {
@@ -472,22 +469,12 @@ async fn cached_active_streams(uuid: &str) -> i64 {
     count
 }
 
-/// `$query->count()` of a statement's rows.
-async fn count(sql: Sql) -> laravel::Result<i64> {
-    Ok(sql
-        .fetch_all()
-        .await?
-        .first()
-        .map(|row| row.try_get::<i64, _>("aggregate"))
-        .transpose()?
-        .unwrap_or(0))
-}
+
 
 /// `$playlist->channels()` (with a filter) `->count()`.
-async fn channel_count(playlist: &Playlist, filter: channels::Clause<'_>) -> laravel::Result<i64> {
-    let mut sql = Sql::default();
-    channels::relation_select(playlist, "count(*) as \"aggregate\"", "", &mut sql, filter).await?;
-    count(sql).await
+async fn channel_count(playlist: &Playlist, filter: Option<Condition>) -> laravel::Result<i64> {
+    let query = channels::related(playlist).await?;
+    Ok(query.when_some(filter, |query, filter| query.filter(filter)).count().await? as i64)
 }
 
 /// The playlist an alias reads through (`getEffectivePlaylist()`), when exactly one is set
@@ -508,34 +495,63 @@ async fn alias_target(playlist: &Playlist) -> laravel::Result<Option<Playlist>> 
 /// `$playlist->groups()->count()`; a custom playlist's groups are its tags typed with its
 /// own uuid.
 async fn group_count(playlist: &Playlist, target: Option<&Playlist>) -> laravel::Result<i64> {
-    let mut sql = Sql::default();
     let kind = target.map_or(playlist.kind, |target| target.kind);
     let id = target.map_or(playlist.id, |target| target.id);
-    match kind {
+    let count = match kind {
         Kind::Standard => {
-            sql.push("select count(*) as \"aggregate\" from \"groups\" where \"groups\".\"playlist_id\" = ")
-                .int(id)
-                .push(" and \"groups\".\"playlist_id\" is not null and \"groups\".\"deleted_at\" is null");
+            Group::query()
+                .filter(col("groups.playlist_id").eq(id))
+                .filter(col("groups.playlist_id").is_not_null())
+                .filter(col("groups.deleted_at").is_null())
+                .count()
+                .await?
         }
         Kind::Custom => {
-            sql.push("select count(*) as \"aggregate\" from \"tags\" inner join \"taggables\" on \"tags\".\"id\" = \"taggables\".\"tag_id\" where \"taggables\".\"taggable_id\" = ")
-                .int(id)
-                .push(" and \"taggables\".\"taggable_type\" = ")
-                .text("custom_playlist");
             let uuid = target.map_or(&playlist.uuid, |target| &target.uuid);
-            sql.push(" and \"type\" = ").text(uuid.clone());
+            Tag::query()
+                .join("taggables", col("tags.id").eq(col("taggables.tag_id")))
+                .filter(col("taggables.taggable_id").eq(id))
+                .filter(col("taggables.taggable_type").eq("custom_playlist"))
+                .filter(col("type").eq(uuid.clone()))
+                .count()
+                .await?
         }
         Kind::Merged => {
-            sql.push("select count(*) as \"aggregate\" from \"groups\" inner join \"merged_playlist_playlist\" on \"merged_playlist_playlist\".\"playlist_id\" = \"groups\".\"playlist_id\" where \"merged_playlist_playlist\".\"merged_playlist_id\" = ")
-                .int(id);
-            if let Some(alias) = &playlist.alias {
-                alias.merged_groups_filter(&mut sql)?;
-            }
-            sql.push(" and \"groups\".\"deleted_at\" is null");
+            let filters = playlist.alias.as_ref().and_then(|alias| alias.merged_groups_condition());
+            Group::query()
+                .join(
+                    "merged_playlist_playlist",
+                    col("merged_playlist_playlist.playlist_id").eq(col("groups.playlist_id")),
+                )
+                .filter(col("merged_playlist_playlist.merged_playlist_id").eq(id))
+                .when_some(filters, |query, filters| query.filter(filters))
+                .filter(col("groups.deleted_at").is_null())
+                .count()
+                .await?
         }
         Kind::Alias => return Ok(0),
+    };
+    Ok(count as i64)
+}
+
+/// A playlist the user owns: its id, and a standard playlist's sync columns.
+#[derive(db::FromRow)]
+struct OwnedPlaylist {
+    id: i64,
+    synced: Option<Timestamp>,
+    status: Option<String>,
+    source_type: Option<String>,
+}
+
+impl OwnedPlaylist {
+    fn from_id(id: i64) -> Self {
+        Self {
+            id,
+            synced: None,
+            status: None,
+            source_type: None,
+        }
     }
-    count(sql).await
 }
 
 /// `UserController::playlists()`: every playlist kind the user owns
@@ -548,19 +564,24 @@ async fn user_playlists(call: &Call<'_>) -> laravel::Result<Response> {
         (Kind::Merged, "merged_playlists"),
         (Kind::Alias, "playlist_aliases"),
     ] {
-        let mut sql = Sql::default();
-        sql.push(&format!(
-            "select \"id\"{} from \"{table}\" where \"{table}\".\"user_id\" = ",
-            if kind == Kind::Standard {
-                ", \"synced\", \"status\", \"source_type\""
-            } else {
-                ""
-            }
-        ))
-        .int(call.user_id)
-        .push(&format!(" and \"{table}\".\"user_id\" is not null"));
-        for row in sql.fetch_all().await? {
-            let Some(playlist) = output::find(kind, row.try_get("id")?).await? else {
+        let owned = db::table(table)
+            .filter(col(format!("{table}.user_id")).eq(call.user_id))
+            .filter(col(format!("{table}.user_id")).is_not_null());
+        let rows = if kind == Kind::Standard {
+            owned
+                .select(["id", "synced", "status", "source_type"])
+                .get::<OwnedPlaylist>()
+                .await?
+        } else {
+            owned
+                .pluck::<i64>("id")
+                .await?
+                .into_iter()
+                .map(OwnedPlaylist::from_id)
+                .collect()
+        };
+        for row in rows {
+            let Some(playlist) = output::find(kind, row.id).await? else {
                 continue;
             };
             let target = match kind {
@@ -582,19 +603,14 @@ async fn user_playlists(call: &Call<'_>) -> laravel::Result<Response> {
                     Kind::Alias => "playlist_alias",
                 }),
             );
-            summary.insert("total_channels".into(), json!(channel_count(&playlist, &|_| {}).await?));
-            let enabled = |sql: &mut Sql| {
-                sql.push(" and \"enabled\" = ").bool(true);
-            };
+            summary.insert("total_channels".into(), json!(channel_count(&playlist, None).await?));
             summary.insert(
                 "enabled_channels".into(),
-                json!(channel_count(&playlist, &enabled).await?),
+                json!(channel_count(&playlist, Some(col("enabled").eq(true))).await?),
             );
             for (key, vod) in [("live_channels", false), ("vod_channels", true)] {
-                let is_vod = move |sql: &mut Sql| {
-                    sql.push(" and \"channels\".\"is_vod\" = ").bool(vod);
-                };
-                summary.insert(key.into(), json!(channel_count(&playlist, &is_vod).await?));
+                let is_vod = col("channels.is_vod").eq(vod);
+                summary.insert(key.into(), json!(channel_count(&playlist, Some(is_vod)).await?));
             }
             summary.insert(
                 "groups_count".into(),
@@ -608,11 +624,12 @@ async fn user_playlists(call: &Call<'_>) -> laravel::Result<Response> {
             };
             summary.insert("active_streams".into(), json!(active));
             if kind == Kind::Standard {
-                summary.insert("last_sync".into(), iso_column(&row, "synced", &call.timezone)?);
-                let status = row.try_get::<Option<String>, _>("status")?;
-                summary.insert("status".into(), json!(status.unwrap_or_else(|| "Unknown".into())));
-                let source = row.try_get::<Option<String>, _>("source_type")?;
-                summary.insert("source_type".into(), json!(source.unwrap_or_else(|| "unknown".into())));
+                summary.insert("last_sync".into(), iso_column(row.synced, &call.timezone));
+                summary.insert("status".into(), json!(row.status.unwrap_or_else(|| "Unknown".into())));
+                summary.insert(
+                    "source_type".into(),
+                    json!(row.source_type.unwrap_or_else(|| "unknown".into())),
+                );
             } else {
                 for key in ["last_sync", "status", "source_type"] {
                     summary.insert(key.into(), Value::Null);
@@ -624,26 +641,51 @@ async fn user_playlists(call: &Call<'_>) -> laravel::Result<Response> {
     Ok(php_json(200, &summaries))
 }
 
+/// An EPG as `EpgSummaryResource` reads it.
+#[derive(db::FromRow)]
+struct EpgSummary {
+    name: Option<String>,
+    uuid: Option<Uuid>,
+    synced: Option<Timestamp>,
+    status: Option<String>,
+    source_type: Option<String>,
+    processing: Option<bool>,
+    channels_count: i64,
+}
+
 /// `UserController::epgs()` (`EpgSummaryResource`).
 async fn user_epgs(call: &Call<'_>) -> laravel::Result<Response> {
-    let mut sql = Sql::default();
-    sql.push("select \"name\", \"uuid\"::text as \"uuid\", \"synced\", \"status\", \"source_type\", \"processing\", (select count(*) from \"epg_channels\" where \"epgs\".\"id\" = \"epg_channels\".\"epg_id\") as \"channels_count\" from \"epgs\" where \"epgs\".\"user_id\" = ")
-        .int(call.user_id)
-        .push(" and \"epgs\".\"user_id\" is not null");
-    let mut epgs = Vec::new();
-    for row in sql.fetch_all().await? {
-        let status = row.try_get::<Option<String>, _>("status")?;
-        let source = row.try_get::<Option<String>, _>("source_type")?;
-        epgs.push(json!({
-            "name": text_column(&row, "name")?,
-            "uuid": text_column(&row, "uuid")?,
-            "channel_count": row.try_get::<i64, _>("channels_count")?,
-            "last_sync": iso_column(&row, "synced", &call.timezone)?,
-            "status": status.unwrap_or_else(|| "Unknown".into()),
-            "source_type": source.unwrap_or_else(|| "xmltv".into()),
-            "is_processing": row.try_get::<Option<bool>, _>("processing")?.unwrap_or(false),
-        }));
-    }
+    let channels_count = db::table("epg_channels")
+        .select([col("*").count()])
+        .filter(col("epgs.id").eq(col("epg_channels.epg_id")));
+    let rows = db::table("epgs")
+        .select([
+            col("name").into(),
+            col("uuid").into(),
+            col("synced").into(),
+            col("status").into(),
+            col("source_type").into(),
+            col("processing").into(),
+            db::expr(channels_count).alias("channels_count"),
+        ] as [Selection; 7])
+        .filter(col("epgs.user_id").eq(call.user_id))
+        .filter(col("epgs.user_id").is_not_null())
+        .get::<EpgSummary>()
+        .await?;
+    let epgs: Vec<Value> = rows
+        .into_iter()
+        .map(|epg| {
+            json!({
+                "name": epg.name,
+                "uuid": epg.uuid.map(|uuid| uuid.to_string()),
+                "channel_count": epg.channels_count,
+                "last_sync": iso_column(epg.synced, &call.timezone),
+                "status": epg.status.unwrap_or_else(|| "Unknown".into()),
+                "source_type": epg.source_type.unwrap_or_else(|| "xmltv".into()),
+                "is_processing": epg.processing.unwrap_or(false),
+            })
+        })
+        .collect();
     Ok(php_json(200, &epgs))
 }
 
@@ -658,42 +700,29 @@ struct ChannelFilters {
 
 impl ChannelFilters {
     /// `where('user_id', ...)` and the filters, with the clone scope last.
-    fn push(&self, sql: &mut Sql, user_id: i64) {
-        sql.push(" where \"user_id\" = ").int(user_id);
+    fn condition(&self, user_id: i64) -> Condition {
+        let mut condition = col("user_id").eq(user_id);
         if let Some(enabled) = self.enabled {
-            sql.push(" and \"enabled\" = ").bool(enabled);
+            condition &= col("enabled").eq(enabled);
         }
         if let Some((_, id)) = &self.playlist {
-            sql.push(" and \"playlist_id\" = ").int(*id);
+            condition &= col("playlist_id").eq(*id);
         }
         if let Some(group_id) = self.group_id {
-            sql.push(" and \"group_id\" = ").int(group_id);
+            condition &= col("group_id").eq(group_id);
         }
         if let Some(is_vod) = self.is_vod {
-            sql.push(" and \"is_vod\" = ").bool(is_vod);
+            condition &= col("is_vod").eq(is_vod);
         }
         if let Some(search) = &self.search {
+            // `where(..., 'like', ...)`: Postgres compares the column as text, with case
             let pattern = format!("%{search}%");
-            sql.push(" and (");
-            for (index, column) in [
-                "title",
-                "title_custom",
-                "name",
-                "name_custom",
-                "stream_id",
-                "stream_id_custom",
-            ]
-            .iter()
-            .enumerate()
-            {
-                if index > 0 {
-                    sql.push(" or ");
-                }
-                sql.push(&format!("\"{column}\"::text like ")).text(pattern.clone());
-            }
-            sql.push(")");
+            condition &= db::any(
+                ["title", "title_custom", "name", "name_custom", "stream_id", "stream_id_custom"]
+                    .map(|column| col(column).like_case_sensitive(pattern.clone())),
+            );
         }
-        sql.push(" and \"channels\".\"is_aio_failover_clone\" = ").bool(false);
+        condition & col("channels.is_aio_failover_clone").eq(false)
     }
 
     /// `$appliedFilters`, in the order the controller applies them.
@@ -782,21 +811,22 @@ async fn channel_index_response(call: &Call<'_>) -> Result<Response, Refused> {
         search: search.map(str::to_owned),
     };
 
-    let mut sql = Sql::default();
-    sql.push("select count(*) as \"aggregate\" from \"channels\"");
-    filters.push(&mut sql, call.user_id);
-    let total = count(sql).await?;
+    let total = Channel::query().filter(filters.condition(call.user_id)).count().await? as i64;
 
-    let mut sql = Sql::default();
-    sql.push("select row_to_json(\"channels\")::text as \"row\" from \"channels\"");
-    filters.push(&mut sql, call.user_id);
-    match sort {
-        "title" => sql.push(&format!(" order by COALESCE(title_custom, title) {order}")),
-        "name" => sql.push(&format!(" order by COALESCE(name_custom, name) {order}")),
-        column => sql.push(&format!(" order by \"{column}\" {}", order.to_ascii_lowercase())),
+    // The editor's `orderByRaw()` for the custom-or-original columns
+    let sort_by = match sort {
+        "title" => db::raw!("COALESCE(title_custom, title)").into(),
+        "name" => db::raw!("COALESCE(name_custom, name)").into(),
+        column => col(column),
     };
-    sql.push(" limit ").int(limit).push(" offset ").int(offset);
-    let rows = channel_rows(sql, &call.timezone).await?;
+    let encoded = channel_json()
+        .filter(filters.condition(call.user_id))
+        .order_by(if order == "ASC" { sort_by.asc() } else { sort_by.desc() })
+        .limit(limit.unsigned_abs())
+        .offset(offset.unsigned_abs())
+        .pluck::<String>("row")
+        .await?;
+    let rows = channel_rows(encoded, &call.timezone);
 
     let mut related = Related::default();
     let mut proxy_urls = ProxyUrls::new(
@@ -824,12 +854,17 @@ async fn channel_index_response(call: &Call<'_>) -> Result<Response, Refused> {
     Ok(php_json(200, &json!({ "success": true, "data": data, "meta": meta })))
 }
 
+/// `channels` rows as `row_to_json()`: every column in table order, which `toArray()`
+/// (`eloquent::to_array()`) reads; the builder has no row-to-JSON selection.
+fn channel_json() -> Builder {
+    db::table("channels").select([db::raw!("row_to_json(channels)::text").alias("row")])
+}
+
 /// Channel rows read with `row_to_json()`, cast as the model casts them, with the raw
 /// timestamps the resources format themselves.
-async fn channel_rows(sql: Sql, timezone: &TimeZone) -> laravel::Result<Vec<Map<String, Value>>> {
+fn channel_rows(encoded: Vec<String>, timezone: &TimeZone) -> Vec<Map<String, Value>> {
     let mut rows = Vec::new();
-    for row in sql.fetch_all().await? {
-        let encoded: String = row.try_get("row")?;
+    for encoded in encoded {
         let Ok(Value::Object(columns)) = serde_json::from_str::<Value>(&encoded) else {
             continue;
         };
@@ -849,7 +884,7 @@ async fn channel_rows(sql: Sql, timezone: &TimeZone) -> laravel::Result<Vec<Map<
         );
         rows.push(cast);
     }
-    Ok(rows)
+    rows
 }
 
 /// The relations the channel resources load, looked up once each.
@@ -894,15 +929,12 @@ impl Related {
         let slot = match self.groups.entry(id) {
             Entry::Occupied(slot) => slot.into_mut(),
             Entry::Vacant(slot) => {
-                let mut sql = Sql::default();
-                sql.push("select \"id\", \"name\" from \"groups\" where \"groups\".\"id\" = ")
-                    .int(id)
-                    .push(" and \"groups\".\"deleted_at\" is null");
-                let found = match sql.fetch_all().await?.first() {
-                    Some(row) => Some((row.try_get("id")?, text_column(row, "name")?)),
-                    None => None,
-                };
-                slot.insert(found)
+                let found = Group::query()
+                    .filter(Group::id.eq(id))
+                    .filter(Group::deleted_at.is_null())
+                    .first()
+                    .await?;
+                slot.insert(found.map(|group| (group.id, json!(group.name))))
             }
         };
         Ok(slot
@@ -967,13 +999,13 @@ async fn channel_show(call: &Call<'_>, id: i64) -> laravel::Result<Response> {
 }
 
 async fn channel_show_response(call: &Call<'_>, id: i64) -> Result<Response, Refused> {
-    let mut sql = Sql::default();
-    sql.push("select row_to_json(\"channels\")::text as \"row\" from \"channels\" where \"channels\".\"id\" = ")
-        .int(id)
-        .push(" and \"channels\".\"is_aio_failover_clone\" = ")
-        .bool(false)
-        .push(" limit 1");
-    let Some(row) = channel_rows(sql, &call.timezone).await?.into_iter().next() else {
+    let encoded = channel_json()
+        .filter(col("channels.id").eq(id))
+        .filter(col("channels.is_aio_failover_clone").eq(false))
+        .limit(1)
+        .pluck::<String>("row")
+        .await?;
+    let Some(row) = channel_rows(encoded, &call.timezone).into_iter().next() else {
         return Ok(not_found("Channel not found"));
     };
     if row.get("user_id").and_then(Value::as_i64) != Some(call.user_id) {
@@ -988,20 +1020,10 @@ async fn channel_show_response(call: &Call<'_>, id: i64) -> Result<Response, Ref
     );
     let logo_type = value(&row, "logo_type");
     let epg = match row.get("epg_channel_id").and_then(Value::as_i64) {
-        Some(epg_channel_id) => {
-            let mut sql = Sql::default();
-            sql.push("select \"id\", \"channel_id\", \"name\" from \"epg_channels\" where \"epg_channels\".\"id\" = ")
-                .int(epg_channel_id)
-                .push(" limit 1");
-            match sql.fetch_all().await?.first() {
-                Some(epg) => json!({
-                    "channel_id": epg.try_get::<i64, _>("id")?,
-                    "epg_id": text_column(epg, "channel_id")?,
-                    "name": text_column(epg, "name")?,
-                }),
-                None => Value::Null,
-            }
-        }
+        Some(epg_channel_id) => match EpgChannel::query().find(epg_channel_id).await? {
+            Some(epg) => json!({ "channel_id": epg.id, "epg_id": epg.channel_id, "name": epg.name }),
+            None => Value::Null,
+        },
         None => Value::Null,
     };
     let failovers = failover_resources(id).await?;
@@ -1059,25 +1081,45 @@ async fn channel_show_response(call: &Call<'_>, id: i64) -> Result<Response, Ref
     Ok(php_json(200, &json!({ "success": true, "data": resource })))
 }
 
+/// A failover channel and its priority.
+#[derive(db::FromRow)]
+struct FailoverRow {
+    id: i64,
+    title: Option<String>,
+    title_custom: Option<String>,
+    failover_priority: i64,
+}
+
 /// `failoverChannels` as `ChannelFailoverResource`s: through `channel_failovers`, clones
 /// included, by its `sort`, which is also each failover's priority.
 async fn failover_resources(id: i64) -> laravel::Result<Vec<Value>> {
-    let mut sql = Sql::default();
-    sql.push("select \"channels\".\"id\", \"channels\".\"title\", \"channels\".\"title_custom\", coalesce(\"channel_failovers\".\"sort\", 0)::bigint as \"failover_priority\" from \"channels\" inner join \"channel_failovers\" on \"channel_failovers\".\"channel_failover_id\" = \"channels\".\"id\" where \"channel_failovers\".\"channel_id\" = ")
-        .int(id)
-        .push(" order by \"channel_failovers\".\"sort\" asc");
-    let mut failovers = Vec::new();
-    for failover in sql.fetch_all().await? {
-        let title = failover
-            .try_get::<Option<String>, _>("title_custom")?
-            .or(failover.try_get::<Option<String>, _>("title")?);
-        failovers.push(json!({
-            "id": failover.try_get::<i64, _>("id")?,
-            "title": title,
-            "priority": failover.try_get::<i64, _>("failover_priority")?,
-        }));
-    }
-    Ok(failovers)
+    let rows = db::table("channels")
+        .select([
+            col("channels.id").into(),
+            col("channels.title").into(),
+            col("channels.title_custom").into(),
+            // The priority as one `bigint` column, keeping the select list tied sorts were
+            // checked with; the builder has no `coalesce()`
+            db::raw!("coalesce(channel_failovers.sort, 0)::bigint").alias("failover_priority"),
+        ] as [Selection; 4])
+        .join(
+            "channel_failovers",
+            col("channel_failovers.channel_failover_id").eq(col("channels.id")),
+        )
+        .filter(col("channel_failovers.channel_id").eq(id))
+        .order_by(col("channel_failovers.sort").asc())
+        .get::<FailoverRow>()
+        .await?;
+    Ok(rows
+        .into_iter()
+        .map(|failover| {
+            json!({
+                "id": failover.id,
+                "title": failover.title_custom.or(failover.title),
+                "priority": failover.failover_priority,
+            })
+        })
+        .collect())
 }
 
 /// `$this->attribute ?? $default`.
@@ -1089,38 +1131,83 @@ fn coalesce_or(row: &Map<String, Value>, key: &str, default: Value) -> Value {
 }
 
 /// `withCount()` of a group's channels: every one, then those matching each condition.
-fn push_group_counts(sql: &mut Sql, conditions: &[(&str, &str, bool)]) {
-    sql.push(", (select count(*) from \"channels\" where \"groups\".\"id\" = \"channels\".\"group_id\" and \"channels\".\"is_aio_failover_clone\" = ")
-        .bool(false)
-        .push(") as \"channels_count\"");
+fn group_counts(conditions: &[(&str, &str, bool)]) -> Vec<Selection> {
+    let counted = |condition: Option<Condition>| {
+        db::expr(
+            db::table("channels")
+                .select([col("*").count()])
+                .filter(col("groups.id").eq(col("channels.group_id")))
+                .when_some(condition, |query, condition| query.filter(condition))
+                .filter(col("channels.is_aio_failover_clone").eq(false)),
+        )
+    };
+    let mut counts = vec![counted(None).alias("channels_count")];
     for (alias, column, wanted) in conditions {
-        sql.push(&format!(
-            ", (select count(*) from \"channels\" where \"groups\".\"id\" = \"channels\".\"group_id\" and \"{column}\" = "
-        ))
-        .bool(*wanted)
-        .push(" and \"channels\".\"is_aio_failover_clone\" = ")
-        .bool(false)
-        .push(&format!(") as \"{alias}\""));
+        counts.push(counted(Some(col(*column).eq(*wanted))).alias(*alias));
+    }
+    counts
+}
+
+/// A group as `GroupSummaryResource` and `GroupResource` read it, with the counts the query
+/// asked for.
+struct GroupRow {
+    id: i64,
+    user_id: Option<i64>,
+    name: Option<String>,
+    name_internal: Option<String>,
+    sort_order: Decimal,
+    kind: Option<String>,
+    enabled: Option<bool>,
+    custom: Option<bool>,
+    playlist_id: Option<i64>,
+    parent_id: Option<i64>,
+    is_merged: bool,
+    channels_count: i64,
+    enabled_channels_count: i64,
+    live_channels_count: i64,
+    vod_channels_count: i64,
+}
+
+impl db::FromRow for GroupRow {
+    fn from_row(row: &db::AnyRow) -> laravel::Result<Self> {
+        // The index selects fewer columns than `show()`; one it didn't select reads as none
+        let optional = |column: &str| row.try_get::<Option<i64>>(column).ok().flatten();
+        let flag = |column: &str| row.try_get::<Option<bool>>(column).ok().flatten();
+        let text = |column: &str| row.try_get::<Option<String>>(column).ok().flatten();
+        Ok(Self {
+            id: row.try_get("id")?,
+            user_id: optional("user_id"),
+            name: row.try_get("name")?,
+            name_internal: text("name_internal"),
+            sort_order: row.try_get("sort_order")?,
+            kind: row.try_get("type")?,
+            enabled: flag("enabled"),
+            custom: flag("custom"),
+            playlist_id: row.try_get("playlist_id")?,
+            parent_id: optional("parent_id"),
+            is_merged: flag("is_merged").unwrap_or(false),
+            channels_count: optional("channels_count").unwrap_or(0),
+            enabled_channels_count: optional("enabled_channels_count").unwrap_or(0),
+            live_channels_count: optional("live_channels_count").unwrap_or(0),
+            vod_channels_count: optional("vod_channels_count").unwrap_or(0),
+        })
     }
 }
 
 /// A group's `playlist` relation: its id, name and uuid.
 async fn group_playlists(ids: Vec<i64>) -> laravel::Result<HashMap<i64, Value>> {
-    let mut playlists = HashMap::new();
     if ids.is_empty() {
-        return Ok(playlists);
+        return Ok(HashMap::new());
     }
-    let mut sql = Sql::default();
-    sql.push("select \"id\", \"name\", \"uuid\" from \"playlists\" where ")
-        .in_ints("\"playlists\".\"id\"", &ids);
-    for row in sql.fetch_all().await? {
-        let id: i64 = row.try_get("id")?;
-        playlists.insert(
-            id,
-            json!({ "id": id, "name": text_column(&row, "name")?, "uuid": text_column(&row, "uuid")? }),
-        );
-    }
-    Ok(playlists)
+    let rows = db::table("playlists")
+        .select(["id", "name", "uuid"])
+        .filter(col("playlists.id").is_in(ids))
+        .get::<(i64, Option<String>, Option<String>)>()
+        .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, name, uuid)| (id, json!({ "id": id, "name": name, "uuid": uuid })))
+        .collect())
 }
 
 /// `GroupController::index()` (`GroupSummaryResource`).
@@ -1140,20 +1227,27 @@ async fn group_index(call: &Call<'_>) -> laravel::Result<Response> {
         None => None,
     };
 
-    let mut sql = Sql::default();
-    sql.push("select \"groups\".\"id\", \"groups\".\"name\", \"groups\".\"sort_order\"::text as \"sort_order\", \"groups\".\"type\", \"groups\".\"playlist_id\"");
-    if with_channels {
-        push_group_counts(&mut sql, &[("enabled_channels_count", "enabled", true)]);
-    }
-    sql.push(" from \"groups\" where \"user_id\" = ").int(call.user_id);
-    if let Some(id) = playlist_id {
-        sql.push(" and \"playlist_id\" = ").int(id);
-    }
-    sql.push(" and \"groups\".\"deleted_at\" is null order by \"sort_order\" asc, \"name\" asc");
-    let rows = sql.fetch_all().await?;
+    let rows = db::table("groups")
+        .select([
+            "groups.id",
+            "groups.name",
+            "groups.sort_order",
+            "groups.type",
+            "groups.playlist_id",
+        ])
+        .when(with_channels, |query| {
+            query.add_select(group_counts(&[("enabled_channels_count", "enabled", true)]))
+        })
+        .filter(col("user_id").eq(call.user_id))
+        .when_some(playlist_id, |query, id| query.filter(col("playlist_id").eq(id)))
+        .filter(col("groups.deleted_at").is_null())
+        .order_by(col("sort_order").asc())
+        .order_by(col("name").asc())
+        .get::<GroupRow>()
+        .await?;
     let mut playlist_ids = Vec::new();
     for row in &rows {
-        if let Some(id) = row.try_get::<Option<i64>, _>("playlist_id")?
+        if let Some(id) = row.playlist_id
             && !playlist_ids.contains(&id)
         {
             playlist_ids.push(id);
@@ -1162,24 +1256,17 @@ async fn group_index(call: &Call<'_>) -> laravel::Result<Response> {
     let playlists = group_playlists(playlist_ids).await?;
 
     let mut data = Vec::new();
-    for row in &rows {
+    for row in rows {
         let mut group = Map::new();
-        group.insert("id".into(), json!(row.try_get::<i64, _>("id")?));
-        group.insert("name".into(), text_column(row, "name")?);
-        group.insert("sort_order".into(), text_column(row, "sort_order")?);
-        let kind = row.try_get::<Option<String>, _>("type")?;
-        group.insert("type".into(), json!(kind.unwrap_or_else(|| "live".into())));
+        group.insert("id".into(), json!(row.id));
+        group.insert("name".into(), json!(row.name));
+        group.insert("sort_order".into(), json!(row.sort_order.to_string()));
+        group.insert("type".into(), json!(row.kind.unwrap_or_else(|| "live".into())));
         if with_channels {
-            group.insert("total_channels".into(), json!(row.try_get::<i64, _>("channels_count")?));
-            group.insert(
-                "enabled_channels".into(),
-                json!(row.try_get::<i64, _>("enabled_channels_count")?),
-            );
+            group.insert("total_channels".into(), json!(row.channels_count));
+            group.insert("enabled_channels".into(), json!(row.enabled_channels_count));
         }
-        if let Some(playlist) = row
-            .try_get::<Option<i64>, _>("playlist_id")?
-            .and_then(|id| playlists.get(&id))
-        {
+        if let Some(playlist) = row.playlist_id.and_then(|id| playlists.get(&id)) {
             group.insert("playlist".into(), playlist.clone());
         }
         data.push(Value::Object(group));
@@ -1196,59 +1283,94 @@ async fn group_show(call: &Call<'_>, id: i64) -> laravel::Result<Response> {
     let Some(row) = group_row(id).await? else {
         return Ok(not_found("Group not found"));
     };
-    if row.try_get::<Option<i64>, _>("user_id")? != Some(call.user_id) {
+    if row.user_id != Some(call.user_id) {
         return Ok(forbidden("You do not have permission to access this group"));
     }
     Ok(php_json(
         200,
-        &json!({ "success": true, "data": group_resource(&row).await? }),
+        &json!({ "success": true, "data": group_resource(row).await? }),
     ))
 }
 
 /// A group that isn't trashed, with `loadGroupMeta()`'s counts.
-async fn group_row(id: i64) -> laravel::Result<Option<PgRow>> {
-    let mut sql = Sql::default();
-    sql.push("select \"groups\".\"id\", \"groups\".\"user_id\", \"groups\".\"name\", \"groups\".\"name_internal\", \"groups\".\"sort_order\"::text as \"sort_order\", \"groups\".\"type\", \"groups\".\"enabled\", \"groups\".\"custom\", \"groups\".\"playlist_id\", \"groups\".\"parent_id\", \"groups\".\"is_merged\"");
-    push_group_counts(
-        &mut sql,
-        &[
+async fn group_row(id: i64) -> laravel::Result<Option<GroupRow>> {
+    db::table("groups")
+        .select([
+            "groups.id",
+            "groups.user_id",
+            "groups.name",
+            "groups.name_internal",
+            "groups.sort_order",
+            "groups.type",
+            "groups.enabled",
+            "groups.custom",
+            "groups.playlist_id",
+            "groups.parent_id",
+            "groups.is_merged",
+        ])
+        .add_select(group_counts(&[
             ("enabled_channels_count", "enabled", true),
             ("live_channels_count", "is_vod", false),
             ("vod_channels_count", "is_vod", true),
-        ],
-    );
-    sql.push(" from \"groups\" where \"groups\".\"id\" = ")
-        .int(id)
-        .push(" and \"groups\".\"deleted_at\" is null limit 1");
-    Ok(sql.fetch_all().await?.into_iter().next())
+        ]))
+        .filter(col("groups.id").eq(id))
+        .filter(col("groups.deleted_at").is_null())
+        .first::<GroupRow>()
+        .await
 }
 
 /// `GroupResource` of a `group_row()`.
-async fn group_resource(row: &PgRow) -> laravel::Result<Map<String, Value>> {
-    let playlist = match row.try_get::<Option<i64>, _>("playlist_id")? {
+async fn group_resource(row: GroupRow) -> laravel::Result<Map<String, Value>> {
+    let playlist = match row.playlist_id {
         Some(playlist_id) => group_playlists(vec![playlist_id]).await?.remove(&playlist_id),
         None => None,
     };
-    let name = row
-        .try_get::<Option<String>, _>("name")?
-        .or(row.try_get::<Option<String>, _>("name_internal")?);
-    let kind = row.try_get::<Option<String>, _>("type")?;
     let Value::Object(group) = json!({
-        "id": row.try_get::<i64, _>("id")?,
-        "name": name,
-        "sort_order": text_column(row, "sort_order")?,
-        "type": kind.unwrap_or_else(|| "live".into()),
-        "enabled": row.try_get::<Option<bool>, _>("enabled")?.unwrap_or(false),
-        "custom": row.try_get::<Option<bool>, _>("custom")?.unwrap_or(false),
-        "total_channels": row.try_get::<i64, _>("channels_count")?,
-        "enabled_channels": row.try_get::<i64, _>("enabled_channels_count")?,
-        "live_channels": row.try_get::<i64, _>("live_channels_count")?,
-        "vod_channels": row.try_get::<i64, _>("vod_channels_count")?,
+        "id": row.id,
+        "name": row.name.or(row.name_internal),
+        "sort_order": row.sort_order.to_string(),
+        "type": row.kind.unwrap_or_else(|| "live".into()),
+        "enabled": row.enabled.unwrap_or(false),
+        "custom": row.custom.unwrap_or(false),
+        "total_channels": row.channels_count,
+        "enabled_channels": row.enabled_channels_count,
+        "live_channels": row.live_channels_count,
+        "vod_channels": row.vod_channels_count,
         "playlist": playlist,
     }) else {
         unreachable!("a JSON object")
     };
     Ok(group)
+}
+
+/// `PlaylistController::stats()`' channel counts.
+#[derive(Default, db::FromRow)]
+struct ChannelStats {
+    total: Option<i64>,
+    enabled_total: Option<i64>,
+    live: Option<i64>,
+    live_enabled: Option<i64>,
+    vod: Option<i64>,
+    vod_enabled: Option<i64>,
+}
+
+/// `PlaylistController::stats()`' group counts.
+#[derive(Default, db::FromRow)]
+struct GroupStats {
+    total: Option<i64>,
+    live: Option<i64>,
+    vod: Option<i64>,
+}
+
+/// The playlist columns `PlaylistController::stats()` reads.
+#[derive(db::FromRow)]
+struct PlaylistSync {
+    synced: Option<Timestamp>,
+    sync_time: Option<f64>,
+    processing: Option<Value>,
+    status: Option<String>,
+    source_type: Option<String>,
+    url: Option<String>,
 }
 
 /// `PlaylistController::stats()`, for a standard playlist (the other kinds' relations are
@@ -1260,69 +1382,77 @@ async fn playlist_stats(call: &Call<'_>, uuid: &str) -> laravel::Result<Response
     if playlist.kind != Kind::Standard {
         return Ok(editor(call.request));
     }
-    let mut sql = Sql::default();
-    sql.push("select COUNT(*) as total, SUM(CASE WHEN enabled = TRUE THEN 1 ELSE 0 END) as enabled_total, SUM(CASE WHEN is_vod = FALSE THEN 1 ELSE 0 END) as live, SUM(CASE WHEN is_vod = FALSE AND enabled = TRUE THEN 1 ELSE 0 END) as live_enabled, SUM(CASE WHEN is_vod = TRUE THEN 1 ELSE 0 END) as vod, SUM(CASE WHEN is_vod = TRUE AND enabled = TRUE THEN 1 ELSE 0 END) as vod_enabled from \"channels\" where \"channels\".\"playlist_id\" = ")
-        .int(playlist.id)
-        .push(" and \"channels\".\"playlist_id\" is not null and \"channels\".\"is_aio_failover_clone\" = ")
-        .bool(false)
-        .push(" limit 1");
-    let rows = sql.fetch_all().await?;
-    let sum = |rows: &[PgRow], column: &str| -> laravel::Result<i64> {
-        Ok(match rows.first() {
-            Some(row) => row.try_get::<Option<i64>, _>(column)?.unwrap_or(0),
-            None => 0,
-        })
-    };
-    let (total, enabled) = (sum(&rows, "total")?, sum(&rows, "enabled_total")?);
+    // The editor's `selectRaw()` sums: the builder has no conditional aggregates
+    let stats = db::table("channels")
+        .select([
+            db::raw!("COUNT(*)").alias("total"),
+            db::raw!("SUM(CASE WHEN enabled = TRUE THEN 1 ELSE 0 END)").alias("enabled_total"),
+            db::raw!("SUM(CASE WHEN is_vod = FALSE THEN 1 ELSE 0 END)").alias("live"),
+            db::raw!("SUM(CASE WHEN is_vod = FALSE AND enabled = TRUE THEN 1 ELSE 0 END)").alias("live_enabled"),
+            db::raw!("SUM(CASE WHEN is_vod = TRUE THEN 1 ELSE 0 END)").alias("vod"),
+            db::raw!("SUM(CASE WHEN is_vod = TRUE AND enabled = TRUE THEN 1 ELSE 0 END)").alias("vod_enabled"),
+        ])
+        .filter(col("channels.playlist_id").eq(playlist.id))
+        .filter(col("channels.playlist_id").is_not_null())
+        .filter(col("channels.is_aio_failover_clone").eq(false))
+        .first::<ChannelStats>()
+        .await?
+        .unwrap_or_default();
+    let (total, enabled) = (stats.total.unwrap_or(0), stats.enabled_total.unwrap_or(0));
     let channels = json!({
         "total": total,
         "enabled": enabled,
         "disabled": total - enabled,
-        "live": sum(&rows, "live")?,
-        "live_enabled": sum(&rows, "live_enabled")?,
-        "vod": sum(&rows, "vod")?,
-        "vod_enabled": sum(&rows, "vod_enabled")?,
+        "live": stats.live.unwrap_or(0),
+        "live_enabled": stats.live_enabled.unwrap_or(0),
+        "vod": stats.vod.unwrap_or(0),
+        "vod_enabled": stats.vod_enabled.unwrap_or(0),
     });
 
-    let mut sql = Sql::default();
-    sql.push("select COUNT(*) as total, SUM(CASE WHEN type = 'live' THEN 1 ELSE 0 END) as live, SUM(CASE WHEN type = 'vod' THEN 1 ELSE 0 END) as vod from \"groups\" where \"groups\".\"playlist_id\" = ")
-        .int(playlist.id)
-        .push(" and \"groups\".\"playlist_id\" is not null and \"groups\".\"deleted_at\" is null limit 1");
-    let rows = sql.fetch_all().await?;
-    let groups = json!({ "total": sum(&rows, "total")?, "live": sum(&rows, "live")?, "vod": sum(&rows, "vod")? });
+    let stats = db::table("groups")
+        .select([
+            db::raw!("COUNT(*)").alias("total"),
+            db::raw!("SUM(CASE WHEN type = 'live' THEN 1 ELSE 0 END)").alias("live"),
+            db::raw!("SUM(CASE WHEN type = 'vod' THEN 1 ELSE 0 END)").alias("vod"),
+        ])
+        .filter(col("groups.playlist_id").eq(playlist.id))
+        .filter(col("groups.playlist_id").is_not_null())
+        .filter(col("groups.deleted_at").is_null())
+        .first::<GroupStats>()
+        .await?
+        .unwrap_or_default();
+    let groups = json!({
+        "total": stats.total.unwrap_or(0),
+        "live": stats.live.unwrap_or(0),
+        "vod": stats.vod.unwrap_or(0),
+    });
 
     let series = |enabled_only: bool| {
-        let mut sql = Sql::default();
-        sql.push("select count(*) as \"aggregate\" from \"series\" where \"series\".\"playlist_id\" = ")
-            .int(playlist.id)
-            .push(" and \"series\".\"playlist_id\" is not null");
-        if enabled_only {
-            sql.push(" and \"enabled\" = ").bool(true);
-        }
-        count(sql)
+        Series::query()
+            .filter(col("series.playlist_id").eq(playlist.id))
+            .filter(col("series.playlist_id").is_not_null())
+            .when(enabled_only, |query| query.filter(col("enabled").eq(true)))
+            .count()
     };
     let series = json!({ "total": series(false).await?, "enabled": series(true).await? });
 
-    let mut sql = Sql::default();
-    sql.push("select \"synced\", \"sync_time\", \"processing\"::text as \"processing\", \"status\", \"source_type\", \"url\" from \"playlists\" where \"id\" = ")
-        .int(playlist.id);
-    let rows = sql.fetch_all().await?;
-    let Some(row) = rows.first() else {
+    let Some(row) = db::table("playlists")
+        .select(["synced", "sync_time", "processing", "status", "source_type", "url"])
+        .filter(col("id").eq(playlist.id))
+        .first::<PlaylistSync>()
+        .await?
+    else {
         return Ok(editor(call.request));
     };
     // `isProcessing()`: any `true` among the decoded flags
-    let processing = row
-        .try_get::<Option<String>, _>("processing")?
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok());
-    let is_processing = match processing {
+    let is_processing = match row.processing {
         Some(Value::Object(flags)) => flags.values().any(|flag| flag == &json!(true)),
         Some(Value::Array(flags)) => flags.iter().any(|flag| flag == &json!(true)),
         _ => false,
     };
-    let status = row.try_get::<Option<String>, _>("status")?;
-    let source = row.try_get::<Option<String>, _>("source_type")?;
+    let (status, source) = (row.status, row.source_type);
     let host = row
-        .try_get::<Option<String>, _>("url")?
+        .url
         .filter(|url| !url.is_empty() && url != "0")
         .map(|url| php_url::parts(&url).host.map_or(Value::Null, Value::from))
         .unwrap_or(Value::Null);
@@ -1343,8 +1473,8 @@ async fn playlist_stats(call: &Call<'_>, uuid: &str) -> laravel::Result<Response
                 "groups": groups,
                 "series": series,
                 "sync": {
-                    "last_sync": iso_column(row, "synced", &call.timezone)?,
-                    "sync_time_seconds": row.try_get::<Option<f64>, _>("sync_time")?,
+                    "last_sync": iso_column(row.synced, &call.timezone),
+                    "sync_time_seconds": row.sync_time,
                     "is_processing": is_processing,
                     "status": status.unwrap_or_else(|| "Unknown".into()),
                 },
@@ -1378,6 +1508,19 @@ async fn owned_custom_playlist(call: &Call<'_>, uuid: &str) -> laravel::Result<R
     Ok(Ok(playlist))
 }
 
+/// A custom playlist's channel and its pivot columns.
+#[derive(db::FromRow)]
+struct CustomChannelRow {
+    id: i64,
+    title: Option<String>,
+    title_custom: Option<String>,
+    enabled: Option<bool>,
+    is_vod: Option<bool>,
+    channel_number: Option<i32>,
+    channel_minor: Option<i16>,
+    sort: Option<Decimal>,
+}
+
 /// `CustomPlaylistController::channels()` (`CustomPlaylistChannelResource`, paginated).
 async fn custom_channels(call: &Call<'_>, uuid: &str) -> laravel::Result<Response> {
     let playlist = match owned_custom_playlist(call, uuid).await? {
@@ -1398,65 +1541,69 @@ async fn custom_channels(call: &Call<'_>, uuid: &str) -> laravel::Result<Respons
         _ => 1,
     };
 
-    let relation = |sql: &mut Sql| {
-        sql.push(" from \"channels\" inner join \"channel_custom_playlist\" on \"channels\".\"id\" = \"channel_custom_playlist\".\"channel_id\" where \"channel_custom_playlist\".\"custom_playlist_id\" = ")
-            .int(playlist.id)
-            .push(" and \"channels\".\"is_aio_failover_clone\" = ")
-            .bool(false);
+    let relation = || {
+        db::table("channels")
+            .join(
+                "channel_custom_playlist",
+                col("channels.id").eq(col("channel_custom_playlist.channel_id")),
+            )
+            .filter(col("channel_custom_playlist.custom_playlist_id").eq(playlist.id))
+            .filter(col("channels.is_aio_failover_clone").eq(false))
     };
-    let mut sql = Sql::default();
-    sql.push("select count(*) as \"aggregate\"");
-    relation(&mut sql);
-    let total = count(sql).await?;
+    let total = relation().count().await? as i64;
 
     let mut data = Vec::new();
     if total > 0 {
-        let mut sql = Sql::default();
-        sql.push("select \"channels\".\"id\", \"channels\".\"title\", \"channels\".\"title_custom\", \"channels\".\"enabled\", \"channels\".\"is_vod\", \"channel_custom_playlist\".\"channel_number\", \"channel_custom_playlist\".\"channel_minor\", \"channel_custom_playlist\".\"sort\"::text as \"sort\"");
-        relation(&mut sql);
-        sql.push(" limit ")
-            .int(per_page)
-            .push(" offset ")
-            .int((page - 1).saturating_mul(per_page));
-        let rows = sql.fetch_all().await?;
-        let ids: Vec<i64> = rows.iter().map(|row| row.try_get("id")).collect::<Result<_, _>>()?;
+        let rows = relation()
+            .select([
+                "channels.id",
+                "channels.title",
+                "channels.title_custom",
+                "channels.enabled",
+                "channels.is_vod",
+                "channel_custom_playlist.channel_number",
+                "channel_custom_playlist.channel_minor",
+                "channel_custom_playlist.sort",
+            ])
+            .limit(per_page.unsigned_abs())
+            .offset((page - 1).saturating_mul(per_page).unsigned_abs())
+            .get::<CustomChannelRow>()
+            .await?;
+        let ids: Vec<i64> = rows.iter().map(|row| row.id).collect();
 
         // `with(['tags' => where('type', $playlist->uuid)])`, `ordered()` by `order_column`
         let mut tags: HashMap<i64, String> = HashMap::new();
         if !ids.is_empty() {
-            let mut sql = Sql::default();
-            sql.push("select \"tags\".\"name\"::text as \"name\", \"taggables\".\"taggable_id\" from \"tags\" inner join \"taggables\" on \"tags\".\"id\" = \"taggables\".\"tag_id\" where ")
-                .in_ints("\"taggables\".\"taggable_id\"", &ids)
-                .push(" and \"taggables\".\"taggable_type\" = ")
-                .text("App\\Models\\Channel")
-                .push(" and \"type\" = ")
-                .text(playlist.uuid.clone())
-                .push(" order by \"order_column\" asc");
-            for row in sql.fetch_all().await? {
-                let channel_id: i64 = row.try_get("taggable_id")?;
-                let name = row
-                    .try_get::<Option<String>, _>("name")?
-                    .map_or(Value::Null, Value::from);
+            let rows = Tag::query()
+                .select_column("tags.name")
+                .add_select(["taggables.taggable_id"])
+                .join("taggables", col("tags.id").eq(col("taggables.tag_id")))
+                .filter(col("taggables.taggable_id").is_in(ids))
+                .filter(col("taggables.taggable_type").eq(channels::CHANNEL_MORPH))
+                .filter(col("type").eq(playlist.uuid.clone()))
+                .order_by(col("order_column").asc())
+                .get::<(Option<Value>, i64)>()
+                .await?;
+            for (name, channel_id) in rows {
                 tags.entry(channel_id)
-                    .or_insert_with(|| crate::playlist::output::alias::tag_name(&name));
+                    .or_insert_with(|| crate::playlist::output::alias::tag_name(&name.unwrap_or(Value::Null)));
             }
         }
 
-        for row in &rows {
-            let id: i64 = row.try_get("id")?;
+        for row in rows {
             let title = row
-                .try_get::<Option<String>, _>("title_custom")?
+                .title_custom
                 .filter(|title| !title.is_empty() && title != "0")
-                .or(row.try_get::<Option<String>, _>("title")?);
+                .or(row.title);
             data.push(json!({
-                "id": id,
+                "id": row.id,
                 "title": title,
-                "enabled": row.try_get::<Option<bool>, _>("enabled")?.unwrap_or(false),
-                "is_vod": row.try_get::<Option<bool>, _>("is_vod")?.unwrap_or(false),
-                "group": tags.get(&id),
-                "channel_number": row.try_get::<Option<i32>, _>("channel_number")?,
-                "channel_minor": row.try_get::<Option<i16>, _>("channel_minor")?,
-                "sort": text_column(row, "sort")?,
+                "enabled": row.enabled.unwrap_or(false),
+                "is_vod": row.is_vod.unwrap_or(false),
+                "group": tags.get(&row.id),
+                "channel_number": row.channel_number,
+                "channel_minor": row.channel_minor,
+                "sort": row.sort.map(|sort| sort.to_string()),
             }));
         }
     }
@@ -1477,25 +1624,26 @@ async fn custom_groups(call: &Call<'_>, uuid: &str) -> laravel::Result<Response>
         Ok(playlist) => playlist,
         Err(response) => return Ok(response),
     };
-    let mut sql = Sql::default();
-    sql.push("select \"tags\".\"id\", \"tags\".\"name\"::text as \"name\", \"tags\".\"order_column\" from \"tags\" inner join \"taggables\" on \"tags\".\"id\" = \"taggables\".\"tag_id\" where \"taggables\".\"taggable_id\" = ")
-        .int(playlist.id)
-        .push(" and \"taggables\".\"taggable_type\" = ")
-        .text("custom_playlist")
-        .push(" and \"type\" = ")
-        .text(playlist.uuid.clone())
-        .push(" order by \"order_column\" asc");
-    let mut groups = Vec::new();
-    for row in sql.fetch_all().await? {
-        let name = row
-            .try_get::<Option<String>, _>("name")?
-            .map_or(Value::Null, Value::from);
-        groups.push(json!({
-            "id": row.try_get::<i64, _>("id")?,
-            "name": crate::playlist::output::alias::tag_name(&name),
-            "order_column": row.try_get::<Option<i32>, _>("order_column")?,
-        }));
-    }
+    let tags = Tag::query()
+        .select_column("tags.id")
+        .add_select(["tags.name", "tags.order_column"])
+        .join("taggables", col("tags.id").eq(col("taggables.tag_id")))
+        .filter(col("taggables.taggable_id").eq(playlist.id))
+        .filter(col("taggables.taggable_type").eq("custom_playlist"))
+        .filter(col("type").eq(playlist.uuid.clone()))
+        .order_by(col("order_column").asc())
+        .get::<(i64, Option<Value>, Option<i32>)>()
+        .await?;
+    let groups: Vec<Value> = tags
+        .into_iter()
+        .map(|(id, name, order_column)| {
+            json!({
+                "id": id,
+                "name": crate::playlist::output::alias::tag_name(&name.unwrap_or(Value::Null)),
+                "order_column": order_column,
+            })
+        })
+        .collect();
     Ok(php_json(200, &json!({ "success": true, "data": groups })))
 }
 

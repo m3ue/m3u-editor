@@ -3,8 +3,8 @@
 //! might refuse, and a delete that would prune a playlist's auto-sync rules, stay the
 //! editor's.
 
-use laravel::db::sqlx::Row as _;
-use laravel::db::sqlx::postgres::PgRow;
+use laravel::db::{self, Values, col};
+use laravel::numeric::Decimal;
 use laravel::prelude::*;
 use serde_json::{Map, Value, json};
 
@@ -12,9 +12,8 @@ use super::super::response::php_json;
 use super::writes::{
     Field, all_exist, answer, boolean, fresh_timestamp, integer, numeric, refuse, string, unprocessable,
 };
-use super::{Call, Refused, group_resource, group_row, not_found};
-use crate::playlist::import::sql;
-use crate::playlist::output::channels::Sql;
+use super::{Call, GroupRow, Refused, group_resource, group_row, not_found};
+use crate::models::{Channel, Group};
 use crate::playlist::output::{self, Kind};
 use crate::support::json as php;
 
@@ -28,10 +27,8 @@ fn group_type(input: &Map<String, Value>) -> Result<Option<String>, Refused> {
 }
 
 /// `Group::where('user_id', $user)->find($id)`: the user's group, not trashed.
-async fn owned_group(call: &Call<'_>, id: i64) -> laravel::Result<Option<PgRow>> {
-    Ok(group_row(id)
-        .await?
-        .filter(|row| row.try_get::<Option<i64>, _>("user_id").ok().flatten() == Some(call.user_id)))
+async fn owned_group(call: &Call<'_>, id: i64) -> laravel::Result<Option<GroupRow>> {
+    Ok(group_row(id).await?.filter(|row| row.user_id == Some(call.user_id)))
 }
 
 fn group_not_found() -> Response {
@@ -39,10 +36,8 @@ fn group_not_found() -> Response {
 }
 
 /// The `type` a group compares by (`$group->type ?? 'live'`).
-fn effective_type(row: &PgRow) -> laravel::Result<String> {
-    Ok(row
-        .try_get::<Option<String>, _>("type")?
-        .unwrap_or_else(|| "live".into()))
+fn effective_type(row: &GroupRow) -> &str {
+    row.kind.as_deref().unwrap_or("live")
 }
 
 /// `GroupController::store()`.
@@ -103,48 +98,31 @@ async fn group_store_response(call: &Call<'_>) -> Result<Response, Refused> {
     let kind = kind.unwrap_or_else(|| "live".into());
     let enabled = enabled.unwrap_or(true);
     let now = fresh_timestamp(call);
-    let mut insert = Sql::default();
-    insert
-        .push("insert into \"groups\" (\"name\", \"name_internal\", \"user_id\", \"playlist_id\", \"type\", \"sort_order\", \"enabled\", \"custom\", \"new\", \"updated_at\", \"created_at\") values (")
-        .text(name)
-        .push(", ");
-    match name_internal {
-        Some(name_internal) => insert.text(name_internal),
-        None => insert.push("null"),
-    };
-    insert
-        .push(", ")
-        .int(call.user_id)
-        .push(", ")
-        .int(playlist_id)
-        .push(", ")
-        .text(kind)
-        .push(", cast(")
-        .text(
-            sort_order
-                .as_ref()
-                .map_or_else(|| "9999".to_owned(), |(_, text)| text.clone()),
+    let stored_sort_order = sort_order
+        .as_ref()
+        .map_or(Some(Decimal::from(9999)), |(_, text)| text.parse::<Decimal>().ok());
+    let id = db::table("groups")
+        .insert_get_id(
+            Values::new()
+                .set("name", name)
+                .set("name_internal", name_internal)
+                .set("user_id", call.user_id)
+                .set("playlist_id", playlist_id)
+                .set("type", kind)
+                .set("sort_order", stored_sort_order)
+                .set("enabled", enabled)
+                .set("custom", true)
+                .set("new", true)
+                .set("updated_at", now)
+                .set("created_at", now),
+            "id",
         )
-        .push(" as numeric), ")
-        .bool(enabled)
-        .push(", ")
-        .bool(true)
-        .push(", ")
-        .bool(true)
-        .push(", cast(")
-        .text(now.clone())
-        .push(" as timestamp), cast(")
-        .text(now)
-        .push(" as timestamp)) returning \"id\"");
-    let id: i64 = match insert.fetch_all().await?.first() {
-        Some(row) => row.try_get("id")?,
-        None => return refuse(),
-    };
+        .await?;
 
     let Some(row) = group_row(id).await? else {
         return refuse();
     };
-    let mut group = group_resource(&row).await?;
+    let mut group = group_resource(row).await?;
     // The attribute as assigned, not as the decimal column reads back
     group.insert(
         "sort_order".into(),
@@ -174,57 +152,53 @@ async fn group_update_response(call: &Call<'_>, id: i64) -> Result<Response, Ref
     let enabled = boolean(input, "enabled")?;
     let kind = group_type(input)?;
 
-    let current_name: String = row.try_get::<Option<String>, _>("name")?.unwrap_or_default();
-    let current_type = row.try_get::<Option<String>, _>("type")?;
+    let current_name: String = row.name.clone().unwrap_or_default();
+    let current_type = row.kind.clone();
     let mut dirty: Vec<(&str, Assign)> = Vec::new();
     if let Some(name) = name {
         // `RestoresProviderNameWhenCleared`: a cleared name falls back to the provider's
-        let name = name.unwrap_or_else(
-            || match row.try_get::<Option<String>, _>("name_internal").ok().flatten() {
-                Some(internal) if !php_trim(&internal).is_empty() => internal,
-                _ => current_name.clone(),
-            },
-        );
+        let name = name.unwrap_or_else(|| match &row.name_internal {
+            Some(internal) if !php_trim(internal).is_empty() => internal.clone(),
+            _ => current_name.clone(),
+        });
         if name != current_name {
             dirty.push(("name", Assign::Text(name)));
         }
     }
     if let Some((_, text)) = &sort_order {
         // A decimal column read as text, compared to the number's text
-        let current: Option<String> = row.try_get("sort_order")?;
-        if current.as_deref() != Some(text.as_str()) {
+        if row.sort_order.to_string() != *text {
             dirty.push(("sort_order", Assign::Numeric(text.clone())));
         }
     }
     if let Some(enabled) = enabled
-        && Some(enabled) != row.try_get::<Option<bool>, _>("enabled")?
+        && Some(enabled) != row.enabled
     {
         dirty.push(("enabled", Assign::Bool(enabled)));
     }
     if let Some(kind) = kind
         && Some(&kind) != current_type.as_ref()
     {
-        let mut opposite = Sql::default();
-        opposite
-            .push("select 1 from \"channels\" where \"channels\".\"group_id\" = ")
-            .int(id)
-            .push(" and \"channels\".\"group_id\" is not null and \"is_vod\" = ")
-            .bool(kind == "live")
-            .push(" and \"channels\".\"is_aio_failover_clone\" = ")
-            .bool(false)
-            .push(" limit 1");
-        if !opposite.fetch_all().await?.is_empty() {
+        let opposite = Channel::query()
+            .filter(col("channels.group_id").eq(id))
+            .filter(col("channels.group_id").is_not_null())
+            .filter(col("is_vod").eq(kind == "live"))
+            .filter(col("channels.is_aio_failover_clone").eq(false))
+            .exists()
+            .await?;
+        if opposite {
             return Ok(unprocessable(
                 "Cannot change group type while it contains channels of the opposite type",
             ));
         }
-        if row.try_get::<bool, _>("is_merged")? {
-            let mut children = Sql::default();
-            children
-                .push("select 1 from \"groups\" where \"groups\".\"parent_id\" = ")
-                .int(id)
-                .push(" and \"groups\".\"parent_id\" is not null and \"groups\".\"deleted_at\" is null limit 1");
-            if !children.fetch_all().await?.is_empty() {
+        if row.is_merged {
+            let children = Group::query()
+                .filter(col("groups.parent_id").eq(id))
+                .filter(col("groups.parent_id").is_not_null())
+                .filter(col("groups.deleted_at").is_null())
+                .exists()
+                .await?;
+            if children {
                 return Ok(unprocessable(
                     "Cannot change a merged group's type while it has child groups",
                 ));
@@ -235,32 +209,27 @@ async fn group_update_response(call: &Call<'_>, id: i64) -> Result<Response, Ref
 
     if !dirty.is_empty() {
         // `assertMergedGroupRulesHold()` reads a folded group's parent
-        if row.try_get::<Option<i64>, _>("parent_id")?.is_some() {
+        if row.parent_id.is_some() {
             return refuse();
         }
-        let mut update = Sql::default();
-        update.push("update \"groups\" set ");
-        for (column, assign) in &dirty {
-            update.push(&format!("\"{column}\" = "));
-            match assign {
-                Assign::Text(text) => update.text(text.clone()),
-                Assign::Numeric(text) => update.push("cast(").text(text.clone()).push(" as numeric)"),
-                Assign::Bool(value) => update.bool(*value),
+        let mut values = Values::new();
+        for (column, assign) in dirty {
+            values = match assign {
+                Assign::Text(text) => values.set(column, text),
+                Assign::Numeric(text) => values.set(column, text.parse::<Decimal>().ok()),
+                Assign::Bool(value) => values.set(column, value),
             };
-            update.push(", ");
         }
-        update
-            .push("\"updated_at\" = cast(")
-            .text(fresh_timestamp(call))
-            .push(" as timestamp) where \"id\" = ")
-            .int(id);
-        update.fetch_all().await?;
+        Group::query()
+            .filter(Group::id.eq(id))
+            .update_values(values.set("updated_at", fresh_timestamp(call)))
+            .await?;
     }
 
     let Some(row) = group_row(id).await? else {
         return refuse();
     };
-    let mut group = group_resource(&row).await?;
+    let mut group = group_resource(row).await?;
     if let Some((number, _)) = sort_order {
         group.insert("sort_order".into(), Value::Number(number));
     }
@@ -285,20 +254,20 @@ fn php_trim(text: &str) -> &str {
 /// The target group checks `moveChannels()` and `destroy()` share, as their 422 response.
 async fn target_refusal(
     call: &Call<'_>,
-    group: &PgRow,
+    group: &GroupRow,
     target_id: i64,
     same_message: &str,
-) -> Result<Result<PgRow, Response>, Refused> {
-    if target_id == group.try_get::<i64, _>("id")? {
+) -> Result<Result<GroupRow, Response>, Refused> {
+    if target_id == group.id {
         return Ok(Err(unprocessable(same_message)));
     }
     let Some(target) = owned_group(call, target_id).await? else {
         return Ok(Err(unprocessable("Target group not found")));
     };
-    if target.try_get::<Option<i64>, _>("playlist_id")? != group.try_get::<Option<i64>, _>("playlist_id")? {
+    if target.playlist_id != group.playlist_id {
         return Ok(Err(unprocessable("Target group must belong to the same playlist")));
     }
-    if effective_type(&target)? != effective_type(group)? {
+    if effective_type(&target) != effective_type(group) {
         return Ok(Err(unprocessable(
             "Target group must be the same type as the source group",
         )));
@@ -306,24 +275,19 @@ async fn target_refusal(
     Ok(Ok(target))
 }
 
-/// `$group->channels()->update([...])` onto the target, as one statement's text.
-fn move_statement(call: &Call<'_>, group_id: i64, target: &PgRow) -> laravel::Result<Sql> {
-    let mut sql = Sql::default();
-    sql.push("with \"moved\" as (update \"channels\" set \"group\" = ");
-    match target.try_get::<Option<String>, _>("name")? {
-        Some(name) => sql.text(name),
-        None => sql.push("null"),
-    };
-    sql.push(", \"group_id\" = ")
-        .int(target.try_get::<i64, _>("id")?)
-        .push(", \"updated_at\" = cast(")
-        .text(fresh_timestamp(call))
-        .push(" as timestamp) where \"channels\".\"group_id\" = ")
-        .int(group_id)
-        .push(" and \"channels\".\"group_id\" is not null and \"channels\".\"is_aio_failover_clone\" = ")
-        .bool(false)
-        .push(" returning 1) select count(*) as \"aggregate\" from \"moved\"");
-    Ok(sql)
+/// `$group->channels()->update([...])` onto the target: the channels moved.
+async fn move_channels(call: &Call<'_>, group_id: i64, target: &GroupRow) -> laravel::Result<u64> {
+    Channel::query()
+        .filter(col("channels.group_id").eq(group_id))
+        .filter(col("channels.group_id").is_not_null())
+        .filter(col("channels.is_aio_failover_clone").eq(false))
+        .update_values(
+            Values::new()
+                .set("group", target.name.clone())
+                .set("group_id", target.id)
+                .set("updated_at", fresh_timestamp(call)),
+        )
+        .await
 }
 
 /// `GroupController::moveChannels()`.
@@ -350,10 +314,10 @@ async fn group_move_channels_response(call: &Call<'_>, id: i64) -> Result<Respon
         Ok(target) => target,
         Err(response) => return Ok(response),
     };
-    if target.try_get::<bool, _>("is_merged")? {
+    if target.is_merged {
         return Ok(unprocessable("Target group cannot be a merged group"));
     }
-    let moved = super::count(move_statement(call, id, &target)?).await?;
+    let moved = move_channels(call, id, &target).await?;
     Ok(php_json(
         200,
         &json!({
@@ -377,7 +341,7 @@ async fn group_destroy_response(call: &Call<'_>, id: i64) -> Result<Response, Re
     let Some(group) = owned_group(call, id).await? else {
         return Ok(group_not_found());
     };
-    if !group.try_get::<Option<bool>, _>("custom")?.unwrap_or(false) {
+    if !group.custom.unwrap_or(false) {
         return Ok(super::forbidden("Only custom groups can be deleted through the API"));
     }
     let input = call.input.all();
@@ -387,7 +351,7 @@ async fn group_destroy_response(call: &Call<'_>, id: i64) -> Result<Response, Re
         all_exist("groups", &[target_id], call.user_id).await?;
     }
 
-    let channel_count = group.try_get::<i64, _>("channels_count")?;
+    let channel_count = group.channels_count;
     let target = match target_id {
         Some(target_id) => {
             match target_refusal(
@@ -419,21 +383,16 @@ async fn group_destroy_response(call: &Call<'_>, id: i64) -> Result<Response, Re
         return refuse();
     }
 
-    let pool = sql::pool().await?;
-    let mut tx = pool.begin().await?;
-    let mut moved = 0;
-    if let Some(target) = &target {
-        let row = move_statement(call, id, target)?
-            .into_query()
-            .fetch_one(&mut *tx)
-            .await?;
-        moved = row.try_get::<i64, _>("aggregate")?;
-    }
-    // `forceDelete()`: the channels foreign key cascades to any channels left
-    let mut delete = Sql::default();
-    delete.push("delete from \"groups\" where \"id\" = ").int(id);
-    delete.into_query().execute(&mut *tx).await?;
-    tx.commit().await?;
+    let moved = db::transaction(async |_| {
+        let moved = match &target {
+            Some(target) => move_channels(call, id, target).await?,
+            None => 0,
+        };
+        // `forceDelete()`: the channels foreign key cascades to any channels left
+        Group::query().filter(Group::id.eq(id)).delete().await?;
+        Ok(moved)
+    })
+    .await?;
 
     // Named `orphaned_channels` in the API, but these channels were deleted with the group
     let orphaned = (target.is_none() && channel_count > 0).then_some(channel_count);
@@ -444,7 +403,7 @@ async fn group_destroy_response(call: &Call<'_>, id: i64) -> Result<Response, Re
             "message": "Group deleted successfully",
             "data": {
                 "id": id,
-                "name": group.try_get::<Option<String>, _>("name")?,
+                "name": group.name,
                 "moved_channels": moved,
                 "orphaned_channels": orphaned,
             },
@@ -454,26 +413,23 @@ async fn group_destroy_response(call: &Call<'_>, id: i64) -> Result<Response, Re
 
 /// Whether `Playlist::pruneAutoSyncGroupIds()` would change the group's playlist's rules
 /// (or might: a config this doesn't read as a list of rules counts as a change).
-async fn prunes_auto_sync(group: &PgRow) -> laravel::Result<bool> {
-    let Some(playlist_id) = group.try_get::<Option<i64>, _>("playlist_id")? else {
+async fn prunes_auto_sync(group: &GroupRow) -> laravel::Result<bool> {
+    let Some(playlist_id) = group.playlist_id else {
         return Ok(false);
     };
-    let id = group.try_get::<i64, _>("id")?;
-    let rule_type = match group.try_get::<Option<String>, _>("type")?.as_deref() {
+    let id = group.id;
+    let rule_type = match group.kind.as_deref() {
         Some("vod") => "vod_groups",
         _ => "live_groups",
     };
-    let mut sql = Sql::default();
-    sql.push("select \"auto_sync_to_custom_config\"::text as \"config\" from \"playlists\" where \"id\" = ")
-        .int(playlist_id)
-        .push(" limit 1");
-    let config = match sql.fetch_all().await?.first() {
-        Some(row) => row.try_get::<Option<String>, _>("config")?,
-        None => None,
-    };
-    let rules = match config.map(|config| serde_json::from_str::<Value>(&config)) {
-        None | Some(Ok(Value::Null)) => return Ok(false),
-        Some(Ok(Value::Array(rules))) => rules,
+    let config = db::table("playlists")
+        .filter(col("id").eq(playlist_id))
+        .value::<Option<Value>>("auto_sync_to_custom_config")
+        .await?
+        .flatten();
+    let rules = match config {
+        None | Some(Value::Null) => return Ok(false),
+        Some(Value::Array(rules)) => rules,
         Some(_) => return Ok(true),
     };
     Ok(rules.iter().any(|rule| {
