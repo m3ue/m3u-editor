@@ -1,30 +1,26 @@
 //! The series a playlist lists in its M3U (`include_series_in_m3u`), page by page as
 //! `PlaylistGenerateController::seriesKeysetLazy()` reads them, with what each page eager
 //! loads: enabled episodes, the category and its parent, and (custom playlists) tags.
-//!
-//! Raw SQL, as for the channels: the keyset pages compare a `numeric` sort to the previous
-//! page's last value, and the merged-playlist rules are correlated subqueries.
 
 use std::collections::HashMap;
 
-use futures_util::TryStreamExt;
-use laravel::db::sqlx::{Row, postgres::PgRow};
 use laravel::db::{self, Builder, Condition, col};
+use laravel::numeric::Decimal;
 use serde_json::Value;
 
 use super::alias::tag_name;
-use super::channels::{SERIES_MORPH, Sql, rows};
+use super::channels::{SERIES_MORPH, Sql};
 use super::{Kind, Playlist};
 
 /// A page's size (`seriesKeysetLazy($query, 50)`).
 const PAGE: usize = 50;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, db::FromRow)]
 pub struct OutputSeries {
     pub id: i64,
     pub name: Option<String>,
     pub cover: Option<String>,
-    pub sort: Option<String>,
+    pub sort: Option<Decimal>,
     pub category_id: Option<i64>,
     pub tmdb_id: Option<String>,
     pub tvdb_id: Option<String>,
@@ -32,7 +28,7 @@ pub struct OutputSeries {
     pub metadata: Option<Value>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, db::FromRow)]
 pub struct OutputEpisode {
     pub id: i64,
     pub series_id: i64,
@@ -58,19 +54,17 @@ pub struct SeriesEntry {
 }
 
 impl OutputSeries {
-    fn from_row(row: &PgRow) -> Result<Self, laravel::db::sqlx::Error> {
-        Ok(Self {
-            id: row.try_get("id")?,
-            name: row.try_get("name")?,
-            cover: row.try_get("cover")?,
-            sort: row.try_get("sort_text")?,
-            category_id: row.try_get("category_id")?,
-            tmdb_id: row.try_get("tmdb_id")?,
-            tvdb_id: row.try_get("tvdb_id")?,
-            imdb_id: row.try_get("imdb_id")?,
-            metadata: row.try_get("metadata")?,
-        })
-    }
+    const COLUMNS: [&str; 9] = [
+        "series.id",
+        "series.name",
+        "series.cover",
+        "series.sort",
+        "series.category_id",
+        "series.tmdb_id",
+        "series.tvdb_id",
+        "series.imdb_id",
+        "series.metadata",
+    ];
 
     /// `getMovieDbIds()`' first id: TMDB (as `(int)`), else TVDB, else IMDb, as text.
     pub fn movie_db_id(&self) -> Option<String> {
@@ -106,20 +100,18 @@ impl OutputSeries {
 }
 
 impl OutputEpisode {
-    fn from_row(row: &PgRow) -> Result<Self, laravel::db::sqlx::Error> {
-        Ok(Self {
-            id: row.try_get("id")?,
-            series_id: row.try_get("series_id")?,
-            playlist_id: row.try_get("playlist_id")?,
-            title: row.try_get("title")?,
-            url: row.try_get("url")?,
-            container_extension: row.try_get("container_extension")?,
-            info: row.try_get("info")?,
-            season: row.try_get("season")?,
-            episode_num: row.try_get("episode_num")?,
-            tmdb_id: row.try_get("tmdb_id")?,
-        })
-    }
+    const COLUMNS: [&str; 10] = [
+        "id",
+        "series_id",
+        "playlist_id",
+        "title",
+        "url",
+        "container_extension",
+        "info",
+        "season",
+        "episode_num",
+        "tmdb_id",
+    ];
 }
 
 /// The custom playlist whose category tags apply (a custom playlist, or an alias of one).
@@ -140,14 +132,13 @@ fn category_tag_type(playlist: &Playlist) -> Option<String> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Cursor {
     /// Series with a sort, by (sort, id), after this one (`None` for the first page).
-    Sorted(Option<(String, i64)>),
+    Sorted(Option<(Decimal, i64)>),
     /// Then the series without one, by id.
     Unsorted(Option<i64>),
 }
 
 /// One page of enabled series after the cursor.
 async fn page(playlist: &Playlist, cursor: &Cursor) -> laravel::Result<Vec<OutputSeries>> {
-    let mut sql = Sql::default();
     let alias = playlist.alias.as_ref();
     let merged = match playlist.kind {
         Kind::Merged => Some(playlist.id),
@@ -155,71 +146,55 @@ async fn page(playlist: &Playlist, cursor: &Cursor) -> laravel::Result<Vec<Outpu
         _ => None,
     };
     let custom = match playlist.kind {
-        Kind::Custom => Some((playlist.id, true)),
-        Kind::Alias if merged.is_none() => alias.and_then(|alias| alias.custom_playlist_id).map(|id| (id, false)),
+        Kind::Custom => Some(playlist.id),
+        Kind::Alias if merged.is_none() => alias.and_then(|alias| alias.custom_playlist_id),
         _ => None,
     };
 
-    // The sort as text, for the next page's cursor (PHP reads `numeric` as a string)
-    sql.push("select \"series\".*, \"series\".\"sort\"::text as sort_text");
-    if let Some((_, with_sort)) = custom {
-        sql.push(", \"series_custom_playlist\".\"custom_playlist_id\" as \"pivot_custom_playlist_id\", \"series_custom_playlist\".\"series_id\" as \"pivot_series_id\"");
-        if with_sort {
-            sql.push(", \"series_custom_playlist\".\"sort\" as \"pivot_sort\"");
-        }
-    } else if merged.is_some() {
-        sql.push(", \"merged_playlist_playlist\".\"merged_playlist_id\" as \"laravel_through_key\"");
-    } else if playlist.kind == Kind::Alias {
-        sql.push(", \"playlists\".\"id\" as \"laravel_through_key\"");
-    }
-    sql.push(" from \"series\"");
-
-    if let Some((id, _)) = custom {
-        sql.push(" inner join \"series_custom_playlist\" on \"series\".\"id\" = \"series_custom_playlist\".\"series_id\" where \"series_custom_playlist\".\"custom_playlist_id\" = ")
-            .int(id);
+    let series = db::table("series").select(OutputSeries::COLUMNS);
+    let owned = if let Some(id) = custom {
+        series
+            .join(
+                "series_custom_playlist",
+                col("series.id").eq(col("series_custom_playlist.series_id")),
+            )
+            .filter(col("series_custom_playlist.custom_playlist_id").eq(id))
     } else if let Some(id) = merged {
-        sql.push(" inner join \"merged_playlist_playlist\" on \"merged_playlist_playlist\".\"playlist_id\" = \"series\".\"playlist_id\" where \"merged_playlist_playlist\".\"merged_playlist_id\" = ")
-            .int(id);
-        merged_series_rules(&mut sql)?;
+        series
+            .join(
+                "merged_playlist_playlist",
+                col("merged_playlist_playlist.playlist_id").eq(col("series.playlist_id")),
+            )
+            .filter(col("merged_playlist_playlist.merged_playlist_id").eq(id))
+            .filter(merged_series_condition())
     } else if playlist.kind == Kind::Alias {
-        sql.push(" inner join \"playlists\" on \"playlists\".\"id\" = \"series\".\"playlist_id\" where \"playlists\".\"id\" = ")
-            .int(alias.and_then(|alias| alias.playlist_id).unwrap_or(0));
+        series
+            .join("playlists", col("playlists.id").eq(col("series.playlist_id")))
+            .filter(col("playlists.id").eq(alias.and_then(|alias| alias.playlist_id).unwrap_or(0)))
     } else {
-        sql.push(" where \"series\".\"playlist_id\" = ")
-            .int(playlist.id)
-            .push(" and \"series\".\"playlist_id\" is not null");
-    }
-    if let Some(alias) = alias {
-        alias.series_filters(&mut sql).await?;
-    }
-    sql.push(" and \"series\".\"enabled\" = ").bool(true);
-    match cursor {
-        Cursor::Sorted(after) => {
-            sql.push(" and \"series\".\"sort\" is not null");
-            if let Some((sort, id)) = after {
-                sql.push(" and (\"series\".\"sort\" > ")
-                    .text(sort.clone())
-                    .push("::numeric or (\"series\".\"sort\" = ")
-                    .text(sort.clone())
-                    .push("::numeric and (\"series\".\"id\" > ")
-                    .int(*id)
-                    .push(")))");
-            }
-            sql.push(" order by \"series\".\"sort\" asc, \"series\".\"id\" asc");
-        }
-        Cursor::Unsorted(after) => {
-            sql.push(" and \"series\".\"sort\" is null");
-            if let Some(id) = after {
-                sql.push(" and (\"series\".\"id\" > ").int(*id).push(")");
-            }
-            sql.push(" order by \"series\".\"id\" asc");
-        }
-    }
-    sql.push(&format!(" limit {}", PAGE + 1));
-
-    let mut found: Vec<OutputSeries> = rows(sql, OutputSeries::from_row).await?.try_collect().await?;
-    found.truncate(PAGE + 1);
-    Ok(found)
+        series.filter(col("series.playlist_id").eq(playlist.id) & col("series.playlist_id").is_not_null())
+    };
+    let alias_condition = match alias {
+        Some(alias) => alias.series_condition().await?,
+        None => None,
+    };
+    let enabled = owned.filter(alias_condition).filter(col("series.enabled").eq(true));
+    let paged = match cursor.clone() {
+        Cursor::Sorted(after) => enabled
+            .filter(col("series.sort").is_not_null())
+            .when_some(after, |query, (sort, id)| {
+                query.filter(
+                    col("series.sort").gt(sort.clone()) | (col("series.sort").eq(sort) & col("series.id").gt(id)),
+                )
+            })
+            .order_by(col("series.sort").asc())
+            .order_by(col("series.id").asc()),
+        Cursor::Unsorted(after) => enabled
+            .filter(col("series.sort").is_null())
+            .when_some(after, |query, id| query.filter(col("series.id").gt(id)))
+            .order_by(col("series.id").asc()),
+    };
+    paged.limit(PAGE as u64 + 1).get().await
 }
 
 /// `MergedPlaylist::series()`' rules (`includesSeriesFromSource('series')`,
@@ -285,7 +260,7 @@ fn enabled_episode_matches() -> Builder {
         )
 }
 
-#[derive(laravel::db::FromRow)]
+#[derive(db::FromRow)]
 struct CategoryRow {
     id: i64,
     name: Option<String>,
@@ -293,19 +268,19 @@ struct CategoryRow {
 }
 
 async fn categories_by_id(ids: Vec<i64>) -> laravel::Result<Vec<CategoryRow>> {
-    laravel::db::table("categories")
-        .filter(laravel::db::col("id").is_in(ids))
+    db::table("categories")
+        .filter(col("id").is_in(ids))
         .select(["id", "name", "parent_id"])
         .get()
         .await
 }
 
-/// Ids as Eloquent eager loads them: unique and ascending, inlined.
-fn id_list(ids: impl IntoIterator<Item = i64>) -> String {
+/// Ids as Eloquent eager loads them: unique and ascending.
+fn id_list(ids: impl IntoIterator<Item = i64>) -> Vec<i64> {
     let mut ids: Vec<i64> = ids.into_iter().collect();
     ids.sort_unstable();
     ids.dedup();
-    ids.iter().map(i64::to_string).collect::<Vec<_>>().join(", ")
+    ids
 }
 
 /// A page's relations, keyed by series.
@@ -333,22 +308,16 @@ async fn load(playlist: &Playlist, page: Vec<OutputSeries>) -> laravel::Result<V
     let tag_type = category_tag_type(playlist);
     let mut tags: HashMap<i64, String> = HashMap::new();
     if let Some(tag_type) = &tag_type {
-        let mut sql = Sql::default();
-        sql.push("select \"tags\".*, \"taggables\".\"taggable_id\" as \"pivot_taggable_id\", \"taggables\".\"tag_id\" as \"pivot_tag_id\", \"taggables\".\"taggable_type\" as \"pivot_taggable_type\" from \"tags\" inner join \"taggables\" on \"tags\".\"id\" = \"taggables\".\"tag_id\" where \"taggables\".\"taggable_id\" in (")
-            .push(&id_list(page.iter().map(|series| series.id)))
-            .push(") and \"taggables\".\"taggable_type\" = ")
-            .text(SERIES_MORPH)
-            .push(" order by \"order_column\" asc");
-        let found: Vec<(i64, Option<String>, Value)> = rows(sql, |row: &PgRow| {
-            Ok((
-                row.try_get("pivot_taggable_id")?,
-                row.try_get("type")?,
-                row.try_get("name")?,
-            ))
-        })
-        .await?
-        .try_collect()
-        .await?;
+        let found: Vec<(i64, Option<String>, Value)> = db::table("tags")
+            .join("taggables", col("tags.id").eq(col("taggables.tag_id")))
+            .select(["taggables.taggable_id", "tags.type", "tags.name"])
+            .filter(
+                col("taggables.taggable_id").is_in(id_list(page.iter().map(|series| series.id)))
+                    & col("taggables.taggable_type").eq(SERIES_MORPH),
+            )
+            .order_by(col("order_column").asc())
+            .get()
+            .await?;
         for (series_id, kind, name) in found {
             if kind.as_deref() == Some(tag_type.as_str()) {
                 tags.entry(series_id).or_insert_with(|| tag_name(&name));
@@ -357,16 +326,17 @@ async fn load(playlist: &Playlist, page: Vec<OutputSeries>) -> laravel::Result<V
     }
 
     // episodes, enabled, by episode number
-    let mut sql = Sql::default();
-    sql.push("select * from \"episodes\" where \"episodes\".\"series_id\" in (")
-        .push(&id_list(page.iter().map(|series| series.id)))
-        .push(") and \"episodes\".\"enabled\" = ")
-        .bool(true)
-        .push(" and \"episodes\".\"is_aio_failover_clone\" = ")
-        .bool(false)
-        .push(" order by \"episode_num\" asc");
     let mut episodes: HashMap<i64, Vec<OutputEpisode>> = HashMap::new();
-    let found: Vec<OutputEpisode> = rows(sql, OutputEpisode::from_row).await?.try_collect().await?;
+    let found: Vec<OutputEpisode> = db::table("episodes")
+        .select(OutputEpisode::COLUMNS)
+        .filter(
+            col("episodes.series_id").is_in(id_list(page.iter().map(|series| series.id)))
+                & col("episodes.enabled").eq(true)
+                & col("episodes.is_aio_failover_clone").eq(false),
+        )
+        .order_by(col("episode_num").asc())
+        .get()
+        .await?;
     for episode in found {
         episodes.entry(episode.series_id).or_default().push(episode);
     }
