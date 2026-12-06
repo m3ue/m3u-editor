@@ -320,7 +320,8 @@ class GroupController extends Controller
      *
      * For safety, only custom groups can be deleted through the API.
      * If channels exist, provide `target_group_id` to move channels first, or `force=true`
-     * to allow deleting the group. Any group channels will be orphaned (without a group).
+     * to delete the group along with its channels. `orphaned_channels` in the response
+     * counts the channels deleted with the group (the name is kept for API compatibility).
      */
     public function destroy(Request $request, int $id): JsonResponse
     {
@@ -421,7 +422,7 @@ class GroupController extends Controller
                 'id' => $groupId,
                 'name' => $groupName,
                 'moved_channels' => $movedCount,
-                'orphaned_channels' => $orphanedChannels, // Channels that were orphaned because the group was deleted and no target group was provided
+                'orphaned_channels' => $orphanedChannels, // Channels deleted with the group (the foreign key cascades) because no target group was provided
             ],
         ]);
     }

@@ -435,6 +435,7 @@ async fn group_destroy_response(call: &Call<'_>, id: i64) -> Result<Response, Re
     delete.into_query().execute(&mut *tx).await?;
     tx.commit().await?;
 
+    // Named `orphaned_channels` in the API, but these channels were deleted with the group
     let orphaned = (target.is_none() && channel_count > 0).then_some(channel_count);
     Ok(php_json(
         200,
