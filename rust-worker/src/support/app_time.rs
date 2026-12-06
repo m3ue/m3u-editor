@@ -6,6 +6,7 @@
 //! write need the editor's wall-clock time passed explicitly.
 
 use laravel::time::Timestamp;
+use laravel::time::civil::DateTime;
 use laravel::time::tz::TimeZone;
 
 /// The editor's timezone from a job payload, else `APP_TIMEZONE`/`TZ`, else UTC.
@@ -75,6 +76,12 @@ pub fn from_wall_clock(at: Timestamp, zone: &TimeZone) -> Timestamp {
 /// a Carbon without its microseconds).
 pub fn to_second(at: Timestamp) -> Timestamp {
     Timestamp::from_second(at.as_second()).unwrap_or(at)
+}
+
+/// `at` as a `timestamp(0)` column stores it: `zone`'s wall clock to the second, bound as
+/// a civil date and time.
+pub fn column(at: Timestamp, zone: &TimeZone) -> DateTime {
+    to_second(at).to_zoned_datetime(zone.clone()).datetime()
 }
 
 #[cfg(test)]

@@ -18,7 +18,6 @@ use serde_json::{Value, json};
 
 use crate::media::vod_metadata::{Session, Xtream};
 use crate::playlist::import::provider::Throttle;
-use crate::playlist::import::xtream::wall_clock;
 use crate::support::app_time;
 use crate::support::{json, url};
 
@@ -204,10 +203,11 @@ async fn sync_one(
     timezone: &TimeZone,
 ) -> Result<Option<(i64, bool, bool)>, Step> {
     let failed = |error: laravel::Error| Step::Failed(error.to_string());
-    let stamp = wall_clock(app_time::instant(), timezone);
+    let stamp = app_time::column(app_time::instant(), timezone);
     // `$playlist->series()->where('source_series_id', $seriesId)->first()`
     let existing: Option<(i64, bool)> = db::table("series")
         .filter(db::col("playlist_id").eq(options.playlist_id))
+        // The provider's id as text, cast as Postgres reads it (a malformed one fails, as in PHP)
         .filter(db::col("source_series_id").eq(db::raw!("{series_id}::bigint")))
         .select(["id", "enabled"])
         .first::<(i64, bool)>()
@@ -222,7 +222,7 @@ async fn sync_one(
                     .set("new", false)
                     .set("source_category_id", options.source_category_id)
                     .set("import_batch_no", options.batch_no.as_str())
-                    .set("updated_at", db::raw!("{stamp}::timestamp")),
+                    .set("updated_at", stamp),
             )
             .await
             .map_err(failed)?;
@@ -244,8 +244,8 @@ async fn sync_one(
     };
     let release_date = text("releaseDate").or_else(|| text("release_date"));
     let rating_5based = field("rating_5based").map_or(0.0, json::float);
-    // The `array` cast json_encode()s whatever the provider sent
-    let backdrop = field("backdrop_path").map(json::json_encode_ascii);
+    // The `array` cast json_encode()s whatever the provider sent; `jsonb` stores it as JSON
+    let backdrop = field("backdrop_path").cloned();
 
     let id = db::table("series")
         .insert_get_id(
@@ -258,6 +258,7 @@ async fn sync_one(
                 .set("user_id", options.user_id)
                 .set("playlist_id", options.playlist_id)
                 .set("category_id", options.category_id)
+                // The provider's text, cast as Postgres reads it
                 .set(
                     "sort",
                     match text("num") {
@@ -273,16 +274,10 @@ async fn sync_one(
                 .set("director", text("director"))
                 .set("rating", text("rating"))
                 .set("rating_5based", rating_5based)
-                .set(
-                    "backdrop_path",
-                    match backdrop {
-                        Some(encoded) => db::raw!("{encoded}::jsonb"),
-                        None => db::raw!("null"),
-                    },
-                )
+                .set("backdrop_path", backdrop)
                 .set("youtube_trailer", text("youtube_trailer"))
-                .set("updated_at", db::raw!("{stamp}::timestamp"))
-                .set("created_at", db::raw!("{stamp}::timestamp")),
+                .set("updated_at", stamp)
+                .set("created_at", stamp),
             "id",
         )
         .await
