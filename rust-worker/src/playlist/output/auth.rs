@@ -27,18 +27,7 @@ pub async fn resolve(
     password: Option<&str>,
     now: Timestamp,
 ) -> laravel::Result<(bool, Option<Credentials>)> {
-    let ids: Vec<i64> = db::table("authenticatables")
-        .filter(col("authenticatable_id").eq(playlist.id) & col("authenticatable_type").eq(playlist.kind.morph()))
-        .pluck("playlist_auth_id")
-        .await?;
-    let auths = if ids.is_empty() {
-        Vec::new()
-    } else {
-        PlaylistAuth::query()
-            .filter(PlaylistAuth::id.is_in(ids) & PlaylistAuth::enabled.eq(true))
-            .get()
-            .await?
-    };
+    let auths = enabled_auths(playlist).await?;
 
     let mut assigned = !auths.is_empty();
     let mut usable: Vec<Credentials> = auths
@@ -82,6 +71,48 @@ pub async fn resolve(
         return Ok((true, Some(default)));
     }
     Ok((false, None))
+}
+
+/// The enabled Playlist Auths assigned to the playlist (`playlistAuths()->where('enabled', true)`).
+async fn enabled_auths(playlist: &Playlist) -> laravel::Result<Vec<PlaylistAuth>> {
+    let ids: Vec<i64> = db::table("authenticatables")
+        .filter(col("authenticatable_id").eq(playlist.id) & col("authenticatable_type").eq(playlist.kind.morph()))
+        .pluck("playlist_auth_id")
+        .await?;
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    PlaylistAuth::query()
+        .filter(PlaylistAuth::id.is_in(ids) & PlaylistAuth::enabled.eq(true))
+        .get()
+        .await
+}
+
+/// `PlaylistService::getOutputCredentials()`: the login the playlist's URLs carry. The first
+/// enabled, unexpired Playlist Auth, else an unexpired alias's own login, else the owner's
+/// Custom Password login. UUID login needs none, and a disabled default login has none.
+pub async fn output_credentials(playlist: &Playlist, now: Timestamp) -> laravel::Result<Option<Credentials>> {
+    if let Some(auth) = enabled_auths(playlist)
+        .await?
+        .into_iter()
+        .find(|auth| !has_expired(auth.expires_at, now))
+    {
+        return Ok(Some(Credentials {
+            username: auth.username,
+            password: auth.password,
+        }));
+    }
+    if playlist.kind == Kind::Alias
+        && let Some(alias) = &playlist.alias
+        && let Some((username, password)) = alias.auth_object()
+        && !has_expired(alias.expires_at, now)
+    {
+        return Ok(Some(Credentials { username, password }));
+    }
+    Ok(match playlist.default_auth_mode {
+        DefaultAuthMode::Custom => default_credentials(playlist),
+        _ => None,
+    })
 }
 
 /// `getDefaultAuthCredentials()`: the owner's name and default password, unless the default

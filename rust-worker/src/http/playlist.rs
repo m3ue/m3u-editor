@@ -1,8 +1,8 @@
-//! A playlist's M3U and HDHomeRun outputs (`PlaylistGenerateController`). The HDHomeRun
-//! overview page (`/{uuid}/hdhr`) is still the editor's: it renders a Blade view.
+//! A playlist's M3U and HDHomeRun outputs (`PlaylistGenerateController`).
 
 use futures_util::{StreamExt, TryStreamExt};
 use laravel::db::sqlx::Row;
+use laravel::db::{self, col};
 use laravel::http::{HeaderValue, Streamed, header};
 use laravel::prelude::*;
 use serde::Serialize;
@@ -20,6 +20,15 @@ use crate::support::xml;
 
 pub(super) fn routes(router: &mut Router) {
     router.get("/{uuid}/playlist.m3u", m3u_playlist);
+    router.get("/{uuid}/hdhr", |Params(uuid): Params<String>, request: Request| {
+        hdhr_overview(uuid, None, request)
+    });
+    router.get(
+        "/{uuid}/hdhr/{username}/{password}",
+        |Params((uuid, username, password)): Params<(String, String, String)>, request: Request| {
+            hdhr_overview(uuid, Some((username, password)), request)
+        },
+    );
     router.get(
         "/{uuid}/hdhr/device.xml",
         |Params(uuid): Params<String>, request: Request| device_xml(uuid, None, request),
@@ -228,6 +237,112 @@ fn hdhr_credentials(path: &Option<(String, String)>, request: &Request) -> (Opti
     }
 }
 
+/// `GET /{uuid}/hdhr[/{username}/{password}]` (`hdhrOverview()`): the page on adding the
+/// tuner to Plex, `resources/views/hdhr.blade.php` (copied beside this file, as the Docker
+/// build sees only `src`) with its three echoes filled in.
+async fn hdhr_overview(uuid: String, path: Option<(String, String)>, request: Request) -> laravel::Result<Response> {
+    let (playlist, environment) = match hdhr_playlist(&uuid, &request).await? {
+        Ok(found) => found,
+        Err(response) => return Ok(response),
+    };
+    let (username, password) = hdhr_credentials(&path, &request);
+    let now = crate::support::app_time::now(&environment.settings.timezone());
+    let (authorized, _) = auth::resolve(&playlist, username.as_deref(), password.as_deref(), now).await?;
+    if !authorized {
+        return Ok(error(401, "Unauthorized"));
+    }
+    let Some((hdhr, epg)) = overview_urls(&playlist, &environment.root_url, now).await? else {
+        return Ok(super::response::editor(&request));
+    };
+    let body = include_str!("hdhr.blade.php")
+        .replacen("{{ $playlist->name }}", &xml::escape_html(&playlist.name), 1)
+        .replacen(
+            "{{ \\App\\Facades\\PlaylistFacade::getUrls($playlist)['hdhr'] }}",
+            &xml::escape_html(hdhr.as_deref().unwrap_or_default()),
+            1,
+        )
+        .replacen(
+            "{{ \\App\\Facades\\PlaylistFacade::getUrls($playlist)['epg'] }}",
+            &xml::escape_html(epg.as_deref().unwrap_or_default()),
+            1,
+        );
+    let mut response = Response::new(body);
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/html; charset=utf-8"),
+    );
+    Ok(response)
+}
+
+/// The `hdhr` and `epg` URLs of `PlaylistService::getUrls()`. The HDHR one carries the output
+/// login in its path (the EPG one carries none). With short URLs on, each is its short URL
+/// (`None` when the playlist has none of that type). `None` overall when a short URL's key
+/// would make PHP fail (an array or a float, say).
+async fn overview_urls(
+    playlist: &Playlist,
+    root: &str,
+    now: laravel::time::Timestamp,
+) -> laravel::Result<Option<(Option<String>, Option<String>)>> {
+    let credentials = auth::output_credentials(playlist, now).await?;
+    let auth_path = credentials
+        .as_ref()
+        .map(|used| format!("/{}/{}", rawurlencode(&used.username), rawurlencode(&used.password)))
+        .unwrap_or_default();
+
+    let (enabled, short_urls) = db::table(playlist.kind.table())
+        .select(["short_urls_enabled", "short_urls"])
+        .filter(col("id").eq(playlist.id))
+        .first::<(Option<bool>, Option<serde_json::Value>)>()
+        .await?
+        .unwrap_or_default();
+
+    if enabled == Some(true) {
+        // `collect($playlist->short_urls)->keyBy('type')`: the last of each type
+        let items = output::items(short_urls.as_ref());
+        let short = |kind: &str, tail: &str| -> Option<Option<String>> {
+            let Some(item) = items
+                .iter()
+                .rev()
+                .find(|item| item.get("type").and_then(serde_json::Value::as_str) == Some(kind))
+            else {
+                return Some(None);
+            };
+            let key = match item.get("key") {
+                Some(serde_json::Value::String(key)) => key.clone(),
+                Some(serde_json::Value::Number(key)) if key.is_i64() || key.is_u64() => key.to_string(),
+                Some(serde_json::Value::Bool(true)) => "1".into(),
+                Some(serde_json::Value::Bool(false) | serde_json::Value::Null) => String::new(),
+                _ => return None,
+            };
+            Some(Some(url_to(root, &format!("/s/{key}{tail}"))))
+        };
+        // The M3U and zipped EPG keys are read too, so theirs can fail PHP as well
+        let (Some(_), Some(hdhr), Some(epg), Some(_)) = (
+            short("m3u", ""),
+            short("hdhr", &auth_path),
+            short("epg", ""),
+            short("epg_zip", ""),
+        ) else {
+            return Ok(None);
+        };
+        return Ok(Some((hdhr, epg)));
+    }
+
+    let uuid = &playlist.uuid;
+    Ok(Some((
+        Some(format!("{root}/{uuid}/hdhr{auth_path}")),
+        Some(format!("{root}/{uuid}/epg.xml")),
+    )))
+}
+
+/// Laravel's `url($path)` for a relative path: its query string kept apart, slashes trimmed
+/// from both ends, and joined to the root.
+fn url_to(root: &str, path: &str) -> String {
+    let (path, query) = path.find('?').map_or((path, ""), |at| path.split_at(at));
+    let joined = format!("{root}/{}", path.trim_matches('/'));
+    format!("{}{query}", joined.trim_matches('/'))
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "PascalCase")]
 struct DeviceInfo {
@@ -401,4 +516,21 @@ async fn lineup(uuid: String, path: Option<(String, String)>, request: Request) 
     })
     .content_type("application/json");
     Ok(Response::new(streamed))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::url_to;
+
+    #[test]
+    fn joins_paths_like_laravels_url() {
+        let root = "http://editor.test:36400";
+        assert_eq!(
+            url_to(root, "/s/abc/user/pass"),
+            "http://editor.test:36400/s/abc/user/pass"
+        );
+        assert_eq!(url_to(root, "/s/abc//"), "http://editor.test:36400/s/abc");
+        assert_eq!(url_to(root, "/s/a?b/c"), "http://editor.test:36400/s/a?b/c");
+        assert_eq!(url_to(root, "/s/"), "http://editor.test:36400/s");
+    }
 }

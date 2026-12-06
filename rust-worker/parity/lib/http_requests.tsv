@@ -79,6 +79,23 @@ hdhr-lineup-unauthorized	/00000000-0000-4000-9000-000000000009/hdhr/lineup.json
 hdhr-lineup-status	/00000000-0000-4000-9000-000000000001/hdhr/lineup_status.json
 hdhr-lineup-status-auth	/00000000-0000-4000-9000-000000000001/hdhr/user/pass/lineup_status.json
 hdhr-lineup-status-unknown	/no-such-playlist/hdhr/lineup_status.json
+hdhr-overview	/00000000-0000-4000-9000-000000000001/hdhr
+hdhr-overview-custom-password	/00000000-0000-4000-9000-000000000008/hdhr?username=Parity&password=owner%20pass%2F1
+hdhr-overview-custom-password-none	/00000000-0000-4000-9000-000000000008/hdhr
+hdhr-overview-auths-path	/00000000-0000-4000-9000-000000000009/hdhr/viewer/secret%20%26%20more
+hdhr-overview-auths-query	/00000000-0000-4000-9000-000000000009/hdhr?username=viewer&password=secret%20%26%20more
+hdhr-overview-unauthorized	/00000000-0000-4000-9000-000000000009/hdhr
+hdhr-overview-expired-only	/00000000-0000-4000-9000-000000000010/hdhr
+hdhr-overview-auth-off	/00000000-0000-4000-9000-000000000011/hdhr
+hdhr-overview-disabled	/00000000-0000-4000-9000-000000000007/hdhr
+hdhr-overview-unknown	/00000000-0000-4000-9000-999999999999/hdhr
+hdhr-overview-custom	/00000000-0000-4000-9000-000000000014/hdhr
+hdhr-overview-merged	/00000000-0000-4000-9000-000000000016/hdhr
+hdhr-overview-alias	/00000000-0000-4000-9000-000000000017/hdhr?username=alias%20user&password=alias%2Fpass
+hdhr-overview-alias-expired	/00000000-0000-4000-9000-000000000018/hdhr/late/alias
+hdhr-overview-alias-custom	/00000000-0000-4000-9000-000000000019/hdhr
+hdhr-overview-alias-merged	/00000000-0000-4000-9000-000000000020/hdhr	@editor
+hdhr-overview-forwarded	/00000000-0000-4000-9000-000000000008/hdhr?username=Parity&password=owner%20pass%2F1	X-Forwarded-Host: tv.example.com	X-Forwarded-Proto: https	X-Forwarded-Prefix: /editor
 m3u-forwarded-proxy	/00000000-0000-4000-9000-000000000004/playlist.m3u	Host: 10.0.0.5:36400	X-Forwarded-Host: tv.example.com	X-Forwarded-Proto: https	X-Forwarded-Prefix: /m3u/
 lineup-forwarded-port	/00000000-0000-4000-9000-000000000004/hdhr/lineup.json	X-Forwarded-Host: tv.example.com:9000	X-Forwarded-Port: 8443
 m3u-forwarded-list	/00000000-0000-4000-9000-000000000002/playlist.m3u	X-Forwarded-Host: a.example.com, b.example.com	X-Forwarded-Port: 443

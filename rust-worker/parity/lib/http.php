@@ -342,6 +342,14 @@ $alias([
         'selected_categories' => [['playlist_id' => 1, 'name' => DB::table('source_categories')->where('playlist_id', 1)->orderBy('id')->value('name')]]]),
 ]);
 
+// Short URLs for the HDHomeRun overview: the alias with its own login (no zipped EPG one), the
+// custom alias (an M3U one only) and the merged alias (a key PHP can't print)
+$shortUrls = fn (string $uuid, array $urls) => DB::table('playlist_aliases')->where('uuid', $uuid)
+    ->update(['short_urls_enabled' => true, 'short_urls' => json_encode($urls)]);
+$shortUrls('00000000-0000-4000-9000-000000000017', [['type' => 'm3u', 'key' => 'am3u'], ['type' => 'hdhr', 'key' => 'old'], ['type' => 'hdhr', 'key' => 'ahdhr'], ['type' => 'epg', 'key' => 'aepg']]);
+$shortUrls('00000000-0000-4000-9000-000000000019', [['type' => 'm3u', 'key' => 'cm3u'], 'stray']);
+$shortUrls('00000000-0000-4000-9000-000000000020', [['type' => 'epg_zip', 'key' => ['nested']]]);
+
 // EPG outputs. The clock is pinned (PARITY_NOW) and the programme caches go to PARITY_HTTP_DISK,
 // which the harness copies to each server's local disk.
 $tz = config('app.timezone');

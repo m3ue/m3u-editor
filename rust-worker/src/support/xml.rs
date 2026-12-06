@@ -21,6 +21,12 @@ pub fn escape_text(value: &str) -> String {
     value.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
+/// Blade's `e()`: `htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE)`, so a single quote is
+/// `&#039;` rather than XML's `&apos;`.
+pub fn escape_html(value: &str) -> String {
+    escape(value).replace("&apos;", "&#039;")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -31,6 +37,7 @@ mod tests {
             escape(r#"A & B <"c"> 'd'"#),
             "A &amp; B &lt;&quot;c&quot;&gt; &apos;d&apos;"
         );
+        assert_eq!(escape_html("Tom's &apos;"), "Tom&#039;s &amp;apos;");
         assert_eq!(escape_text(r#"A & B <"c"> 'd'"#), r#"A &amp; B &lt;"c"&gt; 'd'"#);
     }
 }

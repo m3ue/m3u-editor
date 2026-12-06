@@ -41,6 +41,16 @@ impl Kind {
         })
     }
 
+    /// The kind's table.
+    pub fn table(self) -> &'static str {
+        match self {
+            Self::Standard => "playlists",
+            Self::Merged => "merged_playlists",
+            Self::Custom => "custom_playlists",
+            Self::Alias => "playlist_aliases",
+        }
+    }
+
     /// The morph alias of the kind (`AppServiceProvider`'s `Relation::morphMap()`).
     pub fn morph(self) -> &'static str {
         match self {
