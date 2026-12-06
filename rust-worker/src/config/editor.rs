@@ -87,6 +87,10 @@ pub struct Editor {
     #[env("AUTO_LOGIN")]
     pub auto_login: Option<String>,
 
+    /// `env('APP_LOCALE', 'en')`: the locale Spatie tag names are translated into.
+    #[env("APP_LOCALE")]
+    pub app_locale: Option<String>,
+
     /// `env('APP_ENV', 'production')`.
     #[env("APP_ENV")]
     pub app_env: Option<String>,

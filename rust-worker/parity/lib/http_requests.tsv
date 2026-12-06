@@ -225,7 +225,7 @@ tok-custom-channels-bad-page	/custom-playlist/00000000-0000-4000-9000-0000000000
 tok-custom-channels-other	/custom-playlist/00000000-0000-4000-9000-000000000028/channels	Authorization: Bearer parity-dvr-other
 tok-custom-channels-standard	/custom-playlist/00000000-0000-4000-9000-000000000001/channels	Authorization: Bearer parity-dvr-all
 tok-custom-channels-big	/custom-playlist/00000000-0000-4000-9000-000000000028/channels?per_page=201	Authorization: Bearer parity-dvr-all	@editor
-tok-custom-channels-post	POST /custom-playlist/nope/channels	Authorization: Bearer parity-dvr-all	@editor
+tok-custom-channels-post	POST /custom-playlist/nope/channels	Authorization: Bearer parity-dvr-all
 tok-custom-groups	/custom-playlist/00000000-0000-4000-9000-000000000028/groups	Authorization: Bearer parity-dvr-all
 tok-custom-groups-14	/custom-playlist/00000000-0000-4000-9000-000000000014/groups	Authorization: Bearer parity-dvr-all
 tok-custom-groups-missing	/custom-playlist/nope/groups	Authorization: Bearer parity-dvr-all
@@ -317,6 +317,41 @@ tok-group-destroy-sql	SQL select id, "group", group_id from channels where id in
 tok-group-destroy-sql-2	SQL select id from groups where id between 997105 and 997109 order by id
 tok-group-destroy-other	DELETE /group/997102	Authorization: Bearer parity-dvr-all
 tok-group-destroy-bad-force	DELETE /group/997104	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"force":"maybe"}	@editor
+# Token API Custom Playlist writes (playlist 28; queued attach and detach jobs don't run here)
+tok-custom-attach	POST /custom-playlist/00000000-0000-4000-9000-000000000028/channels	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"ids":[997006,997007],"group":"Sports"}
+tok-custom-attach-number	POST /custom-playlist/00000000-0000-4000-9000-000000000028/channels	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"ids":[997006],"channel_number":15,"channel_minor":2}
+tok-custom-attach-sql	SQL select channel_id, channel_number, channel_minor, sort from channel_custom_playlist where custom_playlist_id = (select id from custom_playlists where uuid = '00000000-0000-4000-9000-000000000028') and channel_id in (997006, 997007) order by channel_id
+tok-custom-attach-renumber	POST /custom-playlist/00000000-0000-4000-9000-000000000028/channels	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"ids":[997006],"channel_number":16}
+tok-custom-attach-many-number	POST /custom-playlist/00000000-0000-4000-9000-000000000028/channels	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"ids":[997006,997007],"channel_number":3}
+tok-custom-attach-other-user	POST /custom-playlist/00000000-0000-4000-9000-000000000028/channels	Authorization: Bearer parity-dvr-other	Content-Type: application/json	@body {"ids":[997004]}
+tok-custom-attach-standard	POST /custom-playlist/00000000-0000-4000-9000-000000000001/channels	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"ids":[997006]}
+tok-custom-attach-other-channel	POST /custom-playlist/00000000-0000-4000-9000-000000000028/channels	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"ids":[997004]}	@editor
+tok-custom-attach-no-ids	POST /custom-playlist/00000000-0000-4000-9000-000000000028/channels	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"group":"x"}	@editor
+tok-custom-detach	DELETE /custom-playlist/00000000-0000-4000-9000-000000000028/channels	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"ids":[997007]}
+tok-custom-detach-empty	DELETE /custom-playlist/00000000-0000-4000-9000-000000000028/channels	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"ids":[]}	@editor
+tok-custom-pivot	PATCH /custom-playlist/00000000-0000-4000-9000-000000000028/channels/997006	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"channel_number":20,"sort":2.5,"group":"Token Pivot"}
+tok-custom-pivot-sql	SQL select p.channel_number, p.channel_minor, p.sort, (select string_agg(t.name::text || ' ' || t.slug::text || ' ' || coalesce(t.order_column::text, ''), ', ' order by t.id) from tags t join taggables g on g.tag_id = t.id where g.taggable_id = 997006 and g.taggable_type = 'App\Models\Channel') from channel_custom_playlist p where p.custom_playlist_id = (select id from custom_playlists where uuid = '00000000-0000-4000-9000-000000000028') and p.channel_id = 997006
+tok-custom-pivot-playlist-tags	SQL select t.name::text from tags t join taggables g on g.tag_id = t.id where g.taggable_id = (select id from custom_playlists where uuid = '00000000-0000-4000-9000-000000000028') and g.taggable_type = 'custom_playlist' order by t.id
+tok-custom-pivot-retag	PATCH /custom-playlist/00000000-0000-4000-9000-000000000028/channels/997006	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"group":"Dispatch A"}
+tok-custom-pivot-minor	PATCH /custom-playlist/00000000-0000-4000-9000-000000000028/channels/997006	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"channel_minor":7}
+tok-custom-pivot-ungroup	PATCH /custom-playlist/00000000-0000-4000-9000-000000000028/channels/997006	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"group":null,"sort":null}
+tok-custom-pivot-sql-2	SQL select p.channel_number, p.channel_minor, p.sort, (select count(*) from taggables g where g.taggable_id = 997006 and g.taggable_type = 'App\Models\Channel') from channel_custom_playlist p where p.custom_playlist_id = (select id from custom_playlists where uuid = '00000000-0000-4000-9000-000000000028') and p.channel_id = 997006
+tok-custom-pivot-whole	PATCH /custom-playlist/00000000-0000-4000-9000-000000000028/channels/997006	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"channel_number":21,"sort":3}
+tok-custom-pivot-empty	PATCH /custom-playlist/00000000-0000-4000-9000-000000000028/channels/997006	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {}
+tok-custom-pivot-unattached	PATCH /custom-playlist/00000000-0000-4000-9000-000000000028/channels/997007	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"sort":1}
+tok-custom-pivot-bad-minor	PATCH /custom-playlist/00000000-0000-4000-9000-000000000028/channels/997006	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"channel_minor":0}	@editor
+tok-custom-pivot-get	/custom-playlist/00000000-0000-4000-9000-000000000028/channels/997006	Authorization: Bearer parity-dvr-all	@editor
+tok-custom-group-store	POST /custom-playlist/00000000-0000-4000-9000-000000000028/groups	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"name":"Token Custom Group"}
+tok-custom-group-store-existing	POST /custom-playlist/00000000-0000-4000-9000-000000000028/groups	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"name":"dispatch-a"}
+tok-custom-group-store-sql	SQL select name::text, slug::text, order_column = (select max(order_column) from tags) from tags where type = '00000000-0000-4000-9000-000000000028' and name::text like '%Token Custom%'
+tok-custom-group-store-nameless	POST /custom-playlist/00000000-0000-4000-9000-000000000028/groups	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {}	@editor
+tok-custom-group-update	PATCH /custom-playlist/00000000-0000-4000-9000-000000000028/groups/6	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"name":"Dispatch Renamed","order_column":9}
+tok-custom-group-update-same	PATCH /custom-playlist/00000000-0000-4000-9000-000000000028/groups/6	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"name":"Dispatch Renamed"}
+tok-custom-group-update-order	PATCH /custom-playlist/00000000-0000-4000-9000-000000000028/groups/6	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"order_column":0}
+tok-custom-group-update-sql	SQL select id, name::text, slug::text, order_column from tags where id = 6
+tok-custom-group-update-empty	PATCH /custom-playlist/00000000-0000-4000-9000-000000000028/groups/6	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {}
+tok-custom-group-update-missing	PATCH /custom-playlist/00000000-0000-4000-9000-000000000028/groups/999999	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"name":"x"}
+tok-custom-group-update-null	PATCH /custom-playlist/00000000-0000-4000-9000-000000000028/groups/6	Authorization: Bearer parity-dvr-all	Content-Type: application/json	@body {"name":null}	@editor
 tok-proxy-log	/m3u-proxy-api/_log	@provider	@distinct
 
 # Network guides (by uuid or id; not found, disabled and malformed ones are the editor's)

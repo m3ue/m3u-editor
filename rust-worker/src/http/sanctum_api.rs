@@ -26,6 +26,7 @@ use crate::support::settings::GeneralSettings;
 use crate::support::{app_time, eloquent, json as php, php_url};
 use crate::xtream::ProxyUrls;
 
+mod custom_writes;
 mod group_writes;
 mod writes;
 
@@ -77,7 +78,38 @@ pub(super) fn routes(router: &mut Router) {
         with_id(request, id, Action::GroupDestroy)
     });
 
+    router.post(
+        "/custom-playlist/{uuid}/channels",
+        |Params(uuid): Params<String>, request: Request| guarded(request, Action::CustomAttach(uuid)),
+    );
+    router.delete(
+        "/custom-playlist/{uuid}/channels",
+        |Params(uuid): Params<String>, request: Request| guarded(request, Action::CustomDetach(uuid)),
+    );
+    router.patch(
+        "/custom-playlist/{uuid}/channels/{id}",
+        |Params((uuid, id)): Params<(String, String)>, request: Request| {
+            with_id(request, id, move |id| Action::CustomPivot(uuid, id))
+        },
+    );
+    router.post(
+        "/custom-playlist/{uuid}/groups",
+        |Params(uuid): Params<String>, request: Request| guarded(request, Action::CustomGroupStore(uuid)),
+    );
+    router.patch(
+        "/custom-playlist/{uuid}/groups/{id}",
+        |Params((uuid, id)): Params<(String, String)>, request: Request| {
+            with_id(request, id, move |id| Action::CustomGroupUpdate(uuid, id))
+        },
+    );
+
     // The editor's 405 for the POST-only paths
+    router.get("/custom-playlist/{uuid}/channels/{id}", |request: Request| async move {
+        editor(&request)
+    });
+    router.get("/custom-playlist/{uuid}/groups/{id}", |request: Request| async move {
+        editor(&request)
+    });
     router.get("/group", |request: Request| async move { editor(&request) });
     router.get("/group/{id}/move-channels", |request: Request| async move {
         editor(&request)
@@ -89,15 +121,6 @@ pub(super) fn routes(router: &mut Router) {
     );
 
     // The same paths' writes, not ported yet
-    router.post("/custom-playlist/{uuid}/channels", |request: Request| async move {
-        editor(&request)
-    });
-    router.delete("/custom-playlist/{uuid}/channels", |request: Request| async move {
-        editor(&request)
-    });
-    router.post("/custom-playlist/{uuid}/groups", |request: Request| async move {
-        editor(&request)
-    });
 }
 
 enum Action {
@@ -117,6 +140,11 @@ enum Action {
     GroupUpdate(i64),
     GroupMoveChannels(i64),
     GroupDestroy(i64),
+    CustomAttach(String),
+    CustomDetach(String),
+    CustomPivot(String, i64),
+    CustomGroupStore(String),
+    CustomGroupUpdate(String, i64),
 }
 
 impl Action {
@@ -138,7 +166,7 @@ impl Action {
 }
 
 /// A `{id}` constrained to `[0-9]+`; anything else matches no route of the group.
-async fn with_id(request: Request, id: String, action: fn(i64) -> Action) -> laravel::Result<Response> {
+async fn with_id(request: Request, id: String, action: impl FnOnce(i64) -> Action) -> laravel::Result<Response> {
     match id
         .bytes()
         .all(|byte| byte.is_ascii_digit())
@@ -211,6 +239,11 @@ async fn guarded(request: Request, action: Action) -> laravel::Result<Response> 
         Action::GroupUpdate(id) => group_writes::group_update(&call, id).await,
         Action::GroupMoveChannels(id) => group_writes::group_move_channels(&call, id).await,
         Action::GroupDestroy(id) => group_writes::group_destroy(&call, id).await,
+        Action::CustomAttach(uuid) => custom_writes::attach_channels(&call, &uuid).await,
+        Action::CustomDetach(uuid) => custom_writes::detach_channels(&call, &uuid).await,
+        Action::CustomPivot(uuid, id) => custom_writes::update_channel_pivot(&call, &uuid, id).await,
+        Action::CustomGroupStore(uuid) => custom_writes::create_group(&call, &uuid).await,
+        Action::CustomGroupUpdate(uuid, id) => custom_writes::update_group(&call, &uuid, id).await,
     }
 }
 
