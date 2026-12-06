@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 use std::sync::LazyLock;
 
-use laravel::db::sqlx::Row as _;
+use laravel::db::{self, Builder, Selection, col};
 use laravel::http::client;
 use laravel::http::{HeaderValue, header};
 use laravel::prelude::*;
@@ -17,7 +17,6 @@ use super::media_proxy::serve_local_file;
 use super::response::{editor, php_json};
 use super::signature::valid_relative;
 use crate::models::PlaylistAuth;
-use crate::playlist::output::channels::Sql;
 use crate::support::settings::GeneralSettings;
 use crate::support::{app_time, php_url, storage};
 
@@ -51,6 +50,7 @@ pub(super) fn routes(router: &mut Router) {
 }
 
 /// A recording, with the columns the routes read.
+#[derive(db::FromRow)]
 pub(super) struct Recording {
     status: String,
     file_path: Option<String>,
@@ -120,57 +120,43 @@ async fn resolve_viewer(username: &str, password: &str) -> laravel::Result<Optio
 /// A recording by uuid, scoped to the viewer (a guest to their own recordings) and to live
 /// recordings when asked. `Err` when the uuid isn't one (the editor's query fails).
 async fn find(uuid: &str, viewer: Option<&Viewer>, live_only: bool) -> laravel::Result<Result<Option<Recording>, ()>> {
-    let mut sql = Sql::default();
-    sql.push(
-        "select r.status, r.file_path, r.proxy_network_id, s.enabled as setting_enabled, s.storage_disk \
-         from dvr_recordings r left join dvr_settings s on s.id = r.dvr_setting_id where r.uuid = cast(",
-    )
-    .text(uuid)
-    .push(" as uuid)");
-    if let Some(viewer) = viewer {
-        sql.push(" and r.user_id = ").int(viewer.user_id);
-        if let Some(auth) = &viewer.playlist_auth {
-            sql.push(" and r.playlist_auth_id = ").int(auth.id);
-        }
-    }
-    if live_only {
-        sql.push(" and r.status in ('recording', 'post_processing') and r.proxy_network_id is not null");
-    }
-    sql.push(" limit 1");
-    let Ok(rows) = sql.fetch_all().await else {
-        return Ok(Err(()));
-    };
-    let Some(row) = rows.first() else {
-        return Ok(Ok(None));
-    };
-    Ok(Ok(Some(Recording {
-        status: row.try_get("status")?,
-        file_path: row.try_get("file_path")?,
-        proxy_network_id: row.try_get("proxy_network_id")?,
-        setting_enabled: row.try_get("setting_enabled")?,
-        storage_disk: row.try_get("storage_disk")?,
-    })))
+    // `uuid = cast(? as uuid)`: an id Postgres can't read as a uuid fails the query, as the
+    // editor's does
+    let found = recordings()
+        .filter(col("r.uuid").eq(db::raw!("cast({uuid} as uuid)")))
+        .when_some(viewer, |query, viewer| {
+            query
+                .filter(col("r.user_id").eq(viewer.user_id))
+                .when_some(viewer.playlist_auth.as_ref(), |query, auth| {
+                    query.filter(col("r.playlist_auth_id").eq(auth.id))
+                })
+        })
+        .when(live_only, |query| {
+            query.filter(
+                col("r.status").is_in(["recording", "post_processing"]) & col("r.proxy_network_id").is_not_null(),
+            )
+        })
+        .first::<Recording>()
+        .await;
+    Ok(found.map_err(|_| ()))
+}
+
+/// The recordings with their DVR setting's columns (`Recording`).
+fn recordings() -> Builder {
+    db::table("dvr_recordings as r")
+        .left_join("dvr_settings as s", col("s.id").eq(col("r.dvr_setting_id")))
+        .select([
+            col("r.status").into(),
+            col("r.file_path").into(),
+            col("r.proxy_network_id").into(),
+            col("s.enabled").alias("setting_enabled"),
+            col("s.storage_disk").into(),
+        ] as [Selection; 5])
 }
 
 /// A recording by id (the Dispatcharr-style DVR API's `findRecording()` has scoped it).
 pub(super) async fn by_id(id: i64) -> laravel::Result<Option<Recording>> {
-    let mut sql = Sql::default();
-    sql.push(
-        "select r.status, r.file_path, r.proxy_network_id, s.enabled as setting_enabled, s.storage_disk \
-         from dvr_recordings r left join dvr_settings s on s.id = r.dvr_setting_id where r.id = ",
-    )
-    .int(id);
-    let rows = sql.fetch_all().await?;
-    let Some(row) = rows.first() else {
-        return Ok(None);
-    };
-    Ok(Some(Recording {
-        status: row.try_get("status")?,
-        file_path: row.try_get("file_path")?,
-        proxy_network_id: row.try_get("proxy_network_id")?,
-        setting_enabled: row.try_get("setting_enabled")?,
-        storage_disk: row.try_get("storage_disk")?,
-    }))
+    recordings().filter(col("r.id").eq(id)).first().await
 }
 
 /// `DvrCapabilityGate::granted()`.

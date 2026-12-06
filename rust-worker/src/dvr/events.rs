@@ -3,14 +3,12 @@
 //! Playlist Auth entitled to that playlist's DVR (`BroadcastsToEntitledTvChannels`).
 
 use laravel::broadcast;
-use laravel::db::sqlx::Row as _;
-use laravel::db::sqlx::types::time::OffsetDateTime;
+use laravel::db::{self, Selection, col};
 use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
 use serde_json::json;
 
 use crate::playlist::output::Kind;
-use crate::playlist::output::channels::Sql;
 use crate::support::app_time;
 
 /// The recording as the event reads it, with the owner of its DVR setting.
@@ -27,64 +25,97 @@ struct Recorded {
     scheduled_end: Option<String>,
 }
 
+/// What the event reads: the recording, its channel's names and its DVR setting's owners.
+#[derive(db::FromRow)]
+struct RecordingRow {
+    uuid: Option<laravel::str::Uuid>,
+    status: String,
+    channel_id: Option<i64>,
+    title: Option<String>,
+    scheduled_start: Option<Timestamp>,
+    scheduled_end: Option<Timestamp>,
+    title_custom: Option<String>,
+    channel_title: Option<String>,
+    playlist_id: Option<i64>,
+    playlist_uuid: Option<String>,
+    custom_id: Option<i64>,
+    custom_uuid: Option<String>,
+    merged_id: Option<i64>,
+    merged_uuid: Option<String>,
+}
+
+/// A Playlist Auth assigned to the owner or one of its aliases, with its login's uuid.
+#[derive(db::FromRow)]
+struct AssignedAuth {
+    id: i64,
+    authenticatable_type: String,
+    playlist_uuid: Option<String>,
+    custom_uuid: Option<String>,
+    merged_uuid: Option<String>,
+    alias_uuid: Option<String>,
+}
+
 /// Loads what the event needs; none when the setting has no owner (PHP sends nothing).
 pub async fn recorded(id: i64, timezone: &TimeZone) -> laravel::Result<Option<RecordedEvent>> {
-    let mut sql = Sql::default();
-    sql.push(
-        "select r.uuid::text as uuid, r.status, r.channel_id, r.title, r.scheduled_start, r.scheduled_end, \
-        c.title_custom, c.title as channel_title, \
-        p.id as playlist_id, p.uuid::text as playlist_uuid, cp.id as custom_id, cp.uuid::text as custom_uuid, \
-        mp.id as merged_id, mp.uuid::text as merged_uuid \
-        from dvr_recordings r \
-        left join dvr_settings s on s.id = r.dvr_setting_id \
-        left join playlists p on p.id = s.playlist_id \
-        left join custom_playlists cp on cp.id = s.custom_playlist_id \
-        left join merged_playlists mp on mp.id = s.merged_playlist_id \
-        left join channels c on c.id = r.channel_id and c.is_aio_failover_clone = false \
-        where r.id = ",
-    )
-    .int(id);
-    let rows = sql.fetch_all().await?;
-    let Some(row) = rows.first() else {
+    let row = db::table("dvr_recordings as r")
+        .left_join("dvr_settings as s", col("s.id").eq(col("r.dvr_setting_id")))
+        .left_join("playlists as p", col("p.id").eq(col("s.playlist_id")))
+        .left_join("custom_playlists as cp", col("cp.id").eq(col("s.custom_playlist_id")))
+        .left_join("merged_playlists as mp", col("mp.id").eq(col("s.merged_playlist_id")))
+        .left_join(
+            "channels as c",
+            col("c.id").eq(col("r.channel_id")) & col("c.is_aio_failover_clone").eq(false),
+        )
+        .select([
+            col("r.uuid").into(),
+            col("r.status").into(),
+            col("r.channel_id").into(),
+            col("r.title").into(),
+            col("r.scheduled_start").into(),
+            col("r.scheduled_end").into(),
+            col("c.title_custom").into(),
+            col("c.title").alias("channel_title"),
+            col("p.id").alias("playlist_id"),
+            col("p.uuid").alias("playlist_uuid"),
+            col("cp.id").alias("custom_id"),
+            col("cp.uuid").alias("custom_uuid"),
+            col("mp.id").alias("merged_id"),
+            col("mp.uuid").alias("merged_uuid"),
+        ] as [Selection; 14])
+        .filter(col("r.id").eq(id))
+        .first::<RecordingRow>()
+        .await?;
+    let Some(row) = row else {
         return Ok(None);
     };
     let owner = [
-        (Kind::Standard, "playlist_id", "playlist_uuid"),
-        (Kind::Custom, "custom_id", "custom_uuid"),
-        (Kind::Merged, "merged_id", "merged_uuid"),
+        (Kind::Standard, row.playlist_id, row.playlist_uuid),
+        (Kind::Custom, row.custom_id, row.custom_uuid),
+        (Kind::Merged, row.merged_id, row.merged_uuid),
     ]
     .into_iter()
-    .find_map(|(kind, id, uuid)| {
-        let id: Option<i64> = row.try_get(id).ok().flatten();
-        let uuid: Option<String> = row.try_get(uuid).ok().flatten();
-        id.zip(uuid).map(|(id, uuid)| (kind, id, uuid))
-    });
+    .find_map(|(kind, id, uuid)| id.zip(uuid).map(|(id, uuid)| (kind, id, uuid)));
     let Some((owner_kind, owner_id, owner_uuid)) = owner else {
         return Ok(None);
     };
-    let iso = |column: &str| -> laravel::Result<Option<String>> {
-        let at: Option<OffsetDateTime> = row.try_get(column)?;
-        Ok(at
-            .and_then(|at| Timestamp::from_nanosecond(at.unix_timestamp_nanos()).ok())
-            .map(|at| {
-                at.to_zoned_datetime(timezone.clone())
-                    .strftime("%Y-%m-%dT%H:%M:%S%:z")
-                    .to_string()
-            }))
+    let iso = |at: Option<Timestamp>| {
+        at.map(|at| {
+            at.to_zoned_datetime(timezone.clone())
+                .strftime("%Y-%m-%dT%H:%M:%S%:z")
+                .to_string()
+        })
     };
     Ok(Some(RecordedEvent(Recorded {
         owner_kind,
         owner_id,
         owner_uuid,
-        uuid: row.try_get::<Option<String>, _>("uuid")?.unwrap_or_default(),
-        status: row.try_get("status")?,
-        channel_id: row.try_get("channel_id")?,
-        channel_name: row
-            .try_get::<Option<String>, _>("title_custom")?
-            .or(row.try_get("channel_title")?),
-        title: row.try_get::<Option<String>, _>("title")?.unwrap_or_default(),
-        scheduled_start: iso("scheduled_start")?,
-        scheduled_end: iso("scheduled_end")?,
+        uuid: row.uuid.map(|uuid| uuid.to_string()).unwrap_or_default(),
+        status: row.status,
+        channel_id: row.channel_id,
+        channel_name: row.title_custom.or(row.channel_title),
+        title: row.title.unwrap_or_default(),
+        scheduled_start: iso(row.scheduled_start),
+        scheduled_end: iso(row.scheduled_end),
     })))
 }
 
@@ -109,40 +140,53 @@ impl RecordedEvent {
         ];
         // Playlist Auths assigned to the playlist (or to its aliases), with DVR on
         let now = app_time::wall_clock(laravel::now().timestamp(), timezone);
-        let mut sql = Sql::default();
-        sql.push("select pa.id, a.authenticatable_type, coalesce(p.uuid::text, cp.uuid::text, mp.uuid::text, al.uuid::text) as uuid \
-            from playlist_auths pa join authenticatables a on a.playlist_auth_id = pa.id \
-            left join playlists p on a.authenticatable_type = 'playlist' and p.id = a.authenticatable_id \
-            left join custom_playlists cp on a.authenticatable_type = 'custom_playlist' and cp.id = a.authenticatable_id \
-            left join merged_playlists mp on a.authenticatable_type = 'merged_playlist' and mp.id = a.authenticatable_id \
-            left join playlist_aliases al on a.authenticatable_type = 'alias' and al.id = a.authenticatable_id \
-            where pa.enabled = true and pa.dvr_enabled = true and (pa.expires_at is null or pa.expires_at > ")
-            .text(now.to_zoned_datetime(TimeZone::UTC).strftime("%Y-%m-%d %H:%M:%S").to_string())
-            .push("::timestamp) and ((a.authenticatable_type = ")
-            .text(morph.to_owned())
-            .push(" and a.authenticatable_id = ")
-            .int(recorded.owner_id)
-            .push(")");
+        // `expires_at` is a wall-clock `timestamp`
+        let expires_after = app_time::to_second(now).to_zoned_datetime(TimeZone::UTC).datetime();
+        let owned_by = |kind: &str, alias: &str| {
+            col("a.authenticatable_type").eq(kind.to_owned())
+                & col(format!("{alias}.id").as_str()).eq(col("a.authenticatable_id"))
+        };
+        let mut assigned = col("a.authenticatable_type").eq(morph) & col("a.authenticatable_id").eq(recorded.owner_id);
         let alias_column = match recorded.owner_kind {
             Kind::Standard => Some("playlist_id"),
             Kind::Custom => Some("custom_playlist_id"),
             _ => None,
         };
         if let Some(column) = alias_column {
-            sql.push(" or (a.authenticatable_type = 'alias' and a.authenticatable_id in (select id from playlist_aliases where ")
-                .push(column)
-                .push(" = ")
-                .int(recorded.owner_id)
-                .push("))");
+            let aliases = db::table("playlist_aliases")
+                .select(["id"])
+                .filter(col(column).eq(recorded.owner_id));
+            assigned |= col("a.authenticatable_type").eq("alias") & col("a.authenticatable_id").is_in(aliases);
         }
-        sql.push(") order by pa.id");
-        for row in sql.fetch_all().await? {
-            let auth_id: i64 = row.try_get("id")?;
-            let kind: String = row.try_get("authenticatable_type")?;
-            let Some(uuid) = row.try_get::<Option<String>, _>("uuid")? else {
+        let auths = db::table("playlist_auths as pa")
+            .join("authenticatables as a", col("a.playlist_auth_id").eq(col("pa.id")))
+            .left_join("playlists as p", owned_by("playlist", "p"))
+            .left_join("custom_playlists as cp", owned_by("custom_playlist", "cp"))
+            .left_join("merged_playlists as mp", owned_by("merged_playlist", "mp"))
+            .left_join("playlist_aliases as al", owned_by("alias", "al"))
+            .select([
+                col("pa.id").into(),
+                col("a.authenticatable_type").into(),
+                col("p.uuid").alias("playlist_uuid"),
+                col("cp.uuid").alias("custom_uuid"),
+                col("mp.uuid").alias("merged_uuid"),
+                col("al.uuid").alias("alias_uuid"),
+            ] as [Selection; 6])
+            .filter(
+                col("pa.enabled").eq(true)
+                    & col("pa.dvr_enabled").eq(true)
+                    & (col("pa.expires_at").is_null() | col("pa.expires_at").gt(expires_after))
+                    & assigned,
+            )
+            .order_by(col("pa.id").asc())
+            .get::<AssignedAuth>()
+            .await?;
+        for auth in auths {
+            let uuid = auth.playlist_uuid.or(auth.custom_uuid).or(auth.merged_uuid).or(auth.alias_uuid);
+            let Some(uuid) = uuid else {
                 continue;
             };
-            channels.push(format!("tv.{kind}.{uuid}.{auth_id}"));
+            channels.push(format!("tv.{}.{uuid}.{}", auth.authenticatable_type, auth.id));
         }
         let payload = json!({
             "notifiableType": morph,

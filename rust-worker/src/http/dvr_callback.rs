@@ -1,7 +1,7 @@
 //! `DvrCallbackController`: m3u-proxy reports a DVR broadcast ended (cleanly, stopped, or
 //! failed), so the recording moves on to post-processing or fails.
 
-use laravel::db::sqlx::Row as _;
+use laravel::db::{self, Values, col};
 use laravel::prelude::*;
 use laravel::time::tz::TimeZone;
 use serde_json::{Map, Value, json};
@@ -9,7 +9,6 @@ use serde_json::{Map, Value, json};
 use super::proxy_callback::{Callback, guard};
 use super::response::{editor, php_json};
 use crate::models::{DvrRecording, DvrRecordingRule};
-use crate::playlist::output::channels::Sql;
 use crate::support::json as php;
 use crate::support::settings::GeneralSettings;
 use crate::support::{app_time, callbacks};
@@ -50,18 +49,14 @@ async fn handle(request: Request) -> laravel::Result<Response> {
     }
     if recording.is_none() {
         // `uuid` is a Postgres uuid, so a network id that isn't one fails the query, as in PHP
-        let mut sql = Sql::default();
-        sql.push("select id from dvr_recordings where proxy_network_id = ")
-            .text(network_id.clone())
-            .push(" or uuid = cast(")
-            .text(network_id.clone())
-            .push(" as uuid) limit 1");
-        let rows = match sql.fetch_all().await {
-            Ok(rows) => rows,
+        let network = network_id.clone();
+        let found = DvrRecording::query()
+            .filter(col("proxy_network_id").eq(network_id.as_str()) | col("uuid").eq(db::raw!("cast({network} as uuid)")))
+            .first()
+            .await;
+        match found {
+            Ok(found) => recording = found,
             Err(_) => return Ok(editor(&request)),
-        };
-        if let Some(row) = rows.first() {
-            recording = DvrRecording::query().find(row.try_get::<i64, _>("id")?).await?;
         }
     }
     let Some(recording) = recording else {
@@ -86,15 +81,11 @@ async fn handle(request: Request) -> laravel::Result<Response> {
 }
 
 /// `now()` for the `actual_end` (`timestamptz`) and `updated_at` (wall clock) columns.
-fn timestamps(timezone: &TimeZone) -> (String, String) {
-    let utc = app_time::instant()
-        .to_zoned_datetime(TimeZone::UTC)
-        .strftime("%Y-%m-%d %H:%M:%S+00:00")
-        .to_string();
+fn timestamps(timezone: &TimeZone) -> (laravel::time::Timestamp, laravel::time::civil::DateTime) {
+    let utc = app_time::to_second(app_time::instant());
     let wall = app_time::to_second(app_time::now(timezone))
         .to_zoned_datetime(TimeZone::UTC)
-        .strftime("%Y-%m-%d %H:%M:%S")
-        .to_string();
+        .datetime();
     (utc, wall)
 }
 
@@ -112,16 +103,14 @@ async fn recording_stopped(recording: &DvrRecording, timezone: &TimeZone) -> lar
     // Eloquent's `update()` saves only a changed row
     if status_changed || stamp_end {
         let (utc, wall) = timestamps(timezone);
-        let mut sql = Sql::default();
-        sql.push("update dvr_recordings set status = 'post_processing', ");
+        let mut changes = Values::new().set("status", "post_processing");
         if stamp_end {
-            sql.push("actual_end = cast(").text(utc).push(" as timestamptz), ");
+            changes = changes.set("actual_end", utc);
         }
-        sql.push("updated_at = cast(")
-            .text(wall)
-            .push(" as timestamp) where id = ")
-            .int(recording.id);
-        sql.fetch_all().await?;
+        DvrRecording::query()
+            .filter(DvrRecording::id.eq(recording.id))
+            .update_values(changes.set("updated_at", wall))
+            .await?;
         if status_changed {
             crate::dvr::events::broadcast_status(recording.id, None, timezone).await;
         }
@@ -154,16 +143,17 @@ async fn broadcast_failed(
         .filter(|value| !value.is_null())
         .map_or_else(|| "Proxy broadcast failed".to_owned(), php::to_string);
     let (utc, wall) = timestamps(timezone);
-    let mut sql = Sql::default();
-    sql.push("update dvr_recordings set status = 'failed', actual_end = cast(")
-        .text(utc)
-        .push(" as timestamptz), proxy_network_id = null, error_message = ")
-        .text(error.clone())
-        .push(", updated_at = cast(")
-        .text(wall)
-        .push(" as timestamp) where id = ")
-        .int(recording.id);
-    sql.fetch_all().await?;
+    DvrRecording::query()
+        .filter(DvrRecording::id.eq(recording.id))
+        .update_values(
+            Values::new()
+                .set("status", "failed")
+                .set("actual_end", utc)
+                .set("proxy_network_id", None::<String>)
+                .set("error_message", error.as_str())
+                .set("updated_at", wall),
+        )
+        .await?;
     if recording.status != "failed" {
         crate::dvr::events::broadcast_status(recording.id, None, timezone).await;
         // The `updated` hook: a failed recording's spent one-shot rule goes

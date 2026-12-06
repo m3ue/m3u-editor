@@ -1,7 +1,6 @@
 //! A playlist's M3U and HDHomeRun outputs (`PlaylistGenerateController`).
 
-use futures_util::{StreamExt, TryStreamExt};
-use laravel::db::sqlx::Row;
+use futures_util::StreamExt;
 use laravel::db::{self, col};
 use laravel::http::{HeaderValue, Streamed, header};
 use laravel::prelude::*;
@@ -9,7 +8,7 @@ use serde::Serialize;
 
 use super::query::Query;
 use super::response::php_json;
-use crate::playlist::output::channels::{self, Sql, Vod};
+use crate::playlist::output::channels::{self, Vod};
 use crate::playlist::output::m3u::{self, Environment, Sources};
 use crate::playlist::output::numbering::Sequence;
 use crate::playlist::output::{self, Kind, Playlist, auth};
@@ -133,28 +132,17 @@ pub(super) async fn m3u_playlist(Params(uuid): Params<String>, request: Request)
 /// A network playlist's M3U (`generateNetworkPlaylist()`): its enabled networks. Neither the
 /// M3U switch nor any login applies.
 async fn network_playlist(playlist: Playlist, environment: Environment) -> laravel::Result<Response> {
-    let mut sql = Sql::default();
-    sql.push("select \"id\", \"name\", \"channel_number\", \"logo\", \"group_name\", \"uuid\"::text as \"uuid\", \"broadcast_enabled\", \"broadcast_started_at\" is not null and \"broadcast_pid\" is not null as \"broadcasting\", \"broadcast_requested\" from \"networks\" where \"networks\".\"network_playlist_id\" = ")
-        .int(playlist.id)
-        .push(" and \"networks\".\"network_playlist_id\" is not null and \"enabled\" = ")
-        .bool(true)
-        .push(" order by \"channel_number\" asc, \"name\" asc");
-    let networks: Vec<NetworkRow> = channels::rows(sql, |row| {
-        Ok(NetworkRow {
-            id: row.try_get("id")?,
-            name: row.try_get("name")?,
-            channel_number: row.try_get("channel_number")?,
-            logo: row.try_get("logo")?,
-            group_name: row.try_get("group_name")?,
-            uuid: row.try_get("uuid")?,
-            broadcast_enabled: row.try_get::<Option<bool>, _>("broadcast_enabled")?.unwrap_or(false),
-            broadcasting: row.try_get::<Option<bool>, _>("broadcasting")?.unwrap_or(false),
-            broadcast_requested: row.try_get::<Option<bool>, _>("broadcast_requested")?.unwrap_or(false),
-        })
-    })
-    .await?
-    .try_collect()
-    .await?;
+    // Every column, as the relation selects them (name ties keep the order rows come back in)
+    let networks: Vec<NetworkRow> = db::table("networks")
+        .filter(
+            col("networks.network_playlist_id").eq(playlist.id)
+                & col("networks.network_playlist_id").is_not_null()
+                & col("enabled").eq(true),
+        )
+        .order_by(col("channel_number").asc())
+        .order_by(col("name").asc())
+        .get()
+        .await?;
 
     if networks.is_empty() {
         let mut response = Response::new("#EXTM3U\n# No networks assigned to this playlist\n");
@@ -167,9 +155,13 @@ async fn network_playlist(playlist: Playlist, environment: Environment) -> larav
     let root = environment.root_url.clone();
     let mut body = format!("#EXTM3U x-tvg-url=\"{root}/{}/epg.xml\"\n", playlist.uuid);
     for network in networks {
-        let uuid = network.uuid.unwrap_or_default();
-        // Network::getStreamUrlAttribute(): HLS while broadcasting (or asked to), else TS
-        let stream_url = if network.broadcast_enabled && (network.broadcasting || network.broadcast_requested) {
+        let uuid = network.uuid.map(|uuid| uuid.to_string()).unwrap_or_default();
+        // Network::getStreamUrlAttribute(): HLS while broadcasting (started, with a process)
+        // or asked to, else TS
+        let broadcasting = network.broadcast_started_at.is_some() && network.broadcast_pid.is_some();
+        let stream_url = if network.broadcast_enabled.unwrap_or(false)
+            && (broadcasting || network.broadcast_requested.unwrap_or(false))
+        {
             format!("{root}/network/{uuid}/live.m3u8")
         } else {
             format!("{root}/network/{uuid}/stream.ts")
@@ -201,16 +193,18 @@ async fn network_playlist(playlist: Playlist, environment: Environment) -> larav
     Ok(response)
 }
 
+#[derive(db::FromRow)]
 struct NetworkRow {
     id: i64,
     name: String,
     channel_number: Option<i32>,
     logo: Option<String>,
     group_name: Option<String>,
-    uuid: Option<String>,
-    broadcast_enabled: bool,
-    broadcasting: bool,
-    broadcast_requested: bool,
+    uuid: Option<laravel::str::Uuid>,
+    broadcast_enabled: Option<bool>,
+    broadcast_started_at: Option<laravel::time::Timestamp>,
+    broadcast_pid: Option<i64>,
+    broadcast_requested: Option<bool>,
 }
 
 /// The playlist for an HDHomeRun request, once its output is on.
