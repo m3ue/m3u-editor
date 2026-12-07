@@ -877,7 +877,7 @@ http_disk() {
 
 [ $# -gt 0 ] || set -- all
 [ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm tmdb dynamic-groups media-match epg-import epg-cache import-options media-library cached-content http
-[ -x "$WORKER" ] || { echo "worker not built: $WORKER (cargo build --release, or set WORKER)"; exit 1; }
+[ -x "$WORKER" ] || { echo "worker not built: $WORKER (cargo build --release, or cargo build --profile fastdev and WORKER=$EDITOR/rust-worker/target/fastdev/m3ue-worker)"; exit 1; }
 
 FAILED=0
 start_provider

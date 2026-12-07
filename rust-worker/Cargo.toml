@@ -38,6 +38,14 @@ lto = "thin"
 codegen-units = 1
 strip = true
 
+# Release-like speed without the slow link step, for the local test and
+# parity loop: `cargo build --profile fastdev`. Shipped builds keep release.
+[profile.fastdev]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
+
 [profile.dev]
 debug = "line-tables-only"
 

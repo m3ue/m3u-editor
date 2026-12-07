@@ -17,7 +17,7 @@ channel checks by index. See its README.
 
 - A checkout of `m3u-api-tester` with its virtualenv (`python -m venv .venv && .venv/bin/pip
   install -r requirements.txt`), next to this repository or at `API_TESTER`.
-- The worker built in release mode: `cargo build --release` in `rust-worker/`.
+- The worker built in release mode: `cargo build --release` in `rust-worker/`. For a quicker edit-and-rerun loop, build with `cargo build --profile fastdev` (the release profile without LTO, so incremental rebuilds take seconds) and run with `WORKER=rust-worker/target/fastdev/m3ue-worker`.
 - PostgreSQL client tools (`createdb`, `dropdb`) on the `PATH` or in `PG_BIN`. The connection
   comes from the editor's `.env`; the suites create and drop `m3ue_parity_*` databases there.
 - `php` on the `PATH` (or `PHP`), and `python3` and `curl`.
