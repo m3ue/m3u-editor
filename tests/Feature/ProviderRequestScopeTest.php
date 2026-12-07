@@ -215,7 +215,7 @@ it('scopes a scrubber to the actual custom stream URL', function (bool $sameProv
         'url_custom' => 'https://custom.test/live/custom/pass/2.ts',
     ]));
     $scrubber = ChannelScrubber::withoutEvents(fn () => ChannelScrubber::create([
-        'name' => 'Scope test', 'uuid' => 'scope-test', 'status' => Status::Processing,
+        'name' => 'Scope test', 'uuid' => fake()->uuid(), 'status' => Status::Processing,
         'user_id' => $user->id, 'playlist_id' => $playlist->id, 'progress' => 0,
     ]));
     $log = ChannelScrubberLog::create([
