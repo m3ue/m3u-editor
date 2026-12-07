@@ -190,7 +190,7 @@ abstract class PanelAction
      * @param  array<string, mixed>  $input
      * @return list<int|string>
      */
-    private function ids(array $input): array
+    protected function ids(array $input): array
     {
         return Validator::make($input, [
             'ids' => ['required', 'array', 'min:1'],

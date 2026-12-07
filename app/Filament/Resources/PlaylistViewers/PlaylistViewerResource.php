@@ -11,6 +11,7 @@ use App\Models\MergedPlaylist;
 use App\Models\Playlist;
 use App\Models\PlaylistAlias;
 use App\Models\PlaylistViewer;
+use App\Panel\PlaylistViewers\ClearViewerWatchProgress;
 use EslamRedaDiv\FilamentCopilot\Contracts\CopilotResource;
 use Filament\Actions\Action;
 use Filament\Actions\BulkAction;
@@ -143,9 +144,7 @@ class PlaylistViewerResource extends Resource implements CopilotResource
                     ->label(__('Clear Watch Progress'))
                     ->icon('heroicon-o-eye-slash')
                     ->color('warning')
-                    ->action(function (PlaylistViewer $record) {
-                        $record->watchProgress()->delete();
-                    })
+                    ->action(fn (PlaylistViewer $record) => ClearViewerWatchProgress::run(['ids' => [$record->getKey()]]))
                     ->disabled(fn (PlaylistViewer $record) => $record->watchProgress()->count() === 0)
                     ->requiresConfirmation(true)
                     ->button()->hiddenLabel()->size('sm'),
@@ -161,9 +160,7 @@ class PlaylistViewerResource extends Resource implements CopilotResource
                         ->label(__('Clear Watch Progress'))
                         ->icon('heroicon-o-eye-slash')
                         ->color('warning')
-                        ->action(function ($records) {
-                            $records->each(fn (PlaylistViewer $viewer) => $viewer->watchProgress()->delete());
-                        })
+                        ->action(fn ($records) => ClearViewerWatchProgress::run(['ids' => $records->modelKeys()]))
                         ->requiresConfirmation(true)
                         ->disabled(fn ($records) => $records->every(fn ($record) => $record->watchProgress()->count() === 0)),
                 ]),

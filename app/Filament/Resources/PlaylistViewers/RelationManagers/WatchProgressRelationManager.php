@@ -4,6 +4,7 @@ namespace App\Filament\Resources\PlaylistViewers\RelationManagers;
 
 use App\Forms\Components\TmdbSearchResults;
 use App\Models\ViewerWatchProgress;
+use App\Panel\PlaylistViewers\MarkWatchProgress;
 use App\Services\LogoService;
 use App\Services\ManualWatchProgressService;
 use App\Services\TmdbService;
@@ -38,7 +39,6 @@ use Filament\Tables\Filters\TernaryFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Url;
 
@@ -229,19 +229,13 @@ class WatchProgressRelationManager extends RelationManager
                     BulkAction::make('markWatched')
                         ->label(__('Mark as watched'))
                         ->icon('heroicon-s-check-circle')
-                        ->action(fn (Collection $records) => ViewerWatchProgress::whereKey($records->modelKeys())->update([
-                            'completed' => true,
-                            'position_seconds' => DB::raw('COALESCE(duration_seconds, position_seconds)'),
-                        ]))
+                        ->action(fn (Collection $records) => MarkWatchProgress::run(['ids' => $records->modelKeys(), 'watched' => true]))
                         ->deselectRecordsAfterCompletion()
                         ->hidden(fn (): bool => $this->activeTab() === 'live'),
                     BulkAction::make('markUnwatched')
                         ->label(__('Mark as unwatched'))
                         ->icon('heroicon-s-arrow-uturn-left')
-                        ->action(fn (Collection $records) => ViewerWatchProgress::whereKey($records->modelKeys())->update([
-                            'completed' => false,
-                            'position_seconds' => 0,
-                        ]))
+                        ->action(fn (Collection $records) => MarkWatchProgress::run(['ids' => $records->modelKeys(), 'watched' => false]))
                         ->deselectRecordsAfterCompletion()
                         ->hidden(fn (): bool => $this->activeTab() === 'live'),
                     DeleteBulkAction::make(),

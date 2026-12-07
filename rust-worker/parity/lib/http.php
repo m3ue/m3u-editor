@@ -1536,4 +1536,17 @@ foreach ([
         'platform' => $platform, 'created_at' => $now, 'updated_at' => $now]);
 }
 
+// Panel API Playlist Viewers actions: two viewers on the proxy owner's playlist, the first
+// with progress of known and unknown duration, the second with one entry. The owner's Kids
+// viewer is the foreign one.
+foreach (['01JQ0000000000000000PANELA' => 'Panel Viewer A', '01JQ0000000000000000PANELB' => 'Panel Viewer B'] as $ulid => $name) {
+    $panelViewer = DB::table('playlist_viewers')->insertGetId(['ulid' => $ulid, 'name' => $name, 'is_admin' => false, 'viewerable_type' => 'playlist',
+        'viewerable_id' => $proxied->id, 'created_at' => '2024-01-01 00:00:00', 'updated_at' => '2024-01-01 00:00:00']);
+    foreach ($name === 'Panel Viewer A' ? [[990001, 3600], [990002, null]] : [[990003, 1200]] as [$streamId, $duration]) {
+        DB::table('viewer_watch_progress')->insert(['playlist_viewer_id' => $panelViewer, 'content_type' => 'vod', 'stream_id' => $streamId,
+            'position_seconds' => 300, 'duration_seconds' => $duration, 'completed' => false, 'watch_count' => 1,
+            'last_watched_at' => '2024-01-01 00:00:00', 'created_at' => '2024-01-01 00:00:00', 'updated_at' => '2024-01-01 00:00:00']);
+    }
+}
+
 echo "http fixtures ready\n";

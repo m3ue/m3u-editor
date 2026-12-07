@@ -48,6 +48,7 @@ mod playlists;
 mod series;
 mod tmdb;
 mod tv_devices;
+mod viewers;
 mod vod;
 
 /// The panel's actions: each path under `/internal/panel/` (the PHP action's `PATH`) and its
@@ -119,6 +120,8 @@ actions! {
     "tv-devices/logout" => tv_devices::logout,
     "tv-devices/revoke" => tv_devices::revoke,
     "tv-devices/restore" => tv_devices::restore,
+    "playlist-viewers/clear-progress" => viewers::clear_progress,
+    "watch-progress/mark" => viewers::mark,
     "episodes/update" => episodes::update,
     "episodes/probe" => episodes::probe,
     "groups/update" => groups::update,
