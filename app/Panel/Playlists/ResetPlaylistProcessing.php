@@ -2,6 +2,7 @@
 
 namespace App\Panel\Playlists;
 
+use App\Models\Playlist;
 use App\Models\User;
 use App\Panel\PanelAction;
 use App\Services\SyncPipelineService;
@@ -10,10 +11,8 @@ use App\Services\SyncPipelineService;
  * Clear playlists' processing flags (cancelling the sync still in flight), so new syncs
  * can run. The status and progress stay as they are.
  */
-class ResetPlaylistProcessing implements PanelAction
+class ResetPlaylistProcessing extends PanelAction
 {
-    use LoadsPlaylists;
-
     public const PATH = 'playlists/reset-processing';
 
     public function __construct(private SyncPipelineService $syncPipeline) {}
@@ -24,7 +23,7 @@ class ResetPlaylistProcessing implements PanelAction
      */
     public function handle(User $user, array $input): array
     {
-        $playlists = $this->playlists($user, $input);
+        $playlists = $this->authorized($user, $input, Playlist::class);
         foreach ($playlists as $playlist) {
             // Stop the sync still in flight, so a new one doesn't run beside it
             $this->syncPipeline->cancelActiveRuns($playlist);

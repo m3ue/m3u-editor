@@ -3,10 +3,10 @@
 namespace App\Filament\Resources\Playlists\Pages;
 
 use App\Filament\Resources\Playlists\PlaylistResource;
-use App\Jobs\CopyAttributesToPlaylist;
 use App\Models\Channel;
 use App\Models\Playlist;
 use App\Models\ProviderMigrationPlanRow;
+use App\Panel\Playlists\MigratePlaylistProvider;
 use App\Services\ChannelMatchResolver;
 use App\Services\ProviderMigrationPlanner;
 use Filament\Actions\Action;
@@ -27,7 +27,6 @@ use Filament\Tables\Enums\RecordActionsPosition;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Filters\TernaryFilter;
 use Filament\Tables\Table;
-use Illuminate\Contracts\Bus\Dispatcher;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -528,9 +527,19 @@ class MigrateProvider extends Page implements HasTable
     public function apply(): void
     {
         $target = $this->resolveTarget();
-        $resolvedMap = $this->buildResolvedMap();
+        $migrating = $this->sessionKey === null ? 0 : MigratePlaylistProvider::run([
+            'ids' => [$this->getRecord()->getKey()],
+            'target_playlist_id' => $target->id,
+            'session_key' => $this->sessionKey,
+            'plan_fingerprint' => $this->planFingerprint,
+            'fields' => array_values($this->data['fields'] ?? []),
+            'overwrite' => (bool) ($this->data['overwrite'] ?? true),
+            'preserve_epg' => (bool) ($this->data['preserve_epg'] ?? false),
+            'disable_target_only' => (bool) ($this->data['disable_target_only'] ?? false),
+            'migrate_custom_playlists' => (bool) ($this->data['migrate_custom_playlists'] ?? true),
+        ])['migrating'];
 
-        if (empty($resolvedMap)) {
+        if ($migrating === 0) {
             Notification::make()
                 ->warning()
                 ->title(__('Nothing to migrate'))
@@ -540,24 +549,6 @@ class MigrateProvider extends Page implements HasTable
             return;
         }
 
-        app(Dispatcher::class)->dispatch(new CopyAttributesToPlaylist(
-            source: $this->record,
-            targetId: $target->id,
-            channelAttributes: $this->data['fields'] ?? [],
-            channelMatchAttributes: [],
-            overwrite: (bool) ($this->data['overwrite'] ?? true),
-            migrationMode: true,
-            preserveEpg: (bool) ($this->data['preserve_epg'] ?? false),
-            disableTargetOnly: (bool) ($this->data['disable_target_only'] ?? false),
-            migrateCustomPlaylists: (bool) ($this->data['migrate_custom_playlists'] ?? true),
-            resolvedMap: $resolvedMap,
-            planFingerprint: $this->planFingerprint,
-        ));
-
-        if ($this->sessionKey) {
-            ProviderMigrationPlanRow::query()->where('session_key', $this->sessionKey)->delete();
-        }
-
         Notification::make()
             ->success()
             ->title(__('Provider migration started'))
@@ -565,36 +556,6 @@ class MigrateProvider extends Page implements HasTable
             ->send();
 
         $this->redirect(PlaylistResource::getUrl('view', ['record' => $this->record]));
-    }
-
-    /**
-     * @return array<int, array{source_id: int, target_id: int, epg_channel_id: int|null, epg_confirmed: bool}>
-     */
-    private function buildResolvedMap(): array
-    {
-        if (! $this->sessionKey) {
-            return [];
-        }
-
-        $preserveEpg = (bool) ($this->data['preserve_epg'] ?? false);
-        $map = [];
-
-        ProviderMigrationPlanRow::query()
-            ->where('session_key', $this->sessionKey)
-            ->where('include', true)
-            ->whereNotNull('matched_target_channel_id')
-            ->select(['source_channel_id', 'matched_target_channel_id', 'epg_channel_id', 'epg_confirmed'])
-            ->cursor()
-            ->each(function (ProviderMigrationPlanRow $row) use (&$map, $preserveEpg): void {
-                $map[] = [
-                    'source_id' => (int) $row->source_channel_id,
-                    'target_id' => (int) $row->matched_target_channel_id,
-                    'epg_channel_id' => $preserveEpg && $row->epg_channel_id ? (int) $row->epg_channel_id : null,
-                    'epg_confirmed' => (bool) $row->epg_confirmed,
-                ];
-            });
-
-        return $map;
     }
 
     private function applyMatchChoice(ProviderMigrationPlanRow $record, mixed $targetId): void

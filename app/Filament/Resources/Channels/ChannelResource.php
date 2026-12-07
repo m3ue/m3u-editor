@@ -24,6 +24,7 @@ use App\Models\CustomPlaylist;
 use App\Models\Group;
 use App\Models\Playlist;
 use App\Models\StreamProfile;
+use App\Panel\Channels\UpdateChannels;
 use App\Services\DateFormatService;
 use App\Services\EpgCacheService;
 use App\Services\LogoCacheService;
@@ -690,16 +691,12 @@ class ChannelResource extends Resource implements CopilotResource
                                 'channel' => 'Channel',
                                 'epg' => 'EPG',
                             ])
+                            ->required()
                             ->searchable(),
 
                     ])
                     ->fetchSelectedRecords(false)
-                    ->action(function (Builder $recordsQuery, array $data): void {
-                        Channel::whereKey(PlaylistService::selectedRecordIds($recordsQuery))
-                            ->update([
-                                'logo_type' => $data['logo_type'],
-                            ]);
-                    })->after(function () {
+                    ->action(fn (Builder $recordsQuery, array $data) => self::updateSelected($recordsQuery, ['logo_type' => $data['logo_type']]))->after(function () {
                         Notification::make()
                             ->success()
                             ->title(__('Preferred icon updated'))
@@ -726,12 +723,7 @@ class ChannelResource extends Resource implements CopilotResource
                             ]),
                     ])
                     ->fetchSelectedRecords(false)
-                    ->action(function (Builder $recordsQuery, array $data): void {
-                        Channel::whereKey(PlaylistService::selectedRecordIds($recordsQuery))
-                            ->update([
-                                'logo' => empty($data['logo']) ? null : $data['logo'],
-                            ]);
-                    })->after(function () {
+                    ->action(fn (Builder $recordsQuery, array $data) => self::updateSelected($recordsQuery, ['logo' => $data['logo'] ?? null]))->after(function () {
                         Notification::make()
                             ->success()
                             ->title(__('Logo override updated'))
@@ -860,11 +852,7 @@ class ChannelResource extends Resource implements CopilotResource
                 BulkAction::make('enable-epg-mapping')
                     ->label(__('Enable EPG mapping'))
                     ->fetchSelectedRecords(false)
-                    ->action(function (Builder $recordsQuery): void {
-                        PlaylistService::lazySelectedRecords($recordsQuery)->each(fn (Channel $channel) => $channel->update([
-                            'epg_map_enabled' => true,
-                        ]));
-                    })->after(function () {
+                    ->action(fn (Builder $recordsQuery) => self::updateSelected($recordsQuery, ['epg_map_enabled' => true]))->after(function () {
                         Notification::make()
                             ->success()
                             ->title(__('EPG map re-enabled for selected channels'))
@@ -882,11 +870,7 @@ class ChannelResource extends Resource implements CopilotResource
                     ->label(__('Disable EPG mapping'))
                     ->color('warning')
                     ->fetchSelectedRecords(false)
-                    ->action(function (Builder $recordsQuery): void {
-                        PlaylistService::lazySelectedRecords($recordsQuery)->each(fn (Channel $channel) => $channel->update([
-                            'epg_map_enabled' => false,
-                        ]));
-                    })->after(function () {
+                    ->action(fn (Builder $recordsQuery) => self::updateSelected($recordsQuery, ['epg_map_enabled' => false]))->after(function () {
                         Notification::make()
                             ->success()
                             ->title(__('EPG map disabled for selected channels'))
@@ -911,13 +895,7 @@ class ChannelResource extends Resource implements CopilotResource
                             ->helperText(__('Assign an AED profile to generate smart dummy EPG from channel titles.')),
                     ])
                     ->fetchSelectedRecords(false)
-                    ->action(function (Builder $recordsQuery, array $data): void {
-                        foreach (array_chunk(PlaylistService::selectedRecordIds($recordsQuery), 100) as $ids) {
-                            Channel::whereIn('id', $ids)->update(['aed_profile_id' => $data['aed_profile_id']]);
-                            // A query update skips the Channel::updated cache clear.
-                            EpgCacheService::clearForChannelIds($ids);
-                        }
-                    })->after(function () {
+                    ->action(fn (Builder $recordsQuery, array $data) => self::updateSelected($recordsQuery, ['aed_profile_id' => $data['aed_profile_id']]))->after(function () {
                         Notification::make()
                             ->success()
                             ->title(__('AED Profile assigned'))
@@ -934,13 +912,7 @@ class ChannelResource extends Resource implements CopilotResource
                     ->label(__('Remove AED Profile'))
                     ->color('warning')
                     ->fetchSelectedRecords(false)
-                    ->action(function (Builder $recordsQuery): void {
-                        foreach (array_chunk(PlaylistService::selectedRecordIds($recordsQuery), 100) as $ids) {
-                            Channel::whereIn('id', $ids)->update(['aed_profile_id' => null]);
-                            // A query update skips the Channel::updated cache clear.
-                            EpgCacheService::clearForChannelIds($ids);
-                        }
-                    })->after(function () {
+                    ->action(fn (Builder $recordsQuery) => self::updateSelected($recordsQuery, ['aed_profile_id' => null]))->after(function () {
                         Notification::make()
                             ->success()
                             ->title(__('AED Profile removed'))
@@ -965,10 +937,7 @@ class ChannelResource extends Resource implements CopilotResource
                             ->required(),
                     ])
                     ->fetchSelectedRecords(false)
-                    ->action(function (Builder $recordsQuery, array $data): void {
-                        $value = (int) $data['shift'];
-                        PlaylistService::updateSelectedRecords($recordsQuery, ['shift' => $value]);
-                    })->after(function (array $data) {
+                    ->action(fn (Builder $recordsQuery, array $data) => self::updateSelected($recordsQuery, ['shift' => (int) $data['shift']]))->after(function (array $data) {
                         Notification::make()
                             ->success()
                             ->title(__('Timeshift updated'))
@@ -993,10 +962,7 @@ class ChannelResource extends Resource implements CopilotResource
                             ->required(),
                     ])
                     ->fetchSelectedRecords(false)
-                    ->action(function (Builder $recordsQuery, array $data): void {
-                        $value = (string) $data['tvg_shift'];
-                        PlaylistService::updateSelectedRecords($recordsQuery, ['tvg_shift' => $value]);
-                    })->after(function (array $data) {
+                    ->action(fn (Builder $recordsQuery, array $data) => self::updateSelected($recordsQuery, ['tvg_shift' => (string) $data['tvg_shift']]))->after(function (array $data) {
                         Notification::make()
                             ->success()
                             ->title(__('EPG Shift updated'))
@@ -1019,8 +985,7 @@ class ChannelResource extends Resource implements CopilotResource
                     ])
                     ->fetchSelectedRecords(false)
                     ->action(function (Builder $recordsQuery, array $data): void {
-                        $value = trim((string) ($data['stream_id_custom'] ?? '')) ?: null;
-                        $updated = PlaylistService::updateSelectedRecords($recordsQuery, ['stream_id_custom' => $value]);
+                        $updated = self::updateSelected($recordsQuery, ['stream_id_custom' => $data['stream_id_custom'] ?? null]);
 
                         Notification::make()
                             ->success()
@@ -1193,12 +1158,10 @@ class ChannelResource extends Resource implements CopilotResource
                     ])
                     ->fetchSelectedRecords(false)
                     ->action(function (Builder $recordsQuery, array $data): void {
-                        $profileId = ! empty($data['stream_profile_id']) ? (int) $data['stream_profile_id'] : null;
-                        $overwrite = (bool) ($data['overwrite_existing'] ?? false);
-                        $updated = PlaylistService::updateSelectedRecords(
+                        $updated = self::updateSelected(
                             $recordsQuery,
-                            ['stream_profile_id' => $profileId],
-                            $overwrite ? null : fn (Builder $query) => $query->whereNull('stream_profile_id'),
+                            ['stream_profile_id' => $data['stream_profile_id'] ?? null],
+                            overwrite: (bool) ($data['overwrite_existing'] ?? false),
                         );
 
                         Notification::make()
@@ -1224,8 +1187,7 @@ class ChannelResource extends Resource implements CopilotResource
                     ])
                     ->fetchSelectedRecords(false)
                     ->action(function (Builder $recordsQuery, array $data): void {
-                        $value = trim((string) ($data['tvg_type'] ?? '')) ?: null;
-                        $updated = PlaylistService::updateSelectedRecords($recordsQuery, ['tvg_type' => $value]);
+                        $updated = self::updateSelected($recordsQuery, ['tvg_type' => $data['tvg_type'] ?? null]);
 
                         Notification::make()
                             ->success()
@@ -1242,9 +1204,7 @@ class ChannelResource extends Resource implements CopilotResource
                 BulkAction::make('enable-merge')
                     ->label(__('Enable Merge'))
                     ->fetchSelectedRecords(false)
-                    ->action(function (Builder $recordsQuery): void {
-                        PlaylistService::updateSelectedRecords($recordsQuery, ['can_merge' => true], fn (Builder $query) => $query->notAioManaged());
-                    })->after(function () {
+                    ->action(fn (Builder $recordsQuery) => self::updateSelected($recordsQuery, ['can_merge' => true]))->after(function () {
                         Notification::make()
                             ->success()
                             ->title(__('Merge re-enabled for selected channels'))
@@ -1262,11 +1222,7 @@ class ChannelResource extends Resource implements CopilotResource
                     ->label(__('Disable Merge'))
                     ->color('warning')
                     ->fetchSelectedRecords(false)
-                    ->action(function (Builder $recordsQuery): void {
-                        PlaylistService::lazySelectedRecords($recordsQuery)->each(fn (Channel $channel) => $channel->update([
-                            'can_merge' => false,
-                        ]));
-                    })->after(function () {
+                    ->action(fn (Builder $recordsQuery) => self::updateSelected($recordsQuery, ['can_merge' => false]))->after(function () {
                         Notification::make()
                             ->success()
                             ->title(__('Merge disabled for selected channels'))
@@ -1383,9 +1339,7 @@ class ChannelResource extends Resource implements CopilotResource
                 BulkAction::make('enable-probing')
                     ->label(__('Enable Probing'))
                     ->fetchSelectedRecords(false)
-                    ->action(function (Builder $recordsQuery): void {
-                        PlaylistService::updateSelectedRecords($recordsQuery, ['probe_enabled' => true], fn (Builder $query) => $query->notAioManaged());
-                    })->after(function () {
+                    ->action(fn (Builder $recordsQuery) => self::updateSelected($recordsQuery, ['probe_enabled' => true]))->after(function () {
                         Notification::make()
                             ->success()
                             ->title(__('Stream probing enabled'))
@@ -1402,9 +1356,7 @@ class ChannelResource extends Resource implements CopilotResource
                     ->label(__('Disable Probing'))
                     ->color('warning')
                     ->fetchSelectedRecords(false)
-                    ->action(function (Builder $recordsQuery): void {
-                        PlaylistService::updateSelectedRecords($recordsQuery, ['probe_enabled' => false]);
-                    })->after(function () {
+                    ->action(fn (Builder $recordsQuery) => self::updateSelected($recordsQuery, ['probe_enabled' => false]))->after(function () {
                         Notification::make()
                             ->success()
                             ->title(__('Stream probing disabled'))
@@ -1444,15 +1396,12 @@ class ChannelResource extends Resource implements CopilotResource
                 BulkAction::make('enable')
                     ->label(__('Enable selected'))
                     ->fetchSelectedRecords(false)
-                    ->action(function (Builder $recordsQuery): void {
-                        PlaylistService::updateSelectedRecords($recordsQuery, ['enabled' => true]);
-                    })->after(function () {
+                    ->action(fn (Builder $recordsQuery) => self::updateSelected($recordsQuery, ['enabled' => true]))->after(function () {
                         Notification::make()
                             ->success()
                             ->title(__('Selected channels enabled'))
                             ->body(__('The selected channels have been enabled.'))
                             ->send();
-                        SyncPlexDvrJob::dispatchIfConfigured(trigger: 'channel_bulk_enable');
                     })
                     ->color('success')
                     ->deselectRecordsAfterCompletion()
@@ -1464,15 +1413,12 @@ class ChannelResource extends Resource implements CopilotResource
                 BulkAction::make('disable')
                     ->label(__('Disable selected'))
                     ->fetchSelectedRecords(false)
-                    ->action(function (Builder $recordsQuery): void {
-                        PlaylistService::updateSelectedRecords($recordsQuery, ['enabled' => false]);
-                    })->after(function () {
+                    ->action(fn (Builder $recordsQuery) => self::updateSelected($recordsQuery, ['enabled' => false]))->after(function () {
                         Notification::make()
                             ->success()
                             ->title(__('Selected channels disabled'))
                             ->body(__('The selected channels have been disabled.'))
                             ->send();
-                        SyncPlexDvrJob::dispatchIfConfigured(trigger: 'channel_bulk_disable');
                     })
                     ->color('danger')
                     ->deselectRecordsAfterCompletion()
@@ -1483,6 +1429,21 @@ class ChannelResource extends Resource implements CopilotResource
                     ->modalSubmitActionLabel(__('Yes, disable now')),
             ]),
         ];
+    }
+
+    /**
+     * Set one column on every channel in a bulk-action selection, through the panel API.
+     *
+     * @param  array<string, mixed>  $values  The column and its value.
+     * @return int The number of channels updated.
+     */
+    public static function updateSelected(Builder $recordsQuery, array $values, bool $overwrite = false): int
+    {
+        return UpdateChannels::run([
+            'ids' => PlaylistService::selectedRecordIds($recordsQuery),
+            'values' => $values,
+            'overwrite' => $overwrite,
+        ])['updated'];
     }
 
     public static function getRelations(): array

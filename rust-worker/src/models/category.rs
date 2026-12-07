@@ -18,3 +18,5 @@ pub struct Category {
     pub created_at: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,
 }
+
+owner_policy!(CategoryPolicy for Category);

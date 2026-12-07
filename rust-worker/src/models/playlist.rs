@@ -21,3 +21,5 @@ pub struct Playlist {
     pub processing: Option<Value>,
     pub updated_at: Option<Timestamp>,
 }
+
+owner_policy!(PlaylistPolicy for Playlist);

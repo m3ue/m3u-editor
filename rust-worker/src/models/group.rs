@@ -28,3 +28,5 @@ pub struct Group {
     pub created_at: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,
 }
+
+owner_policy!(GroupPolicy for Group);

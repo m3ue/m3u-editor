@@ -2,7 +2,7 @@
 
 namespace App\Filament\Actions;
 
-use App\Jobs\FetchTmdbIds;
+use App\Panel\Tmdb\FetchTmdbMetadata;
 use App\Settings\GeneralSettings;
 use Filament\Actions\Action;
 use Filament\Actions\BulkAction;
@@ -44,12 +44,12 @@ final class FetchTmdbIdsForGroupsAction
             ->action(function (Model $record, array $data, Action $action) use ($isVod): void {
                 self::guardApiKey($action);
 
-                app('Illuminate\Contracts\Bus\Dispatcher')->dispatch(new FetchTmdbIds(
-                    vodPlaylistId: $isVod ? $record->id : null,
-                    seriesPlaylistId: $isVod ? null : $record->id,
-                    overwriteExisting: (bool) ($data['overwrite_existing'] ?? false),
-                    user: auth()->user(),
-                ));
+                FetchTmdbMetadata::run([
+                    'type' => $isVod ? 'vod' : 'series',
+                    'scope' => 'playlist',
+                    'ids' => [$record->getKey()],
+                    'overwrite_existing' => (bool) ($data['overwrite_existing'] ?? false),
+                ]);
             });
     }
 
@@ -66,7 +66,7 @@ final class FetchTmdbIdsForGroupsAction
             ->action(function (Collection $records, array $data, BulkAction $action) use ($isVod): void {
                 self::guardApiKey($action);
 
-                self::dispatch($isVod, $records->pluck('id')->all(), (bool) ($data['overwrite_existing'] ?? false));
+                self::dispatch($isVod, $records->modelKeys(), (bool) ($data['overwrite_existing'] ?? false));
             })
             ->deselectRecordsAfterCompletion();
 
@@ -121,14 +121,12 @@ final class FetchTmdbIdsForGroupsAction
      */
     private static function dispatch(bool $isVod, array $ids, bool $overwriteExisting): void
     {
-        $user = auth()->user();
-
-        app('Illuminate\Contracts\Bus\Dispatcher')->dispatch(new FetchTmdbIds(
-            vodGroupIds: $isVod ? $ids : null,
-            seriesCategoryIds: $isVod ? null : $ids,
-            overwriteExisting: $overwriteExisting,
-            user: $user,
-        ));
+        FetchTmdbMetadata::run([
+            'type' => $isVod ? 'vod' : 'series',
+            'scope' => 'groups',
+            'ids' => array_values($ids),
+            'overwrite_existing' => $overwriteExisting,
+        ]);
     }
 
     /**

@@ -1,3 +1,49 @@
+//! The editor's tables, and beside each model its policy (`app/Policies`), as the framework's
+//! `#[policy]` abilities.
+
+/// A policy whose record abilities (`view`, `update`, `delete`, `restore`, `force_delete`) all
+/// allow an admin or the record's owner (its `user_id`), as most of `app/Policies` do.
+macro_rules! owner_policy {
+    ($policy:ident for $model:ty) => {
+        #[doc = concat!("`App\\Policies\\", stringify!($policy), "`.")]
+        pub struct $policy;
+
+        #[laravel::auth::policy]
+        impl $policy {
+            pub fn view(user: &crate::models::OutputUser, record: &$model) -> bool {
+                user.is_admin_or(record.user_id)
+            }
+
+            pub fn update(user: &crate::models::OutputUser, record: &$model) -> bool {
+                user.is_admin_or(record.user_id)
+            }
+
+            pub fn delete(user: &crate::models::OutputUser, record: &$model) -> bool {
+                user.is_admin_or(record.user_id)
+            }
+
+            pub fn restore(user: &crate::models::OutputUser, record: &$model) -> bool {
+                user.is_admin_or(record.user_id)
+            }
+
+            pub fn force_delete(user: &crate::models::OutputUser, record: &$model) -> bool {
+                user.is_admin_or(record.user_id)
+            }
+        }
+
+        impl crate::models::Keyed for $model {
+            fn key(&self) -> i64 {
+                self.id
+            }
+        }
+    };
+}
+
+/// A model with an integer key, so a list of them can be matched back to the ids that named them.
+pub trait Keyed {
+    fn key(&self) -> i64;
+}
+
 mod arr_integration;
 mod cached_content_file;
 mod category;
@@ -19,6 +65,7 @@ mod network;
 mod output;
 mod playlist;
 mod playlist_sync_status;
+mod provider_migration_plan_row;
 mod season;
 mod series;
 mod source_category;
@@ -30,7 +77,7 @@ mod viewer;
 
 pub use arr_integration::ArrIntegration;
 pub use cached_content_file::CachedContentFile;
-pub use category::Category;
+pub use category::{Category, CategoryPolicy};
 pub use channel::Channel;
 pub use channel_failover::ChannelFailover;
 pub use channel_scrubber::{ChannelScrubber, ChannelScrubberLog, ChannelScrubberLogChannel};
@@ -40,7 +87,7 @@ pub use epg::Epg;
 pub use epg_channel::{EpgChannel, EpgChannelCustom, EpgMapCandidate};
 pub use epg_programme::EpgProgramme;
 pub use episode::Episode;
-pub use group::Group;
+pub use group::{Group, GroupPolicy};
 pub use media_failover::{EpisodeFailover, SeriesFailover};
 pub use media_request::{ArrQueueEvent, MediaRequest};
 pub use media_server::{MediaServerChannel, MediaServerSyncProgress};
@@ -50,8 +97,9 @@ pub use output::{
     Bouquet, OutputCustomPlaylist, OutputMergedPlaylist, OutputPlaylist, OutputPlaylistAlias, OutputUser, PlaylistAuth,
     Tag,
 };
-pub use playlist::Playlist;
+pub use playlist::{Playlist, PlaylistPolicy};
 pub use playlist_sync_status::{PlaylistSyncStatus, PlaylistSyncStatusLog};
+pub use provider_migration_plan_row::ProviderMigrationPlanRow;
 pub use season::Season;
 pub use series::Series;
 pub use source_category::SourceCategory;

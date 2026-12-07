@@ -787,3 +787,71 @@ pub fn cache_path(playlist: &Playlist, compressed: bool) -> String {
     let extension = if compressed { "xml.gz" } else { "xml" };
     format!("playlist-epg-files/{table}-{}-epg.{extension}", playlist.id)
 }
+
+/// `EpgCacheService::clearForChannelIds()`: deletes the cached EPG files of every playlist that
+/// outputs these channels: their source playlists, the custom playlists they're in, the merged
+/// playlists of those sources, and the aliases of either, so the next request rebuilds them.
+pub async fn clear_cache_for_channel_ids(channel_ids: &[i64]) -> laravel::Result<()> {
+    if channel_ids.is_empty() {
+        return Ok(());
+    }
+    let sources: Vec<i64> = db::table("channels")
+        .filter(col("id").is_in(channel_ids.iter().copied()) & col("playlist_id").is_not_null())
+        .distinct()
+        .pluck("playlist_id")
+        .await?;
+    let customs: Vec<i64> = db::table("channel_custom_playlist")
+        .filter(col("channel_id").is_in(channel_ids.iter().copied()))
+        .distinct()
+        .pluck("custom_playlist_id")
+        .await?;
+
+    // `withDependentPlaylists()`
+    let merged: Vec<i64> = if sources.is_empty() {
+        Vec::new()
+    } else {
+        db::table("merged_playlist_playlist")
+            .filter(col("playlist_id").is_in(sources.iter().copied()))
+            .distinct()
+            .pluck("merged_playlist_id")
+            .await?
+    };
+    let aliases: Vec<i64> = match (sources.is_empty(), customs.is_empty()) {
+        (true, true) => Vec::new(),
+        (false, true) => alias_ids(col("playlist_id").is_in(sources.iter().copied())).await?,
+        (true, false) => alias_ids(col("custom_playlist_id").is_in(customs.iter().copied())).await?,
+        (false, false) => {
+            alias_ids(
+                col("playlist_id").is_in(sources.iter().copied())
+                    | col("custom_playlist_id").is_in(customs.iter().copied()),
+            )
+            .await?
+        }
+    };
+
+    // `bulkDeleteCacheFiles()`: Storage::delete() skips files that aren't there
+    let disk = laravel::storage::disk("local")?;
+    for (table, ids) in [
+        ("playlists", &sources),
+        ("custom_playlists", &customs),
+        ("merged_playlists", &merged),
+        ("playlist_aliases", &aliases),
+    ] {
+        for id in ids {
+            for extension in ["xml", "xml.gz"] {
+                let _ = disk
+                    .delete(&format!("playlist-epg-files/{table}-{id}-epg.{extension}"))
+                    .await;
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn alias_ids(condition: db::Condition) -> laravel::Result<Vec<i64>> {
+    db::table("playlist_aliases")
+        .filter(condition)
+        .distinct()
+        .pluck("id")
+        .await
+}

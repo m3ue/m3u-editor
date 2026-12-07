@@ -154,6 +154,15 @@ pub struct OutputUser {
     pub created_at: Option<Timestamp>,
 }
 
+impl laravel::auth::Authorizable for OutputUser {}
+
+impl OutputUser {
+    /// `$user->isAdmin() || $user->id === $owner`, most policies' rule.
+    pub fn is_admin_or(&self, owner: impl Into<Option<i64>>) -> bool {
+        self.is_admin.unwrap_or(false) || owner.into() == Some(self.id)
+    }
+}
+
 /// A Playlist Auth (login) and the playlists it's assigned to (`authenticatables`).
 #[model(table = "playlist_auths")]
 pub struct PlaylistAuth {

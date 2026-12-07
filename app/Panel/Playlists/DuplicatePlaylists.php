@@ -3,6 +3,7 @@
 namespace App\Panel\Playlists;
 
 use App\Jobs\DuplicatePlaylist;
+use App\Models\Playlist;
 use App\Models\User;
 use App\Panel\PanelAction;
 use Illuminate\Support\Facades\Bus;
@@ -12,10 +13,8 @@ use Illuminate\Support\Facades\Validator;
  * Copy a playlist under a new name, in the background (the Rust worker makes the copy and
  * App\Jobs\RustWorker\PlaylistDuplicated notifies).
  */
-class DuplicatePlaylists implements PanelAction
+class DuplicatePlaylists extends PanelAction
 {
-    use LoadsPlaylists;
-
     public const PATH = 'playlists/duplicate';
 
     /**
@@ -28,7 +27,7 @@ class DuplicatePlaylists implements PanelAction
             'name' => ['required', 'string'],
         ])->validate()['name'];
 
-        $playlist = $this->playlists($user, $input)->firstOrFail();
+        $playlist = $this->authorized($user, $input, Playlist::class)->firstOrFail();
         Bus::dispatch(new DuplicatePlaylist($playlist, $name));
 
         return ['duplicating' => $playlist->id];

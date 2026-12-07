@@ -12,7 +12,8 @@ provider, `PARITY_PROVIDER_PORT`, instead: its stand-in m3u-proxy's call log). A
 relative signed URLs are (with `PARITY_APP_KEY`); `@jwt <claims>` mints an HS256 token of
 those claims with the app key (as the Dispatcharr API's are), put wherever the path, headers
 or body say `{JWT}`. `{id:<table>:<uuid>}` anywhere in the path or fields is that row's id on
-the server's database. `@panel <user>` signs the request as the editor's panel API client does
+the server's database, and `{sql:<query>}` the first column of the query's first row there (for
+rows without a uuid; the query can't hold `{` or `}`). `@panel <user>` signs the request as the editor's panel API client does
 (the editor's RustPanel), as that user id (or `email:<address>`'s). Lines starting with # are
 comments.
 Gzipped bodies are written unzipped (the two apps' compressors differ byte for byte).
@@ -74,10 +75,16 @@ def jwt(claims: str) -> str:
 
 
 def row_ids(text: str) -> str:
-    """`{id:<table>:<uuid>}` placeholders as those rows' ids."""
-    return re.sub(
+    """`{id:<table>:<uuid>}` placeholders as those rows' ids, and `{sql:<query>}` as the query's
+    first value."""
+    text = re.sub(
         r"\{id:([a-z_]+):([0-9a-f-]+)\}",
         lambda match: psql(f"select id from {match[1]} where uuid = '{match[2]}'").stdout.decode().strip() or "0",
+        text,
+    )
+    return re.sub(
+        r"\{sql:([^{}]+)\}",
+        lambda match: psql(match[1]).stdout.decode().strip().split("\n")[0].split("|")[0] or "0",
         text,
     )
 
@@ -104,7 +111,7 @@ def main() -> int:
         if not line.strip() or line.startswith("#"):
             continue
         name, path, *fields = line.split("\t")
-        if "{id:" in line:
+        if "{id:" in line or "{sql:" in line:
             path, fields = row_ids(path), [row_ids(field) for field in fields]
         token = next((jwt(field[len("@jwt "):]) for field in fields if field.startswith("@jwt ")), None)
         if token:

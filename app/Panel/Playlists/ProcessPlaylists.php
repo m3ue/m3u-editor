@@ -7,6 +7,7 @@ use App\Enums\Status;
 use App\Jobs\ProcessM3uImport;
 use App\Jobs\SyncMediaServer;
 use App\Models\MediaServerIntegration;
+use App\Models\Playlist;
 use App\Models\User;
 use App\Panel\PanelAction;
 use App\Services\SyncPipelineService;
@@ -16,10 +17,8 @@ use Illuminate\Support\Facades\Bus;
  * Sync and process playlists: a media server playlist with an integration syncs its
  * library, any other starts a forced import in a new sync run.
  */
-class ProcessPlaylists implements PanelAction
+class ProcessPlaylists extends PanelAction
 {
-    use LoadsPlaylists;
-
     public const PATH = 'playlists/process';
 
     /** The source types a media server integration syncs. */
@@ -40,7 +39,7 @@ class ProcessPlaylists implements PanelAction
     {
         $processing = [];
         $mediaServer = [];
-        foreach ($this->playlists($user, $input) as $playlist) {
+        foreach ($this->authorized($user, $input, Playlist::class) as $playlist) {
             if (in_array($playlist->source_type, self::MEDIA_SERVER_SOURCES, true)) {
                 $integration = MediaServerIntegration::where('playlist_id', $playlist->id)->first();
                 if ($integration) {

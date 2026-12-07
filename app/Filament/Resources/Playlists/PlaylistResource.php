@@ -26,7 +26,6 @@ use App\Filament\Support\DefaultAuthFields;
 use App\Filament\Support\DvrRequestsAiostreamsTabs;
 use App\Filament\Tables\SourceCategoriesTable;
 use App\Filament\Tables\SourceGroupsTable;
-use App\Jobs\CopyAttributesToPlaylist;
 use App\Livewire\EpgViewer;
 use App\Livewire\MediaFlowProxyUrl;
 use App\Livewire\PlaylistEpgUrl;
@@ -46,10 +45,12 @@ use App\Models\PlaylistProfile;
 use App\Models\SourceCategory;
 use App\Models\SourceGroup;
 use App\Models\StreamProfile;
+use App\Panel\Playlists\CopyPlaylistChanges;
 use App\Panel\Playlists\DuplicatePlaylists;
 use App\Panel\Playlists\ProcessPlaylists;
 use App\Panel\Playlists\ProcessPlaylistSeries;
 use App\Panel\Playlists\ProcessPlaylistVod;
+use App\Panel\Playlists\PurgePlaylistSeries;
 use App\Panel\Playlists\ResetPlaylistProcessing;
 use App\Panel\Playlists\ResetPlaylists;
 use App\Rules\CheckIfUrlOrLocalPath;
@@ -62,7 +63,6 @@ use App\Services\DateFormatService;
 use App\Services\EpgCacheService;
 use App\Services\M3uProxyService;
 use App\Services\ProfileService;
-use App\Services\RustPanel;
 use App\Services\TmdbService;
 use App\Services\XtreamService;
 use App\Settings\GeneralSettings;
@@ -439,7 +439,7 @@ class PlaylistResource extends Resource implements CopilotResource
                     BulkAction::make('process')
                         ->label(__('Process selected'))
                         ->action(function (Collection $records): void {
-                            app(RustPanel::class)->run(ProcessPlaylists::class, ['ids' => $records->modelKeys()]);
+                            ProcessPlaylists::run(['ids' => $records->modelKeys()]);
                         })->after(function () {
                             Notification::make()
                                 ->success()
@@ -459,7 +459,7 @@ class PlaylistResource extends Resource implements CopilotResource
                         ->icon('heroicon-o-arrow-uturn-left')
                         ->color('warning')
                         ->action(function (Collection $records) {
-                            app(RustPanel::class)->run(ResetPlaylists::class, ['ids' => $records->modelKeys()]);
+                            ResetPlaylists::run(['ids' => $records->modelKeys()]);
                         })->after(function () {
                             Notification::make()
                                 ->success()
@@ -508,7 +508,7 @@ class PlaylistResource extends Resource implements CopilotResource
                     ->label(__('Sync and Process'))
                     ->icon('heroicon-o-arrow-path')
                     ->action(function ($record) {
-                        app(RustPanel::class)->run(ProcessPlaylists::class, ['ids' => [$record->id]]);
+                        ProcessPlaylists::run(['ids' => [$record->id]]);
                     })->after(function ($record) {
                         $isMediaServer = in_array($record->source_type, [PlaylistSourceType::Emby, PlaylistSourceType::Jellyfin, PlaylistSourceType::AIOStreams]);
                         $message = $isMediaServer
@@ -544,7 +544,7 @@ class PlaylistResource extends Resource implements CopilotResource
                             ->default(false),
                     ])
                     ->action(function ($record, array $data) {
-                        app(RustPanel::class)->run(ProcessPlaylistSeries::class, [
+                        ProcessPlaylistSeries::run([
                             'ids' => [$record->id],
                             'overwrite_existing' => (bool) ($data['overwrite_existing'] ?? false),
                         ]);
@@ -573,7 +573,7 @@ class PlaylistResource extends Resource implements CopilotResource
                             ->default(false),
                     ])
                     ->action(function ($record, array $data) {
-                        app(RustPanel::class)->run(ProcessPlaylistVod::class, [
+                        ProcessPlaylistVod::run([
                             'ids' => [$record->id],
                             'overwrite_existing' => (bool) ($data['overwrite_existing'] ?? false),
                         ]);
@@ -606,7 +606,7 @@ class PlaylistResource extends Resource implements CopilotResource
                     ->modalDescription(__('This will clear any stuck processing locks and allow new syncs to run. Use this if syncs appear stuck.'))
                     ->modalSubmitActionLabel(__('Reset'))
                     ->action(function ($record) {
-                        app(RustPanel::class)->run(ResetPlaylistProcessing::class, ['ids' => [$record->id]]);
+                        ResetPlaylistProcessing::run(['ids' => [$record->id]]);
 
                         Notification::make()
                             ->success()
@@ -635,7 +635,7 @@ class PlaylistResource extends Resource implements CopilotResource
                             ->helperText(__('This will be the name of the duplicated playlist.')),
                     ])
                     ->action(function ($record, $data) {
-                        app(RustPanel::class)->run(DuplicatePlaylists::class, ['ids' => [$record->id], 'name' => $data['name']]);
+                        DuplicatePlaylists::run(['ids' => [$record->id], 'name' => $data['name']]);
                     })->after(function () {
                         Notification::make()
                             ->success()
@@ -655,7 +655,7 @@ class PlaylistResource extends Resource implements CopilotResource
                     ->icon('heroicon-o-arrow-uturn-left')
                     ->color('warning')
                     ->action(function ($record) {
-                        app(RustPanel::class)->run(ResetPlaylists::class, ['ids' => [$record->id]]);
+                        ResetPlaylists::run(['ids' => [$record->id]]);
                     })->after(function () {
                         Notification::make()
                             ->success()
@@ -4329,7 +4329,7 @@ class PlaylistResource extends Resource implements CopilotResource
                     ->color('success')
                     ->icon('heroicon-o-arrow-path')
                     ->action(function ($record) {
-                        app(RustPanel::class)->run(ProcessPlaylists::class, ['ids' => [$record->id]]);
+                        ProcessPlaylists::run(['ids' => [$record->id]]);
                     })->after(function ($record) {
                         $isMediaServer = in_array($record->source_type, [
                             PlaylistSourceType::Emby,
@@ -4374,7 +4374,7 @@ class PlaylistResource extends Resource implements CopilotResource
                     ->modalDescription(__('This will clear any stuck processing locks and allow new syncs to run. Use this if syncs appear stuck.'))
                     ->modalSubmitActionLabel(__('Reset'))
                     ->action(function (Playlist $record) {
-                        app(RustPanel::class)->run(ResetPlaylistProcessing::class, ['ids' => [$record->id]]);
+                        ResetPlaylistProcessing::run(['ids' => [$record->id]]);
 
                         Notification::make()
                             ->success()
@@ -4394,7 +4394,7 @@ class PlaylistResource extends Resource implements CopilotResource
                             ->default(false),
                     ])
                     ->action(function ($record, array $data) {
-                        app(RustPanel::class)->run(ProcessPlaylistSeries::class, [
+                        ProcessPlaylistSeries::run([
                             'ids' => [$record->id],
                             'overwrite_existing' => (bool) ($data['overwrite_existing'] ?? false),
                         ]);
@@ -4423,7 +4423,7 @@ class PlaylistResource extends Resource implements CopilotResource
                             ->default(false),
                     ])
                     ->action(function ($record, array $data) {
-                        app(RustPanel::class)->run(ProcessPlaylistVod::class, [
+                        ProcessPlaylistVod::run([
                             'ids' => [$record->id],
                             'overwrite_existing' => (bool) ($data['overwrite_existing'] ?? false),
                         ]);
@@ -4500,7 +4500,7 @@ class PlaylistResource extends Resource implements CopilotResource
                             ->helperText(__('This will be the name of the duplicated playlist.')),
                     ])
                     ->action(function ($record, $data) {
-                        app(RustPanel::class)->run(DuplicatePlaylists::class, ['ids' => [$record->id], 'name' => $data['name']]);
+                        DuplicatePlaylists::run(['ids' => [$record->id], 'name' => $data['name']]);
                     })->after(function () {
                         Notification::make()
                             ->success()
@@ -4591,16 +4591,15 @@ class PlaylistResource extends Resource implements CopilotResource
                             ->default(true),
                     ])
                     ->action(function ($record, $data) {
-                        app('Illuminate\Contracts\Bus\Dispatcher')
-                            ->dispatch(new CopyAttributesToPlaylist(
-                                source: $record,
-                                targetId: $data['target_playlist_id'],
-                                channelAttributes: $data['channel_attributes'] ?? [],
-                                channelMatchAttributes: $data['channel_match_attributes'] ?? ['url'],
-                                createIfMissing: $data['create_missing_channels'] ?? false,
-                                allAttributes: $data['all_attributes'] ?? false,
-                                overwrite: $data['overwrite'] ?? false,
-                            ));
+                        CopyPlaylistChanges::run([
+                            'ids' => [$record->id],
+                            'target_playlist_id' => (int) $data['target_playlist_id'],
+                            'channel_attributes' => array_values($data['channel_attributes'] ?? []),
+                            'channel_match_attributes' => array_values($data['channel_match_attributes'] ?? ['url']),
+                            'create_missing_channels' => (bool) ($data['create_missing_channels'] ?? false),
+                            'all_attributes' => (bool) ($data['all_attributes'] ?? false),
+                            'overwrite' => (bool) ($data['overwrite'] ?? false),
+                        ]);
                     })->after(function () {
                         Notification::make()
                             ->success()
@@ -4648,7 +4647,7 @@ class PlaylistResource extends Resource implements CopilotResource
                     ->icon('heroicon-o-arrow-uturn-left')
                     ->color('warning')
                     ->action(function ($record) {
-                        app(RustPanel::class)->run(ResetPlaylists::class, ['ids' => [$record->id]]);
+                        ResetPlaylists::run(['ids' => [$record->id]]);
                     })->after(function () {
                         Notification::make()
                             ->success()
@@ -4668,7 +4667,7 @@ class PlaylistResource extends Resource implements CopilotResource
                     ->icon('heroicon-s-trash')
                     ->color('danger')
                     ->action(function ($record) {
-                        $record->series()->delete();
+                        PurgePlaylistSeries::run(['ids' => [$record->id]]);
                     })
                     ->requiresConfirmation()
                     ->icon('heroicon-s-trash')

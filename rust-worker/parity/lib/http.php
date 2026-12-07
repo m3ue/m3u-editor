@@ -26,6 +26,7 @@ use App\Models\Playlist;
 use App\Models\Series;
 use App\Services\EpgProgrammeStore;
 use App\Services\PlaylistService;
+use App\Services\ProviderMigrationPlanner;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
@@ -1251,5 +1252,43 @@ DB::table('sync_runs')->insert([
     'phase_statuses' => '{"import": "completed"}', 'context' => '{}', 'current_phase' => 'vod_metadata',
     'started_at' => '2026-11-01 00:00:00', 'created_at' => '2026-11-01 00:00:00', 'updated_at' => '2026-11-01 00:00:00',
 ]);
+
+// Panel API provider migration: two previews of 40 onto 41 (one applied stale, one fresh),
+// each an included pair and an excluded one. `match_pass` holds the editor's plan fingerprint
+// for the requests to send ({sql:...})
+$migrateSource = Playlist::query()->where('uuid', '00000000-0000-4000-9000-000000000040')->firstOrFail();
+$migrateTarget = Playlist::query()->where('uuid', '00000000-0000-4000-9000-000000000041')->firstOrFail();
+$fingerprint = app(ProviderMigrationPlanner::class)->fingerprint($migrateSource, $migrateTarget);
+$sourceChannel = DB::table('channels')->where('playlist_id', $migrateSource->id)->min('id');
+$targetChannel = DB::table('channels')->where('playlist_id', $migrateTarget->id)->min('id');
+foreach (['00000000-0000-4000-9000-0000000000a1', '00000000-0000-4000-9000-0000000000a2'] as $session) {
+    foreach ([true, false] as $include) {
+        DB::table('provider_migration_plan_rows')->insert([
+            'session_key' => $session, 'user_id' => $userId, 'source_playlist_id' => $migrateSource->id,
+            'target_playlist_id' => $migrateTarget->id, 'source_channel_id' => $sourceChannel,
+            'matched_target_channel_id' => $targetChannel, 'match_pass' => $fingerprint, 'bucket' => 'matched',
+            'include' => $include, 'epg_channel_id' => 0, 'epg_confirmed' => $include, 'created_at' => $now, 'updated_at' => $now,
+        ]);
+    }
+}
+
+// Panel API purge: two of the imported playlist's series moved onto 41
+foreach (DB::table('series')->where('playlist_id', 1)->orderBy('id')->limit(2)->get() as $series) {
+    $row = (array) $series;
+    unset($row['id']);
+    DB::table('series')->insert([...$row, 'playlist_id' => $migrateTarget->id]);
+}
+
+// Panel API channel updates: four of the user's channels (c1 to c4), c2 AIOStreams-managed
+// and c3 an AIOStreams failover clone (hidden, so "not found")
+$panelChannels = $copy('00000000-0000-4000-9000-000000000045', [], 50);
+foreach (DB::table('channels')->where('playlist_id', $panelChannels->id)->orderBy('id')->limit(4)->pluck('id') as $index => $id) {
+    DB::table('channels')->where('id', $id)->update([
+        'uuid' => '00000000-0000-4000-9000-0000000000c'.($index + 1), 'enabled' => false, 'can_merge' => true,
+        'probe_enabled' => false, 'epg_map_enabled' => true, 'stream_profile_id' => null, 'updated_at' => DB::raw('created_at'),
+    ]);
+}
+DB::table('channels')->where('uuid', '00000000-0000-4000-9000-0000000000c2')->update(['aio_integration_id' => $aioId, 'can_merge' => false]);
+DB::table('channels')->where('uuid', '00000000-0000-4000-9000-0000000000c3')->update(['is_aio_failover_clone' => true]);
 
 echo "http fixtures ready\n";

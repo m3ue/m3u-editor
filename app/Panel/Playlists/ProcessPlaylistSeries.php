@@ -4,6 +4,7 @@ namespace App\Panel\Playlists;
 
 use App\Enums\Status;
 use App\Jobs\ProcessM3uImportSeries;
+use App\Models\Playlist;
 use App\Models\User;
 use App\Panel\PanelAction;
 use Illuminate\Support\Facades\Bus;
@@ -13,10 +14,8 @@ use Illuminate\Support\Facades\Validator;
  * Fetch the provider's series metadata for playlists' enabled series, optionally
  * overwriting what's there (episodes and seasons are always fetched).
  */
-class ProcessPlaylistSeries implements PanelAction
+class ProcessPlaylistSeries extends PanelAction
 {
-    use LoadsPlaylists;
-
     public const PATH = 'playlists/process-series';
 
     /**
@@ -29,7 +28,7 @@ class ProcessPlaylistSeries implements PanelAction
             'overwrite_existing' => ['sometimes', 'boolean'],
         ])->validate()['overwrite_existing'] ?? false);
 
-        $playlists = $this->playlists($user, $input);
+        $playlists = $this->authorized($user, $input, Playlist::class);
         foreach ($playlists as $playlist) {
             $playlist->update([
                 'status' => Status::Processing,
