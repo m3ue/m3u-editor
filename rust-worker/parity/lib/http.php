@@ -1291,4 +1291,59 @@ foreach (DB::table('channels')->where('playlist_id', $panelChannels->id)->orderB
 DB::table('channels')->where('uuid', '00000000-0000-4000-9000-0000000000c2')->update(['aio_integration_id' => $aioId, 'can_merge' => false]);
 DB::table('channels')->where('uuid', '00000000-0000-4000-9000-0000000000c3')->update(['is_aio_failover_clone' => true]);
 
+// Panel API channel actions: six more of the user's channels (d1 to d6, sorts with a tie),
+// a group to move them into and a merged one, two mapped to an EPG channel, and their logos
+// cached (d1 with a size variant, d2 without metadata, d3's VOD poster)
+$panelSorts = [5, 3, 3, 1, 9, 7];
+foreach (DB::table('channels')->where('playlist_id', $panelChannels->id)->orderBy('id')->offset(4)->limit(6)->pluck('id') as $index => $id) {
+    DB::table('channels')->where('id', $id)->update([
+        'uuid' => '00000000-0000-4000-9000-0000000000d'.($index + 1), 'sort' => $panelSorts[$index], 'is_vod' => false,
+        'logo' => null, 'logo_internal' => null, 'info' => null, 'epg_channel_id' => null, 'updated_at' => DB::raw('created_at'),
+    ]);
+}
+$panelGroup = (array) DB::table('groups')->where('playlist_id', $panelChannels->id)->orderBy('id')->first();
+unset($panelGroup['id']);
+foreach (['Panel Target' => false, 'Panel Merged' => true] as $name => $merged) {
+    DB::table('groups')->insert([...$panelGroup, 'name' => $name, 'name_internal' => $name, 'is_merged' => $merged]);
+}
+$panelEpgChannel = DB::table('epg_channels')->where('epg_id', $epgId)->orderBy('id')->value('id');
+DB::table('channels')->whereIn('uuid', ['00000000-0000-4000-9000-0000000000d1', '00000000-0000-4000-9000-0000000000d2'])
+    ->update(['epg_channel_id' => $panelEpgChannel]);
+DB::table('channels')->where('uuid', '00000000-0000-4000-9000-0000000000d1')->update(['logo' => 'https://logos.parity.test/panel-d1.png']);
+DB::table('channels')->where('uuid', '00000000-0000-4000-9000-0000000000d2')->update(['logo_internal' => 'https://logos.parity.test/panel-d2.png']);
+DB::table('channels')->where('uuid', '00000000-0000-4000-9000-0000000000d3')
+    ->update(['info' => json_encode(['movie_image' => 'https://logos.parity.test/panel-d3.jpg', 'cover_big' => 'not a url'])]);
+$plantLogo('https://logos.parity.test/panel-d1.png', 'png', 'png', 'image/png');
+file_put_contents("{$logoDir}/logo_".md5('https://logos.parity.test/panel-d1.png').'@w300.png', 'variant');
+file_put_contents("{$logoDir}/logo_".md5('https://logos.parity.test/panel-d2.png').'.png', 'png');
+$plantLogo('https://logos.parity.test/panel-d3.jpg', 'jpg', 'jpg', 'image/jpeg');
+
+// Panel API series actions: two of the imported playlist's series copied onto 45 (Panel S1
+// and Panel S2) with a category to move them into and a merged one, two episodes copied onto
+// S1 (the second AIOStreams-managed), and S1's poster cached
+$panelCategory = (array) DB::table('categories')->where('playlist_id', 1)->orderBy('id')->first();
+unset($panelCategory['id']);
+foreach (['Panel Series Target' => false, 'Panel Series Merged' => true] as $name => $merged) {
+    DB::table('categories')->insert([...$panelCategory, 'playlist_id' => $panelChannels->id, 'name' => $name, 'name_internal' => $name, 'is_merged' => $merged]);
+}
+$panelSeriesIds = [];
+foreach (DB::table('series')->where('playlist_id', 1)->orderBy('id')->offset(2)->limit(2)->get() as $index => $series) {
+    $row = (array) $series;
+    unset($row['id']);
+    $panelSeriesIds[] = DB::table('series')->insertGetId([
+        ...$row, 'playlist_id' => $panelChannels->id, 'name' => 'Panel S'.($index + 1), 'enabled' => true,
+        'cover' => 'https://logos.parity.test/panel-s'.($index + 1).'.jpg', 'updated_at' => $row['created_at'],
+    ]);
+}
+foreach (DB::table('episodes')->whereNotNull('series_id')->orderBy('id')->limit(2)->get() as $index => $episode) {
+    $row = (array) $episode;
+    unset($row['id']);
+    DB::table('episodes')->insert([
+        ...$row, 'playlist_id' => $panelChannels->id, 'series_id' => $panelSeriesIds[0], 'title' => 'Panel E'.($index + 1),
+        'enabled' => $index === 0, 'probe_enabled' => false, 'aio_item_id' => $index === 1 ? 'aio-panel' : null,
+        'is_aio_failover_clone' => false, 'updated_at' => $row['created_at'],
+    ]);
+}
+$plantLogo('https://logos.parity.test/panel-s1.jpg', 'jpg', 'jpg', 'image/jpeg');
+
 echo "http fixtures ready\n";

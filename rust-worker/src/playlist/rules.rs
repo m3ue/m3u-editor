@@ -421,6 +421,17 @@ enum ChannelScope {
     Group,
 }
 
+/// `SortService::bulkSortPlaylistVodByReleaseDate()`: a playlist's VOD channels numbered by
+/// release date, `DESC` or `ASC`, ties by id.
+pub async fn sort_playlist_vod_by_release_date(playlist_id: i64, direction: &str) -> laravel::Result<()> {
+    let direction = if direction.eq_ignore_ascii_case("DESC") {
+        "DESC"
+    } else {
+        "ASC"
+    };
+    sort_channels_by("release_date", ChannelScope::Playlist, playlist_id, direction).await
+}
+
 /// `SortService`'s VOD release date and rating sorts.
 async fn sort_channels_by(column: &str, scope: ChannelScope, id: i64, direction: &str) -> laravel::Result<()> {
     let statement = if column == "release_date" {

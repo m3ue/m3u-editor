@@ -65,3 +65,5 @@ pub struct Channel {
     pub last_metadata_fetch: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,
 }
+
+owner_policy!(ChannelPolicy for Channel);

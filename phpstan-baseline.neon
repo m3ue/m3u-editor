@@ -1459,33 +1459,15 @@ parameters:
 			path: app/Filament/Resources/ChannelScrubbers/Resources/ChannelScrubberLogs/Pages/ViewChannelScrubberLog.php
 
 		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$icon\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Filament/Resources/Channels/ChannelResource.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$icon_custom\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Filament/Resources/Channels/ChannelResource.php
-
-		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$id\.$#'
 			identifier: property.notFound
-			count: 3
+			count: 1
 			path: app/Filament/Resources/Channels/ChannelResource.php
 
 		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$is_custom\.$#'
 			identifier: property.notFound
 			count: 4
-			path: app/Filament/Resources/Channels/ChannelResource.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$mergedPlaylists\.$#'
-			identifier: property.notFound
-			count: 1
 			path: app/Filament/Resources/Channels/ChannelResource.php
 
 		-
@@ -1514,12 +1496,6 @@ parameters:
 
 		-
 			message: '#^Parameter \#1 \$callback of method Illuminate\\Database\\Eloquent\\Collection\<int,Illuminate\\Database\\Eloquent\\Model\>\:\:mapWithKeys\(\) expects callable\(Illuminate\\Database\\Eloquent\\Model, int\)\: array\<int, string\|null\>, Closure\(App\\Models\\Channel\)\: non\-empty\-array\<int, string\|null\> given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Filament/Resources/Channels/ChannelResource.php
-
-		-
-			message: '#^Parameter \#1 \$callback of method Illuminate\\Support\\LazyCollection\<int,Illuminate\\Database\\Eloquent\\Model\>\:\:each\(\) expects callable\(Illuminate\\Database\\Eloquent\\Model, int\)\: mixed, Closure\(App\\Models\\Channel\)\: bool given\.$#'
 			identifier: argument.type
 			count: 1
 			path: app/Filament/Resources/Channels/ChannelResource.php
@@ -2665,25 +2641,7 @@ parameters:
 			path: app/Filament/Resources/EpgMaps/RelationManagers/CandidatesRelationManager.php
 
 		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$channel_id\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Filament/Resources/EpgMaps/RelationManagers/MappedChannelsRelationManager.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$display_name\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Filament/Resources/EpgMaps/RelationManagers/MappedChannelsRelationManager.php
-
-		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$mergedPlaylists\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Filament/Resources/EpgMaps/RelationManagers/MappedChannelsRelationManager.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$name\.$#'
 			identifier: property.notFound
 			count: 1
 			path: app/Filament/Resources/EpgMaps/RelationManagers/MappedChannelsRelationManager.php
@@ -4473,7 +4431,7 @@ parameters:
 		-
 			message: '#^Cannot access property \$enabled on Illuminate\\Database\\Eloquent\\Model\|int\|string\.$#'
 			identifier: property.nonObject
-			count: 4
+			count: 3
 			path: app/Filament/Resources/Series/Pages/ViewSeries.php
 
 		-
@@ -4509,13 +4467,7 @@ parameters:
 		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$name\.$#'
 			identifier: property.notFound
-			count: 3
-			path: app/Filament/Resources/Series/SeriesResource.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$playlist_id\.$#'
-			identifier: property.notFound
-			count: 1
+			count: 2
 			path: app/Filament/Resources/Series/SeriesResource.php
 
 		-
@@ -4933,21 +4885,9 @@ parameters:
 			path: app/Filament/Resources/Vods/Pages/ViewVod.php
 
 		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$icon\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Filament/Resources/Vods/VodResource.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$icon_custom\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Filament/Resources/Vods/VodResource.php
-
-		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$id\.$#'
 			identifier: property.notFound
-			count: 4
+			count: 1
 			path: app/Filament/Resources/Vods/VodResource.php
 
 		-
@@ -4966,12 +4906,6 @@ parameters:
 			message: '#^Call to an undefined method Illuminate\\Database\\ConnectionInterface\:\:getDriverName\(\)\.$#'
 			identifier: method.notFound
 			count: 1
-			path: app/Filament/Resources/Vods/VodResource.php
-
-		-
-			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Builder\:\:notAioManaged\(\)\.$#'
-			identifier: method.notFound
-			count: 2
 			path: app/Filament/Resources/Vods/VodResource.php
 
 		-
@@ -5002,12 +4936,6 @@ parameters:
 			message: '#^PHPDoc tag @return with type Illuminate\\Database\\Eloquent\\Model is incompatible with native type string\.$#'
 			identifier: return.phpDocType
 			count: 1
-			path: app/Filament/Resources/Vods/VodResource.php
-
-		-
-			message: '#^Parameter \#1 \$callback of method Illuminate\\Support\\LazyCollection\<int,Illuminate\\Database\\Eloquent\\Model\>\:\:each\(\) expects callable\(Illuminate\\Database\\Eloquent\\Model, int\)\: mixed, Closure\(App\\Models\\Channel\)\: bool given\.$#'
-			identifier: argument.type
-			count: 2
 			path: app/Filament/Resources/Vods/VodResource.php
 
 		-
@@ -6649,24 +6577,6 @@ parameters:
 			path: app/Http/Middleware/ProxyRateLimitMiddleware.php
 
 		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$channel_id\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Http/Resources/Channel/ChannelDetailResource.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$id\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Http/Resources/Channel/ChannelDetailResource.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$name\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Http/Resources/Channel/ChannelDetailResource.php
-
-		-
 			message: '#^Using nullsafe property access on non\-nullable type App\\Enums\\ChannelLogoType\. Use \-\> instead\.$#'
 			identifier: nullsafe.neverNull
 			count: 1
@@ -7609,19 +7519,7 @@ parameters:
 			path: app/Livewire/EasyEditor/ChannelsPane.php
 
 		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$channel_id\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Livewire/EpgViewer.php
-
-		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$enabled\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Livewire/EpgViewer.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$epg_id\.$#'
 			identifier: property.notFound
 			count: 1
 			path: app/Livewire/EpgViewer.php
@@ -7629,7 +7527,7 @@ parameters:
 		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$id\.$#'
 			identifier: property.notFound
-			count: 3
+			count: 2
 			path: app/Livewire/EpgViewer.php
 
 		-

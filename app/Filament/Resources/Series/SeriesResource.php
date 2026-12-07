@@ -16,21 +16,24 @@ use App\Filament\Resources\Series\Pages\ViewSeries;
 use App\Filament\Resources\Series\RelationManagers\EpisodesRelationManager;
 use App\Filament\Tables\DvrSourceColumn;
 use App\Forms\Components\TmdbSearchResults;
-use App\Jobs\FetchTmdbIds;
-use App\Jobs\ProcessM3uImportSeriesEpisodes;
 use App\Jobs\QueueCachedContentDownloads;
-use App\Jobs\SeriesFindAndReplace;
-use App\Jobs\SyncSeriesStrmFiles;
 use App\Models\Category;
 use App\Models\Episode;
 use App\Models\Playlist;
 use App\Models\Series;
+use App\Panel\Episodes\UpdateEpisodes;
+use App\Panel\Series\FindReplaceSeries;
+use App\Panel\Series\MoveSeries;
+use App\Panel\Series\ProbeSeries;
+use App\Panel\Series\ProcessSeries;
+use App\Panel\Series\RefreshSeriesPosters;
+use App\Panel\Series\SyncSeriesStrm;
+use App\Panel\Series\UpdateSeries;
+use App\Panel\Tmdb\FetchTmdbMetadata;
 use App\Rules\CheckIfUrlOrLocalPath;
 use App\Services\CachedContentDispatchService;
 use App\Services\DateFormatService;
-use App\Services\LogoCacheService;
 use App\Services\PlaylistService;
-use App\Services\RustWorker;
 use App\Services\TmdbService;
 use App\Services\XtreamService;
 use App\Settings\GeneralSettings;
@@ -469,10 +472,7 @@ class SeriesResource extends Resource implements CopilotResource
                             ->searchable(),
                     ])
                     ->action(function ($record, array $data): void {
-                        $category = Category::findOrFail($data['category']);
-                        $record->update([
-                            'category_id' => $category->id,
-                        ]);
+                        MoveSeries::run(['ids' => [$record->id], 'category_id' => $data['category']]);
                     })->after(function () {
                         Notification::make()
                             ->success()
@@ -510,12 +510,12 @@ class SeriesResource extends Resource implements CopilotResource
                             return;
                         }
 
-                        app('Illuminate\Contracts\Bus\Dispatcher')
-                            ->dispatch(new FetchTmdbIds(
-                                seriesIds: [$record->id],
-                                overwriteExisting: (bool) ($data['overwrite_existing'] ?? false),
-                                user: auth()->user(),
-                            ));
+                        FetchTmdbMetadata::run([
+                            'ids' => [$record->id],
+                            'type' => 'series',
+                            'scope' => 'items',
+                            'overwrite_existing' => (bool) ($data['overwrite_existing'] ?? false),
+                        ]);
 
                         Notification::make()
                             ->success()
@@ -629,12 +629,11 @@ class SeriesResource extends Resource implements CopilotResource
                             ->default(false),
                     ])
                     ->action(function ($record, array $data) {
-                        app('Illuminate\Contracts\Bus\Dispatcher')
-                            ->dispatch(new ProcessM3uImportSeriesEpisodes(
-                                playlistSeries: $record,
-                                overwrite_existing: $data['overwrite_existing'] ?? false,
-                                sync_stream_files: false,
-                            ));
+                        ProcessSeries::run([
+                            'ids' => [$record->id],
+                            'overwrite_existing' => (bool) ($data['overwrite_existing'] ?? false),
+                            'sync_stream_files' => false,
+                        ]);
                     })->after(function () {
                         Notification::make()
                             ->success()
@@ -651,10 +650,7 @@ class SeriesResource extends Resource implements CopilotResource
                 Action::make('sync')
                     ->label(__('Sync Series .strm files'))
                     ->action(function ($record) {
-                        app('Illuminate\Contracts\Bus\Dispatcher')
-                            ->dispatch(new SyncSeriesStrmFiles(
-                                series: $record,
-                            ));
+                        SyncSeriesStrm::run(['ids' => [$record->id]]);
                     })->after(function () {
                         Notification::make()
                             ->success()
@@ -671,15 +667,7 @@ class SeriesResource extends Resource implements CopilotResource
                 Action::make('probe')
                     ->label(__('Probe Episode Streams'))
                     ->icon('heroicon-o-signal')
-                    ->action(function ($record): void {
-                        $episodeIds = Episode::where('series_id', $record->id)
-                            ->eligibleForProbe()
-                            ->pluck('id')
-                            ->all();
-                        if (! empty($episodeIds)) {
-                            app(RustWorker::class)->probeItems(episodeIds: $episodeIds, notifyUserId: auth()->id());
-                        }
-                    })->after(function () {
+                    ->action(fn ($record) => ProbeSeries::run(['ids' => [$record->id]]))->after(function () {
                         Notification::make()
                             ->success()
                             ->title(__('Stream probing started'))
@@ -753,24 +741,17 @@ class SeriesResource extends Resource implements CopilotResource
                     ])
                     ->fetchSelectedRecords(false)
                     ->action(function (Builder $recordsQuery, array $data): void {
-                        $category = Category::findOrFail($data['category']);
-                        foreach (PlaylistService::lazySelectedRecords($recordsQuery) as $record) {
-                            // Update the series to the new category
-                            // This will change the category_id for the series in the database
-                            // to reflect the new category
-                            if ($category->playlist_id !== $record->playlist_id) {
-                                Notification::make()
-                                    ->warning()
-                                    ->title(__('Warning'))
-                                    ->body("Cannot move \"{$category->name}\" to \"{$record->name}\" as they belong to different playlists.")
-                                    ->persistent()
-                                    ->send();
-
-                                continue;
-                            }
-                            $record->update([
-                                'category_id' => $category->id,
-                            ]);
+                        $result = MoveSeries::run([
+                            'ids' => PlaylistService::selectedRecordIds($recordsQuery),
+                            'category_id' => $data['category'],
+                        ]);
+                        foreach ($result['skipped'] as $name) {
+                            Notification::make()
+                                ->warning()
+                                ->title(__('Warning'))
+                                ->body("Cannot move \"{$result['category']}\" to \"{$name}\" as they belong to different playlists.")
+                                ->persistent()
+                                ->send();
                         }
                     })->after(function () {
                         Notification::make()
@@ -803,10 +784,10 @@ class SeriesResource extends Resource implements CopilotResource
                     ])
                     ->fetchSelectedRecords(false)
                     ->action(function (Builder $recordsQuery, array $data): void {
-                        Series::whereKey(PlaylistService::selectedRecordIds($recordsQuery))
-                            ->update([
-                                'cover' => empty($data['cover']) ? null : $data['cover'],
-                            ]);
+                        UpdateSeries::run([
+                            'ids' => PlaylistService::selectedRecordIds($recordsQuery),
+                            'values' => ['cover' => $data['cover'] ?? null],
+                        ]);
                     })->after(function () {
                         Notification::make()
                             ->success()
@@ -824,13 +805,7 @@ class SeriesResource extends Resource implements CopilotResource
                     ->label(__('Refresh poster cache (selected)'))
                     ->fetchSelectedRecords(false)
                     ->action(function (Builder $recordsQuery): void {
-                        $urls = Series::whereKey(PlaylistService::selectedRecordIds($recordsQuery))
-                            ->pluck('cover')
-                            ->filter()
-                            ->values()
-                            ->toArray();
-
-                        $cleared = LogoCacheService::clearByUrls($urls);
+                        ['cleared' => $cleared] = RefreshSeriesPosters::run(['ids' => PlaylistService::selectedRecordIds($recordsQuery)]);
 
                         Notification::make()
                             ->success()
@@ -859,16 +834,12 @@ class SeriesResource extends Resource implements CopilotResource
                     ])
                     ->fetchSelectedRecords(false)
                     ->action(function (Builder $recordsQuery, array $data) {
-                        $seriesIds = [];
-                        foreach (PlaylistService::lazySelectedRecords($recordsQuery) as $record) {
-                            $seriesIds[] = (int) $record->getKey();
-                        }
+                        $seriesIds = PlaylistService::selectedRecordIds($recordsQuery);
                         if ($seriesIds !== []) {
-                            app('Illuminate\Contracts\Bus\Dispatcher')
-                                ->dispatch(new ProcessM3uImportSeriesEpisodes(
-                                    overwrite_existing: $data['overwrite_existing'] ?? false,
-                                    seriesIds: $seriesIds,
-                                ));
+                            ProcessSeries::run([
+                                'ids' => $seriesIds,
+                                'overwrite_existing' => (bool) ($data['overwrite_existing'] ?? false),
+                            ]);
                         }
                     })->after(function () {
                         Notification::make()
@@ -908,13 +879,14 @@ class SeriesResource extends Resource implements CopilotResource
 
                         $seriesIds = PlaylistService::selectedRecordIds($recordsQuery);
 
-                        app('Illuminate\Contracts\Bus\Dispatcher')
-                            ->dispatch(new FetchTmdbIds(
-                                vodChannelIds: null,
-                                seriesIds: $seriesIds,
-                                overwriteExisting: $data['overwrite_existing'] ?? false,
-                                user: auth()->user(),
-                            ));
+                        if ($seriesIds !== []) {
+                            FetchTmdbMetadata::run([
+                                'ids' => $seriesIds,
+                                'type' => 'series',
+                                'scope' => 'items',
+                                'overwrite_existing' => (bool) ($data['overwrite_existing'] ?? false),
+                            ]);
+                        }
 
                         Notification::make()
                             ->success()
@@ -936,11 +908,7 @@ class SeriesResource extends Resource implements CopilotResource
                         if (empty($seriesIds)) {
                             return;
                         }
-                        app('Illuminate\Contracts\Bus\Dispatcher')
-                            ->dispatch(new SyncSeriesStrmFiles(
-                                user_id: auth()->id(),
-                                series_ids: $seriesIds,
-                            ));
+                        SyncSeriesStrm::run(['ids' => $seriesIds]);
                     })->after(function () {
                         Notification::make()
                             ->success()
@@ -1034,15 +1002,13 @@ class SeriesResource extends Resource implements CopilotResource
                     })
                     ->fetchSelectedRecords(false)
                     ->action(function (Builder $recordsQuery, array $data): void {
-                        app('Illuminate\Contracts\Bus\Dispatcher')
-                            ->dispatch(new SeriesFindAndReplace(
-                                user_id: auth()->id(), // The ID of the user who owns the content
-                                use_regex: $data['use_regex'] ?? true,
-                                column: $data['column'] ?? 'title',
-                                find_replace: $data['find_replace'] ?? null,
-                                replace_with: $data['replace_with'] ?? '',
-                                series_ids: PlaylistService::selectedRecordIds($recordsQuery),
-                            ));
+                        FindReplaceSeries::run([
+                            'ids' => PlaylistService::selectedRecordIds($recordsQuery),
+                            'use_regex' => (bool) ($data['use_regex'] ?? true),
+                            'column' => $data['column'] ?? 'name',
+                            'find_replace' => $data['find_replace'] ?? null,
+                            'replace_with' => $data['replace_with'] ?? '',
+                        ]);
                     })->after(function () {
                         Notification::make()
                             ->success()
@@ -1064,8 +1030,7 @@ class SeriesResource extends Resource implements CopilotResource
                     ->label(__('Enable Probing'))
                     ->fetchSelectedRecords(false)
                     ->action(function (Builder $recordsQuery): void {
-                        $seriesIds = PlaylistService::selectedRecordIds($recordsQuery);
-                        Episode::whereIn('series_id', $seriesIds)->notAioManaged()->update(['probe_enabled' => true]);
+                        UpdateEpisodes::run(['series_ids' => PlaylistService::selectedRecordIds($recordsQuery), 'values' => ['probe_enabled' => true]]);
                     })->after(function () {
                         Notification::make()
                             ->success()
@@ -1084,8 +1049,7 @@ class SeriesResource extends Resource implements CopilotResource
                     ->color('warning')
                     ->fetchSelectedRecords(false)
                     ->action(function (Builder $recordsQuery): void {
-                        $seriesIds = PlaylistService::selectedRecordIds($recordsQuery);
-                        Episode::whereIn('series_id', $seriesIds)->update(['probe_enabled' => false]);
+                        UpdateEpisodes::run(['series_ids' => PlaylistService::selectedRecordIds($recordsQuery), 'values' => ['probe_enabled' => false]]);
                     })->after(function () {
                         Notification::make()
                             ->success()
@@ -1103,14 +1067,7 @@ class SeriesResource extends Resource implements CopilotResource
                     ->label(__('Probe Streams'))
                     ->fetchSelectedRecords(false)
                     ->action(function (Builder $recordsQuery): void {
-                        $seriesIds = PlaylistService::selectedRecordIds($recordsQuery);
-                        $episodeIds = Episode::whereIn('series_id', $seriesIds)
-                            ->eligibleForProbe()
-                            ->pluck('id')
-                            ->all();
-                        if (! empty($episodeIds)) {
-                            app(RustWorker::class)->probeItems(episodeIds: $episodeIds, notifyUserId: auth()->id());
-                        }
+                        ProbeSeries::run(['ids' => PlaylistService::selectedRecordIds($recordsQuery)]);
                     })->after(function () {
                         Notification::make()
                             ->success()
@@ -1137,7 +1094,7 @@ class SeriesResource extends Resource implements CopilotResource
                     ->label(__('Enable selected'))
                     ->fetchSelectedRecords(false)
                     ->action(function (Builder $recordsQuery): void {
-                        PlaylistService::updateSelectedRecords($recordsQuery, ['enabled' => true]);
+                        UpdateSeries::run(['ids' => PlaylistService::selectedRecordIds($recordsQuery), 'values' => ['enabled' => true]]);
                     })->after(function () {
                         Notification::make()
                             ->success()
@@ -1156,7 +1113,7 @@ class SeriesResource extends Resource implements CopilotResource
                     ->label(__('Disable selected'))
                     ->fetchSelectedRecords(false)
                     ->action(function (Builder $recordsQuery): void {
-                        PlaylistService::updateSelectedRecords($recordsQuery, ['enabled' => false]);
+                        UpdateSeries::run(['ids' => PlaylistService::selectedRecordIds($recordsQuery), 'values' => ['enabled' => false]]);
                     })->after(function () {
                         Notification::make()
                             ->success()

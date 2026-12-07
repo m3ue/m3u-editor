@@ -2,18 +2,18 @@
 
 namespace App\Filament\Resources\Vods\Pages;
 
-use App\Facades\SortFacade;
 use App\Filament\Actions\RegexTesterAction;
 use App\Filament\Exports\ChannelExporter;
 use App\Filament\Imports\ChannelImporter;
 use App\Filament\Resources\Vods\VodResource;
-use App\Jobs\ChannelFindAndReplace;
-use App\Jobs\ChannelFindAndReplaceReset;
-use App\Jobs\FetchTmdbIds;
-use App\Jobs\ProcessVodChannels;
-use App\Jobs\SyncVodStrmFiles;
 use App\Models\Channel;
 use App\Models\Playlist;
+use App\Panel\Channels\FindReplaceChannels;
+use App\Panel\Channels\ResetChannelFindReplace;
+use App\Panel\Tmdb\FetchTmdbMetadata;
+use App\Panel\Vod\ProcessVod;
+use App\Panel\Vod\SortVodByReleaseDate;
+use App\Panel\Vod\SyncVodStrm;
 use App\Services\PlaylistService;
 use App\Settings\GeneralSettings;
 use App\Traits\AppliesTmdbSelection;
@@ -102,12 +102,7 @@ class ListVod extends ListRecords
                             ->searchable(),
                     ])
                     ->action(function ($data) {
-                        $playlist = Playlist::find($data['playlist'] ?? null);
-                        app('Illuminate\Contracts\Bus\Dispatcher')
-                            ->dispatch(new ProcessVodChannels(
-                                force: $data['overwrite_existing'] ?? false,
-                                playlist: $playlist,
-                            ));
+                        ProcessVod::run(['playlist_id' => $data['playlist'] ?? null, 'overwrite_existing' => (bool) ($data['overwrite_existing'] ?? false)]);
                     })
                     ->after(function () {
                         Notification::make()
@@ -171,17 +166,12 @@ class ListVod extends ListRecords
                             return;
                         }
 
-                        app('Illuminate\Contracts\Bus\Dispatcher')
-                            ->dispatch(new FetchTmdbIds(
-                                vodChannelIds: null,
-                                seriesIds: null,
-                                vodPlaylistId: $playlistId,
-                                seriesPlaylistId: null,
-                                allVodPlaylists: false,
-                                allSeriesPlaylists: false,
-                                overwriteExisting: $data['overwrite_existing'] ?? false,
-                                user: auth()->user(),
-                            ));
+                        FetchTmdbMetadata::run([
+                            'ids' => [$playlist->id],
+                            'type' => 'vod',
+                            'scope' => 'playlist',
+                            'overwrite_existing' => (bool) ($data['overwrite_existing'] ?? false),
+                        ]);
 
                         Notification::make()
                             ->success()
@@ -205,11 +195,7 @@ class ListVod extends ListRecords
                             ->searchable(),
                     ])
                     ->action(function ($data) {
-                        $playlist = Playlist::find($data['playlist'] ?? null);
-                        app('Illuminate\Contracts\Bus\Dispatcher')
-                            ->dispatch(new SyncVodStrmFiles(
-                                playlist: $playlist,
-                            ));
+                        SyncVodStrm::run(['playlist_id' => $data['playlist'] ?? null]);
                     })->after(function () {
                         Notification::make()
                             ->success()
@@ -244,11 +230,7 @@ class ListVod extends ListRecords
                             ->required(),
                     ])
                     ->action(function (array $data): void {
-                        $playlist = Playlist::find($data['playlist'] ?? null);
-                        if (! $playlist) {
-                            return;
-                        }
-                        SortFacade::bulkSortPlaylistVodByReleaseDate($playlist, $data['sort'] ?? 'DESC');
+                        SortVodByReleaseDate::run(['ids' => [$data['playlist']], 'sort' => $data['sort'] ?? 'DESC']);
                     })
                     ->after(function () {
                         Notification::make()
@@ -350,18 +332,14 @@ class ListVod extends ListRecords
                                 ->placeholder(__('Leave empty to remove')),
                         ];
                     })
-                    ->action(function (array $data): void {
-                        app('Illuminate\Contracts\Bus\Dispatcher')
-                            ->dispatch(new ChannelFindAndReplace(
-                                user_id: auth()->id(), // The ID of the user who owns the content
-                                all_playlists: $data['all_playlists'] ?? false,
-                                playlist_id: $data['playlist'] ?? null,
-                                use_regex: $data['use_regex'] ?? true,
-                                column: $data['column'] ?? 'title',
-                                find_replace: $data['find_replace'] ?? null,
-                                replace_with: $data['replace_with'] ?? ''
-                            ));
-                    })->after(function () {
+                    ->action(fn (array $data) => FindReplaceChannels::run([
+                        'all_playlists' => $data['all_playlists'] ?? false,
+                        'playlist_id' => $data['playlist'] ?? null,
+                        'use_regex' => $data['use_regex'] ?? true,
+                        'column' => $data['column'] ?? 'title',
+                        'find_replace' => $data['find_replace'] ?? null,
+                        'replace_with' => $data['replace_with'] ?? '',
+                    ]))->after(function () {
                         Notification::make()
                             ->success()
                             ->title(__('Find & Replace started'))
@@ -402,15 +380,11 @@ class ListVod extends ListRecords
                             ->required()
                             ->columnSpan(1),
                     ])
-                    ->action(function (array $data): void {
-                        app('Illuminate\Contracts\Bus\Dispatcher')
-                            ->dispatch(new ChannelFindAndReplaceReset(
-                                user_id: auth()->id(), // The ID of the user who owns the content
-                                all_playlists: $data['all_playlists'] ?? false,
-                                playlist_id: $data['playlist'] ?? null,
-                                column: $data['column'] ?? 'title',
-                            ));
-                    })->after(function () {
+                    ->action(fn (array $data) => ResetChannelFindReplace::run([
+                        'all_playlists' => $data['all_playlists'] ?? false,
+                        'playlist_id' => $data['playlist'] ?? null,
+                        'column' => $data['column'] ?? 'title',
+                    ]))->after(function () {
                         Notification::make()
                             ->success()
                             ->title(__('Find & Replace reset started'))

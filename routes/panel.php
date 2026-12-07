@@ -9,12 +9,8 @@
 
 use App\Http\Controllers\Panel\PanelController;
 use App\Panel\PanelAction;
-use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Route;
 
-foreach (File::allFiles(app_path('Panel')) as $file) {
-    $action = 'App\\Panel\\'.str_replace(['/', '.php'], ['\\', ''], $file->getRelativePathname());
-    if (is_subclass_of($action, PanelAction::class) && ! (new ReflectionClass($action))->isAbstract()) {
-        Route::post($action::PATH, PanelController::class)->defaults('action', $action);
-    }
+foreach (PanelAction::all() as $path => $action) {
+    Route::post($path, PanelController::class)->defaults('action', $action);
 }

@@ -2,12 +2,16 @@
 
 namespace App\Panel;
 
+use App\Models\Playlist;
 use App\Models\User;
 use App\Services\RustPanel;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\Rule;
+use ReflectionClass;
 
 /**
  * One action of the panel API: what a Filament action does, as the Rust app serves it at
@@ -25,6 +29,29 @@ abstract class PanelAction
      * @return array<string, mixed>
      */
     abstract public function handle(User $user, array $input): array;
+
+    /**
+     * Every action under app/Panel, by its `PATH`.
+     *
+     * @return array<string, class-string<PanelAction>>
+     */
+    public static function all(): array
+    {
+        static $actions = null;
+        if ($actions !== null) {
+            return $actions;
+        }
+
+        $actions = [];
+        foreach (File::allFiles(app_path('Panel')) as $file) {
+            $action = 'App\\Panel\\'.str_replace(['/', '.php'], ['\\', ''], $file->getRelativePathname());
+            if (is_subclass_of($action, self::class) && ! (new ReflectionClass($action))->isAbstract()) {
+                $actions[$action::PATH] = $action;
+            }
+        }
+
+        return $actions;
+    }
 
     /**
      * Run the action on the Rust app, as the signed-in user unless another is given.
@@ -62,6 +89,20 @@ abstract class PanelAction
     }
 
     /**
+     * The one record of `$model` with key `$id`, once the user may `$ability` it: a 404 when
+     * it's missing, a 403 when refused.
+     *
+     * @template TModel of Model
+     *
+     * @param  class-string<TModel>  $model
+     * @return TModel
+     */
+    protected function authorizedOne(User $user, mixed $id, string $model, string $ability = 'update'): Model
+    {
+        return $this->authorized($user, ['ids' => [$id]], $model, $ability)->firstOrFail();
+    }
+
+    /**
      * `$input['ids']` once the user owns each of those `$model` records (or is an admin), as
      * the model's owner policy decides: a missing one is a 404, a refused one a 403, the
      * first in `ids` order deciding. Checked as a set, in chunks, for selections too large
@@ -89,6 +130,34 @@ abstract class PanelAction
         }
 
         return array_map(intval(...), $ids);
+    }
+
+    /**
+     * A bulk action's scope, checked: the selected `$model` records (`ids`), one playlist's
+     * (`playlist_id`), or all the user's (`all_playlists`).
+     *
+     * @param  array<string, mixed>  $input
+     * @param  class-string<Model>  $model
+     * @return array{ids?: list<int>, playlist_id?: int|string|null, all_playlists?: bool|int|string}
+     */
+    protected function scope(User $user, array $input, string $model): array
+    {
+        $scope = Validator::make($input, [
+            'all_playlists' => ['sometimes', 'boolean'],
+            'playlist_id' => [
+                Rule::requiredIf(! array_key_exists('ids', $input) && ! ($input['all_playlists'] ?? false)),
+                'nullable',
+                'integer',
+            ],
+        ])->validate();
+        if (array_key_exists('ids', $input)) {
+            return ['ids' => $this->owned($user, $input, $model)];
+        }
+        if (! ($scope['all_playlists'] ?? false)) {
+            $this->authorizedOne($user, $scope['playlist_id'], Playlist::class);
+        }
+
+        return $scope;
     }
 
     /**

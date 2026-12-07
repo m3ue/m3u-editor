@@ -8,10 +8,11 @@ use App\Filament\Tables\DvrSourceColumn;
 use App\Filament\Tables\ProbeStatusColumn;
 use App\Jobs\QueueCachedContentDownloads;
 use App\Models\Episode;
+use App\Panel\Episodes\ProbeEpisodes;
+use App\Panel\Episodes\UpdateEpisodes;
 use App\Services\CachedContentDispatchService;
 use App\Services\LogoCacheService;
 use App\Services\PlaylistService;
-use App\Services\RustWorker;
 use Filament\Actions;
 use Filament\Actions\Action;
 use Filament\Actions\ViewAction;
@@ -213,13 +214,7 @@ class EpisodesRelationManager extends RelationManager
                 Actions\BulkActionGroup::make([
                     Actions\BulkAction::make('enable')
                         ->label(__('Enable selected'))
-                        ->action(function (Collection $records): void {
-                            foreach ($records as $record) {
-                                $record->update([
-                                    'enabled' => true,
-                                ]);
-                            }
-                        })->after(function () {
+                        ->action(fn (Collection $records) => UpdateEpisodes::run(['ids' => $records->modelKeys(), 'values' => ['enabled' => true]]))->after(function () {
                             Notification::make()
                                 ->success()
                                 ->title(__('Selected episodes enabled'))
@@ -235,13 +230,7 @@ class EpisodesRelationManager extends RelationManager
                         ->modalSubmitActionLabel(__('Yes, enable now')),
                     Actions\BulkAction::make('disable')
                         ->label(__('Disable selected'))
-                        ->action(function (Collection $records): void {
-                            foreach ($records as $record) {
-                                $record->update([
-                                    'enabled' => false,
-                                ]);
-                            }
-                        })->after(function () {
+                        ->action(fn (Collection $records) => UpdateEpisodes::run(['ids' => $records->modelKeys(), 'values' => ['enabled' => false]]))->after(function () {
                             Notification::make()
                                 ->success()
                                 ->title(__('Selected episodes disabled'))
@@ -257,9 +246,7 @@ class EpisodesRelationManager extends RelationManager
                         ->modalSubmitActionLabel(__('Yes, disable now')),
                     Actions\BulkAction::make('enable-probing')
                         ->label(__('Enable Probing'))
-                        ->action(function (Collection $records): void {
-                            Episode::whereIn('id', $records->pluck('id'))->notAioManaged()->update(['probe_enabled' => true]);
-                        })->after(function () {
+                        ->action(fn (Collection $records) => UpdateEpisodes::run(['ids' => $records->modelKeys(), 'values' => ['probe_enabled' => true]]))->after(function () {
                             Notification::make()
                                 ->success()
                                 ->title(__('Stream probing enabled'))
@@ -275,11 +262,7 @@ class EpisodesRelationManager extends RelationManager
                     Actions\BulkAction::make('disable-probing')
                         ->label(__('Disable Probing'))
                         ->color('warning')
-                        ->action(function (Collection $records): void {
-                            foreach ($records as $record) {
-                                $record->update(['probe_enabled' => false]);
-                            }
-                        })->after(function () {
+                        ->action(fn (Collection $records) => UpdateEpisodes::run(['ids' => $records->modelKeys(), 'values' => ['probe_enabled' => false]]))->after(function () {
                             Notification::make()
                                 ->success()
                                 ->title(__('Stream probing disabled'))
@@ -294,10 +277,7 @@ class EpisodesRelationManager extends RelationManager
                         ->modalSubmitActionLabel(__('Disable now')),
                     Actions\BulkAction::make('probe-streams')
                         ->label(__('Probe Streams'))
-                        ->action(function (Collection $records): void {
-                            $ids = $records->pluck('id')->all();
-                            app(RustWorker::class)->probeItems(episodeIds: $ids, notifyUserId: auth()->id());
-                        })->after(function () {
+                        ->action(fn (Collection $records) => ProbeEpisodes::run(['ids' => $records->modelKeys()]))->after(function () {
                             Notification::make()
                                 ->success()
                                 ->title(__('Stream probing started'))

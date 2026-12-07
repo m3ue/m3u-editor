@@ -546,7 +546,7 @@ class SortService
         $offset = max(0, $start - 1);
         $driver = DB::getPdo()->getAttribute(\PDO::ATTR_DRIVER_NAME);
 
-        $ids = $channels->sortBy('sort')->pluck('id')->all();
+        $ids = $channels->sortBy([['sort', 'asc'], ['id', 'asc']])->pluck('id')->all();
         if (empty($ids)) {
             return;
         }
@@ -555,11 +555,11 @@ class SortService
         $idsSql = implode(',', $ids);
 
         if ($driver === 'mysql') {
-            DB::statement("UPDATE channels c JOIN (SELECT id, ROW_NUMBER() OVER (ORDER BY sort) AS rn FROM channels WHERE id IN ({$idsSql})) t ON c.id = t.id SET c.channel = t.rn + ?, c.channel_minor = NULL", [$offset]);
+            DB::statement("UPDATE channels c JOIN (SELECT id, ROW_NUMBER() OVER (ORDER BY sort, id) AS rn FROM channels WHERE id IN ({$idsSql})) t ON c.id = t.id SET c.channel = t.rn + ?, c.channel_minor = NULL", [$offset]);
         } elseif ($this->isPostgres($driver)) {
-            DB::statement("UPDATE channels SET channel = t.rn + ?, channel_minor = NULL FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY sort) AS rn FROM channels WHERE id IN ({$idsSql})) t WHERE channels.id = t.id", [$offset]);
+            DB::statement("UPDATE channels SET channel = t.rn + ?, channel_minor = NULL FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY sort, id) AS rn FROM channels WHERE id IN ({$idsSql})) t WHERE channels.id = t.id", [$offset]);
         } elseif ($driver === 'sqlite') {
-            DB::statement("WITH ranked AS (SELECT id, ROW_NUMBER() OVER (ORDER BY sort) AS rn FROM channels WHERE id IN ({$idsSql})) UPDATE channels SET channel = (SELECT rn FROM ranked WHERE ranked.id = channels.id) + ?, channel_minor = NULL WHERE id IN ({$idsSql})", [$offset]);
+            DB::statement("WITH ranked AS (SELECT id, ROW_NUMBER() OVER (ORDER BY sort, id) AS rn FROM channels WHERE id IN ({$idsSql})) UPDATE channels SET channel = (SELECT rn FROM ranked WHERE ranked.id = channels.id) + ?, channel_minor = NULL WHERE id IN ({$idsSql})", [$offset]);
         } else {
             // Fallback: CASE update
             $cases = [];

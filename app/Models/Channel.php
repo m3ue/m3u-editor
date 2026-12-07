@@ -287,6 +287,9 @@ class Channel extends Model
         return $this->belongsTo(StreamFileSetting::class);
     }
 
+    /**
+     * @return BelongsTo<EpgChannel, $this>
+     */
     public function epgChannel(): BelongsTo
     {
         return $this->belongsTo(EpgChannel::class)

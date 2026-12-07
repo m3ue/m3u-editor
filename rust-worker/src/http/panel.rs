@@ -25,13 +25,18 @@ use serde::de::DeserializeOwned;
 use sha2::Sha256;
 
 use super::response::{editor, php_json};
-use crate::models::{Keyed, OutputUser};
+use crate::models::{Keyed, OutputUser, Playlist, PlaylistPolicy};
 use crate::support::settings::GeneralSettings;
 use crate::support::{app_time, callbacks};
 
 mod channels;
+mod custom_playlists;
+mod episodes;
+mod merges;
 mod playlists;
+mod series;
 mod tmdb;
+mod vod;
 
 /// The panel's actions: each path under `/internal/panel/` (the PHP action's `PATH`) and its
 /// handler.
@@ -57,6 +62,20 @@ macro_rules! actions {
 
 actions! {
     "channels/update" => channels::update,
+    "channels/move" => channels::move_to_group,
+    "channels/recount" => channels::recount,
+    "channels/refresh-logo-cache" => channels::refresh_logo_cache,
+    "channels/unmap-epg" => channels::unmap_epg,
+    "channels/add-failovers" => channels::add_failovers,
+    "channels/map-epg" => channels::map_epg,
+    "channels/find-replace" => channels::find_replace,
+    "channels/find-replace-reset" => channels::find_replace_reset,
+    "channels/probe" => channels::probe,
+    "custom-playlists/add-items" => custom_playlists::add_items,
+    "episodes/update" => episodes::update,
+    "episodes/probe" => episodes::probe,
+    "merges/merge" => merges::merge,
+    "merges/unmerge" => merges::unmerge,
     "playlists/reset" => playlists::reset,
     "playlists/reset-processing" => playlists::reset_processing,
     "playlists/process" => playlists::process,
@@ -66,7 +85,19 @@ actions! {
     "playlists/copy-changes" => playlists::copy_changes,
     "playlists/migrate-provider" => playlists::migrate_provider,
     "playlists/purge-series" => playlists::purge_series,
+    "playlists/unmap-epg" => playlists::unmap_epg,
+    "series/move" => series::move_to_category,
+    "series/update" => series::update,
+    "series/refresh-logo-cache" => series::refresh_logo_cache,
+    "series/process" => series::process,
+    "series/sync-strm" => series::sync_strm,
+    "series/find-replace" => series::find_replace,
+    "series/probe" => series::probe,
+    "series/import" => series::import,
     "tmdb/fetch" => tmdb::fetch,
+    "vod/process" => vod::process,
+    "vod/sync-strm" => vod::sync_strm,
+    "vod/sort-release-date" => vod::sort_release_date,
 }
 
 /// `App\Services\RustPanel::SIGNATURE_LEEWAY`.
@@ -129,6 +160,18 @@ impl ValidationRule for Numeric {
             None | Some(InputValue::Number(_)) => Ok(()),
             Some(InputValue::String(text)) if is_numeric(text) => Ok(()),
             Some(_) => Err(field.reject("The :attribute field must be a number.")),
+        }
+    }
+}
+
+/// Laravel's `array` rule: a JSON object or list (a PHP array), or nothing.
+pub(super) struct PhpArray;
+
+impl ValidationRule for PhpArray {
+    async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
+        match field.value {
+            None | Some(InputValue::Null | InputValue::Object(_) | InputValue::Array(_)) => Ok(()),
+            Some(_) => Err(field.reject("The :attribute field must be an array.")),
         }
     }
 }
@@ -272,6 +315,52 @@ impl<'a> Call<'a> {
             }
         }
         Ok(())
+    }
+
+    /// A bulk action's scope, checked (`PanelAction::scope()`): the selected records (`ids`), one
+    /// playlist's (`playlist_id`), or all the user's (`all_playlists`).
+    async fn scope<M, O>(
+        &self,
+        query: Builder<M>,
+        key: Column<M, i64>,
+        owner: Column<M, O>,
+        scope: (Option<&[i64]>, bool, Option<i64>),
+        missing: &str,
+    ) -> laravel::Result<()>
+    where
+        M: Model<Key = i64> + Sync,
+        i64: ComparableTo<O>,
+    {
+        match scope {
+            (Some(ids), _, _) => self.owned(query, key, owner, ids, missing).await,
+            (None, true, _) => Ok(()),
+            (None, false, None) => Err(hand_back()),
+            (None, false, Some(playlist)) => {
+                self.authorized(
+                    Playlist::query(),
+                    &[playlist],
+                    PlaylistPolicy::update,
+                    "Playlist not found.",
+                )
+                .await?;
+                Ok(())
+            }
+        }
+    }
+
+    /// A queued action's work, once its input and records are checked: the editor runs the PHP
+    /// action's `queue()` with this request's input (`QueuedPanelAction`).
+    async fn queue(&self) -> laravel::Result<Response> {
+        let input: serde_json::Value =
+            serde_json::from_slice(self.request.content().map(|body| body.as_ref()).unwrap_or_default())
+                .map_err(|_| hand_back())?;
+        let path = self.request.uri().path().trim_start_matches("/internal/panel/");
+        request_job(
+            "panel_action",
+            serde_json::json!({ "path": path, "user_id": self.user.id, "input": input }),
+        )
+        .await?;
+        Ok(php_json(200, &serde_json::json!({ "queued": true })))
     }
 
     /// `freshTimestamp()` as a `timestamp(0)` column stores it.

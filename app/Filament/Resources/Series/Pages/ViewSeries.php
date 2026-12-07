@@ -4,6 +4,7 @@ namespace App\Filament\Resources\Series\Pages;
 
 use App\Filament\Resources\Series\RelationManagers\EpisodesRelationManager;
 use App\Filament\Resources\Series\SeriesResource;
+use App\Panel\Series\UpdateSeries;
 use App\Support\TmdbRating;
 use App\Traits\AppliesTmdbSelection;
 use Filament\Actions;
@@ -66,7 +67,9 @@ class ViewSeries extends ViewRecord
                 ->icon(fn () => $this->record->enabled ? 'heroicon-o-x-circle' : 'heroicon-o-check-circle')
                 ->color(fn () => $this->record->enabled ? 'danger' : 'success')
                 ->action(function () {
-                    $this->record->update(['enabled' => ! $this->record->enabled]);
+                    $series = $this->getRecord();
+                    UpdateSeries::run(['ids' => [$series->getKey()], 'values' => ['enabled' => ! $series->getAttribute('enabled')]]);
+                    $series->refresh();
                     $this->refreshFormData(['enabled']);
                 })
                 ->requiresConfirmation(),

@@ -15,6 +15,8 @@ pub struct Category {
     pub import_batch_no: Option<String>,
     #[default]
     pub sort_order: Decimal,
+    #[default]
+    pub is_merged: bool,
     pub created_at: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,
 }

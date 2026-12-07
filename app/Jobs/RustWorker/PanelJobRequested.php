@@ -10,6 +10,8 @@ use App\Jobs\SyncMediaServer;
 use App\Jobs\SyncPlexDvrJob;
 use App\Models\Playlist;
 use App\Models\User;
+use App\Panel\PanelAction;
+use App\Panel\QueuedPanelAction;
 use Illuminate\Contracts\Queue\Job;
 use Illuminate\Support\Facades\Bus;
 
@@ -21,7 +23,7 @@ use Illuminate\Support\Facades\Bus;
 class PanelJobRequested
 {
     /**
-     * @param  array{job: string, data: array<string, mixed>}  $data  `job` is process_m3u_import, sync_media_server, process_series, process_vod, fetch_tmdb_ids or plex_dvr_sync
+     * @param  array{job: string, data: array<string, mixed>}  $data  `job` is process_m3u_import, sync_media_server, process_series, process_vod, fetch_tmdb_ids, plex_dvr_sync or panel_action
      */
     public function handle(Job $job, array $data): void
     {
@@ -40,17 +42,36 @@ class PanelJobRequested
                 ? Bus::dispatch(new ProcessVodChannels(playlist: $found, force: (bool) $input['overwrite_existing']))
                 : null,
             'fetch_tmdb_ids' => Bus::dispatch(new FetchTmdbIds(
+                vodChannelIds: $input['vod_channel_ids'] ?? null,
+                seriesIds: $input['series_ids'] ?? null,
                 vodPlaylistId: $input['vod_playlist_id'] ?? null,
                 seriesPlaylistId: $input['series_playlist_id'] ?? null,
+                allVodPlaylists: (bool) ($input['all_vod_playlists'] ?? false),
+                allSeriesPlaylists: (bool) ($input['all_series_playlists'] ?? false),
                 overwriteExisting: (bool) $input['overwrite_existing'],
                 user: User::find($input['user_id']),
                 vodGroupIds: $input['vod_group_ids'] ?? null,
                 seriesCategoryIds: $input['series_category_ids'] ?? null,
             )),
             'plex_dvr_sync' => SyncPlexDvrJob::dispatchIfConfigured(trigger: $input['trigger']),
+            'panel_action' => $this->queuePanelAction($input),
             default => null,
         };
 
         $job->delete();
+    }
+
+    /**
+     * Run a queued panel action's `queue()` as its user.
+     *
+     * @param  array{path: string, user_id: int, input: array<string, mixed>}  $data
+     */
+    private function queuePanelAction(array $data): void
+    {
+        $action = PanelAction::all()[$data['path']] ?? null;
+        $user = User::find($data['user_id']);
+        if ($user && $action && is_subclass_of($action, QueuedPanelAction::class)) {
+            app($action)->queue($user, $data['input']);
+        }
     }
 }

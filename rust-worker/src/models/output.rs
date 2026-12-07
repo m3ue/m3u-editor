@@ -204,3 +204,5 @@ pub struct Tag {
     pub r#type: Option<String>,
     pub order_column: Option<i32>,
 }
+
+owner_policy!(CustomPlaylistPolicy for OutputCustomPlaylist);

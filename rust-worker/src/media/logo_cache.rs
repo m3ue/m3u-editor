@@ -226,6 +226,57 @@ pub fn find_cache_file(key: &str) -> Option<String> {
     exists(&legacy).then_some(legacy)
 }
 
+/// `clearByUrls()`: removes the cache files of each distinct non-empty valid URL, both under
+/// the URL and under its source key, and counts the files removed.
+pub fn clear_by_urls<'a>(urls: impl IntoIterator<Item = &'a str>) -> usize {
+    let mut seen = std::collections::HashSet::new();
+    urls.into_iter()
+        .filter(|url| !url.is_empty() && *url != "0" && seen.insert(*url))
+        .filter(|url| php_url::is_valid(url))
+        .map(clear_by_url)
+        .sum()
+}
+
+/// `clearByUrl()`.
+fn clear_by_url(url: &str) -> usize {
+    let source_key = source_key_for_url(url);
+    let mut cleared = clear_by_source_key(url);
+    if source_key != url {
+        cleared += clear_by_source_key(&source_key);
+    }
+    cleared
+}
+
+/// `clearBySourceKey()`: the original's file, every size variant, the metadata and the legacy
+/// extensionless file.
+fn clear_by_source_key(key: &str) -> usize {
+    let delete = |file: &str| usize::from(std::fs::remove_file(disk().join(file)).is_ok());
+    let mut cleared = find_cache_file(key).map_or(0, |file| delete(&file));
+    let variant_prefix = format!("{}@w", cache_key_for_url(key));
+    if let Ok(entries) = std::fs::read_dir(disk().join(CACHE_DIRECTORY)) {
+        let mut variants: Vec<String> = entries
+            .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+            .filter(|name| {
+                name.strip_prefix(&variant_prefix)
+                    .is_some_and(|rest| rest.contains('.'))
+            })
+            .collect();
+        variants.sort();
+        for name in variants {
+            cleared += delete(&format!("{CACHE_DIRECTORY}/{name}"));
+        }
+    }
+    let meta = meta_file(key);
+    if exists(&meta) {
+        cleared += delete(&meta);
+    }
+    let legacy = format!("{CACHE_DIRECTORY}/{}", cache_key_for_url(key));
+    if exists(&legacy) {
+        cleared += delete(&legacy);
+    }
+    cleared
+}
+
 /// `sourceKeyForUrl()`: media server and Schedules Direct proxy URLs are keyed by what they
 /// point at; any other URL is its own key.
 pub fn source_key_for_url(url: &str) -> String {

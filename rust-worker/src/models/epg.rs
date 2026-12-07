@@ -17,3 +17,5 @@ pub struct Epg {
     pub cache_progress: f64,
     pub updated_at: Option<Timestamp>,
 }
+
+owner_policy!(EpgPolicy for Epg);

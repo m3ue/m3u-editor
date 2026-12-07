@@ -583,6 +583,33 @@ fn attribute_mapping(attributes: &[impl AsRef<str>]) -> Vec<Mapping> {
     mapping
 }
 
+/// `playlists/unmap-epg` (`UnmapPlaylistEpg`): every live channel of each playlist loses its EPG
+/// channel, and the playlist's cached EPG file is removed.
+pub(super) async fn unmap_epg(call: &Call<'_>) -> laravel::Result<Response> {
+    let input: Selection = call.input().await?;
+    let now = call.fresh_timestamp();
+    let mut unmapped = 0;
+    for playlist in playlists(call, &input.ids).await? {
+        // `$playlist->live_channels()`
+        unmapped += Channel::query()
+            .filter(
+                Channel::is_aio_failover_clone.eq(false)
+                    & Channel::playlist_id.eq(playlist.id)
+                    & Channel::is_vod.eq(false),
+            )
+            .update_values(Values::new().set("epg_channel_id", None::<i64>).set("updated_at", now))
+            .await?;
+        // `EpgCacheService::clearPlaylistEpgCacheFile()`
+        let disk = laravel::storage::disk("local")?;
+        for extension in ["xml", "xml.gz"] {
+            let _ = disk
+                .delete(&format!("playlist-epg-files/playlists-{}-epg.{extension}", playlist.id))
+                .await;
+        }
+    }
+    Ok(php_json(200, &json!({ "unmapped": unmapped })))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{ALL_ATTRIBUTES, attribute_mapping};

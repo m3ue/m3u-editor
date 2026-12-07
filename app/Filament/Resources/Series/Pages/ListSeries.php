@@ -5,13 +5,13 @@ namespace App\Filament\Resources\Series\Pages;
 use App\Filament\Actions\RegexTesterAction;
 use App\Filament\Actions\SortSeriesByDateAction;
 use App\Filament\Resources\Series\SeriesResource;
-use App\Jobs\FetchTmdbIds;
-use App\Jobs\ProcessM3uImportSeriesEpisodes;
-use App\Jobs\SeriesFindAndReplace;
-use App\Jobs\SyncSeriesStrmFiles;
-use App\Jobs\SyncXtreamSeries;
 use App\Models\Playlist;
 use App\Models\Series;
+use App\Panel\Series\FindReplaceSeries;
+use App\Panel\Series\ImportSeries;
+use App\Panel\Series\ProcessSeries;
+use App\Panel\Series\SyncSeriesStrm;
+use App\Panel\Tmdb\FetchTmdbMetadata;
 use App\Services\PlaylistService;
 use App\Settings\GeneralSettings;
 use App\Traits\AppliesTmdbSelection;
@@ -59,14 +59,13 @@ class ListSeries extends ListRecords
                 ->steps(SeriesResource::getFormSteps())
                 ->color('primary')
                 ->action(function (array $data): void {
-                    app('Illuminate\Contracts\Bus\Dispatcher')
-                        ->dispatch(new SyncXtreamSeries(
-                            playlist: $data['playlist'],
-                            catId: $data['category'],
-                            catName: $data['category_name'],
-                            series: $data['series'] ?? [],
-                            importAll: $data['import_all'] ?? false,
-                        ));
+                    ImportSeries::run([
+                        'playlist' => $data['playlist'],
+                        'category' => $data['category'],
+                        'category_name' => $data['category_name'],
+                        'series' => $data['series'] ?? [],
+                        'import_all' => (bool) ($data['import_all'] ?? false),
+                    ]);
                 })->after(function () {
                     Notification::make()
                         ->success()
@@ -117,13 +116,11 @@ class ListSeries extends ListRecords
                             ->searchable(),
                     ])
                     ->action(function ($data) {
-                        app('Illuminate\Contracts\Bus\Dispatcher')
-                            ->dispatch(new ProcessM3uImportSeriesEpisodes(
-                                playlist_id: $data['playlist'] ?? null,
-                                all_playlists: $data['all_playlists'] ?? false,
-                                overwrite_existing: $data['overwrite_existing'] ?? false,
-                                user_id: auth()->id(),
-                            ));
+                        ProcessSeries::run([
+                            'playlist_id' => $data['playlist'] ?? null,
+                            'all_playlists' => (bool) ($data['all_playlists'] ?? false),
+                            'overwrite_existing' => (bool) ($data['overwrite_existing'] ?? false),
+                        ]);
                     })->after(function () {
                         Notification::make()
                             ->success()
@@ -194,17 +191,12 @@ class ListSeries extends ListRecords
                             return;
                         }
 
-                        app('Illuminate\Contracts\Bus\Dispatcher')
-                            ->dispatch(new FetchTmdbIds(
-                                vodChannelIds: null,
-                                seriesIds: null,
-                                vodPlaylistId: null,
-                                seriesPlaylistId: $allPlaylists ? null : $playlistId,
-                                allVodPlaylists: false,
-                                allSeriesPlaylists: $allPlaylists,
-                                overwriteExisting: $data['overwrite_existing'] ?? false,
-                                user: auth()->user(),
-                            ));
+                        FetchTmdbMetadata::run([
+                            ...($allPlaylists ? [] : ['ids' => [$playlistId]]),
+                            'type' => 'series',
+                            'scope' => $allPlaylists ? 'all' : 'playlist',
+                            'overwrite_existing' => (bool) ($data['overwrite_existing'] ?? false),
+                        ]);
 
                         Notification::make()
                             ->success()
@@ -234,12 +226,10 @@ class ListSeries extends ListRecords
                             ->searchable(),
                     ])
                     ->action(function ($data) {
-                        app('Illuminate\Contracts\Bus\Dispatcher')
-                            ->dispatch(new SyncSeriesStrmFiles(
-                                all_playlists: $data['all_playlists'] ?? false,
-                                playlist_id: $data['playlist'] ?? null,
-                                user_id: auth()->id(),
-                            ));
+                        SyncSeriesStrm::run([
+                            'all_playlists' => (bool) ($data['all_playlists'] ?? false),
+                            'playlist_id' => $data['playlist'] ?? null,
+                        ]);
                     })->after(function () {
                         Notification::make()
                             ->success()
@@ -343,16 +333,14 @@ class ListSeries extends ListRecords
                         ];
                     })
                     ->action(function (array $data): void {
-                        app('Illuminate\Contracts\Bus\Dispatcher')
-                            ->dispatch(new SeriesFindAndReplace(
-                                user_id: auth()->id(), // The ID of the user who owns the content
-                                all_series: $data['all_series'] ?? false,
-                                series_id: $data['series'] ?? null,
-                                use_regex: $data['use_regex'] ?? true,
-                                column: $data['column'] ?? 'title',
-                                find_replace: $data['find_replace'] ?? null,
-                                replace_with: $data['replace_with'] ?? ''
-                            ));
+                        FindReplaceSeries::run([
+                            'all_series' => (bool) ($data['all_series'] ?? false),
+                            'series_id' => $data['series'] ?? null,
+                            'use_regex' => (bool) ($data['use_regex'] ?? true),
+                            'column' => $data['column'] ?? 'name',
+                            'find_replace' => $data['find_replace'] ?? null,
+                            'replace_with' => $data['replace_with'] ?? '',
+                        ]);
                     })->after(function () {
                         Notification::make()
                             ->success()

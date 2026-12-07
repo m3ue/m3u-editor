@@ -4,11 +4,6 @@ namespace App\Services;
 
 use App\Enums\DefaultAuthMode;
 use App\Jobs\AddGroupsToCustomPlaylist;
-use App\Jobs\AddItemsToCustomPlaylist;
-use App\Jobs\MergeChannels;
-use App\Jobs\MergeEpisodes;
-use App\Jobs\UnmergeChannels;
-use App\Jobs\UnmergeEpisodes;
 use App\Models\Bouquet;
 use App\Models\Category;
 use App\Models\Channel;
@@ -20,6 +15,9 @@ use App\Models\PlaylistAlias;
 use App\Models\PlaylistAuth;
 use App\Models\Series;
 use App\Models\User;
+use App\Panel\CustomPlaylists\AddToCustomPlaylist;
+use App\Panel\Merges\MergeItems;
+use App\Panel\Merges\UnmergeItems;
 use App\Settings\GeneralSettings;
 use Carbon\Carbon;
 use Closure;
@@ -38,8 +36,6 @@ use Filament\Schemas\Components\Fieldset;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
 use Filament\Support\Enums\Width;
-use Illuminate\Bus\Batch;
-use Illuminate\Contracts\Bus\Dispatcher;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
@@ -1634,54 +1630,18 @@ class PlaylistService
         if ($groupScoped) {
             $action
                 ->modalDescription('Merge all channels with the same ID in this group into a single channel with failover.')
-                ->action(function (Group $record, array $data) use ($contentType): void {
-                    app('Illuminate\Contracts\Bus\Dispatcher')
-                        ->dispatch(new MergeChannels(
-                            user: auth()->user(),
-                            playlists: collect($data['failover_playlists']),
-                            playlistId: $data['playlist_id'],
-                            checkResolution: $data['by_resolution'] ?? false,
-                            deactivateFailoverChannels: $data['deactivate_failover_channels'] ?? false,
-                            forceCompleteRemerge: $data['force_complete_remerge'] ?? false,
-                            preferCatchupAsPrimary: $data['prefer_catchup_as_primary'] ?? false,
-                            groupId: $record->id,
-                            weightedConfig: self::buildMergeWeightedConfig($data),
-                            fallbackMergeConfig: self::buildMergeFallbackConfig($data),
-                            contentType: $contentType,
-                            mergeKey: $data['merge_key'] ?? 'stream_id',
-                        ));
-                });
+                ->action(fn (Group $record, array $data) => MergeItems::run([
+                    ...$data,
+                    'content_type' => $contentType,
+                    'group_id' => $record->id,
+                ]));
         } else {
             $action
                 ->modalDescription($contentType === 'series'
                     ? __('Link the same series across playlists, then link their episodes as failovers. Series are matched by TMDB ID (or TVDB ID when TMDB is missing), and episodes by TMDB ID or season and episode number.')
                     : 'Merge all channels with the same ID into a single channel with failover.'
                 )
-                ->action(function (array $data) use ($contentType): void {
-                    $job = $contentType === 'series'
-                        ? new MergeEpisodes(
-                            user: auth()->user(),
-                            playlists: collect($data['failover_playlists']),
-                            playlistId: $data['playlist_id'],
-                            deactivateFailoverEpisodes: $data['deactivate_failover_channels'] ?? false,
-                            forceCompleteRemerge: $data['force_complete_remerge'] ?? false,
-                        )
-                        : new MergeChannels(
-                            user: auth()->user(),
-                            playlists: collect($data['failover_playlists']),
-                            playlistId: $data['playlist_id'],
-                            checkResolution: $data['by_resolution'] ?? false,
-                            deactivateFailoverChannels: $data['deactivate_failover_channels'] ?? false,
-                            forceCompleteRemerge: $data['force_complete_remerge'] ?? false,
-                            preferCatchupAsPrimary: $data['prefer_catchup_as_primary'] ?? false,
-                            weightedConfig: self::buildMergeWeightedConfig($data),
-                            fallbackMergeConfig: self::buildMergeFallbackConfig($data),
-                            contentType: $contentType,
-                            mergeKey: $data['merge_key'] ?? 'stream_id',
-                        );
-
-                    app('Illuminate\Contracts\Bus\Dispatcher')->dispatch($job);
-                });
+                ->action(fn (array $data) => MergeItems::run([...$data, 'content_type' => $contentType]));
         }
 
         return $action;
@@ -1713,14 +1673,11 @@ class PlaylistService
                         ->default(false),
                 ])
                 ->modalDescription('Unmerge all channels with the same ID in this group, removing all failover relationships.')
-                ->action(function (Group $record, array $data): void {
-                    app(Dispatcher::class)
-                        ->dispatch(new UnmergeChannels(
-                            user: auth()->user(),
-                            groupId: $record->id,
-                            reactivateChannels: $data['reactivate_channels'] ?? false,
-                        ));
-                });
+                ->action(fn (Group $record, array $data) => UnmergeItems::run([
+                    'content_type' => $contentType,
+                    'group_id' => $record->id,
+                    'reactivate_channels' => $data['reactivate_channels'] ?? false,
+                ]));
         } else {
             $action
                 ->schema([
@@ -1745,21 +1702,11 @@ class PlaylistService
                     ? __('Unmerge all series and episodes, removing all failover relationships.')
                     : 'Unmerge all channels with the same ID, removing all failover relationships.'
                 )
-                ->action(function (array $data) use ($isSeries): void {
-                    $job = $isSeries
-                        ? new UnmergeEpisodes(
-                            user: auth()->user(),
-                            playlistId: $data['playlist_id'] ?? null,
-                            reactivateEpisodes: $data['reactivate_channels'] ?? false,
-                        )
-                        : new UnmergeChannels(
-                            user: auth()->user(),
-                            playlistId: $data['playlist_id'] ?? null,
-                            reactivateChannels: $data['reactivate_channels'] ?? false,
-                        );
-
-                    app(Dispatcher::class)->dispatch($job);
-                });
+                ->action(fn (array $data) => UnmergeItems::run([
+                    'content_type' => $contentType,
+                    'playlist_id' => $data['playlist_id'] ?? null,
+                    'reactivate_channels' => $data['reactivate_channels'] ?? false,
+                ]));
         }
 
         return $action;
@@ -1778,13 +1725,7 @@ class PlaylistService
             ->schema(self::getAddToPlaylistSchema($type))
             ->fetchSelectedRecords(false)
             ->action(function (Builder $recordsQuery, array $data) use ($type): void {
-                AddItemsToCustomPlaylist::dispatch(
-                    userId: auth()->id(),
-                    itemIds: self::selectedRecordIds($recordsQuery),
-                    customPlaylistId: (int) $data['playlist'],
-                    data: $data,
-                    type: $type,
-                );
+                AddToCustomPlaylist::run([...$data, 'ids' => self::selectedRecordIds($recordsQuery), 'type' => $type]);
 
                 Notification::make()
                     ->info()
@@ -1809,13 +1750,7 @@ class PlaylistService
             ->label('Add to Custom Playlist')
             ->schema(self::getAddToPlaylistSchema($type))
             ->action(function ($record, array $data) use ($type): void {
-                AddItemsToCustomPlaylist::dispatch(
-                    userId: auth()->id(),
-                    itemIds: [$record->id],
-                    customPlaylistId: (int) $data['playlist'],
-                    data: $data,
-                    type: $type,
-                );
+                AddToCustomPlaylist::run([...$data, 'ids' => [$record->id], 'type' => $type]);
 
                 Notification::make()
                     ->info()

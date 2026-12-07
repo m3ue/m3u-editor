@@ -14,6 +14,7 @@ pub struct EpgChannel {
     pub epg_id: i64,
     pub user_id: i64,
     pub icon: Option<String>,
+    pub icon_custom: Option<String>,
     pub additional_display_names: Option<Json<Vec<String>>>,
     pub import_batch_no: Option<String>,
     pub source_id: Option<String>,

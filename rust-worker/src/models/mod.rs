@@ -78,15 +78,15 @@ mod viewer;
 pub use arr_integration::ArrIntegration;
 pub use cached_content_file::CachedContentFile;
 pub use category::{Category, CategoryPolicy};
-pub use channel::Channel;
+pub use channel::{Channel, ChannelPolicy};
 pub use channel_failover::ChannelFailover;
 pub use channel_scrubber::{ChannelScrubber, ChannelScrubberLog, ChannelScrubberLogChannel};
 pub use dvr_recording::{DvrRecording, DvrRecordingRule, DvrSetting};
 pub use emby_library_mapping::{EmbyLibraryMapping, PublishingIntegration};
-pub use epg::Epg;
+pub use epg::{Epg, EpgPolicy};
 pub use epg_channel::{EpgChannel, EpgChannelCustom, EpgMapCandidate};
 pub use epg_programme::EpgProgramme;
-pub use episode::Episode;
+pub use episode::{Episode, EpisodePolicy};
 pub use group::{Group, GroupPolicy};
 pub use media_failover::{EpisodeFailover, SeriesFailover};
 pub use media_request::{ArrQueueEvent, MediaRequest};
@@ -94,14 +94,14 @@ pub use media_server::{MediaServerChannel, MediaServerSyncProgress};
 pub use media_source_match::{MediaServerIntegration, MediaSourceMatch};
 pub use network::{Network, NetworkContent, NetworkProgramme};
 pub use output::{
-    Bouquet, OutputCustomPlaylist, OutputMergedPlaylist, OutputPlaylist, OutputPlaylistAlias, OutputUser, PlaylistAuth,
-    Tag,
+    Bouquet, CustomPlaylistPolicy, OutputCustomPlaylist, OutputMergedPlaylist, OutputPlaylist, OutputPlaylistAlias,
+    OutputUser, PlaylistAuth, Tag,
 };
 pub use playlist::{Playlist, PlaylistPolicy};
 pub use playlist_sync_status::{PlaylistSyncStatus, PlaylistSyncStatusLog};
 pub use provider_migration_plan_row::ProviderMigrationPlanRow;
 pub use season::Season;
-pub use series::Series;
+pub use series::{Series, SeriesPolicy};
 pub use source_category::SourceCategory;
 pub use source_group::SourceGroup;
 pub use stream_watch_session::StreamWatchSession;

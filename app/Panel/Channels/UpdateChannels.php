@@ -12,7 +12,7 @@ use Illuminate\Support\Facades\Validator;
 
 /**
  * The Channels table's column bulk actions (enable, preferred icon, timeshift, stream
- * profile, ...): one column of `values` set on every selected channel, in batches of 100
+ * profile, ...), live and VOD (`vod`): one column of `values` set on every selected channel, in batches of 100
  * ids so a "select all" over 100k+ rows never loads them. Some columns carry the side
  * effects their Filament action had: see `handle()`.
  */
@@ -49,6 +49,7 @@ class UpdateChannels extends PanelAction
         $rules = [
             'values' => ['required', 'array:'.implode(',', array_keys(self::COLUMNS)), 'size:1'],
             'overwrite' => ['sometimes', 'boolean'],
+            'vod' => ['sometimes', 'boolean'],
         ];
         foreach (self::COLUMNS as $column => $columnRules) {
             $rules["values.{$column}"] = ['sometimes', ...$columnRules];
@@ -70,7 +71,8 @@ class UpdateChannels extends PanelAction
         }
 
         if ($column === 'enabled') {
-            SyncPlexDvrJob::dispatchIfConfigured(trigger: $value ? 'channel_bulk_enable' : 'channel_bulk_disable');
+            $kind = ($options['vod'] ?? false) ? 'vod' : 'channel';
+            SyncPlexDvrJob::dispatchIfConfigured(trigger: $kind.($value ? '_bulk_enable' : '_bulk_disable'));
         }
 
         return ['updated' => $updated];

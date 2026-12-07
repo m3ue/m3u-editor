@@ -7,12 +7,12 @@ use App\Filament\Exports\ChannelExporter;
 use App\Filament\Imports\ChannelImporter;
 use App\Filament\Resources\Channels\ChannelResource;
 use App\Filament\Resources\EpgMaps\EpgMapResource;
-use App\Jobs\ChannelFindAndReplace;
-use App\Jobs\ChannelFindAndReplaceReset;
-use App\Jobs\MapPlaylistChannelsToEpg;
 use App\Models\Channel;
 use App\Models\Playlist;
-use App\Services\EpgCacheService;
+use App\Panel\Channels\FindReplaceChannels;
+use App\Panel\Channels\MapChannelsToEpg;
+use App\Panel\Channels\ResetChannelFindReplace;
+use App\Panel\Playlists\UnmapPlaylistEpg;
 use App\Services\PlaylistService;
 use App\Traits\RenderlessColumnUpdates;
 use Filament\Actions\Action;
@@ -85,17 +85,14 @@ class ListChannels extends ListRecords
                 Action::make('map')
                     ->label(__('Map EPG to Playlist'))
                     ->schema(EpgMapResource::getForm())
-                    ->action(function (array $data): void {
-                        app('Illuminate\Contracts\Bus\Dispatcher')
-                            ->dispatch(new MapPlaylistChannelsToEpg(
-                                epg: (int) $data['epg_id'],
-                                playlist: $data['playlist_id'],
-                                groups: $data['group_ids'] ?? null,
-                                force: $data['override'],
-                                recurring: $data['recurring'],
-                                settings: $data['settings'] ?? [],
-                            ));
-                    })->after(function () {
+                    ->action(fn (array $data) => MapChannelsToEpg::run([
+                        'epg_id' => $data['epg_id'],
+                        'playlist_id' => $data['playlist_id'],
+                        'group_ids' => $data['group_ids'] ?? null,
+                        'override' => $data['override'] ?? false,
+                        'recurring' => $data['recurring'] ?? false,
+                        'settings' => $data['settings'] ?? [],
+                    ]))->after(function () {
                         Notification::make()
                             ->success()
                             ->title(__('EPG to Channel mapping'))
@@ -120,13 +117,7 @@ class ListChannels extends ListRecords
                             ->searchable()
                             ->helperText(text: 'Playlist to clear EPG mappings for.'),
                     ])
-                    ->action(function (array $data): void {
-                        $playlist = Playlist::find($data['playlist_id']);
-                        $playlist->live_channels()->update(['epg_channel_id' => null]);
-
-                        // Invalidate cached EPG XML files for the playlist to reflect unmapped channels immediately
-                        EpgCacheService::clearPlaylistEpgCacheFile($playlist);
-                    })->after(function () {
+                    ->action(fn (array $data) => UnmapPlaylistEpg::run(['ids' => [$data['playlist_id']]]))->after(function () {
                         Notification::make()
                             ->success()
                             ->title(__('EPG Channel mapping removed'))
@@ -224,18 +215,14 @@ class ListChannels extends ListRecords
                                 ->placeholder(__('Leave empty to remove')),
                         ];
                     })
-                    ->action(function (array $data): void {
-                        app('Illuminate\Contracts\Bus\Dispatcher')
-                            ->dispatch(new ChannelFindAndReplace(
-                                user_id: auth()->id(), // The ID of the user who owns the content
-                                all_playlists: $data['all_playlists'] ?? false,
-                                playlist_id: $data['playlist'] ?? null,
-                                use_regex: $data['use_regex'] ?? true,
-                                column: $data['column'] ?? 'title',
-                                find_replace: $data['find_replace'] ?? null,
-                                replace_with: $data['replace_with'] ?? ''
-                            ));
-                    })->after(function () {
+                    ->action(fn (array $data) => FindReplaceChannels::run([
+                        'all_playlists' => $data['all_playlists'] ?? false,
+                        'playlist_id' => $data['playlist'] ?? null,
+                        'use_regex' => $data['use_regex'] ?? true,
+                        'column' => $data['column'] ?? 'title',
+                        'find_replace' => $data['find_replace'] ?? null,
+                        'replace_with' => $data['replace_with'] ?? '',
+                    ]))->after(function () {
                         Notification::make()
                             ->success()
                             ->title(__('Find & Replace started'))
@@ -276,15 +263,11 @@ class ListChannels extends ListRecords
                             ->required()
                             ->columnSpan(1),
                     ])
-                    ->action(function (array $data): void {
-                        app('Illuminate\Contracts\Bus\Dispatcher')
-                            ->dispatch(new ChannelFindAndReplaceReset(
-                                user_id: auth()->id(), // The ID of the user who owns the content
-                                all_playlists: $data['all_playlists'] ?? false,
-                                playlist_id: $data['playlist'] ?? null,
-                                column: $data['column'] ?? 'title',
-                            ));
-                    })->after(function () {
+                    ->action(fn (array $data) => ResetChannelFindReplace::run([
+                        'all_playlists' => $data['all_playlists'] ?? false,
+                        'playlist_id' => $data['playlist'] ?? null,
+                        'column' => $data['column'] ?? 'title',
+                    ]))->after(function () {
                         Notification::make()
                             ->success()
                             ->title(__('Find & Replace reset started'))

@@ -1,13 +1,18 @@
 //! The Channels table's actions (`App\Panel\Channels\...`).
 
-use laravel::db::{Condition, Expr, IntoExpr, Values};
+use std::collections::HashMap;
+
+use laravel::db::sqlx::AssertSqlSafe;
+use laravel::db::{self, Builder, Condition, Expr, IntoExpr, Values};
 use laravel::prelude::*;
 use laravel::validation::Sometimes;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::super::response::php_json;
-use super::{Boolean, Call, Numeric, Size, request_job};
-use crate::models::Channel;
+use super::{Boolean, Call, Numeric, PhpArray, Size, hand_back, request_job};
+use crate::media::logo_cache;
+use crate::models::{Channel, ChannelPolicy, Epg, EpgChannel, EpgPolicy, Group, GroupPolicy};
+use crate::playlist::import::sql;
 use crate::playlist::output::epg;
 
 /// A selection and the one column to set on it (`UpdateChannels`).
@@ -39,6 +44,9 @@ struct Update {
     #[serde(default)]
     #[validate(Boolean)]
     overwrite: bool,
+    #[serde(default)]
+    #[validate(Boolean)]
+    vod: bool,
 }
 
 /// `UpdateChannels::COLUMNS`: the columns a bulk update may set, each with its rules.
@@ -153,15 +161,7 @@ fn trimmed_or_null(value: Option<String>) -> Option<String> {
 /// caches of the channels' playlists, and enabling or disabling queues a Plex DVR sync.
 pub(super) async fn update(call: &Call<'_>) -> laravel::Result<Response> {
     let input: Update = call.input().await?;
-    let channels = || Channel::query().filter(Channel::is_aio_failover_clone.eq(false));
-    call.owned(
-        channels(),
-        Channel::id,
-        Channel::user_id,
-        &input.ids,
-        "Channel not found.",
-    )
-    .await?;
+    owned(call, &input.ids).await?;
     let enabled = input.values.enabled.present().copied();
     let Some(change) = input.values.change(input.overwrite) else {
         return Err(super::hand_back());
@@ -188,14 +188,329 @@ pub(super) async fn update(call: &Call<'_>) -> laravel::Result<Response> {
     }
 
     if let Some(enabled) = enabled {
-        let trigger = if enabled {
-            "channel_bulk_enable"
-        } else {
-            "channel_bulk_disable"
-        };
+        let kind = if input.vod { "vod" } else { "channel" };
+        let change = if enabled { "enable" } else { "disable" };
+        let trigger = format!("{kind}_bulk_{change}");
         request_job("plex_dvr_sync", json!({ "trigger": trigger })).await?;
     }
     Ok(php_json(200, &json!({ "updated": updated })))
+}
+
+/// `Channel::query()`: the channels, without AIOStreams failover clones.
+fn channels() -> Builder<Channel> {
+    Channel::query().filter(Channel::is_aio_failover_clone.eq(false))
+}
+
+/// `PanelAction::owned($user, $input, Channel::class)`.
+async fn owned(call: &Call<'_>, ids: &[i64]) -> laravel::Result<()> {
+    call.owned(channels(), Channel::id, Channel::user_id, ids, "Channel not found.")
+        .await
+}
+
+/// A selection (`ids`, `['required', 'array', 'min:1']` of `['required', 'integer', 'distinct']`).
+#[laravel::input]
+#[validate(anyone)]
+struct Selection {
+    #[validate(required, min_items(1), distinct)]
+    ids: Vec<i64>,
+    #[serde(default)]
+    #[validate(Boolean)]
+    vod: bool,
+}
+
+/// `MoveChannels`: a selection, and the playlist and group it moves to.
+#[laravel::input]
+#[validate(anyone)]
+struct Move {
+    #[validate(required, min_items(1), distinct)]
+    ids: Vec<i64>,
+    playlist_id: i64,
+    group_id: i64,
+}
+
+/// `channels/move` (`MoveChannels`): the selected channels of one playlist join a group, 100
+/// ids at a time, only those not already in it changing.
+pub(super) async fn move_to_group(call: &Call<'_>) -> laravel::Result<Response> {
+    let input: Move = call.input().await?;
+    owned(call, &input.ids).await?;
+    let groups = Group::query().filter(Group::deleted_at.is_null());
+    let group = call
+        .authorized(groups, &[input.group_id], GroupPolicy::update, "Group not found.")
+        .await?
+        .remove(0);
+    if group.is_merged {
+        // `ChannelObserver::saving()` refuses it; the editor words the error
+        return Err(hand_back());
+    }
+
+    let now = call.fresh_timestamp();
+    let name = group.name.clone().unwrap_or_default();
+    let mut moved = 0;
+    for chunk in input.ids.chunks(100) {
+        moved += channels()
+            .filter(
+                Channel::id.is_in(chunk.iter().copied())
+                    & Channel::playlist_id.eq(input.playlist_id)
+                    & (Channel::group_id.is_distinct_from(group.id) | Channel::group.is_distinct_from(name.clone())),
+            )
+            .update_values(
+                Values::new()
+                    .set("group", group.name.clone())
+                    .set("group_id", group.id)
+                    .set("updated_at", now),
+            )
+            .await?;
+    }
+    Ok(php_json(200, &json!({ "moved": moved })))
+}
+
+/// `RecountChannels`: a selection and the first number.
+#[laravel::input]
+#[validate(anyone)]
+struct Recount {
+    #[validate(required, min_items(1), distinct)]
+    ids: Vec<i64>,
+    start: i64,
+    #[serde(default)]
+    #[validate(Boolean)]
+    vod: bool,
+}
+
+/// `channels/recount` (`RecountChannels`): `SortService::bulkRecountChannels()`, numbering the
+/// selected channels from `start` in sort order (ties by id), then the EPG caches of their
+/// playlists cleared, and a live renumber's Plex DVR sync.
+pub(super) async fn recount(call: &Call<'_>) -> laravel::Result<Response> {
+    let input: Recount = call.input().await?;
+    owned(call, &input.ids).await?;
+    // A window function update, which the query builder has no form for
+    sql::connection()?
+        .query(AssertSqlSafe(
+            "UPDATE channels SET channel = t.rn + $1, channel_minor = NULL FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY sort, id) AS rn \
+             FROM channels WHERE id = ANY($2)) t WHERE channels.id = t.id",
+        ))
+        .bind((input.start - 1).max(0))
+        .bind(input.ids.clone())
+        .update()
+        .await?;
+    epg::clear_cache_for_channel_ids(&input.ids).await?;
+    if !input.vod {
+        request_job("plex_dvr_sync", json!({ "trigger": "channel_recount" })).await?;
+    }
+    Ok(php_json(200, &json!({ "renumbered": input.ids.len() })))
+}
+
+/// `channels/refresh-logo-cache` (`RefreshChannelLogos`): the cached logos of the selected
+/// channels and their EPG channels (and a VOD's poster images) removed.
+pub(super) async fn refresh_logo_cache(call: &Call<'_>) -> laravel::Result<Response> {
+    let input: Selection = call.input().await?;
+    owned(call, &input.ids).await?;
+    let mut urls: Vec<String> = Vec::new();
+    for chunk in input.ids.chunks(500) {
+        let found = channels()
+            .filter(Channel::id.is_in(chunk.iter().copied()))
+            .get()
+            .await?;
+        let epg_ids: Vec<i64> = found.iter().filter_map(|channel| channel.epg_channel_id).collect();
+        let icons: HashMap<i64, EpgChannel> = if epg_ids.is_empty() {
+            HashMap::new()
+        } else {
+            EpgChannel::query()
+                .filter(EpgChannel::id.is_in(epg_ids))
+                .get()
+                .await?
+                .into_iter()
+                .map(|epg_channel| (epg_channel.id, epg_channel))
+                .collect()
+        };
+        for channel in found {
+            let epg_channel = channel.epg_channel_id.and_then(|id| icons.get(&id));
+            urls.extend(channel.logo);
+            urls.extend(channel.logo_internal);
+            urls.extend(epg_channel.and_then(|epg_channel| epg_channel.icon_custom.clone()));
+            urls.extend(epg_channel.and_then(|epg_channel| epg_channel.icon.clone()));
+            if input.vod {
+                for image in ["movie_image", "cover_big"] {
+                    if let Some(Value::String(url)) = channel.info.as_ref().and_then(|info| info.get(image)) {
+                        urls.push(url.clone());
+                    }
+                }
+            }
+        }
+    }
+    let cleared = logo_cache::clear_by_urls(urls.iter().map(String::as_str));
+    Ok(php_json(200, &json!({ "cleared": cleared })))
+}
+
+/// `channels/unmap-epg` (`UnmapChannelEpg`): the selected channels' EPG channel cleared, 500
+/// ids at a time, with the cached EPG files of the playlists that output them.
+pub(super) async fn unmap_epg(call: &Call<'_>) -> laravel::Result<Response> {
+    let input: Selection = call.input().await?;
+    owned(call, &input.ids).await?;
+    let now = call.fresh_timestamp();
+    let mut unmapped = 0;
+    for chunk in input.ids.chunks(500) {
+        unmapped += channels()
+            .filter(Channel::id.is_in(chunk.iter().copied()))
+            .update_values(Values::new().set("epg_channel_id", None::<i64>).set("updated_at", now))
+            .await?;
+        epg::clear_cache_for_channel_ids(chunk).await?;
+    }
+    Ok(php_json(200, &json!({ "unmapped": unmapped })))
+}
+
+/// `AddChannelFailovers`: a selection and the master channel.
+#[laravel::input]
+#[validate(anyone)]
+struct Failovers {
+    #[validate(required, min_items(1), distinct)]
+    ids: Vec<i64>,
+    master_id: i64,
+}
+
+/// `channels/add-failovers` (`AddChannelFailovers`): each selected channel but the master
+/// becomes its failover (`firstOrCreate()`, owned by the master's owner).
+pub(super) async fn add_failovers(call: &Call<'_>) -> laravel::Result<Response> {
+    let input: Failovers = call.input().await?;
+    owned(call, &input.ids).await?;
+    let master = call
+        .authorized(
+            channels(),
+            &[input.master_id],
+            ChannelPolicy::update,
+            "Channel not found.",
+        )
+        .await?
+        .remove(0);
+
+    let now = call.fresh_timestamp();
+    let mut added = 0;
+    for id in input.ids.iter().copied().filter(|id| *id != master.id) {
+        let link = || {
+            db::table("channel_failovers")
+                .filter(db::col("channel_id").eq(master.id) & db::col("channel_failover_id").eq(id))
+        };
+        if link().exists().await? {
+            continue;
+        }
+        db::table("channel_failovers")
+            .insert(
+                Values::new()
+                    .set("channel_id", master.id)
+                    .set("channel_failover_id", id)
+                    .set("user_id", master.user_id)
+                    .set("updated_at", now)
+                    .set("created_at", now),
+            )
+            .await?;
+        added += 1;
+    }
+    Ok(php_json(200, &json!({ "added": added })))
+}
+
+/// `MapChannelsToEpg`: the EPG, and the selected channels or a playlist's (some groups').
+#[laravel::input]
+#[validate(anyone)]
+struct MapEpg {
+    epg_id: i64,
+    ids: Option<Vec<i64>>,
+    playlist_id: Option<i64>,
+    #[serde(default)]
+    group_ids: Option<Vec<i64>>,
+    #[serde(default)]
+    #[validate(Boolean)]
+    r#override: bool,
+    #[serde(default)]
+    #[validate(Boolean)]
+    recurring: bool,
+    #[serde(default)]
+    #[validate(PhpArray)]
+    settings: Option<Value>,
+}
+
+/// `channels/map-epg` (`MapChannelsToEpg`): queues the mapping once the EPG and the channels
+/// (or playlist) are the user's.
+pub(super) async fn map_epg(call: &Call<'_>) -> laravel::Result<Response> {
+    let input: MapEpg = call.input().await?;
+    if input.ids.is_none() && input.playlist_id.is_none() {
+        return Err(hand_back());
+    }
+    call.authorized(Epg::query(), &[input.epg_id], EpgPolicy::update, "Epg not found.")
+        .await?;
+    scope(call, input.ids.as_deref(), false, input.playlist_id).await?;
+    call.queue().await
+}
+
+/// `FindReplaceChannels`: what to replace, and where.
+#[laravel::input]
+#[validate(anyone)]
+struct FindReplace {
+    #[validate(required, one_of("title", "name", "info->description", "info->genre"))]
+    column: String,
+    #[serde(default)]
+    #[validate(Boolean)]
+    use_regex: bool,
+    #[validate(required)]
+    find_replace: String,
+    #[serde(default)]
+    replace_with: Option<String>,
+    ids: Option<Vec<i64>>,
+    #[serde(default)]
+    #[validate(Boolean)]
+    all_playlists: bool,
+    playlist_id: Option<i64>,
+}
+
+/// `channels/find-replace` (`FindReplaceChannels`): queues the replace once its scope is the
+/// user's.
+pub(super) async fn find_replace(call: &Call<'_>) -> laravel::Result<Response> {
+    let input: FindReplace = call.input().await?;
+    scope(call, input.ids.as_deref(), input.all_playlists, input.playlist_id).await?;
+    call.queue().await
+}
+
+/// `ResetChannelFindReplace`: the column to reset, and where.
+#[laravel::input]
+#[validate(anyone)]
+struct FindReplaceReset {
+    #[validate(required, one_of("title", "name", "logo", "url"))]
+    column: String,
+    ids: Option<Vec<i64>>,
+    #[serde(default)]
+    #[validate(Boolean)]
+    all_playlists: bool,
+    playlist_id: Option<i64>,
+}
+
+/// `channels/find-replace-reset` (`ResetChannelFindReplace`): queues the reset once its scope
+/// is the user's.
+pub(super) async fn find_replace_reset(call: &Call<'_>) -> laravel::Result<Response> {
+    let input: FindReplaceReset = call.input().await?;
+    scope(call, input.ids.as_deref(), input.all_playlists, input.playlist_id).await?;
+    call.queue().await
+}
+
+/// `channels/probe` (`ProbeChannels`): queues the probe of the selected channels.
+pub(super) async fn probe(call: &Call<'_>) -> laravel::Result<Response> {
+    let input: Selection = call.input().await?;
+    owned(call, &input.ids).await?;
+    call.queue().await
+}
+
+/// `PanelAction::scope($user, $input, Channel::class)`.
+async fn scope(
+    call: &Call<'_>,
+    ids: Option<&[i64]>,
+    all_playlists: bool,
+    playlist_id: Option<i64>,
+) -> laravel::Result<()> {
+    call.scope(
+        channels(),
+        Channel::id,
+        Channel::user_id,
+        (ids, all_playlists, playlist_id),
+        "Channel not found.",
+    )
+    .await
 }
 
 #[cfg(test)]

@@ -3,8 +3,9 @@
 namespace App\Filament\Resources\Series\Pages;
 
 use App\Filament\Resources\Series\SeriesResource;
-use App\Jobs\ProcessM3uImportSeriesEpisodes;
-use App\Jobs\SyncSeriesStrmFiles;
+use App\Panel\Episodes\UpdateEpisodes;
+use App\Panel\Series\ProcessSeries;
+use App\Panel\Series\SyncSeriesStrm;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
 use Filament\Actions\DeleteAction;
@@ -27,10 +28,7 @@ class EditSeries extends EditRecord
                     ->label(__('Fetch Provider Metadata'))
                     ->icon('heroicon-o-arrow-down-tray')
                     ->action(function ($record) {
-                        app('Illuminate\Contracts\Bus\Dispatcher')
-                            ->dispatch(new ProcessM3uImportSeriesEpisodes(
-                                playlistSeries: $record,
-                            ));
+                        ProcessSeries::run(['ids' => [$record->id]]);
                     })->after(function () {
                         Notification::make()
                             ->success()
@@ -47,10 +45,7 @@ class EditSeries extends EditRecord
                 Action::make('sync')
                     ->label(__('Sync Series .strm files'))
                     ->action(function ($record) {
-                        app('Illuminate\Contracts\Bus\Dispatcher')
-                            ->dispatch(new SyncSeriesStrmFiles(
-                                series: $record,
-                            ));
+                        SyncSeriesStrm::run(['ids' => [$record->id]]);
                     })->after(function () {
                         Notification::make()
                             ->success()
@@ -68,9 +63,7 @@ class EditSeries extends EditRecord
                 Action::make('enable')
                     ->label(__('Enable all episodes'))
                     ->action(function ($record): void {
-                        $record->episodes()->update([
-                            'enabled' => true,
-                        ]);
+                        UpdateEpisodes::run(['series_ids' => [$record->id], 'values' => ['enabled' => true]]);
                     })->after(function ($livewire) {
                         $livewire->dispatch('refreshRelation');
                         Notification::make()
@@ -88,9 +81,7 @@ class EditSeries extends EditRecord
                 Action::make('disable')
                     ->label(__('Disable all episodes'))
                     ->action(function ($record): void {
-                        $record->episodes()->update([
-                            'enabled' => false,
-                        ]);
+                        UpdateEpisodes::run(['series_ids' => [$record->id], 'values' => ['enabled' => false]]);
                     })->after(function ($livewire) {
                         $livewire->dispatch('refreshRelation');
                         Notification::make()
