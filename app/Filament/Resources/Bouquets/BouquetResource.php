@@ -16,6 +16,7 @@ use App\Models\Bouquet;
 use App\Models\CustomPlaylist;
 use App\Models\MergedPlaylist;
 use App\Models\Playlist;
+use App\Panel\Bouquets\CleanUpBouquets;
 use App\Rules\ValidRegexPattern;
 use App\Traits\HasUserFiltering;
 use BackedEnum;
@@ -369,7 +370,7 @@ class BouquetResource extends Resource
                             : __('Remove these entries that are no longer selectable?').' '.implode(', ', $stale);
                     })
                     ->action(function (Bouquet $record): void {
-                        $record->removeStaleSelectionNames();
+                        CleanUpBouquets::run(['ids' => [$record->getKey()]]);
                         Notification::make()->success()->title(__('Missing entries removed'))->send();
                     })
                     ->button()

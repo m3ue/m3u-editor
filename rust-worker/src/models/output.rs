@@ -194,10 +194,18 @@ pub struct Bouquet {
     pub id: i64,
     pub user_id: Option<i64>,
     pub playlist_id: Option<i64>,
+    pub custom_playlist_id: Option<i64>,
+    pub merged_playlist_id: Option<i64>,
     pub kind: Option<String>,
     pub group_selections: Option<Value>,
     pub created_at: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,
+}
+
+impl crate::models::Keyed for Bouquet {
+    fn key(&self) -> i64 {
+        self.id
+    }
 }
 
 /// A Spatie tag (custom playlist groups and categories).

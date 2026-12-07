@@ -9,7 +9,7 @@ use serde::Serialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
-use super::{Boolean, Call, request_job};
+use super::{Boolean, Call, clear_playlist_epg_cache, request_job};
 use crate::http::response::php_json;
 use crate::jobs::{CopyAttributesToPlaylist, DuplicatePlaylist};
 use crate::models::{
@@ -599,13 +599,7 @@ pub(super) async fn unmap_epg(call: &Call<'_>) -> laravel::Result<Response> {
             )
             .update_values(Values::new().set("epg_channel_id", None::<i64>).set("updated_at", now))
             .await?;
-        // `EpgCacheService::clearPlaylistEpgCacheFile()`
-        let disk = laravel::storage::disk("local")?;
-        for extension in ["xml", "xml.gz"] {
-            let _ = disk
-                .delete(&format!("playlist-epg-files/playlists-{}-epg.{extension}", playlist.id))
-                .await;
-        }
+        clear_playlist_epg_cache("playlists", playlist.id).await?;
     }
     Ok(php_json(200, &json!({ "unmapped": unmapped })))
 }

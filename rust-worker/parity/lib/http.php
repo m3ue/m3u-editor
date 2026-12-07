@@ -1549,4 +1549,26 @@ foreach (['01JQ0000000000000000PANELA' => 'Panel Viewer A', '01JQ000000000000000
     }
 }
 
+// Panel API bouquet clean up: the owner's bouquets on the standard, custom and merged
+// playlists, each selecting names (pairs) that resolve and some that no longer do, and one
+// with nothing stale.
+$resolving = fn (string $table, array $where) => DB::table($table)->where($where)->orderBy('id')->value('name') ?? throw new RuntimeException("no {$table} row to select");
+$liveName = $resolving('source_groups', ['playlist_id' => 1, 'type' => 'live']);
+$vodName = $resolving('source_groups', ['playlist_id' => 1, 'type' => 'vod']);
+$categoryName = $resolving('source_categories', ['playlist_id' => 1]);
+$untaggedShows = DB::table('categories')->where('id', DB::table('series')->where('playlist_id', 1)->orderBy('id')->value('category_id'))->value('name')
+    ?? throw new RuntimeException('no category on the first series');
+foreach ([
+    ['Panel Clean Standard', ['playlist_id' => 1], ['selected_groups' => [$liveName, 'Panel Gone Live', $liveName], 'selected_vod_groups' => [$vodName, 'Panel Gone VOD'],
+        'selected_categories' => ['Panel Gone Category', $categoryName]]],
+    ['Panel Clean Fine', ['playlist_id' => 1], ['selected_groups' => [$liveName], 'selected_categories' => []]],
+    ['Panel Clean Custom', ['custom_playlist_id' => $customPlaylistId], ['selected_groups' => ['Custom First', 'Panel Gone Tag', 'Custom Second'],
+        'selected_vod_groups' => ['Panel Gone VOD'], 'selected_categories' => ['Custom Shows', $untaggedShows, 'Panel Gone Shows']]],
+    ['Panel Clean Merged', ['merged_playlist_id' => $mergedId], ['selected_groups' => [['playlist_id' => 1, 'name' => $liveName], ['playlist_id' => 1, 'name' => 'Panel Gone Live'],
+        'bare name', ['playlist_id' => '1', 'name' => 'Panel Gone Live']], 'selected_categories' => [['playlist_id' => 1, 'name' => $categoryName]]]],
+] as [$name, $target, $selections]) {
+    DB::table('bouquets')->insert([...$target, 'user_id' => $userId, 'name' => $name, 'kind' => 'allow', 'group_selections' => json_encode($selections),
+        'created_at' => '2024-01-01 00:00:00', 'updated_at' => '2024-01-01 00:00:00']);
+}
+
 echo "http fixtures ready\n";

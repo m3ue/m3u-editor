@@ -640,7 +640,7 @@ fn providers(config: Option<&Value>) -> Vec<Map<String, Value>> {
 }
 
 /// `selectionNames()`.
-fn selection_names(selection: &[Value]) -> Vec<String> {
+pub(crate) fn selection_names(selection: &[Value]) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     for item in selection {
         let name = match item {
@@ -659,7 +659,7 @@ fn selection_names(selection: &[Value]) -> Vec<String> {
 
 /// `selectionPairs()`: well-formed pairs, the last of each `playlist_id:name` kept in the
 /// position of the first.
-fn selection_pairs(selection: &[Value]) -> Vec<(i64, String)> {
+pub(crate) fn selection_pairs(selection: &[Value]) -> Vec<(i64, String)> {
     let mut pairs: Vec<(i64, String)> = Vec::new();
     for item in selection {
         let Value::Object(map) = item else { continue };
@@ -684,7 +684,7 @@ fn selection_pairs(selection: &[Value]) -> Vec<(i64, String)> {
 }
 
 /// `selectionNamesByPlaylist()`, in first-seen order.
-fn names_by_playlist(pairs: &[(i64, String)]) -> Vec<(i64, Vec<String>)> {
+pub(crate) fn names_by_playlist(pairs: &[(i64, String)]) -> Vec<(i64, Vec<String>)> {
     let mut grouped: Vec<(i64, Vec<String>)> = Vec::new();
     for (playlist_id, name) in pairs {
         match grouped.iter_mut().find(|(id, _)| id == playlist_id) {

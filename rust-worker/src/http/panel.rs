@@ -46,6 +46,7 @@ mod merges;
 mod networks;
 mod playlists;
 mod series;
+mod stream_profiles;
 mod tmdb;
 mod tv_devices;
 mod viewers;
@@ -75,6 +76,7 @@ macro_rules! actions {
 
 actions! {
     "bouquets/add-groups" => bouquets::add_groups,
+    "bouquets/clean-up" => bouquets::clean_up,
     "cache/now" => cache::now,
     "cache/queue" => cache::queue,
     "categories/update" => categories::update,
@@ -120,6 +122,7 @@ actions! {
     "tv-devices/logout" => tv_devices::logout,
     "tv-devices/revoke" => tv_devices::revoke,
     "tv-devices/restore" => tv_devices::restore,
+    "stream-profiles/generate-defaults" => stream_profiles::generate_defaults,
     "playlist-viewers/clear-progress" => viewers::clear_progress,
     "watch-progress/mark" => viewers::mark,
     "episodes/update" => episodes::update,
@@ -267,6 +270,16 @@ impl std::fmt::Display for HandBack {
 }
 
 impl std::error::Error for HandBack {}
+
+/// `EpgCacheService::clearPlaylistEpgCacheFile()`: the playlist's cached EPG files (`table` is
+/// its `getTable()`), whichever exist.
+async fn clear_playlist_epg_cache(table: &str, id: i64) -> laravel::Result<()> {
+    let disk = laravel::storage::disk("local")?;
+    for extension in ["xml", "xml.gz"] {
+        let _ = disk.delete(&format!("playlist-epg-files/{table}-{id}-epg.{extension}")).await;
+    }
+    Ok(())
+}
 
 /// The error that sends the request back to the editor.
 fn hand_back() -> laravel::Error {

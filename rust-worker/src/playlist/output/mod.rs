@@ -619,7 +619,7 @@ async fn owner(user_id: i64) -> laravel::Result<Option<Owner>> {
 
 /// `User::canUseProxy()`: the proxy integration is on (`M3U_PROXY_INTEGRATION_ENABLED`), and
 /// the user is an admin or holds the `use_proxy` permission.
-fn can_use_proxy(user: &OutputUser) -> bool {
+pub(crate) fn can_use_proxy(user: &OutputUser) -> bool {
     if !proxy_integration_enabled() {
         return false;
     }
