@@ -4,9 +4,10 @@ namespace App\Filament\Resources\CustomPlaylists\RelationManagers;
 
 use App\Filament\Resources\CustomPlaylists\RelationManagers\Concerns\ReordersCustomPlaylistPivotSort;
 use App\Filament\Resources\Series\SeriesResource;
-use App\Jobs\AddItemsToCustomPlaylist;
-use App\Jobs\DetachItemsFromCustomPlaylist;
 use App\Models\Series;
+use App\Panel\CustomPlaylists\AddToCustomPlaylist;
+use App\Panel\CustomPlaylists\DetachFromCustomPlaylist;
+use App\Panel\CustomPlaylists\DetachSelectedFromCustomPlaylist;
 use App\Services\PlaylistService;
 use App\Traits\AppliesTmdbSelection;
 use Filament\Actions\AttachAction;
@@ -23,7 +24,6 @@ use Filament\Tables\Columns\SpatieTagsColumn;
 use Filament\Tables\Columns\TextInputColumn;
 use Filament\Tables\Enums\RecordActionsPosition;
 use Filament\Tables\Filters\SelectFilter;
-use Filament\Tables\Grouping\Group;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -243,11 +243,11 @@ class SeriesRelationManager extends RelationManager
                     ->color('danger')
                     ->button()->hiddenLabel()
                     ->icon('heroicon-o-x-circle')
-                    ->action(function (Model $record) use ($ownerRecord): void {
-                        $tags = $ownerRecord->categoryTags()->get();
-                        $record->detachTags($tags);
-                        $ownerRecord->series()->detach($record->id);
-                    })
+                    ->action(fn (Model $record) => DetachFromCustomPlaylist::run([
+                        'type' => 'series',
+                        'playlist' => $ownerRecord->getKey(),
+                        'ids' => [$record->getKey()],
+                    ]))
                     ->size('sm'),
                 ...SeriesResource::getTableActions(),
             ], position: RecordActionsPosition::BeforeCells)
@@ -257,12 +257,11 @@ class SeriesRelationManager extends RelationManager
                     ->label(__('Detach Selected'))
                     ->fetchSelectedRecords(false)
                     ->action(function (Builder $recordsQuery) use ($ownerRecord): void {
-                        DetachItemsFromCustomPlaylist::dispatch(
-                            userId: auth()->id(),
-                            itemIds: PlaylistService::selectedRecordIds($recordsQuery),
-                            customPlaylistId: $ownerRecord->id,
-                            type: 'series',
-                        );
+                        DetachSelectedFromCustomPlaylist::run([
+                            'type' => 'series',
+                            'playlist' => $ownerRecord->getKey(),
+                            'ids' => PlaylistService::selectedRecordIds($recordsQuery),
+                        ]);
 
                         Notification::make()
                             ->info()
@@ -295,13 +294,13 @@ class SeriesRelationManager extends RelationManager
                     ])
                     ->fetchSelectedRecords(false)
                     ->action(function (Builder $recordsQuery, array $data) use ($ownerRecord): void {
-                        AddItemsToCustomPlaylist::dispatch(
-                            userId: auth()->id(),
-                            itemIds: PlaylistService::selectedRecordIds($recordsQuery),
-                            customPlaylistId: $ownerRecord->id,
-                            data: ['mode' => 'select', 'category' => $data['category']],
-                            type: 'series',
-                        );
+                        AddToCustomPlaylist::run([
+                            'type' => 'series',
+                            'playlist' => $ownerRecord->getKey(),
+                            'ids' => PlaylistService::selectedRecordIds($recordsQuery),
+                            'mode' => 'select',
+                            'category' => $data['category'],
+                        ]);
 
                         Notification::make()
                             ->info()

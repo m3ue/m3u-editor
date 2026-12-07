@@ -1633,12 +1633,6 @@ parameters:
 			path: app/Filament/Resources/CustomPlaylists/RelationManagers/ChannelsRelationManager.php
 
 		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$id\.$#'
-			identifier: property.notFound
-			count: 3
-			path: app/Filament/Resources/CustomPlaylists/RelationManagers/ChannelsRelationManager.php
-
-		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$pivot\.$#'
 			identifier: property.notFound
 			count: 1
@@ -1677,19 +1671,13 @@ parameters:
 		-
 			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Model\:\:channels\(\)\.$#'
 			identifier: method.notFound
-			count: 8
-			path: app/Filament/Resources/CustomPlaylists/RelationManagers/ChannelsRelationManager.php
-
-		-
-			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Model\:\:detachTags\(\)\.$#'
-			identifier: method.notFound
-			count: 1
+			count: 7
 			path: app/Filament/Resources/CustomPlaylists/RelationManagers/ChannelsRelationManager.php
 
 		-
 			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Model\:\:groupTags\(\)\.$#'
 			identifier: method.notFound
-			count: 2
+			count: 1
 			path: app/Filament/Resources/CustomPlaylists/RelationManagers/ChannelsRelationManager.php
 
 		-
@@ -1713,18 +1701,6 @@ parameters:
 		-
 			message: '#^Method App\\Filament\\Resources\\CustomPlaylists\\RelationManagers\\ChannelsRelationManager\:\:getCustomPlaylistPivotSortSlots\(\) should return Illuminate\\Support\\Collection\<int, float\|int\> but returns Illuminate\\Support\\Collection\<int, int\<0, max\>\>\.$#'
 			identifier: return.type
-			count: 1
-			path: app/Filament/Resources/CustomPlaylists/RelationManagers/ChannelsRelationManager.php
-
-		-
-			message: '#^Parameter \#1 \$playlist of static method App\\Facades\\SortFacade\:\:bulkRecountCustomPlaylistChannels\(\) expects App\\Models\\CustomPlaylist, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Filament/Resources/CustomPlaylists/RelationManagers/ChannelsRelationManager.php
-
-		-
-			message: '#^Parameter \#1 \$playlist of static method App\\Facades\\SortFacade\:\:bulkSortAlphaCustomPlaylistChannels\(\) expects App\\Models\\CustomPlaylist, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
 			count: 1
 			path: app/Filament/Resources/CustomPlaylists/RelationManagers/ChannelsRelationManager.php
 
@@ -1757,12 +1733,6 @@ parameters:
 			identifier: method.notFound
 			count: 1
 			path: app/Filament/Resources/CustomPlaylists/RelationManagers/GroupsRelationManager.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$id\.$#'
-			identifier: property.notFound
-			count: 3
-			path: app/Filament/Resources/CustomPlaylists/RelationManagers/SeriesRelationManager.php
 
 		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$pivot\.$#'
@@ -1803,19 +1773,13 @@ parameters:
 		-
 			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Model\:\:categoryTags\(\)\.$#'
 			identifier: method.notFound
-			count: 2
-			path: app/Filament/Resources/CustomPlaylists/RelationManagers/SeriesRelationManager.php
-
-		-
-			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Model\:\:detachTags\(\)\.$#'
-			identifier: method.notFound
 			count: 1
 			path: app/Filament/Resources/CustomPlaylists/RelationManagers/SeriesRelationManager.php
 
 		-
 			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Model\:\:series\(\)\.$#'
 			identifier: method.notFound
-			count: 6
+			count: 5
 			path: app/Filament/Resources/CustomPlaylists/RelationManagers/SeriesRelationManager.php
 
 		-
@@ -1852,12 +1816,6 @@ parameters:
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$enable_proxy\.$#'
 			identifier: property.notFound
 			count: 1
-			path: app/Filament/Resources/CustomPlaylists/RelationManagers/VodRelationManager.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$id\.$#'
-			identifier: property.notFound
-			count: 3
 			path: app/Filament/Resources/CustomPlaylists/RelationManagers/VodRelationManager.php
 
 		-
@@ -1899,19 +1857,13 @@ parameters:
 		-
 			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Model\:\:channels\(\)\.$#'
 			identifier: method.notFound
-			count: 8
-			path: app/Filament/Resources/CustomPlaylists/RelationManagers/VodRelationManager.php
-
-		-
-			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Model\:\:detachTags\(\)\.$#'
-			identifier: method.notFound
-			count: 1
+			count: 7
 			path: app/Filament/Resources/CustomPlaylists/RelationManagers/VodRelationManager.php
 
 		-
 			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Model\:\:groupTags\(\)\.$#'
 			identifier: method.notFound
-			count: 2
+			count: 1
 			path: app/Filament/Resources/CustomPlaylists/RelationManagers/VodRelationManager.php
 
 		-
@@ -1935,18 +1887,6 @@ parameters:
 		-
 			message: '#^Method App\\Filament\\Resources\\CustomPlaylists\\RelationManagers\\VodRelationManager\:\:getCustomPlaylistPivotSortSlots\(\) should return Illuminate\\Support\\Collection\<int, float\|int\> but returns Illuminate\\Support\\Collection\<int, int\<0, max\>\>\.$#'
 			identifier: return.type
-			count: 1
-			path: app/Filament/Resources/CustomPlaylists/RelationManagers/VodRelationManager.php
-
-		-
-			message: '#^Parameter \#1 \$playlist of static method App\\Facades\\SortFacade\:\:bulkRecountCustomPlaylistChannels\(\) expects App\\Models\\CustomPlaylist, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Filament/Resources/CustomPlaylists/RelationManagers/VodRelationManager.php
-
-		-
-			message: '#^Parameter \#1 \$playlist of static method App\\Facades\\SortFacade\:\:bulkSortAlphaCustomPlaylistChannels\(\) expects App\\Models\\CustomPlaylist, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
 			count: 1
 			path: app/Filament/Resources/CustomPlaylists/RelationManagers/VodRelationManager.php
 

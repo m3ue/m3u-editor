@@ -80,6 +80,30 @@ fn meta(kind: &str) -> (&'static str, &'static str, &'static str) {
     }
 }
 
+/// Takes the items out of the custom playlist and off its tags of their type (`detachTags()`
+/// then the pivot's `detach()`). Returns how many pivot rows went.
+pub async fn detach(
+    custom_playlist_id: i64,
+    kind: &str,
+    item_ids: &[i64],
+    playlist_tag_ids: &[i64],
+) -> laravel::Result<u64> {
+    let (pivot, related, item_model) = meta(kind);
+    if !playlist_tag_ids.is_empty() {
+        db::table("taggables")
+            .filter(col("taggable_type").eq(item_model))
+            .filter(col("taggable_id").is_in(item_ids.iter().copied()))
+            .filter(col("tag_id").is_in(playlist_tag_ids.iter().copied()))
+            .delete()
+            .await?;
+    }
+    db::table(pivot)
+        .filter(col("custom_playlist_id").eq(custom_playlist_id))
+        .filter(col(related).is_in(item_ids.iter().copied()))
+        .delete()
+        .await
+}
+
 async fn run_chunk(playlist_tag_ids: std::sync::Arc<Vec<i64>>, chunk: Chunk) -> laravel::Result<()> {
     // `CustomPlaylist::find()`: a deleted playlist ends the chunk
     let exists = db::table("custom_playlists")
@@ -92,19 +116,13 @@ async fn run_chunk(playlist_tag_ids: std::sync::Arc<Vec<i64>>, chunk: Chunk) -> 
     let (pivot, related, item_model) = meta(&chunk.r#type);
 
     if chunk.kind == "detach" {
-        if !playlist_tag_ids.is_empty() {
-            db::table("taggables")
-                .filter(col("taggable_type").eq(item_model))
-                .filter(col("taggable_id").is_in(chunk.item_ids.iter().copied()))
-                .filter(col("tag_id").is_in(playlist_tag_ids.iter().copied()))
-                .delete()
-                .await?;
-        }
-        db::table(pivot)
-            .filter(col("custom_playlist_id").eq(chunk.custom_playlist_id))
-            .filter(col(related).is_in(chunk.item_ids.iter().copied()))
-            .delete()
-            .await?;
+        detach(
+            chunk.custom_playlist_id,
+            &chunk.r#type,
+            &chunk.item_ids,
+            &playlist_tag_ids,
+        )
+        .await?;
         return Ok(());
     }
 

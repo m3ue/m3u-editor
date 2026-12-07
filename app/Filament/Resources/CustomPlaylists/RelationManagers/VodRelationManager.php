@@ -2,13 +2,14 @@
 
 namespace App\Filament\Resources\CustomPlaylists\RelationManagers;
 
-use App\Facades\SortFacade;
 use App\Filament\Resources\CustomPlaylists\RelationManagers\Concerns\ReordersCustomPlaylistPivotSort;
 use App\Filament\Resources\Vods\VodResource;
-use App\Jobs\AddItemsToCustomPlaylist;
-use App\Jobs\DetachItemsFromCustomPlaylist;
-use App\Jobs\SyncPlexDvrJob;
 use App\Models\Channel;
+use App\Panel\CustomPlaylists\AddToCustomPlaylist;
+use App\Panel\CustomPlaylists\DetachFromCustomPlaylist;
+use App\Panel\CustomPlaylists\DetachSelectedFromCustomPlaylist;
+use App\Panel\CustomPlaylists\RecountCustomPlaylist;
+use App\Panel\CustomPlaylists\SortCustomPlaylist;
 use App\Services\PlaylistService;
 use App\Traits\AppliesTmdbSelection;
 use Filament\Actions\AttachAction;
@@ -299,11 +300,11 @@ class VodRelationManager extends RelationManager
                     ->color('danger')
                     ->button()->hiddenLabel()
                     ->icon('heroicon-o-x-circle')
-                    ->action(function (Model $record) use ($ownerRecord): void {
-                        $tags = $ownerRecord->groupTags()->get();
-                        $record->detachTags($tags);
-                        $ownerRecord->channels()->detach($record->id);
-                    })
+                    ->action(fn (Model $record) => DetachFromCustomPlaylist::run([
+                        'type' => 'vod',
+                        'playlist' => $ownerRecord->getKey(),
+                        'ids' => [$record->getKey()],
+                    ]))
                     ->size('sm'),
                 ...VodResource::getTableActions(),
             ], position: RecordActionsPosition::BeforeCells)
@@ -320,9 +321,7 @@ class VodRelationManager extends RelationManager
                             ->required(),
                     ])
                     ->action(function (Collection $records, array $data) use ($ownerRecord): void {
-                        $start = (int) $data['start'];
-                        SortFacade::bulkRecountCustomPlaylistChannels($ownerRecord, $records, $start);
-                        SyncPlexDvrJob::dispatchIfConfigured(trigger: 'custom_playlist_recount');
+                        RecountCustomPlaylist::run(['playlist' => $ownerRecord->getKey(), 'ids' => $records->modelKeys(), 'start' => (int) $data['start']]);
                     })
                     ->after(function () {
                         Notification::make()
@@ -359,9 +358,12 @@ class VodRelationManager extends RelationManager
                             ->required(),
                     ])
                     ->action(function (Collection $records, array $data) use ($ownerRecord): void {
-                        $order = $data['sort'] ?? 'ASC';
-                        $column = $data['column'] ?? 'title';
-                        SortFacade::bulkSortAlphaCustomPlaylistChannels($ownerRecord, $records, $order, $column);
+                        SortCustomPlaylist::run([
+                            'playlist' => $ownerRecord->getKey(),
+                            'ids' => $records->modelKeys(),
+                            'column' => $data['column'] ?? 'title',
+                            'sort' => $data['sort'] ?? 'ASC',
+                        ]);
                     })
                     ->after(function () {
                         Notification::make()
@@ -379,12 +381,11 @@ class VodRelationManager extends RelationManager
                     ->label(__('Detach Selected'))
                     ->fetchSelectedRecords(false)
                     ->action(function (Builder $recordsQuery) use ($ownerRecord): void {
-                        DetachItemsFromCustomPlaylist::dispatch(
-                            userId: auth()->id(),
-                            itemIds: PlaylistService::selectedRecordIds($recordsQuery),
-                            customPlaylistId: $ownerRecord->id,
-                            type: 'vod',
-                        );
+                        DetachSelectedFromCustomPlaylist::run([
+                            'type' => 'vod',
+                            'playlist' => $ownerRecord->getKey(),
+                            'ids' => PlaylistService::selectedRecordIds($recordsQuery),
+                        ]);
 
                         Notification::make()
                             ->info()
@@ -417,13 +418,13 @@ class VodRelationManager extends RelationManager
                     ])
                     ->fetchSelectedRecords(false)
                     ->action(function (Builder $recordsQuery, array $data) use ($ownerRecord): void {
-                        AddItemsToCustomPlaylist::dispatch(
-                            userId: auth()->id(),
-                            itemIds: PlaylistService::selectedRecordIds($recordsQuery),
-                            customPlaylistId: $ownerRecord->id,
-                            data: ['mode' => 'select', 'category' => $data['group']],
-                            type: 'vod',
-                        );
+                        AddToCustomPlaylist::run([
+                            'type' => 'vod',
+                            'playlist' => $ownerRecord->getKey(),
+                            'ids' => PlaylistService::selectedRecordIds($recordsQuery),
+                            'mode' => 'select',
+                            'category' => $data['group'],
+                        ]);
 
                         Notification::make()
                             ->info()

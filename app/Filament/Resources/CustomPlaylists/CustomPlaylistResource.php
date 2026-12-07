@@ -15,10 +15,10 @@ use App\Filament\Resources\CustomPlaylists\RelationManagers\SeriesRelationManage
 use App\Filament\Resources\CustomPlaylists\RelationManagers\VodRelationManager;
 use App\Filament\Support\DefaultAuthFields;
 use App\Filament\Support\DvrRequestsAiostreamsTabs;
-use App\Jobs\DuplicateCustomPlaylist;
 use App\Models\CustomPlaylist;
 use App\Models\PlaylistAuth;
 use App\Models\StreamProfile;
+use App\Panel\CustomPlaylists\DuplicateCustomPlaylist;
 use App\Services\DateFormatService;
 use App\Services\EpgCacheService;
 use App\Services\M3uProxyService;
@@ -200,10 +200,7 @@ class CustomPlaylistResource extends Resource implements CopilotResource
                                 ->required()
                                 ->helperText(__('This will be the name of the duplicated playlist.')),
                         ])
-                        ->action(function ($record, $data) {
-                            app('Illuminate\Contracts\Bus\Dispatcher')
-                                ->dispatch(new DuplicateCustomPlaylist($record, $data['name']));
-                        })->after(function () {
+                        ->action(fn (CustomPlaylist $record, array $data) => DuplicateCustomPlaylist::run(['playlist' => $record->id, 'name' => $data['name']]))->after(function () {
                             Notification::make()
                                 ->success()
                                 ->title(__('Custom playlist is being duplicated'))

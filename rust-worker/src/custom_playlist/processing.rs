@@ -50,13 +50,16 @@ pub async fn run(options: &Options) -> Result<Counts, String> {
                 &text("sort", "ASC"),
                 &text("column", "title"),
             )
-            .await?;
+            .await
+            .map_err(|error| error.to_string())?;
             counts.sort_rules += 1;
         } else if action == "recount" {
             let start = rule
                 .get("start")
                 .map_or(1, |value| numbers::int(&json::to_string(value)));
-            recount(options.custom_playlist_id, &ids, start).await?;
+            recount(options.custom_playlist_id, &ids, start)
+                .await
+                .map_err(|error| error.to_string())?;
             counts.renumber_rules += 1;
         }
     }
@@ -107,14 +110,14 @@ fn id_list(ids: &[i64]) -> String {
 }
 
 /// `SortService::bulkSortAlphaCustomPlaylistChannels()` (PostgreSQL).
-async fn sort_alpha(playlist_id: i64, ids: &[i64], order: &str, column: &str) -> Result<(), String> {
+pub(crate) async fn sort_alpha(playlist_id: i64, ids: &[i64], order: &str, column: &str) -> laravel::Result<()> {
     let direction = if order.to_uppercase() == "DESC" { "DESC" } else { "ASC" };
     let order_by = match column {
         "title" => "COALESCE(c.title_custom, c.title)",
         "name" => "COALESCE(c.name_custom, c.name)",
         "stream_id" => "COALESCE(c.stream_id_custom, c.stream_id)",
         "channel" => "COALESCE(ccp2.channel_number, c.channel)",
-        _ => return Err("Invalid sort column provided.".into()),
+        _ => return Err(laravel::Error::msg("Invalid sort column provided.")),
     };
     let tiebreak = format!(
         "{}, ccp2.channel_id {direction}",
@@ -127,8 +130,7 @@ async fn sort_alpha(playlist_id: i64, ids: &[i64], order: &str, column: &str) ->
         }
     );
     let ids = id_list(ids);
-    sql::connection()
-        .map_err(|error| error.to_string())?
+    sql::connection()?
         .query(AssertSqlSafe(format!(
             "UPDATE channel_custom_playlist ccp SET sort = t.rn FROM (SELECT ccp2.channel_id, \
          ROW_NUMBER() OVER (ORDER BY m3u_natural_sort_key(({order_by})::text) {direction}{tiebreak}) AS rn \
@@ -139,17 +141,15 @@ async fn sort_alpha(playlist_id: i64, ids: &[i64], order: &str, column: &str) ->
         .bind(playlist_id)
         .bind(playlist_id)
         .update()
-        .await
-        .map_err(|error| error.to_string())?;
+        .await?;
     Ok(())
 }
 
 /// `SortService::bulkRecountCustomPlaylistChannels()` (PostgreSQL).
-async fn recount(playlist_id: i64, ids: &[i64], start: i64) -> Result<(), String> {
+pub(crate) async fn recount(playlist_id: i64, ids: &[i64], start: i64) -> laravel::Result<()> {
     let offset = (start - 1).max(0);
     let ids = id_list(ids);
-    sql::connection()
-        .map_err(|error| error.to_string())?
+    sql::connection()?
         .query(AssertSqlSafe(format!(
         "UPDATE channel_custom_playlist ccp SET channel_number = t.rn + $1, channel_minor = NULL FROM (SELECT ccp2.channel_id, \
          ROW_NUMBER() OVER (ORDER BY COALESCE(ccp2.sort, c.sort), c.channel, c.id) AS rn \
@@ -161,7 +161,6 @@ async fn recount(playlist_id: i64, ids: &[i64], start: i64) -> Result<(), String
     .bind(playlist_id)
     .bind(playlist_id)
     .update()
-    .await
-    .map_err(|error| error.to_string())?;
+    .await?;
     Ok(())
 }
