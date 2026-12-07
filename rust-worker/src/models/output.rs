@@ -188,12 +188,16 @@ pub struct PlaylistAuth {
     pub tv_client_profile_id: Option<i64>,
 }
 
-/// A bouquet an alias is attached to (its group selections allow or block).
+/// A bouquet: an alias attached to it allows or blocks its group selections.
 #[model(table = "bouquets")]
 pub struct Bouquet {
     pub id: i64,
+    pub user_id: Option<i64>,
+    pub playlist_id: Option<i64>,
     pub kind: Option<String>,
     pub group_selections: Option<Value>,
+    pub created_at: Option<Timestamp>,
+    pub updated_at: Option<Timestamp>,
 }
 
 /// A Spatie tag (custom playlist groups and categories).

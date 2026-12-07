@@ -18,6 +18,7 @@ pub struct Category {
     pub sort_order: Decimal,
     #[default]
     pub is_merged: bool,
+    pub parent_id: Option<i64>,
     pub created_at: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,
 }

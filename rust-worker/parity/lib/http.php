@@ -1366,4 +1366,10 @@ DB::table('series')->insert([
     'updated_at' => $panelShow['created_at'],
 ]);
 
+// Panel API add to bouquet: a bouquet on 45 already holding one live group name
+DB::table('bouquets')->insert([
+    'user_id' => $panelChannels->user_id, 'playlist_id' => $panelChannels->id, 'name' => 'Panel Bouquet', 'kind' => 'allow',
+    'group_selections' => json_encode(['selected_groups' => ['Panel Merged']]), 'created_at' => '2024-01-01 00:00:00', 'updated_at' => '2024-01-01 00:00:00',
+]);
+
 echo "http fixtures ready\n";

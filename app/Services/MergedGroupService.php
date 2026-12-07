@@ -10,6 +10,7 @@ use App\Filament\Tables\MergedGroupChildrenTable;
 use App\Models\Category;
 use App\Models\Group;
 use App\Models\Playlist;
+use App\Panel\Merged\SyncMergedChildren;
 use Filament\Actions\Action;
 use Filament\Actions\BulkAction;
 use Filament\Actions\CreateAction;
@@ -29,82 +30,6 @@ use Illuminate\Support\Collection;
  */
 class MergedGroupService
 {
-    /**
-     * Make the given groups children of $merged, and (when $detachMissing) release any
-     * current child of $merged that is not in the list. Only assignable (non-merged)
-     * groups of the same playlist and type are affected.
-     *
-     * @param  array<int|string>  $childIds
-     * @return int number of groups now merged into $merged
-     */
-    public static function syncGroupChildren(Group $merged, array $childIds, bool $detachMissing = true): int
-    {
-        if (! $merged->is_merged) {
-            return 0;
-        }
-
-        $childIds = self::normalizeIds($childIds);
-
-        $eligibleIds = Group::query()
-            ->assignableTarget()
-            ->where('user_id', $merged->user_id)
-            ->where('playlist_id', $merged->playlist_id)
-            ->where('type', $merged->type)
-            ->whereIn('id', $childIds)
-            ->pluck('id');
-
-        if ($detachMissing) {
-            Group::query()
-                ->where('parent_id', $merged->id)
-                ->whereNotIn('id', $eligibleIds)
-                ->update(['parent_id' => null]);
-        }
-
-        if ($eligibleIds->isNotEmpty()) {
-            Group::query()
-                ->whereIn('id', $eligibleIds)
-                ->update(['parent_id' => $merged->id]);
-        }
-
-        return (int) Group::query()->where('parent_id', $merged->id)->count();
-    }
-
-    /**
-     * Series-category equivalent of {@see syncGroupChildren()}.
-     *
-     * @param  array<int|string>  $childIds
-     */
-    public static function syncCategoryChildren(Category $merged, array $childIds, bool $detachMissing = true): int
-    {
-        if (! $merged->is_merged) {
-            return 0;
-        }
-
-        $childIds = self::normalizeIds($childIds);
-
-        $eligibleIds = Category::query()
-            ->assignableTarget()
-            ->where('user_id', $merged->user_id)
-            ->where('playlist_id', $merged->playlist_id)
-            ->whereIn('id', $childIds)
-            ->pluck('id');
-
-        if ($detachMissing) {
-            Category::query()
-                ->where('parent_id', $merged->id)
-                ->whereNotIn('id', $eligibleIds)
-                ->update(['parent_id' => null]);
-        }
-
-        if ($eligibleIds->isNotEmpty()) {
-            Category::query()
-                ->whereIn('id', $eligibleIds)
-                ->update(['parent_id' => $merged->id]);
-        }
-
-        return (int) Category::query()->where('parent_id', $merged->id)->count();
-    }
-
     /**
      * A "New Merged Group" list-header action for the live/VOD Group resources. Creates
      * a container Group (is_merged, custom) that other groups can be merged into; it then
@@ -245,7 +170,7 @@ class MergedGroupService
             ])
             ->action(function (array $data, ?Group $record = null) use ($resolve): void {
                 $merged = $resolve($record);
-                $count = self::syncGroupChildren($merged, $data['children'] ?? []);
+                $count = SyncMergedChildren::run(['kind' => 'group', 'merged_id' => $merged->id, 'children' => self::normalizeIds($data['children'] ?? [])->all()])['count'];
 
                 Notification::make()
                     ->success()
@@ -294,7 +219,7 @@ class MergedGroupService
             ])
             ->action(function (array $data, ?Category $record = null) use ($resolve): void {
                 $merged = $resolve($record);
-                $count = self::syncCategoryChildren($merged, $data['children'] ?? []);
+                $count = SyncMergedChildren::run(['kind' => 'category', 'merged_id' => $merged->id, 'children' => self::normalizeIds($data['children'] ?? [])->all()])['count'];
 
                 Notification::make()
                     ->success()
@@ -330,18 +255,14 @@ class MergedGroupService
                         ->all()),
             ])
             ->action(function (EloquentCollection $records, array $data): void {
-                $merged = Group::find($data['merged_group_id']);
-                if (! $merged) {
-                    return;
-                }
-
-                $count = self::syncGroupChildren($merged, $records->pluck('id')->all(), detachMissing: false);
+                $result = SyncMergedChildren::run(['kind' => 'group', 'merged_id' => (int) $data['merged_group_id'], 'children' => $records->modelKeys(), 'detach_missing' => false]);
+                $count = $result['count'];
 
                 Notification::make()
                     ->success()
                     ->title(__('Added to merged group'))
                     ->body(trans_choice(':name now merges :count group|:name now merges :count groups', $count, [
-                        'name' => $merged->name,
+                        'name' => $result['name'],
                         'count' => $count,
                     ]))
                     ->send();
@@ -372,18 +293,14 @@ class MergedGroupService
                         ->all()),
             ])
             ->action(function (EloquentCollection $records, array $data): void {
-                $merged = Category::find($data['merged_category_id']);
-                if (! $merged) {
-                    return;
-                }
-
-                $count = self::syncCategoryChildren($merged, $records->pluck('id')->all(), detachMissing: false);
+                $result = SyncMergedChildren::run(['kind' => 'category', 'merged_id' => (int) $data['merged_category_id'], 'children' => $records->modelKeys(), 'detach_missing' => false]);
+                $count = $result['count'];
 
                 Notification::make()
                     ->success()
                     ->title(__('Added to merged category'))
                     ->body(trans_choice(':name now merges :count category|:name now merges :count categories', $count, [
-                        'name' => $merged->name,
+                        'name' => $result['name'],
                         'count' => $count,
                     ]))
                     ->send();

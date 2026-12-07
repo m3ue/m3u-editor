@@ -29,12 +29,14 @@ use crate::models::{Keyed, OutputUser, Playlist, PlaylistPolicy};
 use crate::support::settings::GeneralSettings;
 use crate::support::{app_time, callbacks};
 
+mod bouquets;
 mod cache;
 mod categories;
 mod channels;
 mod custom_playlists;
 mod episodes;
 mod groups;
+mod merged;
 mod merges;
 mod playlists;
 mod series;
@@ -64,6 +66,7 @@ macro_rules! actions {
 }
 
 actions! {
+    "bouquets/add-groups" => bouquets::add_groups,
     "cache/now" => cache::now,
     "cache/queue" => cache::queue,
     "categories/update" => categories::update,
@@ -80,6 +83,7 @@ actions! {
     "channels/find-replace-reset" => channels::find_replace_reset,
     "channels/probe" => channels::probe,
     "custom-playlists/add-items" => custom_playlists::add_items,
+    "custom-playlists/add-groups" => custom_playlists::add_groups,
     "episodes/update" => episodes::update,
     "episodes/probe" => episodes::probe,
     "groups/update" => groups::update,
@@ -88,6 +92,7 @@ actions! {
     "groups/sort" => groups::sort,
     "groups/find-replace" => groups::find_replace,
     "groups/find-replace-reset" => groups::find_replace_reset,
+    "merged/children" => merged::children,
     "merges/merge" => merges::merge,
     "merges/unmerge" => merges::unmerge,
     "playlists/reset" => playlists::reset,

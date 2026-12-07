@@ -9,28 +9,34 @@
 
 use App\Filament\Resources\Categories\CategoryResource;
 use App\Filament\Resources\Groups\GroupResource;
+use App\Jobs\AddGroupsToCustomPlaylist as AddGroupsJob;
 use App\Jobs\CategoryFindAndReplace;
 use App\Jobs\CategoryFindAndReplaceReset;
 use App\Jobs\GroupFindAndReplace;
 use App\Jobs\GroupFindAndReplaceReset;
 use App\Jobs\ProcessM3uImportSeriesEpisodes;
 use App\Jobs\SyncSeriesStrmFiles;
+use App\Models\Bouquet;
 use App\Models\Category;
 use App\Models\Channel;
+use App\Models\CustomPlaylist;
 use App\Models\Group;
 use App\Models\Playlist;
 use App\Models\Series;
 use App\Models\StreamProfile;
 use App\Models\User;
+use App\Panel\Bouquets\AddGroupsToBouquet;
 use App\Panel\Categories\FindReplaceCategories;
 use App\Panel\Categories\ResetCategoryFindReplace;
 use App\Panel\Categories\UpdateCategories;
+use App\Panel\CustomPlaylists\AddGroupsToCustomPlaylist;
 use App\Panel\Groups\FindReplaceGroups;
 use App\Panel\Groups\RecountGroups;
 use App\Panel\Groups\ResetGroupFindReplace;
 use App\Panel\Groups\SetGroupChannelsEnabled;
 use App\Panel\Groups\SortGroups;
 use App\Panel\Groups\UpdateGroups;
+use App\Panel\Merged\SyncMergedChildren;
 use App\Panel\Tmdb\ReclassifyTmdbGenres;
 use Filament\Notifications\DatabaseNotification;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -164,4 +170,56 @@ it('moves, toggles, processes and syncs a category\'s series through the series 
 
     expect(Series::query()->whereKey($series->modelKeys())->pluck('category_id')->unique()->all())->toBe([$target->id])
         ->and(Series::query()->whereKey($series->modelKeys())->where('enabled', false)->count())->toBe(0);
+});
+
+it('merges only the eligible groups or categories into a merged one, releasing the rest when asked', function () {
+    $merged = Group::factory()->for($this->user)->for($this->playlist)->createQuietly(['name' => 'All News', 'type' => 'live', 'is_merged' => true]);
+    $child = Group::factory()->for($this->user)->for($this->playlist)->createQuietly(['type' => 'live', 'parent_id' => $merged->id]);
+    $vod = Group::factory()->for($this->user)->for($this->playlist)->createQuietly(['type' => 'vod']);
+    $elsewhere = Group::factory()->for($this->user)->for(Playlist::factory()->for($this->user))->createQuietly(['type' => 'live']);
+    $children = [$this->group->id, $vod->id, $elsewhere->id];
+
+    expect(SyncMergedChildren::run(['kind' => 'group', 'merged_id' => $merged->id, 'children' => $children, 'detach_missing' => false], $this->user))
+        ->toBe(['count' => 2, 'name' => 'All News'])
+        ->and(SyncMergedChildren::run(['kind' => 'group', 'merged_id' => $merged->id, 'children' => $children], $this->user)['count'])->toBe(1)
+        ->and($child->fresh()->parent_id)->toBeNull()
+        ->and(SyncMergedChildren::run(['kind' => 'group', 'merged_id' => $this->group->id, 'children' => []], $this->user)['count'])->toBe(0)
+        ->and(fn () => SyncMergedChildren::run(['kind' => 'group', 'merged_id' => Group::factory()->createQuietly()->id, 'children' => []], $this->user))
+        ->toThrow(AuthorizationException::class);
+
+    $mergedCategory = Category::factory()->for($this->user)->for($this->playlist)->createQuietly(['is_merged' => true]);
+
+    expect(SyncMergedChildren::run(['kind' => 'category', 'merged_id' => $mergedCategory->id, 'children' => [$this->category->id]], $this->user)['count'])->toBe(1)
+        ->and($this->category->fresh()->parent_id)->toBe($mergedCategory->id);
+});
+
+it('adds the groups\' stable names to a bouquet on their playlist, once each', function () {
+    $bouquet = Bouquet::factory()->create(['user_id' => $this->user->id, 'playlist_id' => $this->playlist->id, 'group_selections' => ['selected_groups' => ['News']]]);
+    $sports = Group::factory()->for($this->user)->for($this->playlist)->createQuietly(['name' => 'Sports', 'name_internal' => null, 'type' => 'live']);
+    $this->group->update(['name_internal' => 'News']);
+    $elsewhere = Group::factory()->for($this->user)->for(Playlist::factory()->for($this->user))->createQuietly(['type' => 'live']);
+    $stranger = User::factory()->create();
+    $foreign = Bouquet::factory()->create(['user_id' => $stranger->id, 'playlist_id' => Playlist::factory()->for($stranger)->createQuietly()->id]);
+
+    expect(AddGroupsToBouquet::run(['bouquet' => $bouquet->id, 'type' => 'live', 'ids' => [$sports->id, $this->group->id]], $this->user))
+        ->toBe(['status' => 'added', 'added' => 1, 'existing' => 1])
+        ->and($bouquet->fresh()->group_selections)->toBe(['selected_groups' => ['News', 'Sports']])
+        ->and(AddGroupsToBouquet::run(['bouquet' => $bouquet->id, 'type' => 'live', 'ids' => [$sports->id, $elsewhere->id]], $this->user))->toBe(['status' => 'mismatch'])
+        ->and(AddGroupsToBouquet::run(['bouquet' => $foreign->id, 'type' => 'live', 'ids' => [$sports->id]], $this->user))->toBe(['status' => 'not_found'])
+        ->and(fn () => AddGroupsToBouquet::run(['bouquet' => $bouquet->id, 'type' => 'category', 'ids' => [$sports->id]], $this->user))
+        ->toThrow(HttpException::class);
+});
+
+it('queues adding whole groups or categories to the user\'s custom playlist', function () {
+    $custom = CustomPlaylist::factory()->for($this->user)->createQuietly();
+
+    AddGroupsToCustomPlaylist::run(['type' => 'channel', 'ids' => [$this->group->id], 'playlist' => $custom->id, 'mode' => 'original'], $this->user);
+
+    Bus::assertDispatched(AddGroupsJob::class, fn (AddGroupsJob $job): bool => $job->groupIds === [$this->group->id]
+        && $job->customPlaylistId === $custom->id && $job->type === 'channel' && $job->data === ['playlist' => $custom->id, 'mode' => 'original']);
+
+    expect(fn () => AddGroupsToCustomPlaylist::run(['type' => 'series', 'ids' => [999999999], 'playlist' => $custom->id], $this->user))
+        ->toThrow(HttpException::class)
+        ->and(fn () => AddGroupsToCustomPlaylist::run(['type' => 'channel', 'ids' => [$this->group->id], 'playlist' => CustomPlaylist::factory()->createQuietly()->id], $this->user))
+        ->toThrow(AuthorizationException::class);
 });

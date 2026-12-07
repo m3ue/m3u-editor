@@ -3,7 +3,6 @@
 namespace App\Services;
 
 use App\Enums\DefaultAuthMode;
-use App\Jobs\AddGroupsToCustomPlaylist;
 use App\Models\Bouquet;
 use App\Models\Category;
 use App\Models\Channel;
@@ -15,6 +14,8 @@ use App\Models\PlaylistAlias;
 use App\Models\PlaylistAuth;
 use App\Models\Series;
 use App\Models\User;
+use App\Panel\Bouquets\AddGroupsToBouquet;
+use App\Panel\CustomPlaylists\AddGroupsToCustomPlaylist;
 use App\Panel\CustomPlaylists\AddToCustomPlaylist;
 use App\Panel\Merges\MergeItems;
 use App\Panel\Merges\UnmergeItems;
@@ -1778,13 +1779,7 @@ class PlaylistService
             ->label('Add to Custom Playlist')
             ->schema(self::getAddToPlaylistSchema($type))
             ->action(function (Collection $records, array $data) use ($type): void {
-                AddGroupsToCustomPlaylist::dispatch(
-                    userId: auth()->id(),
-                    groupIds: $records->pluck('id')->all(),
-                    customPlaylistId: (int) $data['playlist'],
-                    data: $data,
-                    type: $type,
-                );
+                AddGroupsToCustomPlaylist::run([...$data, 'type' => $type, 'ids' => $records->modelKeys()]);
 
                 Notification::make()
                     ->info()
@@ -1813,13 +1808,7 @@ class PlaylistService
             ->label('Add to Custom Playlist')
             ->schema(self::getAddToPlaylistSchema($type))
             ->action(function ($record, array $data) use ($type): void {
-                AddGroupsToCustomPlaylist::dispatch(
-                    userId: auth()->id(),
-                    groupIds: [$record->id],
-                    customPlaylistId: (int) $data['playlist'],
-                    data: $data,
-                    type: $type,
-                );
+                AddGroupsToCustomPlaylist::run([...$data, 'type' => $type, 'ids' => [$record->id]]);
 
                 Notification::make()
                     ->info()
@@ -1870,53 +1859,24 @@ class PlaylistService
      */
     public static function addGroupRecordsToBouquet(SupportCollection $records, int $bouquetId, string $type): void
     {
-        $bouquet = Bouquet::where('user_id', auth()->id())->find($bouquetId);
-        if (! $bouquet || ! $bouquet->playlist_id) {
-            Notification::make()->danger()->title(__('Bouquet not found'))->send();
+        $result = AddGroupsToBouquet::run(['bouquet' => $bouquetId, 'type' => $type, 'ids' => $records->pluck('id')->all()]);
 
-            return;
-        }
-
-        $playlistIds = $records->pluck('playlist_id')->unique();
-        if ($playlistIds->count() !== 1 || (int) $playlistIds->first() !== $bouquet->playlist_id) {
-            Notification::make()
+        match ($result['status']) {
+            'not_found' => Notification::make()->danger()->title(__('Bouquet not found'))->send(),
+            'mismatch' => Notification::make()
                 ->danger()
                 ->title(__('Playlist mismatch'))
                 ->body(__('Bouquets are scoped to a single playlist. Select groups from the bouquet\'s own playlist only.'))
-                ->send();
-
-            return;
-        }
-
-        $key = match ($type) {
-            'vod' => 'selected_vod_groups',
-            'category' => 'selected_categories',
-            default => 'selected_groups',
+                ->send(),
+            default => Notification::make()
+                ->success()
+                ->title(__('Added to bouquet'))
+                ->body(__(':added added, :existing already present.', [
+                    'added' => $result['added'],
+                    'existing' => $result['existing'],
+                ]))
+                ->send(),
         };
-
-        $names = $records
-            ->map(fn ($record) => $record->name_internal ?? $record->name)
-            ->filter()
-            ->unique()
-            ->values();
-
-        $selections = $bouquet->group_selections ?? [];
-        $current = $selections[$key] ?? [];
-        $updated = array_values(array_unique(array_merge($current, $names->all())));
-        $added = count($updated) - count($current);
-        $selections[$key] = $updated;
-        $bouquet->update(['group_selections' => $selections]);
-
-        $body = __(':added added, :existing already present.', [
-            'added' => $added,
-            'existing' => $names->count() - $added,
-        ]);
-
-        Notification::make()
-            ->success()
-            ->title(__('Added to bouquet'))
-            ->body($body)
-            ->send();
     }
 
     public static function getAddGroupsToBouquetBulkAction(string $name = 'add_to_bouquet', string $type = 'live'): BulkAction
