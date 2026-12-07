@@ -4,8 +4,9 @@ namespace App\Filament\Resources\EpgMaps\Pages;
 
 use App\Filament\Concerns\RefreshesOnSyncActivity;
 use App\Filament\Resources\EpgMaps\EpgMapResource;
-use App\Jobs\MapPlaylistChannelsToEpg;
 use App\Models\Playlist;
+use App\Panel\Channels\MapChannelsToEpg;
+use App\Panel\Playlists\UnmapPlaylistEpg;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Select;
 use Filament\Notifications\Notification;
@@ -31,17 +32,15 @@ class ListEpgMaps extends ListRecords
             Action::make('map')
                 ->label(__('Map EPG to Playlist'))
                 ->schema(EpgMapResource::getForm())
-                ->action(function (array $data): void {
-                    app('Illuminate\Contracts\Bus\Dispatcher')
-                        ->dispatch(new MapPlaylistChannelsToEpg(
-                            epg: (int) $data['epg_id'],
-                            playlist: $data['playlist_id'],
-                            groups: $data['group_ids'] ?? null,
-                            force: $data['override'],
-                            recurring: $data['recurring'],
-                            settings: $data['settings'] ?? [],
-                        ));
-                })->after(function () {
+                ->action(fn (array $data) => MapChannelsToEpg::run([
+                    'epg_id' => $data['epg_id'],
+                    'playlist_id' => $data['playlist_id'],
+                    'group_ids' => $data['group_ids'] ?? null,
+                    'override' => $data['override'],
+                    'recurring' => $data['recurring'],
+                    'settings' => $data['settings'] ?? [],
+                ]))
+                ->after(function () {
                     Notification::make()
                         ->success()
                         ->title(__('EPG to Channel mapping'))
@@ -65,10 +64,8 @@ class ListEpgMaps extends ListRecords
                         ->searchable()
                         ->helperText(text: 'Playlist to clear EPG mappings for.'),
                 ])
-                ->action(function (array $data): void {
-                    $playlist = Playlist::find($data['playlist_id']);
-                    $playlist->live_channels()->update(['epg_channel_id' => null]);
-                })->after(function () {
+                ->action(fn (array $data) => UnmapPlaylistEpg::run(['ids' => [$data['playlist_id']]]))
+                ->after(function () {
                     Notification::make()
                         ->success()
                         ->title(__('EPG Channel mapping removed'))

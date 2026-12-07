@@ -2449,34 +2449,10 @@ parameters:
 			path: app/Filament/Resources/EpgChannels/Pages/ListEpgChannels.php
 
 		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$user_id\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Filament/Resources/EpgMaps/EpgMapResource.php
-
-		-
 			message: '#^Called ''pluck'' on Laravel collection, but could have been retrieved as a query\.$#'
 			identifier: larastan.noUnnecessaryCollectionCall
 			count: 2
 			path: app/Filament/Resources/EpgMaps/EpgMapResource.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$id\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Filament/Resources/EpgMaps/Pages/ViewEpgMap.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$user_id\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Filament/Resources/EpgMaps/Pages/ViewEpgMap.php
-
-		-
-			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Model\:\:candidates\(\)\.$#'
-			identifier: method.notFound
-			count: 3
-			path: app/Filament/Resources/EpgMaps/Pages/ViewEpgMap.php
 
 		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$display_name\.$#'
@@ -2511,7 +2487,7 @@ parameters:
 		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$user_id\.$#'
 			identifier: property.notFound
-			count: 2
+			count: 1
 			path: app/Filament/Resources/EpgMaps/RelationManagers/CandidatesRelationManager.php
 
 		-
@@ -2531,12 +2507,6 @@ parameters:
 			identifier: nullsafe.neverNull
 			count: 2
 			path: app/Filament/Resources/EpgMaps/RelationManagers/CandidatesRelationManager.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$mergedPlaylists\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Filament/Resources/EpgMaps/RelationManagers/MappedChannelsRelationManager.php
 
 		-
 			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Model\:\:mappedChannels\(\)\.$#'
@@ -7953,7 +7923,7 @@ parameters:
 		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$name\.$#'
 			identifier: property.notFound
-			count: 2
+			count: 1
 			path: app/Models/EpgMap.php
 
 		-

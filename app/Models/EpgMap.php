@@ -77,6 +77,9 @@ class EpgMap extends Model
         return $this->belongsTo(User::class);
     }
 
+    /**
+     * @return BelongsTo<Epg, $this>
+     */
     public function epg(): BelongsTo
     {
         return $this->belongsTo(Epg::class);

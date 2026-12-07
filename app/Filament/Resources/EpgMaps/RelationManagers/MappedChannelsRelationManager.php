@@ -3,7 +3,7 @@
 namespace App\Filament\Resources\EpgMaps\RelationManagers;
 
 use App\Models\Channel;
-use App\Services\EpgCacheService;
+use App\Panel\Channels\UnmapChannelEpg;
 use Filament\Actions\Action;
 use Filament\Actions\BulkAction;
 use Filament\Actions\BulkActionGroup;
@@ -88,7 +88,7 @@ class MappedChannelsRelationManager extends RelationManager
                         ->requiresConfirmation()
                         ->modalDescription(__('Clear the EPG mapping for the selected channels?'))
                         ->visible(fn (): bool => static::ownerMatchesAuth($this->ownerRecord))
-                        ->action(fn ($records) => static::unmapMany($records->pluck('id')->all())),
+                        ->action(fn ($records) => static::unmapMany($records->modelKeys())),
                 ]),
             ]);
     }
@@ -108,32 +108,7 @@ class MappedChannelsRelationManager extends RelationManager
             return;
         }
 
-        Channel::query()->whereIn('id', $ids)->update(['epg_channel_id' => null]);
-
-        $records = Channel::query()
-            ->whereIn('id', $ids)
-            ->with(['playlist.mergedPlaylists', 'customPlaylists'])
-            ->get();
-
-        $affectedPlaylists = collect();
-        foreach ($records as $channel) {
-            if ($channel->playlist) {
-                $affectedPlaylists->push($channel->playlist);
-                foreach ($channel->playlist->mergedPlaylists as $merged) {
-                    $affectedPlaylists->push($merged);
-                }
-            }
-            foreach ($channel->customPlaylists as $custom) {
-                $affectedPlaylists->push($custom);
-            }
-        }
-        // clearPlaylistEpgCacheFile() returns false when there was nothing to clear;
-        // Collection::each() stops on the first false return, so the callback must not
-        // forward it or later playlists get silently skipped.
-        $affectedPlaylists->unique(fn ($playlist) => $playlist->getTable().'-'.$playlist->id)
-            ->each(function ($playlist) {
-                EpgCacheService::clearPlaylistEpgCacheFile($playlist);
-            });
+        UnmapChannelEpg::run(['ids' => $ids]);
 
         Notification::make()
             ->success()

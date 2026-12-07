@@ -1391,4 +1391,66 @@ foreach ([
     DB::table('epgs')->insert(['uuid' => $uuid, 'name' => $name, 'user_id' => $owner, ...$panelEpg, ...$overrides]);
 }
 
+// Panel API EPG map actions: maps of 'Panel EPG' onto 45 (an idle one, a busy one, another
+// owner's and one without a playlist), and review candidates for unmapped channels on 45:
+// 'Panel Map C5' is already mapped, C6 isn't eligible, and K8's EPG channel is another EPG's
+$panelEpgId = DB::table('epgs')->where('uuid', '00000000-0000-4000-9300-000000000001')->value('id');
+$panelMapEpgChannel = fn (string $name, ?string $displayName, int $epg, int $owner) => DB::table('epg_channels')->insertGetId([
+    'name' => $name, 'display_name' => $displayName, 'channel_id' => Str::slug($name), 'epg_id' => $epg, 'user_id' => $owner,
+    'created_at' => '2024-01-01 00:00:00', 'updated_at' => '2024-01-01 00:00:00',
+]);
+$panelMapE = [];
+foreach (['E1' => 'Map One', 'E2' => 'Map Two', 'E3' => '0', 'E4' => 'Map Four'] as $name => $displayName) {
+    $panelMapE[$name] = $panelMapEpgChannel("Panel Map {$name}", $displayName, $panelEpgId, $userId);
+}
+$panelMapE['Elsewhere'] = $panelMapEpgChannel('Panel Map Elsewhere', null, $epgId, $userId);
+$panelMapE['Foreign'] = $panelMapEpgChannel('Panel Map Foreign', null, $panelEpgId, $proxyUserId);
+
+$panelMapRow = (array) DB::table('channels')->where('playlist_id', 1)->where('is_vod', false)->orderBy('id')->first();
+unset($panelMapRow['id']);
+$panelMapChannels = [];
+foreach (range(1, 9) as $index) {
+    $panelMapChannels[$index] = DB::table('channels')->insertGetId([
+        ...$panelMapRow, 'uuid' => (string) Str::uuid(), 'source_id' => 996200 + $index, 'playlist_id' => $panelChannels->id, 'user_id' => $userId,
+        'title' => "Panel Map C{$index}", 'title_custom' => null, 'group_id' => null, 'is_vod' => false, 'epg_map_enabled' => $index !== 6,
+        'epg_channel_id' => $index === 5 ? $panelMapE['E4'] : null, 'created_at' => '2024-01-01 00:00:00', 'updated_at' => '2024-01-01 00:00:00',
+    ]);
+}
+
+$panelMaps = [];
+foreach ([
+    ['00000000-0000-4000-9400-000000000001', 'Panel Map', $userId, $panelChannels->id, 'completed'],
+    ['00000000-0000-4000-9400-000000000002', 'Panel Map Busy', $userId, $panelChannels->id, 'processing'],
+    ['00000000-0000-4000-9400-000000000003', 'Panel Map Foreign', $proxyUserId, null, 'completed'],
+    ['00000000-0000-4000-9400-000000000004', 'Panel Map Unreviewable', $userId, null, 'completed'],
+] as [$uuid, $name, $owner, $playlist, $status]) {
+    $panelMaps[$name] = DB::table('epg_maps')->insertGetId([
+        'uuid' => $uuid, 'name' => $name, 'user_id' => $owner, 'epg_id' => $panelEpgId, 'playlist_id' => $playlist, 'status' => $status,
+        'processing' => true, 'progress' => 100, 'candidates_building' => true, 'candidates_progress' => 40,
+        'created_at' => '2024-01-01 00:00:00', 'updated_at' => '2024-01-01 00:00:00',
+    ]);
+}
+
+$panelMapAlternative = fn (int $epgChannelId, string $name, int $confidence) => ['epg_channel_id' => $epgChannelId, 'display_name' => $name,
+    'confidence' => $confidence, 'reason' => 'fuzzy', 'normalized_value' => strtolower($name)];
+foreach ([
+    ['K1', 'Panel Map', 1, 'E1', 'pending', [$panelMapAlternative($panelMapE['E2'], 'Alt Two', 61)]],
+    ['K2', 'Panel Map', 2, 'E2', 'pending', null],
+    ['K3', 'Panel Map', 3, 'E1', 'skipped', null],
+    ['K4', 'Panel Map', 4, null, 'pending', null],
+    ['K5', 'Panel Map', 5, 'E3', 'pending', null],
+    ['K6', 'Panel Map', 6, 'E3', 'pending', null],
+    ['K8', 'Panel Map', 8, 'Elsewhere', 'pending', null],
+    ['K9', 'Panel Map', 9, 'E1', 'pending', [['epg_channel_id' => (string) $panelMapE['E4'], 'display_name' => null, 'confidence' => 55]]],
+    ['K10', 'Panel Map Busy', 7, 'E1', 'pending', null],
+] as [$name, $map, $channel, $epgChannel, $status, $alternatives]) {
+    DB::table('epg_map_candidates')->insert([
+        'epg_map_id' => $panelMaps[$map], 'channel_id' => $panelMapChannels[$channel], 'epg_channel_id' => $epgChannel ? $panelMapE[$epgChannel] : null,
+        'original_name' => $name, 'normalized_name' => strtolower($name), 'top_confidence' => 90, 'top_reason' => 'exact',
+        'top_matched_value' => "Top {$name}", 'top_normalized_value' => strtolower("top {$name}"), 'is_exact' => true, 'automatic_match' => false,
+        'alternatives' => $alternatives === null ? null : json_encode($alternatives), 'status' => $status,
+        'created_at' => '2024-01-01 00:00:00', 'updated_at' => '2024-01-01 00:00:00',
+    ]);
+}
+
 echo "http fixtures ready\n";

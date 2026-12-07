@@ -3,9 +3,11 @@
 namespace App\Filament\Resources\EpgMaps\RelationManagers;
 
 use App\Enums\EpgMapCandidateStatus;
-use App\Models\Channel;
 use App\Models\EpgChannel;
 use App\Models\EpgMapCandidate;
+use App\Panel\EpgMaps\ApplyEpgMapCandidates;
+use App\Panel\EpgMaps\ChangeEpgMapCandidate;
+use App\Panel\EpgMaps\SkipEpgMapCandidates;
 use Filament\Actions\Action;
 use Filament\Actions\BulkAction;
 use Filament\Actions\BulkActionGroup;
@@ -175,10 +177,7 @@ class CandidatesRelationManager extends RelationManager
                     ]))
                     ->visible(fn (EpgMapCandidate $record): bool => $record->status === EpgMapCandidateStatus::Pending
                         && static::canReview($record))
-                    ->action(fn (EpgMapCandidate $record) => $record->update([
-                        'status' => EpgMapCandidateStatus::Skipped,
-                        'applied_at' => now(),
-                    ])),
+                    ->action(fn (EpgMapCandidate $record) => SkipEpgMapCandidates::run(['map' => $record->epg_map_id, 'ids' => [$record->getKey()]])),
             ], position: RecordActionsPosition::BeforeColumns)
             ->toolbarActions([
                 BulkActionGroup::make([
@@ -188,14 +187,14 @@ class CandidatesRelationManager extends RelationManager
                         ->requiresConfirmation()
                         ->modalDescription(__('Apply the top-ranked EPG channel to every selected channel. Existing mappings are never overwritten.'))
                         ->visible(fn (): bool => static::ownerMatchesAuth($this->ownerRecord))
-                        ->action(fn (Collection $records) => static::applyMany($records)),
+                        ->action(fn (Collection $records) => $this->applyMany($records)),
                     BulkAction::make('skip')
                         ->label(__('Mark as skipped'))
                         ->icon('heroicon-s-x-mark')
                         ->color('gray')
                         ->requiresConfirmation()
                         ->visible(fn (): bool => static::ownerMatchesAuth($this->ownerRecord))
-                        ->action(fn (Collection $records) => static::skipMany($records)),
+                        ->action(fn (Collection $records) => $this->skipMany($records)),
                     DeleteBulkAction::make()
                         ->visible(fn (): bool => static::ownerMatchesAuth($this->ownerRecord)),
                 ]),
@@ -314,12 +313,7 @@ class CandidatesRelationManager extends RelationManager
             return;
         }
 
-        static::applyChoices($record->epgMap, [$record->channel_id => $record->epg_channel_id]);
-
-        $record->update([
-            'status' => EpgMapCandidateStatus::Applied,
-            'applied_at' => now(),
-        ]);
+        ApplyEpgMapCandidates::run(['map' => $record->epg_map_id, 'ids' => [$record->getKey()]]);
 
         Notification::make()
             ->success()
@@ -328,28 +322,13 @@ class CandidatesRelationManager extends RelationManager
             ->send();
     }
 
-    protected static function applyMany(iterable $records): void
+    /**
+     * @param  Collection<int, EpgMapCandidate>  $records
+     */
+    protected function applyMany(Collection $records): void
     {
-        $map = null;
-        $choices = [];
-        $candidateIds = [];
-
-        foreach ($records as $record) {
-            if (! $record instanceof EpgMapCandidate) {
-                continue;
-            }
-            if ($record->status !== EpgMapCandidateStatus::Pending || $record->epg_channel_id === null) {
-                continue;
-            }
-            if (! static::canReview($record)) {
-                continue;
-            }
-            $map ??= $record->epgMap;
-            $choices[$record->channel_id] = $record->epg_channel_id;
-            $candidateIds[] = $record->id;
-        }
-
-        if (empty($choices) || $map === null) {
+        $applied = ApplyEpgMapCandidates::run(['map' => $this->ownerRecord->getKey(), 'ids' => $records->modelKeys()])['applied'];
+        if ($applied === 0) {
             Notification::make()
                 ->warning()
                 ->title(__('Nothing to apply'))
@@ -359,18 +338,9 @@ class CandidatesRelationManager extends RelationManager
             return;
         }
 
-        static::applyChoices($map, $choices);
-
-        EpgMapCandidate::query()
-            ->whereIn('id', $candidateIds)
-            ->update([
-                'status' => EpgMapCandidateStatus::Applied,
-                'applied_at' => now(),
-            ]);
-
         Notification::make()
             ->success()
-            ->title(trans_choice(':count mapping applied.|:count mappings applied.', count($choices), ['count' => count($choices)]))
+            ->title(trans_choice(':count mapping applied.|:count mappings applied.', $applied, ['count' => $applied]))
             ->send();
     }
 
@@ -380,135 +350,45 @@ class CandidatesRelationManager extends RelationManager
             return;
         }
 
-        if ($isManual) {
-            $epgChannel = EpgChannel::with('epg')
-                ->where('user_id', $record->epgMap?->user_id)
-                ->find($epgChannelId);
-
-            if (! $epgChannel) {
-                Notification::make()
-                    ->danger()
-                    ->title(__('Invalid selection'))
-                    ->body(__('That EPG channel could not be found.'))
-                    ->send();
-
-                return;
-            }
-
-            $selected = [
-                'display_name' => $epgChannel->display_name ?: $epgChannel->name,
-                'confidence' => 100,
-                'reason' => 'Manual selection',
-                'normalized_value' => $epgChannel->name,
-            ];
-        } else {
-            $validIds = collect([$record->epg_channel_id, ...collect($record->alternatives ?? [])
-                ->pluck('epg_channel_id')
-                ->all(),
-            ])->flip();
-
-            if (! $validIds->has($epgChannelId)) {
-                Notification::make()
-                    ->danger()
-                    ->title(__('Invalid candidate'))
-                    ->body(__('That EPG channel is not part of this candidate review row.'))
-                    ->send();
-
-                return;
-            }
-
-            $selected = collect([
-                [
-                    'epg_channel_id' => $record->epg_channel_id,
-                    'display_name' => $record->top_matched_value,
-                    'confidence' => $record->top_confidence,
-                    'reason' => $record->top_reason,
-                    'normalized_value' => $record->top_normalized_value,
-                ],
-                ...($record->alternatives ?? []),
-            ])->firstWhere('epg_channel_id', $epgChannelId);
-        }
-
-        static::applyChoices($record->epgMap, [$record->channel_id => $epgChannelId]);
-
-        $record->update([
+        $status = ChangeEpgMapCandidate::run([
+            'map' => $record->epg_map_id,
+            'candidate' => $record->getKey(),
             'epg_channel_id' => $epgChannelId,
-            'top_confidence' => $selected['confidence'] ?? $record->top_confidence,
-            'top_reason' => $selected['reason'] ?? $record->top_reason,
-            'top_matched_value' => $selected['display_name'] ?? $record->top_matched_value,
-            'top_normalized_value' => $selected['normalized_value'] ?? $record->top_normalized_value,
-            'status' => EpgMapCandidateStatus::Applied,
-            'applied_at' => now(),
-        ]);
+            'manual' => $isManual,
+        ])['status'];
 
-        Notification::make()
-            ->success()
-            ->title(__('Mapping applied'))
-            ->body(__(':channel mapped.', ['channel' => $record->original_name]))
-            ->send();
-    }
-
-    protected static function skipMany(iterable $records): void
-    {
-        $ids = [];
-        foreach ($records as $record) {
-            if (! $record instanceof EpgMapCandidate) {
-                continue;
-            }
-            if (! static::canReview($record) || $record->status !== EpgMapCandidateStatus::Pending) {
-                continue;
-            }
-            $ids[] = $record->id;
-        }
-
-        if ($ids === []) {
-            return;
-        }
-
-        EpgMapCandidate::query()
-            ->whereIn('id', $ids)
-            ->update([
-                'status' => EpgMapCandidateStatus::Skipped,
-                'applied_at' => now(),
-            ]);
-
-        Notification::make()
-            ->success()
-            ->title(trans_choice(':count row marked skipped.|:count rows marked skipped.', count($ids), ['count' => count($ids)]))
-            ->send();
+        match ($status) {
+            'invalid_selection' => Notification::make()
+                ->danger()
+                ->title(__('Invalid selection'))
+                ->body(__('That EPG channel could not be found.'))
+                ->send(),
+            'invalid_candidate' => Notification::make()
+                ->danger()
+                ->title(__('Invalid candidate'))
+                ->body(__('That EPG channel is not part of this candidate review row.'))
+                ->send(),
+            default => Notification::make()
+                ->success()
+                ->title(__('Mapping applied'))
+                ->body(__(':channel mapped.', ['channel' => $record->original_name]))
+                ->send(),
+        };
     }
 
     /**
-     * Persist channel.epg_channel_id for the supplied choices, scoped to
-     * channels that are still unmapped and owned by the same user as the map.
-     *
-     * @param  array<int, int>  $choices  channel_id => epg_channel_id
+     * @param  Collection<int, EpgMapCandidate>  $records
      */
-    protected static function applyChoices($map, array $choices): void
+    protected function skipMany(Collection $records): void
     {
-        $candidateIds = array_values(array_unique(array_map('intval', $choices)));
-        $validCandidateIds = EpgChannel::query()
-            ->where('user_id', $map->user_id)
-            // A Merged EPG map matches against its source EPGs' channel rows (see
-            // Epg::matchableEpgIds()), so a legitimately offered candidate's epg_id is one of
-            // those sources, not the merged EPG's own id.
-            ->whereIn('epg_id', $map->epg->matchableEpgIds())
-            ->whereIn('id', $candidateIds)
-            ->pluck('id')
-            ->flip();
-
-        foreach ($choices as $channelId => $epgChannelId) {
-            if (! $epgChannelId || ! $validCandidateIds->has((int) $epgChannelId)) {
-                continue;
-            }
-
-            Channel::query()
-                ->whereKey((int) $channelId)
-                ->where('user_id', $map->user_id)
-                ->where('playlist_id', $map->playlist_id)
-                ->eligibleForEpgMapping()
-                ->whereNull('epg_channel_id')
-                ->update(['epg_channel_id' => (int) $epgChannelId]);
+        $skipped = SkipEpgMapCandidates::run(['map' => $this->ownerRecord->getKey(), 'ids' => $records->modelKeys()])['skipped'];
+        if ($skipped === 0) {
+            return;
         }
+
+        Notification::make()
+            ->success()
+            ->title(trans_choice(':count row marked skipped.|:count rows marked skipped.', $skipped, ['count' => $skipped]))
+            ->send();
     }
 }

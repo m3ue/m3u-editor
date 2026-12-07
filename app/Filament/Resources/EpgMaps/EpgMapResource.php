@@ -9,12 +9,11 @@ use App\Filament\Resources\EpgMaps\Pages\ListEpgMaps;
 use App\Filament\Resources\EpgMaps\Pages\ViewEpgMap;
 use App\Filament\Resources\EpgMaps\RelationManagers\CandidatesRelationManager;
 use App\Filament\Resources\EpgMaps\RelationManagers\MappedChannelsRelationManager;
-use App\Jobs\MapPlaylistChannelsToEpg;
-use App\Jobs\Middleware\SkipIfSyncReset;
 use App\Models\Epg;
 use App\Models\EpgMap;
 use App\Models\Group;
 use App\Models\Playlist;
+use App\Panel\EpgMaps\RunEpgMaps;
 use App\Services\SimilaritySearchService;
 use App\Tables\Columns\ProgressColumn;
 use App\Traits\HasUserFiltering;
@@ -42,6 +41,7 @@ use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Columns\ToggleColumn;
 use Filament\Tables\Enums\RecordActionsPosition;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Auth;
 
 class EpgMapResource extends Resource implements CopilotResource
@@ -164,19 +164,8 @@ class EpgMapResource extends Resource implements CopilotResource
                     ->modalIcon('heroicon-s-arrow-path')
                     ->modalDescription(__('Are you sure you want to manually trigger this EPG mapping to run again? This will not modify the "Recurring" setting.'))
                     ->modalSubmitActionLabel(__('Run Now'))
-                    ->action(function ($record) {
-                        $record->update([
-                            'status' => Status::Processing,
-                            'progress' => 0,
-                            'processing' => false,
-                        ]);
-                        app('Illuminate\Contracts\Bus\Dispatcher')
-                            ->dispatch(new MapPlaylistChannelsToEpg(
-                                epg: $record->epg_id,
-                                playlist: $record->playlist_id,
-                                epgMapId: $record->id,
-                            ));
-                    })->after(function () {
+                    ->action(fn (EpgMap $record) => RunEpgMaps::run(['ids' => [$record->getKey()]]))
+                    ->after(function () {
                         Notification::make()
                             ->success()
                             ->title(__('EPG mapping started'))
@@ -195,30 +184,8 @@ class EpgMapResource extends Resource implements CopilotResource
                     ->modalIcon('heroicon-s-arrow-path')
                     ->modalDescription(__('Manually restart this EPG mapping? This will restart the existing mapping process.'))
                     ->modalSubmitActionLabel(__('Restart Now'))
-                    ->action(function ($record) {
-                        // Clear the `processing` claim flag as well as the visible
-                        // status/progress — if a prior run died without going
-                        // through its own completion/failure handler (e.g. the
-                        // worker was killed mid-run), `processing` is stuck
-                        // `true` forever and the atomic claim in
-                        // MapPlaylistChannelsToEpg::handle() would silently
-                        // refuse to start a new run.
-                        //
-                        // The old run's queued jobs are skipped too, so they
-                        // don't keep mapping beside the restarted one.
-                        SkipIfSyncReset::recordReset($record);
-                        $record->update([
-                            'status' => Status::Processing,
-                            'progress' => 0,
-                            'processing' => false,
-                        ]);
-                        app('Illuminate\Contracts\Bus\Dispatcher')
-                            ->dispatch(new MapPlaylistChannelsToEpg(
-                                epg: $record->epg_id,
-                                playlist: $record->playlist_id,
-                                epgMapId: $record->id,
-                            ));
-                    })->after(function () {
+                    ->action(fn (EpgMap $record) => RunEpgMaps::run(['ids' => [$record->getKey()], 'restart' => true]))
+                    ->after(function () {
                         Notification::make()
                             ->success()
                             ->title(__('EPG mapping restarted'))
@@ -247,25 +214,8 @@ class EpgMapResource extends Resource implements CopilotResource
                         ->modalIcon('heroicon-s-arrow-path')
                         ->modalDescription(__('Are you sure you want to manually trigger this EPG mapping to run again? This will not modify the "Recurring" setting.'))
                         ->modalSubmitActionLabel(__('Run Now'))
-                        ->action(function ($records) {
-                            foreach ($records as $record) {
-                                if ($record->status === Status::Processing || $record->status === Status::Pending) {
-                                    // Skip records that are already processing
-                                    continue;
-                                }
-                                $record->update([
-                                    'status' => Status::Processing,
-                                    'progress' => 0,
-                                    'processing' => false,
-                                ]);
-                                app('Illuminate\Contracts\Bus\Dispatcher')
-                                    ->dispatch(new MapPlaylistChannelsToEpg(
-                                        epg: $record->epg_id,
-                                        playlist: $record->playlist_id,
-                                        epgMapId: $record->id,
-                                    ));
-                            }
-                        })->after(function () {
+                        ->action(fn (Collection $records) => RunEpgMaps::run(['ids' => $records->modelKeys()]))
+                        ->after(function () {
                             Notification::make()
                                 ->success()
                                 ->title(__('EPG mapping started'))

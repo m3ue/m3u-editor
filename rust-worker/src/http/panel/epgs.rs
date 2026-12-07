@@ -5,7 +5,7 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde_json::json;
 
-use super::{Call, request_job};
+use super::{Call, Changes, request_job};
 use crate::http::response::php_json;
 use crate::models::{Epg, EpgPolicy};
 use crate::playlist::sync_reset;
@@ -32,53 +32,16 @@ async fn epgs(call: &Call<'_>, ids: &[i64]) -> laravel::Result<Vec<Epg>> {
         .await
 }
 
-/// `$epg->update([...])`: only the columns whose value changes are written, and
-/// `updated_at` is touched only when one does (Eloquent's dirty check). An uncast float
-/// column compares as PHP's float text, so only 0 is unchanged.
-#[derive(Default)]
-struct Changes {
-    values: Values,
-    dirty: bool,
-}
-
-impl Changes {
-    fn status(self, epg: &Epg, status: &str) -> Self {
-        self.set_if(epg.status != status, "status", status.to_owned())
-    }
-
-    fn zero(self, column: &'static str, current: f64) -> Self {
-        self.set_if(current != 0.0, column, 0.0)
-    }
-
-    fn set_if(mut self, changed: bool, column: &str, value: impl db::IntoExpr) -> Self {
-        if changed {
-            self.values = self.values.set(column, value);
-            self.dirty = true;
-        }
-        self
-    }
-
-    async fn save(self, call: &Call<'_>, epg_id: i64) -> laravel::Result<()> {
-        if self.dirty {
-            Epg::query()
-                .filter(Epg::id.eq(epg_id))
-                .update_values(self.values.set("updated_at", call.fresh_timestamp()))
-                .await?;
-        }
-        Ok(())
-    }
-}
-
 /// The process actions' update and job: status processing, its progress columns and
 /// `resync_attempt` back to 0, then a forced `ProcessEpgImport`.
 async fn start_import(call: &Call<'_>, epg: &Epg) -> laravel::Result<()> {
     Changes::default()
-        .status(epg, "processing")
+        .status(&epg.status, "processing")
         .zero("progress", epg.progress)
         .zero("sd_progress", epg.sd_progress)
         .zero("cache_progress", epg.cache_progress)
         .set_if(epg.resync_attempt != 0, "resync_attempt", 0)
-        .save(call, epg.id)
+        .save(call, Epg::query().filter(Epg::id.eq(epg.id)))
         .await?;
     request_job("process_epg_import", json!({ "epg_id": epg.id })).await
 }
@@ -104,9 +67,9 @@ pub(super) async fn cache(call: &Call<'_>) -> laravel::Result<Response> {
     let mut caching = Vec::with_capacity(ids.len());
     for epg in epgs(call, &ids).await? {
         Changes::default()
-            .status(&epg, "processing")
+            .status(&epg.status, "processing")
             .zero("cache_progress", epg.cache_progress)
-            .save(call, epg.id)
+            .save(call, Epg::query().filter(Epg::id.eq(epg.id)))
             .await?;
         request_job("generate_epg_cache", json!({ "uuid": epg.uuid.to_string() })).await?;
         caching.push(epg.id);
@@ -122,7 +85,7 @@ pub(super) async fn reset(call: &Call<'_>) -> laravel::Result<Response> {
     for epg in epgs(call, &ids).await? {
         sync_reset::record_reset("Epg", epg.id).await?;
         Changes::default()
-            .status(&epg, "pending")
+            .status(&epg.status, "pending")
             .set_if(epg.processing, "processing", false)
             .zero("progress", epg.progress)
             .zero("sd_progress", epg.sd_progress)
@@ -130,7 +93,7 @@ pub(super) async fn reset(call: &Call<'_>) -> laravel::Result<Response> {
             .set_if(epg.synced.is_some(), "synced", None::<Timestamp>)
             .set_if(epg.errors.is_some(), "errors", None::<String>)
             .set_if(epg.resync_attempt != 0, "resync_attempt", 0)
-            .save(call, epg.id)
+            .save(call, Epg::query().filter(Epg::id.eq(epg.id)))
             .await?;
         reset.push(epg.id);
     }

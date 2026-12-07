@@ -84,7 +84,7 @@ pub use channel_scrubber::{ChannelScrubber, ChannelScrubberLog, ChannelScrubberL
 pub use dvr_recording::{DvrRecording, DvrRecordingRule, DvrSetting};
 pub use emby_library_mapping::{EmbyLibraryMapping, PublishingIntegration};
 pub use epg::{Epg, EpgPolicy};
-pub use epg_channel::{EpgChannel, EpgChannelCustom, EpgMapCandidate};
+pub use epg_channel::{EpgChannel, EpgChannelCustom, EpgMap, EpgMapCandidate, EpgMapPolicy};
 pub use epg_programme::EpgProgramme;
 pub use episode::{Episode, EpisodePolicy};
 pub use group::{Group, GroupPolicy};

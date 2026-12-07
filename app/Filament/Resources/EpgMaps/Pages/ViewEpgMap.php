@@ -4,8 +4,9 @@ namespace App\Filament\Resources\EpgMaps\Pages;
 
 use App\Enums\Status;
 use App\Filament\Resources\EpgMaps\EpgMapResource;
-use App\Jobs\BuildEpgMapCandidatesJob;
 use App\Models\EpgMap;
+use App\Panel\EpgMaps\BuildEpgMapCandidates;
+use App\Panel\EpgMaps\ResetEpgMapCandidates;
 use Filament\Actions\Action;
 use Filament\Infolists\Components\IconEntry;
 use Filament\Infolists\Components\TextEntry;
@@ -116,16 +117,7 @@ class ViewEpgMap extends ViewRecord
                 ->icon(fn (EpgMap $record): string => $record->candidates_building ? 'heroicon-s-arrow-path' : ($record->candidates()->exists() ? 'heroicon-s-arrow-path' : 'heroicon-s-magnifying-glass'))
                 ->color(fn (EpgMap $record): string => $record->candidates()->exists() ? 'warning' : 'primary')
                 ->action(function (): void {
-                    $record = $this->getRecord();
-                    if ($record->candidates()->exists()) {
-                        $record->candidates()->delete();
-                    }
-                    $record->update([
-                        'candidates_building' => true,
-                        'candidates_built_at' => now(),
-                        'candidates_progress' => 0,
-                    ]);
-                    dispatch(new BuildEpgMapCandidatesJob($record->id));
+                    BuildEpgMapCandidates::run(['map' => $this->getRecord()->getKey()]);
                     Notification::make()
                         ->success()
                         ->title(__('Candidate review is being prepared'))
@@ -148,8 +140,7 @@ class ViewEpgMap extends ViewRecord
                 ->color('warning')
                 ->action(function (): void {
                     $record = $this->getRecord();
-                    $record->update(['candidates_building' => false]);
-                    $record->candidates()->delete();
+                    ResetEpgMapCandidates::run(['map' => $record->getKey()]);
                     Notification::make()
                         ->success()
                         ->title(__('Candidate review reset'))

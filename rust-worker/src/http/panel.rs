@@ -34,6 +34,7 @@ mod cache;
 mod categories;
 mod channels;
 mod custom_playlists;
+mod epg_maps;
 mod epgs;
 mod episodes;
 mod groups;
@@ -94,6 +95,12 @@ actions! {
     "epgs/cache" => epgs::cache,
     "epgs/reset" => epgs::reset,
     "epgs/retry-sd-login" => epgs::retry_sd_login,
+    "epg-maps/run" => epg_maps::run,
+    "epg-maps/candidates/apply" => epg_maps::apply,
+    "epg-maps/candidates/change" => epg_maps::change,
+    "epg-maps/candidates/skip" => epg_maps::skip,
+    "epg-maps/candidates/build" => epg_maps::build,
+    "epg-maps/candidates/reset" => epg_maps::reset,
     "episodes/update" => episodes::update,
     "episodes/probe" => episodes::probe,
     "groups/update" => groups::update,
@@ -397,6 +404,43 @@ impl<'a> Call<'a> {
     /// `freshTimestamp()` as a `timestamp(0)` column stores it.
     fn fresh_timestamp(&self) -> Timestamp {
         app_time::to_second(app_time::wall_clock(self.now, &self.timezone))
+    }
+}
+
+/// `$model->update([...])`: only the columns whose value changes are written, and
+/// `updated_at` is touched only when one does (Eloquent's dirty check). An uncast float
+/// column compares as PHP's float text, so only 0 is unchanged.
+#[derive(Default)]
+struct Changes {
+    values: laravel::db::Values,
+    dirty: bool,
+}
+
+impl Changes {
+    fn status(self, current: &str, status: &str) -> Self {
+        self.set_if(current != status, "status", status.to_owned())
+    }
+
+    fn zero(self, column: &'static str, current: f64) -> Self {
+        self.set_if(current != 0.0, column, 0.0)
+    }
+
+    fn set_if(mut self, changed: bool, column: &str, value: impl laravel::db::IntoExpr) -> Self {
+        if changed {
+            self.values = self.values.set(column, value);
+            self.dirty = true;
+        }
+        self
+    }
+
+    /// Writes the changes, if any, to the record `query` selects.
+    async fn save<M: Model>(self, call: &Call<'_>, query: Builder<M>) -> laravel::Result<()> {
+        if self.dirty {
+            query
+                .update_values(self.values.set("updated_at", call.fresh_timestamp()))
+                .await?;
+        }
+        Ok(())
     }
 }
 
