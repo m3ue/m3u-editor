@@ -4,8 +4,8 @@ namespace App\Filament\Resources\DvrRecordings\Pages;
 
 use App\Enums\DvrRecordingStatus;
 use App\Filament\Resources\DvrRecordings\DvrRecordingResource;
-use App\Jobs\PostProcessDvrRecording;
-use App\Jobs\StopDvrRecording;
+use App\Panel\DvrRecordings\CancelDvrRecordings;
+use App\Panel\DvrRecordings\RetryDvrRecordings;
 use Filament\Actions\Action;
 use Filament\Actions\DeleteAction;
 use Filament\Notifications\Notification;
@@ -30,8 +30,8 @@ class ViewDvrRecording extends ViewRecord
                 ->visible(fn (): bool => $this->record->status === DvrRecordingStatus::Failed)
                 ->requiresConfirmation()
                 ->action(function (): void {
-                    $this->record->update(['status' => DvrRecordingStatus::PostProcessing, 'error_message' => null]);
-                    PostProcessDvrRecording::dispatch($this->record->id);
+                    RetryDvrRecordings::run(['ids' => [$this->record->getKey()]]);
+                    $this->record->refresh();
 
                     Notification::make()
                         ->success()
@@ -50,7 +50,7 @@ class ViewDvrRecording extends ViewRecord
                 ))
                 ->requiresConfirmation()
                 ->action(function (): void {
-                    StopDvrRecording::dispatch($this->record->id);
+                    CancelDvrRecordings::run(['ids' => [$this->record->getKey()]]);
 
                     Notification::make()
                         ->success()

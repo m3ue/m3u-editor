@@ -35,6 +35,7 @@ mod categories;
 mod channel_scrubbers;
 mod channels;
 mod custom_playlists;
+mod dvr_recordings;
 mod epg_maps;
 mod epgs;
 mod episodes;
@@ -110,6 +111,10 @@ actions! {
     "networks/schedule" => networks::schedule,
     "channel-scrubbers/run" => channel_scrubbers::run,
     "channel-scrubbers/cancel" => channel_scrubbers::cancel,
+    "dvr-recordings/retry" => dvr_recordings::retry,
+    "dvr-recordings/cancel" => dvr_recordings::cancel,
+    "dvr-recordings/comskip" => dvr_recordings::comskip,
+    "dvr-recordings/nfo" => dvr_recordings::nfo,
     "episodes/update" => episodes::update,
     "episodes/probe" => episodes::probe,
     "groups/update" => groups::update,

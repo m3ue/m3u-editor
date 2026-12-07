@@ -16,6 +16,7 @@ use App\Jobs\SyncPlexDvrJob;
 use App\Models\Epg;
 use App\Models\Playlist;
 use App\Models\User;
+use App\Panel\DvrRecordings\RetryDvrRecordings;
 use App\Panel\Networks\GenerateNetworkSchedules;
 use App\Panel\PanelAction;
 use App\Panel\QueuedPanelAction;
@@ -31,7 +32,7 @@ use Illuminate\Support\Facades\Bus;
 class PanelJobRequested
 {
     /**
-     * @param  array{job: string, data: array<string, mixed>}  $data  `job` is process_m3u_import, sync_media_server (`unique` for SyncMediaServer::dispatch()), process_series, process_vod, fetch_tmdb_ids, process_epg_import, generate_epg_cache, map_epg, build_epg_map_candidates, regenerate_network_schedule, process_channel_scrubber, plex_dvr_sync or panel_action
+     * @param  array{job: string, data: array<string, mixed>}  $data  `job` is process_m3u_import, sync_media_server (`unique` for SyncMediaServer::dispatch()), process_series, process_vod, fetch_tmdb_ids, process_epg_import, generate_epg_cache, map_epg, build_epg_map_candidates, regenerate_network_schedule, process_channel_scrubber, dvr_recording (`action` is retry, cancel, comskip or nfo), plex_dvr_sync or panel_action
      */
     public function handle(Job $job, array $data): void
     {
@@ -75,6 +76,7 @@ class PanelJobRequested
             'build_epg_map_candidates' => Bus::dispatch(new BuildEpgMapCandidatesJob((int) $input['epg_map_id'])),
             'regenerate_network_schedule' => GenerateNetworkSchedules::queueRegeneration((int) $input['network_id'], (bool) $input['reset']),
             'process_channel_scrubber' => Bus::dispatch(new ProcessChannelScrubber((int) $input['channel_scrubber_id'])),
+            'dvr_recording' => RetryDvrRecordings::queueDvrJob((string) $input['action'], (int) $input['recording_id']),
             'plex_dvr_sync' => SyncPlexDvrJob::dispatchIfConfigured(trigger: $input['trigger']),
             'panel_action' => $this->queuePanelAction($input),
             default => null,

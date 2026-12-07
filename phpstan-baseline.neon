@@ -2341,12 +2341,6 @@ parameters:
 			path: app/Filament/Resources/DvrRecordings/DvrRecordingResource.php
 
 		-
-			message: '#^Cannot access property \$id on Illuminate\\Database\\Eloquent\\Model\|int\|string\.$#'
-			identifier: property.nonObject
-			count: 2
-			path: app/Filament/Resources/DvrRecordings/Pages/ViewDvrRecording.php
-
-		-
 			message: '#^Cannot access property \$status on Illuminate\\Database\\Eloquent\\Model\|int\|string\.$#'
 			identifier: property.nonObject
 			count: 2

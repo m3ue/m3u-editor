@@ -9,6 +9,7 @@ use laravel::time::civil::DateTime;
 #[model]
 pub struct DvrRecording {
     pub id: i64,
+    pub user_id: i64,
     pub dvr_setting_id: i64,
     pub dvr_recording_rule_id: Option<i64>,
     pub status: String,
@@ -19,7 +20,14 @@ pub struct DvrRecording {
     pub file_size_bytes: Option<i64>,
     pub series_key: Option<String>,
     pub file_missing_since: Option<DateTime>,
+    pub error_message: Option<String>,
     pub updated_at: Option<Timestamp>,
+}
+
+impl crate::models::Keyed for DvrRecording {
+    fn key(&self) -> i64 {
+        self.id
+    }
 }
 
 /// The editor's `dvr_settings` table: its owner, retention policy and scheduling defaults.

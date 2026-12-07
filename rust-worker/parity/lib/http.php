@@ -1496,4 +1496,19 @@ foreach ([
         'processing' => $processing, 'created_at' => '2024-01-01 00:00:00', 'updated_at' => '2024-01-01 00:00:00']);
 }
 
+// Panel API DVR recording actions: the proxy user's recordings (their own DVR setting, so the
+// owner's DVR listings are unchanged) that failed, are recording, have a file and have an
+// empty file path. The owner's 'Broken' recording is the foreign one.
+$panelDvrSetting = DB::table('dvr_settings')->insertGetId(['user_id' => $proxyUserId, 'enabled' => true, 'created_at' => $now, 'updated_at' => $now]);
+foreach ([
+    [901, 'Panel DVR Failed', 'failed', null, 'ffmpeg exited 1'],
+    [902, 'Panel DVR Live', 'recording', null, null],
+    [903, 'Panel DVR File', 'completed', 'dvr/panel.ts', null],
+    [904, 'Panel DVR Empty File', 'completed', '', null],
+] as [$n, $title, $status, $file, $error]) {
+    DB::table('dvr_recordings')->insert(['uuid' => sprintf('00000000-0000-4000-9300-%012d', $n), 'user_id' => $proxyUserId, 'dvr_setting_id' => $panelDvrSetting,
+        'title' => $title, 'status' => $status, 'file_path' => $file, 'error_message' => $error, 'scheduled_start' => '2024-01-01 00:00:00+00', 'scheduled_end' => '2024-01-01 01:00:00+00',
+        'created_at' => '2024-01-01 00:00:00', 'updated_at' => '2024-01-01 00:00:00']);
+}
+
 echo "http fixtures ready\n";

@@ -3,11 +3,11 @@
 namespace App\Filament\Resources\DvrRecordings;
 
 use App\Enums\DvrRecordingStatus;
-use App\Jobs\GenerateDvrNfo;
-use App\Jobs\PostProcessDvrRecording;
-use App\Jobs\ProcessComskipOnRecording;
-use App\Jobs\StopDvrRecording;
 use App\Models\DvrRecording;
+use App\Panel\DvrRecordings\CancelDvrRecordings;
+use App\Panel\DvrRecordings\GenerateDvrNfos;
+use App\Panel\DvrRecordings\ReprocessDvrComskip;
+use App\Panel\DvrRecordings\RetryDvrRecordings;
 use App\Tables\Columns\AnimatedStatusColumn;
 use App\Traits\HasUserFiltering;
 use BackedEnum;
@@ -33,6 +33,7 @@ use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Filters\TernaryFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 
 class DvrRecordingResource extends Resource
 {
@@ -308,8 +309,7 @@ class DvrRecordingResource extends Resource
                         ->visible(fn (DvrRecording $record): bool => $record->status === DvrRecordingStatus::Failed)
                         ->requiresConfirmation()
                         ->action(function (DvrRecording $record): void {
-                            $record->update(['status' => DvrRecordingStatus::PostProcessing, 'error_message' => null]);
-                            PostProcessDvrRecording::dispatch($record->id);
+                            RetryDvrRecordings::run(['ids' => [$record->getKey()]]);
 
                             Notification::make()
                                 ->success()
@@ -326,7 +326,7 @@ class DvrRecordingResource extends Resource
                         ))
                         ->requiresConfirmation()
                         ->action(function (DvrRecording $record): void {
-                            StopDvrRecording::dispatch($record->id);
+                            CancelDvrRecordings::run(['ids' => [$record->getKey()]]);
 
                             Notification::make()
                                 ->success()
@@ -341,7 +341,7 @@ class DvrRecordingResource extends Resource
                         ->requiresConfirmation()
                         ->modalDescription(__('Re-run commercial detection (comskip) on the existing recording file. Any existing .edl file will be overwritten.'))
                         ->action(function (DvrRecording $record): void {
-                            ProcessComskipOnRecording::dispatch($record->id);
+                            ReprocessDvrComskip::run(['ids' => [$record->getKey()]]);
 
                             Notification::make()
                                 ->success()
@@ -381,24 +381,14 @@ class DvrRecordingResource extends Resource
                         ->icon('heroicon-o-document-text')
                         ->requiresConfirmation()
                         ->modalDescription(__('Queue NFO sidecar generation for the selected recordings. Existing NFO files with identical content are skipped.'))
-                        ->action(function ($records) {
-                            $dispatched = 0;
-                            $skipped = 0;
-                            foreach ($records as $record) {
-                                if (empty($record->file_path)) {
-                                    $skipped++;
-
-                                    continue;
-                                }
-                                GenerateDvrNfo::dispatch($record->id)->onQueue('dvr-meta');
-                                $dispatched++;
-                            }
+                        ->action(function (Collection $records) {
+                            $result = GenerateDvrNfos::run(['ids' => $records->modelKeys()]);
 
                             Notification::make()
                                 ->title(__('NFO generation queued'))
                                 ->body(__(':dispatched dispatched, :skipped skipped (no file_path).', [
-                                    'dispatched' => $dispatched,
-                                    'skipped' => $skipped,
+                                    'dispatched' => count($result['queued'] ?? []),
+                                    'skipped' => count($result['skipped'] ?? []),
                                 ]))
                                 ->success()
                                 ->send();
