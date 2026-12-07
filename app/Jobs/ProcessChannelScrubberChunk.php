@@ -203,7 +203,7 @@ class ProcessChannelScrubberChunk implements ShouldQueue
      * Check all channels via HTTP HEAD requests.
      *
      * When provider throttling is enabled in settings, channels are checked serially
-     * and each request is wrapped in withProviderThrottling() so the global slot limit
+     * and each request is wrapped in withProviderThrottling() so the account's slot limit
      * and configured delay are honoured across all concurrent chunk jobs.
      *
      * When throttling is disabled, requests are batched using Http::pool() at a
@@ -227,7 +227,7 @@ class ProcessChannelScrubberChunk implements ShouldQueue
      * Check all channels via ffprobe.
      *
      * When provider throttling is enabled in settings, channels are checked serially
-     * and each probe is wrapped in withProviderThrottling() so the global slot limit
+     * and each probe is wrapped in withProviderThrottling() so the account's slot limit
      * and configured delay are honoured across all concurrent chunk jobs.
      *
      * When throttling is disabled, ffprobe processes are started concurrently at a
@@ -282,7 +282,7 @@ class ProcessChannelScrubberChunk implements ShouldQueue
                 } catch (Throwable) {
                     return true;
                 }
-            });
+            }, $url);
 
             $this->logResult($isDead ? 'OFF' : 'ON', $name);
             if ($isDead) {
@@ -387,7 +387,7 @@ class ProcessChannelScrubberChunk implements ShouldQueue
                 } catch (Throwable) {
                     return [true, 'OFF (Error)'];
                 }
-            });
+            }, $url);
 
             $this->logResult($status, $name);
             if ($isDead) {

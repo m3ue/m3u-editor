@@ -206,7 +206,8 @@ class DownloadCachedContentFile implements ShouldQueue
 
         try {
             $response = $this->withProviderThrottling(
-                fn (): Response => $this->fetchWithSafeRedirects($url, $playlist)
+                fn (): Response => $this->fetchWithSafeRedirects($url, $playlist),
+                $url,
             );
 
             $contentType = strtolower((string) $response->header('Content-Type'));

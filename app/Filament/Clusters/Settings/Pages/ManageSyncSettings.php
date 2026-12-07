@@ -86,7 +86,7 @@ class ManageSyncSettings extends BaseSettingsPage
                             )
                             ->minValue(1)
                             ->default(2)
-                            ->helperText(__('Maximum number of simultaneous requests allowed. Also controls the level of parallelism for batch operations such as stream probing and channel scrubbing.')),
+                            ->helperText(__('Maximum simultaneous requests per provider account. Playlists using the same provider address and credentials share this limit. Public feeds share a limit per provider address. Also controls batch probing and channel scrubbing.')),
                         TextInput::make('provider_request_delay_ms')
                             ->label(__('Request delay'))
                             ->integer()

@@ -96,7 +96,7 @@ class ProcessVodChannelsChunk implements ShouldQueue
             try {
                 // Use provider throttling to limit concurrent requests and apply delay
                 // skipTmdb=true: TMDB IDs are fetched in bulk from ProcessVodChannelsComplete
-                $fetched = $this->withProviderThrottling(fn () => $channel->fetchMetadata($xtream, skipTmdb: true));
+                $fetched = $this->withProviderThrottling(fn () => $channel->fetchMetadata($xtream, skipTmdb: true), $playlist->xtream_config);
 
                 Cache::increment(self::attemptedCacheKey($playlist->id));
                 if (! $fetched) {

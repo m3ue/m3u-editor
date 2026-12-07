@@ -3,17 +3,14 @@
 namespace App\Traits;
 
 use App\Settings\GeneralSettings;
+use App\Support\ProviderRequestScope;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Sleep;
 
 trait ProviderRequestDelay
 {
-    /**
-     * Cache key for tracking concurrent requests.
-     */
-    private static string $concurrencyKey = 'provider_concurrent_requests';
-
     /**
      * Lock timeout in seconds.
      *
@@ -50,9 +47,10 @@ trait ProviderRequestDelay
      *
      * Uses Cache::lock() for thread-safe slot acquisition to prevent race conditions.
      *
+     * @param  string|array{url?: string, username?: string, password?: string}|null  $provider
      * @return string|null The lock key if acquired, null if concurrency limiting is disabled
      */
-    protected function acquireProviderRequestSlot(): ?string
+    protected function acquireProviderRequestSlot(string|array|null $provider = null): ?string
     {
         $settings = app(GeneralSettings::class);
 
@@ -61,9 +59,10 @@ trait ProviderRequestDelay
         }
 
         $maxConcurrent = $settings->provider_max_concurrent_requests ?? 2;
-        $slotKey = self::$concurrencyKey.':slot:'.uniqid('', true);
-        $countKey = self::$concurrencyKey.':count';
-        $lockKey = self::$concurrencyKey.':lock';
+        $scope = ProviderRequestScope::key($provider);
+        $slotKey = $scope.':slot:'.uniqid('', true);
+        $countKey = $scope.':count';
+        $lockKey = $scope.':lock';
         $maxWaitTime = 60; // Maximum wait time in seconds
         $startTime = time();
 
@@ -95,7 +94,7 @@ trait ProviderRequestDelay
             }
 
             // Wait a bit before trying again (100ms)
-            usleep(100000);
+            Sleep::usleep(100000);
         }
     }
 
@@ -110,8 +109,15 @@ trait ProviderRequestDelay
             return;
         }
 
-        $countKey = self::$concurrencyKey.':count';
-        $lockKey = self::$concurrencyKey.':lock';
+        $separator = strrpos($slotKey, ':slot:');
+        if ($separator === false) {
+            return;
+        }
+
+        // Release the scope captured when acquiring, even if the next request uses another account.
+        $scope = substr($slotKey, 0, $separator);
+        $countKey = $scope.':count';
+        $lockKey = $scope.':lock';
 
         // Use atomic lock for safe decrement
         $lock = Cache::lock($lockKey, 10);
@@ -140,12 +146,13 @@ trait ProviderRequestDelay
      * This combines delay and concurrency limiting for safe provider access.
      *
      * @param  callable  $callback  The callback to execute
+     * @param  string|array{url?: string, username?: string, password?: string}|null  $provider
      * @return mixed The result of the callback
      */
-    protected function withProviderThrottling(callable $callback): mixed
+    protected function withProviderThrottling(callable $callback, string|array|null $provider = null): mixed
     {
         // Acquire a slot (will wait if necessary)
-        $slotKey = $this->acquireProviderRequestSlot();
+        $slotKey = $this->acquireProviderRequestSlot($provider);
 
         try {
             // Apply delay before the request

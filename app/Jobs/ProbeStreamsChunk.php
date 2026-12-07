@@ -113,7 +113,8 @@ class ProbeStreamsChunk implements ShouldQueue
         $hasInferredStats = $item instanceof Episode && $item->stream_stats_inferred_from_id !== null;
 
         $stats = $this->withProviderThrottling(
-            fn () => $item->probeStreamStats($this->probeTimeout)
+            fn () => $item->probeStreamStats($this->probeTimeout),
+            $item instanceof Channel ? ($item->url_custom ?? $item->url) : $item->url,
         );
         $succeeded = ! empty($stats);
 
