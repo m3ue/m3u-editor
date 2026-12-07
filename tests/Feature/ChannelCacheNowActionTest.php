@@ -11,9 +11,11 @@ use App\Models\User;
 use App\Settings\GeneralSettings;
 use Filament\Actions\ActionGroup;
 use Filament\Actions\Testing\TestAction;
+use Filament\Notifications\DatabaseNotification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Notification as NotificationFacade;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
 
@@ -49,6 +51,19 @@ function makeVodForCacheNow(User $user, Playlist $playlist, array $attributes = 
         'title' => 'Cacheable',
         'url' => 'https://example.com/cacheable.mp4',
     ], $attributes));
+}
+
+/**
+ * The titles of the database notifications sent to `$user`.
+ *
+ * @return list<string>
+ */
+function cacheNowTitlesForChannelTest(User $user): array
+{
+    return NotificationFacade::sent($user, DatabaseNotification::class)
+        ->map(fn (DatabaseNotification $notification): string => $notification->data['title'])
+        ->values()
+        ->all();
 }
 
 it('renders the VOD list page with the Cached column when caching is on', function () {
@@ -96,44 +111,56 @@ it('hides Cache Now when the channel has no URL or an HLS URL', function (string
 })->with(['', 'https://example.com/movie/index.m3u8']);
 
 it('queues a download when Cache Now is clicked', function () {
+    NotificationFacade::fake();
     $channel = makeVodForCacheNow($this->user, $this->playlist);
 
     Livewire::test(ListVod::class)
         ->callAction(TestAction::make('cache_now')->table($channel))
-        ->assertNotified('Cache download queued');
+        ->assertNotified('Caching started');
+
+    expect(cacheNowTitlesForChannelTest($this->user))->toBe(['Cache download queued']);
 
     Bus::assertDispatched(DownloadCachedContentFile::class);
     expect($channel->cachedContentFile()->first()->status)->toBe(CachedContentFileStatus::Pending);
 });
 
 it('says "Already cached" when a playable file exists', function () {
+    NotificationFacade::fake();
     $channel = makeVodForCacheNow($this->user, $this->playlist);
     $file = CachedContentFile::factory()->completed()->forItem($channel)->create();
     Storage::disk(CachedContentFile::DISK)->put($file->file_path, 'bytes');
 
     Livewire::test(ListVod::class)
         ->callAction(TestAction::make('cache_now')->table($channel))
-        ->assertNotified('Already cached');
+        ->assertNotified('Caching started');
+
+    expect(cacheNowTitlesForChannelTest($this->user))->toBe(['Already cached']);
 
     Bus::assertNotDispatched(DownloadCachedContentFile::class);
 });
 
 it('says "Already queued for caching" while a download is pending or running', function (CachedContentFileStatus $status) {
+    NotificationFacade::fake();
     $channel = makeVodForCacheNow($this->user, $this->playlist);
     CachedContentFile::factory()->forItem($channel)->create(['status' => $status]);
 
     Livewire::test(ListVod::class)
         ->callAction(TestAction::make('cache_now')->table($channel))
-        ->assertNotified('Already queued for caching');
+        ->assertNotified('Caching started');
+
+    expect(cacheNowTitlesForChannelTest($this->user))->toBe(['Already queued for caching']);
 })->with([CachedContentFileStatus::Pending, CachedContentFileStatus::Downloading]);
 
 it('re-queues a failed download from Cache Now', function () {
+    NotificationFacade::fake();
     $channel = makeVodForCacheNow($this->user, $this->playlist);
     $file = CachedContentFile::factory()->failed()->forItem($channel)->create();
 
     Livewire::test(ListVod::class)
         ->callAction(TestAction::make('cache_now')->table($channel))
-        ->assertNotified('Cache download queued');
+        ->assertNotified('Caching started');
+
+    expect(cacheNowTitlesForChannelTest($this->user))->toBe(['Cache download queued']);
 
     expect($file->fresh()->status)->toBe(CachedContentFileStatus::Pending);
 });

@@ -239,17 +239,18 @@ class CachedContentDispatchService
 
     /**
      * Run `dispatchSeries()` for every series in `$series` and merge the
-     * counts into one summary (bulk Cache all episodes entry point).
+     * counts into one summary (Cache all episodes and Cache seasons entry point).
      *
      * @param  iterable<Series>  $series
+     * @param  array<int, int>|null  $onlySeasons
      * @return array<string, int> keyed by CacheDispatchResult value
      */
-    public function dispatchManySeries(iterable $series): array
+    public function dispatchManySeries(iterable $series, ?array $onlySeasons = null): array
     {
         $counts = $this->emptyCounts();
 
         foreach ($series as $item) {
-            foreach ($this->dispatchSeries($item) as $bucket => $count) {
+            foreach ($this->dispatchSeries($item, $onlySeasons) as $bucket => $count) {
                 $counts[$bucket] += $count;
             }
         }

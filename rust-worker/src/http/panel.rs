@@ -29,6 +29,7 @@ use crate::models::{Keyed, OutputUser, Playlist, PlaylistPolicy};
 use crate::support::settings::GeneralSettings;
 use crate::support::{app_time, callbacks};
 
+mod cache;
 mod channels;
 mod custom_playlists;
 mod episodes;
@@ -61,6 +62,8 @@ macro_rules! actions {
 }
 
 actions! {
+    "cache/now" => cache::now,
+    "cache/queue" => cache::queue,
     "channels/update" => channels::update,
     "channels/move" => channels::move_to_group,
     "channels/recount" => channels::recount,

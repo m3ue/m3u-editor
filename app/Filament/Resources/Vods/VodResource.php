@@ -16,13 +16,14 @@ use App\Filament\Tables\CacheStateColumn;
 use App\Filament\Tables\DvrSourceColumn;
 use App\Filament\Tables\ProbeStatusColumn;
 use App\Forms\Components\TmdbSearchResults;
-use App\Jobs\QueueCachedContentDownloads;
 use App\Models\Channel;
 use App\Models\ChannelFailover;
 use App\Models\CustomPlaylist;
 use App\Models\Group;
 use App\Models\Playlist;
 use App\Models\StreamProfile;
+use App\Panel\Cache\CacheNow;
+use App\Panel\Cache\QueueCacheDownloads;
 use App\Panel\Channels\AddChannelFailovers;
 use App\Panel\Channels\FindReplaceChannels;
 use App\Panel\Channels\MoveChannels;
@@ -536,8 +537,13 @@ class VodResource extends Resource implements CopilotResource
             ->modalDescription(fn (Channel $record): string => __('Dispatch a background job to download ":title" to local storage for offline playback, or add it to Radarr if Radarr is set up for caching.', ['title' => $record->display_title]))
             ->modalSubmitActionLabel(__('Cache now'))
             ->action(function (Channel $record): void {
-                $result = app(CachedContentDispatchService::class)->dispatch($record);
-                CachedContentDispatchService::cacheNowNotification($record, $result)->send();
+                CacheNow::run(['type' => 'vod', 'id' => $record->id]);
+            })->after(function () {
+                Notification::make()
+                    ->success()
+                    ->title(__('Caching started'))
+                    ->body(__('Cache downloads are being queued in the background. You will be notified once the process is complete.'))
+                    ->send();
             });
     }
 
@@ -560,7 +566,7 @@ class VodResource extends Resource implements CopilotResource
             ->modalSubmitActionLabel(__('Cache now'))
             ->fetchSelectedRecords(false)
             ->action(function (Builder $recordsQuery): void {
-                QueueCachedContentDownloads::dispatch('vod', PlaylistService::selectedRecordIds($recordsQuery), auth()->id());
+                QueueCacheDownloads::run(['type' => 'vod', 'ids' => PlaylistService::selectedRecordIds($recordsQuery)]);
             })->after(function () {
                 Notification::make()
                     ->success()

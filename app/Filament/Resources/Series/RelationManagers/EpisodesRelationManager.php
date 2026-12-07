@@ -6,8 +6,9 @@ use App\Filament\Actions\AioStreamsRescanAction;
 use App\Filament\Tables\CacheStateColumn;
 use App\Filament\Tables\DvrSourceColumn;
 use App\Filament\Tables\ProbeStatusColumn;
-use App\Jobs\QueueCachedContentDownloads;
 use App\Models\Episode;
+use App\Panel\Cache\CacheNow;
+use App\Panel\Cache\QueueCacheDownloads;
 use App\Panel\Episodes\ProbeEpisodes;
 use App\Panel\Episodes\UpdateEpisodes;
 use App\Services\CachedContentDispatchService;
@@ -203,8 +204,13 @@ class EpisodesRelationManager extends RelationManager
                     ]))
                     ->modalSubmitActionLabel(__('Cache now'))
                     ->action(function (Episode $record): void {
-                        $result = app(CachedContentDispatchService::class)->dispatch($record);
-                        CachedContentDispatchService::cacheNowNotification($record, $result)->send();
+                        CacheNow::run(['type' => 'episode', 'id' => $record->id]);
+                    })->after(function () {
+                        Notification::make()
+                            ->success()
+                            ->title(__('Caching started'))
+                            ->body(__('Cache downloads are being queued in the background. You will be notified once the process is complete.'))
+                            ->send();
                     }),
             ], position: RecordActionsPosition::BeforeCells)
             ->toolbarActions([
@@ -297,7 +303,7 @@ class EpisodesRelationManager extends RelationManager
                         ->visible(fn (): bool => app(CachedContentDispatchService::class)->isEnabled())
                         ->fetchSelectedRecords(false)
                         ->action(function (Builder $recordsQuery): void {
-                            QueueCachedContentDownloads::dispatch('episodes', PlaylistService::selectedRecordIds($recordsQuery), auth()->id());
+                            QueueCacheDownloads::run(['type' => 'episodes', 'ids' => PlaylistService::selectedRecordIds($recordsQuery)]);
                         })->after(function () {
                             Notification::make()
                                 ->success()

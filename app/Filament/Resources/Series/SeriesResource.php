@@ -16,11 +16,11 @@ use App\Filament\Resources\Series\Pages\ViewSeries;
 use App\Filament\Resources\Series\RelationManagers\EpisodesRelationManager;
 use App\Filament\Tables\DvrSourceColumn;
 use App\Forms\Components\TmdbSearchResults;
-use App\Jobs\QueueCachedContentDownloads;
 use App\Models\Category;
 use App\Models\Episode;
 use App\Models\Playlist;
 use App\Models\Series;
+use App\Panel\Cache\QueueCacheDownloads;
 use App\Panel\Episodes\UpdateEpisodes;
 use App\Panel\Series\FindReplaceSeries;
 use App\Panel\Series\MoveSeries;
@@ -359,8 +359,13 @@ class SeriesResource extends Resource implements CopilotResource
             ->disabled(fn (Series $record): bool => ! self::hasEpisodesToCache($record))
             ->tooltip(fn (Series $record): ?string => self::hasEpisodesToCache($record) ? null : __('No episodes to cache yet. Run Fetch Provider Metadata first.'))
             ->action(function (Series $record): void {
-                $counts = app(CachedContentDispatchService::class)->dispatchSeries($record);
-                CachedContentDispatchService::summaryNotification($counts)->send();
+                QueueCacheDownloads::run(['type' => 'series', 'ids' => [$record->id]]);
+            })->after(function () {
+                Notification::make()
+                    ->success()
+                    ->title(__('Caching started'))
+                    ->body(__('Cache downloads are being queued in the background. You will be notified once the process is complete.'))
+                    ->send();
             });
     }
 
@@ -383,7 +388,7 @@ class SeriesResource extends Resource implements CopilotResource
             ->modalSubmitActionLabel(__('Cache all episodes'))
             ->fetchSelectedRecords(false)
             ->action(function (Builder $recordsQuery): void {
-                QueueCachedContentDownloads::dispatch('series', PlaylistService::selectedRecordIds($recordsQuery), auth()->id());
+                QueueCacheDownloads::run(['type' => 'series', 'ids' => PlaylistService::selectedRecordIds($recordsQuery)]);
             })->after(function () {
                 Notification::make()
                     ->success()
@@ -435,9 +440,13 @@ class SeriesResource extends Resource implements CopilotResource
                         ->all()),
             ])
             ->action(function (Series $record, array $data): void {
-                $seasons = array_map('intval', $data['seasons'] ?? []);
-                $counts = app(CachedContentDispatchService::class)->dispatchSeries($record, $seasons);
-                CachedContentDispatchService::summaryNotification($counts)->send();
+                QueueCacheDownloads::run(['type' => 'series', 'ids' => [$record->id], 'seasons' => array_map(intval(...), $data['seasons'] ?? [])]);
+            })->after(function () {
+                Notification::make()
+                    ->success()
+                    ->title(__('Caching started'))
+                    ->body(__('Cache downloads are being queued in the background. You will be notified once the process is complete.'))
+                    ->send();
             });
     }
 

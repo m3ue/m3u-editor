@@ -31,11 +31,13 @@ class QueueCachedContentDownloads implements ShouldQueue
     /**
      * @param  'vod'|'episodes'|'series'  $type
      * @param  array<int, int>  $ids  Channel ids for `vod`, Episode ids for `episodes`, Series ids for `series`
+     * @param  array<int, int>|null  $seasons  Only these seasons of each series (`series` only)
      */
     public function __construct(
         public string $type,
         public array $ids,
         public int $userId,
+        public ?array $seasons = null,
     ) {}
 
     public function handle(CachedContentDispatchService $service): void
@@ -53,7 +55,8 @@ class QueueCachedContentDownloads implements ShouldQueue
                     ->whereIn('id', $this->ids)
                     ->where('user_id', $user->id)
                     ->with('playlist')
-                    ->lazyById(50)
+                    ->lazyById(50),
+                $this->seasons,
             ),
             'episodes' => $service->dispatchMany(
                 Episode::query()

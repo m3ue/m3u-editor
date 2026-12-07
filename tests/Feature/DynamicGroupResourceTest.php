@@ -69,6 +69,19 @@ beforeEach(function () {
     Cache::put("p:{$this->playlist->id}:xtream_status", [], 60);
 });
 
+/**
+ * The titles of the database notifications sent to `$user`.
+ *
+ * @return list<string>
+ */
+function cacheNowTitlesForDynamicGroupTest(User $user): array
+{
+    return NotificationFacade::sent($user, DatabaseNotification::class)
+        ->map(fn (DatabaseNotification $notification): string => $notification->data['title'])
+        ->values()
+        ->all();
+}
+
 it('registers only the view page (no index) and stays out of nav', function () {
     // The standalone index was removed because its auto-generated breadcrumb
     // off the per-playlist widgets landed users on a list page they never
@@ -464,6 +477,7 @@ it('hides the Cache Now action on the Movies relation manager when caching is di
 });
 
 it('queues a download when Cache Now runs from the Movies relation manager row', function () {
+    NotificationFacade::fake();
     setEnableCacheForDynamicGroupTest(true);
     Storage::fake(CachedContentFile::DISK);
 
@@ -483,7 +497,9 @@ it('queues a download when Cache Now runs from the Movies relation manager row',
     channelsManagerForTest($group)
         ->assertOk()
         ->callAction(TestAction::make('cache_now')->table($channel))
-        ->assertNotified('Cache download queued');
+        ->assertNotified('Caching started');
+
+    expect(cacheNowTitlesForDynamicGroupTest($this->user))->toBe(['Cache download queued']);
 
     Bus::assertDispatched(DownloadCachedContentFile::class);
     expect($channel->cachedContentFile()->first()->status)->toBe(CachedContentFileStatus::Pending);
@@ -526,6 +542,7 @@ it('hides the Cache all episodes action on the Series relation manager when cach
 });
 
 it('queues a download for every episode when Cache all episodes runs from the Series relation manager row', function () {
+    NotificationFacade::fake();
     setEnableCacheForDynamicGroupTest(true);
     Storage::fake(CachedContentFile::DISK);
 
@@ -552,7 +569,10 @@ it('queues a download for every episode when Cache all episodes runs from the Se
     seriesManagerForTest($group)
         ->assertOk()
         ->callAction(TestAction::make('cache_all_episodes')->table($series))
-        ->assertNotified('Queued 3 episodes for caching');
+        ->assertNotified('Caching started');
+
+    Bus::dispatched(QueueCachedContentDownloads::class)->each->handle(app(CachedContentDispatchService::class));
+    expect(cacheNowTitlesForDynamicGroupTest($this->user))->toBe(['Queued 3 episodes for caching']);
 
     expect(CachedContentFile::where('status', CachedContentFileStatus::Pending)->count())->toBe(3);
     Bus::assertDispatchedTimes(DownloadCachedContentFile::class, 3);

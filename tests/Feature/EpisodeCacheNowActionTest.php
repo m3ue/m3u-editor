@@ -17,9 +17,11 @@ use App\Services\CachedContentDispatchService;
 use App\Settings\GeneralSettings;
 use Filament\Actions\ActionGroup;
 use Filament\Actions\Testing\TestAction;
+use Filament\Notifications\DatabaseNotification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Notification as NotificationFacade;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
 
@@ -67,6 +69,19 @@ function episodesManager(Series $series)
     ]);
 }
 
+/**
+ * The titles of the database notifications sent to `$user`.
+ *
+ * @return list<string>
+ */
+function cacheNowTitlesForEpisodeTest(User $user): array
+{
+    return NotificationFacade::sent($user, DatabaseNotification::class)
+        ->map(fn (DatabaseNotification $notification): string => $notification->data['title'])
+        ->values()
+        ->all();
+}
+
 // --- episode row action ---
 
 it('shows Cache Now on an episode with a cacheable URL', function () {
@@ -104,44 +119,57 @@ it('renders Cache Now as the last row action, as a small icon button', function 
 });
 
 it('queues a download when Cache Now is clicked', function () {
+    NotificationFacade::fake();
     $episode = makeCacheTestEpisode($this->user, $this->playlist, 1, 4, 'https://example.com/s1e4.mp4');
 
     episodesManager($episode->series)
         ->callAction(TestAction::make('cache_now')->table($episode))
-        ->assertNotified('Cache download queued');
+        ->assertNotified('Caching started');
+
+    expect(cacheNowTitlesForEpisodeTest($this->user))->toBe(['Cache download queued']);
 
     Bus::assertDispatched(DownloadCachedContentFile::class);
 });
 
 it('says "Already cached" when a playable file exists', function () {
+    NotificationFacade::fake();
     $episode = makeCacheTestEpisode($this->user, $this->playlist, 1, 5, 'https://example.com/s1e5.mp4');
     $file = CachedContentFile::factory()->completed()->forItem($episode)->create();
     Storage::disk(CachedContentFile::DISK)->put($file->file_path, 'bytes');
 
     episodesManager($episode->series)
         ->callAction(TestAction::make('cache_now')->table($episode))
-        ->assertNotified('Already cached');
+        ->assertNotified('Caching started');
+
+    expect(cacheNowTitlesForEpisodeTest($this->user))->toBe(['Already cached']);
 });
 
 it('says "Already queued for caching" while a download is pending', function () {
+    NotificationFacade::fake();
     $episode = makeCacheTestEpisode($this->user, $this->playlist, 1, 6, 'https://example.com/s1e6.mp4');
     CachedContentFile::factory()->forItem($episode)->create();
 
     episodesManager($episode->series)
         ->callAction(TestAction::make('cache_now')->table($episode))
-        ->assertNotified('Already queued for caching');
+        ->assertNotified('Caching started');
+
+    expect(cacheNowTitlesForEpisodeTest($this->user))->toBe(['Already queued for caching']);
 });
 
 // --- series "Cache all episodes" ---
 
 it('Cache all episodes queues every episode of the series', function () {
+    NotificationFacade::fake();
     $first = makeCacheTestEpisode($this->user, $this->playlist, 1, 1, 'https://example.com/s1e1.mp4');
     makeCacheTestEpisode($this->user, $this->playlist, 1, 2, 'https://example.com/s1e2.mp4', $first->series);
     makeCacheTestEpisode($this->user, $this->playlist, 2, 1, 'https://example.com/s2e1.mp4', $first->series);
 
     Livewire::test(ListSeries::class)
         ->callAction(TestAction::make('cache_all_episodes')->table($first->series))
-        ->assertNotified('Queued 3 episodes for caching');
+        ->assertNotified('Caching started');
+
+    Bus::dispatched(QueueCachedContentDownloads::class)->each->handle(app(CachedContentDispatchService::class));
+    expect(cacheNowTitlesForEpisodeTest($this->user))->toBe(['Queued 3 episodes for caching']);
 
     expect(CachedContentFile::where('status', CachedContentFileStatus::Pending)->count())->toBe(3);
     Bus::assertDispatchedTimes(DownloadCachedContentFile::class, 3);
@@ -214,6 +242,7 @@ it('hides Cache selected episodes when caching is off', function () {
 // --- series "Cache seasons" ---
 
 it('Cache seasons queues only the chosen season', function () {
+    NotificationFacade::fake();
     $first = makeCacheTestEpisode($this->user, $this->playlist, 1, 1, 'https://example.com/s1e1.mp4');
     $series = $first->series;
     $seasonTwo = Season::factory()->for($series)->create(['season_number' => 2]);
@@ -229,7 +258,10 @@ it('Cache seasons queues only the chosen season', function () {
     Livewire::test(ListSeries::class)
         ->callAction(TestAction::make('cache_seasons')->table($series), ['seasons' => [2]])
         ->assertHasNoFormErrors()
-        ->assertNotified('Queued 2 episodes for caching');
+        ->assertNotified('Caching started');
+
+    Bus::dispatched(QueueCachedContentDownloads::class)->each->handle(app(CachedContentDispatchService::class));
+    expect(cacheNowTitlesForEpisodeTest($this->user))->toBe(['Queued 2 episodes for caching']);
 
     expect(CachedContentFile::count())->toBe(2)
         ->and($first->cachedContentFile()->exists())->toBeFalse()
@@ -247,11 +279,15 @@ it('Cache seasons requires at least one season', function () {
 });
 
 it('Cache seasons is available from the series view page', function () {
+    NotificationFacade::fake();
     $episode = makeCacheTestEpisode($this->user, $this->playlist, 1, 1, 'https://example.com/s1e1.mp4');
 
     Livewire::test(ViewSeries::class, ['record' => $episode->series_id])
         ->callAction('cache_seasons', ['seasons' => [1]])
-        ->assertNotified('Queued 1 episode for caching');
+        ->assertNotified('Caching started');
+
+    Bus::dispatched(QueueCachedContentDownloads::class)->each->handle(app(CachedContentDispatchService::class));
+    expect(cacheNowTitlesForEpisodeTest($this->user))->toBe(['Queued 1 episode for caching']);
 
     expect($episode->cachedContentFile()->exists())->toBeTrue();
 });
