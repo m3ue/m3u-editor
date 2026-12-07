@@ -4351,36 +4351,6 @@ parameters:
 			path: app/Filament/Resources/TvDevices/TvDeviceResource.php
 
 		-
-			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Model\:\:isRevoked\(\)\.$#'
-			identifier: method.notFound
-			count: 3
-			path: app/Filament/Resources/TvDevices/TvDeviceResource.php
-
-		-
-			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Model\:\:logOut\(\)\.$#'
-			identifier: method.notFound
-			count: 1
-			path: app/Filament/Resources/TvDevices/TvDeviceResource.php
-
-		-
-			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Model\:\:restoreAccess\(\)\.$#'
-			identifier: method.notFound
-			count: 1
-			path: app/Filament/Resources/TvDevices/TvDeviceResource.php
-
-		-
-			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Model\:\:revokeAccess\(\)\.$#'
-			identifier: method.notFound
-			count: 1
-			path: app/Filament/Resources/TvDevices/TvDeviceResource.php
-
-		-
-			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Model\:\:supportsRemoteDeregister\(\)\.$#'
-			identifier: method.notFound
-			count: 2
-			path: app/Filament/Resources/TvDevices/TvDeviceResource.php
-
-		-
 			message: '#^Parameter \#1 \$callback of method Illuminate\\Database\\Eloquent\\Collection\<int,Illuminate\\Database\\Eloquent\\Model\>\:\:mapWithKeys\(\) expects callable\(Illuminate\\Database\\Eloquent\\Model, int\)\: array\<int, array\|string\>, Closure\(App\\Models\\TvDeviceLog\)\: non\-empty\-array\<int, array\|string\> given\.$#'
 			identifier: argument.type
 			count: 1

@@ -11,6 +11,9 @@ use App\Models\Playlist;
 use App\Models\PlaylistAlias;
 use App\Models\TvDevice;
 use App\Models\TvDeviceLog;
+use App\Panel\TvDevices\LogOutTvDevices;
+use App\Panel\TvDevices\RestoreTvDevices;
+use App\Panel\TvDevices\RevokeTvDevices;
 use App\Settings\GeneralSettings;
 use BackedEnum;
 use EslamRedaDiv\FilamentCopilot\Contracts\CopilotResource;
@@ -300,7 +303,7 @@ class TvDeviceResource extends Resource implements CopilotResource
                         ! $record->supportsRemoteDeregister() => __('Requires M3U TV :version or newer', ['version' => TvDevice::MIN_DEREGISTER_VERSION]),
                         default => __('Sign this device out. It can pair again right away.'),
                     })
-                    ->action(fn (TvDevice $record) => $record->logOut()),
+                    ->action(fn (TvDevice $record) => LogOutTvDevices::run(['ids' => [$record->getKey()]])),
 
                 Action::make('revoke')
                     ->label(__('Revoke access'))
@@ -315,7 +318,7 @@ class TvDeviceResource extends Resource implements CopilotResource
                     ->tooltip(fn (TvDevice $record): string => $record->supportsRemoteDeregister()
                         ? __('Sign out and block this device from pairing again.')
                         : __('Requires M3U TV :version or newer', ['version' => TvDevice::MIN_DEREGISTER_VERSION]))
-                    ->action(fn (TvDevice $record) => $record->revokeAccess()),
+                    ->action(fn (TvDevice $record) => RevokeTvDevices::run(['ids' => [$record->getKey()]])),
 
                 Action::make('restore')
                     ->label(__('Restore access'))
@@ -326,7 +329,7 @@ class TvDeviceResource extends Resource implements CopilotResource
                     ->visible(fn (TvDevice $record): bool => $record->isRevoked())
                     ->modalHeading(__('Restore device access'))
                     ->modalDescription(__('This device will be allowed to pair again. It stays signed out until someone re-pairs it in the app.'))
-                    ->action(fn (TvDevice $record) => $record->restoreAccess()),
+                    ->action(fn (TvDevice $record) => RestoreTvDevices::run(['ids' => [$record->getKey()]])),
             ], position: RecordActionsPosition::BeforeCells)
             ->toolbarActions([
                 BulkActionGroup::make([
@@ -337,19 +340,9 @@ class TvDeviceResource extends Resource implements CopilotResource
                         ->requiresConfirmation()
                         ->modalHeading(__('Log out selected devices'))
                         ->action(function (Collection $records): void {
-                            $done = 0;
-                            $skipped = 0;
-
-                            foreach ($records as $record) {
-                                if ($record->isRevoked() || ! $record->supportsRemoteDeregister()) {
-                                    $skipped++;
-
-                                    continue;
-                                }
-
-                                $record->logOut();
-                                $done++;
-                            }
+                            $result = LogOutTvDevices::run(['ids' => $records->modelKeys()]);
+                            $done = count($result['signed_out'] ?? []);
+                            $skipped = count($result['skipped'] ?? []);
 
                             Notification::make()
                                 ->success()
@@ -364,19 +357,9 @@ class TvDeviceResource extends Resource implements CopilotResource
                         ->requiresConfirmation()
                         ->modalHeading(__('Revoke access for selected devices'))
                         ->action(function (Collection $records): void {
-                            $revoked = 0;
-                            $skipped = 0;
-
-                            foreach ($records as $record) {
-                                if ($record->isRevoked() || ! $record->supportsRemoteDeregister()) {
-                                    $skipped++;
-
-                                    continue;
-                                }
-
-                                $record->revokeAccess();
-                                $revoked++;
-                            }
+                            $result = RevokeTvDevices::run(['ids' => $records->modelKeys()]);
+                            $revoked = count($result['revoked'] ?? []);
+                            $skipped = count($result['skipped'] ?? []);
 
                             Notification::make()
                                 ->success()
@@ -391,16 +374,7 @@ class TvDeviceResource extends Resource implements CopilotResource
                         ->requiresConfirmation()
                         ->modalHeading(__('Restore access for selected devices'))
                         ->action(function (Collection $records): void {
-                            $restored = 0;
-
-                            foreach ($records as $record) {
-                                if (! $record->isRevoked()) {
-                                    continue;
-                                }
-
-                                $record->restoreAccess();
-                                $restored++;
-                            }
+                            $restored = count(RestoreTvDevices::run(['ids' => $records->modelKeys()])['restored'] ?? []);
 
                             Notification::make()
                                 ->success()

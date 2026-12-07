@@ -47,6 +47,7 @@ mod networks;
 mod playlists;
 mod series;
 mod tmdb;
+mod tv_devices;
 mod vod;
 
 /// The panel's actions: each path under `/internal/panel/` (the PHP action's `PATH`) and its
@@ -115,6 +116,9 @@ actions! {
     "dvr-recordings/cancel" => dvr_recordings::cancel,
     "dvr-recordings/comskip" => dvr_recordings::comskip,
     "dvr-recordings/nfo" => dvr_recordings::nfo,
+    "tv-devices/logout" => tv_devices::logout,
+    "tv-devices/revoke" => tv_devices::revoke,
+    "tv-devices/restore" => tv_devices::restore,
     "episodes/update" => episodes::update,
     "episodes/probe" => episodes::probe,
     "groups/update" => groups::update,
@@ -383,6 +387,27 @@ impl<'a> Call<'a> {
         i64: ComparableTo<O>,
     {
         self.owned(query.clone(), key, owner, ids, missing).await?;
+        let mut found = query.find_many(ids.iter().copied()).await?;
+        let mut records = Vec::with_capacity(ids.len());
+        for id in ids {
+            let Some(at) = found.iter().position(|record| record.key() == *id) else {
+                return Err(laravel::abort_with(404, missing));
+            };
+            records.push(found.swap_remove(at));
+        }
+        Ok(records)
+    }
+
+    /// The records `ids` names, in its order, for an admin-only resource
+    /// (`PanelAction::administered()`): anyone but an admin is refused (403), and a missing
+    /// record is a 404 saying `missing`.
+    async fn administered<M>(&self, query: Builder<M>, ids: &[i64], missing: &str) -> laravel::Result<Vec<M>>
+    where
+        M: Model<Key = i64> + Keyed + Sync,
+    {
+        if !self.user.is_admin_or(None) {
+            return Err(laravel::abort_with(403, "This action is unauthorized."));
+        }
         let mut found = query.find_many(ids.iter().copied()).await?;
         let mut records = Vec::with_capacity(ids.len());
         for id in ids {

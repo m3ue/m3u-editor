@@ -1511,4 +1511,29 @@ foreach ([
         'created_at' => '2024-01-01 00:00:00', 'updated_at' => '2024-01-01 00:00:00']);
 }
 
+// Panel API TV device actions (admin only): an admin user, and devices on the proxy owner's
+// playlist that are current, too old, of unknown version, revoked, and whose playlist is gone,
+// with push tokens by device_id, a legacy one without, and another device's.
+DB::table('users')->insert(['name' => 'panel admin', 'email' => 'admin@parity.test', 'password' => bcrypt('parity'), 'is_admin' => true,
+    'created_at' => $now, 'updated_at' => $now]);
+foreach ([
+    ['panel-tv-current', '1.2.0', null, $proxied->id],
+    ['panel-tv-old', '1.1.1', null, $proxied->id],
+    ['panel-tv-orphan', '1.1.2', null, 999999999],
+    ['panel-tv-revoked', '1.2.0', '2024-01-02 00:00:00', $proxied->id],
+    ['panel-tv-unknown', null, null, $proxied->id],
+] as [$deviceId, $version, $revokedAt, $playlistId]) {
+    DB::table('tv_devices')->insert(['device_id' => $deviceId, 'notifiable_type' => 'playlist', 'notifiable_id' => $playlistId, 'platform' => 'androidtv',
+        'app_version' => $version, 'revoked_at' => $revokedAt, 'created_at' => '2024-01-01 00:00:00', 'updated_at' => '2024-01-01 00:00:00']);
+}
+foreach ([
+    ['panel-token-current', 'panel-tv-current', 'androidtv'],
+    ['panel-token-legacy', null, 'androidtv'],
+    ['panel-token-legacy-ios', null, 'ios'],
+    ['panel-token-other', 'panel-tv-elsewhere', 'androidtv'],
+] as [$token, $deviceId, $platform]) {
+    DB::table('push_device_tokens')->insert(['notifiable_type' => 'playlist', 'notifiable_id' => $proxied->id, 'token' => $token, 'device_id' => $deviceId,
+        'platform' => $platform, 'created_at' => $now, 'updated_at' => $now]);
+}
+
 echo "http fixtures ready\n";

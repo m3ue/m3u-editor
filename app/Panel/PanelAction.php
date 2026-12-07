@@ -89,6 +89,30 @@ abstract class PanelAction
     }
 
     /**
+     * The records of an admin-only resource's `$model` that `$input['ids']` names, in that
+     * order: anyone but an admin is refused (403), and a missing record is a 404.
+     *
+     * @template TModel of Model
+     *
+     * @param  array<string, mixed>  $input
+     * @param  class-string<TModel>  $model
+     * @return Collection<int, TModel>
+     */
+    protected function administered(User $user, array $input, string $model): Collection
+    {
+        $ids = $this->ids($input);
+        abort_unless($user->isAdmin(), 403, 'This action is unauthorized.');
+        $found = $model::query()->whereKey($ids)->get()->keyBy(fn (Model $record) => $record->getKey());
+
+        $records = new Collection;
+        foreach ($ids as $id) {
+            $records->push($found->get($id) ?? abort(404, class_basename($model).' not found.'));
+        }
+
+        return $records;
+    }
+
+    /**
      * The one record of `$model` with key `$id`, once the user may `$ability` it: a 404 when
      * it's missing, a 403 when refused.
      *

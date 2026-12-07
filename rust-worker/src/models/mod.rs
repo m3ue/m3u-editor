@@ -73,6 +73,7 @@ mod source_group;
 mod stream_watch_session;
 mod strm_file_mapping;
 mod sync_run;
+mod tv_device;
 mod viewer;
 
 pub use arr_integration::ArrIntegration;
@@ -107,4 +108,5 @@ pub use source_group::SourceGroup;
 pub use stream_watch_session::StreamWatchSession;
 pub use strm_file_mapping::StrmFileMapping;
 pub use sync_run::SyncRun;
+pub use tv_device::{PushDeviceToken, TvDevice};
 pub use viewer::{PlaylistViewer, ViewerFavorite, ViewerSportsFollow, ViewerWatchProgress, serialize_date};
