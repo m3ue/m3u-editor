@@ -23,9 +23,6 @@ class ProcessVodChannelsComplete implements ShouldQueue
     /**
      * Create a new job instance.
      *
-     * @param  ShouldQueue|null  $completionJob  Job to dispatch at the end of the full VOD
-     *                                           pipeline (after STRM sync). Null for UI-triggered
-     *                                           refreshes that don't need a downstream event.
      * @param  int  $metadataAttempted  Channels whose metadata fetch was actually attempted
      *                                  this run (0 when no channels needed processing).
      * @param  int  $metadataFailed  Of those attempted, how many returned a failure. The Rust
@@ -35,7 +32,6 @@ class ProcessVodChannelsComplete implements ShouldQueue
      */
     public function __construct(
         public Playlist $playlist,
-        public ?ShouldQueue $completionJob = null,
         public ?int $syncRunId = null,
         public int $metadataAttempted = 0,
         public int $metadataFailed = 0,
@@ -110,10 +106,6 @@ class ProcessVodChannelsComplete implements ShouldQueue
                 $postTmdbJobs[] = new RunPlaylistFindReplaceRules($this->playlist);
             }
             $postTmdbJobs[] = new SyncVodStrmFiles(playlist: $this->playlist);
-        }
-
-        if ($this->completionJob) {
-            $postTmdbJobs[] = $this->completionJob;
         }
 
         if ($settings->tmdb_auto_lookup_on_import) {

@@ -63,7 +63,6 @@ class VodMetadataFetched
 
         dispatch(new ProcessVodChannelsComplete(
             playlist: $playlist,
-            completionJob: null,
             syncRunId: $data['context']['sync_run_id'] ?? null,
             metadataAttempted: (int) ($result['attempted'] ?? 0),
             metadataFailed: (int) ($result['failed'] ?? 0),
