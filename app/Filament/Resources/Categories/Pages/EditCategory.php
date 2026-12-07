@@ -5,10 +5,8 @@ namespace App\Filament\Resources\Categories\Pages;
 use App\Filament\Actions\FetchTmdbIdsForGroupsAction;
 use App\Filament\Actions\SortSeriesByDateAction;
 use App\Filament\Resources\Categories\CategoryResource;
-use App\Jobs\ProcessM3uImportSeriesEpisodes;
-use App\Jobs\SyncSeriesStrmFiles;
 use App\Models\Category;
-use App\Services\GenreGroupReclassifyService;
+use App\Panel\Tmdb\ReclassifyTmdbGenres;
 use App\Services\PlaylistService;
 use App\Services\TmdbService;
 use Filament\Actions\Action;
@@ -17,6 +15,7 @@ use Filament\Forms\Components\Select;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\EditRecord;
 use Filament\Schemas\Components\Utilities\Get;
+use Illuminate\Database\Eloquent\Collection;
 
 class EditCategory extends EditRecord
 {
@@ -39,11 +38,8 @@ class EditCategory extends EditRecord
                             ->options(fn (Get $get, $record) => Category::query()->assignableTarget()->where(['user_id' => auth()->id(), 'playlist_id' => $record->playlist_id])->get(['name', 'id'])->pluck('name', 'id'))
                             ->searchable(),
                     ])
-                    ->action(function ($record, array $data): void {
-                        $category = Category::findOrFail($data['category']);
-                        $record->series()->update([
-                            'category_id' => $category->id,
-                        ]);
+                    ->action(function (Category $record, array $data): void {
+                        CategoryResource::moveSeries(new Collection([$record]), (int) $data['category']);
                     })->after(function ($livewire) {
                         $livewire->dispatch('refreshRelation');
                         Notification::make()
@@ -72,14 +68,13 @@ class EditCategory extends EditRecord
                             $action->halt();
                         }
 
-                        GenreGroupReclassifyService::reclassifyCategories($record->playlist);
+                        ReclassifyTmdbGenres::run(['type' => 'series', 'playlist_id' => $record->playlist_id]);
                     })
-                    ->after(function ($livewire): void {
-                        $livewire->dispatch('refreshRelation');
+                    ->after(function (): void {
                         Notification::make()
                             ->success()
-                            ->title(__('Categories Reclassified'))
-                            ->body(__('Series in non-genre-matching categories have been moved to Uncategorized.'))
+                            ->title(__('Reclassify started'))
+                            ->body(__('You will be notified once complete.'))
                             ->send();
                     })
                     ->requiresConfirmation()
@@ -88,11 +83,8 @@ class EditCategory extends EditRecord
                 Action::make('process')
                     ->label(__('Fetch Provider Metadata'))
                     ->icon('heroicon-o-arrow-down-tray')
-                    ->action(function ($record) {
-                        app('Illuminate\Contracts\Bus\Dispatcher')
-                            ->dispatch(new ProcessM3uImportSeriesEpisodes(
-                                seriesIds: $record->enabled_series()->orderBy('id')->pluck('id')->all(),
-                            ));
+                    ->action(function (Category $record): void {
+                        CategoryResource::processSeries(new Collection([$record]));
                     })->after(function () {
                         Notification::make()
                             ->success()
@@ -109,16 +101,8 @@ class EditCategory extends EditRecord
                 FetchTmdbIdsForGroupsAction::make('series'),
                 Action::make('sync')
                     ->label(__('Sync Series .strm files'))
-                    ->action(function ($record) {
-                        $seriesIds = $record->enabled_series->pluck('id')->all();
-                        if (empty($seriesIds)) {
-                            return;
-                        }
-                        app('Illuminate\Contracts\Bus\Dispatcher')
-                            ->dispatch(new SyncSeriesStrmFiles(
-                                user_id: auth()->id(),
-                                series_ids: $seriesIds,
-                            ));
+                    ->action(function (Category $record): void {
+                        CategoryResource::syncSeries(new Collection([$record]));
                     })->after(function () {
                         Notification::make()
                             ->success()
@@ -134,8 +118,8 @@ class EditCategory extends EditRecord
                     ->modalSubmitActionLabel(__('Yes, sync now')),
                 Action::make('enable')
                     ->label(__('Enable category series'))
-                    ->action(function ($record): void {
-                        $record->series()->update(['enabled' => true]);
+                    ->action(function (Category $record): void {
+                        CategoryResource::setSeriesEnabled(new Collection([$record]), true);
                     })->after(function ($livewire) {
                         $livewire->dispatch('refreshRelation');
                         Notification::make()
@@ -152,8 +136,8 @@ class EditCategory extends EditRecord
                     ->modalSubmitActionLabel(__('Yes, enable now')),
                 Action::make('disable')
                     ->label(__('Disable category series'))
-                    ->action(function ($record): void {
-                        $record->series()->update(['enabled' => false]);
+                    ->action(function (Category $record): void {
+                        CategoryResource::setSeriesEnabled(new Collection([$record]), false);
                     })->after(function ($livewire) {
                         $livewire->dispatch('refreshRelation');
                         Notification::make()

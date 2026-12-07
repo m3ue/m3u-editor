@@ -26,6 +26,7 @@ pub struct Group {
     pub stream_file_setting_id: Option<i64>,
     #[default]
     pub is_merged: bool,
+    pub parent_id: Option<i64>,
     pub deleted_at: Option<Timestamp>,
     pub created_at: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,

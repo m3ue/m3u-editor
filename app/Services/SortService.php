@@ -465,16 +465,16 @@ class SortService
 
         if ($driver === 'mysql') {
             $where = $activeOnly ? 'group_id = ? AND enabled = 1' : 'group_id = ?';
-            DB::statement("UPDATE channels c JOIN (SELECT id, ROW_NUMBER() OVER (ORDER BY sort) AS rn FROM channels WHERE {$where}) t ON c.id = t.id SET c.channel = t.rn + ?, c.channel_minor = NULL", [$record->id, $offset]);
+            DB::statement("UPDATE channels c JOIN (SELECT id, ROW_NUMBER() OVER (ORDER BY sort, id) AS rn FROM channels WHERE {$where}) t ON c.id = t.id SET c.channel = t.rn + ?, c.channel_minor = NULL", [$record->id, $offset]);
         } elseif ($this->isPostgres($driver)) {
             $where = $activeOnly ? 'group_id = ? AND enabled = true' : 'group_id = ?';
-            DB::statement("UPDATE channels SET channel = t.rn + ?, channel_minor = NULL FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY sort) AS rn FROM channels WHERE {$where}) t WHERE channels.id = t.id", [$offset, $record->id]);
+            DB::statement("UPDATE channels SET channel = t.rn + ?, channel_minor = NULL FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY sort, id) AS rn FROM channels WHERE {$where}) t WHERE channels.id = t.id", [$offset, $record->id]);
         } elseif ($driver === 'sqlite') {
             $where = $activeOnly ? 'group_id = ? AND enabled = 1' : 'group_id = ?';
-            DB::statement("WITH ranked AS (SELECT id, ROW_NUMBER() OVER (ORDER BY sort) AS rn FROM channels WHERE {$where}) UPDATE channels SET channel = (SELECT rn FROM ranked WHERE ranked.id = channels.id) + ?, channel_minor = NULL WHERE id IN (SELECT id FROM ranked)", [$record->id, $offset]);
+            DB::statement("WITH ranked AS (SELECT id, ROW_NUMBER() OVER (ORDER BY sort, id) AS rn FROM channels WHERE {$where}) UPDATE channels SET channel = (SELECT rn FROM ranked WHERE ranked.id = channels.id) + ?, channel_minor = NULL WHERE id IN (SELECT id FROM ranked)", [$record->id, $offset]);
         } else {
             // Fallback: CASE update
-            $query = $record->channels()->orderBy('sort');
+            $query = $record->channels()->orderBy('sort')->orderBy('id');
             if ($activeOnly) {
                 $query->where('enabled', true);
             }

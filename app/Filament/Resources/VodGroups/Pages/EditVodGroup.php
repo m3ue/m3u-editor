@@ -2,14 +2,16 @@
 
 namespace App\Filament\Resources\VodGroups\Pages;
 
-use App\Facades\SortFacade;
 use App\Filament\Actions\FetchTmdbIdsForGroupsAction;
+use App\Filament\Resources\Groups\GroupResource;
 use App\Filament\Resources\VodGroups\VodGroupResource;
-use App\Jobs\ProcessVodChannels;
-use App\Jobs\SyncVodStrmFiles;
 use App\Models\Group;
-use App\Services\GenreGroupReclassifyService;
-use App\Services\GroupChannelStateService;
+use App\Panel\Groups\RecountGroups;
+use App\Panel\Groups\SetGroupChannelsEnabled;
+use App\Panel\Groups\SortGroups;
+use App\Panel\Tmdb\ReclassifyTmdbGenres;
+use App\Panel\Vod\ProcessVod;
+use App\Panel\Vod\SyncVodStrm;
 use App\Services\PlaylistService;
 use App\Services\TmdbService;
 use Filament\Actions\Action;
@@ -21,6 +23,7 @@ use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\EditRecord;
 use Filament\Schemas\Components\Utilities\Get;
+use Illuminate\Database\Eloquent\Collection;
 
 class EditVodGroup extends EditRecord
 {
@@ -47,12 +50,8 @@ class EditVodGroup extends EditRecord
                             ])->get(['name', 'id'])->pluck('name', 'id'))
                             ->searchable(),
                     ])
-                    ->action(function ($record, array $data): void {
-                        $group = Group::findOrFail($data['group']);
-                        $record->channels()->update([
-                            'group' => $group->name,
-                            'group_id' => $group->id,
-                        ]);
+                    ->action(function (Group $record, array $data): void {
+                        GroupResource::moveChannels(new Collection([$record]), (int) $data['group']);
                     })->after(function ($livewire) {
                         $livewire->dispatch('refreshRelation');
                         Notification::make()
@@ -82,7 +81,7 @@ class EditVodGroup extends EditRecord
                             ->default(false),
                     ])
                     ->action(function (Group $record, array $data): void {
-                        SortFacade::bulkRecountGroupChannels($record, (int) $data['start'], (bool) ($data['active_only'] ?? false));
+                        RecountGroups::run(['ids' => [$record->id], 'start' => (int) $data['start'], 'active_only' => (bool) ($data['active_only'] ?? false)]);
                     })
                     ->after(function ($livewire) {
                         $livewire->dispatch('refreshRelation');
@@ -119,9 +118,7 @@ class EditVodGroup extends EditRecord
                             ->required(),
                     ])
                     ->action(function (Group $record, array $data): void {
-                        $order = $data['sort'] ?? 'ASC';
-                        $column = $data['column'] ?? 'title';
-                        SortFacade::bulkSortGroupChannels($record, $order, $column);
+                        SortGroups::run(['ids' => [$record->id], 'column' => $data['column'] ?? 'title', 'sort' => $data['sort'] ?? 'ASC']);
                     })
                     ->after(function ($livewire) {
                         $livewire->dispatch('refreshRelation');
@@ -149,7 +146,7 @@ class EditVodGroup extends EditRecord
                             ->required(),
                     ])
                     ->action(function (Group $record, array $data): void {
-                        SortFacade::bulkSortGroupChannelsByReleaseDate($record, $data['sort'] ?? 'DESC');
+                        SortGroups::run(['ids' => [$record->id], 'column' => 'release_date', 'sort' => $data['sort'] ?? 'DESC']);
                     })
                     ->after(function ($livewire) {
                         $livewire->dispatch('refreshRelation');
@@ -172,12 +169,11 @@ class EditVodGroup extends EditRecord
                             ->helperText(__('Overwrite existing metadata? If disabled, it will only fetch and process metadata if it does not already exist.'))
                             ->default(false),
                     ])
-                    ->action(function ($record, array $data) {
-                        app('Illuminate\Contracts\Bus\Dispatcher')
-                            ->dispatch(new ProcessVodChannels(
-                                force: $data['overwrite_existing'] ?? false,
-                                channelIds: $record->enabled_channels()->orderBy('id')->pluck('id')->all(),
-                            ));
+                    ->action(function (Group $record, array $data): void {
+                        $channelIds = $record->enabled_channels()->orderBy('id')->pluck('id')->all();
+                        if ($channelIds !== []) {
+                            ProcessVod::run(['ids' => $channelIds, 'overwrite_existing' => (bool) ($data['overwrite_existing'] ?? false)]);
+                        }
                     })->after(function () {
                         Notification::make()
                             ->success()
@@ -208,14 +204,13 @@ class EditVodGroup extends EditRecord
                             $action->halt();
                         }
 
-                        GenreGroupReclassifyService::reclassifyVodGroups($record->playlist);
+                        ReclassifyTmdbGenres::run(['type' => 'vod', 'playlist_id' => $record->playlist_id]);
                     })
-                    ->after(function ($livewire): void {
-                        $livewire->dispatch('refreshRelation');
+                    ->after(function (): void {
                         Notification::make()
                             ->success()
-                            ->title(__('Groups Reclassified'))
-                            ->body(__('Channels in non-genre-matching groups have been moved to Uncategorized.'))
+                            ->title(__('Reclassify started'))
+                            ->body(__('You will be notified once complete.'))
                             ->send();
                     })
                     ->requiresConfirmation()
@@ -224,16 +219,11 @@ class EditVodGroup extends EditRecord
 
                 Action::make('sync_vod')
                     ->label(__('Sync VOD .strm file'))
-                    ->action(function ($record) {
-                        $channelIds = $record->enabled_channels->pluck('id')->all();
-                        if (empty($channelIds)) {
-                            return;
+                    ->action(function (Group $record): void {
+                        $channelIds = $record->enabled_channels()->pluck('id')->all();
+                        if ($channelIds !== []) {
+                            SyncVodStrm::run(['ids' => $channelIds]);
                         }
-                        app('Illuminate\Contracts\Bus\Dispatcher')
-                            ->dispatch(new SyncVodStrmFiles(
-                                user_id: auth()->id(),
-                                channel_ids: $channelIds,
-                            ));
                     })->after(function () {
                         Notification::make()
                             ->success()
@@ -251,7 +241,7 @@ class EditVodGroup extends EditRecord
                 Action::make('enable')
                     ->label(__('Enable group channels'))
                     ->action(function (Group $record): void {
-                        app(GroupChannelStateService::class)->enable($record);
+                        SetGroupChannelsEnabled::run(['ids' => [$record->id], 'enabled' => true]);
                     })->after(function ($livewire) {
                         $livewire->dispatch('refreshRelation');
                         Notification::make()
@@ -269,7 +259,7 @@ class EditVodGroup extends EditRecord
                 Action::make('disable')
                     ->label(__('Disable group channels'))
                     ->action(function (Group $record): void {
-                        app(GroupChannelStateService::class)->disable($record);
+                        SetGroupChannelsEnabled::run(['ids' => [$record->id], 'enabled' => false]);
                     })->after(function ($livewire) {
                         $livewire->dispatch('refreshRelation');
                         Notification::make()

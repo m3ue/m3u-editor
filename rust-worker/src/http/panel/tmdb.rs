@@ -165,3 +165,28 @@ pub(super) async fn apply(call: &Call<'_>) -> laravel::Result<Response> {
 fn channels() -> laravel::db::Builder<Channel> {
     Channel::query().filter(Channel::is_aio_failover_clone.eq(false))
 }
+
+/// `ReclassifyTmdbGenres`: the playlist whose VOD groups (`vod`) or categories (`series`) to
+/// reclassify.
+#[laravel::input]
+#[validate(anyone)]
+struct Reclassify {
+    #[validate(required, one_of("vod", "series"))]
+    r#type: String,
+    #[validate(required)]
+    playlist_id: i64,
+}
+
+/// `POST /internal/panel/tmdb/reclassify` (`ReclassifyTmdbGenres`): queues the reclassify once
+/// the playlist is the user's.
+pub(super) async fn reclassify(call: &Call<'_>) -> laravel::Result<Response> {
+    let input: Reclassify = call.input().await?;
+    call.authorized(
+        Playlist::query(),
+        &[input.playlist_id],
+        PlaylistPolicy::update,
+        "Playlist not found.",
+    )
+    .await?;
+    call.queue().await
+}

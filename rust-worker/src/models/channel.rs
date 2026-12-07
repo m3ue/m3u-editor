@@ -30,6 +30,8 @@ pub struct Channel {
     pub tvg_type: Option<String>,
     pub stream_profile_id: Option<i64>,
     pub epg_channel_id: Option<i64>,
+    /// The channel number.
+    pub channel: Option<i32>,
     pub enabled: Option<bool>,
     pub new: Option<bool>,
     pub is_vod: Option<bool>,

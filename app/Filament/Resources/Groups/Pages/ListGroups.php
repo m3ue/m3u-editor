@@ -3,9 +3,9 @@
 namespace App\Filament\Resources\Groups\Pages;
 
 use App\Filament\Resources\Groups\GroupResource;
-use App\Jobs\GroupFindAndReplace;
-use App\Jobs\GroupFindAndReplaceReset;
 use App\Models\Playlist;
+use App\Panel\Groups\FindReplaceGroups;
+use App\Panel\Groups\ResetGroupFindReplace;
 use App\Services\FindReplaceService;
 use App\Services\MergedGroupService;
 use Filament\Actions\Action;
@@ -51,17 +51,14 @@ class ListGroups extends ListRecords
                 Action::make('find-replace')
                     ->label(__('Find & Replace'))
                     ->schema(fn () => FindReplaceService::getHeaderActionSchema('groups'))
-                    ->action(function (array $data): void {
-                        app('Illuminate\Contracts\Bus\Dispatcher')
-                            ->dispatch(new GroupFindAndReplace(
-                                user_id: auth()->id(),
-                                use_regex: $data['use_regex'] ?? true,
-                                find_replace: $data['find_replace'] ?? '',
-                                replace_with: $data['replace_with'] ?? '',
-                                playlist_id: $data['playlist'] ?? null,
-                                group_type: 'live',
-                            ));
-                    })->after(function () {
+                    ->action(fn (array $data) => FindReplaceGroups::run([
+                        'type' => 'live',
+                        'all_playlists' => $data['all_playlists'] ?? false,
+                        'playlist_id' => $data['playlist'] ?? null,
+                        'use_regex' => $data['use_regex'] ?? true,
+                        'find_replace' => $data['find_replace'] ?? null,
+                        'replace_with' => $data['replace_with'] ?? '',
+                    ]))->after(function () {
                         Notification::make()
                             ->success()
                             ->title(__('Find & Replace started'))
@@ -77,14 +74,11 @@ class ListGroups extends ListRecords
                 Action::make('find-replace-reset')
                     ->label(__('Undo Find & Replace'))
                     ->schema(fn () => FindReplaceService::getHeaderResetSchema())
-                    ->action(function (array $data): void {
-                        app('Illuminate\Contracts\Bus\Dispatcher')
-                            ->dispatch(new GroupFindAndReplaceReset(
-                                user_id: auth()->id(),
-                                playlist_id: $data['playlist'] ?? null,
-                                group_type: 'live',
-                            ));
-                    })->after(function () {
+                    ->action(fn (array $data) => ResetGroupFindReplace::run([
+                        'type' => 'live',
+                        'all_playlists' => $data['all_playlists'] ?? false,
+                        'playlist_id' => $data['playlist'] ?? null,
+                    ]))->after(function () {
                         Notification::make()
                             ->success()
                             ->title(__('Find & Replace reset started'))

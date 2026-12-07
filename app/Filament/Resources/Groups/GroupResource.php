@@ -2,20 +2,24 @@
 
 namespace App\Filament\Resources\Groups;
 
-use App\Facades\SortFacade;
 use App\Filament\Concerns\HasCopilotSupport;
 use App\Filament\Resources\Groups\Pages\EditGroup;
 use App\Filament\Resources\Groups\Pages\ListGroups;
 use App\Filament\Resources\Groups\RelationManagers\ChannelsRelationManager;
 use App\Filament\Resources\Groups\RelationManagers\ChildGroupsRelationManager;
-use App\Jobs\GroupFindAndReplace;
-use App\Jobs\GroupFindAndReplaceReset;
-use App\Jobs\SyncPlexDvrJob;
+use App\Models\Channel;
 use App\Models\Group;
 use App\Models\StreamProfile;
+use App\Panel\Channels\MoveChannels;
+use App\Panel\Channels\UpdateChannels;
+use App\Panel\Groups\FindReplaceGroups;
+use App\Panel\Groups\RecountGroups;
+use App\Panel\Groups\ResetGroupFindReplace;
+use App\Panel\Groups\SetGroupChannelsEnabled;
+use App\Panel\Groups\SortGroups;
+use App\Panel\Groups\UpdateGroups;
 use App\Services\DateFormatService;
 use App\Services\FindReplaceService;
-use App\Services\GroupChannelStateService;
 use App\Services\MergedGroupService;
 use App\Services\PlaylistService;
 use App\Traits\HasUserFiltering;
@@ -242,12 +246,8 @@ class GroupResource extends Resource implements CopilotResource
                                 ])->get(['name', 'id'])->pluck('name', 'id'))
                                 ->searchable(),
                         ])
-                        ->action(function ($record, array $data): void {
-                            $group = Group::findOrFail($data['group']);
-                            $record->channels()->update([
-                                'group' => $group->name,
-                                'group_id' => $group->id,
-                            ]);
+                        ->action(function (Group $record, array $data): void {
+                            self::moveChannels(new Collection([$record]), (int) $data['group']);
                         })->after(function () {
                             Notification::make()
                                 ->success()
@@ -281,19 +281,7 @@ class GroupResource extends Resource implements CopilotResource
                                 ->default(false),
                         ])
                         ->action(function (Group $record, array $data): void {
-                            $profileId = ! empty($data['stream_profile_id']) ? (int) $data['stream_profile_id'] : null;
-                            $overwrite = (bool) ($data['overwrite_existing'] ?? false);
-                            $persist = (bool) ($data['apply_to_new_channels'] ?? false);
-
-                            $query = $record->live_channels();
-                            if (! $overwrite) {
-                                $query->whereNull('stream_profile_id');
-                            }
-                            $updated = $query->update(['stream_profile_id' => $profileId]);
-
-                            if ($persist) {
-                                $record->update(['stream_profile_id' => $profileId]);
-                            }
+                            $updated = self::setStreamProfile(new Collection([$record]), $data, vod: false);
 
                             Notification::make()
                                 ->success()
@@ -322,7 +310,7 @@ class GroupResource extends Resource implements CopilotResource
                                 ->default(false),
                         ])
                         ->action(function (Group $record, array $data): void {
-                            SortFacade::bulkRecountGroupChannels($record, (int) $data['start'], (bool) ($data['active_only'] ?? false));
+                            RecountGroups::run(['ids' => [$record->id], 'start' => (int) $data['start'], 'active_only' => (bool) ($data['active_only'] ?? false)]);
                         })
                         ->after(function () {
                             Notification::make()
@@ -358,9 +346,7 @@ class GroupResource extends Resource implements CopilotResource
                                 ->required(),
                         ])
                         ->action(function (Group $record, array $data): void {
-                            $order = $data['sort'] ?? 'ASC';
-                            $column = $data['column'] ?? 'title';
-                            SortFacade::bulkSortGroupChannels($record, $order, $column);
+                            SortGroups::run(['ids' => [$record->id], 'column' => $data['column'] ?? 'title', 'sort' => $data['sort'] ?? 'ASC']);
                         })
                         ->after(function () {
                             Notification::make()
@@ -392,7 +378,7 @@ class GroupResource extends Resource implements CopilotResource
 
                     Action::make('enable')
                         ->label(__('Enable group channels'))
-                        ->action(fn (Group $record) => app(GroupChannelStateService::class)->enable($record))
+                        ->action(fn (Group $record) => SetGroupChannelsEnabled::run(['ids' => [$record->id], 'enabled' => true]))
                         ->after(function () {
                             Notification::make()
                                 ->success()
@@ -408,7 +394,7 @@ class GroupResource extends Resource implements CopilotResource
                         ->modalSubmitActionLabel(__('Yes, enable now')),
                     Action::make('disable')
                         ->label(__('Disable group channels'))
-                        ->action(fn (Group $record) => app(GroupChannelStateService::class)->disable($record))
+                        ->action(fn (Group $record) => SetGroupChannelsEnabled::run(['ids' => [$record->id], 'enabled' => false]))
                         ->after(function () {
                             Notification::make()
                                 ->success()
@@ -454,26 +440,7 @@ class GroupResource extends Resource implements CopilotResource
                                 )->searchable(),
                         ])
                         ->action(function (Collection $records, array $data): void {
-                            $group = Group::findOrFail($data['group']);
-                            foreach ($records as $record) {
-                                // Update the channels to the new group
-                                // This will change the group and group_id for the channels in the database
-                                // to reflect the new group
-                                if ($group->playlist_id !== $record->playlist_id) {
-                                    Notification::make()
-                                        ->warning()
-                                        ->title(__('Warning'))
-                                        ->body("Cannot move \"{$group->name}\" to \"{$record->name}\" as they belong to different playlists.")
-                                        ->persistent()
-                                        ->send();
-
-                                    continue;
-                                }
-                                $record->channels()->update([
-                                    'group' => $group->name,
-                                    'group_id' => $group->id,
-                                ]);
-                            }
+                            self::moveChannels($records, (int) $data['group']);
                         })->after(function () {
                             Notification::make()
                                 ->success()
@@ -507,22 +474,7 @@ class GroupResource extends Resource implements CopilotResource
                                 ->default(false),
                         ])
                         ->action(function (Collection $records, array $data): void {
-                            $profileId = ! empty($data['stream_profile_id']) ? (int) $data['stream_profile_id'] : null;
-                            $overwrite = (bool) ($data['overwrite_existing'] ?? false);
-                            $persist = (bool) ($data['apply_to_new_channels'] ?? false);
-                            $updated = 0;
-
-                            foreach ($records as $group) {
-                                $query = $group->live_channels();
-                                if (! $overwrite) {
-                                    $query->whereNull('stream_profile_id');
-                                }
-                                $updated += $query->update(['stream_profile_id' => $profileId]);
-
-                                if ($persist) {
-                                    $group->update(['stream_profile_id' => $profileId]);
-                                }
-                            }
+                            $updated = self::setStreamProfile($records, $data, vod: false);
 
                             Notification::make()
                                 ->success()
@@ -539,11 +491,7 @@ class GroupResource extends Resource implements CopilotResource
                     BulkAction::make('enable')
                         ->label(__('Enable Group Channels'))
                         ->action(function (Collection $records): void {
-                            foreach ($records as $record) {
-                                app(GroupChannelStateService::class)->enable($record, dispatchSync: false);
-                            }
-
-                            SyncPlexDvrJob::dispatchIfConfigured(trigger: 'group_bulk_enable');
+                            SetGroupChannelsEnabled::run(['ids' => $records->modelKeys(), 'enabled' => true]);
                         })->after(function () {
                             Notification::make()
                                 ->success()
@@ -560,11 +508,7 @@ class GroupResource extends Resource implements CopilotResource
                     BulkAction::make('disable')
                         ->label(__('Disable Group Channels'))
                         ->action(function (Collection $records): void {
-                            foreach ($records as $record) {
-                                app(GroupChannelStateService::class)->disable($record, dispatchSync: false);
-                            }
-
-                            SyncPlexDvrJob::dispatchIfConfigured(trigger: 'group_bulk_disable');
+                            SetGroupChannelsEnabled::run(['ids' => $records->modelKeys(), 'enabled' => false]);
                         })->after(function () {
                             Notification::make()
                                 ->success()
@@ -581,13 +525,8 @@ class GroupResource extends Resource implements CopilotResource
                     BulkAction::make('enable_groups')
                         ->label(__('Enable Groups'))
                         ->action(function (Collection $records): void {
-                            foreach ($records as $record) {
-                                $record->update([
-                                    'enabled' => true,
-                                ]);
-                            }
+                            UpdateGroups::run(['ids' => $records->modelKeys(), 'values' => ['enabled' => true]]);
                         })->after(function () {
-                            SyncPlexDvrJob::dispatchIfConfigured(trigger: 'group_bulk_enable_groups');
                             Notification::make()
                                 ->success()
                                 ->title(__('Selected groups enabled'))
@@ -604,13 +543,8 @@ class GroupResource extends Resource implements CopilotResource
                     BulkAction::make('disable_groups')
                         ->label(__('Disable Groups'))
                         ->action(function (Collection $records): void {
-                            foreach ($records as $record) {
-                                $record->update([
-                                    'enabled' => false,
-                                ]);
-                            }
+                            UpdateGroups::run(['ids' => $records->modelKeys(), 'values' => ['enabled' => false]]);
                         })->after(function () {
-                            SyncPlexDvrJob::dispatchIfConfigured(trigger: 'group_bulk_disable_groups');
                             Notification::make()
                                 ->success()
                                 ->title(__('Selected groups disabled'))
@@ -639,11 +573,7 @@ class GroupResource extends Resource implements CopilotResource
                                 ->default(false),
                         ])
                         ->action(function (Collection $records, array $data): void {
-                            SortFacade::bulkRecountGroupsByOrder(
-                                $records,
-                                (int) $data['start'],
-                                (bool) ($data['active_only'] ?? false)
-                            );
+                            RecountGroups::run(['ids' => $records->modelKeys(), 'start' => (int) $data['start'], 'active_only' => (bool) ($data['active_only'] ?? false)]);
                         })
                         ->after(function () {
                             Notification::make()
@@ -660,14 +590,13 @@ class GroupResource extends Resource implements CopilotResource
                         ->label(__('Find & Replace'))
                         ->schema(fn () => FindReplaceService::getBulkActionSchema('groups'))
                         ->action(function (Collection $records, array $data): void {
-                            app('Illuminate\Contracts\Bus\Dispatcher')
-                                ->dispatch(new GroupFindAndReplace(
-                                    user_id: auth()->id(),
-                                    use_regex: $data['use_regex'] ?? true,
-                                    find_replace: $data['find_replace'] ?? '',
-                                    replace_with: $data['replace_with'] ?? '',
-                                    groups: $records,
-                                ));
+                            FindReplaceGroups::run([
+                                'type' => 'live',
+                                'ids' => $records->modelKeys(),
+                                'use_regex' => $data['use_regex'] ?? true,
+                                'find_replace' => $data['find_replace'] ?? '',
+                                'replace_with' => $data['replace_with'] ?? '',
+                            ]);
                         })->after(function () {
                             Notification::make()
                                 ->success()
@@ -684,11 +613,7 @@ class GroupResource extends Resource implements CopilotResource
                     BulkAction::make('find-replace-reset')
                         ->label(__('Undo Find & Replace'))
                         ->action(function (Collection $records): void {
-                            app('Illuminate\Contracts\Bus\Dispatcher')
-                                ->dispatch(new GroupFindAndReplaceReset(
-                                    user_id: auth()->id(),
-                                    groups: $records,
-                                ));
+                            ResetGroupFindReplace::run(['type' => 'live', 'ids' => $records->modelKeys()]);
                         })->after(function () {
                             Notification::make()
                                 ->success()
@@ -704,6 +629,61 @@ class GroupResource extends Resource implements CopilotResource
                         ->modalSubmitActionLabel(__('Reset now')),
                 ]),
             ]);
+    }
+
+    /**
+     * Move every channel of `$groups` into the group `$groupId`, warning about (and skipping)
+     * the groups of another playlist.
+     *
+     * @param  Collection<int, Group>  $groups
+     */
+    public static function moveChannels(Collection $groups, int $groupId): void
+    {
+        $target = Group::query()->findOrFail($groupId);
+        $sources = [];
+        foreach ($groups as $group) {
+            if ($target->playlist_id !== $group->playlist_id) {
+                Notification::make()
+                    ->warning()
+                    ->title(__('Warning'))
+                    ->body("Cannot move \"{$target->name}\" to \"{$group->name}\" as they belong to different playlists.")
+                    ->persistent()
+                    ->send();
+
+                continue;
+            }
+            $sources[] = $group->id;
+        }
+
+        $ids = Channel::query()->whereIn('group_id', $sources)->pluck('id')->all();
+        if ($ids !== []) {
+            MoveChannels::run(['ids' => $ids, 'playlist_id' => $target->playlist_id, 'group_id' => $target->id]);
+        }
+    }
+
+    /**
+     * Set Stream Profile: the chosen profile on the live (or VOD) channels of `$groups`
+     * (only those without one unless `overwrite_existing`), and saved on the groups for
+     * channels added later when `apply_to_new_channels`. Returns how many channels changed.
+     *
+     * @param  Collection<int, Group>  $groups
+     * @param  array<string, mixed>  $data
+     */
+    public static function setStreamProfile(Collection $groups, array $data, bool $vod): int
+    {
+        $profileId = ! empty($data['stream_profile_id']) ? (int) $data['stream_profile_id'] : null;
+        $ids = Channel::query()->whereIn('group_id', $groups->modelKeys())->where('is_vod', $vod)->pluck('id')->all();
+        $updated = $ids === [] ? 0 : UpdateChannels::run([
+            'ids' => $ids,
+            'values' => ['stream_profile_id' => $profileId],
+            'overwrite' => (bool) ($data['overwrite_existing'] ?? false),
+        ])['updated'];
+
+        if ($data['apply_to_new_channels'] ?? false) {
+            UpdateGroups::run(['ids' => $groups->modelKeys(), 'values' => ['stream_profile_id' => $profileId]]);
+        }
+
+        return $updated;
     }
 
     public static function getRelations(): array

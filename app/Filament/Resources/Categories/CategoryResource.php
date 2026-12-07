@@ -10,16 +10,19 @@ use App\Filament\Resources\Categories\Pages\ListCategories;
 use App\Filament\Resources\Categories\RelationManagers\ChildCategoriesRelationManager;
 use App\Filament\Resources\Categories\RelationManagers\SeriesRelationManager;
 use App\Filament\Resources\CategoryResource\Pages;
-use App\Jobs\CategoryFindAndReplace;
-use App\Jobs\CategoryFindAndReplaceReset;
-use App\Jobs\ProcessM3uImportSeriesEpisodes;
-use App\Jobs\SyncSeriesStrmFiles;
 use App\Models\Category;
 use App\Models\Playlist;
 use App\Models\Series;
+use App\Panel\Categories\FindReplaceCategories;
+use App\Panel\Categories\ResetCategoryFindReplace;
+use App\Panel\Categories\UpdateCategories;
+use App\Panel\Series\MoveSeries;
+use App\Panel\Series\ProcessSeries;
+use App\Panel\Series\SyncSeriesStrm;
+use App\Panel\Series\UpdateSeries;
+use App\Panel\Tmdb\ReclassifyTmdbGenres;
 use App\Services\DateFormatService;
 use App\Services\FindReplaceService;
-use App\Services\GenreGroupReclassifyService;
 use App\Services\MergedGroupService;
 use App\Services\PlaylistService;
 use App\Services\TmdbService;
@@ -269,11 +272,8 @@ class CategoryResource extends Resource implements CopilotResource
                                 ->options(fn (Get $get, $record) => Category::query()->assignableTarget()->where(['user_id' => auth()->id(), 'playlist_id' => $record->playlist_id])->get(['name', 'id'])->pluck('name', 'id'))
                                 ->searchable(),
                         ])
-                        ->action(function ($record, array $data): void {
-                            $category = Category::findOrFail($data['category']);
-                            $record->series()->update([
-                                'category_id' => $category->id,
-                            ]);
+                        ->action(function (Category $record, array $data): void {
+                            self::moveSeries(new Collection([$record]), (int) $data['category']);
                         })->after(function () {
                             Notification::make()
                                 ->success()
@@ -301,13 +301,13 @@ class CategoryResource extends Resource implements CopilotResource
                                 $action->halt();
                             }
 
-                            GenreGroupReclassifyService::reclassifyCategories($record->playlist);
+                            ReclassifyTmdbGenres::run(['type' => 'series', 'playlist_id' => $record->playlist_id]);
                         })
                         ->after(function () {
                             Notification::make()
                                 ->success()
-                                ->title(__('Categories Reclassified'))
-                                ->body(__('Series in non-genre-matching categories have been moved to Uncategorized.'))
+                                ->title(__('Reclassify started'))
+                                ->body(__('You will be notified once complete.'))
                                 ->send();
                         })
                         ->requiresConfirmation()
@@ -316,11 +316,8 @@ class CategoryResource extends Resource implements CopilotResource
                     Action::make('process')
                         ->label(__('Fetch Provider Metadata'))
                         ->icon('heroicon-o-arrow-down-tray')
-                        ->action(function ($record) {
-                            app('Illuminate\Contracts\Bus\Dispatcher')
-                                ->dispatch(new ProcessM3uImportSeriesEpisodes(
-                                    seriesIds: $record->enabled_series()->orderBy('id')->pluck('id')->all(),
-                                ));
+                        ->action(function (Category $record): void {
+                            self::processSeries(new Collection([$record]));
                         })->after(function () {
                             Notification::make()
                                 ->success()
@@ -337,16 +334,8 @@ class CategoryResource extends Resource implements CopilotResource
                     FetchTmdbIdsForGroupsAction::make('series'),
                     Action::make('sync')
                         ->label(__('Sync Series .strm files'))
-                        ->action(function ($record) {
-                            $seriesIds = $record->enabled_series->pluck('id')->all();
-                            if (empty($seriesIds)) {
-                                return;
-                            }
-                            app('Illuminate\Contracts\Bus\Dispatcher')
-                                ->dispatch(new SyncSeriesStrmFiles(
-                                    user_id: auth()->id(),
-                                    series_ids: $seriesIds,
-                                ));
+                        ->action(function (Category $record): void {
+                            self::syncSeries(new Collection([$record]));
                         })->after(function () {
                             Notification::make()
                                 ->success()
@@ -362,8 +351,8 @@ class CategoryResource extends Resource implements CopilotResource
                         ->modalSubmitActionLabel(__('Yes, sync now')),
                     Action::make('enable')
                         ->label(__('Enable Category Series'))
-                        ->action(function ($record): void {
-                            $record->series()->update(['enabled' => true]);
+                        ->action(function (Category $record): void {
+                            self::setSeriesEnabled(new Collection([$record]), true);
                         })->after(function () {
                             Notification::make()
                                 ->success()
@@ -380,8 +369,8 @@ class CategoryResource extends Resource implements CopilotResource
                         ->modalSubmitActionLabel(__('Yes, enable now')),
                     Action::make('disable')
                         ->label(__('Disable Category Series'))
-                        ->action(function ($record): void {
-                            $record->series()->update(['enabled' => false]);
+                        ->action(function (Category $record): void {
+                            self::setSeriesEnabled(new Collection([$record]), false);
                         })->after(function () {
                             Notification::make()
                                 ->success()
@@ -425,25 +414,7 @@ class CategoryResource extends Resource implements CopilotResource
                                 )->searchable(),
                         ])
                         ->action(function (Collection $records, array $data): void {
-                            $category = Category::findOrFail($data['category']);
-                            foreach ($records as $record) {
-                                // Update the series to the new category
-                                // This will change the category_id for the series in the database
-                                // to reflect the new category
-                                if ($category->playlist_id !== $record->playlist_id) {
-                                    Notification::make()
-                                        ->warning()
-                                        ->title(__('Warning'))
-                                        ->body("Cannot move \"{$category->name}\" to \"{$record->name}\" as they belong to different playlists.")
-                                        ->persistent()
-                                        ->send();
-
-                                    continue;
-                                }
-                                $record->series()->update([
-                                    'category_id' => $category->id,
-                                ]);
-                            }
+                            self::moveSeries($records, (int) $data['category']);
                         })->after(function () {
                             Notification::make()
                                 ->success()
@@ -474,17 +445,14 @@ class CategoryResource extends Resource implements CopilotResource
 
                             // Per-playlist scope: reclassify the whole playlist's categories.
                             foreach ($records->pluck('playlist_id')->unique() as $playlistId) {
-                                $playlist = Playlist::find($playlistId);
-                                if ($playlist) {
-                                    GenreGroupReclassifyService::reclassifyCategories($playlist);
-                                }
+                                ReclassifyTmdbGenres::run(['type' => 'series', 'playlist_id' => (int) $playlistId]);
                             }
                         })
                         ->after(function () {
                             Notification::make()
                                 ->success()
-                                ->title(__('Categories Reclassified'))
-                                ->body(__('Series in non-genre-matching categories have been moved to Uncategorized.'))
+                                ->title(__('Reclassify started'))
+                                ->body(__('You will be notified once complete.'))
                                 ->send();
                         })
                         ->deselectRecordsAfterCompletion()
@@ -494,11 +462,8 @@ class CategoryResource extends Resource implements CopilotResource
                     BulkAction::make('process')
                         ->label(__('Fetch Provider Metadata'))
                         ->icon('heroicon-o-arrow-down-tray')
-                        ->action(function (Collection $records) {
-                            app('Illuminate\Contracts\Bus\Dispatcher')
-                                ->dispatch(new ProcessM3uImportSeriesEpisodes(
-                                    seriesIds: Series::query()->whereIn('category_id', $records->pluck('id')->all())->where('enabled', true)->orderBy('id')->pluck('id')->all(),
-                                ));
+                        ->action(function (Collection $records): void {
+                            self::processSeries($records);
                         })->after(function () {
                             Notification::make()
                                 ->success()
@@ -515,20 +480,8 @@ class CategoryResource extends Resource implements CopilotResource
                     FetchTmdbIdsForGroupsAction::makeBulk('series'),
                     BulkAction::make('sync')
                         ->label(__('Sync Series .strm files'))
-                        ->action(function (Collection $records) {
-                            $seriesIds = $records
-                                ->flatMap(fn ($record) => $record->enabled_series->pluck('id'))
-                                ->unique()
-                                ->values()
-                                ->all();
-                            if (empty($seriesIds)) {
-                                return;
-                            }
-                            app('Illuminate\Contracts\Bus\Dispatcher')
-                                ->dispatch(new SyncSeriesStrmFiles(
-                                    user_id: auth()->id(),
-                                    series_ids: $seriesIds,
-                                ));
+                        ->action(function (Collection $records): void {
+                            self::syncSeries($records);
                         })->after(function () {
                             Notification::make()
                                 ->success()
@@ -545,9 +498,7 @@ class CategoryResource extends Resource implements CopilotResource
                     BulkAction::make('enable')
                         ->label(__('Enable Category Series'))
                         ->action(function (Collection $records): void {
-                            foreach ($records as $record) {
-                                $record->series()->update(['enabled' => true]);
-                            }
+                            self::setSeriesEnabled($records, true);
                         })->after(function () {
                             Notification::make()
                                 ->success()
@@ -564,9 +515,7 @@ class CategoryResource extends Resource implements CopilotResource
                     BulkAction::make('disable')
                         ->label(__('Disable Category Series'))
                         ->action(function (Collection $records): void {
-                            foreach ($records as $record) {
-                                $record->series()->update(['enabled' => false]);
-                            }
+                            self::setSeriesEnabled($records, false);
                         })->after(function () {
                             Notification::make()
                                 ->success()
@@ -583,9 +532,7 @@ class CategoryResource extends Resource implements CopilotResource
                     BulkAction::make('enable_categories')
                         ->label(__('Enable Categories'))
                         ->action(function (Collection $records): void {
-                            foreach ($records as $record) {
-                                $record->update(['enabled' => true]);
-                            }
+                            UpdateCategories::run(['ids' => $records->modelKeys(), 'enabled' => true]);
                         })->after(function () {
                             Notification::make()
                                 ->success()
@@ -603,9 +550,7 @@ class CategoryResource extends Resource implements CopilotResource
                     BulkAction::make('disable_categories')
                         ->label(__('Disable Categories'))
                         ->action(function (Collection $records): void {
-                            foreach ($records as $record) {
-                                $record->update(['enabled' => false]);
-                            }
+                            UpdateCategories::run(['ids' => $records->modelKeys(), 'enabled' => false]);
                         })->after(function () {
                             Notification::make()
                                 ->success()
@@ -624,14 +569,12 @@ class CategoryResource extends Resource implements CopilotResource
                         ->label(__('Find & Replace'))
                         ->schema(fn () => FindReplaceService::getBulkActionSchema('categories'))
                         ->action(function (Collection $records, array $data): void {
-                            app('Illuminate\Contracts\Bus\Dispatcher')
-                                ->dispatch(new CategoryFindAndReplace(
-                                    user_id: auth()->id(),
-                                    use_regex: $data['use_regex'] ?? true,
-                                    find_replace: $data['find_replace'] ?? '',
-                                    replace_with: $data['replace_with'] ?? '',
-                                    categories: $records,
-                                ));
+                            FindReplaceCategories::run([
+                                'ids' => $records->modelKeys(),
+                                'use_regex' => $data['use_regex'] ?? true,
+                                'find_replace' => $data['find_replace'] ?? '',
+                                'replace_with' => $data['replace_with'] ?? '',
+                            ]);
                         })->after(function () {
                             Notification::make()
                                 ->success()
@@ -648,11 +591,7 @@ class CategoryResource extends Resource implements CopilotResource
                     BulkAction::make('find-replace-reset')
                         ->label(__('Undo Find & Replace'))
                         ->action(function (Collection $records): void {
-                            app('Illuminate\Contracts\Bus\Dispatcher')
-                                ->dispatch(new CategoryFindAndReplaceReset(
-                                    user_id: auth()->id(),
-                                    categories: $records,
-                                ));
+                            ResetCategoryFindReplace::run(['ids' => $records->modelKeys()]);
                         })->after(function () {
                             Notification::make()
                                 ->success()
@@ -668,6 +607,84 @@ class CategoryResource extends Resource implements CopilotResource
                         ->modalSubmitActionLabel(__('Reset now')),
                 ]),
             ]);
+    }
+
+    /**
+     * Move every series of `$categories` into the category `$categoryId`, warning about (and
+     * skipping) the categories of another playlist.
+     *
+     * @param  Collection<int, Category>  $categories
+     */
+    public static function moveSeries(Collection $categories, int $categoryId): void
+    {
+        $target = Category::query()->findOrFail($categoryId);
+        $sources = [];
+        foreach ($categories as $category) {
+            if ($target->playlist_id !== $category->playlist_id) {
+                Notification::make()
+                    ->warning()
+                    ->title(__('Warning'))
+                    ->body("Cannot move \"{$target->name}\" to \"{$category->name}\" as they belong to different playlists.")
+                    ->persistent()
+                    ->send();
+
+                continue;
+            }
+            $sources[] = $category->id;
+        }
+
+        $ids = Series::query()->whereIn('category_id', $sources)->pluck('id')->all();
+        if ($ids !== []) {
+            MoveSeries::run(['ids' => $ids, 'category_id' => $target->id]);
+        }
+    }
+
+    /**
+     * Enable or disable every series of `$categories`.
+     *
+     * @param  Collection<int, Category>  $categories
+     */
+    public static function setSeriesEnabled(Collection $categories, bool $enabled): void
+    {
+        $ids = Series::query()->whereIn('category_id', $categories->modelKeys())->pluck('id')->all();
+        if ($ids !== []) {
+            UpdateSeries::run(['ids' => $ids, 'values' => ['enabled' => $enabled]]);
+        }
+    }
+
+    /**
+     * Fetch Provider Metadata for the enabled series of `$categories`.
+     *
+     * @param  Collection<int, Category>  $categories
+     */
+    public static function processSeries(Collection $categories): void
+    {
+        $ids = self::enabledSeriesIds($categories);
+        if ($ids !== []) {
+            ProcessSeries::run(['ids' => $ids]);
+        }
+    }
+
+    /**
+     * Sync the .strm files of the enabled series of `$categories`.
+     *
+     * @param  Collection<int, Category>  $categories
+     */
+    public static function syncSeries(Collection $categories): void
+    {
+        $ids = self::enabledSeriesIds($categories);
+        if ($ids !== []) {
+            SyncSeriesStrm::run(['ids' => $ids]);
+        }
+    }
+
+    /**
+     * @param  Collection<int, Category>  $categories
+     * @return list<int>
+     */
+    private static function enabledSeriesIds(Collection $categories): array
+    {
+        return Series::query()->whereIn('category_id', $categories->modelKeys())->where('enabled', true)->orderBy('id')->pluck('id')->all();
     }
 
     public static function getRelations(): array

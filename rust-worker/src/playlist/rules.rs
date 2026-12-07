@@ -412,6 +412,40 @@ async fn sort_group_channels(group_id: i64, direction: &str, column: &str) -> Re
     Ok(())
 }
 
+/// `SortService::bulkSortGroupChannels()` (title, name, stream id or number) or
+/// `bulkSortGroupChannelsByReleaseDate()` (`release_date`): one group's channels sorted,
+/// `DESC` or else `ASC`.
+pub async fn sort_group(group_id: i64, direction: &str, column: &str) -> laravel::Result<()> {
+    let direction = if direction.eq_ignore_ascii_case("DESC") {
+        "DESC"
+    } else {
+        "ASC"
+    };
+    if column == "release_date" {
+        return sort_channels_by("release_date", ChannelScope::Group, group_id, direction).await;
+    }
+    sort_group_channels(group_id, direction, column)
+        .await
+        .map_err(|error| laravel::abort_with(500, error))
+}
+
+/// `SortService::bulkRecountGroupChannels()`: one group's channels (only the enabled ones with
+/// `active_only`) numbered from `start` by sort, ties by id.
+pub async fn recount_group_channels(group_id: i64, start: i64, active_only: bool) -> laravel::Result<()> {
+    let enabled = if active_only { " AND enabled = true" } else { "" };
+    // A window function update, which the query builder has no form for
+    sql::connection()?
+        .query(AssertSqlSafe(format!(
+            "UPDATE channels SET channel = t.rn + $1, channel_minor = NULL FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY sort, id) AS rn \
+             FROM channels WHERE group_id = $2{enabled}) t WHERE channels.id = t.id"
+        )))
+        .bind((start - 1).max(0))
+        .bind(group_id)
+        .update()
+        .await?;
+    Ok(())
+}
+
 /// Which VOD channels a release date or rating sort renumbers.
 #[derive(Clone, Copy)]
 enum ChannelScope {

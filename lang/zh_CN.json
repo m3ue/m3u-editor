@@ -4741,6 +4741,7 @@
     "Recently Added": "最近添加",
     "Recently Updated": "最近更新",
     "Recipients": "收件人",
+    "Reclassify started": "重新分类已开始",
     "Reclassify the selected playlists' Series categories to TMDB genres now? Series in non-genre-matching categories will be moved to Uncategorized. Categories protected by an Auto-Add to Custom Playlist rule are skipped.": "现在将所选播放列表的剧集分类按 TMDB 类型重新归类吗？类型不匹配的分类中的剧集将移动到“未分类”。由“自动添加到自定义播放列表”规则保护的分类将被跳过。",
     "Reclassify the selected playlists' VOD groups to TMDB genres now? Channels in non-genre-matching groups will be moved to Uncategorized. Groups protected by an Auto-Add to Custom Playlist rule are skipped.": "现在将所选播放列表的 VOD 分组按 TMDB 类型重新归类吗？类型不匹配的分组中的频道将移动到“未分类”。由“自动添加到自定义播放列表”规则保护的分组将被跳过。",
     "Reclassify this playlist's Series categories to TMDB genres now? Series in non-genre-matching categories will be moved to Uncategorized. Categories protected by an Auto-Add to Custom Playlist rule are skipped.": "现在将此播放列表的剧集分类按 TMDB 类型重新归类吗？类型不匹配的分类中的剧集将移动到“未分类”。由“自动添加到自定义播放列表”规则保护的分类将被跳过。",

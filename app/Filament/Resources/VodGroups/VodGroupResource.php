@@ -2,25 +2,29 @@
 
 namespace App\Filament\Resources\VodGroups;
 
-use App\Facades\SortFacade;
 use App\Filament\Actions\FetchTmdbIdsForGroupsAction;
 use App\Filament\Concerns\HasCopilotSupport;
+use App\Filament\Resources\Groups\GroupResource;
 use App\Filament\Resources\Groups\RelationManagers\ChildGroupsRelationManager;
 use App\Filament\Resources\VodGroups\Pages\EditVodGroup;
 use App\Filament\Resources\VodGroups\Pages\ListVodGroups;
 use App\Filament\Resources\VodGroups\RelationManagers\VodRelationManager;
-use App\Jobs\GroupFindAndReplace;
-use App\Jobs\GroupFindAndReplaceReset;
-use App\Jobs\ProcessVodChannels;
-use App\Jobs\SyncVodStrmFiles;
 use App\Models\Channel;
 use App\Models\Group;
 use App\Models\Playlist;
 use App\Models\StreamProfile;
+use App\Panel\Groups\FindReplaceGroups;
+use App\Panel\Groups\RecountGroups;
+use App\Panel\Groups\ResetGroupFindReplace;
+use App\Panel\Groups\SetGroupChannelsEnabled;
+use App\Panel\Groups\SortGroups;
+use App\Panel\Groups\UpdateGroups;
+use App\Panel\Tmdb\ReclassifyTmdbGenres;
+use App\Panel\Vod\ProcessVod;
+use App\Panel\Vod\SyncVodStrm;
 use App\Services\DateFormatService;
 use App\Services\FindReplaceService;
 use App\Services\GenreGroupReclassifyService;
-use App\Services\GroupChannelStateService;
 use App\Services\MergedGroupService;
 use App\Services\PlaylistService;
 use App\Services\TmdbService;
@@ -248,12 +252,8 @@ class VodGroupResource extends Resource implements CopilotResource
                                 ])->get(['name', 'id'])->pluck('name', 'id'))
                                 ->searchable(),
                         ])
-                        ->action(function ($record, array $data): void {
-                            $group = Group::findOrFail($data['group']);
-                            $record->channels()->update([
-                                'group' => $group->name,
-                                'group_id' => $group->id,
-                            ]);
+                        ->action(function (Group $record, array $data): void {
+                            GroupResource::moveChannels(new Collection([$record]), (int) $data['group']);
                         })->after(function () {
                             Notification::make()
                                 ->success()
@@ -287,19 +287,7 @@ class VodGroupResource extends Resource implements CopilotResource
                                 ->default(false),
                         ])
                         ->action(function (Group $record, array $data): void {
-                            $profileId = ! empty($data['stream_profile_id']) ? (int) $data['stream_profile_id'] : null;
-                            $overwrite = (bool) ($data['overwrite_existing'] ?? false);
-                            $persist = (bool) ($data['apply_to_new_channels'] ?? false);
-
-                            $query = $record->vod_channels();
-                            if (! $overwrite) {
-                                $query->whereNull('stream_profile_id');
-                            }
-                            $updated = $query->update(['stream_profile_id' => $profileId]);
-
-                            if ($persist) {
-                                $record->update(['stream_profile_id' => $profileId]);
-                            }
+                            $updated = GroupResource::setStreamProfile(new Collection([$record]), $data, vod: true);
 
                             Notification::make()
                                 ->success()
@@ -328,7 +316,7 @@ class VodGroupResource extends Resource implements CopilotResource
                                 ->default(false),
                         ])
                         ->action(function (Group $record, array $data): void {
-                            SortFacade::bulkRecountGroupChannels($record, (int) $data['start'], (bool) ($data['active_only'] ?? false));
+                            RecountGroups::run(['ids' => [$record->id], 'start' => (int) $data['start'], 'active_only' => (bool) ($data['active_only'] ?? false)]);
                         })
                         ->after(function () {
                             Notification::make()
@@ -364,9 +352,7 @@ class VodGroupResource extends Resource implements CopilotResource
                                 ->required(),
                         ])
                         ->action(function (Group $record, array $data): void {
-                            $order = $data['sort'] ?? 'ASC';
-                            $column = $data['column'] ?? 'title';
-                            SortFacade::bulkSortGroupChannels($record, $order, $column);
+                            SortGroups::run(['ids' => [$record->id], 'column' => $data['column'] ?? 'title', 'sort' => $data['sort'] ?? 'ASC']);
                         })
                         ->after(function () {
                             Notification::make()
@@ -393,7 +379,7 @@ class VodGroupResource extends Resource implements CopilotResource
                                 ->required(),
                         ])
                         ->action(function (Group $record, array $data): void {
-                            SortFacade::bulkSortGroupChannelsByReleaseDate($record, $data['sort'] ?? 'DESC');
+                            SortGroups::run(['ids' => [$record->id], 'column' => 'release_date', 'sort' => $data['sort'] ?? 'DESC']);
                         })
                         ->after(function () {
                             Notification::make()
@@ -415,12 +401,11 @@ class VodGroupResource extends Resource implements CopilotResource
                                 ->helperText(__('Overwrite existing metadata? If disabled, it will only fetch and process metadata if it does not already exist.'))
                                 ->default(false),
                         ])
-                        ->action(function ($record, array $data) {
-                            app('Illuminate\Contracts\Bus\Dispatcher')
-                                ->dispatch(new ProcessVodChannels(
-                                    force: $data['overwrite_existing'] ?? false,
-                                    channelIds: $record->enabled_channels()->orderBy('id')->pluck('id')->all(),
-                                ));
+                        ->action(function (Group $record, array $data): void {
+                            $channelIds = $record->enabled_channels()->orderBy('id')->pluck('id')->all();
+                            if ($channelIds !== []) {
+                                ProcessVod::run(['ids' => $channelIds, 'overwrite_existing' => (bool) ($data['overwrite_existing'] ?? false)]);
+                            }
                         })->after(function () {
                             Notification::make()
                                 ->success()
@@ -451,13 +436,13 @@ class VodGroupResource extends Resource implements CopilotResource
                                 $action->halt();
                             }
 
-                            GenreGroupReclassifyService::reclassifyVodGroups($record->playlist);
+                            ReclassifyTmdbGenres::run(['type' => 'vod', 'playlist_id' => $record->playlist_id]);
                         })
                         ->after(function () {
                             Notification::make()
                                 ->success()
-                                ->title(__('Groups Reclassified'))
-                                ->body(__('Channels in non-genre-matching groups have been moved to Uncategorized.'))
+                                ->title(__('Reclassify started'))
+                                ->body(__('You will be notified once complete.'))
                                 ->send();
                         })
                         ->requiresConfirmation()
@@ -466,16 +451,11 @@ class VodGroupResource extends Resource implements CopilotResource
 
                     Action::make('sync_vod')
                         ->label(__('Sync VOD .strm file'))
-                        ->action(function ($record) {
-                            $channelIds = $record->enabled_channels->pluck('id')->all();
-                            if (empty($channelIds)) {
-                                return;
+                        ->action(function (Group $record): void {
+                            $channelIds = $record->enabled_channels()->pluck('id')->all();
+                            if ($channelIds !== []) {
+                                SyncVodStrm::run(['ids' => $channelIds]);
                             }
-                            app('Illuminate\Contracts\Bus\Dispatcher')
-                                ->dispatch(new SyncVodStrmFiles(
-                                    user_id: auth()->id(),
-                                    channel_ids: $channelIds,
-                                ));
                         })->after(function () {
                             Notification::make()
                                 ->success()
@@ -492,7 +472,7 @@ class VodGroupResource extends Resource implements CopilotResource
 
                     Action::make('enable')
                         ->label(__('Enable group channels'))
-                        ->action(fn (Group $record) => app(GroupChannelStateService::class)->enable($record))
+                        ->action(fn (Group $record) => SetGroupChannelsEnabled::run(['ids' => [$record->id], 'enabled' => true]))
                         ->after(function () {
                             Notification::make()
                                 ->success()
@@ -508,7 +488,7 @@ class VodGroupResource extends Resource implements CopilotResource
                         ->modalSubmitActionLabel(__('Yes, enable now')),
                     Action::make('disable')
                         ->label(__('Disable group channels'))
-                        ->action(fn (Group $record) => app(GroupChannelStateService::class)->disable($record))
+                        ->action(fn (Group $record) => SetGroupChannelsEnabled::run(['ids' => [$record->id], 'enabled' => false]))
                         ->after(function () {
                             Notification::make()
                                 ->success()
@@ -555,26 +535,7 @@ class VodGroupResource extends Resource implements CopilotResource
                                 )->searchable(),
                         ])
                         ->action(function (Collection $records, array $data): void {
-                            $group = Group::findOrFail($data['group']);
-                            foreach ($records as $record) {
-                                // Update the channels to the new group
-                                // This will change the group and group_id for the channels in the database
-                                // to reflect the new group
-                                if ($group->playlist_id !== $record->playlist_id) {
-                                    Notification::make()
-                                        ->warning()
-                                        ->title(__('Warning'))
-                                        ->body("Cannot move \"{$group->name}\" to \"{$record->name}\" as they belong to different playlists.")
-                                        ->persistent()
-                                        ->send();
-
-                                    continue;
-                                }
-                                $record->channels()->update([
-                                    'group' => $group->name,
-                                    'group_id' => $group->id,
-                                ]);
-                            }
+                            GroupResource::moveChannels($records, (int) $data['group']);
                         })->after(function () {
                             Notification::make()
                                 ->success()
@@ -608,22 +569,7 @@ class VodGroupResource extends Resource implements CopilotResource
                                 ->default(false),
                         ])
                         ->action(function (Collection $records, array $data): void {
-                            $profileId = ! empty($data['stream_profile_id']) ? (int) $data['stream_profile_id'] : null;
-                            $overwrite = (bool) ($data['overwrite_existing'] ?? false);
-                            $persist = (bool) ($data['apply_to_new_channels'] ?? false);
-                            $updated = 0;
-
-                            foreach ($records as $group) {
-                                $query = $group->vod_channels();
-                                if (! $overwrite) {
-                                    $query->whereNull('stream_profile_id');
-                                }
-                                $updated += $query->update(['stream_profile_id' => $profileId]);
-
-                                if ($persist) {
-                                    $group->update(['stream_profile_id' => $profileId]);
-                                }
-                            }
+                            $updated = GroupResource::setStreamProfile($records, $data, vod: true);
 
                             Notification::make()
                                 ->success()
@@ -640,9 +586,7 @@ class VodGroupResource extends Resource implements CopilotResource
                     BulkAction::make('enable')
                         ->label(__('Enable Group Channels'))
                         ->action(function (Collection $records): void {
-                            foreach ($records as $record) {
-                                app(GroupChannelStateService::class)->enable($record, dispatchSync: false);
-                            }
+                            SetGroupChannelsEnabled::run(['ids' => $records->modelKeys(), 'enabled' => true]);
                         })->after(function () {
                             Notification::make()
                                 ->success()
@@ -659,9 +603,7 @@ class VodGroupResource extends Resource implements CopilotResource
                     BulkAction::make('disable')
                         ->label(__('Disable Group Channels'))
                         ->action(function (Collection $records): void {
-                            foreach ($records as $record) {
-                                app(GroupChannelStateService::class)->disable($record, dispatchSync: false);
-                            }
+                            SetGroupChannelsEnabled::run(['ids' => $records->modelKeys(), 'enabled' => false]);
                         })->after(function () {
                             Notification::make()
                                 ->success()
@@ -690,9 +632,7 @@ class VodGroupResource extends Resource implements CopilotResource
                                 ->required(),
                         ])
                         ->action(function (Collection $records, array $data): void {
-                            foreach ($records as $record) {
-                                SortFacade::bulkSortGroupChannelsByReleaseDate($record, $data['sort'] ?? 'DESC');
-                            }
+                            SortGroups::run(['ids' => $records->modelKeys(), 'column' => 'release_date', 'sort' => $data['sort'] ?? 'DESC']);
                         })
                         ->after(function () {
                             Notification::make()
@@ -724,17 +664,14 @@ class VodGroupResource extends Resource implements CopilotResource
                             // just the selected rows. Mirrors the GenreGroupReclassifyService
                             // contract.
                             foreach ($records->pluck('playlist_id')->unique() as $playlistId) {
-                                $playlist = Playlist::find($playlistId);
-                                if ($playlist) {
-                                    GenreGroupReclassifyService::reclassifyVodGroups($playlist);
-                                }
+                                ReclassifyTmdbGenres::run(['type' => 'vod', 'playlist_id' => (int) $playlistId]);
                             }
                         })
                         ->after(function () {
                             Notification::make()
                                 ->success()
-                                ->title(__('Groups Reclassified'))
-                                ->body(__('Channels in non-genre-matching groups have been moved to Uncategorized.'))
+                                ->title(__('Reclassify started'))
+                                ->body(__('You will be notified once complete.'))
                                 ->send();
                         })
                         ->deselectRecordsAfterCompletion()
@@ -751,12 +688,11 @@ class VodGroupResource extends Resource implements CopilotResource
                                 ->helperText(__('Overwrite existing metadata? If disabled, it will only fetch and process metadata if it does not already exist.'))
                                 ->default(false),
                         ])
-                        ->action(function (Collection $records, array $data) {
-                            app('Illuminate\Contracts\Bus\Dispatcher')
-                                ->dispatch(new ProcessVodChannels(
-                                    force: $data['overwrite_existing'] ?? false,
-                                    channelIds: Channel::query()->whereIn('group_id', $records->pluck('id')->all())->where('enabled', true)->orderBy('id')->pluck('id')->all(),
-                                ));
+                        ->action(function (Collection $records, array $data): void {
+                            $channelIds = Channel::query()->whereIn('group_id', $records->modelKeys())->where('enabled', true)->orderBy('id')->pluck('id')->all();
+                            if ($channelIds !== []) {
+                                ProcessVod::run(['ids' => $channelIds, 'overwrite_existing' => (bool) ($data['overwrite_existing'] ?? false)]);
+                            }
                         })->after(function () {
                             Notification::make()
                                 ->success()
@@ -775,20 +711,11 @@ class VodGroupResource extends Resource implements CopilotResource
 
                     BulkAction::make('sync_bulk_vod')
                         ->label(__('Sync VOD .strm file'))
-                        ->action(function (Collection $records) {
-                            $channelIds = $records
-                                ->flatMap(fn ($record) => $record->enabled_channels->pluck('id'))
-                                ->unique()
-                                ->values()
-                                ->all();
-                            if (empty($channelIds)) {
-                                return;
+                        ->action(function (Collection $records): void {
+                            $channelIds = Channel::query()->whereIn('group_id', $records->modelKeys())->where('enabled', true)->orderBy('id')->pluck('id')->all();
+                            if ($channelIds !== []) {
+                                SyncVodStrm::run(['ids' => $channelIds]);
                             }
-                            app('Illuminate\Contracts\Bus\Dispatcher')
-                                ->dispatch(new SyncVodStrmFiles(
-                                    user_id: auth()->id(),
-                                    channel_ids: $channelIds,
-                                ));
                         })->after(function () {
                             Notification::make()
                                 ->success()
@@ -806,11 +733,7 @@ class VodGroupResource extends Resource implements CopilotResource
                     BulkAction::make('enable_groups')
                         ->label(__('Enable Groups'))
                         ->action(function (Collection $records): void {
-                            foreach ($records as $record) {
-                                $record->update([
-                                    'enabled' => true,
-                                ]);
-                            }
+                            UpdateGroups::run(['ids' => $records->modelKeys(), 'values' => ['enabled' => true]]);
                         })->after(function () {
                             Notification::make()
                                 ->success()
@@ -828,11 +751,7 @@ class VodGroupResource extends Resource implements CopilotResource
                     BulkAction::make('disable_groups')
                         ->label(__('Disable Groups'))
                         ->action(function (Collection $records): void {
-                            foreach ($records as $record) {
-                                $record->update([
-                                    'enabled' => false,
-                                ]);
-                            }
+                            UpdateGroups::run(['ids' => $records->modelKeys(), 'values' => ['enabled' => false]]);
                         })->after(function () {
                             Notification::make()
                                 ->success()
@@ -862,11 +781,7 @@ class VodGroupResource extends Resource implements CopilotResource
                                 ->default(false),
                         ])
                         ->action(function (Collection $records, array $data): void {
-                            SortFacade::bulkRecountGroupsByOrder(
-                                $records,
-                                (int) $data['start'],
-                                (bool) ($data['active_only'] ?? false)
-                            );
+                            RecountGroups::run(['ids' => $records->modelKeys(), 'start' => (int) $data['start'], 'active_only' => (bool) ($data['active_only'] ?? false)]);
                         })
                         ->after(function () {
                             Notification::make()
@@ -883,14 +798,13 @@ class VodGroupResource extends Resource implements CopilotResource
                         ->label(__('Find & Replace'))
                         ->schema(fn () => FindReplaceService::getBulkActionSchema('vod_groups'))
                         ->action(function (Collection $records, array $data): void {
-                            app('Illuminate\Contracts\Bus\Dispatcher')
-                                ->dispatch(new GroupFindAndReplace(
-                                    user_id: auth()->id(),
-                                    use_regex: $data['use_regex'] ?? true,
-                                    find_replace: $data['find_replace'] ?? '',
-                                    replace_with: $data['replace_with'] ?? '',
-                                    groups: $records,
-                                ));
+                            FindReplaceGroups::run([
+                                'type' => 'vod',
+                                'ids' => $records->modelKeys(),
+                                'use_regex' => $data['use_regex'] ?? true,
+                                'find_replace' => $data['find_replace'] ?? '',
+                                'replace_with' => $data['replace_with'] ?? '',
+                            ]);
                         })->after(function () {
                             Notification::make()
                                 ->success()
@@ -907,11 +821,7 @@ class VodGroupResource extends Resource implements CopilotResource
                     BulkAction::make('find-replace-reset')
                         ->label(__('Undo Find & Replace'))
                         ->action(function (Collection $records): void {
-                            app('Illuminate\Contracts\Bus\Dispatcher')
-                                ->dispatch(new GroupFindAndReplaceReset(
-                                    user_id: auth()->id(),
-                                    groups: $records,
-                                ));
+                            ResetGroupFindReplace::run(['type' => 'vod', 'ids' => $records->modelKeys()]);
                         })->after(function () {
                             Notification::make()
                                 ->success()

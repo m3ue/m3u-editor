@@ -2,10 +2,11 @@
 
 namespace App\Filament\Resources\Groups\Pages;
 
-use App\Facades\SortFacade;
 use App\Filament\Resources\Groups\GroupResource;
 use App\Models\Group;
-use App\Services\GroupChannelStateService;
+use App\Panel\Groups\RecountGroups;
+use App\Panel\Groups\SetGroupChannelsEnabled;
+use App\Panel\Groups\SortGroups;
 use App\Services\PlaylistService;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
@@ -16,6 +17,7 @@ use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\EditRecord;
 use Filament\Schemas\Components\Utilities\Get;
+use Illuminate\Database\Eloquent\Collection;
 
 class EditGroup extends EditRecord
 {
@@ -42,12 +44,8 @@ class EditGroup extends EditRecord
                             ])->get(['name', 'id'])->pluck('name', 'id'))
                             ->searchable(),
                     ])
-                    ->action(function ($record, array $data): void {
-                        $group = Group::findOrFail($data['group']);
-                        $record->channels()->update([
-                            'group' => $group->name,
-                            'group_id' => $group->id,
-                        ]);
+                    ->action(function (Group $record, array $data): void {
+                        GroupResource::moveChannels(new Collection([$record]), (int) $data['group']);
                     })->after(function ($livewire) {
                         $livewire->dispatch('refreshRelation');
                         Notification::make()
@@ -77,7 +75,11 @@ class EditGroup extends EditRecord
                             ->default(false),
                     ])
                     ->action(function (Group $record, array $data): void {
-                        SortFacade::bulkRecountGroupChannels($record, (int) $data['start'], (bool) ($data['active_only'] ?? false));
+                        RecountGroups::run([
+                            'ids' => [$record->id],
+                            'start' => (int) $data['start'],
+                            'active_only' => (bool) ($data['active_only'] ?? false),
+                        ]);
                     })
                     ->after(function ($livewire) {
                         $livewire->dispatch('refreshRelation');
@@ -114,9 +116,11 @@ class EditGroup extends EditRecord
                             ->required(),
                     ])
                     ->action(function (Group $record, array $data): void {
-                        $order = $data['sort'] ?? 'ASC';
-                        $column = $data['column'] ?? 'title';
-                        SortFacade::bulkSortGroupChannels($record, $order, $column);
+                        SortGroups::run([
+                            'ids' => [$record->id],
+                            'column' => $data['column'] ?? 'title',
+                            'sort' => $data['sort'] ?? 'ASC',
+                        ]);
                     })
                     ->after(function ($livewire) {
                         $livewire->dispatch('refreshRelation');
@@ -151,7 +155,7 @@ class EditGroup extends EditRecord
                 Action::make('enable')
                     ->label(__('Enable group channels'))
                     ->action(function (Group $record): void {
-                        app(GroupChannelStateService::class)->enable($record);
+                        SetGroupChannelsEnabled::run(['ids' => [$record->id], 'enabled' => true]);
                     })->after(function ($livewire) {
                         $livewire->dispatch('refreshRelation');
                         Notification::make()
@@ -169,7 +173,7 @@ class EditGroup extends EditRecord
                 Action::make('disable')
                     ->label(__('Disable group channels'))
                     ->action(function (Group $record): void {
-                        app(GroupChannelStateService::class)->disable($record);
+                        SetGroupChannelsEnabled::run(['ids' => [$record->id], 'enabled' => false]);
                     })->after(function ($livewire) {
                         $livewire->dispatch('refreshRelation');
                         Notification::make()

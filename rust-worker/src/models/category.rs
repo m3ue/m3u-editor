@@ -10,6 +10,7 @@ pub struct Category {
     pub user_id: Option<i64>,
     pub name: Option<String>,
     pub name_internal: Option<String>,
+    pub enabled: Option<bool>,
     pub stream_file_setting_id: Option<i64>,
     pub source_category_id: Option<i32>,
     pub import_batch_no: Option<String>,

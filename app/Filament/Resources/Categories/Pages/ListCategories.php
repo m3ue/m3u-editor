@@ -3,9 +3,9 @@
 namespace App\Filament\Resources\Categories\Pages;
 
 use App\Filament\Resources\Categories\CategoryResource;
-use App\Jobs\CategoryFindAndReplace;
-use App\Jobs\CategoryFindAndReplaceReset;
 use App\Models\Playlist;
+use App\Panel\Categories\FindReplaceCategories;
+use App\Panel\Categories\ResetCategoryFindReplace;
 use App\Services\FindReplaceService;
 use App\Services\MergedGroupService;
 use Filament\Actions\Action;
@@ -33,16 +33,13 @@ class ListCategories extends ListRecords
                 Action::make('find-replace')
                     ->label(__('Find & Replace'))
                     ->schema(fn () => FindReplaceService::getHeaderActionSchema('categories'))
-                    ->action(function (array $data): void {
-                        app('Illuminate\Contracts\Bus\Dispatcher')
-                            ->dispatch(new CategoryFindAndReplace(
-                                user_id: auth()->id(),
-                                use_regex: $data['use_regex'] ?? true,
-                                find_replace: $data['find_replace'] ?? '',
-                                replace_with: $data['replace_with'] ?? '',
-                                playlist_id: $data['playlist'] ?? null,
-                            ));
-                    })->after(function () {
+                    ->action(fn (array $data) => FindReplaceCategories::run([
+                        'all_playlists' => $data['all_playlists'] ?? false,
+                        'playlist_id' => $data['playlist'] ?? null,
+                        'use_regex' => $data['use_regex'] ?? true,
+                        'find_replace' => $data['find_replace'] ?? null,
+                        'replace_with' => $data['replace_with'] ?? '',
+                    ]))->after(function () {
                         Notification::make()
                             ->success()
                             ->title(__('Find & Replace started'))
@@ -58,13 +55,10 @@ class ListCategories extends ListRecords
                 Action::make('find-replace-reset')
                     ->label(__('Undo Find & Replace'))
                     ->schema(fn () => FindReplaceService::getHeaderResetSchema())
-                    ->action(function (array $data): void {
-                        app('Illuminate\Contracts\Bus\Dispatcher')
-                            ->dispatch(new CategoryFindAndReplaceReset(
-                                user_id: auth()->id(),
-                                playlist_id: $data['playlist'] ?? null,
-                            ));
-                    })->after(function () {
+                    ->action(fn (array $data) => ResetCategoryFindReplace::run([
+                        'all_playlists' => $data['all_playlists'] ?? false,
+                        'playlist_id' => $data['playlist'] ?? null,
+                    ]))->after(function () {
                         Notification::make()
                             ->success()
                             ->title(__('Find & Replace reset started'))

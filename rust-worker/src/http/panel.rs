@@ -30,9 +30,11 @@ use crate::support::settings::GeneralSettings;
 use crate::support::{app_time, callbacks};
 
 mod cache;
+mod categories;
 mod channels;
 mod custom_playlists;
 mod episodes;
+mod groups;
 mod merges;
 mod playlists;
 mod series;
@@ -64,6 +66,9 @@ macro_rules! actions {
 actions! {
     "cache/now" => cache::now,
     "cache/queue" => cache::queue,
+    "categories/update" => categories::update,
+    "categories/find-replace" => categories::find_replace,
+    "categories/find-replace-reset" => categories::find_replace_reset,
     "channels/update" => channels::update,
     "channels/move" => channels::move_to_group,
     "channels/recount" => channels::recount,
@@ -77,6 +82,12 @@ actions! {
     "custom-playlists/add-items" => custom_playlists::add_items,
     "episodes/update" => episodes::update,
     "episodes/probe" => episodes::probe,
+    "groups/update" => groups::update,
+    "groups/channels-enabled" => groups::channels_enabled,
+    "groups/recount" => groups::recount,
+    "groups/sort" => groups::sort,
+    "groups/find-replace" => groups::find_replace,
+    "groups/find-replace-reset" => groups::find_replace_reset,
     "merges/merge" => merges::merge,
     "merges/unmerge" => merges::unmerge,
     "playlists/reset" => playlists::reset,
@@ -99,6 +110,7 @@ actions! {
     "series/import" => series::import,
     "tmdb/apply" => tmdb::apply,
     "tmdb/fetch" => tmdb::fetch,
+    "tmdb/reclassify" => tmdb::reclassify,
     "vod/process" => vod::process,
     "vod/sync-strm" => vod::sync_strm,
     "vod/sort-release-date" => vod::sort_release_date,
