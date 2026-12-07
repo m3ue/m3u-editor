@@ -34,6 +34,7 @@ mod cache;
 mod categories;
 mod channels;
 mod custom_playlists;
+mod epgs;
 mod episodes;
 mod groups;
 mod merged;
@@ -89,6 +90,10 @@ actions! {
     "custom-playlists/recount" => custom_playlists::recount,
     "custom-playlists/sort" => custom_playlists::sort,
     "custom-playlists/duplicate" => custom_playlists::duplicate,
+    "epgs/process" => epgs::process,
+    "epgs/cache" => epgs::cache,
+    "epgs/reset" => epgs::reset,
+    "epgs/retry-sd-login" => epgs::retry_sd_login,
     "episodes/update" => episodes::update,
     "episodes/probe" => episodes::probe,
     "groups/update" => groups::update,

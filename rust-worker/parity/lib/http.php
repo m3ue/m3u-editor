@@ -30,6 +30,7 @@ use App\Services\ProviderMigrationPlanner;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 require __DIR__.'/bootstrap.php';
 
@@ -1352,7 +1353,7 @@ $panelMovie = (array) DB::table('channels')->where('playlist_id', 1)->where('is_
 unset($panelMovie['id']);
 foreach (['Panel TMDB Movie', 'Panel TMDB Missing'] as $index => $title) {
     DB::table('channels')->insert([
-        ...$panelMovie, 'uuid' => (string) Illuminate\Support\Str::uuid(), 'source_id' => 996100 + $index, 'playlist_id' => $panelChannels->id, 'title' => $title, 'title_custom' => null,
+        ...$panelMovie, 'uuid' => (string) Str::uuid(), 'source_id' => 996100 + $index, 'playlist_id' => $panelChannels->id, 'title' => $title, 'title_custom' => null,
         'group' => 'Uncategorized', 'group_internal' => 'Uncategorized', 'group_id' => null, 'year' => null, 'logo' => null, 'logo_internal' => null,
         'tmdb_id' => null, 'imdb_id' => null, 'info' => json_encode(['genre' => 'Uncategorized', 'studios' => [['name' => 'Kept']]]),
         'updated_at' => $panelMovie['created_at'],
@@ -1371,5 +1372,23 @@ DB::table('bouquets')->insert([
     'user_id' => $panelChannels->user_id, 'playlist_id' => $panelChannels->id, 'name' => 'Panel Bouquet', 'kind' => 'allow',
     'group_selections' => json_encode(['selected_groups' => ['Panel Merged']]), 'created_at' => '2024-01-01 00:00:00', 'updated_at' => '2024-01-01 00:00:00',
 ]);
+
+// Panel API EPG actions: a URL EPG part way through a failed sync, and SchedulesDirect EPGs
+// blocked at login: two of one account (the username differing in case and padding), one of
+// the same username but another owner, and one of another account
+$panelEpg = ['status' => 'failed', 'processing' => true, 'progress' => 42.5, 'sd_progress' => 10, 'cache_progress' => 100,
+    'resync_attempt' => 2, 'synced' => '2024-01-01 00:00:00', 'errors' => 'Parity failure', 'created_at' => '2024-01-01 00:00:00', 'updated_at' => '2024-01-01 00:00:00'];
+$blocked = ['source_type' => 'schedules_direct', 'sd_auth_blocked_code' => 4003, 'sd_auth_blocked_message' => 'Invalid password'];
+foreach ([
+    ['00000000-0000-4000-9300-000000000001', 'Panel EPG', $userId, []],
+    ['00000000-0000-4000-9300-000000000002', 'Panel EPG Idle', $userId, ['status' => 'pending', 'processing' => false, 'progress' => 0, 'sd_progress' => 0,
+        'cache_progress' => 0, 'resync_attempt' => 0, 'synced' => null, 'errors' => null]],
+    ['00000000-0000-4000-9300-000000000003', 'Panel SD', $userId, [...$blocked, 'sd_username' => 'Panel.User']],
+    ['00000000-0000-4000-9300-000000000004', 'Panel SD Twin', $userId, [...$blocked, 'sd_username' => ' panel.user ']],
+    ['00000000-0000-4000-9300-000000000005', 'Panel SD Foreign', $proxyUserId, [...$blocked, 'sd_username' => 'panel.user']],
+    ['00000000-0000-4000-9300-000000000006', 'Panel SD Other', $userId, [...$blocked, 'sd_username' => 'someone.else']],
+] as [$uuid, $name, $owner, $overrides]) {
+    DB::table('epgs')->insert(['uuid' => $uuid, 'name' => $name, 'user_id' => $owner, ...$panelEpg, ...$overrides]);
+}
 
 echo "http fixtures ready\n";

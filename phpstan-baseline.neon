@@ -2551,18 +2551,6 @@ parameters:
 			path: app/Filament/Resources/Epgs/EpgResource.php
 
 		-
-			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Model\:\:isSchedulesDirectDisabled\(\)\.$#'
-			identifier: method.notFound
-			count: 1
-			path: app/Filament/Resources/Epgs/EpgResource.php
-
-		-
-			message: '#^Parameter \#1 \$epg of class App\\Jobs\\ProcessEpgImport constructor expects App\\Models\\Epg, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Filament/Resources/Epgs/EpgResource.php
-
-		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$channel_count\.$#'
 			identifier: property.notFound
 			count: 1
@@ -2589,18 +2577,12 @@ parameters:
 		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$uuid\.$#'
 			identifier: property.notFound
-			count: 3
+			count: 2
 			path: app/Filament/Resources/Epgs/Pages/ViewEpg.php
 
 		-
 			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Model\:\:isSchedulesDirectDisabled\(\)\.$#'
 			identifier: method.notFound
-			count: 1
-			path: app/Filament/Resources/Epgs/Pages/ViewEpg.php
-
-		-
-			message: '#^Parameter \#1 \$epg of class App\\Jobs\\ProcessEpgImport constructor expects App\\Models\\Epg, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
 			count: 1
 			path: app/Filament/Resources/Epgs/Pages/ViewEpg.php
 

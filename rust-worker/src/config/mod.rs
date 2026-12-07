@@ -30,6 +30,14 @@ pub(crate) fn cached_content_enabled() -> bool {
         .unwrap_or(true)
 }
 
+/// `services.schedules_direct.enabled` (`SCHEDULES_DIRECT_ENABLED`): only an explicit false
+/// turns SchedulesDirect syncing off.
+pub(crate) fn schedules_direct_enabled() -> bool {
+    std::env::var("SCHEDULES_DIRECT_ENABLED")
+        .map(|value| !matches!(value.trim().to_lowercase().as_str(), "false" | "(false)"))
+        .unwrap_or(true)
+}
+
 /// A whole-number setting from the environment, or `default` when unset or invalid.
 pub(crate) fn env_number<T: std::str::FromStr>(name: &str, default: T) -> T {
     std::env::var(name)

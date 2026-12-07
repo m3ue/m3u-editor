@@ -10,11 +10,12 @@ use App\Filament\Concerns\HasCopilotSupport;
 use App\Filament\Resources\EpgResource\Pages;
 use App\Filament\Resources\Epgs\Pages\ListEpgs;
 use App\Filament\Resources\Epgs\Pages\ViewEpg;
-use App\Jobs\GenerateEpgCache;
-use App\Jobs\Middleware\SkipIfSyncReset;
-use App\Jobs\ProcessEpgImport;
 use App\Models\Epg;
 use App\Models\Playlist;
+use App\Panel\Epgs\GenerateEpgCaches;
+use App\Panel\Epgs\ProcessEpgs;
+use App\Panel\Epgs\ResetEpgs;
+use App\Panel\Epgs\RetrySchedulesDirectLogin;
 use App\Rules\CheckIfUrlOrLocalPath;
 use App\Rules\Cron;
 use App\Services\DateFormatService;
@@ -217,17 +218,8 @@ class EpgResource extends Resource implements CopilotResource
                     Action::make('process')
                         ->label(__('Process'))
                         ->icon('heroicon-o-arrow-path')
-                        ->action(function ($record) {
-                            $record->update([
-                                'status' => Status::Processing,
-                                'progress' => 0,
-                                'sd_progress' => 0,
-                                'cache_progress' => 0,
-                                'resync_attempt' => 0,
-                            ]);
-                            app('Illuminate\Contracts\Bus\Dispatcher')
-                                ->dispatch(new ProcessEpgImport($record, force: true));
-                        })->after(function () {
+                        ->action(fn (Epg $record) => ProcessEpgs::run(['ids' => [$record->getKey()]]))
+                        ->after(function () {
                             Notification::make()
                                 ->success()
                                 ->title(__('EPG is processing'))
@@ -245,14 +237,8 @@ class EpgResource extends Resource implements CopilotResource
                     Action::make('cache')
                         ->label(__('Generate Cache'))
                         ->icon('heroicon-o-arrows-pointing-in')
-                        ->action(function ($record) {
-                            $record->update([
-                                'status' => Status::Processing,
-                                'cache_progress' => 0,
-                            ]);
-                            app('Illuminate\Contracts\Bus\Dispatcher')
-                                ->dispatch(new GenerateEpgCache($record->uuid, notify: true));
-                        })->after(function () {
+                        ->action(fn (Epg $record) => GenerateEpgCaches::run(['ids' => [$record->getKey()]]))
+                        ->after(function () {
                             Notification::make()
                                 ->success()
                                 ->title(__('EPG Cache is being generated'))
@@ -284,20 +270,8 @@ class EpgResource extends Resource implements CopilotResource
                         ->label(__('Reset status'))
                         ->icon('heroicon-o-arrow-uturn-left')
                         ->color('warning')
-                        ->action(function ($record) {
-                            // Stop the sync still in flight, so a new one doesn't run beside it
-                            SkipIfSyncReset::recordReset($record);
-                            $record->update([
-                                'status' => Status::Pending,
-                                'processing' => false,
-                                'progress' => 0,
-                                'sd_progress' => 0,
-                                'cache_progress' => 0,
-                                'synced' => null,
-                                'errors' => null,
-                                'resync_attempt' => 0,
-                            ]);
-                        })->after(function () {
+                        ->action(fn (Epg $record) => ResetEpgs::run(['ids' => [$record->getKey()]]))
+                        ->after(function () {
                             Notification::make()
                                 ->success()
                                 ->title(__('EPG status reset'))
@@ -323,23 +297,8 @@ class EpgResource extends Resource implements CopilotResource
                 BulkActionGroup::make([
                     BulkAction::make('process')
                         ->label(__('Process selected'))
-                        ->action(function (Collection $records): void {
-                            foreach ($records as $record) {
-                                if ($record->isSchedulesDirectDisabled()) {
-                                    continue;
-                                }
-
-                                $record->update([
-                                    'status' => Status::Processing,
-                                    'progress' => 0,
-                                    'sd_progress' => 0,
-                                    'cache_progress' => 0,
-                                    'resync_attempt' => 0,
-                                ]);
-                                app('Illuminate\Contracts\Bus\Dispatcher')
-                                    ->dispatch(new ProcessEpgImport($record, force: true));
-                            }
-                        })->after(function () {
+                        ->action(fn (Collection $records) => ProcessEpgs::run(['ids' => $records->modelKeys()]))
+                        ->after(function () {
                             Notification::make()
                                 ->success()
                                 ->title(__('Selected EPGs are processing'))
@@ -357,16 +316,8 @@ class EpgResource extends Resource implements CopilotResource
                     BulkAction::make('cache')
                         ->label(__('Generate Cache'))
                         ->icon('heroicon-o-arrows-pointing-in')
-                        ->action(function ($records) {
-                            foreach ($records as $record) {
-                                $record->update([
-                                    'status' => Status::Processing,
-                                    'cache_progress' => 0,
-                                ]);
-                                app('Illuminate\Contracts\Bus\Dispatcher')
-                                    ->dispatch(new GenerateEpgCache($record->uuid, notify: true));
-                            }
-                        })->after(function () {
+                        ->action(fn (Collection $records) => GenerateEpgCaches::run(['ids' => $records->modelKeys()]))
+                        ->after(function () {
                             Notification::make()
                                 ->success()
                                 ->title(__('EPG Cache is being generated for selected EPGs'))
@@ -957,17 +908,7 @@ class EpgResource extends Resource implements CopilotResource
             ->modalDescription(fn (Epg $record): string => (string) $record->sd_auth_blocked_message)
             ->modalSubmitActionLabel(__('Yes, retry login'))
             ->action(function (Epg $record): void {
-                app(SchedulesDirectService::class)->clearAuthBlock($record);
-
-                $record->update([
-                    'status' => Status::Processing,
-                    'progress' => 0,
-                    'sd_progress' => 0,
-                    'cache_progress' => 0,
-                    'resync_attempt' => 0,
-                ]);
-                app('Illuminate\Contracts\Bus\Dispatcher')
-                    ->dispatch(new ProcessEpgImport($record, force: true));
+                RetrySchedulesDirectLogin::run(['id' => $record->getKey()]);
 
                 Notification::make()
                     ->success()

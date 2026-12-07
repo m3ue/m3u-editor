@@ -2,7 +2,7 @@ use laravel::model::model;
 use laravel::str::Uuid;
 use laravel::time::Timestamp;
 
-/// The editor's existing `epgs` table, limited to the columns the import reads or writes.
+/// The editor's existing `epgs` table, limited to the columns the import and the panel's actions read or write.
 #[model]
 pub struct Epg {
     pub id: i64,
@@ -15,7 +15,23 @@ pub struct Epg {
     pub is_merged: Option<bool>,
     pub programme_count: i32,
     pub cache_progress: f64,
+    pub status: String,
+    pub processing: bool,
+    pub progress: f64,
+    pub sd_progress: f64,
+    pub resync_attempt: i16,
+    pub synced: Option<Timestamp>,
+    pub errors: Option<String>,
+    pub source_type: Option<String>,
+    pub sd_username: Option<String>,
     pub updated_at: Option<Timestamp>,
+}
+
+impl Epg {
+    /// `isSchedulesDirectDisabled()`: a SchedulesDirect EPG while `SCHEDULES_DIRECT_ENABLED` is off.
+    pub fn is_schedules_direct_disabled(&self) -> bool {
+        self.source_type.as_deref() == Some("schedules_direct") && !crate::config::schedules_direct_enabled()
+    }
 }
 
 owner_policy!(EpgPolicy for Epg);

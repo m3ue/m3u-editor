@@ -6,9 +6,9 @@ use App\Enums\Status;
 use App\Facades\PlaylistFacade;
 use App\Filament\Resources\Epgs\EpgResource;
 use App\Filament\Resources\Epgs\Widgets\ImportProgress;
-use App\Jobs\GenerateEpgCache;
-use App\Jobs\ProcessEpgImport;
 use App\Livewire\EpgViewer;
+use App\Panel\Epgs\GenerateEpgCaches;
+use App\Panel\Epgs\ProcessEpgs;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
 use Filament\Infolists\Components\IconEntry;
@@ -43,17 +43,8 @@ class ViewEpg extends ViewRecord
                 ->icon('heroicon-o-arrow-path')
                 ->color('gray')
                 ->hidden(fn (): bool => $this->getRecord()->isSchedulesDirectDisabled())
-                ->action(function () {
-                    $record = $this->getRecord();
-                    $record->update([
-                        'status' => Status::Processing,
-                        'progress' => 0,
-                        'sd_progress' => 0,
-                        'cache_progress' => 0,
-                    ]);
-                    app('Illuminate\Contracts\Bus\Dispatcher')
-                        ->dispatch(new ProcessEpgImport($record, force: true));
-                })->after(function () {
+                ->action(fn () => ProcessEpgs::run(['ids' => [$this->getRecord()->getKey()]]))
+                ->after(function () {
                     Notification::make()
                         ->success()
                         ->title(__('EPG is processing'))
@@ -71,15 +62,8 @@ class ViewEpg extends ViewRecord
                     ->label(__('Generate Cache'))
                     ->icon('heroicon-o-arrows-pointing-in')
                     ->color('gray')
-                    ->action(function () {
-                        $record = $this->getRecord();
-                        $record->update([
-                            'status' => Status::Processing,
-                            'cache_progress' => 0,
-                        ]);
-                        app('Illuminate\Contracts\Bus\Dispatcher')
-                            ->dispatch(new GenerateEpgCache($record->uuid, notify: true));
-                    })->after(function () {
+                    ->action(fn () => GenerateEpgCaches::run(['ids' => [$this->getRecord()->getKey()]]))
+                    ->after(function () {
                         Notification::make()
                             ->success()
                             ->title(__('EPG Cache is being generated'))

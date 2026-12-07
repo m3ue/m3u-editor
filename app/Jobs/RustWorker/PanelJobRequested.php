@@ -3,11 +3,14 @@
 namespace App\Jobs\RustWorker;
 
 use App\Jobs\FetchTmdbIds;
+use App\Jobs\GenerateEpgCache;
+use App\Jobs\ProcessEpgImport;
 use App\Jobs\ProcessM3uImport;
 use App\Jobs\ProcessM3uImportSeries;
 use App\Jobs\ProcessVodChannels;
 use App\Jobs\SyncMediaServer;
 use App\Jobs\SyncPlexDvrJob;
+use App\Models\Epg;
 use App\Models\Playlist;
 use App\Models\User;
 use App\Panel\PanelAction;
@@ -18,12 +21,12 @@ use Illuminate\Support\Facades\Bus;
 /**
  * Pushed onto the `default` queue by the Rust app's panel API when an action it served
  * hands work to the editor's jobs: a playlist import in the sync run the action started,
- * a media server library sync, a playlist's series or VOD metadata fetch, a TMDB fetch, or a Plex DVR sync.
+ * a media server library sync, a playlist's series or VOD metadata fetch, a TMDB fetch, an EPG import or cache build, or a Plex DVR sync.
  */
 class PanelJobRequested
 {
     /**
-     * @param  array{job: string, data: array<string, mixed>}  $data  `job` is process_m3u_import, sync_media_server, process_series, process_vod, fetch_tmdb_ids, plex_dvr_sync or panel_action
+     * @param  array{job: string, data: array<string, mixed>}  $data  `job` is process_m3u_import, sync_media_server, process_series, process_vod, fetch_tmdb_ids, process_epg_import, generate_epg_cache, plex_dvr_sync or panel_action
      */
     public function handle(Job $job, array $data): void
     {
@@ -53,6 +56,10 @@ class PanelJobRequested
                 vodGroupIds: $input['vod_group_ids'] ?? null,
                 seriesCategoryIds: $input['series_category_ids'] ?? null,
             )),
+            'process_epg_import' => ($epg = Epg::find($input['epg_id'] ?? null))
+                ? Bus::dispatch(new ProcessEpgImport($epg, force: true))
+                : null,
+            'generate_epg_cache' => Bus::dispatch(new GenerateEpgCache((string) $input['uuid'], notify: true)),
             'plex_dvr_sync' => SyncPlexDvrJob::dispatchIfConfigured(trigger: $input['trigger']),
             'panel_action' => $this->queuePanelAction($input),
             default => null,
