@@ -7,6 +7,8 @@ use App\Filament\Resources\Playlists\PlaylistResource;
 use App\Jobs\SyncMediaServer;
 use App\Models\MediaServerIntegration;
 use App\Models\PlaylistRequestSetting;
+use App\Panel\MediaServers\FlushMediaServerLibraries;
+use App\Panel\MediaServers\ResetMediaServers;
 use App\Services\MediaServerService;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
@@ -153,7 +155,7 @@ class EditMediaServerIntegration extends EditRecord
                     ->modalDescription(__('This will permanently delete ALL movies, series, episodes, seasons, and categories from this integration\'s playlist, then start a fresh sync. This cannot be undone.'))
                     ->modalSubmitActionLabel(__('Yes, flush and re-sync'))
                     ->action(function () {
-                        MediaServerIntegrationResource::flushLibraryContent($this->record);
+                        FlushMediaServerLibraries::run(['ids' => [$this->record->getKey()]]);
 
                         Notification::make()
                             ->success()
@@ -172,14 +174,7 @@ class EditMediaServerIntegration extends EditRecord
                     ->modalDescription(__('Reset media server status so it can be synced again. Only perform this action if you are having problems with the media server syncing.'))
                     ->modalSubmitActionLabel(__('Yes, reset now'))
                     ->action(function () {
-                        $this->record->update([
-                            'status' => 'idle',
-                            'progress' => 0,
-                            'movie_progress' => 0,
-                            'series_progress' => 0,
-                            'total_movies' => 0,
-                            'total_series' => 0,
-                        ]);
+                        ResetMediaServers::run(['ids' => [$this->record->getKey()]]);
 
                         Notification::make()
                             ->success()

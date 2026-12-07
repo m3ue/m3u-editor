@@ -2631,7 +2631,7 @@ parameters:
 		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$id\.$#'
 			identifier: property.notFound
-			count: 10
+			count: 4
 			path: app/Filament/Resources/MediaServerIntegrations/MediaServerIntegrationResource.php
 
 		-
@@ -2744,12 +2744,6 @@ parameters:
 
 		-
 			message: '#^Parameter \#1 \$integration of static method App\\Services\\MediaServerService\:\:make\(\) expects App\\Models\\MediaServerIntegration, Illuminate\\Database\\Eloquent\\Model\|int\|string\|null given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Filament/Resources/MediaServerIntegrations/Pages/EditMediaServerIntegration.php
-
-		-
-			message: '#^Parameter \#1 \$record of static method App\\Filament\\Resources\\MediaServerIntegrations\\MediaServerIntegrationResource\:\:flushLibraryContent\(\) expects App\\Models\\MediaServerIntegration, Illuminate\\Database\\Eloquent\\Model\|int\|string\|null given\.$#'
 			identifier: argument.type
 			count: 1
 			path: app/Filament/Resources/MediaServerIntegrations/Pages/EditMediaServerIntegration.php

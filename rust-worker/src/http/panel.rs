@@ -38,6 +38,7 @@ mod epg_maps;
 mod epgs;
 mod episodes;
 mod groups;
+mod media_servers;
 mod merged;
 mod merges;
 mod playlists;
@@ -101,6 +102,9 @@ actions! {
     "epg-maps/candidates/skip" => epg_maps::skip,
     "epg-maps/candidates/build" => epg_maps::build,
     "epg-maps/candidates/reset" => epg_maps::reset,
+    "media-servers/sync" => media_servers::sync,
+    "media-servers/reset" => media_servers::reset,
+    "media-servers/flush" => media_servers::flush,
     "episodes/update" => episodes::update,
     "episodes/probe" => episodes::probe,
     "groups/update" => groups::update,

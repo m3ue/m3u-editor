@@ -1453,4 +1453,33 @@ foreach ([
     ]);
 }
 
+// Panel API media server actions: a busy integration with a library playlist (a copy with
+// custom rows beside the synced ones), an idle one without a playlist, and another user's.
+$panelMediaPlaylist = $copy('00000000-0000-4000-9700-000000000001', [], 60);
+$panelMediaGroup = (array) DB::table('groups')->where('playlist_id', $panelMediaPlaylist->id)->orderBy('id')->first();
+unset($panelMediaGroup['id']);
+$panelMediaCustomGroup = DB::table('groups')->insertGetId([...$panelMediaGroup, 'name' => 'Panel Media Custom', 'name_internal' => 'Panel Media Custom', 'custom' => true]);
+$panelMediaChannel = (array) DB::table('channels')->where('playlist_id', $panelMediaPlaylist->id)->orderBy('id')->first();
+unset($panelMediaChannel['id']);
+DB::table('channels')->insert([...$panelMediaChannel, 'uuid' => (string) Str::uuid(), 'source_id' => 997001, 'title' => 'Panel Media Custom',
+    'is_custom' => true, 'group_id' => $panelMediaCustomGroup]);
+$panelMediaCategory = DB::table('categories')->insertGetId(['name' => 'Panel Media Category', 'name_internal' => 'Panel Media Category', 'user_id' => $userId,
+    'playlist_id' => $panelMediaPlaylist->id, 'created_at' => $now, 'updated_at' => $now]);
+$panelMediaSeries = DB::table('series')->insertGetId(['name' => 'Panel Media Series', 'import_batch_no' => 'parity', 'user_id' => $userId,
+    'playlist_id' => $panelMediaPlaylist->id, 'category_id' => $panelMediaCategory, 'enabled' => true, 'created_at' => $now, 'updated_at' => $now]);
+$panelMediaSeason = DB::table('seasons')->insertGetId(['name' => 'Season 1', 'import_batch_no' => 'parity', 'user_id' => $userId,
+    'playlist_id' => $panelMediaPlaylist->id, 'series_id' => $panelMediaSeries, 'season_number' => 1, 'created_at' => $now, 'updated_at' => $now]);
+DB::table('episodes')->insert(['title' => 'Panel Media Episode', 'import_batch_no' => 'parity', 'user_id' => $userId, 'playlist_id' => $panelMediaPlaylist->id,
+    'series_id' => $panelMediaSeries, 'season_id' => $panelMediaSeason, 'episode_num' => 1, 'season' => 1, 'container_extension' => 'mkv',
+    'url' => 'http://127.0.0.1:18780/series/panel/1.mkv', 'enabled' => true, 'created_at' => $now, 'updated_at' => $now]);
+foreach ([
+    ['Panel Media Busy', $userId, $panelMediaPlaylist->id, ['status' => 'processing', 'progress' => 40, 'movie_progress' => 30, 'series_progress' => 20,
+        'total_movies' => 12, 'total_series' => 3, 'sync_stats' => json_encode(['movies' => 12])]],
+    ['Panel Media Idle', $userId, null, []],
+    ['Panel Media Foreign', $proxyUserId, null, ['status' => 'processing', 'progress' => 40]],
+] as [$name, $owner, $playlist, $values]) {
+    DB::table('media_server_integrations')->insert(['name' => $name, 'type' => 'emby', 'user_id' => $owner, 'enabled' => true, 'playlist_id' => $playlist,
+        ...$values, 'created_at' => '2024-01-01 00:00:00', 'updated_at' => '2024-01-01 00:00:00']);
+}
+
 echo "http fixtures ready\n";

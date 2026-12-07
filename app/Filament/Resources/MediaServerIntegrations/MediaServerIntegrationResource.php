@@ -13,17 +13,16 @@ use App\Filament\Resources\MediaServerIntegrations\Pages\EditMediaServerIntegrat
 use App\Filament\Resources\MediaServerIntegrations\Pages\ListMediaServerIntegrations;
 use App\Filament\Resources\MediaServerIntegrations\Pages\ViewAioStreamsCatalog;
 use App\Filament\Resources\Playlists\PlaylistResource;
-use App\Jobs\SyncMediaServer;
-use App\Models\Category;
 use App\Models\Channel;
 use App\Models\CustomPlaylist;
-use App\Models\Episode;
-use App\Models\Group;
 use App\Models\MediaServerIntegration;
 use App\Models\MergedPlaylist;
 use App\Models\Playlist;
 use App\Models\Season;
 use App\Models\Series;
+use App\Panel\MediaServers\FlushMediaServerLibraries;
+use App\Panel\MediaServers\ResetMediaServers;
+use App\Panel\MediaServers\SyncMediaServers;
 use App\Services\AIOStreamsService;
 use App\Services\EmbyJellyfinService;
 use App\Services\MediaServerService;
@@ -69,6 +68,7 @@ use Filament\Tables\Enums\RecordActionsPosition;
 use Filament\Tables\Table;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -1525,15 +1525,7 @@ class MediaServerIntegrationResource extends Resource implements CopilotResource
                             : __('This will sync all content from the media server. For large libraries, this may take several minutes.')
                         )
                         ->action(function (MediaServerIntegration $record) {
-                            $record->update([
-                                'status' => 'processing',
-                                'progress' => 0,
-                                'movie_progress' => 0,
-                                'series_progress' => 0,
-                            ]);
-
-                            app('Illuminate\Contracts\Bus\Dispatcher')
-                                ->dispatch(new SyncMediaServer($record->id));
+                            SyncMediaServers::run(['ids' => [$record->getKey()]]);
 
                             Notification::make()
                                 ->success()
@@ -1669,7 +1661,7 @@ class MediaServerIntegrationResource extends Resource implements CopilotResource
                         ->modalDescription(__('This will permanently delete ALL movies, series, episodes, seasons, and categories from this integration\'s playlist, then start a fresh sync. This cannot be undone.'))
                         ->modalSubmitActionLabel(__('Yes, flush and re-sync'))
                         ->action(function (MediaServerIntegration $record) {
-                            static::flushLibraryContent($record);
+                            FlushMediaServerLibraries::run(['ids' => [$record->getKey()]]);
 
                             Notification::make()
                                 ->success()
@@ -1683,16 +1675,7 @@ class MediaServerIntegrationResource extends Resource implements CopilotResource
                         ->label(__('Reset status'))
                         ->icon('heroicon-o-arrow-uturn-left')
                         ->color('warning')
-                        ->action(function (MediaServerIntegration $record) {
-                            $record->update([
-                                'status' => 'idle',
-                                'progress' => 0,
-                                'movie_progress' => 0,
-                                'series_progress' => 0,
-                                'total_movies' => 0,
-                                'total_series' => 0,
-                            ]);
-                        })
+                        ->action(fn (MediaServerIntegration $record) => ResetMediaServers::run(['ids' => [$record->getKey()]]))
                         ->after(function () {
                             Notification::make()
                                 ->success()
@@ -1721,11 +1704,8 @@ class MediaServerIntegrationResource extends Resource implements CopilotResource
                         ->label(__('Sync Selected'))
                         ->icon('heroicon-o-arrow-path')
                         ->requiresConfirmation()
-                        ->action(function ($records) {
-                            foreach ($records as $record) {
-                                app('Illuminate\Contracts\Bus\Dispatcher')
-                                    ->dispatch(new SyncMediaServer($record->id));
-                            }
+                        ->action(function (Collection $records) {
+                            SyncMediaServers::run(['ids' => $records->modelKeys()]);
 
                             Notification::make()
                                 ->success()
@@ -1738,18 +1718,7 @@ class MediaServerIntegrationResource extends Resource implements CopilotResource
                         ->label(__('Reset status'))
                         ->icon('heroicon-o-arrow-uturn-left')
                         ->color('warning')
-                        ->action(function ($records) {
-                            foreach ($records as $record) {
-                                $record->update([
-                                    'status' => 'idle',
-                                    'progress' => 0,
-                                    'movie_progress' => 0,
-                                    'series_progress' => 0,
-                                    'total_movies' => 0,
-                                    'total_series' => 0,
-                                ]);
-                            }
-                        })
+                        ->action(fn (Collection $records) => ResetMediaServers::run(['ids' => $records->modelKeys()]))
                         ->after(function () {
                             Notification::make()
                                 ->success()
@@ -1795,32 +1764,6 @@ class MediaServerIntegrationResource extends Resource implements CopilotResource
         return parent::getEloquentQuery()
             ->where('user_id', Auth::id())
             ->when(! config('services.aiostreams.enabled', true), fn (Builder $query) => $query->where('type', '!=', 'aiostreams'));
-    }
-
-    public static function flushLibraryContent(MediaServerIntegration $record): void
-    {
-        $playlist = $record->playlist;
-
-        if ($playlist) {
-            Episode::where('playlist_id', $playlist->id)->delete();
-            Season::where('playlist_id', $playlist->id)->delete();
-            Series::where('playlist_id', $playlist->id)->delete();
-            Category::where('playlist_id', $playlist->id)->delete();
-            Channel::where('playlist_id', $playlist->id)->where('is_custom', false)->delete();
-            Group::where('playlist_id', $playlist->id)->where('custom', false)->delete();
-        }
-
-        $record->update([
-            'status' => 'idle',
-            'progress' => 0,
-            'movie_progress' => 0,
-            'series_progress' => 0,
-            'total_movies' => 0,
-            'total_series' => 0,
-            'sync_stats' => null,
-        ]);
-
-        SyncMediaServer::dispatch($record->id);
     }
 
     /**

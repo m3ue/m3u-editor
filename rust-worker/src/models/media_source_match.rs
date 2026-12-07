@@ -1,3 +1,4 @@
+use laravel::db::Json;
 use laravel::model::model;
 use laravel::time::Timestamp;
 
@@ -26,4 +27,11 @@ pub struct MediaServerIntegration {
     pub kind: String,
     pub enabled: bool,
     pub playlist_id: Option<i64>,
+    pub status: String,
+    pub progress: i32,
+    pub movie_progress: i32,
+    pub series_progress: i32,
+    pub total_movies: i32,
+    pub total_series: i32,
+    pub sync_stats: Option<Json<serde_json::Value>>,
 }
