@@ -9,6 +9,7 @@ use laravel::time::civil::DateTime;
 #[model]
 pub struct Network {
     pub id: i64,
+    pub user_id: i64,
     pub name: String,
     pub schedule_type: String,
     pub loop_content: bool,

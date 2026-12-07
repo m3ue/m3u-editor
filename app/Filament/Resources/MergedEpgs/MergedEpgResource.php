@@ -10,9 +10,9 @@ use App\Filament\Concerns\HasCopilotSupport;
 use App\Filament\Resources\MergedEpgs\Pages\EditMergedEpg;
 use App\Filament\Resources\MergedEpgs\Pages\ListMergedEpgs;
 use App\Filament\Resources\MergedEpgs\Pages\ViewMergedEpg;
-use App\Jobs\Middleware\SkipIfSyncReset;
-use App\Jobs\ProcessEpgImport;
 use App\Models\Epg;
+use App\Panel\Epgs\ProcessEpgs;
+use App\Panel\Epgs\ResetEpgs;
 use App\Rules\Cron;
 use App\Tables\Columns\ProgressColumn;
 use App\Traits\HasUserFiltering;
@@ -161,15 +161,7 @@ class MergedEpgResource extends Resource implements CopilotResource
                     Action::make('process')
                         ->label(__('Process'))
                         ->icon('heroicon-o-arrow-path')
-                        ->action(function ($record) {
-                            $record->update([
-                                'status' => Status::Processing,
-                                'progress' => 0,
-                                'sd_progress' => 0,
-                            ]);
-                            app('Illuminate\Contracts\Bus\Dispatcher')
-                                ->dispatch(new ProcessEpgImport($record, force: true));
-                        })->after(function () {
+                        ->action(fn (Epg $record) => ProcessEpgs::run(['ids' => [$record->getKey()]]))->after(function () {
                             Notification::make()
                                 ->success()
                                 ->title(__('Merged EPG is processing'))
@@ -201,19 +193,7 @@ class MergedEpgResource extends Resource implements CopilotResource
                         ->label(__('Reset status'))
                         ->icon('heroicon-o-arrow-uturn-left')
                         ->color('warning')
-                        ->action(function ($record) {
-                            // Stop the sync still in flight, so a new one doesn't run beside it
-                            SkipIfSyncReset::recordReset($record);
-                            $record->update([
-                                'status' => Status::Pending,
-                                'processing' => false,
-                                'progress' => 0,
-                                'sd_progress' => 0,
-                                'cache_progress' => 0,
-                                'synced' => null,
-                                'errors' => null,
-                            ]);
-                        })->after(function () {
+                        ->action(fn (Epg $record) => ResetEpgs::run(['ids' => [$record->getKey()]]))->after(function () {
                             Notification::make()
                                 ->success()
                                 ->title(__('EPG status reset'))
@@ -237,17 +217,7 @@ class MergedEpgResource extends Resource implements CopilotResource
                 BulkActionGroup::make([
                     BulkAction::make('process')
                         ->label(__('Process selected'))
-                        ->action(function (Collection $records): void {
-                            foreach ($records as $record) {
-                                $record->update([
-                                    'status' => Status::Processing,
-                                    'progress' => 0,
-                                    'sd_progress' => 0,
-                                ]);
-                                app('Illuminate\Contracts\Bus\Dispatcher')
-                                    ->dispatch(new ProcessEpgImport($record, force: true));
-                            }
-                        })->after(function () {
+                        ->action(fn (Collection $records) => ProcessEpgs::run(['ids' => $records->modelKeys()]))->after(function () {
                             Notification::make()
                                 ->success()
                                 ->title(__('Selected merged EPGs are processing'))

@@ -11,9 +11,9 @@ use App\Filament\Resources\Networks\Pages\EditNetwork;
 use App\Filament\Resources\Networks\Pages\ListNetworks;
 use App\Filament\Resources\Networks\Pages\ManualScheduleBuilder;
 use App\Filament\Resources\Playlists\PlaylistResource;
-use App\Jobs\RegenerateNetworkSchedule;
 use App\Models\Network;
 use App\Models\Playlist;
+use App\Panel\Networks\GenerateNetworkSchedules;
 use App\Services\LogoCacheService;
 use App\Services\NetworkBroadcastService;
 use App\Support\Iso639Languages;
@@ -54,6 +54,7 @@ use Filament\Tables\Enums\RecordActionsPosition;
 use Filament\Tables\Table;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
@@ -1067,16 +1068,8 @@ class NetworkResource extends Resource implements CopilotResource
                         ->tooltip(fn (Network $record): ?string => $record->network_playlist_id === null ? 'Assign to a playlist first' : null)
                         ->schema(fn (Network $record): array => static::generateScheduleModalSchema($record->schedule_window_days ?? 7, $record->schedule_type))
                         ->action(function (Network $record, array $data) {
-                            $forceReset = ($data['mode'] ?? 'continue') === 'reset';
-
                             // A fresh schedule restarts a running broadcast once it's generated
-                            RegenerateNetworkSchedule::dispatch(
-                                $record->id,
-                                forceReset: $forceReset,
-                                requested: true,
-                                notify: true,
-                                restartBroadcast: $forceReset && $record->isBroadcasting(),
-                            );
+                            GenerateNetworkSchedules::run(['ids' => [$record->getKey()], 'reset' => ($data['mode'] ?? 'continue') === 'reset']);
 
                             Notification::make()
                                 ->info()
@@ -1180,10 +1173,8 @@ class NetworkResource extends Resource implements CopilotResource
                         ->label(__('Generate Schedules'))
                         ->icon('heroicon-o-calendar')
                         ->requiresConfirmation()
-                        ->action(function ($records) {
-                            foreach ($records as $record) {
-                                RegenerateNetworkSchedule::dispatch($record->id, requested: true, notify: true);
-                            }
+                        ->action(function (EloquentCollection $records) {
+                            GenerateNetworkSchedules::run(['ids' => $records->modelKeys()]);
 
                             Notification::make()
                                 ->info()

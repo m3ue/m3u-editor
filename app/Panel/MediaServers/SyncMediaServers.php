@@ -6,6 +6,7 @@ use App\Jobs\SyncMediaServer;
 use App\Models\MediaServerIntegration;
 use App\Models\User;
 use App\Panel\PanelAction;
+use Illuminate\Support\Facades\Bus;
 
 /**
  * Start a sync of media servers: each is marked processing with its progress back at 0,
@@ -29,7 +30,8 @@ class SyncMediaServers extends PanelAction
                 'movie_progress' => 0,
                 'series_progress' => 0,
             ]);
-            SyncMediaServer::dispatch($id);
+            // Queued as the Sync Now action always has, beside a sync already queued
+            Bus::dispatch(new SyncMediaServer($id));
         }
 
         return ['syncing' => $ids];

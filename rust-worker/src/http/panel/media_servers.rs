@@ -19,22 +19,14 @@ struct Selection {
 
 /// The media servers `ids` names, in its order, once the user owns each (or is an admin).
 async fn integrations(call: &Call<'_>, ids: &[i64]) -> laravel::Result<Vec<MediaServerIntegration>> {
-    call.owned(
+    call.owned_records(
         MediaServerIntegration::query(),
         MediaServerIntegration::id,
         MediaServerIntegration::user_id,
         ids,
         "MediaServerIntegration not found.",
     )
-    .await?;
-    let mut found = MediaServerIntegration::query().find_many(ids.iter().copied()).await?;
-    let mut ordered = Vec::with_capacity(ids.len());
-    for id in ids {
-        if let Some(at) = found.iter().position(|integration| integration.id == *id) {
-            ordered.push(found.swap_remove(at));
-        }
-    }
-    Ok(ordered)
+    .await
 }
 
 /// `ResetMediaServers::IDLE`: status idle, the progress and totals back to 0.
@@ -115,7 +107,12 @@ pub(super) async fn flush(call: &Call<'_>) -> laravel::Result<Response> {
             )
             .save(call, by_id(integration.id))
             .await?;
-        request_job("sync_media_server", json!({ "integration_id": integration.id })).await?;
+        // `SyncMediaServer::dispatch()`, so not queued beside a sync already queued
+        request_job(
+            "sync_media_server",
+            json!({ "integration_id": integration.id, "unique": true }),
+        )
+        .await?;
     }
     Ok(php_json(200, &json!({ "flushed": ids })))
 }

@@ -6,8 +6,8 @@ use App\Enums\Status;
 use App\Facades\PlaylistFacade;
 use App\Filament\Resources\Epgs\Widgets\ImportProgress;
 use App\Filament\Resources\MergedEpgs\MergedEpgResource;
-use App\Jobs\ProcessEpgImport;
 use App\Livewire\EpgViewer;
+use App\Panel\Epgs\ProcessEpgs;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
 use Filament\Infolists\Components\TextEntry;
@@ -36,17 +36,7 @@ class ViewMergedEpg extends ViewRecord
                 ->label(__('Process'))
                 ->icon('heroicon-o-arrow-path')
                 ->color('gray')
-                ->action(function () {
-                    $record = $this->getRecord();
-                    $record->update([
-                        'status' => Status::Processing,
-                        'progress' => 0,
-                        'sd_progress' => 0,
-                        'cache_progress' => 0,
-                    ]);
-                    app('Illuminate\Contracts\Bus\Dispatcher')
-                        ->dispatch(new ProcessEpgImport($record, force: true));
-                })->after(function () {
+                ->action(fn () => ProcessEpgs::run(['ids' => [$this->getRecord()->getKey()]]))->after(function () {
                     Notification::make()
                         ->success()
                         ->title(__('Merged EPG is processing'))

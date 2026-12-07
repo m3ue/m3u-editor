@@ -32,6 +32,7 @@ use crate::support::{app_time, callbacks};
 mod bouquets;
 mod cache;
 mod categories;
+mod channel_scrubbers;
 mod channels;
 mod custom_playlists;
 mod epg_maps;
@@ -41,6 +42,7 @@ mod groups;
 mod media_servers;
 mod merged;
 mod merges;
+mod networks;
 mod playlists;
 mod series;
 mod tmdb;
@@ -105,6 +107,9 @@ actions! {
     "media-servers/sync" => media_servers::sync,
     "media-servers/reset" => media_servers::reset,
     "media-servers/flush" => media_servers::flush,
+    "networks/schedule" => networks::schedule,
+    "channel-scrubbers/run" => channel_scrubbers::run,
+    "channel-scrubbers/cancel" => channel_scrubbers::cancel,
     "episodes/update" => episodes::update,
     "episodes/probe" => episodes::probe,
     "groups/update" => groups::update,
@@ -357,6 +362,31 @@ impl<'a> Call<'a> {
             }
         }
         Ok(())
+    }
+
+    /// `owned()`, then the records `ids` names, in its order (`findOrFail()` on each).
+    async fn owned_records<M, O>(
+        &self,
+        query: Builder<M>,
+        key: Column<M, i64>,
+        owner: Column<M, O>,
+        ids: &[i64],
+        missing: &str,
+    ) -> laravel::Result<Vec<M>>
+    where
+        M: Model<Key = i64> + Keyed + Sync,
+        i64: ComparableTo<O>,
+    {
+        self.owned(query.clone(), key, owner, ids, missing).await?;
+        let mut found = query.find_many(ids.iter().copied()).await?;
+        let mut records = Vec::with_capacity(ids.len());
+        for id in ids {
+            let Some(at) = found.iter().position(|record| record.key() == *id) else {
+                return Err(laravel::abort_with(404, missing));
+            };
+            records.push(found.swap_remove(at));
+        }
+        Ok(records)
     }
 
     /// A bulk action's scope, checked (`PanelAction::scope()`): the selected records (`ids`), one

@@ -2953,12 +2953,6 @@ parameters:
 			path: app/Filament/Resources/MediaServerIntegrations/RelationManagers/SeriesRelationManager.php
 
 		-
-			message: '#^Parameter \#1 \$epg of class App\\Jobs\\ProcessEpgImport constructor expects App\\Models\\Epg, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Filament/Resources/MergedEpgs/MergedEpgResource.php
-
-		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$status\.$#'
 			identifier: property.notFound
 			count: 1
@@ -2968,12 +2962,6 @@ parameters:
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$uuid\.$#'
 			identifier: property.notFound
 			count: 2
-			path: app/Filament/Resources/MergedEpgs/Pages/ViewMergedEpg.php
-
-		-
-			message: '#^Parameter \#1 \$epg of class App\\Jobs\\ProcessEpgImport constructor expects App\\Models\\Epg, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 1
 			path: app/Filament/Resources/MergedEpgs/Pages/ViewMergedEpg.php
 
 		-
@@ -6645,12 +6633,6 @@ parameters:
 		-
 			message: '#^Parameter \#1 \$playlist of static method App\\Listeners\\SyncListener\:\:getMergeJob\(\) expects App\\Models\\Playlist, Illuminate\\Database\\Eloquent\\Model given\.$#'
 			identifier: argument.type
-			count: 1
-			path: app/Jobs/ProcessChannelScrubberComplete.php
-
-		-
-			message: '#^Strict comparison using \=\=\= between ''cancelled''\|''completed''\|''failed''\|''pending''\|''processing'' and App\\Enums\\Status\:\:Cancelled will always evaluate to false\.$#'
-			identifier: identical.alwaysFalse
 			count: 1
 			path: app/Jobs/ProcessChannelScrubberComplete.php
 

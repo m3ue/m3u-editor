@@ -6,6 +6,7 @@ use App\Jobs\BuildEpgMapCandidatesJob;
 use App\Jobs\FetchTmdbIds;
 use App\Jobs\GenerateEpgCache;
 use App\Jobs\MapPlaylistChannelsToEpg;
+use App\Jobs\ProcessChannelScrubber;
 use App\Jobs\ProcessEpgImport;
 use App\Jobs\ProcessM3uImport;
 use App\Jobs\ProcessM3uImportSeries;
@@ -15,6 +16,7 @@ use App\Jobs\SyncPlexDvrJob;
 use App\Models\Epg;
 use App\Models\Playlist;
 use App\Models\User;
+use App\Panel\Networks\GenerateNetworkSchedules;
 use App\Panel\PanelAction;
 use App\Panel\QueuedPanelAction;
 use Illuminate\Contracts\Queue\Job;
@@ -29,7 +31,7 @@ use Illuminate\Support\Facades\Bus;
 class PanelJobRequested
 {
     /**
-     * @param  array{job: string, data: array<string, mixed>}  $data  `job` is process_m3u_import, sync_media_server, process_series, process_vod, fetch_tmdb_ids, process_epg_import, generate_epg_cache, map_epg, build_epg_map_candidates, plex_dvr_sync or panel_action
+     * @param  array{job: string, data: array<string, mixed>}  $data  `job` is process_m3u_import, sync_media_server (`unique` for SyncMediaServer::dispatch()), process_series, process_vod, fetch_tmdb_ids, process_epg_import, generate_epg_cache, map_epg, build_epg_map_candidates, regenerate_network_schedule, process_channel_scrubber, plex_dvr_sync or panel_action
      */
     public function handle(Job $job, array $data): void
     {
@@ -40,7 +42,9 @@ class PanelJobRequested
             'process_m3u_import' => ($found = $playlist())
                 ? Bus::dispatch(new ProcessM3uImport($found, force: true, syncRunId: (int) $input['sync_run_id']))
                 : null,
-            'sync_media_server' => Bus::dispatch(new SyncMediaServer((int) $input['integration_id'])),
+            'sync_media_server' => ($input['unique'] ?? false)
+                ? SyncMediaServer::dispatch((int) $input['integration_id'])
+                : Bus::dispatch(new SyncMediaServer((int) $input['integration_id'])),
             'process_series' => ($found = $playlist())
                 ? Bus::dispatch(new ProcessM3uImportSeries($found, force: true, overwriteExisting: (bool) $input['overwrite_existing']))
                 : null,
@@ -69,6 +73,8 @@ class PanelJobRequested
                 epgMapId: (int) $input['epg_map_id'],
             )),
             'build_epg_map_candidates' => Bus::dispatch(new BuildEpgMapCandidatesJob((int) $input['epg_map_id'])),
+            'regenerate_network_schedule' => GenerateNetworkSchedules::queueRegeneration((int) $input['network_id'], (bool) $input['reset']),
+            'process_channel_scrubber' => Bus::dispatch(new ProcessChannelScrubber((int) $input['channel_scrubber_id'])),
             'plex_dvr_sync' => SyncPlexDvrJob::dispatchIfConfigured(trigger: $input['trigger']),
             'panel_action' => $this->queuePanelAction($input),
             default => null,

@@ -1482,4 +1482,18 @@ foreach ([
         ...$values, 'created_at' => '2024-01-01 00:00:00', 'updated_at' => '2024-01-01 00:00:00']);
 }
 
+// Panel API network and channel scrubber actions: another user's network, and scrubbers
+// that are done, busy and another user's.
+DB::table('networks')->insert(['name' => 'Panel Network Foreign', 'enabled' => true, 'user_id' => $proxyUserId,
+    'uuid' => '00000000-0000-4000-9100-000000000901', 'created_at' => $now, 'updated_at' => $now]);
+foreach ([
+    ['Panel Scrubber Done', $userId, 'completed', 50, true],
+    ['Panel Scrubber Busy', $userId, 'processing', 40, true],
+    ['Panel Scrubber Pending', $userId, 'pending', 0, false],
+    ['Panel Scrubber Foreign', $proxyUserId, 'completed', 50, false],
+] as [$name, $owner, $status, $progress, $processing]) {
+    DB::table('channel_scrubbers')->insert(['name' => $name, 'user_id' => $owner, 'status' => $status, 'progress' => $progress,
+        'processing' => $processing, 'created_at' => '2024-01-01 00:00:00', 'updated_at' => '2024-01-01 00:00:00']);
+}
+
 echo "http fixtures ready\n";

@@ -35,3 +35,9 @@ pub struct MediaServerIntegration {
     pub total_series: i32,
     pub sync_stats: Option<Json<serde_json::Value>>,
 }
+
+impl crate::models::Keyed for MediaServerIntegration {
+    fn key(&self) -> i64 {
+        self.id
+    }
+}

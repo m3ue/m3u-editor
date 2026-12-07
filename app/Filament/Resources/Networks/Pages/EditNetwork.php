@@ -4,8 +4,8 @@ namespace App\Filament\Resources\Networks\Pages;
 
 use App\Filament\Resources\Networks\NetworkResource;
 use App\Filament\Resources\Playlists\PlaylistResource;
-use App\Jobs\RegenerateNetworkSchedule;
 use App\Models\Network;
+use App\Panel\Networks\GenerateNetworkSchedules;
 use App\Services\NetworkBroadcastService;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
@@ -118,7 +118,7 @@ class EditNetwork extends EditRecord
                     ->tooltip(fn (): ?string => $this->record->network_playlist_id === null ? 'Assign to a playlist first' : null)
                     ->visible(fn (): bool => $this->record->schedule_type !== 'manual')
                     ->action(function () {
-                        RegenerateNetworkSchedule::dispatch($this->getRecord()->getKey(), requested: true, notify: true);
+                        GenerateNetworkSchedules::run(['ids' => [$this->getRecord()->getKey()]]);
 
                         Notification::make()
                             ->info()

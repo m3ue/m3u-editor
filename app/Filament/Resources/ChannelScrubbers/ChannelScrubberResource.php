@@ -7,9 +7,10 @@ use App\Filament\Concerns\HasCopilotSupport;
 use App\Filament\Resources\ChannelScrubbers\Pages\ListChannelScrubbers;
 use App\Filament\Resources\ChannelScrubbers\Pages\ViewChannelScrubber;
 use App\Filament\Resources\ChannelScrubbers\RelationManagers\ScrubberLogsRelationManager;
-use App\Jobs\ProcessChannelScrubber;
 use App\Models\ChannelScrubber;
 use App\Models\Playlist;
+use App\Panel\ChannelScrubbers\CancelChannelScrubbers;
+use App\Panel\ChannelScrubbers\RunChannelScrubbers;
 use App\Tables\Columns\ProgressColumn;
 use App\Traits\HasUserFiltering;
 use EslamRedaDiv\FilamentCopilot\Contracts\CopilotResource;
@@ -34,6 +35,7 @@ use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Columns\ToggleColumn;
 use Filament\Tables\Enums\RecordActionsPosition;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Auth;
 
 class ChannelScrubberResource extends Resource implements CopilotResource
@@ -158,14 +160,7 @@ class ChannelScrubberResource extends Resource implements CopilotResource
                     ->modalIcon('heroicon-s-arrow-path')
                     ->modalDescription(__('Are you sure you want to manually trigger this scrubber to run? This will not modify the "Recurring" setting.'))
                     ->modalSubmitActionLabel(__('Run Now'))
-                    ->action(function ($record) {
-                        $record->update([
-                            'status' => Status::Processing,
-                            'progress' => 0,
-                        ]);
-                        app('Illuminate\Contracts\Bus\Dispatcher')
-                            ->dispatch(new ProcessChannelScrubber($record->id));
-                    })->after(function () {
+                    ->action(fn (ChannelScrubber $record) => RunChannelScrubbers::run(['ids' => [$record->getKey()]]))->after(function () {
                         Notification::make()
                             ->success()
                             ->title(__('Channel scrubber started'))
@@ -185,13 +180,7 @@ class ChannelScrubberResource extends Resource implements CopilotResource
                     ->modalIcon('heroicon-s-x-circle')
                     ->modalDescription(__('Cancel this scrubber run? The current run will be abandoned. Any channels already disabled during this run will remain disabled.'))
                     ->modalSubmitActionLabel(__('Cancel Run'))
-                    ->action(function ($record) {
-                        $record->update([
-                            'status' => Status::Cancelled,
-                            'progress' => 0,
-                            'processing' => false,
-                        ]);
-                    })->after(function () {
+                    ->action(fn (ChannelScrubber $record) => CancelChannelScrubbers::run(['ids' => [$record->getKey()]]))->after(function () {
                         Notification::make()
                             ->warning()
                             ->title(__('Scrubber run cancelled'))
@@ -210,14 +199,7 @@ class ChannelScrubberResource extends Resource implements CopilotResource
                     ->modalIcon('heroicon-s-arrow-path')
                     ->modalDescription(__('Restart this scrubber? The existing run will be abandoned and a new one will begin.'))
                     ->modalSubmitActionLabel(__('Restart Now'))
-                    ->action(function ($record) {
-                        $record->update([
-                            'status' => Status::Processing,
-                            'progress' => 0,
-                        ]);
-                        app('Illuminate\Contracts\Bus\Dispatcher')
-                            ->dispatch(new ProcessChannelScrubber($record->id));
-                    })->after(function () {
+                    ->action(fn (ChannelScrubber $record) => RunChannelScrubbers::run(['ids' => [$record->getKey()], 'restart' => true]))->after(function () {
                         Notification::make()
                             ->success()
                             ->title(__('Channel scrubber restarted'))
@@ -237,19 +219,7 @@ class ChannelScrubberResource extends Resource implements CopilotResource
                         ->modalIcon('heroicon-s-arrow-path')
                         ->modalDescription(__('Run the selected scrubbers now? This will not modify the "Recurring" setting.'))
                         ->modalSubmitActionLabel(__('Run Now'))
-                        ->action(function ($records) {
-                            foreach ($records as $record) {
-                                if ($record->status === Status::Processing || $record->status === Status::Pending) {
-                                    continue;
-                                }
-                                $record->update([
-                                    'status' => Status::Processing,
-                                    'progress' => 0,
-                                ]);
-                                app('Illuminate\Contracts\Bus\Dispatcher')
-                                    ->dispatch(new ProcessChannelScrubber($record->id));
-                            }
-                        })->after(function () {
+                        ->action(fn (Collection $records) => RunChannelScrubbers::run(['ids' => $records->modelKeys()]))->after(function () {
                             Notification::make()
                                 ->success()
                                 ->title(__('Channel scrubbers started'))

@@ -6,10 +6,18 @@ use laravel::time::Timestamp;
 pub struct ChannelScrubber {
     pub id: i64,
     pub uuid: Option<String>,
+    pub user_id: i64,
     pub status: String,
     pub progress: f64,
+    pub processing: bool,
     pub dead_count: i64,
     pub updated_at: Option<Timestamp>,
+}
+
+impl crate::models::Keyed for ChannelScrubber {
+    fn key(&self) -> i64 {
+        self.id
+    }
 }
 
 /// The editor's `channel_scrubber_logs` table: one row per scrubber run.
