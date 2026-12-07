@@ -110,7 +110,7 @@ class ProcessM3uImportSeriesChunk implements ShouldQueue
         $seriesStreamsResponse = $this->withProviderThrottling(fn () => Http::withUserAgent($userAgent)
             ->withOptions(['verify' => $verify])
             ->timeout(60) // set timeout to 1 minute
-            ->throw()->get($seriesStreamsUrl));
+            ->throw()->get($seriesStreamsUrl), $seriesStreamsUrl);
 
         // A failed or unusable provider response must abort the whole import chain.
         // If we returned here, this category's series would silently miss the current

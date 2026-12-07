@@ -86,7 +86,7 @@ class ProcessVodChannels implements ShouldQueue
 
         try {
             // Use provider throttling to limit concurrent requests and apply delay
-            $this->withProviderThrottling(fn () => $this->channel->fetchMetadata($xtream));
+            $this->withProviderThrottling(fn () => $this->channel->fetchMetadata($xtream), $playlist->xtream_config);
             Log::info('Completed processing VOD data for channel ID '.$this->channel->id);
             Notification::make()
                 ->title('VOD Channel Processed')

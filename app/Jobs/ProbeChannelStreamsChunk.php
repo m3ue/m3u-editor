@@ -51,7 +51,8 @@ class ProbeChannelStreamsChunk implements ShouldQueue
 
         foreach ($channels as $channel) {
             $stats = $this->withProviderThrottling(
-                fn () => $channel->probeStreamStats($this->probeTimeout)
+                fn () => $channel->probeStreamStats($this->probeTimeout),
+                $channel->url_custom ?? $channel->url,
             );
 
             if (! empty($stats)) {
