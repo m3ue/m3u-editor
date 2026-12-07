@@ -5,7 +5,9 @@ use App\Filament\Resources\Vods\Pages\ViewVod;
 use App\Models\Channel;
 use App\Models\Series;
 use App\Models\User;
+use App\Panel\Tmdb\ApplyTmdbMatch;
 use App\Services\TmdbService;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Schema;
 use Livewire\Livewire;
@@ -145,4 +147,34 @@ it('applies a series match whose director and genre lists exceed 255 characters'
         ->and($series->fresh()->tmdb_id)->toBe(70977)
         ->and($series->fresh()->director)->toBe($directors)
         ->and($series->fresh()->genre)->toBe($genres);
+});
+
+it('stores a series backdrop as a list and names the TMDB title it linked', function () {
+    $series = Series::factory()->create(['user_id' => $this->user->id, 'metadata' => []]);
+
+    $tmdbService = Mockery::mock(TmdbService::class);
+    $tmdbService->shouldReceive('applyTvSeriesSelection')->with(1399)->andReturn(['tmdb_id' => 1399, 'name' => 'Game of Thrones']);
+    $tmdbService->shouldReceive('getTvSeriesDetails')->with(1399)->andReturn(['backdrop_url' => 'https://image.tmdb.org/t/p/original/got.jpg']);
+    app()->instance(TmdbService::class, $tmdbService);
+
+    expect(ApplyTmdbMatch::run(['type' => 'series', 'id' => $series->id, 'tmdb_id' => 1399], $this->user))
+        ->toBe(['applied' => true, 'name' => 'Game of Thrones', 'title' => 'Game of Thrones', 'tmdb_id' => 1399])
+        ->and($series->fresh()->backdrop_path)->toBe(['https://image.tmdb.org/t/p/original/got.jpg']);
+});
+
+it('says so when TMDB can\'t be read or the record isn\'t the user\'s', function () {
+    $vod = Channel::factory()->create(['user_id' => $this->user->id, 'is_vod' => true]);
+    $foreign = Series::factory()->create();
+
+    $tmdbService = Mockery::mock(TmdbService::class);
+    $tmdbService->shouldReceive('applyMovieSelection')->with(603)->andReturnNull();
+    app()->instance(TmdbService::class, $tmdbService);
+
+    Livewire::test(ViewVod::class, ['record' => $vod->getKey()])
+        ->call('applyTmdbSelection', 603, 'movie', $vod->id, 'vod')
+        ->assertNotified('Error');
+
+    expect(ApplyTmdbMatch::run(['type' => 'vod', 'id' => $vod->id, 'tmdb_id' => 603], $this->user))->toBe(['applied' => false])
+        ->and($vod->fresh()->tmdb_id)->toBeNull()
+        ->and(fn () => ApplyTmdbMatch::run(['type' => 'series', 'id' => $foreign->id, 'tmdb_id' => 1399], $this->user))->toThrow(AuthorizationException::class);
 });

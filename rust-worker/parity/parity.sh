@@ -825,7 +825,7 @@ suite_http() {
             # moves the cache into memory) goes to the suite's own databases too
             http_redis_reset
             m3u_proxy_reset
-            start_http_php "${PREFIX}_php" "$php_port" PARITY_LOCAL_DISK="$php_disk" PARITY_NOW="$PARITY_NOW" DVR_STORAGE_PATH="$php_disk/dvr-disk" REVERB_APP_SECRET=parity-secret \
+            start_http_php "${PREFIX}_php" "$php_port" PARITY_LOCAL_DISK="$php_disk" PARITY_NOW="$PARITY_NOW" PARITY_TMDB_URL="$PROVIDER/tmdb" DVR_STORAGE_PATH="$php_disk/dvr-disk" REVERB_APP_SECRET=parity-secret \
                 REDIS_DB="$HTTP_REDIS_DB" REDIS_CACHE_DB="$HTTP_REDIS_CACHE_DB" "${HTTP_STREMIO[@]}" ${settings[@]+"${settings[@]}"}
             wait_http "$php_port"
             PARITY_HTTP_DB="${PREFIX}_php" python3 -I "$LIB/http_fetch.py" "$php_port" "$LIB/http_requests.tsv" "$OUT/http-php/$pass"
@@ -837,7 +837,7 @@ suite_http() {
         # own, emptied first, so nothing reaches the editor's queues
         http_redis_reset
         m3u_proxy_reset
-        start_http_rust "${PREFIX}_rust" "$rust_port" STORAGE_PATH="$rust_storage" EDITOR_BASE_PATH="$EDITOR" PARITY_NOW="$PARITY_NOW" \
+        start_http_rust "${PREFIX}_rust" "$rust_port" STORAGE_PATH="$rust_storage" EDITOR_BASE_PATH="$EDITOR" PARITY_NOW="$PARITY_NOW" TMDB_BASE_URL="$PROVIDER/tmdb/3" \
             DVR_STORAGE_PATH="$rust_storage/app/private/dvr-disk" REVERB_APP_SECRET=parity-secret \
             REDIS_DB="$HTTP_REDIS_DB" REDIS_CACHE_DB="$HTTP_REDIS_CACHE_DB" "${HTTP_STREMIO[@]}" ${settings[@]+"${settings[@]}"}
         wait_http "$rust_port"

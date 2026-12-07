@@ -1405,12 +1405,6 @@ parameters:
 			path: app/Filament/Resources/Categories/RelationManagers/SeriesRelationManager.php
 
 		-
-			message: '#^Offset ''genre'' on non\-empty\-array on left side of \?\? always exists and is not nullable\.$#'
-			identifier: nullCoalesce.offset
-			count: 1
-			path: app/Filament/Resources/Categories/RelationManagers/SeriesRelationManager.php
-
-		-
 			message: '#^Anonymous function never returns string so it can be removed from the return type\.$#'
 			identifier: return.unusedType
 			count: 1
@@ -1873,12 +1867,6 @@ parameters:
 			path: app/Filament/Resources/CustomPlaylists/RelationManagers/SeriesRelationManager.php
 
 		-
-			message: '#^Offset ''genre'' on non\-empty\-array on left side of \?\? always exists and is not nullable\.$#'
-			identifier: nullCoalesce.offset
-			count: 1
-			path: app/Filament/Resources/CustomPlaylists/RelationManagers/SeriesRelationManager.php
-
-		-
 			message: '#^Using nullsafe property access "\?\-\>\(Expression\)" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
 			identifier: nullsafe.neverNull
 			count: 1
@@ -1977,12 +1965,6 @@ parameters:
 		-
 			message: '#^Method App\\Filament\\Resources\\CustomPlaylists\\RelationManagers\\VodRelationManager\:\:getCustomPlaylistPivotSortSlots\(\) should return Illuminate\\Support\\Collection\<int, float\|int\> but returns Illuminate\\Support\\Collection\<int, int\<0, max\>\>\.$#'
 			identifier: return.type
-			count: 1
-			path: app/Filament/Resources/CustomPlaylists/RelationManagers/VodRelationManager.php
-
-		-
-			message: '#^Offset ''genre'' on non\-empty\-array on left side of \?\? always exists and is not nullable\.$#'
-			identifier: nullCoalesce.offset
 			count: 1
 			path: app/Filament/Resources/CustomPlaylists/RelationManagers/VodRelationManager.php
 
@@ -2815,12 +2797,6 @@ parameters:
 			path: app/Filament/Resources/Groups/RelationManagers/VodRelationManager.php
 
 		-
-			message: '#^Offset ''genre'' on non\-empty\-array on left side of \?\? always exists and is not nullable\.$#'
-			identifier: nullCoalesce.offset
-			count: 1
-			path: app/Filament/Resources/Groups/RelationManagers/VodRelationManager.php
-
-		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$id\.$#'
 			identifier: property.notFound
 			count: 10
@@ -3139,12 +3115,6 @@ parameters:
 			path: app/Filament/Resources/MediaServerIntegrations/RelationManagers/MoviesRelationManager.php
 
 		-
-			message: '#^Offset ''genre'' on non\-empty\-array on left side of \?\? always exists and is not nullable\.$#'
-			identifier: nullCoalesce.offset
-			count: 1
-			path: app/Filament/Resources/MediaServerIntegrations/RelationManagers/MoviesRelationManager.php
-
-		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$type\.$#'
 			identifier: property.notFound
 			count: 1
@@ -3153,12 +3123,6 @@ parameters:
 		-
 			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Model\:\:series\(\)\.$#'
 			identifier: method.notFound
-			count: 1
-			path: app/Filament/Resources/MediaServerIntegrations/RelationManagers/SeriesRelationManager.php
-
-		-
-			message: '#^Offset ''genre'' on non\-empty\-array on left side of \?\? always exists and is not nullable\.$#'
-			identifier: nullCoalesce.offset
 			count: 1
 			path: app/Filament/Resources/MediaServerIntegrations/RelationManagers/SeriesRelationManager.php
 
@@ -4423,12 +4387,6 @@ parameters:
 			path: app/Filament/Resources/Series/Pages/ListSeries.php
 
 		-
-			message: '#^Offset ''genre'' on non\-empty\-array on left side of \?\? always exists and is not nullable\.$#'
-			identifier: nullCoalesce.offset
-			count: 1
-			path: app/Filament/Resources/Series/Pages/ListSeries.php
-
-		-
 			message: '#^Cannot access property \$enabled on Illuminate\\Database\\Eloquent\\Model\|int\|string\.$#'
 			identifier: property.nonObject
 			count: 3
@@ -4456,12 +4414,6 @@ parameters:
 			message: '#^Cannot access property \$release_date on Illuminate\\Database\\Eloquent\\Model\|int\|string\.$#'
 			identifier: property.nonObject
 			count: 2
-			path: app/Filament/Resources/Series/Pages/ViewSeries.php
-
-		-
-			message: '#^Offset ''genre'' on non\-empty\-array on left side of \?\? always exists and is not nullable\.$#'
-			identifier: nullCoalesce.offset
-			count: 1
 			path: app/Filament/Resources/Series/Pages/ViewSeries.php
 
 		-
@@ -4747,12 +4699,6 @@ parameters:
 			path: app/Filament/Resources/VodGroups/RelationManagers/VodRelationManager.php
 
 		-
-			message: '#^Offset ''genre'' on non\-empty\-array on left side of \?\? always exists and is not nullable\.$#'
-			identifier: nullCoalesce.offset
-			count: 1
-			path: app/Filament/Resources/VodGroups/RelationManagers/VodRelationManager.php
-
-		-
 			message: '#^Access to an undefined property App\\Models\\Group\:\:\$descendant_vod_channels_count\.$#'
 			identifier: property.notFound
 			count: 1
@@ -4843,12 +4789,6 @@ parameters:
 			path: app/Filament/Resources/Vods/Pages/ListVod.php
 
 		-
-			message: '#^Offset ''genre'' on non\-empty\-array on left side of \?\? always exists and is not nullable\.$#'
-			identifier: nullCoalesce.offset
-			count: 1
-			path: app/Filament/Resources/Vods/Pages/ListVod.php
-
-		-
 			message: '#^Relation ''failovers'' is not found in App\\Models\\Channel model\.$#'
 			identifier: larastan.relationExistence
 			count: 2
@@ -4876,12 +4816,6 @@ parameters:
 			message: '#^Cannot call method getFloatingPlayerAttributes\(\) on Illuminate\\Database\\Eloquent\\Model\|int\|string\.$#'
 			identifier: method.nonObject
 			count: 2
-			path: app/Filament/Resources/Vods/Pages/ViewVod.php
-
-		-
-			message: '#^Offset ''genre'' on non\-empty\-array on left side of \?\? always exists and is not nullable\.$#'
-			identifier: nullCoalesce.offset
-			count: 1
 			path: app/Filament/Resources/Vods/Pages/ViewVod.php
 
 		-

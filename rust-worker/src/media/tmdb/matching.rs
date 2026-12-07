@@ -383,6 +383,53 @@ impl Tmdb {
         }
     }
 
+    /// `applyMovieSelection()`: a manually picked movie's ids and title, or none when TMDB
+    /// can't be read.
+    pub async fn apply_movie_selection(&self, id: i64) -> Option<Value> {
+        let ids = self.external_ids("movie", id).await;
+        let data = self
+            .selected(&format!("/movie/{id}"), id, "TMDB: Failed to get movie details")
+            .await?;
+        Some(json!({
+            "tmdb_id": id,
+            "imdb_id": get(&ids, "imdb_id").cloned().unwrap_or(Value::Null),
+            "title": get(&data, "title").cloned().unwrap_or(Value::Null),
+            "original_title": get(&data, "original_title").cloned().unwrap_or(Value::Null),
+            "release_date": get(&data, "release_date").cloned().unwrap_or(Value::Null),
+            "confidence": 100,
+        }))
+    }
+
+    /// `applyTvSeriesSelection()`: a manually picked series' ids and name, or none when TMDB
+    /// can't be read.
+    pub async fn apply_tv_series_selection(&self, id: i64) -> Option<Value> {
+        let ids = self.external_ids("tv", id).await;
+        let data = self
+            .selected(&format!("/tv/{id}"), id, "TMDB: Failed to get TV series details")
+            .await?;
+        Some(json!({
+            "tmdb_id": id,
+            "tvdb_id": get(&ids, "tvdb_id").cloned().unwrap_or(Value::Null),
+            "imdb_id": get(&ids, "imdb_id").cloned().unwrap_or(Value::Null),
+            "name": get(&data, "name").cloned().unwrap_or(Value::Null),
+            "original_name": get(&data, "original_name").cloned().unwrap_or(Value::Null),
+            "first_air_date": get(&data, "first_air_date").cloned().unwrap_or(Value::Null),
+            "confidence": 100,
+        }))
+    }
+
+    /// The plain details of a picked movie or series (`/movie/{id}`, `/tv/{id}`).
+    async fn selected(&self, path: &str, id: i64, failure: &str) -> Option<Value> {
+        let reply = self
+            .request(path, &[self.key(), ("language", self.config.language.clone())])
+            .await?;
+        if !reply.successful() {
+            tracing::warn!(tmdb_id = id, status = reply.status, "{failure}");
+            return None;
+        }
+        Some(reply.json)
+    }
+
     /// `getMovieAlternativeTitles()` / `getTvAlternativeTitles()`
     async fn alternative_titles(&self, kind: &str, id: i64) -> Vec<Value> {
         let cache_key = format!("alt:{kind}:{id}");

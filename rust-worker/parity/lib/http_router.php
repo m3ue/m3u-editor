@@ -4,7 +4,7 @@
  * The editor under PHP's built-in server (`php -S ... http_router.php`), for the http suite:
  * the real web code path (not the console's), against a parity database copy only, with the
  * session kept in memory, the cache on the suite's own Redis database (as the worker's), the
- * `local` disk at PARITY_LOCAL_DISK and the clock at PARITY_NOW.
+ * `local` disk at PARITY_LOCAL_DISK, the clock at PARITY_NOW and TMDB at PARITY_TMDB_URL.
  */
 $prefix = getenv('PARITY_DB_PREFIX') ?: 'm3ue_parity';
 $database = (string) getenv('DB_DATABASE');
@@ -34,6 +34,19 @@ $app->booted(function (): void {
     if ($disk = getenv('PARITY_LOCAL_DISK')) {
         config(['filesystems.disks.local.root' => $disk]);
         Illuminate\Support\Facades\Storage::forgetDisk('local');
+    }
+    // TMDB's API is the api-tester's parity TMDB (the Rust server's TMDB_BASE_URL)
+    if ($tmdb = getenv('PARITY_TMDB_URL')) {
+        Illuminate\Support\Facades\Http::fake(function ($request) use ($tmdb) {
+            if (! str_starts_with($request->url(), 'https://api.themoviedb.org/')) {
+                return null;
+            }
+            $curl = curl_init(str_replace('https://api.themoviedb.org', $tmdb, $request->url()));
+            curl_setopt($curl, CURLOPT_RETURNTRANSFER, true);
+            $body = curl_exec($curl);
+
+            return Illuminate\Support\Facades\Http::response($body, curl_getinfo($curl, CURLINFO_HTTP_CODE), ['Content-Type' => 'application/json']);
+        });
     }
     if ($now = getenv('PARITY_NOW')) {
         Carbon\Carbon::setTestNow(Carbon\Carbon::parse($now)->setTimezone(config('app.timezone')));

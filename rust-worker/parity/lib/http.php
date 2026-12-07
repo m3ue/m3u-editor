@@ -1346,4 +1346,24 @@ foreach (DB::table('episodes')->whereNotNull('series_id')->orderBy('id')->limit(
 }
 $plantLogo('https://logos.parity.test/panel-s1.jpg', 'jpg', 'jpg', 'image/jpeg');
 
+// Panel API manual TMDB match: two uncategorized movies (the second's TMDB title 404s) and a
+// show without a genre, rating or category, all on 45
+$panelMovie = (array) DB::table('channels')->where('playlist_id', 1)->where('is_vod', true)->orderBy('id')->first();
+unset($panelMovie['id']);
+foreach (['Panel TMDB Movie', 'Panel TMDB Missing'] as $index => $title) {
+    DB::table('channels')->insert([
+        ...$panelMovie, 'uuid' => (string) Illuminate\Support\Str::uuid(), 'source_id' => 996100 + $index, 'playlist_id' => $panelChannels->id, 'title' => $title, 'title_custom' => null,
+        'group' => 'Uncategorized', 'group_internal' => 'Uncategorized', 'group_id' => null, 'year' => null, 'logo' => null, 'logo_internal' => null,
+        'tmdb_id' => null, 'imdb_id' => null, 'info' => json_encode(['genre' => 'Uncategorized', 'studios' => [['name' => 'Kept']]]),
+        'updated_at' => $panelMovie['created_at'],
+    ]);
+}
+$panelShow = (array) DB::table('series')->where('playlist_id', 1)->orderBy('id')->offset(4)->first();
+unset($panelShow['id']);
+DB::table('series')->insert([
+    ...$panelShow, 'playlist_id' => $panelChannels->id, 'name' => 'Panel TMDB Show', 'genre' => null, 'rating' => null,
+    'release_date' => null, 'category_id' => null, 'metadata' => json_encode(['networks' => [['name' => 'Kept']]]),
+    'updated_at' => $panelShow['created_at'],
+]);
+
 echo "http fixtures ready\n";

@@ -97,6 +97,7 @@ actions! {
     "series/find-replace" => series::find_replace,
     "series/probe" => series::probe,
     "series/import" => series::import,
+    "tmdb/apply" => tmdb::apply,
     "tmdb/fetch" => tmdb::fetch,
     "vod/process" => vod::process,
     "vod/sync-strm" => vod::sync_strm,

@@ -7,7 +7,14 @@ use serde_json::json;
 
 use super::{Boolean, Call, hand_back, request_job};
 use crate::http::response::php_json;
-use crate::models::{Category, CategoryPolicy, Channel, Group, GroupPolicy, Playlist, PlaylistPolicy, Series};
+use crate::media::on_demand;
+use crate::media::tmdb::matching::Tmdb;
+use crate::media::tmdb::selection;
+use crate::models::{
+    Category, CategoryPolicy, Channel, ChannelPolicy, Group, GroupPolicy, Playlist, PlaylistPolicy, Series,
+    SeriesPolicy,
+};
+use crate::support::settings::GeneralSettings;
 
 /// `FetchTmdbMetadata`'s input: what to fetch (`vod` or `series`) for which records
 /// (`playlist` ids, `groups`: VOD group or series category ids, `items`: VOD channel or
@@ -110,4 +117,51 @@ pub(super) async fn fetch(call: &Call<'_>) -> laravel::Result<Response> {
         fetching.push(playlist.id);
     }
     Ok(php_json(200, &Fetching { fetching }))
+}
+
+/// `ApplyTmdbMatch`'s input: the VOD channel (`vod`) or series (`series`) and the TMDB title
+/// picked for it.
+#[laravel::input]
+#[validate(anyone)]
+struct Apply {
+    #[validate(required, one_of("vod", "series"))]
+    r#type: String,
+    #[validate(required)]
+    id: i64,
+    #[validate(required)]
+    tmdb_id: i64,
+}
+
+/// `POST /internal/panel/tmdb/apply` (`ApplyTmdbMatch`): the manual TMDB search's pick, with
+/// its full metadata. `applied` is false when TMDB can't be read (or has no API key).
+pub(super) async fn apply(call: &Call<'_>) -> laravel::Result<Response> {
+    let input: Apply = call.input().await?;
+    let ids = [input.id];
+    let now = call.fresh_timestamp();
+    let tmdb = on_demand::tmdb_config(&GeneralSettings::load().await?).map(|config| Tmdb::new(config, 0));
+    let applied = if input.r#type == "vod" {
+        let channel = call
+            .authorized(channels(), &ids, ChannelPolicy::update, "Channel not found.")
+            .await?
+            .remove(0);
+        match &tmdb {
+            Some(tmdb) => selection::apply_vod(tmdb, channel, input.tmdb_id, now).await?,
+            None => None,
+        }
+    } else {
+        let series = call
+            .authorized(Series::query(), &ids, SeriesPolicy::update, "Series not found.")
+            .await?
+            .remove(0);
+        match &tmdb {
+            Some(tmdb) => selection::apply_series(tmdb, series, input.tmdb_id, now).await?,
+            None => None,
+        }
+    };
+    Ok(php_json(200, &applied.unwrap_or_else(|| json!({ "applied": false }))))
+}
+
+/// `Channel::query()`: the channels, without AIOStreams failover clones.
+fn channels() -> laravel::db::Builder<Channel> {
+    Channel::query().filter(Channel::is_aio_failover_clone.eq(false))
 }

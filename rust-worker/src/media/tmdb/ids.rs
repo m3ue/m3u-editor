@@ -82,7 +82,7 @@ fn fail(error: impl std::fmt::Display) -> Failure {
 
 /// A JSON-cast column as PHP holds it after `json_decode($value, true)`: an array (a list's
 /// keys are its indexes), or empty.
-fn bag(value: &Option<Value>) -> Map<String, Value> {
+pub(super) fn bag(value: &Option<Value>) -> Map<String, Value> {
     match value.clone().map(json::decoded_as_array) {
         Some(Value::Object(map)) => map,
         Some(Value::Array(items)) => items
@@ -95,7 +95,7 @@ fn bag(value: &Option<Value>) -> Map<String, Value> {
 }
 
 /// `$bag[$key] ?? null`
-fn at<'a>(bag: &'a Map<String, Value>, key: &str) -> Option<&'a Value> {
+pub(super) fn at<'a>(bag: &'a Map<String, Value>, key: &str) -> Option<&'a Value> {
     bag.get(key).filter(|value| !value.is_null())
 }
 
@@ -144,6 +144,64 @@ mod fallback {
     }
 }
 
+/// `Group::firstOrCreate(['playlist_id', 'name'], ['name_internal', 'user_id', 'type' => 'vod'])`:
+/// the group's id.
+pub(super) async fn vod_group(
+    playlist_id: Option<i64>,
+    user_id: Option<i64>,
+    name: &str,
+    now: Timestamp,
+) -> laravel::Result<i64> {
+    let mut lookup = Group::name.eq(name) & Group::deleted_at.is_null();
+    lookup = match playlist_id {
+        Some(playlist_id) => Group::playlist_id.eq(playlist_id) & lookup,
+        None => Group::playlist_id.is_null() & lookup,
+    };
+    let group = Group::first_or_create(
+        lookup,
+        create!(Group {
+            playlist_id,
+            name: name,
+            name_internal: name,
+            user_id,
+            kind: "vod",
+            created_at: now,
+            updated_at: now,
+            ..
+        }),
+    )
+    .await?;
+    Ok(group.id)
+}
+
+/// `Category::firstOrCreate(['playlist_id', 'name'], ['name_internal', 'user_id'])`: the
+/// category's id.
+pub(super) async fn category(
+    playlist_id: Option<i64>,
+    user_id: Option<i64>,
+    name: &str,
+    now: Timestamp,
+) -> laravel::Result<i64> {
+    let lookup = match playlist_id {
+        Some(playlist_id) => Category::playlist_id.eq(playlist_id) & Category::name.eq(name),
+        None => Category::playlist_id.is_null() & Category::name.eq(name),
+    };
+    let category = Category::first_or_create(
+        lookup,
+        create!(Category {
+            playlist_id,
+            name: name,
+            name_internal: name,
+            user_id,
+            created_at: now,
+            updated_at: now,
+            ..
+        }),
+    )
+    .await?;
+    Ok(category.id)
+}
+
 /// `in_array($needle, $haystack)` (loose)
 fn in_array(needle: &Value, haystack: &[Value]) -> bool {
     haystack.iter().any(|item| json::loose_eq(needle, item))
@@ -160,7 +218,7 @@ fn genre_list(genres: &Value) -> Vec<Value> {
 }
 
 /// The primary genre: `explode(', ', $genres)[0]` or `$genres[0]`.
-fn primary_genre(genres: &Value) -> Option<String> {
+pub(super) fn primary_genre(genres: &Value) -> Option<String> {
     match genres {
         Value::String(text) => Some(text.split(", ").next().unwrap_or("").to_string()),
         Value::Array(items) => items.first().map(json::to_string),
@@ -170,7 +228,7 @@ fn primary_genre(genres: &Value) -> Option<String> {
 }
 
 /// `implode(', ', $value)` for an array, else the value.
-fn joined(value: &Value) -> Value {
+pub(super) fn joined(value: &Value) -> Value {
     match value {
         Value::Array(items) => json!(items.iter().map(json::to_string).collect::<Vec<_>>().join(", ")),
         Value::Object(map) => json!(map.values().map(json::to_string).collect::<Vec<_>>().join(", ")),
@@ -179,13 +237,13 @@ fn joined(value: &Value) -> Value {
 }
 
 /// `gmdate('H:i:s', $seconds)`
-fn gmdate_time(seconds: i64) -> String {
+pub(super) fn gmdate_time(seconds: i64) -> String {
     let seconds = seconds.rem_euclid(86_400);
     format!("{:02}:{:02}:{:02}", seconds / 3600, seconds % 3600 / 60, seconds % 60)
 }
 
 /// The column text of an id the editor writes into a varchar column.
-fn text(value: &Value) -> String {
+pub(super) fn text(value: &Value) -> String {
     json::to_string(value)
 }
 
@@ -347,52 +405,12 @@ impl<'a> Lookup<'a> {
 
     /// `Group::firstOrCreate(['playlist_id', 'name'], ['name_internal', 'user_id', 'type' => 'vod'])`
     async fn vod_group(&self, playlist_id: Option<i64>, user_id: Option<i64>, name: &str) -> Result<i64, Failure> {
-        let mut lookup = Group::name.eq(name) & Group::deleted_at.is_null();
-        lookup = match playlist_id {
-            Some(playlist_id) => Group::playlist_id.eq(playlist_id) & lookup,
-            None => Group::playlist_id.is_null() & lookup,
-        };
-        let now = self.now();
-        let group = Group::first_or_create(
-            lookup,
-            create!(Group {
-                playlist_id,
-                name: name,
-                name_internal: name,
-                user_id,
-                kind: "vod",
-                created_at: now,
-                updated_at: now,
-                ..
-            }),
-        )
-        .await
-        .map_err(fail)?;
-        Ok(group.id)
+        vod_group(playlist_id, user_id, name, self.now()).await.map_err(fail)
     }
 
     /// `Category::firstOrCreate(['playlist_id', 'name'], ['name_internal', 'user_id'])`
     async fn category(&self, playlist_id: Option<i64>, user_id: Option<i64>, name: &str) -> Result<i64, Failure> {
-        let lookup = match playlist_id {
-            Some(playlist_id) => Category::playlist_id.eq(playlist_id) & Category::name.eq(name),
-            None => Category::playlist_id.is_null() & Category::name.eq(name),
-        };
-        let now = self.now();
-        let category = Category::first_or_create(
-            lookup,
-            create!(Category {
-                playlist_id,
-                name: name,
-                name_internal: name,
-                user_id,
-                created_at: now,
-                updated_at: now,
-                ..
-            }),
-        )
-        .await
-        .map_err(fail)?;
-        Ok(category.id)
+        category(playlist_id, user_id, name, self.now()).await.map_err(fail)
     }
 
     /// `processVodChannel()`
