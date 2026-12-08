@@ -6,7 +6,6 @@ use App\Models\Playlist;
 use App\Models\PlaylistProfile;
 use App\Services\ProfileService;
 use App\Services\RustWorker;
-use App\Services\SubscriptionExpiryService;
 use App\Services\XtreamService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -42,7 +41,7 @@ class RefreshPlaylistProfiles
     public function handle(): void
     {
         // The Rust worker makes the provider calls (and the pauses between them);
-        // App\Jobs\RustWorker\PlaylistProfilesRefreshed stores the results
+        // it stores the results and checks each profile's expiry
         $rustWorker = app(RustWorker::class);
         [$profiles, $pause] = $this->profilesToRefresh();
         if ($profiles !== []) {
@@ -123,82 +122,5 @@ class RefreshPlaylistProfiles
         }
 
         return XtreamService::make(playlist: $playlist, xtream_config: $xtreamConfig);
-    }
-
-    /**
-     * After a refresh (run by App\Jobs\RustWorker\PlaylistProfilesRefreshed): the success log and
-     * the expiry checks.
-     */
-    public function refreshed(PlaylistProfile $profile, bool $success): void
-    {
-        if ($success) {
-            Log::info("Successfully refreshed profile {$profile->id}", [
-                'name' => $profile->name,
-                'playlist_id' => $profile->playlist_id,
-            ]);
-
-            // Check for expiration warnings
-            $this->checkExpirationWarning($profile);
-        } else {
-            Log::warning("Failed to refresh profile {$profile->id}", [
-                'name' => $profile->name,
-                'playlist_id' => $profile->playlist_id,
-            ]);
-        }
-    }
-
-    /**
-     * Check if profile is expiring soon and log a warning.
-     */
-    protected function checkExpirationWarning(PlaylistProfile $profile): void
-    {
-        $expiresAt = SubscriptionExpiryService::expiresAt($profile->provider_info);
-        $daysUntilExpiry = $expiresAt ? now()->diffInDays($expiresAt, false) : null;
-        $isExpired = $daysUntilExpiry !== null && $daysUntilExpiry <= 0;
-
-        // The primary profile has no enable toggle in the UI, so the only way it is
-        // disabled is the expiry auto-disable below. Undo that once the provider stops
-        // reporting it as expired (renewed, or credentials changed), or it stays off.
-        // A missing exp_date alone is not enough: the account must also be reported as
-        // working, so a dead account that drops exp_date is not routed to again.
-        if ($profile->is_primary && ! $profile->enabled && ! $isExpired && $this->providerReportsActiveAccount($profile)) {
-            $profile->update(['enabled' => true]);
-            Log::info("Re-enabled primary profile {$profile->id}: subscription no longer reported as expired");
-        }
-
-        if (! $expiresAt) {
-            return;
-        }
-
-        if ($isExpired) {
-            Log::warning("Profile {$profile->id} has EXPIRED", [
-                'name' => $profile->name,
-                'expired_at' => $expiresAt->toDateString(),
-            ]);
-
-            // Auto-disable expired profiles
-            if ($profile->enabled) {
-                $profile->update(['enabled' => false]);
-                Log::info("Auto-disabled expired profile {$profile->id}");
-            }
-        } elseif ($daysUntilExpiry <= 7) {
-            Log::warning("Profile {$profile->id} expires in {$daysUntilExpiry} days", [
-                'name' => $profile->name,
-                'expires_at' => $expiresAt->toDateString(),
-            ]);
-        }
-    }
-
-    /**
-     * Whether the provider's user_info positively reports a working account:
-     * authenticated (auth = 1) and not in an expired, banned or disabled status.
-     */
-    protected function providerReportsActiveAccount(PlaylistProfile $profile): bool
-    {
-        $userInfo = $profile->provider_info['user_info'] ?? [];
-        $status = strtolower((string) ($userInfo['status'] ?? 'active'));
-
-        return (int) ($userInfo['auth'] ?? 0) === 1
-            && ! in_array($status, ['expired', 'banned', 'disabled'], true);
     }
 }

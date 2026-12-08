@@ -770,8 +770,7 @@ class ProfileService
     }
 
     /**
-     * Store a profile's fetched userInfo() (also run for the Rust worker's refresh, see
-     * App\Jobs\RustWorker\PlaylistProfilesRefreshed). False when nothing came back.
+     * Store a profile's fetched userInfo(). False when nothing came back.
      *
      * @param  array<mixed>  $userInfo
      */

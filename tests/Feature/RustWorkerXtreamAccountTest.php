@@ -1,28 +1,23 @@
 <?php
 
 /**
- * Provider account calls outside an import (account status, profile refresh, a category's
- * series import) hand their calls to the Rust worker when it's enabled; the callbacks store
- * what came back as the PHP jobs do.
+ * Provider account calls outside an import (a category's series import, a URL health check)
+ * hand their calls to the Rust worker when it's enabled; the callbacks store what came back
+ * as the PHP jobs do. The worker stores account status and profile refreshes itself (see its
+ * playlist::profiles unit tests).
  */
 
 use App\Jobs\CheckXtreamDnsHealth;
 use App\Jobs\ProcessM3uImportSeriesEpisodes;
-use App\Jobs\RefreshPlaylistProfiles;
-use App\Jobs\RustWorker\PlaylistProfilesRefreshed;
 use App\Jobs\RustWorker\XtreamSeriesSynced;
-use App\Jobs\RustWorker\XtreamStatsFetched;
 use App\Jobs\SyncXtreamSeries;
-use App\Jobs\UpdateXtreamStats;
 use App\Models\Playlist;
-use App\Models\PlaylistProfile;
 use App\Models\Series;
 use App\Models\User;
 use App\Services\RustWorker;
 use App\Services\XtreamService;
 use Illuminate\Contracts\Queue\Job as QueueJob;
 use Illuminate\Support\Facades\Bus;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 
 beforeEach(function () {
@@ -53,38 +48,6 @@ beforeEach(function () {
 
         return $job;
     };
-});
-
-it('hands a playlist\'s status fetch to the Rust worker and stores what it returns', function () {
-    ($this->worker)('xtream.stats', fn (array $data): bool => $data['unique_id'] === "p_{$this->playlist->id}"
-        && $data['xtream']['username'] === 'user'
-        && $data['context'] === ['type' => 'playlist', 'id' => $this->playlist->id]);
-    ($this->queued)(new UpdateXtreamStats($this->playlist))->handle();
-
-    (new XtreamStatsFetched)->handle(($this->callbackJob)(), [
-        'result' => ['info' => ['user_info' => ['status' => 'Active']], 'error' => null, 'cooldown_started' => false, 'promoted_url' => null],
-        'context' => ['type' => 'playlist', 'id' => $this->playlist->id],
-    ]);
-
-    expect($this->playlist->fresh()->xtream_status)->toBe(['user_info' => ['status' => 'Active']])
-        ->and(Cache::has("p:{$this->playlist->id}:xtream_status"))->toBeTrue();
-});
-
-it('hands a playlist\'s profile refresh to the Rust worker and stores each profile\'s info', function () {
-    $profile = PlaylistProfile::create(['playlist_id' => $this->playlist->id, 'user_id' => $this->user->id, 'username' => 'second', 'password' => 'secret', 'max_streams' => 0]);
-    ($this->worker)('xtream.refresh-profiles', fn (array $data): bool => $data['pause'] === true
-        && $data['profiles'][0]['profile_id'] === $profile->id
-        && $data['profiles'][0]['xtream']['username'] === 'second');
-    ($this->queued)(new RefreshPlaylistProfiles(playlistId: $this->playlist->id))->handle();
-
-    (new PlaylistProfilesRefreshed)->handle(($this->callbackJob)(), ['result' => ['profiles' => [[
-        'profile_id' => $profile->id,
-        'outcome' => ['info' => ['user_info' => ['auth' => 1, 'max_connections' => '4']], 'error' => null, 'cooldown_started' => false, 'promoted_url' => null],
-    ]]]]);
-
-    expect($profile->fresh())
-        ->max_streams->toBe(4)
-        ->provider_info_updated_at->not->toBeNull();
 });
 
 it('hands a category\'s series import to the Rust worker and queues the enabled series\' episodes', function () {

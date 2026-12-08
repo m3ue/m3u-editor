@@ -59,8 +59,7 @@ class UpdateXtreamStats implements ShouldBeUnique, ShouldQueue
             return;
         }
 
-        // 3. Fetch fresh data: the Rust worker makes the call, and
-        // App\Jobs\RustWorker\XtreamStatsFetched stores what comes back
+        // 3. Fetch fresh data: the Rust worker makes the call and stores what comes back
         $rustWorker = app(RustWorker::class);
         try {
             $xtream = $this->xtreamService($playlist, $type);
@@ -69,20 +68,6 @@ class UpdateXtreamStats implements ShouldBeUnique, ShouldQueue
             }
         } catch (\Exception $e) {
             $this->fetchFailed($type, $e->getMessage());
-        }
-    }
-
-    /**
-     * Store the fetched status and cache it briefly (also run by
-     * App\Jobs\RustWorker\XtreamStatsFetched).
-     *
-     * @param  array<mixed>  $results
-     */
-    public function storeStatus(array $results): void
-    {
-        if (! empty($results)) {
-            $this->playlist->update(['xtream_status' => $results]);
-            Cache::put($this->cacheKey, $results, 5); // 5 second cache
         }
     }
 

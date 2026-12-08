@@ -357,7 +357,7 @@ class RustWorker
 
     /**
      * Queue the Rust call of an account's userInfo() for UpdateXtreamStats.
-     * App\Jobs\RustWorker\XtreamStatsFetched stores the status.
+     * The worker stores the status.
      *
      * @param  array{type: string, id: int}  $context
      */
@@ -373,7 +373,7 @@ class RustWorker
 
     /**
      * Queue the Rust calls of profiles' userInfo() for RefreshPlaylistProfiles, 3-5 seconds
-     * apart when $pause. App\Jobs\RustWorker\PlaylistProfilesRefreshed stores the results.
+     * apart when $pause. The worker stores the results.
      *
      * @param  list<array{profile_id: int, xtream: array<string, mixed>|null, rate_limited: bool}>  $profiles
      */
