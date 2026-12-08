@@ -1,8 +1,6 @@
 //! Locally cached copies of movies and episodes as playback finds them
 //! (`CachedContentFile::findServableFor()`, `isPlayable()` and `markPlayed()`).
 
-use std::path::PathBuf;
-
 use laravel::db::{self, Values, col};
 use laravel::time::tz::TimeZone;
 
@@ -145,7 +143,9 @@ pub async fn find_playable(item: Item<'_>) -> laravel::Result<Option<Servable>> 
     let Some(file_path) = row.file_path.filter(|path| !path.is_empty() && path != "0") else {
         return Ok(None);
     };
-    let Some(root) = disk_root(row.disk.as_deref().filter(|disk| !disk.is_empty()).unwrap_or("cache")) else {
+    let Some(root) =
+        crate::support::storage::disk_root(row.disk.as_deref().filter(|disk| !disk.is_empty()).unwrap_or("cache"))
+    else {
         return Ok(None);
     };
     if !root.join(&file_path).exists() {
@@ -156,20 +156,6 @@ pub async fn find_playable(item: Item<'_>) -> laravel::Result<Option<Servable>> 
         uuid: row.uuid.map(|uuid| uuid.to_string()).unwrap_or_default(),
         last_played_at: row.last_played_at,
     }))
-}
-
-/// A Laravel disk's root.
-pub(crate) fn disk_root(disk: &str) -> Option<PathBuf> {
-    match disk {
-        "cache" => Some(
-            std::env::var("CACHE_STORAGE_PATH")
-                .ok()
-                .filter(|path| !path.is_empty())
-                .map_or_else(|| crate::support::storage::local_disk().join("cache"), PathBuf::from),
-        ),
-        "local" => Some(crate::support::storage::local_disk()),
-        _ => None,
-    }
 }
 
 impl Servable {

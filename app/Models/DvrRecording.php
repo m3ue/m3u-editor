@@ -137,8 +137,7 @@ class DvrRecording extends Model
 
     /**
      * The deleting hook's file cleanup: the recording's file and its comskip sidecars on
-     * the setting's disk, unless another recording still points at the file. Also run by
-     * the Rust app's DvrRecordingDeleted callback for recordings it deleted.
+     * the setting's disk, unless another recording still points at the file.
      */
     public function deleteRecordedFiles(): void
     {

@@ -9,7 +9,7 @@ use laravel::time::tz::TimeZone;
 use serde_json::json;
 
 use crate::playlist::output::Kind;
-use crate::support::app_time;
+use crate::tv_notifications::{self, Recipient};
 
 /// The recording as the event reads it, with the owner of its DVR setting.
 struct Recorded {
@@ -42,17 +42,6 @@ struct RecordingRow {
     custom_uuid: Option<String>,
     merged_id: Option<i64>,
     merged_uuid: Option<String>,
-}
-
-/// A Playlist Auth assigned to the owner or one of its aliases, with its login's uuid.
-#[derive(db::FromRow)]
-struct AssignedAuth {
-    id: i64,
-    authenticatable_type: String,
-    playlist_uuid: Option<String>,
-    custom_uuid: Option<String>,
-    merged_uuid: Option<String>,
-    alias_uuid: Option<String>,
 }
 
 /// Loads what the event needs; none when the setting has no owner (PHP sends nothing).
@@ -134,64 +123,13 @@ impl RecordedEvent {
     async fn try_send(&self, status: Option<&str>, timezone: &TimeZone) -> laravel::Result<()> {
         let recorded = &self.0;
         let morph = recorded.owner_kind.morph();
-        let mut channels = vec![
-            format!("tv.{morph}.{}", recorded.owner_uuid),
-            format!("tv.{morph}-admin.{}", recorded.owner_uuid),
-        ];
+        let recipient = Recipient {
+            kind: recorded.owner_kind,
+            id: recorded.owner_id,
+            uuid: recorded.owner_uuid.clone(),
+        };
         // Playlist Auths assigned to the playlist (or to its aliases), with DVR on
-        let now = app_time::wall_clock(laravel::now().timestamp(), timezone);
-        // `expires_at` is a wall-clock `timestamp`
-        let expires_after = app_time::to_second(now).to_zoned_datetime(TimeZone::UTC).datetime();
-        let owned_by = |kind: &str, alias: &str| {
-            col("a.authenticatable_type").eq(kind.to_owned())
-                & col(format!("{alias}.id").as_str()).eq(col("a.authenticatable_id"))
-        };
-        let mut assigned = col("a.authenticatable_type").eq(morph) & col("a.authenticatable_id").eq(recorded.owner_id);
-        let alias_column = match recorded.owner_kind {
-            Kind::Standard => Some("playlist_id"),
-            Kind::Custom => Some("custom_playlist_id"),
-            _ => None,
-        };
-        if let Some(column) = alias_column {
-            let aliases = db::table("playlist_aliases")
-                .select(["id"])
-                .filter(col(column).eq(recorded.owner_id));
-            assigned |= col("a.authenticatable_type").eq("alias") & col("a.authenticatable_id").is_in(aliases);
-        }
-        let auths = db::table("playlist_auths as pa")
-            .join("authenticatables as a", col("a.playlist_auth_id").eq(col("pa.id")))
-            .left_join("playlists as p", owned_by("playlist", "p"))
-            .left_join("custom_playlists as cp", owned_by("custom_playlist", "cp"))
-            .left_join("merged_playlists as mp", owned_by("merged_playlist", "mp"))
-            .left_join("playlist_aliases as al", owned_by("alias", "al"))
-            .select([
-                col("pa.id").into(),
-                col("a.authenticatable_type").into(),
-                col("p.uuid").alias("playlist_uuid"),
-                col("cp.uuid").alias("custom_uuid"),
-                col("mp.uuid").alias("merged_uuid"),
-                col("al.uuid").alias("alias_uuid"),
-            ] as [Selection; 6])
-            .filter(
-                col("pa.enabled").eq(true)
-                    & col("pa.dvr_enabled").eq(true)
-                    & (col("pa.expires_at").is_null() | col("pa.expires_at").gt(expires_after))
-                    & assigned,
-            )
-            .order_by(col("pa.id").asc())
-            .get::<AssignedAuth>()
-            .await?;
-        for auth in auths {
-            let uuid = auth
-                .playlist_uuid
-                .or(auth.custom_uuid)
-                .or(auth.merged_uuid)
-                .or(auth.alias_uuid);
-            let Some(uuid) = uuid else {
-                continue;
-            };
-            channels.push(format!("tv.{}.{uuid}.{}", auth.authenticatable_type, auth.id));
-        }
+        let channels = tv_notifications::entitled_channels(&recipient, true, timezone).await?;
         let payload = json!({
             "notifiableType": morph,
             "notifiableUuid": recorded.owner_uuid,

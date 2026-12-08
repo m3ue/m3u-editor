@@ -16,6 +16,8 @@ pub mod post_process;
 pub mod proxy;
 pub mod sports;
 pub mod support;
+pub mod testing;
+pub mod tv_notifications;
 pub mod xtream;
 
 pub use app::configure;

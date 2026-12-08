@@ -147,8 +147,8 @@ pub async fn cancel(clock: &Clock<'_>, target: &Target) -> laravel::Result<()> {
 }
 
 /// A recording deleted: its proxy resources released (`releaseProxyResources()`), its rule
-/// removed when spent, the row deleted and the deletion broadcast; the editor deletes the
-/// file and the library items made from it (`DvrRecordingDeleted`).
+/// removed when spent, the row deleted and the deletion broadcast, then its file and the
+/// library items made from it deleted (the model's `deleting` hook).
 pub async fn delete(clock: &Clock<'_>, target: &Target) -> laravel::Result<()> {
     if let Some(network) = target
         .proxy_network_id
@@ -183,17 +183,13 @@ pub async fn delete(clock: &Clock<'_>, target: &Target) -> laravel::Result<()> {
     if let Some(event) = event {
         event.send(Some("deleted"), &clock.timezone).await;
     }
-    crate::support::callbacks::push(
-        "default",
-        "App\\Jobs\\RustWorker\\DvrRecordingDeleted@handle",
-        json!({
-            "recording_id": target.id,
-            "dvr_setting_id": target.dvr_setting_id,
-            "file_path": target.file_path,
-            "vod_channel_id": vod_channel,
-            "vod_episode_id": vod_episode,
-        }),
-    )
+    crate::dvr::files::cleanup(&crate::dvr::files::Deleted {
+        recording_id: target.id,
+        dvr_setting_id: target.dvr_setting_id,
+        file_path: target.file_path.clone(),
+        vod_channel_id: vod_channel,
+        vod_episode_id: vod_episode,
+    })
     .await?;
     Ok(())
 }

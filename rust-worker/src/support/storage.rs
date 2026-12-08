@@ -1,4 +1,4 @@
-//! The editor's `local` disk (`Storage::disk('local')`), registered in `config/filesystems.rs`.
+//! The editor's local disks (`Storage::disk(...)`), registered in `config/filesystems.rs`.
 
 use std::path::PathBuf;
 
@@ -11,5 +11,14 @@ pub fn local_disk() -> PathBuf {
         _ => PathBuf::from(crate::config::filesystems::DEFAULT_STORAGE_PATH)
             .join("app")
             .join("private"),
+    }
+}
+
+/// A local disk's root, for code that needs a real path; `None` for a disk the worker can't
+/// reach (such as `s3`).
+pub fn disk_root(disk: &str) -> Option<PathBuf> {
+    match laravel::config().filesystems.disks.get(disk) {
+        Some(DiskConfig::Local(disk)) => Some(disk.root.clone()),
+        _ => None,
     }
 }

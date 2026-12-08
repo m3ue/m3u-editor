@@ -744,6 +744,7 @@ xt-req-search-blackout	/player_api.php?username=xtream&password=x%20pass&action=
 xt-req-search-owner	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000009&action=request_search&query=parity
 xt-req-status-queued	/player_api.php?username=xtream&password=x%20pass&action=request_status&request_id=1
 xt-req-status-imported	/player_api.php?username=xtream&password=x%20pass&action=request_status&request_id=2
+xt-req-status-imported-notification	SQL select notifiable_type, notifiable_id, channel, admin_only, playlist_auth_id, title, body, status, metadata::text, created_at = updated_at from tv_notifications order by created_at
 xt-req-status-webhook	/player_api.php?username=xtream&password=x%20pass&action=request_status&request_id=3
 xt-req-status-waiting	/player_api.php?username=xtream&password=x%20pass&action=request_status&request_id=4
 xt-req-status-seasons	/player_api.php?username=xtream&password=x%20pass&action=request_status&request_id=5
@@ -932,9 +933,15 @@ xt-dvr-delete-missing	/player_api.php?username=xtream&password=x%20pass&action=d
 xt-dvr-delete-scheduled	/player_api.php?username=xtream&password=x%20pass&action=delete_dvr_recording&recording_id=00000000-0000-4000-9300-000000000012
 xt-dvr-delete-others	/player_api.php?username=xtream&password=x%20pass&action=delete_dvr_recording&recording_id=00000000-0000-4000-9300-000000000009
 xt-dvr-delete	/player_api.php?username=xtream&password=x%20pass&action=delete_dvr_recording&recording_id=00000000-0000-4000-9300-000000000001
+xt-dvr-delete-library-sql	SQL select id, dvr_recording_id from channels where id in (6101, 6102) order by id
 xt-dvr-delete-again	/player_api.php?username=xtream&password=x%20pass&action=delete_dvr_recording&recording_id=00000000-0000-4000-9300-000000000001
 xt-dvr-delete-post-processing	/player_api.php?username=xtream&password=x%20pass&action=delete_dvr_recording&recording_id=00000000-0000-4000-9300-000000000003
 xt-dvr-delete-owner	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000009&action=delete_dvr_recording&recording_id=00000000-0000-4000-9300-000000000009
+xt-dvr-delete-owner-library-sql	SQL select id, dvr_recording_id from channels where id in (6101, 6102) order by id
+xt-dvr-delete-library-before-sql	SQL select (select string_agg(name, ',' order by name) from series where name like 'DVR %'), (select string_agg(id::text, ',' order by id) from episodes where id between 996101 and 996103), (select string_agg(s.name || ':' || se.name, ',' order by s.name, se.name) from seasons se join series s on s.id = se.series_id where s.name like 'DVR %'), (select count(*) from taggables t join tags g on g.id = t.tag_id where g.type = 'parity-dvr')
+xt-dvr-delete-single-series	/player_api.php?username=xtream&password=x%20pass&action=delete_dvr_recording&recording_id=00000000-0000-4000-9300-000000000014
+xt-dvr-delete-season	/player_api.php?username=xtream&password=x%20pass&action=delete_dvr_recording&recording_id=00000000-0000-4000-9300-000000000015
+xt-dvr-delete-library-after-sql	SQL select (select string_agg(name, ',' order by name) from series where name like 'DVR %'), (select string_agg(id::text, ',' order by id) from episodes where id between 996101 and 996103), (select string_agg(s.name || ':' || se.name, ',' order by s.name, se.name) from seasons se join series s on s.id = se.series_id where s.name like 'DVR %'), (select count(*) from taggables t join tags g on g.id = t.tag_id where g.type = 'parity-dvr')
 xt-dvr-recordings-after-delete	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000009&action=get_dvr_recordings&limit=60	@uuid
 xt-dvr-rules-after-recording-delete	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000009&action=list_dvr_series_rules
 xt-dvr-storage-after-delete	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000009&action=get_dvr_storage

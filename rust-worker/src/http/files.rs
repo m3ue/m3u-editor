@@ -337,7 +337,7 @@ async fn cached_content(
         return Ok(editor(&request));
     };
     let Some(root) =
-        crate::proxy::cached::disk_root(disk.as_deref().filter(|disk| !disk.is_empty()).unwrap_or("cache"))
+        crate::support::storage::disk_root(disk.as_deref().filter(|disk| !disk.is_empty()).unwrap_or("cache"))
     else {
         return Ok(editor(&request));
     };

@@ -1,3 +1,6 @@
 /target
 .env
+.env.testing
 /parity/golden
+# The test database schema (the editor ignores *.sql)
+!/database/schema/postgres-schema.sql

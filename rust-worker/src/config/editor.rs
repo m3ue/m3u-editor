@@ -89,6 +89,15 @@ pub struct Editor {
     #[env("REVERB_APP_SECRET")]
     pub reverb_app_secret: Option<String>,
 
+    /// `env('DVR_STORAGE_DISK', 'dvr')`: the disk of DVR settings without one of their own.
+    #[env("DVR_STORAGE_DISK")]
+    pub dvr_storage_disk: Option<String>,
+
+    /// `env('PUSH_RELAY_URL', 'https://push-relay.sparkison.dev')`: the relay TV notifications
+    /// are pushed to devices through.
+    #[env("PUSH_RELAY_URL")]
+    pub push_relay_url: Option<String>,
+
     /// `env('APP_NAME', 'm3u editor')`.
     #[env("APP_NAME")]
     pub app_name: Option<String>,

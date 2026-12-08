@@ -1004,8 +1004,8 @@ async fn cancel_recording(context: &Context, setting_ids: &[i64]) -> laravel::Re
 }
 
 /// `delete_dvr_recording`: a finished (or post-processing) recording's proxy resources
-/// released, its rule removed when spent, the row deleted and the deletion broadcast; the
-/// editor deletes the file and the library items made from it (`DvrRecordingDeleted`).
+/// released, its rule removed when spent, the row deleted and the deletion broadcast, then
+/// its file and the library items made from it deleted.
 async fn delete_recording(context: &Context, setting_ids: &[i64]) -> laravel::Result<Reply> {
     let target = match find_target(
         context,

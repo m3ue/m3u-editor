@@ -873,6 +873,34 @@ $recording(11, ['playlist_auth_id' => $xtreamAuth, 'status' => 'cancelled', 'tit
 $recording(12, ['playlist_auth_id' => $xtreamAuth, 'status' => 'purged', 'title' => 'Purged', 'scheduled_start' => $at(-60), 'file_size_bytes' => 9000]);
 DB::table('channels')->where('id', 6101)->update(['dvr_recording_id' => $completed, 'logo' => 'dvr-art/news-hour.jpg']);
 DB::table('channels')->where('id', 6102)->update(['dvr_recording_id' => $ownerCompleted, 'logo' => 'https://img.test/cooking.jpg']);
+// DVR library items to delete with their recordings (disabled, so no listing shows them): a
+// one-episode series that goes with its episode (and its tag), and a two-season series that
+// keeps going but loses the season its episode emptied
+$dvrLibrary = function (string $name, array $seasons) use ($userId, $withAuths, $now): array {
+    $seriesId = DB::table('series')->insertGetId(['name' => $name, 'import_batch_no' => 'dvr', 'user_id' => $userId, 'playlist_id' => $withAuths->id,
+        'enabled' => false, 'created_at' => $now, 'updated_at' => $now]);
+    $episodes = [];
+    foreach ($seasons as $number => $episodeIds) {
+        $seasonId = DB::table('seasons')->insertGetId(['name' => "Season {$number}", 'season_number' => $number, 'import_batch_no' => 'dvr', 'user_id' => $userId,
+            'playlist_id' => $withAuths->id, 'series_id' => $seriesId, 'created_at' => $now, 'updated_at' => $now]);
+        foreach ($episodeIds as $episodeId) {
+            DB::table('episodes')->insert(['id' => $episodeId, 'title' => "{$name} {$episodeId}", 'import_batch_no' => 'dvr', 'user_id' => $userId,
+                'playlist_id' => $withAuths->id, 'series_id' => $seriesId, 'season_id' => $seasonId, 'episode_num' => 1, 'season' => $number,
+                'container_extension' => 'mkv', 'enabled' => false, 'created_at' => $now, 'updated_at' => $now]);
+            $episodes[] = $episodeId;
+        }
+    }
+
+    return [$seriesId, $episodes];
+};
+[$dvrSingleSeries] = $dvrLibrary('DVR Single', [1 => [996101]]);
+$dvrLibrary('DVR Seasons', [1 => [996102], 2 => [996103]]);
+DB::table('taggables')->insert(['tag_id' => $tag('DVR Single Tag', 'parity-dvr', 1), 'taggable_type' => Series::class, 'taggable_id' => $dvrSingleSeries]);
+foreach ([[14, 996101, 'DVR Single'], [15, 996102, 'DVR Seasons']] as [$n, $episodeId, $title]) {
+    $recordingId = $recording($n, ['playlist_auth_id' => $xtreamAuth, 'status' => 'completed', 'title' => $title, 'scheduled_start' => $at(-70 - $n),
+        'file_path' => "dvr/library/{$title}/episode.mkv", 'file_size_bytes' => 1000]);
+    DB::table('episodes')->where('id', $episodeId)->update(['dvr_recording_id' => $recordingId]);
+}
 $guide = fn (string $channel, float $start, ?float $end, string $title, array $extra = []) => DB::table('epg_programmes')->insert([
     'epg_id' => 1, 'epg_channel_id' => $channel, 'title' => $title, 'start_time' => $wall($start), 'end_time' => $end === null ? null : $wall($end),
     'created_at' => $now, 'updated_at' => $now, ...$extra,

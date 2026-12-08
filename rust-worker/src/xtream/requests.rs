@@ -7,6 +7,7 @@ use laravel::cache;
 use laravel::db;
 use laravel::model::create;
 use laravel::prelude::*;
+use laravel::time::tz::TimeZone;
 use serde_json::{Map, Value, json};
 
 use super::validation::{Rule, failing_fields, php_trim};
@@ -16,7 +17,8 @@ use crate::media::on_demand;
 use crate::media::tmdb::matching::Tmdb;
 use crate::models::{ArrIntegration, ArrQueueEvent, MediaRequest, PlaylistAuth};
 use crate::playlist::output::{Playlist, items};
-use crate::support::{app_time, callbacks, json as php, numbers, php_cache::rate_limiter};
+use crate::support::{app_time, json as php, lang, numbers, php_cache::rate_limiter};
+use crate::tv_notifications::{Audience, Recipient, TvNotification};
 
 /// `requestRateLimit()`: a login's attempts per minute at each action.
 fn rate_limit_for(action: &str) -> Option<i64> {
@@ -805,7 +807,7 @@ pub async fn status(context: &Context) -> laravel::Result<Reply> {
     if matches!(status.as_str(), "completed" | "imported") {
         if can_persist_completed && requested_seasons_available(&request, &integration).await {
             status = "completed".into();
-            if let Some(completed) = complete(&request, context).await? {
+            if let Some(completed) = complete(&request, name.as_deref(), context).await? {
                 formatted = completed.format(name.as_deref(), &context.timezone);
             }
         } else {
@@ -866,10 +868,14 @@ async fn seasons_have_files(integration: &ArrIntegration, external_id: &str, sea
     }))
 }
 
-/// `completeRequest()`: the request moved from approved to completed, when it still was;
-/// the editor then broadcasts the change and notifies the requester. The refreshed request,
-/// or `None` when another check got there first.
-async fn complete(request: &MediaRequest, context: &Context) -> laravel::Result<Option<MediaRequest>> {
+/// `completeRequest()`: the request moved from approved to completed, when it still was,
+/// then the change broadcast and the requester notified (`announceTransition()`). The
+/// refreshed request, or `None` when another check got there first.
+async fn complete(
+    request: &MediaRequest,
+    integration_name: Option<&str>,
+    context: &Context,
+) -> laravel::Result<Option<MediaRequest>> {
     let now = app_time::to_second(context.wall_clock());
     let updated = laravel::model::update!(MediaRequest::query()
         .filter(MediaRequest::id.eq(request.id) & MediaRequest::status.eq("approved")) {
@@ -880,16 +886,69 @@ async fn complete(request: &MediaRequest, context: &Context) -> laravel::Result<
     if updated != 1 {
         return Ok(None);
     }
-    callbacks::push(
-        "default",
-        "App\\Jobs\\RustWorker\\MediaRequestCompleted@handle",
-        json!({ "request_id": request.id }),
-    )
-    .await?;
-    MediaRequest::query()
+    let completed = MediaRequest::query()
         .filter(MediaRequest::id.eq(request.id))
         .first()
+        .await?;
+    if let Some(completed) = &completed {
+        announce_transition(
+            completed,
+            integration_name,
+            "Request Completed",
+            "success",
+            &context.timezone,
+        )
+        .await?;
+    }
+    Ok(completed)
+}
+
+/// `ContentRequestService::announceTransition()`: `MediaRequestStatusEvent` on the requesting
+/// Playlist Auth's channel, and a TV notification for it.
+async fn announce_transition(
+    request: &MediaRequest,
+    integration_name: Option<&str>,
+    title: &str,
+    status: &str,
+    timezone: &TimeZone,
+) -> laravel::Result<()> {
+    let Some(auth_id) = request.playlist_auth_id else {
+        return Ok(());
+    };
+    let Some(recipient) = Recipient::assigned_to(auth_id).await? else {
+        return Ok(());
+    };
+    let morph = recipient.kind.morph();
+    let mut payload = json!({ "notifiableType": morph, "notifiableUuid": recipient.uuid });
+    if let (Value::Object(payload), Value::Object(formatted)) =
+        (&mut payload, request.format(integration_name, timezone))
+    {
+        payload.extend(formatted);
+    }
+    // PHP queues the broadcast; a failed one never fails the check
+    if let Err(error) = laravel::broadcast::private(format!("tv.{morph}.{}.{auth_id}", recipient.uuid))
+        .send_now("request.status", payload)
         .await
+    {
+        tracing::warn!("Failed to broadcast a media request status: {error}");
+    }
+    TvNotification {
+        title: lang::get(title),
+        body: Some(request.title.clone()),
+        status: status.into(),
+    }
+    .broadcast(
+        &recipient,
+        "requests",
+        Audience::PlaylistAuth(auth_id),
+        Some(json!({
+            "request_id": request.id,
+            "request_title": request.title,
+            "request_status": request.status,
+        })),
+        timezone,
+    )
+    .await
 }
 
 /// `request_dismiss`.

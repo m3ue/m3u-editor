@@ -15,11 +15,14 @@ The plan is for this app to become the main application, with PHP trimmed to the
 - Domain modules (`src/playlist/`, `src/epg/`, `src/custom_playlist/`, `src/dvr/`, `src/media/`, `src/network/`): the ported services.
 - `src/mail/`: the editor's emails and the `smtp` mailer (Settings > SMTP over `lettre`). Their views are in `resources/views/mail`, embedded in the binary as the `editor::` namespace.
 - `src/support/`: shared value objects and helpers that mirror PHP behavior (string, URL, JSON and time quirks).
-- `tests/`: integration tests. `parity/`: the PHP against Rust parity suite (see `parity/README.md`).
+- `tests/`: integration tests (`#[laravel::test]`, built by `src/testing.rs`). `parity/`: the PHP against Rust parity suite (see `parity/README.md`).
+- `database/schema/postgres-schema.sql`: the editor's schema, dumped from its PHP migrations, that the test databases are built from.
 
 ## Commands
 
 - Run tests: `cargo test --release --lib` (filter by name, e.g. `cargo test --release --lib epg`)
+- Run the integration tests: `cargo test --release --test <name>`. Tests that take an `Application` get a copy of the test database each (`refresh_database`), so they need a PostgreSQL user that can create databases, set in a `.env.testing` (`DB_HOST`, `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD`), and `psql` on the `PATH`.
+- Refresh the test schema after the editor's migrations change: migrate a scratch database with the editor (`createdb m3ue_rust_schema`, then `DB_DATABASE=m3ue_rust_schema php artisan migrate`), dump it with `DB_DATABASE=m3ue_rust_schema php artisan schema:dump --path=rust-worker/database/schema/postgres-schema.sql`, then drop it. The test databases rebuild when the dump changes.
 - Lint Rust: `cargo clippy --release --all-targets -- -D warnings`
 - Format Rust: `cargo fmt`
 - Build: `cargo build --release`

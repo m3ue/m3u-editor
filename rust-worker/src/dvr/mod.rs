@@ -3,6 +3,7 @@
 
 pub mod actions;
 pub mod events;
+pub mod files;
 pub mod programmes;
 pub mod retention;
 pub mod scheduler;

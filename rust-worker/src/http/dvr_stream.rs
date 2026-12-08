@@ -74,21 +74,7 @@ impl Recording {
 
     /// `resolveStorageDisk()`'s root on this machine.
     fn disk_root(&self) -> Option<PathBuf> {
-        let disk = self
-            .storage_disk
-            .clone()
-            .filter(|disk| !disk.is_empty() && disk != "0")
-            .or_else(|| std::env::var("DVR_STORAGE_DISK").ok().filter(|disk| !disk.is_empty()))
-            .unwrap_or_else(|| "dvr".into());
-        match disk.as_str() {
-            "dvr" => Some(
-                std::env::var("DVR_STORAGE_PATH")
-                    .ok()
-                    .filter(|path| !path.is_empty())
-                    .map_or_else(|| storage::local_disk().join("dvr"), PathBuf::from),
-            ),
-            other => crate::proxy::cached::disk_root(other),
-        }
+        storage::disk_root(&crate::dvr::files::resolve_disk(self.storage_disk.as_deref()))
     }
 }
 
