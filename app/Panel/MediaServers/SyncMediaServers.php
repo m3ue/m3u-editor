@@ -10,7 +10,7 @@ use Illuminate\Support\Facades\Bus;
 
 /**
  * Start a sync of media servers: each is marked processing with its progress back at 0,
- * then its `SyncMediaServer` job is queued.
+ * then its `SyncMediaServer` job runs (which hands the sync to the Rust worker).
  */
 class SyncMediaServers extends PanelAction
 {
@@ -30,7 +30,6 @@ class SyncMediaServers extends PanelAction
                 'movie_progress' => 0,
                 'series_progress' => 0,
             ]);
-            // Queued as the Sync Now action always has, beside a sync already queued
             Bus::dispatch(new SyncMediaServer($id));
         }
 

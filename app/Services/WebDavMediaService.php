@@ -215,7 +215,7 @@ class WebDavMediaService implements MediaServer
                 ];
             }
 
-            $message = "Connected — {$validPaths} path(s) accessible";
+            $message = "Connected - {$validPaths} path(s) accessible";
             if (! empty($errors)) {
                 $message .= '. Warnings: '.implode('; ', $errors);
             }
@@ -270,10 +270,10 @@ class WebDavMediaService implements MediaServer
             }
 
             $label = match ($response->status()) {
-                401 => 'HTTP 401 Unauthorized — check username/password',
-                403 => 'HTTP 403 Forbidden — credentials valid but access denied',
-                404 => 'HTTP 404 Not Found — path does not exist on the server',
-                405 => 'HTTP 405 Method Not Allowed — server may not support WebDAV',
+                401 => 'HTTP 401 Unauthorized - check username/password',
+                403 => 'HTTP 403 Forbidden - credentials valid but access denied',
+                404 => 'HTTP 404 Not Found - path does not exist on the server',
+                405 => 'HTTP 405 Method Not Allowed - server may not support WebDAV',
                 default => "HTTP {$response->status()}",
             };
 

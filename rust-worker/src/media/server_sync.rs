@@ -1,9 +1,10 @@
 //! `SyncMediaServer`, from its movie sync to the stale cleanup: every movie as a VOD channel,
 //! every series with its seasons and episodes, then the rows the server no longer lists
 //! removed. Emby and Jellyfin are read here, Plex in `plex`, mounted folders in `local` and
-//! WebDAV servers in `webdav`; each hands the sync Emby-shaped items. The editor tests the connection, checks the selected
-//! libraries and sets the playlist up before handing off, and finishes the sync (statuses,
-//! notifications, the follow-up jobs) from the result.
+//! WebDAV servers in `webdav`; each hands the sync Emby-shaped items. `preflight` first tests
+//! the connection and checks the selected libraries (an AIOStreams sync ends there, with its
+//! manifest read). The editor sets the playlist up before handing off, and finishes the sync
+//! (statuses, notifications, the follow-up jobs) from the result.
 //!
 //! The Emby/Jellyfin requests are `EmbyJellyfinService`'s (paged `/Items`, `/Users/{id}/Items/{id}`,
 //! `/Shows/{id}/Seasons` and `/Shows/{id}/Episodes`, each tried twice a second apart), and
@@ -24,11 +25,13 @@ use sha2::Sha256;
 mod library;
 mod local;
 mod plex;
+mod preflight;
 pub mod torrent;
 mod webdav;
 
 pub use library::LibraryOptions;
 pub use plex::PlexLibraries;
+pub use preflight::AioStreamsOptions;
 
 use crate::media::tmdb::enrichment;
 use crate::models::{Category, Episode, Group, MediaServerChannel, MediaServerSyncProgress, Season, Series};
@@ -50,6 +53,23 @@ pub struct Options {
     pub kind: String,
     pub playlist_id: i64,
     pub playlist_user_id: i64,
+    /// The integration's owner (notified of missing libraries and AIOStreams connections).
+    #[serde(default)]
+    pub user_id: Option<i64>,
+    #[serde(default)]
+    pub name: String,
+    /// `usesUserLogin()`: the libraries are the user's views.
+    #[serde(default)]
+    pub uses_user_login: bool,
+    /// `selected_library_ids ?? []`, checked against the server's libraries.
+    #[serde(default)]
+    pub selected_library_ids: Vec<Value>,
+    /// `available_libraries ?? []`, which names the missing ones.
+    #[serde(default)]
+    pub available_libraries: Vec<Value>,
+    /// AIOStreams: the manifest to connect to (there is no library to sync).
+    #[serde(default)]
+    pub aiostreams: Option<AioStreamsOptions>,
     /// The server's base URL (Emby, Jellyfin and Plex).
     #[serde(default)]
     pub base_url: String,
@@ -86,7 +106,8 @@ pub struct Options {
     /// proxy URLs (`MediaServerProxyController::generate*ProxyUrl()`).
     pub proxy_base_url: String,
     pub url_version: i64,
-    /// The job's stats so far (the library check may have added an error).
+    /// The job's stats so far.
+    #[serde(default)]
     pub stats: Stats,
     /// The moment to sync at (RFC 3339), standing in for `now()`. Only the parity harness
     /// sends it.
@@ -121,6 +142,8 @@ pub struct Outcome {
     pub error: Option<String>,
     /// An existing channel was re-enabled (`ChannelObserver::updated()` queues the Plex DVR sync).
     pub enabled_changed: bool,
+    /// An AIOStreams sync, finished once it connected (the editor has nothing left to do).
+    pub connected: bool,
 }
 
 struct Sync<'a> {
@@ -133,6 +156,7 @@ struct Sync<'a> {
     failed_series: i64,
     target_deleted: bool,
     enabled_changed: bool,
+    connected: bool,
     user_id: Option<String>,
     /// The progress columns as last written (Eloquent only writes changed ones).
     progress: HashMap<&'static str, i32>,
@@ -159,6 +183,7 @@ pub async fn sync(options: &Options, timezone: &TimeZone) -> laravel::Result<Out
         failed_series: 0,
         target_deleted: false,
         enabled_changed: false,
+        connected: false,
         user_id: None,
         progress: HashMap::new(),
         torrent_series: HashMap::new(),
@@ -183,11 +208,16 @@ pub async fn sync(options: &Options, timezone: &TimeZone) -> laravel::Result<Out
         target_deleted: run.target_deleted,
         error,
         enabled_changed: run.enabled_changed,
+        connected: run.connected,
     })
 }
 
 impl Sync<'_> {
     async fn run(&mut self) -> laravel::Result<()> {
+        if let preflight::Checked::Connected = self.preflight().await? {
+            self.connected = true;
+            return Ok(());
+        }
         if self.options.import_movies {
             self.sync_movies().await?;
             if self.target_deleted {
@@ -1818,6 +1848,7 @@ mod tests {
             failed_series: 0,
             target_deleted: false,
             enabled_changed: false,
+            connected: false,
             user_id: None,
             progress: HashMap::new(),
             torrent_series: HashMap::new(),

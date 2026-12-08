@@ -107,12 +107,8 @@ pub(super) async fn flush(call: &Call<'_>) -> laravel::Result<Response> {
             )
             .save(call, by_id(integration.id))
             .await?;
-        // `SyncMediaServer::dispatch()`, so not queued beside a sync already queued
-        request_job(
-            "sync_media_server",
-            json!({ "integration_id": integration.id, "unique": true }),
-        )
-        .await?;
+        // `SyncMediaServer::dispatch()`: the worker skips it while a sync of the integration runs
+        request_job("sync_media_server", json!({ "integration_id": integration.id })).await?;
     }
     Ok(php_json(200, &json!({ "flushed": ids })))
 }

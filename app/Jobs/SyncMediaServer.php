@@ -14,37 +14,26 @@ use App\Services\PlexService;
 use App\Services\RustWorker;
 use App\Services\TmdbService;
 use App\Services\WebDavMediaService;
-use Exception;
+use App\Settings\GeneralSettings;
 use Filament\Notifications\Notification;
-use Illuminate\Contracts\Queue\ShouldBeUnique;
-use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
-use InvalidArgumentException;
 
 /**
  * SyncMediaServer Job - The "Engine" for media server syncs
  *
- * Checks the media server connection and the selected libraries, then hands the library
- * sync (into the playlist's groups, channels, categories, series, seasons and episodes) to
- * the Rust worker (`media-server.sync`); App\Jobs\RustWorker\MediaServerSynced finishes
- * it with completed() or syncFailed(). AIOStreams has no library to sync.
+ * Marks the integration as processing, sets its playlist up and hands the rest to the Rust
+ * worker (`media-server.sync`): the connection test, the selected-library check and the
+ * library sync (into the playlist's groups, channels, categories, series, seasons and
+ * episodes). App\Jobs\RustWorker\MediaServerSynced finishes it with completed() or
+ * syncFailed(). An AIOStreams sync only reads the manifest, which the worker finishes itself.
+ * The worker holds the per-integration lock for as long as the sync runs.
  */
-class SyncMediaServer implements ShouldBeUnique, ShouldQueue
+class SyncMediaServer
 {
     use Queueable;
-
-    /**
-     * Number of times to retry on failure.
-     */
-    public int $tries = 1;
-
-    /**
-     * Timeout in seconds, from MEDIA_SERVER_SYNC_TIMEOUT (set in the constructor).
-     */
-    public int $timeout = 7200;
 
     /**
      * Sync statistics.
@@ -70,33 +59,12 @@ class SyncMediaServer implements ShouldBeUnique, ShouldQueue
     protected string $batchNo;
 
     /**
-     * Set once the integration or its playlist is found deleted mid-sync.
-     */
-    protected bool $syncTargetDeleted = false;
-
-    /**
-     * The number of seconds after which the job's unique lock will be released.
-     * Matches the job timeout (set in the constructor).
-     */
-    public int $uniqueFor = 7200;
-
-    /**
      * Create a new job instance.
      */
     public function __construct(
         public int $integrationId,
     ) {
         $this->batchNo = Str::orderedUuid()->toString();
-        $this->timeout = (int) config('dev.media_server_sync_timeout', 7200);
-        $this->uniqueFor = $this->timeout;
-    }
-
-    /**
-     * Get the unique ID for this job (prevents duplicate syncs for the same integration).
-     */
-    public function uniqueId(): string
-    {
-        return 'sync-media-server-'.$this->integrationId;
     }
 
     /**
@@ -136,64 +104,15 @@ class SyncMediaServer implements ShouldBeUnique, ShouldQueue
             // Ensure playlist exists for this integration
             $playlist = $this->ensurePlaylist($integration);
 
-            // Create the service
-            $service = MediaServerService::make($integration);
-
-            // Test connection first
-            $connectionTest = $service->testConnection();
-            if (! $connectionTest['success']) {
-                throw new Exception('Connection failed: '.$connectionTest['message']);
-            }
-
-            // AIOStreams is on-demand only — no content to sync after connection is verified.
-            if ($integration->isAioStreams()) {
-                $integration->update([
-                    'status' => 'completed',
-                    'progress' => 100,
-                    'movie_progress' => 100,
-                    'series_progress' => 100,
-                    'last_synced_at' => now(),
-                    'aiostreams_catalogs' => $integration->aiostreams_catalogs,
-                    'aiostreams_logo' => $integration->aiostreams_logo,
-                    'aiostreams_selected_catalog_ids' => $integration->aiostreams_selected_catalog_ids,
-                    'aiostreams_meta_id_prefixes' => $integration->aiostreams_meta_id_prefixes,
-                ]);
-
-                $playlist->update([
-                    'status' => Status::Completed,
-                    'processing' => [],
-                    'synced' => now(),
-                ]);
-
-                Notification::make()
-                    ->success()
-                    ->title(__('AIOStreams Connected'))
-                    ->body($connectionTest['message'] ?? "Connected to {$integration->name}.")
-                    ->broadcast($integration->user)
-                    ->sendToDatabase($integration->user);
-
-                return;
-            }
-
-            // Validate selected libraries still exist
-            $this->validateSelectedLibraries($integration, $service);
-
-            $integration->update(['progress' => 10]);
-
-            // The Rust worker syncs the library from here;
+            // The Rust worker tests the connection and syncs the library from here;
             // App\Jobs\RustWorker\MediaServerSynced finishes the sync
             app(RustWorker::class)->push('media-server.sync', [
-                'options' => $this->rustOptions($integration, $playlist, $service),
+                'options' => $this->rustOptions($integration, $playlist, MediaServerService::make($integration)),
                 'timezone' => date_default_timezone_get(),
+                'timeout' => (int) config('dev.media_server_sync_timeout', 7200),
                 'context' => ['integration_id' => $integration->id, 'playlist_id' => $playlist->id],
             ]);
         } catch (\Throwable $e) {
-            if (isset($playlist) && $this->syncTargetWasDeleted($playlist)) {
-                $this->logSyncTargetDeleted($integration);
-
-                return;
-            }
-
             $this->stats['errors'][] = $e->getMessage();
             $this->syncFailed($integration, $playlist ?? null, $e->getMessage(), $e->getTraceAsString());
         }
@@ -290,10 +209,15 @@ class SyncMediaServer implements ShouldBeUnique, ShouldQueue
     /**
      * Finish a sync the Rust worker ran (App\Jobs\RustWorker\MediaServerSynced).
      *
-     * @param  array{stats: array<string, mixed>, target_deleted: bool, error: ?string, enabled_changed: bool}  $outcome
+     * @param  array{stats: array<string, mixed>, target_deleted: bool, error: ?string, enabled_changed: bool, connected?: bool}  $outcome
      */
     public static function finishFromRust(int $integrationId, int $playlistId, array $outcome): void
     {
+        // AIOStreams: the worker stored the manifest and finished the sync itself
+        if ($outcome['connected'] ?? false) {
+            return;
+        }
+
         $job = new self($integrationId);
         $job->stats = $outcome['stats'];
 
@@ -334,7 +258,7 @@ class SyncMediaServer implements ShouldBeUnique, ShouldQueue
             $service instanceof PlexService,
             $service instanceof LocalMediaService,
             $service instanceof WebDavMediaService => $service->rustClientOptions(),
-            default => throw new InvalidArgumentException("Media server type {$integration->type} has no library to sync"),
+            default => [],
         };
 
         return [
@@ -342,6 +266,17 @@ class SyncMediaServer implements ShouldBeUnique, ShouldQueue
             'kind' => $integration->type,
             'playlist_id' => $playlist->id,
             'playlist_user_id' => $playlist->user_id,
+            'user_id' => $integration->user_id,
+            'name' => (string) $integration->name,
+            'uses_user_login' => $integration->usesUserLogin(),
+            'selected_library_ids' => array_values($integration->selected_library_ids ?? []),
+            'available_libraries' => array_values($integration->available_libraries ?? []),
+            'aiostreams' => $integration->isAioStreams() ? [
+                'manifest_url' => $integration->manifest_url,
+                'enable_all_catalogs' => (bool) $integration->aiostreams_enable_all_catalogs,
+                'selected_catalog_ids' => array_values($integration->aiostreams_selected_catalog_ids ?? []),
+                'rate_limit' => app(GeneralSettings::class)->aiostreams_rate_limit ?? 20,
+            ] : null,
             ...$client,
             'genre_handling' => $integration->genre_handling,
             'import_movies' => (bool) $integration->import_movies,
@@ -357,85 +292,11 @@ class SyncMediaServer implements ShouldBeUnique, ShouldQueue
     }
 
     /**
-     * Whether the integration or its playlist was deleted while this sync was
-     * running. Deleting an integration also deletes its playlist, so without
-     * this check every remaining item fails a foreign key insert.
-     */
-    protected function syncTargetWasDeleted(Playlist $playlist): bool
-    {
-        if (! $this->syncTargetDeleted) {
-            $this->syncTargetDeleted = ! Playlist::query()->whereKey($playlist->id)->exists()
-                || ! MediaServerIntegration::query()->whereKey($this->integrationId)->exists();
-        }
-
-        return $this->syncTargetDeleted;
-    }
-
-    protected function logSyncTargetDeleted(MediaServerIntegration $integration): void
-    {
-        Log::info('SyncMediaServer: Integration or playlist deleted during sync, stopping', [
-            'integration_id' => $integration->id,
-            'name' => $integration->name,
-        ]);
-    }
-
-    /**
      * Ensure a playlist exists for this integration.
      */
     protected function ensurePlaylist(MediaServerIntegration $integration): Playlist
     {
         return $integration->getOrCreatePlaylist();
-    }
-
-    /**
-     * Validate that selected libraries still exist on the media server.
-     * If libraries are missing, send a warning notification.
-     */
-    protected function validateSelectedLibraries(
-        MediaServerIntegration $integration,
-        MediaServer $service
-    ): void {
-        // Skip validation if no libraries are selected (backwards compatibility)
-        if (empty($integration->selected_library_ids)) {
-            return;
-        }
-
-        // Fetch current libraries from the media server
-        $currentLibraries = $service->fetchLibraries()->toArray();
-
-        // Check for missing libraries
-        $missingIds = $integration->validateSelectedLibraries($currentLibraries);
-
-        if (! empty($missingIds)) {
-            // Get names of missing libraries from the cached available_libraries
-            $availableLibraries = $integration->available_libraries ?? [];
-            $missingNames = collect($availableLibraries)
-                ->filter(fn ($lib) => in_array($lib['id'], $missingIds))
-                ->pluck('name')
-                ->toArray();
-
-            $missingNamesStr = ! empty($missingNames)
-                ? implode(', ', $missingNames)
-                : implode(', ', $missingIds);
-
-            // Log warning
-            Log::warning('SyncMediaServer: Some selected libraries no longer exist', [
-                'integration_id' => $integration->id,
-                'missing_library_ids' => $missingIds,
-                'missing_library_names' => $missingNames,
-            ]);
-
-            // Send warning notification to user
-            Notification::make()
-                ->warning()
-                ->title('Missing Libraries Detected')
-                ->body("The following libraries no longer exist on {$integration->name}: {$missingNamesStr}. Please update your library selection.")
-                ->broadcast($integration->user)
-                ->sendToDatabase($integration->user);
-
-            // Track in sync stats
-            $this->stats['errors'][] = "Missing libraries: {$missingNamesStr}";
-        }
     }
 
     /**

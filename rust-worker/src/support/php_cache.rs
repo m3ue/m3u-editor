@@ -306,3 +306,54 @@ pub mod rate_limiter {
         (available_at - now.as_second()).max(0)
     }
 }
+
+/// `RateLimiter::tooManyAttempts($key, $maxAttempts)`, then `availableIn($key)`: the seconds
+/// to wait before the next attempt, or none. The counter and its `:timer` are plain numbers
+/// (the Redis store leaves numeric values unserialized).
+pub async fn rate_limiter_wait(name: &str, max_attempts: i64) -> Option<u64> {
+    let mut connection = redis::connection(CONNECTION).ok()?;
+    let attempts: Option<i64> = AsyncCommands::get(&mut connection, key(name)).await.ok()?;
+    if attempts.unwrap_or(0) < max_attempts {
+        return None;
+    }
+    let timer: Option<i64> = AsyncCommands::get(&mut connection, key(&format!("{name}:timer")))
+        .await
+        .ok()?;
+    let Some(available_at) = timer else {
+        // `resetAttempts()`: the window passed
+        let _: Result<(), _> = AsyncCommands::del(&mut connection, key(name)).await;
+        return None;
+    };
+    let seconds = available_at - crate::support::app_time::instant().as_second();
+    (seconds > 0).then_some(seconds as u64)
+}
+
+/// `RateLimiter::hit($key, $decaySeconds)`.
+pub async fn rate_limiter_hit(name: &str, decay_seconds: u64) {
+    let Ok(mut connection) = redis::connection(CONNECTION) else {
+        return;
+    };
+    // `Cache::add()`: the Redis store's own script, so an existing key keeps its expiry
+    let add = "return redis.call('exists',KEYS[1])<1 and redis.call('setex',KEYS[1],ARGV[2],ARGV[1])";
+    let available_at = crate::support::app_time::instant().as_second() + decay_seconds as i64;
+    let _: Result<Option<String>, _> = connection
+        .eval(add)
+        .key(key(&format!("{name}:timer")))
+        .arg(available_at)
+        .arg(decay_seconds)
+        .await;
+    let added: Option<String> = connection
+        .eval(add)
+        .key(key(name))
+        .arg(0)
+        .arg(decay_seconds)
+        .await
+        .ok()
+        .flatten();
+    let Ok(hits) = AsyncCommands::incr::<_, _, i64>(&mut connection, key(name), 1).await else {
+        return;
+    };
+    if added.is_none() && hits == 1 {
+        let _: Result<(), _> = AsyncCommands::set_ex(&mut connection, key(name), 1, decay_seconds).await;
+    }
+}

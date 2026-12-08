@@ -10,12 +10,11 @@ use App\Services\TmdbService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\File;
-use Illuminate\Support\Facades\Queue;
 
 uses(RefreshDatabase::class);
 
 beforeEach(function () {
-    Queue::fake([SyncMediaServer::class]);
+    Bus::fake([SyncMediaServer::class]);
     $this->user = User::factory()->create();
 });
 

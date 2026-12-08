@@ -51,3 +51,20 @@ pub struct MediaServerSyncProgress {
     pub total_series: Option<i32>,
     pub updated_at: Option<Timestamp>,
 }
+
+/// The editor's `media_server_integrations` table, limited to what an AIOStreams sync writes
+/// once it read the manifest.
+#[model(table = "media_server_integrations")]
+pub struct MediaServerConnection {
+    pub id: i64,
+    pub status: Option<String>,
+    pub progress: Option<i32>,
+    pub movie_progress: Option<i32>,
+    pub series_progress: Option<i32>,
+    pub last_synced_at: Option<Timestamp>,
+    pub aiostreams_catalogs: Option<Value>,
+    pub aiostreams_logo: Option<String>,
+    pub aiostreams_selected_catalog_ids: Option<Value>,
+    pub aiostreams_meta_id_prefixes: Option<Value>,
+    pub updated_at: Option<Timestamp>,
+}

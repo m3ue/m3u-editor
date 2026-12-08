@@ -1,9 +1,9 @@
 <?php
 
 /**
- * Media server syncs hand the library sync to the Rust worker once the connection and the
- * selected libraries are checked; the worker's MediaServerSynced callback finishes the sync
- * as the PHP job did. AIOStreams has no library to sync.
+ * Media server syncs hand the connection test, the selected-library check and the library
+ * sync to the Rust worker; the worker's MediaServerSynced callback finishes the sync as the
+ * PHP job did. An AIOStreams sync only reads the manifest, which the worker finishes itself.
  */
 
 use App\Jobs\RustWorker\MediaServerSynced;
@@ -54,24 +54,30 @@ function rustMediaServerOutcome(array $overrides = []): array
     ], $overrides);
 }
 
-it('hands an Emby sync to the Rust worker after checking the connection', function () {
-    Http::fake(['10.0.0.2:8096/System/Info/Public' => Http::response(['ServerName' => 'Emby', 'Version' => '4.9'])]);
+it('hands an Emby sync to the Rust worker, which tests the connection', function () {
+    config(['dev.media_server_sync_timeout' => 3600]);
     $integration = rustMediaServerIntegration($this->user, $this->playlist, 'emby');
 
     rustMediaServerWorker()->shouldReceive('push')->once()->withArgs(fn (string $name, array $data): bool => $name === 'media-server.sync'
         && $data['options']['integration_id'] === $integration->id
         && $data['options']['playlist_id'] === $this->playlist->id
+        && $data['options']['user_id'] === $this->user->id
+        && $data['options']['name'] === 'Parity Server'
+        && $data['options']['uses_user_login'] === false
+        && $data['options']['selected_library_ids'] === []
+        && $data['options']['aiostreams'] === null
         && $data['options']['base_url'] === 'http://10.0.0.2:8096'
         && $data['options']['headers'] === [['X-Emby-Token', 'secret-key']]
         && $data['options']['genre_handling'] === 'primary'
         && $data['options']['import_series'] === false
         && $data['options']['movie_library_ids'] === null
+        && $data['timeout'] === 3600
         && $data['context'] === ['integration_id' => $integration->id, 'playlist_id' => $this->playlist->id])
         ->andReturn('id');
 
     (new SyncMediaServer($integration->id))->handle();
 
-    expect($integration->fresh())->status->toBe('processing')->progress->toBe(10);
+    expect($integration->fresh())->status->toBe('processing')->progress->toBe(0);
 });
 
 it('hands a Plex sync to the Rust worker with its token and library selection', function () {
@@ -86,12 +92,50 @@ it('hands a Plex sync to the Rust worker with its token and library selection', 
         && $data['options']['kind'] === 'plex'
         && $data['options']['base_url'] === 'http://10.0.0.2:8096'
         && $data['options']['headers'] === [['X-Plex-Token', 'secret-key']]
-        && $data['options']['plex_libraries'] === ['movies' => ['1'], 'tvshows' => []])
+        && $data['options']['plex_libraries'] === ['movies' => ['1'], 'tvshows' => []]
+        && $data['options']['selected_library_ids'] === ['1']
+        && $data['options']['available_libraries'] === [['id' => '1', 'name' => 'Movies', 'type' => 'movies'], ['id' => '2', 'name' => 'TV', 'type' => 'tvshows']])
         ->andReturn('id');
 
     (new SyncMediaServer($integration->id))->handle();
 
-    expect($integration->fresh())->status->toBe('processing')->progress->toBe(10);
+    expect($integration->fresh()->status)->toBe('processing');
+});
+
+it('hands an AIOStreams sync to the Rust worker with its manifest settings', function () {
+    $integration = rustMediaServerIntegration($this->user, $this->playlist, 'aiostreams');
+    $integration->updateQuietly([
+        'manifest_url' => 'https://aio.example/stremio/token/manifest.json',
+        'aiostreams_enable_all_catalogs' => false,
+        'aiostreams_selected_catalog_ids' => ['top_movie'],
+    ]);
+
+    rustMediaServerWorker()->shouldReceive('push')->once()->withArgs(fn (string $name, array $data): bool => $name === 'media-server.sync'
+        && $data['options']['kind'] === 'aiostreams'
+        && $data['options']['aiostreams'] === [
+            'manifest_url' => 'https://aio.example/stremio/token/manifest.json',
+            'enable_all_catalogs' => false,
+            'selected_catalog_ids' => ['top_movie'],
+            'rate_limit' => 20,
+        ])
+        ->andReturn('id');
+
+    (new SyncMediaServer($integration->id))->handle();
+
+    expect($integration->fresh()->status)->toBe('processing');
+});
+
+it('leaves an AIOStreams sync the worker connected as it finished it', function () {
+    $integration = rustMediaServerIntegration($this->user, $this->playlist, 'aiostreams');
+    $integration->updateQuietly(['status' => 'completed', 'progress' => 100]);
+
+    SyncMediaServer::finishFromRust($integration->id, $this->playlist->id, rustMediaServerOutcome([
+        'stats' => ['errors' => []],
+        'connected' => true,
+    ]));
+
+    expect($integration->fresh())->status->toBe('completed')->sync_stats->toBeNull();
+    Notification::assertNothingSent();
 });
 
 it('hands a local media sync to the Rust worker with its paths', function () {

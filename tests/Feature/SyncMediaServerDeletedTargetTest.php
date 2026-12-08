@@ -27,11 +27,26 @@ beforeEach(function () {
         'user_id' => $this->user->id,
         'playlist_id' => $this->playlist->id,
     ]);
-
-    $this->job = new SyncMediaServer($this->integration->id);
 });
 
-it('keeps syncing when the integration and playlist still exist', function () {
-    expect((new ReflectionMethod($this->job, 'syncTargetWasDeleted'))->invoke($this->job, $this->playlist))
-        ->toBeFalse();
+function deletedTargetOutcome(bool $targetDeleted): array
+{
+    return [
+        'stats' => ['movies_synced' => 0, 'series_synced' => 0, 'episodes_synced' => 0, 'groups_created' => 0, 'categories_created' => 0, 'movies_removed' => 0, 'series_removed' => 0, 'episodes_removed' => 0, 'seasons_removed' => 0, 'groups_removed' => 0, 'categories_removed' => 0, 'errors' => ['Connection failed: down']],
+        'target_deleted' => $targetDeleted,
+        'error' => 'Connection failed: down',
+        'enabled_changed' => false,
+    ];
+}
+
+it('fails the sync when the integration and playlist still exist', function () {
+    SyncMediaServer::finishFromRust($this->integration->id, $this->playlist->id, deletedTargetOutcome(false));
+
+    expect($this->integration->fresh()->status)->toBe('failed');
+});
+
+it('stops quietly when the worker found the integration or playlist deleted', function () {
+    SyncMediaServer::finishFromRust($this->integration->id, $this->playlist->id, deletedTargetOutcome(true));
+
+    expect($this->integration->fresh()->status)->not->toBe('failed');
 });

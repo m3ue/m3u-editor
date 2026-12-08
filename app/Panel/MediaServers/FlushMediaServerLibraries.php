@@ -43,7 +43,7 @@ class FlushMediaServerLibraries extends PanelAction
 
             $integration->update([...ResetMediaServers::IDLE, 'sync_stats' => null]);
 
-            // Unique: not queued while a sync of this media server already is
+            // The worker skips it while a sync of this media server runs
             SyncMediaServer::dispatch($id);
         }
 

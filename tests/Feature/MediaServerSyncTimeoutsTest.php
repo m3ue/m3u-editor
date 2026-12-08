@@ -2,7 +2,9 @@
 
 use App\Jobs\SyncMediaServer;
 use App\Models\MediaServerIntegration;
+use App\Models\User;
 use App\Services\EmbyJellyfinService;
+use App\Services\RustWorker;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
@@ -21,13 +23,14 @@ function syncTimeoutsEmbyIntegration(): MediaServerIntegration
     ]);
 }
 
-it('takes the sync job timeout and unique lock from config', function () {
+it('hands the worker the sync timeout from config, which also bounds its per-integration lock', function () {
     config(['dev.media_server_sync_timeout' => 3600]);
+    $integration = syncTimeoutsEmbyIntegration();
+    $integration->fill(['name' => 'Emby', 'enabled' => true, 'user_id' => User::factory()->create()->id])->saveQuietly();
 
-    $job = new SyncMediaServer(integrationId: 1);
+    (new SyncMediaServer($integration->id))->handle();
 
-    expect($job->timeout)->toBe(3600)
-        ->and($job->uniqueFor)->toBe(3600);
+    expect(collect(app(RustWorker::class)->pushed)->firstWhere('job', 'media-server.sync')['data']['timeout'])->toBe(3600);
 });
 
 it('uses the configured request timeout for media server requests', function () {

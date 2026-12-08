@@ -6,8 +6,9 @@ use App\Models\Playlist;
 use App\Models\Series;
 use App\Models\User;
 use App\Services\MediaServerService;
+use App\Services\RustWorker;
 use App\Services\WebDavMediaService;
-use Illuminate\Contracts\Queue\ShouldBeUnique;
+use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
@@ -315,20 +316,25 @@ it('uses library name as default genre for webdav movies and series', function (
     expect($series->first()['Genres'])->toBe(['Drama']);
 });
 
-it('implements ShouldBeUnique to prevent concurrent sync jobs', function () {
-    $job = new SyncMediaServer(integrationId: 1);
+it('hands each sync to the worker, which locks it per integration for the sync timeout', function () {
+    $integrations = collect(['NAS One', 'NAS Two'])->map(fn (string $name): MediaServerIntegration => MediaServerIntegration::create([
+        'name' => $name,
+        'type' => 'webdav',
+        'host' => 'nas.local',
+        'port' => 5005,
+        'ssl' => false,
+        'enabled' => true,
+        'user_id' => $this->user->id,
+        'local_media_paths' => [['name' => 'Movies', 'path' => '/movies', 'type' => 'movies']],
+    ]));
 
-    expect($job)->toBeInstanceOf(ShouldBeUnique::class);
-    expect($job->uniqueId())->toBe('sync-media-server-1');
-    expect($job->uniqueFor)->toBe(7200)
-        ->and($job->timeout)->toBe(7200);
-});
+    // Creating an integration runs its first sync
+    $syncs = collect(app(RustWorker::class)->pushed)->where('job', 'media-server.sync')->values();
 
-it('generates different unique IDs for different integrations', function () {
-    $job1 = new SyncMediaServer(integrationId: 1);
-    $job2 = new SyncMediaServer(integrationId: 2);
-
-    expect($job1->uniqueId())->not->toBe($job2->uniqueId());
+    expect(new SyncMediaServer(integrationId: 1))->not->toBeInstanceOf(ShouldQueue::class)
+        ->and($syncs)->toHaveCount(2)
+        ->and($syncs->pluck('data.options.integration_id')->all())->toBe($integrations->pluck('id')->all())
+        ->and($syncs->pluck('data.timeout')->unique()->all())->toBe([7200]);
 });
 
 it('prevents duplicate series via unique database constraint', function () {

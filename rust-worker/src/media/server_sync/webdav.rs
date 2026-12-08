@@ -18,7 +18,7 @@ use super::torrent::{self, Parsed};
 use crate::support::hash;
 use crate::support::pcre::Pattern;
 
-const PROPFIND_BODY: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+pub(super) const PROPFIND_BODY: &str = r#"<?xml version="1.0" encoding="utf-8"?>
                         <D:propfind xmlns:D="DAV:">
                             <D:prop>
                                 <D:resourcetype/>
@@ -181,7 +181,7 @@ fn torrent_episode(file: &FileEntry, series_name: &str, name: String, parsed: &P
 }
 
 impl Sync<'_> {
-    fn webdav(&self) -> (&LibraryOptions, &WebDavConnection) {
+    pub(super) fn webdav(&self) -> (&LibraryOptions, &WebDavConnection) {
         let options = self
             .options
             .library
@@ -198,7 +198,7 @@ impl Sync<'_> {
         format!("{}/{}", connection.base_url.trim_end_matches('/'), encoded.join("/"))
     }
 
-    fn webdav_request(&self, method: Method, url: String) -> laravel::http::client::PendingRequest {
+    pub(super) fn webdav_request(&self, method: Method, url: String) -> laravel::http::client::PendingRequest {
         let (_, connection) = self.webdav();
         let verify = connection.verify_tls;
         let mut request = laravel::http::client::request(method, url)

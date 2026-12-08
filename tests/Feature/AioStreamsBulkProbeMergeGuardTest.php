@@ -176,7 +176,7 @@ it('excludes AIOStreams episodes from the Series list bulk "Probe Streams" actio
 
     findAndCallBulkAction(SeriesResource::getTableBulkActions(), 'probe-streams', new Collection([$series]));
 
-    expect(app(RustWorker::class)->pushed[0]['data']['options']['episode_ids'])->toBe([$normalEpisode->id]);
+    expect(collect(app(RustWorker::class)->pushed)->firstWhere('job', 'playlist.probe-vod-streams')['data']['options']['episode_ids'])->toBe([$normalEpisode->id]);
 });
 
 it('excludes AIOStreams episodes from the Series "Probe Episode Streams" row action even if probe_enabled was somehow left true', function () {
@@ -211,7 +211,7 @@ it('excludes AIOStreams episodes from the Series "Probe Episode Streams" row act
     expect($actionClosure)->not->toBeNull();
     app()->call($actionClosure, ['record' => $series]);
 
-    expect(app(RustWorker::class)->pushed[0]['data']['options']['episode_ids'])->toBe([$normalEpisode->id]);
+    expect(collect(app(RustWorker::class)->pushed)->firstWhere('job', 'playlist.probe-vod-streams')['data']['options']['episode_ids'])->toBe([$normalEpisode->id]);
 });
 
 it('does not let the Channels list bulk "Enable Probing" action turn on probing for AIOStreams-added channels', function () {
