@@ -58,11 +58,11 @@ if ($mode === 'setup') {
         'name' => 'Failed Guide', 'url' => 'http://guide.test/failed.xml', 'status' => Status::Failed,
     ]);
 
-    @mkdir($scriptDir, 0755, true);
-    $script = function (string $name, string $body) use ($scriptDir): string {
+    // The scripts are committed under parity/scripts/post-process, so the golden database's
+    // paths stay valid in check mode
+    $script = function (string $name) use ($scriptDir): string {
         $path = "{$scriptDir}/{$name}";
-        file_put_contents($path, "#!/bin/sh\n{$body}\n");
-        chmod($path, 0755);
+        is_executable($path) || throw new RuntimeException("missing parity script {$path}");
 
         return $path;
     };
@@ -122,16 +122,16 @@ if ($mode === 'setup') {
         ], $owner],
         ['epg-failed-skipped', 'failed-epg', ['path' => $hook('echo'), 'post' => false], [], $owner],
         ['epg-failed-sent', 'failed-epg', ['path' => $hook('echo'), 'post' => false, 'send_failed' => true, 'post_vars' => $everything], [], $owner],
-        ['script-exports', 'playlist', ['path' => $script('exports.sh', 'echo "name=$NAME time=$TIME url=$URL added=$ADDED"; printf "%s" "$NAMES"'), 'script_vars' => [
+        ['script-exports', 'playlist', ['path' => $script('exports.sh'), 'script_vars' => [
             ['export_name' => 'NAME', 'value' => 'name'], ['export_name' => 'TIME', 'value' => 'time'], ['export_name' => 'URL', 'value' => 'url'],
             ['export_name' => 'ADDED', 'value' => 'added_channels'], ['export_name' => 'NAMES', 'value' => 'added_channel_names'],
         ]], [], $owner],
-        ['script-stderr-ok', 'playlist', ['path' => $script('stderr-ok.sh', "echo out\necho 'a warning' >&2")], [], $owner],
-        ['script-exit-silent', 'playlist', ['path' => $script('exit-silent.sh', 'exit 3')], [], $owner],
-        ['script-exit-stderr', 'playlist', ['path' => $script('exit-stderr.sh', "echo partial\necho 'it broke' >&2\nexit 1")], [], $owner],
-        ['script-long', 'playlist', ['path' => $script('long.sh', 'i=0; while [ $i -lt 40 ]; do echo "line $i of a long script output"; i=$((i+1)); done')], [], $owner],
+        ['script-stderr-ok', 'playlist', ['path' => $script('stderr-ok.sh')], [], $owner],
+        ['script-exit-silent', 'playlist', ['path' => $script('exit-silent.sh')], [], $owner],
+        ['script-exit-stderr', 'playlist', ['path' => $script('exit-stderr.sh')], [], $owner],
+        ['script-long', 'playlist', ['path' => $script('long.sh')], [], $owner],
         ['script-missing', 'playlist', ['path' => "{$scriptDir}/missing.sh"], [], $owner],
-        ['script-not-admin', 'playlist', ['path' => $script('not-admin.sh', 'echo should not run')], [], $other],
+        ['script-not-admin', 'playlist', ['path' => $script('not-admin.sh')], [], $other],
         ['guarded-private-url', 'playlist', ['path' => $hook('echo'), 'post' => false], [], $owner],
         ['guarded-unresolvable-host', 'playlist', ['path' => 'http://93.184.215.14.nip.invalid/hook', 'post' => false], [], $owner],
     ];

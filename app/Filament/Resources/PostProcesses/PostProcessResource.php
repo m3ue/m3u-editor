@@ -175,7 +175,7 @@ class PostProcessResource extends Resource implements CopilotResource
                 ->required()
                 ->columnSpanFull()
                 // Local scripts run on the server, so only admins can pick them
-                // (RunPostProcess enforces the same rule at run time).
+                // (the worker's post-process.run enforces the same rule at run time).
                 ->options(fn (): array => array_filter([
                     'url' => 'URL',
                     'path' => auth()->user()?->isAdmin() ? 'Local file' : null,

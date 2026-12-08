@@ -842,7 +842,7 @@ class RustWorker
     }
 
     /**
-     * Queue the Rust run (`post-process.run`, in place of RunPostProcess) of each enabled post
+     * Queue the Rust run (`post-process.run`) of each enabled post
      * process of $model for $event. A deleted playlist or EPG goes with its attributes, as its
      * row is gone by the time the worker runs.
      */

@@ -416,7 +416,7 @@ suite_unmerge() {
 # Both sides build URLs on the editor's APP_URL and APP_PORT.
 suite_post_process() {
     echo "### post-process: RunPostProcess"
-    local scripts="$OUT/post-process-scripts"
+    local scripts="$HERE/scripts/post-process"
     copy_db "${PREFIX}_base" "${PREFIX}_php"
     php_setup post-process post_process.php setup "$XTREAM" "$PROVIDER" "$scripts"
     copy_db "${PREFIX}_php" "${PREFIX}_rust"

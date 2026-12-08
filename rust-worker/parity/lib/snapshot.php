@@ -438,7 +438,8 @@ if ($kind === 'import') {
     }
 } elseif ($kind === 'post-process') {
     foreach (DB::table('post_process_logs')->join('post_processes', 'post_processes.id', '=', 'post_process_logs.post_process_id')->orderBy('post_process_logs.id')->get(['post_processes.name as post_process', 'post_process_logs.name', 'post_process_logs.type', 'post_process_logs.status', 'post_process_logs.message']) as $row) {
-        echo "log\t", $json($row), "\n";
+        // The missing script's message names the parity checkout's path
+        echo "log\t", str_replace(dirname(__DIR__), '<parity>', $json($row)), "\n";
     }
 } elseif ($kind === 'notifications') {
     $rows = DB::table('notifications')->get(['notifiable_type', 'notifiable_id', 'type', 'read_at', 'data'])
@@ -446,6 +447,6 @@ if ($kind === 'import') {
         ->sort()
         ->values();
     foreach ($rows as $row) {
-        echo "notification\t{$row}\n";
+        echo "notification\t", str_replace(dirname(__DIR__), '<parity>', $row), "\n";
     }
 }
