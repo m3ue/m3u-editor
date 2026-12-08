@@ -9,8 +9,11 @@ use laravel::time::{Timestamp, ToSpan};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use crate::jobs::{CompleteSyncPhase, MatchPlaylistMediaSources, RunChannelEnableRules, RunFindReplaceRules};
+use crate::jobs::{
+    CompleteSyncPhase, MatchPlaylistMediaSources, ProbeVodStreams, RunChannelEnableRules, RunFindReplaceRules,
+};
 use crate::models::{Playlist, SyncRun, SyncRunPhase as Phase};
+use crate::playlist::stream_probe::VodOptions;
 use crate::support::php_cache::CacheLock;
 use crate::support::settings::GeneralSettings;
 use crate::support::{app_time, callbacks};
@@ -144,11 +147,19 @@ pub async fn advance(run_id: i64, phase: Phase) -> laravel::Result<Option<(SyncR
             return Ok(None);
         };
         if !run.plans(phase) {
-            tracing::warn!(run = run_id, phase = phase.value(), "SyncPipeline: Phase not in run plan. Ignoring.");
+            tracing::warn!(
+                run = run_id,
+                phase = phase.value(),
+                "SyncPipeline: Phase not in run plan. Ignoring."
+            );
             return Ok(None);
         }
         if run.is_phase_complete(phase) {
-            tracing::warn!(run = run_id, phase = phase.value(), "SyncPipeline: Phase already completed. Ignoring duplicate.");
+            tracing::warn!(
+                run = run_id,
+                phase = phase.value(),
+                "SyncPipeline: Phase already completed. Ignoring duplicate."
+            );
             return Ok(None);
         }
 
@@ -194,7 +205,12 @@ pub async fn dispatch_phase(run: &SyncRun, phase: Phase) -> laravel::Result<()> 
                 .dispatch()
                 .await?;
             } else {
-                CompleteSyncPhase { sync_run_id: run.id, phase }.dispatch().await?;
+                CompleteSyncPhase {
+                    sync_run_id: run.id,
+                    phase,
+                }
+                .dispatch()
+                .await?;
             }
         }
         Phase::ChannelEnableRules => {
@@ -207,8 +223,24 @@ pub async fn dispatch_phase(run: &SyncRun, phase: Phase) -> laravel::Result<()> 
             .dispatch()
             .await?;
         }
+        Phase::VodProbe | Phase::SeriesProbe => {
+            let settings = GeneralSettings::load().await?;
+            ProbeVodStreams {
+                options: vod_probe_options(playlist.id, phase == Phase::SeriesProbe, &settings).await?,
+                timezone,
+                context,
+            }
+            .dispatch()
+            .await?;
+        }
         Phase::MediaSourceMatch => {
-            MatchPlaylistMediaSources { playlist_id: playlist.id, timezone, context }.dispatch().await?;
+            MatchPlaylistMediaSources {
+                playlist_id: playlist.id,
+                timezone,
+                context,
+            }
+            .dispatch()
+            .await?;
         }
         _ => {
             callbacks::push(
@@ -227,7 +259,11 @@ pub async fn run_playlist(run: &SyncRun) -> laravel::Result<Option<Playlist>> {
     let playlist_id = run.context_playlist_id().unwrap_or(run.playlist_id);
     let playlist = Playlist::query().filter(Playlist::id.eq(playlist_id)).first().await?;
     if playlist.is_none() {
-        tracing::error!(run = run.id, playlist = playlist_id, "SyncPipeline: Playlist not found. Failing run.");
+        tracing::error!(
+            run = run.id,
+            playlist = playlist_id,
+            "SyncPipeline: Playlist not found. Failing run."
+        );
         fail(run.clone(), &format!("Playlist {playlist_id} not found")).await?;
     }
     Ok(playlist)
@@ -308,16 +344,73 @@ async fn write_phases(run: &SyncRun, now: Timestamp) -> laravel::Result<()> {
 
 /// Now as the editor writes `timestamp(0)` columns.
 async fn timestamp() -> laravel::Result<Timestamp> {
-    Ok(app_time::to_second(app_time::now(&GeneralSettings::load().await?.timezone())))
+    Ok(app_time::to_second(app_time::now(
+        &GeneralSettings::load().await?.timezone(),
+    )))
 }
 
 async fn playlist_rules(
     playlist_id: i64,
-) -> laravel::Result<(Vec<crate::playlist::rules::FindReplaceRule>, Vec<crate::playlist::rules::SortRule>)> {
+) -> laravel::Result<(
+    Vec<crate::playlist::rules::FindReplaceRule>,
+    Vec<crate::playlist::rules::SortRule>,
+)> {
     Ok((
         rules_column(playlist_id, "find_replace_rules").await?,
         rules_column(playlist_id, "sort_alpha_config").await?,
     ))
+}
+
+/// `dispatchProbe()`'s `ProbeStreams::rustOptions()`: the playlist's VOD probe settings, its
+/// VOD channels or (`is_series_probe`) its episodes.
+async fn vod_probe_options(
+    playlist_id: i64,
+    is_series_probe: bool,
+    settings: &GeneralSettings,
+) -> laravel::Result<VodOptions> {
+    let (timeout, use_batching, only_unprobed, include_disabled, retry_days, failure_threshold, scope) =
+        db::table("playlists")
+            .select([
+                "probe_timeout",
+                "probe_use_batching",
+                "auto_probe_vod_streams_only_unprobed",
+                "auto_probe_vod_streams_include_disabled",
+                "auto_probe_vod_streams_retry_failed_days",
+                "auto_probe_vod_streams_failure_threshold",
+                "auto_probe_series_scope",
+            ])
+            .filter(col("id").eq(playlist_id))
+            .first::<(
+                Option<i16>,
+                Option<bool>,
+                Option<bool>,
+                Option<bool>,
+                Option<i16>,
+                Option<i16>,
+                Option<String>,
+            )>()
+            .await?
+            .unwrap_or_default();
+    Ok(VodOptions {
+        playlist_id,
+        is_series_probe,
+        only_unprobed: only_unprobed.unwrap_or(true),
+        include_disabled: include_disabled.unwrap_or(false),
+        retry_failed_after_days: i64::from(retry_days.unwrap_or(7)).max(0),
+        failure_threshold: i64::from(failure_threshold.unwrap_or(0)),
+        // `SeriesProbeScope::groupColumn()`
+        series_group_column: match scope.as_deref() {
+            Some("season") => Some("season_id".to_owned()),
+            Some("series") => Some("series_id".to_owned()),
+            _ => None,
+        },
+        probe_timeout: u64::try_from(timeout.unwrap_or(15)).unwrap_or(0),
+        use_batching: use_batching.unwrap_or(false),
+        batch_concurrency: crate::config::editor().queue_max_processes(),
+        throttle: crate::playlist::xtream_connection::provider_throttle(settings),
+        channel_ids: None,
+        episode_ids: None,
+    })
 }
 
 /// A playlist's rules column (`array_values($playlist->{column} ?? [])`).

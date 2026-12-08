@@ -475,3 +475,59 @@ pub async fn complete_sync_phases(phases: PathBuf, console: &mut Console) -> lar
     }
     Ok(())
 }
+
+/// Dispatch sync run phases now, with the queue faked (for local testing): prints a summary
+/// of each job the worker would queue, one JSON line per job. The file holds a list of
+/// `{sync_run_id, phase}` whose phases the worker dispatches itself.
+#[command("sync:dispatch-phase")]
+pub async fn dispatch_sync_phases(phases: PathBuf, console: &mut Console) -> laravel::Result<()> {
+    use crate::jobs::{
+        CompleteSyncPhase, MatchPlaylistMediaSources, ProbeVodStreams, RunChannelEnableRules, RunFindReplaceRules,
+    };
+    use crate::models::SyncRun;
+
+    #[derive(serde::Deserialize)]
+    struct Dispatch {
+        sync_run_id: i64,
+        phase: crate::models::SyncRunPhase,
+    }
+
+    let dispatches: Vec<Dispatch> = serde_json::from_slice(&std::fs::read(phases)?)?;
+    for dispatch in dispatches {
+        let Some(run) = SyncRun::query()
+            .filter(SyncRun::id.eq(dispatch.sync_run_id))
+            .first()
+            .await?
+        else {
+            continue;
+        };
+        let queue = laravel::queue::fake();
+        crate::playlist::sync_pipeline::dispatch_phase(&run, dispatch.phase).await?;
+        // The summary the parity runner prints for the editor's pushes
+        let mut lines = Vec::new();
+        for pushed in queue.pushed::<RunFindReplaceRules>() {
+            let job = pushed.job();
+            lines.push(json!({"job": "playlist.find-replace-rules", "playlist_id": job.playlist_id, "user_id": job.user_id, "rules": job.rules.len(), "sort_rules": job.sort_rules.len(), "timezone": job.timezone, "context": job.context}));
+        }
+        for pushed in queue.pushed::<RunChannelEnableRules>() {
+            let job = pushed.job();
+            lines.push(json!({"job": "playlist.channel-enable-rules", "playlist_id": job.playlist_id, "rules": job.rules.len(), "timezone": job.timezone, "context": job.context}));
+        }
+        for pushed in queue.pushed::<ProbeVodStreams>() {
+            let job = pushed.job();
+            lines.push(json!({"job": "playlist.probe-vod-streams", "options": job.options, "timezone": job.timezone, "context": job.context}));
+        }
+        for pushed in queue.pushed::<MatchPlaylistMediaSources>() {
+            let job = pushed.job();
+            lines.push(json!({"job": "playlist.media-source-match", "playlist_id": job.playlist_id, "timezone": job.timezone, "context": job.context}));
+        }
+        for pushed in queue.pushed::<CompleteSyncPhase>() {
+            let job = pushed.job();
+            lines.push(json!({"job": "complete", "sync_run_id": job.sync_run_id, "phase": job.phase}));
+        }
+        for line in lines {
+            console.line(line.to_string());
+        }
+    }
+    Ok(())
+}

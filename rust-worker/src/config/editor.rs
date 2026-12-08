@@ -178,6 +178,15 @@ pub struct Editor {
     /// addresses.
     #[env("ALLOW_PRIVATE_WEBHOOK_URLS")]
     pub allow_private_webhook_urls: Option<String>,
+
+    /// `env('HORIZON_QUEUE_MAX_PROCESSES')`: the editor's default queue pool, which sizes the
+    /// stream probes' batches.
+    #[env("HORIZON_QUEUE_MAX_PROCESSES")]
+    pub horizon_queue_max_processes: Option<String>,
+
+    /// `env('DB_CONNECTION', 'sqlite')`.
+    #[env("DB_CONNECTION")]
+    pub db_connection: Option<String>,
 }
 
 impl Editor {
@@ -186,6 +195,20 @@ impl Editor {
         self.sync_run_stale_minutes
             .as_deref()
             .map_or(20, crate::support::numbers::int)
+    }
+
+    /// `config('horizon.defaults.m3u-editor-queue.maxProcesses', 12)`: the environment's
+    /// number when numeric, else 1 on SQLite (its database locks) and 12 otherwise.
+    pub fn queue_max_processes(&self) -> usize {
+        let fallback = if self.db_connection.as_deref().unwrap_or("sqlite") == "sqlite" {
+            1
+        } else {
+            12
+        };
+        self.horizon_queue_max_processes
+            .as_deref()
+            .and_then(crate::support::numbers::numeric)
+            .map_or(fallback, |value| (value as i64).max(0) as usize)
     }
 
     /// `config('proxy.media_server_url_version')`.

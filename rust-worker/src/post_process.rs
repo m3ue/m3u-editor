@@ -77,7 +77,10 @@ pub async fn dispatch(target: Target, event: &str, sync_status_id: Option<i64>) 
         Kind::Epg => "App\\Models\\Epg",
     };
     let ids: Vec<i64> = db::table("processables")
-        .join("post_processes", col("post_processes.id").eq(col("processables.post_process_id")))
+        .join(
+            "post_processes",
+            col("post_processes.id").eq(col("processables.post_process_id")),
+        )
         .filter(
             col("processables.processable_type").eq(morph)
                 & col("processables.processable_id").eq(target.id)
@@ -117,7 +120,13 @@ pub async fn run(post_process_id: i64, target: &Target, sync_status_id: Option<i
     let name = subject.attributes.name.clone();
     let user_id = subject.attributes.user_id;
     if !conditions_met(post_process.conditions.as_ref(), &subject) {
-        log(&post_process, &name, "skipped", "Post process skipped: conditions not met").await?;
+        log(
+            &post_process,
+            &name,
+            "skipped",
+            "Post process skipped: conditions not met",
+        )
+        .await?;
         return Ok(());
     }
 
@@ -131,7 +140,11 @@ pub async fn run(post_process_id: i64, target: &Target, sync_status_id: Option<i
                 } else {
                     Notification::danger()
                 };
-                notification.title(outcome.title).body(outcome.body).send_to(user_id).await?;
+                notification
+                    .title(outcome.title)
+                    .body(outcome.body)
+                    .send_to(user_id)
+                    .await?;
             }
         }
         Err(message) => {
@@ -247,7 +260,10 @@ async fn call_webhook(metadata: &Value, url: &str, subject: &Subject) -> Result<
     let no_body = metadata.get("no_body").is_some_and(php_json::truthy);
     let mut variables: Array<Value> = Array::default();
     for variable in list(metadata, "post_vars") {
-        let name = variable.get("variable_name").map(php_json::to_string).unwrap_or_default();
+        let name = variable
+            .get("variable_name")
+            .map(php_json::to_string)
+            .unwrap_or_default();
         let key = variable.get("value").map(php_json::to_string).unwrap_or_default();
         let value = variable_value(subject, &key).await.map_err(|error| error.to_string())?;
         variables.set(Key::from_php_string(&name), value);
@@ -307,7 +323,10 @@ fn set_header(headers: &mut Vec<(String, String)>, name: String, value: String) 
 fn merged_headers(headers: &[(String, String)]) -> Vec<(String, String)> {
     let mut merged: Vec<(String, String)> = Vec::new();
     for (name, value) in headers {
-        match merged.iter_mut().find(|(existing, _)| existing.eq_ignore_ascii_case(name)) {
+        match merged
+            .iter_mut()
+            .find(|(existing, _)| existing.eq_ignore_ascii_case(name))
+        {
             Some(header) => {
                 header.1.push_str(", ");
                 header.1.push_str(value);
@@ -344,7 +363,9 @@ impl Request {
     fn get(url: &str, query: &str) -> Self {
         let mut url = url.to_owned();
         if !query.is_empty() {
-            let (base, fragment) = url.split_once('#').map_or((url.as_str(), None), |(base, fragment)| (base, Some(fragment)));
+            let (base, fragment) = url
+                .split_once('#')
+                .map_or((url.as_str(), None), |(base, fragment)| (base, Some(fragment)));
             let separator = match base.find('?') {
                 Some(at) if at + 1 < base.len() => "&",
                 Some(_) => "",
@@ -373,7 +394,11 @@ async fn send(mut request: Request, headers: &[(String, String)], guarded: bool)
         let parsed = reqwest::Url::parse(&request.url).map_err(|error| error.to_string())?;
         let pinned = if guarded {
             let ip = network_guard::assert_url_safe(&request.url, &[]).await?;
-            let host = parsed.host_str().unwrap_or_default().trim_matches(['[', ']']).to_owned();
+            let host = parsed
+                .host_str()
+                .unwrap_or_default()
+                .trim_matches(['[', ']'])
+                .to_owned();
             Some((host, SocketAddr::new(ip, parsed.port_or_known_default().unwrap_or(80))))
         } else {
             None
@@ -409,7 +434,9 @@ async fn send(mut request: Request, headers: &[(String, String)], guarded: bool)
         redirects += 1;
         let next = parsed.join(location).map_err(|error| error.to_string())?;
         if !matches!(next.scheme(), "http" | "https") {
-            return Err(format!("Redirect URI, {next}, does not use one of the allowed redirect protocols: http, https"));
+            return Err(format!(
+                "Redirect URI, {next}, does not use one of the allowed redirect protocols: http, https"
+            ));
         }
         if matches!(response.status().as_u16(), 301..=303) && request.method != reqwest::Method::GET {
             request.method = reqwest::Method::GET;
@@ -462,7 +489,12 @@ fn json_object(variables: &Array<Value>) -> String {
     }
 }
 
-async fn run_script(post_process: &PostProcess, metadata: &Value, path: &str, subject: &Subject) -> Result<Outcome, String> {
+async fn run_script(
+    post_process: &PostProcess,
+    metadata: &Value,
+    path: &str,
+    subject: &Subject,
+) -> Result<Outcome, String> {
     // Scripts run as the worker's OS user, so only an admin may own one
     let owner = OutputUser::query()
         .find(post_process.user_id)
@@ -522,9 +554,7 @@ async fn run_script(post_process: &PostProcess, metadata: &Value, path: &str, su
 /// Symfony's `getExitCode()`: 128 plus the signal for a killed process.
 fn exit_code(status: std::process::ExitStatus) -> i32 {
     use std::os::unix::process::ExitStatusExt;
-    status
-        .code()
-        .unwrap_or_else(|| 128 + status.signal().unwrap_or(0))
+    status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0))
 }
 
 /// PHP's `rtrim()`.
@@ -784,17 +814,29 @@ mod tests {
         assert!(!holds(&playlist, "time", "is_empty", Value::Null));
         assert!(holds(&playlist, "id", "equals", json!("7")));
         assert!(holds(&playlist, "id", "equals", json!("7.0")));
-        assert!(!holds(&playlist, "id", "contains", json!("7")), "an int is not a string");
+        assert!(
+            !holds(&playlist, "id", "contains", json!("7")),
+            "an int is not a string"
+        );
         assert!(holds(&playlist, "name", "starts_with", json!("Synthetic")));
         assert!(holds(&playlist, "status", "not_equals", json!("failed")));
         assert!(holds(&playlist, "url", "is_empty", Value::Null));
-        assert!(holds(&playlist, "added_channels", "is_empty", Value::Null), "no sync log");
+        assert!(
+            holds(&playlist, "added_channels", "is_empty", Value::Null),
+            "no sync log"
+        );
         assert!(!holds(&playlist, "name", "unknown", json!("x")));
-        assert!(!condition_holds(&json!({"field": "0", "operator": "equals"}), &playlist));
+        assert!(!condition_holds(
+            &json!({"field": "0", "operator": "equals"}),
+            &playlist
+        ));
 
         let mut synced = subject("completed", Some(1.0));
         synced.stats_time = Some(json!(12.5));
-        assert!(holds(&synced, "time", "greater_than", json!("10")), "the sync's own duration wins");
+        assert!(
+            holds(&synced, "time", "greater_than", json!("10")),
+            "the sync's own duration wins"
+        );
 
         assert!(conditions_met(Some(&json!([])), &playlist));
         assert!(!conditions_met(
@@ -835,10 +877,22 @@ mod tests {
             Request::get("http://hook.test/run?token=abc", "a=1").url,
             "http://hook.test/run?token=abc&a=1"
         );
-        assert_eq!(Request::get("http://hook.test/run?token=abc", "").url, "http://hook.test/run?token=abc");
-        assert_eq!(Request::get("http://hook.test/run", "a=1").url, "http://hook.test/run?a=1");
-        assert_eq!(Request::get("http://hook.test/run?", "a=1").url, "http://hook.test/run?a=1");
-        assert_eq!(Request::get("http://hook.test/run#top", "a=1").url, "http://hook.test/run?a=1#top");
+        assert_eq!(
+            Request::get("http://hook.test/run?token=abc", "").url,
+            "http://hook.test/run?token=abc"
+        );
+        assert_eq!(
+            Request::get("http://hook.test/run", "a=1").url,
+            "http://hook.test/run?a=1"
+        );
+        assert_eq!(
+            Request::get("http://hook.test/run?", "a=1").url,
+            "http://hook.test/run?a=1"
+        );
+        assert_eq!(
+            Request::get("http://hook.test/run#top", "a=1").url,
+            "http://hook.test/run?a=1#top"
+        );
     }
 
     #[test]

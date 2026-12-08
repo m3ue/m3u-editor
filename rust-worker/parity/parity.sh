@@ -3,7 +3,7 @@
 # database, against the api-tester's parity provider, and compare the rows they leave.
 #
 # Usage: rust-worker/parity/parity.sh <suite>...   (suites: xtream m3u complete vod-metadata
-#        series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm tmdb dynamic-groups media-match epg-import epg-cache import-options media-library cached-content http post-process sync-pipeline, or all). See README.md for the settings.
+#        series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm tmdb dynamic-groups media-match epg-import epg-cache import-options media-library cached-content http post-process sync-pipeline phase-dispatch, or all). See README.md for the settings.
 set -uo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -85,7 +85,7 @@ worker_log() {
     local db=$1 dir
     dir=$(mktemp -d)
     (cd "$dir" && env -i PATH="$HERE/bin:/usr/bin:/bin" HOME="$HOME" TZ="$APP_TZ" \
-        DB_HOST="$PGHOST" DB_PORT="$PGPORT" DB_DATABASE="$db" DB_USERNAME="$PGUSER" DB_PASSWORD="$PGPASSWORD" \
+        DB_CONNECTION=pgsql DB_HOST="$PGHOST" DB_PORT="$PGPORT" DB_DATABASE="$db" DB_USERNAME="$PGUSER" DB_PASSWORD="$PGPASSWORD" \
         REDIS_SERVER_PORT="$(dotenv REDIS_SERVER_PORT)" APP_KEY="$(dotenv APP_KEY)" \
         ${WORKER_ENV:-} "$WORKER" "${@:2}" 2>&1 | grep -v WARN)
 }
@@ -442,6 +442,32 @@ suite_sync_pipeline() {
     php_on "${PREFIX}_rust" sync_pipeline.php options "$XTREAM" "$OUT/sync-pipeline.json" | grep -v "\] local\."
     worker_log "${PREFIX}_rust" sync:complete-phase "$OUT/sync-pipeline.json" > "$OUT/sync-pipeline-out.txt"
     compare sync-runs "$XTREAM" sync-pipeline
+}
+
+# SyncPipelineService::dispatchPhase() for the phases the worker dispatches itself: the jobs
+# each side queues, as JSON lines (keys sorted, null fields dropped: PHP leaves them out)
+suite_phase_dispatch() {
+    echo "### phase-dispatch: dispatchPhase"
+    copy_db "${PREFIX}_base" "${PREFIX}_php"
+    php_setup phase-dispatch phase_dispatch.php setup "$XTREAM"
+    copy_db "${PREFIX}_php" "${PREFIX}_rust"
+    php_snapshot phase-dispatch php_on "${PREFIX}_php" phase_dispatch.php php "$XTREAM" || return
+    php_on "${PREFIX}_rust" phase_dispatch.php options "$XTREAM" "$OUT/phase-dispatch.json" | grep -v "\] local\."
+    worker_log "${PREFIX}_rust" sync:dispatch-phase "$OUT/phase-dispatch.json" > "$OUT/phase-dispatch-rust-raw.txt"
+    local side
+    for side in php rust; do
+        python3 -I -c '
+import json, sys
+def clean(value):
+    if isinstance(value, dict):
+        return {key: clean(item) for key, item in value.items() if item is not None}
+    return [clean(item) for item in value] if isinstance(value, list) else value
+for line in open(sys.argv[1]):
+    if line.startswith("{"):
+        print(json.dumps(clean(json.loads(line)), sort_keys=True))
+' "$OUT/phase-dispatch-$([ $side = php ] && echo php || echo rust-raw).txt" > "$OUT/phase-dispatch-$side-canonical.txt"
+    done
+    python3 -I "$LIB/diff.py" "$OUT/phase-dispatch-php-canonical.txt" "$OUT/phase-dispatch-rust-canonical.txt" || FAILED=1
 }
 
 # A playlist duplicated with everything it carries
@@ -934,7 +960,7 @@ http_disk() {
 }
 
 [ $# -gt 0 ] || set -- all
-[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm tmdb dynamic-groups media-match epg-import epg-cache import-options media-library cached-content http post-process sync-pipeline
+[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm tmdb dynamic-groups media-match epg-import epg-cache import-options media-library cached-content http post-process sync-pipeline phase-dispatch
 [ -x "$WORKER" ] || { echo "worker not built: $WORKER (cargo build --release, or cargo build --profile fastdev and WORKER=$EDITOR/rust-worker/target/fastdev/m3ue-worker)"; exit 1; }
 
 FAILED=0

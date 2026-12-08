@@ -20,8 +20,8 @@ mod populate_dvr_programmes;
 mod post_process;
 mod probe_streams;
 mod run_playlist_rules;
-mod sync_pipeline;
 mod series_metadata;
+mod sync_pipeline;
 mod sync_strm;
 mod unmerge;
 mod xtream_account;
@@ -45,7 +45,10 @@ pub use media_server_sync::SyncMediaServer;
 pub use network_schedule::GenerateNetworkSchedule;
 pub use populate_dvr_programmes::PopulateDvrProgrammes;
 pub use post_process::RunPostProcess;
-pub use run_playlist_rules::{MatchPlaylistMediaSources, MergePlaylistChannels, RunChannelEnableRules, RunFindReplaceRules};
+pub use probe_streams::{ProbeLiveStreams, ProbeVodStreams};
+pub use run_playlist_rules::{
+    MatchPlaylistMediaSources, MergePlaylistChannels, RunChannelEnableRules, RunFindReplaceRules,
+};
 pub use sync_pipeline::CompleteSyncPhase;
 pub use unmerge::Unmerge;
 pub use xtream_account::{CheckXtreamDnsHealth, FetchXtreamStats, RefreshPlaylistProfiles, SyncXtreamSeries};

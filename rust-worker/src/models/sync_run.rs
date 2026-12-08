@@ -100,7 +100,13 @@ impl SyncRun {
 fn ordered_phases(phases: &Value) -> Vec<Phase> {
     phases
         .as_array()
-        .map(|phases| phases.iter().filter_map(Value::as_str).filter_map(Phase::from_value).collect())
+        .map(|phases| {
+            phases
+                .iter()
+                .filter_map(Value::as_str)
+                .filter_map(Phase::from_value)
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -118,7 +124,9 @@ fn is_complete(statuses: &Value, phase: Phase) -> bool {
 }
 
 fn next_pending_phase(phases: &Value, statuses: &Value) -> Option<Phase> {
-    ordered_phases(phases).into_iter().find(|phase| !is_complete(statuses, *phase))
+    ordered_phases(phases)
+        .into_iter()
+        .find(|phase| !is_complete(statuses, *phase))
 }
 
 fn marked(statuses: &Value, phase: Phase, status: &str, at: &str) -> Value {
