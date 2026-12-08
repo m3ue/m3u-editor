@@ -2,11 +2,12 @@ use laravel::queue::{Queueable, job};
 use serde_json::{Value, json};
 
 use crate::media::vod_metadata::{self, Options};
+use crate::media::vod_sync;
 use crate::support::{app_time, callbacks};
 
-/// Queued by the editor's `ProcessVodChannels` (the sync pipeline's VOD Metadata phase) in place
-/// of its batch of `ProcessVodChannelsChunk` jobs. The editor's `VodMetadataFetched` records the
-/// provider outcomes and runs `ProcessVodChannelsComplete`.
+/// Queued for the sync pipeline's VOD Metadata phase ([`vod_sync::start`]), which also finishes
+/// it, or by the editor's `ProcessVodChannels` and fetch actions, whose `VodMetadataFetched`
+/// records the provider outcomes and runs `ProcessVodChannelsComplete`.
 #[derive(Queueable)]
 pub struct FetchVodMetadata {
     pub options: Options,
@@ -27,22 +28,28 @@ impl FetchVodMetadata {
                 .map_err(|error| error.to_string())
         }
         .await;
+        if let Ok(outcome) = &result {
+            tracing::info!(
+                playlist_id,
+                attempted = outcome.attempted,
+                failed = outcome.failed,
+                "fetched VOD metadata"
+            );
+        }
+        if let Some(run_id) = vod_sync::pipeline_run(&self.context) {
+            return vod_sync::fetched(playlist_id, run_id, result.as_ref().map_err(String::as_str)).await;
+        }
         let (stage, result) = match result {
-            Ok(outcome) => {
-                tracing::info!(
-                    playlist_id,
-                    attempted = outcome.attempted,
-                    failed = outcome.failed,
-                    "fetched VOD metadata"
-                );
-                ("completed", json!(outcome))
-            }
+            Ok(outcome) => ("completed", json!(outcome)),
             Err(message) => ("failed", json!({"message": message})),
         };
         report(playlist_id, stage, result, &self.context).await
     }
 
     async fn failed(self, error: &laravel::Error) -> laravel::Result<()> {
+        if let Some(run_id) = vod_sync::pipeline_run(&self.context) {
+            return vod_sync::fetched(self.options.playlist_id, run_id, Err(&error.to_string())).await;
+        }
         report(
             self.options.playlist_id,
             "failed",

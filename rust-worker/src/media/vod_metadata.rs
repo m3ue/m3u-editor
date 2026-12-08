@@ -81,7 +81,8 @@ fn default_concurrency() -> usize {
     12
 }
 
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Outcome {
     pub attempted: u64,
     pub failed: u64,

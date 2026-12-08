@@ -152,7 +152,7 @@ pub async fn series(
 
 /// `VodMetadataFetched::setReleaseYears()`: a year for each channel that had none, from its
 /// release date as PHP's `DateTime` reads it.
-async fn set_release_years(
+pub(crate) async fn set_release_years(
     playlist_id: i64,
     release_dates: &std::collections::HashMap<String, String>,
     timezone: &TimeZone,
@@ -176,7 +176,7 @@ async fn set_release_years(
 
 /// `recordProviderOutcome()`: a fallback URL that answered becomes the primary, and a 429
 /// starts the account's cooldown.
-async fn record_provider_outcome(
+pub(crate) async fn record_provider_outcome(
     playlist_id: i64,
     xtream: Option<&vod_metadata::Xtream>,
     promoted_url: Option<&str>,

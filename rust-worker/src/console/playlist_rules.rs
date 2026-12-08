@@ -491,6 +491,9 @@ pub async fn dispatch_sync_phases(phases: PathBuf, console: &mut Console) -> lar
     struct Dispatch {
         sync_run_id: i64,
         phase: crate::models::SyncRunPhase,
+        /// A VOD Metadata fetch's outcome (`{stage, result}`): the phase's finish runs instead
+        #[serde(default)]
+        fetched: Option<Value>,
     }
 
     let dispatches: Vec<Dispatch> = serde_json::from_slice(&std::fs::read(phases)?)?;
@@ -503,7 +506,17 @@ pub async fn dispatch_sync_phases(phases: PathBuf, console: &mut Console) -> lar
             continue;
         };
         let queue = laravel::queue::fake();
-        crate::playlist::sync_pipeline::dispatch_phase(&run, dispatch.phase).await?;
+        match &dispatch.fetched {
+            Some(fetched) if fetched["stage"] == "failed" => {
+                let message = fetched["result"]["message"].as_str().unwrap_or_default();
+                crate::media::vod_sync::fetched(run.playlist_id, run.id, Err(message)).await?;
+            }
+            Some(fetched) => {
+                let outcome: crate::media::vod_metadata::Outcome = serde_json::from_value(fetched["result"].clone())?;
+                crate::media::vod_sync::fetched(run.playlist_id, run.id, Ok(&outcome)).await?;
+            }
+            None => crate::playlist::sync_pipeline::dispatch_phase(&run, dispatch.phase).await?,
+        }
         // The summary the parity runner prints for the editor's pushes
         let mut lines = Vec::new();
         for pushed in queue.pushed::<RunFindReplaceRules>() {
@@ -537,6 +550,31 @@ pub async fn dispatch_sync_phases(phases: PathBuf, console: &mut Console) -> lar
         for pushed in queue.pushed::<MergePlaylistSeries>() {
             let job = pushed.job();
             lines.push(json!({"job": "playlist.series-merge", "playlist_id": job.playlist_id, "merge": job.merge, "timezone": job.timezone, "context": job.context}));
+        }
+        for pushed in queue.pushed::<crate::jobs::FetchVodMetadata>() {
+            use sha2::{Digest, Sha256};
+            let job = pushed.job();
+            let options = &job.options;
+            let xtream = options.xtream.as_ref();
+            lines.push(json!({
+                "job": "playlist.fetch-vod-metadata",
+                "playlist_id": options.playlist_id,
+                "chunks": options.chunks.iter().map(Vec::len).collect::<Vec<_>>(),
+                "first": options.chunks.first().and_then(|chunk| chunk.first()),
+                "last": options.chunks.last().and_then(|chunk| chunk.last()),
+                "account": xtream.map(|xtream| hex::encode(Sha256::digest(format!("{}|{}|{}", xtream.server, xtream.username, xtream.password)))),
+                "fallback_urls": xtream.map_or(0, |xtream| xtream.fallback_urls.len()),
+                "user_agent": xtream.map(|xtream| &xtream.user_agent),
+                "verify_tls": xtream.map(|xtream| xtream.verify_tls),
+                "retry_limit": xtream.map(|xtream| xtream.retry_limit),
+                "rate_limited": options.rate_limited,
+                "throttle": options.throttle,
+                "batch_concurrency": options.batch_concurrency,
+                "items": options.items,
+                "refresh": options.refresh,
+                "timezone": job.timezone,
+                "context": job.context,
+            }));
         }
         for pushed in queue.pushed::<CompleteSyncPhase>() {
             let job = pushed.job();

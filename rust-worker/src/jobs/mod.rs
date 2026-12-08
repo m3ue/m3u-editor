@@ -35,6 +35,7 @@ pub use duplicate::DuplicatePlaylist;
 pub use duplicate_custom::DuplicateCustomPlaylistItems;
 pub use dvr_retention::EnforceDvrRetention;
 pub use epg_mapping::{BuildEpgMapCandidates, MapEpgChannels};
+pub use fetch_vod_metadata::FetchVodMetadata;
 pub use find_replace::FindAndReplace;
 pub use generate_epg_cache::GenerateEpgCache;
 pub use import_epg_channels::ImportEpgChannels;

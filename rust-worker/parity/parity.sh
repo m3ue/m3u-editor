@@ -448,7 +448,8 @@ suite_sync_pipeline() {
 # each side queues, as JSON lines (keys sorted, null fields dropped: PHP leaves them out)
 suite_phase_dispatch() {
     echo "### phase-dispatch: dispatchPhase"
-    copy_db "${PREFIX}_base" "${PREFIX}_php"
+    imported_db
+    copy_db "${PREFIX}_imported" "${PREFIX}_php"
     php_setup phase-dispatch phase_dispatch.php setup "$XTREAM"
     copy_db "${PREFIX}_php" "${PREFIX}_rust"
     php_snapshot phase-dispatch php_on "${PREFIX}_php" phase_dispatch.php php "$XTREAM" || return
@@ -470,6 +471,11 @@ for line in open(sys.argv[1]):
 ' "$OUT/phase-dispatch-$([ $side = php ] && echo php || echo rust-raw).txt" > "$OUT/phase-dispatch-$side-canonical.txt"
     done
     python3 -I "$LIB/diff.py" "$OUT/phase-dispatch-php-canonical.txt" "$OUT/phase-dispatch-rust-canonical.txt" || FAILED=1
+    # What the phases left on the playlists, and the notifications they sent
+    php_snapshot phase-dispatch-status php_on "${PREFIX}_php" phase_dispatch.php status "$XTREAM" || return
+    php_on "${PREFIX}_rust" phase_dispatch.php status "$XTREAM" > "$OUT/phase-dispatch-status-rust.txt"
+    python3 -I "$LIB/diff.py" "$OUT/phase-dispatch-status-php.txt" "$OUT/phase-dispatch-status-rust.txt" || FAILED=1
+    compare_notifications phase-dispatch
 }
 
 # A playlist duplicated with everything it carries

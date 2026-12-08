@@ -12,3 +12,4 @@ pub mod server_sync;
 pub mod source_match;
 pub mod tmdb;
 pub mod vod_metadata;
+pub mod vod_sync;
