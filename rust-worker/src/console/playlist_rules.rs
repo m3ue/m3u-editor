@@ -419,3 +419,29 @@ impl<O: serde::de::DeserializeOwned> JobFile<O> {
         Ok(serde_json::from_slice(&std::fs::read(path)?)?)
     }
 }
+
+/// Run post processes now, without queueing (for local testing). The file holds a list of the
+/// jobs `RustWorker::runPostProcesses()` pushes, run in order.
+#[command("post-process:run")]
+pub async fn run_post_processes(jobs: PathBuf, console: &mut Console) -> laravel::Result<()> {
+    #[derive(serde::Deserialize)]
+    struct Job {
+        post_process_id: i64,
+        target: crate::post_process::Target,
+        sync_status_id: Option<i64>,
+    }
+
+    let jobs: Vec<Job> = serde_json::from_slice(&std::fs::read(jobs)?)?;
+    let count = jobs.len();
+    for job in jobs {
+        crate::jobs::RunPostProcess {
+            post_process_id: job.post_process_id,
+            target: job.target,
+            sync_status_id: job.sync_status_id,
+        }
+        .dispatch_sync()
+        .await?;
+    }
+    console.success(format!("ran {count} post processes"));
+    Ok(())
+}

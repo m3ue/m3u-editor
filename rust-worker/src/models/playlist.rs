@@ -6,9 +6,12 @@ use serde_json::Value;
 #[model]
 pub struct Playlist {
     pub id: i64,
+    pub uuid: String,
     pub user_id: Option<i64>,
     pub name: String,
+    pub url: Option<String>,
     pub status: String,
+    pub sync_time: Option<f64>,
     pub channels: i32,
     pub synced: Option<Timestamp>,
     pub errors: Option<String>,

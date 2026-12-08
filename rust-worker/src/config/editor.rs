@@ -173,6 +173,11 @@ pub struct Editor {
     /// `env('M3U_PROXY_NORMALIZE_LIVE_OUTPUT', false)`.
     #[env("M3U_PROXY_NORMALIZE_LIVE_OUTPUT")]
     pub m3u_proxy_normalize_live_output: Option<String>,
+
+    /// `env('ALLOW_PRIVATE_WEBHOOK_URLS', false)`: post process webhooks may reach private
+    /// addresses.
+    #[env("ALLOW_PRIVATE_WEBHOOK_URLS")]
+    pub allow_private_webhook_urls: Option<String>,
 }
 
 impl Editor {
@@ -220,6 +225,13 @@ impl Editor {
                 _ => Value::from(value),
             },
         }
+    }
+
+    /// `config('proxy.allow_private_webhook_urls')`.
+    pub fn private_webhook_urls_allowed(&self) -> bool {
+        self.allow_private_webhook_urls
+            .as_deref()
+            .is_some_and(crate::xtream::features::php_env_truthy)
     }
 
     /// `config('proxy.normalize_live_output')`: `filter_var(..., FILTER_VALIDATE_BOOLEAN)`.

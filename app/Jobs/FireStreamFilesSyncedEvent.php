@@ -3,6 +3,7 @@
 namespace App\Jobs;
 
 use App\Models\Playlist;
+use App\Services\RustWorker;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 
@@ -19,10 +20,6 @@ class FireStreamFilesSyncedEvent implements ShouldQueue
 
     public function handle(): void
     {
-        $this->playlist->postProcesses()
-            ->where('event', $this->event)
-            ->where('enabled', true)
-            ->get()
-            ->each(fn ($postProcess) => dispatch(new RunPostProcess($postProcess, $this->playlist)));
+        app(RustWorker::class)->runPostProcesses($this->playlist, $this->event);
     }
 }

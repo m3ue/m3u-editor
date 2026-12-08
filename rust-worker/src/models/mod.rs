@@ -65,6 +65,7 @@ mod network;
 mod output;
 mod playlist;
 mod playlist_sync_status;
+mod post_process;
 mod provider_migration_plan_row;
 mod season;
 mod series;
@@ -100,6 +101,7 @@ pub use output::{
 };
 pub use playlist::{Playlist, PlaylistPolicy};
 pub use playlist_sync_status::{PlaylistSyncStatus, PlaylistSyncStatusLog};
+pub use post_process::{PostProcess, PostProcessLog};
 pub use provider_migration_plan_row::ProviderMigrationPlanRow;
 pub use season::Season;
 pub use series::{Series, SeriesPolicy};

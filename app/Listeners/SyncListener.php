@@ -14,14 +14,15 @@ use App\Jobs\ProcessChannelScrubber;
 use App\Jobs\RunCustomPlaylistProcessing;
 use App\Jobs\RunPlaylistFindReplaceRules;
 use App\Jobs\RunPlaylistSortAlpha;
-use App\Jobs\RunPostProcess;
 use App\Jobs\SyncPlexDvrJob;
 use App\Models\CustomPlaylist;
 use App\Models\Epg;
 use App\Models\Playlist;
+use App\Models\PlaylistSyncStatus;
 use App\Models\SyncRun;
 use App\Plugins\PluginHookDispatcher;
 use App\Services\PlaylistService;
+use App\Services\RustWorker;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Bus;
 
@@ -192,13 +193,9 @@ class SyncListener
     /**
      * Dispatch post-processes for a model after sync.
      */
-    private function dispatchPostProcessJobs(Playlist|Epg $model, mixed $lastSync = null): void
+    private function dispatchPostProcessJobs(Playlist|Epg $model, ?PlaylistSyncStatus $lastSync = null): void
     {
-        $model->postProcesses()
-            ->where('event', 'synced')
-            ->where('enabled', true)
-            ->get()
-            ->each(fn ($postProcess) => dispatch(new RunPostProcess($postProcess, $model, $lastSync)));
+        app(RustWorker::class)->runPostProcesses($model, 'synced', $lastSync);
     }
 
     /**

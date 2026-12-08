@@ -6535,12 +6535,6 @@ parameters:
 			path: app/Jobs/FetchTmdbIds.php
 
 		-
-			message: '#^Parameter \#1 \$postProcess of class App\\Jobs\\RunPostProcess constructor expects App\\Models\\PostProcess, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Jobs/FireStreamFilesSyncedEvent.php
-
-		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$generate_nfo_files\.$#'
 			identifier: property.notFound
 			count: 1
@@ -6925,18 +6919,6 @@ parameters:
 			path: app/Jobs/SyncXtreamSeries.php
 
 		-
-			message: '#^Parameter \#1 \$postProcess of class App\\Jobs\\RunPostProcess constructor expects App\\Models\\PostProcess, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 3
-			path: app/Listeners/EpgListener.php
-
-		-
-			message: '#^Parameter \#1 \$postProcess of class App\\Jobs\\RunPostProcess constructor expects App\\Models\\PostProcess, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 3
-			path: app/Listeners/PlaylistListener.php
-
-		-
 			message: '#^Access to an undefined property App\\Events\\StreamingStopped\:\:\$playlistId\.$#'
 			identifier: property.notFound
 			count: 1
@@ -6951,12 +6933,6 @@ parameters:
 		-
 			message: '#^Method App\\Listeners\\SyncListener\:\:mergeSources\(\) should return array\{playlists\: Illuminate\\Support\\Collection\<int, array\{playlist_failover_id\: int\|string\}\>, playlistId\: int\} but returns array\{playlists\: Illuminate\\Support\\Collection\<int, array\{playlist_failover_id\: int\}\>, playlistId\: int\}\.$#'
 			identifier: return.type
-			count: 1
-			path: app/Listeners/SyncListener.php
-
-		-
-			message: '#^Parameter \#1 \$postProcess of class App\\Jobs\\RunPostProcess constructor expects App\\Models\\PostProcess, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
 			count: 1
 			path: app/Listeners/SyncListener.php
 

@@ -436,6 +436,10 @@ if ($kind === 'import') {
     foreach (DB::table('media_source_matches')->where('playlist_id', $id)->orderBy('channel_id')->orderBy('episode_id')->get(['media_server_integration_id', 'channel_id', 'episode_id', 'media_channel_id', 'media_episode_id', 'match_key']) as $row) {
         echo "match\t", $json($row), "\n";
     }
+} elseif ($kind === 'post-process') {
+    foreach (DB::table('post_process_logs')->join('post_processes', 'post_processes.id', '=', 'post_process_logs.post_process_id')->orderBy('post_process_logs.id')->get(['post_processes.name as post_process', 'post_process_logs.name', 'post_process_logs.type', 'post_process_logs.status', 'post_process_logs.message']) as $row) {
+        echo "log\t", $json($row), "\n";
+    }
 } elseif ($kind === 'notifications') {
     $rows = DB::table('notifications')->get(['notifiable_type', 'notifiable_id', 'type', 'read_at', 'data'])
         ->map(fn (object $row): string => $json([$row->notifiable_type, $row->notifiable_id, $row->type, $row->read_at, json_decode($row->data, true)]))

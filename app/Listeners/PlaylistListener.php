@@ -7,8 +7,8 @@ use App\Events\PlaylistCreated;
 use App\Events\PlaylistDeleted;
 use App\Events\PlaylistUpdated;
 use App\Jobs\ProcessM3uImport;
-use App\Jobs\RunPostProcess;
 use App\Services\ProfileService;
+use App\Services\RustWorker;
 use App\Services\SyncPipelineService;
 use Illuminate\Support\Facades\Log;
 
@@ -57,12 +57,7 @@ class PlaylistListener
 
         $syncRun = app(SyncPipelineService::class)->startImport($playlist, trigger: 'playlist_created');
         dispatch(new ProcessM3uImport(playlist: $playlist, isNew: true, syncRunId: $syncRun->id));
-        $playlist->postProcesses()->where([
-            ['event', 'created'],
-            ['enabled', true],
-        ])->get()->each(function ($postProcess) use ($playlist) {
-            dispatch(new RunPostProcess($postProcess, $playlist));
-        });
+        app(RustWorker::class)->runPostProcesses($playlist, 'created');
     }
 
     private function handlePlaylistUpdated(PlaylistUpdated $event)
@@ -76,13 +71,7 @@ class PlaylistListener
             ProfileService::syncPrimaryProfile($playlist);
         }
 
-        // Handle playlist updated event
-        $playlist->postProcesses()->where([
-            ['event', 'updated'],
-            ['enabled', true],
-        ])->get()->each(function ($postProcess) use ($playlist) {
-            dispatch(new RunPostProcess($postProcess, $playlist));
-        });
+        app(RustWorker::class)->runPostProcesses($playlist, 'updated');
     }
 
     /**
@@ -102,13 +91,7 @@ class PlaylistListener
     {
         $playlist = $event->playlist;
 
-        // Handle playlist deleted event
-        $playlist->postProcesses()->where([
-            ['event', 'deleted'],
-            ['enabled', true],
-        ])->get()->each(function ($postProcess) use ($playlist) {
-            dispatch(new RunPostProcess($postProcess, $playlist));
-        });
+        app(RustWorker::class)->runPostProcesses($playlist, 'deleted', deleted: true);
 
         // Detach playlist auths
         $playlist->playlistAuths()->detach();

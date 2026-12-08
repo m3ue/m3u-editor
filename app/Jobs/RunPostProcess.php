@@ -209,8 +209,13 @@ class RunPostProcess implements ShouldQueue
                         ->asForm()
                         ->post($url, $queryVars);
                 } else {
-                    // GET request with query parameters
-                    $response = Http::withOptions($redirectOptions)->withHeaders($headers)->get($url, $queryVars);
+                    // GET request with query parameters. Guzzle's `query` option replaces the
+                    // URL's own query string (a token in the webhook URL, say), so the
+                    // variables are added to it instead.
+                    $query = http_build_query($queryVars, '', '&', PHP_QUERY_RFC3986);
+                    $ownQuery = (string) parse_url($url, PHP_URL_QUERY);
+                    $response = Http::withOptions($redirectOptions)->withHeaders($headers)
+                        ->get($url, implode('&', array_filter([$ownQuery, $query], fn (string $part): bool => $part !== '')));
                 }
 
                 // If results ok, log the results

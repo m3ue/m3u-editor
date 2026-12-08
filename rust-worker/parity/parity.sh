@@ -3,7 +3,7 @@
 # database, against the api-tester's parity provider, and compare the rows they leave.
 #
 # Usage: rust-worker/parity/parity.sh <suite>...   (suites: xtream m3u complete vod-metadata
-#        series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm tmdb dynamic-groups media-match epg-import epg-cache import-options media-library cached-content http, or all). See README.md for the settings.
+#        series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm tmdb dynamic-groups media-match epg-import epg-cache import-options media-library cached-content http post-process, or all). See README.md for the settings.
 set -uo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -87,7 +87,7 @@ worker_log() {
     (cd "$dir" && env -i PATH="$HERE/bin:/usr/bin:/bin" HOME="$HOME" TZ="$APP_TZ" \
         DB_HOST="$PGHOST" DB_PORT="$PGPORT" DB_DATABASE="$db" DB_USERNAME="$PGUSER" DB_PASSWORD="$PGPASSWORD" \
         REDIS_SERVER_PORT="$(dotenv REDIS_SERVER_PORT)" APP_KEY="$(dotenv APP_KEY)" \
-        "$WORKER" "${@:2}" 2>&1 | grep -v WARN)
+        ${WORKER_ENV:-} "$WORKER" "${@:2}" 2>&1 | grep -v WARN)
 }
 worker() { worker_log "$@" | tail -1; }
 
@@ -409,6 +409,26 @@ suite_unmerge() {
         worker "${PREFIX}_rust" unmerge "$OUT/unmerge.json" > "$OUT/unmerge-out.txt"
         compare unmerge "$XTREAM" "unmerge-$case"
     done
+}
+
+# Post processes run for a synced playlist and its sync log, and for EPGs: webhooks against the
+# provider's echo endpoints (private URLs allowed, then guarded), local scripts and conditions.
+# Both sides build URLs on the editor's APP_URL and APP_PORT.
+suite_post_process() {
+    echo "### post-process: RunPostProcess"
+    local scripts="$OUT/post-process-scripts"
+    copy_db "${PREFIX}_base" "${PREFIX}_php"
+    php_setup post-process post_process.php setup "$XTREAM" "$PROVIDER" "$scripts"
+    copy_db "${PREFIX}_php" "${PREFIX}_rust"
+    local cases allow
+    for cases in open guarded; do
+        allow=$([ "$cases" = open ] && echo true || echo false)
+        php_side post_process.php php "$XTREAM" "$cases" | grep -v "\] local\."
+        php_on "${PREFIX}_rust" post_process.php options "$XTREAM" "$cases" "$OUT/post-process.json" | grep -v "\] local\."
+        WORKER_ENV="APP_URL=$(dotenv APP_URL) APP_PORT=$(dotenv APP_PORT) ALLOW_PRIVATE_WEBHOOK_URLS=$allow" \
+            worker "${PREFIX}_rust" post-process:run "$OUT/post-process.json"
+    done
+    compare post-process "$XTREAM"
 }
 
 # A playlist duplicated with everything it carries
@@ -901,7 +921,7 @@ http_disk() {
 }
 
 [ $# -gt 0 ] || set -- all
-[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm tmdb dynamic-groups media-match epg-import epg-cache import-options media-library cached-content http
+[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm tmdb dynamic-groups media-match epg-import epg-cache import-options media-library cached-content http post-process
 [ -x "$WORKER" ] || { echo "worker not built: $WORKER (cargo build --release, or cargo build --profile fastdev and WORKER=$EDITOR/rust-worker/target/fastdev/m3ue-worker)"; exit 1; }
 
 FAILED=0

@@ -156,6 +156,11 @@ impl<V: Serialize> Array<V> {
         self.entries.is_empty()
     }
 
+    /// The entries in order.
+    pub fn iter(&self) -> impl Iterator<Item = (&Key, &V)> {
+        self.entries.iter().map(|(key, value)| (key, value))
+    }
+
     /// `$array[$key] = $value`: replaces in place, or appends.
     pub fn set(&mut self, key: Key, value: V) {
         match self.positions.get(&key) {

@@ -9,6 +9,7 @@ pub mod epg;
 pub mod m3u;
 pub mod numbering;
 pub mod series;
+pub mod urls;
 
 use laravel::time::Timestamp;
 use serde_json::Value;

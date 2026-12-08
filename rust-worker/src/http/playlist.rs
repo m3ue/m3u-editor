@@ -245,7 +245,8 @@ async fn hdhr_overview(uuid: String, path: Option<(String, String)>, request: Re
     if !authorized {
         return Ok(error(401, "Unauthorized"));
     }
-    let Some((hdhr, epg)) = overview_urls(&playlist, &environment.root_url, now).await? else {
+    let Some(output::urls::Urls { hdhr, epg, .. }) = output::urls::urls(&playlist, &environment.root_url, now).await?
+    else {
         return Ok(super::response::editor(&request));
     };
     let body = include_str!("hdhr.blade.php")
@@ -266,75 +267,6 @@ async fn hdhr_overview(uuid: String, path: Option<(String, String)>, request: Re
         HeaderValue::from_static("text/html; charset=utf-8"),
     );
     Ok(response)
-}
-
-/// The `hdhr` and `epg` URLs of `PlaylistService::getUrls()`. The HDHR one carries the output
-/// login in its path (the EPG one carries none). With short URLs on, each is its short URL
-/// (`None` when the playlist has none of that type). `None` overall when a short URL's key
-/// would make PHP fail (an array or a float, say).
-async fn overview_urls(
-    playlist: &Playlist,
-    root: &str,
-    now: laravel::time::Timestamp,
-) -> laravel::Result<Option<(Option<String>, Option<String>)>> {
-    let credentials = auth::output_credentials(playlist, now).await?;
-    let auth_path = credentials
-        .as_ref()
-        .map(|used| format!("/{}/{}", rawurlencode(&used.username), rawurlencode(&used.password)))
-        .unwrap_or_default();
-
-    let (enabled, short_urls) = db::table(playlist.kind.table())
-        .select(["short_urls_enabled", "short_urls"])
-        .filter(col("id").eq(playlist.id))
-        .first::<(Option<bool>, Option<serde_json::Value>)>()
-        .await?
-        .unwrap_or_default();
-
-    if enabled == Some(true) {
-        // `collect($playlist->short_urls)->keyBy('type')`: the last of each type
-        let items = output::items(short_urls.as_ref());
-        let short = |kind: &str, tail: &str| -> Option<Option<String>> {
-            let Some(item) = items
-                .iter()
-                .rev()
-                .find(|item| item.get("type").and_then(serde_json::Value::as_str) == Some(kind))
-            else {
-                return Some(None);
-            };
-            let key = match item.get("key") {
-                Some(serde_json::Value::String(key)) => key.clone(),
-                Some(serde_json::Value::Number(key)) if key.is_i64() || key.is_u64() => key.to_string(),
-                Some(serde_json::Value::Bool(true)) => "1".into(),
-                Some(serde_json::Value::Bool(false) | serde_json::Value::Null) => String::new(),
-                _ => return None,
-            };
-            Some(Some(url_to(root, &format!("/s/{key}{tail}"))))
-        };
-        // The M3U and zipped EPG keys are read too, so theirs can fail PHP as well
-        let (Some(_), Some(hdhr), Some(epg), Some(_)) = (
-            short("m3u", ""),
-            short("hdhr", &auth_path),
-            short("epg", ""),
-            short("epg_zip", ""),
-        ) else {
-            return Ok(None);
-        };
-        return Ok(Some((hdhr, epg)));
-    }
-
-    let uuid = &playlist.uuid;
-    Ok(Some((
-        Some(format!("{root}/{uuid}/hdhr{auth_path}")),
-        Some(format!("{root}/{uuid}/epg.xml")),
-    )))
-}
-
-/// Laravel's `url($path)` for a relative path: its query string kept apart, slashes trimmed
-/// from both ends, and joined to the root.
-fn url_to(root: &str, path: &str) -> String {
-    let (path, query) = path.find('?').map_or((path, ""), |at| path.split_at(at));
-    let joined = format!("{root}/{}", path.trim_matches('/'));
-    format!("{}{query}", joined.trim_matches('/'))
 }
 
 #[derive(Serialize)]
@@ -510,21 +442,4 @@ async fn lineup(uuid: String, path: Option<(String, String)>, request: Request) 
     })
     .content_type("application/json");
     Ok(Response::new(streamed))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::url_to;
-
-    #[test]
-    fn joins_paths_like_laravels_url() {
-        let root = "http://editor.test:36400";
-        assert_eq!(
-            url_to(root, "/s/abc/user/pass"),
-            "http://editor.test:36400/s/abc/user/pass"
-        );
-        assert_eq!(url_to(root, "/s/abc//"), "http://editor.test:36400/s/abc");
-        assert_eq!(url_to(root, "/s/a?b/c"), "http://editor.test:36400/s/a?b/c");
-        assert_eq!(url_to(root, "/s/"), "http://editor.test:36400/s");
-    }
 }

@@ -12,6 +12,7 @@ pub mod models;
 pub mod network;
 pub mod notifications;
 pub mod playlist;
+pub mod post_process;
 pub mod proxy;
 pub mod sports;
 pub mod support;

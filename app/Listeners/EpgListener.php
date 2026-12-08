@@ -6,7 +6,7 @@ use App\Events\EpgCreated;
 use App\Events\EpgDeleted;
 use App\Events\EpgUpdated;
 use App\Jobs\ProcessEpgImport;
-use App\Jobs\RunPostProcess;
+use App\Services\RustWorker;
 
 class EpgListener
 {
@@ -32,36 +32,19 @@ class EpgListener
         }
 
         dispatch(new ProcessEpgImport($event->epg));
-        $event->epg->postProcesses()->where([
-            ['event', 'created'],
-            ['enabled', true],
-        ])->get()->each(function ($postProcess) use ($event) {
-            dispatch(new RunPostProcess($postProcess, $event->epg));
-        });
+        app(RustWorker::class)->runPostProcesses($event->epg, 'created');
     }
 
     private function handleEpgUpdated(EpgUpdated $event)
     {
-        // Handle EPG updated event
-        $event->epg->postProcesses()->where([
-            ['event', 'updated'],
-            ['enabled', true],
-        ])->get()->each(function ($postProcess) use ($event) {
-            dispatch(new RunPostProcess($postProcess, $event->epg));
-        });
+        app(RustWorker::class)->runPostProcesses($event->epg, 'updated');
     }
 
     private function handleEpgDeleted(EpgDeleted $event)
     {
         $epg = $event->epg;
 
-        // Handle EPG deleted event
-        $epg->postProcesses()->where([
-            ['event', 'deleted'],
-            ['enabled', true],
-        ])->get()->each(function ($postProcess) use ($epg) {
-            dispatch(new RunPostProcess($postProcess, $epg));
-        });
+        app(RustWorker::class)->runPostProcesses($epg, 'deleted', deleted: true);
 
         // Remove all post-processes associated with the deleted EPG
         // Above, we run the post-processes for the "deleted" event, but we also want to remove all post-processes for this EPG to avoid orphaned records.

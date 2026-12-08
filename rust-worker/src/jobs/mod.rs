@@ -17,6 +17,7 @@ mod import_playlist;
 mod media_server_sync;
 mod network_schedule;
 mod populate_dvr_programmes;
+mod post_process;
 mod probe_streams;
 mod run_playlist_rules;
 mod series_metadata;
@@ -42,6 +43,7 @@ pub use import_playlist::{
 pub use media_server_sync::SyncMediaServer;
 pub use network_schedule::GenerateNetworkSchedule;
 pub use populate_dvr_programmes::PopulateDvrProgrammes;
+pub use post_process::RunPostProcess;
 pub use run_playlist_rules::{MergePlaylistChannels, RunChannelEnableRules, RunFindReplaceRules};
 pub use unmerge::Unmerge;
 pub use xtream_account::{CheckXtreamDnsHealth, FetchXtreamStats, RefreshPlaylistProfiles, SyncXtreamSeries};

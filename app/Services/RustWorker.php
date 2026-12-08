@@ -14,6 +14,7 @@ use App\Models\ChannelScrubber;
 use App\Models\Epg;
 use App\Models\EpgMap;
 use App\Models\Playlist;
+use App\Models\PlaylistSyncStatus;
 use App\Settings\GeneralSettings;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
@@ -838,6 +839,39 @@ class RustWorker
             'timezone' => date_default_timezone_get(),
             'context' => $context,
         ], self::CACHE_QUEUE_SUFFIX);
+    }
+
+    /**
+     * Queue the Rust run (`post-process.run`, in place of RunPostProcess) of each enabled post
+     * process of $model for $event. A deleted playlist or EPG goes with its attributes, as its
+     * row is gone by the time the worker runs.
+     */
+    public function runPostProcesses(Playlist|Epg $model, string $event, ?PlaylistSyncStatus $lastSync = null, bool $deleted = false): void
+    {
+        $target = [
+            'type' => $model instanceof Epg ? 'epg' : 'playlist',
+            'id' => $model->id,
+            'attributes' => $deleted ? [
+                'id' => $model->id,
+                'uuid' => (string) $model->uuid,
+                'name' => (string) $model->name,
+                'url' => $model->url,
+                'status' => $model->status->value,
+                'sync_time' => $model->sync_time === null ? null : (float) $model->sync_time,
+                'user_id' => $model->user_id,
+            ] : null,
+        ];
+
+        $model->postProcesses()
+            ->where('event', $event)
+            ->where('enabled', true)
+            ->orderBy('processables.id')
+            ->pluck('post_processes.id')
+            ->each(fn (int $postProcessId) => $this->push('post-process.run', [
+                'post_process_id' => $postProcessId,
+                'target' => $target,
+                'sync_status_id' => $lastSync?->id,
+            ]));
     }
 
     /**

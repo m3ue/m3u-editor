@@ -25,6 +25,25 @@ pub fn rawurlencode(value: &str) -> String {
     encoded
 }
 
+/// The root `route()` and `url()` build on off a request (`configureConsoleBaseUrl()`, as the
+/// editor's queue workers run): `APP_URL` with `APP_PORT` added when it isn't HTTPS and doesn't
+/// name a port already.
+pub fn console_root() -> String {
+    let editor = crate::config::editor();
+    let mut url = editor
+        .app_url
+        .unwrap_or_else(|| "http://localhost".into())
+        .trim_end_matches('/')
+        .to_owned();
+    let port = editor.app_port.unwrap_or_else(|| "36400".into());
+    let parts = crate::support::php_url::parts(&url);
+    if !port.is_empty() && port != "0" && parts.port.is_none() && parts.scheme.as_deref() != Some("https") {
+        url.push(':');
+        url.push_str(&port);
+    }
+    url
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

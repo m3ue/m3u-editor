@@ -21,6 +21,7 @@ pub struct Epg {
     pub sd_progress: f64,
     pub resync_attempt: i16,
     pub synced: Option<Timestamp>,
+    pub sync_time: Option<f64>,
     pub errors: Option<String>,
     pub source_type: Option<String>,
     pub sd_username: Option<String>,

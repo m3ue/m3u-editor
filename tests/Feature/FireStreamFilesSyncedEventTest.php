@@ -9,17 +9,34 @@ use App\Enums\Status;
 use App\Jobs\CheckSeriesImportProgress;
 use App\Jobs\FetchTmdbIds;
 use App\Jobs\FireStreamFilesSyncedEvent;
-use App\Jobs\RunPostProcess;
 use App\Jobs\SyncSeriesStrmFiles;
 use App\Jobs\SyncVodStrmFiles;
 use App\Models\Playlist;
 use App\Models\PostProcess;
 use App\Models\User;
+use App\Services\RustWorker;
 use App\Settings\GeneralSettings;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
+use Tests\Support\RecordingRustWorker;
 
 uses(RefreshDatabase::class);
+
+/**
+ * The post process runs handed to the Rust worker (`post-process.run`) so far.
+ *
+ * @return list<array<string, mixed>>
+ */
+function fireStreamFilesPostProcessRuns(): array
+{
+    $worker = app(RustWorker::class);
+    assert($worker instanceof RecordingRustWorker);
+
+    return array_values(array_map(
+        fn (array $pushed): array => $pushed['data'],
+        array_filter($worker->pushed, fn (array $pushed): bool => $pushed['job'] === 'post-process.run'),
+    ));
+}
 
 beforeEach(function () {
     Bus::fake();
@@ -31,10 +48,10 @@ beforeEach(function () {
 });
 
 // ──────────────────────────────────────────────────────────────────────────────
-// FireStreamFilesSyncedEvent — dispatches RunPostProcess for matching records
+// FireStreamFilesSyncedEvent - queues the Rust post process run for matching records
 // ──────────────────────────────────────────────────────────────────────────────
 
-it('dispatches RunPostProcess for each enabled vod_stream_files_synced post-process', function () {
+it('queues a post process run for each enabled vod_stream_files_synced post-process', function () {
     $pp1 = PostProcess::factory()->create([
         'user_id' => $this->user->id,
         'event' => 'vod_stream_files_synced',
@@ -52,10 +69,10 @@ it('dispatches RunPostProcess for each enabled vod_stream_files_synced post-proc
 
     (new FireStreamFilesSyncedEvent($this->playlist, 'vod_stream_files_synced'))->handle();
 
-    Bus::assertDispatched(RunPostProcess::class, 2);
+    expect(fireStreamFilesPostProcessRuns())->toHaveCount(2);
 });
 
-it('dispatches RunPostProcess for each enabled series_stream_files_synced post-process', function () {
+it('queues a post process run for each enabled series_stream_files_synced post-process', function () {
     $pp = PostProcess::factory()->create([
         'user_id' => $this->user->id,
         'event' => 'series_stream_files_synced',
@@ -67,10 +84,10 @@ it('dispatches RunPostProcess for each enabled series_stream_files_synced post-p
 
     (new FireStreamFilesSyncedEvent($this->playlist, 'series_stream_files_synced'))->handle();
 
-    Bus::assertDispatched(RunPostProcess::class, 1);
+    expect(fireStreamFilesPostProcessRuns())->toHaveCount(1);
 });
 
-it('does not dispatch RunPostProcess for disabled stream_files_synced post-processes', function () {
+it('does not queue a post process run for disabled stream_files_synced post-processes', function () {
     $pp = PostProcess::factory()->create([
         'user_id' => $this->user->id,
         'event' => 'vod_stream_files_synced',
@@ -82,10 +99,10 @@ it('does not dispatch RunPostProcess for disabled stream_files_synced post-proce
 
     (new FireStreamFilesSyncedEvent($this->playlist, 'vod_stream_files_synced'))->handle();
 
-    Bus::assertNotDispatched(RunPostProcess::class);
+    expect(fireStreamFilesPostProcessRuns())->toBeEmpty();
 });
 
-it('does not dispatch RunPostProcess for a different event type', function () {
+it('does not queue a post process run for a different event type', function () {
     $pp = PostProcess::factory()->create([
         'user_id' => $this->user->id,
         'event' => 'vod_stream_files_synced',
@@ -98,10 +115,10 @@ it('does not dispatch RunPostProcess for a different event type', function () {
     // Fire series event — should NOT run the VOD post-process
     (new FireStreamFilesSyncedEvent($this->playlist, 'series_stream_files_synced'))->handle();
 
-    Bus::assertNotDispatched(RunPostProcess::class);
+    expect(fireStreamFilesPostProcessRuns())->toBeEmpty();
 });
 
-it('does not dispatch RunPostProcess for synced post-processes', function () {
+it('does not queue a post process run for synced post-processes', function () {
     $pp = PostProcess::factory()->create([
         'user_id' => $this->user->id,
         'event' => 'synced',
@@ -113,13 +130,13 @@ it('does not dispatch RunPostProcess for synced post-processes', function () {
 
     (new FireStreamFilesSyncedEvent($this->playlist))->handle();
 
-    Bus::assertNotDispatched(RunPostProcess::class);
+    expect(fireStreamFilesPostProcessRuns())->toBeEmpty();
 });
 
 it('dispatches nothing when the playlist has no post-processes', function () {
     (new FireStreamFilesSyncedEvent($this->playlist))->handle();
 
-    Bus::assertNotDispatched(RunPostProcess::class);
+    expect(fireStreamFilesPostProcessRuns())->toBeEmpty();
 });
 
 // ──────────────────────────────────────────────────────────────────────────────
