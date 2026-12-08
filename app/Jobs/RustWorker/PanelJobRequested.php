@@ -41,7 +41,7 @@ use Illuminate\Support\Facades\Bus;
 class PanelJobRequested
 {
     /**
-     * @param  array{job: string, data: array<string, mixed>}  $data  `job` is process_m3u_import, sync_media_server (`unique` for SyncMediaServer::dispatch()), process_series, process_vod, fetch_tmdb_ids, process_epg_import (`queued_at` for a delayed resync), generate_epg_cache, map_epg, build_epg_map_candidates, regenerate_network_schedule, process_channel_scrubber, queue_dynamic_group_cache_downloads, download_cached_content_file (a held-back download attempt), dvr_recording (`action` is retry, cancel, comskip or nfo), plex_dvr_sync, refresh_media_server_library, resume_chain or panel_action
+     * @param  array{job: string, data: array<string, mixed>}  $data  `job` is process_m3u_import, sync_media_server (`unique` for SyncMediaServer::dispatch()), process_series, process_vod, fetch_tmdb_ids, process_epg_import (`queued_at` for a delayed resync), generate_epg_cache, map_epg, build_epg_map_candidates, regenerate_network_schedule, process_channel_scrubber, queue_dynamic_group_cache_downloads, download_cached_content_file (a held-back download attempt), dvr_recording (`action` is retry, cancel, comskip or nfo), plex_dvr_sync, refresh_media_server_library, held_media_server_library_refresh (one queueAfter() held for its delay), resume_chain or panel_action
      */
     public function handle(Job $job, array $data): void
     {
@@ -96,7 +96,10 @@ class PanelJobRequested
             'plex_dvr_sync' => SyncPlexDvrJob::dispatchIfConfigured(trigger: $input['trigger']),
             // Unique per server for five minutes, as SyncVodStrmFiles queued it
             'refresh_media_server_library' => ($integration = MediaServerIntegration::find($input['integration_id'] ?? null))
-                ? RefreshMediaServerLibraryJob::dispatch($integration, (bool) $input['notify'])->delay(now()->addSeconds((int) $input['delay']))
+                ? RefreshMediaServerLibraryJob::queueAfter($integration, (bool) $input['notify'], (int) $input['delay'])
+                : null,
+            'held_media_server_library_refresh' => ($integration = MediaServerIntegration::find($input['integration_id'] ?? null))
+                ? RefreshMediaServerLibraryJob::queueHeld($integration, (bool) $input['notify'])
                 : null,
             'resume_chain' => app(RustWorker::class)->resumeChain($input['chain'] ?? null),
             // A finished TMDB lookup's post-completion jobs (FetchTmdbIds' serialized list)

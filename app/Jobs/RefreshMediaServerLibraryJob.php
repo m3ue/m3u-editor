@@ -4,10 +4,14 @@ namespace App\Jobs;
 
 use App\Models\MediaServerIntegration;
 use App\Services\MediaServerService;
+use App\Services\RustWorker;
 use Filament\Notifications\Notification;
+use Illuminate\Bus\UniqueLock;
+use Illuminate\Contracts\Cache\Repository as Cache;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Log;
 
 class RefreshMediaServerLibraryJob implements ShouldBeUnique, ShouldQueue
@@ -55,6 +59,39 @@ class RefreshMediaServerLibraryJob implements ShouldBeUnique, ShouldQueue
     public function uniqueId(): string
     {
         return 'refresh-media-server-'.$this->integration->id;
+    }
+
+    /**
+     * Refresh the server's library after $delaySeconds. The refresh takes its unique lock
+     * now, as a delayed dispatch() did, so the requests that arrive while it waits collapse
+     * into it. The Rust worker holds it for the delay, then hands it back to queueHeld().
+     */
+    public static function queueAfter(MediaServerIntegration $integration, bool $notify, int $delaySeconds): void
+    {
+        $job = new self($integration, $notify);
+        if ($delaySeconds <= 0) {
+            dispatch($job);
+
+            return;
+        }
+
+        if (! (new UniqueLock(app(Cache::class)))->acquire($job)) {
+            return;
+        }
+
+        app(RustWorker::class)->requestEditorJob('held_media_server_library_refresh', [
+            'integration_id' => $integration->id,
+            'notify' => $notify,
+        ], $delaySeconds);
+    }
+
+    /**
+     * Queue a refresh the Rust worker held for queueAfter()'s delay. It already holds its
+     * unique lock, which the queue releases once it ran.
+     */
+    public static function queueHeld(MediaServerIntegration $integration, bool $notify): void
+    {
+        Bus::dispatchToQueue(new self($integration, $notify));
     }
 
     /**
