@@ -1,13 +1,14 @@
 use laravel::queue::{Queueable, job};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::playlist::import::xtream::wall_clock;
+use crate::playlist::probe_finish::{self, Context, Kind};
 use crate::playlist::stream_probe::{self, LiveOptions, VodOptions};
-use crate::support::{app_time, callbacks};
+use crate::support::app_time;
 
 /// Queued by the editor's sync pipeline for its Live Probe phase, in place of
-/// `ProbeChannelStreams` and its chunk jobs. The editor's `StreamProbeProgress` sends the
-/// started notification and runs `ProbeChannelStreamsComplete` at the end.
+/// `ProbeChannelStreams` and its chunk jobs, with its notifications and
+/// `ProbeChannelStreamsComplete` (`probe_finish`).
 #[derive(Queueable)]
 pub struct ProbeLiveStreams {
     pub options: LiveOptions,
@@ -22,6 +23,7 @@ impl ProbeLiveStreams {
     async fn handle(self) -> laravel::Result<()> {
         let timezone = app_time::timezone(self.timezone.as_deref());
         let playlist_id = self.options.playlist_id;
+        let context = Context::from_value(&self.context);
         let start = wall_clock(app_time::instant(), &timezone);
         let result = async {
             let ids = stream_probe::live_channel_ids(&self.options)
@@ -30,15 +32,9 @@ impl ProbeLiveStreams {
             if ids.is_empty() {
                 return Ok(None);
             }
-            progress(
-                playlist_id,
-                "live",
-                "started",
-                json!({"total": ids.len()}),
-                &self.context,
-            )
-            .await
-            .map_err(|error| error.to_string())?;
+            probe_finish::started(Kind::Live, playlist_id, ids.len())
+                .await
+                .map_err(|error| error.to_string())?;
             stream_probe::probe_live_channels(&self.options, &ids, &timezone)
                 .await
                 .map_err(|error| error.to_string())?;
@@ -49,46 +45,25 @@ impl ProbeLiveStreams {
         match result {
             Ok(None) => {
                 tracing::info!(playlist_id, "no probe-eligible live channels");
-                progress(playlist_id, "live", "empty", json!({}), &self.context).await
+                probe_finish::finish(Kind::Live, playlist_id, None, &context).await
             }
             Ok(Some(total)) => {
                 tracing::info!(playlist_id, total, "probed live channels");
-                progress(
-                    playlist_id,
-                    "live",
-                    "completed",
-                    json!({"total": total, "start": start}),
-                    &self.context,
-                )
-                .await
+                probe_finish::live_completed(playlist_id, total, &start, &context).await
             }
-            Err(message) => {
-                progress(
-                    playlist_id,
-                    "live",
-                    "failed",
-                    json!({"message": message}),
-                    &self.context,
-                )
-                .await
-            }
+            Err(message) => probe_finish::finish(Kind::Live, playlist_id, Some(&message), &context).await,
         }
     }
 
     async fn failed(self, error: &laravel::Error) -> laravel::Result<()> {
-        progress(
-            self.options.playlist_id,
-            "live",
-            "failed",
-            json!({"message": error.to_string()}),
-            &self.context,
-        )
-        .await
+        let context = Context::from_value(&self.context);
+        probe_finish::finish(Kind::Live, self.options.playlist_id, Some(&error.to_string()), &context).await
     }
 }
 
 /// Queued by the editor's sync pipeline for its VOD Probe and Series Probe phases, in place of
-/// `ProbeStreams` and its chunk jobs; the editor's `ProbeStreamsComplete` finishes the phase.
+/// `ProbeStreams` and its chunk jobs, with its notifications and `ProbeStreamsComplete`
+/// (`probe_finish`).
 #[derive(Queueable)]
 pub struct ProbeVodStreams {
     pub options: VodOptions,
@@ -104,65 +79,64 @@ impl ProbeVodStreams {
         let timezone = app_time::timezone(self.timezone.as_deref());
         let playlist_id = self.options.playlist_id;
         let kind = self.kind();
+        let context = Context::from_value(&self.context);
         let result = async {
             let plan = stream_probe::plan_vod(&self.options, &timezone)
                 .await
                 .map_err(|error| error.to_string())?;
             if plan.run.total == 0 {
-                return Ok(json!({"inferred": plan.run.inferred}));
+                return Ok(None);
             }
-            progress(
-                playlist_id,
-                kind,
-                "started",
-                json!({"total": plan.run.total}),
-                &self.context,
-            )
-            .await
-            .map_err(|error| error.to_string())?;
+            probe_finish::started(kind, playlist_id, plan.run.total)
+                .await
+                .map_err(|error| error.to_string())?;
             let run = stream_probe::probe_vod(&self.options, plan, &timezone)
                 .await
                 .map_err(|error| error.to_string())?;
-            Ok::<_, String>(json!(run))
+            Ok::<_, String>(Some(run))
         }
         .await;
 
         match result {
-            Ok(run) if run.get("total").is_none() => {
-                tracing::info!(playlist_id, kind, "no probe-eligible VOD channels or episodes");
-                progress(playlist_id, kind, "empty", run, &self.context).await
+            Ok(None) => {
+                tracing::info!(playlist_id, ?kind, "no probe-eligible VOD channels or episodes");
+                probe_finish::finish(kind, playlist_id, None, &context).await
             }
-            Ok(run) => {
-                tracing::info!(playlist_id, kind, "probed VOD channels or episodes");
-                progress(playlist_id, kind, "completed", run, &self.context).await
+            Ok(Some(run)) => {
+                tracing::info!(playlist_id, ?kind, "probed VOD channels or episodes");
+                probe_finish::vod_completed(
+                    kind,
+                    playlist_id,
+                    run.total,
+                    &run.start,
+                    run.breaker.as_ref(),
+                    self.options.failure_threshold,
+                    &context,
+                )
+                .await
             }
-            Err(message) => progress(playlist_id, kind, "failed", json!({"message": message}), &self.context).await,
+            Err(message) => probe_finish::finish(kind, playlist_id, Some(&message), &context).await,
         }
     }
 
     async fn failed(self, error: &laravel::Error) -> laravel::Result<()> {
-        progress(
-            self.options.playlist_id,
+        let context = Context::from_value(&self.context);
+        probe_finish::finish(
             self.kind(),
-            "failed",
-            json!({"message": error.to_string()}),
-            &self.context,
+            self.options.playlist_id,
+            Some(&error.to_string()),
+            &context,
         )
         .await
     }
 }
 
 impl ProbeVodStreams {
-    fn kind(&self) -> &'static str {
-        if self.options.is_series_probe { "series" } else { "vod" }
+    fn kind(&self) -> Kind {
+        if self.options.is_series_probe {
+            Kind::Series
+        } else {
+            Kind::Vod
+        }
     }
-}
-
-async fn progress(playlist_id: i64, kind: &str, stage: &str, result: Value, context: &Value) -> laravel::Result<()> {
-    callbacks::push(
-        "import",
-        "App\\Jobs\\RustWorker\\StreamProbeProgress@handle",
-        json!({"playlist_id": playlist_id, "kind": kind, "stage": stage, "result": result, "context": context}),
-    )
-    .await
 }

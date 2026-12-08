@@ -10,6 +10,7 @@ use App\Enums\SeriesProbeScope;
 use App\Enums\SyncRunPhase;
 use App\Enums\SyncRunStatus;
 use App\Jobs\ProbeChannelStreams;
+use App\Jobs\ProbeChannelStreamsComplete;
 use App\Jobs\ProbeStreams;
 use App\Jobs\RustWorker\StreamProbeProgress;
 use App\Models\Channel;
@@ -112,6 +113,16 @@ it('finishes a live probe with ProbeChannelStreamsComplete', function () {
     ($this->progress)('live', 'completed', ['total' => 3, 'start' => $start->format('Y-m-d H:i:s')]);
 
     Notification::assertSentTo($this->user, DatabaseNotification::class, fn (DatabaseNotification $notification): bool => str_contains(json_encode($notification->data), 'Probed 1 of 3 channel(s). (2 failed)'));
+});
+
+it('counts only the playlist\'s live channels as probed once a live probe finished', function () {
+    $start = now()->subMinute();
+    Channel::factory()->for($this->playlist)->create(['user_id' => $this->user->id, 'is_vod' => false, 'stream_stats_probed_at' => now()]);
+    Channel::factory()->for($this->playlist)->create(['user_id' => $this->user->id, 'is_vod' => true, 'stream_stats_probed_at' => now()]);
+
+    (new ProbeChannelStreamsComplete($this->playlist->id, null, 2, $start))->handle();
+
+    Notification::assertSentTo($this->user, DatabaseNotification::class, fn (DatabaseNotification $notification): bool => str_contains(json_encode($notification->data), 'Probed 1 of 2 channel(s). (1 failed)'));
 });
 
 it('reports a tripped circuit breaker from the Rust worker\'s summary', function () {

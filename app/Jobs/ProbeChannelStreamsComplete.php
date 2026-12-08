@@ -42,7 +42,8 @@ class ProbeChannelStreamsComplete implements ShouldQueue
             ->where('stream_stats_probed_at', '>=', $this->start);
 
         if ($this->playlistId) {
-            $probedQuery->where('playlist_id', $this->playlistId);
+            // A playlist's pass probes its live channels only
+            $probedQuery->where('playlist_id', $this->playlistId)->where('is_vod', false);
         } elseif ($this->channelIds) {
             $probedQuery->whereIn('id', $this->channelIds);
         }

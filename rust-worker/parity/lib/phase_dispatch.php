@@ -45,10 +45,12 @@ use App\Models\Channel;
 use App\Models\ChannelScrubber;
 use App\Models\CustomPlaylist;
 use App\Models\DynamicGroup;
+use App\Models\Episode;
 use App\Models\Group;
 use App\Models\MediaServerIntegration;
 use App\Models\Playlist;
 use App\Models\PostProcess;
+use App\Models\Season;
 use App\Models\Series;
 use App\Models\StreamFileSetting;
 use App\Models\SyncRun;
@@ -127,6 +129,16 @@ $cases = [
     'rules-done-merge' => ['channel_merge', false],
     'rules-done-series-merge' => ['series_merge', 'merge'],
     'rules-done-chain' => ['find_replace', 'merge'],
+    'probe-started-live' => ['live_probe', false],
+    'probe-started-vod' => ['vod_probe', false],
+    'probe-done-live' => ['live_probe', false],
+    'probe-done-live-named' => ['live_probe', false],
+    'probe-done-vod' => ['vod_probe', false],
+    'probe-done-series-paused' => ['series_probe', false],
+    'probe-done-vod-named' => ['vod_probe', false],
+    'probe-done-empty' => ['series_probe', false],
+    'probe-done-failed' => ['live_probe', false],
+    'probe-done-vod-failed' => ['vod_probe', 'merge'],
 ];
 
 /**
@@ -214,6 +226,12 @@ $finished = function (string $case, int $runId, int $playlistId) use ($playlist)
     $rules = fn (string $kind, array $result, array $context = []): array => ['callback' => 'PlaylistRulesRun', 'data' => ['playlist_id' => $playlistId, 'kind' => $kind, 'result' => $result, 'context' => ['sync_run_id' => $runId, ...$context]]];
     $movies = fn (): array => Channel::query()->where('playlist_id', $playlist->id)->where('is_vod', true)->orderBy('id')->limit(3)->pluck('id')->all();
     $sort = ['live' => 2, 'vod' => 0, 'series' => 1, 'completed_in' => 0.5];
+    $probe = fn (string $kind, string $stage, array $result, array $context = [], ?int $playlistId = null): array => ['callback' => 'StreamProbeProgress', 'data' => ['playlist_id' => $playlistId ?? $playlist->id, 'kind' => $kind, 'stage' => $stage, 'result' => $result, 'context' => ['sync_run_id' => $runId, ...$context]]];
+    // The setup stamps these as probed at noon (start is the probe pass's)
+    $start = '2026-11-30 00:00:00';
+    $probedLive = fn (): array => Channel::query()->where('playlist_id', $playlist->id)->where('is_vod', false)->whereNotNull('stream_stats_probed_at')->orderBy('id')->limit(2)->pluck('id')->all();
+    $probedMovies = fn (): array => Channel::query()->where('playlist_id', $playlist->id)->where('is_vod', true)->whereNotNull('stream_stats_probed_at')->orderBy('id')->pluck('id')->all();
+    $probedEpisodes = fn (): array => Episode::query()->where('playlist_id', $playlist->id)->whereNotNull('stream_stats_probed_at')->orderBy('id')->pluck('id')->all();
 
     return match ($case) {
         'strm-done-vod' => $strm('vod', 'vod_strm', ['total' => 40, 'sync_locations' => 1, 'orphans_removed' => 2], ['notify' => true]),
@@ -229,6 +247,17 @@ $finished = function (string $case, int $runId, int $playlistId) use ($playlist)
         'rules-done-merge' => $rules('channel_merge', ['merges' => [['processed' => 12, 'deactivated' => 3, 'enabled_changed' => true], ['processed' => 0, 'deactivated' => 0, 'enabled_changed' => false]]], ['user_id' => $playlist->user_id]),
         'rules-done-series-merge' => $rules('series_merge', ['linked_series' => 5, 'processed_episodes' => 40, 'deactivated_episodes' => 2]),
         // Queued on its own: the chain the job was part of resumes (a scrubber)
+        'probe-started-live' => $probe('live', 'started', ['total' => 7]),
+        'probe-started-vod' => $probe('vod', 'started', ['total' => 12]),
+        'probe-done-live' => $probe('live', 'completed', ['total' => 6, 'start' => $start]),
+        // Named channels (no playlist): their first channel's user
+        'probe-done-live-named' => $probe('live', 'completed', ['total' => 2, 'start' => $start], ['channel_ids' => $probedLive()], 0),
+        'probe-done-vod' => $probe('vod', 'completed', ['total' => 9, 'start' => $start, 'inferred' => 1, 'breaker' => null]),
+        'probe-done-series-paused' => $probe('series', 'completed', ['total' => 40, 'start' => $start, 'inferred' => 0, 'breaker' => ['attempted' => 25, 'failed' => 20, 'tripped' => true], 'failure_threshold' => 55]),
+        'probe-done-vod-named' => $probe('vod', 'completed', ['total' => 4, 'start' => $start, 'inferred' => 0, 'breaker' => ['attempted' => 4, 'failed' => 1, 'tripped' => false]], ['channel_ids' => $probedMovies(), 'episode_ids' => array_slice($probedEpisodes(), 0, 1), 'notify_user_id' => $playlist->user_id], 0),
+        'probe-done-empty' => $probe('series', 'empty', ['inferred' => 0]),
+        'probe-done-failed' => $probe('live', 'failed', ['message' => 'ffprobe not found']),
+        'probe-done-vod-failed' => $probe('vod', 'failed', ['message' => 'Playlist "Merge" was deleted'], ['sync_run_id' => null], 0),
         'rules-done-chain' => $rules('find_replace', ['find_replace' => null, 'sort_alpha' => $sort], ['sync_run_id' => null, 'chain' => app(RustWorker::class)->takeChain((new ProcessChannelScrubber(1))->chain([new ProcessChannelScrubber((int) ChannelScrubber::query()->orderBy('id')->value('id'))]))]),
         default => null,
     };
@@ -424,6 +453,22 @@ if ($mode === 'setup') {
         }
     }
     $merge->forceFill(['auto_probe_vod_streams' => true])->saveQuietly();
+
+    // The probe finish: three live channels, three VOD channels (one failed) and three of four
+    // new episodes (one inferred) probed since the pass started, one live channel before it
+    $probedAt = '2026-11-30 12:00:00';
+    $stats = json_encode([['stream' => ['codec_type' => 'video', 'codec_name' => 'h264']]]);
+    $live = Channel::query()->where('playlist_id', $playlist->id)->where('is_vod', false)->orderBy('id')->limit(4)->pluck('id');
+    DB::table('channels')->whereIn('id', $live->take(3))->update(['stream_stats' => $stats, 'stream_stats_probed_at' => $probedAt]);
+    DB::table('channels')->where('id', $live->last())->update(['stream_stats' => $stats, 'stream_stats_probed_at' => '2026-11-29 12:00:00']);
+    $movies = Channel::query()->where('playlist_id', $playlist->id)->where('is_vod', true)->orderBy('id')->limit(3)->pluck('id');
+    DB::table('channels')->whereIn('id', $movies->take(2))->update(['stream_stats' => $stats, 'stream_stats_probed_at' => $probedAt]);
+    DB::table('channels')->where('id', $movies->last())->update(['stream_stats_probed_at' => $probedAt]);
+    $show = Series::query()->where('playlist_id', $playlist->id)->orderBy('id')->firstOrFail();
+    $season = Season::factory()->createQuietly(['user_id' => $playlist->user_id, 'playlist_id' => $playlist->id, 'category_id' => $show->category_id, 'series_id' => $show->id, 'season_number' => 1]);
+    $episodes = collect(range(1, 4))->map(fn (int $number): int => Episode::factory()->createQuietly(['user_id' => $playlist->user_id, 'playlist_id' => $playlist->id, 'series_id' => $show->id, 'season_id' => $season->id, 'season' => 1, 'episode_num' => $number])->id)->take(3);
+    DB::table('episodes')->whereIn('id', $episodes)->update(['stream_stats' => $stats, 'stream_stats_probed_at' => $probedAt]);
+    DB::table('episodes')->where('id', $episodes->last())->update(['stream_stats_inferred_from_id' => $episodes->first()]);
 
     foreach ($cases as $name => [$phase, $onPlain]) {
         $target = match ($onPlain) {

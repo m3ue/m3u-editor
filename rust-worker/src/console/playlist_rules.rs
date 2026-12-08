@@ -753,6 +753,29 @@ async fn finish_run(finished: &Value) -> laravel::Result<()> {
         (Some("PlaylistRulesRun"), Some("series_merge")) => {
             rules::series_merge_done(playlist_id, &serde_json::from_value(result.clone())?, context).await
         }
+        (Some("StreamProbeProgress"), Some(kind)) => {
+            use crate::playlist::probe_finish::{self, Context, Kind};
+
+            let kind = Kind::from_name(kind);
+            let context = Context::from_value(context);
+            let total = result["total"].as_u64().unwrap_or_default() as usize;
+            let start = result["start"].as_str().unwrap_or_default();
+            match data["stage"].as_str() {
+                Some("started") => probe_finish::started(kind, playlist_id, total).await,
+                Some("completed") if kind == Kind::Live => {
+                    probe_finish::live_completed(playlist_id, total, start, &context).await
+                }
+                Some("completed") => {
+                    let breaker: Option<crate::playlist::stream_probe::BreakerSummary> =
+                        serde_json::from_value(result["breaker"].clone())?;
+                    let threshold = result["failure_threshold"].as_i64().unwrap_or_default();
+                    probe_finish::vod_completed(kind, playlist_id, total, start, breaker.as_ref(), threshold, &context)
+                        .await
+                }
+                Some("failed") => probe_finish::finish(kind, playlist_id, result["message"].as_str(), &context).await,
+                _ => probe_finish::finish(kind, playlist_id, None, &context).await,
+            }
+        }
         _ => Ok(()),
     }
 }

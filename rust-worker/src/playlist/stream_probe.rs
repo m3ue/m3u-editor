@@ -363,7 +363,7 @@ pub struct Breaker {
     tripped: AtomicBool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BreakerSummary {
     pub attempted: u64,
     pub failed: u64,

@@ -86,6 +86,7 @@ class StreamProbeProgress
             notifyUserId: $context['notify_user_id'] ?? null,
             syncRunId: $runId,
             isSeriesProbe: $kind === 'series',
+            failureThreshold: (int) ($result['failure_threshold'] ?? 0),
             breakerSummary: $result['breaker'] ?? null,
         ))->handle();
     }
