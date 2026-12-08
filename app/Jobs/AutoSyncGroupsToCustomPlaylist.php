@@ -10,11 +10,10 @@ use App\Models\User;
 use App\Rules\ValidRegexPattern;
 use App\Services\PlaylistService;
 use App\Services\RustWorker;
-use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Spatie\Tags\Tag;
 
-class AutoSyncGroupsToCustomPlaylist implements ShouldQueue
+class AutoSyncGroupsToCustomPlaylist
 {
     use Queueable;
 
@@ -52,7 +51,7 @@ class AutoSyncGroupsToCustomPlaylist implements ShouldQueue
      */
     public function handle(): void
     {
-        // Queued on its own (outside the sync pipeline): the Rust worker syncs the rule, finishes
+        // Run on its own (outside the sync pipeline): the Rust worker syncs the rule, finishes
         // it and resumes this job's chain
         $rustWorker = app(RustWorker::class);
         $rustWorker->syncCustomPlaylist($this->playlistId, $this->rustOptions(), [

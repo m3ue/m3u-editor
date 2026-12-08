@@ -6,11 +6,10 @@ use App\Models\Playlist;
 use App\Services\RustWorker;
 use App\Services\XtreamService;
 use App\Traits\ProviderRequestDelay;
-use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Str;
 
-class SyncXtreamSeries implements ShouldQueue
+class SyncXtreamSeries
 {
     use ProviderRequestDelay;
     use Queueable;

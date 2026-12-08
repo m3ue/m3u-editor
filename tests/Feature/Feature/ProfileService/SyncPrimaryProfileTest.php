@@ -15,6 +15,7 @@ use App\Models\PlaylistProfile;
 use App\Models\User;
 use App\Services\ProfileService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
@@ -23,6 +24,7 @@ uses(RefreshDatabase::class);
 
 beforeEach(function () {
     Queue::fake();
+    Bus::fake([RefreshPlaylistProfiles::class]);
     // Prevent PlaylistListener from auto-creating a primary profile during factory setup.
     Event::fake();
     Http::fake();
@@ -176,7 +178,7 @@ it('re-enables an auto-disabled primary and clears the old account info when cre
         ->and($primaryProfile->provider_info)->toBe([])
         ->and($primaryProfile->provider_info_updated_at)->toBeNull();
 
-    Queue::assertPushed(RefreshPlaylistProfiles::class, fn (RefreshPlaylistProfiles $job) => $job->profileId === $primaryProfile->id);
+    Bus::assertDispatched(RefreshPlaylistProfiles::class, fn (RefreshPlaylistProfiles $job) => $job->profileId === $primaryProfile->id);
 });
 
 it('leaves a disabled primary alone when credentials have not changed', function () {
@@ -207,5 +209,5 @@ it('leaves a disabled primary alone when credentials have not changed', function
     ProfileService::syncPrimaryProfile($playlist);
 
     expect($primaryProfile->refresh()->enabled)->toBeFalse();
-    Queue::assertNotPushed(RefreshPlaylistProfiles::class);
+    Bus::assertNotDispatched(RefreshPlaylistProfiles::class);
 });

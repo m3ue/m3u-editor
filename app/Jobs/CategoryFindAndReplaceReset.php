@@ -5,11 +5,10 @@ namespace App\Jobs;
 use App\Models\User;
 use App\Services\RustWorker;
 use Filament\Notifications\Notification;
-use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Foundation\Queue\Queueable;
 
-class CategoryFindAndReplaceReset implements ShouldQueue
+class CategoryFindAndReplaceReset
 {
     use Queueable;
 

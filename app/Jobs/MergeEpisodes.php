@@ -7,7 +7,6 @@ use App\Models\Series;
 use App\Models\User;
 use App\Services\RustWorker;
 use Illuminate\Bus\Queueable;
-use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
@@ -21,7 +20,7 @@ use Illuminate\Support\Collection;
  * otherwise by season and episode number. Episodes of series that did not match at
  * the series level can still pair by episode TMDB ID.
  */
-class MergeEpisodes implements ShouldQueue
+class MergeEpisodes
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 

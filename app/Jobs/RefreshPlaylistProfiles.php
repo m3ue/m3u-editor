@@ -9,13 +9,12 @@ use App\Services\RustWorker;
 use App\Services\SubscriptionExpiryService;
 use App\Services\XtreamService;
 use Illuminate\Bus\Queueable;
-use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\Log;
 
-class RefreshPlaylistProfiles implements ShouldQueue
+class RefreshPlaylistProfiles
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 

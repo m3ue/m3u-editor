@@ -12,6 +12,7 @@ use App\Models\User;
 use App\Services\PlaylistService;
 use Filament\Actions\Testing\TestAction;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\LazyCollection;
 use Livewire\Livewire;
@@ -139,6 +140,7 @@ it('moves only the selected channels from the chosen playlist to the target grou
 });
 
 it('dispatches find and replace with selected channel ids instead of models', function () {
+    Bus::fake([ChannelFindAndReplace::class]);
     $channels = largeSelectionMakeGroupChannels($this->playlist, $this->group, [1, 2]);
 
     Livewire::test(ListChannels::class)
@@ -152,7 +154,7 @@ it('dispatches find and replace with selected channel ids instead of models', fu
             'replace_with' => 'bar',
         ]);
 
-    Queue::assertPushed(ChannelFindAndReplace::class, fn (ChannelFindAndReplace $job): bool => $job->channels === null
+    Bus::assertDispatched(ChannelFindAndReplace::class, fn (ChannelFindAndReplace $job): bool => $job->channels === null
         && $job->channel_ids === [$channels[0]->id]);
 });
 

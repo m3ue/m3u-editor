@@ -4,10 +4,9 @@ namespace App\Jobs;
 
 use App\Models\Playlist;
 use App\Services\RustWorker;
-use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 
-class FireStreamFilesSyncedEvent implements ShouldQueue
+class FireStreamFilesSyncedEvent
 {
     use Queueable;
 

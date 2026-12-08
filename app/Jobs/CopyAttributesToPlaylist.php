@@ -9,11 +9,10 @@ use App\Services\EpgCacheService;
 use App\Services\ProviderMigrationPlanner;
 use App\Services\RustWorker;
 use Filament\Notifications\Notification;
-use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Log;
 
-class CopyAttributesToPlaylist implements ShouldQueue
+class CopyAttributesToPlaylist
 {
     use Queueable;
 

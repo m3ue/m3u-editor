@@ -4,10 +4,9 @@ namespace App\Jobs;
 
 use App\Models\Playlist;
 use App\Services\RustWorker;
-use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 
-class RunPlaylistFindReplaceRules implements ShouldQueue
+class RunPlaylistFindReplaceRules
 {
     use Queueable;
 
@@ -37,7 +36,7 @@ class RunPlaylistFindReplaceRules implements ShouldQueue
             return;
         }
 
-        // Queued on its own (outside the sync pipeline): the Rust worker runs the rules, sends
+        // Run on its own (outside the sync pipeline): the Rust worker runs the rules, sends
         // the summary and resumes this job's chain
         $rustWorker = app(RustWorker::class);
         $rustWorker->runFindReplaceRules($this->playlist, ['sync_run_id' => null, 'chain' => $rustWorker->takeChain($this)], true, false);
