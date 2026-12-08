@@ -10,12 +10,12 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::jobs::{
-    CompleteSyncPhase, MatchPlaylistMediaSources, MergePlaylistChannels, MergePlaylistSeries, ProbeVodStreams,
-    RunChannelEnableRules, RunFindReplaceRules, SyncSeriesStrm, SyncVodStrm,
+    CompleteSyncPhase, MatchPlaylistMediaSources, MergePlaylistChannels, MergePlaylistSeries, ProbeLiveStreams,
+    ProbeVodStreams, RunChannelEnableRules, RunFindReplaceRules, SyncSeriesStrm, SyncVodStrm,
 };
-use crate::models::{Playlist, StreamFileSetting, SyncRun, SyncRunPhase as Phase};
+use crate::models::{ChannelScrubber, Playlist, StreamFileSetting, SyncRun, SyncRunPhase as Phase};
 use crate::playlist::channel_merge::AutoMerge;
-use crate::playlist::stream_probe::VodOptions;
+use crate::playlist::stream_probe::{LiveOptions, VodOptions};
 use crate::playlist::strm_sync::{self, SeriesOptions};
 use crate::support::php_cache::CacheLock;
 use crate::support::settings::GeneralSettings;
@@ -318,6 +318,42 @@ pub async fn dispatch_phase(run: &SyncRun, phase: Phase) -> laravel::Result<()> 
                 }
             }
         }
+        Phase::LiveProbe => {
+            // The recurring scrubbers run alongside the probe: each is an orchestrator of its
+            // own, so nothing waits for them
+            let scrubbers = ChannelScrubber::query()
+                .filter(ChannelScrubber::playlist_id.eq(playlist.id) & ChannelScrubber::recurring.eq(true))
+                .order_by(ChannelScrubber::id.asc())
+                .pluck(ChannelScrubber::id)
+                .await?;
+            for scrubber_id in scrubbers {
+                crate::http::panel::request_job(
+                    "process_channel_scrubber",
+                    json!({"channel_scrubber_id": scrubber_id}),
+                )
+                .await?;
+            }
+            match live_probe_options(playlist.id, &GeneralSettings::load().await?).await? {
+                Some(options) => {
+                    ProbeLiveStreams {
+                        options,
+                        timezone,
+                        context,
+                    }
+                    .dispatch()
+                    .await?;
+                }
+                // `auto_probe_streams` was turned off after the phase was planned
+                None => {
+                    CompleteSyncPhase {
+                        sync_run_id: run.id,
+                        phase,
+                    }
+                    .dispatch()
+                    .await?;
+                }
+            }
+        }
         Phase::MediaSourceMatch => {
             MatchPlaylistMediaSources {
                 playlist_id: playlist.id,
@@ -444,6 +480,36 @@ async fn playlist_rules(
         rules_column(playlist_id, "find_replace_rules").await?,
         rules_column(playlist_id, "sort_alpha_config").await?,
     ))
+}
+
+/// `dispatchLiveProbe()`'s `ProbeChannelStreams::rustOptions()`: the playlist's live probe
+/// settings, or none when `auto_probe_streams` is off.
+async fn live_probe_options(playlist_id: i64, settings: &GeneralSettings) -> laravel::Result<Option<LiveOptions>> {
+    let (enabled, only_unprobed, include_disabled, timeout, use_batching) = db::table("playlists")
+        .select([
+            "auto_probe_streams",
+            "auto_probe_streams_only_unprobed",
+            "auto_probe_streams_include_disabled",
+            "probe_timeout",
+            "probe_use_batching",
+        ])
+        .filter(col("id").eq(playlist_id))
+        .first::<(Option<bool>, Option<bool>, Option<bool>, Option<i16>, Option<bool>)>()
+        .await?
+        .unwrap_or_default();
+    if !enabled.unwrap_or(false) {
+        return Ok(None);
+    }
+    Ok(Some(LiveOptions {
+        playlist_id,
+        channel_ids: None,
+        only_unprobed: only_unprobed.unwrap_or(true),
+        include_disabled: include_disabled.unwrap_or(false),
+        probe_timeout: u64::try_from(timeout.unwrap_or(15)).unwrap_or(0),
+        use_batching: use_batching.unwrap_or(false),
+        batch_concurrency: crate::config::editor().queue_max_processes(),
+        throttle: crate::playlist::xtream_connection::provider_throttle(settings),
+    }))
 }
 
 /// `dispatchProbe()`'s `ProbeStreams::rustOptions()`: the playlist's VOD probe settings, its

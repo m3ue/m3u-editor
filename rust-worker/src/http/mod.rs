@@ -18,7 +18,7 @@ mod images;
 pub mod input;
 mod media_proxy;
 mod network;
-mod panel;
+pub(crate) mod panel;
 mod playlist;
 mod proxy_callback;
 mod query;

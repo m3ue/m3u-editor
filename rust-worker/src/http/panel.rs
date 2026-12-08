@@ -521,7 +521,7 @@ impl Changes {
 }
 
 /// Work the editor's jobs still do (`App\Jobs\RustWorker\PanelJobRequested`).
-async fn request_job(job: &str, data: serde_json::Value) -> laravel::Result<()> {
+pub(crate) async fn request_job(job: &str, data: serde_json::Value) -> laravel::Result<()> {
     callbacks::push(
         "default",
         "App\\Jobs\\RustWorker\\PanelJobRequested@handle",

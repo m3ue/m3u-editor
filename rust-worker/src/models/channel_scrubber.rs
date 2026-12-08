@@ -7,6 +7,8 @@ pub struct ChannelScrubber {
     pub id: i64,
     pub uuid: Option<String>,
     pub user_id: i64,
+    pub playlist_id: Option<i64>,
+    pub recurring: bool,
     pub status: String,
     pub progress: f64,
     pub processing: bool,

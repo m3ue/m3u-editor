@@ -545,6 +545,10 @@ pub async fn dispatch_sync_phases(phases: PathBuf, console: &mut Console) -> lar
             let job = pushed.job();
             lines.push(json!({"job": "playlist.probe-vod-streams", "options": job.options, "timezone": job.timezone, "context": job.context}));
         }
+        for pushed in queue.pushed::<crate::jobs::ProbeLiveStreams>() {
+            let job = pushed.job();
+            lines.push(json!({"job": "playlist.probe-live-streams", "options": job.options, "timezone": job.timezone, "context": job.context}));
+        }
         for pushed in queue.pushed::<MatchPlaylistMediaSources>() {
             let job = pushed.job();
             lines.push(json!({"job": "playlist.media-source-match", "playlist_id": job.playlist_id, "timezone": job.timezone, "context": job.context}));
@@ -630,9 +634,10 @@ pub async fn dispatch_sync_phases(phases: PathBuf, console: &mut Console) -> lar
             let job = pushed.job();
             lines.push(json!({"job": "complete", "sync_run_id": job.sync_run_id, "phase": job.phase}));
         }
-        // The editor callbacks, as the editor's side runs them: TmdbIdsFetched for an empty lookup
+        // The editor callbacks (TmdbIdsFetched for an empty lookup, PanelJobRequested for a
+        // scrubber), which the suite runs on this copy as the editor's queue would
         for (job, data) in callbacks.take() {
-            lines.push(json!({"job": "callback", "callback": job, "playlist_id": data["playlist_id"], "stage": data["stage"], "result": data["result"], "context": data["context"]}));
+            lines.push(json!({"job": "callback", "callback": job, "data": data}));
         }
         for line in lines {
             console.line(line.to_string());

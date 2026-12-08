@@ -22,6 +22,7 @@
 use App\Enums\SyncRunPhase;
 use App\Jobs\CompleteSyncPhase;
 use App\Jobs\FetchTmdbIds;
+use App\Jobs\ProcessChannelScrubber;
 use App\Jobs\ProcessM3uImportSeries;
 use App\Jobs\ProcessM3uImportSeriesEpisodes;
 use App\Jobs\ProcessVodChannels;
@@ -29,6 +30,7 @@ use App\Jobs\ProcessVodChannelsComplete;
 use App\Jobs\RustWorker\SeriesMetadataFetched;
 use App\Jobs\RustWorker\VodMetadataFetched;
 use App\Models\Channel;
+use App\Models\ChannelScrubber;
 use App\Models\Playlist;
 use App\Models\Series;
 use App\Models\StreamFileSetting;
@@ -83,6 +85,8 @@ $cases = [
     'series-tmdb' => ['series_tmdb', false],
     'vod-tmdb-none' => ['vod_tmdb', true],
     'series-tmdb-none' => ['series_tmdb', 'merge'],
+    'live-probe' => ['live_probe', false],
+    'live-probe-off' => ['live_probe', true],
 ];
 
 /**
@@ -137,6 +141,9 @@ if ($mode === 'setup') {
         'prefer_media_server_sources' => true,
         'auto_merge_channels_enabled' => true,
         'auto_merge_deactivate_failover' => true,
+        'auto_probe_streams' => true,
+        'auto_probe_streams_only_unprobed' => false,
+        'auto_probe_streams_include_disabled' => true,
         'auto_merge_config' => [
             'merge_vod' => '1',
             'merge_series' => true,
@@ -172,6 +179,10 @@ if ($mode === 'setup') {
             'fallback_name_matching_enabled' => '0',
         ],
     ]);
+    // Two recurring scrubbers and a one-off on the configured playlist, a recurring one on the plain one
+    foreach ([[$playlist, true], [$playlist, false], [$playlist, true], [$plain, true]] as $index => [$owner, $recurring]) {
+        ChannelScrubber::query()->insert(['name' => "Parity scrubber {$index}", 'user_id' => $owner->user_id, 'playlist_id' => $owner->id, 'recurring' => $recurring, 'created_at' => now(), 'updated_at' => now()]);
+    }
     // 250 due movies (three chunks); the rest were fetched already
     Channel::query()->where('playlist_id', $playlist->id)->where('is_vod', true)->update(['last_metadata_fetch' => now()]);
     $due = Channel::query()->where('playlist_id', $playlist->id)->where('is_vod', true)->whereNotNull('source_id')->orderBy('id')->offset(20)->limit(250)->pluck('id');
@@ -263,7 +274,7 @@ $runs = SyncRun::query()->whereIn('trigger', array_keys($cases))->orderBy('id')-
 $summary = fn (string $job, array $data): array => match ($job) {
     'playlist.find-replace-rules' => ['job' => $job, 'playlist_id' => $data['playlist_id'], 'user_id' => $data['user_id'], 'rules' => count($data['rules']), 'sort_rules' => count($data['sort_rules']), 'timezone' => $data['timezone'], 'context' => $data['context']],
     'playlist.channel-enable-rules' => ['job' => $job, 'playlist_id' => $data['playlist_id'], 'rules' => count($data['rules']), 'timezone' => $data['timezone'], 'context' => $data['context']],
-    'playlist.probe-vod-streams' => ['job' => $job, 'options' => $data['options'], 'timezone' => $data['timezone'], 'context' => $data['context']],
+    'playlist.probe-vod-streams', 'playlist.probe-live-streams' => ['job' => $job, 'options' => $data['options'], 'timezone' => $data['timezone'], 'context' => $data['context']],
     'playlist.media-source-match' => ['job' => $job, 'playlist_id' => $data['playlist_id'], 'timezone' => $data['timezone'], 'context' => $data['context']],
     'playlist.sync-vod-strm', 'playlist.sync-series-strm' => ['job' => $job, 'options' => $data['options'], 'timezone' => $data['timezone'], 'context' => $data['context']],
     'playlist.channel-merge' => ['job' => $job, 'playlist_id' => $data['playlist_id'], 'merges' => $data['merges'], 'timezone' => $data['timezone'], 'context' => $data['context']],
@@ -275,6 +286,17 @@ $summary = fn (string $job, array $data): array => match ($job) {
     // The TMDB key is hashed
     'playlist.fetch-tmdb-ids' => ['job' => $job, 'options' => [...$data['options'], 'tmdb' => ['key' => hash('sha256', $data['options']['tmdb']['api_key']), 'language' => $data['options']['tmdb']['language'], 'rate_limit' => $data['options']['tmdb']['rate_limit']]], 'timezone' => $data['timezone'], 'context' => $data['context']],
     default => ['job' => $job],
+};
+
+/** The scrubbers queued since the last call, as lines. */
+$printedScrubbers = [];
+$queuedScrubbers = function () use (&$printedScrubbers): void {
+    foreach (Bus::dispatched(ProcessChannelScrubber::class) as $job) {
+        if (! isset($printedScrubbers[spl_object_id($job)])) {
+            $printedScrubbers[spl_object_id($job)] = true;
+            echo json_encode(['job' => 'scrubber', 'channel_scrubber_id' => $job->channelScrubberId]), "\n";
+        }
+    }
 };
 
 /** The pushes the mocked worker recorded: [job, data] pairs. */
@@ -324,6 +346,7 @@ if ($mode === 'php') {
             // The same summary the worker's sync:dispatch-phase prints
             echo json_encode($summary($job, $data)), "\n";
         }
+        $queuedScrubbers();
         foreach (Bus::dispatched(CompleteSyncPhase::class, fn (CompleteSyncPhase $job): bool => $job->syncRunId === $run->id) as $job) {
             echo json_encode(['job' => 'complete', 'sync_run_id' => $job->syncRunId, 'phase' => $job->phase->value]), "\n";
         }
@@ -349,10 +372,11 @@ if ($mode === 'callbacks') {
         [$class, $method] = explode('@', $row['callback']);
         $job = Mockery::mock(Job::class);
         $job->shouldReceive('delete');
-        app($class)->{$method}($job, array_diff_key($row, ['job' => true, 'callback' => true]));
+        app($class)->{$method}($job, $row['data']);
         foreach ($pushed as [$name, $data]) {
             echo json_encode($summary($name, $data)), "\n";
         }
+        $queuedScrubbers();
     }
 
     return;
