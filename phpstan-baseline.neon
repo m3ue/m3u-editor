@@ -6565,12 +6565,6 @@ parameters:
 			path: app/Jobs/PostProcessDvrRecording.php
 
 		-
-			message: '#^Parameter \#1 \$user of method App\\Jobs\\ProbeStreamsComplete\:\:notify\(\) expects App\\Models\\User, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Jobs/ProbeStreamsComplete.php
-
-		-
 			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Model\:\:channels\(\)\.$#'
 			identifier: method.notFound
 			count: 1
@@ -6719,18 +6713,6 @@ parameters:
 			identifier: argument.type
 			count: 1
 			path: app/Jobs/SyncMediaServer.php
-
-		-
-			message: '#^Using nullsafe property access on non\-nullable type App\\Models\\StreamFileSetting\. Use \-\> instead\.$#'
-			identifier: nullsafe.neverNull
-			count: 1
-			path: app/Jobs/SyncSeriesStrmFiles.php
-
-		-
-			message: '#^Using nullsafe property access on non\-nullable type App\\Models\\StreamFileSetting\. Use \-\> instead\.$#'
-			identifier: nullsafe.neverNull
-			count: 1
-			path: app/Jobs/SyncVodStrmFiles.php
 
 		-
 			message: '#^Cannot call method getLabel\(\) on string\.$#'

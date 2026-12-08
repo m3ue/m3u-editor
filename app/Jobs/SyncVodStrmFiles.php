@@ -4,15 +4,12 @@ namespace App\Jobs;
 
 use App\Enums\SyncRunPhase;
 use App\Models\Channel;
-use App\Models\MediaServerIntegration;
 use App\Models\Playlist;
 use App\Models\StreamFileSetting;
 use App\Models\User;
 use App\Services\PlaylistService;
 use App\Services\RustWorker;
-use App\Services\SyncPipelineService;
 use App\Settings\GeneralSettings;
-use Filament\Notifications\Notification;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Collection;
@@ -118,43 +115,6 @@ class SyncVodStrmFiles implements ShouldQueue
     }
 
     /**
-     * The rest of the global cleanup once orphans are gone: refresh media servers, notify,
-     * fire the playlist's post-processes and advance the pipeline. The Rust worker now
-     * finishes its own runs (`strm_finish`).
-     */
-    public function finishSync(GeneralSettings $settings): void
-    {
-        $this->dispatchMediaServerRefreshForBulk($settings);
-
-        if ($this->notify && $this->resolveUserId()) {
-            $user = User::find($this->resolveUserId());
-            if ($user) {
-                Notification::make()
-                    ->success()
-                    ->title('STRM File Sync Completed')
-                    ->body('All VOD STRM files have been synced.')
-                    ->broadcast($user)
-                    ->sendToDatabase($user);
-            }
-        }
-
-        // Fire vod_stream_files_synced post-processes for the specific playlist
-        $playlistId = $this->resolvePlaylistId();
-        if (! $this->all_playlists && $playlistId) {
-            $playlist = $this->playlist ?? Playlist::find($playlistId);
-            if ($playlist) {
-                dispatch(new FireStreamFilesSyncedEvent($playlist, 'vod_stream_files_synced'));
-            }
-        }
-
-        // Advance the pipeline now that all cleanup work (orphan removal, media-server
-        // refresh, post-process events) has completed.
-        if ($this->syncRunId && $this->completionPhase) {
-            app(SyncPipelineService::class)->completePhase($this->syncRunId, $this->completionPhase);
-        }
-    }
-
-    /**
      * What the Rust worker needs to sync this playlist's VOD STRM files
      * (`strm_sync::VodOptions`): the settings and URLs that come from PHP services.
      *
@@ -199,89 +159,6 @@ class SyncVodStrmFiles implements ShouldQueue
             'prefer_media_server_sources' => (bool) $playlist->prefer_media_server_sources,
             'channel_ids' => $this->channel_ids,
         ];
-    }
-
-    /**
-     * Dispatch media server refresh jobs for bulk VOD sync.
-     */
-    protected function dispatchMediaServerRefreshForBulk(GeneralSettings $settings): void
-    {
-        $integrationIds = collect();
-        $playlistId = $this->resolvePlaylistId();
-        $userId = $this->resolveUserId();
-
-        if ($settings->default_vod_stream_file_setting_id) {
-            $globalStreamFileSetting = StreamFileSetting::find($settings->default_vod_stream_file_setting_id);
-            if ($globalStreamFileSetting?->refresh_media_server && $globalStreamFileSetting?->media_server_integration_id) {
-                $integrationIds->push([
-                    'id' => $globalStreamFileSetting->media_server_integration_id,
-                    'delay' => $globalStreamFileSetting->refresh_delay_seconds ?? 5,
-                ]);
-            }
-        }
-
-        $channelStreamFileSettings = StreamFileSetting::query()
-            ->forVod()
-            ->where('refresh_media_server', true)
-            ->whereNotNull('media_server_integration_id')
-            ->whereHas('channels', function ($query) use ($playlistId, $userId) {
-                $query->where('is_vod', true)->where('enabled', true);
-                if ($userId) {
-                    $query->where('user_id', $userId);
-                }
-                if (! $this->all_playlists && $playlistId) {
-                    $query->where('playlist_id', $playlistId);
-                }
-                if ($this->channel_ids !== null) {
-                    $query->whereIntegerInRaw('id', $this->channel_ids);
-                }
-            })
-            ->get();
-
-        foreach ($channelStreamFileSettings as $streamFileSetting) {
-            if (! $integrationIds->contains('id', $streamFileSetting->media_server_integration_id)) {
-                $integrationIds->push([
-                    'id' => $streamFileSetting->media_server_integration_id,
-                    'delay' => $streamFileSetting->refresh_delay_seconds ?? 5,
-                ]);
-            }
-        }
-
-        $groupStreamFileSettings = StreamFileSetting::query()
-            ->forVod()
-            ->where('refresh_media_server', true)
-            ->whereNotNull('media_server_integration_id')
-            ->whereHas('groups', function ($query) use ($playlistId, $userId) {
-                if ($userId) {
-                    $query->where('user_id', $userId);
-                }
-                if (! $this->all_playlists && $playlistId) {
-                    $query->where('playlist_id', $playlistId);
-                }
-                if ($this->channel_ids !== null) {
-                    $query->whereHas('channels', function ($q) {
-                        $q->whereIntegerInRaw('id', $this->channel_ids);
-                    });
-                }
-            })
-            ->get();
-
-        foreach ($groupStreamFileSettings as $streamFileSetting) {
-            if (! $integrationIds->contains('id', $streamFileSetting->media_server_integration_id)) {
-                $integrationIds->push([
-                    'id' => $streamFileSetting->media_server_integration_id,
-                    'delay' => $streamFileSetting->refresh_delay_seconds ?? 5,
-                ]);
-            }
-        }
-
-        foreach ($integrationIds as $integrationData) {
-            $integration = MediaServerIntegration::find($integrationData['id']);
-            if ($integration) {
-                RefreshMediaServerLibraryJob::dispatch($integration, $this->notify)
-                    ->delay(now()->addSeconds($integrationData['delay']));
-            }
-        }
     }
 
     private function resolvePlaylistId(): ?int

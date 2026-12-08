@@ -5,17 +5,12 @@ use App\Events\PlaylistCreated;
 use App\Events\PlaylistUpdated;
 use App\Filament\Resources\Playlists\Pages\EditPlaylist;
 use App\Jobs\ProbeStreams;
-use App\Jobs\ProbeStreamsChunk;
-use App\Jobs\ProbeStreamsComplete;
-use App\Models\Channel;
 use App\Models\Episode;
 use App\Models\Playlist;
 use App\Models\Season;
 use App\Models\Series;
 use App\Models\User;
-use Filament\Notifications\DatabaseNotification;
 use Illuminate\Support\Facades\Bus;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Notification;
@@ -55,20 +50,6 @@ afterEach(function () {
     File::deleteDirectory($this->fakeBinDir);
 });
 
-function probeVod(Playlist $playlist, array $attributes = []): Channel
-{
-    return Channel::factory()->for($playlist)->create([
-        'user_id' => $playlist->user_id,
-        'enabled' => true,
-        'is_vod' => true,
-        'probe_enabled' => true,
-        'url_custom' => null,
-        'stream_stats' => null,
-        'stream_stats_probed_at' => null,
-        ...$attributes,
-    ]);
-}
-
 function probeEpisode(Playlist $playlist, Series $series, Season $season, int $episodeNum, array $attributes = []): Episode
 {
     return Episode::factory()->create([
@@ -100,46 +81,6 @@ function sampleStats(): array
 {
     return [['stream' => ['codec_type' => 'video', 'codec_name' => 'hevc', 'width' => 3840, 'height' => 2160]]];
 }
-
-// ── ProbeStreamsChunk: recording outcomes ──────────────────────────────────
-
-// ── Circuit breaker ────────────────────────────────────────────────────────
-
-it('sends a paused notification when the run breaker tripped', function () {
-    Cache::put('probe-run:paused-run:attempted', 20);
-    Cache::put('probe-run:paused-run:failed', 19);
-    Cache::put('probe-run:paused-run:tripped', true);
-
-    (new ProbeStreamsComplete(
-        playlistId: $this->playlist->id,
-        total: 100,
-        start: now()->subMinute(),
-        probeRunKey: 'paused-run',
-        failureThreshold: 80,
-    ))->handle();
-
-    Notification::assertSentTo(
-        $this->user,
-        DatabaseNotification::class,
-        fn ($notification) => $notification->toArray()['title'] === 'VOD stream probing paused'
-            && str_contains($notification->toArray()['body'], 'Stopped after 19 of 20 probes failed (more than 80%)')
-    );
-    expect(Cache::has('probe-run:paused-run:tripped'))->toBeFalse();
-});
-
-it('counts only real measurements as probed in the completion notification', function () {
-    $start = now()->subMinute();
-    probeVod($this->playlist, ['stream_stats' => sampleStats(), 'stream_stats_probed_at' => now()]);
-    probeVod($this->playlist, ['stream_stats_probed_at' => now()]);
-
-    (new ProbeStreamsComplete(playlistId: $this->playlist->id, total: 2, start: $start))->handle();
-
-    Notification::assertSentTo(
-        $this->user,
-        DatabaseNotification::class,
-        fn ($notification) => $notification->toArray()['body'] === 'Probed 1 of 2 VOD channel(s) and episode(s). (1 failed)'
-    );
-});
 
 // ── ProbeStreams: selection ────────────────────────────────────────────────
 

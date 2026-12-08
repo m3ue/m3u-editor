@@ -3,16 +3,13 @@
 namespace App\Jobs;
 
 use App\Enums\SyncRunPhase;
-use App\Models\MediaServerIntegration;
 use App\Models\Playlist;
 use App\Models\Series;
 use App\Models\StreamFileSetting;
 use App\Models\User;
 use App\Services\PlaylistService;
 use App\Services\RustWorker;
-use App\Services\SyncPipelineService;
 use App\Settings\GeneralSettings;
-use Filament\Notifications\Notification;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 
@@ -115,47 +112,6 @@ class SyncSeriesStrmFiles implements ShouldQueue
     }
 
     /**
-     * The rest of the global cleanup once orphans are gone: refresh media servers, notify,
-     * fire the playlist's post-processes and advance the pipeline. The Rust worker now
-     * finishes its own runs (`strm_finish`).
-     */
-    public function finishSync(GeneralSettings $settings): void
-    {
-        // Trigger media server library refresh if configured
-        $this->dispatchMediaServerRefresh($settings);
-
-        // Notify user
-        if ($this->notify && $this->user_id) {
-            $user = User::find($this->user_id);
-            if ($user) {
-                Notification::make()
-                    ->success()
-                    ->title('STRM File Sync Completed')
-                    ->body('All series STRM files have been synced.')
-                    ->broadcast($user)
-                    ->sendToDatabase($user);
-            }
-        }
-
-        // Fire series_stream_files_synced post-processes for the specific playlist
-        if (! $this->all_playlists && $this->playlist_id) {
-            $playlist = Playlist::find($this->playlist_id);
-            if ($playlist) {
-                dispatch(new FireStreamFilesSyncedEvent($playlist, 'series_stream_files_synced'));
-            }
-        }
-
-        // Advance the pipeline now that all cleanup work (orphan removal, media-server
-        // refresh, post-process events) has completed.
-        if ($this->syncRunId && $this->completionPhase) {
-            app(SyncPipelineService::class)->completePhase($this->syncRunId, $this->completionPhase);
-        }
-    }
-
-    /**
-     * Dispatch media server refresh for a single series sync.
-     */
-    /**
      * What the Rust worker needs to sync this playlist's series STRM files
      * (`strm_sync::SeriesOptions`): the settings and URLs that come from PHP services.
      *
@@ -206,85 +162,5 @@ class SyncSeriesStrmFiles implements ShouldQueue
             'prefer_media_server_sources' => (bool) $playlist->prefer_media_server_sources,
             'series_ids' => $this->series_ids,
         ];
-    }
-
-    /**
-     * Dispatch media server refresh jobs for any StreamFileSettings that have refresh enabled.
-     */
-    protected function dispatchMediaServerRefresh(GeneralSettings $settings): void
-    {
-        $integrationIds = collect();
-
-        // Check global series StreamFileSetting
-        if ($settings->default_series_stream_file_setting_id) {
-            $globalStreamFileSetting = StreamFileSetting::find($settings->default_series_stream_file_setting_id);
-            if ($globalStreamFileSetting?->refresh_media_server && $globalStreamFileSetting?->media_server_integration_id) {
-                $integrationIds->push([
-                    'id' => $globalStreamFileSetting->media_server_integration_id,
-                    'delay' => $globalStreamFileSetting->refresh_delay_seconds ?? 5,
-                ]);
-            }
-        }
-
-        // Get all series-level and category-level StreamFileSettings for this user that have refresh enabled
-        $seriesStreamFileSettings = StreamFileSetting::query()
-            ->where('type', 'series')
-            ->where('refresh_media_server', true)
-            ->whereNotNull('media_server_integration_id')
-            ->whereHas('series', function ($query) {
-                $query->where('user_id', $this->user_id);
-                if ($this->playlist_id) {
-                    $query->where('playlist_id', $this->playlist_id);
-                }
-                if ($this->series_ids !== null) {
-                    $query->whereIntegerInRaw('id', $this->series_ids);
-                }
-            })
-            ->get();
-
-        foreach ($seriesStreamFileSettings as $streamFileSetting) {
-            if (! $integrationIds->contains('id', $streamFileSetting->media_server_integration_id)) {
-                $integrationIds->push([
-                    'id' => $streamFileSetting->media_server_integration_id,
-                    'delay' => $streamFileSetting->refresh_delay_seconds ?? 5,
-                ]);
-            }
-        }
-
-        // Also check category-level settings
-        $categoryStreamFileSettings = StreamFileSetting::query()
-            ->where('type', 'series')
-            ->where('refresh_media_server', true)
-            ->whereNotNull('media_server_integration_id')
-            ->whereHas('categories', function ($query) {
-                $query->where('user_id', $this->user_id);
-                if ($this->playlist_id) {
-                    $query->where('playlist_id', $this->playlist_id);
-                }
-                if ($this->series_ids !== null) {
-                    $query->whereHas('series', function ($q) {
-                        $q->whereIntegerInRaw('id', $this->series_ids);
-                    });
-                }
-            })
-            ->get();
-
-        foreach ($categoryStreamFileSettings as $streamFileSetting) {
-            if (! $integrationIds->contains('id', $streamFileSetting->media_server_integration_id)) {
-                $integrationIds->push([
-                    'id' => $streamFileSetting->media_server_integration_id,
-                    'delay' => $streamFileSetting->refresh_delay_seconds ?? 5,
-                ]);
-            }
-        }
-
-        // Dispatch refresh jobs for each unique integration
-        foreach ($integrationIds as $integrationData) {
-            $integration = MediaServerIntegration::find($integrationData['id']);
-            if ($integration) {
-                RefreshMediaServerLibraryJob::dispatch($integration, $this->notify)
-                    ->delay(now()->addSeconds($integrationData['delay']));
-            }
-        }
     }
 }

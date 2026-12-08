@@ -2,8 +2,8 @@
 //! and the sync pipeline's probe phases, in place of `ProbeChannelStreams` (live channels) and
 //! `ProbeStreams` (VOD channels or series episodes) with their chunk jobs.
 //!
-//! The editor reads the playlist's probe settings at hand-off; its `ProbeChannelStreamsComplete`
-//! and `ProbeStreamsComplete` count the results, notify and complete the phase afterwards.
+//! The editor reads the playlist's probe settings at hand-off; `probe_finish` counts the results,
+//! notifies and completes the phase afterwards.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};

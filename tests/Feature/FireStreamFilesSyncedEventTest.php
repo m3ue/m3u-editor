@@ -10,7 +10,6 @@ use App\Jobs\CheckSeriesImportProgress;
 use App\Jobs\FetchTmdbIds;
 use App\Jobs\FireStreamFilesSyncedEvent;
 use App\Jobs\SyncSeriesStrmFiles;
-use App\Jobs\SyncVodStrmFiles;
 use App\Models\Playlist;
 use App\Models\PostProcess;
 use App\Models\User;
@@ -199,79 +198,4 @@ it('chains TMDB fetch before SyncSeriesStrmFiles', function () {
         return count($job->postCompletionJobs) === 1
             && $job->postCompletionJobs[0] instanceof SyncSeriesStrmFiles;
     });
-});
-
-// ──────────────────────────────────────────────────────────────────────────────
-// SyncSeriesStrmFiles::finishSync() - dispatches FireStreamFilesSyncedEvent at terminal
-// ──────────────────────────────────────────────────────────────────────────────
-
-it('SyncSeriesStrmFiles cleanup dispatches FireStreamFilesSyncedEvent for the playlist', function () {
-    $mock = Mockery::mock(GeneralSettings::class);
-    $mock->default_series_stream_file_setting_id = null;
-    $mock->stream_file_sync_enabled = false;
-    app()->instance(GeneralSettings::class, $mock);
-
-    (new SyncSeriesStrmFiles(
-        notify: false,
-        playlist_id: $this->playlist->id,
-        user_id: $this->user->id,
-
-    ))->finishSync(app(GeneralSettings::class));
-
-    Bus::assertDispatched(FireStreamFilesSyncedEvent::class, function (FireStreamFilesSyncedEvent $job): bool {
-        return $job->playlist->id === $this->playlist->id;
-    });
-});
-
-it('SyncSeriesStrmFiles cleanup does not dispatch FireStreamFilesSyncedEvent when all_playlists is true', function () {
-    $mock = Mockery::mock(GeneralSettings::class);
-    $mock->default_series_stream_file_setting_id = null;
-    $mock->stream_file_sync_enabled = false;
-    app()->instance(GeneralSettings::class, $mock);
-
-    (new SyncSeriesStrmFiles(
-        notify: false,
-        all_playlists: true,
-        user_id: $this->user->id,
-
-    ))->finishSync(app(GeneralSettings::class));
-
-    Bus::assertNotDispatched(FireStreamFilesSyncedEvent::class);
-});
-
-// ──────────────────────────────────────────────────────────────────────────────
-// SyncVodStrmFiles::finishSync() - dispatches FireStreamFilesSyncedEvent at terminal
-// ──────────────────────────────────────────────────────────────────────────────
-
-it('SyncVodStrmFiles cleanup dispatches FireStreamFilesSyncedEvent for the playlist', function () {
-    $mock = Mockery::mock(GeneralSettings::class);
-    $mock->default_vod_stream_file_setting_id = null;
-    $mock->vod_stream_file_sync_location = null;
-    app()->instance(GeneralSettings::class, $mock);
-
-    (new SyncVodStrmFiles(
-        notify: false,
-        playlist: $this->playlist,
-
-    ))->finishSync(app(GeneralSettings::class));
-
-    Bus::assertDispatched(FireStreamFilesSyncedEvent::class, function (FireStreamFilesSyncedEvent $job): bool {
-        return $job->playlist->id === $this->playlist->id;
-    });
-});
-
-it('SyncVodStrmFiles cleanup does not dispatch FireStreamFilesSyncedEvent when all_playlists is true', function () {
-    $mock = Mockery::mock(GeneralSettings::class);
-    $mock->default_vod_stream_file_setting_id = null;
-    $mock->vod_stream_file_sync_location = null;
-    app()->instance(GeneralSettings::class, $mock);
-
-    (new SyncVodStrmFiles(
-        notify: false,
-        all_playlists: true,
-        user_id: $this->user->id,
-
-    ))->finishSync(app(GeneralSettings::class));
-
-    Bus::assertNotDispatched(FireStreamFilesSyncedEvent::class);
 });

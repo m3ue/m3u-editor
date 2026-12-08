@@ -83,7 +83,7 @@ class ProbeChannelStreams implements ShouldQueue
     /**
      * Mark the LiveProbe phase complete if this dispatch is part of a tracked SyncRun.
      * Used by early-return paths (no channels, dispatch failure) so the pipeline
-     * doesn't stall waiting for ProbeChannelStreamsComplete that will never run.
+     * doesn't stall waiting for a probe finish that will never run.
      */
     private function completeLiveProbePhaseIfTracked(): void
     {

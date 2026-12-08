@@ -8,13 +8,10 @@
 use App\Enums\SeriesProbeScope;
 use App\Enums\SyncRunPhase;
 use App\Enums\SyncRunStatus;
-use App\Jobs\ProbeChannelStreamsComplete;
-use App\Models\Channel;
 use App\Models\Playlist;
 use App\Models\SyncRun;
 use App\Models\User;
 use App\Services\RustWorker;
-use Filament\Notifications\DatabaseNotification;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Notification;
 
@@ -39,16 +36,6 @@ beforeEach(function () {
         'context' => ['playlist_id' => $this->playlist->id],
         'finished_at' => null,
     ]);
-});
-
-it('counts only the playlist\'s live channels as probed once a live probe finished', function () {
-    $start = now()->subMinute();
-    Channel::factory()->for($this->playlist)->create(['user_id' => $this->user->id, 'is_vod' => false, 'stream_stats_probed_at' => now()]);
-    Channel::factory()->for($this->playlist)->create(['user_id' => $this->user->id, 'is_vod' => true, 'stream_stats_probed_at' => now()]);
-
-    (new ProbeChannelStreamsComplete($this->playlist->id, null, 2, $start))->handle();
-
-    Notification::assertSentTo($this->user, DatabaseNotification::class, fn (DatabaseNotification $notification): bool => str_contains(json_encode($notification->data), 'Probed 1 of 2 channel(s). (1 failed)'));
 });
 
 it('hands named VOD channels to the Rust worker for the probe actions', function () {
