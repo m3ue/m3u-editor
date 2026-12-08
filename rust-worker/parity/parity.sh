@@ -450,7 +450,9 @@ suite_phase_dispatch() {
     echo "### phase-dispatch: dispatchPhase"
     # The rate-limit failure names the time the cooldown ends
     local PARITY_NOW=2026-12-01T14:23:45Z
-    export PARITY_NOW
+    # Genre reclassify reads TMDB's genre lists from the api-tester
+    local PARITY_PROVIDER=$PROVIDER
+    export PARITY_NOW PARITY_PROVIDER
     imported_db
     copy_db "${PREFIX}_imported" "${PREFIX}_php"
     php_setup phase-dispatch phase_dispatch.php setup "$XTREAM"
@@ -458,7 +460,7 @@ suite_phase_dispatch() {
     php_snapshot phase-dispatch php_on "${PREFIX}_php" phase_dispatch.php php "$XTREAM" || return
     php_on "${PREFIX}_rust" phase_dispatch.php options "$XTREAM" "$OUT/phase-dispatch.json" | grep -v "\] local\."
     # The STRM passes build proxy URLs from APP_URL
-    WORKER_ENV="APP_URL=$(dotenv APP_URL) APP_PORT=$(dotenv APP_PORT) PARITY_NOW=$PARITY_NOW" \
+    WORKER_ENV="APP_URL=$(dotenv APP_URL) APP_PORT=$(dotenv APP_PORT) PARITY_NOW=$PARITY_NOW TMDB_BASE_URL=$PROVIDER/tmdb/3" \
         worker_log "${PREFIX}_rust" sync:dispatch-phase "$OUT/phase-dispatch.json" > "$OUT/phase-dispatch-rust-worker.txt"
     # The editor callbacks the worker queued, run on its copy as the editor's queue would
     php_on "${PREFIX}_rust" phase_dispatch.php callbacks "$XTREAM" "$OUT/phase-dispatch-rust-worker.txt" > "$OUT/phase-dispatch-rust-raw.txt"

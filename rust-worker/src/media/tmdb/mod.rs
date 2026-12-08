@@ -2,6 +2,7 @@
 
 pub mod client;
 pub mod enrichment;
+pub mod genre_reclassify;
 pub mod ids;
 pub mod matching;
 pub mod people;

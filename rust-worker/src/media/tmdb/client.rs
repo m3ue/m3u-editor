@@ -117,6 +117,43 @@ impl Client {
         Some(body).filter(|value| !value.is_null())
     }
 
+    /// `TmdbService::getMovieGenres()` / `getTvGenres()` (`kind` is `movie` or `tv`): the
+    /// canonical genre list, cached for a day in the editor's cache. A failed lookup is empty
+    /// and never cached, so an outage doesn't hide the genres for a day.
+    pub async fn genres(&self, kind: &str) -> Vec<(i64, String)> {
+        let key = format!("tmdb_genres_{kind}_{}", self.config.language);
+        let decode = |list: &Value| -> Vec<(i64, String)> {
+            list.as_array()
+                .map(|genres| {
+                    genres
+                        .iter()
+                        .map(|genre| {
+                            let id = genre.get("id").map(int_cast).unwrap_or(0);
+                            (id, genre.get("name").map(json::to_string).unwrap_or_default())
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        if let Some(cached) = crate::support::php_cache::get(&key).await
+            && cached.as_array().is_some_and(|genres| !genres.is_empty())
+        {
+            return decode(&cached);
+        }
+        let Some(body) = self.get(&format!("/genre/{kind}/list"), &[]).await else {
+            return Vec::new();
+        };
+        let genres = decode(body.get("genres").unwrap_or(&Value::Null));
+        if !genres.is_empty() {
+            let cached: Vec<Value> = genres
+                .iter()
+                .map(|(id, name)| serde_json::json!({"id": id, "name": name}))
+                .collect();
+            crate::support::php_cache::put(&key, &Value::Array(cached), 24 * 3600).await;
+        }
+        genres
+    }
+
     /// A results page's TMDB ids (`normalizeDiscoverResult()` then `tmdb_id > 0`), with the
     /// item's media type (trending lists mix movies and shows).
     async fn page(&self, path: &str, query: &[(&str, String)], media_type: &str) -> (Vec<(i64, String)>, Option<i64>) {

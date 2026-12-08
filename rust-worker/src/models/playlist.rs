@@ -22,6 +22,8 @@ pub struct Playlist {
     pub series_progress: f64,
     pub preserve_vod_metadata: bool,
     pub prefer_media_server_sources: bool,
+    pub reclassify_vod_groups_to_tmdb_genres: bool,
+    pub reclassify_series_categories_to_tmdb_genres: bool,
     pub processing: Option<Value>,
     pub updated_at: Option<Timestamp>,
 }

@@ -33,7 +33,8 @@ use Illuminate\Support\Facades\Bus;
  * a media server library sync, a playlist's series or VOD metadata fetch, a TMDB fetch, an
  * EPG import, cache build, mapping or candidate build, or a Plex DVR sync. The worker's jobs
  * use it too: a media server library refresh after a STRM sync, or the rest of the PHP job
- * chain a run took over (`resume_chain`).
+ * chain a run took over (`resume_chain`), or the jobs a TMDB lookup runs once it finished
+ * (`dispatch_chain`).
  */
 class PanelJobRequested
 {
@@ -91,6 +92,10 @@ class PanelJobRequested
                 ? RefreshMediaServerLibraryJob::dispatch($integration, (bool) $input['notify'])->delay(now()->addSeconds((int) $input['delay']))
                 : null,
             'resume_chain' => app(RustWorker::class)->resumeChain($input['chain'] ?? null),
+            // A finished TMDB lookup's post-completion jobs (FetchTmdbIds' serialized list)
+            'dispatch_chain' => filled($input['jobs'] ?? null)
+                ? Bus::chain(unserialize(base64_decode((string) $input['jobs'])))->dispatch()
+                : null,
             'panel_action' => $this->queuePanelAction($input),
             default => null,
         };

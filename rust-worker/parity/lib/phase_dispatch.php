@@ -58,7 +58,9 @@ use App\Services\RustWorker;
 use App\Services\SyncPipelineService;
 use Illuminate\Contracts\Queue\Job;
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Spatie\Tags\Tag;
 
 require __DIR__.'/bootstrap.php';
@@ -139,6 +141,11 @@ $cases = [
     'probe-done-empty' => ['series_probe', false],
     'probe-done-failed' => ['live_probe', false],
     'probe-done-vod-failed' => ['vod_probe', 'merge'],
+    'tmdb-done-vod' => ['vod_tmdb', false],
+    'tmdb-done-series-batched' => ['series_tmdb', false],
+    'tmdb-done-failed' => ['vod_tmdb', 'merge'],
+    'tmdb-done-outside' => ['vod_tmdb', true],
+    'tmdb-done-outside-failed' => ['vod_tmdb', true],
 ];
 
 /**
@@ -227,6 +234,8 @@ $finished = function (string $case, int $runId, int $playlistId) use ($playlist)
     $movies = fn (): array => Channel::query()->where('playlist_id', $playlist->id)->where('is_vod', true)->orderBy('id')->limit(3)->pluck('id')->all();
     $sort = ['live' => 2, 'vod' => 0, 'series' => 1, 'completed_in' => 0.5];
     $probe = fn (string $kind, string $stage, array $result, array $context = [], ?int $playlistId = null): array => ['callback' => 'StreamProbeProgress', 'data' => ['playlist_id' => $playlistId ?? $playlist->id, 'kind' => $kind, 'stage' => $stage, 'result' => $result, 'context' => ['sync_run_id' => $runId, ...$context]]];
+    $tmdb = fn (string $stage, array $result, array $context): array => ['callback' => 'TmdbIdsFetched', 'data' => ['playlist_id' => $playlistId, 'stage' => $stage, 'result' => $result, 'context' => ['sync_run_id' => $runId, 'completion_phase' => null, 'batched' => false, 'send_completion_notification' => false, 'user_id' => $playlist->user_id, ...$context]]];
+    $postCompletion = fn (): string => base64_encode(serialize([new ProcessChannelScrubber((int) ChannelScrubber::query()->orderBy('id')->value('id'))]));
     // The setup stamps these as probed at noon (start is the probe pass's)
     $start = '2026-11-30 00:00:00';
     $probedLive = fn (): array => Channel::query()->where('playlist_id', $playlist->id)->where('is_vod', false)->whereNotNull('stream_stats_probed_at')->orderBy('id')->limit(2)->pluck('id')->all();
@@ -247,6 +256,13 @@ $finished = function (string $case, int $runId, int $playlistId) use ($playlist)
         'rules-done-merge' => $rules('channel_merge', ['merges' => [['processed' => 12, 'deactivated' => 3, 'enabled_changed' => true], ['processed' => 0, 'deactivated' => 0, 'enabled_changed' => false]]], ['user_id' => $playlist->user_id]),
         'rules-done-series-merge' => $rules('series_merge', ['linked_series' => 5, 'processed_episodes' => 40, 'deactivated_episodes' => 2]),
         // Queued on its own: the chain the job was part of resumes (a scrubber)
+        // Genre reclassify runs on the playlists the lookup touched (the configured one opts in)
+        'tmdb-done-vod' => $tmdb('completed', ['found' => 3, 'not_found' => 1, 'skipped' => 2, 'errors' => 0], ['completion_phase' => 'vod_tmdb', 'vod_playlist_ids' => [$playlist->id], 'series_playlist_ids' => []]),
+        'tmdb-done-series-batched' => $tmdb('completed', ['found' => 120, 'not_found' => 7, 'skipped' => 0, 'errors' => 2], ['completion_phase' => 'series_tmdb', 'batched' => true]),
+        'tmdb-done-failed' => $tmdb('failed', ['message' => null], ['completion_phase' => 'vod_tmdb', 'vod_playlist_ids' => [$playlistId], 'series_playlist_ids' => []]),
+        // Outside the pipeline: the post-completion jobs run (not after a failed small run)
+        'tmdb-done-outside' => $tmdb('completed', ['found' => 0, 'not_found' => 0, 'skipped' => 0, 'errors' => 0], ['sync_run_id' => null, 'send_completion_notification' => true, 'vod_playlist_ids' => [], 'series_playlist_ids' => [$playlist->id], 'post_completion' => $postCompletion()]),
+        'tmdb-done-outside-failed' => $tmdb('failed', ['message' => 'TMDB unreachable'], ['sync_run_id' => null, 'post_completion' => $postCompletion()]),
         'probe-started-live' => $probe('live', 'started', ['total' => 7]),
         'probe-started-vod' => $probe('vod', 'started', ['total' => 12]),
         'probe-done-live' => $probe('live', 'completed', ['total' => 6, 'start' => $start]),
@@ -454,6 +470,22 @@ if ($mode === 'setup') {
     }
     $merge->forceFill(['auto_probe_vod_streams' => true])->saveQuietly();
 
+    // Genre reclassify: the configured playlist opts in for both; its first VOD channels carry
+    // genres of every shape (one disabled), the rest none; a padded lower-cased "action" group
+    // already exists; series outside the protected categories carry genres (one a DVR series)
+    $playlist->forceFill(['reclassify_vod_groups_to_tmdb_genres' => true, 'reclassify_series_categories_to_tmdb_genres' => true])->saveQuietly();
+    $merge->forceFill(['reclassify_vod_groups_to_tmdb_genres' => false])->saveQuietly();
+    Group::factory()->createQuietly(['playlist_id' => $playlist->id, 'user_id' => $playlist->user_id, 'name' => ' action ', 'name_internal' => ' action ', 'type' => 'vod', 'enabled' => false, 'custom' => true]);
+    $genres = ['Action, Comedy', 'Drama', ['Science Fiction', 'Action'], 'Western', 'Uncategorized', 'DOCUMENTARY', '', ['', 'Drama'], 'Drama'];
+    foreach (Channel::query()->where('playlist_id', $playlist->id)->where('is_vod', true)->orderBy('id')->limit(count($genres))->get(['id', 'info']) as $index => $channel) {
+        DB::table('channels')->where('id', $channel->id)->update(['info' => json_encode([...($channel->info ?? []), 'genre' => $genres[$index]]), 'enabled' => $index !== 8]);
+    }
+    foreach (['Kids', 'Animation, Drama', 'reality', null, 'Drama', 'Kids'] as $index => $genre) {
+        // Outside the categories the series Custom Playlist Sync rule selects (protected)
+        $series = Series::query()->where('playlist_id', $playlist->id)->whereNotIn('category_id', $categories)->orderBy('id')->skip($index)->first();
+        DB::table('series')->where('id', $series->id)->update(['genre' => $genre, 'enabled' => true, 'import_batch_no' => $index === 5 ? 'dvr' : $series->import_batch_no]);
+    }
+
     // The probe finish: three live channels, three VOD channels (one failed) and three of four
     // new episodes (one inferred) probed since the pass started, one live channel before it
     $probedAt = '2026-11-30 12:00:00';
@@ -561,6 +593,21 @@ $queuedMediaJobs = function () use (&$printedMediaJobs): void {
     }
 };
 
+/**
+ * TMDB answered by the api-tester's parity TMDB (`PARITY_PROVIDER`), as the worker's
+ * TMDB_BASE_URL points it there, with the genre lists cached by neither side beforehand.
+ */
+$tmdbFake = function (): void {
+    $provider = getenv('PARITY_PROVIDER');
+    Cache::forget('tmdb_genres_movie_de-DE');
+    Cache::forget('tmdb_genres_tv_de-DE');
+    Http::fake(['api.themoviedb.org/*' => function ($request) use ($provider) {
+        $response = Http::get(str_replace('https://api.themoviedb.org', "{$provider}/tmdb", $request->url()));
+
+        return Http::response($response->body(), $response->status(), ['Content-Type' => 'application/json']);
+    }]);
+};
+
 /** The pushes the mocked worker recorded: [job, data] pairs. */
 $pushed = [];
 $mockWorker = function () use (&$pushed): void {
@@ -577,6 +624,7 @@ if ($mode === 'php') {
     Carbon\Carbon::setTestNow(Carbon\Carbon::parse(getenv('PARITY_NOW')));
     Bus::fake();
     $mockWorker();
+    $tmdbFake();
 
     $handled = [];
     // The jobs the phase queued that the worker now runs itself, run here as their queue would
@@ -641,6 +689,7 @@ if ($mode === 'callbacks') {
     Carbon\Carbon::setTestNow(Carbon\Carbon::parse(getenv('PARITY_NOW')));
     Bus::fake();
     $mockWorker();
+    $tmdbFake();
     foreach (file($argv[3], FILE_IGNORE_NEW_LINES) as $line) {
         $row = str_starts_with($line, '{') ? json_decode($line, true) : null;
         if (($row['job'] ?? null) !== 'callback') {
@@ -721,6 +770,20 @@ if ($mode === 'status') {
             'updated_at' => $tag->updated_at,
             'custom_playlists' => DB::table('taggables')->where('tag_id', $tag->id)->where('taggable_type', 'custom_playlist')->orderBy('taggable_id')->pluck('taggable_id')->all(),
         ]), "\n";
+    }
+    // Where genre reclassify left the configured playlist's VOD channels and series, and its
+    // VOD groups and categories (the ones it created among them)
+    $vodGroups = Channel::query()->where('playlist_id', $playlist->id)->where('is_vod', true)->orderBy('id')->get(['id', 'group', 'group_id', 'updated_at']);
+    $groupNames = Group::withTrashed()->whereIn('id', $vodGroups->pluck('group_id')->filter())->pluck('name', 'id');
+    echo json_encode(['vod_groups' => $vodGroups->map(fn (Channel $channel) => [$channel->group, $groupNames[$channel->group_id] ?? null, (string) $channel->updated_at])->all()]), "\n";
+    $seriesCategories = Series::query()->where('playlist_id', $playlist->id)->orderBy('id')->get(['id', 'category_id', 'updated_at']);
+    $categoryNames = DB::table('categories')->whereIn('id', $seriesCategories->pluck('category_id')->filter())->pluck('name', 'id');
+    echo json_encode(['series_categories' => $seriesCategories->map(fn (Series $series) => [$categoryNames[$series->category_id] ?? null, (string) $series->updated_at])->all()]), "\n";
+    foreach (DB::table('groups')->where('playlist_id', $playlist->id)->where('type', 'vod')->orderBy('name')->orderBy('id')->get() as $group) {
+        echo json_encode(['group' => $group->name, 'name_internal' => $group->name_internal, 'type' => $group->type, 'custom' => $group->custom, 'enabled' => $group->enabled, 'user_id' => $group->user_id, 'created_at' => $group->created_at, 'deleted_at' => $group->deleted_at]), "\n";
+    }
+    foreach (DB::table('categories')->where('playlist_id', $playlist->id)->orderBy('name')->orderBy('id')->get() as $category) {
+        echo json_encode(['category' => $category->name, 'name_internal' => $category->name_internal, 'enabled' => $category->enabled, 'user_id' => $category->user_id, 'created_at' => $category->created_at]), "\n";
     }
     foreach (SyncRun::query()->orderBy('id')->get() as $each) {
         echo json_encode(['run' => $each->trigger, 'status' => $each->status, 'current_phase' => $each->current_phase, 'progress_message' => $each->progress_message, 'statuses' => collect($each->phase_statuses)->map(fn ($status) => is_array($status) ? $status['status'] ?? null : $status)->all()]), "\n";

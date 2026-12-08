@@ -11,6 +11,7 @@ use App\Jobs\MergeEpisodes;
 use App\Jobs\RunPlaylistChannelEnableDisableRules;
 use App\Jobs\RunPlaylistFindReplaceRules;
 use App\Jobs\RunPlaylistSortAlpha;
+use App\Jobs\RustWorker\PanelJobRequested;
 use App\Jobs\RustWorker\PlaylistRulesFailed;
 use App\Jobs\RustWorker\PlaylistRulesRun;
 use App\Models\Playlist;
@@ -134,4 +135,25 @@ it('runs the chain\'s catch callbacks when a run queued outside the pipeline fai
         'result' => ['message' => 'boom'],
         'context' => ['sync_run_id' => null, 'chain' => 'chain-state'],
     ]);
+});
+
+it('resumes the chain the worker hands back once its run finished', function () {
+    $worker = Mockery::mock(RustWorker::class)->makePartial();
+    $worker->shouldReceive('resumeChain')->once()->with('chain-state');
+    app()->instance(RustWorker::class, $worker);
+    $queueJob = Mockery::mock(QueueJob::class);
+    $queueJob->shouldReceive('delete')->once();
+
+    (new PanelJobRequested)->handle($queueJob, ['job' => 'resume_chain', 'data' => ['chain' => 'chain-state']]);
+});
+
+it('chains a TMDB lookup\'s post-completion jobs the worker hands back', function () {
+    $queueJob = Mockery::mock(QueueJob::class);
+    $queueJob->shouldReceive('delete')->once();
+
+    (new PanelJobRequested)->handle($queueJob, ['job' => 'dispatch_chain', 'data' => [
+        'jobs' => base64_encode(serialize([new RunPlaylistSortAlpha($this->playlist), new RunPlaylistChannelEnableDisableRules($this->playlist)])),
+    ]]);
+
+    Bus::assertChained([RunPlaylistSortAlpha::class, RunPlaylistChannelEnableDisableRules::class]);
 });

@@ -66,7 +66,7 @@ fn default_threshold() -> i64 {
     70
 }
 
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Counts {
     pub found: u64,
     pub not_found: u64,

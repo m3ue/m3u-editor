@@ -698,8 +698,8 @@ pub async fn dispatch_sync_phases(phases: PathBuf, console: &mut Console) -> lar
             let job = pushed.job();
             lines.push(json!({"job": "post-process.run", "post_process_id": job.post_process_id, "target": job.target, "sync_status_id": job.sync_status_id}));
         }
-        // The editor callbacks (TmdbIdsFetched for an empty lookup, PanelJobRequested for a
-        // scrubber), which the suite runs on this copy as the editor's queue would
+        // The editor callbacks (PanelJobRequested for a scrubber, a Plex DVR sync or a PHP job
+        // chain), which the suite runs on this copy as the editor's queue would
         for (job, data) in callbacks.take() {
             lines.push(json!({"job": "callback", "callback": job, "data": data}));
         }
@@ -752,6 +752,19 @@ async fn finish_run(finished: &Value) -> laravel::Result<()> {
         }
         (Some("PlaylistRulesRun"), Some("series_merge")) => {
             rules::series_merge_done(playlist_id, &serde_json::from_value(result.clone())?, context).await
+        }
+        (Some("TmdbIdsFetched"), _) => {
+            use crate::media::tmdb_sync::{self, Outcome};
+
+            let settings = crate::support::settings::GeneralSettings::load().await?;
+            let tmdb = crate::media::on_demand::tmdb_config(&settings);
+            let counts: crate::media::tmdb::ids::Counts = serde_json::from_value(result.clone()).unwrap_or_default();
+            let outcome = if data["stage"] == "failed" {
+                Outcome::Failed(result["message"].as_str())
+            } else {
+                Outcome::Completed(&counts)
+            };
+            tmdb_sync::finished(playlist_id, outcome, context, tmdb.as_ref(), &settings.timezone()).await
         }
         (Some("StreamProbeProgress"), Some(kind)) => {
             use crate::playlist::probe_finish::{self, Context, Kind};

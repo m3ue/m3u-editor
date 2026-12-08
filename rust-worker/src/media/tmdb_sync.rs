@@ -1,18 +1,23 @@
 //! The sync pipeline's VOD and Series TMDB phases: `FetchTmdbIds::handle()` for one playlist's
-//! VOD channels or series starts the worker's lookup. The editor's `TmdbIdsFetched` still
-//! finishes it (its genre reclassify is PHP's), and the worker hands it an empty run's outcome
-//! when there's nothing to look up.
+//! VOD channels or series starts the worker's lookup, and `finished()` ends any lookup the
+//! worker ran (the completion notification, the genre reclassify, then the phase or the
+//! post-completion jobs).
 
 use laravel::db::Condition;
-use serde_json::json;
+use laravel::time::tz::TimeZone;
+use serde::Deserialize;
+use serde_json::{Value, json};
 
+use crate::http::panel::request_job;
 use crate::jobs::CompleteSyncPhase;
 use crate::jobs::fetch_tmdb_ids::FetchTmdbIds;
 use crate::media::on_demand;
-use crate::media::tmdb::ids::Options;
+use crate::media::tmdb::client::Config;
+use crate::media::tmdb::genre_reclassify;
+use crate::media::tmdb::ids::{Counts, Options};
 use crate::models::{Channel, Playlist, Series, SyncRunPhase};
 use crate::notifications::{self, Notification};
-use crate::support::callbacks;
+use crate::support::app_time;
 use crate::support::settings::GeneralSettings;
 
 /// `FetchTmdbIds::BATCH_CHUNK_SIZE`.
@@ -86,20 +91,17 @@ pub async fn start(
     };
 
     if count == 0 {
-        // Nothing to look up: the editor reclassifies the genre groups and completes the
-        // phase, as its own empty run does (an empty run sends no notification)
-        callbacks::push(
-            "import",
-            "App\\Jobs\\RustWorker\\TmdbIdsFetched@handle",
-            json!({
-                "playlist_id": playlist.id,
-                "stage": "completed",
-                "result": {"found": 0, "not_found": 0, "skipped": 0, "errors": 0},
-                "context": context(false),
-            }),
+        // Nothing to look up: the genre groups are still reclassified and the phase completed,
+        // as the editor's own empty run does (an empty run sends no notification)
+        let timezone = app_time::timezone(timezone_name.as_deref());
+        return finished(
+            playlist.id,
+            Outcome::Completed(&Counts::default()),
+            &context(false),
+            Some(&tmdb),
+            &timezone,
         )
-        .await?;
-        return Ok(());
+        .await;
     }
 
     // A lookup the size the batch used to split up still says so when it starts and ends
@@ -143,6 +145,130 @@ pub async fn start(
             .await?;
     }
     Ok(())
+}
+
+/// How a lookup ended.
+pub enum Outcome<'a> {
+    Completed(&'a Counts),
+    Failed(Option<&'a str>),
+}
+
+/// What `FetchTmdbIds` hands the lookup to finish it.
+#[derive(Debug, Default, Deserialize)]
+struct Context {
+    #[serde(default)]
+    sync_run_id: Option<i64>,
+    #[serde(default)]
+    completion_phase: Option<String>,
+    #[serde(default)]
+    batched: bool,
+    #[serde(default)]
+    send_completion_notification: bool,
+    #[serde(default)]
+    user_id: Option<i64>,
+    #[serde(default)]
+    vod_playlist_ids: Option<Vec<i64>>,
+    #[serde(default)]
+    series_playlist_ids: Option<Vec<i64>>,
+    /// `base64_encode(serialize($postCompletionJobs))`
+    #[serde(default)]
+    post_completion: Option<String>,
+}
+
+/// A lookup the worker ran for `FetchTmdbIds`, finished as its batch's `finally()` did: the
+/// completion notification (a run the size of a batch always reports, a smaller one when
+/// asked to) or the failure one, the touched playlists' genre reclassify, then the pipeline
+/// phase or the post-completion jobs. A pipeline phase completes even when the lookup failed,
+/// and a batch-sized run still runs what follows.
+pub async fn finished(
+    playlist_id: i64,
+    outcome: Outcome<'_>,
+    context: &Value,
+    tmdb: Option<&Config>,
+    timezone: &TimeZone,
+) -> laravel::Result<()> {
+    let context: Context = serde_json::from_value(context.clone()).unwrap_or_default();
+    let phase = context
+        .completion_phase
+        .as_deref()
+        .filter(|phase| !phase.is_empty())
+        .and_then(SyncRunPhase::from_value);
+    let user_id = notifications::existing_user(context.user_id.filter(|id| *id != 0)).await?;
+    let failed = matches!(outcome, Outcome::Failed(_));
+
+    match outcome {
+        Outcome::Failed(message) => {
+            tracing::error!(playlist_id, error = ?message, "FetchTmdbIds: Rust worker lookup failed");
+            if let Some(user_id) = user_id {
+                Notification::danger()
+                    .title("TMDB Metadata Fetch Failed")
+                    .body(format!(
+                        "An error occurred while fetching TMDB metadata: {}",
+                        message.unwrap_or("unknown error")
+                    ))
+                    .send_to(user_id)
+                    .await?;
+            }
+        }
+        Outcome::Completed(counts) if context.batched || context.send_completion_notification => {
+            notify_batch_completed(user_id, counts).await?;
+        }
+        Outcome::Completed(_) => {}
+    }
+
+    // A pipeline phase's run covers its one playlist
+    let is_vod_phase = phase == Some(SyncRunPhase::VodTmdb);
+    let vod_ids = context.vod_playlist_ids.unwrap_or_else(|| {
+        if phase.is_some() && is_vod_phase {
+            vec![playlist_id]
+        } else {
+            Vec::new()
+        }
+    });
+    let series_ids = context.series_playlist_ids.unwrap_or_else(|| {
+        if phase.is_some() && !is_vod_phase {
+            vec![playlist_id]
+        } else {
+            Vec::new()
+        }
+    });
+    genre_reclassify::for_playlist_ids(&vod_ids, &series_ids, tmdb, timezone).await?;
+
+    match (context.sync_run_id.filter(|id| *id != 0), phase) {
+        (Some(sync_run_id), Some(phase)) => {
+            CompleteSyncPhase { sync_run_id, phase }.dispatch().await?;
+        }
+        _ => {
+            if let Some(jobs) = context.post_completion.filter(|jobs| !jobs.is_empty())
+                && (!failed || context.batched)
+            {
+                // `Bus::chain($postCompletionJobs)->dispatch()`: PHP jobs
+                request_job("dispatch_chain", json!({"jobs": jobs})).await?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `FetchTmdbIds::notifyBatchCompleted()`.
+async fn notify_batch_completed(user_id: Option<i64>, counts: &Counts) -> laravel::Result<()> {
+    let Some(user_id) = user_id else {
+        return Ok(());
+    };
+    let total = counts.found + counts.not_found + counts.skipped + counts.errors;
+    let notification = if counts.errors > 0 {
+        Notification::warning()
+    } else {
+        Notification::success()
+    };
+    notification
+        .title(format!("TMDB Metadata Fetch Complete ({total} processed)"))
+        .body(format!(
+            "Found: {} | Not found: {} | Skipped (already had IDs): {} | Errors: {}",
+            counts.found, counts.not_found, counts.skipped, counts.errors
+        ))
+        .send_to(user_id)
+        .await
 }
 
 /// `applyScopeFilter()`: new items, enabled or new ones, or (by default) enabled ones.
