@@ -208,23 +208,43 @@ pub async fn scrub_channels(options: PathBuf, console: &mut Console) -> laravel:
     Ok(())
 }
 
-/// Map a playlist's channels to an EPG now, without queueing (for local testing). The file
-/// holds the options `MapPlaylistChannelsToEpg` sends.
+/// Map a playlist's channels to an EPG now, without queueing (for local testing), as the
+/// queued job does. The file holds the job `MapPlaylistChannelsToEpg` pushes.
 #[command("epg:map-channels")]
-pub async fn map_epg_channels(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
-    let options: crate::epg::mapping::Options = serde_json::from_slice(&std::fs::read(options)?)?;
-    let counts = crate::epg::mapping::map(&options, &app_time::timezone(None)).await?;
-    console.success(json!(counts).to_string());
+pub async fn map_epg_channels(job: PathBuf, console: &mut Console) -> laravel::Result<()> {
+    let JobFile {
+        options,
+        timezone,
+        context,
+    } = JobFile::read(job)?;
+    crate::jobs::MapEpgChannels {
+        options,
+        timezone,
+        context,
+    }
+    .dispatch_sync()
+    .await?;
+    console.success("mapped");
     Ok(())
 }
 
-/// Build an EPG map's review candidates now, without queueing (for local testing). The file
-/// holds the options `BuildEpgMapCandidatesJob` sends.
+/// Build an EPG map's review candidates now, without queueing (for local testing), as the
+/// queued job does. The file holds the job `BuildEpgMapCandidatesJob` pushes.
 #[command("epg:build-map-candidates")]
-pub async fn build_epg_map_candidates(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
-    let options: crate::epg::mapping::CandidateOptions = serde_json::from_slice(&std::fs::read(options)?)?;
-    let reviewed = crate::epg::mapping::build_candidates(&options, &app_time::timezone(None)).await?;
-    console.success(json!({"reviewed": reviewed}).to_string());
+pub async fn build_epg_map_candidates(job: PathBuf, console: &mut Console) -> laravel::Result<()> {
+    let JobFile {
+        options,
+        timezone,
+        context,
+    } = JobFile::read(job)?;
+    crate::jobs::BuildEpgMapCandidates {
+        options,
+        timezone,
+        context,
+    }
+    .dispatch_sync()
+    .await?;
+    console.success("built");
     Ok(())
 }
 
@@ -268,13 +288,23 @@ pub async fn xtream_account_calls(pushed: PathBuf, console: &mut Console) -> lar
     Ok(())
 }
 
-/// Unmerge now, without queueing (for local testing). The file holds the options
-/// `UnmergeChannels` / `UnmergeEpisodes` send.
+/// Unmerge now, without queueing (for local testing), as the queued job does. The file holds
+/// the job `UnmergeChannels` / `UnmergeEpisodes` push.
 #[command("unmerge")]
-pub async fn unmerge(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
-    let options: crate::playlist::unmerge::Options = serde_json::from_slice(&std::fs::read(options)?)?;
-    let reactivated = crate::playlist::unmerge::unmerge(&options, &app_time::timezone(None)).await?;
-    console.success(json!({"reactivated": reactivated}).to_string());
+pub async fn unmerge(job: PathBuf, console: &mut Console) -> laravel::Result<()> {
+    let JobFile {
+        options,
+        timezone,
+        context,
+    } = JobFile::read(job)?;
+    crate::jobs::Unmerge {
+        options,
+        timezone,
+        context,
+    }
+    .dispatch_sync()
+    .await?;
+    console.success("unmerged");
     Ok(())
 }
 
@@ -371,4 +401,21 @@ pub async fn download_cached_content(options: PathBuf, console: &mut Console) ->
     let outcome = crate::media::cached_content::download(&options, &app_time::timezone(None)).await?;
     console.success(json!(outcome).to_string());
     Ok(())
+}
+
+/// A job's payload as the editor pushes it: the options, the timezone and the context its
+/// completion reads.
+#[derive(serde::Deserialize)]
+struct JobFile<O> {
+    options: O,
+    #[serde(default)]
+    timezone: Option<String>,
+    #[serde(default)]
+    context: Value,
+}
+
+impl<O: serde::de::DeserializeOwned> JobFile<O> {
+    fn read(path: PathBuf) -> laravel::Result<Self> {
+        Ok(serde_json::from_slice(&std::fs::read(path)?)?)
+    }
 }

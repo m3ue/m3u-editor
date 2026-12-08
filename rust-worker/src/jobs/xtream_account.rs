@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 
 use crate::media::vod_metadata::Xtream;
 use crate::playlist::xtream_account::{self, DnsHealthOptions, ProfileCall, SeriesOptions};
-use crate::support::{app_time, callbacks, lock::RedisLock};
+use crate::support::{app_time, callbacks, lock::RedisLock, php_cache};
 
 /// Queued by the editor's `UpdateXtreamStats` in place of its `userInfo()` call. The editor's
 /// `XtreamStatsFetched` stores the status and caches it. A second run for the same playlist
@@ -89,9 +89,9 @@ impl SyncXtreamSeries {
     }
 }
 
-/// Queued by the editor's `CheckXtreamDnsHealth` in place of `XtreamHealthService::checkAllUrls()`.
-/// The editor's `XtreamDnsHealthChecked` caches the results for the status panel. A second run
-/// for the same playlist while one is in flight is dropped, as the unique PHP job is.
+/// Queued by the editor's `CheckXtreamDnsHealth` in place of `XtreamHealthService::checkAllUrls()`,
+/// whose results it caches for the status panel. A second run for the same playlist while one
+/// is in flight is dropped, as the unique PHP job is.
 #[derive(Queueable)]
 pub struct CheckXtreamDnsHealth {
     pub playlist_id: i64,
@@ -106,11 +106,8 @@ impl CheckXtreamDnsHealth {
         };
         let results = xtream_account::check_all_urls(&self.options).await;
         lock.release().await?;
-        callbacks::push(
-            "default",
-            "App\\Jobs\\RustWorker\\XtreamDnsHealthChecked@handle",
-            json!({"result": results, "context": {"playlist_id": self.playlist_id}}),
-        )
-        .await
+        // `CheckXtreamDnsHealth::storeResults()`: five minutes for the status panel
+        php_cache::put(&format!("xtream_dns_health:{}", self.playlist_id), &json!(results), 300).await;
+        Ok(())
     }
 }

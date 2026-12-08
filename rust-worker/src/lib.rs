@@ -9,6 +9,7 @@ pub mod jobs;
 pub mod media;
 pub mod models;
 pub mod network;
+pub mod notifications;
 pub mod playlist;
 pub mod proxy;
 pub mod sports;

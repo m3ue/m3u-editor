@@ -20,7 +20,6 @@ use App\Jobs\CheckXtreamDnsHealth;
 use App\Jobs\ProcessM3uImportSeriesEpisodes;
 use App\Jobs\RefreshPlaylistProfiles;
 use App\Jobs\RustWorker\PlaylistProfilesRefreshed;
-use App\Jobs\RustWorker\XtreamDnsHealthChecked;
 use App\Jobs\RustWorker\XtreamSeriesSynced;
 use App\Jobs\RustWorker\XtreamStatsFetched;
 use App\Jobs\SyncXtreamSeries;
@@ -139,7 +138,8 @@ if ($mode === 'php') {
         'xtream.stats' => (new XtreamStatsFetched)->handle($queueJob, ['result' => $result, 'context' => $context]),
         'xtream.refresh-profiles' => (new PlaylistProfilesRefreshed)->handle($queueJob, ['result' => $result, 'context' => $context]),
         'xtream.sync-series' => (new XtreamSeriesSynced)->handle($queueJob, ['result' => $result, 'context' => $context]),
-        'xtream.dns-health' => (new XtreamDnsHealthChecked)->handle($queueJob, ['result' => $result, 'context' => ['playlist_id' => $pushed['data']['playlist_id']]]),
+        // The worker caches the checks itself, in the shared store this run's array cache isn't
+        'xtream.dns-health' => CheckXtreamDnsHealth::storeResults($pushed['data']['playlist_id'], $result),
     };
     if ($pushed['job'] === 'xtream.dns-health') {
         $printHealth($pushed['data']['playlist_id']);

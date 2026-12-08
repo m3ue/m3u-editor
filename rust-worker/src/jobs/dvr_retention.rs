@@ -1,12 +1,11 @@
 use laravel::queue::{Queueable, job};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::dvr::retention::{self, Options};
-use crate::support::{app_time, callbacks, lock::RedisLock};
+use crate::support::{app_time, lock::RedisLock};
 
 /// Queued by the editor's hourly `DvrRetentionCleanup` in place of
-/// `DvrRetentionService::runAll()`. The editor's `DvrRetentionEnforced` sends the "recordings
-/// missing" notifications.
+/// `DvrRetentionService::runAll()`, with its "recordings missing" notifications.
 #[derive(Queueable)]
 pub struct EnforceDvrRetention {
     pub options: Options,
@@ -27,15 +26,12 @@ impl EnforceDvrRetention {
         let outcome = retention::run_all(&self.options, &timezone).await;
         lock.release().await?;
 
-        let (method, result) = match outcome {
-            Ok(missing) => ("handle", json!({"missing": missing})),
-            Err(error) => ("failed", json!({"message": error.to_string()})),
-        };
-        callbacks::push(
-            "default",
-            &format!("App\\Jobs\\RustWorker\\DvrRetentionEnforced@{method}"),
-            json!({"result": result, "context": self.context}),
-        )
-        .await
+        match outcome {
+            Ok(missing) => retention::notify_files_missing(&missing).await,
+            Err(error) => {
+                tracing::error!("DVR retention failed: {error}");
+                Ok(())
+            }
+        }
     }
 }

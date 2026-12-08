@@ -3,8 +3,8 @@
 /**
  * AddItemsToCustomPlaylist resolves (and pre-creates) the tags the items need, then hands the
  * pivot and tag writes to the Rust worker in chunks. These tests check the chunks it builds;
- * the writes are the custom-playlist parity suite's, and the notification once they ran is
- * App\Jobs\RustWorker\CustomPlaylistItemsProcessed's.
+ * the writes are the custom-playlist parity suite's, and the worker sends the notification once
+ * they ran (rust-worker/src/custom_playlist/items.rs).
  */
 
 use App\Jobs\AddItemsToCustomPlaylist;

@@ -41,6 +41,8 @@
  *   epg-cache        the channels.json and every programmes.sqlite row under the side's cache root
  *                    (PARITY_EPG_CACHE_DIR/<database>/<PARITY_EPG_CASE>), and the "Parity Cache EPG"'s DVR
  *                    epg_programmes rows; the playlist id is ignored
+ *   notifications    every Filament notification in the bell (data as stored, ordered by
+ *                    recipient and text, ids and clocks left out); the playlist id is ignored
  *   epg-import       the "Parity EPG"'s channels and its status, counts and error (a malformed
  *                    file's parser detail masked); the playlist id is ignored
  */
@@ -433,5 +435,13 @@ if ($kind === 'import') {
 } elseif ($kind === 'media-match') {
     foreach (DB::table('media_source_matches')->where('playlist_id', $id)->orderBy('channel_id')->orderBy('episode_id')->get(['media_server_integration_id', 'channel_id', 'episode_id', 'media_channel_id', 'media_episode_id', 'match_key']) as $row) {
         echo "match\t", $json($row), "\n";
+    }
+} elseif ($kind === 'notifications') {
+    $rows = DB::table('notifications')->get(['notifiable_type', 'notifiable_id', 'type', 'read_at', 'data'])
+        ->map(fn (object $row): string => $json([$row->notifiable_type, $row->notifiable_id, $row->type, $row->read_at, json_decode($row->data, true)]))
+        ->sort()
+        ->values();
+    foreach ($rows as $row) {
+        echo "notification\t{$row}\n";
     }
 }

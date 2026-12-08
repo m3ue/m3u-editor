@@ -10,6 +10,7 @@ pub mod carbon;
 pub mod eloquent;
 pub mod hash;
 pub mod json;
+pub mod lang;
 pub mod lock;
 pub mod network_guard;
 pub mod numbers;

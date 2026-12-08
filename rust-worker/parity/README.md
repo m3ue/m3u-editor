@@ -110,6 +110,7 @@ and ffprobe checks see the same media whether or not ffmpeg is installed.
 | `PHP` | `php` | the PHP binary |
 | `PARITY_OUT` | a new temporary directory | where snapshots and worker output go |
 | `PARITY_MODE` | `compare` | `compare` (PHP and Rust), `record` (and keep PHP's side as goldens), `check` (Rust against the goldens) |
+| `PARITY_NOTIFICATIONS` | unset | `record` (check mode): keep the notifications the PHP callbacks send on the Rust copy as goldens (`<label>-notifications.txt`), before those callbacks move to the worker. Later check runs compare the worker's against them |
 | `PARITY_GOLDEN` | `rust-worker/parity/golden` | where goldens are kept |
 | `PARITY_PHP_REV` | `HEAD` | for recording `cached-content`: a commit from before its PHP transfer was removed |
 | `PARITY_HTTP_PHP_PORT`, `PARITY_HTTP_RUST_PORT` | `18781`, `18782` | the ports the `http` suite serves the editor and the worker on (both stopped after) |

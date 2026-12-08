@@ -1,12 +1,15 @@
+use laravel::db::Values;
 use laravel::queue::{Queueable, job};
-use serde_json::{Value, json};
+use serde::Deserialize;
+use serde_json::Value;
 
-use crate::epg::mapping::{self, CandidateOptions, Options};
-use crate::support::{app_time, callbacks};
+use crate::epg::mapping::{self, CandidateOptions, MapContext, Options};
+use crate::models::EpgMap;
+use crate::support::app_time;
 
 /// Queued by the editor's `MapPlaylistChannelsToEpg` in place of its chunk, gather and update
-/// jobs. The editor's `EpgChannelsMapped` queues `MapEpgToChannelsComplete` afterwards; a run the
-/// map's restart stopped reports nothing, as the guarded chain's skipped jobs don't.
+/// jobs, then completes the map (`MapEpgToChannelsComplete`); a run the map's restart stopped
+/// reports nothing, as the guarded chain's skipped jobs don't.
 #[derive(Queueable)]
 pub struct MapEpgChannels {
     pub options: Options,
@@ -34,28 +37,34 @@ impl MapEpgChannels {
                     mapped = counts.mapped,
                     "mapped EPG channels"
                 );
-                report("handle", json!(counts), self.context).await
+                match MapContext::deserialize(&self.context) {
+                    Ok(context) => mapping::complete(&context, counts.mapped, &timezone).await,
+                    Err(error) => Err(laravel::Error::msg(format!("EPG mapping without its context: {error}"))),
+                }
             }
-            Err(error) => report("failed", json!({"message": error.to_string()}), self.context).await,
+            Err(error) => fail(&self.context, &error.to_string(), &timezone).await,
         }
     }
 
     async fn failed(self, error: &laravel::Error) -> laravel::Result<()> {
-        report("failed", json!({"message": error.to_string()}), self.context).await
+        fail(
+            &self.context,
+            &error.to_string(),
+            &app_time::timezone(self.timezone.as_deref()),
+        )
+        .await
     }
 }
 
-async fn report(method: &str, result: Value, context: Value) -> laravel::Result<()> {
-    callbacks::push(
-        "import",
-        &format!("App\\Jobs\\RustWorker\\EpgChannelsMapped@{method}"),
-        json!({"result": result, "context": context}),
-    )
-    .await
+async fn fail(context: &Value, message: &str, timezone: &laravel::time::tz::TimeZone) -> laravel::Result<()> {
+    match MapContext::deserialize(context) {
+        Ok(context) => mapping::fail(&context, message, timezone).await,
+        Err(_) => Ok(()),
+    }
 }
 
-/// Queued by the editor's `BuildEpgMapCandidatesJob` in place of its build. The editor's
-/// `EpgMapCandidatesBuilt` marks the review ready and notifies.
+/// Queued by the editor's `BuildEpgMapCandidatesJob` in place of its build: builds the
+/// candidates, then marks the review ready and notifies.
 #[derive(Queueable)]
 pub struct BuildEpgMapCandidates {
     pub options: CandidateOptions,
@@ -69,34 +78,23 @@ pub struct BuildEpgMapCandidates {
 impl BuildEpgMapCandidates {
     async fn handle(self) -> laravel::Result<()> {
         let timezone = app_time::timezone(self.timezone.as_deref());
-        let method = "App\\Jobs\\RustWorker\\EpgMapCandidatesBuilt";
         match mapping::build_candidates(&self.options, &timezone).await {
             Ok(reviewed) => {
                 tracing::info!(map_id = self.options.map_id, reviewed, "built EPG map candidates");
-                callbacks::push(
-                    "default",
-                    &format!("{method}@handle"),
-                    json!({"result": {"reviewed": reviewed}, "context": self.context}),
-                )
-                .await
+                mapping::candidates_built(self.options.map_id, &timezone).await
             }
             Err(error) => {
-                callbacks::push(
-                    "default",
-                    &format!("{method}@failed"),
-                    json!({"result": {"message": error.to_string()}, "context": self.context}),
-                )
-                .await
+                tracing::error!(
+                    "Rust worker EPG map candidate build failed for map {}: {error}",
+                    self.options.map_id
+                );
+                // The UI stops waiting
+                EpgMap::query()
+                    .filter(EpgMap::id.eq(self.options.map_id))
+                    .update_values(Values::new().set("candidates_building", false))
+                    .await?;
+                Ok(())
             }
         }
-    }
-
-    async fn failed(self, error: &laravel::Error) -> laravel::Result<()> {
-        callbacks::push(
-            "default",
-            "App\\Jobs\\RustWorker\\EpgMapCandidatesBuilt@failed",
-            json!({"result": {"message": error.to_string()}, "context": self.context}),
-        )
-        .await
     }
 }

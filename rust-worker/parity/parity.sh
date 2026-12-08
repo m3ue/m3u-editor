@@ -98,6 +98,34 @@ compare() {
     php_snapshot "$label" php_on "${PREFIX}_php" snapshot.php "$kind" "$playlist" || return
     php_on "${PREFIX}_rust" snapshot.php "$kind" "$playlist" > "$OUT/$label-rust.txt"
     python3 -I "$LIB/diff.py" "$OUT/$label-php.txt" "$OUT/$label-rust.txt" || FAILED=1
+    compare_notifications "$label"
+}
+
+# The Filament notifications each side sent (PHP's faked ones are recorded by bootstrap.php). In
+# check mode PHP's side is a golden: PARITY_NOTIFICATIONS=record keeps the Rust copy's (sent by
+# the PHP callbacks still running there) before a callback is ported; a label without one is
+# not compared.
+# Notification bodies report how long a run took ("in 0.83 seconds", "in 1.2s."), which no two
+# runs share
+mask_durations() { sed -E 's/[0-9]+(\.[0-9]+)? seconds/N seconds/g; s/ in [0-9]+(\.[0-9]+)?s\./ in Ns./g'; }
+
+compare_notifications() {
+    local label=$1 golden="$GOLDEN/$1-notifications.txt"
+    php_on "${PREFIX}_rust" snapshot.php notifications 0 > "$OUT/$label-notifications-raw.txt"
+    mask_durations < "$OUT/$label-notifications-raw.txt" > "$OUT/$label-notifications-rust.txt"
+    if [ "$MODE" = check ]; then
+        if [ "${PARITY_NOTIFICATIONS:-}" = record ]; then
+            cp "$OUT/$label-notifications-raw.txt" "$golden"
+        elif [ -f "$golden" ]; then
+            mask_durations < "$golden" > "$OUT/$label-notifications-golden.txt"
+            python3 -I "$LIB/diff.py" "$OUT/$label-notifications-golden.txt" "$OUT/$label-notifications-rust.txt" || FAILED=1
+        fi
+        return
+    fi
+    php_on "${PREFIX}_php" snapshot.php notifications 0 > "$OUT/$label-notifications-raw.txt"
+    [ "$MODE" = record ] && cp "$OUT/$label-notifications-raw.txt" "$golden"
+    mask_durations < "$OUT/$label-notifications-raw.txt" > "$OUT/$label-notifications-php.txt"
+    python3 -I "$LIB/diff.py" "$OUT/$label-notifications-php.txt" "$OUT/$label-notifications-rust.txt" || FAILED=1
 }
 
 start_provider() {
@@ -327,14 +355,12 @@ suite_epg_mapping() {
         copy_db "${PREFIX}_php" "${PREFIX}_rust"
         php_side epg_mapping.php php "$XTREAM" "$variant" | grep -v "\] local\.INFO"
         php_on "${PREFIX}_rust" epg_mapping.php options "$XTREAM" "$variant" "$OUT/epg-mapping.json" | grep -v "\] local\.INFO"
-        worker_log "${PREFIX}_rust" epg:map-channels "$OUT/epg-mapping.json.options" > "$OUT/epg-mapping-out.txt"
-        php_on "${PREFIX}_rust" epg_mapping.php callback "$OUT/epg-mapping.json" "$OUT/epg-mapping-out.txt" | grep -v "\] local\.INFO"
+        worker_log "${PREFIX}_rust" epg:map-channels "$OUT/epg-mapping.json" > "$OUT/epg-mapping-out.txt"
         compare epg-mapping "$XTREAM" "epg-mapping-$variant"
         # The review candidates for the channels the run left unmapped
         php_side epg_mapping.php candidates-php | grep -v "\] local\.INFO"
         php_on "${PREFIX}_rust" epg_mapping.php candidates-options "$OUT/epg-candidates.json" | grep -v "\] local\.INFO"
-        worker_log "${PREFIX}_rust" epg:build-map-candidates "$OUT/epg-candidates.json.options" > "$OUT/epg-candidates-out.txt"
-        php_on "${PREFIX}_rust" epg_mapping.php candidates-callback "$OUT/epg-candidates.json" "$OUT/epg-candidates-out.txt" | grep -v "\] local\.INFO"
+        worker_log "${PREFIX}_rust" epg:build-map-candidates "$OUT/epg-candidates.json" > "$OUT/epg-candidates-out.txt"
         compare epg-candidates "$XTREAM" "epg-candidates-$variant"
     done
 }
@@ -380,8 +406,7 @@ suite_unmerge() {
         copy_db "${PREFIX}_php" "${PREFIX}_rust"
         php_side unmerge.php php "$XTREAM" "$case" | grep -v "\] local\."
         php_on "${PREFIX}_rust" unmerge.php options "$XTREAM" "$case" "$OUT/unmerge.json" | grep -v "\] local\."
-        worker "${PREFIX}_rust" unmerge "$OUT/unmerge.json.options" > "$OUT/unmerge-out.txt"
-        php_on "${PREFIX}_rust" unmerge.php callback "$OUT/unmerge.json" "$OUT/unmerge-out.txt" | grep -v "\] local\."
+        worker "${PREFIX}_rust" unmerge "$OUT/unmerge.json" > "$OUT/unmerge-out.txt"
         compare unmerge "$XTREAM" "unmerge-$case"
     done
 }

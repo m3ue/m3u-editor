@@ -1,6 +1,6 @@
 //! `UnmergeChannels` and `UnmergeEpisodes`: a playlist's (or group's, or every) failover links
 //! removed, 100 master items at a time, optionally re-enabling the failovers the merge
-//! disabled. The editor sends the completion notification.
+//! disabled, then the completion notification.
 
 use futures_util::TryStreamExt;
 use laravel::db::col;
@@ -9,7 +9,8 @@ use laravel::time::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 
 use crate::models::{Channel, ChannelFailover, Episode, EpisodeFailover, Series, SeriesFailover};
-use crate::support::app_time;
+use crate::notifications::Notification;
+use crate::support::{app_time, lang};
 
 /// Master items per chunk, as the PHP jobs collect them.
 const CHUNK: u64 = 100;
@@ -27,6 +28,44 @@ pub struct Options {
     pub group_id: Option<i64>,
     #[serde(default)]
     pub reactivate: bool,
+}
+
+/// `sendCompletionNotification()` of `UnmergeChannels` (whose text isn't translated) or
+/// `UnmergeEpisodes`.
+pub async fn notify(options: &Options, reactivated: u64) -> laravel::Result<()> {
+    let (title, message) = if options.kind == "episodes" {
+        let mut message = lang::get(if options.playlist_id.is_some() {
+            "Episodes in the specified playlist have been unmerged successfully."
+        } else {
+            "All episodes have been unmerged successfully."
+        });
+        if reactivated > 0 {
+            message.push(' ');
+            message.push_str(&lang::trans(
+                ":count episode(s) were reactivated.",
+                &[("count", &reactivated)],
+            ));
+        }
+        (lang::get("Unmerge complete"), message)
+    } else {
+        let mut message = if options.playlist_id.is_some() {
+            "Channels in the specified playlist have been unmerged successfully."
+        } else if options.group_id.is_some() {
+            "Channels in the specified group have been unmerged successfully."
+        } else {
+            "All channels have been unmerged successfully."
+        }
+        .to_string();
+        if reactivated > 0 {
+            message.push_str(&format!(" {reactivated} channel(s) were reactivated."));
+        }
+        ("Unmerge complete".to_string(), message)
+    };
+    Notification::success()
+        .title(title)
+        .body(message)
+        .send_to(options.user_id)
+        .await
 }
 
 /// How many failovers were re-enabled, for the notification.

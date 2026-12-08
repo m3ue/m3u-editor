@@ -5,11 +5,10 @@ namespace App\Jobs;
 use App\Models\CustomPlaylist;
 use App\Models\User;
 use App\Services\PlaylistService;
-use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Throwable;
 
-class DetachItemsFromCustomPlaylist implements ShouldQueue
+class DetachItemsFromCustomPlaylist
 {
     use Queueable;
 

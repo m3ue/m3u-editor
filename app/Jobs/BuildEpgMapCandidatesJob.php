@@ -4,8 +4,6 @@ namespace App\Jobs;
 
 use App\Models\EpgMap;
 use App\Services\RustWorker;
-use Filament\Notifications\Notification;
-use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Log;
 
@@ -15,7 +13,7 @@ use Illuminate\Support\Facades\Log;
  * inside the modal review action: for very large playlists the upfront
  * batch pass is dramatically cheaper than recomputing on every page view.
  */
-class BuildEpgMapCandidatesJob implements ShouldQueue
+class BuildEpgMapCandidatesJob
 {
     use Queueable;
 
@@ -42,30 +40,7 @@ class BuildEpgMapCandidatesJob implements ShouldQueue
 
         $map->update(['candidates_building' => true, 'candidates_progress' => 0]);
 
-        // The Rust worker builds the rows; App\Jobs\RustWorker\EpgMapCandidatesBuilt finishes
+        // The Rust worker builds the rows, marks the review ready and notifies
         app(RustWorker::class)->buildEpgMapCandidates($map);
-    }
-
-    /**
-     * Mark the map's review ready and notify its owner (run by
-     * App\Jobs\RustWorker\EpgMapCandidatesBuilt).
-     */
-    public static function completed(EpgMap $map): void
-    {
-        $map->update([
-            'candidates_building' => false,
-            'candidates_built_at' => now(),
-            'candidates_progress' => 100,
-        ]);
-
-        $count = $map->candidates()->count();
-        $user = $map->user;
-
-        Notification::make()
-            ->success()
-            ->title(__('Candidate review ready'))
-            ->body(trans_choice(':count candidate built.|:count candidates built.', $count, ['count' => $count]))
-            ->broadcast($user)
-            ->sendToDatabase($user);
     }
 }

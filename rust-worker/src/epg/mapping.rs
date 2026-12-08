@@ -9,19 +9,20 @@
 
 use std::collections::{HashMap, HashSet};
 
-use laravel::db::Values;
 use laravel::db::sqlx::{self, PgPool, Row};
+use laravel::db::{self, Values, col};
 use laravel::model::update;
 use laravel::time::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use unicode_normalization::UnicodeNormalization;
 
-use crate::models::{Channel, EpgMapCandidate};
+use crate::models::{Channel, Epg, EpgMap, EpgMapCandidate};
+use crate::notifications::Notification;
 use crate::playlist::import::sql;
 use crate::playlist::import::xtream::wall_clock;
 use crate::playlist::sync_reset;
-use crate::support::{app_time, json, numbers, pcre::Pattern, strings};
+use crate::support::{app_time, json, lang, numbers, pcre::Pattern, strings};
 
 /// Channels per chunk job (`MapPlaylistChannelsToEpg::CHUNK_SIZE`).
 const CHUNK_SIZE: usize = 50;
@@ -158,6 +159,212 @@ pub struct CandidateOptions {
 
 /// Rows inserted per statement, as `BuildEpgMapCandidatesJob` flushes them.
 const CANDIDATE_FLUSH: usize = 200;
+
+/// What the editor sends along with a map run, for its completion.
+#[derive(Debug, Clone, Deserialize)]
+pub struct MapContext {
+    pub epg_id: i64,
+    pub map_id: i64,
+    pub batch_no: String,
+    pub channel_count: i64,
+    /// `$start->format('Y-m-d\TH:i:s.uP')`.
+    pub start: String,
+    pub queued_at: f64,
+}
+
+/// `EpgChannelsMapped` then `MapEpgToChannelsComplete`: unless the map was reset since it was
+/// queued, the map completes, every playlist showing the EPG's channels drops its cached EPG
+/// files, and the EPG's owner is notified.
+pub async fn complete(context: &MapContext, mapped: u64, timezone: &TimeZone) -> laravel::Result<()> {
+    if sync_reset::was_reset("EpgMap", context.map_id, context.queued_at).await? {
+        return Ok(());
+    }
+    let Some(epg) = Epg::find(context.epg_id).await? else {
+        return Ok(());
+    };
+    let now = app_time::instant();
+    let completed_in = crate::support::carbon::parse_iso(&context.start).map_or(0.0, |start| {
+        crate::support::carbon::diff_in_seconds(start.timestamp(), now)
+    });
+
+    // The map that started this run, by its uuid (`batch_no`)
+    let map = match laravel::str::Uuid::parse_str(&context.batch_no) {
+        Ok(uuid) => EpgMap::query().filter(col("uuid").eq(uuid)).first().await?,
+        Err(_) => None,
+    };
+    if let Some(map) = &map {
+        EpgMap::query()
+            .filter(EpgMap::id.eq(map.id))
+            .update_values(
+                Values::new()
+                    .set("status", "completed")
+                    .set("errors", None::<String>)
+                    .set("sync_time", completed_in)
+                    .set("channel_count", context.channel_count)
+                    .set("mapped_count", mapped as i64)
+                    .set("progress", 100)
+                    .set("processing", false)
+                    .set("updated_at", app_time::to_second(app_time::wall_clock(now, timezone))),
+            )
+            .await?;
+    }
+
+    clear_epg_playlist_caches(epg.id).await?;
+
+    let map_name = map.map_or_else(|| format!("EPG \"{}\"", epg.name), |map| map.name);
+    let Some(user_id) = crate::notifications::existing_user(Some(epg.user_id)).await? else {
+        return Ok(());
+    };
+    Notification::success()
+        .title("Completed processing EPG channel mapping")
+        .body(format!(
+            "\"{map_name}\" completed. Mapped {mapped} of {} channels. Mapping took {} seconds.",
+            context.channel_count,
+            numbers::float_to_string(numbers::round(completed_in, 2))
+        ))
+        .send_to(user_id)
+        .await
+}
+
+/// `MapPlaylistChannelsToEpg::mappingFailed()`: the owner notified and the map failed.
+pub async fn fail(context: &MapContext, message: &str, timezone: &TimeZone) -> laravel::Result<()> {
+    let Some(epg) = Epg::find(context.epg_id).await? else {
+        return Ok(());
+    };
+    let Some(EpgMap { name, .. }) = EpgMap::find(context.map_id).await? else {
+        return Ok(());
+    };
+    let error = format!("Error processing \"{name}\": {message}");
+    if let Some(user_id) = crate::notifications::existing_user(Some(epg.user_id)).await? {
+        Notification::danger()
+            .title(format!("Error processing \"{name}\""))
+            .body("Please view your notifications for details.")
+            .broadcast(user_id)
+            .await;
+        Notification::danger()
+            .title(format!("Error processing \"{name}\""))
+            .body(error.clone())
+            .send_to_database(user_id)
+            .await?;
+    }
+    EpgMap::query()
+        .filter(EpgMap::id.eq(context.map_id))
+        .update_values(
+            Values::new()
+                .set("status", "failed")
+                // The array cast's `json_encode(0)`
+                .set("channels", serde_json::json!(0))
+                .set("errors", error)
+                .set("progress", 100)
+                .set("processing", false)
+                .set("updated_at", app_time::to_second(app_time::now(timezone))),
+        )
+        .await?;
+    Ok(())
+}
+
+/// `Epg::getAllPlaylists()` with `EpgCacheService::clearPlaylistEpgCacheFile()` for each: the
+/// playlists, custom playlists, merged playlists and aliases showing a channel mapped to one
+/// of the EPG's channels.
+async fn clear_epg_playlist_caches(epg_id: i64) -> laravel::Result<()> {
+    let mapped = || {
+        db::table("channels")
+            .join(
+                "epg_channels",
+                col("epg_channels.id").eq(col("channels.epg_channel_id")),
+            )
+            .filter(col("epg_channels.epg_id").eq(epg_id))
+    };
+    let playlists: Vec<i64> = mapped()
+        .filter(col("channels.playlist_id").is_not_null())
+        .distinct()
+        .pluck("channels.playlist_id")
+        .await?;
+    let mut customs: Vec<i64> = mapped()
+        .filter(col("channels.custom_playlist_id").is_not_null())
+        .distinct()
+        .pluck("channels.custom_playlist_id")
+        .await?;
+    // Aliases follow custom playlists through the pivot only (`getPlaylistAliases()`)
+    let curated: Vec<i64> = mapped()
+        .join(
+            "channel_custom_playlist",
+            col("channel_custom_playlist.channel_id").eq(col("channels.id")),
+        )
+        .distinct()
+        .pluck("channel_custom_playlist.custom_playlist_id")
+        .await?;
+    customs.extend(curated.iter().copied());
+    customs.sort_unstable();
+    customs.dedup();
+    let merged: Vec<i64> = mapped()
+        .join(
+            "merged_playlist_playlist",
+            col("merged_playlist_playlist.playlist_id").eq(col("channels.playlist_id")),
+        )
+        .distinct()
+        .pluck("merged_playlist_playlist.merged_playlist_id")
+        .await?;
+    let mut aliases: Vec<i64> = Vec::new();
+    for (column, ids) in [
+        ("playlist_id", &playlists),
+        ("custom_playlist_id", &curated),
+        ("merged_playlist_id", &merged),
+    ] {
+        if !ids.is_empty() {
+            aliases.extend(
+                db::table("playlist_aliases")
+                    .filter(col(column).is_in(ids.iter().copied()))
+                    .pluck::<i64>("id")
+                    .await?,
+            );
+        }
+    }
+    aliases.sort_unstable();
+    aliases.dedup();
+    crate::playlist::output::epg::bulk_delete_cache_files(&[
+        ("playlists", &playlists),
+        ("custom_playlists", &customs),
+        ("merged_playlists", &merged),
+        ("playlist_aliases", &aliases),
+    ])
+    .await
+}
+
+/// `BuildEpgMapCandidatesJob::completed()`: the review marked ready, and its owner notified
+/// of the candidates it holds.
+pub async fn candidates_built(map_id: i64, timezone: &TimeZone) -> laravel::Result<()> {
+    let Some(map) = EpgMap::find(map_id).await? else {
+        return Ok(());
+    };
+    let now = app_time::to_second(app_time::now(timezone));
+    EpgMap::query()
+        .filter(EpgMap::id.eq(map_id))
+        .update_values(
+            Values::new()
+                .set("candidates_building", false)
+                .set("candidates_built_at", now)
+                .set("candidates_progress", 100)
+                .set("updated_at", now),
+        )
+        .await?;
+    let count = EpgMapCandidate::query()
+        .filter(EpgMapCandidate::epg_map_id.eq(map_id))
+        .count()
+        .await?;
+    let Some(user_id) = crate::notifications::existing_user(Some(map.user_id)).await? else {
+        return Ok(());
+    };
+    Notification::success()
+        .title(lang::get("Candidate review ready"))
+        .body(lang::choice(
+            ":count candidate built.|:count candidates built.",
+            count as i64,
+            &[],
+        ))
+        .send_to(user_id)
+        .await
+}
 
 /// `BuildEpgMapCandidatesJob::build()`: the map's review candidates for its unmapped channels,
 /// replacing the previous ones. The number of channels reviewed.

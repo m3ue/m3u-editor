@@ -274,11 +274,7 @@ impl std::error::Error for HandBack {}
 /// `EpgCacheService::clearPlaylistEpgCacheFile()`: the playlist's cached EPG files (`table` is
 /// its `getTable()`), whichever exist.
 async fn clear_playlist_epg_cache(table: &str, id: i64) -> laravel::Result<()> {
-    let disk = laravel::storage::disk("local")?;
-    for extension in ["xml", "xml.gz"] {
-        let _ = disk.delete(&format!("playlist-epg-files/{table}-{id}-epg.{extension}")).await;
-    }
-    Ok(())
+    crate::playlist::output::epg::bulk_delete_cache_files(&[(table, &[id])]).await
 }
 
 /// The error that sends the request back to the editor.

@@ -3,7 +3,6 @@
 namespace Tests\Support;
 
 use App\Enums\EpgMapCandidateStatus;
-use App\Jobs\BuildEpgMapCandidatesJob;
 use App\Models\Channel;
 use App\Models\EpgMap;
 use App\Services\SimilaritySearchService;
@@ -16,13 +15,17 @@ use App\Services\SimilaritySearchService;
 class PhpEpgMapCandidateBuilder
 {
     /**
-     * Build the map's candidates and mark its review ready, as the worker and its callback do.
+     * Build the map's candidates and mark its review ready, as the worker does.
      */
     public static function run(EpgMap $map): void
     {
         $map->update(['candidates_building' => true, 'candidates_progress' => 0]);
         self::build($map->load(['epg', 'playlist', 'user']));
-        BuildEpgMapCandidatesJob::completed($map);
+        $map->update([
+            'candidates_building' => false,
+            'candidates_built_at' => now(),
+            'candidates_progress' => 100,
+        ]);
     }
 
     private static function build(EpgMap $map): void

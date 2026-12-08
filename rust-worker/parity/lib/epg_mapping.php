@@ -9,10 +9,8 @@
  * Usage: DB_DATABASE=<copy> php epg_mapping.php setup <playlist_id>
  *        DB_DATABASE=<copy> php epg_mapping.php php <playlist_id> <variant>
  *        DB_DATABASE=<copy> php epg_mapping.php options <playlist_id> <variant> <out.json>
- *        DB_DATABASE=<copy> php epg_mapping.php callback <out.json> <worker_output>
  *        DB_DATABASE=<copy> php epg_mapping.php candidates-php
  *        DB_DATABASE=<copy> php epg_mapping.php candidates-options <out.json>
- *        DB_DATABASE=<copy> php epg_mapping.php candidates-callback <out.json> <worker_output>
  *
  * The candidates modes build the latest map's review candidates (BuildEpgMapCandidatesJob).
  *
@@ -28,8 +26,6 @@ use App\Jobs\MapEpgToChannelsBatch;
 use App\Jobs\MapEpgToChannelsComplete;
 use App\Jobs\MapPlaylistChannelsToEpg;
 use App\Jobs\MapPlaylistChannelsToEpgChunk;
-use App\Jobs\RustWorker\EpgChannelsMapped;
-use App\Jobs\RustWorker\EpgMapCandidatesBuilt;
 use App\Models\CustomPlaylist;
 use App\Models\Playlist;
 use App\Services\RustWorker;
@@ -228,7 +224,6 @@ if ($mode === 'php') {
     $worker->shouldReceive('isEnabled')->andReturnTrue();
     $worker->shouldReceive('push')->once()->andReturnUsing(function (string $job, array $data) use ($argv): string {
         file_put_contents($argv[4], json_encode($data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
-        file_put_contents($argv[4].'.options', json_encode($data['options'], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
 
         return 'parity';
     });
@@ -236,15 +231,6 @@ if ($mode === 'php') {
     $mapping = $job((int) $argv[2], $argv[3]);
     $mapping->setJob(Mockery::mock(Job::class));
     $mapping->handle();
-} elseif ($mode === 'callback') {
-    $data = json_decode(file_get_contents($argv[2]), true);
-    $output = file_get_contents($argv[3]);
-    $result = json_decode(substr($output, strrpos($output, '{"')), true);
-    $queueJob = Mockery::mock(Job::class);
-    $queueJob->shouldReceive('delete');
-    (new EpgChannelsMapped)->handle($queueJob, ['result' => $result, 'context' => $data['context']]);
-    collect(Bus::dispatched(MapEpgToChannelsComplete::class))->first()->handle();
-    echo "  Rust mapped={$result['mapped']}\n";
 } elseif ($mode === 'candidates-php') {
     (new BuildEpgMapCandidatesJob((int) DB::table('epg_maps')->max('id')))->handle();
     echo '  PHP candidates=', DB::table('epg_map_candidates')->count(), "\n";
@@ -253,7 +239,6 @@ if ($mode === 'php') {
     $worker->shouldReceive('isEnabled')->andReturnTrue();
     $worker->shouldReceive('push')->once()->andReturnUsing(function (string $job, array $data) use ($argv): string {
         file_put_contents($argv[2], json_encode($data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
-        file_put_contents($argv[2].'.options', json_encode($data['options'], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
 
         return 'parity';
     });
@@ -261,12 +246,4 @@ if ($mode === 'php') {
     $build = new BuildEpgMapCandidatesJob((int) DB::table('epg_maps')->max('id'));
     $build->setJob(Mockery::mock(Job::class));
     $build->handle();
-} elseif ($mode === 'candidates-callback') {
-    $data = json_decode(file_get_contents($argv[2]), true);
-    $output = file_get_contents($argv[3]);
-    $result = json_decode(substr($output, strrpos($output, '{"')), true);
-    $queueJob = Mockery::mock(Job::class);
-    $queueJob->shouldReceive('delete');
-    (new EpgMapCandidatesBuilt)->handle($queueJob, ['result' => $result, 'context' => $data['context']]);
-    echo "  Rust candidates={$result['reviewed']}\n";
 }

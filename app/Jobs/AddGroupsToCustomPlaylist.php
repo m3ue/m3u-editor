@@ -7,12 +7,11 @@ use App\Models\CustomPlaylist;
 use App\Models\Group;
 use App\Models\User;
 use App\Services\PlaylistService;
-use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Spatie\Tags\Tag;
 use Throwable;
 
-class AddGroupsToCustomPlaylist implements ShouldQueue
+class AddGroupsToCustomPlaylist
 {
     use Queueable;
 

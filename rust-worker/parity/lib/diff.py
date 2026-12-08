@@ -5,6 +5,11 @@ import json
 import sys
 
 
+def fields_of(row):
+    """A row's fields by name, or by position for a list row (the notifications kind)."""
+    return {str(index): value for index, value in enumerate(row)} if isinstance(row, list) else row
+
+
 def main() -> int:
     php = open(sys.argv[1], encoding="utf-8").read().splitlines()
     rust = open(sys.argv[2], encoding="utf-8").read().splitlines()
@@ -21,7 +26,7 @@ def main() -> int:
         table, _, left_row = left.partition("\t")
         _, _, right_row = right.partition("\t")
         try:
-            a, b = json.loads(left_row), json.loads(right_row)
+            a, b = (fields_of(json.loads(row)) for row in (left_row, right_row))
             fields = sorted(key for key in set(a) | set(b) if a.get(key) != b.get(key))
             detail = ", ".join(
                 f"{key}: {'(hidden)' if key == 'url' else repr(a.get(key))[:50]} != {'(hidden)' if key == 'url' else repr(b.get(key))[:50]}"

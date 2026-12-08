@@ -829,15 +829,35 @@ pub async fn clear_cache_for_channel_ids(channel_ids: &[i64]) -> laravel::Result
         }
     };
 
-    // `bulkDeleteCacheFiles()`: Storage::delete() skips files that aren't there
-    let disk = laravel::storage::disk("local")?;
-    for (table, ids) in [
+    bulk_delete_cache_files(&[
         ("playlists", &sources),
         ("custom_playlists", &customs),
         ("merged_playlists", &merged),
         ("playlist_aliases", &aliases),
-    ] {
-        for id in ids {
+    ])
+    .await
+}
+
+/// `EpgCacheService::clearForCustomPlaylistId()`: the custom playlist's cached EPG files and
+/// its aliases'.
+pub async fn clear_cache_for_custom_playlist_id(custom_playlist_id: i64) -> laravel::Result<()> {
+    let aliases: Vec<i64> = db::table("playlist_aliases")
+        .filter(col("custom_playlist_id").eq(custom_playlist_id))
+        .pluck("id")
+        .await?;
+    bulk_delete_cache_files(&[
+        ("custom_playlists", &[custom_playlist_id]),
+        ("playlist_aliases", &aliases),
+    ])
+    .await
+}
+
+/// `EpgCacheService::bulkDeleteCacheFiles()`: each playlist's cached EPG files (by its
+/// `getTable()`); Storage::delete() skips files that aren't there.
+pub async fn bulk_delete_cache_files(tables: &[(&str, &[i64])]) -> laravel::Result<()> {
+    let disk = laravel::storage::disk("local")?;
+    for (table, ids) in tables {
+        for id in *ids {
             for extension in ["xml", "xml.gz"] {
                 let _ = disk
                     .delete(&format!("playlist-epg-files/{table}-{id}-epg.{extension}"))

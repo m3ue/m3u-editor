@@ -42,6 +42,7 @@ pub struct EpgChannelCustom {
 #[model(table = "epg_maps")]
 pub struct EpgMap {
     pub id: i64,
+    pub name: String,
     pub user_id: i64,
     pub epg_id: i64,
     pub playlist_id: Option<i64>,

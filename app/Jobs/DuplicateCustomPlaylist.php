@@ -3,19 +3,16 @@
 namespace App\Jobs;
 
 use App\Models\Bouquet;
-use App\Models\Channel;
 use App\Models\CustomPlaylist;
-use App\Models\Series;
 use App\Services\RustWorker;
 use Exception;
 use Filament\Notifications\Notification;
-use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Spatie\Tags\Tag;
 
-class DuplicateCustomPlaylist implements ShouldQueue
+class DuplicateCustomPlaylist
 {
     use Queueable;
 
@@ -27,8 +24,8 @@ class DuplicateCustomPlaylist implements ShouldQueue
     public function handle(): void
     {
         // The Rust worker copies the channel and series links and their tags once the copy and
-        // its tags exist; App\Jobs\RustWorker\CustomPlaylistDuplicated notifies (or removes the
-        // copy when that failed, as this job's rollback would)
+        // its tags exist, then notifies (or removes the copy when that failed, as this job's
+        // rollback would)
         $rustWorker = app(RustWorker::class);
         try {
             [$newPlaylist, $groupTagMap, $categoryTagMap] = DB::transaction(fn (): array => $this->createCopy());
@@ -119,24 +116,7 @@ class DuplicateCustomPlaylist implements ShouldQueue
     }
 
     /**
-     * The success notifications (also sent by App\Jobs\RustWorker\CustomPlaylistDuplicated).
-     */
-    public static function notifyDuplicated(CustomPlaylist $playlist, string $newName): void
-    {
-        Notification::make()
-            ->success()
-            ->title('Custom Playlist Duplicated')
-            ->body("\"{$playlist->name}\" has been duplicated successfully.")
-            ->broadcast($playlist->user);
-        Notification::make()
-            ->success()
-            ->title('Custom Playlist Duplicated')
-            ->body("\"{$playlist->name}\" has been duplicated successfully, new playlist: \"{$newName}\"")
-            ->sendToDatabase($playlist->user);
-    }
-
-    /**
-     * The failure log and notifications (also sent by App\Jobs\RustWorker\CustomPlaylistDuplicated).
+     * The failure log and notifications when the copy can't be made.
      */
     public static function notifyFailed(CustomPlaylist $playlist, string $message): void
     {

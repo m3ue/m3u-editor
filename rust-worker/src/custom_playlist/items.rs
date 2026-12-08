@@ -8,6 +8,9 @@ use futures_util::{StreamExt, stream};
 use laravel::db::{self, col, values};
 use serde::{Deserialize, Serialize};
 
+use crate::notifications::Notification;
+use crate::support::lang;
+
 /// One chunk job's properties.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Chunk {
@@ -159,4 +162,42 @@ async fn run_chunk(playlist_tag_ids: std::sync::Arc<Vec<i64>>, chunk: Chunk) -> 
         .collect();
     db::table("taggables").insert_or_ignore(rows).await?;
     Ok(())
+}
+
+/// The notification texts the editor's job sends along (`PlaylistService::processCustomPlaylistBatch()`).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Notice {
+    pub user_id: i64,
+    pub completed_title: String,
+    pub completed_body: String,
+    pub failed_title: String,
+}
+
+/// `PlaylistService::finishCustomPlaylistBatch()` with `notifyCustomPlaylistOperation()`.
+pub async fn finish(notice: &Notice, counts: &Counts) -> laravel::Result<()> {
+    let Some(user_id) = crate::notifications::existing_user(Some(notice.user_id)).await? else {
+        return Ok(());
+    };
+    if counts.failed > 0 {
+        Notification::danger()
+            .title(&notice.failed_title)
+            .body(lang::get("Please view your notifications for details."))
+            .broadcast(user_id)
+            .await;
+        Notification::danger()
+            .title(&notice.failed_title)
+            .body(lang::trans(
+                ":failed of :total chunks failed to process. Check the logs for details.",
+                &[("failed", &counts.failed), ("total", &counts.total)],
+            ))
+            .send_to_database(user_id)
+            .await?;
+        return Ok(());
+    }
+    Notification::success()
+        .title(&notice.completed_title)
+        .body(&notice.completed_body)
+        .send_to(user_id)
+        .await
 }

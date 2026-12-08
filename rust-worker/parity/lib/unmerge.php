@@ -8,13 +8,11 @@
  * Usage: DB_DATABASE=<copy> php unmerge.php setup <playlist_id>
  *        DB_DATABASE=<copy> php unmerge.php php <playlist_id> <case>
  *        DB_DATABASE=<copy> php unmerge.php options <playlist_id> <case> <out.json>
- *        DB_DATABASE=<copy> php unmerge.php callback <out.json> <worker_output>
  *
  * Cases: channels-playlist, channels-group, channels-all, episodes-playlist, episodes-all (each
  * reactivating the failovers, but channels-group).
  */
 
-use App\Jobs\RustWorker\Unmerged;
 use App\Jobs\UnmergeChannels;
 use App\Jobs\UnmergeEpisodes;
 use App\Models\Playlist;
@@ -91,7 +89,6 @@ if ($mode === 'php') {
     $worker->shouldReceive('isEnabled')->andReturnTrue();
     $worker->shouldReceive('push')->once()->andReturnUsing(function (string $name, array $data) use ($argv): string {
         file_put_contents($argv[4], json_encode($data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
-        file_put_contents($argv[4].'.options', json_encode($data['options'], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
 
         return 'parity';
     });
@@ -99,11 +96,4 @@ if ($mode === 'php') {
     $unmerge = $job(Playlist::findOrFail((int) $argv[2]), $argv[3]);
     $unmerge->setJob(Mockery::mock(Job::class));
     $unmerge->handle();
-} elseif ($mode === 'callback') {
-    $data = json_decode(file_get_contents($argv[2]), true);
-    $output = file_get_contents($argv[3]);
-    $result = json_decode(substr($output, strrpos($output, '{"')), true);
-    $queueJob = Mockery::mock(Job::class);
-    $queueJob->shouldReceive('delete');
-    (new Unmerged)->handle($queueJob, ['result' => $result, 'context' => $data['context']]);
 }

@@ -2,24 +2,18 @@
 
 /**
  * An EPG mapping hands its matching (exact and similarity) and channel updates to the Rust
- * worker; the worker's EpgChannelsMapped callback queues the mapping's completion, guarded
- * against a restart, or fails the map. The candidate build is handed over the same way.
+ * worker, which completes (or fails) the map itself. The candidate build is handed over the
+ * same way.
  */
 
-use App\Enums\Status;
 use App\Jobs\BuildEpgMapCandidatesJob;
-use App\Jobs\MapEpgToChannelsComplete;
 use App\Jobs\MapPlaylistChannelsToEpg;
-use App\Jobs\Middleware\SkipIfSyncReset;
-use App\Jobs\RustWorker\EpgChannelsMapped;
-use App\Jobs\RustWorker\EpgMapCandidatesBuilt;
 use App\Models\Channel;
 use App\Models\Epg;
 use App\Models\EpgMap;
 use App\Models\Playlist;
 use App\Models\User;
 use App\Services\RustWorker;
-use Illuminate\Contracts\Queue\Job as QueueJob;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Notification;
 
@@ -30,12 +24,6 @@ beforeEach(function () {
     $this->user = User::factory()->create();
     $this->epg = Epg::withoutEvents(fn () => Epg::factory()->for($this->user)->create());
     $this->playlist = Playlist::withoutEvents(fn () => Playlist::factory()->for($this->user)->create());
-    $this->callbackJob = function (): QueueJob {
-        $job = Mockery::mock(QueueJob::class);
-        $job->shouldReceive('delete')->once();
-
-        return $job;
-    };
 });
 
 it('hands a mapping\'s channels to the Rust worker', function () {
@@ -56,35 +44,6 @@ it('hands a mapping\'s channels to the Rust worker', function () {
     expect(EpgMap::sole()->processing)->toBeTrue();
 });
 
-it('queues the guarded completion with the mapped count once the Rust run finished', function () {
-    $map = EpgMap::factory()->create(['epg_id' => $this->epg->id, 'user_id' => $this->user->id]);
-
-    (new EpgChannelsMapped)->handle(($this->callbackJob)(), [
-        'result' => ['mapped' => 12, 'reset' => false],
-        'context' => ['epg_id' => $this->epg->id, 'map_id' => $map->id, 'batch_no' => 'batch', 'channel_count' => 20, 'start' => '2026-12-03T08:00:00+00:00', 'queued_at' => 1796284800.5],
-    ]);
-
-    Bus::assertDispatched(MapEpgToChannelsComplete::class, fn (MapEpgToChannelsComplete $complete): bool => $complete->epg->is($this->epg)
-        && $complete->mappedCount === 12
-        && $complete->channelCount === 20
-        && $complete->batchNo === 'batch'
-        && collect($complete->middleware)->contains(fn (object $middleware): bool => $middleware instanceof SkipIfSyncReset));
-});
-
-it('fails the map when the Rust run failed', function () {
-    $map = EpgMap::factory()->create(['epg_id' => $this->epg->id, 'user_id' => $this->user->id, 'status' => Status::Processing, 'processing' => true]);
-
-    (new EpgChannelsMapped)->failed(($this->callbackJob)(), [
-        'result' => ['message' => 'preg_replace(): Compilation failed'],
-        'context' => ['epg_id' => $this->epg->id, 'map_id' => $map->id],
-    ]);
-
-    expect($map->refresh())
-        ->status->toBe(Status::Failed)
-        ->processing->toBeFalse()
-        ->errors->toBe("Error processing \"{$map->name}\": preg_replace(): Compilation failed");
-});
-
 it('hands a candidate build to the Rust worker with the translated review reasons', function () {
     $map = EpgMap::factory()->create(['epg_id' => $this->epg->id, 'user_id' => $this->user->id, 'playlist_id' => $this->playlist->id, 'settings' => ['remove_quality_indicators' => true]]);
     $worker = Mockery::mock(RustWorker::class)->makePartial();
@@ -100,20 +59,4 @@ it('hands a candidate build to the Rust worker with the translated review reason
     (new BuildEpgMapCandidatesJob($map->id))->handle();
 
     expect($map->refresh()->candidates_building)->toBeTrue();
-});
-
-it('marks the review ready once the Rust build finished, and clears the flag when it failed', function () {
-    $map = EpgMap::factory()->create(['epg_id' => $this->epg->id, 'user_id' => $this->user->id, 'candidates_building' => true]);
-
-    (new EpgMapCandidatesBuilt)->handle(($this->callbackJob)(), ['result' => ['reviewed' => 0], 'context' => ['map_id' => $map->id]]);
-
-    expect($map->refresh())
-        ->candidates_building->toBeFalse()
-        ->candidates_progress->toEqual(100)
-        ->candidates_built_at->not->toBeNull();
-
-    $map->update(['candidates_building' => true]);
-    (new EpgMapCandidatesBuilt)->failed(($this->callbackJob)(), ['result' => ['message' => 'boom'], 'context' => ['map_id' => $map->id]]);
-
-    expect($map->refresh()->candidates_building)->toBeFalse();
 });

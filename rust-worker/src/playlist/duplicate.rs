@@ -1,6 +1,6 @@
 //! `DuplicatePlaylist`: a playlist copied with its source groups and categories, groups,
 //! channels (and their failover links), bouquets, categories, series, seasons and episodes, in
-//! one transaction. The editor sends the notifications.
+//! one transaction, then the notifications.
 //!
 //! PHP copies each row with `replicate()` and `save()`, so the copy has every column of the
 //! original (including ones the worker's models don't carry); here each table's rows are copied
@@ -16,6 +16,7 @@ use laravel::db::sqlx::{self, PgPool, Postgres, Row, Transaction};
 use laravel::time::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 
+use crate::notifications::Notification;
 use crate::playlist::import::sql;
 use crate::playlist::import::xtream::wall_clock;
 use crate::support::app_time;
@@ -36,6 +37,48 @@ pub struct Copied {
 
 /// A failure the PHP job would raise (its message is the notification's).
 type Failure = String;
+
+/// `DuplicatePlaylist::notifyDuplicated()` or `notifyFailed()`: the toast and the bell differ.
+pub async fn notify(options: &Options, outcome: &Result<Copied, Failure>) -> laravel::Result<()> {
+    let Some(playlist) = crate::models::Playlist::find(options.playlist_id).await? else {
+        return Ok(());
+    };
+    let Some(user_id) = playlist.user_id else {
+        return Ok(());
+    };
+    let name = &playlist.name;
+    match outcome {
+        Ok(copied) => {
+            Notification::success()
+                .title("Playlist Duplicated")
+                .body(format!("\"{name}\" has been duplicated successfully."))
+                .broadcast(user_id)
+                .await;
+            Notification::success()
+                .title("Playlist Duplicated")
+                .body(format!(
+                    "\"{name}\" has been duplicated successfully, new playlist: \"{}\"",
+                    copied.name
+                ))
+                .send_to_database(user_id)
+                .await?;
+        }
+        Err(message) => {
+            tracing::error!("Error duplicating \"{name}\": {message}");
+            Notification::danger()
+                .title(format!("Error duplicating \"{name}\""))
+                .body("Please view your notifications for details.")
+                .broadcast(user_id)
+                .await;
+            Notification::danger()
+                .title(format!("Error duplicating \"{name}\""))
+                .body(message.clone())
+                .send_to_database(user_id)
+                .await?;
+        }
+    }
+    Ok(())
+}
 
 pub async fn duplicate(options: &Options, timezone: &TimeZone) -> Result<Copied, Failure> {
     let pool = sql::pool().await.map_err(|error| error.to_string())?;

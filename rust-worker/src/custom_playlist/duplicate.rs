@@ -9,6 +9,8 @@ use laravel::db::sqlx::AssertSqlSafe;
 use laravel::db::{self, Selection, col};
 use serde::{Deserialize, Serialize};
 
+use crate::notifications::Notification;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Options {
     pub source_id: i64,
@@ -118,4 +120,89 @@ async fn copy_rows(options: &Options) -> laravel::Result<Counts> {
     }
 
     Ok(Counts { channels, series })
+}
+
+/// The custom playlist's name and owner, for the notifications.
+async fn named(id: i64) -> laravel::Result<Option<(String, Option<i64>)>> {
+    db::table("custom_playlists")
+        .select(["name", "user_id"])
+        .filter(col("id").eq(id))
+        .first::<(String, Option<i64>)>()
+        .await
+}
+
+/// `DuplicateCustomPlaylist::notifyDuplicated()`: the toast and the bell differ.
+pub async fn notify_duplicated(source_id: i64, copy_name: &str) -> laravel::Result<()> {
+    let Some((name, Some(user_id))) = named(source_id).await? else {
+        return Ok(());
+    };
+    Notification::success()
+        .title("Custom Playlist Duplicated")
+        .body(format!("\"{name}\" has been duplicated successfully."))
+        .broadcast(user_id)
+        .await;
+    Notification::success()
+        .title("Custom Playlist Duplicated")
+        .body(format!(
+            "\"{name}\" has been duplicated successfully, new playlist: \"{copy_name}\""
+        ))
+        .send_to_database(user_id)
+        .await?;
+    Ok(())
+}
+
+/// `CustomPlaylistDuplicated::failed()`: the copy removed with its tags, bouquets and links
+/// (quietly, so no model events), then `notifyFailed()`.
+pub async fn fail(source_id: i64, copy_id: i64, message: &str) -> laravel::Result<()> {
+    let copy: Option<String> = db::table("custom_playlists")
+        .filter(col("id").eq(copy_id))
+        .value("uuid")
+        .await?;
+    if let Some(uuid) = copy {
+        db::transaction(async |_| {
+            let tag_ids: Vec<i64> = db::table("tags")
+                .filter(col("type").is_in([uuid.clone(), format!("{uuid}-category")]))
+                .pluck("id")
+                .await?;
+            db::table("taggables")
+                .filter(col("tag_id").is_in(tag_ids.iter().copied()))
+                .delete()
+                .await?;
+            db::table("tags")
+                .filter(col("id").is_in(tag_ids.iter().copied()))
+                .delete()
+                .await?;
+            for table in ["bouquets", "channel_custom_playlist", "series_custom_playlist"] {
+                db::table(table)
+                    .filter(col("custom_playlist_id").eq(copy_id))
+                    .delete()
+                    .await?;
+            }
+            db::table("custom_playlists")
+                .filter(col("id").eq(copy_id))
+                .delete()
+                .await?;
+            laravel::Result::Ok(())
+        })
+        .await?;
+    }
+
+    let Some((name, user_id)) = named(source_id).await? else {
+        return Ok(());
+    };
+    tracing::error!("Error duplicating \"{name}\": {message}");
+    let Some(user_id) = user_id else {
+        return Ok(());
+    };
+    Notification::danger()
+        .title(format!("Error duplicating \"{name}\""))
+        .body("Please view your notifications for details.")
+        .broadcast(user_id)
+        .await;
+    Notification::danger()
+        .title(format!("Error duplicating \"{name}\""))
+        .body(message)
+        .send_to_database(user_id)
+        .await?;
+    Ok(())
 }

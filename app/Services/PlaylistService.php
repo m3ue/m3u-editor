@@ -1260,9 +1260,8 @@ class PlaylistService
     }
 
     /**
-     * Hand a custom playlist job's chunks to the Rust worker, which runs them in parallel;
-     * App\Jobs\RustWorker\CustomPlaylistItemsProcessed sends the notification once every
-     * chunk ran.
+     * Hand a custom playlist job's chunks to the Rust worker, which runs them in parallel and
+     * sends the notification once every chunk ran.
      *
      * @param  list<array{kind: string, custom_playlist_id: int, item_ids: list<int>, tag_id: ?int, type: string}>  $chunks
      */
@@ -1289,30 +1288,6 @@ class PlaylistService
             ],
             'context' => compact('userId', 'completedTitle', 'completedBody', 'failedTitle'),
         ]);
-    }
-
-    /**
-     * The custom playlist batch's notification once every chunk ran (sent by
-     * App\Jobs\RustWorker\CustomPlaylistItemsProcessed).
-     */
-    public static function finishCustomPlaylistBatch(int $userId, int $failed, int $total, string $completedTitle, string $completedBody, string $failedTitle): void
-    {
-        if ($failed > 0) {
-            self::notifyCustomPlaylistOperation(
-                userId: $userId,
-                success: false,
-                title: $failedTitle,
-                body: __('Please view your notifications for details.'),
-                databaseBody: __(':failed of :total chunks failed to process. Check the logs for details.', [
-                    'failed' => $failed,
-                    'total' => $total,
-                ]),
-            );
-
-            return;
-        }
-
-        self::notifyCustomPlaylistOperation($userId, true, $completedTitle, $completedBody);
     }
 
     /**

@@ -1,11 +1,10 @@
 use laravel::queue::{Queueable, job};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::playlist::duplicate::{self, Options};
-use crate::support::{app_time, callbacks};
+use crate::support::app_time;
 
-/// Queued by the editor's `DuplicatePlaylist` in place of its copy. The editor's
-/// `PlaylistDuplicated` sends the job's notifications.
+/// Queued by the editor's `DuplicatePlaylist` in place of its copy, and its notifications.
 #[derive(Queueable)]
 pub struct DuplicatePlaylist {
     pub options: Options,
@@ -19,15 +18,7 @@ pub struct DuplicatePlaylist {
 impl DuplicatePlaylist {
     async fn handle(self) -> laravel::Result<()> {
         let timezone = app_time::timezone(self.timezone.as_deref());
-        let (method, result) = match duplicate::duplicate(&self.options, &timezone).await {
-            Ok(copied) => ("handle", json!(copied)),
-            Err(message) => ("failed", json!({"message": message})),
-        };
-        callbacks::push(
-            "default",
-            &format!("App\\Jobs\\RustWorker\\PlaylistDuplicated@{method}"),
-            json!({"result": result, "context": self.context}),
-        )
-        .await
+        let outcome = duplicate::duplicate(&self.options, &timezone).await;
+        duplicate::notify(&self.options, &outcome).await
     }
 }

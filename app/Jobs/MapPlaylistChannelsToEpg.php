@@ -223,8 +223,7 @@ class MapPlaylistChannelsToEpg implements ShouldQueue
                 'progress' => $progress += 3, // start at 3%
             ]);
 
-            // The Rust worker maps the channels; App\Jobs\RustWorker\EpgChannelsMapped queues the
-            // completion
+            // The Rust worker maps the channels, then completes (or fails) the map
             $channelIds = $channels->pluck('id')->toArray();
             app(RustWorker::class)->mapEpgChannels($epg, $map, $channelIds, $settings, $batchNo, count($channelIds), $start, $this->queuedAt ?? microtime(true));
         } catch (Exception $e) {
@@ -251,31 +250,6 @@ class MapPlaylistChannelsToEpg implements ShouldQueue
                 'processing' => false,
             ]);
         }
-    }
-
-    /**
-     * Fail the map when the Rust worker's run failed.
-     */
-    public static function mappingFailed(Epg $epg, EpgMap $map, Throwable $e): void
-    {
-        $error = "Error processing \"{$map->name}\": {$e->getMessage()}";
-        Notification::make()
-            ->danger()
-            ->title("Error processing \"{$map->name}\"")
-            ->body('Please view your notifications for details.')
-            ->broadcast($epg->user);
-        Notification::make()
-            ->danger()
-            ->title("Error processing \"{$map->name}\"")
-            ->body($error)
-            ->sendToDatabase($epg->user);
-        $map->update([
-            'status' => Status::Failed,
-            'channels' => 0, // not using...
-            'errors' => $error,
-            'progress' => 100,
-            'processing' => false,
-        ]);
     }
 
     /**

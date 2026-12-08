@@ -9,8 +9,9 @@ use laravel::db::{self, col};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::notifications::Notification;
 use crate::playlist::import::sql;
-use crate::support::{json, numbers};
+use crate::support::{json, lang, numbers};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Options {
@@ -163,4 +164,64 @@ pub(crate) async fn recount(playlist_id: i64, ids: &[i64], start: i64) -> larave
     .update()
     .await?;
     Ok(())
+}
+
+/// `CustomPlaylistProcessed`: after rules ran, the playlist's cached EPG files are cleared and
+/// `notifyCompleted()` sent; a failure logs and sends `notifyFailure()`.
+pub async fn finish(options: &Options, outcome: &Result<Counts, String>) -> laravel::Result<()> {
+    let id = options.custom_playlist_id;
+    let playlist: Option<(String, Option<i64>)> = db::table("custom_playlists")
+        .select(["name", "user_id"])
+        .filter(col("id").eq(id))
+        .first()
+        .await?;
+    match outcome {
+        Ok(counts) => {
+            let Some((name, user_id)) = playlist else {
+                return Ok(());
+            };
+            if counts.sort_rules + counts.renumber_rules == 0 {
+                return Ok(());
+            }
+            crate::playlist::output::epg::clear_cache_for_custom_playlist_id(id).await?;
+            let Some(user_id) = crate::notifications::existing_user(user_id).await? else {
+                return Ok(());
+            };
+            let mut parts = Vec::new();
+            if counts.sort_rules > 0 {
+                let noun = if counts.sort_rules == 1 { "rule" } else { "rules" };
+                parts.push(format!("{} sort {noun}", counts.sort_rules));
+            }
+            if counts.renumber_rules > 0 {
+                let noun = if counts.renumber_rules == 1 { "rule" } else { "rules" };
+                parts.push(format!("{} renumber {noun}", counts.renumber_rules));
+            }
+            Notification::success()
+                .title(lang::get("Processing completed"))
+                .body(format!(
+                    "Ran {} for \"{name}\" in {}s.",
+                    parts.join(" and "),
+                    numbers::float_to_string(counts.completed_in)
+                ))
+                .send_to(user_id)
+                .await
+        }
+        Err(message) => {
+            tracing::error!("RunCustomPlaylistProcessing failed for custom playlist {id}: {message}");
+            let Some((name, user_id)) = playlist else {
+                return Ok(());
+            };
+            let Some(user_id) = crate::notifications::existing_user(user_id).await? else {
+                return Ok(());
+            };
+            Notification::danger()
+                .title(lang::get("Processing failed"))
+                .body(lang::trans(
+                    "An error occurred while processing \":playlist\". Please check the logs for details.",
+                    &[("playlist", &name)],
+                ))
+                .send_to(user_id)
+                .await
+        }
+    }
 }

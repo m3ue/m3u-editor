@@ -6553,12 +6553,6 @@ parameters:
 			path: app/Jobs/GenerateDvrNfo.php
 
 		-
-			message: '#^Using nullsafe property access "\?\-\>name" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
-			identifier: nullsafe.neverNull
-			count: 1
-			path: app/Jobs/MapEpgToChannelsComplete.php
-
-		-
 			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Relations\\HasMany\:\:eligibleForEpgMapping\(\)\.$#'
 			identifier: method.notFound
 			count: 6

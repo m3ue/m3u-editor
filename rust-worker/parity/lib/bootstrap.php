@@ -1,5 +1,7 @@
 <?php
 
+use App\Services\RustWorker;
+use Filament\Notifications\DatabaseNotification;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
@@ -29,8 +31,28 @@ Notification::fake();
 
 // The PHP side runs the PHP jobs (the app hands them to the Rust worker on PostgreSQL); the
 // options modes bind their own worker
-if (method_exists(App\Services\RustWorker::class, 'isEnabled')) {
-    $phpOnly = Mockery::mock(App\Services\RustWorker::class)->makePartial();
+if (method_exists(RustWorker::class, 'isEnabled')) {
+    $phpOnly = Mockery::mock(RustWorker::class)->makePartial();
     $phpOnly->shouldReceive('isEnabled')->andReturnFalse();
-    app()->instance(App\Services\RustWorker::class, $phpOnly);
+    app()->instance(RustWorker::class, $phpOnly);
 }
+
+// The faked database notifications land in the copy's `notifications` table, as the Rust
+// worker writes them, so the `notifications` snapshot can compare the two
+register_shutdown_function(function (): void {
+    foreach (Notification::sentNotifications() as $notifiableType => $notifiables) {
+        foreach ($notifiables as $notifiableId => $byClass) {
+            foreach ($byClass[DatabaseNotification::class] ?? [] as $sent) {
+                DB::table('notifications')->insert([
+                    'id' => $sent['notification']->id,
+                    'type' => DatabaseNotification::class,
+                    'notifiable_type' => $notifiableType,
+                    'notifiable_id' => $notifiableId,
+                    'data' => json_encode($sent['notification']->data),
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+            }
+        }
+    }
+});

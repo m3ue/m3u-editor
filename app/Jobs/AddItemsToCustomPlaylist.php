@@ -5,13 +5,12 @@ namespace App\Jobs;
 use App\Models\CustomPlaylist;
 use App\Models\User;
 use App\Services\PlaylistService;
-use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\DB;
 use Spatie\Tags\Tag;
 use Throwable;
 
-class AddItemsToCustomPlaylist implements ShouldQueue
+class AddItemsToCustomPlaylist
 {
     use Queueable;
 

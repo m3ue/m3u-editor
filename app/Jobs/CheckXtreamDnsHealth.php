@@ -6,12 +6,10 @@ use App\Models\Playlist;
 use App\Services\RustWorker;
 use App\Services\XtreamHealthService;
 use App\Services\XtreamService;
-use Illuminate\Contracts\Queue\ShouldBeUnique;
-use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Cache;
 
-class CheckXtreamDnsHealth implements ShouldBeUnique, ShouldQueue
+class CheckXtreamDnsHealth
 {
     use Queueable;
 
@@ -36,7 +34,7 @@ class CheckXtreamDnsHealth implements ShouldBeUnique, ShouldQueue
             return;
         }
 
-        // The Rust worker checks the URLs; App\Jobs\RustWorker\XtreamDnsHealthChecked caches them
+        // The Rust worker checks the URLs and caches them
         $rustWorker = app(RustWorker::class);
         $options = self::rustOptions($playlist);
         if ($options !== null) {
@@ -47,8 +45,8 @@ class CheckXtreamDnsHealth implements ShouldBeUnique, ShouldQueue
     }
 
     /**
-     * Cache the URL checks for the status panel (also run by
-     * App\Jobs\RustWorker\XtreamDnsHealthChecked).
+     * Cache the URL checks for the status panel (the Rust worker caches its own checks
+     * under the same key).
      *
      * @param  array<int, array<string, mixed>>  $results
      */

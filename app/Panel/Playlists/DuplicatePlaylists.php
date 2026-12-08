@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\Validator;
 
 /**
  * Copy a playlist under a new name, in the background (the Rust worker makes the copy and
- * App\Jobs\RustWorker\PlaylistDuplicated notifies).
+ * notifies).
  */
 class DuplicatePlaylists extends PanelAction
 {
