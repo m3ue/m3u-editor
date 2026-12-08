@@ -9,7 +9,8 @@
  * worker's `sync:dispatch-phase`. Each side prints one JSON line per job it would queue. The
  * `*-finish-*` runs instead feed a fetch's outcome to the phase's finish (VodMetadataFetched and
  * ProcessVodChannelsComplete, SeriesMetadataFetched and CheckSeriesImportProgress or the batch's
- * failed()). The suite then compares the playlists' and runs' status and the notifications. The
+ * failed()), and the `custom-done-*` runs feed a finished Custom Playlist Sync rule to its finish
+ * (PlaylistRulesRun). The suite then compares the playlists' and runs' status and the notifications. The
  * clock is pinned (PARITY_NOW).
  *
  * Usage: DB_DATABASE=<copy> php phase_dispatch.php setup <playlist_id>
@@ -27,10 +28,14 @@ use App\Jobs\ProcessM3uImportSeries;
 use App\Jobs\ProcessM3uImportSeriesEpisodes;
 use App\Jobs\ProcessVodChannels;
 use App\Jobs\ProcessVodChannelsComplete;
+use App\Jobs\RunCustomPlaylistProcessing;
+use App\Jobs\RustWorker\PlaylistRulesRun;
 use App\Jobs\RustWorker\SeriesMetadataFetched;
 use App\Jobs\RustWorker\VodMetadataFetched;
 use App\Models\Channel;
 use App\Models\ChannelScrubber;
+use App\Models\CustomPlaylist;
+use App\Models\Group;
 use App\Models\Playlist;
 use App\Models\Series;
 use App\Models\StreamFileSetting;
@@ -40,6 +45,7 @@ use App\Services\SyncPipelineService;
 use Illuminate\Contracts\Queue\Job;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
+use Spatie\Tags\Tag;
 
 require __DIR__.'/bootstrap.php';
 
@@ -87,6 +93,12 @@ $cases = [
     'series-tmdb-none' => ['series_tmdb', 'merge'],
     'live-probe' => ['live_probe', false],
     'live-probe-off' => ['live_probe', true],
+    'custom-sync' => ['custom_playlist_sync', false],
+    'custom-sync-none' => ['custom_playlist_sync', true],
+    'custom-sync-missing' => ['custom_playlist_sync', 'merge'],
+    'custom-done-next' => ['custom_playlist_sync', false],
+    'custom-done-series' => ['custom_playlist_sync', false],
+    'custom-done-last' => ['custom_playlist_sync', false],
 ];
 
 /**
@@ -110,6 +122,40 @@ $fetched = function (string $case) use ($playlist, $seriesContext): ?array {
         'series-finish-failed-series' => ['stage' => 'completed', 'result' => ['processed' => 7, 'failed_series' => ['id' => 42, 'name' => 'Broken Show'], 'rate_limited' => false, 'cooldown_started' => false, 'promoted_url' => null], 'context' => $seriesContext(20, true)],
         'series-finish-rate-limited' => ['stage' => 'completed', 'result' => ['processed' => 2, 'failed_series' => null, 'rate_limited' => true, 'cooldown_started' => false, 'promoted_url' => null], 'context' => $seriesContext(20, true)],
         'series-finish-run-failed' => ['stage' => 'failed', 'result' => ['message' => str_repeat('The provider closed the connection. ', 9)], 'context' => $seriesContext(20, true)],
+        default => null,
+    };
+};
+
+/**
+ * A Custom Playlist Sync rule's arguments (AutoSyncGroupsToCustomPlaylist::arguments()), from
+ * the configured playlist's rule at the index as the dispatcher builds it.
+ */
+$ruleArguments = function (int $index) use ($playlist): array {
+    $rule = Playlist::findOrFail($playlist->id)->auto_sync_to_custom_config[$index];
+    $isSeries = $rule['type'] === 'series_categories';
+
+    return [
+        'userId' => $playlist->user_id,
+        'playlistId' => $playlist->id,
+        'groupIds' => array_map('intval', $rule['groups']),
+        'customPlaylistId' => (int) $rule['custom_playlist_id'],
+        'data' => ['mode' => $rule['mode'] ?? 'original', 'category' => $rule['category'] ?? null, 'new_category' => $rule['new_category'] ?? null],
+        'type' => $isSeries ? 'series' : 'channel',
+        'syncMode' => $rule['sync_mode'] ?? 'full_sync',
+        'channelIds' => $isSeries ? [] : array_map('intval', $rule['channels'] ?? []),
+        'channelNamePatterns' => $isSeries ? [] : array_values(array_filter($rule['channel_name_patterns'] ?? [], 'is_string')),
+    ];
+};
+/** A rule-done case's finished rule, the rules after it and its active groups, or null. */
+$ruleDone = function (string $case) use ($ruleArguments): ?array {
+    return match ($case) {
+        'custom-done-next' => (function () use ($ruleArguments): array {
+            $rule = $ruleArguments(0);
+
+            return ['rule' => $rule, 'pending' => [$ruleArguments(1), $ruleArguments(2)], 'active_group_ids' => Group::query()->whereIn('id', $rule['groupIds'])->orderBy('id')->pluck('id')->all()];
+        })(),
+        'custom-done-series' => ['rule' => $ruleArguments(1), 'pending' => [$ruleArguments(2)], 'active_group_ids' => []],
+        'custom-done-last' => ['rule' => $ruleArguments(2), 'pending' => [], 'active_group_ids' => $ruleArguments(2)['groupIds']],
         default => null,
     };
 };
@@ -240,6 +286,36 @@ if ($mode === 'setup') {
         DB::table('settings')->updateOrInsert(['group' => 'general', 'name' => $name], ['payload' => $payload, 'locked' => false]);
     }
 
+    // Custom Playlist Sync: two targets (the live one with a processing rule), a tag the "select"
+    // rule finds by its slug, a soft-deleted and a blank-named group, and two live groups created
+    // this run for the "new only" rule
+    $liveTarget = CustomPlaylist::factory()->for($playlist->user)->createQuietly([
+        'name' => 'Auto Live',
+        'uuid' => 'parity-auto-live',
+        'processing_config' => [['enabled' => true, 'type' => 'sort', 'target' => 'groups'], ['enabled' => false, 'type' => 'renumber']],
+    ]);
+    $seriesTarget = CustomPlaylist::factory()->for($playlist->user)->createQuietly(['name' => 'Auto Series', 'uuid' => 'parity-auto-series']);
+    Tag::findOrCreate('Movies Picks', 'parity-auto-live');
+    $live = Group::query()->where('playlist_id', $playlist->id)->where('type', 'live')->orderBy('id')->limit(6)->pluck('id')->all();
+    $vod = Group::query()->where('playlist_id', $playlist->id)->where('type', 'vod')->orderBy('id')->limit(2)->pluck('id')->all();
+    $categories = DB::table('categories')->where('playlist_id', $playlist->id)->orderBy('id')->limit(2)->pluck('id')->all();
+    DB::table('groups')->where('playlist_id', $playlist->id)->update(['new' => false]);
+    DB::table('groups')->where('id', $live[2])->update(['deleted_at' => now()]);
+    DB::table('groups')->where('id', $live[3])->update(['name' => '  ']);
+    DB::table('groups')->whereIn('id', [$live[4], $live[5]])->update(['new' => true, 'created_at' => now()]);
+    DB::table('groups')->where('id', $live[1])->update(['new' => true]);
+    $playlist->forceFill(['auto_sync_to_custom_config' => [
+        ['enabled' => true, 'custom_playlist_id' => $liveTarget->id, 'type' => 'live_groups', 'group_filter' => 'selected', 'groups' => [$live[0], (string) $live[1], $live[2], $live[3], 999999], 'mode' => 'original', 'sync_mode' => 'full_sync', 'channels' => ['12', 7], 'channel_name_patterns' => ['^US: (News|Sports)', 'a/b', '', 5]],
+        ['enabled' => '1', 'custom_playlist_id' => (string) $liveTarget->id, 'type' => 'vod_groups', 'groups' => $vod, 'mode' => 'select', 'category' => 'movies-picks', 'sync_mode' => 'add_only'],
+        ['enabled' => true, 'custom_playlist_id' => $seriesTarget->id, 'type' => 'series_categories', 'groups' => $categories, 'mode' => 'create', 'new_category' => 'Binge Ready', 'sync_mode' => 'full_sync', 'channels' => [1]],
+        ['enabled' => true, 'custom_playlist_id' => $liveTarget->id, 'type' => 'live_groups', 'group_filter' => 'new_only', 'mode' => 'original', 'sync_mode' => 'full_sync', 'channels' => [3]],
+        ['enabled' => false, 'custom_playlist_id' => $liveTarget->id, 'type' => 'live_groups', 'groups' => [$live[0], $live[2]]],
+        ['enabled' => true, 'custom_playlist_id' => 0, 'type' => 'live_groups', 'groups' => [$live[0]]],
+        ['enabled' => true, 'custom_playlist_id' => $liveTarget->id, 'type' => 'live_groups', 'groups' => []],
+        ['enabled' => true, 'custom_playlist_id' => $liveTarget->id, 'type' => 'vod_groups', 'group_filter' => 'new_only'],
+    ]])->saveQuietly();
+    $merge->forceFill(['auto_sync_to_custom_config' => [['enabled' => true, 'custom_playlist_id' => 987654, 'type' => 'live_groups', 'groups' => [$live[0]]]]])->saveQuietly();
+
     foreach ($cases as $name => [$phase, $onPlain]) {
         $target = match ($onPlain) {
             'merge' => $merge,
@@ -285,6 +361,8 @@ $summary = fn (string $job, array $data): array => match ($job) {
     'playlist.fetch-vod-metadata' => ['job' => $job, 'playlist_id' => $data['options']['playlist_id'], 'chunks' => array_map('count', $data['options']['chunks']), 'first' => $data['options']['chunks'][0][0] ?? null, 'last' => last(last($data['options']['chunks']) ?: [null]), 'account' => $data['options']['xtream'] === null ? null : hash('sha256', $data['options']['xtream']['server'].'|'.$data['options']['xtream']['username'].'|'.$data['options']['xtream']['password']), 'fallback_urls' => count($data['options']['xtream']['fallback_urls'] ?? []), 'user_agent' => $data['options']['xtream']['user_agent'] ?? null, 'verify_tls' => $data['options']['xtream']['verify_tls'] ?? null, 'retry_limit' => $data['options']['xtream']['retry_limit'] ?? null, 'rate_limited' => $data['options']['rate_limited'], 'throttle' => $data['options']['throttle'], 'batch_concurrency' => $data['options']['batch_concurrency'], 'items' => $data['options']['items'], 'refresh' => $data['options']['refresh'], 'timezone' => $data['timezone'], 'context' => $data['context']],
     // The TMDB key is hashed
     'playlist.fetch-tmdb-ids' => ['job' => $job, 'options' => [...$data['options'], 'tmdb' => ['key' => hash('sha256', $data['options']['tmdb']['api_key']), 'language' => $data['options']['tmdb']['language'], 'rate_limit' => $data['options']['tmdb']['rate_limit']]], 'timezone' => $data['timezone'], 'context' => $data['context']],
+    'playlist.custom-playlist-sync' => ['job' => $job, 'playlist_id' => $data['playlist_id'], 'options' => $data['options'] + ['active_group_ids' => [], 'owns_all_tracked_rows' => false, 'sibling_group_ids' => []], 'context' => $data['context']],
+    'custom-playlist.processing' => ['job' => $job, 'options' => $data['options'], 'context' => $data['context']],
     default => ['job' => $job],
 };
 
@@ -319,7 +397,7 @@ if ($mode === 'php') {
     $handled = [];
     // The jobs the phase queued that the worker now runs itself, run here as their queue would
     $runQueued = function () use (&$handled): void {
-        foreach ([ProcessVodChannels::class, ProcessVodChannelsComplete::class, ProcessM3uImportSeries::class, ProcessM3uImportSeriesEpisodes::class, FetchTmdbIds::class] as $class) {
+        foreach ([ProcessVodChannels::class, ProcessVodChannelsComplete::class, ProcessM3uImportSeries::class, ProcessM3uImportSeriesEpisodes::class, FetchTmdbIds::class, RunCustomPlaylistProcessing::class] as $class) {
             foreach (Bus::dispatched($class) as $job) {
                 if (isset($handled[spl_object_id($job)])) {
                     continue;
@@ -331,7 +409,11 @@ if ($mode === 'php') {
     };
     foreach ($runs as $run) {
         $pushed = [];
-        if (($outcome = $fetched($run->trigger)) !== null) {
+        if (($done = $ruleDone($run->trigger)) !== null) {
+            $job = Mockery::mock(Job::class);
+            $job->shouldReceive('delete');
+            (new PlaylistRulesRun)->handle($job, ['playlist_id' => $run->playlist_id, 'kind' => 'custom_playlist_sync', 'result' => ['active_group_ids' => $done['active_group_ids']], 'context' => ['sync_run_id' => $run->id, 'rule' => $done['rule'], 'pending' => $done['pending']]]);
+        } elseif (($outcome = $fetched($run->trigger)) !== null) {
             $job = Mockery::mock(Job::class);
             $job->shouldReceive('delete');
             $callback = str_starts_with($run->trigger, 'series-') ? new SeriesMetadataFetched : new VodMetadataFetched;
@@ -386,6 +468,7 @@ if ($mode === 'options') {
     file_put_contents($argv[3], json_encode($runs->map(fn (SyncRun $run): array => [
         'sync_run_id' => $run->id,
         'phase' => $cases[$run->trigger][0],
+        'rule_done' => $ruleDone($run->trigger),
         'fetched' => $fetched($run->trigger) === null ? null : ['kind' => str_starts_with($run->trigger, 'series-') ? 'series' : 'vod', ...$fetched($run->trigger)],
     ])->all(), JSON_PRETTY_PRINT));
 }
@@ -403,7 +486,21 @@ if ($mode === 'status') {
             'vod_progress' => (float) $each->vod_progress,
             'series_progress' => (float) $each->series_progress,
             'processing' => $processing,
+            'auto_sync' => $each->auto_sync_to_custom_config,
             'years' => md5(Channel::query()->where('playlist_id', $each->id)->where('is_vod', true)->orderBy('id')->pluck('year')->implode(',')),
+        ]), "\n";
+    }
+    // The Custom Playlist Sync rules' tags (their stored JSON text) and what they're attached to
+    foreach (DB::table('tags')->where('type', 'like', 'parity-auto-%')->orderBy('id')->get() as $tag) {
+        echo json_encode([
+            'tag' => $tag->id,
+            'name' => $tag->name,
+            'slug' => $tag->slug,
+            'type' => $tag->type,
+            'order_column' => $tag->order_column,
+            'created_at' => $tag->created_at,
+            'updated_at' => $tag->updated_at,
+            'custom_playlists' => DB::table('taggables')->where('tag_id', $tag->id)->where('taggable_type', 'custom_playlist')->orderBy('taggable_id')->pluck('taggable_id')->all(),
         ]), "\n";
     }
     foreach (SyncRun::query()->orderBy('id')->get() as $each) {

@@ -16,6 +16,7 @@ pub struct Playlist {
     pub synced: Option<Timestamp>,
     pub errors: Option<String>,
     pub auto_merge_config: Option<Value>,
+    pub auto_sync_to_custom_config: Option<Value>,
     pub progress: f64,
     pub vod_progress: f64,
     pub series_progress: f64,

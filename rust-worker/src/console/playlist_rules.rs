@@ -494,6 +494,10 @@ pub async fn dispatch_sync_phases(phases: PathBuf, console: &mut Console) -> lar
         /// A VOD Metadata fetch's outcome (`{stage, result}`): the phase's finish runs instead
         #[serde(default)]
         fetched: Option<Value>,
+        /// A Custom Playlist Sync rule's group sync finished (`{rule, pending,
+        /// active_group_ids}`): the rule's finish and the next rule run instead
+        #[serde(default)]
+        rule_done: Option<Value>,
     }
 
     let dispatches: Vec<Dispatch> = serde_json::from_slice(&std::fs::read(phases)?)?;
@@ -507,29 +511,37 @@ pub async fn dispatch_sync_phases(phases: PathBuf, console: &mut Console) -> lar
             continue;
         };
         let queue = laravel::queue::fake();
-        match &dispatch.fetched {
-            Some(fetched) if fetched["kind"] == "series" => {
-                let mut context = fetched["context"].clone();
-                context["sync_run_id"] = json!(run.id);
-                let message = fetched["result"]["message"].as_str().unwrap_or_default();
-                let outcome: crate::media::series_metadata::Outcome =
-                    serde_json::from_value(fetched["result"].clone())?;
-                let outcome = if fetched["stage"] == "failed" {
-                    Err(message)
-                } else {
-                    Ok(&outcome)
-                };
-                crate::media::series_sync::fetched(run.playlist_id, run.id, &context, outcome).await?;
+        if let Some(done) = &dispatch.rule_done {
+            let rule = serde_json::from_value(done["rule"].clone())?;
+            let pending = serde_json::from_value(done["pending"].clone())?;
+            let active: Vec<i64> = serde_json::from_value(done["active_group_ids"].clone())?;
+            crate::custom_playlist::auto_sync::completed(&rule, &active, run.id, pending).await?;
+        } else {
+            match &dispatch.fetched {
+                Some(fetched) if fetched["kind"] == "series" => {
+                    let mut context = fetched["context"].clone();
+                    context["sync_run_id"] = json!(run.id);
+                    let message = fetched["result"]["message"].as_str().unwrap_or_default();
+                    let outcome: crate::media::series_metadata::Outcome =
+                        serde_json::from_value(fetched["result"].clone())?;
+                    let outcome = if fetched["stage"] == "failed" {
+                        Err(message)
+                    } else {
+                        Ok(&outcome)
+                    };
+                    crate::media::series_sync::fetched(run.playlist_id, run.id, &context, outcome).await?;
+                }
+                Some(fetched) if fetched["stage"] == "failed" => {
+                    let message = fetched["result"]["message"].as_str().unwrap_or_default();
+                    crate::media::vod_sync::fetched(run.playlist_id, run.id, Err(message)).await?;
+                }
+                Some(fetched) => {
+                    let outcome: crate::media::vod_metadata::Outcome =
+                        serde_json::from_value(fetched["result"].clone())?;
+                    crate::media::vod_sync::fetched(run.playlist_id, run.id, Ok(&outcome)).await?;
+                }
+                None => crate::playlist::sync_pipeline::dispatch_phase(&run, dispatch.phase).await?,
             }
-            Some(fetched) if fetched["stage"] == "failed" => {
-                let message = fetched["result"]["message"].as_str().unwrap_or_default();
-                crate::media::vod_sync::fetched(run.playlist_id, run.id, Err(message)).await?;
-            }
-            Some(fetched) => {
-                let outcome: crate::media::vod_metadata::Outcome = serde_json::from_value(fetched["result"].clone())?;
-                crate::media::vod_sync::fetched(run.playlist_id, run.id, Ok(&outcome)).await?;
-            }
-            None => crate::playlist::sync_pipeline::dispatch_phase(&run, dispatch.phase).await?,
         }
         // The summary the parity runner prints for the editor's pushes
         let mut lines = Vec::new();
@@ -568,6 +580,14 @@ pub async fn dispatch_sync_phases(phases: PathBuf, console: &mut Console) -> lar
         for pushed in queue.pushed::<MergePlaylistSeries>() {
             let job = pushed.job();
             lines.push(json!({"job": "playlist.series-merge", "playlist_id": job.playlist_id, "merge": job.merge, "timezone": job.timezone, "context": job.context}));
+        }
+        for pushed in queue.pushed::<crate::jobs::SyncCustomPlaylist>() {
+            let job = pushed.job();
+            lines.push(json!({"job": "playlist.custom-playlist-sync", "playlist_id": job.playlist_id, "options": job.options, "context": job.context}));
+        }
+        for pushed in queue.pushed::<crate::jobs::RunCustomPlaylistProcessing>() {
+            let job = pushed.job();
+            lines.push(json!({"job": "custom-playlist.processing", "options": job.options, "context": job.context}));
         }
         for pushed in queue.pushed::<crate::jobs::fetch_tmdb_ids::FetchTmdbIds>() {
             use sha2::{Digest, Sha256};

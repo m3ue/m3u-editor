@@ -176,9 +176,10 @@ impl MergePlaylistChannels {
     }
 }
 
-/// Queued by the editor's sync pipeline for each of its Custom Playlist Sync rules in turn,
-/// in place of `AutoSyncGroupsToCustomPlaylist`. The editor resolves the rule's tags first,
-/// then (`PlaylistRulesRun`) sends its notification and queues the next rule.
+/// Queued for each Custom Playlist Sync rule in turn, in place of
+/// `AutoSyncGroupsToCustomPlaylist`, with the rule's tags already resolved: by the sync
+/// pipeline (`custom_playlist::auto_sync`), which then finishes the rule and queues the next,
+/// or by the editor for a rule run on its own (its `PlaylistRulesRun` finishes it).
 #[derive(Queueable)]
 pub struct SyncCustomPlaylist {
     pub playlist_id: i64,
@@ -199,6 +200,17 @@ impl SyncCustomPlaylist {
                     removed = counts.removed,
                     "synced groups to custom playlist"
                 );
+                if let Some(run_id) = sync_run_id(&self.context) {
+                    let rule = serde_json::from_value(self.context["rule"].clone())?;
+                    let pending = serde_json::from_value(self.context["pending"].clone())?;
+                    return crate::custom_playlist::auto_sync::completed(
+                        &rule,
+                        &self.options.active_group_ids,
+                        run_id,
+                        pending,
+                    )
+                    .await;
+                }
                 report(
                     self.playlist_id,
                     "custom_playlist_sync",

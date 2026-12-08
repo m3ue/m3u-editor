@@ -354,6 +354,7 @@ pub async fn dispatch_phase(run: &SyncRun, phase: Phase) -> laravel::Result<()> 
                 }
             }
         }
+        Phase::CustomPlaylistSync => crate::custom_playlist::auto_sync::start(&playlist, run).await?,
         Phase::MediaSourceMatch => {
             MatchPlaylistMediaSources {
                 playlist_id: playlist.id,

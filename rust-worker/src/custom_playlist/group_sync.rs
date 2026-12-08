@@ -2,10 +2,11 @@
 //! playlist's selected groups to a custom playlist, tag them with their group, and on a full
 //! sync remove what the rule added that is no longer in an active source group.
 //!
-//! The editor resolves the custom playlist's tags first (`AutoSyncGroupsToCustomPlaylist::
-//! rustOptions()`), since Spatie's tags carry translated names, slugs and their own sort
-//! order, then sends each group with the tag its items get. This runs the rest of `handle()`
-//! up to the notification, which the editor sends with the source playlist's config prune.
+//! The custom playlist's tags are resolved first (`AutoSyncGroupsToCustomPlaylist::
+//! rustOptions()`, or `auto_sync::options()` for the sync pipeline), and each group sent with
+//! the tag its items get. This runs the rest of `handle()` up to the notification, which goes
+//! out with the source playlist's config prune (the editor's `PlaylistRulesRun`, or
+//! `auto_sync::completed()`).
 
 use std::collections::{HashMap, HashSet};
 
@@ -17,7 +18,7 @@ use crate::models::{Channel, Series};
 use crate::support::pcre::Pattern;
 
 /// The custom playlist's morph alias (`Relation::morphMap()`).
-const CUSTOM_PLAYLIST_MORPH: &str = "custom_playlist";
+pub(crate) const CUSTOM_PLAYLIST_MORPH: &str = "custom_playlist";
 
 /// `PlaylistService::resolveCustomPlaylistRelationMeta()`'s tables for the item type.
 struct Meta {

@@ -49,6 +49,7 @@ pub use post_process::RunPostProcess;
 pub use probe_streams::{ProbeLiveStreams, ProbeVodStreams};
 pub use run_playlist_rules::{
     MatchPlaylistMediaSources, MergePlaylistChannels, MergePlaylistSeries, RunChannelEnableRules, RunFindReplaceRules,
+    SyncCustomPlaylist,
 };
 pub use series_metadata::FetchSeriesMetadata;
 pub use sync_pipeline::CompleteSyncPhase;
