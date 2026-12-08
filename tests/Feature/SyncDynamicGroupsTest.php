@@ -4,6 +4,7 @@ use App\Enums\Status;
 use App\Enums\SyncRunPhase;
 use App\Enums\SyncRunStatus;
 use App\Jobs\QueueDynamicGroupCacheDownloads;
+use App\Jobs\RustWorker\PanelJobRequested;
 use App\Jobs\SyncDynamicGroups;
 use App\Models\Channel;
 use App\Models\DynamicGroup;
@@ -14,6 +15,7 @@ use App\Models\User;
 use App\Services\SyncPipelineService;
 use App\Services\TmdbService;
 use App\Settings\GeneralSettings;
+use Illuminate\Contracts\Queue\Job;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Cache;
@@ -567,4 +569,20 @@ it('does not dispatch QueueDynamicGroupCacheDownloads when the rule has caching 
 
     expect(DynamicGroup::where('playlist_id', $this->playlist->id)->count())->toBe(1);
     Bus::assertNotDispatched(QueueDynamicGroupCacheDownloads::class);
+});
+
+it('queues a group\'s cache downloads when the Rust worker asks for them', function () {
+    $group = DynamicGroup::create([
+        'playlist_id' => $this->playlist->id,
+        'user_id' => $this->user->id,
+        'type' => 'vod',
+        'source' => 'trending',
+        'name' => 'Trending',
+    ]);
+    $job = Mockery::mock(Job::class);
+    $job->shouldReceive('delete')->once();
+
+    (new PanelJobRequested)->handle($job, ['job' => 'queue_dynamic_group_cache_downloads', 'data' => ['dynamic_group_id' => $group->id]]);
+
+    Bus::assertDispatched(QueueDynamicGroupCacheDownloads::class, fn (QueueDynamicGroupCacheDownloads $queued) => $queued->dynamicGroupId === $group->id);
 });

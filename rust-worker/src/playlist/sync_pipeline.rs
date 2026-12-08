@@ -1,7 +1,6 @@
 //! The editor's `SyncPipelineService`: a playlist import's sync run (`startImport()`), and
 //! its progression from phase to phase (`completePhase()`, `dispatchPhase()`, `finish()`,
-//! `fail()`). Phases whose jobs the worker builds itself are queued here; the rest go back to
-//! the editor's `dispatchPhase()` (`SyncPhaseDue`).
+//! `fail()`). Every phase's jobs are built and queued here.
 
 use laravel::db::{self, Values, col};
 use laravel::model::update;
@@ -354,6 +353,7 @@ pub async fn dispatch_phase(run: &SyncRun, phase: Phase) -> laravel::Result<()> 
                 }
             }
         }
+        Phase::DynamicGroups => crate::media::dynamic_groups::start(&playlist, run.id).await?,
         Phase::CustomPlaylistSync => crate::custom_playlist::auto_sync::start(&playlist, run).await?,
         Phase::MediaSourceMatch => {
             MatchPlaylistMediaSources {
@@ -362,14 +362,6 @@ pub async fn dispatch_phase(run: &SyncRun, phase: Phase) -> laravel::Result<()> 
                 context,
             }
             .dispatch()
-            .await?;
-        }
-        _ => {
-            callbacks::push(
-                "import",
-                "App\\Jobs\\RustWorker\\SyncPhaseDue@handle",
-                json!({"sync_run_id": run.id, "phase": phase.value()}),
-            )
             .await?;
         }
     }

@@ -143,6 +143,23 @@ pub async fn dynamic_group_ids(options: PathBuf, console: &mut Console) -> larav
     Ok(())
 }
 
+/// Sync a playlist's Dynamic Groups now from collected TMDB ids (`playlist:dynamic-group-ids`'
+/// output: each rule's ids by its index), outside the pipeline, without callbacks (for local
+/// testing and the parity suite).
+#[command("playlist:sync-dynamic-groups")]
+pub async fn sync_dynamic_groups(playlist_id: i64, ids: PathBuf, console: &mut Console) -> laravel::Result<()> {
+    let output = std::fs::read_to_string(ids)?;
+    let ids: std::collections::HashMap<String, Vec<String>> =
+        serde_json::from_str(output.get(output.find('{').unwrap_or(0)..).unwrap_or_default())?;
+    let callbacks = crate::support::callbacks::fake();
+    crate::media::dynamic_groups::collected(playlist_id, None, Ok(&ids)).await?;
+    for (job, data) in callbacks.take() {
+        console.line(json!({"job": "callback", "callback": job, "data": data}).to_string());
+    }
+    console.success("dynamic groups synced");
+    Ok(())
+}
+
 /// Fetch a playlist's series metadata now, without queueing or callbacks (for local testing).
 /// The file holds the options `ProcessM3uImportSeriesEpisodes` sends.
 #[command("playlist:fetch-series-metadata")]
@@ -498,6 +515,10 @@ pub async fn dispatch_sync_phases(phases: PathBuf, console: &mut Console) -> lar
         /// active_group_ids}`): the rule's finish and the next rule run instead
         #[serde(default)]
         rule_done: Option<Value>,
+        /// Dynamic Group rules' collected TMDB ids (each rule's by its index): the groups'
+        /// sync runs instead
+        #[serde(default)]
+        dynamic_collected: Option<std::collections::HashMap<String, Vec<String>>>,
     }
 
     let dispatches: Vec<Dispatch> = serde_json::from_slice(&std::fs::read(phases)?)?;
@@ -511,7 +532,9 @@ pub async fn dispatch_sync_phases(phases: PathBuf, console: &mut Console) -> lar
             continue;
         };
         let queue = laravel::queue::fake();
-        if let Some(done) = &dispatch.rule_done {
+        if let Some(ids) = &dispatch.dynamic_collected {
+            crate::media::dynamic_groups::collected(run.playlist_id, Some(run.id), Ok(ids)).await?;
+        } else if let Some(done) = &dispatch.rule_done {
             let rule = serde_json::from_value(done["rule"].clone())?;
             let pending = serde_json::from_value(done["pending"].clone())?;
             let active: Vec<i64> = serde_json::from_value(done["active_group_ids"].clone())?;
@@ -580,6 +603,16 @@ pub async fn dispatch_sync_phases(phases: PathBuf, console: &mut Console) -> lar
         for pushed in queue.pushed::<MergePlaylistSeries>() {
             let job = pushed.job();
             lines.push(json!({"job": "playlist.series-merge", "playlist_id": job.playlist_id, "merge": job.merge, "timezone": job.timezone, "context": job.context}));
+        }
+        for pushed in queue.pushed::<crate::jobs::CollectDynamicGroupIds>() {
+            use sha2::{Digest, Sha256};
+            let job = pushed.job();
+            let tmdb = json!({
+                "key": hex::encode(Sha256::digest(job.tmdb.api_key.as_bytes())),
+                "language": job.tmdb.language,
+                "rate_limit": job.tmdb.rate_limit,
+            });
+            lines.push(json!({"job": "playlist.dynamic-group-ids", "playlist_id": job.playlist_id, "tmdb": tmdb, "rules": job.rules, "context": job.context}));
         }
         for pushed in queue.pushed::<crate::jobs::SyncCustomPlaylist>() {
             let job = pushed.job();

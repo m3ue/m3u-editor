@@ -2,10 +2,9 @@ use std::collections::HashMap;
 
 use laravel::queue::{Queueable, job};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::media::tmdb::client::{Client, Config};
-use crate::support::callbacks;
 
 /// One Dynamic Group rule whose members come from TMDB.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -19,9 +18,9 @@ pub struct Rule {
     pub params: Value,
 }
 
-/// Queued by the editor's sync pipeline for its Dynamic Groups phase: collects each rule's
-/// TMDB ids (`collectDynamicGroupResults()`) behind the shared TMDB rate limit. The editor's
-/// `DynamicGroupIdsCollected` runs `SyncDynamicGroups` with them.
+/// Queued for a playlist's Dynamic Groups (by the sync pipeline's phase, or the editor's
+/// refresh): collects each rule's TMDB ids (`collectDynamicGroupResults()`) behind the shared
+/// TMDB rate limit, then syncs the groups with them (`media::dynamic_groups::collected()`).
 #[derive(Queueable)]
 pub struct CollectDynamicGroupIds {
     pub playlist_id: i64,
@@ -47,25 +46,19 @@ impl CollectDynamicGroupIds {
             rules = self.rules.len(),
             "collected dynamic group TMDB ids"
         );
-        report(self.playlist_id, "completed", json!({"ids": ids}), &self.context).await
+        collected(self.playlist_id, &self.context, Ok(&ids)).await
     }
 
     async fn failed(self, error: &laravel::Error) -> laravel::Result<()> {
-        report(
-            self.playlist_id,
-            "failed",
-            json!({"message": error.to_string()}),
-            &self.context,
-        )
-        .await
+        collected(self.playlist_id, &self.context, Err(&error.to_string())).await
     }
 }
 
-async fn report(playlist_id: i64, stage: &str, result: Value, context: &Value) -> laravel::Result<()> {
-    callbacks::push(
-        "import",
-        "App\\Jobs\\RustWorker\\DynamicGroupIdsCollected@handle",
-        json!({"playlist_id": playlist_id, "stage": stage, "result": result, "context": context}),
-    )
-    .await
+async fn collected(
+    playlist_id: i64,
+    context: &Value,
+    ids: Result<&HashMap<String, Vec<String>>, &str>,
+) -> laravel::Result<()> {
+    let run_id = context.get("sync_run_id").and_then(Value::as_i64);
+    crate::media::dynamic_groups::collected(playlist_id, run_id, ids).await
 }

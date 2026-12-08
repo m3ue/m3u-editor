@@ -723,7 +723,7 @@ suite_dynamic_groups() {
         php_side dynamic_groups.php php "$XTREAM" "$case" "$PROVIDER" | grep -v "\] local\."
         php_on "${PREFIX}_rust" dynamic_groups.php options "$XTREAM" "$case" "$PROVIDER" "$OUT/dynamic-groups.json" | grep -v "\] local\."
         worker "${PREFIX}_rust" playlist:dynamic-group-ids "$OUT/dynamic-groups.json" > "$OUT/dynamic-groups-out.txt"
-        php_on "${PREFIX}_rust" dynamic_groups.php callback "$XTREAM" "$OUT/dynamic-groups-out.txt" | grep -v "\] local\."
+        worker "${PREFIX}_rust" playlist:sync-dynamic-groups "$XTREAM" "$OUT/dynamic-groups-out.txt"
         compare dynamic-groups "$XTREAM" "dynamic-groups-$case"
     done
 }

@@ -28,13 +28,17 @@ use App\Jobs\ProcessM3uImportSeries;
 use App\Jobs\ProcessM3uImportSeriesEpisodes;
 use App\Jobs\ProcessVodChannels;
 use App\Jobs\ProcessVodChannelsComplete;
+use App\Jobs\QueueDynamicGroupCacheDownloads;
 use App\Jobs\RunCustomPlaylistProcessing;
+use App\Jobs\RustWorker\DynamicGroupIdsCollected;
 use App\Jobs\RustWorker\PlaylistRulesRun;
 use App\Jobs\RustWorker\SeriesMetadataFetched;
 use App\Jobs\RustWorker\VodMetadataFetched;
+use App\Jobs\SyncDynamicGroups;
 use App\Models\Channel;
 use App\Models\ChannelScrubber;
 use App\Models\CustomPlaylist;
+use App\Models\DynamicGroup;
 use App\Models\Group;
 use App\Models\Playlist;
 use App\Models\Series;
@@ -99,6 +103,9 @@ $cases = [
     'custom-done-next' => ['custom_playlist_sync', false],
     'custom-done-series' => ['custom_playlist_sync', false],
     'custom-done-last' => ['custom_playlist_sync', false],
+    'dynamic-groups' => ['dynamic_groups', false],
+    'dynamic-groups-none' => ['dynamic_groups', true],
+    'dynamic-collected' => ['dynamic_groups', false],
 ];
 
 /**
@@ -158,6 +165,21 @@ $ruleDone = function (string $case) use ($ruleArguments): ?array {
         'custom-done-last' => ['rule' => $ruleArguments(2), 'pending' => [], 'active_group_ids' => $ruleArguments(2)['groupIds']],
         default => null,
     };
+};
+
+/**
+ * A collected Dynamic Groups case's TMDB ids by rule index: the hot movies (a shared id, an
+ * unknown one), the popular shows, and nothing for the rule TMDB returned nothing for.
+ */
+$dynamicCollected = function (string $case) use ($playlist): ?array {
+    if ($case !== 'dynamic-collected') {
+        return null;
+    }
+    $movies = Channel::query()->where('playlist_id', $playlist->id)->where('is_vod', true)->whereNotNull('tmdb_id')->orderBy('id')->limit(6)->pluck('tmdb_id')->all();
+    $shows = Series::query()->where('playlist_id', $playlist->id)->whereNotNull('tmdb_id')->orderBy('id')->limit(4)->pluck('tmdb_id')->all();
+
+    // Strings, as the worker's collection sends them
+    return ['0' => array_map('strval', ['999999999', ...array_reverse($movies)]), '1' => array_map('strval', $shows), '4' => []];
 };
 
 if ($mode === 'setup') {
@@ -316,6 +338,24 @@ if ($mode === 'setup') {
     ]])->saveQuietly();
     $merge->forceFill(['auto_sync_to_custom_config' => [['enabled' => true, 'custom_playlist_id' => 987654, 'type' => 'live_groups', 'groups' => [$live[0]]]]])->saveQuietly();
 
+    // Dynamic Groups: shared TMDB ids across the movies, rules of every shape (a padded name, a
+    // disabled rule, an invalid one, one TMDB returns nothing for), a row whose rule is gone and
+    // one the sync updates, and member caching on
+    DB::table('channels')->where('playlist_id', $playlist->id)->where('is_vod', true)->whereIn('id', Channel::query()->where('playlist_id', $playlist->id)->where('is_vod', true)->orderBy('id')->limit(30)->pluck('id'))->update(['tmdb_id' => DB::raw("(800000 + id % 7)::text")]);
+    DB::table('series')->where('playlist_id', $playlist->id)->whereIn('id', Series::query()->where('playlist_id', $playlist->id)->orderBy('id')->limit(12)->pluck('id'))->update(['tmdb_id' => DB::raw("(810000 + id % 5)::text")]);
+    $playlist->forceFill(['dynamic_groups_config' => [
+        ['type' => 'vod', 'source' => 'trending', 'name' => ' Hot Movies ', 'enabled' => true, 'tmdb_params' => ['time_window' => 'day', 'pages' => 2, 'path' => 'a/b'], 'cache_enabled' => true],
+        ['type' => 'series', 'source' => 'popular', 'name' => 'Popular Shows', 'enabled' => '1'],
+        ['type' => 'vod', 'source' => 'popular', 'name' => 'Off Movies', 'enabled' => false, 'tmdb_params' => ['region' => 'US']],
+        ['type' => 'vod', 'source' => '', 'name' => 'Invalid'],
+        ['type' => 'vod', 'source' => 'now_playing', 'name' => 'Nothing Yet', 'enabled' => true],
+    ]])->saveQuietly();
+    DynamicGroup::query()->insert([
+        ['playlist_id' => $playlist->id, 'user_id' => $playlist->user_id, 'type' => 'vod', 'source' => 'upcoming', 'name' => 'Old Group', 'tmdb_params' => '[]', 'sort_order' => 9, 'enabled' => true, 'created_at' => now()->subDay(), 'updated_at' => now()->subDay()],
+        ['playlist_id' => $playlist->id, 'user_id' => $playlist->user_id, 'type' => 'series', 'source' => 'popular', 'name' => 'Popular Shows', 'tmdb_params' => '{"pages":1}', 'sort_order' => 7, 'enabled' => false, 'created_at' => now()->subDay(), 'updated_at' => now()->subDay()],
+    ]);
+    DB::table('settings')->updateOrInsert(['group' => 'general', 'name' => 'enable_cache'], ['payload' => 'true', 'locked' => false]);
+
     foreach ($cases as $name => [$phase, $onPlain]) {
         $target = match ($onPlain) {
             'merge' => $merge,
@@ -361,6 +401,7 @@ $summary = fn (string $job, array $data): array => match ($job) {
     'playlist.fetch-vod-metadata' => ['job' => $job, 'playlist_id' => $data['options']['playlist_id'], 'chunks' => array_map('count', $data['options']['chunks']), 'first' => $data['options']['chunks'][0][0] ?? null, 'last' => last(last($data['options']['chunks']) ?: [null]), 'account' => $data['options']['xtream'] === null ? null : hash('sha256', $data['options']['xtream']['server'].'|'.$data['options']['xtream']['username'].'|'.$data['options']['xtream']['password']), 'fallback_urls' => count($data['options']['xtream']['fallback_urls'] ?? []), 'user_agent' => $data['options']['xtream']['user_agent'] ?? null, 'verify_tls' => $data['options']['xtream']['verify_tls'] ?? null, 'retry_limit' => $data['options']['xtream']['retry_limit'] ?? null, 'rate_limited' => $data['options']['rate_limited'], 'throttle' => $data['options']['throttle'], 'batch_concurrency' => $data['options']['batch_concurrency'], 'items' => $data['options']['items'], 'refresh' => $data['options']['refresh'], 'timezone' => $data['timezone'], 'context' => $data['context']],
     // The TMDB key is hashed
     'playlist.fetch-tmdb-ids' => ['job' => $job, 'options' => [...$data['options'], 'tmdb' => ['key' => hash('sha256', $data['options']['tmdb']['api_key']), 'language' => $data['options']['tmdb']['language'], 'rate_limit' => $data['options']['tmdb']['rate_limit']]], 'timezone' => $data['timezone'], 'context' => $data['context']],
+    'playlist.dynamic-group-ids' => ['job' => $job, 'playlist_id' => $data['playlist_id'], 'tmdb' => ['key' => hash('sha256', $data['tmdb']['api_key']), 'language' => $data['tmdb']['language'], 'rate_limit' => $data['tmdb']['rate_limit']], 'rules' => $data['rules'], 'context' => $data['context']],
     'playlist.custom-playlist-sync' => ['job' => $job, 'playlist_id' => $data['playlist_id'], 'options' => $data['options'] + ['active_group_ids' => [], 'owns_all_tracked_rows' => false, 'sibling_group_ids' => []], 'context' => $data['context']],
     'custom-playlist.processing' => ['job' => $job, 'options' => $data['options'], 'context' => $data['context']],
     default => ['job' => $job],
@@ -373,6 +414,17 @@ $queuedScrubbers = function () use (&$printedScrubbers): void {
         if (! isset($printedScrubbers[spl_object_id($job)])) {
             $printedScrubbers[spl_object_id($job)] = true;
             echo json_encode(['job' => 'scrubber', 'channel_scrubber_id' => $job->channelScrubberId]), "\n";
+        }
+    }
+};
+
+/** The dynamic group cache downloads queued since the last call, as lines. */
+$printedCacheDownloads = [];
+$queuedCacheDownloads = function () use (&$printedCacheDownloads): void {
+    foreach (Bus::dispatched(QueueDynamicGroupCacheDownloads::class) as $job) {
+        if (! isset($printedCacheDownloads[spl_object_id($job)])) {
+            $printedCacheDownloads[spl_object_id($job)] = true;
+            echo json_encode(['job' => 'dynamic-cache', 'dynamic_group_id' => $job->dynamicGroupId]), "\n";
         }
     }
 };
@@ -397,7 +449,7 @@ if ($mode === 'php') {
     $handled = [];
     // The jobs the phase queued that the worker now runs itself, run here as their queue would
     $runQueued = function () use (&$handled): void {
-        foreach ([ProcessVodChannels::class, ProcessVodChannelsComplete::class, ProcessM3uImportSeries::class, ProcessM3uImportSeriesEpisodes::class, FetchTmdbIds::class, RunCustomPlaylistProcessing::class] as $class) {
+        foreach ([ProcessVodChannels::class, ProcessVodChannelsComplete::class, ProcessM3uImportSeries::class, ProcessM3uImportSeriesEpisodes::class, FetchTmdbIds::class, RunCustomPlaylistProcessing::class, SyncDynamicGroups::class] as $class) {
             foreach (Bus::dispatched($class) as $job) {
                 if (isset($handled[spl_object_id($job)])) {
                     continue;
@@ -409,7 +461,15 @@ if ($mode === 'php') {
     };
     foreach ($runs as $run) {
         $pushed = [];
-        if (($done = $ruleDone($run->trigger)) !== null) {
+        // SyncDynamicGroups completes its phase directly: as the CompleteSyncPhase the worker queues
+        $pipeline = Mockery::mock(SyncPipelineService::class)->makePartial();
+        $pipeline->shouldReceive('completePhase')->andReturnUsing(fn (int $runId, SyncRunPhase $phase) => dispatch(new CompleteSyncPhase($runId, $phase)));
+        app()->instance(SyncPipelineService::class, str_starts_with($run->trigger, 'dynamic-') ? $pipeline : new SyncPipelineService);
+        if (($ids = $dynamicCollected($run->trigger)) !== null) {
+            $job = Mockery::mock(Job::class);
+            $job->shouldReceive('delete');
+            (new DynamicGroupIdsCollected)->handle($job, ['playlist_id' => $run->playlist_id, 'stage' => 'completed', 'result' => ['ids' => $ids], 'context' => ['sync_run_id' => $run->id]]);
+        } elseif (($done = $ruleDone($run->trigger)) !== null) {
             $job = Mockery::mock(Job::class);
             $job->shouldReceive('delete');
             (new PlaylistRulesRun)->handle($job, ['playlist_id' => $run->playlist_id, 'kind' => 'custom_playlist_sync', 'result' => ['active_group_ids' => $done['active_group_ids']], 'context' => ['sync_run_id' => $run->id, 'rule' => $done['rule'], 'pending' => $done['pending']]]);
@@ -432,6 +492,7 @@ if ($mode === 'php') {
         foreach (Bus::dispatched(CompleteSyncPhase::class, fn (CompleteSyncPhase $job): bool => $job->syncRunId === $run->id) as $job) {
             echo json_encode(['job' => 'complete', 'sync_run_id' => $job->syncRunId, 'phase' => $job->phase->value]), "\n";
         }
+        $queuedCacheDownloads();
     }
 
     return;
@@ -459,6 +520,7 @@ if ($mode === 'callbacks') {
             echo json_encode($summary($name, $data)), "\n";
         }
         $queuedScrubbers();
+        $queuedCacheDownloads();
     }
 
     return;
@@ -469,6 +531,7 @@ if ($mode === 'options') {
         'sync_run_id' => $run->id,
         'phase' => $cases[$run->trigger][0],
         'rule_done' => $ruleDone($run->trigger),
+        'dynamic_collected' => $dynamicCollected($run->trigger),
         'fetched' => $fetched($run->trigger) === null ? null : ['kind' => str_starts_with($run->trigger, 'series-') ? 'series' : 'vod', ...$fetched($run->trigger)],
     ])->all(), JSON_PRETTY_PRINT));
 }
@@ -488,6 +551,23 @@ if ($mode === 'status') {
             'processing' => $processing,
             'auto_sync' => $each->auto_sync_to_custom_config,
             'years' => md5(Channel::query()->where('playlist_id', $each->id)->where('is_vod', true)->orderBy('id')->pluck('year')->implode(',')),
+        ]), "\n";
+    }
+    // The dynamic groups, their members and their snapshots
+    foreach (DB::table('dynamic_groups')->orderBy('playlist_id')->orderBy('type')->orderBy('source')->orderBy('name')->get() as $group) {
+        $items = DB::table('dynamic_group_items')->where('dynamic_group_id', $group->id)->orderBy('item_type')->orderBy('item_id')->get(['item_type', 'item_id', 'position'])->map(fn ($item) => [$item->item_type, $item->item_id, $item->position])->all();
+        $snapshots = DB::table('dynamic_group_item_snapshots')->join('sync_runs', 'sync_runs.id', '=', 'dynamic_group_item_snapshots.sync_run_id')->where('dynamic_group_id', $group->id)->orderBy('item_type')->orderBy('item_id')->get(['sync_runs.trigger', 'item_type', 'item_id', 'captured_at'])->map(fn ($row) => [$row->trigger, $row->item_type, $row->item_id, $row->captured_at])->all();
+        echo json_encode([
+            'dynamic_group' => $group->name,
+            'type' => $group->type,
+            'source' => $group->source,
+            'tmdb_params' => $group->tmdb_params,
+            'sort_order' => $group->sort_order,
+            'enabled' => (bool) $group->enabled,
+            'last_synced_at' => $group->last_synced_at,
+            'updated_at' => $group->updated_at,
+            'items' => $items,
+            'snapshots' => $snapshots,
         ]), "\n";
     }
     // The Custom Playlist Sync rules' tags (their stored JSON text) and what they're attached to
