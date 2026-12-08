@@ -479,56 +479,6 @@ it('can get selected library names', function () {
     expect($names)->not->toContain('TV Shows');
 });
 
-it('can validate selected libraries against current libraries', function () {
-    $integration = MediaServerIntegration::create([
-        'name' => 'Test Server',
-        'type' => 'jellyfin',
-        'host' => '192.168.1.100',
-        'api_key' => 'test-key',
-        'user_id' => $this->user->id,
-        'available_libraries' => [
-            ['id' => 'lib1', 'name' => 'Movies', 'type' => 'movies', 'item_count' => 150],
-            ['id' => 'lib2', 'name' => 'TV Shows', 'type' => 'tvshows', 'item_count' => 50],
-            ['id' => 'lib3', 'name' => 'Old Library', 'type' => 'movies', 'item_count' => 25],
-        ],
-        'selected_library_ids' => ['lib1', 'lib2', 'lib3'],
-    ]);
-
-    // Simulate that lib3 has been deleted from the media server
-    $currentLibraries = [
-        ['id' => 'lib1', 'name' => 'Movies', 'type' => 'movies', 'item_count' => 160],
-        ['id' => 'lib2', 'name' => 'TV Shows', 'type' => 'tvshows', 'item_count' => 55],
-    ];
-
-    $missingIds = $integration->validateSelectedLibraries($currentLibraries);
-
-    expect($missingIds)->toBeArray();
-    expect($missingIds)->toContain('lib3');
-    expect($missingIds)->not->toContain('lib1');
-    expect($missingIds)->not->toContain('lib2');
-});
-
-it('returns empty array when all selected libraries still exist', function () {
-    $integration = MediaServerIntegration::create([
-        'name' => 'Test Server',
-        'type' => 'jellyfin',
-        'host' => '192.168.1.100',
-        'api_key' => 'test-key',
-        'user_id' => $this->user->id,
-        'selected_library_ids' => ['lib1', 'lib2'],
-    ]);
-
-    $currentLibraries = [
-        ['id' => 'lib1', 'name' => 'Movies', 'type' => 'movies', 'item_count' => 150],
-        ['id' => 'lib2', 'name' => 'TV Shows', 'type' => 'tvshows', 'item_count' => 50],
-        ['id' => 'lib3', 'name' => 'New Library', 'type' => 'movies', 'item_count' => 10],
-    ];
-
-    $missingIds = $integration->validateSelectedLibraries($currentLibraries);
-
-    expect($missingIds)->toBeEmpty();
-});
-
 it('only returns selected library ids that match available libraries', function () {
     // Test edge case where selected_library_ids contains IDs not in available_libraries
     $integration = MediaServerIntegration::create([

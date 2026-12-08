@@ -711,19 +711,4 @@ class MediaServerIntegration extends Model
             ->pluck('name')
             ->toArray();
     }
-
-    /**
-     * Validate that selected libraries still exist on the media server.
-     * Returns missing library IDs.
-     *
-     * @param  array  $currentLibraries  Libraries fetched from the server
-     * @return array<string> IDs of libraries that were selected but no longer exist
-     */
-    public function validateSelectedLibraries(array $currentLibraries): array
-    {
-        $selectedIds = $this->selected_library_ids ?? [];
-        $currentIds = collect($currentLibraries)->pluck('id')->toArray();
-
-        return array_diff($selectedIds, $currentIds);
-    }
 }
