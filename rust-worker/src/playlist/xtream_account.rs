@@ -65,17 +65,20 @@ pub struct ProfileCall {
 
 /// `RefreshPlaylistProfiles`: each profile's account in turn, waiting 3-5 seconds after each
 /// when the job walks a playlist's profiles (`pause`).
-pub async fn refresh_profiles(profiles: Vec<ProfileCall>, pause: bool) -> Vec<Value> {
+pub async fn refresh_profiles(profiles: &[ProfileCall], pause: bool) -> Vec<crate::playlist::profiles::Refreshed> {
     let mut results = Vec::new();
     for profile in profiles {
-        let outcome = match profile.xtream {
+        let outcome = match profile.xtream.clone() {
             Some(xtream) => user_info(xtream, 5, profile.rate_limited).await,
             None => Outcome {
                 error: Some("failed to create XtreamService".into()),
                 ..Outcome::default()
             },
         };
-        results.push(json!({"profile_id": profile.profile_id, "outcome": outcome}));
+        results.push(crate::playlist::profiles::Refreshed {
+            profile_id: profile.profile_id,
+            outcome,
+        });
         if pause {
             // `usleep(rand(3000000, 5000000))`
             let jitter = laravel::now().subsec_nanosecond().unsigned_abs() as u64 % 2_000_001;
@@ -341,6 +344,93 @@ async fn check_url(url: &str, options: &DnsHealthOptions) -> (bool, i64, Option<
         }
         Err(error) => (false, elapsed, Some(error.to_string())),
     }
+}
+
+/// `XtreamStatsFetched`: the account's cooldown after a 429, then the status stored and
+/// cached five seconds (`storeStatus()`), or the cache entry cleared so the next run retries
+/// (`fetchFailed()`). `context` is `{type: playlist|alias, id}`.
+pub async fn finish_stats(context: &Value, xtream: &Xtream, outcome: &Outcome) -> laravel::Result<()> {
+    let alias = context.get("type").and_then(Value::as_str) != Some("playlist");
+    let (table, kind) = if alias {
+        ("playlist_aliases", "alias")
+    } else {
+        ("playlists", "playlist")
+    };
+    let id = context.get("id").map_or(0, json::int);
+    #[derive(db::FromRow)]
+    struct Row {
+        xtream_status: Option<Value>,
+        xtream_config: Option<Value>,
+    }
+    let Some(row): Option<Row> = db::table(table)
+        .filter(db::col("id").eq(id))
+        .select(["xtream_status", "xtream_config"])
+        .first()
+        .await?
+    else {
+        return Ok(());
+    };
+    let cache_key = format!("{}:{id}:xtream_status", if alias { "a" } else { "p" });
+
+    if outcome.cooldown_started {
+        crate::playlist::xtream_connection::start_rate_limit_cooldown(xtream).await;
+    }
+    if let Some(error) = &outcome.error {
+        crate::support::php_cache::forget_many(&[cache_key]).await;
+        tracing::error!(error = %error, "Failed Xtream fetch for {kind} {id}");
+        return Ok(());
+    }
+
+    // `userInfo() ?: []`, then `storeStatus()`'s `if (! empty($results))`
+    let results = match outcome.info.clone() {
+        Some(info @ (Value::Array(_) | Value::Object(_))) => info,
+        Some(info) if json::truthy(&info) => Value::Array(vec![info]),
+        _ => return Ok(()),
+    };
+    if results.as_array().is_some_and(Vec::is_empty) || results.as_object().is_some_and(serde_json::Map::is_empty) {
+        return Ok(());
+    }
+
+    // `update(['xtream_status' => $results])` saves (and fires the model's events) only when
+    // the array cast finds a change: the decoded values, keys in order
+    let encoded = json::json_encode_ascii(&results);
+    let unchanged = row
+        .xtream_status
+        .as_ref()
+        .is_some_and(|stored| json::json_encode_ascii(&json::decoded_as_array(stored.clone())) == encoded);
+    if !unchanged {
+        let timezone = crate::support::settings::GeneralSettings::load().await?.timezone();
+        let mut values = Values::new()
+            .set("xtream_status", db::raw!("{encoded}::json"))
+            .set("updated_at", app_time::now(&timezone));
+        // The `updating` hooks: a default sync schedule (playlists) and no trailing slash on
+        // the Xtream URL
+        if let Some(Value::Object(mut config)) = row.xtream_config.clone()
+            && let Some(url) = config
+                .get("url")
+                .and_then(Value::as_str)
+                .filter(|url| url.ends_with('/'))
+        {
+            let trimmed = url.trim_end_matches('/').to_owned();
+            config.insert("url".into(), Value::String(trimmed));
+            values = values.set("xtream_config", Value::Object(config));
+        }
+        if !alias {
+            let interval: Option<String> = db::table("playlists")
+                .filter(db::col("id").eq(id))
+                .value("sync_interval")
+                .await?;
+            if interval.as_deref().is_none_or(crate::support::strings::falsy) {
+                values = values.set("sync_interval", "0 0 * * *");
+            }
+        }
+        db::table(table).filter(db::col("id").eq(id)).update(values).await?;
+        if !alias {
+            crate::playlist::profiles::playlist_updated(id).await?;
+        }
+    }
+    crate::support::php_cache::put(&cache_key, &results, 5).await;
+    Ok(())
 }
 
 #[cfg(test)]

@@ -2,11 +2,12 @@ use laravel::queue::{Queueable, job};
 use serde_json::{Value, json};
 
 use crate::media::vod_metadata::Xtream;
+use crate::playlist::profiles;
 use crate::playlist::xtream_account::{self, DnsHealthOptions, ProfileCall, SeriesOptions};
 use crate::support::{app_time, callbacks, lock::RedisLock, php_cache};
 
-/// Queued by the editor's `UpdateXtreamStats` in place of its `userInfo()` call. The editor's
-/// `XtreamStatsFetched` stores the status and caches it. A second run for the same playlist
+/// Queued by the editor's `UpdateXtreamStats` in place of its `userInfo()` call, then
+/// `XtreamStatsFetched`: the status stored and cached. A second run for the same playlist
 /// while one is in flight is dropped, as the unique PHP job is.
 #[derive(Queueable)]
 pub struct FetchXtreamStats {
@@ -25,19 +26,14 @@ impl FetchXtreamStats {
         let Some(lock) = RedisLock::acquire(format!("xtream-stats:{}", self.unique_id), 120).await? else {
             return Ok(());
         };
-        let outcome = xtream_account::user_info(self.xtream, 3, self.rate_limited).await;
+        let outcome = xtream_account::user_info(self.xtream.clone(), 3, self.rate_limited).await;
         lock.release().await?;
-        callbacks::push(
-            "default",
-            "App\\Jobs\\RustWorker\\XtreamStatsFetched@handle",
-            json!({"result": outcome, "context": self.context}),
-        )
-        .await
+        xtream_account::finish_stats(&self.context, &self.xtream, &outcome).await
     }
 }
 
-/// Queued by the editor's `RefreshPlaylistProfiles` in place of its provider calls. The
-/// editor's `PlaylistProfilesRefreshed` stores each profile's provider info and checks expiry.
+/// Queued by the editor's `RefreshPlaylistProfiles` in place of its provider calls, then
+/// `PlaylistProfilesRefreshed`: each profile's provider info stored and its expiry checked.
 #[derive(Queueable)]
 pub struct RefreshPlaylistProfiles {
     pub profiles: Vec<ProfileCall>,
@@ -51,13 +47,8 @@ pub struct RefreshPlaylistProfiles {
 #[job(name = "xtream.refresh-profiles", tries = 1, timeout = 60.minutes())]
 impl RefreshPlaylistProfiles {
     async fn handle(self) -> laravel::Result<()> {
-        let results = xtream_account::refresh_profiles(self.profiles, self.pause).await;
-        callbacks::push(
-            "default",
-            "App\\Jobs\\RustWorker\\PlaylistProfilesRefreshed@handle",
-            json!({"result": {"profiles": results}, "context": self.context}),
-        )
-        .await
+        let results = xtream_account::refresh_profiles(&self.profiles, self.pause).await;
+        profiles::finish_refresh(&results, &self.profiles).await
     }
 }
 

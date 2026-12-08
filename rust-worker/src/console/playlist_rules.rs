@@ -311,25 +311,32 @@ pub async fn sync_xtream_series(options: PathBuf, console: &mut Console) -> lara
     Ok(())
 }
 
-/// Run an `xtream.stats`, `xtream.refresh-profiles` or `xtream.dns-health` job's calls now, without queueing or
-/// callbacks (for local testing). The file holds `{"job": ..., "data": ...}` as the editor
-/// pushes it.
+/// Run an `xtream.stats`, `xtream.refresh-profiles` or `xtream.dns-health` job now, without
+/// queueing (for local testing): the calls and their finish (the DNS checks only print). The
+/// file holds `{"job": ..., "data": ...}` as the editor pushes it.
 #[command("xtream:account-calls")]
 pub async fn xtream_account_calls(pushed: PathBuf, console: &mut Console) -> laravel::Result<()> {
     let pushed: Value = serde_json::from_slice(&std::fs::read(pushed)?)?;
     let data = &pushed["data"];
     let result = match pushed["job"].as_str() {
         Some("xtream.stats") => {
-            let xtream = serde_json::from_value(data["xtream"].clone())?;
-            json!(
-                crate::playlist::xtream_account::user_info(xtream, 3, data["rate_limited"].as_bool().unwrap_or(false))
-                    .await
+            let xtream: crate::media::vod_metadata::Xtream = serde_json::from_value(data["xtream"].clone())?;
+            let outcome = crate::playlist::xtream_account::user_info(
+                xtream.clone(),
+                3,
+                data["rate_limited"].as_bool().unwrap_or(false),
             )
+            .await;
+            crate::playlist::xtream_account::finish_stats(&data["context"], &xtream, &outcome).await?;
+            json!(outcome)
         }
         Some("xtream.refresh-profiles") => {
-            let profiles = serde_json::from_value(data["profiles"].clone())?;
+            let profiles: Vec<crate::playlist::xtream_account::ProfileCall> =
+                serde_json::from_value(data["profiles"].clone())?;
             let pause = data["pause"].as_bool().unwrap_or(false);
-            json!({"profiles": crate::playlist::xtream_account::refresh_profiles(profiles, pause).await})
+            let results = crate::playlist::xtream_account::refresh_profiles(&profiles, pause).await;
+            crate::playlist::profiles::finish_refresh(&results, &profiles).await?;
+            json!({"profiles": results})
         }
         Some("xtream.dns-health") => {
             let options = serde_json::from_value(data["options"].clone())?;

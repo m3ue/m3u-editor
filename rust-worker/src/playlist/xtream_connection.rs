@@ -25,6 +25,22 @@ struct Row {
 
 /// The playlist's provider, or `None` when it isn't an Xtream playlist.
 pub async fn connection(playlist_id: i64) -> laravel::Result<Option<Xtream>> {
+    connection_with(playlist_id, None).await
+}
+
+/// An account's `url`, `username` and `password`, as `XtreamService::init()` reads them from
+/// an `xtream_config`.
+#[derive(Debug, Clone)]
+pub struct Account {
+    pub server: String,
+    pub username: String,
+    pub password: String,
+}
+
+/// `XtreamService::make(playlist: $playlist, xtream_config: $config)`: the playlist's request
+/// settings and fallback URLs (without the account's own), with `account` in place of the
+/// playlist's (`None`: the playlist's own). `None` when it isn't an Xtream playlist.
+pub async fn connection_with(playlist_id: i64, account: Option<Account>) -> laravel::Result<Option<Xtream>> {
     let row: Option<Row> = db::table("playlists")
         .filter(col("id").eq(playlist_id))
         .select([
@@ -47,13 +63,18 @@ pub async fn connection(playlist_id: i64) -> laravel::Result<Option<Xtream>> {
             .map(json::to_string)
             .unwrap_or_default()
     };
-    let server = field("url");
+    let account = account.unwrap_or_else(|| Account {
+        server: field("url"),
+        username: field("username"),
+        password: field("password"),
+    });
+    let server = account.server;
     let primary = server.trim_end_matches('/').to_owned();
 
     // `getOrderedXtreamUrls()` without the primary
     let mut urls: Vec<String> = Vec::new();
     if json::truthy(config.get("url").unwrap_or(&Value::Null)) {
-        urls.push(primary.clone());
+        urls.push(field("url").trim_end_matches('/').to_owned());
     }
     for url in crate::playlist::output::items(row.xtream_fallback_urls.as_ref()) {
         let normalized = json::to_string(&url).trim_end_matches('/').to_owned();
@@ -68,8 +89,8 @@ pub async fn connection(playlist_id: i64) -> laravel::Result<Option<Xtream>> {
 
     Ok(Some(Xtream {
         server,
-        username: field("username"),
-        password: field("password"),
+        username: account.username,
+        password: account.password,
         fallback_urls,
         user_agent: row
             .user_agent
@@ -112,7 +133,8 @@ pub fn provider_throttle(settings: &GeneralSettings) -> Throttle {
 }
 
 /// `Playlist::promoteXtreamUrl()`: a fallback URL that answered becomes the primary, and the
-/// playlist's provider EPGs and the aliases inheriting its DNS failover follow it.
+/// playlist's provider EPGs and the aliases inheriting its DNS failover follow it. The save
+/// fires the playlist's `updated` listeners, as Eloquent's does.
 pub async fn promote_url(
     playlist_id: i64,
     working_url: &str,
@@ -243,13 +265,21 @@ pub async fn promote_url(
     if let Value::Object(map) = &mut config {
         map.insert("url".into(), Value::String(working_url));
     }
+    // The `updating` hook's default sync schedule, then the `updated` listeners
+    let interval: Option<String> = db::table("playlists")
+        .filter(col("id").eq(playlist_id))
+        .value("sync_interval")
+        .await?;
+    let mut values = db::Values::new()
+        .set("xtream_config", config)
+        .set("xtream_fallback_urls", serde_json::json!(new_fallbacks))
+        .set("updated_at", now);
+    if interval.as_deref().is_none_or(crate::support::strings::falsy) {
+        values = values.set("sync_interval", "0 0 * * *");
+    }
     db::table("playlists")
         .filter(col("id").eq(playlist_id))
-        .update(db::values! {
-            xtream_config: config,
-            xtream_fallback_urls: serde_json::json!(new_fallbacks),
-            updated_at: now,
-        })
+        .update(values)
         .await?;
-    Ok(())
+    crate::playlist::profiles::playlist_updated(playlist_id).await
 }

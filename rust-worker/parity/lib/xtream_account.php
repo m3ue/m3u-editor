@@ -3,7 +3,7 @@
 /**
  * The xtream-account suite: provider account calls outside an import (UpdateXtreamStats,
  * RefreshPlaylistProfiles, SyncXtreamSeries), in PHP or as the job the editor hands the Rust
- * worker, then the worker's callback.
+ * worker, then the worker's callback (the status and profile finishes run on the worker).
  *
  * Usage: DB_DATABASE=<copy> php xtream_account.php setup <playlist_id>
  *        DB_DATABASE=<copy> php xtream_account.php php <playlist_id> <case>
@@ -19,9 +19,7 @@
 use App\Jobs\CheckXtreamDnsHealth;
 use App\Jobs\ProcessM3uImportSeriesEpisodes;
 use App\Jobs\RefreshPlaylistProfiles;
-use App\Jobs\RustWorker\PlaylistProfilesRefreshed;
 use App\Jobs\RustWorker\XtreamSeriesSynced;
-use App\Jobs\RustWorker\XtreamStatsFetched;
 use App\Jobs\SyncXtreamSeries;
 use App\Jobs\UpdateXtreamStats;
 use App\Models\Playlist;
@@ -135,8 +133,8 @@ if ($mode === 'php') {
     $queueJob->shouldReceive('delete');
     $context = $pushed['data']['context'] ?? [];
     match ($pushed['job']) {
-        'xtream.stats' => (new XtreamStatsFetched)->handle($queueJob, ['result' => $result, 'context' => $context]),
-        'xtream.refresh-profiles' => (new PlaylistProfilesRefreshed)->handle($queueJob, ['result' => $result, 'context' => $context]),
+        // The worker's console run stored these itself
+        'xtream.stats', 'xtream.refresh-profiles' => null,
         'xtream.sync-series' => (new XtreamSeriesSynced)->handle($queueJob, ['result' => $result, 'context' => $context]),
         // The worker caches the checks itself, in the shared store this run's array cache isn't
         'xtream.dns-health' => CheckXtreamDnsHealth::storeResults($pushed['data']['playlist_id'], $result),

@@ -9,6 +9,7 @@ pub mod find_replace;
 pub mod import;
 pub mod output;
 pub mod probe_finish;
+pub mod profiles;
 pub mod rules;
 pub mod series_merge;
 pub mod stream_probe;
