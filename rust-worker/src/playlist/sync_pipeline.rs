@@ -376,7 +376,7 @@ pub async fn dispatch_phase(run: &SyncRun, phase: Phase) -> laravel::Result<()> 
                 }
             }
         }
-        Phase::DynamicGroups => crate::media::dynamic_groups::start(&playlist, run.id).await?,
+        Phase::DynamicGroups => crate::media::dynamic_groups::start(playlist.id, Some(run.id)).await?,
         Phase::CustomPlaylistSync => crate::custom_playlist::auto_sync::start(&playlist, run).await?,
         Phase::MediaSourceMatch => {
             MatchPlaylistMediaSources {

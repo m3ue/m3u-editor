@@ -621,21 +621,13 @@ class RustWorker
     }
 
     /**
-     * Collect a playlist's Dynamic Group rules' TMDB ids for its Dynamic Groups phase, behind
-     * the shared TMDB rate limit (`playlist.dynamic-group-ids`).
-     *
-     * @param  array{api_key: string, language: string, rate_limit: int}  $tmdb
-     * @param  array<int, array<string, mixed>>  $rules  SyncDynamicGroups::rustRules()
-     * @param  array<string, mixed>  $context
+     * Refresh a playlist's Dynamic Groups outside a sync run (`playlist.refresh-dynamic-groups`):
+     * the worker collects the rules' TMDB ids behind the shared TMDB rate limit and syncs the
+     * groups with them, after `$delaySeconds`.
      */
-    public function collectDynamicGroupIds(Playlist $playlist, array $tmdb, array $rules, array $context): string
+    public function refreshDynamicGroups(int $playlistId, int $delaySeconds = 0): string
     {
-        return $this->push('playlist.dynamic-group-ids', [
-            'playlist_id' => $playlist->id,
-            'tmdb' => $tmdb,
-            'rules' => $rules,
-            'context' => $context,
-        ]);
+        return $this->push('playlist.refresh-dynamic-groups', ['playlist_id' => $playlistId], delaySeconds: $delaySeconds);
     }
 
     /**
@@ -896,11 +888,12 @@ class RustWorker
 
     /**
      * Push a job onto the Rust worker's queue (Laravel for Rust queue payload version 1), or
-     * onto one of its other queues (the queue name with `$queueSuffix`).
+     * onto one of its other queues (the queue name with `$queueSuffix`), available now or after
+     * `$delaySeconds`.
      *
      * @param  array<string, mixed>  $data  the Rust job struct's fields
      */
-    public function push(string $job, array $data, string $queueSuffix = ''): string
+    public function push(string $job, array $data, string $queueSuffix = '', int $delaySeconds = 0): string
     {
         $id = Str::uuid7()->toString();
         $queue = config('services.rust_worker.queue').$queueSuffix;
@@ -912,20 +905,27 @@ class RustWorker
             'dispatched_at' => now()->getTimestamp(),
         ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
 
-        // Same writes as the Rust redis driver's push: the payload by delivery id, the delivery id
-        // on the available list, and a token for workers blocked waiting on the queue.
+        // Same writes as the Rust redis driver's push: the payload by delivery id, then the delivery
+        // id on the available list with a token for workers blocked waiting on the queue, or on the
+        // delayed set scored by when it's due (Unix milliseconds).
         Redis::connection('rust-worker')->command('eval', [
             <<<'LUA'
                 redis.call('hset', KEYS[2], ARGV[1], ARGV[2])
-                redis.call('rpush', KEYS[1], ARGV[1])
-                redis.call('rpush', KEYS[3], 1)
+                if ARGV[3] ~= '0' then
+                    redis.call('zadd', KEYS[4], ARGV[3], ARGV[1])
+                else
+                    redis.call('rpush', KEYS[1], ARGV[1])
+                    redis.call('rpush', KEYS[3], 1)
+                end
                 LUA,
-            3,
+            4,
             "queues:{{$queue}}",
             "queues:{{$queue}}:payloads",
             "queues:{{$queue}}:notify",
+            "queues:{{$queue}}:delayed",
             Str::uuid7()->toString(),
             $payload,
+            $delaySeconds > 0 ? (string) now()->addSeconds($delaySeconds)->getTimestampMs() : '0',
         ]);
 
         return $id;

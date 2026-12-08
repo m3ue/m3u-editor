@@ -1,23 +1,20 @@
 <?php
 
 /**
- * The opt-in hand-off of the sync pipeline's Dynamic Groups phase to the Rust worker (it
- * collects each rule's TMDB ids), the callback that writes the groups with them, and the TMDB
- * rate limit both workers share.
+ * The Dynamic Groups refreshes the editor queues on the Rust worker (it collects each rule's
+ * TMDB ids and writes the groups with them), and the TMDB rate limit both share.
  */
 
 use App\Enums\Status;
 use App\Enums\SyncRunPhase;
 use App\Enums\SyncRunStatus;
 use App\Jobs\SyncDynamicGroups;
-use App\Models\DynamicGroup;
 use App\Models\Playlist;
 use App\Models\SyncRun;
 use App\Models\User;
 use App\Services\RustWorker;
 use App\Services\TmdbService;
 use App\Settings\GeneralSettings;
-use Illuminate\Contracts\Queue\Job as QueueJob;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Redis;
@@ -54,13 +51,6 @@ beforeEach(function () {
     app()->instance(TmdbService::class, new TmdbService($settings));
 });
 
-it('lists the enabled, valid rules for the Rust worker by their index', function () {
-    expect(SyncDynamicGroups::rustRules($this->playlist))->toBe([
-        ['index' => 0, 'type' => 'vod', 'source' => 'trending', 'params' => ['time_window' => 'day']],
-        ['index' => 3, 'type' => 'series', 'source' => 'tmdb_network', 'params' => ['network_id' => 49]],
-    ]);
-});
-
 it('takes its TMDB slots from the limit it shares with the Rust worker', function () {
     $this->mock(RustWorker::class, fn ($mock) => $mock->shouldReceive('isEnabled')->andReturnTrue());
     $connection = Mockery::mock();
@@ -73,17 +63,20 @@ it('takes its TMDB slots from the limit it shares with the Rust worker', functio
     expect(app(TmdbService::class)->getPopularMovies())->toHaveCount(1);
 });
 
-it('hands a queued refresh outside the pipeline to the Rust worker, without a run', function () {
-    $worker = Mockery::mock(RustWorker::class)->makePartial();
-    $worker->shouldReceive('isEnabled')->andReturnTrue();
-    $worker->shouldReceive('collectDynamicGroupIds')->once()->withArgs(fn (Playlist $playlist, array $tmdb, array $rules, array $context): bool => $playlist->is($this->playlist)
-        && count($rules) === 2
-        && $context === ['sync_run_id' => null]);
-    app()->instance(RustWorker::class, $worker);
+it('queues one delayed Rust worker refresh for a burst of form saves', function () {
+    SyncDynamicGroups::queueRefresh($this->playlist->id);
+    SyncDynamicGroups::queueRefresh($this->playlist->id);
 
-    $job = new SyncDynamicGroups(playlistId: $this->playlist->id);
-    $job->setJob(Mockery::mock(QueueJob::class));
-    $job->handle();
+    expect(app(RustWorker::class)->pushed)->toBe([[
+        'job' => 'playlist.refresh-dynamic-groups',
+        'data' => ['playlist_id' => $this->playlist->id],
+        'queue_suffix' => '',
+        'delay_seconds' => SyncDynamicGroups::REFRESH_DELAY_SECONDS,
+    ]]);
 
-    expect(DynamicGroup::count())->toBe(0);
+    // Once the waiting refresh is due, the next save queues another
+    $this->travel(SyncDynamicGroups::REFRESH_DELAY_SECONDS + 1)->seconds();
+    SyncDynamicGroups::queueRefresh($this->playlist->id);
+
+    expect(app(RustWorker::class)->pushed)->toHaveCount(2);
 });

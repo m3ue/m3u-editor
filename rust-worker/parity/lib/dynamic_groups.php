@@ -15,7 +15,7 @@
  * stop paging early, sources that don't apply to a type), a disabled rule and an unknown source.
  */
 
-use App\Jobs\SyncDynamicGroups;
+use App\Models\DynamicGroup;
 use App\Models\Playlist;
 use App\Services\TmdbService;
 use App\Settings\GeneralSettings;
@@ -89,7 +89,15 @@ if ($mode === 'options') {
     // The worker's sync reads the TMDB key from the settings table
     DB::table('settings')->updateOrInsert(['group' => 'general', 'name' => 'tmdb_api_key'], ['payload' => json_encode('parity'), 'locked' => false]);
     $tmdb = [...app(TmdbService::class)->rustConfig(), 'base_url' => "{$provider}/tmdb/3"];
-    file_put_contents($argv[5], json_encode(['tmdb' => $tmdb, 'rules' => SyncDynamicGroups::rustRules($playlist)], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
+    // The rules the worker collects (media::dynamic_groups::fetch_rules()): the valid, enabled ones, by their index
+    $rules = [];
+    foreach (collect($playlist->dynamic_groups_config ?? [])->values() as $index => $configured) {
+        ['type' => $type, 'source' => $source, 'name' => $name] = DynamicGroup::ruleIdentity($configured);
+        if (in_array($type, ['vod', 'series'], true) && $source !== '' && $name !== '' && ($configured['enabled'] ?? false)) {
+            $rules[] = ['index' => (int) $index, 'type' => $type, 'source' => $source, 'params' => (array) ($configured['tmdb_params'] ?? [])];
+        }
+    }
+    file_put_contents($argv[5], json_encode(['tmdb' => $tmdb, 'rules' => $rules], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
 
     return;
 }

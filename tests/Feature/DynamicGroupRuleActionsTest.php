@@ -1,6 +1,5 @@
 <?php
 
-use App\Enums\SyncRunPhase;
 use App\Filament\Resources\DynamicGroups\Pages\ViewDynamicGroup;
 use App\Filament\Resources\SeriesDynamicGroups\Pages\ListSeriesDynamicGroups;
 use App\Filament\Resources\VodDynamicGroups\Pages\ListVodDynamicGroups;
@@ -10,6 +9,7 @@ use App\Models\Channel;
 use App\Models\DynamicGroup;
 use App\Models\Playlist;
 use App\Models\User;
+use App\Services\RustWorker;
 use App\Services\TmdbService;
 use App\Settings\GeneralSettings;
 use Filament\Actions\Testing\TestAction;
@@ -17,7 +17,6 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Http;
 use Livewire\Livewire;
-use Tests\Support\CollectedDynamicGroups;
 
 uses(RefreshDatabase::class);
 
@@ -79,7 +78,7 @@ function dynamicGroupRuleActionsGroup($t, string $name = 'Trending Now', array $
 
 // --- Create -------------------------------------------------------------------
 
-it('creates a rule with its caching options without calling TMDB, and the queued refresh fills it', function () {
+it('creates a rule with its caching options without calling TMDB, and queues a refresh', function () {
     $this->tmdb->shouldNotReceive('collectDynamicGroupResults');
 
     Livewire::test(ListVodDynamicGroups::class)
@@ -115,17 +114,13 @@ it('creates a rule with its caching options without calling TMDB, and the queued
         ->and($group->last_synced_at)->toBeNull()
         ->and($group->channels()->count())->toBe(0);
 
-    Bus::assertDispatched(SyncDynamicGroups::class, fn (SyncDynamicGroups $job): bool => $job->playlistId === $this->playlist->id
-        && $job->refreshMembership
-        && $job->delay !== null);
-
-    // The queued refresh is what calls TMDB.
-    $this->tmdb->shouldReceive('collectDynamicGroupResults')
-        ->andReturn([['tmdb_id' => '550', 'title' => 'Fight Club', 'year' => '1999']]);
-    CollectedDynamicGroups::sync(new SyncDynamicGroups($this->playlist->id));
-
-    expect($group->fresh()->last_synced_at)->not->toBeNull()
-        ->and($group->channels()->pluck('channels.id')->all())->toBe([$this->channel->id]);
+    // The refresh the Rust worker runs is what calls TMDB.
+    expect(app(RustWorker::class)->pushed)->toBe([[
+        'job' => 'playlist.refresh-dynamic-groups',
+        'data' => ['playlist_id' => $this->playlist->id],
+        'queue_suffix' => '',
+        'delay_seconds' => SyncDynamicGroups::REFRESH_DELAY_SECONDS,
+    ]]);
 });
 
 it('creates a disabled rule as a turned-off group without calling TMDB', function () {
@@ -250,19 +245,8 @@ it('keeps one waiting refresh per playlist however many saves queue one', functi
         ->callAction(TestAction::make('edit')->table($group->fresh()), data: ['name' => 'Second']);
     SyncDynamicGroups::queueRefresh($this->playlist->id);
 
-    expect($group->fresh()->name)->toBe('Second');
-    Bus::assertDispatchedTimes(SyncDynamicGroups::class, 1);
-});
-
-it('never folds a pipeline run into a waiting refresh', function () {
-    SyncDynamicGroups::queueRefresh($this->playlist->id);
-    dispatch(new SyncDynamicGroups(
-        playlistId: $this->playlist->id,
-        syncRunId: 123,
-        completionPhase: SyncRunPhase::DynamicGroups,
-    ));
-
-    Bus::assertDispatchedTimes(SyncDynamicGroups::class, 2);
+    expect($group->fresh()->name)->toBe('Second')
+        ->and(app(RustWorker::class)->pushed)->toHaveCount(1);
 });
 
 it('hides edit for a row whose rule is no longer in the playlist config', function () {

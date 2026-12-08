@@ -16,7 +16,6 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\RateLimiter;
 use Livewire\Livewire;
-use Tests\Support\CollectedDynamicGroups;
 
 uses(RefreshDatabase::class);
 
@@ -236,7 +235,7 @@ it('does not recreate the deleted DynamicGroup when SyncDynamicGroups runs after
     // Now run the sync job synchronously. If the rule is still in the
     // config, SyncDynamicGroups::runSync() will recreate the row. The
     // fix's job is to make sure the rule is gone first.
-    CollectedDynamicGroups::sync(new SyncDynamicGroups(playlistId: $this->playlist->id));
+    (new SyncDynamicGroups(playlistId: $this->playlist->id))->handle();
 
     // The deleted row must NOT come back. The two 'Keep *' rows are still
     // there because their rules survived. Same-name but different-type /
@@ -352,7 +351,7 @@ it('keeps a disabled rule and its row, turned off, when the sync runs', function
         ]);
     }
 
-    CollectedDynamicGroups::sync(new SyncDynamicGroups(playlistId: $this->playlist->id));
+    (new SyncDynamicGroups(playlistId: $this->playlist->id))->handle();
 
     expect(DynamicGroup::where('playlist_id', $this->playlist->id)->orderBy('name')->pluck('enabled', 'name')->all())
         ->toBe(['Active' => true, 'Paused' => false])
@@ -366,7 +365,7 @@ it('keeps every rule in dynamic_groups_config when the sync runs with TMDB uncon
 
     ['rules' => $rules] = seedConfigAndRowsForIssue1550Test($this);
 
-    CollectedDynamicGroups::sync(new SyncDynamicGroups(playlistId: $this->playlist->id));
+    (new SyncDynamicGroups(playlistId: $this->playlist->id))->handle();
 
     expect(DynamicGroup::where('playlist_id', $this->playlist->id)->count())->toBe(0)
         ->and($this->playlist->fresh()->dynamic_groups_config)->toEqual($rules);

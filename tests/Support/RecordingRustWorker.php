@@ -14,7 +14,7 @@ use Spatie\Tags\Tag;
 class RecordingRustWorker extends RustWorker
 {
     /**
-     * @var list<array{job: string, data: array<string, mixed>, queue_suffix: string}>
+     * @var list<array{job: string, data: array<string, mixed>, queue_suffix: string, delay_seconds: int}>
      */
     public array $pushed = [];
 
@@ -40,9 +40,9 @@ class RecordingRustWorker extends RustWorker
         return $items;
     }
 
-    public function push(string $job, array $data, string $queueSuffix = ''): string
+    public function push(string $job, array $data, string $queueSuffix = '', int $delaySeconds = 0): string
     {
-        $this->pushed[] = ['job' => $job, 'data' => $data, 'queue_suffix' => $queueSuffix];
+        $this->pushed[] = ['job' => $job, 'data' => $data, 'queue_suffix' => $queueSuffix, 'delay_seconds' => $delaySeconds];
 
         return Str::uuid7()->toString();
     }

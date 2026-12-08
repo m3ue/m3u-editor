@@ -85,6 +85,7 @@ it('hands the Xtream import to the Rust worker with the playlist settings and sn
     ]]);
 
     $this->mock(RustWorker::class, function ($mock) {
+        $mock->shouldReceive('runPostProcesses');
         $mock->shouldReceive('isEnabled')->andReturnTrue();
         $mock->shouldReceive('importXtreamPlaylist')->once()->withArgs(function (Playlist $playlist, array $options, array $context): bool {
             return $playlist->is($this->playlist)
@@ -115,6 +116,7 @@ it('applies the editor-side steps and hands the staged rows back to the worker',
         'group_selections' => ['selected_groups' => ['News']],
     ]);
     $this->mock(RustWorker::class, function ($mock) {
+        $mock->shouldReceive('runPostProcesses');
         $mock->shouldReceive('isEnabled')->andReturnTrue();
         $mock->shouldReceive('recordReset')->zeroOrMoreTimes();
         $mock->shouldReceive('importPlaylistChunks')->once()->withArgs(
@@ -199,6 +201,7 @@ it('drops the import when the sync was reset after it was queued', function () {
     $context = ($this->context)();
     SkipIfSyncReset::recordReset($this->playlist);
     $this->mock(RustWorker::class, function ($mock) {
+        $mock->shouldReceive('runPostProcesses');
         $mock->shouldReceive('isEnabled')->andReturnFalse();
         $mock->shouldNotReceive('importPlaylistChunks');
     });
@@ -221,6 +224,7 @@ it('hands the series categories to the worker and announces the series sync', fu
         ['category_id' => '8', 'category_name' => 'Drama', 'auto_enable' => false],
     ];
     $this->mock(RustWorker::class, function ($mock) use ($categories) {
+        $mock->shouldReceive('runPostProcesses');
         $mock->shouldReceive('isEnabled')->andReturnTrue();
         $mock->shouldReceive('importPlaylistSeries')->once()->withArgs(
             fn (Playlist $playlist, string $batchNo, array $sent, array $context): bool => $playlist->is($this->playlist)
@@ -251,6 +255,7 @@ it('hands the series categories to the worker and announces the series sync', fu
 
 it('hands the completion to the worker once the series are imported', function () {
     $this->mock(RustWorker::class, function ($mock) {
+        $mock->shouldReceive('runPostProcesses');
         $mock->shouldReceive('isEnabled')->andReturnTrue();
         $mock->shouldReceive('recordReset')->zeroOrMoreTimes();
         $mock->shouldReceive('completeImport')->once()->withArgs(
@@ -280,6 +285,7 @@ it('hands the completion to the worker once the series are imported', function (
 
 it('hands the completion to the worker straight away when there are no series to import', function () {
     $this->mock(RustWorker::class, function ($mock) {
+        $mock->shouldReceive('runPostProcesses');
         $mock->shouldReceive('completeImport')->once()->withArgs(
             fn (ProcessM3uImportComplete $job): bool => ! $job->runningSeriesImport
         );
@@ -385,6 +391,7 @@ it('hands an M3U import to the Rust worker with where to read the playlist', fun
         'import_prefs' => ['ignored_file_types' => ['.mkv']],
     ]);
     $this->mock(RustWorker::class, function ($mock) {
+        $mock->shouldReceive('runPostProcesses');
         $mock->shouldReceive('isEnabled')->andReturnTrue();
         $mock->shouldReceive('importM3uPlaylist')->once()->withArgs(function (Playlist $playlist, array $options, array $context): bool {
             return $playlist->is($this->playlist)
@@ -405,6 +412,7 @@ it('reads an uploaded M3U file from local storage', function () {
     Storage::disk('local')->put('uploads/list.m3u', "#EXTM3U\n");
     $this->playlist->updateQuietly(['xtream' => false, 'url' => null, 'uploads' => 'uploads/list.m3u']);
     $this->mock(RustWorker::class, function ($mock) {
+        $mock->shouldReceive('runPostProcesses');
         $mock->shouldReceive('isEnabled')->andReturnTrue();
         $mock->shouldReceive('importM3uPlaylist')->once()->withArgs(
             fn (Playlist $playlist, array $options): bool => $options['source'] === ['type' => 'file', 'path' => Storage::disk('local')->path('uploads/list.m3u')]
@@ -417,6 +425,7 @@ it('reads an uploaded M3U file from local storage', function () {
 it('warns about rejected M3U lines and hands the staged rows back', function () {
     Notification::fake();
     $this->mock(RustWorker::class, function ($mock) {
+        $mock->shouldReceive('runPostProcesses');
         $mock->shouldReceive('importPlaylistChunks')->once()->withArgs(
             fn (array $options, array $context): bool => $options['live_chunks'] === 2
                 && $options['vod_chunks'] === 0
@@ -438,6 +447,7 @@ it('warns about rejected M3U lines and hands the staged rows back', function () 
 
 it('hands only the completion to the worker after an M3U import', function () {
     $this->mock(RustWorker::class, function ($mock) {
+        $mock->shouldReceive('runPostProcesses');
         $mock->shouldReceive('completeImport')->once()->withArgs(
             fn (ProcessM3uImportComplete $job): bool => $job->maxHit
                 && $job->batchNo === 'batch-1'

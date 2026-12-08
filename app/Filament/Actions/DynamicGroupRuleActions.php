@@ -202,7 +202,6 @@ class DynamicGroupRuleActions
             (array) ($rule['tmdb_params'] ?? []),
             $index,
             (bool) ($rule['enabled'] ?? false),
-            refreshMembership: false,
         );
 
         SyncDynamicGroups::queueRefresh($playlist->id);

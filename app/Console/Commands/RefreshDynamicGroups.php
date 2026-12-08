@@ -2,9 +2,9 @@
 
 namespace App\Console\Commands;
 
-use App\Jobs\SyncDynamicGroups;
 use App\Models\DynamicGroup;
 use App\Models\Playlist;
+use App\Services\RustWorker;
 use Illuminate\Console\Command;
 
 /**
@@ -55,11 +55,11 @@ class RefreshDynamicGroups extends Command
                     return;
                 }
 
-                dispatch(new SyncDynamicGroups(playlistId: $playlist->id));
+                app(RustWorker::class)->refreshDynamicGroups($playlist->id);
                 $count++;
             });
 
-        $this->info("Dispatched SyncDynamicGroups for {$count} playlist(s); skipped {$skipped} with no enabled rules.");
+        $this->info("Queued a Dynamic Groups refresh for {$count} playlist(s); skipped {$skipped} with no enabled rules.");
 
         return self::SUCCESS;
     }

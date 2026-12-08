@@ -1,9 +1,6 @@
 <?php
 
 use App\Enums\Status;
-use App\Enums\SyncRunPhase;
-use App\Enums\SyncRunStatus;
-use App\Jobs\SyncDynamicGroups;
 use App\Models\Channel;
 use App\Models\DynamicGroup;
 use App\Models\DynamicGroupItemSnapshot;
@@ -14,9 +11,7 @@ use App\Services\TmdbService;
 use App\Settings\GeneralSettings;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\RateLimiter;
-use Tests\Support\CollectedDynamicGroups;
 
 uses(RefreshDatabase::class);
 
@@ -38,87 +33,6 @@ beforeEach(function () {
 
     RateLimiter::shouldReceive('tooManyAttempts')->andReturnFalse();
     RateLimiter::shouldReceive('hit')->andReturn(1);
-});
-
-// ──────────────────────────────────────────────────────────────────────────────
-// Capture: pipeline (syncRunId set) writes snapshots; cron (syncRunId null) skips.
-// ──────────────────────────────────────────────────────────────────────────────
-
-it('captures a snapshot per item when the job is dispatched via the pipeline', function () {
-    Http::fake([
-        'https://api.themoviedb.org/3/trending/movie/week*' => Http::response([
-            'results' => [
-                ['id' => 100, 'title' => 'Hot Movie', 'media_type' => 'movie', 'release_date' => '2024-01-01'],
-                ['id' => 200, 'title' => 'Cold Movie', 'media_type' => 'movie', 'release_date' => '2024-02-02'],
-            ],
-        ], 200),
-    ]);
-
-    $chanA = Channel::factory()->create([
-        'user_id' => $this->user->id,
-        'playlist_id' => $this->playlist->id,
-        'is_vod' => true, 'enabled' => true, 'tmdb_id' => '100',
-    ]);
-    $chanB = Channel::factory()->create([
-        'user_id' => $this->user->id,
-        'playlist_id' => $this->playlist->id,
-        'is_vod' => true, 'enabled' => true, 'tmdb_id' => '200',
-    ]);
-
-    $this->playlist->update(['dynamic_groups_config' => [[
-        'enabled' => true, 'type' => 'vod', 'source' => 'trending',
-        'name' => 'Trending Now', 'tmdb_params' => [],
-    ]]]);
-
-    $run = SyncRun::factory()->create([
-        'playlist_id' => $this->playlist->id,
-        'user_id' => $this->user->id,
-        'phases' => [SyncRunPhase::DynamicGroups->value],
-        'status' => SyncRunStatus::Running->value,
-    ]);
-
-    CollectedDynamicGroups::sync(new SyncDynamicGroups(
-        playlistId: $this->playlist->id,
-        syncRunId: $run->id,
-    ));
-
-    $group = DynamicGroup::where('playlist_id', $this->playlist->id)->first();
-
-    // Two snapshot rows: one per matched channel.
-    expect(DynamicGroupItemSnapshot::where('dynamic_group_id', $group->id)
-        ->where('sync_run_id', $run->id)
-        ->count())->toBe(2)
-        ->and(DynamicGroupItemSnapshot::where('dynamic_group_id', $group->id)
-            ->where('sync_run_id', $run->id)
-            ->pluck('item_id')->sort()->values()->all())
-        ->toBe(collect([$chanA->id, $chanB->id])->sort()->values()->all());
-});
-
-it('does NOT capture a snapshot when the job runs without a syncRunId (cron path)', function () {
-    Http::fake([
-        'https://api.themoviedb.org/3/trending/movie/week*' => Http::response([
-            'results' => [
-                ['id' => 100, 'title' => 'Hot Movie', 'media_type' => 'movie', 'release_date' => '2024-01-01'],
-            ],
-        ], 200),
-    ]);
-
-    Channel::factory()->create([
-        'user_id' => $this->user->id,
-        'playlist_id' => $this->playlist->id,
-        'is_vod' => true, 'enabled' => true, 'tmdb_id' => '100',
-    ]);
-
-    $this->playlist->update(['dynamic_groups_config' => [[
-        'enabled' => true, 'type' => 'vod', 'source' => 'trending',
-        'name' => 'Trending Now', 'tmdb_params' => [],
-    ]]]);
-
-    // No syncRunId - this is the `app:refresh-dynamic-groups` cron shape.
-    CollectedDynamicGroups::sync(new SyncDynamicGroups(playlistId: $this->playlist->id));
-
-    $group = DynamicGroup::where('playlist_id', $this->playlist->id)->first();
-    expect(DynamicGroupItemSnapshot::where('dynamic_group_id', $group->id)->count())->toBe(0);
 });
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -225,43 +139,6 @@ it('prunable() only targets rows older than 30 days', function () {
 // get a snapshot marker row, so it's discoverable as the latest run and the
 // next nonempty run diffs against it (not against an older nonempty run).
 // ──────────────────────────────────────────────────────────────────────────────
-
-it('writes a snapshot marker row for a successful run with zero local matches', function () {
-    Http::fake([
-        'https://api.themoviedb.org/3/trending/movie/week*' => Http::response([
-            'results' => [
-                ['id' => 999, 'title' => 'Not Local', 'media_type' => 'movie', 'release_date' => '2024-01-01'],
-            ],
-        ], 200),
-    ]);
-
-    $this->playlist->update(['dynamic_groups_config' => [[
-        'enabled' => true, 'type' => 'vod', 'source' => 'trending',
-        'name' => 'Trending Now', 'tmdb_params' => [],
-    ]]]);
-
-    $run = SyncRun::factory()->create([
-        'playlist_id' => $this->playlist->id,
-        'user_id' => $this->user->id,
-        'phases' => [SyncRunPhase::DynamicGroups->value],
-        'status' => SyncRunStatus::Running->value,
-    ]);
-
-    // No local channel matches tmdb_id 999, so this run has zero local matches.
-    CollectedDynamicGroups::sync(new SyncDynamicGroups(playlistId: $this->playlist->id, syncRunId: $run->id));
-
-    $group = DynamicGroup::where('playlist_id', $this->playlist->id)->first();
-
-    expect(DynamicGroupItemSnapshot::where('dynamic_group_id', $group->id)
-        ->where('sync_run_id', $run->id)
-        ->count())->toBe(1);
-
-    // That run is now discoverable as the group's latest snapshotted run.
-    $latestRunId = DynamicGroupItemSnapshot::where('dynamic_group_id', $group->id)
-        ->whereNotNull('sync_run_id')
-        ->max('sync_run_id');
-    expect($latestRunId)->toBe($run->id);
-});
 
 it('diffForRun does not leak the empty-run marker into added/removed and compares the next run against the empty run', function () {
     $group = DynamicGroup::create([

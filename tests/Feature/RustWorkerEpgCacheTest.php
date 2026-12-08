@@ -40,6 +40,7 @@ beforeEach(function () {
 it('hands the cache parse to the Rust worker without touching the cache files', function () {
     Storage::disk('local')->put("{$this->cacheDir}/metadata.json", '{"stale":true}');
     $this->mock(RustWorker::class, function ($mock) {
+        $mock->shouldReceive('runPostProcesses');
         $mock->shouldReceive('generateEpgCache')->once()->withArgs(
             fn (Epg $epg, string $file, string $cacheRoot, array $plan, bool $notify) => $epg->is($this->epg)
                 && $file === $this->guidePath
@@ -75,7 +76,7 @@ it('pushes the cache job with the app timezone and build plan', function () {
     $connection = Mockery::mock();
     Redis::shouldReceive('connection')->with('rust-worker')->andReturn($connection);
     $connection->shouldReceive('command')->once()->withArgs(function (string $command, array $parameters): bool {
-        $payload = json_decode($parameters[6], true);
+        $payload = json_decode($parameters[7], true);
 
         return $command === 'eval'
             && $parameters[2] === 'queues:{rust}'
@@ -152,6 +153,7 @@ it('sends the DVR programmes to the worker after finishing the cache metadata', 
     $this->epg->updateQuietly(['status' => Status::Processing, 'processing_phase' => 'cache', 'is_cached' => false]);
     $context = ['has_dvr' => true, 'notify' => true, 'started_at' => microtime(true) - 3];
     $this->mock(RustWorker::class, function ($mock) use ($context) {
+        $mock->shouldReceive('runPostProcesses');
         $mock->shouldReceive('populateDvrProgrammes')->once()->withArgs(
             fn (Epg $epg, string $store, int $total, array $passed) => $epg->is($this->epg)
                 && $store === Storage::disk('local')->path("{$this->cacheDir}/programmes.sqlite")

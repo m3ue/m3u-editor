@@ -5,6 +5,7 @@ use App\Jobs\SyncDynamicGroups;
 use App\Models\DynamicGroup;
 use App\Models\Playlist;
 use App\Models\User;
+use App\Services\RustWorker;
 use App\Services\TmdbService;
 use App\Settings\GeneralSettings;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -161,11 +162,12 @@ it('updates the group rows in the request without calling TMDB, then queues a re
     expect($created->enabled)->toBeTrue()
         ->and($created->last_synced_at)->toBeNull();
 
-    Bus::assertDispatchedTimes(SyncDynamicGroups::class, 1);
-    Bus::assertDispatched(SyncDynamicGroups::class, fn (SyncDynamicGroups $job): bool => $job->playlistId === $this->playlist->id
-        && $job->refreshMembership
-        && $job->syncRunId === null
-        && $job->delay !== null);
+    expect(app(RustWorker::class)->pushed)->toBe([[
+        'job' => 'playlist.refresh-dynamic-groups',
+        'data' => ['playlist_id' => $this->playlist->id],
+        'queue_suffix' => '',
+        'delay_seconds' => SyncDynamicGroups::REFRESH_DELAY_SECONDS,
+    ]]);
 });
 
 it('does not re-sync the dynamic groups when a playlist form save leaves the rules alone', function () {

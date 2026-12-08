@@ -54,6 +54,21 @@ impl CollectDynamicGroupIds {
     }
 }
 
+/// Queued by the editor for a playlist's Dynamic Groups outside a sync run (a form save's
+/// delayed refresh, the daily `app:refresh-dynamic-groups`): `SyncDynamicGroups::handle()`, which
+/// collects the rules' TMDB ids or syncs the groups now (`media::dynamic_groups::start()`).
+#[derive(Queueable)]
+pub struct RefreshDynamicGroups {
+    pub playlist_id: i64,
+}
+
+#[job(name = "playlist.refresh-dynamic-groups", tries = 1, timeout = 15.minutes())]
+impl RefreshDynamicGroups {
+    async fn handle(self) -> laravel::Result<()> {
+        crate::media::dynamic_groups::start(self.playlist_id, None).await
+    }
+}
+
 async fn collected(
     playlist_id: i64,
     context: &Value,

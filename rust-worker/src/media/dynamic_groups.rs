@@ -21,17 +21,18 @@ const CHUNK_SIZE: usize = 1000;
 /// `EMPTY_RUN_MARKER_ITEM_ID`: the snapshot row of a run that matched nothing.
 const EMPTY_RUN_MARKER_ITEM_ID: i64 = 0;
 
-/// `SyncPipelineService::dispatchDynamicGroups()`: the rules' TMDB ids collected (then
-/// `collected()` runs the sync), or, with TMDB unconfigured or no rule to fetch, the sync run
-/// now (its cleanup still drops stale rows) and the phase completed.
-pub async fn start(playlist: &Playlist, run_id: i64) -> laravel::Result<()> {
+/// `SyncPipelineService::dispatchDynamicGroups()` for a sync run, and `SyncDynamicGroups::handle()`
+/// for a refresh outside one (`run_id` none): the rules' TMDB ids collected (then `collected()`
+/// runs the sync), or, with TMDB unconfigured or no rule to fetch, the sync run now (its cleanup
+/// still drops stale rows) and a run's phase completed.
+pub async fn start(playlist_id: i64, run_id: Option<i64>) -> laravel::Result<()> {
     let settings = GeneralSettings::load().await?;
-    let rules = fetch_rules(playlist.id).await?;
+    let rules = fetch_rules(playlist_id).await?;
     if let Some(tmdb) = crate::media::on_demand::tmdb_config(&settings)
         && !rules.is_empty()
     {
         CollectDynamicGroupIds {
-            playlist_id: playlist.id,
+            playlist_id,
             tmdb,
             rules,
             context: json!({"sync_run_id": run_id}),
@@ -40,7 +41,7 @@ pub async fn start(playlist: &Playlist, run_id: i64) -> laravel::Result<()> {
         .await?;
         return Ok(());
     }
-    refresh(playlist.id, Some(run_id), &HashMap::new()).await
+    refresh(playlist_id, run_id, &HashMap::new()).await
 }
 
 /// `DynamicGroupIdsCollected`: the sync with the collected ids (none when the collection failed,

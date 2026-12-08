@@ -34,7 +34,7 @@ pub use custom_playlist_processing::RunCustomPlaylistProcessing;
 pub use duplicate::DuplicatePlaylist;
 pub use duplicate_custom::DuplicateCustomPlaylistItems;
 pub use dvr_retention::EnforceDvrRetention;
-pub use dynamic_groups::{CollectDynamicGroupIds, Rule as DynamicGroupRule};
+pub use dynamic_groups::{CollectDynamicGroupIds, RefreshDynamicGroups, Rule as DynamicGroupRule};
 pub use epg_mapping::{BuildEpgMapCandidates, MapEpgChannels};
 pub use fetch_vod_metadata::FetchVodMetadata;
 pub use find_replace::FindAndReplace;

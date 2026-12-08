@@ -279,10 +279,6 @@ it('the materializeRule helper appends the rule to the playlist and materializes
     // Drive the same flow the using() closure would, so the test focuses
     // on the closure's logic - Filament's form-fill + dispatch is its
     // job to test separately.
-    $tmdb = Mockery::mock(TmdbService::class);
-    $tmdb->shouldReceive('collectDynamicGroupResults')
-        ->andReturn([['tmdb_id' => '12345']]);
-    app()->instance(TmdbService::class, $tmdb);
 
     $playlist = $this->playlist;
     $rule = [
@@ -296,8 +292,7 @@ it('the materializeRule helper appends the rule to the playlist and materializes
     $config[] = $rule;
     $playlist->update(['dynamic_groups_config' => $config]);
 
-    // As the Rust worker's collection hands them over (see CollectedDynamicGroups)
-    $job = new SyncDynamicGroups($playlist->id, collectedTmdbIds: [count($config) - 1 => ['12345']]);
+    $job = new SyncDynamicGroups($playlist->id);
     $group = $job->materializeRule(
         $playlist->fresh(),
         $rule['type'],

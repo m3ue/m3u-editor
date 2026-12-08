@@ -120,7 +120,7 @@ class EditPlaylist extends EditRecord
         PlaylistResource::syncM3uPrimaryProfileFromForm($record, $this->form->getRawState());
 
         if ($record->wasChanged('dynamic_groups_config')) {
-            (new SyncDynamicGroups($record->id, refreshMembership: false))->handle();
+            (new SyncDynamicGroups($record->id))->handle();
             SyncDynamicGroups::queueRefresh($record->id);
         }
     }

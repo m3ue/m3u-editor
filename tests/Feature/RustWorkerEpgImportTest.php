@@ -54,14 +54,16 @@ it('pushes jobs in the Laravel for Rust queue format without the key prefix', fu
     $connection = Mockery::mock();
     Redis::shouldReceive('connection')->with('rust-worker')->andReturn($connection);
     $connection->shouldReceive('command')->once()->withArgs(function (string $command, array $parameters): bool {
-        [, $keys, $available, $payloads, $notify, $delivery, $payload] = $parameters;
+        [, $keys, $available, $payloads, $notify, $delayed, $delivery, $payload, $dueAt] = $parameters;
         $decoded = json_decode($payload, true);
 
         return $command === 'eval'
-            && $keys === 3
+            && $keys === 4
             && $available === 'queues:{rust}'
             && $payloads === 'queues:{rust}:payloads'
             && $notify === 'queues:{rust}:notify'
+            && $delayed === 'queues:{rust}:delayed'
+            && $dueAt === '0'
             && Str::isUuid($delivery)
             && $decoded['version'] === 1
             && $decoded['job'] === 'epg.import-channels'
@@ -78,6 +80,7 @@ it('pushes jobs in the Laravel for Rust queue format without the key prefix', fu
 it('hands the parse to the Rust worker and keeps the download for it', function () {
     Http::fake(['epg.example.test/*' => Http::response('<tv><channel id="a"><display-name>A</display-name></channel></tv>')]);
     $this->mock(RustWorker::class, function ($mock) {
+        $mock->shouldReceive('runPostProcesses');
         $mock->shouldReceive('importEpgChannels')->once()->withArgs(
             fn (Epg $epg, string $file, ?string $download) => $epg->is($this->epg)
                 && $download === "{$this->epg->file_path}.download"
