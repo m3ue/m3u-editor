@@ -497,6 +497,7 @@ pub async fn dispatch_sync_phases(phases: PathBuf, console: &mut Console) -> lar
     }
 
     let dispatches: Vec<Dispatch> = serde_json::from_slice(&std::fs::read(phases)?)?;
+    let callbacks = crate::support::callbacks::fake();
     for dispatch in dispatches {
         let Some(run) = SyncRun::query()
             .filter(SyncRun::id.eq(dispatch.sync_run_id))
@@ -564,6 +565,18 @@ pub async fn dispatch_sync_phases(phases: PathBuf, console: &mut Console) -> lar
             let job = pushed.job();
             lines.push(json!({"job": "playlist.series-merge", "playlist_id": job.playlist_id, "merge": job.merge, "timezone": job.timezone, "context": job.context}));
         }
+        for pushed in queue.pushed::<crate::jobs::fetch_tmdb_ids::FetchTmdbIds>() {
+            use sha2::{Digest, Sha256};
+            let job = pushed.job();
+            let mut options = serde_json::to_value(&job.options)?;
+            let tmdb = &job.options.tmdb;
+            options["tmdb"] = json!({
+                "key": hex::encode(Sha256::digest(tmdb.api_key.as_bytes())),
+                "language": tmdb.language,
+                "rate_limit": tmdb.rate_limit,
+            });
+            lines.push(json!({"job": "playlist.fetch-tmdb-ids", "options": options, "timezone": job.timezone, "context": job.context}));
+        }
         for pushed in queue.pushed::<crate::jobs::FetchSeriesMetadata>() {
             use sha2::{Digest, Sha256};
             let job = pushed.job();
@@ -616,6 +629,10 @@ pub async fn dispatch_sync_phases(phases: PathBuf, console: &mut Console) -> lar
         for pushed in queue.pushed::<CompleteSyncPhase>() {
             let job = pushed.job();
             lines.push(json!({"job": "complete", "sync_run_id": job.sync_run_id, "phase": job.phase}));
+        }
+        // The editor callbacks, as the editor's side runs them: TmdbIdsFetched for an empty lookup
+        for (job, data) in callbacks.take() {
+            lines.push(json!({"job": "callback", "callback": job, "playlist_id": data["playlist_id"], "stage": data["stage"], "result": data["result"], "context": data["context"]}));
         }
         for line in lines {
             console.line(line.to_string());

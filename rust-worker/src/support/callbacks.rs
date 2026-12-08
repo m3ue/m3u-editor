@@ -4,9 +4,40 @@
 //! `$class->method(Job $job, array $data)`, so no PHP `serialize()` output is needed. The keys
 //! and the two `RPUSH`es match PHP's `RedisQueue::pushRaw` Lua script.
 
+use std::sync::{Arc, Mutex};
+
 use crate::support::app_time;
 use laravel::{redis, str};
 use serde_json::{Value, json};
+
+/// The pushes a [`fake`] records instead of queueing them: `(queue, job, data)`.
+type Recorded = Arc<Mutex<Vec<(String, String, Value)>>>;
+
+static FAKE: Mutex<Option<Recorded>> = Mutex::new(None);
+
+/// Records the editor callbacks pushed from here on instead of queueing them (the parity
+/// consoles, which must not reach the editor's queue). Dropping it stops recording.
+pub struct Fake(Recorded);
+
+pub fn fake() -> Fake {
+    let recorded = Recorded::default();
+    *FAKE.lock().expect("callbacks fake lock") = Some(recorded.clone());
+    Fake(recorded)
+}
+
+impl Fake {
+    /// The pushes so far, as `(job, data)`, emptying the record.
+    pub fn take(&self) -> Vec<(String, Value)> {
+        let mut recorded = self.0.lock().expect("callbacks fake lock");
+        recorded.drain(..).map(|(_, job, data)| (job, data)).collect()
+    }
+}
+
+impl Drop for Fake {
+    fn drop(&mut self) {
+        *FAKE.lock().expect("callbacks fake lock") = None;
+    }
+}
 
 /// The editor's `database.redis.options.prefix`: `env('REDIS_PREFIX', 'm3u_editor_database_')`.
 fn php_redis_prefix() -> String {
@@ -14,6 +45,14 @@ fn php_redis_prefix() -> String {
 }
 
 pub async fn push(queue: &str, job: &str, data: Value) -> laravel::Result<()> {
+    let recording = FAKE.lock().expect("callbacks fake lock").clone();
+    if let Some(recorded) = recording {
+        recorded
+            .lock()
+            .expect("callbacks fake lock")
+            .push((queue.to_owned(), job.to_owned(), data));
+        return Ok(());
+    }
     let id = str::uuid().to_string();
     let pushed_at = app_time::instant().as_duration().as_secs_f64();
     let payload = json!({

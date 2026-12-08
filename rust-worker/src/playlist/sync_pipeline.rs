@@ -239,6 +239,9 @@ pub async fn dispatch_phase(run: &SyncRun, phase: Phase) -> laravel::Result<()> 
         }
         Phase::VodMetadata => crate::media::vod_sync::start(&playlist, run.id, timezone).await?,
         Phase::SeriesMetadata => crate::media::series_sync::start(&playlist, run.id, timezone).await?,
+        Phase::VodTmdb | Phase::SeriesTmdb => {
+            crate::media::tmdb_sync::start(&playlist, run.id, phase, timezone).await?
+        }
         Phase::VodStrm | Phase::VodStrmPostProbe => {
             let settings = GeneralSettings::load().await?;
             let Some(options) = vod_strm_options(&playlist, &settings).await? else {

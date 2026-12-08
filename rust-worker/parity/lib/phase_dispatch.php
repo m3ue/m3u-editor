@@ -15,11 +15,13 @@
  * Usage: DB_DATABASE=<copy> php phase_dispatch.php setup <playlist_id>
  *        DB_DATABASE=<copy> php phase_dispatch.php php <playlist_id>
  *        DB_DATABASE=<copy> php phase_dispatch.php options <playlist_id> <out.json>
+ *        DB_DATABASE=<copy> php phase_dispatch.php callbacks <playlist_id> <worker_output>
  *        DB_DATABASE=<copy> php phase_dispatch.php status <playlist_id>
  */
 
 use App\Enums\SyncRunPhase;
 use App\Jobs\CompleteSyncPhase;
+use App\Jobs\FetchTmdbIds;
 use App\Jobs\ProcessM3uImportSeries;
 use App\Jobs\ProcessM3uImportSeriesEpisodes;
 use App\Jobs\ProcessVodChannels;
@@ -77,6 +79,10 @@ $cases = [
     'series-finish-failed-series' => ['series_metadata', 'merge'],
     'series-finish-rate-limited' => ['series_metadata', true],
     'series-finish-run-failed' => ['series_metadata', 'merge'],
+    'vod-tmdb' => ['vod_tmdb', false],
+    'series-tmdb' => ['series_tmdb', false],
+    'vod-tmdb-none' => ['vod_tmdb', true],
+    'series-tmdb-none' => ['series_tmdb', 'merge'],
 ];
 
 /**
@@ -215,6 +221,10 @@ if ($mode === 'setup') {
     foreach ($strmSettings as $name => $value) {
         DB::table('settings')->updateOrInsert(['group' => 'general', 'name' => $name], ['payload' => json_encode($value), 'locked' => false]);
     }
+    // A TMDB lookup's settings: every new or enabled item, a name filter on the VOD side
+    foreach (['tmdb_api_key' => 'parity-tmdb-key', 'tmdb_language' => 'de-DE', 'tmdb_rate_limit' => 25, 'tmdb_auto_lookup_all_new' => 'both', 'tmdb_confidence_threshold' => 82, 'tmdb_auto_create_groups' => true, 'vod_stream_file_sync_name_filter_enabled' => true, 'vod_stream_file_sync_name_filter_patterns' => ['4K', 'HDR']] as $name => $value) {
+        DB::table('settings')->updateOrInsert(['group' => 'general', 'name' => $name], ['payload' => json_encode($value), 'locked' => false]);
+    }
     foreach (['enable_provider_request_delay' => 'true', 'provider_request_delay_ms' => '250', 'provider_max_concurrent_requests' => '4'] as $name => $payload) {
         DB::table('settings')->updateOrInsert(['group' => 'general', 'name' => $name], ['payload' => $payload, 'locked' => false]);
     }
@@ -244,10 +254,32 @@ if ($mode === 'setup') {
 
 $runs = SyncRun::query()->whereIn('trigger', array_keys($cases))->orderBy('id')->get();
 
-if ($mode === 'php') {
-    Carbon\Carbon::setTestNow(Carbon\Carbon::parse(getenv('PARITY_NOW')));
-    Bus::fake();
-    $pushed = [];
+/**
+ * The same summary of a push the worker's sync:dispatch-phase prints.
+ *
+ * @param  array<string, mixed>  $data
+ * @return array<string, mixed>
+ */
+$summary = fn (string $job, array $data): array => match ($job) {
+    'playlist.find-replace-rules' => ['job' => $job, 'playlist_id' => $data['playlist_id'], 'user_id' => $data['user_id'], 'rules' => count($data['rules']), 'sort_rules' => count($data['sort_rules']), 'timezone' => $data['timezone'], 'context' => $data['context']],
+    'playlist.channel-enable-rules' => ['job' => $job, 'playlist_id' => $data['playlist_id'], 'rules' => count($data['rules']), 'timezone' => $data['timezone'], 'context' => $data['context']],
+    'playlist.probe-vod-streams' => ['job' => $job, 'options' => $data['options'], 'timezone' => $data['timezone'], 'context' => $data['context']],
+    'playlist.media-source-match' => ['job' => $job, 'playlist_id' => $data['playlist_id'], 'timezone' => $data['timezone'], 'context' => $data['context']],
+    'playlist.sync-vod-strm', 'playlist.sync-series-strm' => ['job' => $job, 'options' => $data['options'], 'timezone' => $data['timezone'], 'context' => $data['context']],
+    'playlist.channel-merge' => ['job' => $job, 'playlist_id' => $data['playlist_id'], 'merges' => $data['merges'], 'timezone' => $data['timezone'], 'context' => $data['context']],
+    'playlist.series-merge' => ['job' => $job, 'playlist_id' => $data['playlist_id'], 'merge' => $data['merge'], 'timezone' => $data['timezone'], 'context' => $data['context']],
+    'sync.complete-phase' => ['job' => 'complete', 'sync_run_id' => $data['sync_run_id'], 'phase' => $data['phase']],
+    // The provider's account is hashed: its URL and credentials stay out of the output
+    'playlist.fetch-series-metadata' => ['job' => $job, 'options' => array_diff_key($data['options'] + ['refresh' => false, 'prefer_tmdb' => false], ['xtream' => true]), 'account' => $data['options']['xtream'] === null ? null : hash('sha256', $data['options']['xtream']['server'].'|'.$data['options']['xtream']['username'].'|'.$data['options']['xtream']['password']), 'timezone' => $data['timezone'], 'context' => [...array_diff_key($data['context'], ['started_at' => true]), 'started' => isset($data['context']['started_at'])]],
+    'playlist.fetch-vod-metadata' => ['job' => $job, 'playlist_id' => $data['options']['playlist_id'], 'chunks' => array_map('count', $data['options']['chunks']), 'first' => $data['options']['chunks'][0][0] ?? null, 'last' => last(last($data['options']['chunks']) ?: [null]), 'account' => $data['options']['xtream'] === null ? null : hash('sha256', $data['options']['xtream']['server'].'|'.$data['options']['xtream']['username'].'|'.$data['options']['xtream']['password']), 'fallback_urls' => count($data['options']['xtream']['fallback_urls'] ?? []), 'user_agent' => $data['options']['xtream']['user_agent'] ?? null, 'verify_tls' => $data['options']['xtream']['verify_tls'] ?? null, 'retry_limit' => $data['options']['xtream']['retry_limit'] ?? null, 'rate_limited' => $data['options']['rate_limited'], 'throttle' => $data['options']['throttle'], 'batch_concurrency' => $data['options']['batch_concurrency'], 'items' => $data['options']['items'], 'refresh' => $data['options']['refresh'], 'timezone' => $data['timezone'], 'context' => $data['context']],
+    // The TMDB key is hashed
+    'playlist.fetch-tmdb-ids' => ['job' => $job, 'options' => [...$data['options'], 'tmdb' => ['key' => hash('sha256', $data['options']['tmdb']['api_key']), 'language' => $data['options']['tmdb']['language'], 'rate_limit' => $data['options']['tmdb']['rate_limit']]], 'timezone' => $data['timezone'], 'context' => $data['context']],
+    default => ['job' => $job],
+};
+
+/** The pushes the mocked worker recorded: [job, data] pairs. */
+$pushed = [];
+$mockWorker = function () use (&$pushed): void {
     $worker = Mockery::mock(RustWorker::class)->makePartial();
     $worker->shouldReceive('push')->andReturnUsing(function (string $job, array $data) use (&$pushed): string {
         $pushed[] = [$job, $data];
@@ -255,11 +287,17 @@ if ($mode === 'php') {
         return 'parity';
     });
     app()->instance(RustWorker::class, $worker);
+};
+
+if ($mode === 'php') {
+    Carbon\Carbon::setTestNow(Carbon\Carbon::parse(getenv('PARITY_NOW')));
+    Bus::fake();
+    $mockWorker();
 
     $handled = [];
     // The jobs the phase queued that the worker now runs itself, run here as their queue would
     $runQueued = function () use (&$handled): void {
-        foreach ([ProcessVodChannels::class, ProcessVodChannelsComplete::class, ProcessM3uImportSeries::class, ProcessM3uImportSeriesEpisodes::class] as $class) {
+        foreach ([ProcessVodChannels::class, ProcessVodChannelsComplete::class, ProcessM3uImportSeries::class, ProcessM3uImportSeriesEpisodes::class, FetchTmdbIds::class] as $class) {
             foreach (Bus::dispatched($class) as $job) {
                 if (isset($handled[spl_object_id($job)])) {
                     continue;
@@ -284,23 +322,36 @@ if ($mode === 'php') {
         $runQueued();
         foreach ($pushed as [$job, $data]) {
             // The same summary the worker's sync:dispatch-phase prints
-            echo json_encode(match ($job) {
-                'playlist.find-replace-rules' => ['job' => $job, 'playlist_id' => $data['playlist_id'], 'user_id' => $data['user_id'], 'rules' => count($data['rules']), 'sort_rules' => count($data['sort_rules']), 'timezone' => $data['timezone'], 'context' => $data['context']],
-                'playlist.channel-enable-rules' => ['job' => $job, 'playlist_id' => $data['playlist_id'], 'rules' => count($data['rules']), 'timezone' => $data['timezone'], 'context' => $data['context']],
-                'playlist.probe-vod-streams' => ['job' => $job, 'options' => $data['options'], 'timezone' => $data['timezone'], 'context' => $data['context']],
-                'playlist.media-source-match' => ['job' => $job, 'playlist_id' => $data['playlist_id'], 'timezone' => $data['timezone'], 'context' => $data['context']],
-                'playlist.sync-vod-strm', 'playlist.sync-series-strm' => ['job' => $job, 'options' => $data['options'], 'timezone' => $data['timezone'], 'context' => $data['context']],
-                'playlist.channel-merge' => ['job' => $job, 'playlist_id' => $data['playlist_id'], 'merges' => $data['merges'], 'timezone' => $data['timezone'], 'context' => $data['context']],
-                'playlist.series-merge' => ['job' => $job, 'playlist_id' => $data['playlist_id'], 'merge' => $data['merge'], 'timezone' => $data['timezone'], 'context' => $data['context']],
-                'sync.complete-phase' => ['job' => 'complete', 'sync_run_id' => $data['sync_run_id'], 'phase' => $data['phase']],
-                // The provider's account is hashed: its URL and credentials stay out of the output
-                'playlist.fetch-series-metadata' => ['job' => $job, 'options' => array_diff_key($data['options'] + ['refresh' => false, 'prefer_tmdb' => false], ['xtream' => true]), 'account' => $data['options']['xtream'] === null ? null : hash('sha256', $data['options']['xtream']['server'].'|'.$data['options']['xtream']['username'].'|'.$data['options']['xtream']['password']), 'timezone' => $data['timezone'], 'context' => [...array_diff_key($data['context'], ['started_at' => true]), 'started' => isset($data['context']['started_at'])]],
-                'playlist.fetch-vod-metadata' => ['job' => $job, 'playlist_id' => $data['options']['playlist_id'], 'chunks' => array_map('count', $data['options']['chunks']), 'first' => $data['options']['chunks'][0][0] ?? null, 'last' => last(last($data['options']['chunks']) ?: [null]), 'account' => $data['options']['xtream'] === null ? null : hash('sha256', $data['options']['xtream']['server'].'|'.$data['options']['xtream']['username'].'|'.$data['options']['xtream']['password']), 'fallback_urls' => count($data['options']['xtream']['fallback_urls'] ?? []), 'user_agent' => $data['options']['xtream']['user_agent'] ?? null, 'verify_tls' => $data['options']['xtream']['verify_tls'] ?? null, 'retry_limit' => $data['options']['xtream']['retry_limit'] ?? null, 'rate_limited' => $data['options']['rate_limited'], 'throttle' => $data['options']['throttle'], 'batch_concurrency' => $data['options']['batch_concurrency'], 'items' => $data['options']['items'], 'refresh' => $data['options']['refresh'], 'timezone' => $data['timezone'], 'context' => $data['context']],
-                default => ['job' => $job],
-            }), "\n";
+            echo json_encode($summary($job, $data)), "\n";
         }
         foreach (Bus::dispatched(CompleteSyncPhase::class, fn (CompleteSyncPhase $job): bool => $job->syncRunId === $run->id) as $job) {
             echo json_encode(['job' => 'complete', 'sync_run_id' => $job->syncRunId, 'phase' => $job->phase->value]), "\n";
+        }
+    }
+
+    return;
+}
+
+if ($mode === 'callbacks') {
+    // The worker's lines, its editor callbacks run here (on its copy) as the editor's queue
+    // would, each replaced by the pushes it made
+    Carbon\Carbon::setTestNow(Carbon\Carbon::parse(getenv('PARITY_NOW')));
+    Bus::fake();
+    $mockWorker();
+    foreach (file($argv[3], FILE_IGNORE_NEW_LINES) as $line) {
+        $row = str_starts_with($line, '{') ? json_decode($line, true) : null;
+        if (($row['job'] ?? null) !== 'callback') {
+            echo $line, "\n";
+
+            continue;
+        }
+        $pushed = [];
+        [$class, $method] = explode('@', $row['callback']);
+        $job = Mockery::mock(Job::class);
+        $job->shouldReceive('delete');
+        app($class)->{$method}($job, array_diff_key($row, ['job' => true, 'callback' => true]));
+        foreach ($pushed as [$name, $data]) {
+            echo json_encode($summary($name, $data)), "\n";
         }
     }
 
