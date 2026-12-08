@@ -12,15 +12,18 @@ use App\Jobs\ProcessM3uImport;
 use App\Jobs\ProcessM3uImportSeries;
 use App\Jobs\ProcessVodChannels;
 use App\Jobs\QueueDynamicGroupCacheDownloads;
+use App\Jobs\RefreshMediaServerLibraryJob;
 use App\Jobs\SyncMediaServer;
 use App\Jobs\SyncPlexDvrJob;
 use App\Models\Epg;
+use App\Models\MediaServerIntegration;
 use App\Models\Playlist;
 use App\Models\User;
 use App\Panel\DvrRecordings\RetryDvrRecordings;
 use App\Panel\Networks\GenerateNetworkSchedules;
 use App\Panel\PanelAction;
 use App\Panel\QueuedPanelAction;
+use App\Services\RustWorker;
 use Illuminate\Contracts\Queue\Job;
 use Illuminate\Support\Facades\Bus;
 
@@ -28,12 +31,14 @@ use Illuminate\Support\Facades\Bus;
  * Pushed onto the `default` queue by the Rust app's panel API when an action it served
  * hands work to the editor's jobs: a playlist import in the sync run the action started,
  * a media server library sync, a playlist's series or VOD metadata fetch, a TMDB fetch, an
- * EPG import, cache build, mapping or candidate build, or a Plex DVR sync.
+ * EPG import, cache build, mapping or candidate build, or a Plex DVR sync. The worker's jobs
+ * use it too: a media server library refresh after a STRM sync, or the rest of the PHP job
+ * chain a run took over (`resume_chain`).
  */
 class PanelJobRequested
 {
     /**
-     * @param  array{job: string, data: array<string, mixed>}  $data  `job` is process_m3u_import, sync_media_server (`unique` for SyncMediaServer::dispatch()), process_series, process_vod, fetch_tmdb_ids, process_epg_import, generate_epg_cache, map_epg, build_epg_map_candidates, regenerate_network_schedule, process_channel_scrubber, queue_dynamic_group_cache_downloads, dvr_recording (`action` is retry, cancel, comskip or nfo), plex_dvr_sync or panel_action
+     * @param  array{job: string, data: array<string, mixed>}  $data  `job` is process_m3u_import, sync_media_server (`unique` for SyncMediaServer::dispatch()), process_series, process_vod, fetch_tmdb_ids, process_epg_import, generate_epg_cache, map_epg, build_epg_map_candidates, regenerate_network_schedule, process_channel_scrubber, queue_dynamic_group_cache_downloads, dvr_recording (`action` is retry, cancel, comskip or nfo), plex_dvr_sync, refresh_media_server_library, resume_chain or panel_action
      */
     public function handle(Job $job, array $data): void
     {
@@ -81,6 +86,11 @@ class PanelJobRequested
             'queue_dynamic_group_cache_downloads' => dispatch(new QueueDynamicGroupCacheDownloads((int) $input['dynamic_group_id'])),
             'dvr_recording' => RetryDvrRecordings::queueDvrJob((string) $input['action'], (int) $input['recording_id']),
             'plex_dvr_sync' => SyncPlexDvrJob::dispatchIfConfigured(trigger: $input['trigger']),
+            // Unique per server for five minutes, as SyncVodStrmFiles queued it
+            'refresh_media_server_library' => ($integration = MediaServerIntegration::find($input['integration_id'] ?? null))
+                ? RefreshMediaServerLibraryJob::dispatch($integration, (bool) $input['notify'])->delay(now()->addSeconds((int) $input['delay']))
+                : null,
+            'resume_chain' => app(RustWorker::class)->resumeChain($input['chain'] ?? null),
             'panel_action' => $this->queuePanelAction($input),
             default => null,
         };

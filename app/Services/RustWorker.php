@@ -16,6 +16,7 @@ use App\Models\Epg;
 use App\Models\EpgMap;
 use App\Models\Playlist;
 use App\Models\PlaylistSyncStatus;
+use App\Models\PostProcess;
 use App\Settings\GeneralSettings;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
@@ -863,9 +864,14 @@ class RustWorker
             ] : null,
         ];
 
-        $model->postProcesses()
-            ->where('event', $event)
-            ->where('enabled', true)
+        // A playlist's assignments saved before its morph alias still name the class
+        $types = array_unique([$model->getMorphClass(), $model::class]);
+        PostProcess::query()
+            ->join('processables', 'processables.post_process_id', '=', 'post_processes.id')
+            ->whereIn('processables.processable_type', $types)
+            ->where('processables.processable_id', $model->id)
+            ->where('post_processes.event', $event)
+            ->where('post_processes.enabled', true)
             ->orderBy('processables.id')
             ->pluck('post_processes.id')
             ->each(fn (int $postProcessId) => $this->push('post-process.run', [

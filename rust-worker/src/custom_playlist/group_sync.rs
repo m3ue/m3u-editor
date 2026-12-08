@@ -5,8 +5,7 @@
 //! The custom playlist's tags are resolved first (`AutoSyncGroupsToCustomPlaylist::
 //! rustOptions()`, or `auto_sync::options()` for the sync pipeline), and each group sent with
 //! the tag its items get. This runs the rest of `handle()` up to the notification, which goes
-//! out with the source playlist's config prune (the editor's `PlaylistRulesRun`, or
-//! `auto_sync::completed()`).
+//! out with the source playlist's config prune (`auto_sync::finish()`).
 
 use std::collections::{HashMap, HashSet};
 

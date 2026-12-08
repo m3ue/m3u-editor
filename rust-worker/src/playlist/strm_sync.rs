@@ -2038,7 +2038,7 @@ pub struct SeriesOptions {
 }
 
 /// A series that failed to sync, for the editor's error notification.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct SeriesError {
     pub series_name: String,
     pub message: String,

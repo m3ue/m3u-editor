@@ -11,6 +11,7 @@ pub mod output;
 pub mod rules;
 pub mod series_merge;
 pub mod stream_probe;
+pub mod strm_finish;
 pub mod strm_sync;
 pub mod sync_pipeline;
 pub mod sync_reset;

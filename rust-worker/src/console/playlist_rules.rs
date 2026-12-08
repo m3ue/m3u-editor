@@ -519,6 +519,10 @@ pub async fn dispatch_sync_phases(phases: PathBuf, console: &mut Console) -> lar
         /// sync runs instead
         #[serde(default)]
         dynamic_collected: Option<std::collections::HashMap<String, Vec<String>>>,
+        /// A worker run's outcome as its old editor callback took it (`{callback, data}`): the
+        /// worker's own finish runs instead
+        #[serde(default)]
+        finished: Option<Value>,
     }
 
     let dispatches: Vec<Dispatch> = serde_json::from_slice(&std::fs::read(phases)?)?;
@@ -534,6 +538,8 @@ pub async fn dispatch_sync_phases(phases: PathBuf, console: &mut Console) -> lar
         let queue = laravel::queue::fake();
         if let Some(ids) = &dispatch.dynamic_collected {
             crate::media::dynamic_groups::collected(run.playlist_id, Some(run.id), Ok(ids)).await?;
+        } else if let Some(finished) = &dispatch.finished {
+            finish_run(finished).await?;
         } else if let Some(done) = &dispatch.rule_done {
             let rule = serde_json::from_value(done["rule"].clone())?;
             let pending = serde_json::from_value(done["pending"].clone())?;
@@ -687,6 +693,11 @@ pub async fn dispatch_sync_phases(phases: PathBuf, console: &mut Console) -> lar
             let job = pushed.job();
             lines.push(json!({"job": "complete", "sync_run_id": job.sync_run_id, "phase": job.phase}));
         }
+        // After the phase's completion, as the suite's PHP side runs the queued event job last
+        for pushed in queue.pushed::<crate::jobs::RunPostProcess>() {
+            let job = pushed.job();
+            lines.push(json!({"job": "post-process.run", "post_process_id": job.post_process_id, "target": job.target, "sync_status_id": job.sync_status_id}));
+        }
         // The editor callbacks (TmdbIdsFetched for an empty lookup, PanelJobRequested for a
         // scrubber), which the suite runs on this copy as the editor's queue would
         for (job, data) in callbacks.take() {
@@ -697,4 +708,51 @@ pub async fn dispatch_sync_phases(phases: PathBuf, console: &mut Console) -> lar
         }
     }
     Ok(())
+}
+
+/// The worker's finish of a run, from the data its old editor callback took (`{callback,
+/// data}`): `StrmFilesSynced` or `PlaylistRulesRun`.
+async fn finish_run(finished: &Value) -> laravel::Result<()> {
+    use crate::jobs::run_playlist_rules as rules;
+    use crate::playlist::strm_finish::{self, Context, Kind};
+
+    let data = &finished["data"];
+    let playlist_id = data["playlist_id"].as_i64().unwrap_or_default();
+    let context = &data["context"];
+    let result = &data["result"];
+    match (finished["callback"].as_str(), data["kind"].as_str()) {
+        (Some("StrmFilesSynced"), kind) => {
+            let context = Context::from_value(context);
+            if data["stage"] == "failed" {
+                return strm_finish::failed(playlist_id, result["message"].as_str().unwrap_or_default(), &context)
+                    .await;
+            }
+            let kind = if kind == Some("series") {
+                Kind::Series
+            } else {
+                Kind::Vod
+            };
+            let errors: Vec<crate::playlist::strm_sync::SeriesError> =
+                serde_json::from_value(result["errors"].clone()).unwrap_or_default();
+            strm_finish::completed(kind, playlist_id, &errors, &context).await
+        }
+        (Some("PlaylistRulesRun"), Some("find_replace")) => {
+            let find_replace: Option<crate::playlist::rules::FindReplaceCounts> =
+                serde_json::from_value(result["find_replace"].clone())?;
+            let sort_alpha: Option<crate::playlist::rules::SortCounts> =
+                serde_json::from_value(result["sort_alpha"].clone())?;
+            rules::find_replace_done(playlist_id, find_replace.as_ref(), sort_alpha.as_ref(), context).await
+        }
+        (Some("PlaylistRulesRun"), Some("channel_enable")) => {
+            rules::channel_enable_done(playlist_id, &serde_json::from_value(result.clone())?, context).await
+        }
+        (Some("PlaylistRulesRun"), Some("channel_merge")) => {
+            let merges: Vec<crate::playlist::channel_merge::Counts> = serde_json::from_value(result["merges"].clone())?;
+            rules::channel_merge_done(playlist_id, &merges, context).await
+        }
+        (Some("PlaylistRulesRun"), Some("series_merge")) => {
+            rules::series_merge_done(playlist_id, &serde_json::from_value(result.clone())?, context).await
+        }
+        _ => Ok(()),
+    }
 }

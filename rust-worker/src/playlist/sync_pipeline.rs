@@ -507,7 +507,7 @@ async fn live_probe_options(playlist_id: i64, settings: &GeneralSettings) -> lar
 
 /// `dispatchProbe()`'s `ProbeStreams::rustOptions()`: the playlist's VOD probe settings, its
 /// VOD channels or (`is_series_probe`) its episodes.
-async fn vod_probe_options(
+pub(crate) async fn vod_probe_options(
     playlist_id: i64,
     is_series_probe: bool,
     settings: &GeneralSettings,

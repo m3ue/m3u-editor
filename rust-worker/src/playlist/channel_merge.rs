@@ -215,7 +215,7 @@ fn default_merge_key() -> String {
     "stream_id".into()
 }
 
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Counts {
     pub processed: u64,
     pub deactivated: u64,

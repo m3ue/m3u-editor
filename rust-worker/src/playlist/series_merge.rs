@@ -4,8 +4,8 @@
 //! their own TMDB ID.
 //!
 //! The sync pipeline resolves the merge's playlists (`AutoMerge::series_merge()`), as the
-//! editor's merge actions do; its `PlaylistRulesRun` sends the notification and completes the
-//! phase.
+//! editor's merge actions do; `jobs::MergePlaylistSeries` sends the notification and completes
+//! the phase.
 
 use std::collections::{HashMap, HashSet};
 
@@ -31,7 +31,7 @@ pub struct Options {
 }
 
 /// The counts the PHP job's notification reports.
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Counts {
     pub linked_series: u64,
     pub processed_episodes: u64,

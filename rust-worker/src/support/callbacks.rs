@@ -82,3 +82,20 @@ pub async fn push(queue: &str, job: &str, data: Value) -> laravel::Result<()> {
 
     Ok(())
 }
+
+/// `RustWorker::resumeChain()`: the next job of the PHP chain a worker run took over (the
+/// `chain` its context carries, from `takeChain()`), dispatched by the editor. Nothing to do
+/// when the job wasn't part of a chain.
+pub async fn resume_chain(context: &Value) -> laravel::Result<()> {
+    match context.get("chain").and_then(Value::as_str) {
+        Some(chain) if !chain.is_empty() => {
+            push(
+                "default",
+                "App\\Jobs\\RustWorker\\PanelJobRequested@handle",
+                serde_json::json!({ "job": "resume_chain", "data": { "chain": chain } }),
+            )
+            .await
+        }
+        _ => Ok(()),
+    }
+}

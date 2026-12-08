@@ -38,7 +38,7 @@ pub struct FindReplaceRule {
 }
 
 /// How many rules of each target ran, for the editor's summary notification.
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 pub struct FindReplaceCounts {
     pub live_channels: u32,
     pub vod_channels: u32,
@@ -138,7 +138,7 @@ pub struct EnableRule {
     pub action: Option<String>,
 }
 
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 pub struct EnableCounts {
     /// Whether any rule was enabled with a pattern (PHP sends nothing otherwise).
     pub ran: bool,
@@ -260,7 +260,7 @@ pub struct SortRule {
     pub group: Option<Value>,
 }
 
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 pub struct SortCounts {
     pub live: u32,
     pub vod: u32,

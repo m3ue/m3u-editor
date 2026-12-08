@@ -1,12 +1,13 @@
 use laravel::queue::{Queueable, job};
-use serde_json::{Value, json};
+use serde_json::Value;
 
+use crate::playlist::strm_finish::{self, Context, Kind};
 use crate::playlist::strm_sync::{self, SeriesOptions, VodOptions};
-use crate::support::{app_time, callbacks};
+use crate::support::app_time;
 
-/// Queued by the editor's sync pipeline for its VOD STRM phases, in place of
-/// `SyncVodStrmFiles`' batch chain and cleanup job. The editor's `StrmFilesSynced` refreshes
-/// media servers, notifies and completes the phase.
+/// Queued by the sync pipeline for its VOD STRM phases, or by `SyncVodStrmFiles`, in place of
+/// its batch chain and cleanup job. `strm_finish` refreshes media servers, notifies and
+/// completes the phase.
 #[derive(Queueable)]
 pub struct SyncVodStrm {
     pub options: VodOptions,
@@ -36,26 +37,24 @@ impl SyncVodStrm {
                     orphans = counts.orphans_removed,
                     "synced VOD STRM files"
                 );
-                report(playlist_id, "vod", "completed", json!(counts), &self.context).await
+                strm_finish::completed(Kind::Vod, playlist_id, &[], &Context::from_value(&self.context)).await
             }
-            Err(message) => report(playlist_id, "vod", "failed", json!({"message": message}), &self.context).await,
+            Err(message) => strm_finish::failed(playlist_id, &message, &Context::from_value(&self.context)).await,
         }
     }
 
     async fn failed(self, error: &laravel::Error) -> laravel::Result<()> {
-        report(
+        strm_finish::failed(
             self.options.playlist_id,
-            "vod",
-            "failed",
-            json!({"message": error.to_string()}),
-            &self.context,
+            &error.to_string(),
+            &Context::from_value(&self.context),
         )
         .await
     }
 }
 
-/// Queued by the editor's sync pipeline for its Series STRM phases, in place of
-/// `SyncSeriesStrmFiles`' batch chain and cleanup job.
+/// Queued by the sync pipeline for its Series STRM phases, or by `SyncSeriesStrmFiles`, in
+/// place of its batch chain and cleanup job.
 #[derive(Queueable)]
 pub struct SyncSeriesStrm {
     pub options: SeriesOptions,
@@ -85,38 +84,24 @@ impl SyncSeriesStrm {
                     orphans = counts.orphans_removed,
                     "synced series STRM files"
                 );
-                report(playlist_id, "series", "completed", json!(counts), &self.context).await
-            }
-            Err(message) => {
-                report(
+                strm_finish::completed(
+                    Kind::Series,
                     playlist_id,
-                    "series",
-                    "failed",
-                    json!({"message": message}),
-                    &self.context,
+                    &counts.errors,
+                    &Context::from_value(&self.context),
                 )
                 .await
             }
+            Err(message) => strm_finish::failed(playlist_id, &message, &Context::from_value(&self.context)).await,
         }
     }
 
     async fn failed(self, error: &laravel::Error) -> laravel::Result<()> {
-        report(
+        strm_finish::failed(
             self.options.playlist_id,
-            "series",
-            "failed",
-            json!({"message": error.to_string()}),
-            &self.context,
+            &error.to_string(),
+            &Context::from_value(&self.context),
         )
         .await
     }
-}
-
-async fn report(playlist_id: i64, kind: &str, stage: &str, result: Value, context: &Value) -> laravel::Result<()> {
-    callbacks::push(
-        "import",
-        "App\\Jobs\\RustWorker\\StrmFilesSynced@handle",
-        json!({"playlist_id": playlist_id, "kind": kind, "stage": stage, "result": result, "context": context}),
-    )
-    .await
 }

@@ -10,7 +10,9 @@
  * `*-finish-*` runs instead feed a fetch's outcome to the phase's finish (VodMetadataFetched and
  * ProcessVodChannelsComplete, SeriesMetadataFetched and CheckSeriesImportProgress or the batch's
  * failed()), and the `custom-done-*` runs feed a finished Custom Playlist Sync rule to its finish
- * (PlaylistRulesRun). The suite then compares the playlists' and runs' status and the notifications. The
+ * (PlaylistRulesRun). The `strm-done-*` and `rules-done-*` runs feed a worker run's outcome to
+ * the callback that finished it (StrmFilesSynced, PlaylistRulesRun) or the worker's own finish:
+ * media server refreshes, post processes, the auto-probe and a resumed chain. The suite then compares the playlists' and runs' status and the notifications. The
  * clock is pinned (PARITY_NOW).
  *
  * Usage: DB_DATABASE=<copy> php phase_dispatch.php setup <playlist_id>
@@ -23,24 +25,30 @@
 use App\Enums\SyncRunPhase;
 use App\Jobs\CompleteSyncPhase;
 use App\Jobs\FetchTmdbIds;
+use App\Jobs\FireStreamFilesSyncedEvent;
+use App\Jobs\ProbeStreams;
 use App\Jobs\ProcessChannelScrubber;
 use App\Jobs\ProcessM3uImportSeries;
 use App\Jobs\ProcessM3uImportSeriesEpisodes;
 use App\Jobs\ProcessVodChannels;
 use App\Jobs\ProcessVodChannelsComplete;
 use App\Jobs\QueueDynamicGroupCacheDownloads;
+use App\Jobs\RefreshMediaServerLibraryJob;
 use App\Jobs\RunCustomPlaylistProcessing;
 use App\Jobs\RustWorker\DynamicGroupIdsCollected;
 use App\Jobs\RustWorker\PlaylistRulesRun;
 use App\Jobs\RustWorker\SeriesMetadataFetched;
 use App\Jobs\RustWorker\VodMetadataFetched;
 use App\Jobs\SyncDynamicGroups;
+use App\Jobs\SyncPlexDvrJob;
 use App\Models\Channel;
 use App\Models\ChannelScrubber;
 use App\Models\CustomPlaylist;
 use App\Models\DynamicGroup;
 use App\Models\Group;
+use App\Models\MediaServerIntegration;
 use App\Models\Playlist;
+use App\Models\PostProcess;
 use App\Models\Series;
 use App\Models\StreamFileSetting;
 use App\Models\SyncRun;
@@ -106,6 +114,19 @@ $cases = [
     'dynamic-groups' => ['dynamic_groups', false],
     'dynamic-groups-none' => ['dynamic_groups', true],
     'dynamic-collected' => ['dynamic_groups', false],
+    'strm-done-vod' => ['vod_strm', false],
+    'strm-done-vod-selected' => ['vod_strm_post_probe', false],
+    'strm-done-series' => ['series_strm', false],
+    'strm-done-failed' => ['series_strm_post_probe', false],
+    'strm-done-outside' => ['vod_strm', 'merge'],
+    'strm-done-series-outside' => ['series_strm', 'merge'],
+    'rules-done-find-replace' => ['find_replace', false],
+    'rules-done-sort-only' => ['find_replace', true],
+    'rules-done-enable' => ['channel_enable_rules', false],
+    'rules-done-enable-none' => ['channel_enable_rules', true],
+    'rules-done-merge' => ['channel_merge', false],
+    'rules-done-series-merge' => ['series_merge', 'merge'],
+    'rules-done-chain' => ['find_replace', 'merge'],
 ];
 
 /**
@@ -180,6 +201,37 @@ $dynamicCollected = function (string $case) use ($playlist): ?array {
 
     // Strings, as the worker's collection sends them
     return ['0' => array_map('strval', ['999999999', ...array_reverse($movies)]), '1' => array_map('strval', $shows), '4' => []];
+};
+
+/**
+ * A finished worker run's case: the callback that took its outcome and the data it got
+ * (`{callback, data}`), or null. Outside the pipeline a run has no sync run.
+ *
+ * @return array{callback: string, data: array<string, mixed>}|null
+ */
+$finished = function (string $case, int $runId, int $playlistId) use ($playlist): ?array {
+    $strm = fn (string $kind, ?string $phase, array $result, array $context = []): array => ['callback' => 'StrmFilesSynced', 'data' => ['playlist_id' => $playlistId, 'kind' => $kind, 'stage' => 'completed', 'result' => $result, 'context' => ['sync_run_id' => $runId, 'completion_phase' => $phase, ...$context]]];
+    $rules = fn (string $kind, array $result, array $context = []): array => ['callback' => 'PlaylistRulesRun', 'data' => ['playlist_id' => $playlistId, 'kind' => $kind, 'result' => $result, 'context' => ['sync_run_id' => $runId, ...$context]]];
+    $movies = fn (): array => Channel::query()->where('playlist_id', $playlist->id)->where('is_vod', true)->orderBy('id')->limit(3)->pluck('id')->all();
+    $sort = ['live' => 2, 'vod' => 0, 'series' => 1, 'completed_in' => 0.5];
+
+    return match ($case) {
+        'strm-done-vod' => $strm('vod', 'vod_strm', ['total' => 40, 'sync_locations' => 1, 'orphans_removed' => 2], ['notify' => true]),
+        'strm-done-vod-selected' => $strm('vod', 'vod_strm_post_probe', ['total' => 3, 'sync_locations' => 1, 'orphans_removed' => 0], ['notify' => false, 'channel_ids' => $movies()]),
+        'strm-done-series' => $strm('series', 'series_strm', ['total' => 10, 'sync_locations' => 1, 'orphans_removed' => 0, 'errors' => [['series_name' => 'Broken "Show"', 'message' => 'Permission denied'], ['series_name' => '', 'message' => '']]], ['notify' => true]),
+        'strm-done-failed' => ['callback' => 'StrmFilesSynced', 'data' => ['playlist_id' => $playlistId, 'kind' => 'series', 'stage' => 'failed', 'result' => ['message' => 'disk full'], 'context' => ['sync_run_id' => $runId, 'completion_phase' => 'series_strm_post_probe', 'notify' => false]]],
+        'strm-done-outside' => $strm('vod', null, ['total' => 5, 'sync_locations' => 1, 'orphans_removed' => 0], ['sync_run_id' => null, 'notify' => true]),
+        'strm-done-series-outside' => $strm('series', null, ['total' => 5, 'sync_locations' => 1, 'orphans_removed' => 0, 'errors' => []], ['sync_run_id' => null]),
+        'rules-done-find-replace' => $rules('find_replace', ['find_replace' => ['live_channels' => 1, 'vod_channels' => 0, 'series' => 2, 'live_groups' => 0, 'vod_groups' => 1, 'categories' => 3, 'completed_in' => 1.25], 'sort_alpha' => $sort]),
+        'rules-done-sort-only' => $rules('find_replace', ['find_replace' => null, 'sort_alpha' => ['live' => 0, 'vod' => 0, 'series' => 0, 'completed_in' => 0.0]]),
+        'rules-done-enable' => $rules('channel_enable', ['ran' => true, 'enabled' => 4, 'disabled' => 0, 'invalid_rules' => ['Bad (regex'], 'completed_in' => 2.0]),
+        'rules-done-enable-none' => $rules('channel_enable', ['ran' => false, 'enabled' => 0, 'disabled' => 0, 'invalid_rules' => [], 'completed_in' => 0.01]),
+        'rules-done-merge' => $rules('channel_merge', ['merges' => [['processed' => 12, 'deactivated' => 3, 'enabled_changed' => true], ['processed' => 0, 'deactivated' => 0, 'enabled_changed' => false]]], ['user_id' => $playlist->user_id]),
+        'rules-done-series-merge' => $rules('series_merge', ['linked_series' => 5, 'processed_episodes' => 40, 'deactivated_episodes' => 2]),
+        // Queued on its own: the chain the job was part of resumes (a scrubber)
+        'rules-done-chain' => $rules('find_replace', ['find_replace' => null, 'sort_alpha' => $sort], ['sync_run_id' => null, 'chain' => app(RustWorker::class)->takeChain((new ProcessChannelScrubber(1))->chain([new ProcessChannelScrubber((int) ChannelScrubber::query()->orderBy('id')->value('id'))]))]),
+        default => null,
+    };
 };
 
 if ($mode === 'setup') {
@@ -341,8 +393,8 @@ if ($mode === 'setup') {
     // Dynamic Groups: shared TMDB ids across the movies, rules of every shape (a padded name, a
     // disabled rule, an invalid one, one TMDB returns nothing for), a row whose rule is gone and
     // one the sync updates, and member caching on
-    DB::table('channels')->where('playlist_id', $playlist->id)->where('is_vod', true)->whereIn('id', Channel::query()->where('playlist_id', $playlist->id)->where('is_vod', true)->orderBy('id')->limit(30)->pluck('id'))->update(['tmdb_id' => DB::raw("(800000 + id % 7)::text")]);
-    DB::table('series')->where('playlist_id', $playlist->id)->whereIn('id', Series::query()->where('playlist_id', $playlist->id)->orderBy('id')->limit(12)->pluck('id'))->update(['tmdb_id' => DB::raw("(810000 + id % 5)::text")]);
+    DB::table('channels')->where('playlist_id', $playlist->id)->where('is_vod', true)->whereIn('id', Channel::query()->where('playlist_id', $playlist->id)->where('is_vod', true)->orderBy('id')->limit(30)->pluck('id'))->update(['tmdb_id' => DB::raw('(800000 + id % 7)::text')]);
+    DB::table('series')->where('playlist_id', $playlist->id)->whereIn('id', Series::query()->where('playlist_id', $playlist->id)->orderBy('id')->limit(12)->pluck('id'))->update(['tmdb_id' => DB::raw('(810000 + id % 5)::text')]);
     $playlist->forceFill(['dynamic_groups_config' => [
         ['type' => 'vod', 'source' => 'trending', 'name' => ' Hot Movies ', 'enabled' => true, 'tmdb_params' => ['time_window' => 'day', 'pages' => 2, 'path' => 'a/b'], 'cache_enabled' => true],
         ['type' => 'series', 'source' => 'popular', 'name' => 'Popular Shows', 'enabled' => '1'],
@@ -355,6 +407,23 @@ if ($mode === 'setup') {
         ['playlist_id' => $playlist->id, 'user_id' => $playlist->user_id, 'type' => 'series', 'source' => 'popular', 'name' => 'Popular Shows', 'tmdb_params' => '{"pages":1}', 'sort_order' => 7, 'enabled' => false, 'created_at' => now()->subDay(), 'updated_at' => now()->subDay()],
     ]);
     DB::table('settings')->updateOrInsert(['group' => 'general', 'name' => 'enable_cache'], ['payload' => 'true', 'locked' => false]);
+
+    // The STRM finish: the global VOD setting and a VOD group's refresh one server, the series
+    // setting (on two series) another, a setting nothing uses a third; post processes on the
+    // synced events, one disabled; the merge playlist auto-probes
+    $servers = collect(['Parity Jellyfin', 'Parity Emby', 'Parity Unused'])->map(fn (string $name) => MediaServerIntegration::factory()->for($playlist->user)->create(['name' => $name, 'type' => 'jellyfin']));
+    $vodSetting->forceFill(['media_server_integration_id' => $servers[0]->id])->save();
+    $groupSetting = StreamFileSetting::factory()->for($playlist->user)->create(['type' => 'vod', 'refresh_media_server' => true, 'media_server_integration_id' => $servers[1]->id, 'refresh_delay_seconds' => 30]);
+    DB::table('groups')->where('id', $vod[0])->update(['stream_file_setting_id' => $groupSetting->id]);
+    $seriesSetting->forceFill(['refresh_media_server' => true, 'media_server_integration_id' => $servers[1]->id, 'refresh_delay_seconds' => 8])->save();
+    DB::table('series')->whereIn('id', Series::query()->where('playlist_id', $playlist->id)->orderBy('id')->limit(2)->pluck('id'))->update(['stream_file_setting_id' => $seriesSetting->id]);
+    StreamFileSetting::factory()->for($playlist->user)->create(['type' => 'vod', 'refresh_media_server' => true, 'media_server_integration_id' => $servers[2]->id]);
+    foreach ([['vod_stream_files_synced', true], ['series_stream_files_synced', true], ['vod_stream_files_synced', false]] as [$event, $enabled]) {
+        foreach ([$playlist, $merge] as $owner) {
+            $owner->postProcesses()->attach(PostProcess::factory()->for($playlist->user)->create(['name' => "Parity {$event}", 'event' => $event, 'enabled' => $enabled]));
+        }
+    }
+    $merge->forceFill(['auto_probe_vod_streams' => true])->saveQuietly();
 
     foreach ($cases as $name => [$phase, $onPlain]) {
         $target = match ($onPlain) {
@@ -404,6 +473,7 @@ $summary = fn (string $job, array $data): array => match ($job) {
     'playlist.dynamic-group-ids' => ['job' => $job, 'playlist_id' => $data['playlist_id'], 'tmdb' => ['key' => hash('sha256', $data['tmdb']['api_key']), 'language' => $data['tmdb']['language'], 'rate_limit' => $data['tmdb']['rate_limit']], 'rules' => $data['rules'], 'context' => $data['context']],
     'playlist.custom-playlist-sync' => ['job' => $job, 'playlist_id' => $data['playlist_id'], 'options' => $data['options'] + ['active_group_ids' => [], 'owns_all_tracked_rows' => false, 'sibling_group_ids' => []], 'context' => $data['context']],
     'custom-playlist.processing' => ['job' => $job, 'options' => $data['options'], 'context' => $data['context']],
+    'post-process.run' => ['job' => $job, 'post_process_id' => $data['post_process_id'], 'target' => $data['target'], 'sync_status_id' => $data['sync_status_id']],
     default => ['job' => $job],
 };
 
@@ -429,6 +499,23 @@ $queuedCacheDownloads = function () use (&$printedCacheDownloads): void {
     }
 };
 
+/** The media server refreshes and Plex DVR syncs queued since the last call, as lines. */
+$printedMediaJobs = [];
+$queuedMediaJobs = function () use (&$printedMediaJobs): void {
+    foreach (Bus::dispatched(RefreshMediaServerLibraryJob::class) as $job) {
+        if (! isset($printedMediaJobs[spl_object_id($job)])) {
+            $printedMediaJobs[spl_object_id($job)] = true;
+            echo json_encode(['job' => 'media-server-refresh', 'integration_id' => $job->integration->id, 'notify' => $job->notify, 'delay' => (int) now()->diffInSeconds($job->delay)]), "\n";
+        }
+    }
+    foreach (Bus::dispatched(SyncPlexDvrJob::class) as $job) {
+        if (! isset($printedMediaJobs[spl_object_id($job)])) {
+            $printedMediaJobs[spl_object_id($job)] = true;
+            echo json_encode(['job' => 'plex-dvr-sync', 'trigger' => $job->trigger]), "\n";
+        }
+    }
+};
+
 /** The pushes the mocked worker recorded: [job, data] pairs. */
 $pushed = [];
 $mockWorker = function () use (&$pushed): void {
@@ -449,7 +536,7 @@ if ($mode === 'php') {
     $handled = [];
     // The jobs the phase queued that the worker now runs itself, run here as their queue would
     $runQueued = function () use (&$handled): void {
-        foreach ([ProcessVodChannels::class, ProcessVodChannelsComplete::class, ProcessM3uImportSeries::class, ProcessM3uImportSeriesEpisodes::class, FetchTmdbIds::class, RunCustomPlaylistProcessing::class, SyncDynamicGroups::class] as $class) {
+        foreach ([ProcessVodChannels::class, ProcessVodChannelsComplete::class, ProcessM3uImportSeries::class, ProcessM3uImportSeriesEpisodes::class, FetchTmdbIds::class, RunCustomPlaylistProcessing::class, SyncDynamicGroups::class, ProbeStreams::class, FireStreamFilesSyncedEvent::class] as $class) {
             foreach (Bus::dispatched($class) as $job) {
                 if (isset($handled[spl_object_id($job)])) {
                     continue;
@@ -465,7 +552,11 @@ if ($mode === 'php') {
         $pipeline = Mockery::mock(SyncPipelineService::class)->makePartial();
         $pipeline->shouldReceive('completePhase')->andReturnUsing(fn (int $runId, SyncRunPhase $phase) => dispatch(new CompleteSyncPhase($runId, $phase)));
         app()->instance(SyncPipelineService::class, str_starts_with($run->trigger, 'dynamic-') ? $pipeline : new SyncPipelineService);
-        if (($ids = $dynamicCollected($run->trigger)) !== null) {
+        if (($done = $finished($run->trigger, $run->id, $run->playlist_id)) !== null) {
+            $job = Mockery::mock(Job::class);
+            $job->shouldReceive('delete');
+            app('App\\Jobs\\RustWorker\\'.$done['callback'])->handle($job, $done['data']);
+        } elseif (($ids = $dynamicCollected($run->trigger)) !== null) {
             $job = Mockery::mock(Job::class);
             $job->shouldReceive('delete');
             (new DynamicGroupIdsCollected)->handle($job, ['playlist_id' => $run->playlist_id, 'stage' => 'completed', 'result' => ['ids' => $ids], 'context' => ['sync_run_id' => $run->id]]);
@@ -493,6 +584,7 @@ if ($mode === 'php') {
             echo json_encode(['job' => 'complete', 'sync_run_id' => $job->syncRunId, 'phase' => $job->phase->value]), "\n";
         }
         $queuedCacheDownloads();
+        $queuedMediaJobs();
     }
 
     return;
@@ -521,6 +613,7 @@ if ($mode === 'callbacks') {
         }
         $queuedScrubbers();
         $queuedCacheDownloads();
+        $queuedMediaJobs();
     }
 
     return;
@@ -532,6 +625,7 @@ if ($mode === 'options') {
         'phase' => $cases[$run->trigger][0],
         'rule_done' => $ruleDone($run->trigger),
         'dynamic_collected' => $dynamicCollected($run->trigger),
+        'finished' => $finished($run->trigger, $run->id, $run->playlist_id),
         'fetched' => $fetched($run->trigger) === null ? null : ['kind' => str_starts_with($run->trigger, 'series-') ? 'series' : 'vod', ...$fetched($run->trigger)],
     ])->all(), JSON_PRETTY_PRINT));
 }

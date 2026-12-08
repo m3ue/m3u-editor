@@ -19,7 +19,7 @@ mod network_schedule;
 mod populate_dvr_programmes;
 mod post_process;
 mod probe_streams;
-mod run_playlist_rules;
+pub(crate) mod run_playlist_rules;
 mod series_metadata;
 mod sync_pipeline;
 mod sync_strm;

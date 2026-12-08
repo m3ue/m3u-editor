@@ -72,9 +72,10 @@ struct Subject {
 /// and `FireStreamFilesSyncedEvent`). `sync_status_id` is a playlist sync's
 /// `playlist_sync_statuses` row.
 pub async fn dispatch(target: Target, event: &str, sync_status_id: Option<i64>) -> laravel::Result<()> {
-    let morph = match target.kind {
-        Kind::Playlist => "App\\Models\\Playlist",
-        Kind::Epg => "App\\Models\\Epg",
+    // A playlist's morph alias, or its class name for assignments saved before the alias
+    let morphs: &[&str] = match target.kind {
+        Kind::Playlist => &["playlist", "App\\Models\\Playlist"],
+        Kind::Epg => &["App\\Models\\Epg"],
     };
     let ids: Vec<i64> = db::table("processables")
         .join(
@@ -82,7 +83,7 @@ pub async fn dispatch(target: Target, event: &str, sync_status_id: Option<i64>) 
             col("post_processes.id").eq(col("processables.post_process_id")),
         )
         .filter(
-            col("processables.processable_type").eq(morph)
+            col("processables.processable_type").is_in(morphs.to_vec())
                 & col("processables.processable_id").eq(target.id)
                 & col("post_processes.event").eq(event)
                 & col("post_processes.enabled").eq(true),

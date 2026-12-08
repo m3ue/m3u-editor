@@ -456,14 +456,21 @@ async fn sibling_rule_scope(rule: &Rule, is_series: bool) -> laravel::Result<(bo
     Ok((found_self && !has_siblings, sibling_group_ids))
 }
 
-/// The group sync finished: `completeFromRust()` (the config prune and the notification, then
-/// the custom playlist's processing rules as `SyncCompleted` queues them), then the next rule.
+/// The group sync finished: the rule finished (`finish()`), then the next rule.
 pub async fn completed(rule: &Rule, active_group_ids: &[i64], run_id: i64, pending: Vec<Rule>) -> laravel::Result<()> {
+    if let Err(message) = finish(rule, active_group_ids).await? {
+        return sync_pipeline::fail_running(run_id, &format!("Chain job failed: {message}")).await;
+    }
+    sync_next(run_id, pending).await
+}
+
+/// `completeFromRust()`: the config prune and the notification, then the custom playlist's
+/// processing rules as `SyncCompleted` queues them. `Err` is the exception PHP throws for a
+/// missing playlist or user.
+pub async fn finish(rule: &Rule, active_group_ids: &[i64]) -> laravel::Result<Result<(), String>> {
     let target = match target(rule).await? {
         Ok(target) => target,
-        Err(message) => {
-            return sync_pipeline::fail_running(run_id, &format!("Chain job failed: {message}")).await;
-        }
+        Err(message) => return Ok(Err(message)),
     };
     let is_series = rule.kind == "series";
     if rule.sync_mode == "full_sync" && !is_series {
@@ -497,7 +504,7 @@ pub async fn completed(rule: &Rule, active_group_ids: &[i64], run_id: i64, pendi
         .await?;
     }
 
-    sync_next(run_id, pending).await
+    Ok(Ok(()))
 }
 
 /// `pruneInactiveGroups()`: the selected groups since deleted are dropped from the source

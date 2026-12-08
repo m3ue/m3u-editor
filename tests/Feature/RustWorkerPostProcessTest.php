@@ -16,6 +16,7 @@ use App\Models\PostProcess;
 use App\Models\User;
 use App\Services\RustWorker;
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Tests\Support\RecordingRustWorker;
 
@@ -51,6 +52,19 @@ function rustPostProcessFor(User $user, string $event, bool $enabled = true): Po
         'metadata' => ['local' => 'url', 'path' => 'https://example.com/hook'],
     ]);
 }
+
+it('runs a playlist\'s post processes assigned before its morph alias', function () {
+    $playlist = Playlist::factory()->for($this->user)->createQuietly(['status' => Status::Completed]);
+    $legacy = rustPostProcessFor($this->user, 'synced');
+    $current = rustPostProcessFor($this->user, 'synced');
+    // Saved under the class name, as assignments were before the `playlist` alias
+    DB::table('processables')->insert(['post_process_id' => $legacy->id, 'processable_type' => Playlist::class, 'processable_id' => $playlist->id]);
+    $playlist->postProcesses()->attach($current->id);
+
+    app(RustWorker::class)->runPostProcesses($playlist, 'synced');
+
+    expect(array_column(rustPostProcessRuns(), 'post_process_id'))->toBe([$legacy->id, $current->id]);
+});
 
 it('queues each enabled post process of the event with the sync it follows', function () {
     $playlist = Playlist::factory()->for($this->user)->createQuietly(['status' => Status::Completed]);
