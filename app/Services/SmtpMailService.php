@@ -53,7 +53,14 @@ class SmtpMailService
         Config::set('mail.mailers.smtp.username', $smtp['smtp_username'] ?? null);
         Config::set('mail.mailers.smtp.password', $smtp['smtp_password'] ?? null);
         Config::set('mail.mailers.smtp.port', $smtp['smtp_port'] ?? null);
-        Config::set('mail.mailers.smtp.encryption', $smtp['smtp_encryption'] ?? null);
+
+        // Laravel's SMTP transport reads no `encryption` key: it takes the scheme (implicit TLS
+        // for `smtps`, else STARTTLS when the server offers it) and Symfony's `require_tls`.
+        // The Rust worker's SMTP transport maps the setting the same way.
+        $encryption = $smtp['smtp_encryption'] ?? null;
+        $implicitTls = $encryption === 'ssl' || (int) ($smtp['smtp_port'] ?? 0) === 465;
+        Config::set('mail.mailers.smtp.scheme', $implicitTls ? 'smtps' : 'smtp');
+        Config::set('mail.mailers.smtp.require_tls', ! $implicitTls && $encryption === 'tls');
 
         Mail::purge('smtp');
     }

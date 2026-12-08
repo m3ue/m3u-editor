@@ -19,7 +19,10 @@ image = { version = "0.25.10", default-features = false, features = ["jpeg", "pn
 laravel-horizon = "=0.2.0"
 # Community port of laravel/sanctum (pinned exactly; token model only, the guard is not registered).
 laravel-sanctum = { version = "=0.2.0", default-features = false, features = ["postgres"] }
-laravel-rust = { version = "=0.2.0", default-features = false, features = ["database-postgres", "redis", "reverb"] }
+laravel-rust = { version = "=0.2.0", default-features = false, features = ["database-postgres", "minijinja", "redis", "reverb"] }
+# SMTP for the framework's mail (it ships no SMTP transport): rustls with ring and the platform
+# verifier, as reqwest already uses, so no second TLS stack.
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls", "ring", "rustls-platform-verifier"] }
 md-5 = "0.11.0"
 mimalloc = "0.1"
 pcre2 = "0.2"

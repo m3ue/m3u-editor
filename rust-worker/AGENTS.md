@@ -13,6 +13,7 @@ The plan is for this app to become the main application, with PHP trimmed to the
 - `src/models/`: database models (the tables are the PHP app's).
 - `src/config/`: configuration sections. Read environment variables here, not in handlers or jobs.
 - Domain modules (`src/playlist/`, `src/epg/`, `src/custom_playlist/`, `src/dvr/`, `src/media/`, `src/network/`): the ported services.
+- `src/mail/`: the editor's emails and the `smtp` mailer (Settings > SMTP over `lettre`). Their views are in `resources/views/mail`, embedded in the binary as the `editor::` namespace.
 - `src/support/`: shared value objects and helpers that mirror PHP behavior (string, URL, JSON and time quirks).
 - `tests/`: integration tests. `parity/`: the PHP against Rust parity suite (see `parity/README.md`).
 

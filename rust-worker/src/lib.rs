@@ -6,6 +6,7 @@ pub mod dvr;
 pub mod epg;
 pub mod http;
 pub mod jobs;
+pub mod mail;
 pub mod media;
 pub mod models;
 pub mod network;

@@ -164,6 +164,25 @@ it('rebuilds the smtp mailer so changed settings take effect in a long-running w
         ->and(config('mail.from.address'))->toBe(SmtpMailService::DEFAULT_FROM_ADDRESS);
 });
 
+it('secures the smtp connection as the encryption setting says', function (?string $encryption, int $port, bool $implicitTls, bool $requireTls) {
+    emailAlertConfiguredSettings();
+
+    app(SmtpMailService::class)->apply([
+        'smtp_host' => 'smtp.example.com',
+        'smtp_port' => $port,
+        'smtp_encryption' => $encryption,
+    ]);
+    $transport = Mail::mailer('smtp')->getSymfonyTransport();
+
+    expect($transport->getStream()->isTLS())->toBe($implicitTls)
+        ->and((fn () => $this->requireTls)->call($transport))->toBe($requireTls);
+})->with([
+    'ssl' => ['ssl', 587, true, false],
+    'port 465' => [null, 465, true, false],
+    'tls' => ['tls', 587, false, true],
+    'none' => [null, 25, false, false],
+]);
+
 it('does not alert about a failed email alert job', function () {
     Bus::fake([SendAlertEmail::class]);
     emailAlertConfiguredSettings();

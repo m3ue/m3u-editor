@@ -12,15 +12,19 @@ use std::sync::OnceLock;
 fn lines() -> &'static HashMap<String, String> {
     static LINES: OnceLock<HashMap<String, String>> = OnceLock::new();
     LINES.get_or_init(|| {
-        let locale = std::env::var("APP_LOCALE")
-            .ok()
-            .filter(|locale| !locale.is_empty())
-            .unwrap_or_else(|| "en".into());
-        std::fs::read_to_string(lang_path().join(format!("{locale}.json")))
+        std::fs::read_to_string(lang_path().join(format!("{}.json", locale())))
             .ok()
             .and_then(|text| serde_json::from_str(&text).ok())
             .unwrap_or_default()
     })
+}
+
+/// `app()->getLocale()`: `APP_LOCALE`, else `en`.
+pub fn locale() -> String {
+    std::env::var("APP_LOCALE")
+        .ok()
+        .filter(|locale| !locale.is_empty())
+        .unwrap_or_else(|| "en".into())
 }
 
 /// The editor's `lang_path()`: beside its `storage_path()`.
