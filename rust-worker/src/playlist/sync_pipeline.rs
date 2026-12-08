@@ -1,11 +1,19 @@
-//! The editor's `SyncPipelineService`, as far as the panel starts it: a playlist import's
-//! sync run (`startImport()`). The rest of the pipeline is still the editor's jobs.
+//! The editor's `SyncPipelineService`: a playlist import's sync run (`startImport()`), and
+//! its progression from phase to phase (`completePhase()`, `dispatchPhase()`, `finish()`,
+//! `fail()`). Phases whose jobs the worker builds itself are queued here; the rest go back to
+//! the editor's `dispatchPhase()` (`SyncPhaseDue`).
 
 use laravel::db::{self, Values, col};
+use laravel::model::update;
 use laravel::time::{Timestamp, ToSpan};
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use crate::jobs::{CompleteSyncPhase, MatchPlaylistMediaSources, RunChannelEnableRules, RunFindReplaceRules};
+use crate::models::{Playlist, SyncRun, SyncRunPhase as Phase};
 use crate::support::php_cache::CacheLock;
+use crate::support::settings::GeneralSettings;
+use crate::support::{app_time, callbacks};
 
 /// A playlist as `startImport()` reads it.
 pub struct Started<'a> {
@@ -98,6 +106,233 @@ async fn start_locked(playlist: &Started<'_>, now: Timestamp) -> laravel::Result
             "id",
         )
         .await
+}
+
+/// What `completePhase()` leaves to do once its transaction commits.
+#[derive(Debug, PartialEq)]
+pub enum Step {
+    Dispatch(Phase),
+    Finish,
+}
+
+/// `SyncPipelineService::completePhase()`: marks `phase` of a running run completed and
+/// dispatches the next pending phase, or finishes the run. A run that isn't running, a phase
+/// outside its plan and a phase already complete are ignored.
+pub async fn complete_phase(run_id: i64, phase: Phase) -> laravel::Result<()> {
+    let Some((run, step)) = advance(run_id, phase).await? else {
+        return Ok(());
+    };
+    match step {
+        Step::Finish => finish(run).await,
+        Step::Dispatch(next) => dispatch_phase(&run, next).await,
+    }
+}
+
+/// `completePhase()`'s transaction: the run's row locked, so two completions of one phase
+/// can't both pass the guards and dispatch the next phase twice. Returns the run as it was
+/// written and what's left to do.
+pub async fn advance(run_id: i64, phase: Phase) -> laravel::Result<Option<(SyncRun, Step)>> {
+    let at = app_time::iso8601(&GeneralSettings::load().await?.timezone());
+    let now = timestamp().await?;
+    db::transaction(async |_| {
+        let run = SyncRun::query()
+            .filter(SyncRun::id.eq(run_id))
+            .lock_for_update()
+            .first()
+            .await?;
+        let Some(mut run) = run.filter(SyncRun::is_running) else {
+            return Ok(None);
+        };
+        if !run.plans(phase) {
+            tracing::warn!(run = run_id, phase = phase.value(), "SyncPipeline: Phase not in run plan. Ignoring.");
+            return Ok(None);
+        }
+        if run.is_phase_complete(phase) {
+            tracing::warn!(run = run_id, phase = phase.value(), "SyncPipeline: Phase already completed. Ignoring duplicate.");
+            return Ok(None);
+        }
+
+        run.mark_phase(phase, "completed", &at);
+        tracing::info!(run = run_id, phase = phase.value(), "SyncPipeline: Phase completed.");
+        let step = match run.next_pending_phase() {
+            None | Some(Phase::SyncCompleted) => Step::Finish,
+            Some(next) => {
+                run.current_phase = Some(next.value());
+                Step::Dispatch(next)
+            }
+        };
+        write_phases(&run, now).await?;
+        Ok(Some((run, step)))
+    })
+    .await
+}
+
+/// `dispatchPhase()`: the phase's jobs, for the run's playlist. A run whose playlist is gone
+/// fails.
+pub async fn dispatch_phase(run: &SyncRun, phase: Phase) -> laravel::Result<()> {
+    let Some(playlist) = run_playlist(run).await? else {
+        return Ok(());
+    };
+    tracing::info!(run = run.id, phase = phase.value(), "SyncPipeline: Dispatching phase.");
+    let context = json!({"sync_run_id": run.id});
+    let timezone = Some(GeneralSettings::load().await?.timezone_name());
+    match phase {
+        // Driven by the import's own jobs
+        Phase::Import => {}
+        Phase::SyncCompleted => Box::pin(finish(run.clone())).await?,
+        Phase::FindReplace => {
+            let (rules, sort_rules) = playlist_rules(playlist.id).await?;
+            if rules.iter().any(|rule| rule.enabled) || sort_rules.iter().any(|rule| rule.enabled) {
+                RunFindReplaceRules {
+                    playlist_id: playlist.id,
+                    user_id: playlist.user_id.unwrap_or_default(),
+                    rules,
+                    sort_rules,
+                    timezone,
+                    context,
+                }
+                .dispatch()
+                .await?;
+            } else {
+                CompleteSyncPhase { sync_run_id: run.id, phase }.dispatch().await?;
+            }
+        }
+        Phase::ChannelEnableRules => {
+            RunChannelEnableRules {
+                playlist_id: playlist.id,
+                rules: rules_column(playlist.id, "channel_enable_rules").await?,
+                timezone,
+                context,
+            }
+            .dispatch()
+            .await?;
+        }
+        Phase::MediaSourceMatch => {
+            MatchPlaylistMediaSources { playlist_id: playlist.id, timezone, context }.dispatch().await?;
+        }
+        _ => {
+            callbacks::push(
+                "import",
+                "App\\Jobs\\RustWorker\\SyncPhaseDue@handle",
+                json!({"sync_run_id": run.id, "phase": phase.value()}),
+            )
+            .await?;
+        }
+    }
+    Ok(())
+}
+
+/// The run's playlist (`context['playlist_id']`), or the run failed for it.
+pub async fn run_playlist(run: &SyncRun) -> laravel::Result<Option<Playlist>> {
+    let playlist_id = run.context_playlist_id().unwrap_or(run.playlist_id);
+    let playlist = Playlist::query().filter(Playlist::id.eq(playlist_id)).first().await?;
+    if playlist.is_none() {
+        tracing::error!(run = run.id, playlist = playlist_id, "SyncPipeline: Playlist not found. Failing run.");
+        fail(run.clone(), &format!("Playlist {playlist_id} not found")).await?;
+    }
+    Ok(playlist)
+}
+
+/// `finish()`: the run completed at its Sync Completed phase. The editor's `SyncRunFinished`
+/// fires `SyncCompleted` for its playlist.
+pub async fn finish(run: SyncRun) -> laravel::Result<()> {
+    let playlist_id = finish_row(run).await?;
+    if let Some((run_id, playlist_id)) = playlist_id {
+        callbacks::push(
+            "import",
+            "App\\Jobs\\RustWorker\\SyncRunFinished@handle",
+            json!({"sync_run_id": run_id, "playlist_id": playlist_id}),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// `finish()`'s writes. Returns the run and its playlist when the playlist still exists.
+pub async fn finish_row(mut run: SyncRun) -> laravel::Result<Option<(i64, i64)>> {
+    let at = app_time::iso8601(&GeneralSettings::load().await?.timezone());
+    let now = timestamp().await?;
+    run.mark_phase(Phase::SyncCompleted, "completed", &at);
+    write_phases(&run, now).await?;
+    update!(SyncRun::query().filter(SyncRun::id.eq(run.id)) {
+        status: "completed",
+        finished_at: Some(now),
+        updated_at: Some(now),
+    })
+    .await?;
+    tracing::info!(run = run.id, "SyncPipeline: Run completed.");
+
+    let playlist_id = run.context_playlist_id().unwrap_or(run.playlist_id);
+    let exists = Playlist::query().filter(Playlist::id.eq(playlist_id)).exists().await?;
+    Ok(exists.then_some((run.id, playlist_id)))
+}
+
+/// `fail()`: the current phase (if any) marked failed, and the run failed with `reason`.
+pub async fn fail(mut run: SyncRun, reason: &str) -> laravel::Result<()> {
+    let at = app_time::iso8601(&GeneralSettings::load().await?.timezone());
+    let now = timestamp().await?;
+    if let Some(phase) = run.current_phase.as_deref().and_then(Phase::from_value) {
+        run.mark_phase(phase, "failed", &at);
+        write_phases(&run, now).await?;
+    }
+    update!(SyncRun::query().filter(SyncRun::id.eq(run.id)) {
+        status: "failed",
+        finished_at: Some(now),
+        progress_message: Some(reason.to_owned()),
+        updated_at: Some(now),
+    })
+    .await?;
+    tracing::error!(run = run.id, reason, "SyncPipeline: Run failed.");
+    Ok(())
+}
+
+/// A phase chain's `->catch()`: fails the run while it's still running.
+pub async fn fail_running(run_id: i64, reason: &str) -> laravel::Result<()> {
+    let run = SyncRun::query().filter(SyncRun::id.eq(run_id)).first().await?;
+    match run.filter(SyncRun::is_running) {
+        Some(run) => fail(run, reason).await,
+        None => Ok(()),
+    }
+}
+
+/// `markPhase()`'s write: the statuses and the current phase.
+async fn write_phases(run: &SyncRun, now: Timestamp) -> laravel::Result<()> {
+    update!(SyncRun::query().filter(SyncRun::id.eq(run.id)) {
+        phase_statuses: run.phase_statuses.clone(),
+        current_phase: run.current_phase.clone(),
+        updated_at: Some(now),
+    })
+    .await?;
+    Ok(())
+}
+
+/// Now as the editor writes `timestamp(0)` columns.
+async fn timestamp() -> laravel::Result<Timestamp> {
+    Ok(app_time::to_second(app_time::now(&GeneralSettings::load().await?.timezone())))
+}
+
+async fn playlist_rules(
+    playlist_id: i64,
+) -> laravel::Result<(Vec<crate::playlist::rules::FindReplaceRule>, Vec<crate::playlist::rules::SortRule>)> {
+    Ok((
+        rules_column(playlist_id, "find_replace_rules").await?,
+        rules_column(playlist_id, "sort_alpha_config").await?,
+    ))
+}
+
+/// A playlist's rules column (`array_values($playlist->{column} ?? [])`).
+async fn rules_column<T: DeserializeOwned>(playlist_id: i64, column: &str) -> laravel::Result<Vec<T>> {
+    let rules = db::table("playlists")
+        .filter(col("id").eq(playlist_id))
+        .value::<Option<Value>>(column)
+        .await?
+        .flatten();
+    let values = match rules {
+        Some(Value::Array(rules)) => rules,
+        Some(Value::Object(rules)) => rules.into_iter().map(|(_, rule)| rule).collect(),
+        _ => Vec::new(),
+    };
+    Ok(serde_json::from_value(Value::Array(values))?)
 }
 
 /// `isPhaseComplete(SyncRunPhase::Import)`: its status (a legacy string, or the enriched

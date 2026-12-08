@@ -9,6 +9,8 @@ use App\Jobs\ProbeChannelStreams;
 use App\Jobs\ProcessM3uImport;
 use App\Jobs\ProcessM3uImportSeries;
 use App\Jobs\ProcessVodChannels;
+use App\Jobs\RustWorker\SyncPhaseDue;
+use App\Jobs\RustWorker\SyncRunFinished;
 use App\Models\Channel;
 use App\Models\Episode;
 use App\Models\Playlist;
@@ -19,6 +21,7 @@ use App\Models\User;
 use App\Services\RustWorker;
 use App\Services\SyncPipelineService;
 use App\Settings\GeneralSettings;
+use Illuminate\Contracts\Queue\Job;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Event;
@@ -291,7 +294,19 @@ it('startRun finishes immediately when pipeline has only SyncCompleted', functio
 
 // ── completePhase: chaining ──────────────────────────────────────────────────
 
-it('completePhase dispatches SyncVodStrmFiles after VodMetadata completes', function () {
+it('completePhase hands the completed phase to the Rust worker', function () {
+    $playlist = Playlist::factory()->for($this->user)->create();
+    $run = $this->service->startImport($playlist);
+
+    $this->service->completePhase($run->id, SyncRunPhase::Import);
+
+    expect(pipelineHandOff('sync.complete-phase'))->toBe(['sync_run_id' => $run->id, 'phase' => 'import']);
+    Bus::assertNothingDispatched();
+    // The worker marks the phase (see the sync-pipeline parity suite)
+    expect($run->fresh()->isPhaseComplete(SyncRunPhase::Import))->toBeFalse();
+});
+
+it('dispatchPhase hands the VodStrm phase to the Rust worker after VodMetadata', function () {
     mockPipelineSettings();
     $playlist = makePlaylistWithVod($this->user, [
         'auto_fetch_vod_metadata' => true,
@@ -301,7 +316,7 @@ it('completePhase dispatches SyncVodStrmFiles after VodMetadata completes', func
     $run = $this->service->buildPipeline($playlist, app(GeneralSettings::class));
     $run->update(['status' => SyncRunStatus::Running->value]);
 
-    $this->service->completePhase($run->id, SyncRunPhase::VodMetadata);
+    $this->service->dispatchPhase($run, SyncRunPhase::VodStrm);
 
     expect(pipelineHandOff('playlist.sync-vod-strm'))
         ->context->sync_run_id->toBe($run->id)
@@ -351,41 +366,15 @@ it('completePhase dispatches SyncSeriesStrmFiles for SeriesStrm phase', function
         ->context->completion_phase->toBe(SyncRunPhase::SeriesStrm->value);
 });
 
-it('completePhase finishes the run and fires SyncCompleted when all phases done', function () {
-    mockPipelineSettings();
-    $playlist = makePlaylistWithVod($this->user, ['auto_fetch_vod_metadata' => true]);
+it('fires SyncCompleted for the playlist of a run the Rust worker finished', function () {
+    $playlist = Playlist::factory()->for($this->user)->create();
+    $run = $this->service->startImport($playlist);
 
-    $run = $this->service->buildPipeline($playlist, app(GeneralSettings::class));
-    $run->update(['status' => SyncRunStatus::Running->value]);
-    $run->markPhase(SyncRunPhase::VodMetadata, 'completed');
+    (new SyncRunFinished)->handle(Mockery::spy(Job::class), ['sync_run_id' => $run->id, 'playlist_id' => $playlist->id]);
+    (new SyncRunFinished)->handle(Mockery::spy(Job::class), ['sync_run_id' => $run->id, 'playlist_id' => 999999]);
 
-    $this->service->completePhase($run->id, SyncRunPhase::SyncCompleted);
-
-    expect($run->fresh()->status)->toBe(SyncRunStatus::Completed->value)
-        ->and($run->fresh()->finished_at)->not->toBeNull();
-    Event::assertDispatched(SyncCompleted::class);
-});
-
-it('completePhase is idempotent — ignores already-completed run', function () {
-    mockPipelineSettings();
-    $playlist = makePlaylistWithVod($this->user);
-
-    $run = SyncRun::create([
-        'playlist_id' => $playlist->id,
-        'user_id' => $this->user->id,
-        'trigger' => 'test',
-        'status' => SyncRunStatus::Completed->value,
-        'phases' => [SyncRunPhase::SyncCompleted->value],
-        'phase_statuses' => ['sync_completed' => 'completed'],
-        'context' => ['playlist_id' => $playlist->id],
-        'started_at' => now(),
-        'finished_at' => now(),
-    ]);
-
-    $this->service->completePhase($run->id, SyncRunPhase::SyncCompleted);
-
-    Bus::assertNothingDispatched();
-    Event::assertNotDispatched(SyncCompleted::class);
+    Event::assertDispatchedTimes(SyncCompleted::class, 1);
+    Event::assertDispatched(SyncCompleted::class, fn ($event) => $event->syncRunId === $run->id);
 });
 
 // ── SyncRun model helpers ────────────────────────────────────────────────────
@@ -446,21 +435,21 @@ it('expandPipelineAfterImport replaces phases with the resolved post-import plan
         ->and(end($phases))->toBe(SyncRunPhase::SyncCompleted->value);
 });
 
-it('completing the Import phase dispatches the next resolved phase', function () {
+it('dispatches the phase the Rust worker moved a run on to', function () {
     mockPipelineSettings();
     $playlist = makePlaylistWithVod($this->user, ['auto_fetch_vod_metadata' => true]);
 
     $run = $this->service->startImport($playlist);
     $this->service->expandPipelineAfterImport($run, $playlist, app(GeneralSettings::class));
 
-    $this->service->completePhase($run->id, SyncRunPhase::Import);
+    (new SyncPhaseDue)->handle(Mockery::spy(Job::class), ['sync_run_id' => $run->id, 'phase' => SyncRunPhase::VodMetadata->value]);
+    (new SyncPhaseDue)->handle(Mockery::spy(Job::class), ['sync_run_id' => 999999, 'phase' => SyncRunPhase::VodMetadata->value]);
 
-    Bus::assertDispatched(ProcessVodChannels::class);
-    expect($run->fresh()->isPhaseComplete(SyncRunPhase::Import))->toBeTrue()
-        ->and($run->fresh()->current_phase)->toBe(SyncRunPhase::VodMetadata->value);
+    Bus::assertDispatchedTimes(ProcessVodChannels::class, 1);
+    Bus::assertDispatched(ProcessVodChannels::class, fn ($job) => $job->syncRunId === $run->id);
 });
 
-it('expanded pipeline finishes cleanly when only Import + SyncCompleted remain', function () {
+it('expanded pipeline is only Import + SyncCompleted when nothing follows the import', function () {
     mockPipelineSettings();
     // Playlist with no post-processing configured at all
     $playlist = Playlist::factory()->for($this->user)->create();
@@ -472,11 +461,6 @@ it('expanded pipeline finishes cleanly when only Import + SyncCompleted remain',
         SyncRunPhase::Import->value,
         SyncRunPhase::SyncCompleted->value,
     ]);
-
-    $this->service->completePhase($run->id, SyncRunPhase::Import);
-
-    expect($run->fresh()->status)->toBe(SyncRunStatus::Completed->value);
-    Event::assertDispatched(SyncCompleted::class, fn ($event) => $event->syncRunId === $run->id);
 });
 
 it('Import phase is a no-op in dispatchPhase (driven externally)', function () {
@@ -625,7 +609,8 @@ it('dispatchLiveProbe short-circuits to completePhase if auto_probe_streams was 
     $this->service->startRun($run);
 
     Bus::assertNotDispatched(ProbeChannelStreams::class);
-    expect($run->fresh()->isPhaseComplete(SyncRunPhase::LiveProbe))->toBeTrue();
+    expect(pipelineHandOff('playlist.probe-live-streams'))->toBeNull()
+        ->and(pipelineHandOff('sync.complete-phase'))->toBe(['sync_run_id' => $run->id, 'phase' => 'live_probe']);
 });
 
 it('includes VodTmdb for new disabled channels when tmdb_auto_lookup_all_new is new', function () {

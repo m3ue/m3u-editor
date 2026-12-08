@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\SyncRunPhase;
 use App\Jobs\MergeChannels;
 use App\Jobs\MergeEpisodes;
 use App\Jobs\ProbeChannelStreams;
@@ -872,6 +873,18 @@ class RustWorker
                 'target' => $target,
                 'sync_status_id' => $lastSync?->id,
             ]));
+    }
+
+    /**
+     * Complete a sync run's phase (`sync.complete-phase`, in place of
+     * SyncPipelineService::completePhase()'s own progression).
+     */
+    public function completeSyncPhase(int $syncRunId, SyncRunPhase $phase): string
+    {
+        return $this->push('sync.complete-phase', [
+            'sync_run_id' => $syncRunId,
+            'phase' => $phase->value,
+        ]);
     }
 
     /**

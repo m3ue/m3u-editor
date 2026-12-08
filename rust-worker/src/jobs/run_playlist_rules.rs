@@ -2,7 +2,9 @@ use laravel::queue::{Attempt, Queueable, job};
 use laravel::time::ToSpan;
 use serde_json::{Value, json};
 
+use crate::models::SyncRunPhase;
 use crate::playlist::rules::{self, EnableRule, FindReplaceRule, SortRule};
+use crate::playlist::sync_pipeline;
 use crate::support::{app_time, callbacks, lock::RedisLock};
 
 /// Queued by the editor's sync pipeline for its Find & Replace / Sort phase, in place of
@@ -114,8 +116,12 @@ async fn report(playlist_id: i64, kind: &str, job: &str, result: Value, context:
     .await
 }
 
-/// Stands in for the pipeline phase chain's `->catch()`.
+/// Stands in for the pipeline phase chain's `->catch()`: fails the sync run, or (outside the
+/// pipeline) the editor's `PlaylistRulesFailed` fails the chain the run was part of.
 async fn failed(playlist_id: i64, kind: &str, message: &str, context: Value) -> laravel::Result<()> {
+    if let Some(run_id) = sync_run_id(&context) {
+        return sync_pipeline::fail_running(run_id, &format!("Chain job failed: {message}")).await;
+    }
     report(
         playlist_id,
         kind,
@@ -265,9 +271,14 @@ impl MergePlaylistSeries {
     }
 }
 
+fn sync_run_id(context: &Value) -> Option<i64> {
+    context.get("sync_run_id").and_then(Value::as_i64)
+}
+
 /// Queued by the editor's sync pipeline for its Media Source Match phase, in place of
-/// `MatchMediaServerSources`. The editor's `MediaSourcesMatched` completes the phase whatever
-/// the outcome, as the PHP job's `finally` does.
+/// `MatchMediaServerSources`. Completes the phase whatever the outcome, as the PHP job's
+/// `finally` does; an ad-hoc rebuild goes to the editor's `MediaSourcesMatched` (its STRM
+/// refresh).
 #[derive(Queueable)]
 pub struct MatchPlaylistMediaSources {
     pub playlist_id: i64,
@@ -295,6 +306,9 @@ impl MatchPlaylistMediaSources {
                 json!({"error": error.to_string()})
             }
         };
+        if let Some(run_id) = sync_run_id(&self.context) {
+            return sync_pipeline::complete_phase(run_id, SyncRunPhase::MediaSourceMatch).await;
+        }
         report(
             self.playlist_id,
             "media_source_match",
@@ -306,6 +320,10 @@ impl MatchPlaylistMediaSources {
     }
 
     async fn failed(self, error: &laravel::Error) -> laravel::Result<()> {
+        if let Some(run_id) = sync_run_id(&self.context) {
+            tracing::error!(playlist_id = self.playlist_id, %error, "MatchMediaServerSources: unhandled error");
+            return sync_pipeline::complete_phase(run_id, SyncRunPhase::MediaSourceMatch).await;
+        }
         report(
             self.playlist_id,
             "media_source_match",

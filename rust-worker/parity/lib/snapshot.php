@@ -441,6 +441,16 @@ if ($kind === 'import') {
         // The missing script's message names the parity checkout's path
         echo "log\t", str_replace(dirname(__DIR__), '<parity>', $json($row)), "\n";
     }
+} elseif ($kind === 'sync-runs') {
+    // When a phase was marked doesn't matter, only that it was
+    foreach (DB::table('sync_runs')->where('playlist_id', $id)->orderBy('id')->get() as $row) {
+        $statuses = collect(json_decode($row->phase_statuses, true))
+            ->map(fn ($status) => is_array($status) ? [...$status, 'at' => isset($status['at'])] : $status);
+        echo "run\t", $json([
+            $row->trigger, $row->status, $row->current_phase, json_decode($row->phases, true), $statuses->sortKeys()->all(),
+            $row->progress_message, $row->finished_at !== null,
+        ]), "\n";
+    }
 } elseif ($kind === 'notifications') {
     $rows = DB::table('notifications')->get(['notifiable_type', 'notifiable_id', 'type', 'read_at', 'data'])
         ->map(fn (object $row): string => $json([$row->notifiable_type, $row->notifiable_id, $row->type, $row->read_at, json_decode($row->data, true)]))

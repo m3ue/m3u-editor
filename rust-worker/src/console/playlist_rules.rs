@@ -445,3 +445,33 @@ pub async fn run_post_processes(jobs: PathBuf, console: &mut Console) -> laravel
     console.success(format!("ran {count} post processes"));
     Ok(())
 }
+
+/// Complete sync run phases now, in order, without dispatching what comes next (for local
+/// testing): each next phase is only checked for its playlist, and a finished run isn't
+/// announced to the editor. The file holds a list of `{sync_run_id, phase}`.
+#[command("sync:complete-phase")]
+pub async fn complete_sync_phases(phases: PathBuf, console: &mut Console) -> laravel::Result<()> {
+    use crate::playlist::sync_pipeline::{self, Step};
+
+    #[derive(serde::Deserialize)]
+    struct Completion {
+        sync_run_id: i64,
+        phase: crate::models::SyncRunPhase,
+    }
+
+    let completions: Vec<Completion> = serde_json::from_slice(&std::fs::read(phases)?)?;
+    for completion in completions {
+        match sync_pipeline::advance(completion.sync_run_id, completion.phase).await? {
+            None => console.line(format!("run {}: ignored", completion.sync_run_id)),
+            Some((run, Step::Finish)) => {
+                sync_pipeline::finish_row(run).await?;
+                console.line(format!("run {}: finished", completion.sync_run_id));
+            }
+            Some((run, Step::Dispatch(next))) => {
+                sync_pipeline::run_playlist(&run).await?;
+                console.line(format!("run {}: dispatch {}", completion.sync_run_id, next.value()));
+            }
+        }
+    }
+    Ok(())
+}

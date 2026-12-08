@@ -3,7 +3,7 @@
 # database, against the api-tester's parity provider, and compare the rows they leave.
 #
 # Usage: rust-worker/parity/parity.sh <suite>...   (suites: xtream m3u complete vod-metadata
-#        series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm tmdb dynamic-groups media-match epg-import epg-cache import-options media-library cached-content http post-process, or all). See README.md for the settings.
+#        series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm tmdb dynamic-groups media-match epg-import epg-cache import-options media-library cached-content http post-process sync-pipeline, or all). See README.md for the settings.
 set -uo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -429,6 +429,19 @@ suite_post_process() {
             worker "${PREFIX}_rust" post-process:run "$OUT/post-process.json"
     done
     compare post-process "$XTREAM"
+}
+
+# SyncPipelineService::completePhase() over seeded sync runs: the phase each moves to, the runs
+# it finishes and fails, and the completions it ignores
+suite_sync_pipeline() {
+    echo "### sync-pipeline: completePhase"
+    copy_db "${PREFIX}_base" "${PREFIX}_php"
+    php_setup sync-pipeline sync_pipeline.php setup "$XTREAM"
+    copy_db "${PREFIX}_php" "${PREFIX}_rust"
+    php_side sync_pipeline.php php "$XTREAM" | grep -v "\] local\."
+    php_on "${PREFIX}_rust" sync_pipeline.php options "$XTREAM" "$OUT/sync-pipeline.json" | grep -v "\] local\."
+    worker_log "${PREFIX}_rust" sync:complete-phase "$OUT/sync-pipeline.json" > "$OUT/sync-pipeline-out.txt"
+    compare sync-runs "$XTREAM" sync-pipeline
 }
 
 # A playlist duplicated with everything it carries
@@ -921,7 +934,7 @@ http_disk() {
 }
 
 [ $# -gt 0 ] || set -- all
-[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm tmdb dynamic-groups media-match epg-import epg-cache import-options media-library cached-content http post-process
+[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm tmdb dynamic-groups media-match epg-import epg-cache import-options media-library cached-content http post-process sync-pipeline
 [ -x "$WORKER" ] || { echo "worker not built: $WORKER (cargo build --release, or cargo build --profile fastdev and WORKER=$EDITOR/rust-worker/target/fastdev/m3ue-worker)"; exit 1; }
 
 FAILED=0

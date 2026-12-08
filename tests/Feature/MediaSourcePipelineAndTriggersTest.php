@@ -118,8 +118,9 @@ it('completes the MediaSourceMatch phase when the playlist is gone', function ()
 
     (new MatchMediaServerSources(999999, $run->id, SyncRunPhase::MediaSourceMatch))->handle($worker);
 
-    expect($worker->pushed)->toBe([])
-        ->and($run->refresh()->isPhaseComplete(SyncRunPhase::MediaSourceMatch))->toBeTrue();
+    expect($worker->pushed)->toHaveCount(1)
+        ->and($worker->pushed[0]['job'])->toBe('sync.complete-phase')
+        ->and($worker->pushed[0]['data'])->toBe(['sync_run_id' => $run->id, 'phase' => 'media_source_match']);
 });
 
 it('completes the MediaSourceMatch phase when the job fails outside handle()', function () {
@@ -135,7 +136,9 @@ it('completes the MediaSourceMatch phase when the job fails outside handle()', f
     (new MatchMediaServerSources($playlist->id, $run->id, SyncRunPhase::MediaSourceMatch))
         ->failed(new RuntimeException('timed out'));
 
-    expect($run->refresh()->isPhaseComplete(SyncRunPhase::MediaSourceMatch))->toBeTrue();
+    expect(app(RustWorker::class)->pushed)->toBe([
+        ['job' => 'sync.complete-phase', 'data' => ['sync_run_id' => $run->id, 'phase' => 'media_source_match'], 'queue_suffix' => ''],
+    ]);
 });
 
 it('skips STRM regeneration when matches are unchanged or the pipeline owns it', function (array $result, ?int $runId) {

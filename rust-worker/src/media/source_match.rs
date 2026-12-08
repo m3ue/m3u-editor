@@ -3,8 +3,8 @@
 //! Plex or local media items by external IDs, and rewrite `media_source_matches` when the
 //! mapping changed.
 //!
-//! Ad-hoc rebuilds (the playlist toggle, a media server sync) stay in the editor. Its
-//! `MediaSourcesMatched` completes the phase, whatever the outcome.
+//! Ad-hoc rebuilds (the playlist toggle, a media server sync) stay in the editor. The phase
+//! completes whatever the outcome (`MatchPlaylistMediaSources`).
 
 use std::collections::HashMap;
 

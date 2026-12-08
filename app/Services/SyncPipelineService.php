@@ -24,7 +24,6 @@ use App\Models\SyncRun;
 use App\Settings\GeneralSettings;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
@@ -188,71 +187,13 @@ class SyncPipelineService
     }
 
     /**
-     * Called by gateway jobs when a phase completes.
-     * Marks the phase done and dispatches the next one (or finishes the run).
+     * Called by gateway jobs when a phase completes: the Rust worker marks the phase done and
+     * dispatches the next one, or finishes the run (`sync.complete-phase`). It hands phases it
+     * doesn't dispatch itself back to dispatchPhase() (App\Jobs\RustWorker\SyncPhaseDue).
      */
     public function completePhase(int $syncRunId, SyncRunPhase $phase): void
     {
-        // Wrap the read-check-write sequence in a transaction with a row lock so that
-        // two workers calling completePhase() simultaneously for the same run cannot
-        // both pass the guards and double-dispatch the next phase.
-        // Dispatching happens after the transaction commits to avoid sending jobs based
-        // on state that could be rolled back.
-        $run = null;
-        $next = null;
-        $shouldFinish = false;
-
-        DB::transaction(function () use ($syncRunId, $phase, &$run, &$next, &$shouldFinish): void {
-            $candidate = SyncRun::lockForUpdate()->find($syncRunId);
-
-            // Only allow progression while the run is actively running.
-            if (! $candidate || $candidate->status !== SyncRunStatus::Running->value) {
-                return;
-            }
-
-            // Ignore phases not in this run's plan.
-            if (! in_array($phase->value, $candidate->phases ?? [])) {
-                Log::warning("SyncPipeline: Phase {$phase->value} not in run {$syncRunId} plan. Ignoring.");
-
-                return;
-            }
-
-            // Idempotency: handles retries and any duplicate completion signals.
-            if ($candidate->isPhaseComplete($phase)) {
-                Log::warning("SyncPipeline: Phase {$phase->value} already completed in run {$syncRunId}. Ignoring duplicate.");
-
-                return;
-            }
-
-            $candidate->markPhase($phase, 'completed');
-
-            Log::info("SyncPipeline: Phase completed. run={$syncRunId}, phase={$phase->value}");
-
-            $nextPhase = $candidate->getNextPendingPhase();
-
-            if ($nextPhase === null || $nextPhase === SyncRunPhase::SyncCompleted) {
-                $run = $candidate;
-                $shouldFinish = true;
-
-                return;
-            }
-
-            $candidate->update(['current_phase' => $nextPhase->value]);
-            $run = $candidate;
-            $next = $nextPhase;
-        });
-
-        if ($run === null) {
-            return;
-        }
-
-        if ($shouldFinish) {
-            $this->finish($run);
-
-            return;
-        }
-
-        $this->dispatchPhase($run, $next);
+        app(RustWorker::class)->completeSyncPhase($syncRunId, $phase);
     }
 
     /**
