@@ -7,8 +7,10 @@
  * VOD and Series STRM passes over the stream file settings and both login modes, Channel and
  * Series Merge, VOD Metadata with due movies and none), in PHP with its pushes recorded or as the
  * worker's `sync:dispatch-phase`. Each side prints one JSON line per job it would queue. The
- * `vod-finish-*` runs instead feed a fetch's outcome to the phase's finish (VodMetadataFetched and
- * ProcessVodChannelsComplete). The suite then compares the playlists' status and notifications.
+ * `*-finish-*` runs instead feed a fetch's outcome to the phase's finish (VodMetadataFetched and
+ * ProcessVodChannelsComplete, SeriesMetadataFetched and CheckSeriesImportProgress or the batch's
+ * failed()). The suite then compares the playlists' and runs' status and the notifications. The
+ * clock is pinned (PARITY_NOW).
  *
  * Usage: DB_DATABASE=<copy> php phase_dispatch.php setup <playlist_id>
  *        DB_DATABASE=<copy> php phase_dispatch.php php <playlist_id>
@@ -18,11 +20,15 @@
 
 use App\Enums\SyncRunPhase;
 use App\Jobs\CompleteSyncPhase;
+use App\Jobs\ProcessM3uImportSeries;
+use App\Jobs\ProcessM3uImportSeriesEpisodes;
 use App\Jobs\ProcessVodChannels;
 use App\Jobs\ProcessVodChannelsComplete;
+use App\Jobs\RustWorker\SeriesMetadataFetched;
 use App\Jobs\RustWorker\VodMetadataFetched;
 use App\Models\Channel;
 use App\Models\Playlist;
+use App\Models\Series;
 use App\Models\StreamFileSetting;
 use App\Models\SyncRun;
 use App\Services\RustWorker;
@@ -64,6 +70,13 @@ $cases = [
     'vod-finish-partial' => ['vod_metadata', false],
     'vod-finish-all-failed' => ['vod_metadata', 'merge'],
     'vod-finish-run-failed' => ['vod_metadata', true],
+    'series-metadata' => ['series_metadata', false],
+    'series-metadata-none' => ['series_metadata', true],
+    'series-finish-ok' => ['series_metadata', false],
+    'series-finish-quiet' => ['series_metadata', true],
+    'series-finish-failed-series' => ['series_metadata', 'merge'],
+    'series-finish-rate-limited' => ['series_metadata', true],
+    'series-finish-run-failed' => ['series_metadata', 'merge'],
 ];
 
 /**
@@ -72,7 +85,9 @@ $cases = [
  *
  * @return array{stage: string, result: array<string, mixed>}|null
  */
-$fetched = function (string $case) use ($playlist): ?array {
+/** A series fetch's context, as fetchPlaylist() sends it, started 125.4 seconds before the pinned clock. */
+$seriesContext = fn (int $total, bool $notify): array => ['total' => $total, 'notify' => $notify, 'overwrite_existing' => false, 'sync_stream_files' => true, 'started_at' => Carbon\Carbon::parse(getenv('PARITY_NOW'))->getTimestamp() - 125.4];
+$fetched = function (string $case) use ($playlist, $seriesContext): ?array {
     $movies = Channel::query()->where('playlist_id', $playlist->id)->where('is_vod', true)->orderBy('id')->limit(3)->pluck('id')->all();
 
     return match ($case) {
@@ -80,6 +95,11 @@ $fetched = function (string $case) use ($playlist): ?array {
         'vod-finish-partial' => ['stage' => 'completed', 'result' => ['attempted' => 10, 'failed' => 3, 'total_chunks' => 3, 'failed_chunks' => 1, 'cooldown_started' => false, 'promoted_url' => null, 'release_dates' => [(string) $movies[2] => '2001']]],
         'vod-finish-all-failed' => ['stage' => 'completed', 'result' => ['attempted' => 4, 'failed' => 4, 'total_chunks' => 1, 'failed_chunks' => 0, 'cooldown_started' => false, 'promoted_url' => null]],
         'vod-finish-run-failed' => ['stage' => 'failed', 'result' => ['message' => 'provider unreachable']],
+        'series-finish-ok' => ['stage' => 'completed', 'result' => ['processed' => 150, 'failed_series' => null, 'rate_limited' => false, 'cooldown_started' => false, 'promoted_url' => null], 'context' => $seriesContext(150, true)],
+        'series-finish-quiet' => ['stage' => 'completed', 'result' => ['processed' => 3, 'failed_series' => null, 'rate_limited' => false, 'cooldown_started' => false, 'promoted_url' => null], 'context' => $seriesContext(3, false)],
+        'series-finish-failed-series' => ['stage' => 'completed', 'result' => ['processed' => 7, 'failed_series' => ['id' => 42, 'name' => 'Broken Show'], 'rate_limited' => false, 'cooldown_started' => false, 'promoted_url' => null], 'context' => $seriesContext(20, true)],
+        'series-finish-rate-limited' => ['stage' => 'completed', 'result' => ['processed' => 2, 'failed_series' => null, 'rate_limited' => true, 'cooldown_started' => false, 'promoted_url' => null], 'context' => $seriesContext(20, true)],
+        'series-finish-run-failed' => ['stage' => 'failed', 'result' => ['message' => str_repeat('The provider closed the connection. ', 9)], 'context' => $seriesContext(20, true)],
         default => null,
     };
 };
@@ -150,6 +170,10 @@ if ($mode === 'setup') {
     Channel::query()->where('playlist_id', $playlist->id)->where('is_vod', true)->update(['last_metadata_fetch' => now()]);
     $due = Channel::query()->where('playlist_id', $playlist->id)->where('is_vod', true)->whereNotNull('source_id')->orderBy('id')->offset(20)->limit(250)->pluck('id');
     Channel::query()->whereIn('id', $due)->update(['enabled' => true, 'last_metadata_fetch' => null]);
+    // 150 series due for metadata; the rest disabled
+    Series::query()->where('playlist_id', $playlist->id)->update(['enabled' => false]);
+    $dueSeries = Series::query()->where('playlist_id', $playlist->id)->orderBy('id')->limit(150)->pluck('id');
+    Series::query()->whereIn('id', $dueSeries)->update(['enabled' => true, 'last_metadata_fetch' => null]);
     // One stream file setting with every field set, one with the nullable ones left null
     $vodSetting = StreamFileSetting::factory()->for($playlist->user)->create([
         'type' => 'vod',
@@ -221,6 +245,7 @@ if ($mode === 'setup') {
 $runs = SyncRun::query()->whereIn('trigger', array_keys($cases))->orderBy('id')->get();
 
 if ($mode === 'php') {
+    Carbon\Carbon::setTestNow(Carbon\Carbon::parse(getenv('PARITY_NOW')));
     Bus::fake();
     $pushed = [];
     $worker = Mockery::mock(RustWorker::class)->makePartial();
@@ -234,7 +259,7 @@ if ($mode === 'php') {
     $handled = [];
     // The jobs the phase queued that the worker now runs itself, run here as their queue would
     $runQueued = function () use (&$handled): void {
-        foreach ([ProcessVodChannels::class, ProcessVodChannelsComplete::class] as $class) {
+        foreach ([ProcessVodChannels::class, ProcessVodChannelsComplete::class, ProcessM3uImportSeries::class, ProcessM3uImportSeriesEpisodes::class] as $class) {
             foreach (Bus::dispatched($class) as $job) {
                 if (isset($handled[spl_object_id($job)])) {
                     continue;
@@ -249,10 +274,12 @@ if ($mode === 'php') {
         if (($outcome = $fetched($run->trigger)) !== null) {
             $job = Mockery::mock(Job::class);
             $job->shouldReceive('delete');
-            (new VodMetadataFetched)->handle($job, ['playlist_id' => $run->playlist_id, ...$outcome, 'context' => ['sync_run_id' => $run->id]]);
+            $callback = str_starts_with($run->trigger, 'series-') ? new SeriesMetadataFetched : new VodMetadataFetched;
+            $callback->handle($job, ['playlist_id' => $run->playlist_id, 'stage' => $outcome['stage'], 'result' => $outcome['result'], 'context' => [...($outcome['context'] ?? []), 'sync_run_id' => $run->id]]);
         } else {
             app(SyncPipelineService::class)->dispatchPhase($run, SyncRunPhase::from($cases[$run->trigger][0]));
         }
+        $runQueued();
         $runQueued();
         $runQueued();
         foreach ($pushed as [$job, $data]) {
@@ -267,6 +294,7 @@ if ($mode === 'php') {
                 'playlist.series-merge' => ['job' => $job, 'playlist_id' => $data['playlist_id'], 'merge' => $data['merge'], 'timezone' => $data['timezone'], 'context' => $data['context']],
                 'sync.complete-phase' => ['job' => 'complete', 'sync_run_id' => $data['sync_run_id'], 'phase' => $data['phase']],
                 // The provider's account is hashed: its URL and credentials stay out of the output
+                'playlist.fetch-series-metadata' => ['job' => $job, 'options' => array_diff_key($data['options'] + ['refresh' => false, 'prefer_tmdb' => false], ['xtream' => true]), 'account' => $data['options']['xtream'] === null ? null : hash('sha256', $data['options']['xtream']['server'].'|'.$data['options']['xtream']['username'].'|'.$data['options']['xtream']['password']), 'timezone' => $data['timezone'], 'context' => [...array_diff_key($data['context'], ['started_at' => true]), 'started' => isset($data['context']['started_at'])]],
                 'playlist.fetch-vod-metadata' => ['job' => $job, 'playlist_id' => $data['options']['playlist_id'], 'chunks' => array_map('count', $data['options']['chunks']), 'first' => $data['options']['chunks'][0][0] ?? null, 'last' => last(last($data['options']['chunks']) ?: [null]), 'account' => $data['options']['xtream'] === null ? null : hash('sha256', $data['options']['xtream']['server'].'|'.$data['options']['xtream']['username'].'|'.$data['options']['xtream']['password']), 'fallback_urls' => count($data['options']['xtream']['fallback_urls'] ?? []), 'user_agent' => $data['options']['xtream']['user_agent'] ?? null, 'verify_tls' => $data['options']['xtream']['verify_tls'] ?? null, 'retry_limit' => $data['options']['xtream']['retry_limit'] ?? null, 'rate_limited' => $data['options']['rate_limited'], 'throttle' => $data['options']['throttle'], 'batch_concurrency' => $data['options']['batch_concurrency'], 'items' => $data['options']['items'], 'refresh' => $data['options']['refresh'], 'timezone' => $data['timezone'], 'context' => $data['context']],
                 default => ['job' => $job],
             }), "\n";
@@ -283,7 +311,7 @@ if ($mode === 'options') {
     file_put_contents($argv[3], json_encode($runs->map(fn (SyncRun $run): array => [
         'sync_run_id' => $run->id,
         'phase' => $cases[$run->trigger][0],
-        'fetched' => $fetched($run->trigger),
+        'fetched' => $fetched($run->trigger) === null ? null : ['kind' => str_starts_with($run->trigger, 'series-') ? 'series' : 'vod', ...$fetched($run->trigger)],
     ])->all(), JSON_PRETTY_PRINT));
 }
 
@@ -302,5 +330,8 @@ if ($mode === 'status') {
             'processing' => $processing,
             'years' => md5(Channel::query()->where('playlist_id', $each->id)->where('is_vod', true)->orderBy('id')->pluck('year')->implode(',')),
         ]), "\n";
+    }
+    foreach (SyncRun::query()->orderBy('id')->get() as $each) {
+        echo json_encode(['run' => $each->trigger, 'status' => $each->status, 'current_phase' => $each->current_phase, 'progress_message' => $each->progress_message, 'statuses' => collect($each->phase_statuses)->map(fn ($status) => is_array($status) ? $status['status'] ?? null : $status)->all()]), "\n";
     }
 }

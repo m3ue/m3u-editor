@@ -107,7 +107,7 @@ compare() {
 # not compared.
 # Notification bodies report how long a run took ("in 0.83 seconds", "in 1.2s."), which no two
 # runs share
-mask_durations() { sed -E 's/[0-9]+(\.[0-9]+)? seconds/N seconds/g; s/ in [0-9]+(\.[0-9]+)?s\./ in Ns./g'; }
+mask_durations() { sed -E 's/[0-9]+(\.[0-9]+)? seconds/N seconds/g; s/ in [0-9]+(\.[0-9]+)?s\./ in Ns./g; s/[0-9]+ (minute|second)\(s\)/N \1(s)/g'; }
 
 compare_notifications() {
     local label=$1 golden="$GOLDEN/$1-notifications.txt"
@@ -448,6 +448,9 @@ suite_sync_pipeline() {
 # each side queues, as JSON lines (keys sorted, null fields dropped: PHP leaves them out)
 suite_phase_dispatch() {
     echo "### phase-dispatch: dispatchPhase"
+    # The rate-limit failure names the time the cooldown ends
+    local PARITY_NOW=2026-12-01T14:23:45Z
+    export PARITY_NOW
     imported_db
     copy_db "${PREFIX}_imported" "${PREFIX}_php"
     php_setup phase-dispatch phase_dispatch.php setup "$XTREAM"
@@ -455,7 +458,7 @@ suite_phase_dispatch() {
     php_snapshot phase-dispatch php_on "${PREFIX}_php" phase_dispatch.php php "$XTREAM" || return
     php_on "${PREFIX}_rust" phase_dispatch.php options "$XTREAM" "$OUT/phase-dispatch.json" | grep -v "\] local\."
     # The STRM passes build proxy URLs from APP_URL
-    WORKER_ENV="APP_URL=$(dotenv APP_URL) APP_PORT=$(dotenv APP_PORT)" \
+    WORKER_ENV="APP_URL=$(dotenv APP_URL) APP_PORT=$(dotenv APP_PORT) PARITY_NOW=$PARITY_NOW" \
         worker_log "${PREFIX}_rust" sync:dispatch-phase "$OUT/phase-dispatch.json" > "$OUT/phase-dispatch-rust-raw.txt"
     local side
     for side in php rust; do

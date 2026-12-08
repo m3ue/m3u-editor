@@ -507,6 +507,19 @@ pub async fn dispatch_sync_phases(phases: PathBuf, console: &mut Console) -> lar
         };
         let queue = laravel::queue::fake();
         match &dispatch.fetched {
+            Some(fetched) if fetched["kind"] == "series" => {
+                let mut context = fetched["context"].clone();
+                context["sync_run_id"] = json!(run.id);
+                let message = fetched["result"]["message"].as_str().unwrap_or_default();
+                let outcome: crate::media::series_metadata::Outcome =
+                    serde_json::from_value(fetched["result"].clone())?;
+                let outcome = if fetched["stage"] == "failed" {
+                    Err(message)
+                } else {
+                    Ok(&outcome)
+                };
+                crate::media::series_sync::fetched(run.playlist_id, run.id, &context, outcome).await?;
+            }
             Some(fetched) if fetched["stage"] == "failed" => {
                 let message = fetched["result"]["message"].as_str().unwrap_or_default();
                 crate::media::vod_sync::fetched(run.playlist_id, run.id, Err(message)).await?;
@@ -550,6 +563,30 @@ pub async fn dispatch_sync_phases(phases: PathBuf, console: &mut Console) -> lar
         for pushed in queue.pushed::<MergePlaylistSeries>() {
             let job = pushed.job();
             lines.push(json!({"job": "playlist.series-merge", "playlist_id": job.playlist_id, "merge": job.merge, "timezone": job.timezone, "context": job.context}));
+        }
+        for pushed in queue.pushed::<crate::jobs::FetchSeriesMetadata>() {
+            use sha2::{Digest, Sha256};
+            let job = pushed.job();
+            let mut options = serde_json::to_value(&job.options)?;
+            let xtream = options.as_object_mut().and_then(|options| options.remove("xtream"));
+            let mut context = job.context.clone();
+            let started = context
+                .as_object_mut()
+                .and_then(|context| context.remove("started_at"))
+                .is_some();
+            context["started"] = json!(started);
+            lines.push(json!({
+                "job": "playlist.fetch-series-metadata",
+                "options": options,
+                "account": xtream.filter(|xtream| !xtream.is_null()).map(|xtream| hex::encode(Sha256::digest(format!(
+                    "{}|{}|{}",
+                    xtream["server"].as_str().unwrap_or_default(),
+                    xtream["username"].as_str().unwrap_or_default(),
+                    xtream["password"].as_str().unwrap_or_default()
+                )))),
+                "timezone": job.timezone,
+                "context": context,
+            }));
         }
         for pushed in queue.pushed::<crate::jobs::FetchVodMetadata>() {
             use sha2::{Digest, Sha256};

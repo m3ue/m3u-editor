@@ -50,6 +50,7 @@ pub use probe_streams::{ProbeLiveStreams, ProbeVodStreams};
 pub use run_playlist_rules::{
     MatchPlaylistMediaSources, MergePlaylistChannels, MergePlaylistSeries, RunChannelEnableRules, RunFindReplaceRules,
 };
+pub use series_metadata::FetchSeriesMetadata;
 pub use sync_pipeline::CompleteSyncPhase;
 pub use sync_strm::{SyncSeriesStrm, SyncVodStrm};
 pub use unmerge::Unmerge;

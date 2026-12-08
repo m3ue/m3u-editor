@@ -8,6 +8,7 @@ pub mod logo_cache;
 pub mod logos;
 pub mod on_demand;
 pub mod series_metadata;
+pub mod series_sync;
 pub mod server_sync;
 pub mod source_match;
 pub mod tmdb;

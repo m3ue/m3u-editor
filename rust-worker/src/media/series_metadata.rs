@@ -66,7 +66,8 @@ pub struct Options {
     pub prefer_tmdb: bool,
 }
 
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Outcome {
     pub processed: usize,
     /// The series whose fetch failed, which aborts the run as the batch's exception does.
@@ -83,7 +84,7 @@ pub struct Outcome {
     pub fetched_ids: Option<Vec<i64>>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct FailedSeries {
     pub id: i64,
     pub name: String,
@@ -239,7 +240,7 @@ async fn sync_named(
 /// `ProcessM3uImportSeriesEpisodes`' eligible series: the playlist's enabled series (or
 /// disabled ones serving as a failover) that were never fetched, changed since, or have no
 /// episodes yet.
-fn eligible_series(options: &Options) -> db::Builder<Series> {
+pub(crate) fn eligible_series(options: &Options) -> db::Builder<Series> {
     let owner = match options.user_id {
         Some(user_id) => Series::user_id.eq(user_id),
         None => Series::user_id.is_null(),
