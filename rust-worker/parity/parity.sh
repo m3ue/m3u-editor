@@ -453,7 +453,9 @@ suite_phase_dispatch() {
     copy_db "${PREFIX}_php" "${PREFIX}_rust"
     php_snapshot phase-dispatch php_on "${PREFIX}_php" phase_dispatch.php php "$XTREAM" || return
     php_on "${PREFIX}_rust" phase_dispatch.php options "$XTREAM" "$OUT/phase-dispatch.json" | grep -v "\] local\."
-    worker_log "${PREFIX}_rust" sync:dispatch-phase "$OUT/phase-dispatch.json" > "$OUT/phase-dispatch-rust-raw.txt"
+    # The STRM passes build proxy URLs from APP_URL
+    WORKER_ENV="APP_URL=$(dotenv APP_URL) APP_PORT=$(dotenv APP_PORT)" \
+        worker_log "${PREFIX}_rust" sync:dispatch-phase "$OUT/phase-dispatch.json" > "$OUT/phase-dispatch-rust-raw.txt"
     local side
     for side in php rust; do
         python3 -I -c '

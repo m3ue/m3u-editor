@@ -483,6 +483,7 @@ pub async fn complete_sync_phases(phases: PathBuf, console: &mut Console) -> lar
 pub async fn dispatch_sync_phases(phases: PathBuf, console: &mut Console) -> laravel::Result<()> {
     use crate::jobs::{
         CompleteSyncPhase, MatchPlaylistMediaSources, ProbeVodStreams, RunChannelEnableRules, RunFindReplaceRules,
+        SyncSeriesStrm, SyncVodStrm,
     };
     use crate::models::SyncRun;
 
@@ -520,6 +521,14 @@ pub async fn dispatch_sync_phases(phases: PathBuf, console: &mut Console) -> lar
         for pushed in queue.pushed::<MatchPlaylistMediaSources>() {
             let job = pushed.job();
             lines.push(json!({"job": "playlist.media-source-match", "playlist_id": job.playlist_id, "timezone": job.timezone, "context": job.context}));
+        }
+        for pushed in queue.pushed::<SyncVodStrm>() {
+            let job = pushed.job();
+            lines.push(json!({"job": "playlist.sync-vod-strm", "options": job.options, "timezone": job.timezone, "context": job.context}));
+        }
+        for pushed in queue.pushed::<SyncSeriesStrm>() {
+            let job = pushed.job();
+            lines.push(json!({"job": "playlist.sync-series-strm", "options": job.options, "timezone": job.timezone, "context": job.context}));
         }
         for pushed in queue.pushed::<CompleteSyncPhase>() {
             let job = pushed.job();

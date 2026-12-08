@@ -222,6 +222,16 @@ async fn candidates(kind: Kind, password: &str, token_uuid: Option<&str>) -> lar
     })
 }
 
+/// `HasDefaultAuth::getInternalAuthPassword()`: the UUID under UUID login (the default
+/// mode), else the internal token.
+pub fn internal_auth_password(uuid: &str, default_auth_mode: Option<&str>, secret: Option<&str>) -> String {
+    if matches!(default_auth_mode, Some("disabled" | "custom")) {
+        internal_token(uuid, secret)
+    } else {
+        uuid.to_owned()
+    }
+}
+
 /// `PlaylistCredentialResolver::internalToken()`: `{uuid}_{signature}`, the signature an
 /// `APP_KEY` HMAC of the UUID and the playlist's secret.
 pub fn internal_token(uuid: &str, secret: Option<&str>) -> String {

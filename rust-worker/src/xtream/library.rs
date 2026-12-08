@@ -14,7 +14,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use super::validation::{Rule, failing_fields, php_trim};
-use super::{Context, Reply, features, login::internal_token, request_error, request_success};
+use super::{Context, Reply, features, login::internal_auth_password, request_error, request_success};
 use crate::http::input::Input;
 use crate::models::{EmbyLibraryMapping, PublishingIntegration};
 use crate::playlist::output::{Playlist, m3u::url_override};
@@ -322,6 +322,11 @@ impl ProxyUrls {
     }
 }
 
+/// `PlaylistService::getBaseUrl($path)` for a path.
+pub fn get_base_url(settings: &crate::support::settings::GeneralSettings, path: &str) -> String {
+    base_url(settings).join(path)
+}
+
 /// `PlaylistService::getBaseUrl()`'s base: the URL override, else `APP_URL` with `APP_PORT`
 /// added when it isn't HTTPS, isn't port 80 and doesn't name the port already.
 fn base_url(settings: &crate::support::settings::GeneralSettings) -> Override {
@@ -359,18 +364,18 @@ struct ProxyPlaylist {
     uuid: String,
     xtream: bool,
     output: Option<Value>,
-    uuid_login: bool,
+    default_auth_mode: Option<String>,
     internal_auth_secret: Option<String>,
 }
 
 impl ProxyPlaylist {
     /// `getInternalAuthPassword()`.
     fn internal_password(&self) -> String {
-        if self.uuid_login {
-            self.uuid.clone()
-        } else {
-            internal_token(&self.uuid, self.internal_auth_secret.as_deref())
-        }
+        internal_auth_password(
+            &self.uuid,
+            self.default_auth_mode.as_deref(),
+            self.internal_auth_secret.as_deref(),
+        )
     }
 }
 
@@ -1164,7 +1169,7 @@ impl Builder {
                 uuid,
                 xtream: xtream.unwrap_or(false),
                 output: config.and_then(|config| config.get("output").filter(|value| !value.is_null()).cloned()),
-                uuid_login: !matches!(mode.as_deref(), Some("disabled" | "custom")),
+                default_auth_mode: mode,
                 internal_auth_secret,
             });
             cache.insert(id, found);

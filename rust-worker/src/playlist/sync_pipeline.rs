@@ -11,12 +11,15 @@ use serde_json::{Value, json};
 
 use crate::jobs::{
     CompleteSyncPhase, MatchPlaylistMediaSources, ProbeVodStreams, RunChannelEnableRules, RunFindReplaceRules,
+    SyncSeriesStrm, SyncVodStrm,
 };
-use crate::models::{Playlist, SyncRun, SyncRunPhase as Phase};
+use crate::models::{Playlist, StreamFileSetting, SyncRun, SyncRunPhase as Phase};
 use crate::playlist::stream_probe::VodOptions;
+use crate::playlist::strm_sync::{self, SeriesOptions};
 use crate::support::php_cache::CacheLock;
 use crate::support::settings::GeneralSettings;
 use crate::support::{app_time, callbacks};
+use crate::xtream::{get_base_url, login::internal_auth_password};
 
 /// A playlist as `startImport()` reads it.
 pub struct Started<'a> {
@@ -233,6 +236,30 @@ pub async fn dispatch_phase(run: &SyncRun, phase: Phase) -> laravel::Result<()> 
             .dispatch()
             .await?;
         }
+        Phase::VodStrm | Phase::VodStrmPostProbe => {
+            let settings = GeneralSettings::load().await?;
+            let Some(options) = vod_strm_options(&playlist, &settings).await? else {
+                Box::pin(fail(run.clone(), "Playlist owner not found")).await?;
+                return Ok(());
+            };
+            SyncVodStrm {
+                options,
+                timezone,
+                context: strm_context(run.id, phase),
+            }
+            .dispatch()
+            .await?;
+        }
+        Phase::SeriesStrm | Phase::SeriesStrmPostProbe => {
+            let settings = GeneralSettings::load().await?;
+            SyncSeriesStrm {
+                options: series_strm_options(&playlist, &settings).await?,
+                timezone,
+                context: strm_context(run.id, phase),
+            }
+            .dispatch()
+            .await?;
+        }
         Phase::MediaSourceMatch => {
             MatchPlaylistMediaSources {
                 playlist_id: playlist.id,
@@ -411,6 +438,206 @@ async fn vod_probe_options(
         channel_ids: None,
         episode_ids: None,
     })
+}
+
+/// The STRM phases' context: the post-probe passes don't notify.
+fn strm_context(run_id: i64, phase: Phase) -> Value {
+    let notify = matches!(phase, Phase::VodStrm | Phase::SeriesStrm);
+    json!({"sync_run_id": run_id, "completion_phase": phase.value(), "notify": notify})
+}
+
+/// `SyncVodStrmFiles::rustOptions()` for a whole playlist, or none when its owner is gone
+/// (PHP's `findOrFail()` throws there).
+async fn vod_strm_options(
+    playlist: &Playlist,
+    settings: &GeneralSettings,
+) -> laravel::Result<Option<strm_sync::VodOptions>> {
+    let Some(prefix) = proxy_url_prefix(playlist, settings, "movie").await? else {
+        return Ok(None);
+    };
+    let (stream_file_settings, naming_settings) = stream_file_settings().await?;
+    Ok(Some(strm_sync::VodOptions {
+        playlist_id: playlist.id,
+        user_id: playlist.user_id,
+        global_setting_id: setting_id(settings, "default_vod_stream_file_setting_id"),
+        stream_file_settings,
+        naming_settings,
+        legacy_settings: legacy_strm_settings(
+            settings,
+            &[
+                ("enabled", Some("vod_stream_file_sync_enabled"), json!(false)),
+                ("url_type", None, json!("proxy")),
+                (
+                    "include_season",
+                    Some("vod_stream_file_sync_include_season"),
+                    json!(true),
+                ),
+                (
+                    "path_structure",
+                    Some("vod_stream_file_sync_path_structure"),
+                    json!(["group"]),
+                ),
+                (
+                    "filename_metadata",
+                    Some("vod_stream_file_sync_filename_metadata"),
+                    json!([]),
+                ),
+                (
+                    "tmdb_id_format",
+                    Some("vod_stream_file_sync_tmdb_id_format"),
+                    json!("square"),
+                ),
+                (
+                    "clean_special_chars",
+                    Some("vod_stream_file_sync_clean_special_chars"),
+                    json!(false),
+                ),
+                (
+                    "remove_consecutive_chars",
+                    Some("vod_stream_file_sync_remove_consecutive_chars"),
+                    json!(false),
+                ),
+                (
+                    "replace_char",
+                    Some("vod_stream_file_sync_replace_char"),
+                    json!("space"),
+                ),
+                ("name_filter_enabled", None, json!(false)),
+                ("name_filter_patterns", None, json!([])),
+                ("generate_nfo", Some("vod_stream_file_sync_generate_nfo"), json!(false)),
+            ],
+        ),
+        legacy_sync_location: settings.string("vod_stream_file_sync_location"),
+        proxy_url_prefix: prefix,
+        prefer_media_server_sources: playlist.prefer_media_server_sources,
+        channel_ids: None,
+    }))
+}
+
+/// `SyncSeriesStrmFiles::rustOptions()` for a whole playlist.
+async fn series_strm_options(playlist: &Playlist, settings: &GeneralSettings) -> laravel::Result<SeriesOptions> {
+    let (stream_file_settings, naming_settings) = stream_file_settings().await?;
+    Ok(SeriesOptions {
+        playlist_id: playlist.id,
+        user_id: playlist.user_id.unwrap_or_default(),
+        global_setting_id: setting_id(settings, "default_series_stream_file_setting_id"),
+        stream_file_settings,
+        naming_settings,
+        legacy_settings: legacy_strm_settings(
+            settings,
+            &[
+                ("enabled", Some("stream_file_sync_enabled"), json!(false)),
+                ("url_type", None, json!("proxy")),
+                (
+                    "include_category",
+                    Some("stream_file_sync_include_category"),
+                    json!(true),
+                ),
+                ("include_series", Some("stream_file_sync_include_series"), json!(true)),
+                ("include_season", Some("stream_file_sync_include_season"), json!(true)),
+                (
+                    "path_structure",
+                    Some("stream_file_sync_path_structure"),
+                    json!(["category", "series", "season"]),
+                ),
+                (
+                    "filename_metadata",
+                    Some("stream_file_sync_filename_metadata"),
+                    json!([]),
+                ),
+                (
+                    "tmdb_id_format",
+                    Some("stream_file_sync_tmdb_id_format"),
+                    json!("square"),
+                ),
+                ("tmdb_id_apply_to", None, json!("episodes")),
+                (
+                    "clean_special_chars",
+                    Some("stream_file_sync_clean_special_chars"),
+                    json!(false),
+                ),
+                (
+                    "remove_consecutive_chars",
+                    Some("stream_file_sync_remove_consecutive_chars"),
+                    json!(false),
+                ),
+                ("replace_char", Some("stream_file_sync_replace_char"), json!("space")),
+                ("name_filter_enabled", None, json!(false)),
+                ("name_filter_patterns", None, json!([])),
+                ("generate_nfo", Some("stream_file_sync_generate_nfo"), json!(false)),
+            ],
+        ),
+        legacy_sync_location: settings.string("stream_file_sync_location"),
+        proxy_url_prefix: proxy_url_prefix(playlist, settings, "series").await?,
+        prefer_media_server_sources: playlist.prefer_media_server_sources,
+        series_ids: None,
+    })
+}
+
+/// `getBaseUrl("/{kind}/{owner}/{password}/")`, or none without an owner.
+async fn proxy_url_prefix(
+    playlist: &Playlist,
+    settings: &GeneralSettings,
+    kind: &str,
+) -> laravel::Result<Option<String>> {
+    let Some(owner) = (match playlist.user_id {
+        Some(user_id) => db::table("users")
+            .filter(col("id").eq(user_id))
+            .value::<Option<String>>("name")
+            .await?
+            .flatten(),
+        None => None,
+    }) else {
+        return Ok(None);
+    };
+    let (mode, secret) = db::table("playlists")
+        .select(["default_auth_mode", "internal_auth_secret"])
+        .filter(col("id").eq(playlist.id))
+        .first::<(Option<String>, Option<String>)>()
+        .await?
+        .unwrap_or_default();
+    let password = internal_auth_password(&playlist.uuid, mode.as_deref(), secret.as_deref());
+    Ok(Some(get_base_url(settings, &format!("/{kind}/{owner}/{password}/"))))
+}
+
+/// Every stream file setting as `toSyncSettings()`, and its raw naming fields, by id.
+async fn stream_file_settings() -> laravel::Result<(
+    std::collections::HashMap<String, serde_json::Map<String, Value>>,
+    std::collections::HashMap<String, serde_json::Map<String, Value>>,
+)> {
+    let settings = StreamFileSetting::query().get().await?;
+    Ok((
+        settings
+            .iter()
+            .map(|setting| (setting.id.to_string(), setting.sync_settings()))
+            .collect(),
+        settings
+            .iter()
+            .map(|setting| (setting.id.to_string(), setting.naming_settings()))
+            .collect(),
+    ))
+}
+
+/// A `?int` setting.
+fn setting_id(settings: &GeneralSettings, name: &str) -> Option<i64> {
+    settings.value(name).and_then(Value::as_i64)
+}
+
+/// The legacy General Settings' STRM settings: each key's setting (none for a fixed value),
+/// else its default.
+fn legacy_strm_settings(
+    settings: &GeneralSettings,
+    keys: &[(&str, Option<&str>, Value)],
+) -> serde_json::Map<String, Value> {
+    keys.iter()
+        .map(|(key, name, default)| {
+            let value = name
+                .and_then(|name| settings.value(name))
+                .cloned()
+                .unwrap_or_else(|| default.clone());
+            ((*key).to_owned(), value)
+        })
+        .collect()
 }
 
 /// A playlist's rules column (`array_values($playlist->{column} ?? [])`).

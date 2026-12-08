@@ -3,7 +3,8 @@
 /**
  * The phase-dispatch suite: SyncPipelineService::dispatchPhase() for the phases the worker
  * dispatches itself (Find & Replace with and without enabled rules, Channel Enable Rules, the
- * VOD and Series probes over customized and default probe settings, Media Source Match), in
+ * VOD and Series probes over customized and default probe settings, Media Source Match, the
+ * VOD and Series STRM passes over the stream file settings and both login modes), in
  * PHP with its pushes recorded or as the worker's `sync:dispatch-phase`. Each side prints one
  * JSON line per job it would queue.
  *
@@ -15,6 +16,7 @@
 use App\Enums\SyncRunPhase;
 use App\Jobs\CompleteSyncPhase;
 use App\Models\Playlist;
+use App\Models\StreamFileSetting;
 use App\Models\SyncRun;
 use App\Services\RustWorker;
 use App\Services\SyncPipelineService;
@@ -36,6 +38,12 @@ $cases = [
     'vod-probe-defaults' => ['vod_probe', true],
     'series-probe-defaults' => ['series_probe', true],
     'media-source-match' => ['media_source_match', false],
+    'vod-strm' => ['vod_strm', false],
+    'vod-strm-post-probe' => ['vod_strm_post_probe', false],
+    'series-strm' => ['series_strm', false],
+    'series-strm-post-probe' => ['series_strm_post_probe', false],
+    'vod-strm-uuid-login' => ['vod_strm', true],
+    'series-strm-uuid-login' => ['series_strm', true],
 ];
 
 if ($mode === 'setup') {
@@ -60,7 +68,51 @@ if ($mode === 'setup') {
         'auto_probe_vod_streams_retry_failed_days' => -2,
         'auto_probe_vod_streams_failure_threshold' => 55,
         'auto_probe_series_scope' => 'season',
+        'default_auth_mode' => 'disabled',
+        'internal_auth_secret' => 'parity-secret',
+        'prefer_media_server_sources' => true,
     ])->saveQuietly();
+    // One stream file setting with every field set, one with the nullable ones left null
+    $vodSetting = StreamFileSetting::factory()->for($playlist->user)->create([
+        'type' => 'vod',
+        'location' => '/media/vod',
+        'url_type' => 'direct',
+        'path_structure' => ['group', 'title'],
+        'filename_metadata' => ['year', 'tmdb_id'],
+        'folder_metadata' => ['year'],
+        'tmdb_id_format' => 'curly',
+        'tmdb_id_apply_to' => 'both',
+        'name_filter_enabled' => true,
+        'name_filter_patterns' => ['HD', '4K'],
+        'refresh_media_server' => true,
+        'refresh_delay_seconds' => 12,
+        'trash_guide_naming_enabled' => true,
+        'movie_format' => '{title} ({year})',
+        'version_detection_pattern' => '\\d+p',
+        'group_versions' => false,
+        'use_stream_stats' => false,
+        'trash_movie_components' => ['quality'],
+    ]);
+    $seriesSetting = StreamFileSetting::factory()->for($playlist->user)->create(['type' => 'series']);
+    DB::table('stream_file_settings')->where('id', $seriesSetting->id)->update([
+        'path_structure' => null,
+        'filename_metadata' => null,
+        'name_filter_patterns' => null,
+        'trash_movie_components' => null,
+        'trash_episode_components' => null,
+    ]);
+    $strmSettings = [
+        'default_vod_stream_file_setting_id' => $vodSetting->id,
+        'vod_stream_file_sync_location' => '/legacy/vod',
+        'vod_stream_file_sync_path_structure' => ['group', 'year'],
+        'vod_stream_file_sync_generate_nfo' => true,
+        'stream_file_sync_enabled' => true,
+        'stream_file_sync_include_series' => false,
+        'stream_file_sync_replace_char' => 'dash',
+    ];
+    foreach ($strmSettings as $name => $value) {
+        DB::table('settings')->updateOrInsert(['group' => 'general', 'name' => $name], ['payload' => json_encode($value), 'locked' => false]);
+    }
     foreach (['enable_provider_request_delay' => 'true', 'provider_request_delay_ms' => '250', 'provider_max_concurrent_requests' => '4'] as $name => $payload) {
         DB::table('settings')->updateOrInsert(['group' => 'general', 'name' => $name], ['payload' => $payload, 'locked' => false]);
     }
@@ -107,6 +159,7 @@ if ($mode === 'php') {
                 'playlist.channel-enable-rules' => ['job' => $job, 'playlist_id' => $data['playlist_id'], 'rules' => count($data['rules']), 'timezone' => $data['timezone'], 'context' => $data['context']],
                 'playlist.probe-vod-streams' => ['job' => $job, 'options' => $data['options'], 'timezone' => $data['timezone'], 'context' => $data['context']],
                 'playlist.media-source-match' => ['job' => $job, 'playlist_id' => $data['playlist_id'], 'timezone' => $data['timezone'], 'context' => $data['context']],
+                'playlist.sync-vod-strm', 'playlist.sync-series-strm' => ['job' => $job, 'options' => $data['options'], 'timezone' => $data['timezone'], 'context' => $data['context']],
                 default => ['job' => $job],
             }), "\n";
         }
