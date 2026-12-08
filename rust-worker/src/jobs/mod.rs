@@ -47,7 +47,7 @@ pub use populate_dvr_programmes::PopulateDvrProgrammes;
 pub use post_process::RunPostProcess;
 pub use probe_streams::{ProbeLiveStreams, ProbeVodStreams};
 pub use run_playlist_rules::{
-    MatchPlaylistMediaSources, MergePlaylistChannels, RunChannelEnableRules, RunFindReplaceRules,
+    MatchPlaylistMediaSources, MergePlaylistChannels, MergePlaylistSeries, RunChannelEnableRules, RunFindReplaceRules,
 };
 pub use sync_pipeline::CompleteSyncPhase;
 pub use sync_strm::{SyncSeriesStrm, SyncVodStrm};

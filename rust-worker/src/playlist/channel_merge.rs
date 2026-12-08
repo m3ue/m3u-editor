@@ -2,8 +2,9 @@
 //! id, by normalized name, or by the playlist's regex patterns) as failovers of one master
 //! channel, chosen by playlist priority, resolution and the weighted scoring options.
 //!
-//! The editor builds the job (`SyncListener::getMergeJob()`) and sends its properties; this
-//! runs `handle()` and returns the counts for the editor's notification.
+//! The sync pipeline builds the job here ([`AutoMerge`], `SyncListener::getMergeJob()`); the
+//! editor's merge actions build it and send its properties. This runs `handle()` and returns
+//! the counts for the editor's notification.
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
@@ -63,6 +64,147 @@ pub struct Options {
     pub merge_key: String,
     #[serde(default)]
     pub scrubber_aware_master_selection: bool,
+}
+
+/// A playlist's auto-merge settings: `auto_merge_config` and the columns beside it.
+pub struct AutoMerge<'a> {
+    pub playlist_id: i64,
+    pub user_id: i64,
+    /// `auto_merge_config ?? []`.
+    pub config: &'a Value,
+    pub deactivate_failover: bool,
+}
+
+impl AutoMerge<'_> {
+    fn setting(&self, key: &str) -> Option<&Value> {
+        self.config.get(key).filter(|value| !value.is_null())
+    }
+
+    fn flag(&self, key: &str, default: bool) -> bool {
+        self.setting(key).map_or(default, json::truthy)
+    }
+
+    /// `SyncListener::mergesVod()`.
+    pub fn merges_vod(&self) -> bool {
+        self.flag("merge_vod", false)
+    }
+
+    /// `SyncListener::mergesSeries()`.
+    pub fn merges_series(&self) -> bool {
+        self.flag("merge_series", false)
+    }
+
+    /// `SyncListener::mergeSources()`: this playlist and its failover playlists (as
+    /// `{playlist_failover_id}`), and the playlist preferred as master.
+    pub fn sources(&self) -> (Vec<Value>, i64) {
+        let mut playlists = vec![serde_json::json!({"playlist_failover_id": self.playlist_id})];
+        for failover in self
+            .setting("failover_playlists")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let id = if failover.is_array() || failover.is_object() {
+                failover.get("playlist_failover_id").cloned().unwrap_or(Value::Null)
+            } else {
+                failover.clone()
+            };
+            // `$failoverId != $playlist->id`, loosely
+            if json::truthy(&id) && json::int(&id) != self.playlist_id {
+                playlists.push(serde_json::json!({"playlist_failover_id": id}));
+            }
+        }
+        let preferred = self
+            .setting("preferred_playlist_id")
+            .filter(|id| json::truthy(id))
+            .map_or(self.playlist_id, json::int);
+        (playlists, preferred)
+    }
+
+    /// `SyncListener::getMergeJob()` for `content_type` (live or vod).
+    pub fn channel_merge(&self, content_type: &str) -> Options {
+        let (playlists, playlist_id) = self.sources();
+        let merge_key = match content_type {
+            "vod" => self.setting("merge_key").map(json::to_string),
+            _ => None,
+        };
+        Options {
+            user_id: self.user_id,
+            playlists,
+            playlist_id,
+            check_resolution: self.flag("check_resolution", false),
+            deactivate_failover_channels: self.deactivate_failover,
+            force_complete_remerge: self.flag("force_complete_remerge", false),
+            prefer_catchup_as_primary: self.flag("prefer_catchup_as_primary", false),
+            group_id: None,
+            weighted_config: self.weighted_config(),
+            new_channels_only: Some(self.flag("new_channels_only", true)),
+            regex_patterns: self
+                .setting("regex_patterns")
+                .filter(|patterns| json::truthy(patterns))
+                .and_then(Value::as_array)
+                .cloned(),
+            fallback_merge_config: self.flag("fallback_name_matching_enabled", false).then(|| {
+                serde_json::json!({
+                    "enabled": true,
+                    "mode": self.setting("fallback_name_matching_mode").cloned().unwrap_or_else(|| "normalized_name".into()),
+                    "alias_rules": self.setting("fallback_alias_rules").cloned().unwrap_or_else(|| serde_json::json!([])),
+                })
+            }),
+            content_type: if content_type == "vod" { "vod" } else { "live" }.to_owned(),
+            // The constructor keeps a known key, and TMDB only for VOD
+            merge_key: match merge_key.as_deref() {
+                Some("tmdb_id") => "tmdb_id",
+                _ => "stream_id",
+            }
+            .to_owned(),
+            scrubber_aware_master_selection: self.flag("scrubber_aware_master_selection", false),
+        }
+    }
+
+    /// `SyncListener::buildWeightedConfig()`: none (the legacy behavior) unless a weighted
+    /// option is set.
+    fn weighted_config(&self) -> Option<Value> {
+        let filled = |key: &str| self.setting(key).is_some_and(json::truthy);
+        let weighted = filled("priority_attributes")
+            || filled("group_priorities")
+            || filled("priority_keywords")
+            || self.setting("prefer_codec").is_some()
+            || filled("exclude_disabled_groups");
+        weighted.then(|| {
+            serde_json::json!({
+                "priority_attributes": self.setting("priority_attributes"),
+                "group_priorities": self.setting("group_priorities").cloned().unwrap_or_else(|| serde_json::json!([])),
+                "priority_keywords": self.setting("priority_keywords").cloned().unwrap_or_else(|| serde_json::json!([])),
+                "prefer_codec": self.setting("prefer_codec"),
+                "exclude_disabled_groups": self.setting("exclude_disabled_groups").cloned().unwrap_or(Value::Bool(false)),
+            })
+        })
+    }
+
+    /// `SyncListener::getSeriesMergeJob()`, when the playlist merges series.
+    pub fn series_merge(&self) -> Option<super::series_merge::Options> {
+        if !self.merges_series() {
+            return None;
+        }
+        let (playlists, playlist_id) = self.sources();
+        // `MergeEpisodes::resolveMergePlaylistIds()`: the preferred playlist first
+        let mut playlist_ids: Vec<i64> = Vec::new();
+        let ids = std::iter::once(Value::from(playlist_id))
+            .filter(|_| playlist_id != 0)
+            .chain(playlists.iter().map(|item| item["playlist_failover_id"].clone()));
+        for id in ids.filter(json::truthy).map(|id| json::int(&id)) {
+            if !playlist_ids.contains(&id) {
+                playlist_ids.push(id);
+            }
+        }
+        Some(super::series_merge::Options {
+            user_id: self.user_id,
+            playlist_ids,
+            deactivate_failover_episodes: false,
+            force_complete_remerge: false,
+        })
+    }
 }
 
 fn default_content_type() -> String {
@@ -1116,6 +1258,61 @@ fn build_alias_map(rules: Option<&Value>) -> HashMap<String, String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn auto_merge(config: &Value) -> AutoMerge<'_> {
+        AutoMerge {
+            playlist_id: 7,
+            user_id: 1,
+            config,
+            deactivate_failover: false,
+        }
+    }
+
+    #[test]
+    fn resolves_auto_merge_sources_like_sync_listener() {
+        let config = json!({
+            "preferred_playlist_id": "9",
+            "failover_playlists": [{"playlist_failover_id": 8}, "9", 7, {"playlist_failover_id": null}, 0, "7"],
+        });
+        let (playlists, preferred) = auto_merge(&config).sources();
+        assert_eq!(
+            playlists,
+            vec![
+                json!({"playlist_failover_id": 7}),
+                json!({"playlist_failover_id": 8}),
+                json!({"playlist_failover_id": "9"}),
+            ]
+        );
+        assert_eq!(preferred, 9);
+        let series = auto_merge(&json!({"merge_series": "1", "failover_playlists": [8, 8]}))
+            .series_merge()
+            .unwrap();
+        assert_eq!(series.playlist_ids, vec![7, 8]);
+        assert!(auto_merge(&json!([])).series_merge().is_none());
+    }
+
+    #[test]
+    fn builds_auto_merge_jobs_like_get_merge_job() {
+        let config = json!({"merge_key": "tmdb_id", "exclude_disabled_groups": "0", "regex_patterns": []});
+        let live = auto_merge(&config).channel_merge("live");
+        assert_eq!(live.merge_key, "stream_id");
+        assert_eq!(live.new_channels_only, Some(true));
+        assert!(
+            live.weighted_config.is_none() && live.regex_patterns.is_none() && live.fallback_merge_config.is_none()
+        );
+        assert_eq!(auto_merge(&config).channel_merge("vod").merge_key, "tmdb_id");
+        let weighted = auto_merge(&json!({"prefer_codec": "hevc"})).channel_merge("live");
+        assert_eq!(
+            weighted.weighted_config,
+            Some(json!({
+                "priority_attributes": null,
+                "group_priorities": [],
+                "priority_keywords": [],
+                "prefer_codec": "hevc",
+                "exclude_disabled_groups": false,
+            }))
+        );
+    }
 
     #[test]
     fn normalizes_names_like_the_merge_key_service() {

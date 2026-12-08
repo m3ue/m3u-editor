@@ -10,10 +10,11 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::jobs::{
-    CompleteSyncPhase, MatchPlaylistMediaSources, ProbeVodStreams, RunChannelEnableRules, RunFindReplaceRules,
-    SyncSeriesStrm, SyncVodStrm,
+    CompleteSyncPhase, MatchPlaylistMediaSources, MergePlaylistChannels, MergePlaylistSeries, ProbeVodStreams,
+    RunChannelEnableRules, RunFindReplaceRules, SyncSeriesStrm, SyncVodStrm,
 };
 use crate::models::{Playlist, StreamFileSetting, SyncRun, SyncRunPhase as Phase};
+use crate::playlist::channel_merge::AutoMerge;
 use crate::playlist::stream_probe::VodOptions;
 use crate::playlist::strm_sync::{self, SeriesOptions};
 use crate::support::php_cache::CacheLock;
@@ -260,6 +261,58 @@ pub async fn dispatch_phase(run: &SyncRun, phase: Phase) -> laravel::Result<()> 
             .dispatch()
             .await?;
         }
+        Phase::ChannelMerge => {
+            let (enabled, deactivate_failover, config) = auto_merge_columns(playlist.id).await?;
+            let merge = auto_merge(&playlist, deactivate_failover, &config);
+            let mut merges = Vec::new();
+            if enabled {
+                merges.push(merge.channel_merge("live"));
+            }
+            if merge.merges_vod() {
+                merges.push(merge.channel_merge("vod"));
+            }
+            if merges.is_empty() {
+                // No merge work: the phase is done
+                CompleteSyncPhase {
+                    sync_run_id: run.id,
+                    phase,
+                }
+                .dispatch()
+                .await?;
+            } else {
+                MergePlaylistChannels {
+                    playlist_id: playlist.id,
+                    merges,
+                    timezone,
+                    context,
+                }
+                .dispatch()
+                .await?;
+            }
+        }
+        Phase::SeriesMerge => {
+            let (_, deactivate_failover, config) = auto_merge_columns(playlist.id).await?;
+            match auto_merge(&playlist, deactivate_failover, &config).series_merge() {
+                Some(merge) => {
+                    MergePlaylistSeries {
+                        playlist_id: playlist.id,
+                        merge,
+                        timezone,
+                        context,
+                    }
+                    .dispatch()
+                    .await?;
+                }
+                None => {
+                    CompleteSyncPhase {
+                        sync_run_id: run.id,
+                        phase,
+                    }
+                    .dispatch()
+                    .await?;
+                }
+            }
+        }
         Phase::MediaSourceMatch => {
             MatchPlaylistMediaSources {
                 playlist_id: playlist.id,
@@ -438,6 +491,35 @@ async fn vod_probe_options(
         channel_ids: None,
         episode_ids: None,
     })
+}
+
+/// `auto_merge_channels_enabled`, `auto_merge_deactivate_failover` and `auto_merge_config`
+/// (`?? []`).
+async fn auto_merge_columns(playlist_id: i64) -> laravel::Result<(bool, bool, Value)> {
+    let (enabled, deactivate_failover, config) = db::table("playlists")
+        .select([
+            "auto_merge_channels_enabled",
+            "auto_merge_deactivate_failover",
+            "auto_merge_config",
+        ])
+        .filter(col("id").eq(playlist_id))
+        .first::<(Option<bool>, Option<bool>, Option<Value>)>()
+        .await?
+        .unwrap_or_default();
+    Ok((
+        enabled.unwrap_or(false),
+        deactivate_failover.unwrap_or(false),
+        config.unwrap_or_else(|| json!([])),
+    ))
+}
+
+fn auto_merge<'a>(playlist: &Playlist, deactivate_failover: bool, config: &'a Value) -> AutoMerge<'a> {
+    AutoMerge {
+        playlist_id: playlist.id,
+        user_id: playlist.user_id.unwrap_or_default(),
+        config,
+        deactivate_failover,
+    }
 }
 
 /// The STRM phases' context: the post-probe passes don't notify.

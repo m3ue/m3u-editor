@@ -3,8 +3,9 @@
 //! failovers (`SeriesFailoverLinker::pairEpisodes()`), then pair the remaining episodes by
 //! their own TMDB ID.
 //!
-//! The editor resolves the merge's playlists; its `PlaylistRulesRun` sends the notification and
-//! completes the phase.
+//! The sync pipeline resolves the merge's playlists (`AutoMerge::series_merge()`), as the
+//! editor's merge actions do; its `PlaylistRulesRun` sends the notification and completes the
+//! phase.
 
 use std::collections::{HashMap, HashSet};
 

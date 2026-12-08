@@ -482,8 +482,8 @@ pub async fn complete_sync_phases(phases: PathBuf, console: &mut Console) -> lar
 #[command("sync:dispatch-phase")]
 pub async fn dispatch_sync_phases(phases: PathBuf, console: &mut Console) -> laravel::Result<()> {
     use crate::jobs::{
-        CompleteSyncPhase, MatchPlaylistMediaSources, ProbeVodStreams, RunChannelEnableRules, RunFindReplaceRules,
-        SyncSeriesStrm, SyncVodStrm,
+        CompleteSyncPhase, MatchPlaylistMediaSources, MergePlaylistChannels, MergePlaylistSeries, ProbeVodStreams,
+        RunChannelEnableRules, RunFindReplaceRules, SyncSeriesStrm, SyncVodStrm,
     };
     use crate::models::SyncRun;
 
@@ -529,6 +529,14 @@ pub async fn dispatch_sync_phases(phases: PathBuf, console: &mut Console) -> lar
         for pushed in queue.pushed::<SyncSeriesStrm>() {
             let job = pushed.job();
             lines.push(json!({"job": "playlist.sync-series-strm", "options": job.options, "timezone": job.timezone, "context": job.context}));
+        }
+        for pushed in queue.pushed::<MergePlaylistChannels>() {
+            let job = pushed.job();
+            lines.push(json!({"job": "playlist.channel-merge", "playlist_id": job.playlist_id, "merges": job.merges, "timezone": job.timezone, "context": job.context}));
+        }
+        for pushed in queue.pushed::<MergePlaylistSeries>() {
+            let job = pushed.job();
+            lines.push(json!({"job": "playlist.series-merge", "playlist_id": job.playlist_id, "merge": job.merge, "timezone": job.timezone, "context": job.context}));
         }
         for pushed in queue.pushed::<CompleteSyncPhase>() {
             let job = pushed.job();

@@ -28,7 +28,7 @@ require __DIR__.'/bootstrap.php';
 $mode = $argv[1];
 $playlist = Playlist::findOrFail((int) $argv[2]);
 
-/** Each case's phase, and whether it runs on the plain playlist (no rules, default probe settings). */
+/** Each case's phase, and its playlist: the configured one (false), the plain one with no rules and default settings (true), or the edge-case merge playlist ('merge'). */
 $cases = [
     'find-replace' => ['find_replace', false],
     'find-replace-none-enabled' => ['find_replace', true],
@@ -44,6 +44,12 @@ $cases = [
     'series-strm-post-probe' => ['series_strm_post_probe', false],
     'vod-strm-uuid-login' => ['vod_strm', true],
     'series-strm-uuid-login' => ['series_strm', true],
+    'channel-merge' => ['channel_merge', false],
+    'channel-merge-none' => ['channel_merge', true],
+    'channel-merge-edge' => ['channel_merge', 'merge'],
+    'series-merge' => ['series_merge', false],
+    'series-merge-none' => ['series_merge', true],
+    'series-merge-edge' => ['series_merge', 'merge'],
 ];
 
 if ($mode === 'setup') {
@@ -71,7 +77,43 @@ if ($mode === 'setup') {
         'default_auth_mode' => 'disabled',
         'internal_auth_secret' => 'parity-secret',
         'prefer_media_server_sources' => true,
+        'auto_merge_channels_enabled' => true,
+        'auto_merge_deactivate_failover' => true,
+        'auto_merge_config' => [
+            'merge_vod' => '1',
+            'merge_series' => true,
+            'merge_key' => 'tmdb_id',
+            'check_resolution' => true,
+            'force_complete_remerge' => 1,
+            'prefer_catchup_as_primary' => true,
+            'new_channels_only' => false,
+            'scrubber_aware_master_selection' => true,
+            'preferred_playlist_id' => (string) $plain->id,
+            'failover_playlists' => [['playlist_failover_id' => $plain->id], (string) ($plain->id + 50), $playlist->id, ['playlist_failover_id' => null], 0],
+            'priority_attributes' => ['resolution', 'codec'],
+            'group_priorities' => [['group_id' => 3, 'weight' => 10]],
+            'prefer_codec' => 'hevc',
+            'regex_patterns' => ['/\\bHD\\b/i'],
+            'fallback_name_matching_enabled' => true,
+            'fallback_alias_rules' => [['from' => 'A', 'to' => 'B']],
+        ],
     ])->saveQuietly();
+    // Edge cases: an unknown merge key, falsy weighted options, a zero preferred playlist
+    $merge = Playlist::factory()->for($playlist->user)->createQuietly([
+        'name' => 'Merge Playlist',
+        'auto_merge_channels_enabled' => true,
+        'auto_merge_config' => [
+            'merge_vod' => true,
+            'merge_series' => 'yes',
+            'merge_key' => 'title',
+            'exclude_disabled_groups' => '0',
+            'priority_keywords' => [],
+            'preferred_playlist_id' => 0,
+            'failover_playlists' => [$plain->id, $plain->id],
+            'regex_patterns' => [],
+            'fallback_name_matching_enabled' => '0',
+        ],
+    ]);
     // One stream file setting with every field set, one with the nullable ones left null
     $vodSetting = StreamFileSetting::factory()->for($playlist->user)->create([
         'type' => 'vod',
@@ -118,7 +160,11 @@ if ($mode === 'setup') {
     }
 
     foreach ($cases as $name => [$phase, $onPlain]) {
-        $target = $onPlain ? $plain : $playlist;
+        $target = match ($onPlain) {
+            'merge' => $merge,
+            true => $plain,
+            false => $playlist,
+        };
         SyncRun::create([
             'playlist_id' => $target->id,
             'user_id' => $target->user_id,
@@ -160,6 +206,9 @@ if ($mode === 'php') {
                 'playlist.probe-vod-streams' => ['job' => $job, 'options' => $data['options'], 'timezone' => $data['timezone'], 'context' => $data['context']],
                 'playlist.media-source-match' => ['job' => $job, 'playlist_id' => $data['playlist_id'], 'timezone' => $data['timezone'], 'context' => $data['context']],
                 'playlist.sync-vod-strm', 'playlist.sync-series-strm' => ['job' => $job, 'options' => $data['options'], 'timezone' => $data['timezone'], 'context' => $data['context']],
+                'playlist.channel-merge' => ['job' => $job, 'playlist_id' => $data['playlist_id'], 'merges' => $data['merges'], 'timezone' => $data['timezone'], 'context' => $data['context']],
+                'playlist.series-merge' => ['job' => $job, 'playlist_id' => $data['playlist_id'], 'merge' => $data['merge'], 'timezone' => $data['timezone'], 'context' => $data['context']],
+                'sync.complete-phase' => ['job' => 'complete', 'sync_run_id' => $data['sync_run_id'], 'phase' => $data['phase']],
                 default => ['job' => $job],
             }), "\n";
         }
