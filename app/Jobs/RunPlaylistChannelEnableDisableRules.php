@@ -2,10 +2,8 @@
 
 namespace App\Jobs;
 
-use App\Models\Channel;
 use App\Models\Playlist;
 use App\Services\RustWorker;
-use Filament\Notifications\Notification;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 
@@ -46,31 +44,9 @@ class RunPlaylistChannelEnableDisableRules implements ShouldQueue
             return;
         }
 
-        // Queued on its own (outside the sync pipeline): the Rust worker runs the rules and its
-        // PlaylistRulesRun sends the summary and resumes this job's chain
+        // Queued on its own (outside the sync pipeline): the Rust worker runs the rules, sends
+        // the summary and resumes this job's chain
         $rustWorker = app(RustWorker::class);
         $rustWorker->runChannelEnableRules($this->playlist, ['sync_run_id' => null, 'chain' => $rustWorker->takeChain($this)]);
-    }
-
-    /**
-     * Report the rules' result to the user, and sync Plex DVR lineups when channels changed.
-     *
-     * @param  list<string>  $invalidRules
-     */
-    public static function notifyCompleted(Playlist $playlist, int $enabledCount, int $disabledCount, float $completedIn, array $invalidRules): void
-    {
-        $user = $playlist->user;
-
-        $body = "Enabled {$enabledCount} and disabled {$disabledCount} channels for \"{$playlist->name}\" in {$completedIn}s.";
-        if (! empty($invalidRules)) {
-            $body .= ' Skipped invalid rules: '.implode(', ', $invalidRules).'.';
-        }
-
-        Notification::make()
-            ->success()
-            ->title('Channel enable/disable rules completed')
-            ->body($body)
-            ->broadcast($user)
-            ->sendToDatabase($user);
     }
 }

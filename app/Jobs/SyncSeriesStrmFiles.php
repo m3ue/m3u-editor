@@ -49,8 +49,7 @@ class SyncSeriesStrmFiles implements ShouldQueue
 
     /**
      * Hand the sync to the Rust worker: one run per playlist the series belong to (a whole
-     * playlist, or the selected series of each). Its StrmFilesSynced finishes each run with
-     * finishSync().
+     * playlist, or the selected series of each), which finishes each run itself.
      */
     public function handle(): void
     {
@@ -117,8 +116,8 @@ class SyncSeriesStrmFiles implements ShouldQueue
 
     /**
      * The rest of the global cleanup once orphans are gone: refresh media servers, notify,
-     * fire the playlist's post-processes and advance the pipeline. Also run by the Rust
-     * worker's callback (StrmFilesSynced), which did the sync and cleanup.
+     * fire the playlist's post-processes and advance the pipeline. The Rust worker now
+     * finishes its own runs (`strm_finish`).
      */
     public function finishSync(GeneralSettings $settings): void
     {

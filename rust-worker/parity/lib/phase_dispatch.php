@@ -10,10 +10,11 @@
  * `*-finish-*` runs instead feed a fetch's outcome to the phase's finish (VodMetadataFetched and
  * ProcessVodChannelsComplete, SeriesMetadataFetched and CheckSeriesImportProgress or the batch's
  * failed()), and the `custom-done-*` runs feed a finished Custom Playlist Sync rule to its finish
- * (PlaylistRulesRun). The `strm-done-*` and `rules-done-*` runs feed a worker run's outcome to
- * the callback that finished it (StrmFilesSynced, PlaylistRulesRun) or the worker's own finish:
- * media server refreshes, post processes, the auto-probe and a resumed chain. The suite then compares the playlists' and runs' status and the notifications. The
- * clock is pinned (PARITY_NOW).
+ * (PlaylistRulesRun). The `strm-done-*`, `rules-done-*`, `probe-*` and `tmdb-done-*` runs feed a
+ * worker run's outcome to its finish: media server refreshes, post processes, the auto-probe and
+ * a resumed chain. PHP's side of those cases is a golden recorded before the callbacks moved to
+ * the worker (812ff128e). The suite then compares the playlists' and runs' status and the
+ * notifications. The clock is pinned (PARITY_NOW).
  *
  * Usage: DB_DATABASE=<copy> php phase_dispatch.php setup <playlist_id>
  *        DB_DATABASE=<copy> php phase_dispatch.php php <playlist_id>

@@ -2,12 +2,10 @@
 
 namespace App\Jobs;
 
-use App\Models\Episode;
 use App\Models\Playlist;
 use App\Models\Series;
 use App\Models\User;
 use App\Services\RustWorker;
-use Filament\Notifications\Notification;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -43,8 +41,8 @@ class MergeEpisodes implements ShouldQueue
      */
     public function handle(): void
     {
-        // The Rust worker merges (a manual merge, or the post-sync chain); its PlaylistRulesRun
-        // notifies and resumes this job's chain
+        // The Rust worker merges (a manual merge, or the post-sync chain), notifies and resumes
+        // this job's chain
         $playlist = Playlist::find($this->playlistId);
         if ($playlist === null) {
             return;
@@ -89,27 +87,5 @@ class MergeEpisodes implements ShouldQueue
             'deactivate_failover_episodes' => $this->deactivateFailoverEpisodes,
             'force_complete_remerge' => $this->forceCompleteRemerge,
         ];
-    }
-
-    /**
-     * The merge's completion notification (also sent for the Rust worker's runs).
-     */
-    public static function notifyCompleted(User $user, int $linkedSeries, int $processedEpisodes, int $deactivatedEpisodes): void
-    {
-        $body = __(':series series linked, :episodes episode failover relationship(s) created or updated.', [
-            'series' => $linkedSeries,
-            'episodes' => $processedEpisodes,
-        ]);
-
-        if ($deactivatedEpisodes > 0) {
-            $body .= ' '.__(':count failover episode(s) deactivated.', ['count' => $deactivatedEpisodes]);
-        }
-
-        Notification::make()
-            ->success()
-            ->title(__('Series merge completed'))
-            ->body($body)
-            ->broadcast($user)
-            ->sendToDatabase($user);
     }
 }

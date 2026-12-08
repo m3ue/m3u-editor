@@ -11071,21 +11071,9 @@ parameters:
 			path: app/Services/StreamHistoryRecorder.php
 
 		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$id\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Services/SyncPipelineService.php
-
-		-
 			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Relations\\HasMany\:\:linkedAsFailover\(\)\.$#'
 			identifier: method.notFound
 			count: 1
-			path: app/Services/SyncPipelineService.php
-
-		-
-			message: '#^Parameter \$user of job class App\\Jobs\\FetchTmdbIds constructor expects App\\Models\\User\|null in App\\Jobs\\FetchTmdbIds\:\:dispatch\(\), Illuminate\\Database\\Eloquent\\Model\|null given\.$#'
-			identifier: argument.type
-			count: 2
 			path: app/Services/SyncPipelineService.php
 
 		-

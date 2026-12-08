@@ -5,12 +5,9 @@ namespace App\Jobs;
 use App\Enums\SeriesProbeScope;
 use App\Enums\SyncRunPhase;
 use App\Models\Playlist;
-use App\Models\User;
 use App\Services\RustWorker;
 use App\Services\SyncPipelineService;
-use Filament\Notifications\Notification;
 use Illuminate\Contracts\Queue\ShouldQueue;
-use Illuminate\Database\Eloquent\Model;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -58,8 +55,8 @@ class ProbeStreams implements ShouldQueue
             return;
         }
 
-        // The Rust worker picks and probes the VOD channels or episodes; its StreamProbeProgress
-        // notifies and runs ProbeStreamsComplete
+        // The Rust worker picks and probes the VOD channels or episodes, notifies and completes
+        // the phase
         $rustWorker = app(RustWorker::class);
         $rustWorker->probeVodStreams($playlist, $this, ['sync_run_id' => $this->syncRunId]);
     }
@@ -106,41 +103,12 @@ class ProbeStreams implements ShouldQueue
         ];
     }
 
-    public static function notifyStarted(Model $user, int $total): void
-    {
-        Notification::make()
-            ->info()
-            ->title(__('VOD stream probing started'))
-            ->body(__('Probing :total VOD channel(s) and episode(s). You will be notified when complete.', ['total' => $total]))
-            ->broadcast($user)
-            ->sendToDatabase($user);
-    }
-
     private function completeProbePhaseIfTracked(): void
     {
         if ($this->syncRunId) {
             $phase = $this->isSeriesProbe ? SyncRunPhase::SeriesProbe : SyncRunPhase::VodProbe;
             app(SyncPipelineService::class)->completePhase($this->syncRunId, $phase);
         }
-    }
-
-    public static function notifyUserOfFailure(?int $userId, string $message): void
-    {
-        if (! $userId) {
-            return;
-        }
-
-        $user = User::find($userId);
-        if (! $user) {
-            return;
-        }
-
-        Notification::make()
-            ->danger()
-            ->title(__('VOD stream probing failed'))
-            ->body($message)
-            ->broadcast($user)
-            ->sendToDatabase($user);
     }
 
     public function failed(Throwable $exception): void

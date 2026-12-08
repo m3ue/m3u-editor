@@ -3,14 +3,10 @@
 namespace App\Jobs;
 
 use App\Enums\SyncRunPhase;
-use App\Models\Channel;
 use App\Models\Playlist;
-use App\Models\User;
 use App\Services\RustWorker;
 use App\Services\SyncPipelineService;
-use Filament\Notifications\Notification;
 use Illuminate\Contracts\Queue\ShouldQueue;
-use Illuminate\Database\Eloquent\Model;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -57,7 +53,7 @@ class ProbeChannelStreams implements ShouldQueue
         }
 
         // The Rust worker picks and probes the channels (named ones bypass probe_enabled, never
-        // AIOStreams content); its StreamProbeProgress notifies and runs ProbeChannelStreamsComplete
+        // AIOStreams content), notifies and completes the phase
         $rustWorker = app(RustWorker::class);
         $rustWorker->probeLiveStreams($this->playlistId ? Playlist::find($this->playlistId) : null, $this, [
             'sync_run_id' => $this->syncRunId,
@@ -84,16 +80,6 @@ class ProbeChannelStreams implements ShouldQueue
         ];
     }
 
-    public static function notifyStarted(Model $user, int $total): void
-    {
-        Notification::make()
-            ->info()
-            ->title(__('Stream probing started'))
-            ->body(__('Probing :total channel(s). You will be notified when complete.', ['total' => $total]))
-            ->broadcast($user)
-            ->sendToDatabase($user);
-    }
-
     /**
      * Mark the LiveProbe phase complete if this dispatch is part of a tracked SyncRun.
      * Used by early-return paths (no channels, dispatch failure) so the pipeline
@@ -104,29 +90,6 @@ class ProbeChannelStreams implements ShouldQueue
         if ($this->syncRunId) {
             app(SyncPipelineService::class)->completePhase($this->syncRunId, SyncRunPhase::LiveProbe);
         }
-    }
-
-    /**
-     * Send a danger notification to a user by ID (safe for use inside closures
-     * where $this cannot be serialized).
-     */
-    public static function notifyUserOfFailure(?int $userId, string $message): void
-    {
-        if (! $userId) {
-            return;
-        }
-
-        $user = User::find($userId);
-        if (! $user) {
-            return;
-        }
-
-        Notification::make()
-            ->danger()
-            ->title(__('Stream probing failed'))
-            ->body($message)
-            ->broadcast($user)
-            ->sendToDatabase($user);
     }
 
     /**

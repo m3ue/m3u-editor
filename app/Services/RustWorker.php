@@ -224,8 +224,8 @@ class RustWorker
 
     /**
      * Queue the Rust run of the playlist's saved find & replace and sort rules, in place of
-     * RunPlaylistFindReplaceRules and RunPlaylistSortAlpha. App\Jobs\RustWorker\PlaylistRulesRun
-     * gets $context back. $findReplace or $sortAlpha leaves the other part out (a queued
+     * RunPlaylistFindReplaceRules and RunPlaylistSortAlpha; the worker finishes it with
+     * $context. $findReplace or $sortAlpha leaves the other part out (a queued
      * RunPlaylistFindReplaceRules or RunPlaylistSortAlpha alone).
      *
      * @param  array{sync_run_id: ?int, chain?: ?string}  $context
@@ -404,7 +404,7 @@ class RustWorker
 
     /**
      * Queue the Rust run of the playlist's channel enable/disable rules, in place of
-     * RunPlaylistChannelEnableDisableRules. App\Jobs\RustWorker\PlaylistRulesRun gets $context back.
+     * RunPlaylistChannelEnableDisableRules; the worker finishes it with $context.
      *
      * @param  array{sync_run_id: ?int, chain?: ?string}  $context
      */
@@ -419,8 +419,8 @@ class RustWorker
     }
 
     /**
-     * Queue the Rust run of a sync's channel merges, in place of their MergeChannels jobs.
-     * App\Jobs\RustWorker\PlaylistRulesRun gets $context back.
+     * Queue the Rust run of a sync's channel merges, in place of their MergeChannels jobs;
+     * the worker finishes it with $context.
      *
      * @param  list<MergeChannels>  $merges
      * @param  array{sync_run_id: ?int, chain?: ?string}  $context
@@ -436,8 +436,8 @@ class RustWorker
     }
 
     /**
-     * Queue the Rust run of a sync's series merge, in place of its MergeEpisodes job.
-     * App\Jobs\RustWorker\PlaylistRulesRun gets $context back.
+     * Queue the Rust run of a sync's series merge, in place of its MergeEpisodes job; the
+     * worker finishes it with $context.
      *
      * @param  array{sync_run_id: ?int, chain?: ?string}  $context
      */
@@ -516,8 +516,7 @@ class RustWorker
     /**
      * Probe named VOD channels and episodes (the probe actions), in place of a chain of
      * ProbeStreamsChunk jobs: every one of them, whatever its probe opt-out, never AIOStreams
-     * content. App\Jobs\RustWorker\StreamProbeProgress runs ProbeStreamsComplete, which
-     * notifies $notifyUserId.
+     * content. The worker notifies $notifyUserId once it finished.
      *
      * @param  array<int>  $channelIds
      * @param  array<int>  $episodeIds
@@ -891,6 +890,15 @@ class RustWorker
             'sync_run_id' => $syncRunId,
             'phase' => $phase->value,
         ]);
+    }
+
+    /**
+     * Start a built sync run at its first pending phase (`sync.start-run`,
+     * SyncPipelineService::startRun()).
+     */
+    public function startSyncRun(int $syncRunId): string
+    {
+        return $this->push('sync.start-run', ['sync_run_id' => $syncRunId]);
     }
 
     /**

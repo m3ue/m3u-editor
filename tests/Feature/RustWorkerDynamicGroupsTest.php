@@ -9,20 +9,16 @@
 use App\Enums\Status;
 use App\Enums\SyncRunPhase;
 use App\Enums\SyncRunStatus;
-use App\Jobs\RustWorker\DynamicGroupIdsCollected;
 use App\Jobs\SyncDynamicGroups;
-use App\Models\Channel;
 use App\Models\DynamicGroup;
 use App\Models\Playlist;
 use App\Models\SyncRun;
 use App\Models\User;
 use App\Services\RustWorker;
-use App\Services\SyncPipelineService;
 use App\Services\TmdbService;
 use App\Settings\GeneralSettings;
 use Illuminate\Contracts\Queue\Job as QueueJob;
 use Illuminate\Support\Facades\Bus;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Redis;
 
@@ -65,67 +61,6 @@ it('lists the enabled, valid rules for the Rust worker by their index', function
     ]);
 });
 
-it('hands the Dynamic Groups phase to the Rust worker with the TMDB settings', function () {
-    $this->mock(RustWorker::class, function ($mock) {
-        $mock->shouldReceive('isEnabled')->andReturnTrue();
-        $mock->shouldReceive('collectDynamicGroupIds')->once()->withArgs(
-            fn (Playlist $playlist, array $tmdb, array $rules, array $context): bool => $tmdb === ['api_key' => 'fake-api-key', 'language' => 'en-US', 'rate_limit' => 40]
-                && count($rules) === 2
-                && $context === ['sync_run_id' => $this->run->id]
-        );
-    });
-
-    app(SyncPipelineService::class)->dispatchPhase($this->run, SyncRunPhase::DynamicGroups);
-
-    Bus::assertNotDispatched(SyncDynamicGroups::class);
-});
-
-it('writes the groups from the collected ids without calling TMDB', function () {
-    $channel = Channel::factory()->create([
-        'user_id' => $this->user->id,
-        'playlist_id' => $this->playlist->id,
-        'is_vod' => true,
-        'enabled' => true,
-        'tmdb_id' => '100',
-    ]);
-    $pipeline = Mockery::mock(SyncPipelineService::class);
-    $pipeline->shouldReceive('completePhase')->once()->with($this->run->id, SyncRunPhase::DynamicGroups);
-    app()->instance(SyncPipelineService::class, $pipeline);
-    $job = Mockery::mock(QueueJob::class);
-    $job->shouldReceive('delete')->once();
-
-    (new DynamicGroupIdsCollected)->handle($job, [
-        'playlist_id' => $this->playlist->id,
-        'stage' => 'completed',
-        'result' => ['ids' => ['0' => ['100', '200'], '3' => []]],
-        'context' => ['sync_run_id' => $this->run->id],
-    ]);
-
-    $group = DynamicGroup::where('playlist_id', $this->playlist->id)->where('name', 'Trending')->firstOrFail();
-    expect($group->enabled)->toBeTrue()
-        ->and(DB::table('dynamic_group_items')->where('dynamic_group_id', $group->id)->pluck('item_id')->all())->toBe([$channel->id])
-        ->and(DynamicGroup::where('playlist_id', $this->playlist->id)->where('name', 'Off')->value('enabled'))->toBeFalse();
-});
-
-it('keeps every rule\'s members and completes the phase when the Rust worker failed', function () {
-    $pipeline = Mockery::mock(SyncPipelineService::class);
-    $pipeline->shouldReceive('completePhase')->once()->with($this->run->id, SyncRunPhase::DynamicGroups);
-    app()->instance(SyncPipelineService::class, $pipeline);
-    $job = Mockery::mock(QueueJob::class);
-    $job->shouldReceive('delete')->once();
-
-    (new DynamicGroupIdsCollected)->handle($job, [
-        'playlist_id' => $this->playlist->id,
-        'stage' => 'failed',
-        'result' => ['message' => 'timed out'],
-        'context' => ['sync_run_id' => $this->run->id],
-    ]);
-
-    // Nothing was collected, so no enabled rule gets a group (a disabled one always has its row)
-    Bus::assertNotDispatched(SyncDynamicGroups::class);
-    expect(DynamicGroup::where('playlist_id', $this->playlist->id)->where('enabled', true)->count())->toBe(0);
-});
-
 it('takes its TMDB slots from the limit it shares with the Rust worker', function () {
     $this->mock(RustWorker::class, fn ($mock) => $mock->shouldReceive('isEnabled')->andReturnTrue());
     $connection = Mockery::mock();
@@ -151,19 +86,4 @@ it('hands a queued refresh outside the pipeline to the Rust worker, without a ru
     $job->handle();
 
     expect(DynamicGroup::count())->toBe(0);
-});
-
-it('writes the groups from a refresh outside the pipeline without completing a phase', function () {
-    $this->mock(SyncPipelineService::class)->shouldNotReceive('completePhase');
-    $queueJob = Mockery::mock(QueueJob::class);
-    $queueJob->shouldReceive('delete')->once();
-
-    (new DynamicGroupIdsCollected)->handle($queueJob, [
-        'playlist_id' => $this->playlist->id,
-        'stage' => 'completed',
-        'result' => ['ids' => ['0' => ['100'], '3' => []]],
-        'context' => ['sync_run_id' => null],
-    ]);
-
-    expect(DynamicGroup::where('playlist_id', $this->playlist->id)->where('name', 'Trending')->value('enabled'))->toBeTrue();
 });

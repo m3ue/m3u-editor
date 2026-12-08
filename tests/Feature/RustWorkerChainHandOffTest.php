@@ -13,7 +13,6 @@ use App\Jobs\RunPlaylistFindReplaceRules;
 use App\Jobs\RunPlaylistSortAlpha;
 use App\Jobs\RustWorker\PanelJobRequested;
 use App\Jobs\RustWorker\PlaylistRulesFailed;
-use App\Jobs\RustWorker\PlaylistRulesRun;
 use App\Models\Playlist;
 use App\Models\User;
 use App\Services\RustWorker;
@@ -105,21 +104,6 @@ it('hands queued channel and series merges to the Rust worker', function () {
 
     ($this->queued)(new MergeChannels(user: $this->user, playlists: collect(), playlistId: $this->playlist->id))->handle();
     ($this->queued)(new MergeEpisodes(user: $this->user, playlists: collect(), playlistId: $this->playlist->id))->handle();
-});
-
-it('resumes the chain when a run queued outside the pipeline finished', function () {
-    $worker = Mockery::mock(RustWorker::class)->makePartial();
-    $worker->shouldReceive('resumeChain')->once()->with('chain-state');
-    app()->instance(RustWorker::class, $worker);
-    $queueJob = Mockery::mock(QueueJob::class);
-    $queueJob->shouldReceive('delete')->once();
-
-    (new PlaylistRulesRun)->handle($queueJob, [
-        'playlist_id' => $this->playlist->id,
-        'kind' => 'channel_merge',
-        'result' => ['merges' => [['processed' => 0, 'deactivated' => 0, 'enabled_changed' => false]]],
-        'context' => ['sync_run_id' => null, 'user_id' => $this->user->id, 'chain' => 'chain-state'],
-    ]);
 });
 
 it('runs the chain\'s catch callbacks when a run queued outside the pipeline failed', function () {

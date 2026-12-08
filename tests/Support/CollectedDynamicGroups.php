@@ -7,10 +7,9 @@ use App\Models\Playlist;
 use App\Services\TmdbService;
 
 /**
- * Runs SyncDynamicGroups as App\Jobs\RustWorker\DynamicGroupIdsCollected does once the Rust
- * worker collected the rules' TMDB ids (checked against the PHP collection by the
- * dynamic-groups parity suite), collecting them through TmdbService instead, so tests can fake
- * TMDB as before.
+ * Runs SyncDynamicGroups over the rules' TMDB ids as the Rust worker's collected sync does
+ * (checked against the PHP collection by the dynamic-groups parity suite), collecting them
+ * through TmdbService instead, so tests can fake TMDB as before.
  */
 class CollectedDynamicGroups
 {

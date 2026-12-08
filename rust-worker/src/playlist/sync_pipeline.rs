@@ -1,6 +1,6 @@
-//! The editor's `SyncPipelineService`: a playlist import's sync run (`startImport()`), and
-//! its progression from phase to phase (`completePhase()`, `dispatchPhase()`, `finish()`,
-//! `fail()`). Every phase's jobs are built and queued here.
+//! The editor's `SyncPipelineService`: a playlist import's sync run (`startImport()`,
+//! `startRun()`), and its progression from phase to phase (`completePhase()`,
+//! `dispatchPhase()`, `finish()`, `fail()`). Every phase's jobs are built and queued here.
 
 use laravel::db::{self, Values, col};
 use laravel::model::update;
@@ -112,6 +112,29 @@ async fn start_locked(playlist: &Started<'_>, now: Timestamp) -> laravel::Result
             "id",
         )
         .await
+}
+
+/// `SyncPipelineService::startRun()`: a built run marked running at its first pending phase,
+/// which is dispatched; a run with nothing pending finishes.
+pub async fn start_run(run_id: i64) -> laravel::Result<()> {
+    let Some(mut run) = SyncRun::query().filter(SyncRun::id.eq(run_id)).first().await? else {
+        return Ok(());
+    };
+    let Some(first) = run.next_pending_phase() else {
+        return finish(run).await;
+    };
+    let now = timestamp().await?;
+    update!(SyncRun::query().filter(SyncRun::id.eq(run.id)) {
+        status: "running",
+        current_phase: Some(first.value()),
+        started_at: Some(now),
+        updated_at: Some(now),
+    })
+    .await?;
+    run.status = "running".into();
+    run.current_phase = Some(first.value());
+    run.started_at = Some(now);
+    dispatch_phase(&run, first).await
 }
 
 /// What `completePhase()` leaves to do once its transaction commits.

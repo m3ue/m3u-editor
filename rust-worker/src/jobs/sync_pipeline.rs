@@ -17,3 +17,17 @@ impl CompleteSyncPhase {
         sync_pipeline::complete_phase(self.sync_run_id, self.phase).await
     }
 }
+
+/// `SyncPipelineService::startRun()` for a run the editor built (an import queued outside
+/// `startImport()`): the run starts at its first pending phase.
+#[derive(Queueable)]
+pub struct StartSyncRun {
+    pub sync_run_id: i64,
+}
+
+#[job(name = "sync.start-run", tries = 3)]
+impl StartSyncRun {
+    async fn handle(self) -> laravel::Result<()> {
+        sync_pipeline::start_run(self.sync_run_id).await
+    }
+}

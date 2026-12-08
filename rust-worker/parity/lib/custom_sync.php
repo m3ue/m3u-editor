@@ -3,13 +3,12 @@
 /**
  * The custom-sync suite: a playlist's Custom Playlist Sync rules (AutoSyncGroupsToCustomPlaylist),
  * case after case on the same database (each case sees what the earlier ones synced), in PHP or
- * as the options the editor hands the Rust worker and its PlaylistRulesRun finish.
+ * as the options the editor hands the Rust worker (which then finishes the rule itself).
  *
  * Usage: DB_DATABASE=<copy> php custom_sync.php setup <playlist_id> <other_playlist_id>
  *        DB_DATABASE=<copy> php custom_sync.php cases
  *        DB_DATABASE=<copy> php custom_sync.php php <playlist_id> <case>
  *        DB_DATABASE=<copy> php custom_sync.php options <playlist_id> <case> <out.json>
- *        DB_DATABASE=<copy> php custom_sync.php callback <out.json>
  *
  * The setup saves the rules on the playlist (a sibling rule, a "New Groups Only" rule, a VOD
  * rule, a series rule, a filtered rule), attaches a groupless custom channel and channels of an
@@ -57,16 +56,6 @@ $cases = [
 
 if ($mode === 'cases') {
     echo implode(' ', array_keys($cases)), "\n";
-
-    return;
-}
-
-if ($mode === 'callback') {
-    $pushed = json_decode(file_get_contents($argv[2]), true);
-    $queueJob = Mockery::mock(Job::class);
-    $queueJob->shouldReceive('delete');
-    // PlaylistRulesRun's finish of a rule outside the pipeline
-    AutoSyncGroupsToCustomPlaylist::fromArguments($pushed['context']['rule'])->completeFromRust($pushed['options']['active_group_ids'] ?? []);
 
     return;
 }

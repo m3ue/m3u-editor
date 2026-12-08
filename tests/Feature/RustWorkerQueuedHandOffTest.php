@@ -11,7 +11,6 @@ use App\Jobs\ProbeChannelStreams;
 use App\Jobs\ProbeStreams;
 use App\Jobs\ProcessM3uImportSeriesEpisodes;
 use App\Jobs\RustWorker\MediaSourcesMatched;
-use App\Jobs\RustWorker\StrmFilesSynced;
 use App\Jobs\SyncSeriesStrmFiles;
 use App\Jobs\SyncVodStrmFiles;
 use App\Models\Channel;
@@ -81,21 +80,6 @@ it('hands a playlist-wide STRM sync to the Rust worker, and a filtered one per p
     ($this->queued)(new SyncSeriesStrmFiles(notify: false, playlist_id: $this->playlist->id, user_id: $this->user->id))->handle();
     ($this->queued)(new SyncVodStrmFiles(playlist: $this->playlist, channel_ids: [$movie->id]))->handle();
     ($this->queued)(new SyncSeriesStrmFiles(playlist_id: $this->playlist->id, user_id: $this->user->id, series_ids: [$series->id]))->handle();
-});
-
-it('queues the playlist\'s auto-probe after a STRM sync queued outside the pipeline', function () {
-    $this->playlist->updateQuietly(['auto_probe_vod_streams' => true]);
-    $this->mock(SyncPipelineService::class)->shouldNotReceive('completePhase');
-
-    (new StrmFilesSynced)->handle(($this->callbackJob)(), [
-        'playlist_id' => $this->playlist->id,
-        'kind' => 'vod',
-        'stage' => 'completed',
-        'result' => ['total' => 3],
-        'context' => ['sync_run_id' => null, 'completion_phase' => null, 'notify' => false],
-    ]);
-
-    Bus::assertDispatched(ProbeStreams::class, fn (ProbeStreams $probe): bool => $probe->playlistId === $this->playlist->id && ! $probe->isSeriesProbe);
 });
 
 it('hands a playlist\'s series metadata fetch to the Rust worker without aborting on a failed series', function () {

@@ -122,8 +122,7 @@ class SyncDynamicGroups implements ShouldBeUniqueUntilProcessing, ShouldQueue
     public function handle(): void
     {
         // A refresh outside the pipeline has the Rust worker collect the rules' TMDB ids (under
-        // the shared TMDB rate limit); App\Jobs\RustWorker\DynamicGroupIdsCollected runs the rest
-        // with them
+        // the shared TMDB rate limit) and sync the groups with them
         if ($this->syncRunId === null && $this->collectedTmdbIds === null && $this->refreshMembership) {
             $rustWorker = app(RustWorker::class);
             $playlist = Playlist::find($this->playlistId);

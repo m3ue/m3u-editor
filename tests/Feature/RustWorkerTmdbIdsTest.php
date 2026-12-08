@@ -9,7 +9,6 @@
 use App\Enums\SyncRunPhase;
 use App\Enums\SyncRunStatus;
 use App\Jobs\FetchTmdbIds;
-use App\Jobs\RustWorker\TmdbIdsFetched;
 use App\Jobs\SyncSeriesStrmFiles;
 use App\Models\Channel;
 use App\Models\Playlist;
@@ -17,7 +16,6 @@ use App\Models\Series;
 use App\Models\SyncRun;
 use App\Models\User;
 use App\Services\RustWorker;
-use App\Services\SyncPipelineService;
 use App\Services\TmdbService;
 use App\Settings\GeneralSettings;
 use Filament\Notifications\DatabaseNotification;
@@ -92,31 +90,6 @@ it('hands a lookup outside the pipeline over as ids, with what follows it', func
         ->and(unserialize(base64_decode($context['post_completion']))[0])->toBeInstanceOf(SyncSeriesStrmFiles::class);
 });
 
-it('runs what follows a lookup outside the pipeline, and notifies when asked', function () {
-    $next = new SyncSeriesStrmFiles(notify: false, series_ids: [1]);
-
-    (new TmdbIdsFetched)->handle(($this->job)(1), [
-        'playlist_id' => 0,
-        'stage' => 'completed',
-        'result' => ['found' => 1, 'not_found' => 0, 'skipped' => 0, 'errors' => 0],
-        'context' => ['sync_run_id' => null, 'completion_phase' => null, 'batched' => false, 'send_completion_notification' => true, 'user_id' => $this->user->id, 'vod_playlist_ids' => [], 'series_playlist_ids' => [$this->playlist->id], 'post_completion' => base64_encode(serialize([$next]))],
-    ]);
-
-    Bus::assertChained([SyncSeriesStrmFiles::class]);
-    Notification::assertSentTo($this->user, DatabaseNotification::class, fn (DatabaseNotification $notification): bool => str_contains(json_encode($notification->data), 'TMDB Metadata Fetch Complete (1 processed)'));
-});
-
-it('skips what follows a small failed lookup outside the pipeline', function () {
-    (new TmdbIdsFetched)->handle(($this->job)(1), [
-        'playlist_id' => 0,
-        'stage' => 'failed',
-        'result' => ['message' => 'database gone'],
-        'context' => ['sync_run_id' => null, 'completion_phase' => null, 'batched' => false, 'send_completion_notification' => false, 'user_id' => $this->user->id, 'vod_playlist_ids' => [], 'series_playlist_ids' => [], 'post_completion' => base64_encode(serialize([new SyncSeriesStrmFiles(notify: false)]))],
-    ]);
-
-    Bus::assertNothingDispatched();
-});
-
 it('finishes an empty lookup straight away', function () {
     $worker = app(RustWorker::class);
     $next = new SyncSeriesStrmFiles(notify: false);
@@ -126,49 +99,4 @@ it('finishes an empty lookup straight away', function () {
     expect($worker->pushed)->toBe([]);
     Bus::assertChained([SyncSeriesStrmFiles::class]);
     Notification::assertSentTo($this->user, DatabaseNotification::class, fn (DatabaseNotification $notification): bool => str_contains(json_encode($notification->data), '(0 processed)'));
-});
-
-it('reports a batched lookup and completes the phase', function () {
-    $pipeline = Mockery::mock(SyncPipelineService::class);
-    $pipeline->shouldReceive('completePhase')->once()->with($this->run->id, SyncRunPhase::VodTmdb);
-    app()->instance(SyncPipelineService::class, $pipeline);
-
-    (new TmdbIdsFetched)->handle(($this->job)(1), [
-        'playlist_id' => $this->playlist->id,
-        'stage' => 'completed',
-        'result' => ['found' => 3, 'not_found' => 1, 'skipped' => 2, 'errors' => 0],
-        'context' => ['sync_run_id' => $this->run->id, 'completion_phase' => SyncRunPhase::VodTmdb->value, 'batched' => true, 'send_completion_notification' => false, 'user_id' => $this->user->id],
-    ]);
-
-    Notification::assertSentTo($this->user, DatabaseNotification::class, fn (DatabaseNotification $notification): bool => str_contains(json_encode($notification->data), 'TMDB Metadata Fetch Complete (6 processed)'));
-});
-
-it('stays quiet for a small lookup that asked for no notification', function () {
-    $pipeline = Mockery::mock(SyncPipelineService::class);
-    $pipeline->shouldReceive('completePhase')->once();
-    app()->instance(SyncPipelineService::class, $pipeline);
-
-    (new TmdbIdsFetched)->handle(($this->job)(1), [
-        'playlist_id' => $this->playlist->id,
-        'stage' => 'completed',
-        'result' => ['found' => 1, 'not_found' => 0, 'skipped' => 0, 'errors' => 0],
-        'context' => ['sync_run_id' => $this->run->id, 'completion_phase' => SyncRunPhase::VodTmdb->value, 'batched' => false, 'send_completion_notification' => false, 'user_id' => $this->user->id],
-    ]);
-
-    Notification::assertNothingSent();
-});
-
-it('notifies a failed lookup and still completes the phase', function () {
-    $pipeline = Mockery::mock(SyncPipelineService::class);
-    $pipeline->shouldReceive('completePhase')->once();
-    app()->instance(SyncPipelineService::class, $pipeline);
-
-    (new TmdbIdsFetched)->handle(($this->job)(1), [
-        'playlist_id' => $this->playlist->id,
-        'stage' => 'failed',
-        'result' => ['message' => 'database gone'],
-        'context' => ['sync_run_id' => $this->run->id, 'completion_phase' => SyncRunPhase::SeriesTmdb->value, 'batched' => false, 'send_completion_notification' => false, 'user_id' => $this->user->id],
-    ]);
-
-    Notification::assertSentTo($this->user, DatabaseNotification::class, fn (DatabaseNotification $notification): bool => str_contains(json_encode($notification->data), 'database gone'));
 });

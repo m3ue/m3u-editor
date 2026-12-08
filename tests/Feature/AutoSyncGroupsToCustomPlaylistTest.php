@@ -96,42 +96,6 @@ it('applies a custom tag in create mode', function () {
     expect($tagNames)->toContain('My Custom Group');
 });
 
-it('dispatches SyncCompleted when processing rules are enabled on the custom playlist', function () {
-    Event::fake([SyncCompleted::class]);
-
-    $this->customPlaylist->update([
-        'processing_config' => [[
-            'enabled' => true,
-            'action' => 'sort_alpha',
-            'type' => 'all',
-            'column' => 'title',
-            'sort' => 'ASC',
-        ]],
-    ]);
-
-    Channel::factory()->create([
-        'user_id' => $this->user->id,
-        'playlist_id' => $this->playlist->id,
-        'group_id' => $this->group->id,
-    ]);
-
-    (new AutoSyncGroupsToCustomPlaylist(
-        userId: $this->user->id,
-        playlistId: $this->playlist->id,
-        groupIds: [$this->group->id],
-        customPlaylistId: $this->customPlaylist->id,
-        data: ['mode' => 'original'],
-        type: 'channel',
-        syncMode: 'add_only',
-    ))->completeFromRust([]);
-
-    Event::assertDispatched(
-        SyncCompleted::class,
-        fn (SyncCompleted $event): bool => $event->model->is($this->customPlaylist)
-            && $event->source === 'custom_playlist'
-    );
-});
-
 it('does not dispatch SyncCompleted when processing rules are disabled on the custom playlist', function () {
     Event::fake([SyncCompleted::class]);
 
@@ -277,38 +241,6 @@ it('does not dispatch auto-sync jobs when playlist sync is not completed', funct
 
     Bus::assertNotDispatched(AutoSyncGroupsToCustomPlaylist::class);
 });
-
-it('prunes soft-deleted group IDs from source playlist config after full_sync', function () {
-    // Simulate what ProcessM3uImportComplete does: soft-delete the group without pruning
-    $this->group->delete();
-    $this->playlist->updateQuietly([
-        'auto_sync_to_custom_config' => [[
-            'enabled' => true,
-            'type' => 'live_groups',
-            'groups' => [$this->group->id],
-            'custom_playlist_id' => $this->customPlaylist->id,
-            'sync_mode' => 'full_sync',
-            'mode' => 'original',
-        ]],
-    ]);
-
-    (new AutoSyncGroupsToCustomPlaylist(
-        userId: $this->user->id,
-        playlistId: $this->playlist->id,
-        groupIds: [$this->group->id],
-        customPlaylistId: $this->customPlaylist->id,
-        data: ['mode' => 'original'],
-        type: 'channel',
-        syncMode: 'full_sync',
-    ))->completeFromRust([]);
-
-    $config = $this->playlist->fresh()->auto_sync_to_custom_config;
-    expect($config[0]['groups'])->toBe([]);
-});
-
-// ──────────────────────────────────────────────────────────────────────────────
-// Job: channel filters (picked IDs and name patterns)
-// ──────────────────────────────────────────────────────────────────────────────
 
 it('passes channel filters from the rule to the job', function () {
     Bus::fake();

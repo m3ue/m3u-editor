@@ -2,11 +2,9 @@
 
 namespace App\Jobs;
 
-use App\Models\Channel;
 use App\Models\Playlist;
 use App\Models\User;
 use App\Services\RustWorker;
-use Filament\Notifications\Notification;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -51,8 +49,8 @@ class MergeChannels implements ShouldQueue
      */
     public function handle(): void
     {
-        // The Rust worker merges (a manual merge, or the post-sync chain); its PlaylistRulesRun
-        // notifies and resumes this job's chain
+        // The Rust worker merges (a manual merge, or the post-sync chain), notifies and resumes
+        // this job's chain
         $playlist = Playlist::find($this->playlistId);
         if ($playlist === null) {
             return;
@@ -90,27 +88,5 @@ class MergeChannels implements ShouldQueue
             'merge_key' => $this->mergeKey,
             'scrubber_aware_master_selection' => $this->scrubberAwareMasterSelection,
         ];
-    }
-
-    /**
-     * Tell the user how many channels the merge linked.
-     */
-    public static function notifyCompleted(User $user, int $processed, int $deactivatedCount = 0): void
-    {
-        if ($processed > 0) {
-            $body = "Merged {$processed} channels successfully.";
-            if ($deactivatedCount > 0) {
-                $body .= " {$deactivatedCount} failover channels were deactivated.";
-            }
-        } else {
-            $body = 'No channels were merged.';
-        }
-
-        Notification::make()
-            ->title('Channel merge complete')
-            ->body($body)
-            ->success()
-            ->broadcast($user)
-            ->sendToDatabase($user);
     }
 }

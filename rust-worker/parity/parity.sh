@@ -654,7 +654,8 @@ suite_custom_sync() {
         php_side custom_sync.php php "$XTREAM" "$case" | grep -v "\] local\."
         php_on "${PREFIX}_rust" custom_sync.php options "$XTREAM" "$case" "$OUT/custom-sync.json" | grep -v "\] local\."
         worker "${PREFIX}_rust" playlist:custom-sync "$OUT/custom-sync.json.options" | cut -c1-200
-        php_on "${PREFIX}_rust" custom_sync.php callback "$OUT/custom-sync.json" | grep -v "\] local\."
+        # The rule's finish, as the worker runs it once its sync ran
+        worker "${PREFIX}_rust" playlist:custom-sync-finish "$OUT/custom-sync.json" | cut -c1-200
         compare custom-sync "$XTREAM" "custom-sync-$case"
     done
 }

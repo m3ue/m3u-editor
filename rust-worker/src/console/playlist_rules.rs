@@ -67,6 +67,22 @@ pub async fn custom_sync(options: PathBuf, console: &mut Console) -> laravel::Re
     Ok(())
 }
 
+/// Finish a Custom Playlist Sync rule the worker synced outside the pipeline (the config prune,
+/// the notification, the custom playlist's processing rules), from the job the editor queued
+/// (`{options, context: {rule}}`), as the queued job does once its sync ran (for local testing).
+#[command("playlist:custom-sync-finish")]
+pub async fn custom_sync_finish(queued: PathBuf, console: &mut Console) -> laravel::Result<()> {
+    let queued: Value = serde_json::from_slice(&std::fs::read(queued)?)?;
+    let rule: crate::custom_playlist::auto_sync::Rule = serde_json::from_value(queued["context"]["rule"].clone())?;
+    let active_group_ids: Vec<i64> =
+        serde_json::from_value(queued["options"]["active_group_ids"].clone()).unwrap_or_default();
+    match crate::custom_playlist::auto_sync::finish(&rule, &active_group_ids).await? {
+        Ok(()) => console.success("finished"),
+        Err(message) => console.error(message),
+    }
+    Ok(())
+}
+
 /// Probe a playlist's live channels now, without queueing or callbacks (for local testing).
 /// The file holds `ProbeChannelStreams::rustOptions()`.
 #[command("playlist:probe-live")]

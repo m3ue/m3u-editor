@@ -116,9 +116,9 @@ class FetchTmdbIds implements ShouldQueue
     }
 
     /**
-     * Execute the job: hand the lookup to the Rust worker (`playlist.fetch-tmdb-ids`), whose
-     * App\Jobs\RustWorker\TmdbIdsFetched notifies, reclassifies genre groups and completes the
-     * pipeline phase or runs the post-completion jobs.
+     * Execute the job: hand the lookup to the Rust worker (`playlist.fetch-tmdb-ids`), which
+     * notifies, reclassifies genre groups and completes the pipeline phase or runs the
+     * post-completion jobs.
      */
     public function handle(TmdbService $tmdb): void
     {

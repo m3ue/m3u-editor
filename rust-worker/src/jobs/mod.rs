@@ -53,7 +53,7 @@ pub use run_playlist_rules::{
     SyncCustomPlaylist,
 };
 pub use series_metadata::FetchSeriesMetadata;
-pub use sync_pipeline::CompleteSyncPhase;
+pub use sync_pipeline::{CompleteSyncPhase, StartSyncRun};
 pub use sync_strm::{SyncSeriesStrm, SyncVodStrm};
 pub use unmerge::Unmerge;
 pub use xtream_account::{CheckXtreamDnsHealth, FetchXtreamStats, RefreshPlaylistProfiles, SyncXtreamSeries};

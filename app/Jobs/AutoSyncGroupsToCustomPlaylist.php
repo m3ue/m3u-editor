@@ -2,7 +2,6 @@
 
 namespace App\Jobs;
 
-use App\Events\SyncCompleted;
 use App\Models\Category;
 use App\Models\CustomPlaylist;
 use App\Models\Group;
@@ -11,7 +10,6 @@ use App\Models\User;
 use App\Rules\ValidRegexPattern;
 use App\Services\PlaylistService;
 use App\Services\RustWorker;
-use Filament\Notifications\Notification;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Spatie\Tags\Tag;
@@ -54,8 +52,8 @@ class AutoSyncGroupsToCustomPlaylist implements ShouldQueue
      */
     public function handle(): void
     {
-        // Queued on its own (outside the sync pipeline): the Rust worker syncs the rule and its
-        // PlaylistRulesRun finishes it and resumes this job's chain
+        // Queued on its own (outside the sync pipeline): the Rust worker syncs the rule, finishes
+        // it and resumes this job's chain
         $rustWorker = app(RustWorker::class);
         $rustWorker->syncCustomPlaylist($this->playlistId, $this->rustOptions(), [
             'sync_run_id' => null,
@@ -126,7 +124,7 @@ class AutoSyncGroupsToCustomPlaylist implements ShouldQueue
     }
 
     /**
-     * The constructor arguments, to queue the job again from them (fromArguments()).
+     * The constructor arguments, which the Rust worker hands back to finish the rule.
      *
      * @return array<string, mixed>
      */
@@ -146,31 +144,6 @@ class AutoSyncGroupsToCustomPlaylist implements ShouldQueue
     }
 
     /**
-     * @param  array<string, mixed>  $arguments  From arguments()
-     */
-    public static function fromArguments(array $arguments): self
-    {
-        return new self(...$arguments);
-    }
-
-    /**
-     * The rest of handle() once the Rust worker has synced the rule.
-     *
-     * @param  array<int>  $activeGroupIds
-     */
-    public function completeFromRust(array $activeGroupIds): void
-    {
-        $playlist = CustomPlaylist::findOrFail($this->customPlaylistId);
-        $user = User::findOrFail($this->userId);
-
-        if ($this->syncMode === 'full_sync') {
-            $this->pruneInactiveGroups($this->type === 'series', $activeGroupIds);
-        }
-
-        $this->notifyCompleted($playlist, $user);
-    }
-
-    /**
      * The selected groups that still exist (not soft-deleted).
      *
      * @return array<int>
@@ -180,48 +153,6 @@ class AutoSyncGroupsToCustomPlaylist implements ShouldQueue
         return $isSeries
             ? Category::whereIn('id', $this->groupIds)->pluck('id')->all()
             : Group::whereIn('id', $this->groupIds)->pluck('id')->all();
-    }
-
-    /**
-     * @param  array<int>  $activeGroupIds
-     */
-    private function pruneInactiveGroups(bool $isSeries, array $activeGroupIds): void
-    {
-        if ($isSeries) {
-            return;
-        }
-
-        $inactiveGroupIds = array_values(array_diff($this->groupIds, $activeGroupIds));
-        if (empty($inactiveGroupIds)) {
-            return;
-        }
-
-        $sourcePlaylist = Playlist::find($this->playlistId);
-        Group::withTrashed()
-            ->whereIn('id', $inactiveGroupIds)
-            ->get(['id', 'type'])
-            ->groupBy('type')
-            ->each(function ($groups, $groupType) use ($sourcePlaylist): void {
-                $ruleType = $groupType === 'vod' ? 'vod_groups' : 'live_groups';
-                $sourcePlaylist?->pruneAutoSyncGroupIds(
-                    $groups->pluck('id')->map(fn ($id) => (int) $id)->all(),
-                    $ruleType
-                );
-            });
-    }
-
-    private function notifyCompleted(CustomPlaylist $playlist, User $user): void
-    {
-        $notification = Notification::make()
-            ->success()
-            ->title(__('Auto-sync to custom playlist completed'))
-            ->body(__('Groups have been synced to the custom playlist for ":playlist".', ['playlist' => $playlist->name]));
-
-        $notification->broadcast($user)->sendToDatabase($user);
-
-        if ($playlist->hasEnabledProcessingRules()) {
-            SyncCompleted::dispatch($playlist, 'custom_playlist');
-        }
     }
 
     /**
