@@ -10,11 +10,10 @@ use App\Models\User;
 use App\Services\PlaylistService;
 use App\Services\RustWorker;
 use App\Settings\GeneralSettings;
-use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Collection;
 
-class SyncVodStrmFiles implements ShouldQueue
+class SyncVodStrmFiles
 {
     use Queueable;
 

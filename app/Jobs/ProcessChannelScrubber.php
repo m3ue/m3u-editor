@@ -8,13 +8,12 @@ use App\Models\ChannelScrubberLog;
 use App\Services\RustWorker;
 use Exception;
 use Filament\Notifications\Notification;
-use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Throwable;
 
-class ProcessChannelScrubber implements ShouldQueue
+class ProcessChannelScrubber
 {
     use Queueable;
 

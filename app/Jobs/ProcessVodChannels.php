@@ -7,7 +7,6 @@ use App\Models\Channel;
 use App\Models\Playlist;
 use App\Services\RustWorker;
 use Filament\Notifications\Notification;
-use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Log;
 
@@ -16,7 +15,7 @@ use Illuminate\Support\Facades\Log;
  * (`playlist.fetch-vod-metadata`, finished by ProcessVodChannelsComplete), or named channels
  * for the fetch actions (one run per playlist, which notifies who asked).
  */
-class ProcessVodChannels implements ShouldQueue
+class ProcessVodChannels
 {
     use Queueable;
 

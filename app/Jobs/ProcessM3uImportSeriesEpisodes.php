@@ -11,7 +11,6 @@ use App\Models\User;
 use App\Services\RustWorker;
 use App\Services\SyncPipelineService;
 use Filament\Notifications\Notification;
-use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Log;
@@ -24,7 +23,7 @@ use Throwable;
  * a playlist's import, the fetch-all action; every playlist of the user's for "all playlists"),
  * or named series (the fetch actions and failover repairs, one run per playlist).
  */
-class ProcessM3uImportSeriesEpisodes implements ShouldQueue
+class ProcessM3uImportSeriesEpisodes
 {
     use Queueable;
 
@@ -72,9 +71,24 @@ class ProcessM3uImportSeriesEpisodes implements ShouldQueue
     }
 
     /**
-     * Execute the job.
+     * Execute the job, failing the playlist and its sync run when the hand-off throws.
      */
     public function handle(RustWorker $rustWorker): void
+    {
+        try {
+            $this->fetch($rustWorker);
+        } catch (Throwable $exception) {
+            // Run inline, so the queue no longer calls failed() for it
+            $this->failed($exception);
+
+            throw $exception;
+        }
+    }
+
+    /**
+     * Hand the series metadata fetch to the Rust worker.
+     */
+    private function fetch(RustWorker $rustWorker): void
     {
         $seriesIds = $this->seriesIds ?? ($this->playlistSeries ? [$this->playlistSeries->id] : null);
         if ($seriesIds !== null) {

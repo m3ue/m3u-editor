@@ -10,10 +10,9 @@ use App\Models\User;
 use App\Services\PlaylistService;
 use App\Services\RustWorker;
 use App\Settings\GeneralSettings;
-use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 
-class SyncSeriesStrmFiles implements ShouldQueue
+class SyncSeriesStrmFiles
 {
     use Queueable;
 

@@ -10,7 +10,6 @@ use App\Models\User;
 use App\Services\SyncPipelineService;
 use App\Settings\GeneralSettings;
 use Filament\Notifications\Notification;
-use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -21,7 +20,7 @@ use Throwable;
  * App\Jobs\RustWorker\SeriesMetadataFetched): completes the sync pipeline phase, or queues
  * the TMDB lookup and STRM sync itself, notifies and marks the playlist completed.
  */
-class CheckSeriesImportProgress implements ShouldQueue
+class CheckSeriesImportProgress
 {
     use Queueable;
 
@@ -50,7 +49,22 @@ class CheckSeriesImportProgress implements ShouldQueue
         }
     }
 
+    /**
+     * Execute the job, failing the playlist and its sync run when the completion throws.
+     */
     public function handle(GeneralSettings $settings): void
+    {
+        try {
+            $this->complete($settings);
+        } catch (Throwable $exception) {
+            // Run inline, so the queue no longer calls failed() for it
+            $this->failed($exception);
+
+            throw $exception;
+        }
+    }
+
+    private function complete(GeneralSettings $settings): void
     {
         Log::info('Series Import: All metadata batches complete', [
             'total_series' => $this->totalSeries,

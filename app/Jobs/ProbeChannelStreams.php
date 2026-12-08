@@ -6,12 +6,11 @@ use App\Enums\SyncRunPhase;
 use App\Models\Playlist;
 use App\Services\RustWorker;
 use App\Services\SyncPipelineService;
-use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
-class ProbeChannelStreams implements ShouldQueue
+class ProbeChannelStreams
 {
     use Queueable;
 
@@ -41,9 +40,24 @@ class ProbeChannelStreams implements ShouldQueue
     ) {}
 
     /**
-     * Execute the job.
+     * Execute the job, completing a tracked live probe phase when the hand-off throws.
      */
     public function handle(): void
+    {
+        try {
+            $this->probe();
+        } catch (Throwable $exception) {
+            // Run inline, so the queue no longer calls failed() for it
+            $this->failed($exception);
+
+            throw $exception;
+        }
+    }
+
+    /**
+     * Hand the live probe to the Rust worker.
+     */
+    private function probe(): void
     {
         if (! $this->channelIds && ! $this->playlistId) {
             Log::warning('ProbeChannelStreams: No playlist or channel IDs provided.');

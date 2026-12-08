@@ -84,8 +84,22 @@ it('hands the series batches of a sync run to the Rust worker', function () {
     Bus::assertNotDispatched(ProcessM3uImportSeriesEpisodes::class);
 });
 
+it('fails the playlist and its sync run when the hand-off throws', function () {
+    $this->mock(RustWorker::class, function ($mock) {
+        $mock->shouldReceive('fetchSeriesMetadata')->once()->andThrow(new RuntimeException('Redis is down'));
+        $mock->shouldReceive('runPostProcesses');
+    });
+
+    expect(fn () => (new ProcessM3uImportSeriesEpisodes(playlist_id: $this->playlist->id, user_id: $this->user->id, syncRunId: $this->run->id))
+        ->handle(app(RustWorker::class)))->toThrow(RuntimeException::class, 'Redis is down');
+
+    expect($this->playlist->fresh()->status)->toBe(Status::Failed)
+        ->and($this->playlist->fresh()->errors)->toBe('Redis is down')
+        ->and($this->run->fresh()->status)->toBe(SyncRunStatus::Failed->value);
+});
+
 it('hands every playlist of the user with series to fetch over in one run each', function () {
-    $empty = Playlist::withoutEvents(fn () => Playlist::factory()->for($this->user)->create(['xtream' => true]));
+    $empty = Playlist::withoutEvents(fn () => Playlist::factory()->for($this->user)->create(['xtream' => true, 'status' => Status::Pending]));
     $other = Playlist::withoutEvents(fn () => Playlist::factory()->for($this->user)->create([
         'xtream' => true,
         'xtream_config' => ['url' => 'http://other.test', 'username' => 'u', 'password' => 'p'],
