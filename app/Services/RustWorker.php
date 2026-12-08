@@ -902,6 +902,15 @@ class RustWorker
     }
 
     /**
+     * SyncCompleted's listener (`sync.completed`): what follows a finished sync of a playlist,
+     * custom playlist or EPG (`$model` names which), and the pipeline run it finished, if any.
+     */
+    public function syncCompleted(string $model, int $id, ?int $syncRunId): string
+    {
+        return $this->push('sync.completed', ['model' => $model, 'id' => $id, 'sync_run_id' => $syncRunId]);
+    }
+
+    /**
      * Push a job onto the Rust worker's queue (Laravel for Rust queue payload version 1), or
      * onto one of its other queues (the queue name with `$queueSuffix`).
      *

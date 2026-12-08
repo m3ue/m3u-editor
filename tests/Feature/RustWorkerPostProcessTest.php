@@ -7,8 +7,6 @@
  */
 
 use App\Enums\Status;
-use App\Events\SyncCompleted;
-use App\Listeners\SyncListener;
 use App\Models\Epg;
 use App\Models\Playlist;
 use App\Models\PlaylistSyncStatus;
@@ -125,15 +123,4 @@ it('hands over a deleted EPG with its attributes', function () {
         'sync_status_id' => null,
     ]])
         ->and($epg->postProcesses()->count())->toBe(0);
-});
-
-it('queues a completed sync\'s post processes from the sync listener', function () {
-    $playlist = Playlist::factory()->for($this->user)->createQuietly(['status' => Status::Completed]);
-    $postProcess = rustPostProcessFor($this->user, 'synced');
-    $playlist->postProcesses()->attach($postProcess->id);
-
-    (new SyncListener)->handle(new SyncCompleted($playlist));
-
-    expect(rustPostProcessRuns())->toHaveCount(1)
-        ->and(rustPostProcessRuns()[0]['post_process_id'])->toBe($postProcess->id);
 });

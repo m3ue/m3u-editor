@@ -16,9 +16,9 @@ use crate::models::{ChannelScrubber, Playlist, StreamFileSetting, SyncRun, SyncR
 use crate::playlist::channel_merge::AutoMerge;
 use crate::playlist::stream_probe::{LiveOptions, VodOptions};
 use crate::playlist::strm_sync::{self, SeriesOptions};
+use crate::support::app_time;
 use crate::support::php_cache::CacheLock;
 use crate::support::settings::GeneralSettings;
-use crate::support::{app_time, callbacks};
 use crate::xtream::{get_base_url, login::internal_auth_password};
 
 /// A playlist as `startImport()` reads it.
@@ -406,16 +406,17 @@ pub async fn run_playlist(run: &SyncRun) -> laravel::Result<Option<Playlist>> {
     Ok(playlist)
 }
 
-/// `finish()`: the run completed at its Sync Completed phase. The editor's `SyncRunFinished`
-/// fires `SyncCompleted` for its playlist.
+/// `finish()`: the run completed at its Sync Completed phase, then `SyncCompleted` for its
+/// playlist.
 pub async fn finish(run: SyncRun) -> laravel::Result<()> {
     let playlist_id = finish_row(run).await?;
     if let Some((run_id, playlist_id)) = playlist_id {
-        callbacks::push(
-            "import",
-            "App\\Jobs\\RustWorker\\SyncRunFinished@handle",
-            json!({"sync_run_id": run_id, "playlist_id": playlist_id}),
-        )
+        crate::jobs::SyncCompleted {
+            model: crate::playlist::sync_listener::Synced::Playlist,
+            id: playlist_id,
+            sync_run_id: Some(run_id),
+        }
+        .dispatch()
         .await?;
     }
     Ok(())

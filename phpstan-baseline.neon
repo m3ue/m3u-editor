@@ -6751,12 +6751,6 @@ parameters:
 			path: app/Listeners/StreamingStopListener.php
 
 		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$id\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Listeners/SyncListener.php
-
-		-
 			message: '#^Method App\\Listeners\\SyncListener\:\:mergeSources\(\) should return array\{playlists\: Illuminate\\Support\\Collection\<int, array\{playlist_failover_id\: int\|string\}\>, playlistId\: int\} but returns array\{playlists\: Illuminate\\Support\\Collection\<int, array\{playlist_failover_id\: int\}\>, playlistId\: int\}\.$#'
 			identifier: return.type
 			count: 1
@@ -6764,12 +6758,6 @@ parameters:
 
 		-
 			message: '#^Parameter \$user of class App\\Jobs\\MergeChannels constructor expects App\\Models\\User, Illuminate\\Database\\Eloquent\\Model\|null given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Listeners/SyncListener.php
-
-		-
-			message: '#^Parameter \$user of class App\\Jobs\\MergeEpisodes constructor expects App\\Models\\User, Illuminate\\Database\\Eloquent\\Model\|null given\.$#'
 			identifier: argument.type
 			count: 1
 			path: app/Listeners/SyncListener.php

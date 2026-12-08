@@ -11,7 +11,8 @@
  * playlists with and without processing rules, and completed and failed EPGs. A Plex DVR
  * integration is eligible, so PHP queues the DVR sync the worker requests. The suite then
  * compares what the EPG cache rebuild left on the EPGs and the tags the custom playlist rules
- * resolved.
+ * resolved. PHP's side is a golden recorded from 8fddba421, before the listener handed off to
+ * the worker; the `php` mode reproduces it only from there.
  *
  * Usage: DB_DATABASE=<copy> php sync_listener.php setup <playlist_id>
  *        DB_DATABASE=<copy> php sync_listener.php php <playlist_id>

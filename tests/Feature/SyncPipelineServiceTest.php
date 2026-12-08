@@ -3,9 +3,7 @@
 use App\Enums\Status;
 use App\Enums\SyncRunPhase;
 use App\Enums\SyncRunStatus;
-use App\Events\SyncCompleted;
 use App\Jobs\ProcessM3uImport;
-use App\Jobs\RustWorker\SyncRunFinished;
 use App\Models\Channel;
 use App\Models\Episode;
 use App\Models\Playlist;
@@ -279,17 +277,6 @@ it('completePhase hands the completed phase to the Rust worker', function () {
     Bus::assertNothingDispatched();
     // The worker marks the phase (see the sync-pipeline parity suite)
     expect($run->fresh()->isPhaseComplete(SyncRunPhase::Import))->toBeFalse();
-});
-
-it('fires SyncCompleted for the playlist of a run the Rust worker finished', function () {
-    $playlist = Playlist::factory()->for($this->user)->create();
-    $run = $this->service->startImport($playlist);
-
-    (new SyncRunFinished)->handle(Mockery::spy(Job::class), ['sync_run_id' => $run->id, 'playlist_id' => $playlist->id]);
-    (new SyncRunFinished)->handle(Mockery::spy(Job::class), ['sync_run_id' => $run->id, 'playlist_id' => 999999]);
-
-    Event::assertDispatchedTimes(SyncCompleted::class, 1);
-    Event::assertDispatched(SyncCompleted::class, fn ($event) => $event->syncRunId === $run->id);
 });
 
 // ── SyncRun model helpers ────────────────────────────────────────────────────
