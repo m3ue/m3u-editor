@@ -111,7 +111,12 @@ pub(super) async fn mark(call: &Call<'_>) -> laravel::Result<Response> {
             .await?;
     } else {
         selected()
-            .update_values(Values::new().set("completed", false).set("position_seconds", 0).set("updated_at", now))
+            .update_values(
+                Values::new()
+                    .set("completed", false)
+                    .set("position_seconds", 0)
+                    .set("updated_at", now),
+            )
             .await?;
     }
     Ok(php_json(200, &json!({ "marked": ids })))

@@ -164,7 +164,13 @@ const KEYS: [(&str, &str); 3] = [
 pub(super) async fn clean_up(call: &Call<'_>) -> laravel::Result<Response> {
     let Selection { ids } = call.input().await?;
     let bouquets = call
-        .owned_records(Bouquet::query(), Bouquet::id, Bouquet::user_id, &ids, "Bouquet not found.")
+        .owned_records(
+            Bouquet::query(),
+            Bouquet::id,
+            Bouquet::user_id,
+            &ids,
+            "Bouquet not found.",
+        )
         .await?;
     let mut removed: Vec<String> = Vec::new();
     for mut bouquet in bouquets {
@@ -245,10 +251,14 @@ async fn stale_selections(
             if pairs.is_empty() {
                 continue;
             }
-            let table = if kind == "category" { "source_categories" } else { "source_groups" };
-            let matches = names_by_playlist(&pairs).into_iter().map(|(playlist_id, names)| {
-                col("playlist_id").eq(playlist_id) & col("name").is_in(names)
-            });
+            let table = if kind == "category" {
+                "source_categories"
+            } else {
+                "source_groups"
+            };
+            let matches = names_by_playlist(&pairs)
+                .into_iter()
+                .map(|(playlist_id, names)| col("playlist_id").eq(playlist_id) & col("name").is_in(names));
             let mut query = db::table(table).filter(db::any(matches.collect::<Vec<_>>()));
             if kind != "category" {
                 query = query.filter(col("type").eq(kind));
@@ -269,7 +279,10 @@ async fn stale_selections(
     let playlist_id = bouquet.playlist_id.filter(|id| *id != 0);
     let custom_uuid = match bouquet.custom_playlist_id.filter(|id| *id != 0) {
         Some(id) if playlist_id.is_none() => {
-            db::table("custom_playlists").filter(col("id").eq(id)).value::<String>("uuid").await?
+            db::table("custom_playlists")
+                .filter(col("id").eq(id))
+                .value::<String>("uuid")
+                .await?
         }
         _ => None,
     };
@@ -356,14 +369,22 @@ async fn playlist_names(playlist_id: i64, kind: &str, names: &[String]) -> larav
 /// A custom playlist's selectable names among `names` (`filterableGroupsQuery()`,
 /// `filterableCategoriesQuery()`): the playlist's tags on its enabled channels (series), and
 /// the provider group (category) of those carrying none of its tags.
-async fn custom_names(custom_playlist_id: i64, uuid: &str, kind: &str, names: &[String]) -> laravel::Result<Vec<String>> {
+async fn custom_names(
+    custom_playlist_id: i64,
+    uuid: &str,
+    kind: &str,
+    names: &[String],
+) -> laravel::Result<Vec<String>> {
     let (tag_type, morph, members) = if kind == "category" {
         (
             format!("{uuid}-category"),
             SERIES_MORPH,
             db::table("series_custom_playlist")
                 .join("series", col("series.id").eq(col("series_custom_playlist.series_id")))
-                .filter(col("series_custom_playlist.custom_playlist_id").eq(custom_playlist_id) & col("series.enabled").eq(true))
+                .filter(
+                    col("series_custom_playlist.custom_playlist_id").eq(custom_playlist_id)
+                        & col("series.enabled").eq(true),
+                )
                 .select(["series.id"]),
         )
     } else {
@@ -371,7 +392,10 @@ async fn custom_names(custom_playlist_id: i64, uuid: &str, kind: &str, names: &[
             uuid.to_owned(),
             CHANNEL_MORPH,
             db::table("channel_custom_playlist")
-                .join("channels", col("channels.id").eq(col("channel_custom_playlist.channel_id")))
+                .join(
+                    "channels",
+                    col("channels.id").eq(col("channel_custom_playlist.channel_id")),
+                )
                 .filter(
                     col("channel_custom_playlist.custom_playlist_id").eq(custom_playlist_id)
                         & col("channels.enabled").eq(true)
@@ -397,7 +421,11 @@ async fn custom_names(custom_playlist_id: i64, uuid: &str, kind: &str, names: &[
         .filter(|name| names.contains(name))
         .collect();
 
-    let (id_column, table) = if kind == "category" { ("series.id", "series") } else { ("channels.id", "channels") };
+    let (id_column, table) = if kind == "category" {
+        ("series.id", "series")
+    } else {
+        ("channels.id", "channels")
+    };
     let untagged = !db::exists(
         db::table("taggables")
             .join("tags", col("tags.id").eq(col("taggables.tag_id")))

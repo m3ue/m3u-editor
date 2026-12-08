@@ -102,11 +102,16 @@ async fn log_out(device: &TvDevice) -> laravel::Result<()> {
 
 /// The device's `notifiable` playlist: its kind and uuid.
 async fn notifiable(device: &TvDevice) -> laravel::Result<Option<(Kind, String)>> {
-    let (Some(kind), Some(id)) = (device.notifiable_type.as_deref().and_then(Kind::from_morph), device.notifiable_id)
-    else {
+    let (Some(kind), Some(id)) = (
+        device.notifiable_type.as_deref().and_then(Kind::from_morph),
+        device.notifiable_id,
+    ) else {
         return Ok(None);
     };
-    let uuid = db::table(kind.table()).filter(col("id").eq(id)).value::<String>("uuid").await?;
+    let uuid = db::table(kind.table())
+        .filter(col("id").eq(id))
+        .value::<String>("uuid")
+        .await?;
     Ok(uuid.map(|uuid| (kind, uuid)))
 }
 

@@ -53,17 +53,28 @@ fn compare(original1: &[u8], original2: &[u8]) -> i32 {
     if result == 0 {
         if dot1.is_some() {
             let rest = &version1[part1..];
-            result = if byte(rest, 0).is_ascii_digit() { 1 } else { compare(rest, b"#N#") };
+            result = if byte(rest, 0).is_ascii_digit() {
+                1
+            } else {
+                compare(rest, b"#N#")
+            };
         } else if dot2.is_some() {
             let rest = &version2[part2..];
-            result = if byte(rest, 0).is_ascii_digit() { -1 } else { compare(b"#N#", rest) };
+            result = if byte(rest, 0).is_ascii_digit() {
+                -1
+            } else {
+                compare(b"#N#", rest)
+            };
         }
     }
     result
 }
 
 fn next_dot(version: &[u8], from: usize) -> Option<usize> {
-    version[from..].iter().position(|&byte| byte == b'.').map(|at| from + at)
+    version[from..]
+        .iter()
+        .position(|&byte| byte == b'.')
+        .map(|at| from + at)
 }
 
 /// A `#`-led version (the `#N#` stand-in for a number) is taken as it is.
