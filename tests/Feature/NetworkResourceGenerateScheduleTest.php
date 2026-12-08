@@ -7,10 +7,13 @@ use App\Models\Network;
 use App\Models\Playlist;
 use App\Models\User;
 use Filament\Actions\Testing\TestAction;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Queue;
 
 beforeEach(function () {
     Queue::fake();
+    // Runs inline, handing the schedule straight to the Rust worker
+    Bus::fake([RegenerateNetworkSchedule::class]);
 
     $this->user = User::factory()->create([
         'permissions' => ['use_integrations'],
@@ -48,7 +51,7 @@ it('queues a fresh schedule that restarts the broadcast when the network is broa
         ])
         ->assertNotified('Generating Schedule');
 
-    Queue::assertPushed(RegenerateNetworkSchedule::class, fn (RegenerateNetworkSchedule $job): bool => $job->networkId === $network->id
+    Bus::assertDispatched(RegenerateNetworkSchedule::class, fn (RegenerateNetworkSchedule $job): bool => $job->networkId === $network->id
         && $job->forceReset && $job->requested && $job->notify && $job->restartBroadcast);
 });
 
@@ -65,7 +68,7 @@ it('queues a continued schedule without a broadcast restart even if the network 
         ])
         ->assertNotified('Generating Schedule');
 
-    Queue::assertPushed(RegenerateNetworkSchedule::class, fn (RegenerateNetworkSchedule $job): bool => $job->networkId === $network->id
+    Bus::assertDispatched(RegenerateNetworkSchedule::class, fn (RegenerateNetworkSchedule $job): bool => $job->networkId === $network->id
         && ! $job->forceReset && $job->requested && ! $job->restartBroadcast);
 });
 
@@ -82,7 +85,7 @@ it('queues a fresh schedule without a broadcast restart when the network is not 
         ])
         ->assertNotified('Generating Schedule');
 
-    Queue::assertPushed(RegenerateNetworkSchedule::class, fn (RegenerateNetworkSchedule $job): bool => $job->forceReset && ! $job->restartBroadcast);
+    Bus::assertDispatched(RegenerateNetworkSchedule::class, fn (RegenerateNetworkSchedule $job): bool => $job->forceReset && ! $job->restartBroadcast);
 });
 
 it('queues one generation per network from the bulk action', function () {
@@ -92,8 +95,8 @@ it('queues one generation per network from the bulk action', function () {
         ->callTableBulkAction('generateAllSchedules', $networks)
         ->assertNotified('Generating Schedules');
 
-    Queue::assertPushed(RegenerateNetworkSchedule::class, 2);
-    Queue::assertPushed(RegenerateNetworkSchedule::class, fn (RegenerateNetworkSchedule $job): bool => $job->requested && $job->notify && ! $job->forceReset);
+    Bus::assertDispatchedTimes(RegenerateNetworkSchedule::class, 2);
+    Bus::assertDispatched(RegenerateNetworkSchedule::class, fn (RegenerateNetworkSchedule $job): bool => $job->requested && $job->notify && ! $job->forceReset);
 });
 
 it('queues the generation from the edit page', function () {
@@ -103,5 +106,5 @@ it('queues the generation from the edit page', function () {
         ->callAction('generateSchedule')
         ->assertNotified('Generating Schedule');
 
-    Queue::assertPushed(RegenerateNetworkSchedule::class, fn (RegenerateNetworkSchedule $job): bool => $job->networkId === $network->id && $job->requested && $job->notify);
+    Bus::assertDispatched(RegenerateNetworkSchedule::class, fn (RegenerateNetworkSchedule $job): bool => $job->networkId === $network->id && $job->requested && $job->notify);
 });

@@ -45,13 +45,13 @@ class NetworkContent extends Model
     {
         parent::boot();
 
-        // When content is created, queue a debounced schedule regeneration.
-        // ShouldBeUnique on the job ensures bulk imports collapse into a single
-        // regeneration rather than firing one per inserted row.
+        // When content is created, queue a debounced schedule regeneration, so
+        // bulk imports collapse into a single regeneration rather than firing
+        // one per inserted row.
         static::created(function (NetworkContent $networkContent) {
             $network = $networkContent->network;
 
-            if (! $network) {
+            if (! $network instanceof Network) {
                 return;
             }
 
@@ -63,7 +63,7 @@ class NetworkContent extends Model
                 return;
             }
 
-            RegenerateNetworkSchedule::dispatch($network->id)->delay(3);
+            RegenerateNetworkSchedule::queueAfterContentChange($network);
         });
 
         // When pin or chain fields change, queue a schedule regeneration.
@@ -74,7 +74,7 @@ class NetworkContent extends Model
 
             $network = $networkContent->network;
 
-            if (! $network || ! in_array($network->schedule_type, ['sequential', 'shuffle'])) {
+            if (! $network instanceof Network || ! in_array($network->schedule_type, ['sequential', 'shuffle'])) {
                 return;
             }
 
@@ -82,7 +82,7 @@ class NetworkContent extends Model
                 return;
             }
 
-            RegenerateNetworkSchedule::dispatch($network->id)->delay(3);
+            RegenerateNetworkSchedule::queueAfterContentChange($network);
         });
 
         // When content is deleted, check if network has any remaining content

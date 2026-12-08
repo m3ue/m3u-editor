@@ -82,7 +82,7 @@ class ProcessEpgImportComplete implements ShouldQueue
                 'resync_attempt' => $newAttempt,
             ]);
 
-            dispatch(new ProcessEpgImport($epg, force: true))->delay(now()->addSeconds($delaySeconds));
+            ProcessEpgImport::queueResync($epg, $delaySeconds);
 
             return;
         }

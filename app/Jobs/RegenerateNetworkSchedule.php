@@ -6,21 +6,24 @@ use App\Models\Network;
 use App\Services\NetworkBroadcastService;
 use App\Services\RustWorker;
 use Filament\Notifications\Notification;
-use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
- * Generates a network's programme schedule: after a content change, from the Generate
- * Schedule actions, and from the network commands. Every caller queues this job, so the
- * Rust worker (when enabled) generates every schedule.
+ * Generates a network's programme schedule: from the Generate Schedule actions and the
+ * network commands (run inline), and after a content change (queueAfterContentChange()).
+ * The Rust worker generates every schedule.
  */
-class RegenerateNetworkSchedule implements ShouldQueue
+class RegenerateNetworkSchedule
 {
     use Queueable;
 
-    public int $tries = 1;
+    /**
+     * How long after a content change the schedule is generated, so a bulk add is in.
+     */
+    public const CONTENT_CHANGE_DELAY_SECONDS = 3;
 
     /**
      * @param  bool  $forceReset  Start the schedule fresh, instead of continuing after the programme airing now.
@@ -60,19 +63,45 @@ class RegenerateNetworkSchedule implements ShouldQueue
             ]);
         }
 
-        // The Rust worker generates the schedule; App\Jobs\RustWorker\NetworkScheduleGenerated
-        // finishes it (notifications, broadcast restart)
-        $rustWorker = app(RustWorker::class);
-        $rustWorker->push('network.schedule', [
-            'options' => ['network_id' => $network->id, 'force_reset' => $this->forceReset],
+        $this->pushToWorker();
+    }
+
+    /**
+     * Generate the network's schedule a few seconds after its content changed. The model
+     * events check the network's schedule type and auto-regenerate setting first. One
+     * regeneration waits per network, so a bulk add generates the schedule once.
+     */
+    public static function queueAfterContentChange(Network $network): void
+    {
+        if (! Cache::add("network-schedule:regenerate:{$network->id}", true, self::CONTENT_CHANGE_DELAY_SECONDS)) {
+            return;
+        }
+
+        Log::info('Regenerating network schedule after content change', [
+            'network_id' => $network->id,
+            'network_name' => $network->name,
+            'schedule_type' => $network->schedule_type,
+        ]);
+
+        (new self($network->id))->pushToWorker(self::CONTENT_CHANGE_DELAY_SECONDS);
+    }
+
+    /**
+     * Hand the schedule to the Rust worker; App\Jobs\RustWorker\NetworkScheduleGenerated
+     * finishes it (notifications, broadcast restart).
+     */
+    private function pushToWorker(int $delaySeconds = 0): void
+    {
+        app(RustWorker::class)->push('network.schedule', [
+            'options' => ['network_id' => $this->networkId, 'force_reset' => $this->forceReset],
             'timezone' => date_default_timezone_get(),
             'context' => [
-                'network_id' => $network->id,
+                'network_id' => $this->networkId,
                 'force_reset' => $this->forceReset,
                 'notify' => $this->notify,
                 'restart_broadcast' => $this->restartBroadcast,
             ],
-        ]);
+        ], delaySeconds: $delaySeconds);
     }
 
     /**

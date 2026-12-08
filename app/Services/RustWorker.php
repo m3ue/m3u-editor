@@ -621,6 +621,18 @@ class RustWorker
     }
 
     /**
+     * Hand a job back to the editor after `$delaySeconds` (`editor.request-job`): the worker
+     * waits out the delay, then queues App\Jobs\RustWorker\PanelJobRequested with `$job`
+     * and `$data`.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    public function requestEditorJob(string $job, array $data, int $delaySeconds = 0): string
+    {
+        return $this->push('editor.request-job', ['job' => $job, 'data' => $data], delaySeconds: $delaySeconds);
+    }
+
+    /**
      * Refresh a playlist's Dynamic Groups outside a sync run (`playlist.refresh-dynamic-groups`):
      * the worker collects the rules' TMDB ids behind the shared TMDB rate limit and syncs the
      * groups with them, after `$delaySeconds`.

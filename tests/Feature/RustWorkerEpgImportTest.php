@@ -121,6 +121,32 @@ it('completes the import the worker reports and installs the download as the gui
         ->and(Storage::disk('local')->exists("{$epg->file_path}.download"))->toBeFalse();
 });
 
+it('has the worker retry the import a minute later when it reports no channels', function () {
+    $this->epg->updateQuietly(['channel_count' => 0, 'auto_resync_on_failure' => true, 'auto_resync_retries' => 3, 'resync_attempt' => 0]);
+    $job = Mockery::mock(QueueJob::class);
+    $job->shouldReceive('delete')->once();
+
+    (new EpgChannelsImported)->handle($job, [
+        'epg_id' => $this->epg->id,
+        'user_id' => $this->user->id,
+        'batch_no' => 'rust-batch',
+        'channels' => 0,
+        'programmes' => 0,
+        'context' => ($this->context)(),
+    ]);
+
+    $epg = $this->epg->fresh();
+    $pushed = app(RustWorker::class)->pushed;
+    expect($epg->status)->toBe(Status::Pending)
+        ->and($epg->resync_attempt)->toBe(1)
+        ->and($pushed)->toHaveCount(1)
+        ->and($pushed[0]['job'])->toBe('editor.request-job')
+        ->and($pushed[0]['data']['job'])->toBe('process_epg_import')
+        ->and($pushed[0]['data']['data']['epg_id'])->toBe($epg->id)
+        ->and($pushed[0]['delay_seconds'])->toBe(60);
+    Bus::assertNotDispatched(ProcessEpgImport::class);
+});
+
 it('skips the completion when the sync was reset while the worker ran', function () {
     EpgChannel::factory()->for($this->user)->for($this->epg)->create(['import_batch_no' => 'old-batch']);
     Storage::disk('local')->put("{$this->epg->file_path}.download", 'new guide');

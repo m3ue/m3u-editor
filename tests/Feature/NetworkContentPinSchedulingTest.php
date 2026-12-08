@@ -4,6 +4,7 @@ use App\Jobs\RegenerateNetworkSchedule;
 use App\Models\Channel;
 use App\Models\Network;
 use App\Models\NetworkContent;
+use App\Services\RustWorker;
 use Illuminate\Support\Facades\Queue;
 
 beforeEach(function () {
@@ -57,16 +58,18 @@ it('regenerates schedule when pin fields are updated', function () {
         'weight' => 1,
     ]);
 
-    Queue::assertPushed(RegenerateNetworkSchedule::class);
-    Queue::fake(); // Reset
+    $schedulePushes = fn (): int => collect(app(RustWorker::class)->pushed)->where('job', 'network.schedule')->count();
+    expect($schedulePushes())->toBe(1);
+    // Let the content change's regeneration lock lapse
+    $this->travel(RegenerateNetworkSchedule::CONTENT_CHANGE_DELAY_SECONDS + 1)->seconds();
 
     // Updating sort_order should NOT trigger regen (pin fields not changed)
     $nc->update(['sort_order' => 2]);
-    Queue::assertNotPushed(RegenerateNetworkSchedule::class);
+    expect($schedulePushes())->toBe(1);
 
     // Updating a pin field SHOULD trigger regen
     $nc->update(['pin_day_of_week' => 'friday', 'pin_time_of_day' => '20:00']);
-    Queue::assertPushed(RegenerateNetworkSchedule::class);
+    expect($schedulePushes())->toBe(2);
 });
 
 it('isPinned returns true only when both fields are set', function () {

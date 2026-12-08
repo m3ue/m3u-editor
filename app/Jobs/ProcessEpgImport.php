@@ -383,9 +383,22 @@ class ProcessEpgImport implements ShouldQueue
             ->body("Retry {$newAttempt} of {$epg->auto_resync_retries} scheduled for \"{$epg->name}\" (delay: {$delaySeconds}s).")
             ->sendToDatabase($epg->user);
 
-        dispatch(new self($epg, force: true))->delay(now()->addSeconds($delaySeconds));
+        self::queueResync($epg, $delaySeconds);
 
         return true;
+    }
+
+    /**
+     * Queue a forced re-import of the EPG after `$delaySeconds`. The Rust worker waits out
+     * the delay, then hands it back (PanelJobRequested's `process_epg_import`) with the time
+     * it was queued, so a reset in the meantime still drops it.
+     */
+    public static function queueResync(Epg $epg, int $delaySeconds): void
+    {
+        app(RustWorker::class)->requestEditorJob('process_epg_import', [
+            'epg_id' => $epg->id,
+            'queued_at' => microtime(true),
+        ], $delaySeconds);
     }
 
     private function resolveEpgSourceFilePath(Epg $epg): ?string

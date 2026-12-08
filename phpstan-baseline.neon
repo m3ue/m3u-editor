@@ -7873,12 +7873,6 @@ parameters:
 			path: app/Models/Network.php
 
 		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$auto_regenerate_schedule\.$#'
-			identifier: property.notFound
-			count: 2
-			path: app/Models/NetworkContent.php
-
-		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$broadcast_enabled\.$#'
 			identifier: property.notFound
 			count: 1
@@ -7893,17 +7887,11 @@ parameters:
 		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$id\.$#'
 			identifier: property.notFound
-			count: 7
+			count: 5
 			path: app/Models/NetworkContent.php
 
 		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$name\.$#'
-			identifier: property.notFound
-			count: 2
-			path: app/Models/NetworkContent.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$schedule_type\.$#'
 			identifier: property.notFound
 			count: 2
 			path: app/Models/NetworkContent.php

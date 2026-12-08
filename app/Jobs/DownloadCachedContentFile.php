@@ -40,6 +40,9 @@ use Throwable;
  *   Byte progress is written every 1 MiB; cancelling (which deletes the row)
  *   stops it. App\Jobs\RustWorker\CachedContentDownloaded releases the lock
  *   and queues another attempt after a failure that warrants one.
+ * - Waiting and backoff run on the Rust worker: it holds the next attempt for
+ *   the delay, then hands it back (PanelJobRequested's
+ *   `download_cached_content_file`). Attempts stop a day after the first.
  * - `failed()` marks the row Failed when the job runs out of attempts, so rows
  *   are never left stuck in Downloading.
  */
@@ -48,8 +51,8 @@ class DownloadCachedContentFile implements ShouldQueue
     use Dispatchable, InteractsWithQueue, Queueable;
 
     /**
-     * Real failures (exceptions) allowed before giving up. Releases while
-     * waiting for a free playlist slot don't count toward this.
+     * Real failures (exceptions) allowed before giving up. Waits for a free
+     * playlist slot don't count toward this.
      */
     public int $maxExceptions = 3;
 
@@ -94,7 +97,7 @@ class DownloadCachedContentFile implements ShouldQueue
     }
 
     /**
-     * Keep attempting (through busy-playlist releases) for a day.
+     * Keep attempting (through waits for a busy playlist) for a day.
      */
     public function retryUntil(): Carbon
     {
@@ -128,6 +131,13 @@ class DownloadCachedContentFile implements ShouldQueue
             return;
         }
 
+        // retryUntil() for an attempt the Rust worker held back
+        if (now()->getTimestamp() >= $this->giveUpAt) {
+            $this->failed(new RuntimeException('Gave up after a day of attempts.'));
+
+            return;
+        }
+
         if (! app(CachedContentDispatchService::class)->isEnabled()) {
             $this->markFailed($file, 'Caching is disabled.');
 
@@ -150,7 +160,7 @@ class DownloadCachedContentFile implements ShouldQueue
 
         $lock = Cache::lock(self::lockKey($file->playlist_id), $this->timeout + 300);
         if (! $lock->get()) {
-            $this->release(self::BUSY_RELEASE_SECONDS);
+            $this->waitForFreeSlot();
 
             return;
         }
@@ -172,7 +182,7 @@ class DownloadCachedContentFile implements ShouldQueue
     private function handOff(CachedContentFile $file, Channel|Episode $item, Playlist $playlist, string $lockOwner): bool
     {
         if ($this->playlistAtCapacity($playlist)) {
-            $this->release(self::BUSY_RELEASE_SECONDS);
+            $this->waitForFreeSlot();
 
             return false;
         }
@@ -236,7 +246,28 @@ class DownloadCachedContentFile implements ShouldQueue
             return;
         }
 
-        dispatch($job)->delay(now()->addSeconds(self::BACKOFF_SECONDS[$job->exceptions - 1]));
+        self::queueAttempt($job, self::BACKOFF_SECONDS[$job->exceptions - 1]);
+    }
+
+    /**
+     * Try again once the playlist's other download or live viewers leave a slot free.
+     */
+    private function waitForFreeSlot(): void
+    {
+        self::queueAttempt($this, self::BUSY_RELEASE_SECONDS);
+    }
+
+    /**
+     * Queue $job's attempt after $delaySeconds. The Rust worker holds it for the delay, then
+     * hands it back (PanelJobRequested's `download_cached_content_file`).
+     */
+    private static function queueAttempt(self $job, int $delaySeconds): void
+    {
+        app(RustWorker::class)->requestEditorJob('download_cached_content_file', [
+            'cached_content_file_id' => $job->cachedContentFileId,
+            'exceptions' => $job->exceptions,
+            'give_up_at' => $job->giveUpAt,
+        ], $delaySeconds);
     }
 
     /**

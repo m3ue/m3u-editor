@@ -7,6 +7,7 @@ use App\Exceptions\SchedulesDirectTokenExpiredException;
 use App\Jobs\ProcessEpgImport;
 use App\Models\Epg;
 use App\Models\User;
+use App\Services\RustWorker;
 use App\Services\SchedulesDirectService;
 use Filament\Notifications\DatabaseNotification;
 use GuzzleHttp\Promise\PromiseInterface;
@@ -25,6 +26,19 @@ use Illuminate\Support\Facades\Storage;
 uses(RefreshDatabase::class);
 
 beforeEach(fn () => fakeSchedulesDirectChangeDetection());
+
+/**
+ * The delayed EPG resyncs handed to the Rust worker (ProcessEpgImport::queueResync()).
+ *
+ * @return array<int, array<string, mixed>>
+ */
+function sdEpgResyncRequests(): array
+{
+    return array_values(array_filter(
+        app(RustWorker::class)->pushed,
+        fn (array $pushed): bool => $pushed['job'] === 'editor.request-job' && $pushed['data']['job'] === 'process_epg_import',
+    ));
+}
 
 function sdEpg(array $overrides = []): Epg
 {
@@ -326,6 +340,7 @@ it('does not schedule the 60/120/180s resync when the sync hits the SD login lim
     expect($fresh->status->value)->toBe('failed');
     expect($fresh->resync_attempt)->toBe(0);            // no linear-backoff retry chain
     Queue::assertNotPushed(ProcessEpgImport::class);    // no self-redispatch
+    expect(sdEpgResyncRequests())->toBeEmpty();
 
     // The user-facing error carries a retry time but no credentials or token.
     expect($fresh->errors)->not->toContain('super-secret-password');
@@ -583,6 +598,7 @@ it('does not schedule any resync when the login is permanently rejected', functi
     expect($fresh->errors)->toContain('expired on May 4, 2026');
     expect($fresh->errors)->not->toContain('super-secret-password');
     Queue::assertNotPushed(ProcessEpgImport::class);
+    expect(sdEpgResyncRequests())->toBeEmpty();
 });
 
 it('skips blocked EPGs in the scheduled refresh', function () {
@@ -781,7 +797,8 @@ it('backs off on a data endpoint server error and retries the sync when the back
     expect($fresh->sd_backoff_attempts)->toBe(1);
     expect($fresh->resync_attempt)->toBe(1);
     Http::assertNotSent(fn ($request) => str_contains($request->url(), '/20141201/token'));
-    Queue::assertPushed(ProcessEpgImport::class, 1);
+    expect(sdEpgResyncRequests())->toHaveCount(1)
+        ->and(sdEpgResyncRequests()[0]['data']['data']['epg_id'])->toBe($epg->id);
 
     // A server error is a real failure, so it keeps the danger notification.
     NotificationFacade::assertSentTo($fresh->user, DatabaseNotification::class, fn (DatabaseNotification $notification) => ($notification->data['status'] ?? null) === 'danger');

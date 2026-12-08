@@ -3,6 +3,7 @@
 namespace App\Jobs\RustWorker;
 
 use App\Jobs\BuildEpgMapCandidatesJob;
+use App\Jobs\DownloadCachedContentFile;
 use App\Jobs\FetchTmdbIds;
 use App\Jobs\GenerateEpgCache;
 use App\Jobs\MapPlaylistChannelsToEpg;
@@ -31,7 +32,8 @@ use Illuminate\Support\Facades\Bus;
  * Pushed onto the `default` queue by the Rust app's panel API when an action it served
  * hands work to the editor's jobs: a playlist import in the sync run the action started,
  * a media server library sync, a playlist's series or VOD metadata fetch, a TMDB fetch, an
- * EPG import, cache build, mapping or candidate build, or a Plex DVR sync. The worker's jobs
+ * EPG import, cache build, mapping or candidate build, or a Plex DVR sync. Delayed work
+ * comes back here too, once the worker has held it for the delay (`editor.request-job`). The worker's jobs
  * use it too: a media server library refresh after a STRM sync, or the rest of the PHP job
  * chain a run took over (`resume_chain`), or the jobs a TMDB lookup runs once it finished
  * (`dispatch_chain`).
@@ -39,7 +41,7 @@ use Illuminate\Support\Facades\Bus;
 class PanelJobRequested
 {
     /**
-     * @param  array{job: string, data: array<string, mixed>}  $data  `job` is process_m3u_import, sync_media_server (`unique` for SyncMediaServer::dispatch()), process_series, process_vod, fetch_tmdb_ids, process_epg_import, generate_epg_cache, map_epg, build_epg_map_candidates, regenerate_network_schedule, process_channel_scrubber, queue_dynamic_group_cache_downloads, dvr_recording (`action` is retry, cancel, comskip or nfo), plex_dvr_sync, refresh_media_server_library, resume_chain or panel_action
+     * @param  array{job: string, data: array<string, mixed>}  $data  `job` is process_m3u_import, sync_media_server (`unique` for SyncMediaServer::dispatch()), process_series, process_vod, fetch_tmdb_ids, process_epg_import (`queued_at` for a delayed resync), generate_epg_cache, map_epg, build_epg_map_candidates, regenerate_network_schedule, process_channel_scrubber, queue_dynamic_group_cache_downloads, download_cached_content_file (a held-back download attempt), dvr_recording (`action` is retry, cancel, comskip or nfo), plex_dvr_sync, refresh_media_server_library, resume_chain or panel_action
      */
     public function handle(Job $job, array $data): void
     {
@@ -72,7 +74,7 @@ class PanelJobRequested
                 seriesCategoryIds: $input['series_category_ids'] ?? null,
             )),
             'process_epg_import' => ($epg = Epg::find($input['epg_id'] ?? null))
-                ? Bus::dispatch(new ProcessEpgImport($epg, force: true))
+                ? Bus::dispatch($this->epgImport($epg, $input['queued_at'] ?? null))
                 : null,
             'generate_epg_cache' => Bus::dispatch(new GenerateEpgCache((string) $input['uuid'], notify: true)),
             'map_epg' => Bus::dispatch(new MapPlaylistChannelsToEpg(
@@ -85,6 +87,11 @@ class PanelJobRequested
             'process_channel_scrubber' => Bus::dispatch(new ProcessChannelScrubber((int) $input['channel_scrubber_id'])),
             // dispatch(), not Bus::dispatch(): the job is unique until it runs
             'queue_dynamic_group_cache_downloads' => dispatch(new QueueDynamicGroupCacheDownloads((int) $input['dynamic_group_id'])),
+            'download_cached_content_file' => Bus::dispatch(new DownloadCachedContentFile(
+                (int) $input['cached_content_file_id'],
+                (int) $input['exceptions'],
+                $input['give_up_at'] ?? null,
+            )),
             'dvr_recording' => RetryDvrRecordings::queueDvrJob((string) $input['action'], (int) $input['recording_id']),
             'plex_dvr_sync' => SyncPlexDvrJob::dispatchIfConfigured(trigger: $input['trigger']),
             // Unique per server for five minutes, as SyncVodStrmFiles queued it
@@ -101,6 +108,20 @@ class PanelJobRequested
         };
 
         $job->delete();
+    }
+
+    /**
+     * A forced EPG import. A delayed resync (ProcessEpgImport::queueResync()) keeps the time
+     * it was queued, so a reset while it waited drops it.
+     */
+    private function epgImport(Epg $epg, float|int|null $queuedAt): ProcessEpgImport
+    {
+        $import = new ProcessEpgImport($epg, force: true);
+        if ($queuedAt !== null) {
+            $import->queuedAt = (float) $queuedAt;
+        }
+
+        return $import;
     }
 
     /**

@@ -4,6 +4,7 @@ use App\Enums\CachedContentFileStatus;
 use App\Enums\CacheDispatchResult;
 use App\Jobs\DownloadCachedContentFile;
 use App\Jobs\RustWorker\CachedContentDownloaded;
+use App\Jobs\RustWorker\PanelJobRequested;
 use App\Models\CachedContentFile;
 use App\Models\Channel;
 use App\Models\Playlist;
@@ -481,6 +482,20 @@ function handedDownloads(): array
     return array_values(array_filter(app(RustWorker::class)->pushed, fn (array $pushed): bool => $pushed['job'] === 'cache.download'));
 }
 
+/**
+ * The download attempts the Rust worker holds back for a delay, as `{data, delay_seconds}`.
+ *
+ * @return array<int, array{data: array<string, mixed>, delay_seconds: int}>
+ */
+function heldDownloadAttempts(): array
+{
+    return array_values(array_map(
+        fn (array $pushed): array => ['data' => $pushed['data']['data'], 'delay_seconds' => $pushed['delay_seconds']],
+        array_filter(app(RustWorker::class)->pushed, fn (array $pushed): bool => $pushed['job'] === 'editor.request-job'
+            && $pushed['data']['job'] === 'download_cached_content_file'),
+    ));
+}
+
 function pendingDownloadRow(array $channelAttributes = [], array $playlistAttributes = []): CachedContentFile
 {
     $playlist = Playlist::factory()->create($playlistAttributes);
@@ -527,18 +542,50 @@ it('hands the worker url_custom instead of url, the playlist User-Agent and the 
     expect(Cache::lock(DownloadCachedContentFile::lockKey($row->playlist_id), 10)->get())->toBeFalse();
 });
 
-it('waits (releases the job) while another download of the playlist holds its lock', function () {
+it('waits for a free slot while another download of the playlist holds its lock', function () {
     $row = pendingDownloadRow();
     $held = Cache::lock(DownloadCachedContentFile::lockKey($row->playlist_id), 60);
     $held->get();
-    $job = (new DownloadCachedContentFile($row->id))->withFakeQueueInteractions();
+    $job = new DownloadCachedContentFile($row->id, exceptions: 1);
 
     $job->handle();
 
-    $job->assertReleased();
-    expect($row->fresh()->status)->toBe(CachedContentFileStatus::Pending)
+    expect(heldDownloadAttempts())->toBe([[
+        'data' => ['cached_content_file_id' => $row->id, 'exceptions' => 1, 'give_up_at' => $job->giveUpAt],
+        'delay_seconds' => 120,
+    ]])
+        ->and($row->fresh()->status)->toBe(CachedContentFileStatus::Pending)
         ->and(handedDownloads())->toBe([]);
     $held->release();
+});
+
+it('gives up on an attempt the worker held back past the day', function () {
+    $row = pendingDownloadRow();
+
+    (new DownloadCachedContentFile($row->id, giveUpAt: now()->subSecond()->getTimestamp()))->handle();
+
+    $fresh = $row->fresh();
+    expect($fresh->status)->toBe(CachedContentFileStatus::Failed)
+        ->and($fresh->last_error_message)->toBe('Gave up after a day of attempts.')
+        ->and(handedDownloads())->toBe([])
+        ->and(heldDownloadAttempts())->toBe([]);
+});
+
+it('queues a held-back attempt when the worker hands it back', function () {
+    $row = pendingDownloadRow();
+    $queueJob = Mockery::mock(QueueJob::class);
+    $queueJob->shouldReceive('delete')->once();
+    $giveUpAt = now()->addHours(5)->getTimestamp();
+
+    (new PanelJobRequested)->handle($queueJob, ['job' => 'download_cached_content_file', 'data' => [
+        'cached_content_file_id' => $row->id,
+        'exceptions' => 2,
+        'give_up_at' => $giveUpAt,
+    ]]);
+
+    Bus::assertDispatched(DownloadCachedContentFile::class, fn (DownloadCachedContentFile $job): bool => $job->cachedContentFileId === $row->id
+        && $job->exceptions === 2
+        && $job->giveUpAt === $giveUpAt);
 });
 
 it('fails the row when its source channel no longer exists', function () {
@@ -553,7 +600,7 @@ it('fails the row when its source channel no longer exists', function () {
     expect($row->fresh()->status)->toBe(CachedContentFileStatus::Failed);
 });
 
-it('waits (releases the job) while the playlist is at its connection limit', function () {
+it('waits for a free slot while the playlist is at its connection limit', function () {
     Storage::fake('cache');
     config(['proxy.m3u_proxy_host' => 'http://proxy.test', 'proxy.m3u_proxy_port' => null]);
     Http::fake([
@@ -562,12 +609,13 @@ it('waits (releases the job) while the playlist is at its connection limit', fun
     ]);
 
     $row = pendingDownloadRow(playlistAttributes: ['available_streams' => 1]);
-    $job = (new DownloadCachedContentFile($row->id))->withFakeQueueInteractions();
 
-    $job->handle();
+    (new DownloadCachedContentFile($row->id))->handle();
 
-    $job->assertReleased();
-    expect($row->fresh()->status)->toBe(CachedContentFileStatus::Pending);
+    expect(heldDownloadAttempts())->toHaveCount(1)
+        ->and(heldDownloadAttempts()[0]['delay_seconds'])->toBe(120)
+        ->and($row->fresh()->status)->toBe(CachedContentFileStatus::Pending)
+        ->and(Cache::lock(DownloadCachedContentFile::lockKey($row->playlist_id), 10)->get())->toBeTrue();
     Http::assertNotSent(fn ($request) => str_starts_with($request->url(), 'https://example.com/'));
 });
 
@@ -650,9 +698,9 @@ it('queues the next attempt after the backoff when the worker hit a retryable fa
 
     reportDownload($row, ['status' => 'failed', 'message' => 'HTTP error: HTTP request returned status code 503', 'retry' => true], exceptions: 1);
 
-    Bus::assertDispatched(DownloadCachedContentFile::class, fn (DownloadCachedContentFile $job): bool => $job->cachedContentFileId === $row->id
-        && $job->exceptions === 2
-        && $job->delay->getTimestamp() === now()->addSeconds(60)->getTimestamp());
+    expect(heldDownloadAttempts())->toHaveCount(1)
+        ->and(heldDownloadAttempts()[0]['data'])->toMatchArray(['cached_content_file_id' => $row->id, 'exceptions' => 2])
+        ->and(heldDownloadAttempts()[0]['delay_seconds'])->toBe(60);
 });
 
 it('does not retry a final failure, and gives up after the third retryable one', function () {
@@ -662,7 +710,7 @@ it('does not retry a final failure, and gives up after the third retryable one',
     reportDownload($row, ['status' => 'failed', 'message' => 'The provider returned an empty file.', 'retry' => false]);
     reportDownload($row, ['status' => 'failed', 'message' => 'HTTP error: boom', 'retry' => true], exceptions: 2);
 
-    Bus::assertNotDispatched(DownloadCachedContentFile::class);
+    expect(heldDownloadAttempts())->toBe([]);
     expect($row->fresh()->status)->toBe(CachedContentFileStatus::Failed);
 });
 
@@ -676,5 +724,7 @@ it('fails the row and retries it when the worker\'s run itself failed', function
     expect($fresh->status)->toBe(CachedContentFileStatus::Failed)
         ->and($fresh->failure_count)->toBe(1)
         ->and($fresh->last_error_message)->toBe('Unexpected error: connection reset');
-    Bus::assertDispatched(DownloadCachedContentFile::class, fn (DownloadCachedContentFile $job): bool => $job->exceptions === 1);
+    expect(heldDownloadAttempts())->toHaveCount(1)
+        ->and(heldDownloadAttempts()[0]['data']['exceptions'])->toBe(1)
+        ->and(heldDownloadAttempts()[0]['delay_seconds'])->toBe(10);
 });

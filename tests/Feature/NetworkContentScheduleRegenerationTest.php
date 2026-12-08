@@ -6,6 +6,7 @@ use App\Models\Episode;
 use App\Models\Network;
 use App\Models\NetworkContent;
 use App\Models\NetworkProgramme;
+use App\Services\RustWorker;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
@@ -15,6 +16,21 @@ uses(RefreshDatabase::class);
 beforeEach(function () {
     Bus::fake();
 });
+
+/**
+ * The Rust worker schedule generations queued for $network, each after the content-change delay.
+ *
+ * @return array<int, array<string, mixed>>
+ */
+function networkContentSchedulePushes(Network $network): array
+{
+    return array_values(array_filter(
+        app(RustWorker::class)->pushed,
+        fn (array $pushed): bool => $pushed['job'] === 'network.schedule'
+            && $pushed['data']['options']['network_id'] === $network->id
+            && $pushed['delay_seconds'] === RegenerateNetworkSchedule::CONTENT_CHANGE_DELAY_SECONDS,
+    ));
+}
 
 it('dispatches schedule regeneration job when content is added to sequential network', function () {
     $network = Network::factory()->create([
@@ -33,9 +49,7 @@ it('dispatches schedule regeneration job when content is added to sequential net
         'weight' => 1,
     ]);
 
-    Bus::assertDispatched(RegenerateNetworkSchedule::class, function ($job) use ($network) {
-        return $job->networkId === $network->id;
-    });
+    expect(networkContentSchedulePushes($network))->toHaveCount(1);
 });
 
 it('dispatches schedule regeneration job when content is added to shuffle network', function () {
@@ -55,9 +69,7 @@ it('dispatches schedule regeneration job when content is added to shuffle networ
         'weight' => 1,
     ]);
 
-    Bus::assertDispatched(RegenerateNetworkSchedule::class, function ($job) use ($network) {
-        return $job->networkId === $network->id;
-    });
+    expect(networkContentSchedulePushes($network))->toHaveCount(1);
 });
 
 it('does not dispatch regeneration job for manual schedule networks', function () {
@@ -89,7 +101,7 @@ it('does not dispatch regeneration job for manual schedule networks', function (
         'weight' => 1,
     ]);
 
-    Bus::assertNotDispatched(RegenerateNetworkSchedule::class);
+    expect(networkContentSchedulePushes($network))->toBeEmpty();
     expect($network->fresh()->programmes()->count())->toBe(1);
 });
 
@@ -110,10 +122,10 @@ it('does not dispatch regeneration job when auto_regenerate_schedule is disabled
         'weight' => 1,
     ]);
 
-    Bus::assertNotDispatched(RegenerateNetworkSchedule::class);
+    expect(networkContentSchedulePushes($network))->toBeEmpty();
 });
 
-it('dispatches one job per network when multiple items are added in bulk', function () {
+it('queues one regeneration per network when multiple items are added in bulk', function () {
     $network = Network::factory()->create([
         'schedule_type' => 'sequential',
         'loop_content' => true,
@@ -132,12 +144,8 @@ it('dispatches one job per network when multiple items are added in bulk', funct
         ]);
     }
 
-    // Five inserts should produce five dispatches here (ShouldBeUnique collapses
-    // them on the real queue; Queue::fake() captures all dispatches, so we assert
-    // at least one was dispatched for this network).
-    Bus::assertDispatched(RegenerateNetworkSchedule::class, function ($job) use ($network) {
-        return $job->networkId === $network->id;
-    });
+    // Five inserts collapse into one delayed regeneration.
+    expect(networkContentSchedulePushes($network))->toHaveCount(1);
 });
 
 it('dispatches regeneration job when episodes are added', function () {
@@ -157,9 +165,7 @@ it('dispatches regeneration job when episodes are added', function () {
         'weight' => 1,
     ]);
 
-    Bus::assertDispatched(RegenerateNetworkSchedule::class, function ($job) use ($network) {
-        return $job->networkId === $network->id;
-    });
+    expect(networkContentSchedulePushes($network))->toHaveCount(1);
 });
 
 it('dispatches regeneration job when chain_id is updated', function () {
@@ -192,9 +198,7 @@ it('dispatches regeneration job when chain_id is updated', function () {
 
     $ncB->update(['chain_id' => $ncA->id]);
 
-    Bus::assertDispatched(RegenerateNetworkSchedule::class, function ($job) use ($network) {
-        return $job->networkId === $network->id;
-    });
+    expect(networkContentSchedulePushes($network))->toHaveCount(1);
 });
 
 it('does not dispatch regeneration job when sort_order alone is updated', function () {
@@ -218,7 +222,7 @@ it('does not dispatch regeneration job when sort_order alone is updated', functi
 
     $nc->update(['sort_order' => 5]);
 
-    Bus::assertNotDispatched(RegenerateNetworkSchedule::class);
+    expect(networkContentSchedulePushes($network))->toBeEmpty();
 });
 
 it('dispatches regeneration job for mixed content types', function () {
@@ -247,7 +251,5 @@ it('dispatches regeneration job for mixed content types', function () {
         'weight' => 1,
     ]);
 
-    Bus::assertDispatched(RegenerateNetworkSchedule::class, function ($job) use ($network) {
-        return $job->networkId === $network->id;
-    });
+    expect(networkContentSchedulePushes($network))->toHaveCount(1);
 });
