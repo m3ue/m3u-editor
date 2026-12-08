@@ -669,7 +669,7 @@ suite_rules() {
 
 # Stream probes, case after case on one database, against the parity ffprobe (bin/ffprobe)
 suite_probes() {
-    echo "### probes: ProbeChannelStreams and ProbeStreams (VOD channels, series episodes)"
+    echo "### probes: ProbeChannelStreams and the VOD channel and series episode probes"
     imported_db
     copy_db "${PREFIX}_imported" "${PREFIX}_php"
     php_setup probes probes.php setup "$XTREAM" | grep -v "\] local\."

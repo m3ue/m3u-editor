@@ -4,13 +4,11 @@ use App\Enums\SeriesProbeScope;
 use App\Events\PlaylistCreated;
 use App\Events\PlaylistUpdated;
 use App\Filament\Resources\Playlists\Pages\EditPlaylist;
-use App\Jobs\ProbeStreams;
 use App\Models\Episode;
 use App\Models\Playlist;
 use App\Models\Season;
 use App\Models\Series;
 use App\Models\User;
-use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Notification;
@@ -48,64 +46,6 @@ SH);
 afterEach(function () {
     putenv('PATH='.$this->originalPath);
     File::deleteDirectory($this->fakeBinDir);
-});
-
-function probeEpisode(Playlist $playlist, Series $series, Season $season, int $episodeNum, array $attributes = []): Episode
-{
-    return Episode::factory()->create([
-        'user_id' => $playlist->user_id,
-        'playlist_id' => $playlist->id,
-        'series_id' => $series->id,
-        'season_id' => $season->id,
-        'season' => $season->season_number,
-        'episode_num' => $episodeNum,
-        'enabled' => true,
-        'probe_enabled' => true,
-        'stream_stats' => null,
-        'stream_stats_probed_at' => null,
-        ...$attributes,
-    ]);
-}
-
-function probeSeason(Playlist $playlist, Series $series, int $number): Season
-{
-    return Season::factory()->create([
-        'user_id' => $playlist->user_id,
-        'playlist_id' => $playlist->id,
-        'series_id' => $series->id,
-        'season_number' => $number,
-    ]);
-}
-
-function sampleStats(): array
-{
-    return [['stream' => ['codec_type' => 'video', 'codec_name' => 'hevc', 'width' => 3840, 'height' => 2160]]];
-}
-
-// ── ProbeStreams: selection ────────────────────────────────────────────────
-
-it('leaves up to date inferred copies alone', function () {
-    Bus::fake();
-    $this->playlist->update(['auto_probe_series_scope' => SeriesProbeScope::Series]);
-
-    $series = Series::factory()->create(['user_id' => $this->user->id, 'playlist_id' => $this->playlist->id]);
-    $seasonOne = probeSeason($this->playlist, $series, 1);
-    $seasonTwo = probeSeason($this->playlist, $series, 2);
-    $source = probeEpisode($this->playlist, $series, $seasonOne, 1, ['stream_stats' => sampleStats(), 'stream_stats_probed_at' => now()->subDays(10)]);
-    $copy = probeEpisode($this->playlist, $series, $seasonTwo, 1, ['stream_stats' => sampleStats(), 'stream_stats_probed_at' => now()->subDays(5), 'stream_stats_inferred_from_id' => $source->id]);
-
-    // A specials-only series is sampled from a special, which never counts as a series-wide
-    // source, so its copies must not send it back for probing every run.
-    $specialsOnly = Series::factory()->create(['user_id' => $this->user->id, 'playlist_id' => $this->playlist->id]);
-    $specials = probeSeason($this->playlist, $specialsOnly, 0);
-    $special = probeEpisode($this->playlist, $specialsOnly, $specials, 1, ['stream_stats' => sampleStats(), 'stream_stats_probed_at' => now()->subDays(10)]);
-    $specialCopy = probeEpisode($this->playlist, $specialsOnly, $specials, 2, ['stream_stats' => sampleStats(), 'stream_stats_probed_at' => now()->subDays(5), 'stream_stats_inferred_from_id' => $special->id]);
-
-    (new ProbeStreams(playlistId: $this->playlist->id, isSeriesProbe: true))->handle();
-
-    Bus::assertNothingDispatched();
-    expect($copy->fresh()->stream_stats_probed_at->lt(now()->subDays(4)))->toBeTrue()
-        ->and($specialCopy->fresh()->stream_stats_probed_at->lt(now()->subDays(4)))->toBeTrue();
 });
 
 // ── Playlist form ──────────────────────────────────────────────────────────

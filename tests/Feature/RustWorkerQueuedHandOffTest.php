@@ -8,7 +8,6 @@
 
 use App\Jobs\MatchMediaServerSources;
 use App\Jobs\ProbeChannelStreams;
-use App\Jobs\ProbeStreams;
 use App\Jobs\ProcessM3uImportSeriesEpisodes;
 use App\Jobs\RustWorker\MediaSourcesMatched;
 use App\Jobs\SyncSeriesStrmFiles;
@@ -54,15 +53,6 @@ it('hands a probe of named channels to the Rust worker without a playlist', func
         && $probe->rustOptions(null)['channel_ids'] === [7, 9]);
 
     ($this->queued)(new ProbeChannelStreams(channelIds: [7, 9]))->handle();
-
-    Bus::assertNothingDispatched();
-});
-
-it('hands a playlist\'s VOD probe to the Rust worker', function () {
-    ($this->worker)()->shouldReceive('probeVodStreams')->once()->withArgs(fn (Playlist $playlist, ProbeStreams $probe, array $context): bool => $playlist->is($this->playlist)
-        && $context === ['sync_run_id' => null]);
-
-    ($this->queued)(new ProbeStreams(playlistId: $this->playlist->id))->handle();
 
     Bus::assertNothingDispatched();
 });

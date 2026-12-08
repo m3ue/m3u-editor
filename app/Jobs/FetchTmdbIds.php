@@ -1459,7 +1459,7 @@ class FetchTmdbIds implements ShouldQueue
      * constraint) is logged and skipped rather than thrown: this runs *before*
      * completePhase() / Bus::chain($postCompletionJobs) on both the inline and the
      * Bus::batch()->finally() paths, so an uncaught exception here would strand the
-     * whole sync pipeline (VodStrm, ProbeStreams, EPG, ChannelMerge, FindReplace).
+     * whole sync pipeline (VodStrm, the probes, EPG, ChannelMerge, FindReplace).
      *
      * @param  array<int>  $vodPlaylistIds
      * @param  array<int>  $seriesPlaylistIds

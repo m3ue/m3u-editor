@@ -3,13 +3,12 @@
 /**
  * The probes suite: stream probes, case after case on the same database (each case sees what the
  * cases before it measured), with the parity ffprobe (rust-worker/parity/bin/ffprobe) answering
- * from each URL's id: ProbeChannelStreams for live channels and ProbeStreams for VOD channels and
- * series episodes, in PHP (the queued chunks run in order) or as the options the editor hands
- * the Rust worker.
+ * from each URL's id: ProbeChannelStreams for live channels and the VOD channel and series
+ * episode probes, as the options the editor hands the Rust worker. PHP's side is the recorded
+ * golden since the probes moved to the worker (`PARITY_MODE=check` only).
  *
  * Usage: DB_DATABASE=<copy> php probes.php setup <playlist_id>
  *        DB_DATABASE=<copy> php probes.php cases
- *        DB_DATABASE=<copy> php probes.php php <playlist_id> <case>
  *        DB_DATABASE=<copy> php probes.php options <playlist_id> <case> <options.json>   (prints the worker command)
  *
  * Dates a case depends on (failures to retry or not) are set when the case runs, relative to
@@ -18,13 +17,9 @@
 
 use App\Enums\SeriesProbeScope;
 use App\Jobs\ProbeChannelStreams;
-use App\Jobs\ProbeChannelStreamsChunk;
-use App\Jobs\ProbeStreams;
-use App\Jobs\ProbeStreamsChunk;
 use App\Models\MediaServerIntegration;
 use App\Models\Playlist;
 use App\Services\RustWorker;
-use Illuminate\Contracts\Queue\Job;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 
@@ -157,23 +152,41 @@ $named = match ($argv[3]) {
     'series-named' => ['channels' => [], 'episodes' => DB::table('episodes')->where('playlist_id', $id)->whereRaw('id % 3 = 1 or aio_item_id is not null')->orderBy('id')->pluck('id')->all()],
     default => null,
 };
+if ($mode === 'php') {
+    // PHP's probes moved to the worker: its side is the recorded golden
+    fwrite(STDERR, "The probes suite's PHP side was removed: run it with PARITY_MODE=check.\n");
+    exit(1);
+}
+
 if ($named !== null) {
-    if ($mode === 'php') {
-        // The chunks the probe actions queued, in order
-        foreach ([...array_chunk($named['channels'], 50), ...array_chunk($named['episodes'], 50)] as $index => $chunk) {
-            $isChannels = $index < count(array_chunk($named['channels'], 50));
-            (new ProbeStreamsChunk(channelIds: $isChannels ? $chunk : [], episodeIds: $isChannels ? [] : $chunk, probeTimeout: 15))->handle();
-        }
-        echo '  PHP named=', count($named['channels']) + count($named['episodes']), "\n";
-    } else {
-        // What RustWorker::probeItems() sends
-        file_put_contents($argv[4], json_encode([
-            'playlist_id' => 0, 'is_series_probe' => $named['channels'] === [] && $named['episodes'] !== [],
-            'channel_ids' => $named['channels'], 'episode_ids' => $named['episodes'], 'only_unprobed' => false,
-            'include_disabled' => true, 'probe_timeout' => 15, 'batch_concurrency' => 12, 'throttle' => RustWorker::providerThrottle(),
-        ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
-        echo "playlist:probe-vod\n";
-    }
+    // What RustWorker::probeItems() sends
+    file_put_contents($argv[4], json_encode([
+        'playlist_id' => 0, 'is_series_probe' => $named['channels'] === [] && $named['episodes'] !== [],
+        'channel_ids' => $named['channels'], 'episode_ids' => $named['episodes'], 'only_unprobed' => false,
+        'include_disabled' => true, 'probe_timeout' => 15, 'batch_concurrency' => 12, 'throttle' => RustWorker::providerThrottle(),
+    ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
+    echo "playlist:probe-vod\n";
+
+    return;
+}
+
+if ($kind !== 'live') {
+    // What the removed ProbeStreams handed the worker for a playlist's VOD or series probe
+    $playlist->refresh();
+    file_put_contents($argv[4], json_encode([
+        'playlist_id' => $playlist->id,
+        'is_series_probe' => $kind === 'series',
+        'only_unprobed' => (bool) ($playlist->auto_probe_vod_streams_only_unprobed ?? true),
+        'include_disabled' => (bool) ($playlist->auto_probe_vod_streams_include_disabled ?? false),
+        'retry_failed_after_days' => max(0, (int) ($playlist->auto_probe_vod_streams_retry_failed_days ?? 7)),
+        'failure_threshold' => (int) ($playlist->auto_probe_vod_streams_failure_threshold ?? 0),
+        'series_group_column' => ($playlist->auto_probe_series_scope ?? SeriesProbeScope::All)->groupColumn(),
+        'probe_timeout' => (int) ($playlist->probe_timeout ?? 15),
+        'use_batching' => (bool) ($playlist->probe_use_batching ?? false),
+        'batch_concurrency' => (int) config('horizon.defaults.m3u-editor-queue.maxProcesses', 12),
+        'throttle' => RustWorker::providerThrottle(),
+    ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
+    echo "playlist:probe-vod\n";
 
     return;
 }
@@ -181,33 +194,16 @@ if ($named !== null) {
 $job = match ($argv[3]) {
     'live-playlist' => new ProbeChannelStreams(playlistId: $id, onlyUnprobed: false, includeDisabled: false),
     'live-selected' => new ProbeChannelStreams(channelIds: DB::table('channels')->where('playlist_id', $id)->where('is_vod', false)->where('probe_enabled', false)->orderBy('id')->limit(6)->pluck('id')->all()),
-    'live-unprobed' => new ProbeChannelStreams(playlistId: $id, onlyUnprobed: true, includeDisabled: true),
-    default => new ProbeStreams(playlistId: $id, isSeriesProbe: $kind === 'series'),
+    default => new ProbeChannelStreams(playlistId: $id, onlyUnprobed: true, includeDisabled: true),
 };
 
-if ($mode === 'php') {
-    $job->handle();
-    // The batch or chain it queued, run in order (the completion jobs leave the rows alone)
-    $batch = Bus::dispatchedBatches()[0] ?? null;
-    $jobs = $batch !== null ? $batch->jobs->all() : [];
-    if ($batch === null) {
-        $first = collect([...Bus::dispatched(ProbeChannelStreamsChunk::class), ...Bus::dispatched(ProbeStreamsChunk::class)])->first();
-        $jobs = $first ? [$first, ...array_filter(array_map('unserialize', $first->chained), fn (object $queued): bool => str_ends_with($queued::class, 'Chunk'))] : [];
-    }
-    foreach ($jobs as $queued) {
-        $queued->handle();
-    }
-    echo '  PHP chunks=', count($jobs), "\n";
-} elseif ($mode === 'options') {
-    $worker = Mockery::mock(RustWorker::class)->makePartial();
-    $worker->shouldReceive('isEnabled')->andReturnTrue();
-    $worker->shouldReceive('push')->andReturnUsing(function (string $name, array $data) use ($argv): string {
-        file_put_contents($argv[4], json_encode($data['options'], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
-        echo $name === 'playlist.probe-live-streams' ? 'playlist:probe-live' : 'playlist:probe-vod', "\n";
+$worker = Mockery::mock(RustWorker::class)->makePartial();
+$worker->shouldReceive('isEnabled')->andReturnTrue();
+$worker->shouldReceive('push')->andReturnUsing(function (string $name, array $data) use ($argv): string {
+    file_put_contents($argv[4], json_encode($data['options'], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
+    echo "playlist:probe-live\n";
 
-        return 'parity';
-    });
-    app()->instance(RustWorker::class, $worker);
-    $job->setJob(Mockery::mock(Job::class));
-    $job->handle();
-}
+    return 'parity';
+});
+app()->instance(RustWorker::class, $worker);
+$job->handle();

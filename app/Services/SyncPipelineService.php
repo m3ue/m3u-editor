@@ -243,7 +243,7 @@ class SyncPipelineService
         // 2. No enabled items, but new disabled items were imported → no metadata/probe needed;
         //    TMDB-only path is handled in Group 3 below.
         //
-        // Each probe phase only probes its own content type (ProbeStreams::$isSeriesProbe). When
+        // Each probe phase only probes its own content type (the worker's `is_series_probe`). When
         // only one type has enabled items, the other type's probe phase still runs if it has
         // probe-eligible items (disabled ones under "include disabled", or enabled episodes of
         // disabled series), which is what a single combined probe used to cover.

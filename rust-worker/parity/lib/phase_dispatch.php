@@ -27,7 +27,6 @@ use App\Enums\SyncRunPhase;
 use App\Jobs\CompleteSyncPhase;
 use App\Jobs\FetchTmdbIds;
 use App\Jobs\FireStreamFilesSyncedEvent;
-use App\Jobs\ProbeStreams;
 use App\Jobs\ProcessChannelScrubber;
 use App\Jobs\ProcessM3uImportSeries;
 use App\Jobs\ProcessM3uImportSeriesEpisodes;
@@ -630,7 +629,7 @@ if ($mode === 'php') {
     $handled = [];
     // The jobs the phase queued that the worker now runs itself, run here as their queue would
     $runQueued = function () use (&$handled): void {
-        foreach ([ProcessVodChannels::class, ProcessVodChannelsComplete::class, ProcessM3uImportSeries::class, ProcessM3uImportSeriesEpisodes::class, FetchTmdbIds::class, RunCustomPlaylistProcessing::class, SyncDynamicGroups::class, ProbeStreams::class, FireStreamFilesSyncedEvent::class] as $class) {
+        foreach ([ProcessVodChannels::class, ProcessVodChannelsComplete::class, ProcessM3uImportSeries::class, ProcessM3uImportSeriesEpisodes::class, FetchTmdbIds::class, RunCustomPlaylistProcessing::class, SyncDynamicGroups::class, FireStreamFilesSyncedEvent::class] as $class) {
             foreach (Bus::dispatched($class) as $job) {
                 if (isset($handled[spl_object_id($job)])) {
                     continue;

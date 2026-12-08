@@ -6,7 +6,7 @@ use Illuminate\Support\Facades\Cache;
 
 /**
  * Run-scoped failure-rate breaker for automatic VOD/series probing. Every chunk of one
- * ProbeStreams run shares the same counters (atomic cache increments), so a run in batch
+ * VOD or series probe run shares the same counters (atomic cache increments), so a run in batch
  * mode trips as one unit. Once at least MIN_SAMPLE first-time probes have run and the share
  * of failures exceeds the threshold, the breaker trips and the remaining chunks stop early,
  * which bounds how many items a provider outage can mark as failed.
