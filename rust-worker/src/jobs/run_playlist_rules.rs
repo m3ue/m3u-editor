@@ -33,7 +33,7 @@ pub struct RunFindReplaceRules {
 
 #[job(name = "playlist.find-replace-rules", tries = 1, timeout = 30.minutes())]
 impl RunFindReplaceRules {
-    async fn handle(self) -> laravel::Result<()> {
+    async fn handle(self, attempt: &Attempt) -> laravel::Result<()> {
         let timezone = app_time::timezone(self.timezone.as_deref());
         let result = async {
             // Each part runs when the playlist has an enabled rule for it, as the phase's chain does
@@ -62,7 +62,12 @@ impl RunFindReplaceRules {
                 )
                 .await
             }
-            Err(message) => failed(self.playlist_id, "find_replace", &message, self.context).await,
+            Err(message) => {
+                let chained = sync_run_id(&self.context).is_none();
+                failed(self.playlist_id, "find_replace", &message, self.context).await?;
+                end_chain(attempt, chained, message);
+                Ok(())
+            }
         }
     }
 
@@ -148,13 +153,19 @@ pub struct MergePlaylistChannels {
 
 #[job(name = "playlist.channel-merge", tries = 1, timeout = 60.minutes())]
 impl MergePlaylistChannels {
-    async fn handle(self) -> laravel::Result<()> {
+    async fn handle(self, attempt: &Attempt) -> laravel::Result<()> {
         let timezone = app_time::timezone(self.timezone.as_deref());
         let mut results = Vec::new();
         for merge in &self.merges {
             match crate::playlist::channel_merge::merge(merge, &timezone).await {
                 Ok(counts) => results.push(counts),
-                Err(error) => return failed(self.playlist_id, "channel_merge", &error.to_string(), self.context).await,
+                Err(error) => {
+                    let chained = sync_run_id(&self.context).is_none();
+                    let message = error.to_string();
+                    failed(self.playlist_id, "channel_merge", &message, self.context).await?;
+                    end_chain(attempt, chained, message);
+                    return Ok(());
+                }
             }
         }
         tracing::info!(
@@ -260,6 +271,16 @@ impl MergePlaylistSeries {
 
     async fn failed(self, error: &laravel::Error) -> laravel::Result<()> {
         failed(self.playlist_id, "series_merge", &error.to_string(), self.context).await
+    }
+}
+
+/// Outside the pipeline, a run that failed (and reported it) ends the chain it's part of, as
+/// the PHP chain stopped when the worker's run failed: the sync listener's next steps don't
+/// run. `fail_settled()` (hidden in the framework's docs) fails the job without a failed job
+/// row or a second report.
+fn end_chain(attempt: &Attempt, chained: bool, message: String) {
+    if chained {
+        attempt.fail_settled(laravel::Error::msg(message));
     }
 }
 

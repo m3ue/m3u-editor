@@ -22,6 +22,11 @@ pub struct Editor {
     #[env("APP_PORT")]
     pub app_port: Option<String>,
 
+    /// The editor's own address for the internal routes it serves the worker (the plugin
+    /// hooks), on the container's loopback: `http://127.0.0.1:{APP_PORT}` unless set.
+    #[env("EDITOR_HTTP_URL")]
+    pub editor_http_url: Option<String>,
+
     /// `env('M3U_PROXY_INTEGRATION_ENABLED', true)`.
     #[env("M3U_PROXY_INTEGRATION_ENABLED")]
     pub proxy_integration_enabled: Option<String>,
@@ -209,6 +214,14 @@ impl Editor {
             .as_deref()
             .and_then(crate::support::numbers::numeric)
             .map_or(fallback, |value| (value as i64).max(0) as usize)
+    }
+
+    /// The base URL of the editor's internal routes (see `editor_http_url`).
+    pub fn editor_http_base(&self) -> String {
+        match self.editor_http_url.as_deref().filter(|url| !url.is_empty()) {
+            Some(url) => url.trim_end_matches('/').to_string(),
+            None => format!("http://127.0.0.1:{}", self.app_port.as_deref().unwrap_or("36400")),
+        }
     }
 
     /// `config('proxy.media_server_url_version')`.

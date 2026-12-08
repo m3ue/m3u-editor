@@ -3,7 +3,7 @@
 # database, against the api-tester's parity provider, and compare the rows they leave.
 #
 # Usage: rust-worker/parity/parity.sh <suite>...   (suites: xtream m3u complete vod-metadata
-#        series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm tmdb dynamic-groups media-match epg-import epg-cache import-options media-library cached-content http post-process sync-pipeline phase-dispatch, or all). See README.md for the settings.
+#        series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm tmdb dynamic-groups media-match epg-import epg-cache import-options media-library cached-content http post-process sync-pipeline phase-dispatch sync-listener, or all). See README.md for the settings.
 set -uo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -483,6 +483,49 @@ for line in open(sys.argv[1]):
     php_on "${PREFIX}_rust" phase_dispatch.php status "$XTREAM" > "$OUT/phase-dispatch-status-rust.txt"
     python3 -I "$LIB/diff.py" "$OUT/phase-dispatch-status-php.txt" "$OUT/phase-dispatch-status-rust.txt" || FAILED=1
     compare_notifications phase-dispatch
+}
+
+# SyncListener for finished playlist, custom playlist and EPG syncs: the jobs, chains, editor
+# requests and plugin hooks each side fires, as JSON lines (keys sorted, null fields dropped)
+# sorted within each case
+suite_sync_listener() {
+    echo "### sync-listener: SyncListener"
+    imported_db
+    copy_db "${PREFIX}_imported" "${PREFIX}_php"
+    php_setup sync-listener sync_listener.php setup "$XTREAM"
+    copy_db "${PREFIX}_php" "${PREFIX}_rust"
+    php_snapshot sync-listener php_on "${PREFIX}_php" sync_listener.php php "$XTREAM" || return
+    php_on "${PREFIX}_rust" sync_listener.php cases "$XTREAM" "$OUT/sync-listener.json" | grep -v "\] local\."
+    worker_log "${PREFIX}_rust" sync:completed "$OUT/sync-listener.json" > "$OUT/sync-listener-rust-raw.txt"
+    local side
+    for side in php rust; do
+        python3 -I -c '
+import json, sys
+def clean(value):
+    if isinstance(value, dict):
+        return {key: clean(item) for key, item in value.items() if item is not None}
+    return [clean(item) for item in value] if isinstance(value, list) else value
+lines = []
+def flush():
+    print("\n".join(sorted(lines))) if lines else None
+    lines.clear()
+for line in open(sys.argv[1]):
+    if not line.startswith("{"):
+        continue
+    row = json.loads(line)
+    if "case" in row:
+        flush()
+        print(json.dumps(row))
+    else:
+        lines.append(json.dumps(clean(row), sort_keys=True))
+flush()
+' "$OUT/sync-listener-$([ $side = php ] && echo php || echo rust-raw).txt" > "$OUT/sync-listener-$side-canonical.txt"
+    done
+    python3 -I "$LIB/diff.py" "$OUT/sync-listener-php-canonical.txt" "$OUT/sync-listener-rust-canonical.txt" || FAILED=1
+    # What the EPG cache rebuild left on the EPGs, and the tags the custom playlist rules resolved
+    php_snapshot sync-listener-status php_on "${PREFIX}_php" sync_listener.php status "$XTREAM" || return
+    php_on "${PREFIX}_rust" sync_listener.php status "$XTREAM" > "$OUT/sync-listener-status-rust.txt"
+    python3 -I "$LIB/diff.py" "$OUT/sync-listener-status-php.txt" "$OUT/sync-listener-status-rust.txt" || FAILED=1
 }
 
 # A playlist duplicated with everything it carries
@@ -976,7 +1019,7 @@ http_disk() {
 }
 
 [ $# -gt 0 ] || set -- all
-[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm tmdb dynamic-groups media-match epg-import epg-cache import-options media-library cached-content http post-process sync-pipeline phase-dispatch
+[ "$1" = all ] && set -- xtream m3u complete vod-metadata series-metadata find-replace scrubber epg-mapping xtream-account unmerge duplicate custom-playlist copy-attributes network-schedule dvr-retention media-server rules probes custom-sync merges strm tmdb dynamic-groups media-match epg-import epg-cache import-options media-library cached-content http post-process sync-pipeline phase-dispatch sync-listener
 [ -x "$WORKER" ] || { echo "worker not built: $WORKER (cargo build --release, or cargo build --profile fastdev and WORKER=$EDITOR/rust-worker/target/fastdev/m3ue-worker)"; exit 1; }
 
 FAILED=0

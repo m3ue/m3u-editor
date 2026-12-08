@@ -23,6 +23,9 @@ return Application::configure(basePath: dirname(__DIR__))
             Route::middleware(VerifyPanelSignature::class)
                 ->prefix('internal/panel')
                 ->group(base_path('routes/panel.php'));
+            Route::middleware(VerifyPanelSignature::class)
+                ->prefix('internal/hooks')
+                ->group(base_path('routes/hooks.php'));
         },
     )
     ->withMiddleware(function (Middleware $middleware) {

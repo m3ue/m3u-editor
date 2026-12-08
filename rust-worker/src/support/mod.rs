@@ -21,6 +21,7 @@ pub mod php_datetime;
 pub mod php_serialize;
 pub mod php_url;
 pub mod php_version;
+pub mod plugin_hooks;
 pub mod settings;
 pub mod storage;
 pub mod strings;

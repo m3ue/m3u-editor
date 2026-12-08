@@ -564,12 +564,21 @@ fn verified_user(request: &Request) -> Option<i64> {
     let user: i64 = user.parse().ok()?;
     // `'/'.$request->path()`: the path without its outer slashes
     let path = format!("/{}", request.uri().path().trim_matches('/'));
+    let body = request.content().map(|body| body.as_ref()).unwrap_or_default();
+    signing_mac(timestamp, user, request.method().as_str(), &path, body)
+        .verify_slice(&hex::decode(signature).ok()?)
+        .ok()?;
+    Some(user)
+}
+
+/// `RustPanel::signature()`'s HMAC: `{timestamp}\n{user}\n{method}\n{path}\n{body}` with the
+/// app key. Both directions sign with it (the panel API and the editor's internal routes).
+pub(crate) fn signing_mac(timestamp: &str, user: i64, method: &str, path: &str, body: &[u8]) -> Hmac<Sha256> {
     let key = laravel::config().app.key.clone().unwrap_or_default();
     let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(key.as_bytes()).expect("HMAC takes any key length");
-    mac.update(format!("{timestamp}\n{user}\n{}\n{path}\n", request.method()).as_bytes());
-    mac.update(request.content().map(|body| body.as_ref()).unwrap_or_default());
-    mac.verify_slice(&hex::decode(signature).ok()?).ok()?;
-    Some(user)
+    mac.update(format!("{timestamp}\n{user}\n{method}\n{path}\n").as_bytes());
+    mac.update(body);
+    mac
 }
 
 #[cfg(test)]

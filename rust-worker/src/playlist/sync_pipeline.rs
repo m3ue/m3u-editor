@@ -486,7 +486,7 @@ async fn timestamp() -> laravel::Result<Timestamp> {
     )))
 }
 
-async fn playlist_rules(
+pub(crate) async fn playlist_rules(
     playlist_id: i64,
 ) -> laravel::Result<(
     Vec<crate::playlist::rules::FindReplaceRule>,
@@ -500,7 +500,10 @@ async fn playlist_rules(
 
 /// `dispatchLiveProbe()`'s `ProbeChannelStreams::rustOptions()`: the playlist's live probe
 /// settings, or none when `auto_probe_streams` is off.
-async fn live_probe_options(playlist_id: i64, settings: &GeneralSettings) -> laravel::Result<Option<LiveOptions>> {
+pub(crate) async fn live_probe_options(
+    playlist_id: i64,
+    settings: &GeneralSettings,
+) -> laravel::Result<Option<LiveOptions>> {
     let (enabled, only_unprobed, include_disabled, timeout, use_batching) = db::table("playlists")
         .select([
             "auto_probe_streams",
@@ -582,7 +585,7 @@ pub(crate) async fn vod_probe_options(
 
 /// `auto_merge_channels_enabled`, `auto_merge_deactivate_failover` and `auto_merge_config`
 /// (`?? []`).
-async fn auto_merge_columns(playlist_id: i64) -> laravel::Result<(bool, bool, Value)> {
+pub(crate) async fn auto_merge_columns(playlist_id: i64) -> laravel::Result<(bool, bool, Value)> {
     let (enabled, deactivate_failover, config) = db::table("playlists")
         .select([
             "auto_merge_channels_enabled",
@@ -600,7 +603,7 @@ async fn auto_merge_columns(playlist_id: i64) -> laravel::Result<(bool, bool, Va
     ))
 }
 
-fn auto_merge<'a>(playlist: &Playlist, deactivate_failover: bool, config: &'a Value) -> AutoMerge<'a> {
+pub(crate) fn auto_merge<'a>(playlist: &Playlist, deactivate_failover: bool, config: &'a Value) -> AutoMerge<'a> {
     AutoMerge {
         playlist_id: playlist.id,
         user_id: playlist.user_id.unwrap_or_default(),

@@ -487,24 +487,106 @@ pub async fn finish(rule: &Rule, active_group_ids: &[i64]) -> laravel::Result<Re
         .await?;
 
     // `SyncCompleted` for the custom playlist: `SyncListener` queues its processing rules
-    let processing_rules: Vec<Value> = array_of(&target.processing_config.unwrap_or(Value::Null))
+    queue_processing(rule.custom_playlist_id, target.uuid, target.processing_config).await?;
+
+    Ok(Ok(()))
+}
+
+/// `SyncListener::dispatchCustomPlaylistProcessing()`: the custom playlist's processing rules
+/// (`enabledProcessingRules()`), queued when it has any enabled.
+pub async fn queue_processing(
+    custom_playlist_id: i64,
+    uuid: String,
+    processing_config: Option<Value>,
+) -> laravel::Result<()> {
+    let processing_rules: Vec<Value> = array_of(&processing_config.unwrap_or(Value::Null))
         .into_iter()
         .filter(|rule| rule.get("enabled").is_some_and(php_json::truthy))
         .collect();
     if !processing_rules.is_empty() {
         RunCustomPlaylistProcessing {
             options: processing::Options {
-                custom_playlist_id: rule.custom_playlist_id,
-                uuid: target.uuid,
+                custom_playlist_id,
+                uuid,
                 rules: processing_rules,
             },
-            context: json!({"custom_playlist_id": rule.custom_playlist_id}),
+            context: json!({"custom_playlist_id": custom_playlist_id}),
         }
         .dispatch()
         .await?;
     }
+    Ok(())
+}
 
-    Ok(Ok(()))
+/// `SyncListener::dispatchAutoSyncToCustomPlaylistJobs()`: after a sync outside the pipeline,
+/// each enabled rule with a target and groups is synced on its own (`AutoSyncGroupsToCustomPlaylist`,
+/// which takes the rule's groups as saved, whatever its group filter). A rule whose custom
+/// playlist or owner is gone is logged, as the PHP job's exception was.
+pub async fn sync_after_import(playlist_id: i64, user_id: i64) -> laravel::Result<()> {
+    for rule in auto_sync_config(playlist_id).await? {
+        let field = |name: &str| rule.get(name).filter(|value| !value.is_null());
+        if !field("enabled").is_some_and(php_json::truthy) {
+            continue;
+        }
+        let custom_playlist_id = field("custom_playlist_id").map_or(0, php_json::int);
+        let ints = |name: &str| -> Vec<i64> {
+            field(name)
+                .map(array_of)
+                .unwrap_or_default()
+                .iter()
+                .map(php_json::int)
+                .collect()
+        };
+        let group_ids = ints("groups");
+        if custom_playlist_id == 0 || group_ids.is_empty() {
+            continue;
+        }
+        let is_series = rule.get("type").and_then(Value::as_str) == Some("series_categories");
+        let rule = Rule {
+            user_id,
+            playlist_id,
+            group_ids,
+            custom_playlist_id,
+            data: json!({
+                "mode": field("mode").cloned().unwrap_or_else(|| json!("original")),
+                "category": field("category").cloned(),
+                "new_category": field("new_category").cloned(),
+            }),
+            kind: if is_series { "series" } else { "channel" }.to_string(),
+            sync_mode: field("sync_mode").map_or("full_sync".to_string(), php_json::to_string),
+            channel_ids: if is_series { Vec::new() } else { ints("channels") },
+            channel_name_patterns: if is_series {
+                Vec::new()
+            } else {
+                field("channel_name_patterns")
+                    .map(array_of)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(|pattern| pattern.as_str().map(str::to_string))
+                    .collect()
+            },
+        };
+        match options(&rule).await? {
+            Ok(options) => {
+                SyncCustomPlaylist {
+                    playlist_id,
+                    options,
+                    context: json!({"sync_run_id": null, "rule": rule, "pending": []}),
+                }
+                .dispatch()
+                .await?;
+            }
+            Err(message) => {
+                tracing::error!(
+                    playlist_id,
+                    custom_playlist_id,
+                    message,
+                    "AutoSyncGroupsToCustomPlaylist failed"
+                )
+            }
+        }
+    }
+    Ok(())
 }
 
 /// `pruneInactiveGroups()`: the selected groups since deleted are dropped from the source

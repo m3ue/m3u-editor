@@ -808,3 +808,121 @@ async fn finish_run(finished: &Value) -> laravel::Result<()> {
         _ => Ok(()),
     }
 }
+
+/// Run the sync listener (`SyncCompleted`) now, with the queue, the editor callbacks and the
+/// plugin hooks faked (for local testing): prints each case's label, then a summary of each job,
+/// chain, editor request and hook it would fire, one JSON line each, sorted. The file holds a
+/// list of `{label, model, id, sync_run_id}`.
+#[command("sync:completed")]
+pub async fn sync_completed(cases: PathBuf, console: &mut Console) -> laravel::Result<()> {
+    use laravel::queue::JobList;
+
+    use crate::jobs::{
+        MergePlaylistChannels, MergePlaylistSeries, ProbeLiveStreams, RequestEditorJob, RunCustomPlaylistProcessing,
+        RunFindReplaceRules, RunPostProcess, SyncCustomPlaylist,
+    };
+    use crate::playlist::sync_listener::{self, Synced};
+
+    #[derive(serde::Deserialize)]
+    struct Case {
+        label: String,
+        model: Synced,
+        id: i64,
+        #[serde(default)]
+        sync_run_id: Option<i64>,
+    }
+
+    fn find_replace(job: &RunFindReplaceRules) -> Value {
+        json!({"job": "playlist.find-replace-rules", "playlist_id": job.playlist_id, "user_id": job.user_id, "rules": job.rules.len(), "sort_rules": job.sort_rules.len(), "timezone": job.timezone, "context": job.context})
+    }
+    fn channel_merge(job: &MergePlaylistChannels) -> Value {
+        json!({"job": "playlist.channel-merge", "playlist_id": job.playlist_id, "merges": job.merges, "timezone": job.timezone, "context": job.context})
+    }
+    fn probe(job: &ProbeLiveStreams) -> Value {
+        json!({"job": "playlist.probe-live-streams", "options": job.options, "timezone": job.timezone, "context": job.context})
+    }
+    fn request(job: &str, data: &Value) -> Value {
+        json!({"job": "request", "request": job, "data": data})
+    }
+    // A chain's later steps, each as its job's summary
+    fn chained(list: &JobList) -> Vec<Value> {
+        (0..list.len())
+            .map(|index| {
+                if let Some(job) = list.get::<RunFindReplaceRules>(index) {
+                    find_replace(&job)
+                } else if let Some(job) = list.get::<MergePlaylistChannels>(index) {
+                    channel_merge(&job)
+                } else if let Some(job) = list.get::<RequestEditorJob>(index) {
+                    request(&job.job, &job.data)
+                } else if let Some(job) = list.get::<ProbeLiveStreams>(index) {
+                    probe(&job)
+                } else {
+                    json!({"job": list.names()[index]})
+                }
+            })
+            .collect()
+    }
+    fn with_chain(mut line: Value, list: &JobList) -> Value {
+        if !list.is_empty() {
+            line["then"] = json!(chained(list));
+        }
+        line
+    }
+
+    let cases: Vec<Case> = serde_json::from_slice(&std::fs::read(cases)?)?;
+    let callbacks = crate::support::callbacks::fake();
+    let hooks = crate::support::plugin_hooks::fake();
+    for case in cases {
+        let queue = laravel::queue::fake();
+        sync_listener::completed(case.model, case.id, case.sync_run_id).await?;
+
+        let mut lines = Vec::new();
+        for pushed in queue.pushed::<RunFindReplaceRules>() {
+            lines.push(with_chain(find_replace(pushed.job()), pushed.chain()));
+        }
+        for pushed in queue.pushed::<MergePlaylistChannels>() {
+            lines.push(with_chain(channel_merge(pushed.job()), pushed.chain()));
+        }
+        for pushed in queue.pushed::<RequestEditorJob>() {
+            lines.push(with_chain(
+                request(&pushed.job().job, &pushed.job().data),
+                pushed.chain(),
+            ));
+        }
+        for pushed in queue.pushed::<ProbeLiveStreams>() {
+            lines.push(with_chain(probe(pushed.job()), pushed.chain()));
+        }
+        for pushed in queue.pushed::<MergePlaylistSeries>() {
+            let job = pushed.job();
+            lines.push(json!({"job": "playlist.series-merge", "playlist_id": job.playlist_id, "merge": job.merge, "timezone": job.timezone, "context": job.context}));
+        }
+        for pushed in queue.pushed::<SyncCustomPlaylist>() {
+            let job = pushed.job();
+            lines.push(json!({"job": "playlist.custom-playlist-sync", "playlist_id": job.playlist_id, "options": job.options, "context": job.context}));
+        }
+        for pushed in queue.pushed::<RunCustomPlaylistProcessing>() {
+            let job = pushed.job();
+            lines.push(json!({"job": "custom-playlist.processing", "options": job.options, "context": job.context}));
+        }
+        for pushed in queue.pushed::<RunPostProcess>() {
+            let job = pushed.job();
+            lines.push(json!({"job": "post-process.run", "post_process_id": job.post_process_id, "target": job.target, "sync_status_id": job.sync_status_id}));
+        }
+        for (_, data) in callbacks.take() {
+            lines.push(request(data["job"].as_str().unwrap_or_default(), &data["data"]));
+        }
+        for hook in hooks.take() {
+            lines.push(
+                json!({"job": "hook", "hook": hook["hook"], "payload": hook["payload"], "options": hook["options"]}),
+            );
+        }
+
+        console.line(json!({"case": case.label}).to_string());
+        let mut lines: Vec<String> = lines.iter().map(Value::to_string).collect();
+        lines.sort();
+        for line in lines {
+            console.line(line);
+        }
+    }
+    Ok(())
+}
