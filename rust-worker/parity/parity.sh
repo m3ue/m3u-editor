@@ -751,7 +751,7 @@ suite_tmdb() {
         echo "== $case"
         php_side tmdb.php php "$XTREAM" "$case" "$PROVIDER" | grep -v "\] local\."
         php_on "${PREFIX}_rust" tmdb.php options "$XTREAM" "$case" "$PROVIDER" "$OUT/tmdb.json" | grep -v "\] local\."
-        worker "${PREFIX}_rust" playlist:fetch-tmdb-ids "$OUT/tmdb.json" | cut -c1-200
+        worker "${PREFIX}_rust" playlist:lookup-tmdb-ids "$OUT/tmdb.json" | cut -c1-200
         compare tmdb "$XTREAM" "tmdb-$case"
     done
 }

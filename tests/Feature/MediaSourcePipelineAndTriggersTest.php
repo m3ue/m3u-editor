@@ -137,7 +137,7 @@ it('completes the MediaSourceMatch phase when the job fails outside handle()', f
         ->failed(new RuntimeException('timed out'));
 
     expect(app(RustWorker::class)->pushed)->toBe([
-        ['job' => 'sync.complete-phase', 'data' => ['sync_run_id' => $run->id, 'phase' => 'media_source_match'], 'queue_suffix' => ''],
+        ['job' => 'sync.complete-phase', 'data' => ['sync_run_id' => $run->id, 'phase' => 'media_source_match'], 'queue_suffix' => '', 'delay_seconds' => 0],
     ]);
 });
 

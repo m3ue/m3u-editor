@@ -697,15 +697,17 @@ class RustWorker
     }
 
     /**
-     * Look up TMDB ids for a playlist's VOD channels or series for its VOD/Series TMDB phase,
-     * in place of FetchTmdbIds' lookup (`playlist.fetch-tmdb-ids`).
+     * Look up TMDB ids for FetchTmdbIds' scope (`playlist.lookup-tmdb-ids`): the worker resolves
+     * the scope to its VOD channels and series, then looks them up and finishes the job.
      *
+     * @param  array<string, mixed>  $scope
      * @param  array<string, mixed>  $options
      * @param  array<string, mixed>  $context
      */
-    public function fetchTmdbIds(array $options, array $context): string
+    public function lookupTmdbIds(array $scope, array $options, array $context): string
     {
-        return $this->push('playlist.fetch-tmdb-ids', [
+        return $this->push('playlist.lookup-tmdb-ids', [
+            'scope' => $scope,
             'options' => $options,
             'timezone' => date_default_timezone_get(),
             'context' => $context,

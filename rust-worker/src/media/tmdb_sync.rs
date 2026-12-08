@@ -1,7 +1,7 @@
-//! The sync pipeline's VOD and Series TMDB phases: `FetchTmdbIds::handle()` for one playlist's
-//! VOD channels or series starts the worker's lookup, and `finished()` ends any lookup the
-//! worker ran (the completion notification, the genre reclassify, then the phase or the
-//! post-completion jobs).
+//! `FetchTmdbIds::handle()`: the sync pipeline's VOD and Series TMDB phases (`start()`) and the
+//! editor's lookups of any other scope (`start_scope()`) start the worker's lookup, and
+//! `finished()` ends any lookup the worker ran (the completion notification, the genre
+//! reclassify, then the phase, the post-completion jobs or the rest of the editor's chain).
 
 use laravel::db::Condition;
 use laravel::time::tz::TimeZone;
@@ -15,10 +15,11 @@ use crate::media::on_demand;
 use crate::media::tmdb::client::Config;
 use crate::media::tmdb::genre_reclassify;
 use crate::media::tmdb::ids::{Counts, Options};
+use crate::media::tmdb::scope::Scope;
 use crate::models::{Channel, Playlist, Series, SyncRunPhase};
 use crate::notifications::{self, Notification};
-use crate::support::app_time;
 use crate::support::settings::GeneralSettings;
+use crate::support::{app_time, callbacks};
 
 /// `FetchTmdbIds::BATCH_CHUNK_SIZE`.
 const BATCH_CHUNK_SIZE: i64 = 100;
@@ -38,7 +39,7 @@ pub async fn start(
     let vod = phase == SyncRunPhase::VodTmdb;
     // `$playlist->user`
     let user_id = notifications::existing_user(playlist.user_id).await?;
-    let lookup_scope = settings
+    let lookup_scope_name = settings
         .string("tmdb_auto_lookup_all_new")
         .unwrap_or_else(|| "enabled".into());
     tracing::info!(playlist_id = playlist.id, vod, ?user_id, "FetchTmdbIds: Starting job");
@@ -63,7 +64,11 @@ pub async fn start(
             .when(user_id.is_some(), |query| {
                 query.filter(Channel::user_id.eq(user_id.unwrap_or_default()))
             })
-            .filter(scope(&lookup_scope, Channel::enabled.eq(true), Channel::new.eq(true)))
+            .filter(lookup_scope(
+                &lookup_scope_name,
+                Channel::enabled.eq(true),
+                Channel::new.eq(true),
+            ))
             .count()
             .await?
     } else {
@@ -72,7 +77,11 @@ pub async fn start(
             .when(user_id.is_some(), |query| {
                 query.filter(Series::user_id.eq(user_id.unwrap_or_default()))
             })
-            .filter(scope(&lookup_scope, Series::enabled.eq(true), Series::new.eq(true)))
+            .filter(lookup_scope(
+                &lookup_scope_name,
+                Series::enabled.eq(true),
+                Series::new.eq(true),
+            ))
             .count()
             .await?
     } as i64;
@@ -115,7 +124,7 @@ pub async fn start(
             channel_ids: None,
             series_ids: None,
             user_id,
-            lookup_scope,
+            lookup_scope: lookup_scope_name,
             overwrite_existing: false,
             backfill_enrichment: false,
             auto_create_groups: settings.bool("tmdb_auto_create_groups", false),
@@ -134,17 +143,71 @@ pub async fn start(
     .dispatch()
     .await?;
 
-    if batched && let Some(user_id) = user_id {
-        let chunks = div_ceil(vod_count, BATCH_CHUNK_SIZE) + div_ceil(series_count, SERIES_BATCH_CHUNK_SIZE);
-        Notification::info()
-            .title("TMDB Metadata Fetch Started")
-            .body(format!(
-                "Large lookup split into {chunks} jobs and queued for processing. You will receive a notification when the batch is complete."
-            ))
-            .send_to(user_id)
-            .await?;
+    if batched {
+        notify_started(user_id, vod_count, series_count).await?;
     }
     Ok(())
+}
+
+/// `FetchTmdbIds::handle()` for a lookup outside the sync pipeline (the editor checked TMDB is
+/// configured and sent its settings): the scope's VOD channels and series, looked up by the
+/// worker. An empty scope still reclassifies and continues, as the editor's own empty run did.
+pub async fn start_scope(
+    scope: &Scope,
+    options: Options,
+    timezone_name: Option<String>,
+    mut context: Value,
+) -> laravel::Result<()> {
+    let resolved = scope.resolve(options).await?;
+    let tmdb = resolved.options.tmdb.clone();
+    let user_id = notifications::existing_user(resolved.options.user_id).await?;
+    context["vod_playlist_ids"] = json!(resolved.vod_playlist_ids);
+    context["series_playlist_ids"] = json!(resolved.series_playlist_ids);
+
+    if resolved.vod_count + resolved.series_count == 0 {
+        context["batched"] = json!(false);
+        let timezone = app_time::timezone(timezone_name.as_deref());
+        return finished(
+            resolved.options.playlist_id,
+            Outcome::Completed(&Counts::default()),
+            &context,
+            Some(&tmdb),
+            &timezone,
+        )
+        .await;
+    }
+
+    // A lookup the size the batch used to split up still says so when it starts and ends
+    let batched = resolved.vod_count + resolved.series_count > BATCH_CHUNK_SIZE
+        || resolved.series_count > SERIES_BATCH_CHUNK_SIZE;
+    context["batched"] = json!(batched);
+    FetchTmdbIds {
+        options: resolved.options,
+        timezone: timezone_name,
+        context,
+    }
+    .dispatch()
+    .await?;
+
+    if batched {
+        notify_started(user_id, resolved.vod_count, resolved.series_count).await?;
+    }
+    Ok(())
+}
+
+/// The notification a lookup the size of a batch sends when it starts.
+async fn notify_started(user_id: Option<i64>, vod_count: i64, series_count: i64) -> laravel::Result<()> {
+    let Some(user_id) = user_id else {
+        return Ok(());
+    };
+    let chunks = div_ceil(vod_count, BATCH_CHUNK_SIZE) + div_ceil(series_count, SERIES_BATCH_CHUNK_SIZE);
+    Notification::info()
+        .title("TMDB Metadata Fetch Started")
+        .body(format!(
+            "Large lookup split into {chunks} jobs and queued for processing. You will receive a notification when the batch is complete."
+        ))
+        .send_to(user_id)
+        .await
 }
 
 /// How a lookup ended.
@@ -173,21 +236,24 @@ struct Context {
     /// `base64_encode(serialize($postCompletionJobs))`
     #[serde(default)]
     post_completion: Option<String>,
+    /// The rest of the editor's chain the lookup was a step of (`RustWorker::takeChain()`).
+    #[serde(default)]
+    chain: Option<String>,
 }
 
 /// A lookup the worker ran for `FetchTmdbIds`, finished as its batch's `finally()` did: the
 /// completion notification (a run the size of a batch always reports, a smaller one when
 /// asked to) or the failure one, the touched playlists' genre reclassify, then the pipeline
-/// phase or the post-completion jobs. A pipeline phase completes even when the lookup failed,
-/// and a batch-sized run still runs what follows.
+/// phase, the post-completion jobs or the rest of the chain. A pipeline phase completes even when
+/// the lookup failed, and a batch-sized run still runs what follows.
 pub async fn finished(
     playlist_id: i64,
     outcome: Outcome<'_>,
-    context: &Value,
+    raw_context: &Value,
     tmdb: Option<&Config>,
     timezone: &TimeZone,
 ) -> laravel::Result<()> {
-    let context: Context = serde_json::from_value(context.clone()).unwrap_or_default();
+    let context: Context = serde_json::from_value(raw_context.clone()).unwrap_or_default();
     let phase = context
         .completion_phase
         .as_deref()
@@ -247,6 +313,11 @@ pub async fn finished(
             }
         }
     }
+
+    // The queue ran the chain's next job once the lookup ended (a batch's once it was queued)
+    if context.chain.is_some_and(|chain| !chain.is_empty()) && (!failed || context.batched) {
+        callbacks::resume_chain(raw_context).await?;
+    }
     Ok(())
 }
 
@@ -272,7 +343,7 @@ async fn notify_batch_completed(user_id: Option<i64>, counts: &Counts) -> larave
 }
 
 /// `applyScopeFilter()`: new items, enabled or new ones, or (by default) enabled ones.
-fn scope(lookup_scope: &str, enabled: Condition, new: Condition) -> Condition {
+pub(crate) fn lookup_scope(lookup_scope: &str, enabled: Condition, new: Condition) -> Condition {
     match lookup_scope {
         "new" => new,
         "both" => enabled | new,

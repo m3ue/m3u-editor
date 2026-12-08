@@ -200,6 +200,26 @@ pub async fn fetch_tmdb_ids(options: PathBuf, console: &mut Console) -> laravel:
     Ok(())
 }
 
+/// Resolve a lookup's scope and look up its TMDB ids now, without queueing or callbacks (for
+/// local testing). The file holds the `scope` and `options` `FetchTmdbIds` sends.
+#[command("playlist:lookup-tmdb-ids")]
+pub async fn lookup_tmdb_ids(payload: PathBuf, console: &mut Console) -> laravel::Result<()> {
+    #[derive(serde::Deserialize)]
+    struct Payload {
+        scope: crate::media::tmdb::scope::Scope,
+        options: crate::media::tmdb::ids::Options,
+    }
+    let payload: Payload = serde_json::from_slice(&std::fs::read(payload)?)?;
+    let resolved = payload.scope.resolve(payload.options).await?;
+    let timezone = app_time::timezone(None);
+    let mut lookup = crate::media::tmdb::ids::Lookup::new(&resolved.options, &timezone);
+    match lookup.run().await {
+        Ok(()) => console.success(json!(lookup.counts).to_string()),
+        Err(message) => console.error(message),
+    }
+    Ok(())
+}
+
 /// Merge series across playlists now, without queueing or callbacks (for local testing). The
 /// file holds `MergeEpisodes::rustOptions()`.
 #[command("playlist:series-merge")]

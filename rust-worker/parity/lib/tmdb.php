@@ -2,8 +2,9 @@
 
 /**
  * The tmdb suite: FetchTmdbIds, case after case on the same database, in PHP (the lookup run
- * inline, its TMDB requests sent to the api-tester's parity TMDB) or as the options the editor
- * hands the Rust worker. A playlist's VOD channels or series (the sync pipeline's phases), named
+ * inline, its TMDB requests sent to the api-tester's parity TMDB) or as the scope and options
+ * the editor hands the Rust worker, which resolves the scope. A playlist's VOD channels or series
+ * (the sync pipeline's phases), named
  * channels and series, groups and categories, and every playlist of the user's.
  *
  * Usage: DB_DATABASE=<copy> php tmdb.php setup <playlist_id>
@@ -123,7 +124,7 @@ $job = new FetchTmdbIds(...$arguments);
 if ($mode === 'options') {
     $options = $job->rustOptions($tmdb);
     $options['tmdb']['base_url'] = "{$provider}/tmdb/3";
-    file_put_contents($argv[5], json_encode($options, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
+    file_put_contents($argv[5], json_encode(['scope' => $job->rustScope(), 'options' => $options], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
 
     return;
 }

@@ -6,4 +6,5 @@ pub mod genre_reclassify;
 pub mod ids;
 pub mod matching;
 pub mod people;
+pub mod scope;
 pub mod selection;

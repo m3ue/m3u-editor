@@ -1,8 +1,8 @@
 <?php
 
 /**
- * FetchTmdbIds' hand-off to the Rust worker (the sync pipeline's VOD/Series TMDB phases as
- * playlist runs, any other scope as ids), and the callback that finishes it. The Rust side's
+ * FetchTmdbIds' hand-off to the Rust worker (its scope, which the worker resolves and looks
+ * up), and the callback that finishes it. The Rust side's
  * matching and writes are checked against the PHP job by the tmdb parity suite.
  */
 
@@ -18,7 +18,6 @@ use App\Models\User;
 use App\Services\RustWorker;
 use App\Services\TmdbService;
 use App\Settings\GeneralSettings;
-use Filament\Notifications\DatabaseNotification;
 use Illuminate\Contracts\Queue\Job as QueueJob;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Notification;
@@ -49,27 +48,25 @@ beforeEach(function () {
     $this->job = fn (int $count) => tap(Mockery::mock(QueueJob::class), fn ($job) => $job->shouldReceive('delete')->times($count));
 });
 
-it('hands a sync run\'s VOD lookup to the Rust worker', function () {
-    Channel::factory()->count(2)->for($this->playlist)->create(['user_id' => $this->user->id, 'is_vod' => true, 'enabled' => true]);
-    $this->mock(RustWorker::class, function ($mock) {
-        $mock->shouldReceive('isEnabled')->andReturnTrue();
-        $mock->shouldReceive('fetchTmdbIds')->once()->withArgs(
-            fn (array $options, array $context): bool => $options['kind'] === 'vod'
-                && $options['playlist_id'] === $this->playlist->id
-                && $options['tmdb']['api_key'] === 'fake-api-key'
-                && $options['confidence_threshold'] === 75
-                && $context['batched'] === false
-                && $context['completion_phase'] === SyncRunPhase::VodTmdb->value
-        );
-    });
+it('hands a sync run\'s VOD lookup to the Rust worker with its settings', function () {
+    $worker = app(RustWorker::class);
 
     (new FetchTmdbIds(vodPlaylistId: $this->playlist->id, user: $this->user, sendCompletionNotification: false, syncRunId: $this->run->id, completionPhase: SyncRunPhase::VodTmdb))
         ->handle(app(TmdbService::class));
 
+    expect($worker->pushed)->toHaveCount(1)
+        ->and($worker->pushed[0]['job'])->toBe('playlist.lookup-tmdb-ids');
+    ['scope' => $scope, 'options' => $options, 'context' => $context] = $worker->pushed[0]['data'];
+    expect($scope['vod_playlist_id'])->toBe($this->playlist->id)
+        ->and($scope['series_playlist_id'])->toBeNull()
+        ->and($options['tmdb']['api_key'])->toBe('fake-api-key')
+        ->and($options['confidence_threshold'])->toBe(75)
+        ->and($context['completion_phase'])->toBe(SyncRunPhase::VodTmdb->value)
+        ->and($context['sync_run_id'])->toBe($this->run->id);
     Bus::assertNothingBatched();
 });
 
-it('hands a lookup outside the pipeline over as ids, with what follows it', function () {
+it('hands a lookup outside the pipeline over as its scope, with what follows it', function () {
     $channels = Channel::factory()->count(2)->for($this->playlist)->create(['user_id' => $this->user->id, 'is_vod' => true, 'enabled' => true]);
     $series = Series::factory()->for($this->playlist)->create(['user_id' => $this->user->id, 'enabled' => true]);
     $worker = app(RustWorker::class);
@@ -79,24 +76,36 @@ it('hands a lookup outside the pipeline over as ids, with what follows it', func
         ->handle(app(TmdbService::class));
 
     expect($worker->pushed)->toHaveCount(1);
-    ['options' => $options, 'context' => $context] = $worker->pushed[0]['data'];
-    expect($options['channel_ids'])->toBe($channels->pluck('id')->sort()->values()->all())
-        ->and($options['series_ids'])->toBe([$series->id])
-        ->and($options)->not->toHaveKey('kind')
+    ['scope' => $scope, 'options' => $options, 'context' => $context] = $worker->pushed[0]['data'];
+    expect($scope['vod_channel_ids'])->toBe($channels->modelKeys())
+        ->and($scope['series_ids'])->toBe([$series->id])
+        ->and($scope['vod_playlist_id'])->toBeNull()
+        ->and($options)->not->toHaveKey('channel_ids')
+        ->and($options['user_id'])->toBe($this->user->id)
         ->and($context['sync_run_id'])->toBeNull()
         ->and($context['completion_phase'])->toBeNull()
-        ->and($context['vod_playlist_ids'])->toBe([$this->playlist->id])
-        ->and($context['series_playlist_ids'])->toBe([$this->playlist->id])
+        ->and($context['chain'])->toBeNull()
         ->and(unserialize(base64_decode($context['post_completion']))[0])->toBeInstanceOf(SyncSeriesStrmFiles::class);
 });
 
-it('finishes an empty lookup straight away', function () {
+it('leaves an empty lookup to the worker, which finishes it', function () {
     $worker = app(RustWorker::class);
-    $next = new SyncSeriesStrmFiles(notify: false);
 
-    (new FetchTmdbIds(seriesIds: [999999], user: $this->user, postCompletionJobs: [$next]))->handle(app(TmdbService::class));
+    (new FetchTmdbIds(seriesIds: [999999], user: $this->user, postCompletionJobs: [new SyncSeriesStrmFiles(notify: false)]))->handle(app(TmdbService::class));
 
-    expect($worker->pushed)->toBe([]);
-    Bus::assertChained([SyncSeriesStrmFiles::class]);
-    Notification::assertSentTo($this->user, DatabaseNotification::class, fn (DatabaseNotification $notification): bool => str_contains(json_encode($notification->data), '(0 processed)'));
+    expect($worker->pushed)->toHaveCount(1)
+        ->and($worker->pushed[0]['data']['scope']['series_ids'])->toBe([999999]);
+    Bus::assertNotDispatched(SyncSeriesStrmFiles::class);
+});
+
+it('hands the rest of its chain to the worker, which resumes it once the lookup ends', function () {
+    $worker = app(RustWorker::class);
+    $job = (new FetchTmdbIds(seriesIds: [999999], user: $this->user))->chain([new SyncSeriesStrmFiles(notify: false)]);
+
+    $job->handle(app(TmdbService::class));
+
+    $chain = $worker->pushed[0]['data']['context']['chain'];
+    expect($chain)->toBeString()
+        ->and(unserialize(unserialize(base64_decode($chain))['chained'][0]))->toBeInstanceOf(SyncSeriesStrmFiles::class)
+        ->and($job->chained)->toBe([]);
 });

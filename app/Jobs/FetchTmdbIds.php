@@ -16,7 +16,6 @@ use App\Services\TmdbService;
 use App\Settings\GeneralSettings;
 use App\Support\DvrLibraryFallback;
 use Filament\Notifications\Notification;
-use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Carbon;
@@ -29,7 +28,7 @@ use Illuminate\Support\Facades\Log;
  * plus TMDB/TVDB/IMDB IDs for VOD channels and Series.
  * Can process a single item or a batch of items.
  */
-class FetchTmdbIds implements ShouldQueue
+class FetchTmdbIds
 {
     use Queueable;
 
@@ -51,12 +50,6 @@ class FetchTmdbIds implements ShouldQueue
      * episodes have been added, so recently aired episodes TMDB lacked get picked up.
      */
     protected const EPISODE_RECHECK_DAYS = 7;
-
-    public int $batchChunkSize = self::BATCH_CHUNK_SIZE;
-
-    public $tries = 1;
-
-    public $timeout = 60 * 15; // 15 minutes per chunk
 
     protected int $foundCount = 0;
 
@@ -116,11 +109,24 @@ class FetchTmdbIds implements ShouldQueue
     }
 
     /**
-     * Execute the job: hand the lookup to the Rust worker (`playlist.fetch-tmdb-ids`), which
-     * notifies, reclassifies genre groups and completes the pipeline phase or runs the
-     * post-completion jobs.
+     * Execute the job: hand the lookup to the Rust worker. A sync pipeline phase's lookup is
+     * started by the worker itself; any other scope goes as the job's arguments
+     * (`playlist.lookup-tmdb-ids`), and the worker resolves it, notifies, reclassifies genre
+     * groups and runs what follows: the pipeline phase, the post-completion jobs or the rest
+     * of the chain this job is a step of.
      */
     public function handle(TmdbService $tmdb): void
+    {
+        try {
+            $this->lookup($tmdb, app(RustWorker::class));
+        } catch (\Throwable $exception) {
+            // Run inline, so the queue no longer calls failed() for it
+            $this->failed($exception);
+            throw $exception;
+        }
+    }
+
+    private function lookup(TmdbService $tmdb, RustWorker $rustWorker): void
     {
         Log::info('FetchTmdbIds: Starting job', [
             'vodPlaylistId' => $this->vodPlaylistId,
@@ -133,52 +139,27 @@ class FetchTmdbIds implements ShouldQueue
             'seriesCategoryIds' => $this->seriesCategoryIds,
         ]);
 
+        $chain = $rustWorker->takeChain($this);
+
         if (! $tmdb->isConfigured()) {
             Log::warning('FetchTmdbIds: TMDB API key not configured');
             $this->notifyUser('TMDB Metadata Fetch Failed', 'TMDB API key is not configured. Please add your API key in Settings.', 'danger');
 
             // Still advance the pipeline so downstream phases (FindReplace, ChannelMerge, etc.) run.
             $this->continueAfterLookup();
+            $rustWorker->resumeChain($chain);
 
             return;
         }
 
-        $vodCount = $this->buildVodQuery()?->count() ?? 0;
-        $seriesCount = $this->buildSeriesQuery()?->count() ?? 0;
-        $vodPlaylistIds = $this->resolveTouchedVodPlaylistIds();
-        $seriesPlaylistIds = $this->resolveTouchedSeriesPlaylistIds();
-
-        if ($vodCount + $seriesCount === 0) {
-            if ($this->sendCompletionNotification) {
-                self::notifyBatchCompleted($this->user, ['found' => 0, 'not_found' => 0, 'skipped' => 0, 'errors' => 0]);
-            }
-            self::reclassifyGroupsForPlaylistIds($vodPlaylistIds, $seriesPlaylistIds);
-            $this->continueAfterLookup();
-
-            return;
-        }
-
-        // A lookup the size the batch used to split up still says so when it starts and ends
-        $batched = ($vodCount + $seriesCount) > $this->batchChunkSize || $seriesCount > $this->seriesChunkSize();
-        app(RustWorker::class)->fetchTmdbIds($this->rustOptions($tmdb), [
+        $rustWorker->lookupTmdbIds($this->rustScope(), $this->rustOptions($tmdb), [
             'sync_run_id' => $this->syncRunId,
             'completion_phase' => $this->completionPhase?->value,
-            'batched' => $batched,
             'send_completion_notification' => $this->sendCompletionNotification,
             'user_id' => $this->user?->id,
-            'vod_playlist_ids' => $vodPlaylistIds,
-            'series_playlist_ids' => $seriesPlaylistIds,
             'post_completion' => $this->postCompletionJobs === [] ? null : base64_encode(serialize($this->postCompletionJobs)),
+            'chain' => $chain,
         ]);
-
-        if ($batched) {
-            $chunks = (int) ceil($vodCount / $this->batchChunkSize) + (int) ceil($seriesCount / $this->seriesChunkSize());
-            $this->notifyUser(
-                'TMDB Metadata Fetch Started',
-                "Large lookup split into {$chunks} jobs and queued for processing. You will receive a notification when the batch is complete.",
-                'info'
-            );
-        }
     }
 
     /**
@@ -194,16 +175,36 @@ class FetchTmdbIds implements ShouldQueue
     }
 
     /**
-     * The Rust worker's options for this lookup (`playlist.fetch-tmdb-ids`): a single playlist's
-     * VOD channels or series (the sync pipeline's phases) as a playlist run, any other scope as
-     * the VOD channel and series ids buildVodQuery() and buildSeriesQuery() resolve it to.
+     * The lookup's scope, as the Rust worker resolves it (`buildVodQuery()` and
+     * `buildSeriesQuery()`).
+     *
+     * @return array<string, mixed>
+     */
+    public function rustScope(): array
+    {
+        return [
+            'vod_playlist_id' => $this->vodPlaylistId,
+            'series_playlist_id' => $this->seriesPlaylistId,
+            'all_vod_playlists' => $this->allVodPlaylists,
+            'all_series_playlists' => $this->allSeriesPlaylists,
+            'vod_channel_ids' => $this->vodChannelIds === null ? null : array_values((array) $this->vodChannelIds),
+            'series_ids' => $this->seriesIds === null ? null : array_values((array) $this->seriesIds),
+            'vod_group_ids' => $this->vodGroupIds === null ? null : array_values((array) $this->vodGroupIds),
+            'series_category_ids' => $this->seriesCategoryIds === null ? null : array_values((array) $this->seriesCategoryIds),
+        ];
+    }
+
+    /**
+     * The Rust worker's settings for this lookup (`playlist.lookup-tmdb-ids`); the scope says
+     * which items it covers.
      *
      * @return array<string, mixed>
      */
     public function rustOptions(TmdbService $tmdb): array
     {
         $settings = app(GeneralSettings::class);
-        $options = [
+
+        return [
             'user_id' => $this->user?->id,
             'lookup_scope' => $this->lookupScope,
             'overwrite_existing' => $this->overwriteExisting,
@@ -216,31 +217,6 @@ class FetchTmdbIds implements ShouldQueue
             'tmdb' => $tmdb->rustConfig(),
             'confidence_threshold' => (int) ($settings->tmdb_confidence_threshold ?? 70),
         ];
-
-        if ($this->isPlaylistRun()) {
-            return [
-                'kind' => $this->vodPlaylistId !== null ? 'vod' : 'series',
-                'playlist_id' => $this->vodPlaylistId ?? $this->seriesPlaylistId,
-                ...$options,
-            ];
-        }
-
-        return [
-            'channel_ids' => $this->buildVodQuery()?->orderBy('id')->pluck('id')->map(fn ($id): int => (int) $id)->all() ?? [],
-            'series_ids' => $this->buildSeriesQuery()?->orderBy('id')->pluck('id')->map(fn ($id): int => (int) $id)->all() ?? [],
-            ...$options,
-        ];
-    }
-
-    /**
-     * One playlist's VOD channels or series, and nothing else.
-     */
-    protected function isPlaylistRun(): bool
-    {
-        return ($this->vodPlaylistId !== null) !== ($this->seriesPlaylistId !== null)
-            && ! $this->allVodPlaylists && ! $this->allSeriesPlaylists
-            && empty($this->vodChannelIds) && empty($this->seriesIds)
-            && empty($this->vodGroupIds) && empty($this->seriesCategoryIds);
     }
 
     /**
@@ -274,14 +250,6 @@ class FetchTmdbIds implements ShouldQueue
     }
 
     /**
-     * Maximum number of series per chunk job, never more than the overall chunk size.
-     */
-    protected function seriesChunkSize(): int
-    {
-        return min($this->batchChunkSize, self::SERIES_BATCH_CHUNK_SIZE);
-    }
-
-    /**
      * Apply the configured scope filter (enabled / new / both) to a query.
      */
     protected function applyScopeFilter(Builder $query): void
@@ -309,7 +277,8 @@ class FetchTmdbIds implements ShouldQueue
     }
 
     /**
-     * Build filtered VOD query based on job arguments.
+     * Build filtered VOD query based on job arguments. The Rust worker resolves lookups with
+     * its own port of this (`media::tmdb::scope`); keep the two in step.
      */
     protected function buildVodQuery(): ?Builder
     {
@@ -347,7 +316,8 @@ class FetchTmdbIds implements ShouldQueue
     }
 
     /**
-     * Build filtered series query based on job arguments.
+     * Build filtered series query based on job arguments. The Rust worker resolves lookups
+     * with its own port of this (`media::tmdb::scope`); keep the two in step.
      */
     protected function buildSeriesQuery(): ?Builder
     {
@@ -1411,47 +1381,6 @@ class FetchTmdbIds implements ShouldQueue
         $notification
             ->broadcast($this->user)
             ->sendToDatabase($this->user);
-    }
-
-    /**
-     * VOD playlist IDs touched by this job's current scope. Plain int array - safe to
-     * capture into a closure that Laravel will serialize (e.g. a Bus::batch()->finally()
-     * callback), unlike capturing $this/the job instance itself.
-     *
-     * Derives the IDs from buildVodQuery() so every scope is covered: whole-playlist,
-     * all-playlists, and the group- / channel-ID scoped runs (FetchTmdbIdsForGroupsAction).
-     *
-     * @return array<int>
-     */
-    protected function resolveTouchedVodPlaylistIds(): array
-    {
-        if ($this->vodPlaylistId) {
-            return [(int) $this->vodPlaylistId];
-        }
-
-        $vodQuery = $this->buildVodQuery();
-
-        return $vodQuery
-            ? (clone $vodQuery)->distinct()->pluck('playlist_id')->map(fn ($id): int => (int) $id)->all()
-            : [];
-    }
-
-    /**
-     * Series playlist IDs touched by this job's current scope. See resolveTouchedVodPlaylistIds().
-     *
-     * @return array<int>
-     */
-    protected function resolveTouchedSeriesPlaylistIds(): array
-    {
-        if ($this->seriesPlaylistId) {
-            return [(int) $this->seriesPlaylistId];
-        }
-
-        $seriesQuery = $this->buildSeriesQuery();
-
-        return $seriesQuery
-            ? (clone $seriesQuery)->distinct()->pluck('playlist_id')->map(fn ($id): int => (int) $id)->all()
-            : [];
     }
 
     /**

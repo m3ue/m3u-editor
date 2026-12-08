@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Services\LocalMediaService;
 use App\Services\TmdbService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Queue;
 
@@ -588,7 +589,7 @@ it('can disable auto_fetch_metadata for local integrations', function () {
 });
 
 it('dispatches FetchTmdbIds job when auto_fetch_metadata is enabled and items synced', function () {
-    Queue::fake([FetchTmdbIds::class]);
+    Bus::fake([FetchTmdbIds::class]);
 
     // Mock TmdbService to return configured
     $this->mock(TmdbService::class, function ($mock) {
@@ -627,14 +628,14 @@ it('dispatches FetchTmdbIds job when auto_fetch_metadata is enabled and items sy
     $method = $reflection->getMethod('dispatchMetadataLookup');
     $method->invoke($job, $integration, $playlist);
 
-    Queue::assertPushed(FetchTmdbIds::class, function ($job) use ($playlist) {
+    Bus::assertDispatched(FetchTmdbIds::class, function ($job) use ($playlist) {
         return $job->vodPlaylistId === $playlist->id
             && $job->seriesPlaylistId === $playlist->id;
     });
 });
 
 it('does not dispatch FetchTmdbIds job when auto_fetch_metadata is disabled', function () {
-    Queue::fake([FetchTmdbIds::class]);
+    Bus::fake([FetchTmdbIds::class]);
 
     // Use withoutEvents to prevent model observers from dispatching jobs
     $integration = MediaServerIntegration::withoutEvents(function () {
@@ -665,11 +666,11 @@ it('does not dispatch FetchTmdbIds job when auto_fetch_metadata is disabled', fu
     $method = $reflection->getMethod('dispatchMetadataLookup');
     $method->invoke($job, $integration, $playlist);
 
-    Queue::assertNotPushed(FetchTmdbIds::class);
+    Bus::assertNotDispatched(FetchTmdbIds::class);
 });
 
 it('does not dispatch FetchTmdbIds job when no items were synced', function () {
-    Queue::fake([FetchTmdbIds::class]);
+    Bus::fake([FetchTmdbIds::class]);
 
     $this->mock(TmdbService::class, function ($mock) {
         $mock->shouldReceive('isConfigured')->andReturn(true);
@@ -704,11 +705,11 @@ it('does not dispatch FetchTmdbIds job when no items were synced', function () {
     $method = $reflection->getMethod('dispatchMetadataLookup');
     $method->invoke($job, $integration, $playlist);
 
-    Queue::assertNotPushed(FetchTmdbIds::class);
+    Bus::assertNotDispatched(FetchTmdbIds::class);
 });
 
 it('does not dispatch FetchTmdbIds job for non-local integrations', function () {
-    Queue::fake([FetchTmdbIds::class]);
+    Bus::fake([FetchTmdbIds::class]);
 
     $this->mock(TmdbService::class, function ($mock) {
         $mock->shouldReceive('isConfigured')->andReturn(true);
@@ -745,11 +746,11 @@ it('does not dispatch FetchTmdbIds job for non-local integrations', function () 
     $method = $reflection->getMethod('dispatchMetadataLookup');
     $method->invoke($job, $integration, $playlist);
 
-    Queue::assertNotPushed(FetchTmdbIds::class);
+    Bus::assertNotDispatched(FetchTmdbIds::class);
 });
 
 it('dispatches FetchTmdbIds job for webdav integrations', function () {
-    Queue::fake([FetchTmdbIds::class]);
+    Bus::fake([FetchTmdbIds::class]);
 
     $this->mock(TmdbService::class, function ($mock) {
         $mock->shouldReceive('isConfigured')->andReturn(true);
@@ -785,7 +786,7 @@ it('dispatches FetchTmdbIds job for webdav integrations', function () {
     $method = $reflection->getMethod('dispatchMetadataLookup');
     $method->invoke($job, $integration, $playlist);
 
-    Queue::assertPushed(FetchTmdbIds::class, function ($job) use ($playlist) {
+    Bus::assertDispatched(FetchTmdbIds::class, function ($job) use ($playlist) {
         return $job->vodPlaylistId === $playlist->id
             && $job->seriesPlaylistId === $playlist->id;
     });
