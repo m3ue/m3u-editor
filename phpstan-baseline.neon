@@ -6493,24 +6493,6 @@ parameters:
 			path: app/Jobs/CopyAttributesToPlaylist.php
 
 		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$id\.$#'
-			identifier: property.notFound
-			count: 2
-			path: app/Jobs/DuplicateCustomPlaylist.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$name\.$#'
-			identifier: property.notFound
-			count: 2
-			path: app/Jobs/DuplicateCustomPlaylist.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$order_column\.$#'
-			identifier: property.notFound
-			count: 2
-			path: app/Jobs/DuplicateCustomPlaylist.php
-
-		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$generate_nfo_files\.$#'
 			identifier: property.notFound
 			count: 1

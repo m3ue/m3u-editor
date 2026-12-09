@@ -1,5 +1,5 @@
 //! Strings as the editor's PHP handles them: `trim()`'s character set, PHP falsiness,
-//! `str_ireplace()`, `Str::limit()` (measured with mbstring's display widths) and `Str::slug()`.
+//! `str_ireplace()`, `Str::limit()` (measured with mbstring's display widths), `Str::slug()` and `Str::orderedUuid()`.
 
 /// PHP's default `trim()` character set: space, `\t`, `\n`, `\r`, `\0` and `\x0B`.
 pub fn trim(value: &str) -> &str {
@@ -245,6 +245,23 @@ pub fn strtr(text: &str, pairs: &[(String, String)]) -> String {
     out
 }
 
+/// `Str::orderedUuid()`: a time-ordered UUID (the first 48 bits are the milliseconds).
+pub fn ordered_uuid(at: laravel::time::Timestamp) -> String {
+    let millis = at.as_millisecond() as u64;
+    let random = &laravel::str::uuid().into_bytes()[..10];
+    let hex: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
+    let time = format!("{:012x}", millis & 0xFFFF_FFFF_FFFF);
+    format!(
+        "{}-{}-4{}-{}{}-{}",
+        &time[..8],
+        &time[8..12],
+        &hex[..3],
+        ["8", "9", "a", "b"][(random[2] & 3) as usize],
+        &hex[3..6],
+        &hex[6..18]
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -273,5 +290,13 @@ mod tests {
         assert_eq!(slug("  My Playlist_2 (HD) @ Home! "), "my-playlist-2-hd-at-home");
         assert_eq!(slug("Télé--Québec"), "tele-quebec");
         assert_eq!(slug("a.b"), "ab");
+    }
+
+    #[test]
+    fn ordered_uuids_look_like_uuids() {
+        let uuid = ordered_uuid("2026-12-04T12:00:00Z".parse().unwrap());
+        assert_eq!(uuid.len(), 36);
+        assert_eq!(&uuid[14..15], "4");
+        assert!(uuid.starts_with("01a240ec-f200-4"));
     }
 }

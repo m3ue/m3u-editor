@@ -562,7 +562,7 @@ suite_custom_playlist() {
         if [ "$case" = processing ]; then
             worker "${PREFIX}_rust" custom-playlist:processing "$OUT/custom-playlist.json" | cut -c1-200
         elif [ "$case" = duplicate ]; then
-            worker "${PREFIX}_rust" custom-playlist:duplicate-items "$OUT/custom-playlist.json" | cut -c1-200
+            worker "${PREFIX}_rust" custom-playlist:duplicate "$OUT/custom-playlist.json" | cut -c1-200
         else
             worker "${PREFIX}_rust" custom-playlist:edit "$OUT/custom-playlist.json" | cut -c1-200
         fi

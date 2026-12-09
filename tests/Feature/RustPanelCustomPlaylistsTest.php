@@ -6,7 +6,6 @@
  * (rust-worker/src/http/panel/custom_playlists.rs), held to it by the http parity suite.
  */
 
-use App\Jobs\DuplicateCustomPlaylist as DuplicateCustomPlaylistJob;
 use App\Models\Channel;
 use App\Models\CustomPlaylist;
 use App\Models\Playlist;
@@ -73,7 +72,12 @@ it('detaches an item and its playlist group tags now, or queues a bulk detach', 
 it('queues a copy of the user\'s custom playlist under a new name', function () {
     DuplicateCustomPlaylist::run(['playlist' => $this->custom->id, 'name' => 'Copy'], $this->user);
 
-    Bus::assertDispatched(DuplicateCustomPlaylistJob::class, fn (DuplicateCustomPlaylistJob $job): bool => $job->playlist->is($this->custom) && $job->name === 'Copy');
+    expect(app(RustWorker::class)->pushed)->toBe([[
+        'job' => 'custom-playlist.duplicate',
+        'data' => ['options' => ['custom_playlist_id' => $this->custom->id, 'name' => 'Copy']],
+        'queue_suffix' => '',
+        'delay_seconds' => 0,
+    ]]);
 
     expect(fn () => DuplicateCustomPlaylist::run(['playlist' => $this->custom->id], $this->user))->toThrow(ValidationException::class);
 });

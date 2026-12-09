@@ -3,18 +3,18 @@
 /**
  * The custom-playlist suite: the worker's custom playlist add/detach jobs (in place of
  * AddItemsToCustomPlaylist, AddGroupsToCustomPlaylist and DetachItemsFromCustomPlaylist), the
- * processing rules and the duplicate, against one custom playlist, one after another. PHP's side
- * is the goldens recorded before those jobs moved to the worker.
+ * processing rules and the duplicate (DuplicateCustomPlaylist), against one custom playlist,
+ * one after another. PHP's side is the goldens recorded before those jobs moved to the worker.
  *
  * Usage: DB_DATABASE=<copy> php custom_playlist.php setup <playlist_id>
  *        DB_DATABASE=<copy> php custom_playlist.php cases
  *        DB_DATABASE=<copy> php custom_playlist.php options <playlist_id> <case> <out.json>
  *
  * An add or detach case's options are the job's `{operation, request}` for the worker's
- * `custom-playlist:edit`; the processing and duplicate cases' are what their editor jobs push.
+ * `custom-playlist:edit`, and the duplicate's the options of `custom-playlist:duplicate`; the
+ * processing case's are what its editor job pushes.
  */
 
-use App\Jobs\DuplicateCustomPlaylist;
 use App\Jobs\RunCustomPlaylistProcessing;
 use App\Models\CustomPlaylist;
 use App\Models\Playlist;
@@ -72,7 +72,7 @@ $cases = function (Playlist $playlist): array {
             return new RunCustomPlaylistProcessing($custom->fresh());
         },
         // The custom playlist duplicated (its links and tags copied to the copy's tags)
-        'duplicate' => fn () => new DuplicateCustomPlaylist($custom->fresh()),
+        'duplicate' => fn () => ['custom_playlist_id' => $custom->id, 'name' => null],
         // Channels and series detached again
         'detach-channels' => fn () => $edit('detach-items', $live(1500, 1200)),
         'detach-series' => fn () => $edit('detach-items', DB::table('series')->where('playlist_id', $playlist->id)->orderBy('id')->limit(20)->pluck('id')->all(), [], 'series'),

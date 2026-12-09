@@ -204,6 +204,14 @@ struct Duplicate {
 /// playlist is the user's.
 pub(super) async fn duplicate(call: &Call<'_>) -> laravel::Result<Response> {
     let input: Duplicate = call.input().await?;
-    playlist(call, input.playlist).await?;
-    call.queue().await
+    let playlist = playlist(call, input.playlist).await?;
+    crate::jobs::DuplicateCustomPlaylist {
+        options: crate::custom_playlist::duplicate::Options {
+            custom_playlist_id: playlist.id,
+            name: Some(input.name),
+        },
+    }
+    .dispatch()
+    .await?;
+    Ok(php_json(200, &json!({ "queued": true })))
 }

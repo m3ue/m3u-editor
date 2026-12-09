@@ -2,15 +2,15 @@
 
 namespace App\Panel\CustomPlaylists;
 
-use App\Jobs\DuplicateCustomPlaylist as DuplicateCustomPlaylistJob;
 use App\Models\CustomPlaylist;
 use App\Models\User;
 use App\Panel\QueuedPanelAction;
-use Illuminate\Support\Facades\Bus;
+use App\Services\RustWorker;
 use Illuminate\Support\Facades\Validator;
 
 /**
- * Duplicate: copies the custom playlist under a new name, in the background.
+ * Duplicate: copies the custom playlist under a new name, in the background (the Rust
+ * worker's `custom-playlist.duplicate`).
  */
 class DuplicateCustomPlaylist extends QueuedPanelAction
 {
@@ -29,9 +29,6 @@ class DuplicateCustomPlaylist extends QueuedPanelAction
 
     public function queue(User $user, array $input): void
     {
-        $playlist = CustomPlaylist::find($input['playlist']);
-        if ($playlist) {
-            Bus::dispatch(new DuplicateCustomPlaylistJob($playlist, $input['name']));
-        }
+        app(RustWorker::class)->duplicateCustomPlaylist((int) $input['playlist'], $input['name']);
     }
 }

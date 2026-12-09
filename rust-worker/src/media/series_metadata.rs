@@ -422,23 +422,6 @@ fn limit_width(value: &str, limit: usize) -> String {
 static EPISODE_TITLE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"S[0-9]{2}E[0-9]{2} - (.*)").expect("valid pattern"));
 
-/// `Str::orderedUuid()`: a time-ordered UUID (the first 48 bits are the milliseconds).
-fn ordered_uuid(at: laravel::time::Timestamp) -> String {
-    let millis = at.as_millisecond() as u64;
-    let random = &laravel::str::uuid().into_bytes()[..10];
-    let hex: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
-    let time = format!("{:012x}", millis & 0xFFFF_FFFF_FFFF);
-    format!(
-        "{}-{}-4{}-{}{}-{}",
-        &time[..8],
-        &time[8..12],
-        &hex[..3],
-        ["8", "9", "a", "b"][(random[2] & 3) as usize],
-        &hex[3..6],
-        &hex[6..18]
-    )
-}
-
 /// `Series::fetchMetadata()` for a stale series (the caller skips custom and fresh ones). Any
 /// failure aborts the run, as the sync pipeline's batch does.
 async fn fetch_series(
@@ -501,7 +484,7 @@ async fn store(
     let seasons = get(detail, "seasons").unwrap_or(&empty);
     let info = get(detail, "info").cloned().unwrap_or_else(|| empty.clone());
     let episodes = get(detail, "episodes").unwrap_or(&empty);
-    let batch_no = ordered_uuid(app_time::instant());
+    let batch_no = strings::ordered_uuid(app_time::instant());
 
     // `isset($info['last_modified']) && $info['last_modified']`
     let last_modified =
@@ -1108,13 +1091,5 @@ mod tests {
         assert_eq!(resolve_season_info(&seasons, &Key::Int(3)), json!([]));
         let positional = json!([{"name": "A"}, {"name": "B"}]);
         assert_eq!(resolve_season_info(&positional, &Key::Int(2))["name"], "B");
-    }
-
-    #[test]
-    fn ordered_uuids_look_like_uuids() {
-        let uuid = ordered_uuid("2026-12-04T12:00:00Z".parse().unwrap());
-        assert_eq!(uuid.len(), 36);
-        assert_eq!(&uuid[14..15], "4");
-        assert!(uuid.starts_with("01a240ec-f200-4"));
     }
 }

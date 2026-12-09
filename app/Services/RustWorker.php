@@ -509,6 +509,19 @@ class RustWorker
     }
 
     /**
+     * Duplicate a custom playlist in place of DuplicateCustomPlaylist
+     * (`custom-playlist.duplicate`): the worker copies it under `$name` (else "{name} (Copy)")
+     * with its tags, bouquets and links, then notifies the user.
+     */
+    public function duplicateCustomPlaylist(int $customPlaylistId, ?string $name = null): string
+    {
+        return $this->push('custom-playlist.duplicate', ['options' => [
+            'custom_playlist_id' => $customPlaylistId,
+            'name' => $name,
+        ]]);
+    }
+
+    /**
      * Probe a playlist's live channels for its Live Probe phase, in place of
      * ProbeChannelStreams (`playlist.probe-live-streams`).
      *
