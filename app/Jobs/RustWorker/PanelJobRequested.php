@@ -10,10 +10,8 @@ use App\Jobs\ProcessM3uImport;
 use App\Jobs\ProcessM3uImportSeries;
 use App\Jobs\ProcessVodChannels;
 use App\Jobs\QueueDynamicGroupCacheDownloads;
-use App\Jobs\RefreshMediaServerLibraryJob;
 use App\Jobs\SyncPlexDvrJob;
 use App\Models\Epg;
-use App\Models\MediaServerIntegration;
 use App\Models\Playlist;
 use App\Models\User;
 use App\Panel\DvrRecordings\RetryDvrRecordings;
@@ -30,14 +28,14 @@ use Illuminate\Support\Facades\Bus;
  * a media server library sync, a playlist's series or VOD metadata fetch, a TMDB fetch, an
  * EPG import, or a Plex DVR sync. Delayed work
  * comes back here too, once the worker has held it for the delay (`editor.request-job`). The worker's jobs
- * use it too: a media server library refresh after a STRM sync, or the rest of the PHP job
+ * use it too: the rest of the PHP job
  * chain a run took over (`resume_chain`), that chain's catch callbacks when the run failed
  * (`fail_chain`), or the jobs a TMDB lookup runs once it finished (`dispatch_chain`).
  */
 class PanelJobRequested
 {
     /**
-     * @param  array{job: string, data: array<string, mixed>}  $data  `job` is process_m3u_import, process_series, process_vod, fetch_tmdb_ids (`match_source_playlist_ids` chains a source match rebuild for each after the lookup), process_epg_import (`queued_at` for a delayed resync), queue_dynamic_group_cache_downloads, download_cached_content_file (a held-back download attempt), dvr_recording (`action` is retry, cancel, comskip or nfo), plex_dvr_sync, refresh_media_server_library, held_media_server_library_refresh (one queueAfter() held for its delay), resume_chain, fail_chain (`chain` and `message`), dispatch_chain or panel_action
+     * @param  array{job: string, data: array<string, mixed>}  $data  `job` is process_m3u_import, process_series, process_vod, fetch_tmdb_ids (`match_source_playlist_ids` chains a source match rebuild for each after the lookup), process_epg_import (`queued_at` for a delayed resync), queue_dynamic_group_cache_downloads, download_cached_content_file (a held-back download attempt), dvr_recording (`action` is retry, cancel, comskip or nfo), plex_dvr_sync, resume_chain, fail_chain (`chain` and `message`), dispatch_chain or panel_action
      */
     public function handle(Job $job, array $data): void
     {
@@ -82,13 +80,6 @@ class PanelJobRequested
             )),
             'dvr_recording' => RetryDvrRecordings::queueDvrJob((string) $input['action'], (int) $input['recording_id']),
             'plex_dvr_sync' => SyncPlexDvrJob::dispatchIfConfigured(trigger: $input['trigger']),
-            // Unique per server for five minutes, as SyncVodStrmFiles queued it
-            'refresh_media_server_library' => ($integration = MediaServerIntegration::find($input['integration_id'] ?? null))
-                ? RefreshMediaServerLibraryJob::queueAfter($integration, (bool) $input['notify'], (int) $input['delay'])
-                : null,
-            'held_media_server_library_refresh' => ($integration = MediaServerIntegration::find($input['integration_id'] ?? null))
-                ? RefreshMediaServerLibraryJob::queueHeld($integration, (bool) $input['notify'])
-                : null,
             'resume_chain' => app(RustWorker::class)->resumeChain($input['chain'] ?? null),
             // A failed run outside the sync pipeline: the catch callbacks of the chain it took over
             'fail_chain' => app(RustWorker::class)->failChain($input['chain'] ?? null, new Exception((string) ($input['message'] ?? ''))),

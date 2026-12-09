@@ -7,9 +7,8 @@ use laravel::db::{self, col};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::http::panel::request_job;
-use crate::jobs::CompleteSyncPhase;
 use crate::jobs::ProbeVodStreams;
+use crate::jobs::{CompleteSyncPhase, RefreshMediaServerLibrary};
 use crate::models::SyncRunPhase;
 use crate::notifications::{Notification, existing_user};
 use crate::playlist::strm_sync::SeriesError;
@@ -296,7 +295,7 @@ async fn settings_with(kind: Kind, has: db::Condition) -> laravel::Result<Vec<(i
 }
 
 /// `RefreshMediaServerLibraryJob::dispatch($integration, $notify)->delay(...)` for each server
-/// that still exists. The refresh itself is still the editor's job.
+/// that still exists.
 async fn dispatch_refreshes(refreshes: &[Refresh], notify: bool) -> laravel::Result<()> {
     for refresh in refreshes {
         let exists = db::table("media_server_integrations")
@@ -304,11 +303,7 @@ async fn dispatch_refreshes(refreshes: &[Refresh], notify: bool) -> laravel::Res
             .exists()
             .await?;
         if exists {
-            request_job(
-                "refresh_media_server_library",
-                json!({"integration_id": refresh.integration_id, "notify": notify, "delay": refresh.delay}),
-            )
-            .await?;
+            RefreshMediaServerLibrary::queue_after(refresh.integration_id, notify, refresh.delay).await?;
         }
     }
     Ok(())

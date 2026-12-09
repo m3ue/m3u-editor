@@ -940,7 +940,9 @@ class PlexService implements MediaServer
     {
         try {
             // Get all libraries first
-            $response = $this->client()->get('/library/sections');
+            // Failed responses come back rather than throw, so one failed section doesn't stop
+            // the others and is named in the result
+            $response = $this->client()->retry(2, 1000, throw: false)->get('/library/sections');
 
             if (! $response->successful()) {
                 return [
@@ -975,7 +977,7 @@ class PlexService implements MediaServer
                     continue;
                 }
 
-                $refreshResponse = $this->client()->get("/library/sections/{$sectionKey}/refresh");
+                $refreshResponse = $this->client()->retry(2, 1000, throw: false)->get("/library/sections/{$sectionKey}/refresh");
 
                 if ($refreshResponse->successful()) {
                     $refreshedCount++;

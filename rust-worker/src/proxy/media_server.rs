@@ -1,6 +1,7 @@
 //! Media server integrations as streaming reaches them (`MediaServerService::make()`): an
 //! Emby, Jellyfin or Plex item's direct stream URL (`getDirectStreamUrl()`), and whether
-//! the server answers right now (`isReachable()`).
+//! the server answers right now (`isReachable()`). The library scan
+//! (`media::library_refresh`) uses the same client.
 
 use laravel::http::client::{self, PendingRequest};
 use laravel::model::model;
@@ -15,6 +16,7 @@ use crate::support::json as php;
 pub struct Integration {
     pub id: i64,
     pub user_id: i64,
+    pub name: String,
     #[column("type")]
     pub kind: String,
     pub enabled: bool,
@@ -96,7 +98,7 @@ impl Integration {
     }
 
     /// `client()`: JSON API requests with the server's auth.
-    fn client(&self, request: PendingRequest) -> PendingRequest {
+    pub(crate) fn client(&self, request: PendingRequest) -> PendingRequest {
         let mut request = request.timeout(Self::request_timeout().seconds()).accept_json();
         if self.kind == "plex" {
             request = request.header("X-Plex-Token", self.key());

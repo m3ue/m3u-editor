@@ -217,6 +217,16 @@ impl CacheLock {
         acquired.then_some(Self { key, owner })
     }
 
+    /// `->forceRelease()`: whoever holds it.
+    pub async fn force_release(name: &str) {
+        if let Ok(connection) = redis::default_connection() {
+            let _: Result<(), _> = connection
+                .eval("return redis.call('del', KEYS[1])")
+                .key(key(name))
+                .await;
+        }
+    }
+
     /// `->release()`: only while this process still owns it.
     pub async fn release(self) {
         if let Ok(connection) = redis::default_connection() {

@@ -1,8 +1,13 @@
 use std::time::Duration;
 
 use laravel::queue::{Queueable, job};
+use laravel::time::ToSpan;
 
+use crate::media::library_refresh;
 use crate::media::server_sync::{self, Options};
+use crate::notifications::Notification;
+use crate::proxy::media_server::Integration;
+use crate::support::php_cache::CacheLock;
 use crate::support::{app_time, lock::RedisLock, strings};
 
 /// `config('dev.media_server_sync_timeout')`'s cap, in seconds.
@@ -88,5 +93,111 @@ impl SyncMediaServer {
                 .await
             }
         }
+    }
+}
+
+/// `RefreshMediaServerLibraryJob`'s unique id, under Laravel's unique job lock prefix: the
+/// editor's refreshes and the worker's take the same lock, so they collapse together.
+fn refresh_lock(integration_id: i64) -> String {
+    format!("laravel_unique_job:App\\Jobs\\RefreshMediaServerLibraryJob:refresh-media-server-{integration_id}")
+}
+
+/// `RefreshMediaServerLibraryJob::$uniqueFor`: the refreshes asked for within five minutes
+/// of a queued or running one are dropped, so a bulk STRM sync scans each server once.
+const REFRESH_UNIQUE_SECONDS: u64 = 300;
+
+/// The editor's `RefreshMediaServerLibraryJob`: a media server's library scan, its owner told
+/// how it went when asked to. Queued through `queue_after()`, which holds its unique lock.
+#[derive(Queueable)]
+pub struct RefreshMediaServerLibrary {
+    pub integration_id: i64,
+    pub notify: bool,
+}
+
+#[job(name = "media-server.refresh-library", tries = 3, timeout = 5.minutes())]
+impl RefreshMediaServerLibrary {
+    async fn handle(self) -> laravel::Result<()> {
+        let refreshed = self.refresh().await;
+        // The queue releases a unique job's lock once it ran
+        Self::forget_lock(self.integration_id).await;
+        refreshed
+    }
+
+    async fn failed(self, _error: &laravel::Error) -> laravel::Result<()> {
+        Self::forget_lock(self.integration_id).await;
+        Ok(())
+    }
+}
+
+impl RefreshMediaServerLibrary {
+    /// `queueAfter()`: the refresh queued after `delay_seconds`, unless one for the server is
+    /// already queued or running.
+    pub async fn queue_after(integration_id: i64, notify: bool, delay_seconds: i64) -> laravel::Result<()> {
+        if CacheLock::try_acquire(&refresh_lock(integration_id), REFRESH_UNIQUE_SECONDS)
+            .await
+            .is_none()
+        {
+            return Ok(());
+        }
+        let refresh = Self { integration_id, notify };
+        if delay_seconds > 0 {
+            refresh.dispatch().delay(delay_seconds.seconds()).await?;
+        } else {
+            refresh.dispatch().await?;
+        }
+        Ok(())
+    }
+
+    /// The server's refresh lock released, so the next request queues again.
+    pub async fn forget_lock(integration_id: i64) {
+        CacheLock::force_release(&refresh_lock(integration_id)).await;
+    }
+
+    async fn refresh(&self) -> laravel::Result<()> {
+        let Some(integration) = Integration::query()
+            .filter(Integration::id.eq(self.integration_id))
+            .first()
+            .await?
+        else {
+            return Ok(());
+        };
+        if !matches!(integration.kind.as_str(), "jellyfin" | "emby" | "plex") {
+            tracing::warn!(
+                integration_id = integration.id,
+                kind = integration.kind,
+                "RefreshMediaServerLibraryJob: Unsupported media server type"
+            );
+            return Ok(());
+        }
+
+        let outcome = library_refresh::refresh(&integration).await;
+        let notification = if outcome.success {
+            tracing::info!(
+                integration_id = integration.id,
+                server_name = integration.name,
+                "RefreshMediaServerLibraryJob: Library refresh triggered"
+            );
+            Notification::success()
+                .title("Media Server Library Scan")
+                .body(format!("Library scan triggered on \"{}\".", integration.name))
+        } else {
+            tracing::error!(
+                integration_id = integration.id,
+                message = outcome.message,
+                "RefreshMediaServerLibraryJob: Failed to trigger library refresh"
+            );
+            Notification::danger()
+                .title("Media Server Library Scan Failed")
+                .body(format!(
+                    "Failed to trigger library scan on \"{}\": {}",
+                    integration.name, outcome.message
+                ))
+        };
+        if self.notify
+            && let Some(user_id) = crate::notifications::existing_user(Some(integration.user_id)).await?
+        {
+            notification.send_to(user_id).await?;
+        }
+        Ok(())
     }
 }

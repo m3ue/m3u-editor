@@ -563,7 +563,6 @@ $summary = fn (string $job, array $data): array => match ($job) {
     'playlist.dynamic-group-ids' => ['job' => $job, 'playlist_id' => $data['playlist_id'], 'tmdb' => ['key' => hash('sha256', $data['tmdb']['api_key']), 'language' => $data['tmdb']['language'], 'rate_limit' => $data['tmdb']['rate_limit']], 'rules' => $data['rules'], 'context' => $data['context']],
     'playlist.custom-playlist-sync' => ['job' => $job, 'playlist_id' => $data['playlist_id'], 'options' => $data['options'] + ['active_group_ids' => [], 'owns_all_tracked_rows' => false, 'sibling_group_ids' => []], 'context' => $data['context']],
     'custom-playlist.processing' => ['job' => $job, 'options' => $data['options'], 'context' => $data['context']],
-    'media-server-refresh' => ['job' => $job, 'integration_id' => $data['integration_id'], 'notify' => $data['notify'], 'delay' => $data['delay']],
     'post-process.run' => ['job' => $job, 'post_process_id' => $data['post_process_id'], 'target' => $data['target'], 'sync_status_id' => $data['sync_status_id']],
     default => ['job' => $job],
 };
@@ -626,11 +625,8 @@ $tmdbFake = function (): void {
 $pushed = [];
 $mockWorker = function () use (&$pushed): void {
     $worker = Mockery::mock(RustWorker::class)->makePartial();
-    $worker->shouldReceive('push')->andReturnUsing(function (string $job, array $data, string $queueSuffix = '', int $delaySeconds = 0) use (&$pushed): string {
-        // A library refresh the worker holds for its delay prints as the delayed refresh did
-        $pushed[] = $job === 'editor.request-job' && $data['job'] === 'held_media_server_library_refresh'
-            ? ['media-server-refresh', [...$data['data'], 'delay' => $delaySeconds]]
-            : [$job, $data];
+    $worker->shouldReceive('push')->andReturnUsing(function (string $job, array $data) use (&$pushed): string {
+        $pushed[] = [$job, $data];
 
         return 'parity';
     });

@@ -714,6 +714,10 @@ pub async fn dispatch_sync_phases(phases: PathBuf, console: &mut Console) -> lar
 
     let dispatches: Vec<Dispatch> = serde_json::from_slice(&std::fs::read(phases)?)?;
     let callbacks = crate::support::callbacks::fake();
+    // A rerun starts with no refresh held over from the last one
+    for integration in crate::models::MediaServerIntegration::query().get().await? {
+        crate::jobs::RefreshMediaServerLibrary::forget_lock(integration.id).await;
+    }
     for dispatch in dispatches {
         let Some(run) = SyncRun::query()
             .filter(SyncRun::id.eq(dispatch.sync_run_id))
@@ -888,6 +892,12 @@ pub async fn dispatch_sync_phases(phases: PathBuf, console: &mut Console) -> lar
         // The scrubbers the Live Probe phase runs, as the suite prints the ones PHP queued
         for pushed in queue.pushed::<crate::jobs::ProcessChannelScrubber>() {
             lines.push(json!({"job": "scrubber", "channel_scrubber_id": pushed.job().channel_scrubber_id}));
+        }
+        // The media server refreshes a STRM pass queued, as the suite prints the ones PHP
+        // queued (their unique locks held for the rest of the run, as PHP's are)
+        for pushed in queue.pushed::<crate::jobs::RefreshMediaServerLibrary>() {
+            let job = pushed.job();
+            lines.push(json!({"job": "media-server-refresh", "integration_id": job.integration_id, "notify": job.notify, "delay": pushed.delay().as_secs()}));
         }
         // The editor callbacks (PanelJobRequested for a Plex DVR sync or a PHP job chain),
         // which the suite runs on this copy as the editor's queue would

@@ -1211,8 +1211,9 @@ class EmbyJellyfinService implements MediaServer
         }
 
         try {
-            // Both Emby and Jellyfin use the same endpoint for library refresh
-            $response = $this->client()->post('/Library/Refresh');
+            // Both Emby and Jellyfin use the same endpoint for library refresh. A refused
+            // refresh comes back as its response, so its status is reported
+            $response = $this->client()->retry(2, 1000, throw: false)->post('/Library/Refresh');
 
             if ($response->successful()) {
                 Log::info('EmbyJellyfinService: Library refresh triggered', [
