@@ -25,6 +25,7 @@ use App\Panel\Networks\GenerateNetworkSchedules;
 use App\Panel\PanelAction;
 use App\Panel\QueuedPanelAction;
 use App\Services\RustWorker;
+use Exception;
 use Illuminate\Contracts\Queue\Job;
 use Illuminate\Support\Facades\Bus;
 
@@ -35,13 +36,13 @@ use Illuminate\Support\Facades\Bus;
  * EPG import, cache build, mapping or candidate build, or a Plex DVR sync. Delayed work
  * comes back here too, once the worker has held it for the delay (`editor.request-job`). The worker's jobs
  * use it too: a media server library refresh after a STRM sync, or the rest of the PHP job
- * chain a run took over (`resume_chain`), or the jobs a TMDB lookup runs once it finished
- * (`dispatch_chain`).
+ * chain a run took over (`resume_chain`), that chain's catch callbacks when the run failed
+ * (`fail_chain`), or the jobs a TMDB lookup runs once it finished (`dispatch_chain`).
  */
 class PanelJobRequested
 {
     /**
-     * @param  array{job: string, data: array<string, mixed>}  $data  `job` is process_m3u_import, sync_media_server, process_series, process_vod, fetch_tmdb_ids, process_epg_import (`queued_at` for a delayed resync), generate_epg_cache, map_epg, build_epg_map_candidates, regenerate_network_schedule, process_channel_scrubber, queue_dynamic_group_cache_downloads, download_cached_content_file (a held-back download attempt), dvr_recording (`action` is retry, cancel, comskip or nfo), plex_dvr_sync, refresh_media_server_library, held_media_server_library_refresh (one queueAfter() held for its delay), resume_chain or panel_action
+     * @param  array{job: string, data: array<string, mixed>}  $data  `job` is process_m3u_import, sync_media_server, process_series, process_vod, fetch_tmdb_ids, process_epg_import (`queued_at` for a delayed resync), generate_epg_cache, map_epg, build_epg_map_candidates, regenerate_network_schedule, process_channel_scrubber, queue_dynamic_group_cache_downloads, download_cached_content_file (a held-back download attempt), dvr_recording (`action` is retry, cancel, comskip or nfo), plex_dvr_sync, refresh_media_server_library, held_media_server_library_refresh (one queueAfter() held for its delay), resume_chain, fail_chain (`chain` and `message`), dispatch_chain or panel_action
      */
     public function handle(Job $job, array $data): void
     {
@@ -100,6 +101,8 @@ class PanelJobRequested
                 ? RefreshMediaServerLibraryJob::queueHeld($integration, (bool) $input['notify'])
                 : null,
             'resume_chain' => app(RustWorker::class)->resumeChain($input['chain'] ?? null),
+            // A failed run outside the sync pipeline: the catch callbacks of the chain it took over
+            'fail_chain' => app(RustWorker::class)->failChain($input['chain'] ?? null, new Exception((string) ($input['message'] ?? ''))),
             // A finished TMDB lookup's post-completion jobs (FetchTmdbIds' serialized list)
             'dispatch_chain' => filled($input['jobs'] ?? null)
                 ? Bus::chain(unserialize(base64_decode((string) $input['jobs'])))->dispatch()

@@ -122,19 +122,13 @@ async fn report(playlist_id: i64, kind: &str, job: &str, result: Value, context:
 }
 
 /// Stands in for the pipeline phase chain's `->catch()`: fails the sync run, or (outside the
-/// pipeline) the editor's `PlaylistRulesFailed` fails the chain the run was part of.
-async fn failed(playlist_id: i64, kind: &str, message: &str, context: Value) -> laravel::Result<()> {
+/// pipeline) has the editor run the catch callbacks of the chain the run was part of.
+pub async fn failed(playlist_id: i64, kind: &str, message: &str, context: Value) -> laravel::Result<()> {
     if let Some(run_id) = sync_run_id(&context) {
         return sync_pipeline::fail_running(run_id, &format!("Chain job failed: {message}")).await;
     }
-    report(
-        playlist_id,
-        kind,
-        "App\\Jobs\\RustWorker\\PlaylistRulesFailed@handle",
-        json!({"message": message}),
-        context,
-    )
-    .await
+    tracing::error!("Rust worker {kind} run failed for playlist {playlist_id}: {message}");
+    callbacks::fail_chain(&context, message).await
 }
 
 /// Queued by the editor's sync pipeline for its Channel Merge phase, in place of the

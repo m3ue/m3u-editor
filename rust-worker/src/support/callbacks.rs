@@ -99,3 +99,20 @@ pub async fn resume_chain(context: &Value) -> laravel::Result<()> {
         _ => Ok(()),
     }
 }
+
+/// `RustWorker::failChain()`: the catch callbacks of the PHP chain a failed worker run took over
+/// (the `chain` its context carries, from `takeChain()`), run by the editor with `message` as
+/// the exception. Nothing to do when the job wasn't part of a chain.
+pub async fn fail_chain(context: &Value, message: &str) -> laravel::Result<()> {
+    match context.get("chain").and_then(Value::as_str) {
+        Some(chain) if !chain.is_empty() => {
+            push(
+                "default",
+                "App\\Jobs\\RustWorker\\PanelJobRequested@handle",
+                serde_json::json!({ "job": "fail_chain", "data": { "chain": chain, "message": message } }),
+            )
+            .await
+        }
+        _ => Ok(()),
+    }
+}
