@@ -367,6 +367,17 @@ suite_epg_mapping() {
         php_on "${PREFIX}_rust" epg_mapping.php candidates-options "$OUT/epg-candidates.json" | grep -v "\] local\.INFO"
         worker_log "${PREFIX}_rust" epg:build-map-candidates "$OUT/epg-candidates.json" > "$OUT/epg-candidates-out.txt"
         compare epg-candidates "$XTREAM" "epg-candidates-$variant"
+        # The panel's run of the same map, started by the editor's job and by the worker's
+        # StartEpgMap on copies of what the run left: the mapping each queues and the map row
+        copy_db "${PREFIX}_rust" "${PREFIX}_start_php"
+        copy_db "${PREFIX}_rust" "${PREFIX}_start_rust"
+        php_on "${PREFIX}_start_php" epg_mapping.php start-options "$OUT/epg-start-php.json" "$OUT/epg-start.json" | grep -v "\] local\.INFO"
+        worker_log "${PREFIX}_start_rust" epg:start-map "$OUT/epg-start.json" | grep '^{' > "$OUT/epg-start-rust.json"
+        for side in php rust; do
+            python3 -I "$LIB/epg_start.py" "$OUT/epg-start-$side.json" > "$OUT/epg-start-$side.txt"
+            php_on "${PREFIX}_start_$side" snapshot.php epg-start-map "$XTREAM" >> "$OUT/epg-start-$side.txt"
+        done
+        python3 -I "$LIB/diff.py" "$OUT/epg-start-php.txt" "$OUT/epg-start-rust.txt" || FAILED=1
     done
 }
 

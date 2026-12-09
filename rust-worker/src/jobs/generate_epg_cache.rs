@@ -105,8 +105,8 @@ impl StartEpgCache {
         let notify = self.notify;
         let timezone = GeneralSettings::load().await?.timezone_name();
         let now = app_time::to_second(app_time::now(&app_time::timezone(Some(&timezone))));
-        // `microtime(true)`, for the build's duration
-        let started_at = app_time::instant().as_microsecond() as f64 / 1_000_000.0;
+        // `microtime(true)` (the real clock, as the editor's finish reads it), for the build's duration
+        let started_at = Timestamp::now().as_microsecond() as f64 / 1_000_000.0;
 
         if epg.is_merged.unwrap_or(false) {
             tracing::info!("Skipping cache generation for merged EPG {}.", epg.uuid);

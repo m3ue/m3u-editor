@@ -13,6 +13,7 @@
  *   epg-mapping      the mappable channels' EPG channel and logo type (with custom playlists'
  *                    own channels and mappable movies), and the EPG maps
  *   epg-candidates   EPG maps' review candidates (alternatives JSON as stored)
+ *   epg-start-map    the EPG maps as a started run leaves them (name, status, progress, counts)
  *   xtream-account   the playlist's xtream_status, its profiles' provider info and its series
  *   unmerge          failover links and the enabled flags of the playlist's channels and episodes
  *   duplicate        the newest playlist and every row copied for it
@@ -248,6 +249,11 @@ if ($kind === 'import') {
         echo "candidate\t", $json($row), "\n";
     }
     foreach (DB::table('epg_maps')->orderBy('id')->get(['id', 'candidates_building', 'candidates_progress', DB::raw('candidates_built_at is not null as built')]) as $row) {
+        echo "map\t", $json($row), "\n";
+    }
+} elseif ($kind === 'epg-start-map') {
+    // The batch uuid and the clock columns differ between runs
+    foreach (DB::table('epg_maps')->orderBy('id')->get(['id', 'name', 'status', 'progress', 'processing', 'total_channel_count', 'current_mapped_count', 'errors', DB::raw('mapped_at is not null as mapped')]) as $row) {
         echo "map\t", $json($row), "\n";
     }
 } elseif ($kind === 'xtream-account') {

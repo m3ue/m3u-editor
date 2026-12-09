@@ -10,9 +10,13 @@
  *        DB_DATABASE=<copy> php epg_mapping.php php <playlist_id> <variant>
  *        DB_DATABASE=<copy> php epg_mapping.php options <playlist_id> <variant> <out.json>
  *        DB_DATABASE=<copy> php epg_mapping.php candidates-options <out.json>
+ *        DB_DATABASE=<copy> php epg_mapping.php start-options <out.json> <start.json>
  *
  * candidates-options names the latest map, whose review candidates the worker's
  * epg:build-map-candidates builds as the panel's build queues them (PHP's side is a golden).
+ * start-options runs the latest map again as the panel's run did (MapPlaylistChannelsToEpg
+ * with the map's id), writing the mapping it hands the worker, and names the map for the
+ * worker's epg:start-map (StartEpgMap) to start on a copy of the same database.
  *
  * Variants: default (one EPG, default settings), tuned (quality indicators removed, name
  * matches first, EPG icons, prefix cleanup, looser thresholds), merged (a merged EPG with a
@@ -228,6 +232,20 @@ if ($mode === 'php') {
     });
     app()->instance(RustWorker::class, $worker);
     $mapping = $job((int) $argv[2], $argv[3]);
+    $mapping->setJob(Mockery::mock(Job::class));
+    $mapping->handle();
+} elseif ($mode === 'start-options') {
+    $map = DB::table('epg_maps')->orderByDesc('id')->first();
+    file_put_contents($argv[3], json_encode(['epg_id' => $map->epg_id, 'playlist_id' => $map->playlist_id, 'epg_map_id' => $map->id], JSON_THROW_ON_ERROR));
+    $worker = Mockery::mock(RustWorker::class)->makePartial();
+    $worker->shouldReceive('isEnabled')->andReturnTrue();
+    $worker->shouldReceive('push')->once()->andReturnUsing(function (string $job, array $data) use ($argv): string {
+        file_put_contents($argv[2], json_encode($data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
+
+        return 'parity';
+    });
+    app()->instance(RustWorker::class, $worker);
+    $mapping = new MapPlaylistChannelsToEpg(epg: $map->epg_id, playlist: $map->playlist_id, epgMapId: $map->id);
     $mapping->setJob(Mockery::mock(Job::class));
     $mapping->handle();
 } elseif ($mode === 'candidates-options') {

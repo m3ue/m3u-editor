@@ -2,12 +2,13 @@
 
 use laravel::db::{self, Values, col};
 use laravel::prelude::*;
+use laravel::time::Timestamp;
 use serde_json::{Value, json};
 
-use super::{Boolean, Call, Changes, hand_back, request_job};
+use super::{Boolean, Call, Changes, hand_back};
 use crate::epg::mapping::CandidateOptions;
 use crate::http::response::php_json;
-use crate::jobs::BuildEpgMapCandidates;
+use crate::jobs::{BuildEpgMapCandidates, StartEpgMap};
 use crate::models::{Channel, Epg, EpgChannel, EpgMap, EpgMapCandidate, EpgMapPolicy};
 use crate::playlist::sync_reset;
 use crate::support::app_time;
@@ -73,10 +74,14 @@ pub(super) async fn run(call: &Call<'_>) -> laravel::Result<Response> {
             .set_if(map.processing, "processing", false)
             .save(call, EpgMap::query().filter(EpgMap::id.eq(map.id)))
             .await?;
-        request_job(
-            "map_epg",
-            json!({ "epg_id": map.epg_id, "playlist_id": map.playlist_id, "epg_map_id": map.id }),
-        )
+        StartEpgMap {
+            epg_id: map.epg_id,
+            playlist_id: map.playlist_id,
+            epg_map_id: map.id,
+            // `microtime(true)`, after the restart's reset, for the run's reset guard
+            queued_at: Timestamp::now().as_microsecond() as f64 / 1_000_000.0,
+        }
+        .dispatch()
         .await?;
         started.push(map.id);
     }

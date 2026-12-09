@@ -335,6 +335,44 @@ pub async fn build_epg_map_candidates(job: PathBuf, console: &mut Console) -> la
     Ok(())
 }
 
+/// Start an EPG map run now with the queue faked (for local testing), as the panel's run
+/// queues it, and print the mapping it would queue as JSON. The file holds
+/// `{"epg_id": .., "playlist_id": .., "epg_map_id": ..}`.
+#[command("epg:start-map")]
+pub async fn start_epg_map(job: PathBuf, console: &mut Console) -> laravel::Result<()> {
+    use crate::jobs::{MapEpgChannels, StartEpgMap};
+
+    #[derive(serde::Deserialize)]
+    struct Start {
+        epg_id: i64,
+        #[serde(default)]
+        playlist_id: Option<i64>,
+        epg_map_id: i64,
+    }
+
+    let Start {
+        epg_id,
+        playlist_id,
+        epg_map_id,
+    } = serde_json::from_slice(&std::fs::read(job)?)?;
+    let queue = laravel::queue::fake().only::<MapEpgChannels>();
+    StartEpgMap {
+        epg_id,
+        playlist_id,
+        epg_map_id,
+        queued_at: laravel::time::Timestamp::now().as_microsecond() as f64 / 1_000_000.0,
+    }
+    .dispatch_sync()
+    .await?;
+    for pushed in queue.pushed::<MapEpgChannels>() {
+        let mapping = pushed.job();
+        console.line(
+            json!({"options": mapping.options, "timezone": mapping.timezone, "context": mapping.context}).to_string(),
+        );
+    }
+    Ok(())
+}
+
 /// Run a series category import now, without queueing (for local testing). The file holds
 /// the options `SyncXtreamSeries` sends.
 #[command("xtream:sync-series")]
