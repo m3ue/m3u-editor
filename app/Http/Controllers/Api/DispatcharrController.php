@@ -198,7 +198,8 @@ class DispatcharrController extends Controller
             ->where('channels.enabled', true)
             ->where('channels.is_vod', false)
             ->orderBy('channels.channel')
-            ->orderByRaw('COALESCE(channels.channel_minor, 0)');
+            ->orderByRaw('COALESCE(channels.channel_minor, 0)')
+            ->orderBy('channels.id');
 
         $total = $channelsQuery->count();
 

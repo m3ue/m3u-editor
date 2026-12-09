@@ -318,6 +318,8 @@ async fn channel_list(request: Request) -> laravel::Result<Response> {
         .order_by(col("channels.channel").asc())
         // The editor's `orderByRaw()`
         .order_by(db::raw!("COALESCE(channels.channel_minor, 0)"))
+        // Ties (unnumbered channels) need a stable order for paging
+        .order_by(col("channels.id").asc())
         // Laravel drops a negative limit
         .when_some(u64::try_from(limit).ok(), |query, limit| query.limit(limit))
         .offset(u64::try_from(offset).unwrap_or(0))
