@@ -16,6 +16,7 @@ mod import_epg_channels;
 mod import_playlist;
 mod media_server_sync;
 mod network_schedule;
+mod plex_dvr_sync;
 mod populate_dvr_programmes;
 mod post_process;
 mod probe_streams;
@@ -47,6 +48,7 @@ pub use import_playlist::{
 };
 pub use media_server_sync::{RefreshMediaServerLibrary, StartMediaServerSync, SyncMediaServer};
 pub use network_schedule::GenerateNetworkSchedule;
+pub use plex_dvr_sync::SyncPlexDvr;
 pub use populate_dvr_programmes::PopulateDvrProgrammes;
 pub use post_process::RunPostProcess;
 pub use probe_streams::{ProbeLiveStreams, ProbeVodStreams};

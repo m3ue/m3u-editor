@@ -5,8 +5,8 @@ use laravel::prelude::*;
 use laravel::validation::Sometimes;
 use serde_json::json;
 
+use super::Call;
 use super::groups::groups;
-use super::{Call, request_job};
 use crate::custom_playlist::{items, processing};
 use crate::http::response::php_json;
 use crate::models::{Category, Channel, CustomPlaylistPolicy, Group, OutputCustomPlaylist, Series};
@@ -164,7 +164,7 @@ pub(super) async fn recount(call: &Call<'_>) -> laravel::Result<Response> {
     let playlist = playlist(call, input.playlist).await?;
     owned_items(call, "channel", &input.ids).await?;
     processing::recount(playlist.id, &input.ids, input.start).await?;
-    request_job("plex_dvr_sync", json!({ "trigger": "custom_playlist_recount" })).await?;
+    crate::jobs::SyncPlexDvr::queue_if_configured(None, "custom_playlist_recount").await?;
     Ok(php_json(200, &json!({ "recounted": input.ids.len() })))
 }
 

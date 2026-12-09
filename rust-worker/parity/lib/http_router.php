@@ -1,7 +1,6 @@
 <?php
 
 use App\Jobs\RustWorker\PanelJobRequested;
-use App\Jobs\RustWorker\TokenApiJobRequested;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Foundation\Bootstrap\LoadConfiguration;
 use Illuminate\Http\Request;
@@ -64,12 +63,12 @@ $app->booted(function (): void {
 });
 
 // The editor beside the worker (PARITY_EDITOR_JOBS, on the worker's copy): runs the editor
-// jobs the worker handed back (PanelJobRequested, TokenApiJobRequested) as the editor's queue
-// would, so what they do inline lands as the PHP side's request did it. Their queued jobs are
-// dropped as the PHP side's are; the worker's other editor callbacks are dropped unrun.
+// jobs the worker handed back (PanelJobRequested) as the editor's queue would, so what they
+// do inline lands as the PHP side's request did it. Their queued jobs are dropped as the PHP
+// side's are; the worker's other editor callbacks are dropped unrun.
 if (getenv('PARITY_EDITOR_JOBS') && parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH) === '/__parity/editor-jobs') {
     $app->make(Kernel::class)->bootstrap();
-    $handOffs = [PanelJobRequested::class.'@handle', TokenApiJobRequested::class.'@handle'];
+    $handOffs = [PanelJobRequested::class.'@handle'];
     $queue = Queue::connection('redis');
     $ran = 0;
     while ($job = $queue->pop('default')) {

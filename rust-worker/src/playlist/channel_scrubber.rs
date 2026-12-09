@@ -17,7 +17,6 @@ use laravel::db::{self, Values, col};
 use laravel::time::Timestamp;
 use serde_json::json;
 
-use crate::http::panel::request_job;
 use crate::jobs::MergePlaylistChannels;
 use crate::models::{
     Channel, ChannelFailover, ChannelScrubber, ChannelScrubberLog, ChannelScrubberLogChannel, Playlist,
@@ -291,7 +290,7 @@ pub async fn fail(scrubber_id: i64, message: &str, timezone: &TimeZone) -> larav
 /// changed, then `ProcessChannelScrubberComplete::handle()`.
 pub async fn finish(started: &Started, counts: &Counts, timezone: &TimeZone) -> laravel::Result<()> {
     if counts.enabled_changed {
-        request_job("plex_dvr_sync", json!({"trigger": "channel_observer"})).await?;
+        crate::jobs::SyncPlexDvr::queue_if_configured(None, "channel_observer").await?;
     }
     complete(started, timezone).await
 }

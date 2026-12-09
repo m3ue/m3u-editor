@@ -714,10 +714,11 @@ pub async fn dispatch_sync_phases(phases: PathBuf, console: &mut Console) -> lar
 
     let dispatches: Vec<Dispatch> = serde_json::from_slice(&std::fs::read(phases)?)?;
     let callbacks = crate::support::callbacks::fake();
-    // A rerun starts with no refresh held over from the last one
+    // A rerun starts with no refresh or Plex DVR sync held over from the last one
     for integration in crate::models::MediaServerIntegration::query().get().await? {
         crate::jobs::RefreshMediaServerLibrary::forget_lock(integration.id).await;
     }
+    crate::jobs::SyncPlexDvr::forget_lock(None).await;
     for dispatch in dispatches {
         let Some(run) = SyncRun::query()
             .filter(SyncRun::id.eq(dispatch.sync_run_id))
@@ -899,7 +900,10 @@ pub async fn dispatch_sync_phases(phases: PathBuf, console: &mut Console) -> lar
             let job = pushed.job();
             lines.push(json!({"job": "media-server-refresh", "integration_id": job.integration_id, "notify": job.notify, "delay": pushed.delay().as_secs()}));
         }
-        // The editor callbacks (PanelJobRequested for a Plex DVR sync or a PHP job chain),
+        for pushed in queue.pushed::<crate::jobs::SyncPlexDvr>() {
+            lines.push(json!({"job": "plex-dvr-sync", "trigger": pushed.job().trigger}));
+        }
+        // The editor callbacks (PanelJobRequested for a PHP job chain),
         // which the suite runs on this copy as the editor's queue would
         for (job, data) in callbacks.take() {
             lines.push(json!({"job": "callback", "callback": job, "data": data}));
@@ -1069,6 +1073,8 @@ pub async fn sync_completed(cases: PathBuf, console: &mut Console) -> laravel::R
     let hooks = crate::support::plugin_hooks::fake();
     for case in cases {
         let queue = laravel::queue::fake();
+        // The Plex DVR sync's unique lock from the case before
+        crate::jobs::SyncPlexDvr::forget_lock(None).await;
         sync_listener::completed(case.model, case.id, case.sync_run_id).await?;
 
         let mut lines = Vec::new();
@@ -1106,9 +1112,13 @@ pub async fn sync_completed(cases: PathBuf, console: &mut Console) -> laravel::R
             let job = pushed.job();
             lines.push(json!({"job": "post-process.run", "post_process_id": job.post_process_id, "target": job.target, "sync_status_id": job.sync_status_id}));
         }
-        // As the editor request it replaced (`generate_epg_cache`), the line the golden recorded
+        // As the editor requests they replaced (`generate_epg_cache`, `plex_dvr_sync`), the
+        // lines the golden recorded
         for pushed in queue.pushed::<StartEpgCache>() {
             lines.push(request("generate_epg_cache", &json!({"uuid": pushed.job().uuid})));
+        }
+        for pushed in queue.pushed::<crate::jobs::SyncPlexDvr>() {
+            lines.push(request("plex_dvr_sync", &json!({"trigger": pushed.job().trigger})));
         }
         for (_, data) in callbacks.take() {
             lines.push(request(data["job"].as_str().unwrap_or_default(), &data["data"]));

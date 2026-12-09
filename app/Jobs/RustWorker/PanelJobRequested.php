@@ -10,7 +10,6 @@ use App\Jobs\ProcessM3uImport;
 use App\Jobs\ProcessM3uImportSeries;
 use App\Jobs\ProcessVodChannels;
 use App\Jobs\QueueDynamicGroupCacheDownloads;
-use App\Jobs\SyncPlexDvrJob;
 use App\Models\Epg;
 use App\Models\Playlist;
 use App\Models\User;
@@ -35,7 +34,7 @@ use Illuminate\Support\Facades\Bus;
 class PanelJobRequested
 {
     /**
-     * @param  array{job: string, data: array<string, mixed>}  $data  `job` is process_m3u_import, process_series, process_vod, fetch_tmdb_ids (`match_source_playlist_ids` chains a source match rebuild for each after the lookup), process_epg_import (`queued_at` for a delayed resync), queue_dynamic_group_cache_downloads, download_cached_content_file (a held-back download attempt), dvr_recording (`action` is retry, cancel, comskip or nfo), plex_dvr_sync, resume_chain, fail_chain (`chain` and `message`), dispatch_chain or panel_action
+     * @param  array{job: string, data: array<string, mixed>}  $data  `job` is process_m3u_import, process_series, process_vod, fetch_tmdb_ids (`match_source_playlist_ids` chains a source match rebuild for each after the lookup), process_epg_import (`queued_at` for a delayed resync), queue_dynamic_group_cache_downloads, download_cached_content_file (a held-back download attempt), dvr_recording (`action` is retry, cancel, comskip or nfo), resume_chain, fail_chain (`chain` and `message`), dispatch_chain or panel_action
      */
     public function handle(Job $job, array $data): void
     {
@@ -79,7 +78,6 @@ class PanelJobRequested
                 $input['give_up_at'] ?? null,
             )),
             'dvr_recording' => RetryDvrRecordings::queueDvrJob((string) $input['action'], (int) $input['recording_id']),
-            'plex_dvr_sync' => SyncPlexDvrJob::dispatchIfConfigured(trigger: $input['trigger']),
             'resume_chain' => app(RustWorker::class)->resumeChain($input['chain'] ?? null),
             // A failed run outside the sync pipeline: the catch callbacks of the chain it took over
             'fail_chain' => app(RustWorker::class)->failChain($input['chain'] ?? null, new Exception((string) ($input['message'] ?? ''))),

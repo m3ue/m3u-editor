@@ -1163,7 +1163,7 @@ class PlexManagementService
             : "{$totalMapped} channels in sync across {$tunerCount} tuner(s)";
 
         if ($epgRefreshed) {
-            $message .= ' — EPG refresh triggered';
+            $message .= ' - EPG refresh triggered';
         }
 
         return [

@@ -1,11 +1,13 @@
 //! Media server integrations as streaming reaches them (`MediaServerService::make()`): an
 //! Emby, Jellyfin or Plex item's direct stream URL (`getDirectStreamUrl()`), and whether
 //! the server answers right now (`isReachable()`). The library scan
-//! (`media::library_refresh`) uses the same client.
+//! (`media::library_refresh`) uses the same client, and the Plex DVR channel sync
+//! (`media::plex_dvr`) the same table.
 
+use laravel::db::Json;
 use laravel::http::client::{self, PendingRequest};
 use laravel::model::model;
-use laravel::time::ToSpan;
+use laravel::time::{Timestamp, ToSpan};
 use serde_json::Value;
 
 use crate::http::input::Input;
@@ -30,6 +32,10 @@ pub struct Integration {
     pub webdav_username: Option<String>,
     pub webdav_password: Option<String>,
     pub playlist_id: Option<i64>,
+    pub plex_management_enabled: bool,
+    pub plex_dvr_id: Option<String>,
+    pub plex_dvr_tuners: Option<Json<Value>>,
+    pub updated_at: Option<Timestamp>,
 }
 
 impl Integration {

@@ -4,7 +4,6 @@ use serde_json::{Value, json};
 
 use laravel::db::{self, col};
 
-use crate::http::panel::request_job;
 use crate::jobs::CompleteSyncPhase;
 use crate::models::SyncRunPhase;
 use crate::notifications::{Notification, existing_user};
@@ -311,7 +310,7 @@ pub(crate) async fn channel_enable_done(
         && let Some(playlist) = Owner::find(playlist_id).await?
     {
         if counts.enabled > 0 || counts.disabled > 0 {
-            request_job("plex_dvr_sync", json!({"trigger": "channel_enable_rules"})).await?;
+            crate::jobs::SyncPlexDvr::queue_if_configured(None, "channel_enable_rules").await?;
         }
         notify_channel_enable(&playlist, counts).await?;
     }
@@ -332,7 +331,7 @@ pub(crate) async fn channel_merge_done(
         }
     }
     if results.iter().any(|counts| counts.enabled_changed) {
-        request_job("plex_dvr_sync", json!({"trigger": "channel_observer"})).await?;
+        crate::jobs::SyncPlexDvr::queue_if_configured(None, "channel_observer").await?;
     }
     finish(context, SyncRunPhase::ChannelMerge).await
 }

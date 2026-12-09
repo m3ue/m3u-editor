@@ -9,6 +9,7 @@ pub mod library_refresh;
 pub mod logo_cache;
 pub mod logos;
 pub mod on_demand;
+pub mod plex_dvr;
 pub mod series_metadata;
 pub mod series_sync;
 pub mod server_sync;

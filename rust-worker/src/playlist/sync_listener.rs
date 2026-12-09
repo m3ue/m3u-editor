@@ -14,7 +14,6 @@ use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::http::panel::request_job;
 use crate::jobs::{
     MergePlaylistChannels, MergePlaylistSeries, ProbeLiveStreams, ProcessChannelScrubber, RunFindReplaceRules,
     StartEpgCache,
@@ -80,7 +79,7 @@ async fn playlist_synced(playlist_id: i64, sync_run_id: Option<i64>) -> laravel:
                 .await?;
         }
         // The channel maps of the Plex DVR (its lineup may have changed)
-        request_job("plex_dvr_sync", json!({"trigger": "playlist_sync"})).await?;
+        crate::jobs::SyncPlexDvr::queue_if_configured(None, "playlist_sync").await?;
     }
 
     post_process::dispatch(
@@ -306,7 +305,7 @@ async fn epg_synced(epg_id: i64) -> laravel::Result<()> {
     .await?;
 
     // The Plex DVR's guide (the EPG data changed)
-    request_job("plex_dvr_sync", json!({"trigger": "epg_sync"})).await?;
+    crate::jobs::SyncPlexDvr::queue_if_configured(None, "epg_sync").await?;
     Ok(())
 }
 

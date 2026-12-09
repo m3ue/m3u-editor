@@ -8,7 +8,7 @@ use laravel::prelude::*;
 use laravel::validation::Sometimes;
 use serde_json::json;
 
-use super::{Boolean, Call, Size, hand_back, request_job};
+use super::{Boolean, Call, Size, hand_back};
 use crate::http::response::php_json;
 use crate::models::{Channel, Group, GroupPolicy};
 use crate::playlist::rules;
@@ -80,7 +80,7 @@ pub(super) async fn update(call: &Call<'_>) -> laravel::Result<Response> {
                 } else {
                     "group_bulk_disable_groups"
                 };
-                request_job("plex_dvr_sync", json!({ "trigger": trigger })).await?;
+                crate::jobs::SyncPlexDvr::queue_if_configured(None, trigger).await?;
             }
         }
         (_, Sometimes::Present(profile)) => {
@@ -148,7 +148,7 @@ pub(super) async fn channels_enabled(call: &Call<'_>) -> laravel::Result<Respons
     if selected.iter().any(|group| group.kind.as_deref() == Some("live")) {
         let scope = if selected.len() == 1 { "group_" } else { "group_bulk_" };
         let state = if input.enabled { "enable" } else { "disable" };
-        request_job("plex_dvr_sync", json!({ "trigger": format!("{scope}{state}") })).await?;
+        crate::jobs::SyncPlexDvr::queue_if_configured(None, &format!("{scope}{state}")).await?;
     }
     Ok(php_json(200, &json!({ "groups": selected.len() })))
 }

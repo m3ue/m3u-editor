@@ -476,7 +476,7 @@ async fn channel_update_response(call: &Call<'_>, id: i64) -> Result<Response, R
             .await?;
         // The observer's `updated()`: Plex DVR sync when `enabled` changed
         if dirty.iter().any(|(column, _)| *column == "enabled") {
-            super::request_job("plex_dvr_sync", json!({})).await?;
+            crate::jobs::SyncPlexDvr::queue_if_configured(None, "channel_observer").await?;
         }
     }
 

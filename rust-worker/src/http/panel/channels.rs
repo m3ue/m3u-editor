@@ -9,7 +9,7 @@ use laravel::validation::Sometimes;
 use serde_json::{Value, json};
 
 use super::super::response::php_json;
-use super::{Boolean, Call, Numeric, PhpArray, Size, hand_back, request_job};
+use super::{Boolean, Call, Numeric, PhpArray, Size, hand_back};
 use crate::media::logo_cache;
 use crate::models::{Channel, ChannelPolicy, Epg, EpgChannel, EpgPolicy, Group, GroupPolicy};
 use crate::playlist::import::sql;
@@ -191,7 +191,7 @@ pub(super) async fn update(call: &Call<'_>) -> laravel::Result<Response> {
         let kind = if input.vod { "vod" } else { "channel" };
         let change = if enabled { "enable" } else { "disable" };
         let trigger = format!("{kind}_bulk_{change}");
-        request_job("plex_dvr_sync", json!({ "trigger": trigger })).await?;
+        crate::jobs::SyncPlexDvr::queue_if_configured(None, &trigger).await?;
     }
     Ok(php_json(200, &json!({ "updated": updated })))
 }
@@ -294,7 +294,7 @@ pub(super) async fn recount(call: &Call<'_>) -> laravel::Result<Response> {
         .await?;
     epg::clear_cache_for_channel_ids(&input.ids).await?;
     if !input.vod {
-        request_job("plex_dvr_sync", json!({ "trigger": "channel_recount" })).await?;
+        crate::jobs::SyncPlexDvr::queue_if_configured(None, "channel_recount").await?;
     }
     Ok(php_json(200, &json!({ "renumbered": input.ids.len() })))
 }

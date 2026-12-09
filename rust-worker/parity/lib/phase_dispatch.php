@@ -39,7 +39,6 @@ use App\Jobs\RustWorker\PlaylistRulesRun;
 use App\Jobs\RustWorker\SeriesMetadataFetched;
 use App\Jobs\RustWorker\VodMetadataFetched;
 use App\Jobs\SyncDynamicGroups;
-use App\Jobs\SyncPlexDvrJob;
 use App\Models\Channel;
 use App\Models\ChannelScrubber;
 use App\Models\CustomPlaylist;
@@ -589,19 +588,13 @@ $queuedCacheDownloads = function () use (&$printedCacheDownloads): void {
     }
 };
 
-/** The media server refreshes and Plex DVR syncs queued since the last call, as lines. */
+/** The media server refreshes queued since the last call, as lines. */
 $printedMediaJobs = [];
 $queuedMediaJobs = function () use (&$printedMediaJobs): void {
     foreach (Bus::dispatched(RefreshMediaServerLibraryJob::class) as $job) {
         if (! isset($printedMediaJobs[spl_object_id($job)])) {
             $printedMediaJobs[spl_object_id($job)] = true;
             echo json_encode(['job' => 'media-server-refresh', 'integration_id' => $job->integration->id, 'notify' => $job->notify, 'delay' => (int) now()->diffInSeconds($job->delay)]), "\n";
-        }
-    }
-    foreach (Bus::dispatched(SyncPlexDvrJob::class) as $job) {
-        if (! isset($printedMediaJobs[spl_object_id($job)])) {
-            $printedMediaJobs[spl_object_id($job)] = true;
-            echo json_encode(['job' => 'plex-dvr-sync', 'trigger' => $job->trigger]), "\n";
         }
     }
 };

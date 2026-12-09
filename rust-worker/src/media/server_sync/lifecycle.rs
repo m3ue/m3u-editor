@@ -445,7 +445,7 @@ pub async fn finish(options: &Options, outcome: &Outcome, timezone: &TimeZone) -
     }
     // `ChannelObserver::updated()` on the channels the sync re-enabled
     if outcome.enabled_changed {
-        request_job("plex_dvr_sync", json!({"trigger": "channel_observer"})).await?;
+        crate::jobs::SyncPlexDvr::queue_if_configured(None, "channel_observer").await?;
     }
     let integration = find(options.integration_id).await?;
     let playlist = Playlist::query()

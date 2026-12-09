@@ -1,0 +1,677 @@
+//! `PlexManagementService::syncDvrChannels()`: a Plex DVR's channel map brought in line with
+//! the HDHR lineup of each playlist registered as one of its tuners. The panel's own Plex
+//! management (registering tuners, Force Sync) stays in the editor.
+
+use std::collections::{HashMap, HashSet};
+use std::time::Duration;
+
+use laravel::http::client::{self, PendingRequest, Response};
+use laravel::model::update;
+use laravel::time::ToSpan;
+use serde_json::Value;
+
+use crate::playlist::output;
+use crate::proxy::media_server::Integration;
+use crate::support::url::{console_root, rawurlencode, urlencode};
+use crate::support::{app_time, json, settings::GeneralSettings};
+
+/// The waits Plex needs after the guide refresh and the device scan it runs asynchronously
+/// (`sleep(8)` and `sleep(3)`); tests skip them.
+#[derive(Debug, Clone, Copy)]
+pub struct Waits {
+    pub guide_refresh: Duration,
+    pub device_scan: Duration,
+}
+
+impl Waits {
+    pub const PLEX: Self = Self {
+        guide_refresh: Duration::from_secs(8),
+        device_scan: Duration::from_secs(3),
+    };
+    pub const NONE: Self = Self {
+        guide_refresh: Duration::ZERO,
+        device_scan: Duration::ZERO,
+    };
+}
+
+/// A sync's result: `{success, message, mapped_channels, changed}`.
+#[derive(Debug, PartialEq)]
+pub struct Outcome {
+    pub success: bool,
+    pub message: String,
+    pub mapped_channels: usize,
+    pub changed: bool,
+}
+
+impl Outcome {
+    fn failed(message: impl Into<String>) -> Self {
+        Self {
+            success: false,
+            message: message.into(),
+            mapped_channels: 0,
+            changed: false,
+        }
+    }
+
+    fn synced(message: impl Into<String>, mapped_channels: usize, changed: bool) -> Self {
+        Self {
+            success: true,
+            message: message.into(),
+            mapped_channels,
+            changed,
+        }
+    }
+}
+
+/// `syncDvrChannels()`: the guide refreshed first so Plex matches against fresh XMLTV data,
+/// then each tuner's channel map synced.
+pub async fn sync_channels(integration: &Integration, waits: Waits) -> Outcome {
+    let tuners = integration
+        .plex_dvr_tuners
+        .as_ref()
+        .map(|tuners| tuners.0.clone())
+        .unwrap_or(Value::Null);
+    let dvr_id = integration.plex_dvr_id.clone().unwrap_or_default();
+    if !truthy(&dvr_id) || !json::truthy(&tuners) {
+        return Outcome::failed("DVR not fully configured. Register a DVR tuner first.");
+    }
+    let plex = Plex { integration };
+    if !plex.dvr_exists(&dvr_id).await {
+        return Outcome::failed(
+            "DVR no longer exists in Plex. Local state has been cleaned up. Please re-register the DVR tuner.",
+        );
+    }
+
+    // Plex re-fetches the XMLTV guide before HDHR channels are matched to its lineup
+    let guide_refreshed = matches!(
+        plex.send(plex.request("POST", "/butler/RefreshEPGGuides")).await,
+        Ok(response) if response.successful()
+    );
+    if guide_refreshed {
+        laravel::task::sleep(waits.guide_refresh).await;
+    }
+
+    let mut total_mapped = 0;
+    let mut any_changed = false;
+    let mut errors = Vec::new();
+    for tuner in items(&tuners) {
+        let device_key = tuner.get("device_key").filter(|key| json::truthy(key));
+        let playlist_uuid = tuner.get("playlist_uuid").filter(|uuid| json::truthy(uuid));
+        let (Some(device_key), Some(playlist_uuid)) = (device_key, playlist_uuid) else {
+            continue;
+        };
+        let playlist_uuid = json::to_string(playlist_uuid);
+        let result = plex
+            .sync_tuner(&json::to_string(device_key), &playlist_uuid, &tuners, waits)
+            .await;
+        if result.success {
+            total_mapped += result.mapped_channels;
+            any_changed |= result.changed;
+        } else {
+            errors.push(format!("{playlist_uuid}: {}", result.message));
+        }
+    }
+
+    if !errors.is_empty() && total_mapped == 0 {
+        return Outcome::failed(errors.join("; "));
+    }
+    let tuner_count = items(&tuners).len();
+    let mut message = if any_changed {
+        format!("{total_mapped} channels synced across {tuner_count} tuner(s)")
+    } else {
+        format!("{total_mapped} channels in sync across {tuner_count} tuner(s)")
+    };
+    if guide_refreshed {
+        message.push_str(" - EPG refresh triggered");
+    }
+    Outcome::synced(message, total_mapped, any_changed)
+}
+
+struct Plex<'a> {
+    integration: &'a Integration,
+}
+
+impl Plex<'_> {
+    /// `client()`: the server's base URL, a 30 second timeout, the token and client headers.
+    /// `withBody('')` for a POST or PUT, as Plex takes their parameters in the query string.
+    fn request(&self, method: &str, path: &str) -> PendingRequest {
+        let integration = self.integration;
+        let url = format!("{}{path}", integration.base_url());
+        let request = match method {
+            "POST" => client::post(url).body("", "application/json"),
+            "PUT" => client::put(url).body("", "application/json"),
+            _ => client::get(url),
+        };
+        request
+            .timeout(30.seconds())
+            .header("X-Plex-Token", integration.api_key.clone().unwrap_or_default())
+            .header("Accept", "application/json")
+            .header("X-Plex-Client-Identifier", "m3u-editor")
+            .header("X-Plex-Product", "m3u-editor")
+    }
+
+    async fn send(&self, request: PendingRequest) -> Result<Response, client::Error> {
+        request.send().await
+    }
+
+    async fn get(&self, path: &str) -> Result<Response, client::Error> {
+        self.send(self.request("GET", path)).await
+    }
+
+    /// `/livetv/dvrs`'s DVRs (`json('MediaContainer.Dvr', [])`).
+    async fn dvrs(&self) -> Result<Option<Value>, client::Error> {
+        let response = self.get("/livetv/dvrs").await?;
+        Ok(response.successful().then(|| {
+            body(&response)
+                .pointer("/MediaContainer/Dvr")
+                .cloned()
+                .unwrap_or(Value::Null)
+        }))
+    }
+
+    /// `verifyDvrExists()`: a DVR Plex no longer has is forgotten locally. Plex not answering
+    /// counts as the DVR still being there.
+    async fn dvr_exists(&self, dvr_id: &str) -> bool {
+        let Ok(Some(dvrs)) = self.dvrs().await else {
+            return true;
+        };
+        if items(&dvrs).iter().any(|dvr| php_string(dvr.get("key")) == dvr_id) {
+            return true;
+        }
+        tracing::warn!(
+            integration_id = self.integration.id,
+            dvr_id,
+            "PlexManagementService: DVR no longer exists in Plex, cleaning up"
+        );
+        let stamp = match GeneralSettings::load().await {
+            Ok(settings) => app_time::to_second(app_time::now(&settings.timezone())),
+            Err(_) => return true,
+        };
+        let cleared = update!(Integration::query().filter(Integration::id.eq(self.integration.id)) {
+            plex_dvr_id: None::<String>,
+            plex_dvr_tuners: None::<laravel::db::Json<Value>>,
+            updated_at: Some(stamp)
+        })
+        .await;
+        cleared.is_err()
+    }
+
+    /// `syncDvrChannelsForTuner()`: any failure is the tuner's message.
+    async fn sync_tuner(&self, device_key: &str, playlist_uuid: &str, tuners: &Value, waits: Waits) -> Outcome {
+        match self.try_sync_tuner(device_key, playlist_uuid, tuners, waits).await {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                tracing::error!(
+                    integration_id = self.integration.id,
+                    device_key,
+                    error = %error,
+                    "PlexManagementService: Failed to sync DVR channels for tuner"
+                );
+                Outcome::failed(error.to_string())
+            }
+        }
+    }
+
+    async fn try_sync_tuner(
+        &self,
+        device_key: &str,
+        playlist_uuid: &str,
+        tuners: &Value,
+        waits: Waits,
+    ) -> laravel::Result<Outcome> {
+        // The playlist's URLs are resolved at most once, for the HDHR and the EPG fallbacks
+        let mut resolved = None;
+
+        // The tuner's stored HDHR URL (the network path its registration verified), else the
+        // playlist's own for a legacy tuner
+        let hdhr_base_url = match stored_hdhr_base_url(tuners, device_key, playlist_uuid) {
+            Some(url) => Some(url),
+            None => playlist_urls(&mut resolved, playlist_uuid)
+                .await?
+                .and_then(|urls| urls.hdhr),
+        };
+        let Some(hdhr_base_url) = hdhr_base_url.filter(|url| truthy(url)) else {
+            return Ok(Outcome::failed("Could not resolve playlist HDHR URL."));
+        };
+
+        let lineup_url = format!("{}/lineup.json", hdhr_base_url.trim_end_matches('/'));
+        let lineup_response = client::get(lineup_url).timeout(15.seconds()).send().await?;
+        if !lineup_response.successful() {
+            return Ok(Outcome::failed(format!(
+                "Could not fetch HDHR lineup (HTTP {})",
+                lineup_response.status().as_u16()
+            )));
+        }
+        let hdhr_lineup = body(&lineup_response);
+        if !hdhr_lineup.is_array() && !hdhr_lineup.is_object() {
+            return Ok(Outcome::failed("HDHR lineup response is not a valid array"));
+        }
+
+        let lineup_id = match self.dvr_lineup_id().await {
+            Some(id) => id,
+            None => {
+                let Some(epg_url) = playlist_urls(&mut resolved, playlist_uuid)
+                    .await?
+                    .and_then(|urls| urls.epg)
+                    .filter(|url| truthy(url))
+                else {
+                    return Ok(Outcome::failed("Could not resolve playlist EPG URL."));
+                };
+                let lineup_id = lineup_id(&epg_url);
+                tracing::warn!(
+                    integration_id = self.integration.id,
+                    fallback_lineup_id = lineup_id,
+                    "PlexManagementService: Could not get lineup ID from DVR, using fallback"
+                );
+                lineup_id
+            }
+        };
+
+        // Plex re-scans the device for renumbered channels, asynchronously
+        self.refresh_lineup_device(device_key).await;
+        laravel::task::sleep(waits.device_scan).await;
+
+        let lineup_channels = self
+            .send(
+                self.request("GET", "/livetv/epg/lineupchannels")
+                    .query([("lineup", lineup_id.as_str())]),
+            )
+            .await?;
+        if !lineup_channels.successful() {
+            tracing::warn!(
+                integration_id = self.integration.id,
+                device_key,
+                lineup_id,
+                status = lineup_channels.status().as_u16(),
+                "PlexManagementService: Failed to fetch lineup channels"
+            );
+            return Ok(Outcome::failed(format!(
+                "Failed to fetch lineup channels from Plex (HTTP {})",
+                lineup_channels.status().as_u16()
+            )));
+        }
+        let container = body(&lineup_channels)
+            .pointer("/MediaContainer")
+            .cloned()
+            .unwrap_or(Value::Null);
+        let channel_map = ChannelMap::build(&hdhr_lineup, &container, self.integration.id);
+        if channel_map.enabled_ids.is_empty() {
+            return Ok(Outcome::synced("No channels to map (lineup may be empty)", 0, false));
+        }
+
+        // The device's current mapping, from the grabber devices and the DVRs' devices
+        let grabber_devices = match self.get("/media/grabbers/devices").await {
+            Ok(response) if response.successful() => body(&response)
+                .pointer("/MediaContainer/Device")
+                .cloned()
+                .unwrap_or(Value::Null),
+            _ => Value::Null,
+        };
+        let dvrs = self.get("/livetv/dvrs").await?;
+        let dvrs = body(&dvrs)
+            .pointer("/MediaContainer/Dvr")
+            .cloned()
+            .unwrap_or(Value::Null);
+        let devices = flatten_devices(&grabber_devices, &dvrs);
+        let current = devices
+            .iter()
+            .find(|device| device.get("key").and_then(Value::as_str) == Some(device_key));
+        let mut current_ids = current.map(mapped_ids).unwrap_or_default();
+        let mut desired_ids = channel_map.enabled_ids.clone();
+        current_ids.sort();
+        desired_ids.sort();
+        if current_ids == desired_ids {
+            return Ok(Outcome::synced(
+                format!("{} channels in sync", desired_ids.len()),
+                desired_ids.len(),
+                false,
+            ));
+        }
+
+        let path = format!(
+            "/media/grabbers/devices/{device_key}/channelmap?{}",
+            channel_map.query()
+        );
+        let updated = self.send(self.request("PUT", &path)).await?;
+        if !updated.successful() {
+            return Ok(Outcome::failed(format!(
+                "Failed to update channel map (HTTP {})",
+                updated.status().as_u16()
+            )));
+        }
+        tracing::info!(
+            integration_id = self.integration.id,
+            device_key,
+            playlist_uuid,
+            previous_count = current_ids.len(),
+            new_count = desired_ids.len(),
+            "PlexManagementService: Channel map updated"
+        );
+        Ok(Outcome::synced(
+            format!(
+                "{} channels synced to Plex (was {})",
+                desired_ids.len(),
+                current_ids.len()
+            ),
+            desired_ids.len(),
+            true,
+        ))
+    }
+
+    /// `refreshLineupDevice()`: the device's scan, else the DVR's. Best effort.
+    async fn refresh_lineup_device(&self, device_key: &str) {
+        let scan = |path: String| self.send(self.request("POST", &path));
+        match scan(format!("/media/grabbers/devices/{device_key}/scan")).await {
+            Ok(response) if response.successful() => {}
+            Ok(_) => {
+                if let Some(dvr_id) = self.integration.plex_dvr_id.as_deref().filter(|id| truthy(id)) {
+                    let _ = scan(format!("/livetv/dvrs/{dvr_id}/scan")).await;
+                }
+            }
+            Err(error) => tracing::debug!(
+                device_key,
+                error = %error,
+                "PlexManagementService: Lineup device refresh failed (non-critical)"
+            ),
+        }
+    }
+
+    /// `getDvrLineupId()`: the DVR's XMLTV lineup, by its title, then its provider, then the
+    /// DVR's top-level `lineup`.
+    async fn dvr_lineup_id(&self) -> Option<String> {
+        let dvr_id = self.integration.plex_dvr_id.clone().unwrap_or_default();
+        if !truthy(&dvr_id) {
+            return None;
+        }
+        let dvrs = match self.dvrs().await {
+            Ok(Some(dvrs)) => dvrs,
+            Ok(None) => return None,
+            Err(error) => {
+                tracing::warn!(
+                    integration_id = self.integration.id,
+                    error = %error,
+                    "PlexManagementService: Failed to fetch DVR lineup ID"
+                );
+                return None;
+            }
+        };
+        let selected = items(&dvrs)
+            .into_iter()
+            .find(|dvr| php_string(dvr.get("key")) == dvr_id)?;
+
+        let entries = match selected.get("Lineup") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(Value::Array(entries)) => entries.iter().collect(),
+            Some(Value::Object(entry)) if entry.is_empty() => Vec::new(),
+            Some(entry) => vec![entry],
+        };
+        let field = |entry: &Value, key: &str| php_string(entry.get(key)).trim().to_owned();
+        let entries: Vec<&Value> = entries.into_iter().filter(|entry| entry.is_object()).collect();
+        for entry in &entries {
+            let (title, id) = (field(entry, "title"), field(entry, "id"));
+            if truthy(&title) && truthy(&id) && title.to_lowercase().contains("xmltv") {
+                return Some(id);
+            }
+        }
+        for entry in &entries {
+            let id = field(entry, "id");
+            if truthy(&id) && id.contains("tv.plex.providers.epg.xmltv") {
+                return Some(id);
+            }
+        }
+        let top_level = field(selected, "lineup");
+        truthy(&top_level).then_some(top_level)
+    }
+}
+
+/// `resolvePlaylistUrls()`: the playlist's shared URLs, as `getUrls()` gives them, looked
+/// up once into `resolved`.
+async fn playlist_urls(
+    resolved: &mut Option<Option<output::urls::Urls>>,
+    uuid: &str,
+) -> laravel::Result<Option<output::urls::Urls>> {
+    if resolved.is_none() {
+        let urls = match output::resolve(uuid).await? {
+            Some(playlist) => {
+                let now = app_time::now(&GeneralSettings::load().await?.timezone());
+                output::urls::urls(&playlist, &console_root(), now).await?
+            }
+            None => None,
+        };
+        *resolved = Some(urls);
+    }
+    Ok(resolved.clone().flatten())
+}
+
+/// `getStoredHdhrBaseUrl()`: the HDHR URL stored on the tuner entry at registration.
+fn stored_hdhr_base_url(tuners: &Value, device_key: &str, playlist_uuid: &str) -> Option<String> {
+    items(tuners).into_iter().find_map(|tuner| {
+        let url = tuner.get("hdhr_base_url").filter(|url| json::truthy(url))?;
+        (tuner.get("device_key").and_then(Value::as_str) == Some(device_key)
+            && tuner.get("playlist_uuid").and_then(Value::as_str) == Some(playlist_uuid))
+        .then(|| json::to_string(url))
+    })
+}
+
+/// `buildLineupId()` for the editor's guide title.
+fn lineup_id(epg_url: &str) -> String {
+    format!(
+        "lineup://tv.plex.providers.epg.xmltv/{}#{}",
+        rawurlencode(epg_url),
+        rawurlencode("m3u-editor XMLTV Guide")
+    )
+}
+
+/// The channel map Plex is sent (`buildChannelMapPayload()`): each HDHR channel's Plex lineup
+/// identifier by its number, the number itself when Plex has no such channel.
+struct ChannelMap {
+    enabled_ids: Vec<String>,
+}
+
+impl ChannelMap {
+    fn build(hdhr_lineup: &Value, lineup_channels: &Value, integration_id: i64) -> Self {
+        let mut numbers: HashMap<String, String> = HashMap::new();
+        let mut plex_numbers = Vec::new();
+        for channel in lineup_channel_entries(lineup_channels) {
+            let number = first_string(channel, &["channelVcn", "Number", "number"]);
+            let identifier = first_string(channel, &["identifier", "lineupIdentifier", "Id", "id"]);
+            if truthy(&number) && truthy(&identifier) {
+                if !numbers.contains_key(&number) {
+                    plex_numbers.push(number.clone());
+                }
+                numbers.insert(number, identifier);
+            }
+        }
+
+        let mut enabled_ids = Vec::new();
+        let mut unmatched = Vec::new();
+        let mut seen = HashSet::new();
+        let mut matched = 0;
+        for channel in items(hdhr_lineup) {
+            if !channel.is_object() {
+                continue;
+            }
+            let guide_number = first_string(channel, &["GuideNumber", "channel_number"]);
+            if !truthy(&guide_number) {
+                continue;
+            }
+            let id = match numbers.get(&guide_number) {
+                Some(identifier) => {
+                    matched += 1;
+                    identifier.clone()
+                }
+                None => {
+                    unmatched.push(guide_number.clone());
+                    guide_number
+                }
+            };
+            if seen.insert(id.clone()) {
+                enabled_ids.push(id);
+            }
+        }
+
+        // Numbers Plex doesn't know usually mean its XMLTV guide data is stale
+        if !unmatched.is_empty() && !numbers.is_empty() {
+            tracing::warn!(
+                integration_id,
+                matched,
+                unmatched = unmatched.len(),
+                plex_lineup_numbers_sample = ?&plex_numbers[..plex_numbers.len().min(5)],
+                hdhr_unmatched_numbers_sample = ?&unmatched[..unmatched.len().min(5)],
+                "PlexManagementService: HDHR/lineup channel number mismatch - Plex may have stale EPG guide data"
+            );
+        }
+        Self { enabled_ids }
+    }
+
+    /// The payload as `http_build_query()` writes it.
+    fn query(&self) -> String {
+        let mut pairs = vec![format!("channelsEnabled={}", urlencode(&self.enabled_ids.join(",")))];
+        for id in &self.enabled_ids {
+            let id_value = urlencode(id);
+            pairs.push(format!(
+                "{}={id_value}",
+                urlencode(&format!("channelMappingByKey[{id}]"))
+            ));
+            pairs.push(format!("{}={id_value}", urlencode(&format!("channelMapping[{id}]"))));
+        }
+        pairs.join("&")
+    }
+}
+
+/// `extractLineupChannels()`: `MediaContainer.Lineup[].Channel[]`, or an older Plex's flat
+/// `Channel` list.
+fn lineup_channel_entries(container: &Value) -> Vec<&Value> {
+    let lineups = container.get("Lineup").unwrap_or(&Value::Null);
+    if !lineups.is_null() && !lineups.is_array() && !lineups.is_object() {
+        return Vec::new();
+    }
+    if !json::truthy(lineups) {
+        return match container.get("Channel") {
+            Some(Value::Array(channels)) => channels.iter().collect(),
+            Some(channel @ Value::Object(_)) => vec![channel],
+            _ => Vec::new(),
+        };
+    }
+    wrapped(lineups)
+        .into_iter()
+        .filter_map(|lineup| match lineup.get("Channel") {
+            Some(channels @ (Value::Array(_) | Value::Object(_))) => Some(wrapped(channels)),
+            _ => None,
+        })
+        .flatten()
+        .filter(|channel| channel.is_array() || channel.is_object())
+        .collect()
+}
+
+/// `flattenAllDevices()`: the grabber devices, then each DVR's own (parented to the DVR),
+/// once per key.
+fn flatten_devices(grabber_devices: &Value, dvrs: &Value) -> Vec<Value> {
+    let mut devices = Vec::new();
+    let mut seen = HashSet::new();
+    let mut add = |device: Value, devices: &mut Vec<Value>| {
+        let key = php_string(device.get("key"));
+        if truthy(&key) && seen.insert(key) {
+            devices.push(device);
+        }
+    };
+    for device in items(grabber_devices) {
+        if device.is_object() {
+            add(device.clone(), &mut devices);
+        }
+    }
+    for dvr in items(dvrs) {
+        if !dvr.is_object() {
+            continue;
+        }
+        let dvr_key = dvr.get("key").filter(|key| json::truthy(key));
+        for device in dvr.get("Device").map(items).unwrap_or_default() {
+            let Value::Object(fields) = device else {
+                continue;
+            };
+            let mut device = fields.clone();
+            if let Some(dvr_key) = dvr_key
+                && device.get("parentID").is_none_or(Value::is_null)
+            {
+                device.insert("parentID".into(), dvr_key.clone());
+            }
+            add(Value::Object(device), &mut devices);
+        }
+    }
+    devices
+}
+
+/// `extractChannelMappingIds()`: the identifiers the device maps now, the disabled ones left
+/// out.
+fn mapped_ids(device: &Value) -> Vec<String> {
+    let mappings = device.get("ChannelMapping").map(wrapped_or_items).unwrap_or_default();
+    let mut ids = Vec::new();
+    let mut seen = HashSet::new();
+    for mapping in mappings {
+        if !mapping.is_object() {
+            continue;
+        }
+        let enabled = match mapping.get("enabled") {
+            None | Some(Value::Null) => "1".to_owned(),
+            Some(enabled) => json::to_string(enabled).trim().to_owned(),
+        };
+        if enabled == "0" || enabled == "false" {
+            continue;
+        }
+        let identifier = first_string(mapping, &["lineupIdentifier", "channelKey"]);
+        if truthy(&identifier) && seen.insert(identifier.clone()) {
+            ids.push(identifier);
+        }
+    }
+    ids
+}
+
+/// A response's decoded body, `null` when it isn't JSON.
+fn body(response: &Response) -> Value {
+    response.json::<Value>().unwrap_or(Value::Null)
+}
+
+/// What `foreach` walks over: a list's items or an object's values.
+fn items(value: &Value) -> Vec<&Value> {
+    match value {
+        Value::Array(items) => items.iter().collect(),
+        Value::Object(fields) => fields.values().collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// A list as is, a single (associative) entry wrapped as one.
+fn wrapped(value: &Value) -> Vec<&Value> {
+    match value {
+        Value::Array(items) => items.iter().collect(),
+        Value::Object(fields) if fields.is_empty() => Vec::new(),
+        entry @ Value::Object(_) => vec![entry],
+        _ => Vec::new(),
+    }
+}
+
+/// `ChannelMapping`'s shapes: a list, one entry, or anything else walked as `foreach` would.
+fn wrapped_or_items(value: &Value) -> Vec<&Value> {
+    match value {
+        Value::Object(fields) if !fields.is_empty() => vec![value],
+        other => items(other),
+    }
+}
+
+/// `trim((string) ($entry[a] ?? $entry[b] ?? ... ?? ''))`.
+fn first_string(entry: &Value, keys: &[&str]) -> String {
+    let value = keys
+        .iter()
+        .find_map(|key| entry.get(*key).filter(|value| !value.is_null()));
+    php_string(value).trim().to_owned()
+}
+
+/// `(string) ($value ?? '')`.
+fn php_string(value: Option<&Value>) -> String {
+    value.map(json::to_string).unwrap_or_default()
+}
+
+/// A string's PHP truthiness (`""` and `"0"` are false).
+fn truthy(value: &str) -> bool {
+    !value.is_empty() && value != "0"
+}

@@ -366,16 +366,6 @@ fn editor_may_know_caller(request: &Request, writes: bool) -> bool {
         }
 }
 
-/// Queues `TokenApiJobRequested` for work that stays in the editor's jobs (the Plex DVR sync).
-async fn request_job(job: &str, data: Value) -> laravel::Result<()> {
-    crate::support::callbacks::push(
-        "default",
-        "App\\Jobs\\RustWorker\\TokenApiJobRequested@handle",
-        json!({ "job": job, "data": data }),
-    )
-    .await
-}
-
 /// A query value the validator and `TrimStrings` / `ConvertEmptyStringsToNull` leave as it
 /// came: `Ok(None)` when absent, `Err` for arrays, blank or padded text (the editor's).
 fn param<'a>(input: &'a Input, key: &str) -> Result<Option<&'a str>, ()> {

@@ -573,20 +573,17 @@ async fn hands_the_editor_a_tmdb_lookup_that_chains_the_matching(_app: Applicati
     let requested: Vec<Value> = callbacks.take().into_iter().map(|(_, data)| data).collect();
     assert_eq!(
         requested,
-        [
-            serde_json::json!({"job": "plex_dvr_sync", "data": {"trigger": "channel_observer"}}),
-            serde_json::json!({"job": "fetch_tmdb_ids", "data": {
-                "vod_channel_ids": null,
-                "series_ids": null,
-                "vod_playlist_id": options.playlist_id,
-                "series_playlist_id": null,
-                "all_vod_playlists": false,
-                "all_series_playlists": false,
-                "overwrite_existing": false,
-                "user_id": fixture.user_id,
-                "match_source_playlist_ids": [provider],
-            }}),
-        ]
+        [serde_json::json!({"job": "fetch_tmdb_ids", "data": {
+            "vod_channel_ids": null,
+            "series_ids": null,
+            "vod_playlist_id": options.playlist_id,
+            "series_playlist_id": null,
+            "all_vod_playlists": false,
+            "all_series_playlists": false,
+            "overwrite_existing": false,
+            "user_id": fixture.user_id,
+            "match_source_playlist_ids": [provider],
+        }}),]
     );
     // The lookup carries the matching, so none runs now
     queue.assert_not_pushed::<MatchPlaylistMediaSources>();
