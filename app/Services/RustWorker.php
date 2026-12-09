@@ -261,6 +261,15 @@ class RustWorker
     }
 
     /**
+     * Sync a media server integration (`media-server.start`): the worker marks it processing,
+     * sets its playlist up, syncs the library, then finishes the sync and notifies the owner.
+     */
+    public function syncMediaServer(int $integrationId): string
+    {
+        return $this->push('media-server.start', ['integration_id' => $integrationId]);
+    }
+
+    /**
      * Run a Channel Scrubber in place of ProcessChannelScrubber (`channel-scrubber.run`): the
      * worker starts the run, checks its channels, then finishes it and notifies the owner.
      */

@@ -1,6 +1,5 @@
 <?php
 
-use App\Jobs\SyncMediaServer;
 use App\Models\MediaServerIntegration;
 use App\Models\Playlist;
 use App\Models\Series;
@@ -8,7 +7,6 @@ use App\Models\User;
 use App\Services\MediaServerService;
 use App\Services\RustWorker;
 use App\Services\WebDavMediaService;
-use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
@@ -329,12 +327,9 @@ it('hands each sync to the worker, which locks it per integration for the sync t
     ]));
 
     // Creating an integration runs its first sync
-    $syncs = collect(app(RustWorker::class)->pushed)->where('job', 'media-server.sync')->values();
+    $syncs = collect(app(RustWorker::class)->pushed)->where('job', 'media-server.start')->values();
 
-    expect(new SyncMediaServer(integrationId: 1))->not->toBeInstanceOf(ShouldQueue::class)
-        ->and($syncs)->toHaveCount(2)
-        ->and($syncs->pluck('data.options.integration_id')->all())->toBe($integrations->pluck('id')->all())
-        ->and($syncs->pluck('data.timeout')->unique()->all())->toBe([7200]);
+    expect($syncs->pluck('data.integration_id')->all())->toBe($integrations->pluck('id')->all());
 });
 
 it('prevents duplicate series via unique database constraint', function () {

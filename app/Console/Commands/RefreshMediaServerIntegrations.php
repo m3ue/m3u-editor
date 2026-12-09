@@ -2,8 +2,8 @@
 
 namespace App\Console\Commands;
 
-use App\Jobs\SyncMediaServer;
 use App\Models\MediaServerIntegration;
+use App\Services\RustWorker;
 use Cron\CronExpression;
 use Illuminate\Console\Command;
 
@@ -40,7 +40,7 @@ class RefreshMediaServerIntegrations extends Command
                 return;
             }
 
-            dispatch(new SyncMediaServer($integration->id));
+            app(RustWorker::class)->syncMediaServer($integration->id);
             $this->info('Dispatched integration for refresh');
 
             return;
@@ -72,7 +72,7 @@ class RefreshMediaServerIntegrations extends Command
 
             if (now() >= $nextDue) {
                 $count++;
-                dispatch(new SyncMediaServer($integration->id));
+                app(RustWorker::class)->syncMediaServer($integration->id);
                 $this->line("Dispatched: {$integration->name}");
             }
         }

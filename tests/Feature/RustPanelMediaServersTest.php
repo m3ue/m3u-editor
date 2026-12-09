@@ -6,7 +6,6 @@
  * held to it by the http parity suite.
  */
 
-use App\Jobs\SyncMediaServer;
 use App\Models\Category;
 use App\Models\Channel;
 use App\Models\Episode;
@@ -19,6 +18,7 @@ use App\Models\User;
 use App\Panel\MediaServers\FlushMediaServerLibraries;
 use App\Panel\MediaServers\ResetMediaServers;
 use App\Panel\MediaServers\SyncMediaServers;
+use App\Services\RustWorker;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Validation\ValidationException;
@@ -41,7 +41,8 @@ it('starts syncs, refusing media servers the user does not own', function () {
         ->and(fn () => SyncMediaServers::run(['ids' => [MediaServerIntegration::factory()->createQuietly()->id]], $this->user))
         ->toThrow(HttpException::class, 'This action is unauthorized.')
         ->and(fn () => SyncMediaServers::run(['ids' => []], $this->user))->toThrow(ValidationException::class);
-    Bus::assertDispatched(SyncMediaServer::class, fn (SyncMediaServer $job) => $job->integrationId === $this->integration->id);
+    expect(collect(app(RustWorker::class)->pushed)->where('job', 'media-server.start')->pluck('data.integration_id')->all())
+        ->toBe([$this->integration->id]);
 });
 
 it('resets sync status', function () {
@@ -70,5 +71,6 @@ it('flushes the library, keeping custom channels and groups, then syncs again', 
         ->and(Channel::where('playlist_id', $playlist->id)->pluck('id')->all())->toBe([$customChannel->id])
         ->and(Group::where('playlist_id', $playlist->id)->pluck('id')->all())->toBe([$customGroup->id])
         ->and($this->integration->refresh()->only(['status', 'total_movies', 'sync_stats']))->toEqual(['status' => 'idle', 'total_movies' => 0, 'sync_stats' => null]);
-    Bus::assertDispatched(SyncMediaServer::class);
+    expect(collect(app(RustWorker::class)->pushed)->where('job', 'media-server.start')->pluck('data.integration_id')->all())
+        ->toBe([$this->integration->id]);
 });

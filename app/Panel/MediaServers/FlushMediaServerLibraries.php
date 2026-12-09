@@ -2,7 +2,6 @@
 
 namespace App\Panel\MediaServers;
 
-use App\Jobs\SyncMediaServer;
 use App\Models\Category;
 use App\Models\Channel;
 use App\Models\Episode;
@@ -12,6 +11,7 @@ use App\Models\Season;
 use App\Models\Series;
 use App\Models\User;
 use App\Panel\PanelAction;
+use App\Services\RustWorker;
 
 /**
  * Flush media servers' libraries: every episode, season, series and category of the
@@ -44,7 +44,7 @@ class FlushMediaServerLibraries extends PanelAction
             $integration->update([...ResetMediaServers::IDLE, 'sync_stats' => null]);
 
             // The worker skips it while a sync of this media server runs
-            SyncMediaServer::dispatch($id);
+            app(RustWorker::class)->syncMediaServer($id);
         }
 
         return ['flushed' => $ids];

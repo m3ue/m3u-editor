@@ -2,15 +2,14 @@
 
 namespace App\Panel\MediaServers;
 
-use App\Jobs\SyncMediaServer;
 use App\Models\MediaServerIntegration;
 use App\Models\User;
 use App\Panel\PanelAction;
-use Illuminate\Support\Facades\Bus;
+use App\Services\RustWorker;
 
 /**
  * Start a sync of media servers: each is marked processing with its progress back at 0,
- * then its `SyncMediaServer` job runs (which hands the sync to the Rust worker).
+ * then the Rust worker syncs it (`media-server.start`).
  */
 class SyncMediaServers extends PanelAction
 {
@@ -30,7 +29,7 @@ class SyncMediaServers extends PanelAction
                 'movie_progress' => 0,
                 'series_progress' => 0,
             ]);
-            Bus::dispatch(new SyncMediaServer($id));
+            app(RustWorker::class)->syncMediaServer($id);
         }
 
         return ['syncing' => $ids];

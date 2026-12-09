@@ -115,28 +115,6 @@ class WebDavMediaService implements MediaServer
     }
 
     /**
-     * The library settings and server connection the Rust worker's sync scans with.
-     *
-     * @return array{library: array<string, mixed>}
-     */
-    public function rustClientOptions(): array
-    {
-        $username = $this->integration->webdav_username;
-        $password = $this->integration->webdav_password;
-
-        return ['library' => [
-            ...$this->integration->rustLibraryOptions(),
-            'webdav' => [
-                'base_url' => $this->getBaseUrl(),
-                'username' => filled($username) ? (string) $username : null,
-                'password' => filled($password) ? (string) $password : null,
-                'verify_tls' => $this->integration->ssl && ! $this->integration->skip_ssl_verify,
-                'request_timeout' => (int) config('dev.media_server_request_timeout', 30),
-            ],
-        ]];
-    }
-
-    /**
      * Get HTTP client with authentication configured.
      */
     protected function getHttpClient(): PendingRequest

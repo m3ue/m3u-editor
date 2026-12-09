@@ -45,7 +45,7 @@ pub use import_epg_channels::ImportEpgChannels;
 pub use import_playlist::{
     CompletePlaylistImport, ImportM3uPlaylist, ImportPlaylistChunks, ImportPlaylistSeries, ImportXtreamPlaylist,
 };
-pub use media_server_sync::SyncMediaServer;
+pub use media_server_sync::{StartMediaServerSync, SyncMediaServer};
 pub use network_schedule::GenerateNetworkSchedule;
 pub use populate_dvr_programmes::PopulateDvrProgrammes;
 pub use post_process::RunPostProcess;

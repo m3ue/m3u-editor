@@ -68,3 +68,41 @@ pub struct MediaServerConnection {
     pub aiostreams_meta_id_prefixes: Option<Value>,
     pub updated_at: Option<Timestamp>,
 }
+
+/// The editor's `media_server_integrations` table, limited to what `SyncMediaServer` reads
+/// to start a sync and to finish it.
+#[model(table = "media_server_integrations")]
+pub struct MediaServerSyncSettings {
+    pub id: i64,
+    pub name: String,
+    #[column("type")]
+    pub kind: String,
+    pub host: Option<String>,
+    pub port: Option<i32>,
+    pub api_key: Option<String>,
+    pub ssl: bool,
+    pub enabled: bool,
+    pub genre_handling: String,
+    pub import_movies: bool,
+    pub import_series: bool,
+    pub user_id: i64,
+    pub playlist_id: Option<i64>,
+    pub status: String,
+    pub progress: i32,
+    pub movie_progress: i32,
+    pub series_progress: i32,
+    pub available_libraries: Option<Value>,
+    pub selected_library_ids: Option<Value>,
+    pub local_media_paths: Option<Value>,
+    pub scan_recursive: bool,
+    pub video_extensions: Option<Value>,
+    pub auto_fetch_metadata: bool,
+    pub webdav_username: Option<String>,
+    pub webdav_password: Option<String>,
+    pub webdav_base_path: Option<String>,
+    pub skip_ssl_verify: bool,
+    pub use_torrent_parser: bool,
+    pub manifest_url: Option<String>,
+    pub aiostreams_enable_all_catalogs: bool,
+    pub aiostreams_selected_catalog_ids: Option<Value>,
+}

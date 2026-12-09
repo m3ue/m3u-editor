@@ -23,6 +23,7 @@ use serde_json::{Map, Value, json};
 use sha2::Sha256;
 
 mod library;
+mod lifecycle;
 mod local;
 mod plex;
 mod preflight;
@@ -30,6 +31,7 @@ pub mod torrent;
 mod webdav;
 
 pub use library::LibraryOptions;
+pub use lifecycle::{finish, job_failed, start};
 pub use plex::PlexLibraries;
 pub use preflight::AioStreamsOptions;
 

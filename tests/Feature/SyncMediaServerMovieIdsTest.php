@@ -1,6 +1,5 @@
 <?php
 
-use App\Jobs\SyncMediaServer;
 use App\Models\MediaServerIntegration;
 use App\Models\Playlist;
 use App\Models\User;
@@ -30,9 +29,6 @@ beforeEach(function () {
         'user_id' => $this->user->id,
         'playlist_id' => $this->playlist->id,
     ]);
-
-    $this->job = new SyncMediaServer($this->integration->id);
-    (new ReflectionProperty($this->job, 'batchNo'))->setValue($this->job, 'batch-1');
 });
 
 it('requests ProviderIds in the movie list Fields', function () {

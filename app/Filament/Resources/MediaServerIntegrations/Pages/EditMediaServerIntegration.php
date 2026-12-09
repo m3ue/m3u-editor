@@ -4,12 +4,12 @@ namespace App\Filament\Resources\MediaServerIntegrations\Pages;
 
 use App\Filament\Resources\MediaServerIntegrations\MediaServerIntegrationResource;
 use App\Filament\Resources\Playlists\PlaylistResource;
-use App\Jobs\SyncMediaServer;
 use App\Models\MediaServerIntegration;
 use App\Models\PlaylistRequestSetting;
 use App\Panel\MediaServers\FlushMediaServerLibraries;
 use App\Panel\MediaServers\ResetMediaServers;
 use App\Services\MediaServerService;
+use App\Services\RustWorker;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
 use Filament\Actions\DeleteAction;
@@ -39,8 +39,7 @@ class EditMediaServerIntegration extends EditRecord
                     ->modalHeading(__('Sync Media Server'))
                     ->modalDescription(__('This will sync all content from the media server. For large libraries, this may take several minutes.'))
                     ->action(function () {
-                        app('Illuminate\Contracts\Bus\Dispatcher')
-                            ->dispatch(new SyncMediaServer($this->record->id));
+                        app(RustWorker::class)->syncMediaServer($this->record->id);
 
                         Notification::make()
                             ->success()

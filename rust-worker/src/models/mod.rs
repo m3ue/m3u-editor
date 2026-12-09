@@ -93,7 +93,7 @@ pub use episode::{Episode, EpisodePolicy};
 pub use group::{Group, GroupPolicy};
 pub use media_failover::{EpisodeFailover, SeriesFailover};
 pub use media_request::{ArrQueueEvent, MediaRequest};
-pub use media_server::{MediaServerChannel, MediaServerConnection, MediaServerSyncProgress};
+pub use media_server::{MediaServerChannel, MediaServerConnection, MediaServerSyncProgress, MediaServerSyncSettings};
 pub use media_source_match::{MediaServerIntegration, MediaSourceMatch};
 pub use network::{Network, NetworkContent, NetworkProgramme};
 pub use output::{

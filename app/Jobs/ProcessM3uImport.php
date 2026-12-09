@@ -196,16 +196,16 @@ class ProcessM3uImport implements ShouldQueue
         }
 
         // Check if this is a media server playlist - these should not be processed via M3U import
-        // Media server playlists should be synced via SyncMediaServer job instead
+        // Media server playlists are synced by the Rust worker's media server sync instead
         if (in_array($this->playlist->source_type, [PlaylistSourceType::Emby, PlaylistSourceType::Jellyfin])) {
             $integration = MediaServerIntegration::where('playlist_id', $this->playlist->id)->first();
             if ($integration) {
                 // Dispatch the correct job for media server playlists
-                Log::info('ProcessM3uImport: Redirecting media server playlist to SyncMediaServer', [
+                Log::info('ProcessM3uImport: Redirecting media server playlist to the media server sync', [
                     'playlist_id' => $this->playlist->id,
                     'integration_id' => $integration->id,
                 ]);
-                dispatch(new SyncMediaServer($integration->id));
+                app(RustWorker::class)->syncMediaServer($integration->id);
 
                 return;
             }

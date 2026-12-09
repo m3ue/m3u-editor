@@ -53,7 +53,7 @@ impl Integration {
     }
 
     /// `usesUserLogin()`.
-    fn uses_user_login(&self) -> bool {
+    pub(crate) fn uses_user_login(&self) -> bool {
         matches!(self.kind.as_str(), "emby" | "jellyfin") && self.auth_method.as_deref() == Some("user")
     }
 
@@ -74,7 +74,7 @@ impl Integration {
     }
 
     /// `authHeaders()` for Emby/Jellyfin.
-    fn auth_headers(&self) -> Vec<(String, String)> {
+    pub(crate) fn auth_headers(&self) -> Vec<(String, String)> {
         if self.is_jellyfin() {
             let version = crate::support::version::dev_config("version").unwrap_or_else(|| "1.0.0".into());
             return vec![(
@@ -89,7 +89,7 @@ impl Integration {
         vec![("X-Emby-Token".into(), self.key())]
     }
 
-    fn request_timeout() -> i64 {
+    pub(crate) fn request_timeout() -> i64 {
         std::env::var("MEDIA_SERVER_REQUEST_TIMEOUT")
             .ok()
             .map_or(30, |timeout| crate::support::numbers::int(&timeout))

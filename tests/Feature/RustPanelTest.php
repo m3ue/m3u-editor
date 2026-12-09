@@ -14,7 +14,6 @@ use App\Jobs\FetchTmdbIds;
 use App\Jobs\ProcessM3uImport;
 use App\Jobs\ProcessM3uImportSeries;
 use App\Jobs\ProcessVodChannels;
-use App\Jobs\SyncMediaServer;
 use App\Models\Category;
 use App\Models\Channel;
 use App\Models\Group;
@@ -140,10 +139,13 @@ it('syncs a media server playlist\'s library, Plex included, and imports one wit
     $integration = MediaServerIntegration::factory()->for($this->user)->create(['playlist_id' => $plex->id]);
     $emby = Playlist::factory()->for($this->user)->createQuietly(['source_type' => PlaylistSourceType::Emby]);
 
+    app(RustWorker::class)->pushed = [];
+
     $result = ProcessPlaylists::run(['ids' => [$plex->id, $emby->id]], $this->user);
 
     expect($result)->toBe(['processing' => [$emby->id], 'media_server' => [$plex->id]]);
-    Bus::assertDispatched(SyncMediaServer::class, fn (SyncMediaServer $job): bool => $job->integrationId === $integration->id);
+    expect(collect(app(RustWorker::class)->pushed)->where('job', 'media-server.start')->pluck('data.integration_id')->all())
+        ->toBe([$integration->id]);
     Bus::assertDispatched(ProcessM3uImport::class, 1);
     expect(SyncRun::where('playlist_id', $emby->id)->where('trigger', 'filament_refresh')->exists())->toBeTrue();
 });

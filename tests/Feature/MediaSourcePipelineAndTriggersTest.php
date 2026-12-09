@@ -5,17 +5,15 @@ use App\Enums\SyncRunStatus;
 use App\Jobs\FetchTmdbIds;
 use App\Jobs\MatchMediaServerSources;
 use App\Jobs\RustWorker\MediaSourcesMatched;
-use App\Jobs\SyncMediaServer;
+use App\Jobs\RustWorker\PanelJobRequested;
 use App\Jobs\SyncSeriesStrmFiles;
 use App\Jobs\SyncVodStrmFiles;
 use App\Models\Channel;
-use App\Models\MediaServerIntegration;
 use App\Models\Playlist;
 use App\Models\SyncRun;
 use App\Models\User;
 use App\Services\RustWorker;
 use App\Services\SyncPipelineService;
-use App\Services\TmdbService;
 use App\Settings\GeneralSettings;
 use Illuminate\Contracts\Queue\Job as QueueJob;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -169,50 +167,6 @@ it('skips STRM regeneration when matches are unchanged or the pipeline owns it',
     'failed' => [['error' => 'boom'], null],
 ]);
 
-it('dispatches MatchMediaServerSources when an emby sync finishes', function () {
-    $integration = MediaServerIntegration::factory()->for($this->user)->create([
-        'type' => 'emby',
-        'enabled' => true,
-    ]);
-    $mediaPlaylist = Playlist::factory()->for($this->user)->create();
-    $integration->update(['playlist_id' => $mediaPlaylist->id]);
-
-    $toggledProvider = Playlist::factory()->for($this->user)->create(['prefer_media_server_sources' => true]);
-    Playlist::factory()->for($this->user)->create(['prefer_media_server_sources' => false]);
-
-    // Other user's toggled-on playlist must NOT be matched
-    $otherUser = User::factory()->create();
-    Playlist::factory()->for($otherUser)->create(['prefer_media_server_sources' => true]);
-
-    $job = new SyncMediaServer($integration->id);
-
-    (new ReflectionMethod($job, 'dispatchSourceMatching'))->invoke($job, $integration);
-
-    Bus::assertDispatched(MatchMediaServerSources::class, fn (MatchMediaServerSources $j) => $j->playlistId === $toggledProvider->id);
-    Bus::assertDispatchedTimes(MatchMediaServerSources::class, 1);
-});
-
-it('passes the matching job as a postCompletionJob for local integrations', function () {
-    $integration = MediaServerIntegration::factory()->for($this->user)->create([
-        'type' => 'local',
-        'enabled' => true,
-        'auto_fetch_metadata' => true,
-    ]);
-    $mediaPlaylist = Playlist::factory()->for($this->user)->create();
-    $integration->update(['playlist_id' => $mediaPlaylist->id]);
-
-    $toggledProvider = Playlist::factory()->for($this->user)->create(['prefer_media_server_sources' => true]);
-
-    Bus::fake();
-    $job = new SyncMediaServer($integration->id);
-    (new ReflectionProperty($job, 'stats'))->setValue($job, ['movies_synced' => 3, 'series_synced' => 0]);
-
-    $method = new ReflectionMethod($job, 'dispatchMetadataLookup');
-    $method->invoke($job, $integration, $mediaPlaylist);
-
-    Bus::assertDispatched(MatchMediaServerSources::class, fn (MatchMediaServerSources $j) => $j->playlistId === $toggledProvider->id);
-});
-
 it('dispatches the job when the playlist toggle changes', function () {
     $playlist = Playlist::factory()->for($this->user)->create(['prefer_media_server_sources' => false]);
 
@@ -225,41 +179,17 @@ it('dispatches the job when the playlist toggle changes', function () {
     Bus::assertNotDispatched(MatchMediaServerSources::class);
 });
 
-it('chains post-completion matching jobs for the provider playlists, not the media playlist', function () {
-    config()->set('cache.default', 'array');
-    Cache::flush();
+it('chains a source match rebuild for each playlist the worker names after its TMDB lookup', function () {
+    $queueJob = Mockery::mock(QueueJob::class);
+    $queueJob->shouldReceive('delete')->once();
 
-    $integration = MediaServerIntegration::factory()->for($this->user)->create([
-        'type' => 'local',
-        'enabled' => true,
-        'auto_fetch_metadata' => true,
-    ]);
-    $mediaPlaylist = Playlist::factory()->for($this->user)->create([
-        // The integration's own playlist can never carry the toggle (the form
-        // hides it there), but set it anyway to prove the target selection
-        // doesn't depend on it.
-        'prefer_media_server_sources' => true,
-    ]);
-    $integration->update(['playlist_id' => $mediaPlaylist->id]);
+    (new PanelJobRequested)->handle($queueJob, ['job' => 'fetch_tmdb_ids', 'data' => [
+        'vod_playlist_id' => 11, 'series_playlist_id' => null, 'overwrite_existing' => false,
+        'user_id' => $this->user->id, 'match_source_playlist_ids' => [21, 22],
+    ]]);
 
-    $toggledProvider = Playlist::factory()->for($this->user)->create(['prefer_media_server_sources' => true]);
-
-    $tmdb = Mockery::mock(TmdbService::class);
-    $tmdb->shouldReceive('isConfigured')->andReturn(true);
-    app()->instance(TmdbService::class, $tmdb);
-
-    Bus::fake();
-    $job = new SyncMediaServer($integration->id);
-    (new ReflectionProperty($job, 'stats'))->setValue($job, ['movies_synced' => 3, 'series_synced' => 0]);
-
-    $method = new ReflectionMethod($job, 'dispatchMetadataLookup');
-    $method->invoke($job, $integration, $mediaPlaylist);
-
-    Bus::assertDispatched(FetchTmdbIds::class, function (FetchTmdbIds $job) use ($toggledProvider): bool {
-        return collect($job->postCompletionJobs)->contains(
-            fn ($postJob) => $postJob instanceof MatchMediaServerSources && $postJob->playlistId === $toggledProvider->id,
-        );
-    });
+    Bus::assertDispatched(FetchTmdbIds::class, fn (FetchTmdbIds $job): bool => $job->vodPlaylistId === 11
+        && collect($job->postCompletionJobs)->map(fn (MatchMediaServerSources $match): int => $match->playlistId)->all() === [21, 22]);
 });
 
 it('does not dedupe pipeline runs against ad-hoc rebuilds', function () {

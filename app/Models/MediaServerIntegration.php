@@ -540,26 +540,6 @@ class MediaServerIntegration extends Model
     }
 
     /**
-     * The library settings the Rust worker's local and WebDAV syncs scan with: every
-     * configured path (with its name and type), the video extensions and the scan modes.
-     *
-     * @return array{paths: list<array{path: string, name: ?string, type: string}>, video_extensions: list<string>, scan_recursive: bool, use_torrent_parser: bool}
-     */
-    public function rustLibraryOptions(): array
-    {
-        return [
-            'paths' => array_values(array_map(fn (array $path): array => [
-                'path' => (string) ($path['path'] ?? ''),
-                'name' => isset($path['name']) ? (string) $path['name'] : null,
-                'type' => (string) ($path['type'] ?? ''),
-            ], $this->local_media_paths ?? [])),
-            'video_extensions' => array_values(array_map('strval', $this->getVideoExtensions())),
-            'scan_recursive' => (bool) $this->scan_recursive,
-            'use_torrent_parser' => (bool) $this->use_torrent_parser,
-        ];
-    }
-
-    /**
      * Get networks associated with this integration.
      */
     public function networks(): HasMany

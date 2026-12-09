@@ -141,6 +141,29 @@ fn video_files(options: &LibraryOptions, path: &str, recursive: bool) -> Vec<Str
         .collect()
 }
 
+/// `getSeriesPathWarnings()`: each TV path whose video files sit directly in it, without the
+/// series and season folders (`detectFlatStructure()`).
+pub fn series_path_warnings(options: &LibraryOptions) -> Vec<String> {
+    let mut warnings = Vec::new();
+    for config in options.paths_for("tvshows") {
+        let path = config.path.as_str();
+        if path.is_empty() || path == "0" || !exists(path) || !is_directory(path) || !directories(path).is_empty() {
+            continue;
+        }
+        let videos = video_files(options, path, false);
+        if videos.is_empty() {
+            continue;
+        }
+        let samples: Vec<&str> = videos.iter().take(3).map(|file| library::basename(file)).collect();
+        warnings.push(format!(
+            "Path '{path}' contains {} video file(s) directly (e.g., {}) but no series folders. Please organize files into: Series Name/Season X/episode.mkv",
+            videos.len(),
+            samples.join(", ")
+        ));
+    }
+    warnings
+}
+
 /// `fetchMovies()`.
 pub fn movies(options: &LibraryOptions) -> Vec<Value> {
     let mut movies = Vec::new();

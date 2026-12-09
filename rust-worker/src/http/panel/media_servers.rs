@@ -4,8 +4,9 @@ use laravel::db::Values;
 use laravel::prelude::*;
 use serde_json::json;
 
-use super::{Call, Changes, request_job};
+use super::{Call, Changes};
 use crate::http::response::php_json;
+use crate::jobs::StartMediaServerSync;
 use crate::models::{Category, Channel, Episode, Group, MediaServerIntegration, Season, Series};
 
 /// `PanelAction::owned()`: `ids`, `['required', 'array', 'min:1']` of
@@ -51,7 +52,11 @@ pub(super) async fn sync(call: &Call<'_>) -> laravel::Result<Response> {
             .set_if(integration.series_progress != 0, "series_progress", 0)
             .save(call, by_id(integration.id))
             .await?;
-        request_job("sync_media_server", json!({ "integration_id": integration.id })).await?;
+        StartMediaServerSync {
+            integration_id: integration.id,
+        }
+        .dispatch()
+        .await?;
     }
     Ok(php_json(200, &json!({ "syncing": ids })))
 }
@@ -107,8 +112,12 @@ pub(super) async fn flush(call: &Call<'_>) -> laravel::Result<Response> {
             )
             .save(call, by_id(integration.id))
             .await?;
-        // `SyncMediaServer::dispatch()`: the worker skips it while a sync of the integration runs
-        request_job("sync_media_server", json!({ "integration_id": integration.id })).await?;
+        // `SyncMediaServer::dispatch()`: the sync job skips it while one of the integration runs
+        StartMediaServerSync {
+            integration_id: integration.id,
+        }
+        .dispatch()
+        .await?;
     }
     Ok(php_json(200, &json!({ "flushed": ids })))
 }

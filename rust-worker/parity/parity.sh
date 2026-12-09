@@ -635,16 +635,18 @@ suite_dvr_retention() {
 # Emby and Jellyfin syncs against the parity media server, case after case on one database
 suite_media_server() {
     echo "### media-server: SyncMediaServer (Emby/Jellyfin)"
+    # The editor's SyncMediaServer is gone: the goldens are its runs
+    local MODE=check
     copy_db "${PREFIX}_base" "${PREFIX}_php"
     php_setup media-server media_server.php setup "$PROVIDER" | grep -v "\] local\."
     copy_db "${PREFIX}_php" "${PREFIX}_rust"
     local case
     for case in $(php_on "${PREFIX}_php" media_server.php cases | tail -1); do
         echo "== $case"
-        php_side media_server.php php "$case" | grep -v "\] local\."
         php_on "${PREFIX}_rust" media_server.php options "$case" "$OUT/media-server.json" | grep -v "\] local\."
-        worker_log "${PREFIX}_rust" media-server:sync "$OUT/media-server.json.options" > "$OUT/media-server-out.txt"
-        php_on "${PREFIX}_rust" media_server.php callback "$OUT/media-server.json" "$OUT/media-server-out.txt" | grep -v "\] local\."
+        # The proxy URLs build on the console root (APP_URL and APP_PORT)
+        WORKER_ENV="APP_URL=$(dotenv APP_URL) APP_PORT=$(dotenv APP_PORT)" \
+            worker_log "${PREFIX}_rust" media-server:run "$OUT/media-server.json" > "$OUT/media-server-out.txt"
         compare media-server 0 "media-server-$case"
     done
 }
@@ -870,6 +872,8 @@ suite_import_options() {
 # written to a fixed path (its item ids are built from it), the same for the PHP and Rust runs.
 suite_media_library() {
     echo "### media-library: SyncMediaServer (Plex, local media, WebDAV)"
+    # The editor's SyncMediaServer is gone: the goldens are its runs
+    local MODE=check
     local media=${PARITY_MEDIA_DIR:-${TMPDIR:-/tmp}/m3ue-parity-media} case
     copy_db "${PREFIX}_base" "${PREFIX}_php"
     php_setup media-library media_library.php setup "$PROVIDER" "$media" | grep -v "\] local\."
@@ -877,11 +881,11 @@ suite_media_library() {
     for case in $(php_on "${PREFIX}_php" media_library.php cases | tail -1); do
         echo "== $case"
         php_on "${PREFIX}_rust" media_library.php tree "$case" "$PROVIDER" "$media"
-        php_side media_library.php php "$case" | grep -v "\] local\."
-        rm -f "$OUT/media-library.json" "$OUT/media-library.json.options"
+        rm -f "$OUT/media-library.json"
         php_on "${PREFIX}_rust" media_library.php options "$case" "$OUT/media-library.json" | grep -v "\] local\."
-        worker_log "${PREFIX}_rust" media-server:sync "$OUT/media-library.json.options" > "$OUT/media-library-out.txt"
-        php_on "${PREFIX}_rust" media_library.php callback "$OUT/media-library.json" "$OUT/media-library-out.txt" | grep -v "\] local\."
+        # The proxy URLs build on the console root (APP_URL and APP_PORT)
+        WORKER_ENV="APP_URL=$(dotenv APP_URL) APP_PORT=$(dotenv APP_PORT)" \
+            worker_log "${PREFIX}_rust" media-server:run "$OUT/media-library.json" > "$OUT/media-library-out.txt"
         compare media-server 0 "media-library-$case"
     done
 }

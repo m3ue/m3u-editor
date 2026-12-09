@@ -398,13 +398,40 @@ pub async fn duplicate_playlist(options: PathBuf, console: &mut Console) -> lara
     Ok(())
 }
 
-/// Sync an Emby/Jellyfin integration now, without queueing (for local testing). The file
-/// holds the options `SyncMediaServer` sends (and optionally `now`).
-#[command("media-server:sync")]
-pub async fn media_server_sync(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
-    let options: crate::media::server_sync::Options = serde_json::from_slice(&std::fs::read(options)?)?;
-    let outcome = crate::media::server_sync::sync(&options, &app_time::timezone(None)).await?;
-    console.success(json!(outcome).to_string());
+/// Sync a media server integration now, without queueing (for local testing): its start,
+/// library sync and finish, with the queue (the source matching), the editor requests (the
+/// TMDB lookup, the Plex DVR sync) and broadcasts faked. The file holds `integration_id`, the
+/// sync's `batch_no` and optionally `now` (RFC 3339) for the sync and its finish.
+#[command("media-server:run")]
+pub async fn media_server_run(file: PathBuf, console: &mut Console) -> laravel::Result<()> {
+    #[derive(serde::Deserialize)]
+    struct Run {
+        integration_id: i64,
+        batch_no: String,
+        #[serde(default)]
+        now: Option<String>,
+    }
+    let run: Run = serde_json::from_slice(&std::fs::read(file)?)?;
+    let _queue = laravel::queue::fake();
+    let _callbacks = crate::support::callbacks::fake();
+    let _broadcasts = laravel::broadcast::fake();
+    let timezone = app_time::timezone(None);
+    let server_sync = crate::media::server_sync::start(run.integration_id, run.batch_no, &timezone).await?;
+    let Some(mut options) = server_sync else {
+        console.success("not started");
+        return Ok(());
+    };
+    options.now = run.now;
+    match crate::media::server_sync::sync(&options, &timezone).await {
+        Ok(outcome) => {
+            crate::media::server_sync::finish(&options, &outcome, &timezone).await?;
+            console.success(json!(outcome).to_string());
+        }
+        Err(error) => {
+            crate::media::server_sync::job_failed(options.integration_id, &error.to_string(), &timezone).await?;
+            console.error(error.to_string());
+        }
+    }
     Ok(())
 }
 

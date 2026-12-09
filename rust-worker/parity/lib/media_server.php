@@ -1,17 +1,15 @@
 <?php
 
 /**
- * The media-server suite: SyncMediaServer for Emby and Jellyfin against the api-tester's parity
- * media server (the API key `parity-{scenario}` picks the server's state), case after case on
- * the same database, in PHP or as the
- * options the editor hands the Rust worker (and its MediaServerSynced callback). The clock and
- * the sync's batch number are fixed per case on both sides.
+ * The media-server suite: a media server sync for Emby and Jellyfin against the api-tester's
+ * parity media server (the API key `parity-{scenario}` picks the server's state), case after
+ * case on the same database, checked against the goldens recorded from the editor's
+ * SyncMediaServer. Each case writes the run the worker's `media-server:run` starts (the
+ * integration, the sync's batch number and the clock, fixed per case as the goldens had them).
  *
  * Usage: DB_DATABASE=<copy> php media_server.php setup <provider_url>
  *        DB_DATABASE=<copy> php media_server.php cases
- *        DB_DATABASE=<copy> php media_server.php php <case>
- *        DB_DATABASE=<copy> php media_server.php options <case> <out.json>
- *        DB_DATABASE=<copy> php media_server.php callback <out.json> <worker_output>
+ *        DB_DATABASE=<copy> php media_server.php options <case> <run.json>
  *
  * "Parity Emby" syncs its selected movie and TV libraries: the base server, then (after rows
  * are TMDB-enriched, a channel disabled, a genre group trashed and a merged group named like a
@@ -19,11 +17,7 @@
  * "Parity Jellyfin" syncs the whole server (the mixed library too) with primary genres only.
  */
 
-use App\Jobs\RustWorker\MediaServerSynced;
-use App\Jobs\SyncMediaServer;
 use App\Models\MediaServerIntegration;
-use App\Services\RustWorker;
-use Illuminate\Contracts\Queue\Job;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
@@ -76,29 +70,6 @@ if ($mode === 'cases') {
     return;
 }
 
-if ($mode === 'callback') {
-    $data = json_decode(file_get_contents($argv[2]), true);
-    // The case's clock, as the PHP side ran under
-    $options = json_decode(file_get_contents($argv[2].'.options'), true);
-    Carbon::setTestNow(Carbon::parse($options['now'])->setTimezone(config('app.timezone')));
-    $output = file_get_contents($argv[3]);
-    $at = strrpos($output, '{"stats"');
-    $queueJob = Mockery::mock(Job::class);
-    $queueJob->shouldReceive('delete');
-    if ($at === false) {
-        (new MediaServerSynced)->failed($queueJob, ['result' => ['message' => trim($output)], 'context' => $data['context']]);
-        echo "  Rust failed\n";
-
-        return;
-    }
-    // The result's line only: the worker may log after it
-    $result = json_decode(strtok(substr($output, $at), "\n"), true);
-    (new MediaServerSynced)->handle($queueJob, ['result' => $result, 'context' => $data['context']]);
-    echo '  Rust movies=', $result['stats']['movies_synced'], ' series=', $result['stats']['series_synced'], ' episodes=', $result['stats']['episodes_synced'], ' errors=', count($result['stats']['errors']), "\n";
-
-    return;
-}
-
 [$name, $scenario, $offset] = $cases[$argv[2]];
 $now = Carbon::parse('2026-12-07 14:23:45')->addSeconds($offset);
 Carbon::setTestNow($now);
@@ -116,26 +87,10 @@ if ($argv[2] === 'emby-changed') {
     DB::table('groups')->insert(['name' => 'Western', 'name_internal' => 'Western', 'user_id' => $subject->user_id, 'playlist_id' => $playlist, 'type' => 'vod', 'is_merged' => true, 'custom' => true, 'import_batch_no' => 'parity', 'created_at' => $now, 'updated_at' => $now]);
 }
 
-// The sync's batch number, the same on both sides
-Str::createUuidsUsing(fn () => Uuid::fromString(sprintf('00000000-0000-4000-8000-%012d', crc32($argv[2]))));
-$job = new SyncMediaServer($subject->id);
-Str::createUuidsNormally();
-
-if ($mode === 'php') {
-    $job->handle();
-    $stats = $subject->fresh()->sync_stats ?? [];
-    echo '  PHP movies=', $stats['movies_synced'] ?? '-', ' series=', $stats['series_synced'] ?? '-', ' episodes=', $stats['episodes_synced'] ?? '-', ' errors=', count($stats['errors'] ?? []), "\n";
-} elseif ($mode === 'options') {
-    $worker = Mockery::mock(RustWorker::class)->makePartial();
-    $worker->shouldReceive('isEnabled')->andReturnTrue();
-    $worker->shouldReceive('push')->once()->andReturnUsing(function (string $name, array $data) use ($argv, $now): string {
-        file_put_contents($argv[3], json_encode($data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
-        $options = $data['options'] + ['now' => $now->format('Y-m-d\TH:i:s.uP')];
-        file_put_contents($argv[3].'.options', json_encode($options, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
-
-        return 'parity';
-    });
-    app()->instance(RustWorker::class, $worker);
-    $job->setJob(Mockery::mock(Job::class));
-    $job->handle();
-}
+// The run the worker starts: the integration, the sync's batch number (Str::orderedUuid() on the
+// golden's PHP side) and the case's clock
+file_put_contents($argv[3], json_encode([
+    'integration_id' => $subject->id,
+    'batch_no' => sprintf('00000000-0000-4000-8000-%012d', crc32($argv[2])),
+    'now' => $now->format('Y-m-d\TH:i:s.uP'),
+], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));

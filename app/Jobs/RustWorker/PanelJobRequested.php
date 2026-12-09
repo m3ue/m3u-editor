@@ -7,13 +7,13 @@ use App\Jobs\DownloadCachedContentFile;
 use App\Jobs\FetchTmdbIds;
 use App\Jobs\GenerateEpgCache;
 use App\Jobs\MapPlaylistChannelsToEpg;
+use App\Jobs\MatchMediaServerSources;
 use App\Jobs\ProcessEpgImport;
 use App\Jobs\ProcessM3uImport;
 use App\Jobs\ProcessM3uImportSeries;
 use App\Jobs\ProcessVodChannels;
 use App\Jobs\QueueDynamicGroupCacheDownloads;
 use App\Jobs\RefreshMediaServerLibraryJob;
-use App\Jobs\SyncMediaServer;
 use App\Jobs\SyncPlexDvrJob;
 use App\Models\Epg;
 use App\Models\MediaServerIntegration;
@@ -41,7 +41,7 @@ use Illuminate\Support\Facades\Bus;
 class PanelJobRequested
 {
     /**
-     * @param  array{job: string, data: array<string, mixed>}  $data  `job` is process_m3u_import, sync_media_server, process_series, process_vod, fetch_tmdb_ids, process_epg_import (`queued_at` for a delayed resync), generate_epg_cache, map_epg, build_epg_map_candidates, regenerate_network_schedule, queue_dynamic_group_cache_downloads, download_cached_content_file (a held-back download attempt), dvr_recording (`action` is retry, cancel, comskip or nfo), plex_dvr_sync, refresh_media_server_library, held_media_server_library_refresh (one queueAfter() held for its delay), resume_chain, fail_chain (`chain` and `message`), dispatch_chain or panel_action
+     * @param  array{job: string, data: array<string, mixed>}  $data  `job` is process_m3u_import, process_series, process_vod, fetch_tmdb_ids (`match_source_playlist_ids` chains a source match rebuild for each after the lookup), process_epg_import (`queued_at` for a delayed resync), generate_epg_cache, map_epg, build_epg_map_candidates, regenerate_network_schedule, queue_dynamic_group_cache_downloads, download_cached_content_file (a held-back download attempt), dvr_recording (`action` is retry, cancel, comskip or nfo), plex_dvr_sync, refresh_media_server_library, held_media_server_library_refresh (one queueAfter() held for its delay), resume_chain, fail_chain (`chain` and `message`), dispatch_chain or panel_action
      */
     public function handle(Job $job, array $data): void
     {
@@ -52,7 +52,6 @@ class PanelJobRequested
             'process_m3u_import' => ($found = $playlist())
                 ? Bus::dispatch(new ProcessM3uImport($found, force: true, syncRunId: (int) $input['sync_run_id']))
                 : null,
-            'sync_media_server' => Bus::dispatch(new SyncMediaServer((int) $input['integration_id'])),
             'process_series' => ($found = $playlist())
                 ? Bus::dispatch(new ProcessM3uImportSeries($found, force: true, overwriteExisting: (bool) $input['overwrite_existing']))
                 : null,
@@ -68,6 +67,10 @@ class PanelJobRequested
                 allSeriesPlaylists: (bool) ($input['all_series_playlists'] ?? false),
                 overwriteExisting: (bool) $input['overwrite_existing'],
                 user: User::find($input['user_id']),
+                postCompletionJobs: array_map(
+                    fn (int $playlistId): MatchMediaServerSources => new MatchMediaServerSources($playlistId),
+                    $input['match_source_playlist_ids'] ?? [],
+                ),
                 vodGroupIds: $input['vod_group_ids'] ?? null,
                 seriesCategoryIds: $input['series_category_ids'] ?? null,
             )),

@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 
 use super::{Boolean, Call, clear_playlist_epg_cache, request_job};
 use crate::http::response::php_json;
-use crate::jobs::{CopyAttributesToPlaylist, DuplicatePlaylist};
+use crate::jobs::{CopyAttributesToPlaylist, DuplicatePlaylist, StartMediaServerSync};
 use crate::models::{
     Channel, MediaServerIntegration, Playlist, PlaylistPolicy, ProviderMigrationPlanRow, Series, SyncRun,
 };
@@ -198,7 +198,11 @@ pub(super) async fn process(call: &Call<'_>) -> laravel::Result<Response> {
                 .first()
                 .await?;
             if let Some(integration) = integration {
-                request_job("sync_media_server", json!({ "integration_id": integration.id })).await?;
+                StartMediaServerSync {
+                    integration_id: integration.id,
+                }
+                .dispatch()
+                .await?;
                 answer.media_server.push(playlist.id);
                 continue;
             }

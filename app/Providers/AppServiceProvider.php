@@ -14,7 +14,6 @@ use App\Events\PlaylistDeleted;
 use App\Events\PlaylistUpdated;
 use App\Filament\Support\LazyPanelRegistry;
 use App\Http\Middleware\EnsureUserCanUseCopilot;
-use App\Jobs\SyncMediaServer;
 use App\Livewire\BackupDestinationListRecords;
 use App\Livewire\CopilotChat;
 use App\Livewire\TmdbSearch;
@@ -1021,7 +1020,7 @@ class AppServiceProvider extends ServiceProvider
             // MediaServerIntegration
             MediaServerIntegration::created(function (MediaServerIntegration $integration) {
                 // Dispatch initial sync job
-                dispatch(new SyncMediaServer($integration->id));
+                app(RustWorker::class)->syncMediaServer($integration->id);
 
                 return $integration;
             });

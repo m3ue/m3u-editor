@@ -5,11 +5,11 @@ namespace App\Panel\Playlists;
 use App\Enums\PlaylistSourceType;
 use App\Enums\Status;
 use App\Jobs\ProcessM3uImport;
-use App\Jobs\SyncMediaServer;
 use App\Models\MediaServerIntegration;
 use App\Models\Playlist;
 use App\Models\User;
 use App\Panel\PanelAction;
+use App\Services\RustWorker;
 use App\Services\SyncPipelineService;
 use Illuminate\Support\Facades\Bus;
 
@@ -43,7 +43,7 @@ class ProcessPlaylists extends PanelAction
             if (in_array($playlist->source_type, self::MEDIA_SERVER_SOURCES, true)) {
                 $integration = MediaServerIntegration::where('playlist_id', $playlist->id)->first();
                 if ($integration) {
-                    Bus::dispatch(new SyncMediaServer($integration->id));
+                    app(RustWorker::class)->syncMediaServer($integration->id);
                     $mediaServer[] = $playlist->id;
 
                     continue;
