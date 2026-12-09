@@ -14,7 +14,6 @@ use App\Events\PlaylistDeleted;
 use App\Events\PlaylistUpdated;
 use App\Filament\Support\LazyPanelRegistry;
 use App\Http\Middleware\EnsureUserCanUseCopilot;
-use App\Jobs\ProcessChannelScrubber;
 use App\Jobs\SyncMediaServer;
 use App\Livewire\BackupDestinationListRecords;
 use App\Livewire\CopilotChat;
@@ -46,6 +45,7 @@ use App\Services\NetworkChannelSyncService;
 use App\Services\OptionalQueueSupervisors;
 use App\Services\PlaylistService;
 use App\Services\ProxyService;
+use App\Services\RustWorker;
 use App\Services\SortService;
 use App\Services\TagRenamePropagationService;
 use App\Settings\GeneralSettings;
@@ -1089,7 +1089,7 @@ class AppServiceProvider extends ServiceProvider
             });
             ChannelScrubber::created(function (ChannelScrubber $scrubber) {
                 $scrubber->update(['status' => Status::Processing, 'progress' => 0]);
-                dispatch(new ProcessChannelScrubber($scrubber->id));
+                app(RustWorker::class)->runChannelScrubber($scrubber->id);
             });
 
             // StreamFileSetting

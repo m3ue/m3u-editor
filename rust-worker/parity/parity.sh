@@ -332,7 +332,9 @@ suite_find_replace() {
 # A Channel Scrubber run against the provider's live streams (playing, 404, 500, redirected,
 # redirect loop, too slow for the 1-second timeout)
 suite_scrubber() {
-    echo "### scrubber: Channel Scrubber checks (HTTP parallel and throttled, ffprobe)"
+    echo "### scrubber: Channel Scrubber runs (HTTP parallel and throttled, ffprobe)"
+    # PHP's scrubber jobs are gone, so its side is always the golden, whatever the run's mode
+    local MODE=check
     imported_db
     local variant scrubber
     for variant in http http-throttled ffprobe http-loose empty; do
@@ -340,10 +342,7 @@ suite_scrubber() {
         copy_db "${PREFIX}_imported" "${PREFIX}_php"
         scrubber=$(php_setup "scrubber-$variant" scrubber.php setup "$XTREAM" "$variant" | tail -1)
         copy_db "${PREFIX}_php" "${PREFIX}_rust"
-        php_side scrubber.php php "$scrubber" | grep -v "\] local\.INFO"
-        php_on "${PREFIX}_rust" scrubber.php options "$scrubber" "$OUT/scrubber.json" | grep -v "\] local\.INFO"
-        worker_log "${PREFIX}_rust" channel-scrubber:scan "$OUT/scrubber.json.options" > "$OUT/scrubber-out.txt"
-        php_on "${PREFIX}_rust" scrubber.php callback "$OUT/scrubber.json" "$OUT/scrubber-out.txt" | grep -v "\] local\.INFO"
+        worker "${PREFIX}_rust" channel-scrubber:run "$scrubber" | cut -c1-200
         compare scrubber "$XTREAM" "scrubber-$variant"
     done
 }

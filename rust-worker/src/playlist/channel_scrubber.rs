@@ -1,7 +1,7 @@
-//! A Channel Scrubber run's checks: `ProcessChannelScrubberChunk` for every chunk of 50 channels
-//! `ProcessChannelScrubber` would queue, one after another (its chain) or in parallel (its
-//! batch). The editor starts the run (status, log, start notification) and its
-//! `ProcessChannelScrubberComplete` finishes it once the worker reports back.
+//! A Channel Scrubber run: `ProcessChannelScrubber`'s start (status, log, start notification,
+//! the channels to check), then `ProcessChannelScrubberChunk` for every chunk of 50 channels it
+//! would queue, one after another (its chain) or in parallel (its batch), then
+//! `ProcessChannelScrubberComplete`'s finish (the log, the post-scan merge, the notification).
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
@@ -13,9 +13,23 @@ use laravel::time::ToSpan;
 use laravel::time::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 
-use crate::models::{Channel, ChannelFailover, ChannelScrubber, ChannelScrubberLog, ChannelScrubberLogChannel};
+use laravel::db::{self, Values, col};
+use laravel::time::Timestamp;
+use serde_json::json;
+
+use crate::http::panel::request_job;
+use crate::jobs::MergePlaylistChannels;
+use crate::models::{
+    Channel, ChannelFailover, ChannelScrubber, ChannelScrubberLog, ChannelScrubberLogChannel, Playlist,
+};
+use crate::notifications::{Notification, existing_user};
 use crate::playlist::import::provider::{Provider, Throttle};
-use crate::support::{app_time, strings};
+use crate::playlist::{sync_pipeline, xtream_connection};
+use crate::support::settings::GeneralSettings;
+use crate::support::{app_time, json as php_json, numbers, strings};
+
+/// The logs a scrubber keeps (`ProcessChannelScrubberComplete::$maxLogs`).
+const MAX_LOGS: u64 = 15;
 
 /// Channels per chunk job, as `ProcessChannelScrubber` splits them.
 const CHUNK_SIZE: usize = 50;
@@ -71,6 +85,334 @@ pub struct Counts {
     /// Whether any channel's `enabled` changed (the editor's `ChannelObserver` then queues a
     /// Plex DVR sync).
     pub enabled_changed: bool,
+}
+
+/// The run `start()` set up, which the finish reads (`ProcessChannelScrubberComplete`'s
+/// arguments).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Started {
+    pub scrubber_id: i64,
+    pub log_id: i64,
+    pub batch_no: String,
+    pub start: Timestamp,
+}
+
+/// `ProcessChannelScrubber::handle()`: the scrubber marked processing under a new batch, its
+/// channels counted, its log and the start notification, and the checks' options. `None` when
+/// there's nothing to scan (the scrubber is gone, or its run failed and is marked so).
+pub async fn start(scrubber_id: i64, timezone: &TimeZone) -> laravel::Result<Option<(Options, Started)>> {
+    let start = app_time::instant();
+    let batch_no = strings::ordered_uuid(start);
+    let Some(scrubber) = find(scrubber_id).await? else {
+        return Ok(None);
+    };
+    let now = app_time::now(timezone);
+    db::table("channel_scrubbers")
+        .filter(col("id").eq(scrubber.id))
+        .update(
+            Values::new()
+                .set("uuid", db::raw!("{batch_no}::uuid"))
+                .set("progress", 0.0)
+                .set("status", "processing")
+                .set("processing", true)
+                .set("last_run_at", now)
+                .set("errors", None::<String>)
+                .set("updated_at", now),
+        )
+        .await?;
+
+    match run_started(&scrubber, &batch_no, start, timezone).await {
+        Ok(started) => Ok(started),
+        Err(error) => {
+            let message = error.to_string();
+            tracing::error!("Error processing channel scrubber #{}: {message}", scrubber.id);
+            if let Some(user_id) = existing_user(Some(scrubber.user_id)).await? {
+                Notification::danger()
+                    .title(format!("Channel Scrubber \"{}\" failed", scrubber.name))
+                    .body("Please view your notifications for details.")
+                    .broadcast(user_id)
+                    .await;
+                Notification::danger()
+                    .title(format!("Channel Scrubber \"{}\" failed", scrubber.name))
+                    .body(message.clone())
+                    .send_to_database(user_id)
+                    .await?;
+            }
+            mark_failed(scrubber.id, &message, timezone).await?;
+            Ok(None)
+        }
+    }
+}
+
+async fn find(scrubber_id: i64) -> laravel::Result<Option<ChannelScrubber>> {
+    ChannelScrubber::query()
+        .filter(ChannelScrubber::id.eq(scrubber_id))
+        .first()
+        .await
+}
+
+/// `handle()`'s `try` block.
+async fn run_started(
+    scrubber: &ChannelScrubber,
+    batch_no: &str,
+    start: Timestamp,
+    timezone: &TimeZone,
+) -> laravel::Result<Option<(Options, Started)>> {
+    let playlist = match scrubber.playlist_id {
+        Some(id) => Playlist::query().filter(Playlist::id.eq(id)).exists().await?,
+        None => false,
+    };
+    if !playlist {
+        let error = "No playlist associated with this scrubber.";
+        tracing::error!("Channel scrubber #{}: {error}", scrubber.id);
+        mark_failed(scrubber.id, error, timezone).await?;
+        return Ok(None);
+    }
+
+    // `$playlist->channels()`, its failover clones left out by the model's scope
+    let channels = || {
+        let mut query = db::table("channels")
+            .filter(col("playlist_id").eq(scrubber.playlist_id) & col("is_aio_failover_clone").eq(false));
+        if !scrubber.include_vod {
+            query = query.filter(col("is_vod").eq(false));
+        }
+        if !scrubber.scan_all {
+            query = query.filter(col("enabled").eq(true));
+        }
+        query
+    };
+    let channel_count = channels().count().await?;
+    db::table("channel_scrubbers")
+        .filter(col("id").eq(scrubber.id))
+        .update(
+            Values::new()
+                .set("channel_count", channel_count)
+                .set("dead_count", 0)
+                .set("progress", 3.0)
+                .set("updated_at", app_time::now(timezone)),
+        )
+        .await?;
+    let now = app_time::now(timezone);
+    let log_id = db::table("channel_scrubber_logs")
+        .insert_get_id(
+            Values::new()
+                .set("channel_scrubber_id", scrubber.id)
+                .set("user_id", scrubber.user_id)
+                .set("playlist_id", scrubber.playlist_id)
+                .set("status", "processing")
+                .set("channel_count", channel_count)
+                .set("updated_at", now)
+                .set("created_at", now),
+            "id",
+        )
+        .await?;
+
+    if let Some(user_id) = existing_user(Some(scrubber.user_id)).await? {
+        Notification::info()
+            .title(format!("Channel Scrubber \"{}\" started", scrubber.name))
+            .body(format!(
+                "Scanning {channel_count} channel(s). You will be notified when complete."
+            ))
+            .send_to(user_id)
+            .await?;
+    }
+
+    // `pluck('id')`: no order, as PHP's
+    let channel_ids: Vec<i64> = channels().pluck("id").await?;
+    let settings = GeneralSettings::load().await?;
+    let options = Options {
+        scrubber_id: scrubber.id,
+        log_id,
+        batch_no: batch_no.to_owned(),
+        channel_ids,
+        check_method: scrubber.check_method.clone(),
+        total_channels: i64::try_from(channel_count).unwrap_or(i64::MAX),
+        probe_timeout: u64::try_from(scrubber.probe_timeout).unwrap_or(0),
+        disable_dead: scrubber.disable_dead,
+        enable_live: scrubber.enable_live,
+        protect_failover_channels: scrubber.protect_failover_channels,
+        use_batching: scrubber.use_batching,
+        batch_concurrency: crate::config::editor().queue_max_processes(),
+        concurrency: settings
+            .value("provider_max_concurrent_requests")
+            .map_or(3, php_json::int)
+            .max(0) as usize,
+        throttle: xtream_connection::provider_throttle(&settings),
+    };
+    Ok(Some((
+        options,
+        Started {
+            scrubber_id: scrubber.id,
+            log_id,
+            batch_no: batch_no.to_owned(),
+            start,
+        },
+    )))
+}
+
+/// The scrubber failed: done, with the error.
+async fn mark_failed(scrubber_id: i64, error: &str, timezone: &TimeZone) -> laravel::Result<()> {
+    db::table("channel_scrubbers")
+        .filter(col("id").eq(scrubber_id))
+        .update(
+            Values::new()
+                .set("status", "failed")
+                .set("errors", error)
+                .set("progress", 100.0)
+                .set("processing", false)
+                .set("updated_at", app_time::now(timezone)),
+        )
+        .await?;
+    Ok(())
+}
+
+/// `handleScrubberFailure()`: the checks failed.
+pub async fn fail(scrubber_id: i64, message: &str, timezone: &TimeZone) -> laravel::Result<()> {
+    let Some(scrubber) = find(scrubber_id).await? else {
+        return Ok(());
+    };
+    let error = format!("Error running scrubber \"{}\": {message}", scrubber.name);
+    if let Some(user_id) = existing_user(Some(scrubber.user_id)).await? {
+        Notification::danger()
+            .title(format!("Channel Scrubber \"{}\" failed", scrubber.name))
+            .body("Please view your notifications for details.")
+            .broadcast(user_id)
+            .await;
+        Notification::danger()
+            .title(format!("Channel Scrubber \"{}\" failed", scrubber.name))
+            .body(error.clone())
+            .send_to_database(user_id)
+            .await?;
+    }
+    mark_failed(scrubber.id, &error, timezone).await
+}
+
+/// The checks are done: the `ChannelObserver`'s Plex DVR sync when a channel's `enabled`
+/// changed, then `ProcessChannelScrubberComplete::handle()`.
+pub async fn finish(started: &Started, counts: &Counts, timezone: &TimeZone) -> laravel::Result<()> {
+    if counts.enabled_changed {
+        request_job("plex_dvr_sync", json!({"trigger": "channel_observer"})).await?;
+    }
+    complete(started, timezone).await
+}
+
+/// `ProcessChannelScrubberComplete::handle()`: a stale or cancelled run's log is cancelled;
+/// otherwise the log and the scrubber are completed, the oldest logs past 15 trimmed, the Live
+/// merge rebuilt when asked, and the owner notified.
+pub async fn complete(started: &Started, timezone: &TimeZone) -> laravel::Result<()> {
+    let scrubber = find(started.scrubber_id).await?;
+    let Some(scrubber) = scrubber.filter(|scrubber| {
+        scrubber.uuid.as_deref() == Some(started.batch_no.as_str()) && scrubber.status != "cancelled"
+    }) else {
+        db::table("channel_scrubber_logs")
+            .filter(col("id").eq(started.log_id))
+            .update(
+                Values::new()
+                    .set("status", "cancelled")
+                    .set("updated_at", app_time::now(timezone)),
+            )
+            .await?;
+        return Ok(());
+    };
+
+    // `round($start->diffInSeconds(now()), 2)`
+    let elapsed = app_time::instant().as_microsecond() - started.start.as_microsecond();
+    let runtime = numbers::round(elapsed as f64 / 1_000_000.0, 2);
+    let now = app_time::now(timezone);
+    // disabled_count and live_count were accumulated by the checks
+    db::table("channel_scrubber_logs")
+        .filter(col("id").eq(started.log_id))
+        .update(
+            Values::new()
+                .set("status", "completed")
+                .set("channel_count", scrubber.channel_count)
+                .set("dead_count", scrubber.dead_count)
+                .set("runtime", runtime)
+                .set("updated_at", now),
+        )
+        .await?;
+
+    // The oldest logs past the most kept (`orderBy('created_at')->limit()->delete()`)
+    let logs = db::table("channel_scrubber_logs").filter(col("channel_scrubber_id").eq(scrubber.id));
+    let log_count = logs.clone().count().await?;
+    if log_count > MAX_LOGS {
+        let oldest: Vec<i64> = logs
+            .order_by(col("created_at").asc())
+            .order_by(col("id").asc())
+            .limit(log_count - MAX_LOGS)
+            .pluck("id")
+            .await?;
+        db::table("channel_scrubber_logs")
+            .filter(col("id").is_in(oldest))
+            .delete()
+            .await?;
+    }
+
+    db::table("channel_scrubbers")
+        .filter(col("id").eq(scrubber.id))
+        .update(
+            Values::new()
+                .set("status", "completed")
+                .set("sync_time", runtime)
+                .set("progress", 100.0)
+                .set("processing", false)
+                .set("errors", None::<String>)
+                .set("updated_at", now),
+        )
+        .await?;
+
+    post_scan_merge(&scrubber, timezone).await?;
+
+    if let Some(user_id) = existing_user(Some(scrubber.user_id)).await? {
+        Notification::success()
+            .title(format!("Channel Scrubber \"{}\" completed", scrubber.name))
+            .body(format!(
+                "Checked {} channel(s), found {} dead link(s). Completed in {} seconds.",
+                scrubber.channel_count,
+                scrubber.dead_count,
+                numbers::float_to_string(runtime)
+            ))
+            .send_to(user_id)
+            .await?;
+    }
+    Ok(())
+}
+
+/// `dispatchPostScanMerge()`: the playlist's Live merge rebuilt in full (scrubbers only check
+/// Live channels), when the scrubber asks for it and the playlist auto-merges.
+async fn post_scan_merge(scrubber: &ChannelScrubber, timezone: &TimeZone) -> laravel::Result<()> {
+    if !scrubber.rebuild_failovers_after_scan {
+        return Ok(());
+    }
+    let Some(playlist_id) = scrubber.playlist_id else {
+        return Ok(());
+    };
+    let Some(playlist) = Playlist::query().filter(Playlist::id.eq(playlist_id)).first().await? else {
+        return Ok(());
+    };
+    let (enabled, deactivate_failover, config) = sync_pipeline::auto_merge_columns(playlist.id).await?;
+    if !enabled {
+        return Ok(());
+    }
+    let mut merge = sync_pipeline::auto_merge(&playlist, deactivate_failover, &config).channel_merge("live");
+    merge.new_channels_only = Some(false);
+    merge.force_complete_remerge = true;
+    // `MergeChannels` runs for its preferred playlist, and does nothing when it's gone
+    if Playlist::query()
+        .filter(Playlist::id.eq(merge.playlist_id))
+        .exists()
+        .await?
+    {
+        MergePlaylistChannels {
+            playlist_id: merge.playlist_id,
+            context: json!({"sync_run_id": null, "user_id": merge.user_id}),
+            merges: vec![merge],
+            timezone: timezone.iana_name().map(str::to_owned),
+        }
+        .dispatch()
+        .await?;
+    }
+    Ok(())
 }
 
 /// Every chunk's checks and writes.

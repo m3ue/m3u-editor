@@ -3,7 +3,7 @@
 use laravel::prelude::*;
 use serde_json::json;
 
-use super::{Boolean, Call, Changes, request_job};
+use super::{Boolean, Call, Changes};
 use crate::http::response::php_json;
 use crate::models::ChannelScrubber;
 
@@ -57,10 +57,10 @@ pub(super) async fn run(call: &Call<'_>) -> laravel::Result<Response> {
             .zero("progress", scrubber.progress)
             .save(call, by_id(scrubber.id))
             .await?;
-        request_job(
-            "process_channel_scrubber",
-            json!({ "channel_scrubber_id": scrubber.id }),
-        )
+        crate::jobs::ProcessChannelScrubber {
+            channel_scrubber_id: scrubber.id,
+        }
+        .dispatch()
         .await?;
         started.push(scrubber.id);
     }

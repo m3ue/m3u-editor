@@ -7,7 +7,6 @@
  */
 
 use App\Enums\Status;
-use App\Jobs\ProcessChannelScrubber;
 use App\Jobs\RegenerateNetworkSchedule;
 use App\Models\ChannelScrubber;
 use App\Models\Network;
@@ -16,6 +15,7 @@ use App\Models\User;
 use App\Panel\ChannelScrubbers\CancelChannelScrubbers;
 use App\Panel\ChannelScrubbers\RunChannelScrubbers;
 use App\Panel\Networks\GenerateNetworkSchedules;
+use App\Services\RustWorker;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Validation\ValidationException;
@@ -55,7 +55,8 @@ it('runs scrubbers, skipping busy ones unless restarting, and cancels them', fun
         ->and($idle->refresh()->only(['status', 'progress']))->toEqual(['status' => Status::Processing, 'progress' => 0.0])
         ->and($busy->refresh()->progress)->toEqual(40.0)
         ->and(RunChannelScrubbers::run(['ids' => [$busy->id], 'restart' => true], $this->user))->toBe(['started' => [$busy->id]]);
-    Bus::assertDispatchedTimes(ProcessChannelScrubber::class, 2);
+    expect(collect(app(RustWorker::class)->pushed)->where('job', 'channel-scrubber.run')->pluck('data')->all())
+        ->toBe([['channel_scrubber_id' => $idle->id], ['channel_scrubber_id' => $busy->id]]);
 
     expect(CancelChannelScrubbers::run(['ids' => [$busy->id]], $this->user))->toBe(['cancelled' => [$busy->id]])
         ->and($busy->refresh()->only(['status', 'progress', 'processing']))->toEqual(['status' => Status::Cancelled, 'progress' => 0.0, 'processing' => false]);

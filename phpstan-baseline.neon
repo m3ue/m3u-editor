@@ -6547,24 +6547,6 @@ parameters:
 			path: app/Jobs/PostProcessDvrRecording.php
 
 		-
-			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Model\:\:channels\(\)\.$#'
-			identifier: method.notFound
-			count: 1
-			path: app/Jobs/ProcessChannelScrubber.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$auto_merge_channels_enabled\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Jobs/ProcessChannelScrubberComplete.php
-
-		-
-			message: '#^Parameter \#1 \$playlist of static method App\\Listeners\\SyncListener\:\:getMergeJob\(\) expects App\\Models\\Playlist, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Jobs/ProcessChannelScrubberComplete.php
-
-		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$epg_id\.$#'
 			identifier: property.notFound
 			count: 1

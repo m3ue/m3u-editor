@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use crate::http::panel::request_job;
 use crate::jobs::{
-    MergePlaylistChannels, MergePlaylistSeries, ProbeLiveStreams, RequestEditorJob, RunFindReplaceRules,
+    MergePlaylistChannels, MergePlaylistSeries, ProbeLiveStreams, ProcessChannelScrubber, RunFindReplaceRules,
 };
 use crate::models::{ChannelScrubber, Epg, Playlist, SyncRun, SyncRunPhase as Phase};
 use crate::playlist::sync_pipeline;
@@ -176,9 +176,8 @@ async fn channel_scans(
             .pluck(ChannelScrubber::id)
             .await?
     };
-    let scrubbers = scrubbers.into_iter().map(|scrubber_id| RequestEditorJob {
-        job: "process_channel_scrubber".into(),
-        data: json!({"channel_scrubber_id": scrubber_id}),
+    let scrubbers = scrubbers.into_iter().map(|scrubber_id| ProcessChannelScrubber {
+        channel_scrubber_id: scrubber_id,
     });
 
     let probe = if skip_live_probe {

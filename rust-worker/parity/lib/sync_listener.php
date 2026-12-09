@@ -28,7 +28,6 @@ use App\Jobs\GenerateEpgCache;
 use App\Jobs\MergeChannels;
 use App\Jobs\MergeEpisodes;
 use App\Jobs\ProbeChannelStreams;
-use App\Jobs\ProcessChannelScrubber;
 use App\Jobs\RunCustomPlaylistProcessing;
 use App\Jobs\RunPlaylistFindReplaceRules;
 use App\Jobs\RunPlaylistSortAlpha;
@@ -262,7 +261,6 @@ $line = function (object $job) use ($timezone, $request): ?array {
         $job instanceof MergeEpisodes => Playlist::find($job->playlistId) === null ? null
             : ['job' => 'playlist.series-merge', 'playlist_id' => $job->playlistId, 'merge' => $job->rustOptions(), 'timezone' => $timezone, 'context' => ['sync_run_id' => null, 'user_id' => $job->user->id]],
         $job instanceof ProbeChannelStreams => ['job' => 'playlist.probe-live-streams', 'options' => $job->rustOptions(Playlist::find($job->playlistId)), 'timezone' => $timezone, 'context' => ['sync_run_id' => null, 'channel_ids' => null]],
-        $job instanceof ProcessChannelScrubber => $request('process_channel_scrubber', ['channel_scrubber_id' => $job->channelScrubberId]),
         $job instanceof GenerateEpgCache => $request('generate_epg_cache', ['uuid' => $job->uuid]),
         $job instanceof SyncPlexDvrJob => $request('plex_dvr_sync', ['trigger' => $job->trigger]),
         $job instanceof RunCustomPlaylistProcessing => ['job' => 'custom-playlist.processing', 'options' => ['custom_playlist_id' => $job->customPlaylist->id, 'uuid' => $job->customPlaylist->uuid, 'rules' => $job->customPlaylist->enabledProcessingRules()->all()], 'context' => ['custom_playlist_id' => $job->customPlaylist->id]],

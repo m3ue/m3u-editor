@@ -27,7 +27,6 @@ use App\Enums\SyncRunPhase;
 use App\Jobs\CompleteSyncPhase;
 use App\Jobs\FetchTmdbIds;
 use App\Jobs\FireStreamFilesSyncedEvent;
-use App\Jobs\ProcessChannelScrubber;
 use App\Jobs\ProcessM3uImportSeries;
 use App\Jobs\ProcessM3uImportSeriesEpisodes;
 use App\Jobs\ProcessVodChannels;
@@ -57,6 +56,7 @@ use App\Models\SyncRun;
 use App\Services\RustWorker;
 use App\Services\SyncPipelineService;
 use Illuminate\Contracts\Queue\Job;
+use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -64,6 +64,19 @@ use Illuminate\Support\Facades\Http;
 use Spatie\Tags\Tag;
 
 require __DIR__.'/bootstrap.php';
+
+/**
+ * The PHP job a chain the worker hands back carries, printed as the scrubber the goldens
+ * recorded (ProcessChannelScrubber moved to the worker, so no PHP chain holds one any more).
+ */
+class ParityChainedScrubber
+{
+    use Queueable;
+
+    public function __construct(public int $channelScrubberId) {}
+
+    public function handle(): void {}
+}
 
 $mode = $argv[1];
 $playlist = Playlist::findOrFail((int) $argv[2]);
@@ -235,7 +248,7 @@ $finished = function (string $case, int $runId, int $playlistId) use ($playlist)
     $sort = ['live' => 2, 'vod' => 0, 'series' => 1, 'completed_in' => 0.5];
     $probe = fn (string $kind, string $stage, array $result, array $context = [], ?int $playlistId = null): array => ['callback' => 'StreamProbeProgress', 'data' => ['playlist_id' => $playlistId ?? $playlist->id, 'kind' => $kind, 'stage' => $stage, 'result' => $result, 'context' => ['sync_run_id' => $runId, ...$context]]];
     $tmdb = fn (string $stage, array $result, array $context): array => ['callback' => 'TmdbIdsFetched', 'data' => ['playlist_id' => $playlistId, 'stage' => $stage, 'result' => $result, 'context' => ['sync_run_id' => $runId, 'completion_phase' => null, 'batched' => false, 'send_completion_notification' => false, 'user_id' => $playlist->user_id, ...$context]]];
-    $postCompletion = fn (): string => base64_encode(serialize([new ProcessChannelScrubber((int) ChannelScrubber::query()->orderBy('id')->value('id'))]));
+    $postCompletion = fn (): string => base64_encode(serialize([new ParityChainedScrubber((int) ChannelScrubber::query()->orderBy('id')->value('id'))]));
     // The setup stamps these as probed at noon (start is the probe pass's)
     $start = '2026-11-30 00:00:00';
     $probedLive = fn (): array => Channel::query()->where('playlist_id', $playlist->id)->where('is_vod', false)->whereNotNull('stream_stats_probed_at')->orderBy('id')->limit(2)->pluck('id')->all();
@@ -274,7 +287,7 @@ $finished = function (string $case, int $runId, int $playlistId) use ($playlist)
         'probe-done-empty' => $probe('series', 'empty', ['inferred' => 0]),
         'probe-done-failed' => $probe('live', 'failed', ['message' => 'ffprobe not found']),
         'probe-done-vod-failed' => $probe('vod', 'failed', ['message' => 'Playlist "Merge" was deleted'], ['sync_run_id' => null], 0),
-        'rules-done-chain' => $rules('find_replace', ['find_replace' => null, 'sort_alpha' => $sort], ['sync_run_id' => null, 'chain' => app(RustWorker::class)->takeChain((new ProcessChannelScrubber(1))->chain([new ProcessChannelScrubber((int) ChannelScrubber::query()->orderBy('id')->value('id'))]))]),
+        'rules-done-chain' => $rules('find_replace', ['find_replace' => null, 'sort_alpha' => $sort], ['sync_run_id' => null, 'chain' => app(RustWorker::class)->takeChain((new ParityChainedScrubber(1))->chain([new ParityChainedScrubber((int) ChannelScrubber::query()->orderBy('id')->value('id'))]))]),
         default => null,
     };
 };
@@ -558,7 +571,7 @@ $summary = fn (string $job, array $data): array => match ($job) {
 /** The scrubbers queued since the last call, as lines. */
 $printedScrubbers = [];
 $queuedScrubbers = function () use (&$printedScrubbers): void {
-    foreach (Bus::dispatched(ProcessChannelScrubber::class) as $job) {
+    foreach (Bus::dispatched(ParityChainedScrubber::class) as $job) {
         if (! isset($printedScrubbers[spl_object_id($job)])) {
             $printedScrubbers[spl_object_id($job)] = true;
             echo json_encode(['job' => 'scrubber', 'channel_scrubber_id' => $job->channelScrubberId]), "\n";

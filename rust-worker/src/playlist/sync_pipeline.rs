@@ -349,10 +349,10 @@ pub async fn dispatch_phase(run: &SyncRun, phase: Phase) -> laravel::Result<()> 
                 .pluck(ChannelScrubber::id)
                 .await?;
             for scrubber_id in scrubbers {
-                crate::http::panel::request_job(
-                    "process_channel_scrubber",
-                    json!({"channel_scrubber_id": scrubber_id}),
-                )
+                crate::jobs::ProcessChannelScrubber {
+                    channel_scrubber_id: scrubber_id,
+                }
+                .dispatch()
                 .await?;
             }
             match live_probe_options(playlist.id, &GeneralSettings::load().await?).await? {

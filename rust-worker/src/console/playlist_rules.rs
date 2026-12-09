@@ -251,13 +251,29 @@ pub async fn find_replace_job(options: PathBuf, console: &mut Console) -> larave
     Ok(())
 }
 
-/// Run a Channel Scrubber's checks now, without queueing (for local testing). The file holds
-/// the options `ProcessChannelScrubber` sends.
-#[command("channel-scrubber:scan")]
-pub async fn scrub_channels(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
-    let options: crate::playlist::channel_scrubber::Options = serde_json::from_slice(&std::fs::read(options)?)?;
-    let counts = crate::playlist::channel_scrubber::scrub(&options, &app_time::timezone(None)).await?;
-    console.success(json!(counts).to_string());
+/// Run a Channel Scrubber now, without queueing (for local testing): its start, checks and
+/// finish, with the queue (the post-scan merge), the editor requests (the Plex DVR sync) and
+/// broadcasts faked.
+#[command("channel-scrubber:run")]
+pub async fn run_channel_scrubber(scrubber_id: i64, console: &mut Console) -> laravel::Result<()> {
+    let _queue = laravel::queue::fake();
+    let _callbacks = crate::support::callbacks::fake();
+    let _broadcasts = laravel::broadcast::fake();
+    let timezone = app_time::timezone(None);
+    let Some((options, started)) = crate::playlist::channel_scrubber::start(scrubber_id, &timezone).await? else {
+        console.success("not started");
+        return Ok(());
+    };
+    match crate::playlist::channel_scrubber::scrub(&options, &timezone).await {
+        Ok(counts) => {
+            crate::playlist::channel_scrubber::finish(&started, &counts, &timezone).await?;
+            console.success(json!(counts).to_string());
+        }
+        Err(error) => {
+            crate::playlist::channel_scrubber::fail(scrubber_id, &error.to_string(), &timezone).await?;
+            console.error(error.to_string());
+        }
+    }
     Ok(())
 }
 
@@ -786,8 +802,12 @@ pub async fn dispatch_sync_phases(phases: PathBuf, console: &mut Console) -> lar
             let job = pushed.job();
             lines.push(json!({"job": "post-process.run", "post_process_id": job.post_process_id, "target": job.target, "sync_status_id": job.sync_status_id}));
         }
-        // The editor callbacks (PanelJobRequested for a scrubber, a Plex DVR sync or a PHP job
-        // chain), which the suite runs on this copy as the editor's queue would
+        // The scrubbers the Live Probe phase runs, as the suite prints the ones PHP queued
+        for pushed in queue.pushed::<crate::jobs::ProcessChannelScrubber>() {
+            lines.push(json!({"job": "scrubber", "channel_scrubber_id": pushed.job().channel_scrubber_id}));
+        }
+        // The editor callbacks (PanelJobRequested for a Plex DVR sync or a PHP job chain),
+        // which the suite runs on this copy as the editor's queue would
         for (job, data) in callbacks.take() {
             lines.push(json!({"job": "callback", "callback": job, "data": data}));
         }
@@ -890,8 +910,8 @@ pub async fn sync_completed(cases: PathBuf, console: &mut Console) -> laravel::R
     use laravel::queue::JobList;
 
     use crate::jobs::{
-        MergePlaylistChannels, MergePlaylistSeries, ProbeLiveStreams, RequestEditorJob, RunCustomPlaylistProcessing,
-        RunFindReplaceRules, RunPostProcess, SyncCustomPlaylist,
+        MergePlaylistChannels, MergePlaylistSeries, ProbeLiveStreams, ProcessChannelScrubber, RequestEditorJob,
+        RunCustomPlaylistProcessing, RunFindReplaceRules, RunPostProcess, SyncCustomPlaylist,
     };
     use crate::playlist::sync_listener::{self, Synced};
 
@@ -916,6 +936,14 @@ pub async fn sync_completed(cases: PathBuf, console: &mut Console) -> laravel::R
     fn request(job: &str, data: &Value) -> Value {
         json!({"job": "request", "request": job, "data": data})
     }
+    // Printed as the editor request it replaced (`process_channel_scrubber`), the line the
+    // golden recorded
+    fn scrubber(job: &ProcessChannelScrubber) -> Value {
+        request(
+            "process_channel_scrubber",
+            &json!({"channel_scrubber_id": job.channel_scrubber_id}),
+        )
+    }
     // A chain's later steps, each as its job's summary
     fn chained(list: &JobList) -> Vec<Value> {
         (0..list.len())
@@ -926,6 +954,8 @@ pub async fn sync_completed(cases: PathBuf, console: &mut Console) -> laravel::R
                     channel_merge(&job)
                 } else if let Some(job) = list.get::<RequestEditorJob>(index) {
                     request(&job.job, &job.data)
+                } else if let Some(job) = list.get::<ProcessChannelScrubber>(index) {
+                    scrubber(&job)
                 } else if let Some(job) = list.get::<ProbeLiveStreams>(index) {
                     probe(&job)
                 } else {
@@ -960,6 +990,9 @@ pub async fn sync_completed(cases: PathBuf, console: &mut Console) -> laravel::R
                 request(&pushed.job().job, &pushed.job().data),
                 pushed.chain(),
             ));
+        }
+        for pushed in queue.pushed::<ProcessChannelScrubber>() {
+            lines.push(with_chain(scrubber(pushed.job()), pushed.chain()));
         }
         for pushed in queue.pushed::<ProbeLiveStreams>() {
             lines.push(with_chain(probe(pushed.job()), pushed.chain()));

@@ -5,6 +5,7 @@ use laravel::time::Timestamp;
 #[model]
 pub struct ChannelScrubber {
     pub id: i64,
+    pub name: String,
     pub uuid: Option<String>,
     pub user_id: i64,
     pub playlist_id: Option<i64>,
@@ -12,6 +13,16 @@ pub struct ChannelScrubber {
     pub status: String,
     pub progress: f64,
     pub processing: bool,
+    pub include_vod: bool,
+    pub scan_all: bool,
+    pub check_method: String,
+    pub use_batching: bool,
+    pub probe_timeout: i16,
+    pub disable_dead: bool,
+    pub enable_live: bool,
+    pub protect_failover_channels: bool,
+    pub rebuild_failovers_after_scan: bool,
+    pub channel_count: i64,
     pub dead_count: i64,
     pub updated_at: Option<Timestamp>,
 }

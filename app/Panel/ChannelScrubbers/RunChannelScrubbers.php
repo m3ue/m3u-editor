@@ -3,11 +3,10 @@
 namespace App\Panel\ChannelScrubbers;
 
 use App\Enums\Status;
-use App\Jobs\ProcessChannelScrubber;
 use App\Models\ChannelScrubber;
 use App\Models\User;
 use App\Panel\PanelAction;
-use Illuminate\Support\Facades\Bus;
+use App\Services\RustWorker;
 use Illuminate\Support\Facades\Validator;
 
 /**
@@ -35,7 +34,7 @@ class RunChannelScrubbers extends PanelAction
                 'status' => Status::Processing,
                 'progress' => 0,
             ]);
-            Bus::dispatch(new ProcessChannelScrubber($scrubber->id));
+            app(RustWorker::class)->runChannelScrubber($scrubber->id);
             $started[] = $scrubber->id;
         }
 
