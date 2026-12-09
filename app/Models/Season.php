@@ -71,7 +71,7 @@ class Season extends Model
      * Display-only poster URL: falls back to the parent series' cover when the
      * provider didn't send season-specific artwork (e.g. a season missing from
      * its "seasons" list). Deliberately does NOT override `cover`/`cover_big`
-     * themselves, since several write paths (FetchTmdbIds, DvrVodIntegrationService)
+     * themselves, since several write paths (FetchTmdbIds, the DVR library integration)
      * use `empty($season->cover)` to decide whether real season art still needs
      * to be fetched — a fallback there would make them think it's already set.
      */

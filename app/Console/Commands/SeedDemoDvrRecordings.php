@@ -7,15 +7,13 @@ use App\Models\DvrRecording;
 use App\Models\DvrSetting;
 use App\Models\EpgProgramme;
 use App\Models\PlaylistAuth;
-use App\Services\DvrMetadataEnricherService;
 use App\Services\DvrPostProcessorService;
-use App\Services\DvrVodIntegrationService;
+use App\Services\RustWorker;
 use App\Support\SeriesKey;
 use Illuminate\Console\Command;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Storage;
-use Throwable;
 
 /**
  * Local development helper: stages completed DVR recordings built from real
@@ -54,7 +52,7 @@ class SeedDemoDvrRecordings extends Command
 
     private const EDL_COMMERCIAL_END = 60;
 
-    public function handle(DvrPostProcessorService $postProcessor, DvrMetadataEnricherService $enricher, DvrVodIntegrationService $vodIntegration): int
+    public function handle(DvrPostProcessorService $postProcessor): int
     {
         if (app()->isProduction()) {
             $this->error('dvr:seed-demo is a local development helper and refuses to run in production.');
@@ -113,17 +111,10 @@ class SeedDemoDvrRecordings extends Command
                 }
 
                 if (! $this->option('no-integrate')) {
-                    try {
-                        // The same steps a finished recording goes through
-                        // (EnrichDvrMetadata, then IntegrateDvrRecordingToVod),
-                        // run inline: a TMDB/TVMaze match first, so the library
-                        // item starts with provider art like a real recording.
-                        $enricher->enrich($recording);
-                        $recording->refresh()->update(['post_processing_step' => null]);
-                        $vodIntegration->integrateRecording($recording);
-                    } catch (Throwable $e) {
-                        $this->warn("  VOD integration failed for [{$recording->id}]: {$e->getMessage()}");
-                    }
+                    // The same steps a finished recording goes through: the Rust app's
+                    // TMDB/TVMaze enrichment, which then files it in the VOD library, so the
+                    // library item starts with provider art like a real recording.
+                    app(RustWorker::class)->enrichDvrRecording($recording->id);
                 }
 
                 $label = $recording->season !== null && $recording->episode !== null

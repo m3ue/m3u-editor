@@ -3,9 +3,8 @@
 namespace App\Console\Commands;
 
 use App\Enums\DvrRecordingStatus;
-use App\Jobs\EnrichDvrMetadata;
-use App\Jobs\IntegrateDvrRecordingToVod;
 use App\Models\DvrRecording;
+use App\Services\RustWorker;
 use Illuminate\Console\Command;
 
 class EnrichDvrRecordings extends Command
@@ -66,16 +65,16 @@ class EnrichDvrRecordings extends Command
                 // Metadata already present (or skipped) - go straight to VOD integration.
                 // --all explicitly promises to re-enrich even already-enriched recordings,
                 // so existing metadata must not bypass the enrichment pipeline in that mode.
-                IntegrateDvrRecordingToVod::dispatch($recording->id)->onQueue('dvr-post');
+                app(RustWorker::class)->integrateDvrRecording($recording->id);
                 $this->line("  → Queued VOD integration for {$label}");
             } else {
                 // Full enrichment pipeline: metadata → VOD integration
                 $setting = $recording->dvrSetting;
                 if ($setting && $setting->enable_metadata_enrichment) {
-                    EnrichDvrMetadata::dispatch($recording->id)->onQueue('dvr-meta');
+                    app(RustWorker::class)->enrichDvrRecording($recording->id);
                     $this->line("  → Queued metadata enrichment for {$label}");
                 } else {
-                    IntegrateDvrRecordingToVod::dispatch($recording->id)->onQueue('dvr-post');
+                    app(RustWorker::class)->integrateDvrRecording($recording->id);
                     $this->line("  → Queued VOD integration (enrichment disabled) for {$label}");
                 }
             }

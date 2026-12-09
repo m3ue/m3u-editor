@@ -3,7 +3,9 @@
 
 use std::net::IpAddr;
 
+use laravel::http::client;
 use laravel::http::client::reqwest::Url;
+use laravel::time::ToSpan;
 
 /// `PrivateNetworkGuard::ipIsPrivate()`: what PHP's `FILTER_FLAG_NO_PRIV_RANGE |
 /// FILTER_FLAG_NO_RES_RANGE` rejects, plus the multicast blocks. CGNAT (100.64.0.0/10) stays
@@ -71,6 +73,42 @@ pub async fn assert_url_safe(url: &str, exempt: &[IpAddr]) -> Result<IpAddr, Str
     }
 
     Ok(ip)
+}
+
+/// `PrivateNetworkGuard::get($url, fn () => Http::timeout(10))`: each hop checked and pinned
+/// to the address that passed, with the given user agent (the logo proxy's) or the client's
+/// own. `None` when a hop is refused or fails.
+pub async fn get(url: &str, user_agent: Option<&str>) -> Option<client::Response> {
+    let mut current = url.to_owned();
+    for _ in 0..=5 {
+        let ip = assert_url_safe(&current, &[]).await.ok()?;
+        let parsed = Url::parse(&current).ok()?;
+        let host = parsed
+            .host_str()
+            .unwrap_or_default()
+            .trim_matches(['[', ']'])
+            .to_owned();
+        let pinned = std::net::SocketAddr::new(ip, parsed.port_or_known_default().unwrap_or(80));
+        let mut request = client::get(current.clone()).timeout(10.seconds());
+        if let Some(user_agent) = user_agent {
+            request = request.user_agent(user_agent);
+        }
+        let response = request
+            .configure_transport(move |transport| {
+                transport
+                    .redirect(client::reqwest::redirect::Policy::none())
+                    .resolve(&host, pinned)
+            })
+            .await
+            .ok()?;
+        match response.header("Location").map(str::to_owned) {
+            Some(location) if response.redirect() && !location.is_empty() => {
+                current = parsed.join(&location).ok()?.to_string();
+            }
+            _ => return Some(response),
+        }
+    }
+    None
 }
 
 #[cfg(test)]

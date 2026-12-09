@@ -9,8 +9,9 @@ use app::dvr::actions::{self, Clock, Target};
 use app::dvr::hls::ManifestPolling;
 use app::dvr::post_process::{self, Handled};
 use app::dvr::recording::{self, Recording, Setting};
-use app::jobs::{GenerateDvrNfo, PostProcessDvrRecording, StopDvrRecording};
-use app::support::callbacks;
+use app::jobs::{
+    EnrichDvrMetadata, GenerateDvrNfo, IntegrateDvrRecordingToVod, PostProcessDvrRecording, StopDvrRecording,
+};
 use app::support::settings::GeneralSettings;
 use app::support::storage::disk_root;
 use laravel::db::{self, Values, col};
@@ -18,7 +19,6 @@ use laravel::http::client;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use laravel::{broadcast, queue};
-use serde_json::json;
 
 const NO_WAIT: ManifestPolling = ManifestPolling {
     attempts: 3,
@@ -216,7 +216,6 @@ async fn run(recording_id: i64) -> laravel::Result<Handled> {
 async fn completes_recordings_into_files_of_their_own(_app: Application) -> laravel::Result<()> {
     let _broadcasts = broadcast::fake();
     let queue = queue::fake();
-    let callbacks = callbacks::fake();
 
     // Downloaded from the proxy, joined as MPEG-TS, NFOs and the library queued
     let http = client::fake()
@@ -272,11 +271,12 @@ async fn completes_recordings_into_files_of_their_own(_app: Application) -> lara
         vec![downloaded]
     );
     assert_eq!(
-        callbacks.take(),
-        vec![(
-            "App\\Jobs\\RustWorker\\DvrRecordingJobRequested@handle".to_string(),
-            json!({ "job": "integrate", "recording_id": downloaded })
-        )]
+        queue
+            .pushed::<IntegrateDvrRecordingToVod>()
+            .iter()
+            .map(|job| job.job().recording_id)
+            .collect::<Vec<_>>(),
+        vec![downloaded]
     );
     assert_eq!(
         fixture.bell().await?,
@@ -310,13 +310,12 @@ async fn completes_recordings_into_files_of_their_own(_app: Application) -> lara
     assert_eq!(arguments[..6], ["-y", "-f", "concat", "-safe", "0", "-i"]);
     assert_eq!(arguments[7..11], ["-c", "copy", "-f", "matroska"]);
     assert_eq!(
-        callbacks.take(),
-        [afternoon, evening]
-            .map(|id| (
-                "App\\Jobs\\RustWorker\\DvrRecordingJobRequested@handle".to_string(),
-                json!({ "job": "enrich", "recording_id": id })
-            ))
-            .to_vec()
+        queue
+            .pushed::<EnrichDvrMetadata>()
+            .iter()
+            .map(|job| job.job().recording_id)
+            .collect::<Vec<_>>(),
+        vec![afternoon, evening]
     );
 
     // A re-run under a new name removes the previous output, unless another recording uses it
@@ -348,7 +347,6 @@ async fn completes_recordings_into_files_of_their_own(_app: Application) -> lara
             format!("{} - 2026-11-03.mkv", fixture.title),
         ]
     );
-    callbacks.take();
 
     // Joined from the proxy's in-progress manifest when the final one is missing
     let fixture = Fixture::new(Values::new().set("dvr_output_format", "ts")).await?;
@@ -363,7 +361,6 @@ async fn completes_recordings_into_files_of_their_own(_app: Application) -> lara
     assert_eq!(std::fs::read_to_string(fixture.path(&path))?, "X");
     assert_eq!(fixture.row(id).await?.duration_seconds, Some(3));
     assert_eq!(fixture.row(id).await?.status, "completed");
-    callbacks.take();
 
     // Comskip marks the file when the setting runs it, unless the recording's rule says not to
     let fixture = Fixture::new(Values::new().set("dvr_output_format", "ts").set("enable_comskip", true)).await?;
@@ -400,7 +397,6 @@ async fn completes_recordings_into_files_of_their_own(_app: Application) -> lara
     );
     assert!(!fixture.path(&fixture.library("S01E02.edl")).exists());
     assert_eq!(fixture.row(unmarked).await?.status, "completed");
-    callbacks.take();
     Ok(())
 }
 

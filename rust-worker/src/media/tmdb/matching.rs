@@ -1019,6 +1019,26 @@ impl Tmdb {
         results
     }
 
+    /// `getSeasonDetails()`: the season, or `None` when the request fails.
+    pub async fn season_details(&self, id: i64, number: i64) -> Option<Value> {
+        let query = [
+            self.key(),
+            ("language", self.config.language.clone()),
+            ("append_to_response", "videos".into()),
+        ];
+        let reply = self.request(&format!("/tv/{id}/season/{number}"), &query).await?;
+        if !reply.successful() {
+            tracing::warn!(
+                tmdb_id = id,
+                season = number,
+                status = reply.status,
+                "TMDB season details request failed"
+            );
+            return None;
+        }
+        Some(map_season(&reply.json, number))
+    }
+
     /// `getSeasonDetailsResult()`
     async fn season_result(&self, id: i64, number: i64) -> Value {
         if id < 1 || number < 0 {

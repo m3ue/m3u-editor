@@ -27,6 +27,7 @@ pub struct Episode {
     #[default]
     pub enabled: bool,
     pub aio_item_id: Option<String>,
+    pub dvr_recording_id: Option<i64>,
     #[default]
     pub probe_enabled: bool,
     /// A plain `json` column: write it as PHP's `json_encode()` text (see `stream_probe`).

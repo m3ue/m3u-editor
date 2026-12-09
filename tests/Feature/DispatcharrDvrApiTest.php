@@ -11,8 +11,6 @@
 use App\Enums\DvrRecordingStatus;
 use App\Enums\DvrRuleType;
 use App\Enums\DvrSeriesMode;
-use App\Jobs\EnrichDvrMetadata;
-use App\Jobs\IntegrateDvrRecordingToVod;
 use App\Models\Channel;
 use App\Models\CustomPlaylist;
 use App\Models\DvrRecording;
@@ -384,7 +382,7 @@ it('updates recording metadata and re-integrates a completed recording', functio
         ->assertJson(['success' => true]);
 
     expect($recording->fresh()->title)->toBe('New Title');
-    Queue::assertPushed(IntegrateDvrRecordingToVod::class, fn ($job) => $job->recordingId === $recording->id);
+    expect(collect(app(RustWorker::class)->pushed)->where('job', 'dvr.integrate')->pluck('data.recording_id')->all())->toBe([$recording->id]);
 
     $this->postJson("/recordings/{$recording->id}/update-metadata/", ['title' => ' '], $headers)->assertStatus(400);
 });
@@ -398,7 +396,7 @@ it('queues artwork refresh only for completed recordings with enrichment enabled
     $this->postJson("/recordings/{$completed->id}/refresh-artwork/", [], $headers)
         ->assertOk()
         ->assertJsonPath('success', true);
-    Queue::assertPushed(EnrichDvrMetadata::class, fn ($job) => $job->recordingId === $completed->id);
+    expect(collect(app(RustWorker::class)->pushed)->where('job', 'dvr.enrich')->pluck('data.recording_id')->all())->toBe([$completed->id]);
 
     $this->postJson("/recordings/{$scheduled->id}/refresh-artwork/", [], $headers)->assertStatus(400);
 });

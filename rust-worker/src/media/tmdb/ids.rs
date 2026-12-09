@@ -100,10 +100,31 @@ pub(super) fn at<'a>(bag: &'a Map<String, Value>, key: &str) -> Option<&'a Value
 }
 
 /// `DvrLibraryFallback`
-mod fallback {
+pub mod fallback {
     use super::*;
 
     const KEY: &str = "dvr_fallback";
+
+    /// `mark()`: the fields holding a value (in `values`, else the bag) listed as stand-ins,
+    /// replacing any earlier list (which moves to the end).
+    pub fn mark(mut bag: Map<String, Value>, fields: &[&str], values: &Map<String, Value>) -> Map<String, Value> {
+        let marked: Vec<Value> = fields
+            .iter()
+            .filter(|field| {
+                let value = values
+                    .get(**field)
+                    .filter(|value| !value.is_null())
+                    .or_else(|| bag.get(**field));
+                value.is_some_and(json::filled)
+            })
+            .map(|field| Value::String((*field).to_string()))
+            .collect();
+        bag.shift_remove(KEY);
+        if !marked.is_empty() {
+            bag.insert(KEY.into(), Value::Array(marked));
+        }
+        bag
+    }
 
     pub fn is_fallback(bag: &Map<String, Value>, field: &str) -> bool {
         match bag.get(KEY) {

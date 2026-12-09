@@ -1256,7 +1256,7 @@ class XtreamApiController extends Controller
             }
 
             // Gate on an episode actually carrying a dvr_recording_id rather
-            // than on $isDvrSeries: DvrVodIntegrationService::findOrCreateSeries
+            // than on $isDvrSeries: the DVR library integration (rust-worker/src/dvr/library.rs)
             // matches by tmdb/tvmaze id or name without filtering on
             // import_batch_no, so a recording of a show already in the library
             // attaches its episode to that existing non-DVR series. The check

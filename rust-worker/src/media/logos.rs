@@ -116,6 +116,29 @@ pub async fn preferred_channel_logo(channel: &Channel) -> laravel::Result<String
         .unwrap_or_default())
 }
 
+/// `LogoService::channelLogoCandidates()`: the channel's logos in the order the app prefers
+/// them (the preferred one, the override, the provider's, the EPG's), blanks and repeats left out.
+pub async fn channel_logo_candidates(channel: &Channel) -> laravel::Result<Vec<String>> {
+    let (icon_custom, icon) = match channel.epg_channel_id {
+        Some(id) => epg_icons(id).await?,
+        None => (None, None),
+    };
+    let mut candidates: Vec<String> = Vec::new();
+    let logos = [
+        Some(preferred_channel_logo(channel).await?),
+        channel.logo.clone(),
+        channel.logo_internal.clone(),
+        icon_custom,
+        icon,
+    ];
+    for logo in logos.into_iter().flatten() {
+        if !logo.trim().is_empty() && !candidates.contains(&logo) {
+            candidates.push(logo);
+        }
+    }
+    Ok(candidates)
+}
+
 /// The channel's EPG channel's `icon_custom` and `icon`.
 async fn epg_icons(epg_channel_id: i64) -> laravel::Result<(Option<String>, Option<String>)> {
     let Some(row) = crate::models::EpgChannelCustom::query().find(epg_channel_id).await? else {

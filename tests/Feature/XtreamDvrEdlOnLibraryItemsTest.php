@@ -7,7 +7,7 @@
  * Before this, `edl_url` was emitted only by `get_dvr_recordings`, so playing a
  * recording from the Recordings screen got comskip while playing the exact same
  * file from Movies or Series silently did not — the client had no way to reach
- * the EDL. `DvrVodIntegrationService` writes real Channel / Series+Season+Episode
+ * the EDL. The DVR library integration writes real Channel / Series+Season+Episode
  * rows carrying `dvr_recording_id`, but none of the VOD/series payloads
  * serialized it.
  *
@@ -93,7 +93,7 @@ function dvrEdlVodChannel($test, ?int $dvrRecordingId): Channel
             'is_vod' => true,
             'name' => 'Recorded Movie',
             'title' => 'Recorded Movie',
-            // Mirror what DvrVodIntegrationService::integrateAsMovie actually
+            // Mirror what the DVR library integration (integrate_as_movie) actually
             // writes: is_custom with no last_metadata_fetch. Pinning the fetch
             // timestamp instead would skip the metadata path the real rows take.
             'is_custom' => $isDvr,

@@ -946,7 +946,7 @@ async fn update_metadata(call: &Call<'_>, id: i64) -> laravel::Result<Response> 
             .await?;
     }
     if row.has_file() {
-        crate::dvr::recording::request_editor_job("integrate", id).await?;
+        crate::jobs::IntegrateDvrRecordingToVod::queue(id).await?;
     }
     Ok(php_json(200, &json!({ "success": true })))
 }
@@ -968,7 +968,7 @@ async fn refresh_artwork(call: &Call<'_>, id: i64) -> laravel::Result<Response> 
     if !enrichment {
         return Ok(failure(400, "Metadata enrichment is disabled for this DVR"));
     }
-    crate::dvr::recording::request_editor_job("enrich", id).await?;
+    crate::jobs::EnrichDvrMetadata::queue(id).await?;
     Ok(php_json(
         200,
         &json!({ "success": true, "message": "Artwork refresh started" }),

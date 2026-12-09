@@ -836,7 +836,7 @@ it('Series toggle on, VOD toggle off: reclassifies Series categories but leaves 
 // ────────────────────────────────────────────────────────────────────────────
 // DVR-created content exclusion tests
 //
-// DvrVodIntegrationService places every DVR VOD channel in a per-playlist
+// The DVR library integration places every DVR VOD channel in a per-playlist
 // "DVR Recordings" group and every DVR-created Series in a per-playlist
 // "DVR Recordings" category. Re-routing them by TMDB genre would silently empty
 // that bucket on every sync. The reclassify service must leave them alone.
@@ -889,7 +889,7 @@ it('does not reclassify a Series created from a DVR recording (import_batch_no =
         'name' => 'DVR Recordings',
     ]);
     $recording = DvrRecording::factory()->for($this->user)->create();
-    // DvrVodIntegrationService::findOrCreateSeries sets this marker on every
+    // The DVR library integration (find_or_create_series) sets this marker on every
     // DVR-created series - that's the reclassify exclusion key.
     $dvrSeries = enabledSeries($this->playlist, $dvrCategory, $this->user, [
         'import_batch_no' => 'dvr',

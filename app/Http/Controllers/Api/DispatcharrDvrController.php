@@ -12,8 +12,6 @@ use App\Http\Controllers\DvrStreamController;
 use App\Http\Resources\Dvr\RecordingResource;
 use App\Http\Resources\Dvr\SeriesRuleMatchResource;
 use App\Http\Resources\Dvr\SeriesRuleResource;
-use App\Jobs\EnrichDvrMetadata;
-use App\Jobs\IntegrateDvrRecordingToVod;
 use App\Models\DvrRecording;
 use App\Models\DvrRecordingRule;
 use App\Models\EpgProgramme;
@@ -299,7 +297,7 @@ class DispatcharrDvrController extends Controller
         $recording->update($changes);
 
         if ($recording->status === DvrRecordingStatus::Completed && $recording->hasFilePath()) {
-            IntegrateDvrRecordingToVod::dispatch($recording->id)->onQueue('dvr-post');
+            app(RustWorker::class)->integrateDvrRecording($recording->id);
         }
 
         return response()->json(['success' => true]);
@@ -327,7 +325,7 @@ class DispatcharrDvrController extends Controller
             return response()->json(['success' => false, 'error' => 'Metadata enrichment is disabled for this DVR'], 400);
         }
 
-        EnrichDvrMetadata::dispatch($recording->id)->onQueue('dvr-meta');
+        app(RustWorker::class)->enrichDvrRecording($recording->id);
 
         return response()->json(['success' => true, 'message' => 'Artwork refresh started']);
     }

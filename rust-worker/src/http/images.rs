@@ -7,7 +7,6 @@ use std::io::Cursor;
 use std::sync::LazyLock;
 
 use laravel::http::client;
-use laravel::http::client::reqwest::Url;
 use laravel::http::{HeaderValue, header};
 use laravel::prelude::*;
 use laravel::time::ToSpan;
@@ -147,7 +146,7 @@ fn placeholder(root_url: &str, settings: &GeneralSettings) -> Response {
 /// `fetchRemoteLogo()`: a public image of at most `MAX_IMAGE_BYTES` and the pixel limit, its
 /// type sniffed when the server doesn't say, SVG sanitized.
 async fn fetch_remote_logo(url: &str) -> Option<(Vec<u8>, String)> {
-    let response = guarded_get(url).await?;
+    let response = network_guard::get(url, Some(LOGO_USER_AGENT)).await?;
     if !response.successful() {
         return None;
     }
@@ -178,39 +177,6 @@ fn sniff(bytes: &[u8]) -> Option<&'static str> {
         return None;
     }
     logo_cache::sniff_raster_mime(bytes).or_else(|| logo_cache::is_svg(bytes).then_some("image/svg+xml"))
-}
-
-/// `PrivateNetworkGuard::get()`: each hop checked and pinned to the address that passed,
-/// with the logo proxy's timeout and size cap.
-async fn guarded_get(url: &str) -> Option<client::Response> {
-    let mut current = url.to_owned();
-    for _ in 0..=5 {
-        let ip = network_guard::assert_url_safe(&current, &[]).await.ok()?;
-        let parsed = Url::parse(&current).ok()?;
-        let host = parsed
-            .host_str()
-            .unwrap_or_default()
-            .trim_matches(['[', ']'])
-            .to_owned();
-        let pinned = std::net::SocketAddr::new(ip, parsed.port_or_known_default().unwrap_or(80));
-        let response = client::get(current.clone())
-            .user_agent(LOGO_USER_AGENT)
-            .timeout(10.seconds())
-            .configure_transport(move |transport| {
-                transport
-                    .redirect(client::reqwest::redirect::Policy::none())
-                    .resolve(&host, pinned)
-            })
-            .await
-            .ok()?;
-        match response.header("Location").map(str::to_owned) {
-            Some(location) if response.redirect() && !location.is_empty() => {
-                current = parsed.join(&location).ok()?.to_string();
-            }
-            _ => return Some(response),
-        }
-    }
-    None
 }
 
 /// `sanitizeSvg()`: scripting elements removed, event handlers and `javascript:` / `data:text`

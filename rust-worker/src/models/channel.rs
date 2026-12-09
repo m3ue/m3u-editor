@@ -65,6 +65,7 @@ pub struct Channel {
     pub stream_stats: Option<Value>,
     pub stream_stats_probed_at: Option<Timestamp>,
     pub last_metadata_fetch: Option<Timestamp>,
+    pub created_at: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,
 }
 

@@ -8,7 +8,7 @@ use laravel::db::{self, Values, col};
 use laravel::model::model;
 use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::dvr::programmes::normalize;
 use crate::models::DvrRecordingRule;
@@ -25,6 +25,7 @@ pub struct Recording {
     pub user_id: i64,
     pub playlist_auth_id: Option<i64>,
     pub dvr_setting_id: i64,
+    pub channel_id: Option<i64>,
     pub dvr_recording_rule_id: Option<i64>,
     pub status: String,
     pub title: String,
@@ -59,6 +60,7 @@ pub struct Setting {
     pub generate_nfo_files: bool,
     pub enable_comskip: bool,
     pub comskip_ini_path: Option<String>,
+    pub tmdb_api_key: Option<String>,
 }
 
 /// `DvrRecording::FILM_GENRE_CATEGORIES`: bare genres that, alone, say nothing about series.
@@ -123,16 +125,6 @@ pub async fn notify_tv(recording_id: i64, title: &str, status: &str, timezone: &
     };
     let setting = Setting::find(recording.dvr_setting_id).await?;
     recording.notify_tv(setting.as_ref(), title, status, timezone).await
-}
-
-/// The editor's job for a recording (`DvrRecordingJobRequested`): `integrate` or `enrich`.
-pub async fn request_editor_job(job: &str, recording_id: i64) -> laravel::Result<()> {
-    crate::support::callbacks::push(
-        "default",
-        "App\\Jobs\\RustWorker\\DvrRecordingJobRequested@handle",
-        json!({ "job": job, "recording_id": recording_id }),
-    )
-    .await
 }
 
 impl Recording {

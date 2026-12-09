@@ -16,7 +16,7 @@ class PruneOrphanDvrSeries extends Command
     {
         $dryRun = (bool) $this->option('dry-run');
 
-        // Scope to DVR-created series only — DvrVodIntegrationService tags every
+        // Scope to DVR-created series only - the DVR library integration tags every
         // Series/Season/Episode it creates with import_batch_no = 'dvr'. Without
         // this filter, a normal M3U/Xtream series can be mid-sync (its Series row
         // created by ProcessM3uImportSeries before ProcessM3uImportSeriesEpisodes

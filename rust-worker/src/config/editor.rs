@@ -111,6 +111,16 @@ pub struct Editor {
     #[env("DVR_COMSKIP_TIMEOUT_SECONDS")]
     pub dvr_comskip_timeout_seconds: Option<String>,
 
+    /// `env('DVR_TMDB_API_KEY')`: the TMDB key DVR enrichment falls back to when neither the
+    /// DVR setting nor Settings has one.
+    #[env("DVR_TMDB_API_KEY")]
+    pub dvr_tmdb_api_key: Option<String>,
+
+    /// `env('DVR_STREAM_BASE_URL')`: the base of the DVR library's stream URLs, in place of
+    /// `APP_URL` (a proxy in another container reaching the editor by its Docker hostname).
+    #[env("DVR_STREAM_BASE_URL")]
+    pub dvr_stream_base_url: Option<String>,
+
     /// `env('PUSH_RELAY_URL', 'https://push-relay.sparkison.dev')`: the relay TV notifications
     /// are pushed to devices through.
     #[env("PUSH_RELAY_URL")]

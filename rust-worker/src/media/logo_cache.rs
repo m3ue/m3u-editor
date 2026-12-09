@@ -226,6 +226,35 @@ pub fn find_cache_file(key: &str) -> Option<String> {
     exists(&legacy).then_some(legacy)
 }
 
+/// `findAnyCopy()`: the original's cache file, else its widest size copy.
+pub fn find_any_copy(key: &str) -> Option<String> {
+    if let Some(original) = find_cache_file(key) {
+        return Some(original);
+    }
+    let prefix = format!("{}@w", cache_key_for_url(key));
+    let mut names: Vec<String> = std::fs::read_dir(disk().join(CACHE_DIRECTORY))
+        .ok()?
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .filter(|name| name.starts_with(&prefix) && name[prefix.len()..].contains('.'))
+        .collect();
+    // `glob()` lists them sorted, and the stable `arsort()` keeps that order among equal widths
+    names.sort();
+    let width = |name: &str| -> Option<i64> {
+        let digits: String = name[prefix.len()..].chars().take_while(char::is_ascii_digit).collect();
+        (!digits.is_empty() && name[prefix.len() + digits.len()..].starts_with('.'))
+            .then(|| digits.parse().unwrap_or(i64::MAX))
+    };
+    let mut best: Option<(i64, &String)> = None;
+    for name in &names {
+        if let Some(width) = width(name)
+            && best.is_none_or(|(widest, _)| width > widest)
+        {
+            best = Some((width, name));
+        }
+    }
+    best.map(|(_, name)| format!("{CACHE_DIRECTORY}/{name}"))
+}
+
 /// `clearByUrls()`: removes the cache files of each distinct non-empty valid URL, both under
 /// the URL and under its source key, and counts the files removed.
 pub fn clear_by_urls<'a>(urls: impl IntoIterator<Item = &'a str>) -> usize {

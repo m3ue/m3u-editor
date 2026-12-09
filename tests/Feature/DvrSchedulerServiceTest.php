@@ -303,7 +303,7 @@ it('uses the rule\'s series_title (the real programme title) over the channel na
     // recording a specific EPG entry) always stores the real programme title on
     // series_title. Before this fix, the scheduler ignored it and derived the
     // recording's title from the channel/station name instead — breaking TMDB/
-    // TVMaze metadata matching (DvrMetadataEnricherService searches by title)
+    // TVMaze metadata matching (the Rust DVR enrichment searches by title)
     // and series-based retention grouping, both keyed off the wrong name.
     $channel = Channel::factory()
         ->for($this->setting->playlist)

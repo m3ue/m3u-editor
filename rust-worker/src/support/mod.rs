@@ -9,6 +9,7 @@ pub mod callbacks;
 pub mod carbon;
 pub mod eloquent;
 pub mod hash;
+pub mod html_entities;
 pub mod json;
 pub mod lang;
 pub mod lock;

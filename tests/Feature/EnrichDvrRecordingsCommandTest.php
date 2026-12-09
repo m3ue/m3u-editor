@@ -7,24 +7,30 @@
  */
 
 use App\Enums\DvrRecordingStatus;
-use App\Jobs\EnrichDvrMetadata;
-use App\Jobs\IntegrateDvrRecordingToVod;
 use App\Models\DvrRecording;
 use App\Models\DvrSetting;
 use App\Models\User;
+use App\Services\RustWorker;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\Queue;
 
 uses(RefreshDatabase::class);
 
 beforeEach(function () {
-    Queue::fake();
-
     $this->user = User::factory()->create();
     $this->setting = DvrSetting::factory()->enabled()->for($this->user)->create([
         'enable_metadata_enrichment' => true,
     ]);
 });
+
+/**
+ * The recordings handed to the Rust worker as this job (`dvr.enrich` or `dvr.integrate`).
+ *
+ * @return list<int>
+ */
+function enrichDvrRecordingsCommandPushed(string $job): array
+{
+    return collect(app(RustWorker::class)->pushed)->where('job', $job)->pluck('data.recording_id')->values()->all();
+}
 
 function makeEnrichedRecording(): DvrRecording
 {
@@ -43,8 +49,8 @@ it('re-enriches an already-enriched recording with --all', function () {
 
     $this->artisan('dvr:enrich', ['--all' => true])->assertSuccessful();
 
-    Queue::assertPushed(EnrichDvrMetadata::class, fn ($job) => $job->recordingId === $recording->id);
-    Queue::assertNotPushed(IntegrateDvrRecordingToVod::class);
+    expect(enrichDvrRecordingsCommandPushed('dvr.enrich'))->toBe([$recording->id]);
+    expect(enrichDvrRecordingsCommandPushed('dvr.integrate'))->toBe([]);
 });
 
 it('skips enrichment for an already-enriched recording targeted by --id', function () {
@@ -52,8 +58,8 @@ it('skips enrichment for an already-enriched recording targeted by --id', functi
 
     $this->artisan('dvr:enrich', ['--id' => $recording->id])->assertSuccessful();
 
-    Queue::assertNotPushed(EnrichDvrMetadata::class);
-    Queue::assertPushed(IntegrateDvrRecordingToVod::class, fn ($job) => $job->recordingId === $recording->id);
+    expect(enrichDvrRecordingsCommandPushed('dvr.enrich'))->toBe([]);
+    expect(enrichDvrRecordingsCommandPushed('dvr.integrate'))->toBe([$recording->id]);
 });
 
 it('still goes straight to integration with --integrate-only even when --all is also passed', function () {
@@ -61,8 +67,8 @@ it('still goes straight to integration with --integrate-only even when --all is 
 
     $this->artisan('dvr:enrich', ['--all' => true, '--integrate-only' => true])->assertSuccessful();
 
-    Queue::assertNotPushed(EnrichDvrMetadata::class);
-    Queue::assertPushed(IntegrateDvrRecordingToVod::class, fn ($job) => $job->recordingId === $recording->id);
+    expect(enrichDvrRecordingsCommandPushed('dvr.enrich'))->toBe([]);
+    expect(enrichDvrRecordingsCommandPushed('dvr.integrate'))->toBe([$recording->id]);
 });
 
 it('re-enriches a recording missing metadata by default without --all', function () {
@@ -77,5 +83,5 @@ it('re-enriches a recording missing metadata by default without --all', function
 
     $this->artisan('dvr:enrich')->assertSuccessful();
 
-    Queue::assertPushed(EnrichDvrMetadata::class, fn ($job) => $job->recordingId === $recording->id);
+    expect(enrichDvrRecordingsCommandPushed('dvr.enrich'))->toBe([$recording->id]);
 });

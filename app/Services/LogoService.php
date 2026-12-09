@@ -77,24 +77,6 @@ class LogoService
     }
 
     /**
-     * Every logo source the channel has, in the order {@see preferredChannelLogo()}
-     * picks from, for callers that can try the next one when a logo turns out
-     * to be unreachable.
-     *
-     * @return list<string>
-     */
-    public static function channelLogoCandidates($channel): array
-    {
-        return array_values(array_unique(array_filter([
-            self::preferredChannelLogo($channel),
-            $channel->logo,
-            $channel->logo_internal,
-            $channel->epgChannel?->icon_custom,
-            $channel->epgChannel?->icon,
-        ], fn (?string $logo): bool => filled($logo))));
-    }
-
-    /**
      * Get the logo URL for a series, using proxy if it's a remote URL
      */
     public static function getSeriesLogoUrl($series): string

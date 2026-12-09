@@ -5,6 +5,7 @@
 
 use std::sync::LazyLock;
 
+use crate::support::pcre::Pattern;
 use crate::support::strings;
 use regex::Regex;
 
@@ -106,6 +107,62 @@ pub fn season_episode(episode_nums: &[EpisodeNum<'_>], episode_num: &str) -> (Op
     }
 
     from_raw(episode_num)
+}
+
+/// `EpisodeNumberParser::fromDescription()`: a leading "S01 E06 Title", "1x06 Title",
+/// "Season 1 Episode 6 Title" or "Episode 6 Title" in a description, as the season, the
+/// episode and a title that doesn't read as the synopsis going on.
+pub fn from_description(description: &str) -> (Option<i64>, Option<i64>, Option<String>) {
+    static PATTERNS: LazyLock<Vec<Pattern>> = LazyLock::new(|| {
+        [
+            r"/^S(?<s>\d{1,3})\s*E(?<e>\d{1,3})\b\s*[:.\-\x{2013}\x{2014}]?\s*(?<title>[^\r\n.\x{2013}\x{2014}]*)/iu",
+            r"/^(?<s>\d{1,3})x(?<e>\d{1,3})\b\s*[:.\-\x{2013}\x{2014}]?\s*(?<title>[^\r\n.\x{2013}\x{2014}]*)/iu",
+            r"/^Season\s+(?<s>\d{1,3})\s*[,:]?\s+Episode\s+(?<e>\d{1,3})\b\s*[:.\-\x{2013}\x{2014}]?\s*(?<title>[^\r\n.\x{2013}\x{2014}]*)/iu",
+            r"/^Ep(?:isode)?\.?\s+(?<e>\d{1,3})\b\s*[:.\-\x{2013}\x{2014}]?\s*(?<title>[^\r\n.\x{2013}\x{2014}]*)/iu",
+        ]
+        .into_iter()
+        .map(|pattern| Pattern::compile(pattern).expect("valid pattern"))
+        .collect()
+    });
+    let description = description.trim_start_matches([' ', '\t', '\n', '\r', '\0', '\x0B']);
+    if description.is_empty() {
+        return (None, None, None);
+    }
+    for pattern in PATTERNS.iter() {
+        if let Some(captures) = pattern.captures(description) {
+            let number = |name: &str| {
+                captures
+                    .get(name)
+                    .filter(|digits| !digits.is_empty())
+                    // PCRE's Unicode \d also takes other scripts' digits, where PHP's (int) stops
+                    .map(|digits| {
+                        let leading = &digits[..digits
+                            .find(|digit: char| !digit.is_ascii_digit())
+                            .unwrap_or(digits.len())];
+                        if leading.is_empty() { 0 } else { capped(leading, 0) }
+                    })
+            };
+            let title = captures.get("title").map(|title| strings::trim(title).to_string());
+            return (number("s"), number("e"), title.and_then(episode_title));
+        }
+    }
+    (None, None, None)
+}
+
+/// `sanitiseEpisodeTitle()`: 2 to 120 characters, not starting lowercase unless with a digit,
+/// quote or parenthesis.
+fn episode_title(title: String) -> Option<String> {
+    let length = title.chars().count();
+    if !(2..=120).contains(&length) {
+        return None;
+    }
+    let first: String = title.chars().take(1).collect();
+    if first.to_lowercase() == first
+        && !first.starts_with(|first: char| first.is_ascii_digit() || "\"'(".contains(first))
+    {
+        return None;
+    }
+    Some(title)
 }
 
 /// `EpisodeNumberParser::fromRaw()`

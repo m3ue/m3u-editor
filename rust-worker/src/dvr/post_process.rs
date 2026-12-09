@@ -18,7 +18,7 @@ use laravel::time::tz::TimeZone;
 
 use super::comskip;
 use super::hls::{self, ManifestPolling};
-use super::recording::{Recording, Setting, request_editor_job};
+use super::recording::{Recording, Setting};
 use crate::jobs::GenerateDvrNfo;
 use crate::notifications::{Notification, existing_user};
 use crate::support::lock::RedisLock;
@@ -348,7 +348,7 @@ async fn queue_next(recording: &Recording, setting: &Setting, timezone: &TimeZon
             recording_id = recording.id,
             "DVR post-processing step 3: dispatching metadata enrichment"
         );
-        return request_editor_job("enrich", recording.id).await;
+        return crate::jobs::EnrichDvrMetadata::queue(recording.id).await;
     }
 
     recording.set_step(Some("Queuing VOD integration"), timezone).await?;
@@ -367,7 +367,7 @@ async fn queue_next(recording: &Recording, setting: &Setting, timezone: &TimeZon
         .dispatch()
         .await?;
     }
-    request_editor_job("integrate", recording.id).await
+    crate::jobs::IntegrateDvrRecordingToVod::queue(recording.id).await
 }
 
 /// The model's `updated` hook for a recording that just completed or failed: its status

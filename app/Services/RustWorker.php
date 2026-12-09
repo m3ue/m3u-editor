@@ -151,6 +151,24 @@ class RustWorker
     }
 
     /**
+     * Queue the Rust TMDB/TVMaze enrichment of a completed DVR recording (`dvr.enrich`, in place
+     * of EnrichDvrMetadata), which then queues its NFOs and its VOD integration.
+     */
+    public function enrichDvrRecording(int $recordingId): string
+    {
+        return $this->push('dvr.enrich', ['recording_id' => $recordingId], self::DVR_QUEUE_SUFFIX);
+    }
+
+    /**
+     * Queue the Rust VOD library integration of a completed DVR recording (`dvr.integrate`, in
+     * place of IntegrateDvrRecordingToVod).
+     */
+    public function integrateDvrRecording(int $recordingId): string
+    {
+        return $this->push('dvr.integrate', ['recording_id' => $recordingId], self::DVR_QUEUE_SUFFIX);
+    }
+
+    /**
      * Queue the Rust `.nfo` sidecar generation for a completed DVR recording (`dvr.nfo`, in
      * place of GenerateDvrNfo).
      */

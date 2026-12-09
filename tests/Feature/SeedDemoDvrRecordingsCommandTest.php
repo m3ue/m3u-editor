@@ -9,11 +9,9 @@ use App\Models\DvrSetting;
 use App\Models\Epg;
 use App\Models\EpgChannel;
 use App\Models\EpgProgramme;
-use App\Models\Episode;
 use App\Models\Playlist;
-use App\Models\Series;
 use App\Models\User;
-use App\Services\DvrMetadataEnricherService;
+use App\Services\RustWorker;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Process\PendingProcess;
 use Illuminate\Support\Facades\Bus;
@@ -98,27 +96,11 @@ it('seeds completed recordings with files from past programmes', function () {
     expect(Storage::disk('dvr')->get($edlPath))->toBe("30.00\t60.00\t0\n");
 });
 
-it('matches each recording like a finished one before adding it to the library', function () {
-    // Stand in for the TMDB/TVMaze lookup: only "Demo Series" is known.
-    $this->mock(DvrMetadataEnricherService::class, function ($enricher) {
-        $enricher->shouldReceive('enrich')->times(5)->andReturnUsing(function (DvrRecording $recording) {
-            $recording->update(['post_processing_step' => 'Fetching TVMaze metadata']);
-            if ($recording->title === 'Demo Series') {
-                $recording->update(['metadata' => [...$recording->metadata, 'tvmaze' => ['id' => 7, 'name' => 'Demo Series (Matched)']]]);
-            }
-        });
-    });
-
+it('hands each recording to the Rust worker to match and file in the library', function () {
     $this->artisan('dvr:seed-demo', ['--count' => 5])->assertSuccessful();
 
-    // Whether the unmatched one-offs become movies or series depends on the
-    // factory's random EPG data, so only the matched show is checked.
-    $seriesNames = Series::where('import_batch_no', 'dvr')->pluck('name');
-    expect($seriesNames)->toContain('Demo Series (Matched)')->not->toContain('Demo Series')
-        ->and(Episode::whereHas('series', fn ($series) => $series->where('name', 'Demo Series (Matched)'))->count())->toBe(3);
-
-    DvrRecording::all()->each(fn (DvrRecording $recording) => expect($recording->metadata['demo_seed'] ?? false)->toBeTrue()
-        ->and($recording->post_processing_step)->toBeNull());
+    expect(collect(app(RustWorker::class)->pushed)->where('job', 'dvr.enrich')->pluck('data.recording_id')->sort()->values()->all())
+        ->toBe(DvrRecording::orderBy('id')->pluck('id')->all());
 });
 
 it('purges only seeded demo recordings', function () {

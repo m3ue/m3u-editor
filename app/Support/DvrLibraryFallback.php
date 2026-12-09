@@ -7,7 +7,7 @@ namespace App\Support;
  * artwork, the channel logo as title logo, the EPG description or "Recorded ..."
  * synopsis, the EPG category as genre) rather than provider metadata.
  *
- * DvrVodIntegrationService lists those fields under {@see KEY} in the item's own
+ * The DVR library integration lists those fields under {@see KEY} in the item's own
  * metadata bag (a movie's `info`, a series' `metadata`, an episode's `info`).
  * TMDB enrichment fills fields "only when empty", so it treats a listed field as
  * empty too: a later match replaces the stand-in, and the field leaves the list.

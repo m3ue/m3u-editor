@@ -44,13 +44,13 @@ use Illuminate\Database\Eloquent\Collection as EloquentCollection;
  *     group list and are out of scope (documented gap).
  *   - DVR-created content (out of scope, not "user-protected"). Channels with
  *     `dvr_recording_id IS NOT NULL` and Series with `import_batch_no = 'dvr'`
- *     are created by DvrVodIntegrationService inside a dedicated "DVR Recordings"
+ *     are created by the DVR library integration inside a dedicated "DVR Recordings"
  *     group / category. Re-routing them by TMDB genre would silently break the
  *     user's expectation that DVR content stays in its own bucket, and the
  *     TMDB genre for a one-off recording is rarely meaningful anyway (often a
  *     news/sports programme with no movie/tv-genre match). Excluded at query
  *     level so they don't appear in `moved` / `protected` counters.
- *     Note: `import_batch_no = 'dvr'` is only set on DvrVodIntegrationService's
+ *     Note: `import_batch_no = 'dvr'` is only set on the DVR library integration's
  *     Series::create() path. A provider-imported series that later gets a DVR
  *     episode attached keeps its original batch number and stays eligible for
  *     reclassification - correct, since that series lives in its provider
@@ -119,7 +119,7 @@ class GenreGroupReclassifyService
         // group: channels already parked there with genre data get re-evaluated and
         // routed out. Disabled channels are deliberately skipped - see class docblock.
         // DVR-created channels (dvr_recording_id IS NOT NULL) are excluded entirely -
-        // they're owned by DvrVodIntegrationService and live in the "DVR Recordings"
+        // they're owned by the DVR library integration and live in the "DVR Recordings"
         // group, which re-routing would silently empty. See class docblock.
         Channel::query()
             ->where('playlist_id', $playlist->id)
@@ -285,7 +285,7 @@ class GenreGroupReclassifyService
             ->where('enabled', true)
             ->whereNotNull('category_id')
             // DVR-created Series (import_batch_no = 'dvr') live in the "DVR Recordings"
-            // category and are owned by DvrVodIntegrationService. Excluded from
+            // category and are owned by the DVR library integration. Excluded from
             // reclassification so they stay where the user expects them. See class
             // docblock. `series.import_batch_no` is NOT NULL at the schema level, so a
             // bare `!= 'dvr'` needs no `whereNull(...)->orWhere(...)` guard (contrast

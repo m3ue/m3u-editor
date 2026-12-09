@@ -55,11 +55,6 @@ class DvrArtworkService
     ];
 
     /**
-     * @var array<string, bool>
-     */
-    private array $usableLogos = [];
-
-    /**
      * Signed URL of the [$kind] art for [$logoUrl]. The signature is relative
      * (like the signed DVR stream URL), so it survives a host or port change,
      * and stops the route from being used to render arbitrary images.
@@ -100,18 +95,6 @@ class DvrArtworkService
         $logoBytes = $this->logoBytes($logoUrl);
 
         return LogoCacheService::storeImage($logoBytes !== null ? $sourceKey : $withoutLogoKey, $this->render($kind, $logoBytes), 'image/jpeg');
-    }
-
-    /**
-     * Whether the logo at [$logoUrl] can be fetched (or is already cached),
-     * so it is worth offering as a title logo. Fetching it also warms the
-     * cache the generated art is rendered from.
-     */
-    public function hasUsableLogo(string $logoUrl): bool
-    {
-        // Remembered for this instance (one integration job), so picking a
-        // logo and then deciding on the title logo fetch it only once.
-        return $this->usableLogos[$logoUrl] ??= $this->logoBytes($logoUrl) !== null;
     }
 
     /**

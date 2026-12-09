@@ -53,6 +53,71 @@ fn offset_of(text: &str) -> Option<Offset> {
     Offset::from_seconds(sign * (hours * 3600 + minutes * 60)).ok()
 }
 
+/// `$date->locale($locale)->isoFormat('llll')` for the locales the editor ships (`en`, `de`,
+/// `es`, `fr`, `zh_CN`); any other locale reads as English, as Carbon's fallback does.
+pub fn iso_llll(at: &ZonedDateTime, locale: &str) -> String {
+    const DAYS: [[&str; 7]; 5] = [
+        ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
+        ["So.", "Mo.", "Di.", "Mi.", "Do.", "Fr.", "Sa."],
+        ["dom.", "lun.", "mar.", "mié.", "jue.", "vie.", "sáb."],
+        ["dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam."],
+        ["周日", "周一", "周二", "周三", "周四", "周五", "周六"],
+    ];
+    const MONTHS: [[&str; 12]; 4] = [
+        [
+            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+        ],
+        [
+            "Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez",
+        ],
+        [
+            "ene.", "feb.", "mar.", "abr.", "may.", "jun.", "jul.", "ago.", "sep.", "oct.", "nov.", "dic.",
+        ],
+        [
+            "janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc.",
+        ],
+    ];
+    let language = match locale.split(['_', '-']).next().unwrap_or("en") {
+        "de" => 1,
+        "es" => 2,
+        "fr" => 3,
+        "zh" => 4,
+        _ => 0,
+    };
+    let (year, month, day) = (at.year(), at.month() as usize, at.day());
+    let (hour, minute) = (at.hour(), at.minute());
+    let weekday = DAYS[language][at.weekday().to_sunday_zero_offset() as usize];
+    let twelve = if hour % 12 == 0 { 12 } else { hour % 12 };
+    match language {
+        1 => format!(
+            "{weekday}, {day}. {} {year} {hour:02}:{minute:02}",
+            MONTHS[1][month - 1]
+        ),
+        2 => format!(
+            "{weekday}, {day} de {} de {year} {hour}:{minute:02}",
+            MONTHS[2][month - 1]
+        ),
+        3 => format!("{weekday} {day} {} {year} {hour:02}:{minute:02}", MONTHS[3][month - 1]),
+        4 => {
+            // Carbon's zh meridiem, by the time as hhmm
+            let meridiem = match i32::from(hour) * 100 + i32::from(minute) {
+                ..600 => "凌晨",
+                600..900 => "早上",
+                900..1130 => "上午",
+                1130..1230 => "中午",
+                1230..1800 => "下午",
+                _ => "晚上",
+            };
+            format!("{year}年{month}月{day}日{weekday}{meridiem}{twelve}点{minute:02}分")
+        }
+        _ => format!(
+            "{weekday}, {} {day}, {year} {twelve}:{minute:02} {}",
+            MONTHS[0][month - 1],
+            if hour < 12 { "AM" } else { "PM" }
+        ),
+    }
+}
+
 /// `$from->diffInSeconds($to)`: Carbon 3's signed float, to the microsecond.
 pub fn diff_in_seconds(from: Timestamp, to: Timestamp) -> f64 {
     let micros = |at: Timestamp| at.as_microsecond();
@@ -136,10 +201,23 @@ fn days_in_month(year: i64, month: i64) -> i64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{diff_for_humans, diff_in_seconds, parse_iso};
+    use super::{diff_for_humans, diff_in_seconds, iso_llll, parse_iso};
 
     fn at(text: &str) -> laravel::time::Timestamp {
         parse_iso(text).unwrap().timestamp()
+    }
+
+    #[test]
+    fn formats_llll_like_carbon() {
+        let format = |text: &str, locale: &str| iso_llll(&parse_iso(text).unwrap(), locale);
+        assert_eq!(format("2026-11-12T19:05:00Z", "en"), "Thu, Nov 12, 2026 7:05 PM");
+        assert_eq!(format("2026-03-01T00:05:00Z", "en"), "Sun, Mar 1, 2026 12:05 AM");
+        assert_eq!(format("2026-03-01T00:05:00Z", "de_DE"), "So., 1. Mär 2026 00:05");
+        assert_eq!(format("2026-11-12T07:05:00Z", "es"), "jue., 12 de nov. de 2026 7:05");
+        assert_eq!(format("2026-11-12T19:05:00Z", "fr"), "jeu. 12 nov. 2026 19:05");
+        assert_eq!(format("2026-03-01T00:30:00Z", "zh_CN"), "2026年3月1日周日凌晨12点30分");
+        assert_eq!(format("2026-03-01T11:30:00Z", "zh_CN"), "2026年3月1日周日中午11点30分");
+        assert_eq!(format("2026-03-01T18:00:00Z", "zh_CN"), "2026年3月1日周日晚上6点00分");
     }
 
     #[test]
