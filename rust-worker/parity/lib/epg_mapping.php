@@ -9,10 +9,10 @@
  * Usage: DB_DATABASE=<copy> php epg_mapping.php setup <playlist_id>
  *        DB_DATABASE=<copy> php epg_mapping.php php <playlist_id> <variant>
  *        DB_DATABASE=<copy> php epg_mapping.php options <playlist_id> <variant> <out.json>
- *        DB_DATABASE=<copy> php epg_mapping.php candidates-php
  *        DB_DATABASE=<copy> php epg_mapping.php candidates-options <out.json>
  *
- * The candidates modes build the latest map's review candidates (BuildEpgMapCandidatesJob).
+ * candidates-options names the latest map, whose review candidates the worker's
+ * epg:build-map-candidates builds as the panel's build queues them (PHP's side is a golden).
  *
  * Variants: default (one EPG, default settings), tuned (quality indicators removed, name
  * matches first, EPG icons, prefix cleanup, looser thresholds), merged (a merged EPG with a
@@ -20,7 +20,6 @@
  * (hand-picked channels: some of the playlist's, a movie, and a custom playlist's own channels), groups (three of the playlist's groups).
  */
 
-use App\Jobs\BuildEpgMapCandidatesJob;
 use App\Jobs\MapEpgToChannels;
 use App\Jobs\MapEpgToChannelsBatch;
 use App\Jobs\MapEpgToChannelsComplete;
@@ -231,19 +230,9 @@ if ($mode === 'php') {
     $mapping = $job((int) $argv[2], $argv[3]);
     $mapping->setJob(Mockery::mock(Job::class));
     $mapping->handle();
-} elseif ($mode === 'candidates-php') {
-    (new BuildEpgMapCandidatesJob((int) DB::table('epg_maps')->max('id')))->handle();
-    echo '  PHP candidates=', DB::table('epg_map_candidates')->count(), "\n";
 } elseif ($mode === 'candidates-options') {
-    $worker = Mockery::mock(RustWorker::class)->makePartial();
-    $worker->shouldReceive('isEnabled')->andReturnTrue();
-    $worker->shouldReceive('push')->once()->andReturnUsing(function (string $job, array $data) use ($argv): string {
-        file_put_contents($argv[2], json_encode($data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
-
-        return 'parity';
-    });
-    app()->instance(RustWorker::class, $worker);
-    $build = new BuildEpgMapCandidatesJob((int) DB::table('epg_maps')->max('id'));
-    $build->setJob(Mockery::mock(Job::class));
-    $build->handle();
+    file_put_contents($argv[2], json_encode([
+        'epg_map_id' => (int) DB::table('epg_maps')->max('id'),
+        'timezone' => date_default_timezone_get(),
+    ], JSON_THROW_ON_ERROR));
 }

@@ -3,7 +3,6 @@
 use App\Enums\EpgMapCandidateStatus;
 use App\Filament\Resources\EpgMaps\Pages\ViewEpgMap;
 use App\Filament\Resources\EpgMaps\RelationManagers\CandidatesRelationManager;
-use App\Jobs\BuildEpgMapCandidatesJob;
 use App\Models\Channel;
 use App\Models\Epg;
 use App\Models\EpgChannel;
@@ -12,7 +11,6 @@ use App\Models\EpgMapCandidate;
 use App\Models\Group;
 use App\Models\Playlist;
 use App\Models\User;
-use App\Services\RustWorker;
 use Filament\Actions\Testing\TestAction;
 use Livewire\Livewire;
 use Tests\Support\PhpEpgMapCandidateBuilder;
@@ -57,21 +55,6 @@ function candidatesMap(array $settings = []): EpgMap
         'settings' => $settings,
     ]);
 }
-
-it('clears candidates_building on the early-return path when the map is no longer reviewable', function () {
-    $map = candidatesMap(['remove_quality_indicators' => true]);
-    $map->update(['candidates_building' => true]);
-
-    // Force handle() to hit the early return by deleting the playlist
-    // association, which makes $map->playlist_id null. The flag is reset
-    // before the guard clause returns.
-    $map->update(['playlist_id' => null]);
-
-    (new BuildEpgMapCandidatesJob($map->id))->handle();
-
-    expect($map->refresh()->candidates_building)->toBeFalse()
-        ->and(app(RustWorker::class)->pushed)->toBe([]);
-});
 
 it('exposes status tabs ordered starting with pending plus all at the end', function () {
     $this->actingAs($this->user);

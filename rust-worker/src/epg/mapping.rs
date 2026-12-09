@@ -157,6 +157,38 @@ pub struct CandidateOptions {
     pub reasons: Option<Reasons>,
 }
 
+impl CandidateOptions {
+    /// `RustWorker::buildEpgMapCandidates()`: what the build reads from its map, with the
+    /// reasons in the app's locale.
+    pub fn for_map(map: &EpgMap) -> Self {
+        // `$map->channels ?: null`: an empty list is none
+        let ids = |value: &Option<Value>| match value {
+            Some(Value::Array(items)) if !items.is_empty() => Some(items.iter().map(json::int).collect::<Vec<i64>>()),
+            _ => None,
+        };
+        Self {
+            map_id: map.id,
+            epg_id: map.epg_id,
+            user_id: map.user_id,
+            playlist_id: map.playlist_id.unwrap_or_default(),
+            channels: ids(&map.channels),
+            group_ids: ids(&map.group_ids),
+            // `(object) ($map->settings ?? [])`
+            settings: match &map.settings {
+                Some(Value::Object(settings)) => Value::Object(settings.clone()),
+                _ => Value::Object(serde_json::Map::new()),
+            },
+            reasons: Some(Reasons {
+                exact: lang::get("Exact normalized :field"),
+                words: lang::get("Same normalized words via :field"),
+                containment: lang::get("Strong normalized containment via :field"),
+                similar: lang::get("Similar normalized :field"),
+                preferred_region: lang::get("; preferred region"),
+            }),
+        }
+    }
+}
+
 /// Rows inserted per statement, as `BuildEpgMapCandidatesJob` flushes them.
 const CANDIDATE_FLUSH: usize = 200;
 

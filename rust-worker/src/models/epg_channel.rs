@@ -50,6 +50,9 @@ pub struct EpgMap {
     pub processing: bool,
     pub progress: f64,
     pub candidates_building: bool,
+    pub settings: Option<serde_json::Value>,
+    pub channels: Option<serde_json::Value>,
+    pub group_ids: Option<serde_json::Value>,
     pub updated_at: Option<Timestamp>,
 }
 

@@ -8,7 +8,6 @@
 
 use App\Enums\EpgMapCandidateStatus;
 use App\Enums\Status;
-use App\Jobs\BuildEpgMapCandidatesJob;
 use App\Jobs\MapPlaylistChannelsToEpg;
 use App\Models\Channel;
 use App\Models\Epg;
@@ -23,6 +22,7 @@ use App\Panel\EpgMaps\ChangeEpgMapCandidate;
 use App\Panel\EpgMaps\ResetEpgMapCandidates;
 use App\Panel\EpgMaps\RunEpgMaps;
 use App\Panel\EpgMaps\SkipEpgMapCandidates;
+use App\Services\RustWorker;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Http;
@@ -99,7 +99,7 @@ it('builds and resets candidates, reviewable only by the owner of the map and it
         ->and($this->map->refresh()->candidates_building)->toBeTrue()
         ->and(ResetEpgMapCandidates::run(['map' => $this->map->id], $this->user))->toBe(['reset' => $this->map->id])
         ->and($this->map->refresh()->candidates_building)->toBeFalse();
-    Bus::assertDispatched(BuildEpgMapCandidatesJob::class, fn (BuildEpgMapCandidatesJob $job) => $job->epgMapId === $this->map->id);
+    expect(collect(app(RustWorker::class)->pushed)->where('job', 'epg.build-map-candidates')->pluck('data.options.map_id')->all())->toBe([$this->map->id]);
 
     $admin = User::factory()->create(['is_admin' => true]);
     expect(fn () => BuildEpgMapCandidates::run(['map' => $this->map->id], $admin))->toThrow(HttpException::class)

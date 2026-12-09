@@ -6,7 +6,6 @@
  * same way.
  */
 
-use App\Jobs\BuildEpgMapCandidatesJob;
 use App\Jobs\MapPlaylistChannelsToEpg;
 use App\Models\Channel;
 use App\Models\Epg;
@@ -52,11 +51,9 @@ it('hands a candidate build to the Rust worker with the translated review reason
         && $data['options']['playlist_id'] === $this->playlist->id
         && (array) $data['options']['settings'] === ['remove_quality_indicators' => true]
         && $data['options']['reasons']['exact'] === 'Exact normalized :field'
-        && $data['context'] === ['map_id' => $map->id])
+        && ! array_key_exists('context', $data))
         ->andReturn('id');
     app()->instance(RustWorker::class, $worker);
 
-    (new BuildEpgMapCandidatesJob($map->id))->handle();
-
-    expect($map->refresh()->candidates_building)->toBeTrue();
+    expect(app(RustWorker::class)->buildEpgMapCandidates($map))->toBe('id');
 });

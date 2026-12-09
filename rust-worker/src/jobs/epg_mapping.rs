@@ -63,15 +63,13 @@ async fn fail(context: &Value, message: &str, timezone: &laravel::time::tz::Time
     }
 }
 
-/// Queued by the editor's `BuildEpgMapCandidatesJob` in place of its build: builds the
-/// candidates, then marks the review ready and notifies.
+/// `BuildEpgMapCandidatesJob`, queued by the panel's build: builds the candidates, then marks
+/// the review ready and notifies.
 #[derive(Queueable)]
 pub struct BuildEpgMapCandidates {
     pub options: CandidateOptions,
     #[serde(default)]
     pub timezone: Option<String>,
-    #[serde(default)]
-    pub context: Value,
 }
 
 #[job(name = "epg.build-map-candidates", tries = 1, timeout = 10.minutes())]

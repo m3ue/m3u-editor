@@ -310,8 +310,8 @@ class RustWorker
     }
 
     /**
-     * Queue the Rust build of an EPG map's review candidates for BuildEpgMapCandidatesJob,
-     * which marks the review ready and notifies when done.
+     * Queue the Rust build of an EPG map's review candidates, which marks the review ready
+     * and notifies when done (the panel's build when the worker's panel API is off).
      * The review reasons go translated (in this locale), with their `:field` left in.
      */
     public function buildEpgMapCandidates(EpgMap $map): string
@@ -334,7 +334,6 @@ class RustWorker
                 ],
             ],
             'timezone' => date_default_timezone_get(),
-            'context' => ['map_id' => $map->id],
         ]);
     }
 

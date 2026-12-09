@@ -2,10 +2,9 @@
 
 namespace App\Panel\EpgMaps;
 
-use App\Jobs\BuildEpgMapCandidatesJob;
 use App\Models\User;
 use App\Panel\PanelAction;
-use Illuminate\Support\Facades\Bus;
+use App\Services\RustWorker;
 
 /**
  * Build (or Rebuild) Candidates: the map's candidate list is cleared and scored again in the
@@ -30,7 +29,7 @@ class BuildEpgMapCandidates extends PanelAction
             'candidates_built_at' => now(),
             'candidates_progress' => 0,
         ]);
-        Bus::dispatch(new BuildEpgMapCandidatesJob($map->id));
+        app(RustWorker::class)->buildEpgMapCandidates($map);
 
         return ['building' => $map->id];
     }

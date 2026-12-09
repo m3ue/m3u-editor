@@ -298,18 +298,36 @@ pub async fn map_epg_channels(job: PathBuf, console: &mut Console) -> laravel::R
 }
 
 /// Build an EPG map's review candidates now, without queueing (for local testing), as the
-/// queued job does. The file holds the job `BuildEpgMapCandidatesJob` pushes.
+/// panel's build queues them. The file holds `{"epg_map_id": .., "timezone": ..}`; the map is
+/// marked building first, as `BuildEpgMapCandidatesJob` did.
 #[command("epg:build-map-candidates")]
 pub async fn build_epg_map_candidates(job: PathBuf, console: &mut Console) -> laravel::Result<()> {
-    let JobFile {
-        options,
-        timezone,
-        context,
-    } = JobFile::read(job)?;
+    use laravel::db::Values;
+
+    use crate::models::EpgMap;
+
+    #[derive(serde::Deserialize)]
+    struct Build {
+        epg_map_id: i64,
+        #[serde(default)]
+        timezone: Option<String>,
+    }
+
+    let Build { epg_map_id, timezone } = serde_json::from_slice(&std::fs::read(job)?)?;
+    let Some(map) = EpgMap::query().filter(EpgMap::id.eq(epg_map_id)).first().await? else {
+        return Err(laravel::Error::msg(format!("EPG map {epg_map_id} not found")));
+    };
+    EpgMap::query()
+        .filter(EpgMap::id.eq(map.id))
+        .update_values(
+            Values::new()
+                .set("candidates_building", true)
+                .set("candidates_progress", 0.0),
+        )
+        .await?;
     crate::jobs::BuildEpgMapCandidates {
-        options,
+        options: crate::epg::mapping::CandidateOptions::for_map(&map),
         timezone,
-        context,
     }
     .dispatch_sync()
     .await?;

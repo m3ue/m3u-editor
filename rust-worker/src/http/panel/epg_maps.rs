@@ -5,9 +5,12 @@ use laravel::prelude::*;
 use serde_json::{Value, json};
 
 use super::{Boolean, Call, Changes, hand_back, request_job};
+use crate::epg::mapping::CandidateOptions;
 use crate::http::response::php_json;
+use crate::jobs::BuildEpgMapCandidates;
 use crate::models::{Channel, Epg, EpgChannel, EpgMap, EpgMapCandidate, EpgMapPolicy};
 use crate::playlist::sync_reset;
+use crate::support::app_time;
 use crate::support::strings::falsy;
 
 /// `RunEpgMaps`: the maps, and whether this is a restart (`['sometimes', 'boolean']`).
@@ -343,7 +346,12 @@ pub(super) async fn build(call: &Call<'_>) -> laravel::Result<Response> {
                 .set("updated_at", now),
         )
         .await?;
-    request_job("build_epg_map_candidates", json!({ "epg_map_id": map.id })).await?;
+    BuildEpgMapCandidates {
+        options: CandidateOptions::for_map(&map),
+        timezone: app_time::timezone(None).iana_name().map(str::to_owned),
+    }
+    .dispatch()
+    .await?;
     Ok(php_json(200, &json!({ "building": map.id })))
 }
 

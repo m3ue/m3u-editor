@@ -2,7 +2,6 @@
 
 namespace App\Jobs\RustWorker;
 
-use App\Jobs\BuildEpgMapCandidatesJob;
 use App\Jobs\DownloadCachedContentFile;
 use App\Jobs\FetchTmdbIds;
 use App\Jobs\GenerateEpgCache;
@@ -41,7 +40,7 @@ use Illuminate\Support\Facades\Bus;
 class PanelJobRequested
 {
     /**
-     * @param  array{job: string, data: array<string, mixed>}  $data  `job` is process_m3u_import, process_series, process_vod, fetch_tmdb_ids (`match_source_playlist_ids` chains a source match rebuild for each after the lookup), process_epg_import (`queued_at` for a delayed resync), generate_epg_cache, map_epg, build_epg_map_candidates, regenerate_network_schedule, queue_dynamic_group_cache_downloads, download_cached_content_file (a held-back download attempt), dvr_recording (`action` is retry, cancel, comskip or nfo), plex_dvr_sync, refresh_media_server_library, held_media_server_library_refresh (one queueAfter() held for its delay), resume_chain, fail_chain (`chain` and `message`), dispatch_chain or panel_action
+     * @param  array{job: string, data: array<string, mixed>}  $data  `job` is process_m3u_import, process_series, process_vod, fetch_tmdb_ids (`match_source_playlist_ids` chains a source match rebuild for each after the lookup), process_epg_import (`queued_at` for a delayed resync), generate_epg_cache, map_epg, regenerate_network_schedule, queue_dynamic_group_cache_downloads, download_cached_content_file (a held-back download attempt), dvr_recording (`action` is retry, cancel, comskip or nfo), plex_dvr_sync, refresh_media_server_library, held_media_server_library_refresh (one queueAfter() held for its delay), resume_chain, fail_chain (`chain` and `message`), dispatch_chain or panel_action
      */
     public function handle(Job $job, array $data): void
     {
@@ -83,7 +82,6 @@ class PanelJobRequested
                 playlist: $input['playlist_id'] ?? null,
                 epgMapId: (int) $input['epg_map_id'],
             )),
-            'build_epg_map_candidates' => Bus::dispatch(new BuildEpgMapCandidatesJob((int) $input['epg_map_id'])),
             'regenerate_network_schedule' => GenerateNetworkSchedules::queueRegeneration((int) $input['network_id'], (bool) $input['reset']),
             // dispatch(), not Bus::dispatch(): the job is unique until it runs
             'queue_dynamic_group_cache_downloads' => dispatch(new QueueDynamicGroupCacheDownloads((int) $input['dynamic_group_id'])),
