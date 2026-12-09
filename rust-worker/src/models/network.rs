@@ -2,8 +2,8 @@ use laravel::model::model;
 use laravel::time::Timestamp;
 use laravel::time::civil::DateTime;
 
-/// The editor's `networks` table, limited to the columns the schedule generator reads or
-/// writes. Its `timestamp without time zone` columns are civil date-times, the editor's
+/// The editor's `networks` table, limited to the columns the schedule generator and the
+/// panel's Generate Schedule read or write. Its `timestamp without time zone` columns are civil date-times, the editor's
 /// wall-clock time, so they bind and compare as PHP's formatted Carbon values do. The
 /// model timestamps must be `Timestamp`s, written shifted as `app_time` does.
 #[model]
@@ -15,7 +15,22 @@ pub struct Network {
     pub loop_content: bool,
     pub schedule_window_days: i16,
     pub schedule_generated_at: Option<DateTime>,
+    pub broadcast_started_at: Option<DateTime>,
+    pub broadcast_pid: Option<i32>,
     pub updated_at: Option<Timestamp>,
+}
+
+impl Network {
+    /// `isBroadcasting()`: started, with a process.
+    pub fn is_broadcasting(&self) -> bool {
+        self.broadcast_started_at.is_some() && self.broadcast_pid.is_some()
+    }
+}
+
+impl crate::models::Keyed for Network {
+    fn key(&self) -> i64 {
+        self.id
+    }
 }
 
 /// The editor's `network_content` table: a network's rotation and pinned items.

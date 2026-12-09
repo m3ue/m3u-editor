@@ -3,8 +3,9 @@
 use laravel::prelude::*;
 use serde_json::json;
 
-use super::{Boolean, Call, request_job};
+use super::{Boolean, Call};
 use crate::http::response::php_json;
+use crate::jobs::GenerateNetworkSchedule;
 use crate::models::Network;
 
 /// `GenerateNetworkSchedules`: the networks, and whether the schedule starts over
@@ -19,24 +20,21 @@ struct Schedule {
     reset: bool,
 }
 
-/// `POST /internal/panel/networks/schedule` (`GenerateNetworkSchedules`): the editor queues
-/// each regeneration, restarting a running broadcast once a fresh schedule is ready.
+/// `POST /internal/panel/networks/schedule` (`GenerateNetworkSchedules`): each regeneration
+/// queued, restarting a running broadcast once a fresh schedule is ready.
 pub(super) async fn schedule(call: &Call<'_>) -> laravel::Result<Response> {
     let Schedule { ids, reset } = call.input().await?;
-    call.owned(
-        Network::query(),
-        Network::id,
-        Network::user_id,
-        &ids,
-        "Network not found.",
-    )
-    .await?;
-    for id in &ids {
-        request_job(
-            "regenerate_network_schedule",
-            json!({ "network_id": id, "reset": reset }),
+    let networks = call
+        .owned_records(
+            Network::query(),
+            Network::id,
+            Network::user_id,
+            &ids,
+            "Network not found.",
         )
         .await?;
+    for network in &networks {
+        GenerateNetworkSchedule::requested(network, reset).dispatch().await?;
     }
     Ok(php_json(200, &json!({ "generating": ids })))
 }

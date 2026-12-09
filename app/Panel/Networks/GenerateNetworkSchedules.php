@@ -33,9 +33,10 @@ class GenerateNetworkSchedules extends PanelAction
     }
 
     /**
-     * Queue the network's regeneration, as the user asked for it.
+     * Queue the network's regeneration, as the user asked for it (the Rust app's
+     * GenerateNetworkSchedule::requested()).
      */
-    public static function queueRegeneration(int $networkId, bool $reset): void
+    private static function queueRegeneration(int $networkId, bool $reset): void
     {
         RegenerateNetworkSchedule::dispatch(
             $networkId,
