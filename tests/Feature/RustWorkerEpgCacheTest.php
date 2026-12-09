@@ -9,7 +9,6 @@
 use App\Enums\Status;
 use App\Jobs\GenerateEpgCache;
 use App\Jobs\RustWorker\EpgCacheGenerated;
-use App\Jobs\RustWorker\EpgCacheGenerationFailed;
 use App\Jobs\RustWorker\EpgDvrProgrammesPopulated;
 use App\Models\Epg;
 use App\Models\User;
@@ -126,25 +125,6 @@ it('finishes the cache the worker built', function () {
         ->and($epg->programme_count)->toBe(12)
         ->and($metadata['total_programmes'])->toBe(12)
         ->and($metadata['programme_date_range'])->toBe(['min_date' => '2026-01-01', 'max_date' => '2026-01-02']);
-    Notification::assertSentTo($epg->user, DatabaseNotification::class);
-});
-
-it('fails the cache like the PHP build when the worker reports a failure', function () {
-    $this->epg->updateQuietly(['status' => Status::Processing, 'processing_phase' => 'cache', 'is_cached' => false]);
-    $job = Mockery::mock(QueueJob::class);
-    $job->shouldReceive('delete')->once();
-
-    (new EpgCacheGenerationFailed)->handle($job, [
-        'epg_id' => $this->epg->id,
-        'error' => 'No such file or directory (os error 2)',
-        'context' => ['has_dvr' => false, 'notify' => false, 'started_at' => microtime(true)],
-    ]);
-
-    $epg = $this->epg->fresh();
-    expect($epg->status)->toBe(Status::Failed)
-        ->and($epg->is_cached)->toBeFalse()
-        ->and($epg->cache_progress)->toEqual(100)
-        ->and($epg->processing_phase)->toBeNull();
     Notification::assertSentTo($epg->user, DatabaseNotification::class);
 });
 

@@ -25,6 +25,10 @@ pub fn configure() -> ApplicationBuilder {
             ("WORKFLOW_STORE", "memory"),
             // The copies are `m3ue_rust_test_1` and so on, on the `.env.testing` server
             ("DB_DATABASE", "m3ue_rust_test"),
+            // Redis (the sync reset guard, locks) on a database of its own, never the editor's
+            // 0 and 1, on the `.env.testing` server
+            ("REDIS_DB", "15"),
+            ("REDIS_CACHE_DB", "15"),
         ])
         .refresh_database()
 }

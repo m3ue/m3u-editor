@@ -1,11 +1,14 @@
 use std::path::PathBuf;
 
 use laravel::console::{Console, command};
+use laravel::{broadcast, queue};
 
 use crate::epg;
-use crate::support::app_time;
+use crate::support::{app_time, callbacks, plugin_hooks};
 
-/// Import an EPG's channels now, without queueing (for local testing and benchmarks).
+/// Import an EPG's channels now, without queueing (for local testing and benchmarks). A failed
+/// import is finished as the queued job's `failed()` finishes it, with the queue, editor
+/// callbacks, broadcasts and plugin hooks faked so nothing reaches the editor.
 #[command("epg:import")]
 pub async fn import(
     /// The EPG to import.
@@ -18,7 +21,20 @@ pub async fn import(
     timezone: Option<String>,
     console: &mut Console,
 ) -> laravel::Result<()> {
-    let imported = epg::import::import(epg_id, file, &app_time::timezone(timezone.as_deref())).await?;
+    let timezone = app_time::timezone(timezone.as_deref());
+    let imported = match epg::import::import(epg_id, file, &timezone).await {
+        Ok(imported) => imported,
+        Err(error) => {
+            let (_queue, _callbacks, _broadcasts, _hooks) = (
+                queue::fake(),
+                callbacks::fake(),
+                broadcast::fake(),
+                plugin_hooks::fake(),
+            );
+            epg::import::fail_import(epg_id, &error.to_string(), &timezone).await?;
+            return Err(error);
+        }
+    };
 
     console.success(format!(
         "Imported {} channels ({} programmes counted, {} stale removed) in {:.2?} (parse {:.2?}).",

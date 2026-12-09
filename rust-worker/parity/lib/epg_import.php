@@ -3,8 +3,8 @@
 /**
  * The epg-import suite: ProcessEpgImport's XMLTV channel import (the reader, its chunk jobs and
  * ProcessEpgImportComplete), case after case on one EPG, in PHP or by the Rust worker
- * (`epg:import`, finished as App\Jobs\RustWorker\EpgChannelsImported and
- * EpgChannelsImportFailed finish it).
+ * (`epg:import`, which fails an import itself; a completed one finished as
+ * App\Jobs\RustWorker\EpgChannelsImported finishes it).
  *
  * Usage: DB_DATABASE=<copy> php epg_import.php setup
  *        DB_DATABASE=<copy> php epg_import.php cases
@@ -150,14 +150,12 @@ if ($mode === 'php') {
 }
 
 if ($mode === 'rust-finish') {
-    // What EpgChannelsImported (completion) or EpgChannelsImportFailed (failImport) run
+    // What EpgChannelsImported runs on completion (the worker's epg:import fails an import itself)
     $record = $epg();
     $output = trim((string) file_get_contents($argv[2]));
     if (str_contains($output, 'Imported ')) {
         $batch = DB::table('epg_channels')->where('epg_id', $record->id)->orderByDesc('id')->value('import_batch_no') ?? 'none';
         (new ProcessEpgImportComplete($record->user_id, $record->id, $batch, Carbon::now()))->handle();
-    } else {
-        (new ProcessEpgImport($record))->failImport(preg_replace('/^.*?(No channels|The EPG file)/s', '$1', $output));
     }
     echo '  Rust '.($epg()->errors ?? 'imported')."\n";
 }

@@ -2,14 +2,16 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 
+use laravel::db::Values;
 use laravel::model::update;
 use laravel::queue::{Attempt, Queueable, job};
 use laravel::task;
-use laravel::time::ToSpan;
+use laravel::time::{Timestamp, ToSpan};
 use serde_json::{Value, json};
 
 use crate::epg::cache::{self, BuildOptions};
 use crate::models::Epg;
+use crate::notifications::Notification;
 use crate::support::{app_time, callbacks, lock::RedisLock};
 
 /// Longer than a rebuild may take (the job's timeout), so a crashed worker can't hold it forever.
@@ -65,15 +67,38 @@ impl GenerateEpgCache {
         .await
     }
 
-    /// Stands in for `cacheEpgData()` returning false: the editor marks the cache as failed.
+    /// Stands in for `cacheEpgData()` returning false: the cache is marked as failed.
     async fn failed(self, error: &laravel::Error) -> laravel::Result<()> {
-        callbacks::push(
-            "import",
-            "App\\Jobs\\RustWorker\\EpgCacheGenerationFailed@handle",
-            json!({ "epg_id": self.epg_id, "error": error.to_string(), "context": self.context }),
-        )
-        .await
+        cache_failed(self.epg_id, error, &self.timezone).await
     }
+}
+
+/// `GenerateEpgCache::cacheFailed()`, as the editor's `EpgCacheGenerationFailed` ran it for a
+/// failed rebuild: the error logged, the cache marked failed and the owner told to run it again.
+pub async fn cache_failed(epg_id: i64, error: &laravel::Error, timezone: &str) -> laravel::Result<()> {
+    let Some(epg) = Epg::query().filter(Epg::id.eq(epg_id)).first().await? else {
+        return Ok(());
+    };
+    tracing::error!("Failed to cache EPG data for {}: {error}", epg.name);
+    // The status leaves processing, so the update always writes (with `updated_at`)
+    let now = app_time::to_second(app_time::now(&app_time::timezone(Some(timezone))));
+    Epg::query()
+        .filter(Epg::id.eq(epg.id))
+        .update_values(
+            Values::new()
+                .set("status", "failed")
+                .set("is_cached", false)
+                .set("cache_progress", 100)
+                .set("processing_started_at", None::<Timestamp>)
+                .set("processing_phase", None::<String>)
+                .set("updated_at", now),
+        )
+        .await?;
+    Notification::danger()
+        .title(format!("Error creating cache for \"{}\"", epg.name))
+        .body("Failed to generate cache. You can try to run the cache generation again manually from the EPG management page.")
+        .send_to(epg.user_id)
+        .await
 }
 
 impl GenerateEpgCache {

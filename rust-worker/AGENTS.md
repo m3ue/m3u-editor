@@ -21,7 +21,7 @@ The plan is for this app to become the main application, with PHP trimmed to the
 ## Commands
 
 - Run tests: `cargo test --release --lib` (filter by name, e.g. `cargo test --release --lib epg`)
-- Run the integration tests: `cargo test --release --test <name>`. Tests that take an `Application` get a copy of the test database each (`refresh_database`), so they need a PostgreSQL user that can create databases, set in a `.env.testing` (`DB_HOST`, `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD`), and `psql` on the `PATH`.
+- Run the integration tests: `cargo test --release --test <name>`. Tests that take an `Application` get a copy of the test database each (`refresh_database`), so they need a PostgreSQL user that can create databases, set in a `.env.testing` (`DB_HOST`, `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD`), and `psql` on the `PATH`. Tests that reach Redis use its database 15 on the `.env.testing` server (`REDIS_SERVER_PORT`).
 - Refresh the test schema after the editor's migrations change: migrate a scratch database with the editor (`createdb m3ue_rust_schema`, then `DB_DATABASE=m3ue_rust_schema php artisan migrate`), dump it with `DB_DATABASE=m3ue_rust_schema php artisan schema:dump --path=rust-worker/database/schema/postgres-schema.sql`, then drop it. The test databases rebuild when the dump changes.
 - Lint Rust: `cargo clippy --release --all-targets -- -D warnings`
 - Format Rust: `cargo fmt`

@@ -147,8 +147,9 @@ class GenerateEpgCache implements ShouldBeUnique, ShouldQueue
     }
 
     /**
-     * Mark the cache as failed and notify the owner: the XMLTV file is missing, or the Rust
-     * worker's build failed (App\Jobs\RustWorker\EpgCacheGenerationFailed).
+     * Mark the cache as failed and notify the owner: the XMLTV file is missing, or the metadata
+     * failed after the Rust worker's build. The worker fails a failed build itself
+     * (rust-worker/src/jobs/generate_epg_cache.rs).
      */
     public function cacheFailed(Epg $epg): void
     {

@@ -3,14 +3,18 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use laravel::db::Json;
+use laravel::db::{Json, Values};
 use laravel::model::{Columns, row, update};
-use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
+use laravel::time::{Timestamp, ToSpan};
 use laravel::{str, task};
+use serde_json::json;
 
 use crate::epg::xmltv::{self, ParsedChannel};
+use crate::jobs::RequestEditorJob;
 use crate::models::{Epg, EpgChannel};
+use crate::notifications::Notification;
+use crate::playlist::sync_listener::{self, Synced};
 use crate::support::app_time;
 
 /// Rows per upsert statement (11 bound columns each, well under PostgreSQL's 65,535 limit).
@@ -139,4 +143,90 @@ impl Columns<EpgChannel> for ImportedColumns {
             EpgChannel::additional_display_names.name(),
         ]
     }
+}
+
+/// `ProcessEpgImport::failImport()` for a failed import of the EPG (when it still exists): the owner told (the details in the bell), the EPG marked
+/// failed, the sync listener run and a resync scheduled when the EPG asks for one.
+pub async fn fail_import(epg_id: i64, error: &str, timezone: &TimeZone) -> laravel::Result<()> {
+    let Some(epg) = Epg::query().filter(Epg::id.eq(epg_id)).first().await? else {
+        return Ok(());
+    };
+    tracing::error!("Error processing \"{}\": {error}", epg.name);
+    let title = format!("Error processing \"{}\"", epg.name);
+    Notification::danger()
+        .title(&title)
+        .body("Please view your notifications for details.")
+        .broadcast(epg.user_id)
+        .await;
+    Notification::danger()
+        .title(&title)
+        .body(error)
+        .send_to_database(epg.user_id)
+        .await?;
+
+    // The status leaves processing, so the update always writes (with `updated_at`)
+    let now = app_time::to_second(app_time::now(timezone));
+    Epg::query()
+        .filter(Epg::id.eq(epg.id))
+        .update_values(
+            Values::new()
+                .set("status", "failed")
+                .set("synced", now)
+                .set("errors", error)
+                .set("progress", 100)
+                .set("processing", false)
+                .set("processing_started_at", None::<Timestamp>)
+                .set("processing_phase", None::<String>)
+                .set("updated_at", now),
+        )
+        .await?;
+
+    sync_listener::completed(Synced::Epg, epg.id, None).await?;
+    schedule_resync_if_needed(epg.id, timezone).await
+}
+
+/// `ProcessEpgImport::scheduleResyncIfNeeded()` (without `$at`): the next attempt after a
+/// linear backoff, while the EPG has retries left.
+async fn schedule_resync_if_needed(epg_id: i64, timezone: &TimeZone) -> laravel::Result<()> {
+    let Some(epg) = Epg::query().filter(Epg::id.eq(epg_id)).first().await? else {
+        return Ok(());
+    };
+    if !epg.auto_resync_on_failure || epg.resync_attempt >= epg.auto_resync_retries {
+        return Ok(());
+    }
+    let attempt = epg.resync_attempt + 1;
+    let delay = i64::from(attempt) * 60;
+    Epg::query()
+        .filter(Epg::id.eq(epg.id))
+        .update_values(
+            Values::new()
+                .set("resync_attempt", attempt)
+                .set("updated_at", app_time::to_second(app_time::now(timezone))),
+        )
+        .await?;
+    tracing::info!(
+        "ProcessEpgImport: scheduling resync attempt {attempt}/{} for EPG {} in {delay}s",
+        epg.auto_resync_retries,
+        epg.id
+    );
+    Notification::warning()
+        .title("EPG resync queued")
+        .body(format!(
+            "Retry {attempt} of {} scheduled for \"{}\" (delay: {delay}s).",
+            epg.auto_resync_retries, epg.name
+        ))
+        .send_to_database(epg.user_id)
+        .await?;
+
+    // `queueResync()`: the forced re-import, handed back with the time it was queued so a
+    // reset in the meantime still drops it
+    let queued_at = Timestamp::now().as_microsecond() as f64 / 1_000_000.0;
+    RequestEditorJob {
+        job: "process_epg_import".into(),
+        data: json!({ "epg_id": epg.id, "queued_at": queued_at }),
+    }
+    .dispatch()
+    .delay(delay.seconds())
+    .await?;
+    Ok(())
 }

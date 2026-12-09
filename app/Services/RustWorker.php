@@ -50,8 +50,9 @@ class RustWorker
 
     /**
      * Queue the Rust EPG channel import in place of ProcessEpgImport's parse and chunk jobs.
-     * The context comes back unchanged to App\Jobs\RustWorker\EpgChannelsImported (or
-     * EpgChannelsImportFailed), which then owns the download at $downloadPath.
+     * The context comes back unchanged to App\Jobs\RustWorker\EpgChannelsImported, which
+     * then owns the download at $downloadPath (the worker drops it and fails the import itself
+     * when the import fails).
      */
     public function importEpgChannels(Epg $epg, string $filePath, ?string $downloadPath, float $queuedAt, CarbonInterface $startedAt): string
     {
@@ -70,7 +71,8 @@ class RustWorker
     /**
      * Queue the Rust EPG cache build: the worker parses the XMLTV into channels.json and
      * programmes.sqlite under $cacheRoot, then
-     * App\Jobs\RustWorker\EpgCacheGenerated (or EpgCacheGenerationFailed) finishes the job.
+     * App\Jobs\RustWorker\EpgCacheGenerated finishes the job (the worker fails the cache
+     * itself when the build fails).
      *
      * @param  array{has_dvr: bool, progress_ceiling: int, total_channels: int, total_programmes: int}  $plan  from EpgCacheService::cacheBuildPlan()
      */
@@ -97,7 +99,8 @@ class RustWorker
     /**
      * Queue the Rust DVR epg_programmes population, reading the EPG's freshly built programme
      * store. App\Jobs\RustWorker\EpgDvrProgrammesPopulated
-     * (or EpgCacheGenerationFailed) gets $context back and finishes the cache.
+     * gets $context back and finishes the cache (the worker fails the cache itself when the
+     * population fails).
      *
      * @param  array{has_dvr: bool, notify: bool, started_at: float, standalone?: bool}  $context
      */

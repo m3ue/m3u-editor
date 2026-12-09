@@ -1,9 +1,11 @@
 use std::path::PathBuf;
 
 use laravel::queue::{Queueable, job};
+use laravel::storage;
 use serde_json::{Value, json};
 
 use crate::epg::import;
+use crate::playlist::sync_reset;
 use crate::support::{app_time, callbacks};
 
 /// Queued by the editor's `ProcessEpgImport` once it has the XMLTV file: parses the channels and
@@ -55,15 +57,22 @@ impl ImportEpgChannels {
 
     /// Stands in for the `->catch()` on the PHP import chain, so the EPG never stays processing.
     async fn failed(self, error: &laravel::Error) -> laravel::Result<()> {
-        callbacks::push(
-            "import",
-            "App\\Jobs\\RustWorker\\EpgChannelsImportFailed@handle",
-            json!({
-                "epg_id": self.epg_id,
-                "error": error.to_string(),
-                "context": self.context,
-            }),
-        )
-        .await
+        self.fail(&error.to_string()).await
+    }
+}
+
+impl ImportEpgChannels {
+    /// The editor's `EpgChannelsImportFailed`: a download that never became the guide file is
+    /// dropped, as `ProcessEpgImport` does, then the import fails unless its sync was reset.
+    pub async fn fail(&self, error: &str) -> laravel::Result<()> {
+        if let Some(download) = self.context.get("download_path").and_then(Value::as_str) {
+            storage::disk("local")?.delete(download).await?;
+        }
+        let queued_at = self.context.get("queued_at").and_then(Value::as_f64).unwrap_or(0.0);
+        if sync_reset::was_reset("Epg", self.epg_id, queued_at).await? {
+            return Ok(());
+        }
+        let timezone = app_time::timezone(self.timezone.as_deref());
+        import::fail_import(self.epg_id, error, &timezone).await
     }
 }

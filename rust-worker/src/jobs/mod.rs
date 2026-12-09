@@ -38,7 +38,7 @@ pub use dynamic_groups::{CollectDynamicGroupIds, RefreshDynamicGroups, Rule as D
 pub use epg_mapping::{BuildEpgMapCandidates, MapEpgChannels};
 pub use fetch_vod_metadata::FetchVodMetadata;
 pub use find_replace::FindAndReplace;
-pub use generate_epg_cache::GenerateEpgCache;
+pub use generate_epg_cache::{GenerateEpgCache, cache_failed};
 pub use import_epg_channels::ImportEpgChannels;
 pub use import_playlist::{
     CompletePlaylistImport, ImportM3uPlaylist, ImportPlaylistChunks, ImportPlaylistSeries, ImportXtreamPlaylist,

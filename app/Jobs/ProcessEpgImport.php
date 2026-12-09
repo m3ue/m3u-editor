@@ -324,7 +324,7 @@ class ProcessEpgImport implements ShouldQueue
 
     /**
      * Mark the import as failed, notify the owner and queue a resync when the EPG allows it.
-     * Also used by App\Jobs\RustWorker\EpgChannelsImportFailed for the Rust worker's import.
+     * The Rust worker fails its own imports the same way (rust-worker/src/epg/import.rs).
      */
     public function failImport(string $error): void
     {

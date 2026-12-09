@@ -20,6 +20,8 @@ pub struct Epg {
     pub progress: f64,
     pub sd_progress: f64,
     pub resync_attempt: i16,
+    pub auto_resync_on_failure: bool,
+    pub auto_resync_retries: i16,
     pub synced: Option<Timestamp>,
     pub sync_time: Option<f64>,
     pub errors: Option<String>,

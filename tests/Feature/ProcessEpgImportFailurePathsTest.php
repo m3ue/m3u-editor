@@ -8,7 +8,6 @@
 
 use App\Enums\Status;
 use App\Jobs\ProcessEpgImport;
-use App\Jobs\RustWorker\EpgChannelsImportFailed;
 use App\Jobs\RustWorker\PanelJobRequested;
 use App\Models\Epg;
 use App\Models\EpgChannel;
@@ -19,19 +18,6 @@ use Illuminate\Contracts\Queue\Job as QueueJob;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
-
-/**
- * The delayed EPG resyncs handed to the Rust worker (ProcessEpgImport::queueResync()).
- *
- * @return array<int, array<string, mixed>>
- */
-function epgImportResyncRequests(): array
-{
-    return array_values(array_filter(
-        app(RustWorker::class)->pushed,
-        fn (array $pushed): bool => $pushed['job'] === 'editor.request-job' && $pushed['data']['job'] === 'process_epg_import',
-    ));
-}
 
 beforeEach(function () {
     Bus::fake();
@@ -94,24 +80,6 @@ it('fails the EPG when the hand-off throws', function () {
         ->and($epg->errors)->toBe('Redis is down')
         ->and($epg->processing)->toBeFalse()
         ->and(EpgChannel::find($this->existing->id))->not->toBeNull();
-});
-
-it('schedules a resync when the worker reports a failed import', function () {
-    $this->epg->updateQuietly(['auto_resync_on_failure' => true, 'auto_resync_retries' => 3, 'resync_attempt' => 0]);
-    $job = Mockery::mock(QueueJob::class);
-    $job->shouldReceive('delete')->once();
-
-    (new EpgChannelsImportFailed)->handle($job, [
-        'epg_id' => $this->epg->id,
-        'error' => 'No channels found in the EPG file. The source may have returned an error page instead of XMLTV guide data. The existing EPG data was kept.',
-        'context' => ['download_path' => null, 'queued_at' => microtime(true) - 5, 'started_at' => (float) now()->format('U.u')],
-    ]);
-
-    $requests = epgImportResyncRequests();
-    expect($this->epg->fresh()->resync_attempt)->toBe(1)
-        ->and($requests)->toHaveCount(1)
-        ->and($requests[0]['delay_seconds'])->toBe(60)
-        ->and($requests[0]['data']['data']['epg_id'])->toBe($this->epg->id);
 });
 
 it('runs a delayed resync with the time it was queued, so a reset while it waited drops it', function () {

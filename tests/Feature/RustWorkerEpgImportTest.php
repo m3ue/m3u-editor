@@ -11,7 +11,6 @@ use App\Jobs\Middleware\SkipIfSyncReset;
 use App\Jobs\ProcessEpgImport;
 use App\Jobs\ProcessEpgImportComplete;
 use App\Jobs\RustWorker\EpgChannelsImported;
-use App\Jobs\RustWorker\EpgChannelsImportFailed;
 use App\Models\Epg;
 use App\Models\EpgChannel;
 use App\Models\User;
@@ -167,27 +166,5 @@ it('skips the completion when the sync was reset while the worker ran', function
     $epg = $this->epg->fresh();
     expect($epg->channels()->count())->toBe(1)
         ->and($epg->synced)->toBeNull()
-        ->and(Storage::disk('local')->exists("{$epg->file_path}.download"))->toBeFalse();
-});
-
-it('fails the EPG like the PHP import when the worker reports a failure', function () {
-    EpgChannel::factory()->for($this->user)->for($this->epg)->create();
-    Storage::disk('local')->put($this->epg->file_path, 'last good guide');
-    Storage::disk('local')->put("{$this->epg->file_path}.download", 'truncated');
-    $job = Mockery::mock(QueueJob::class);
-    $job->shouldReceive('delete')->once();
-
-    (new EpgChannelsImportFailed)->handle($job, [
-        'epg_id' => $this->epg->id,
-        'error' => 'The EPG file ended early or is malformed (unexpected end of file). The existing EPG data was kept.',
-        'context' => ($this->context)("{$this->epg->file_path}.download"),
-    ]);
-
-    $epg = $this->epg->fresh();
-    expect($epg->status)->toBe(Status::Failed)
-        ->and($epg->processing)->toBeFalse()
-        ->and($epg->errors)->toBe('The EPG file ended early or is malformed (unexpected end of file). The existing EPG data was kept.')
-        ->and($epg->channels()->count())->toBe(1)
-        ->and(Storage::disk('local')->get($epg->file_path))->toBe('last good guide')
         ->and(Storage::disk('local')->exists("{$epg->file_path}.download"))->toBeFalse();
 });

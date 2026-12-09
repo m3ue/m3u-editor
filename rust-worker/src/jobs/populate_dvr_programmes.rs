@@ -64,12 +64,7 @@ impl PopulateDvrProgrammes {
 
     /// Fails the cache, as an exception from `writeDvrProgrammes()` fails `cacheEpgData()`.
     async fn failed(self, error: &laravel::Error) -> laravel::Result<()> {
-        callbacks::push(
-            "import",
-            "App\\Jobs\\RustWorker\\EpgCacheGenerationFailed@handle",
-            json!({ "epg_id": self.epg_id, "error": error.to_string(), "context": self.context }),
-        )
-        .await
+        super::cache_failed(self.epg_id, error, &self.timezone).await
     }
 }
 
