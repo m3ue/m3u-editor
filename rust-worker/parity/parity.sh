@@ -791,9 +791,11 @@ suite_media_match() {
     done
 }
 
-# ProcessEpgImport's XMLTV channel import, case after case on one EPG
+# The worker's XMLTV channel import, case after case on one EPG, against ProcessEpgImport's goldens
 suite_epg_import() {
-    echo "### epg-import: ProcessEpgImport's channel import (feeds, failures that keep the guide, the channel limit)"
+    echo "### epg-import: the worker's EPG channel import (feeds, failures that keep the guide, the channel limit)"
+    # PHP's import is gone (7cec2e2b4), so its side is always the golden, whatever the run's mode
+    local MODE=check
     copy_db "${PREFIX}_base" "${PREFIX}_php"
     php_setup epg-import epg_import.php setup | grep -v "\] local\."
     copy_db "${PREFIX}_php" "${PREFIX}_rust"
@@ -803,9 +805,10 @@ suite_epg_import() {
         echo "== $case"
         php_on "${PREFIX}_rust" epg_import.php write "$case" "$OUT/epg-$case.xml"
         on_both epg_import.php prepare "$case"
-        php_side epg_import.php php "$OUT/epg-$case.xml" | grep -v "\] local\."
         worker_log "${PREFIX}_rust" epg:import "$epg" --file "$OUT/epg-$case.xml" > "$OUT/epg-import-out.txt" 2>&1
-        php_on "${PREFIX}_rust" epg_import.php rust-finish "$OUT/epg-import-out.txt" | grep -v "\] local\."
+        php_on "${PREFIX}_rust" epg_import.php rust-finish "$OUT/epg-import-out.txt" "$OUT/epg-import-synced.json" | grep -v "\] local\."
+        # The completed sync's listener (the EPG's cache rebuild), its queue and requests faked
+        worker_log "${PREFIX}_rust" sync:completed "$OUT/epg-import-synced.json" > "$OUT/epg-import-synced.txt"
         compare epg-import 0 "epg-import-$case"
     done
 }
