@@ -23,6 +23,25 @@ async fn prefers_media(playlist_id: Option<i64>) -> laravel::Result<bool> {
 
 /// `resolveChannel()`: the media channel to stream for a provider movie, if any.
 pub async fn resolve_channel(channel: &StreamChannel) -> laravel::Result<Option<StreamChannel>> {
+    resolve_channel_checking(channel, true).await
+}
+
+/// `hasEligibleMatch()` for a movie: an enabled media server match, whether or not the
+/// server can deliver it right now (dynamic group auto-cache skips these, so a briefly
+/// unreachable server doesn't set off provider downloads).
+pub async fn has_eligible_channel_match(channel: &StreamChannel) -> laravel::Result<bool> {
+    Ok(resolve_channel_checking(channel, false).await?.is_some())
+}
+
+/// `hasEligibleMatch()` for an episode.
+pub async fn has_eligible_episode_match(episode: &StreamEpisode) -> laravel::Result<bool> {
+    Ok(resolve_episode_checking(episode, false).await?.is_some())
+}
+
+async fn resolve_channel_checking(
+    channel: &StreamChannel,
+    check_availability: bool,
+) -> laravel::Result<Option<StreamChannel>> {
     if !prefers_media(channel.row.playlist_id).await? || !channel.is_vod() {
         return Ok(None);
     }
@@ -40,13 +59,24 @@ pub async fn resolve_channel(channel: &StreamChannel) -> laravel::Result<Option<
     let Some(media) = media.filter(|media| media.enabled) else {
         return Ok(None);
     };
-    Ok(eligible(found.media_server_integration_id, media.row.info.as_ref())
-        .await?
-        .then_some(media))
+    Ok(eligible(
+        found.media_server_integration_id,
+        media.row.info.as_ref(),
+        check_availability,
+    )
+    .await?
+    .then_some(media))
 }
 
 /// `resolveEpisode()`.
 pub async fn resolve_episode(episode: &StreamEpisode) -> laravel::Result<Option<StreamEpisode>> {
+    resolve_episode_checking(episode, true).await
+}
+
+async fn resolve_episode_checking(
+    episode: &StreamEpisode,
+    check_availability: bool,
+) -> laravel::Result<Option<StreamEpisode>> {
     if !prefers_media(Some(episode.row.playlist_id)).await? {
         return Ok(None);
     }
@@ -64,18 +94,25 @@ pub async fn resolve_episode(episode: &StreamEpisode) -> laravel::Result<Option<
     let Some(media) = media.filter(|media| media.row.enabled) else {
         return Ok(None);
     };
-    Ok(eligible(found.media_server_integration_id, media.row.info.as_ref())
-        .await?
-        .then_some(media))
+    Ok(eligible(
+        found.media_server_integration_id,
+        media.row.info.as_ref(),
+        check_availability,
+    )
+    .await?
+    .then_some(media))
 }
 
-/// `resolve()`'s integration checks and `isAvailable()`.
-async fn eligible(integration_id: i64, info: Option<&Value>) -> laravel::Result<bool> {
+/// `resolve()`'s integration checks and, when `check_availability`, `isAvailable()`.
+async fn eligible(integration_id: i64, info: Option<&Value>, check_availability: bool) -> laravel::Result<bool> {
     let Some(integration) = Integration::query().find(integration_id).await? else {
         return Ok(false);
     };
     if !integration.enabled || !SUPPORTED.contains(&integration.kind.as_str()) {
         return Ok(false);
+    }
+    if !check_availability {
+        return Ok(true);
     }
     let available = if integration.kind == "local" {
         local_file_readable(info)

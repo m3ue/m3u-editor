@@ -155,51 +155,13 @@ function accFakeRadarrAdd(): void
     ]);
 }
 
-it('records a movie auto-cache adds to a Radarr with cleanup on', function () {
-    $group = accGroup($this->playlist, 'Trending', [accChannel($this->playlist, 550)]);
+it('does not record movies from Cache Now', function () {
     accFakeRadarrAdd();
 
-    app(CachedContentDispatchService::class)->dispatchForDynamicGroup($group);
-
-    $tracked = ArrCacheMovie::query()->sole();
-    expect($tracked->arr_integration_id)->toBe($this->radarr->id)
-        ->and($tracked->tmdb_id)->toBe(550)
-        ->and($tracked->arr_movie_id)->toBe(7)
-        ->and($tracked->left_at)->toBeNull();
-});
-
-it('does not record movies while cleanup is off, or from Cache Now', function () {
-    $this->radarr->update(['cache_cleanup' => false]);
-    $group = accGroup($this->playlist, 'Trending', [accChannel($this->playlist, 550)]);
-    accFakeRadarrAdd();
-
-    app(CachedContentDispatchService::class)->dispatchForDynamicGroup($group);
-    $this->radarr->update(['cache_cleanup' => true]);
     app(CachedContentDispatchService::class)->dispatch(accChannel($this->playlist, 550));
 
-    expect(Http::recorded(fn (Request $request): bool => $request->method() === 'POST'))->toHaveCount(2)
+    expect(Http::recorded(fn (Request $request): bool => $request->method() === 'POST'))->toHaveCount(1)
         ->and(ArrCacheMovie::query()->count())->toBe(0);
-});
-
-it('does not record a movie Radarr already has', function () {
-    $group = accGroup($this->playlist, 'Trending', [accChannel($this->playlist, 550)]);
-    Http::fake([
-        'radarr.test/api/v3/movie/lookup*' => Http::response([['id' => 7, 'tmdbId' => 550, 'title' => 'Fight Club', 'hasFile' => true]]),
-    ]);
-
-    app(CachedContentDispatchService::class)->dispatchForDynamicGroup($group);
-
-    expect(ArrCacheMovie::query()->count())->toBe(0);
-});
-
-it('never tracks movies a Never expire rule caches', function () {
-    $group = accGroup($this->playlist, 'Trending', [accChannel($this->playlist, 550)], ['cache_never_expire' => true]);
-    accFakeRadarrAdd();
-
-    app(CachedContentDispatchService::class)->dispatchForDynamicGroup($group);
-
-    Http::assertSent(fn (Request $request): bool => $request->method() === 'POST');
-    expect(ArrCacheMovie::query()->count())->toBe(0);
 });
 
 it('stops tracking a movie on Cache Now so cleanup keeps it', function () {
@@ -237,17 +199,15 @@ it('stops tracking a movie on Cache Now while it waits on Radarr with failback o
 
 // --- Cleanup ---
 
-it('adds a movie, then removes it once it has been out of every group for the keep days', function () {
+it('removes an auto-cached movie once it has been out of every group for the keep days', function () {
     $channel = accChannel($this->playlist, 550);
     $group = accGroup($this->playlist, 'Trending', [$channel], ['cache_keep_days' => 2]);
     Http::fake([
-        'radarr.test/api/v3/movie/lookup*' => Http::response([['tmdbId' => 550, 'title' => 'Fight Club', 'titleSlug' => 'fight-club', 'images' => []]]),
         'radarr.test/api/v3/movie/42*' => Http::response(['id' => 42, 'tmdbId' => 550, 'title' => 'Fight Club']),
-        'radarr.test/api/v3/movie' => Http::response(['id' => 42]),
     ]);
 
-    // A group refresh sends the movie to Radarr.
-    app(CachedContentDispatchService::class)->dispatchForDynamicGroup($group);
+    // A group refresh sent the movie to Radarr (the Rust app's auto-cache).
+    accTracked($this->radarr, ['arr_movie_id' => 42]);
 
     // Still in the group: the nightly run keeps it.
     $this->artisan('cache:cleanup')->assertSuccessful();

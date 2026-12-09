@@ -86,7 +86,7 @@ async fn refresh(playlist_id: i64, run_id: Option<i64>, ids: &HashMap<i64, Vec<S
 }
 
 /// `DynamicGroup::ruleIdentity()`: the rule's type, source and trimmed name.
-fn identity(rule: &Map<String, Value>) -> (String, String, String) {
+pub(crate) fn identity(rule: &Map<String, Value>) -> (String, String, String) {
     let text = |name: &str| rule.get(name).map(php_json::to_string).unwrap_or_default();
     (text("type"), text("source"), strings::trim(&text("name")).to_string())
 }
@@ -105,7 +105,7 @@ fn params(rule: &Map<String, Value>) -> Value {
 }
 
 /// `collect($playlist->dynamic_groups_config ?? [])->values()`: the rules by their index.
-async fn config_rules(playlist_id: i64) -> laravel::Result<Vec<(i64, Map<String, Value>)>> {
+pub(crate) async fn config_rules(playlist_id: i64) -> laravel::Result<Vec<(i64, Map<String, Value>)>> {
     let config = db::table("playlists")
         .filter(col("id").eq(playlist_id))
         .value::<Option<Value>>("dynamic_groups_config")
@@ -255,8 +255,7 @@ impl Materialize<'_> {
 
         // Rules that cache their members queue the downloads in their own job
         if self.caches_members() && crate::proxy::cached::is_enabled(self.settings) {
-            crate::http::panel::request_job("queue_dynamic_group_cache_downloads", json!({"dynamic_group_id": id}))
-                .await?;
+            crate::jobs::QueueDynamicGroupCacheDownloads::queue(id).await?;
         }
         Ok(Some(id))
     }

@@ -55,7 +55,7 @@ fn fingerprint(
 
 /// The item's morph type (its class name: the editor maps no alias for either), id,
 /// playlist and `cacheFingerprint()`.
-async fn identity(item: &Item<'_>) -> laravel::Result<Option<(&'static str, i64, i64, String)>> {
+pub(crate) async fn identity(item: &Item<'_>) -> laravel::Result<Option<(&'static str, i64, i64, String)>> {
     match item {
         Item::Channel(channel) => {
             let Some(playlist_id) = channel.row.playlist_id.filter(|id| *id != 0) else {
@@ -95,7 +95,7 @@ async fn identity(item: &Item<'_>) -> laravel::Result<Option<(&'static str, i64,
 }
 
 /// A channel's or series' TMDB and TVDB ids, as `(string) (int)` of the text columns.
-async fn external_ids(table: &str, id: i64) -> laravel::Result<(Option<String>, Option<String>)> {
+pub(crate) async fn external_ids(table: &str, id: i64) -> laravel::Result<(Option<String>, Option<String>)> {
     let ids = db::table(table)
         .select(["tmdb_id", "tvdb_id"])
         .filter(col("id").eq(id))
@@ -141,15 +141,7 @@ pub async fn find_playable(item: Item<'_>) -> laravel::Result<Option<Servable>> 
     let Some(row) = found else {
         return Ok(None);
     };
-    let Some(file_path) = row.file_path.filter(|path| !path.is_empty() && path != "0") else {
-        return Ok(None);
-    };
-    let Some(root) =
-        crate::support::storage::disk_root(row.disk.as_deref().filter(|disk| !disk.is_empty()).unwrap_or("cache"))
-    else {
-        return Ok(None);
-    };
-    if !root.join(&file_path).exists() {
+    if !on_disk(row.disk.as_deref(), row.file_path.as_deref()) {
         return Ok(None);
     }
     Ok(Some(Servable {
@@ -157,6 +149,15 @@ pub async fn find_playable(item: Item<'_>) -> laravel::Result<Option<Servable>> 
         uuid: row.uuid.map(|uuid| uuid.to_string()).unwrap_or_default(),
         last_played_at: row.last_played_at,
     }))
+}
+
+/// `isPlayable()` for a Completed row: its file is on its disk (`cache` unless set).
+pub(crate) fn on_disk(disk: Option<&str>, file_path: Option<&str>) -> bool {
+    let Some(file_path) = file_path.filter(|path| !path.is_empty() && *path != "0") else {
+        return false;
+    };
+    crate::support::storage::disk_root(disk.filter(|disk| !disk.is_empty()).unwrap_or("cache"))
+        .is_some_and(|root| root.join(file_path).exists())
 }
 
 impl Servable {

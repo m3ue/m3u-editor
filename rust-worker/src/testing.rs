@@ -29,6 +29,11 @@ pub fn configure() -> ApplicationBuilder {
             // 0 and 1, on the `.env.testing` server
             ("REDIS_DB", "15"),
             ("REDIS_CACHE_DB", "15"),
+            // Cached copies the tests put on disk, under the ignored build directory
+            (
+                "CACHE_STORAGE_PATH",
+                concat!(env!("CARGO_MANIFEST_DIR"), "/target/test-storage/cache"),
+            ),
         ])
         .refresh_database()
 }

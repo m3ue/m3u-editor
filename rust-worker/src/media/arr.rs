@@ -126,8 +126,9 @@ impl<'a> Arr<'a> {
             .map(|id| Exists { id: php::int(id) }))
     }
 
-    /// `add()` (through `safeCall()`): whether the Arr took the title.
-    pub async fn add(&self, payload: &Map<String, Value>) -> bool {
+    /// `add()` (through `safeCall()`): what the Arr created (its decoded body, `[]` when not
+    /// JSON), or `None` when it didn't take the title.
+    pub async fn add(&self, payload: &Map<String, Value>) -> Option<Value> {
         let value = |key: &str| payload.get(key).filter(|value| !value.is_null());
         let quality_profile_id = value("qualityProfileId")
             .map_or_else(|| i64::from(self.integration.quality_profile_id.unwrap_or(0)), php::int);
@@ -140,7 +141,7 @@ impl<'a> Arr<'a> {
                 integration_id = self.integration.id,
                 "Arr integration is missing a quality profile or root folder"
             );
-            return false;
+            return None;
         }
         let or = |key: &str, default: Value| value(key).cloned().unwrap_or(default);
         let (path, body) = match self.kind {
@@ -179,10 +180,14 @@ impl<'a> Arr<'a> {
             Err(error) => Err(error),
         };
         match sent {
-            Ok(_) => true,
+            Ok(response) => Some(
+                serde_json::from_slice(response.bytes())
+                    .map(php::decoded_as_array)
+                    .unwrap_or(Value::Null),
+            ),
             Err(error) => {
                 tracing::warn!(integration_id = self.integration.id, "ArrService: add failed: {error}");
-                false
+                None
             }
         }
     }

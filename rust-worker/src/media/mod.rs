@@ -5,6 +5,7 @@ pub mod aiostreams;
 pub mod arr;
 pub mod cached_content;
 pub mod cached_content_attempt;
+pub mod cached_content_dispatch;
 pub mod dynamic_groups;
 pub mod library_refresh;
 pub mod logo_cache;

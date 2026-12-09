@@ -14,6 +14,17 @@ pub struct ArrIntegration {
     pub api_key: Option<String>,
     pub quality_profile_id: Option<i32>,
     pub root_folder_path: Option<String>,
+    /// "Use for caching".
+    #[default]
+    pub cache_enabled: bool,
+    /// "Remove after leaving dynamic groups": auto-cached movies are tracked for cleanup.
+    #[default]
+    pub cache_cleanup: bool,
+    /// "Fail back to the provider": arr cache requests are tracked for failback.
+    #[default]
+    pub cache_failback: bool,
+    #[default]
+    pub is_default_cache_target: bool,
 }
 
 impl ArrIntegration {

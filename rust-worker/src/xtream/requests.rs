@@ -582,7 +582,7 @@ pub async fn submit(context: &Context) -> laravel::Result<Reply> {
         Err(error) => return Err(error),
     };
 
-    if auto_approve && !arr.add(&payload).await {
+    if auto_approve && arr.add(&payload).await.is_none() {
         MediaRequest::query()
             .filter(MediaRequest::id.eq(request.id))
             .delete()

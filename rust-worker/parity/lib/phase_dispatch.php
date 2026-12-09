@@ -31,7 +31,6 @@ use App\Jobs\ProcessM3uImportSeries;
 use App\Jobs\ProcessM3uImportSeriesEpisodes;
 use App\Jobs\ProcessVodChannels;
 use App\Jobs\ProcessVodChannelsComplete;
-use App\Jobs\QueueDynamicGroupCacheDownloads;
 use App\Jobs\RefreshMediaServerLibraryJob;
 use App\Jobs\RunCustomPlaylistProcessing;
 use App\Jobs\RustWorker\DynamicGroupIdsCollected;
@@ -577,17 +576,6 @@ $queuedScrubbers = function () use (&$printedScrubbers): void {
     }
 };
 
-/** The dynamic group cache downloads queued since the last call, as lines. */
-$printedCacheDownloads = [];
-$queuedCacheDownloads = function () use (&$printedCacheDownloads): void {
-    foreach (Bus::dispatched(QueueDynamicGroupCacheDownloads::class) as $job) {
-        if (! isset($printedCacheDownloads[spl_object_id($job)])) {
-            $printedCacheDownloads[spl_object_id($job)] = true;
-            echo json_encode(['job' => 'dynamic-cache', 'dynamic_group_id' => $job->dynamicGroupId]), "\n";
-        }
-    }
-};
-
 /** The media server refreshes queued since the last call, as lines. */
 $printedMediaJobs = [];
 $queuedMediaJobs = function () use (&$printedMediaJobs): void {
@@ -682,7 +670,6 @@ if ($mode === 'php') {
         foreach (Bus::dispatched(CompleteSyncPhase::class, fn (CompleteSyncPhase $job): bool => $job->syncRunId === $run->id) as $job) {
             echo json_encode(['job' => 'complete', 'sync_run_id' => $job->syncRunId, 'phase' => $job->phase->value]), "\n";
         }
-        $queuedCacheDownloads();
         $queuedMediaJobs();
     }
 
@@ -712,7 +699,6 @@ if ($mode === 'callbacks') {
             echo json_encode($summary($name, $data)), "\n";
         }
         $queuedScrubbers();
-        $queuedCacheDownloads();
         $queuedMediaJobs();
     }
 

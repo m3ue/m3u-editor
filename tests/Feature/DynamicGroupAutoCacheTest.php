@@ -1,6 +1,5 @@
 <?php
 
-use App\Enums\CachedContentManagedBy;
 use App\Enums\CacheDispatchResult;
 use App\Jobs\DownloadCachedContentFile;
 use App\Models\CachedContentFile;
@@ -156,11 +155,6 @@ function dgacMatchToMedia(Playlist $provider, Channel $channel): void
     MediaSourceMatches::link($provider->refresh(), $channel, $mediaMovie, $integration);
 }
 
-function dgacDispatch(DynamicGroup $group): array
-{
-    return app(CachedContentDispatchService::class)->dispatchForDynamicGroup($group->fresh());
-}
-
 function dgacRelease(): int
 {
     return app(CachedContentRetentionService::class)->releaseDynamicGroupCaches();
@@ -182,120 +176,12 @@ beforeEach(function () {
     dgacSettings(true);
 });
 
-// --- dispatchForDynamicGroup() ---
+// --- manual dispatch ---
 
-it('queues one group-managed download per VOD member and links the group', function () {
-    [$playlist, $group] = dgacPlaylistWithGroup('vod', ['cache_enabled' => true]);
-    dgacAttachMember($group, dgacChannel($playlist, 1), 0);
-    dgacAttachMember($group, dgacChannel($playlist, 2), 1);
-
-    $counts = dgacDispatch($group);
-
-    expect($counts[CacheDispatchResult::Queued->value])->toBe(2);
-    Bus::assertDispatchedTimes(DownloadCachedContentFile::class, 2);
-
-    $files = CachedContentFile::query()->where('managed_by', CachedContentManagedBy::DynamicGroup->value)->get();
-    expect($files)->toHaveCount(2);
-    foreach ($files as $file) {
-        expect($file->dynamicGroups()->pluck('dynamic_groups.id')->all())->toBe([$group->id]);
-    }
-});
-
-it('queues nothing when caching is off on the rule, the rule is disabled, or enable_cache is off', function () {
-    [$playlist, $group] = dgacPlaylistWithGroup('vod');
-    dgacAttachMember($group, dgacChannel($playlist, 1), 0);
-    expect(dgacDispatch($group)[CacheDispatchResult::Queued->value])->toBe(0);
-
-    [$playlist, $group] = dgacPlaylistWithGroup('vod', ['enabled' => false, 'cache_enabled' => true]);
-    dgacAttachMember($group, dgacChannel($playlist, 2), 0);
-    expect(dgacDispatch($group)[CacheDispatchResult::Queued->value])->toBe(0);
-
-    dgacSettings(false);
-    [$playlist, $group] = dgacPlaylistWithGroup('vod', ['cache_enabled' => true]);
-    dgacAttachMember($group, dgacChannel($playlist, 3), 0);
-    expect(dgacDispatch($group)[CacheDispatchResult::Queued->value])->toBe(0);
-
-    expect(CachedContentFile::count())->toBe(0);
-});
-
-it('caps members at cache_max_items in rank order, skipping disabled members', function () {
-    [$playlist, $group] = dgacPlaylistWithGroup('vod', ['cache_enabled' => true, 'cache_max_items' => 2]);
-    dgacAttachMember($group, $top = dgacChannel($playlist, 1), 0);
-    dgacAttachMember($group, $disabled = dgacChannel($playlist, 2, ['enabled' => false]), 1);
-    dgacAttachMember($group, $second = dgacChannel($playlist, 3), 2);
-    dgacAttachMember($group, $third = dgacChannel($playlist, 4), 3);
-
-    $counts = dgacDispatch($group);
-
-    expect($counts[CacheDispatchResult::Queued->value])->toBe(2)
-        ->and(CachedContentFile::pluck('cacheable_id')->sort()->values()->all())->toBe([$top->id, $second->id])
-        ->and(CachedContentFile::where('cacheable_id', $disabled->id)->exists())->toBeFalse()
-        ->and(CachedContentFile::where('cacheable_id', $third->id)->exists())->toBeFalse();
-});
-
-it('caches only the latest season of each member series', function () {
-    [$playlist, $group] = dgacPlaylistWithGroup('series', ['cache_enabled' => true]);
-    $series = dgacSeries($playlist);
-    dgacEpisode($series, 1, 1);
-    dgacEpisode($series, 1, 2);
-    $latest = dgacEpisode($series, 2, 1);
-    dgacAttachMember($group, $series, 0);
-
-    $counts = dgacDispatch($group);
-
-    expect($counts[CacheDispatchResult::Queued->value])->toBe(1)
-        ->and(CachedContentFile::sole()->cacheable_id)->toBe($latest->id);
-});
-
-it('does not link a manual cached file', function () {
-    [$playlist, $group] = dgacPlaylistWithGroup('vod', ['cache_enabled' => true]);
-    $channel = dgacChannel($playlist, 1);
-    $file = CachedContentFile::factory()->completed()->forItem($channel)->create();
-    Storage::disk(CachedContentFile::DISK)->put($file->file_path, 'bytes');
-    dgacAttachMember($group, $channel, 0);
-
-    $counts = dgacDispatch($group);
-
-    expect($counts[CacheDispatchResult::AlreadyCached->value])->toBe(1)
-        ->and(DB::table('cached_content_file_dynamic_groups')->count())->toBe(0)
-        ->and($file->fresh()->managed_by)->toBeNull();
-});
-
-it('takes over a playback-prefetched file and links the group', function () {
-    [$playlist, $group] = dgacPlaylistWithGroup('vod', ['cache_enabled' => true]);
-    $channel = dgacChannel($playlist, 1);
-    $file = CachedContentFile::factory()->completed()->forItem($channel)->create([
-        'managed_by' => CachedContentManagedBy::PlaybackPrefetch,
-    ]);
-    Storage::disk(CachedContentFile::DISK)->put($file->file_path, 'bytes');
-    dgacAttachMember($group, $channel, 0);
-
-    dgacDispatch($group);
-
-    expect($file->fresh()->managed_by)->toBe(CachedContentManagedBy::DynamicGroup)
-        ->and(dgacDroppedAt($file, $group))->toBeNull()
-        ->and(DB::table('cached_content_file_dynamic_groups')->count())->toBe(1);
-});
-
-it('clears dropped_at when a member returns to the group', function () {
-    [$playlist, $group] = dgacPlaylistWithGroup('vod', ['cache_enabled' => true, 'cache_keep_days' => 7]);
-    $channel = dgacChannel($playlist, 1);
-    dgacAttachMember($group, $channel, 0);
-    $file = dgacManagedFile($channel, $group, droppedAt: now()->subDays(3));
-
-    dgacDispatch($group);
-
-    expect(dgacDroppedAt($file, $group))->toBeNull();
-});
-
-it('leaves a failed group-managed row alone, while manual dispatch re-queues it', function () {
-    [$playlist, $group] = dgacPlaylistWithGroup('vod', ['cache_enabled' => true]);
+it('re-queues a failed group-managed row on manual dispatch', function () {
+    $playlist = Playlist::factory()->create();
     $channel = dgacChannel($playlist, 1);
     CachedContentFile::factory()->failed()->dynamicGroupManaged()->forItem($channel)->create();
-    dgacAttachMember($group, $channel, 0);
-
-    expect(dgacDispatch($group)[CacheDispatchResult::Queued->value])->toBe(0);
-    Bus::assertNotDispatched(DownloadCachedContentFile::class);
 
     expect(app(CachedContentDispatchService::class)->dispatch($channel))->toBe(CacheDispatchResult::Queued);
     Bus::assertDispatched(DownloadCachedContentFile::class);
@@ -312,48 +198,7 @@ it('makes a group-managed row manual on manual dispatch', function () {
         ->and($file->fresh()->managed_by)->toBeNull();
 });
 
-it('keeps files a Never expire rule caches, including ones it cached earlier', function () {
-    [$playlist, $group] = dgacPlaylistWithGroup('vod', ['cache_enabled' => true, 'cache_never_expire' => true]);
-    $new = dgacChannel($playlist, 1);
-    $earlier = dgacChannel($playlist, 2);
-    dgacAttachMember($group, $new, 0);
-    dgacAttachMember($group, $earlier, 1);
-    $earlierFile = dgacManagedFile($earlier, $group);
-
-    dgacDispatch($group);
-
-    expect(CachedContentFile::where('cacheable_id', $new->id)->sole()->managed_by)->toBeNull()
-        ->and($earlierFile->fresh()->managed_by)->toBeNull();
-
-    // Both leave the group; cleanup keeps them.
-    DB::table('dynamic_group_items')->where('dynamic_group_id', $group->id)->delete();
-
-    expect(dgacRelease())->toBe(0)
-        ->and(CachedContentFile::count())->toBe(2);
-});
-
 // --- local media wins ---
-
-it('skips a member that is on the media server', function () {
-    [$playlist, $group] = dgacPlaylistWithGroup('vod', ['cache_enabled' => true]);
-    $playlist->update(['prefer_media_server_sources' => true]);
-    $matched = dgacChannel($playlist, 1);
-    dgacAttachMember($group, $matched, 0);
-    dgacMatchToMedia($playlist, $matched);
-
-    expect(dgacDispatch($group)[CacheDispatchResult::Queued->value])->toBe(0)
-        ->and(CachedContentFile::count())->toBe(0);
-    Bus::assertNotDispatched(DownloadCachedContentFile::class);
-});
-
-it('still queues a matched member when the playlist does not prefer media sources', function () {
-    [$playlist, $group] = dgacPlaylistWithGroup('vod', ['cache_enabled' => true]);
-    $matched = dgacChannel($playlist, 1);
-    dgacAttachMember($group, $matched, 0);
-    dgacMatchToMedia($playlist, $matched);
-
-    expect(dgacDispatch($group)[CacheDispatchResult::Queued->value])->toBe(1);
-});
 
 it('manual dispatch still caches a media-matched item', function () {
     $playlist = Playlist::factory()->create(['prefer_media_server_sources' => true]);
@@ -367,11 +212,8 @@ it('releases a group copy once the member appears on the media server', function
     [$playlist, $group] = dgacPlaylistWithGroup('vod', ['cache_enabled' => true]);
     $channel = dgacChannel($playlist, 1);
     dgacAttachMember($group, $channel, 0);
-    $file = dgacManagedFile($channel, $group);
-
-    $playlist->update(['prefer_media_server_sources' => true]);
-    dgacMatchToMedia($playlist, $channel);
-    dgacDispatch($group);
+    // The Rust app's auto-cache marks the copy dropped once the match appears
+    $file = dgacManagedFile($channel, $group, droppedAt: now());
 
     expect(dgacRelease())->toBe(1)
         ->and(CachedContentFile::find($file->id))->toBeNull();
@@ -500,7 +342,7 @@ it('holds a renamed rule\'s files until its new group re-links them', function (
         'name' => 'Renamed Group',
     ]);
     dgacAttachMember($renamed, $channel, 0);
-    expect(dgacDispatch($renamed)[CacheDispatchResult::AlreadyCached->value])->toBe(1);
+    $file->dynamicGroups()->attach($renamed->id);
     DynamicGroup::whereKey($group->id)->delete();
 
     Carbon::setTestNow(now()->addDays(2));

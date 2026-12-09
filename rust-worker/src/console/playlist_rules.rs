@@ -736,11 +736,14 @@ pub async fn dispatch_sync_phases(phases: PathBuf, console: &mut Console) -> lar
 
     let dispatches: Vec<Dispatch> = serde_json::from_slice(&std::fs::read(phases)?)?;
     let callbacks = crate::support::callbacks::fake();
-    // A rerun starts with no refresh or Plex DVR sync held over from the last one
+    // A rerun starts with no refresh, Plex DVR sync or group auto-cache held over from the last one
     for integration in crate::models::MediaServerIntegration::query().get().await? {
         crate::jobs::RefreshMediaServerLibrary::forget_lock(integration.id).await;
     }
     crate::jobs::SyncPlexDvr::forget_lock(None).await;
+    for group_id in laravel::db::table("dynamic_groups").pluck::<i64>("id").await? {
+        crate::jobs::QueueDynamicGroupCacheDownloads::forget_lock(group_id).await;
+    }
     for dispatch in dispatches {
         let Some(run) = SyncRun::query()
             .filter(SyncRun::id.eq(dispatch.sync_run_id))
@@ -924,6 +927,10 @@ pub async fn dispatch_sync_phases(phases: PathBuf, console: &mut Console) -> lar
         }
         for pushed in queue.pushed::<crate::jobs::SyncPlexDvr>() {
             lines.push(json!({"job": "plex-dvr-sync", "trigger": pushed.job().trigger}));
+        }
+        // Printed as the editor's QueueDynamicGroupCacheDownloads, the line the golden recorded
+        for pushed in queue.pushed::<crate::jobs::QueueDynamicGroupCacheDownloads>() {
+            lines.push(json!({"job": "dynamic-cache", "dynamic_group_id": pushed.job().dynamic_group_id}));
         }
         // The editor callbacks (PanelJobRequested for a PHP job chain),
         // which the suite runs on this copy as the editor's queue would

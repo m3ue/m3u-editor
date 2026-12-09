@@ -9,7 +9,6 @@ use App\Jobs\DownloadCachedContentFile;
 use App\Models\ArrCacheMovie;
 use App\Models\CachedContentFile;
 use App\Models\Channel;
-use App\Models\DynamicGroup;
 use App\Models\Episode;
 use App\Models\Playlist;
 use App\Models\Series;
@@ -21,8 +20,10 @@ use Illuminate\Database\UniqueConstraintViolationException;
  * Queues cache downloads for VOD channels and series episodes.
  *
  * Every entry point (Cache Now actions, the series "Cache all episodes"
- * action, `cache:content`, and the downloads widget's Retry) goes through
- * `dispatch()` / `requeue()` so the rules live in one place:
+ * action, `cache:content`, playback prefetch, and the downloads widget's
+ * Retry) goes through `dispatch()` / `requeue()` so the rules live in one
+ * place. A dynamic group's auto-cache runs in the Rust app
+ * (`media::cached_content_dispatch`), which keeps the same rules:
  *  - Nothing happens while `enable_cache` is off.
  *  - Only plain Playlist VOD channels and episodes with a non-HLS source
  *    URL can be cached.
@@ -256,94 +257,6 @@ class CachedContentDispatchService
         }
 
         return $counts;
-    }
-
-    /**
-     * Queue a dynamic group's auto-cache: each VOD member, or the latest
-     * season of each series member, top-ranked first. Members already on
-     * the user's media server are skipped (local media wins), and a copy
-     * the group cached before the match appeared is marked dropped so
-     * retention releases it. A Never expire rule also keeps its movies out
-     * of Radarr cleanup, like Cache Now.
-     *
-     * @return array<string, int> keyed by CacheDispatchResult value
-     */
-    public function dispatchForDynamicGroup(DynamicGroup $group): array
-    {
-        $counts = $this->emptyCounts();
-        $settings = $group->cacheSettings();
-
-        if (! $this->isEnabled() || ! ($settings['enabled'] ?? false)) {
-            return $counts;
-        }
-
-        $playlist = $group->playlist;
-
-        foreach ($group->cacheMembers($settings['max_items'])->cursor() as $member) {
-            // cursor() can't eager load; every member shares the group's
-            // playlist, so hand it over directly.
-            $member->setRelation('playlist', $playlist);
-
-            if ($member instanceof Channel) {
-                $this->dispatchGroupItem($member, $group, $settings['never_expire'], $counts);
-
-                if ($settings['never_expire']) {
-                    ArrCacheMovie::keep($playlist->user_id, (int) $member->getTmdbId());
-                }
-
-                continue;
-            }
-
-            foreach ($member->episodes()->inLatestSeason()->cursor() as $episode) {
-                $episode->setRelation('series', $member);
-                $episode->setRelation('playlist', $playlist);
-
-                $this->dispatchGroupItem($episode, $group, $settings['never_expire'], $counts);
-            }
-        }
-
-        return $counts;
-    }
-
-    /**
-     * Dispatch one auto-cache item and link the group to the file it
-     * manages (clearing `dropped_at` when the item is back in the group).
-     * A Never expire rule keeps the file instead, like Cache Now. Manual
-     * files and copies shared from another playlist are never linked.
-     *
-     * @param  array<string, int>  $counts
-     */
-    private function dispatchGroupItem(Channel|Episode $item, DynamicGroup $group, bool $neverExpire, array &$counts): void
-    {
-        if (app(MediaSourcePreferenceService::class)->hasEligibleMatch($item)) {
-            $item->cachedContentFile()->first()?->dynamicGroups()
-                ->wherePivotNull('dropped_at')
-                ->updateExistingPivot($group->id, ['dropped_at' => now()]);
-
-            return;
-        }
-
-        $counts[$this->dispatch($item, automatic: true)->value]++;
-
-        $file = $item->cachedContentFile()->first();
-
-        // A group rule outlives a playback prefetch, so the group takes over
-        // the file instead of leaving it to the prefetch keep days.
-        if ($file?->managed_by === CachedContentManagedBy::PlaybackPrefetch) {
-            $file->update(['managed_by' => CachedContentManagedBy::DynamicGroup]);
-        }
-
-        if ($file?->managed_by !== CachedContentManagedBy::DynamicGroup) {
-            return;
-        }
-
-        if ($neverExpire) {
-            $file->keep();
-
-            return;
-        }
-
-        $file->dynamicGroups()->syncWithoutDetaching([$group->id => ['dropped_at' => null]]);
     }
 
     /**

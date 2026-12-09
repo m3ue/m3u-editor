@@ -9,7 +9,6 @@ use App\Jobs\RequestArrEpisode;
 use App\Models\ArrIntegration;
 use App\Models\CachedContentFile;
 use App\Models\Channel;
-use App\Models\DynamicGroup;
 use App\Models\Episode;
 use App\Models\Playlist;
 use App\Models\Series;
@@ -497,82 +496,6 @@ it('asks Sonarr for each selected episode on its own, never adding the whole ser
 /**
  * A dynamic group with caching on and `$member` attached.
  */
-function cvaGroup(Playlist $playlist, Channel|Series $member): DynamicGroup
-{
-    $type = $member instanceof Channel ? 'vod' : 'series';
-    $playlist->update(['dynamic_groups_config' => [[
-        'enabled' => true,
-        'type' => $type,
-        'source' => 'trending',
-        'name' => 'Trending',
-        'tmdb_params' => [],
-        'cache_enabled' => true,
-    ]]]);
-
-    $group = DynamicGroup::factory()->for($playlist)->create([
-        'user_id' => $playlist->user_id,
-        'type' => $type,
-        'source' => 'trending',
-        'name' => 'Trending',
-    ]);
-    $group->{$member instanceof Channel ? 'channels' : 'series'}()->attach($member->id, ['position' => 0]);
-
-    return $group->fresh();
-}
-
-it('sends dynamic group movies to Radarr', function () {
-    $playlist = cvaPlaylist();
-    cvaArr($playlist, 'radarr');
-    Http::fake([
-        'radarr.test/api/v3/movie/lookup*' => Http::response(cvaMovieLookup()),
-        'radarr.test/api/v3/movie' => Http::response(['id' => 7]),
-    ]);
-
-    $counts = cvaService()->dispatchForDynamicGroup(cvaGroup($playlist, cvaChannel($playlist)));
-
-    expect($counts[CacheDispatchResult::SentToArr->value])->toBe(1)
-        ->and(CachedContentFile::query()->count())->toBe(0);
-});
-
-it('adds a dynamic group series to Sonarr with only its latest season monitored', function () {
-    $playlist = cvaPlaylist();
-    cvaArr($playlist, 'sonarr');
-    Http::fake([
-        'sonarr.test/api/v3/series/lookup*' => Http::response(cvaSeriesLookup()),
-        'sonarr.test/api/v3/series' => Http::response(['id' => 9]),
-    ]);
-
-    $series = cvaSeries($playlist);
-    cvaEpisode($series, 1, 1);
-    cvaEpisode($series, 2, 1);
-    cvaEpisode($series, 2, 2);
-
-    $counts = cvaService()->dispatchForDynamicGroup(cvaGroup($playlist, $series));
-
-    expect($counts[CacheDispatchResult::SentToArr->value])->toBe(2)
-        ->and(CachedContentFile::query()->count())->toBe(0)
-        ->and(cvaSentTo('GET', '/series/lookup'))->toBe(1)
-        ->and(cvaSentTo('POST', '/series'))->toBe(1);
-
-    Http::assertSent(fn (Request $request): bool => $request->method() === 'POST'
-        && collect($request['seasons'])->pluck('monitored', 'seasonNumber')->all() === [0 => false, 1 => false, 2 => true]);
-});
-
-it('leaves a dynamic group series Sonarr already has to Sonarr', function () {
-    $playlist = cvaPlaylist();
-    cvaArr($playlist, 'sonarr');
-    Http::fake(['sonarr.test/api/v3/series/lookup*' => Http::response(cvaSeriesLookup(libraryId: 9))]);
-
-    $series = cvaSeries($playlist);
-    cvaEpisode($series, 1, 1);
-    cvaEpisode($series, 1, 2);
-
-    $counts = cvaService()->dispatchForDynamicGroup(cvaGroup($playlist, $series));
-
-    expect($counts[CacheDispatchResult::InArrLibrary->value])->toBe(2)
-        ->and(CachedContentFile::query()->count())->toBe(0)
-        ->and(cvaSentTo('GET', '/episode'))->toBe(0);
-});
 
 // --- Failback tracking rows ---
 
