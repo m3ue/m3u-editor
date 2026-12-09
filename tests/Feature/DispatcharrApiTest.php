@@ -174,7 +174,7 @@ it('returns profiles for a Custom Playlist with a custom group tag', function ()
     // CustomPlaylist groups are Spatie tags, not Group models (see #1713):
     // the enabled live channel is added to the playlist and tagged with a
     // custom group name through the same taggables mechanism the real
-    // AddItemsToCustomPlaylist flow uses.
+    // custom playlist add (custom-playlist.add-items) uses.
     $customPlaylist = CustomPlaylist::factory()->for($this->user)->create();
     $customUsername = 'dispatcharr_custom_'.fake()->word();
     $customPassword = fake()->password();

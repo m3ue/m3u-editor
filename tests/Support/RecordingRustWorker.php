@@ -4,7 +4,6 @@ namespace Tests\Support;
 
 use App\Services\RustWorker;
 use Illuminate\Support\Str;
-use Spatie\Tags\Tag;
 
 /**
  * The RustWorker every test gets unless it binds its own: it records the jobs handed to the
@@ -19,25 +18,21 @@ class RecordingRustWorker extends RustWorker
     public array $pushed = [];
 
     /**
-     * The items of the custom playlist chunks handed over so far, by the name of the tag each
-     * chunk applies ('' for untagged), in order.
+     * The custom playlist adds and detaches handed over so far (`editCustomPlaylist()`), as
+     * the operation and the request the worker gets.
      *
-     * @return array<string, list<int>>
+     * @return list<array{operation: string, request: array{user_id: int, custom_playlist_id: int, ids: list<int>, data: array<string, mixed>, type: string}}>
      */
-    public function customPlaylistItemsByTag(): array
+    public function customPlaylistEdits(): array
     {
-        $items = [];
+        $edits = [];
         foreach ($this->pushed as ['job' => $job, 'data' => $data]) {
-            if ($job !== 'custom-playlist.items') {
-                continue;
-            }
-            foreach ($data['options']['chunks'] as $chunk) {
-                $name = $chunk['tag_id'] === null ? '' : (string) Tag::findOrFail($chunk['tag_id'])->name;
-                $items[$name] = [...$items[$name] ?? [], ...$chunk['item_ids']];
+            if (in_array($job, ['custom-playlist.add-items', 'custom-playlist.add-groups', 'custom-playlist.detach-items'], true)) {
+                $edits[] = ['operation' => Str::after($job, 'custom-playlist.'), 'request' => $data['request']];
             }
         }
 
-        return $items;
+        return $edits;
     }
 
     public function push(string $job, array $data, string $queueSuffix = '', int $delaySeconds = 0): string

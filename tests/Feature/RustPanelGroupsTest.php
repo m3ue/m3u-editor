@@ -9,7 +9,6 @@
 
 use App\Filament\Resources\Categories\CategoryResource;
 use App\Filament\Resources\Groups\GroupResource;
-use App\Jobs\AddGroupsToCustomPlaylist as AddGroupsJob;
 use App\Jobs\CategoryFindAndReplace;
 use App\Jobs\CategoryFindAndReplaceReset;
 use App\Jobs\GroupFindAndReplace;
@@ -38,6 +37,7 @@ use App\Panel\Groups\SortGroups;
 use App\Panel\Groups\UpdateGroups;
 use App\Panel\Merged\SyncMergedChildren;
 use App\Panel\Tmdb\ReclassifyTmdbGenres;
+use App\Services\RustWorker;
 use Filament\Notifications\DatabaseNotification;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Collection;
@@ -215,8 +215,9 @@ it('queues adding whole groups or categories to the user\'s custom playlist', fu
 
     AddGroupsToCustomPlaylist::run(['type' => 'channel', 'ids' => [$this->group->id], 'playlist' => $custom->id, 'mode' => 'original'], $this->user);
 
-    Bus::assertDispatched(AddGroupsJob::class, fn (AddGroupsJob $job): bool => $job->groupIds === [$this->group->id]
-        && $job->customPlaylistId === $custom->id && $job->type === 'channel' && $job->data === ['playlist' => $custom->id, 'mode' => 'original']);
+    expect(app(RustWorker::class)->customPlaylistEdits())->toBe([['operation' => 'add-groups', 'request' => [
+        'user_id' => $this->user->id, 'custom_playlist_id' => $custom->id, 'ids' => [$this->group->id], 'data' => ['playlist' => $custom->id, 'mode' => 'original'], 'type' => 'channel',
+    ]]]);
 
     expect(fn () => AddGroupsToCustomPlaylist::run(['type' => 'series', 'ids' => [999999999], 'playlist' => $custom->id], $this->user))
         ->toThrow(HttpException::class)

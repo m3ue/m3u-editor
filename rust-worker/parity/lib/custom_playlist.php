@@ -1,20 +1,19 @@
 <?php
 
 /**
- * The custom-playlist suite: the add/detach jobs (AddItemsToCustomPlaylist,
- * AddGroupsToCustomPlaylist, DetachItemsFromCustomPlaylist) against one custom playlist, one
- * after another, in PHP (their chunk batch run in order) or as the chunks the editor hands
- * the Rust worker.
+ * The custom-playlist suite: the worker's custom playlist add/detach jobs (in place of
+ * AddItemsToCustomPlaylist, AddGroupsToCustomPlaylist and DetachItemsFromCustomPlaylist), the
+ * processing rules and the duplicate, against one custom playlist, one after another. PHP's side
+ * is the goldens recorded before those jobs moved to the worker.
  *
  * Usage: DB_DATABASE=<copy> php custom_playlist.php setup <playlist_id>
  *        DB_DATABASE=<copy> php custom_playlist.php cases
- *        DB_DATABASE=<copy> php custom_playlist.php php <playlist_id> <case>
  *        DB_DATABASE=<copy> php custom_playlist.php options <playlist_id> <case> <out.json>
+ *
+ * An add or detach case's options are the job's `{operation, request}` for the worker's
+ * `custom-playlist:edit`; the processing and duplicate cases' are what their editor jobs push.
  */
 
-use App\Jobs\AddGroupsToCustomPlaylist;
-use App\Jobs\AddItemsToCustomPlaylist;
-use App\Jobs\DetachItemsFromCustomPlaylist;
 use App\Jobs\DuplicateCustomPlaylist;
 use App\Jobs\RunCustomPlaylistProcessing;
 use App\Models\CustomPlaylist;
@@ -45,15 +44,21 @@ $cases = function (Playlist $playlist): array {
     $live = fn (int $offset, int $limit): array => DB::table('channels')->where('playlist_id', $playlist->id)->where('is_vod', false)->orderBy('id')->offset($offset)->limit($limit)->pluck('id')->all();
     $user = $playlist->user_id;
 
+    // What the editor queues for the worker's add/detach jobs
+    $edit = fn (string $operation, array $ids, array $data = [], string $type = 'channel'): array => [
+        'operation' => $operation,
+        'request' => ['user_id' => $user, 'custom_playlist_id' => $custom->id, 'ids' => $ids, 'data' => $data, 'type' => $type],
+    ];
+
     return [
         // 2,500 channels under one new tag (three chunks)
-        'add-shared-tag' => fn () => new AddItemsToCustomPlaylist($user, $live(0, 2500), $custom->id, ['mode' => 'create', 'new_category' => 'Parity Favorites']),
+        'add-shared-tag' => fn () => $edit('add-items', $live(0, 2500), ['mode' => 'create', 'new_category' => 'Parity Favorites']),
         // Channels tagged with their own groups (some already added, moved to their group's tag)
-        'add-original' => fn () => new AddItemsToCustomPlaylist($user, $live(2000, 800), $custom->id, ['mode' => 'original']),
+        'add-original' => fn () => $edit('add-items', $live(2000, 800), ['mode' => 'original']),
         // Whole series categories, tagged with their names
-        'add-categories' => fn () => new AddGroupsToCustomPlaylist($user, DB::table('categories')->where('playlist_id', $playlist->id)->orderBy('id')->limit(4)->pluck('id')->all(), $custom->id, ['mode' => 'original'], 'series'),
+        'add-categories' => fn () => $edit('add-groups', DB::table('categories')->where('playlist_id', $playlist->id)->orderBy('id')->limit(4)->pluck('id')->all(), ['mode' => 'original'], 'series'),
         // Untagged series added by selection
-        'add-series-untagged' => fn () => new AddItemsToCustomPlaylist($user, DB::table('series')->where('playlist_id', $playlist->id)->orderBy('id')->offset(200)->limit(30)->pluck('id')->all(), $custom->id, ['mode' => 'select'], 'series'),
+        'add-series-untagged' => fn () => $edit('add-items', DB::table('series')->where('playlist_id', $playlist->id)->orderBy('id')->offset(200)->limit(30)->pluck('id')->all(), ['mode' => 'select'], 'series'),
         // Its processing rules: one tag's channels sorted by title (descending), every live
         // channel sorted by number, then renumbered from 100
         'processing' => function () use ($custom): RunCustomPlaylistProcessing {
@@ -69,8 +74,8 @@ $cases = function (Playlist $playlist): array {
         // The custom playlist duplicated (its links and tags copied to the copy's tags)
         'duplicate' => fn () => new DuplicateCustomPlaylist($custom->fresh()),
         // Channels and series detached again
-        'detach-channels' => fn () => new DetachItemsFromCustomPlaylist($user, $live(1500, 1200), $custom->id),
-        'detach-series' => fn () => new DetachItemsFromCustomPlaylist($user, DB::table('series')->where('playlist_id', $playlist->id)->orderBy('id')->limit(20)->pluck('id')->all(), $custom->id, 'series'),
+        'detach-channels' => fn () => $edit('detach-items', $live(1500, 1200)),
+        'detach-series' => fn () => $edit('detach-items', DB::table('series')->where('playlist_id', $playlist->id)->orderBy('id')->limit(20)->pluck('id')->all(), [], 'series'),
     ];
 };
 
@@ -83,13 +88,12 @@ if ($mode === 'cases') {
 $playlist = Playlist::findOrFail((int) $argv[2]);
 $job = $cases($playlist)[$argv[3]]();
 
-if ($mode === 'php') {
-    $job->handle();
-    // The batch, its chunks run in order
-    foreach (Bus::dispatchedBatches()[0]?->jobs ?? [] as $chunk) {
-        $chunk->handle();
+if ($mode === 'options') {
+    if (is_array($job)) {
+        file_put_contents($argv[4], json_encode($job, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
+
+        return;
     }
-} elseif ($mode === 'options') {
     $worker = Mockery::mock(RustWorker::class)->makePartial();
     $worker->shouldReceive('isEnabled')->andReturnTrue();
     $worker->shouldReceive('push')->once()->andReturnUsing(function (string $name, array $data) use ($argv): string {

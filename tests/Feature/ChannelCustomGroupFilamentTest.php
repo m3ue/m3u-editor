@@ -1,8 +1,6 @@
 <?php
 
 use App\Filament\Resources\CustomPlaylists\RelationManagers\ChannelsRelationManager;
-use App\Jobs\AddItemsToCustomPlaylist;
-use App\Jobs\DetachItemsFromCustomPlaylist;
 use App\Models\Channel;
 use App\Models\CustomPlaylist;
 use App\Models\Epg;
@@ -10,8 +8,6 @@ use App\Models\EpgChannel;
 use App\Models\Playlist;
 use App\Models\User;
 use App\Services\RustWorker;
-use Illuminate\Support\Facades\Bus;
-use Illuminate\Support\Facades\Notification;
 use Livewire\Livewire;
 use Spatie\Tags\Tag;
 
@@ -103,9 +99,7 @@ it('shows the source epg for selected epg channels in custom playlists', functio
         ->assertSee('Jessmann XML');
 });
 
-it('dispatches DetachItemsFromCustomPlaylist with the selected record IDs when the detach bulk action is called', function () {
-    Bus::fake();
-
+it('hands the selected record IDs to the worker\'s detach when the detach bulk action is called', function () {
     $channelA = Channel::factory()->create(['user_id' => $this->user->id, 'is_vod' => false]);
     $channelB = Channel::factory()->create(['user_id' => $this->user->id, 'is_vod' => false]);
     $this->customPlaylist->channels()->attach([$channelA->id, $channelB->id]);
@@ -115,16 +109,15 @@ it('dispatches DetachItemsFromCustomPlaylist with the selected record IDs when t
         'pageClass' => 'App\\Filament\\Resources\\CustomPlaylistResource\\Pages\\EditCustomPlaylist',
     ])->callTableBulkAction('detach', [$channelA, $channelB]);
 
-    Bus::assertDispatched(DetachItemsFromCustomPlaylist::class, function (DetachItemsFromCustomPlaylist $job) use ($channelA, $channelB) {
-        return $job->customPlaylistId === $this->customPlaylist->id
-            && $job->type === 'channel'
-            && collect($job->itemIds)->sort()->values()->all() === collect([$channelA->id, $channelB->id])->sort()->values()->all();
-    });
+    $edits = app(RustWorker::class)->customPlaylistEdits();
+    expect($edits)->toHaveCount(1)
+        ->and($edits[0]['operation'])->toBe('detach-items')
+        ->and($edits[0]['request']['custom_playlist_id'])->toBe($this->customPlaylist->id)
+        ->and($edits[0]['request']['type'])->toBe('channel')
+        ->and(collect($edits[0]['request']['ids'])->sort()->values()->all())->toBe(collect([$channelA->id, $channelB->id])->sort()->values()->all());
 });
 
-it('dispatches AddItemsToCustomPlaylist with the selected record IDs when the add_to_group bulk action is called', function () {
-    Bus::fake();
-
+it('hands the selected record IDs to the worker\'s add when the add_to_group bulk action is called', function () {
     $tag = Tag::create(['name' => ['en' => 'Sports'], 'type' => $this->customPlaylist->uuid]);
     $this->customPlaylist->attachTag($tag);
 
@@ -136,19 +129,16 @@ it('dispatches AddItemsToCustomPlaylist with the selected record IDs when the ad
         'pageClass' => 'App\\Filament\\Resources\\CustomPlaylistResource\\Pages\\EditCustomPlaylist',
     ])->callTableBulkAction('add_to_group', [$channel], ['group' => 'Sports']);
 
-    Bus::assertDispatched(AddItemsToCustomPlaylist::class, function (AddItemsToCustomPlaylist $job) use ($channel) {
-        return $job->customPlaylistId === $this->customPlaylist->id
-            && $job->itemIds === [$channel->id]
-            && $job->data['category'] === 'Sports';
-    });
+    $edits = app(RustWorker::class)->customPlaylistEdits();
+    expect($edits)->toHaveCount(1)
+        ->and($edits[0]['operation'])->toBe('add-items')
+        ->and($edits[0]['request']['custom_playlist_id'])->toBe($this->customPlaylist->id)
+        ->and($edits[0]['request']['ids'])->toBe([$channel->id])
+        ->and($edits[0]['request']['data']['category'])->toBe('Sports');
 });
 
 it('detaches exactly the selected channels when the table is sorted by custom group', function () {
-    // Run the dispatched job on the sync queue driver: the selection query is real, and the
-    // detach chunks land on the recording Rust worker
-    Notification::fake();
-    config(['queue.default' => 'sync']);
-
+    // The selection query is real; the detach lands on the recording Rust worker
     // Fixture only: created quietly so the source playlist does not kick off a real M3U import
     $playlist = Playlist::factory()->createQuietly(['user_id' => $this->user->id]);
     [$multiTagged, $selected, $kept] = Channel::factory()->count(3)->create([
@@ -174,9 +164,9 @@ it('detaches exactly the selected channels when the table is sorted by custom gr
         ->sortTable('tags', 'asc')
         ->callTableBulkAction('detach', [$multiTagged, $selected]);
 
-    // One chunk with each selected channel once, though the sorted query joined one of them twice
-    $chunks = app(RustWorker::class)->pushed[0]['data']['options']['chunks'];
-    expect($chunks)->toHaveCount(1)
-        ->and($chunks[0]['kind'])->toBe('detach')
-        ->and(collect($chunks[0]['item_ids'])->sort()->values()->all())->toBe(collect([$multiTagged->id, $selected->id])->sort()->values()->all());
+    // Each selected channel once, though the sorted query joined one of them twice
+    $edits = app(RustWorker::class)->customPlaylistEdits();
+    expect($edits)->toHaveCount(1)
+        ->and($edits[0]['operation'])->toBe('detach-items')
+        ->and(collect($edits[0]['request']['ids'])->sort()->values()->all())->toBe(collect([$multiTagged->id, $selected->id])->sort()->values()->all());
 });

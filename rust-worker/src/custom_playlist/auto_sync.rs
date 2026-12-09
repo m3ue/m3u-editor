@@ -359,9 +359,12 @@ pub async fn find_or_create_tag(name: &str, tag_type: &str) -> laravel::Result<i
 
     let highest: Option<i64> = db::table("tags").max("order_column").await?;
     let now = app_time::to_second(app_time::now(&GeneralSettings::load().await?.timezone()));
-    // `name` and `slug` are plain `json` columns, which keep the text as written: bound as
-    // HasTranslations' `json_encode()` text and cast, as the editor stores it
-    let encoded_name = php_json::json_encode_unescaped(&json!({ &locale: name }));
+    // `name` and `slug` are plain `json` columns, which keep the text as written, so they're
+    // bound as the editor's text and cast. `create(['name' => [...]])` stores the name through
+    // Eloquent's `array` cast (Tag's own `setAttribute()` skips HasTranslations' for arrays):
+    // plain `json_encode()`, non-ASCII and `/` escaped. The slug comes from HasSlug's
+    // `setTranslation()`: `JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES`.
+    let encoded_name = php_json::json_encode_ascii(&json!({ &locale: name }));
     let encoded_slug = php_json::json_encode_unescaped(&json!({ &locale: strings::slug(name) }));
     db::table("tags")
         .insert_get_id(

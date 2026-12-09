@@ -2,19 +2,14 @@
 
 use App\Events\PlaylistCreated;
 use App\Events\PlaylistUpdated;
-use App\Jobs\AddGroupsToCustomPlaylist;
 use App\Models\Category;
 use App\Models\Channel;
 use App\Models\CustomPlaylist;
 use App\Models\Group;
 use App\Models\Playlist;
-use App\Models\Series;
 use App\Models\User;
-use App\Services\RustWorker;
-use Filament\Notifications\DatabaseNotification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Event;
-use Illuminate\Support\Facades\Notification;
 
 /**
  * Mirrors the options() closure on the groups Select in PlaylistResource,
@@ -38,265 +33,14 @@ function groupOptionsForType(Playlist $playlist, string $type): array
         ->toArray();
 }
 
-/**
- * The items the job handed the Rust worker, by the tag they get.
- *
- * @return array<string, list<int>>
- */
-function addGroupsItemsByTag(): array
-{
-    return app(RustWorker::class)->customPlaylistItemsByTag();
-}
-
 uses(RefreshDatabase::class);
 
 beforeEach(function () {
     Event::fake([PlaylistCreated::class, PlaylistUpdated::class]);
-    Notification::fake();
 
     $this->user = User::factory()->create();
     $this->playlist = Playlist::factory()->create(['user_id' => $this->user->id]);
     $this->customPlaylist = CustomPlaylist::factory()->create(['user_id' => $this->user->id]);
-});
-
-it('syncs group channels to the custom playlist', function () {
-    $group = Group::factory()->create([
-        'user_id' => $this->user->id,
-        'playlist_id' => $this->playlist->id,
-        'name' => 'Action Movies',
-        'name_internal' => 'action_movies',
-    ]);
-
-    $channels = Channel::factory()->count(3)->create([
-        'user_id' => $this->user->id,
-        'playlist_id' => $this->playlist->id,
-        'group_id' => $group->id,
-    ]);
-
-    (new AddGroupsToCustomPlaylist(
-        userId: $this->user->id,
-        groupIds: [$group->id],
-        customPlaylistId: $this->customPlaylist->id,
-        data: ['mode' => 'select', 'playlist' => $this->customPlaylist->id],
-        type: 'channel',
-    ))->handle();
-
-    expect(addGroupsItemsByTag())->toBe(['' => $channels->pluck('id')->all()]);
-});
-
-it('uses the group display name as tag in original mode', function () {
-    $group = Group::factory()->create([
-        'user_id' => $this->user->id,
-        'playlist_id' => $this->playlist->id,
-        'name' => 'My Custom Name',
-        'name_internal' => 'provider_internal_name',
-    ]);
-
-    $channel = Channel::factory()->create([
-        'user_id' => $this->user->id,
-        'playlist_id' => $this->playlist->id,
-        'group_id' => $group->id,
-    ]);
-
-    (new AddGroupsToCustomPlaylist(
-        userId: $this->user->id,
-        groupIds: [$group->id],
-        customPlaylistId: $this->customPlaylist->id,
-        data: ['mode' => 'original', 'playlist' => $this->customPlaylist->id],
-        type: 'channel',
-    ))->handle();
-
-    expect(addGroupsItemsByTag())->toBe(['My Custom Name' => [$channel->id]]);
-});
-
-it('does not skip a group literally named "0" in original mode', function () {
-    $group = Group::factory()->create([
-        'user_id' => $this->user->id,
-        'playlist_id' => $this->playlist->id,
-        'name' => '0',
-        'name_internal' => 'zero_internal',
-    ]);
-
-    $channel = Channel::factory()->create([
-        'user_id' => $this->user->id,
-        'playlist_id' => $this->playlist->id,
-        'group_id' => $group->id,
-    ]);
-
-    (new AddGroupsToCustomPlaylist(
-        userId: $this->user->id,
-        groupIds: [$group->id],
-        customPlaylistId: $this->customPlaylist->id,
-        data: ['mode' => 'original', 'playlist' => $this->customPlaylist->id],
-        type: 'channel',
-    ))->handle();
-
-    expect(addGroupsItemsByTag())->toBe(['0' => [$channel->id]]);
-});
-
-it('attaches a selected existing tag to all channels in select mode', function () {
-    $group = Group::factory()->create([
-        'user_id' => $this->user->id,
-        'playlist_id' => $this->playlist->id,
-    ]);
-
-    $channels = Channel::factory()->count(2)->create([
-        'user_id' => $this->user->id,
-        'playlist_id' => $this->playlist->id,
-        'group_id' => $group->id,
-    ]);
-
-    (new AddGroupsToCustomPlaylist(
-        userId: $this->user->id,
-        groupIds: [$group->id],
-        customPlaylistId: $this->customPlaylist->id,
-        data: ['mode' => 'select', 'playlist' => $this->customPlaylist->id, 'category' => 'My Group Tag'],
-        type: 'channel',
-    ))->handle();
-
-    expect(addGroupsItemsByTag())->toBe(['My Group Tag' => $channels->pluck('id')->all()]);
-});
-
-it('creates and attaches a new tag to all channels in create mode', function () {
-    $group = Group::factory()->create([
-        'user_id' => $this->user->id,
-        'playlist_id' => $this->playlist->id,
-    ]);
-
-    $channels = Channel::factory()->count(2)->create([
-        'user_id' => $this->user->id,
-        'playlist_id' => $this->playlist->id,
-        'group_id' => $group->id,
-    ]);
-
-    (new AddGroupsToCustomPlaylist(
-        userId: $this->user->id,
-        groupIds: [$group->id],
-        customPlaylistId: $this->customPlaylist->id,
-        data: ['mode' => 'create', 'playlist' => $this->customPlaylist->id, 'new_category' => 'Brand New Tag'],
-        type: 'channel',
-    ))->handle();
-
-    expect(addGroupsItemsByTag())->toBe(['Brand New Tag' => $channels->pluck('id')->all()])
-        ->and($this->customPlaylist->fresh()->tags->pluck('name')->all())->toContain('Brand New Tag');
-});
-
-it('processes multiple groups and uses each group name as tag in original mode', function () {
-    $groupA = Group::factory()->create([
-        'user_id' => $this->user->id,
-        'playlist_id' => $this->playlist->id,
-        'name' => 'Group A',
-        'name_internal' => 'group_a',
-    ]);
-
-    $groupB = Group::factory()->create([
-        'user_id' => $this->user->id,
-        'playlist_id' => $this->playlist->id,
-        'name' => 'Group B',
-        'name_internal' => 'group_b',
-    ]);
-
-    $channelA = Channel::factory()->create([
-        'user_id' => $this->user->id,
-        'playlist_id' => $this->playlist->id,
-        'group_id' => $groupA->id,
-    ]);
-
-    $channelB = Channel::factory()->create([
-        'user_id' => $this->user->id,
-        'playlist_id' => $this->playlist->id,
-        'group_id' => $groupB->id,
-    ]);
-
-    (new AddGroupsToCustomPlaylist(
-        userId: $this->user->id,
-        groupIds: [$groupA->id, $groupB->id],
-        customPlaylistId: $this->customPlaylist->id,
-        data: ['mode' => 'original', 'playlist' => $this->customPlaylist->id],
-        type: 'channel',
-    ))->handle();
-
-    expect(addGroupsItemsByTag())->toBe(['Group A' => [$channelA->id], 'Group B' => [$channelB->id]]);
-});
-
-it('syncs series to the custom playlist for categories', function () {
-    $category = Category::factory()->create([
-        'user_id' => $this->user->id,
-        'playlist_id' => $this->playlist->id,
-        'name' => 'Drama',
-        'name_internal' => 'drama_internal',
-    ]);
-
-    $seriesItems = Series::factory()->count(2)->create([
-        'user_id' => $this->user->id,
-        'playlist_id' => $this->playlist->id,
-        'category_id' => $category->id,
-    ]);
-
-    (new AddGroupsToCustomPlaylist(
-        userId: $this->user->id,
-        groupIds: [$category->id],
-        customPlaylistId: $this->customPlaylist->id,
-        data: ['mode' => 'original', 'playlist' => $this->customPlaylist->id],
-        type: 'series',
-    ))->handle();
-
-    expect(addGroupsItemsByTag())->toBe(['Drama' => $seriesItems->pluck('id')->all()]);
-});
-
-it('uses category display name as tag in original mode for series', function () {
-    $category = Category::factory()->create([
-        'user_id' => $this->user->id,
-        'playlist_id' => $this->playlist->id,
-        'name' => 'My Drama Category',
-        'name_internal' => 'drama_provider_name',
-    ]);
-
-    $series = Series::factory()->create([
-        'user_id' => $this->user->id,
-        'playlist_id' => $this->playlist->id,
-        'category_id' => $category->id,
-    ]);
-
-    (new AddGroupsToCustomPlaylist(
-        userId: $this->user->id,
-        groupIds: [$category->id],
-        customPlaylistId: $this->customPlaylist->id,
-        data: ['mode' => 'original', 'playlist' => $this->customPlaylist->id],
-        type: 'series',
-    ))->handle();
-
-    expect(addGroupsItemsByTag())->toBe(['My Drama Category' => [$series->id]]);
-});
-
-it('completes without errors for a group with no channels', function () {
-    $group = Group::factory()->create([
-        'user_id' => $this->user->id,
-        'playlist_id' => $this->playlist->id,
-    ]);
-
-    // No channels created - should complete silently
-    (new AddGroupsToCustomPlaylist(
-        userId: $this->user->id,
-        groupIds: [$group->id],
-        customPlaylistId: $this->customPlaylist->id,
-        data: ['mode' => 'select', 'playlist' => $this->customPlaylist->id],
-        type: 'channel',
-    ))->handle();
-
-    expect(addGroupsItemsByTag())->toBe([]);
-});
-
-it('skips missing group ids gracefully', function () {
-    (new AddGroupsToCustomPlaylist(
-        userId: $this->user->id,
-        groupIds: [99999],
-        customPlaylistId: $this->customPlaylist->id,
-        data: ['mode' => 'select', 'playlist' => $this->customPlaylist->id],
-        type: 'channel',
-    ))->handle();
-
-    expect(addGroupsItemsByTag())->toBe([]);
 });
 
 it('only shows live groups for live_groups type', function () {
@@ -411,49 +155,4 @@ it('still shows a VOD group that is already attached to the custom playlist', fu
     $options = groupOptionsForType($this->playlist, 'vod_groups');
 
     expect($options)->toHaveKey($vodGroup->id);
-});
-
-it('splits a large group at the chunk size', function () {
-    $group = Group::factory()->create([
-        'user_id' => $this->user->id,
-        'playlist_id' => $this->playlist->id,
-        'name' => 'Big Group',
-        'name_internal' => 'big_group',
-    ]);
-
-    Channel::factory()->count(1200)->create([
-        'user_id' => $this->user->id,
-        'playlist_id' => $this->playlist->id,
-        'group_id' => $group->id,
-    ]);
-
-    (new AddGroupsToCustomPlaylist(
-        userId: $this->user->id,
-        groupIds: [$group->id],
-        customPlaylistId: $this->customPlaylist->id,
-        data: ['mode' => 'original', 'playlist' => $this->customPlaylist->id],
-        type: 'channel',
-    ))->handle();
-
-    $chunks = app(RustWorker::class)->pushed[0]['data']['options']['chunks'];
-    expect(array_map(fn (array $chunk): int => count($chunk['item_ids']), $chunks))->toBe([1000, 200])
-        ->and(addGroupsItemsByTag())->toHaveKey('Big Group');
-});
-
-it('sends a failure notification when the job fails', function () {
-    (new AddGroupsToCustomPlaylist(
-        userId: $this->user->id,
-        groupIds: [1],
-        customPlaylistId: $this->customPlaylist->id,
-        data: ['mode' => 'select', 'playlist' => $this->customPlaylist->id],
-        type: 'channel',
-    ))->failed(new Exception('Something went wrong'));
-
-    Notification::assertSentTo(
-        $this->user,
-        DatabaseNotification::class,
-        fn (DatabaseNotification $notification): bool => $notification->data['status'] === 'danger'
-            && $notification->data['title'] === 'Failed to add items to custom playlist'
-            && $notification->data['body'] === 'Something went wrong',
-    );
 });

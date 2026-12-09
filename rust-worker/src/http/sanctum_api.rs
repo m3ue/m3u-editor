@@ -366,7 +366,7 @@ fn editor_may_know_caller(request: &Request, writes: bool) -> bool {
         }
 }
 
-/// Queues `TokenApiJobRequested` for work that stays in the editor's jobs.
+/// Queues `TokenApiJobRequested` for work that stays in the editor's jobs (the Plex DVR sync).
 async fn request_job(job: &str, data: Value) -> laravel::Result<()> {
     crate::support::callbacks::push(
         "default",

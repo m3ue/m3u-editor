@@ -486,6 +486,29 @@ class RustWorker
     }
 
     /**
+     * Add items or whole groups to a custom playlist, or detach items from it, in place of
+     * AddItemsToCustomPlaylist, AddGroupsToCustomPlaylist and DetachItemsFromCustomPlaylist
+     * (`custom-playlist.add-items`, `custom-playlist.add-groups`, `custom-playlist.detach-items`):
+     * the worker resolves and attaches the tags, runs the pivot and tag writes in chunks, then
+     * notifies the user.
+     *
+     * @param  'add-items'|'add-groups'|'detach-items'  $operation
+     * @param  array<int>  $ids  the Channel or Series ids (the Group or Category ids for add-groups)
+     * @param  array<string, mixed>  $data  the form's mode, category and new_category
+     * @param  'channel'|'vod'|'series'  $type
+     */
+    public function editCustomPlaylist(string $operation, int $userId, int $customPlaylistId, array $ids, array $data, string $type): string
+    {
+        return $this->push("custom-playlist.{$operation}", ['request' => [
+            'user_id' => $userId,
+            'custom_playlist_id' => $customPlaylistId,
+            'ids' => array_values(array_map(intval(...), $ids)),
+            'data' => $data,
+            'type' => $type,
+        ]]);
+    }
+
+    /**
      * Probe a playlist's live channels for its Live Probe phase, in place of
      * ProbeChannelStreams (`playlist.probe-live-streams`).
      *

@@ -55,12 +55,6 @@ use Spatie\Tags\Tag;
 class PlaylistService
 {
     /**
-     * Number of items processed per chunk job when bulk-updating custom playlist
-     * membership and tags.
-     */
-    public const CUSTOM_PLAYLIST_CHUNK_SIZE = 1000;
-
-    /**
      * Kodi IPTV Simple catchup date specifiers mapped to PHP date() characters.
      *
      * @var array<string, string>
@@ -1212,82 +1206,6 @@ class PlaylistService
                 }
             }
         });
-    }
-
-    /**
-     * Broadcast a notification about a queued custom playlist operation to the user
-     * and persist it to their database notifications. The database copy can carry a
-     * more detailed body (e.g. an exception message) than the transient broadcast.
-     */
-    public static function notifyCustomPlaylistOperation(int $userId, bool $success, string $title, string $body, ?string $databaseBody = null): void
-    {
-        $user = User::find($userId);
-        if (! $user) {
-            return;
-        }
-
-        Notification::make()
-            ->status($success ? 'success' : 'danger')
-            ->title($title)
-            ->body($body)
-            ->broadcast($user);
-
-        Notification::make()
-            ->status($success ? 'success' : 'danger')
-            ->title($title)
-            ->body($databaseBody ?? $body)
-            ->sendToDatabase($user);
-    }
-
-    /**
-     * One custom playlist chunk for the Rust worker: the pivot and tag writes (or deletes) for
-     * up to CUSTOM_PLAYLIST_CHUNK_SIZE items. The worker runs a job's chunks in parallel, so
-     * the tags they apply must already exist (Tag::findOrCreate is not race-safe).
-     *
-     * @param  'add'|'detach'  $kind
-     * @param  array<int>  $itemIds  IDs of the Channel or Series records
-     * @return array{kind: string, custom_playlist_id: int, item_ids: list<int>, tag_id: ?int, type: string}
-     */
-    public static function customPlaylistChunk(string $kind, int $customPlaylistId, array $itemIds, ?int $tagId, string $type): array
-    {
-        return [
-            'kind' => $kind,
-            'custom_playlist_id' => $customPlaylistId,
-            'item_ids' => array_values(array_map('intval', $itemIds)),
-            'tag_id' => $kind === 'add' ? $tagId : null,
-            'type' => $type,
-        ];
-    }
-
-    /**
-     * Hand a custom playlist job's chunks to the Rust worker, which runs them in parallel and
-     * sends the notification once every chunk ran.
-     *
-     * @param  list<array{kind: string, custom_playlist_id: int, item_ids: list<int>, tag_id: ?int, type: string}>  $chunks
-     */
-    public static function dispatchCustomPlaylistBatch(
-        array $chunks,
-        int $userId,
-        string $completedTitle,
-        string $completedBody,
-        string $failedTitle,
-    ): void {
-        if ($chunks === []) {
-            self::notifyCustomPlaylistOperation($userId, true, $completedTitle, $completedBody);
-
-            return;
-        }
-
-        $playlist = CustomPlaylist::find($chunks[0]['custom_playlist_id']);
-        $meta = $playlist ? self::resolveCustomPlaylistRelationMeta($playlist, $chunks[0]['type']) : null;
-        app(RustWorker::class)->push('custom-playlist.items', [
-            'options' => [
-                'chunks' => $chunks,
-                'playlist_tag_ids' => $playlist && $meta ? $playlist->{$meta['tagFunction']}()->pluck('tags.id')->map(fn (mixed $id): int => (int) $id)->all() : [],
-                'batch_concurrency' => (int) config('horizon.defaults.m3u-editor-queue.maxProcesses', 12),
-            ],
-            'context' => compact('userId', 'completedTitle', 'completedBody', 'failedTitle'),
-        ]);
     }
 
     /**

@@ -29,7 +29,9 @@ mod xtream_account;
 pub use cached_content_download::DownloadCachedContent;
 pub use channel_scrubber::ScrubChannels;
 pub use copy_attributes::CopyAttributesToPlaylist;
-pub use custom_playlist_items::ProcessCustomPlaylistItems;
+pub use custom_playlist_items::{
+    AddGroupsToCustomPlaylist, AddItemsToCustomPlaylist, DetachItemsFromCustomPlaylist, ProcessCustomPlaylistItems,
+};
 pub use custom_playlist_processing::RunCustomPlaylistProcessing;
 pub use duplicate::DuplicatePlaylist;
 pub use duplicate_custom::DuplicateCustomPlaylistItems;

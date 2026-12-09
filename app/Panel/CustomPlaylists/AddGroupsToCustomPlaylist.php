@@ -2,12 +2,12 @@
 
 namespace App\Panel\CustomPlaylists;
 
-use App\Jobs\AddGroupsToCustomPlaylist as AddGroupsJob;
 use App\Models\Category;
 use App\Models\CustomPlaylist;
 use App\Models\Group;
 use App\Models\User;
 use App\Panel\QueuedPanelAction;
+use App\Services\RustWorker;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Validator;
 
@@ -35,12 +35,6 @@ class AddGroupsToCustomPlaylist extends QueuedPanelAction
 
     public function queue(User $user, array $input): void
     {
-        AddGroupsJob::dispatch(
-            userId: $user->id,
-            groupIds: array_map(intval(...), $input['ids']),
-            customPlaylistId: (int) $input['playlist'],
-            data: Arr::except($input, ['ids', 'type']),
-            type: $input['type'],
-        );
+        app(RustWorker::class)->editCustomPlaylist('add-groups', $user->id, (int) $input['playlist'], $input['ids'], Arr::except($input, ['ids', 'type']), $input['type']);
     }
 }

@@ -5,10 +5,9 @@ namespace App\Http\Controllers;
 use App\Facades\PlaylistFacade;
 use App\Http\Resources\CustomPlaylist\CustomPlaylistChannelResource;
 use App\Http\Resources\CustomPlaylist\CustomPlaylistGroupResource;
-use App\Jobs\AddItemsToCustomPlaylist;
-use App\Jobs\DetachItemsFromCustomPlaylist;
 use App\Models\CustomPlaylist;
 use App\Services\PlaylistService;
+use App\Services\RustWorker;
 use Dedoc\Scramble\Attributes\BodyParameter;
 use Dedoc\Scramble\Attributes\Group;
 use Illuminate\Http\JsonResponse;
@@ -108,13 +107,7 @@ class CustomPlaylistController extends Controller
             ]);
         }
 
-        AddItemsToCustomPlaylist::dispatch(
-            userId: $user->id,
-            itemIds: $ids,
-            customPlaylistId: $playlist->id,
-            data: $group !== null ? ['mode' => 'select', 'category' => $group] : ['mode' => 'select'],
-            type: 'channel',
-        );
+        app(RustWorker::class)->editCustomPlaylist('add-items', $user->id, $playlist->id, $ids, $group !== null ? ['mode' => 'select', 'category' => $group] : ['mode' => 'select'], 'channel');
 
         return response()->json([
             'success' => true,
@@ -152,12 +145,7 @@ class CustomPlaylistController extends Controller
             'ids.*' => ['integer', Rule::exists('channels', 'id')->where('user_id', $user->id)],
         ]);
 
-        DetachItemsFromCustomPlaylist::dispatch(
-            userId: $user->id,
-            itemIds: $validated['ids'],
-            customPlaylistId: $playlist->id,
-            type: 'channel',
-        );
+        app(RustWorker::class)->editCustomPlaylist('detach-items', $user->id, $playlist->id, $validated['ids'], [], 'channel');
 
         return response()->json([
             'success' => true,

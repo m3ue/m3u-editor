@@ -12,6 +12,8 @@ use serde_json::{Map, Value, json};
 use super::super::response::php_json;
 use super::writes::{Field, all_exist, answer, fresh_timestamp, integer, numeric, refuse, string, unprocessable};
 use super::{Call, Refused, not_found, owned_custom_playlist};
+use crate::custom_playlist::items::Request;
+use crate::jobs::{AddItemsToCustomPlaylist, DetachItemsFromCustomPlaylist};
 use crate::models::Tag;
 use crate::playlist::output::Playlist;
 use crate::playlist::output::alias::tag_name;
@@ -147,7 +149,11 @@ async fn find_or_create_tag(call: &Call<'_>, name: &str, kind: &str) -> Result<T
     let id = db::table("tags")
         .insert_get_id(
             Values::new()
-                .set("name", json_text(translation(name)))
+                // Through Eloquent's `array` cast (see `auto_sync::find_or_create_tag()`)
+                .set(
+                    "name",
+                    json_text(crate::support::json::json_encode_ascii(&json!({ "en": name }))),
+                )
                 .set("type", kind)
                 .set("slug", json_text(translation(&slug(name))))
                 .set("order_column", order_column)
@@ -367,10 +373,16 @@ async fn attach_channels_response(call: &Call<'_>, uuid: &str) -> Result<Respons
     if let Some(group) = &group {
         data["category"] = json!(group);
     }
-    super::request_job(
-        "custom_playlist_attach",
-        json!({ "user_id": call.user_id, "item_ids": ids, "custom_playlist_id": playlist.id, "data": data }),
-    )
+    AddItemsToCustomPlaylist {
+        request: Request {
+            user_id: call.user_id,
+            custom_playlist_id: playlist.id,
+            ids: ids.clone(),
+            data,
+            r#type: "channel".into(),
+        },
+    }
+    .dispatch()
     .await?;
     Ok(php_json(
         202,
@@ -399,10 +411,16 @@ async fn detach_channels_response(call: &Call<'_>, uuid: &str) -> Result<Respons
         Err(response) => return Ok(response),
     };
     let ids = channel_ids(call).await?;
-    super::request_job(
-        "custom_playlist_detach",
-        json!({ "user_id": call.user_id, "item_ids": ids, "custom_playlist_id": playlist.id }),
-    )
+    DetachItemsFromCustomPlaylist {
+        request: Request {
+            user_id: call.user_id,
+            custom_playlist_id: playlist.id,
+            ids: ids.clone(),
+            data: Value::Null,
+            r#type: "channel".into(),
+        },
+    }
+    .dispatch()
     .await?;
     Ok(php_json(
         202,

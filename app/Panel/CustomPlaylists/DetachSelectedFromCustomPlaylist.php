@@ -2,12 +2,12 @@
 
 namespace App\Panel\CustomPlaylists;
 
-use App\Jobs\DetachItemsFromCustomPlaylist;
 use App\Models\Channel;
 use App\Models\CustomPlaylist;
 use App\Models\Series;
 use App\Models\User;
 use App\Panel\QueuedPanelAction;
+use App\Services\RustWorker;
 use Illuminate\Support\Facades\Validator;
 
 /**
@@ -30,11 +30,6 @@ class DetachSelectedFromCustomPlaylist extends QueuedPanelAction
 
     public function queue(User $user, array $input): void
     {
-        DetachItemsFromCustomPlaylist::dispatch(
-            userId: $user->id,
-            itemIds: array_map(intval(...), $input['ids']),
-            customPlaylistId: (int) $input['playlist'],
-            type: $input['type'],
-        );
+        app(RustWorker::class)->editCustomPlaylist('detach-items', $user->id, (int) $input['playlist'], $input['ids'], [], $input['type']);
     }
 }

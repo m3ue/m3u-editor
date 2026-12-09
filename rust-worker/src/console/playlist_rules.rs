@@ -419,6 +419,48 @@ pub async fn custom_playlist_items(options: PathBuf, console: &mut Console) -> l
     Ok(())
 }
 
+/// Run a custom playlist add or detach now (`add-items`, `add-groups` or `detach-items`), its
+/// chunk batch inline and its broadcasts faked (for local testing). The file holds
+/// `{operation, request}`.
+#[command("custom-playlist:edit")]
+pub async fn custom_playlist_edit(input: PathBuf, console: &mut Console) -> laravel::Result<()> {
+    use crate::custom_playlist::items::{self, Counts, Operation, Request};
+
+    #[derive(serde::Deserialize)]
+    struct Input {
+        operation: String,
+        request: Request,
+    }
+
+    let _broadcasts = laravel::broadcast::fake();
+    let input: Input = serde_json::from_slice(&std::fs::read(input)?)?;
+    let operation = match input.operation.as_str() {
+        "add-items" => Operation::AddItems,
+        "add-groups" => Operation::AddGroups,
+        "detach-items" => Operation::Detach,
+        other => {
+            return Err(laravel::Error::msg(format!(
+                "Unknown custom playlist operation {other}"
+            )));
+        }
+    };
+    let chunks = match operation.chunks(&input.request).await {
+        Ok(chunks) => chunks,
+        Err(error) => {
+            // The job's `failed()`
+            items::notify_failed(operation, input.request.user_id, &error.to_string()).await?;
+            return Err(error);
+        }
+    };
+    let counts = match items::batch_options(&input.request, chunks).await? {
+        Some(options) => items::run(&options).await,
+        None => Counts::default(),
+    };
+    items::finish(&operation.notice(input.request.user_id), &counts).await?;
+    console.success(json!(counts).to_string());
+    Ok(())
+}
+
 /// Run a custom playlist's processing rules now, without queueing (for local testing).
 #[command("custom-playlist:processing")]
 pub async fn custom_playlist_processing(options: PathBuf, console: &mut Console) -> laravel::Result<()> {

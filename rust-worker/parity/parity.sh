@@ -548,7 +548,9 @@ suite_duplicate() {
 
 # Custom playlist add/detach jobs, one after another on the same custom playlist
 suite_custom_playlist() {
-    echo "### custom-playlist: AddItemsToCustomPlaylist, AddGroupsToCustomPlaylist, DetachItemsFromCustomPlaylist"
+    echo "### custom-playlist: the custom playlist add/detach jobs, processing rules and duplicate"
+    # PHP's chunk jobs are gone (8b8e29d26), so its side is always the golden, whatever the run's mode
+    local MODE=check
     imported_db
     copy_db "${PREFIX}_imported" "${PREFIX}_php"
     php_setup custom-playlist custom_playlist.php setup "$XTREAM"
@@ -556,14 +558,13 @@ suite_custom_playlist() {
     local case
     for case in $(php_on "${PREFIX}_php" custom_playlist.php cases | tail -1); do
         echo "== $case"
-        php_side custom_playlist.php php "$XTREAM" "$case" | grep -v "\] local\."
         php_on "${PREFIX}_rust" custom_playlist.php options "$XTREAM" "$case" "$OUT/custom-playlist.json" | grep -v "\] local\."
         if [ "$case" = processing ]; then
             worker "${PREFIX}_rust" custom-playlist:processing "$OUT/custom-playlist.json" | cut -c1-200
         elif [ "$case" = duplicate ]; then
             worker "${PREFIX}_rust" custom-playlist:duplicate-items "$OUT/custom-playlist.json" | cut -c1-200
         else
-            worker "${PREFIX}_rust" custom-playlist:items "$OUT/custom-playlist.json" | cut -c1-200
+            worker "${PREFIX}_rust" custom-playlist:edit "$OUT/custom-playlist.json" | cut -c1-200
         fi
         compare custom-playlist "$XTREAM" "custom-playlist-$case"
     done
