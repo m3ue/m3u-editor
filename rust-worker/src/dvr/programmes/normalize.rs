@@ -109,7 +109,7 @@ pub fn season_episode(episode_nums: &[EpisodeNum<'_>], episode_num: &str) -> (Op
 }
 
 /// `EpisodeNumberParser::fromRaw()`
-fn from_raw(raw: &str) -> (Option<i64>, Option<i64>) {
+pub(crate) fn from_raw(raw: &str) -> (Option<i64>, Option<i64>) {
     let raw = strings::trim(raw);
     if raw.is_empty() {
         return (None, None);

@@ -7,7 +7,6 @@
  */
 
 use App\Enums\DvrRecordingStatus;
-use App\Jobs\GenerateDvrNfo;
 use App\Jobs\PostProcessDvrRecording;
 use App\Jobs\ProcessComskipOnRecording;
 use App\Jobs\StopDvrRecording;
@@ -17,6 +16,7 @@ use App\Panel\DvrRecordings\CancelDvrRecordings;
 use App\Panel\DvrRecordings\GenerateDvrNfos;
 use App\Panel\DvrRecordings\ReprocessDvrComskip;
 use App\Panel\DvrRecordings\RetryDvrRecordings;
+use App\Services\RustWorker;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Http;
 use Symfony\Component\HttpKernel\Exception\HttpException;
@@ -51,12 +51,12 @@ it('queues cancellation and comskip for owned recordings only', function () {
         ->toThrow(HttpException::class, 'This action is unauthorized.');
 });
 
-it('generates NFOs on the dvr-meta queue, skipping recordings without a file', function () {
+it('queues the Rust NFO generation, skipping recordings without a file', function () {
     $withFile = ($this->recording)(['status' => DvrRecordingStatus::Completed, 'file_path' => 'dvr/show.ts']);
     $withoutFile = ($this->recording)(['status' => DvrRecordingStatus::Completed]);
 
     expect(GenerateDvrNfos::run(['ids' => [$withFile->id, $withoutFile->id]], $this->user))
         ->toBe(['queued' => [$withFile->id], 'skipped' => [$withoutFile->id]]);
-    Bus::assertDispatchedTimes(GenerateDvrNfo::class, 1);
-    Bus::assertDispatched(GenerateDvrNfo::class, fn (GenerateDvrNfo $job) => $job->queue === 'dvr-meta');
+    expect(collect(app(RustWorker::class)->pushed)->where('job', 'dvr.nfo')->pluck('data')->all())
+        ->toBe([['recording_id' => $withFile->id]]);
 });

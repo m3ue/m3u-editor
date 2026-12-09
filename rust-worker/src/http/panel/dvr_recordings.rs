@@ -29,7 +29,7 @@ async fn recordings(call: &Call<'_>, ids: &[i64]) -> laravel::Result<Vec<DvrReco
     .await
 }
 
-/// Queues the DVR job (`retry`, `cancel`, `comskip` or `nfo`) for each recording.
+/// Asks the editor for the DVR job (`retry`, `cancel` or `comskip`) of each recording.
 async fn queue(job: &str, ids: &[i64]) -> laravel::Result<()> {
     for id in ids {
         request_job("dvr_recording", json!({ "action": job, "recording_id": id })).await?;
@@ -82,7 +82,9 @@ pub(super) async fn nfo(call: &Call<'_>) -> laravel::Result<Response> {
         .into_iter()
         .partition(|recording| recording.file_path.as_deref().is_some_and(|path| !falsy(path)));
     let queued: Vec<i64> = queued.iter().map(|recording| recording.id).collect();
-    queue("nfo", &queued).await?;
+    for &recording_id in &queued {
+        crate::jobs::GenerateDvrNfo { recording_id }.dispatch().await?;
+    }
     let skipped: Vec<i64> = skipped.iter().map(|recording| recording.id).collect();
     Ok(php_json(200, &json!({ "queued": queued, "skipped": skipped })))
 }

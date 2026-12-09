@@ -6517,18 +6517,6 @@ parameters:
 			path: app/Jobs/FetchTmdbIds.php
 
 		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$generate_nfo_files\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Jobs/GenerateDvrNfo.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$storage_disk\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Jobs/GenerateDvrNfo.php
-
-		-
 			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Relations\\HasMany\:\:eligibleForEpgMapping\(\)\.$#'
 			identifier: method.notFound
 			count: 6
@@ -10283,12 +10271,6 @@ parameters:
 			identifier: argument.type
 			count: 2
 			path: app/Services/NetworkEpgService.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$use_proxy\.$#'
-			identifier: property.notFound
-			count: 3
-			path: app/Services/NfoService.php
 
 		-
 			message: '#^Right side of && is always true\.$#'

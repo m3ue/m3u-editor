@@ -246,7 +246,7 @@ async fn mapped_locations(
 /// Ids per `IN (...)` list, under PostgreSQL's limit on bound parameters.
 const ID_CHUNK: usize = 10_000;
 
-fn key<'a>(value: &'a Value, name: &str) -> Option<&'a Value> {
+pub(crate) fn key<'a>(value: &'a Value, name: &str) -> Option<&'a Value> {
     match value {
         Value::Object(map) => map.get(name).filter(|value| !value.is_null()),
         Value::Array(items) => name
@@ -259,16 +259,16 @@ fn key<'a>(value: &'a Value, name: &str) -> Option<&'a Value> {
 }
 
 /// `$a ?? $b ?? …`
-fn coalesce<'a>(values: impl IntoIterator<Item = Option<&'a Value>>) -> Option<&'a Value> {
+pub(crate) fn coalesce<'a>(values: impl IntoIterator<Item = Option<&'a Value>>) -> Option<&'a Value> {
     values.into_iter().flatten().next()
 }
 
-fn is_scalar(value: &Value) -> bool {
+pub(crate) fn is_scalar(value: &Value) -> bool {
     matches!(value, Value::Bool(_) | Value::Number(_) | Value::String(_))
 }
 
 /// PHP's `empty()`.
-fn empty(value: Option<&Value>) -> bool {
+pub(crate) fn empty(value: Option<&Value>) -> bool {
     match value {
         None | Some(Value::Null) => true,
         Some(Value::Bool(bool)) => !bool,
@@ -1360,7 +1360,7 @@ async fn write_nfo(path: &str, content: &str, mapping: &mut Mapping, timezone: &
 }
 
 /// `xmlElement()`: nothing for null, `''` or arrays.
-fn xml_element(name: &str, value: &Value, attributes: &[(&str, &str)], indent: usize) -> String {
+pub(crate) fn xml_element(name: &str, value: &Value, attributes: &[(&str, &str)], indent: usize) -> String {
     match value {
         Value::Null | Value::Array(_) | Value::Object(_) => return String::new(),
         Value::String(string) if string.is_empty() => return String::new(),
@@ -1378,7 +1378,7 @@ fn xml_element(name: &str, value: &Value, attributes: &[(&str, &str)], indent: u
 }
 
 /// `getScalarValue()`: an array's first value.
-fn scalar_value(value: Option<&Value>) -> Option<Value> {
+pub(crate) fn scalar_value(value: Option<&Value>) -> Option<Value> {
     match value {
         Some(Value::Array(items)) => items.first().cloned(),
         Some(Value::Object(map)) => map.values().next().cloned(),
@@ -1388,7 +1388,7 @@ fn scalar_value(value: Option<&Value>) -> Option<Value> {
 }
 
 /// A PHP `foreach` over a comma-separated string (trimmed) or an array.
-fn list_items(value: &Value) -> Option<Vec<Value>> {
+pub(crate) fn list_items(value: &Value) -> Option<Vec<Value>> {
     match value {
         Value::String(string) => Some(
             string
@@ -1402,7 +1402,7 @@ fn list_items(value: &Value) -> Option<Vec<Value>> {
 }
 
 /// An item's `name` when it is an array, else itself.
-fn item_name(item: &Value) -> Value {
+pub(crate) fn item_name(item: &Value) -> Value {
     match item {
         Value::Array(_) | Value::Object(_) => key(item, "name")
             .cloned()
@@ -2589,7 +2589,7 @@ impl SeriesSync<'_> {
 }
 
 /// `substr($date, 0, 4)`
-fn substr4(value: &str) -> String {
+pub(crate) fn substr4(value: &str) -> String {
     String::from_utf8_lossy(&value.as_bytes()[..value.len().min(4)]).into_owned()
 }
 
@@ -2642,7 +2642,7 @@ fn first_usable_image(values: &[Option<&Value>]) -> Option<Value> {
     None
 }
 
-fn append_scalar(xml: &mut String, tag: &str, value: Option<&Value>) {
+pub(crate) fn append_scalar(xml: &mut String, tag: &str, value: Option<&Value>) {
     if let Some(value) = value.filter(|value| !empty(Some(value)) && is_scalar(value)) {
         *xml += &xml_element(tag, value, &[], 1);
     }
@@ -2650,12 +2650,16 @@ fn append_scalar(xml: &mut String, tag: &str, value: Option<&Value>) {
 
 fn append_image(xml: &mut String, tag: &str, value: Option<&Value>, attributes: &[(&str, &str)]) {
     if let Some(Value::String(url)) = scalar_value(value).filter(|url| !empty(Some(url))) {
-        let resolved = if url.starts_with("http") {
-            url
-        } else {
-            format!("https://image.tmdb.org/t/p/original{url}")
-        };
-        *xml += &xml_element(tag, &Value::String(resolved), attributes, 1);
+        *xml += &xml_element(tag, &Value::String(tmdb_image_url(url)), attributes, 1);
+    }
+}
+
+/// `tmdbImageUrl()`: a bare TMDB path made absolute, a full URL as it is.
+pub(crate) fn tmdb_image_url(url: String) -> String {
+    if url.starts_with("http") {
+        url
+    } else {
+        format!("https://image.tmdb.org/t/p/original{url}")
     }
 }
 

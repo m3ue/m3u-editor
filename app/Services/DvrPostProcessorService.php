@@ -5,7 +5,6 @@ namespace App\Services;
 use App\Enums\DvrRecordingStatus;
 use App\Enums\DvrRuleType;
 use App\Jobs\EnrichDvrMetadata;
-use App\Jobs\GenerateDvrNfo;
 use App\Jobs\IntegrateDvrRecordingToVod;
 use App\Models\DvrRecording;
 use Exception;
@@ -205,7 +204,7 @@ class DvrPostProcessorService
                         'recording_id' => $recording->id,
                     ]);
 
-                    GenerateDvrNfo::dispatch($recording->id)->onQueue('dvr-meta');
+                    app(RustWorker::class)->generateDvrNfo($recording->id);
                 }
 
                 IntegrateDvrRecordingToVod::dispatch($recording->id)->onQueue('dvr-post');

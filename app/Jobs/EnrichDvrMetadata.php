@@ -4,6 +4,7 @@ namespace App\Jobs;
 
 use App\Models\DvrRecording;
 use App\Services\DvrMetadataEnricherService;
+use App\Services\RustWorker;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Log;
@@ -58,7 +59,7 @@ class EnrichDvrMetadata implements ShouldQueue
                 'recording_id' => $recording->id,
             ]);
 
-            GenerateDvrNfo::dispatch($recording->id)->onQueue('dvr-meta');
+            app(RustWorker::class)->generateDvrNfo($recording->id);
         }
 
         Log::info("DVR metadata enrichment complete for recording {$recording->id} — dispatching VOD integration", [

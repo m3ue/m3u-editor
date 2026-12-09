@@ -5,6 +5,7 @@ mod custom_playlist_items;
 mod custom_playlist_processing;
 mod duplicate;
 mod duplicate_custom;
+mod dvr_nfo;
 mod dvr_retention;
 mod dynamic_group_cache;
 mod dynamic_groups;
@@ -37,6 +38,7 @@ pub use custom_playlist_items::{
 pub use custom_playlist_processing::RunCustomPlaylistProcessing;
 pub use duplicate::DuplicatePlaylist;
 pub use duplicate_custom::DuplicateCustomPlaylist;
+pub use dvr_nfo::GenerateDvrNfo;
 pub use dvr_retention::EnforceDvrRetention;
 pub use dynamic_group_cache::QueueDynamicGroupCacheDownloads;
 pub use dynamic_groups::{CollectDynamicGroupIds, RefreshDynamicGroups, Rule as DynamicGroupRule};

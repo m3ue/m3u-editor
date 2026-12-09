@@ -11,6 +11,73 @@ pub fn falsy(value: &str) -> bool {
     value.is_empty() || value == "0"
 }
 
+/// `strip_tags($value)`: PHP's tag-stripping state machine without allowed tags. A `<`
+/// followed by whitespace is text; inside a tag, quoted `>`s and nested `<...>`s don't end it;
+/// `<!-- ... -->` comments, `<!...>` declarations and `<? ... ?>` blocks are dropped whole.
+pub fn strip_tags(value: &str) -> String {
+    #[derive(PartialEq)]
+    enum State {
+        Text,
+        Tag,
+        Processing,
+        Declaration,
+        Comment,
+    }
+
+    let chars: Vec<char> = value.chars().collect();
+    let mut result = String::with_capacity(value.len());
+    let mut state = State::Text;
+    let mut depth = 0usize;
+    let mut quote: Option<char> = None;
+    let previous = |at: usize, back: usize| at.checked_sub(back).map(|at| chars[at]);
+
+    for (at, &character) in chars.iter().enumerate() {
+        match state {
+            State::Text => {
+                if character == '<' && !chars.get(at + 1).is_some_and(|next| next.is_ascii_whitespace()) {
+                    state = State::Tag;
+                } else {
+                    result.push(character);
+                }
+            }
+            State::Tag => match character {
+                '<' if quote.is_none() && !chars.get(at + 1).is_some_and(|next| next.is_ascii_whitespace()) => {
+                    depth += 1
+                }
+                '>' if depth > 0 => depth -= 1,
+                '>' if quote.is_none() => state = State::Text,
+                '"' | '\'' if quote.is_none_or(|open| open == character) => {
+                    quote = if quote.is_some() { None } else { Some(character) }
+                }
+                '!' if previous(at, 1) == Some('<') => state = State::Declaration,
+                '?' if previous(at, 1) == Some('<') => state = State::Processing,
+                _ => {}
+            },
+            State::Processing => {
+                if character == '>' && previous(at, 1) == Some('?') {
+                    state = State::Text;
+                    quote = None;
+                }
+            }
+            State::Declaration => match character {
+                '-' if previous(at, 1) == Some('-') && previous(at, 2) == Some('!') => state = State::Comment,
+                '>' if depth > 0 => depth -= 1,
+                '>' => {
+                    state = State::Text;
+                    quote = None;
+                }
+                _ => {}
+            },
+            State::Comment => {
+                if character == '>' && previous(at, 1) == Some('-') && previous(at, 2) == Some('-') {
+                    state = State::Text;
+                }
+            }
+        }
+    }
+    result
+}
+
 /// `$value ?: ''` for a string that may be falsy.
 pub fn or_empty(value: &str) -> &str {
     if falsy(value) { "" } else { value }
@@ -265,6 +332,29 @@ pub fn ordered_uuid(at: laravel::time::Timestamp) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn strip_tags_follows_php() {
+        // Each expected value is PHP 8.4's strip_tags() of the input
+        let cases = [
+            ("<p>Maze <i>summary</i> &amp; more</p>", "Maze summary &amp; more"),
+            ("a < b and c > d", "a < b and c > d"),
+            ("x<br/>y", "xy"),
+            ("<a href=\"x>y\">link</a>", "link"),
+            ("before<!-- a > b -->after", "beforeafter"),
+            ("<!DOCTYPE html>doc", "doc"),
+            ("<?php echo 1; ?>code", "code"),
+            ("<b>bold <i>nested</b> tail", "bold nested tail"),
+            ("unterminated <b", "unterminated "),
+            ("1 <2 and <3", "1 "),
+            ("<a title='it>s'>q</a>", "q"),
+            ("<<b>>x", "x"),
+            ("tab<\tb>", "tab<\tb>"),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(strip_tags(input), expected, "{input}");
+        }
+    }
 
     #[test]
     fn str_limit_measures_width_like_mbstring() {

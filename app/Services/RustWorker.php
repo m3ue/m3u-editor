@@ -115,6 +115,15 @@ class RustWorker
     }
 
     /**
+     * Queue the Rust `.nfo` sidecar generation for a completed DVR recording (`dvr.nfo`, in
+     * place of GenerateDvrNfo).
+     */
+    public function generateDvrNfo(int $recordingId): string
+    {
+        return $this->push('dvr.nfo', ['recording_id' => $recordingId]);
+    }
+
+    /**
      * Queue the Rust Xtream import in place of ProcessM3uImport::processXtreamApi() after the
      * base URL is resolved. App\Jobs\RustWorker\PlaylistImportStaged (or PlaylistImportFailed)
      * gets $context back and runs the editor-side steps.

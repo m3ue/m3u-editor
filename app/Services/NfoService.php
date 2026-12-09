@@ -2,14 +2,11 @@
 
 namespace App\Services;
 
-use App\Http\Controllers\LogoProxyController;
 use App\Models\Channel;
-use App\Models\DvrRecording;
 use App\Models\Episode;
 use App\Models\Series;
 use App\Models\StrmFileMapping;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Storage;
 use Throwable;
 
 class NfoService
@@ -65,9 +62,9 @@ class NfoService
 
             $poster = $this->getFirstUsableImage($series->cover, $metadata['cover'] ?? null, $metadata['poster_path'] ?? null);
             $backdrop = $this->getFirstUsableImage($series->backdrop_path, $metadata['backdrop_path'] ?? null);
-            $this->appendImage($xml, 'thumb', $poster, useProxy: false, attrs: ['aspect' => 'poster']);
+            $this->appendImage($xml, 'thumb', $poster, attrs: ['aspect' => 'poster']);
             $this->appendImage($xml, 'fanart', $backdrop);
-            $this->appendImage($xml, 'thumb', $metadata['clearlogo'] ?? null, useProxy: false, attrs: ['aspect' => 'clearlogo']);
+            $this->appendImage($xml, 'thumb', $metadata['clearlogo'] ?? null, attrs: ['aspect' => 'clearlogo']);
 
             // Unique IDs (important for scrapers)
             if (! empty($tmdbId)) {
@@ -269,9 +266,9 @@ class NfoService
                 }
             }
 
-            $this->appendImage($xml, 'thumb', $info['poster_path'] ?? $movieData['cover_big'] ?? $movieData['movie_image'] ?? null, useProxy: false, attrs: ['aspect' => 'poster']);
+            $this->appendImage($xml, 'thumb', $info['poster_path'] ?? $movieData['cover_big'] ?? $movieData['movie_image'] ?? null, attrs: ['aspect' => 'poster']);
             $this->appendImage($xml, 'fanart', $info['backdrop_path'] ?? $movieData['backdrop_path'] ?? null);
-            $this->appendImage($xml, 'thumb', $info['clearlogo'] ?? $movieData['clearlogo'] ?? null, useProxy: false, attrs: ['aspect' => 'clearlogo']);
+            $this->appendImage($xml, 'thumb', $info['clearlogo'] ?? $movieData['clearlogo'] ?? null, attrs: ['aspect' => 'clearlogo']);
 
             // Country (mixed string|array of strings|array of {name|iso_3166_1})
             $country = $info['production_countries'] ?? $movieData['country'] ?? null;
@@ -402,17 +399,16 @@ class NfoService
 
     /**
      * Append a single image XML element after normalising the URL.
-     * Supports both bare TMDB paths and absolute URLs, with optional LogoProxy routing.
+     * Supports both bare TMDB paths and absolute URLs.
      */
-    private function appendImage(string &$xml, string $tag, mixed $url, bool $useProxy = false, array $attrs = []): void
+    private function appendImage(string &$xml, string $tag, mixed $url, array $attrs = []): void
     {
         $url = $this->getScalarValue($url);
         if (empty($url) || ! is_string($url)) {
             return;
         }
 
-        $resolved = $useProxy ? $this->dvrImageUrl($url, true) : $this->tmdbImageUrl($url);
-        $xml .= $this->xmlElement($tag, $resolved, $attrs);
+        $xml .= $this->xmlElement($tag, $this->tmdbImageUrl($url), $attrs);
     }
 
     /**
@@ -584,282 +580,5 @@ class NfoService
         }
 
         return trim($name);
-    }
-
-    // ─────────────────────────────────────────────────────────────────────────
-    // DVR NFO generation
-    //
-    // The DVR pipeline stores enriched metadata on DvrRecording.metadata as:
-    //   - metadata.tmdb           (id, type [movie|tv], name, overview,
-    //                              poster_url, backdrop_url, release_date|first_air_date,
-    //                              vote_average, vote_count, genres[], runtime, ...)
-    //   - metadata.tmdb_episode   (name, overview, still_path, air_date, vote_average, ...)
-    //   - metadata.tvmaze         (fallback when TMDB unavailable)
-    //   - metadata.tvmaze_episode (fallback episode payload)
-    //
-    // NFO files are written via the Storage facade onto the same disk that
-    // holds the recording (alongside file_path), which keeps remote disks
-    // (s3/sftp/etc.) working transparently.
-    // ─────────────────────────────────────────────────────────────────────────
-
-    /**
-     * Generate a movie.nfo (next to the recording file) for a VOD-style DvrRecording.
-     */
-    public function generateDvrMovieNfo(DvrRecording $recording, string $disk): bool
-    {
-        try {
-            if (empty($recording->file_path)) {
-                return false;
-            }
-
-            $metadata = $recording->metadata ?? [];
-            $tmdb = $this->metaArray($metadata, 'tmdb');
-            $useProxy = (bool) ($recording->dvrSetting?->use_proxy);
-
-            $title = $this->getScalarValue($tmdb['name'] ?? $tmdb['title'] ?? $recording->title) ?? $recording->title;
-            $plot = $this->getScalarValue($tmdb['overview'] ?? $recording->description ?? null);
-            $releaseDate = $this->getScalarValue($tmdb['release_date'] ?? $tmdb['first_air_date'] ?? null);
-
-            $xml = $this->startXml('movie');
-            $xml .= $this->xmlElement('title', $title);
-            $xml .= $this->xmlElement('originaltitle', $title);
-            $xml .= $this->xmlElement('sorttitle', $title);
-
-            if (! empty($plot)) {
-                $xml .= $this->xmlElement('plot', $plot);
-                $xml .= $this->xmlElement('outline', mb_substr((string) $plot, 0, 300));
-            }
-
-            if (! empty($releaseDate) && is_string($releaseDate)) {
-                $xml .= $this->xmlElement('year', substr($releaseDate, 0, 4));
-                $xml .= $this->xmlElement('premiered', $releaseDate);
-            }
-
-            $this->appendXml($xml, 'rating', $tmdb['vote_average'] ?? null);
-            $this->appendXml($xml, 'votes', $tmdb['vote_count'] ?? null);
-
-            if (! empty($tmdb['runtime']) && is_scalar($tmdb['runtime'])) {
-                $xml .= $this->xmlElement('runtime', $tmdb['runtime']);
-            } elseif (! empty($recording->duration_seconds)) {
-                $xml .= $this->xmlElement('runtime', (int) round($recording->duration_seconds / 60));
-            }
-
-            $this->appendGenres($xml, $tmdb['genres'] ?? null);
-            $this->appendImage($xml, 'thumb', $tmdb['poster_url'] ?? $tmdb['poster_path'] ?? null, $useProxy, ['aspect' => 'poster']);
-            $this->appendImage($xml, 'fanart', $tmdb['backdrop_url'] ?? $tmdb['backdrop_path'] ?? null, $useProxy);
-            $this->appendImage($xml, 'thumb', $tmdb['logo_url'] ?? $tmdb['clearlogo'] ?? null, $useProxy, ['aspect' => 'clearlogo']);
-
-            $tmdbId = $this->getScalarValue($tmdb['id'] ?? null);
-            if (! empty($tmdbId)) {
-                $xml .= $this->xmlElement('uniqueid', $tmdbId, ['type' => 'tmdb', 'default' => 'true']);
-                $xml .= $this->xmlElement('tmdbid', $tmdbId);
-            }
-
-            $xml .= $this->endXml('movie');
-
-            return $this->writeDvrFile($disk, $this->dvrNfoPath($recording->file_path), $xml);
-        } catch (Throwable $e) {
-            Log::error("NfoService: Error generating DVR movie NFO for recording {$recording->id}: {$e->getMessage()}");
-
-            return false;
-        }
-    }
-
-    /**
-     * Generate an episodedetails NFO (next to the recording file) for a series-style DvrRecording.
-     */
-    public function generateDvrEpisodeNfo(DvrRecording $recording, string $disk): bool
-    {
-        try {
-            if (empty($recording->file_path)) {
-                return false;
-            }
-
-            $metadata = $recording->metadata ?? [];
-            $tmdbShow = $this->metaArray($metadata, 'tmdb');
-            $tmdbEp = $this->metaArray($metadata, 'tmdb_episode');
-            $tvmazeEp = $this->metaArray($metadata, 'tvmaze_episode');
-            $useProxy = (bool) ($recording->dvrSetting?->use_proxy);
-
-            $episodeTitle = $this->getScalarValue(
-                $tmdbEp['name'] ?? $tvmazeEp['name'] ?? $recording->subtitle ?? $recording->title
-            ) ?? $recording->title;
-
-            $showTitle = $this->getScalarValue($tmdbShow['name'] ?? $recording->title) ?? $recording->title;
-            $plot = $this->getScalarValue($tmdbEp['overview'] ?? $tvmazeEp['summary'] ?? $recording->description ?? null);
-            $airDate = $this->getScalarValue($tmdbEp['air_date'] ?? $tvmazeEp['airdate'] ?? null);
-
-            $xml = $this->startXml('episodedetails');
-            $xml .= $this->xmlElement('title', $episodeTitle);
-            $xml .= $this->xmlElement('showtitle', $showTitle);
-
-            $this->appendXml($xml, 'season', $recording->season);
-            $this->appendXml($xml, 'episode', $recording->episode);
-
-            if (! empty($plot)) {
-                $xml .= $this->xmlElement('plot', strip_tags((string) $plot));
-            }
-
-            if (! empty($airDate) && is_string($airDate)) {
-                $xml .= $this->xmlElement('aired', $airDate);
-            }
-
-            $this->appendXml($xml, 'rating', $tmdbEp['vote_average'] ?? null);
-
-            if (! empty($recording->duration_seconds)) {
-                $xml .= $this->xmlElement('runtime', (int) round($recording->duration_seconds / 60));
-            }
-
-            $this->appendImage($xml, 'thumb', $tmdbEp['still_path'] ?? $tmdbEp['still_url'] ?? null, $useProxy);
-
-            $tmdbEpId = $this->getScalarValue($tmdbEp['id'] ?? null);
-            $tmdbShowId = $this->getScalarValue($tmdbShow['id'] ?? null);
-            if (! empty($tmdbEpId)) {
-                $xml .= $this->xmlElement('uniqueid', $tmdbEpId, ['type' => 'tmdb', 'default' => 'true']);
-            } elseif (! empty($tmdbShowId)) {
-                $xml .= $this->xmlElement('uniqueid', $tmdbShowId, ['type' => 'tmdb', 'default' => 'true']);
-            }
-
-            $xml .= $this->endXml('episodedetails');
-
-            return $this->writeDvrFile($disk, $this->dvrNfoPath($recording->file_path), $xml);
-        } catch (Throwable $e) {
-            Log::error("NfoService: Error generating DVR episode NFO for recording {$recording->id}: {$e->getMessage()}");
-
-            return false;
-        }
-    }
-
-    /**
-     * Generate a tvshow.nfo in the series folder containing the given DVR episode recording.
-     * Idempotent — safe to call once per episode; rewrites only when content changed.
-     */
-    public function generateDvrShowNfo(DvrRecording $recording, string $disk): bool
-    {
-        try {
-            if (empty($recording->file_path)) {
-                return false;
-            }
-
-            $metadata = $recording->metadata ?? [];
-            $tmdbShow = $this->metaArray($metadata, 'tmdb');
-            $tvmazeShow = $this->metaArray($metadata, 'tvmaze');
-            $useProxy = (bool) ($recording->dvrSetting?->use_proxy);
-
-            $showTitle = $this->getScalarValue(
-                $tmdbShow['name'] ?? $tvmazeShow['name'] ?? $recording->title
-            ) ?? $recording->title;
-
-            $plot = $this->getScalarValue($tmdbShow['overview'] ?? $tvmazeShow['summary'] ?? null);
-            $premiered = $this->getScalarValue($tmdbShow['first_air_date'] ?? $tvmazeShow['premiered'] ?? null);
-
-            $xml = $this->startXml('tvshow');
-            $xml .= $this->xmlElement('title', $showTitle);
-            $xml .= $this->xmlElement('originaltitle', $showTitle);
-            $xml .= $this->xmlElement('sorttitle', $showTitle);
-
-            if (! empty($plot)) {
-                $cleanPlot = strip_tags((string) $plot);
-                $xml .= $this->xmlElement('plot', $cleanPlot);
-                $xml .= $this->xmlElement('outline', mb_substr($cleanPlot, 0, 300));
-            }
-
-            if (! empty($premiered) && is_string($premiered)) {
-                $xml .= $this->xmlElement('year', substr($premiered, 0, 4));
-                $xml .= $this->xmlElement('premiered', $premiered);
-            }
-
-            $this->appendXml($xml, 'rating', $tmdbShow['vote_average'] ?? null);
-            $this->appendGenres($xml, $tmdbShow['genres'] ?? null);
-            $this->appendImage($xml, 'thumb', $tmdbShow['poster_url'] ?? $tmdbShow['poster_path'] ?? null, $useProxy, ['aspect' => 'poster']);
-            $this->appendImage($xml, 'fanart', $tmdbShow['backdrop_url'] ?? $tmdbShow['backdrop_path'] ?? null, $useProxy);
-            $this->appendImage($xml, 'thumb', $tmdbShow['logo_url'] ?? $tmdbShow['clearlogo'] ?? null, $useProxy, ['aspect' => 'clearlogo']);
-
-            $tmdbId = $this->getScalarValue($tmdbShow['id'] ?? null);
-            if (! empty($tmdbId)) {
-                $xml .= $this->xmlElement('uniqueid', $tmdbId, ['type' => 'tmdb', 'default' => 'true']);
-                $xml .= $this->xmlElement('tmdbid', $tmdbId);
-            }
-
-            $xml .= $this->endXml('tvshow');
-
-            // tvshow.nfo lives in the series folder (the parent dir of the recording file).
-            $nfoRelPath = rtrim(dirname($recording->file_path), '/').'/tvshow.nfo';
-
-            return $this->writeDvrFile($disk, $nfoRelPath, $xml);
-        } catch (Throwable $e) {
-            Log::error("NfoService: Error generating DVR tvshow NFO for recording {$recording->id}: {$e->getMessage()}");
-
-            return false;
-        }
-    }
-
-    /**
-     * Decide whether a DVR recording is series-shaped. Delegates to the model so the
-     * NFO sidecars always agree with how the recording was filed in the VOD library.
-     */
-    public function isDvrRecordingSeries(DvrRecording $recording): bool
-    {
-        return $recording->isTvContent();
-    }
-
-    /**
-     * Extract a nested array from a metadata payload, returning [] when missing or non-array.
-     */
-    private function metaArray(array $metadata, string $key): array
-    {
-        return is_array($metadata[$key] ?? null) ? $metadata[$key] : [];
-    }
-
-    /**
-     * Convert a recording file_path (e.g. library/2025/Title/Title - S01E01.mp4) to its NFO sibling path.
-     */
-    private function dvrNfoPath(string $filePath): string
-    {
-        // Replace the file extension with .nfo regardless of container (mp4/mkv/ts).
-        return preg_replace('/\.[A-Za-z0-9]+$/', '.nfo', $filePath) ?? ($filePath.'.nfo');
-    }
-
-    /**
-     * Build the URL written into NFO image fields. When the playlist's DVR setting
-     * has use_proxy enabled we route through LogoProxyController so Kodi/Jellyfin
-     * pull through this app instead of TMDB directly.
-     */
-    private function dvrImageUrl(string $url, bool $useProxy): string
-    {
-        $url = $this->tmdbImageUrl($url);
-
-        if (! $useProxy) {
-            return $url;
-        }
-
-        try {
-            return LogoProxyController::generateProxyUrl($url);
-        } catch (Throwable $e) {
-            Log::warning("NfoService: proxy URL generation failed, falling back to direct URL: {$e->getMessage()}");
-
-            return $url;
-        }
-    }
-
-    /**
-     * Write an NFO file via the Storage facade so it lands on the same disk as the recording.
-     * Skips the write when the destination already contains identical bytes.
-     */
-    private function writeDvrFile(string $disk, string $relPath, string $content): bool
-    {
-        try {
-            $fs = Storage::disk($disk);
-
-            if ($fs->exists($relPath) && $fs->get($relPath) === $content) {
-                return true;
-            }
-
-            return $fs->put($relPath, $content);
-        } catch (Throwable $e) {
-            Log::error("NfoService: Failed to write DVR NFO {$relPath} on disk {$disk}: {$e->getMessage()}");
-
-            return false;
-        }
     }
 }
