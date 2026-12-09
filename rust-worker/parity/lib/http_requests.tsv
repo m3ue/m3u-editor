@@ -965,6 +965,7 @@ stream-timeshift-unix	/timeshift/proxied/guest/45/1764590400/995001.ts
 stream-proxy-log-1	/m3u-proxy-api/_log	@provider
 stream-vod-proxy	/movie/proxied/guest/995002.mkv
 stream-vod-client-profile	/movie/proxied/guest/995002.mkv?profile=999
+stream-vod-cached	/movie/proxied/guest/995006.mkv
 stream-series-proxy	/series/proxied/guest/996001.m3u8
 stream-series-player	/series/proxied/guest/996001.m3u8?player=true
 stream-direct-proxy	/proxied/guest/995002.mkv

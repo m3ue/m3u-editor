@@ -53,7 +53,8 @@ fn fingerprint(
     }
 }
 
-/// The item's morph type, id, playlist and `cacheFingerprint()`.
+/// The item's morph type (its class name: the editor maps no alias for either), id,
+/// playlist and `cacheFingerprint()`.
 async fn identity(item: &Item<'_>) -> laravel::Result<Option<(&'static str, i64, i64, String)>> {
     match item {
         Item::Channel(channel) => {
@@ -64,7 +65,7 @@ async fn identity(item: &Item<'_>) -> laravel::Result<Option<(&'static str, i64,
             let local = (tmdb.as_deref().unwrap_or("").is_empty() && tvdb.as_deref().unwrap_or("").is_empty())
                 .then(|| format!("ch{}", channel.id()));
             Ok(Some((
-                "channel",
+                "App\\Models\\Channel",
                 channel.id(),
                 playlist_id,
                 fingerprint("movie", tmdb, tvdb, None, None, local),
@@ -84,7 +85,7 @@ async fn identity(item: &Item<'_>) -> laravel::Result<Option<(&'static str, i64,
                 || series_tvdb.as_deref().is_some_and(|id| !id.is_empty());
             let local = (!has_external).then(|| format!("ep{}", row.id));
             Ok(Some((
-                "episode",
+                "App\\Models\\Episode",
                 row.id,
                 row.playlist_id,
                 fingerprint("episode", tmdb, series_tvdb, row.season, row.episode_num, local),

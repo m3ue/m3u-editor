@@ -1047,6 +1047,14 @@ foreach ([[1, 'completed', 'cache/parity/one.mp4'], [2, 'downloading', 'cache/pa
         'file_path' => $path, 'failure_count' => 0, 'source' => 'manual', 'created_at' => $now, 'updated_at' => $now,
     ]);
 }
+// A movie with a completed cached copy, keyed by its class as the editor stores it: playback
+// redirects to the copy
+$fixed(995006, $proxied->id, 'Cached Movie', ['url' => $streamUrl('movie', 995006, 'mkv'), 'is_vod' => true, 'user_id' => $proxyUserId]);
+DB::table('cached_content_files')->insert([
+    'uuid' => '00000000-0000-4000-9400-000000000003', 'user_id' => $proxyUserId, 'playlist_id' => $proxied->id, 'cacheable_type' => 'App\\Models\\Channel',
+    'cacheable_id' => 995006, 'content_type' => 'movie', 'content_fingerprint' => 'parity-3', 'status' => 'completed', 'disk' => 'local',
+    'file_path' => 'cache/parity/one.mp4', 'failure_count' => 0, 'source' => 'manual', 'created_at' => $now, 'updated_at' => $now,
+]);
 
 // DVR streams: the completed recording's file and commercial cuts on the DVR disk (each
 // server's DVR_STORAGE_PATH is its copy of dvr-disk/), and a recording whose broadcast the
