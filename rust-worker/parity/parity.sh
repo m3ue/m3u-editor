@@ -29,8 +29,13 @@ export PGHOST=${PGHOST:-$(dotenv DB_HOST)} PGPORT=${PGPORT:-$(dotenv DB_PORT)}
 export PGUSER=${PGUSER:-$(dotenv DB_USERNAME)} PGPASSWORD=${PGPASSWORD:-$(dotenv DB_PASSWORD)}
 pg() { "${PG_BIN:+$PG_BIN/}$1" "${@:2}"; }
 
+# The Redis database the runners and the worker use in place of the editor's (0 and 1), so a job
+# pushed outside the fakes never reaches the real queues: check_parity_queue() reports and clears it
+PARITY_REDIS_DB=${PARITY_REDIS_DB:-12}
+export PARITY_REDIS_DB
+
 # The parity ffprobe (bin/ffprobe) answers from each URL's id, on both sides
-php_on() { PATH="$HERE/bin:$PATH" DB_DATABASE=$1 "$PHP" "$LIB/$2" "${@:3}"; }
+php_on() { PATH="$HERE/bin:$PATH" DB_DATABASE=$1 REDIS_DB="$PARITY_REDIS_DB" REDIS_CACHE_DB="$PARITY_REDIS_DB" "$PHP" "$LIB/$2" "${@:3}"; }
 
 # A step that runs the editor's PHP implementation on the PHP copy: skipped in check mode
 php_side() { [ "$MODE" = check ] || php_on "${PREFIX}_php" "$@"; }
@@ -44,7 +49,7 @@ golden_db() {
         [ -f "$GOLDEN/$name.dump" ] || { echo "no golden database $name in $GOLDEN (PARITY_MODE=record first)"; exit 1; }
         pg dropdb --if-exists "$db" 2>/dev/null; pg createdb "$db"
         pg pg_restore -O -x -d "$db" "$GOLDEN/$name.dump" || exit 1
-        (cd "$EDITOR" && DB_DATABASE="$db" CACHE_STORE=array "$PHP" artisan migrate --force --no-interaction > /dev/null) || exit 1
+        (cd "$EDITOR" && DB_DATABASE="$db" REDIS_DB="$PARITY_REDIS_DB" CACHE_STORE=array "$PHP" artisan migrate --force --no-interaction > /dev/null) || exit 1
     fi
 }
 
@@ -86,7 +91,7 @@ worker_log() {
     dir=$(mktemp -d)
     (cd "$dir" && env -i PATH="$HERE/bin:/usr/bin:/bin" HOME="$HOME" TZ="$APP_TZ" \
         DB_CONNECTION=pgsql DB_HOST="$PGHOST" DB_PORT="$PGPORT" DB_DATABASE="$db" DB_USERNAME="$PGUSER" DB_PASSWORD="$PGPASSWORD" \
-        REDIS_SERVER_PORT="$(dotenv REDIS_SERVER_PORT)" APP_KEY="$(dotenv APP_KEY)" \
+        REDIS_SERVER_PORT="$(dotenv REDIS_SERVER_PORT)" REDIS_DB="$PARITY_REDIS_DB" REDIS_CACHE_DB="$PARITY_REDIS_DB" APP_KEY="$(dotenv APP_KEY)" \
         ${WORKER_ENV:-} "$WORKER" "${@:2}" 2>&1 | grep -v WARN)
 }
 worker() { worker_log "$@" | tail -1; }
@@ -142,7 +147,7 @@ start_provider() {
 make_base() {
     pg dropdb --if-exists "${PREFIX}_base" 2>/dev/null
     pg createdb "${PREFIX}_base"
-    (cd "$EDITOR" && DB_DATABASE="${PREFIX}_base" CACHE_STORE=array "$PHP" artisan migrate --force --no-interaction > /dev/null) || exit 1
+    (cd "$EDITOR" && DB_DATABASE="${PREFIX}_base" REDIS_DB="$PARITY_REDIS_DB" CACHE_STORE=array "$PHP" artisan migrate --force --no-interaction > /dev/null) || exit 1
     local ids
     ids=$(php_on "${PREFIX}_base" seed.php "$PROVIDER") || exit 1
     XTREAM=$(python3 -c "import json,sys;print(json.loads(sys.argv[1])['xtream'])" "$ids")
@@ -1023,6 +1028,42 @@ http_redis_reset() {
     done
 }
 
+# The jobs a suite pushed onto the parity Redis database's queues (the editor's or the worker's)
+# instead of a fake: each one listed by name, the suite failed, the database cleared
+check_parity_queue() {
+    local port leaked
+    port=$(dotenv REDIS_SERVER_PORT)
+    leaked=$(redis-cli -p "$port" -n "$PARITY_REDIS_DB" --scan --pattern '*queues:*' | python3 -I -c '
+import json, subprocess, sys
+port, database = sys.argv[1:3]
+def redis(*args):
+    return subprocess.run(["redis-cli", "-p", port, "-n", database, *args], capture_output=True, text=True).stdout.splitlines()
+for key in sorted(line.strip() for line in sys.stdin):
+    kind = redis("type", key)[0]
+    # The worker keeps payloads in a hash beside its id lists; the editor keeps them in its lists
+    if kind == "hash" and key.endswith(":payloads"):
+        payloads = redis("hvals", key)
+    elif kind == "list" and not key.endswith(":notify") and not key.endswith("}"):
+        payloads = redis("lrange", key, "0", "-1")
+    else:
+        continue
+    for payload in payloads:
+        try:
+            job = json.loads(payload)
+        except ValueError:
+            continue
+        name = job.get("displayName") or job.get("job")
+        if isinstance(name, str):
+            print(f"  {key}: {name}")
+' "$port" "$PARITY_REDIS_DB")
+    if [ -n "$leaked" ]; then
+        echo "  LEAKED: jobs pushed outside the fakes (onto Redis database $PARITY_REDIS_DB, not the real queues)"
+        echo "$leaked"
+        FAILED=1
+    fi
+    redis-cli -p "$port" -n "$PARITY_REDIS_DB" flushdb > /dev/null
+}
+
 # A server's local disk, reset to a copy of the fixtures' (file times kept)
 http_disk() {
     python3 -I -c 'import shutil, sys; shutil.rmtree(sys.argv[1], ignore_errors=True); shutil.copytree(sys.argv[2], sys.argv[1])' "$1" "$PARITY_HTTP_DISK"
@@ -1035,8 +1076,10 @@ http_disk() {
 FAILED=0
 start_provider
 make_base
+check_parity_queue > /dev/null
 for suite in "$@"; do
     "suite_${suite//-/_}"
+    check_parity_queue
 done
 echo "snapshots in $OUT"
 exit $FAILED

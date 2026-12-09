@@ -27,6 +27,13 @@ if (! str_starts_with($database, $prefix.'_')) {
     exit(1);
 }
 
+// parity.sh points the runners' Redis at its own database, so a job pushed outside the fakes
+// lands there (and is reported) instead of on the editor's or the worker's real queue
+if (getenv('REDIS_DB') !== getenv('PARITY_REDIS_DB') || getenv('REDIS_DB') === false) {
+    fwrite(STDERR, "Refusing to run outside parity.sh: REDIS_DB is not the parity Redis database (PARITY_REDIS_DB)\n");
+    exit(1);
+}
+
 Notification::fake();
 
 // The PHP side runs the PHP jobs (the app hands them to the Rust worker on PostgreSQL); the

@@ -109,6 +109,7 @@ and ffprobe checks see the same media whether or not ffmpeg is installed.
 | `API_TESTER` | `../m3u-api-tester` next to this repository | the api-tester checkout |
 | `PARITY_PORT` | `18780` | the port the provider is started on (and stopped after) |
 | `PARITY_DB_PREFIX` | `m3ue_parity` | database names: `<prefix>_base`, `_imported`, `_php`, `_rust` |
+| `PARITY_REDIS_DB` | `12` | the Redis database the PHP runners and the worker use (queues and cache) in place of the editor's 0 and 1. A job left on its queues after a suite was pushed outside the fakes: the suite fails, listing it, and the database is cleared |
 | `PG_BIN` | (the `PATH`) | directory of the PostgreSQL client tools |
 | `WORKER` | `rust-worker/target/release/m3ue-worker` | the worker binary |
 | `PHP` | `php` | the PHP binary |
