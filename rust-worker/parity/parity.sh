@@ -913,12 +913,12 @@ suite_cached_content() {
     php_setup cached-content cached_content.php setup "$XTREAM" "$PROVIDER" | grep -v "\] local\."
     copy_db "${PREFIX}_php" "${PREFIX}_rust"
     php_side cached_content.php php "$PARITY_CACHE_DIR/${PREFIX}_php" | grep -v "\] local\."
-    # One row at a time: the playlist's download lock is held from hand-off to callback
+    # One row at a time: the playlist's download lock is held from the claim to the transfer's end
     for id in $(php_on "${PREFIX}_rust" cached_content.php rows | tail -1); do
-        php_on "${PREFIX}_rust" cached_content.php options "$PARITY_CACHE_DIR/${PREFIX}_rust" "$OUT" "$id" | grep -v "\] local\."
-        [ -f "$OUT/cache-$id.options" ] || continue
-        worker_log "${PREFIX}_rust" cache:download "$OUT/cache-$id.options" > "$OUT/cache-$id.out"
-        php_on "${PREFIX}_rust" cached_content.php callback "$OUT" "$id" | grep -v "\] local\."
+        printf '{"cached_content_file_id": %s, "guard_exempt_ips": ["127.0.0.1"]}' "$id" > "$OUT/cache-$id.attempt"
+        WORKER_ENV="CACHE_STORAGE_PATH=$PARITY_CACHE_DIR/${PREFIX}_rust" \
+            worker_log "${PREFIX}_rust" cache:attempt "$OUT/cache-$id.attempt" > "$OUT/cache-$id.out"
+        echo "  Rust row $id: $(tail -1 "$OUT/cache-$id.out")"
     done
     compare cached-content 0 cached-content
 }

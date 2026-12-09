@@ -38,11 +38,10 @@ use Throwable;
  *   with the private network guard and pins it to the checked address,
  *   streams into `<path>.part` on the cache disk, then moves it into place.
  *   Byte progress is written every 1 MiB; cancelling (which deletes the row)
- *   stops it. App\Jobs\RustWorker\CachedContentDownloaded releases the lock
- *   and queues another attempt after a failure that warrants one.
- * - Waiting and backoff run on the Rust worker: it holds the next attempt for
- *   the delay, then hands it back (PanelJobRequested's
- *   `download_cached_content_file`). Attempts stop a day after the first.
+ *   stops it. The worker then releases the lock and, after a failure that
+ *   warrants one, queues another attempt after the backoff.
+ * - Later attempts (after a wait for a free slot, or a failure) run on the
+ *   Rust worker (`cache.download-file`). Attempts stop a day after the first.
  * - `failed()` marks the row Failed when the job runs out of attempts, so rows
  *   are never left stuck in Downloading.
  */
@@ -233,23 +232,6 @@ class DownloadCachedContentFile implements ShouldQueue
     }
 
     /**
-     * After a failed attempt the queue would have retried (the worker hit an HTTP or
-     * unexpected error): queue the next attempt after the backoff, or give up once
-     * $maxExceptions failures are reached or the day is over.
-     */
-    public static function afterFailedAttempt(int $cachedContentFileId, int $exceptions, ?int $giveUpAt, string $message): void
-    {
-        $job = new self($cachedContentFileId, $exceptions + 1, $giveUpAt);
-        if ($job->exceptions >= $job->maxExceptions || now()->getTimestamp() >= $job->giveUpAt) {
-            $job->failed(new RuntimeException($message));
-
-            return;
-        }
-
-        self::queueAttempt($job, self::BACKOFF_SECONDS[$job->exceptions - 1]);
-    }
-
-    /**
      * Try again once the playlist's other download or live viewers leave a slot free.
      */
     private function waitForFreeSlot(): void
@@ -258,16 +240,16 @@ class DownloadCachedContentFile implements ShouldQueue
     }
 
     /**
-     * Queue $job's attempt after $delaySeconds. The Rust worker holds it for the delay, then
-     * hands it back (PanelJobRequested's `download_cached_content_file`).
+     * Queue $job's attempt after $delaySeconds, on the Rust worker's download queue
+     * (`cache.download-file`).
      */
     private static function queueAttempt(self $job, int $delaySeconds): void
     {
-        app(RustWorker::class)->requestEditorJob('download_cached_content_file', [
+        app(RustWorker::class)->push('cache.download-file', [
             'cached_content_file_id' => $job->cachedContentFileId,
             'exceptions' => $job->exceptions,
             'give_up_at' => $job->giveUpAt,
-        ], $delaySeconds);
+        ], RustWorker::CACHE_QUEUE_SUFFIX, $delaySeconds);
     }
 
     /**

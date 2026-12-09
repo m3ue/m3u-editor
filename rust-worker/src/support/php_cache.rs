@@ -217,6 +217,19 @@ impl CacheLock {
         acquired.then_some(Self { key, owner })
     }
 
+    /// `Cache::restoreLock($name, $owner)`: a lock another process took, to release it.
+    pub fn restore(name: &str, owner: impl Into<String>) -> Self {
+        Self {
+            key: key(name),
+            owner: owner.into(),
+        }
+    }
+
+    /// `->owner()`: the token that releases it.
+    pub fn owner(&self) -> &str {
+        &self.owner
+    }
+
     /// `->forceRelease()`: whoever holds it.
     pub async fn force_release(name: &str) {
         if let Ok(connection) = redis::default_connection() {

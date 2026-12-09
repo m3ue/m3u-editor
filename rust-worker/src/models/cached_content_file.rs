@@ -1,11 +1,19 @@
 use laravel::model::model;
+use laravel::str::Uuid;
 use laravel::time::Timestamp;
 
-/// The editor's `cached_content_files` table, limited to the columns a download writes. Its
-/// timestamps are `timestamp(0) without time zone` in the editor's timezone.
+/// The editor's `cached_content_files` table, limited to the columns a download reads and
+/// writes. Its timestamps are `timestamp(0) without time zone` in the editor's timezone.
 #[model]
 pub struct CachedContentFile {
     pub id: i64,
+    pub uuid: Uuid,
+    pub playlist_id: Option<i64>,
+    /// The cached item's class (`App\Models\Channel` or `App\Models\Episode`).
+    pub cacheable_type: String,
+    pub cacheable_id: i64,
+    /// `provider`, `manual` or `arr`.
+    pub source: String,
     pub status: String,
     pub disk: Option<String>,
     pub file_path: Option<String>,

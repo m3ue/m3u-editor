@@ -597,13 +597,35 @@ pub async fn copy_attributes(options: PathBuf, console: &mut Console) -> laravel
     Ok(())
 }
 
-/// Download a cached content row's source now, without queueing (for local testing). The file
-/// holds the options `DownloadCachedContentFile` sends.
-#[command("cache:download")]
-pub async fn download_cached_content(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
-    let options: crate::media::cached_content::Options = serde_json::from_slice(&std::fs::read(options)?)?;
-    let outcome = crate::media::cached_content::download(&options, &app_time::timezone(None)).await?;
-    console.success(json!(outcome).to_string());
+/// Attempt a cached content row's download now, without queueing (for local testing): the
+/// claim, the transfer and its end, another attempt faked. The file holds
+/// `cached_content_file_id`, and the `guard_exempt_ips` the private network guard lets through.
+#[command("cache:attempt")]
+pub async fn attempt_cached_content(file: PathBuf, console: &mut Console) -> laravel::Result<()> {
+    use crate::media::cached_content_attempt::{self as attempts, Attempt, Next};
+
+    #[derive(serde::Deserialize)]
+    struct Run {
+        cached_content_file_id: i64,
+        #[serde(default)]
+        guard_exempt_ips: Vec<std::net::IpAddr>,
+    }
+
+    let run: Run = serde_json::from_slice(&std::fs::read(file)?)?;
+    let timezone = app_time::timezone(None);
+    let _queue = laravel::queue::fake();
+    match Attempt::first(run.cached_content_file_id)
+        .run(&run.guard_exempt_ips, &timezone)
+        .await?
+    {
+        Next::Transfer(options, context) => {
+            let downloaded = crate::media::cached_content::download(&options, &timezone).await;
+            attempts::transferred(&context, &downloaded, &timezone).await?;
+            console.success(json!(downloaded?).to_string());
+        }
+        Next::Retry(_, delay) => console.line(json!({"status": "waiting", "delay": delay}).to_string()),
+        Next::Stop => console.line(json!({"status": "stopped"}).to_string()),
+    }
     Ok(())
 }
 

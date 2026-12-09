@@ -835,8 +835,8 @@ class RustWorker
 
     /**
      * Queue the Rust download of a claimed cached content row (`cache.download`) on the
-     * worker's own download queue, in place of DownloadCachedContentFile's transfer.
-     * App\Jobs\RustWorker\CachedContentDownloaded finishes it.
+     * worker's own download queue, in place of DownloadCachedContentFile's transfer. The worker
+     * finishes it: it releases the playlist's lock and queues any further attempt itself.
      *
      * @param  array{file_id: int, url: string, user_agent: string, timeout: int, max_redirects: int, disk_root: string, relative_path: string}  $options
      * @param  array<string, mixed>  $context

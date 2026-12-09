@@ -3,14 +3,12 @@
 /**
  * The cached-content suite: DownloadCachedContentFile over rows whose sources are the parity
  * provider's cache files (see the api-tester's app/cache_source.py), each side downloading
- * into its own cache directory (PARITY_CACHE_DIR/<database>), in PHP or as the options the
- * editor hands the Rust worker.
+ * into its own cache directory (PARITY_CACHE_DIR/<database>): the PHP job from git, against
+ * the worker's attempt (its `cache:attempt`).
  *
  * Usage: DB_DATABASE=<copy> php cached_content.php setup <playlist_id> <provider>
  *        DB_DATABASE=<copy> php cached_content.php php <cache_dir>
  *        DB_DATABASE=<copy> php cached_content.php rows
- *        DB_DATABASE=<copy> php cached_content.php options <cache_dir> <out_dir> <row_id>
- *        DB_DATABASE=<copy> php cached_content.php callback <out_dir> <row_id>
  *
  * The rows: movies and an episode downloaded whole, without a Content-Length, through three
  * redirects (absolute and relative), past the redirect limit, redirected to a link-local
@@ -19,23 +17,19 @@
  * extension (the item's container extension is used), and a private source URL.
  *
  * The php mode runs the job's PHP transfer from git (PARITY_PHP_REV), since the editor's job
- * now hands it to the worker.
+ * now hands it to the worker, and the worker runs the attempts after the first.
  *
  * The private network guard refuses the provider's 127.0.0.1, so both sides treat that one
  * address as public: PHP through a copy of PrivateNetworkGuard loaded in its place, the worker
- * through its options' guard_exempt_ips.
+ * through its attempt's guard_exempt_ips.
  */
 
 use App\Enums\CachedContentFileStatus;
-use App\Jobs\DownloadCachedContentFile;
 use App\Jobs\ParityPhpDownloadCachedContentFile;
-use App\Jobs\RustWorker\CachedContentDownloaded;
 use App\Models\CachedContentFile;
 use App\Models\Channel;
 use App\Models\Episode;
 use App\Models\Playlist;
-use App\Services\RustWorker;
-use Illuminate\Contracts\Queue\Job;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 
@@ -128,32 +122,4 @@ if ($mode === 'php') {
     echo '  PHP ', CachedContentFile::query()->where('status', 'completed')->count(), " completed\n";
 } elseif ($mode === 'rows') {
     echo $rows()->implode(' '), "\n";
-} elseif ($mode === 'options') {
-    // One row's hand-off, as the worker's options (with the provider's address exempt). One row
-    // per run: the playlist's download lock stays held until the row's callback
-    [$outDir, $id] = [$argv[3], (int) $argv[4]];
-    @unlink("{$outDir}/cache-{$id}.options");
-    $worker = Mockery::mock(RustWorker::class)->makePartial();
-    $worker->shouldReceive('isEnabled')->andReturnTrue();
-    $worker->shouldReceive('push')->andReturnUsing(function (string $job, array $data) use ($outDir, $id): string {
-        file_put_contents("{$outDir}/cache-{$id}.json", json_encode($data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
-        file_put_contents("{$outDir}/cache-{$id}.options", json_encode([...$data['options'], 'guard_exempt_ips' => ['127.0.0.1']], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
-
-        return 'parity';
-    });
-    app()->instance(RustWorker::class, $worker);
-    $job = new DownloadCachedContentFile($id);
-    $job->setJob(Mockery::mock(Job::class));
-    $job->handle();
-} elseif ($mode === 'callback') {
-    // A retryable failure queues the next attempt through the worker: stubbed so it isn't
-    // pushed onto the parity Redis queue
-    app(RustWorker::class)->shouldReceive('requestEditorJob')->andReturn('parity');
-    $data = json_decode(file_get_contents("{$argv[2]}/cache-{$argv[3]}.json"), true);
-    $output = file_get_contents("{$argv[2]}/cache-{$argv[3]}.out");
-    $result = json_decode(substr($output, strrpos($output, '{"')), true);
-    $queueJob = Mockery::mock(Job::class);
-    $queueJob->shouldReceive('delete');
-    (new CachedContentDownloaded)->handle($queueJob, ['result' => $result, 'context' => $data['context']]);
-    echo "  Rust row {$argv[3]}: {$result['status']}\n";
 }

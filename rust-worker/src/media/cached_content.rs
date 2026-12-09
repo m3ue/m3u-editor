@@ -1,10 +1,11 @@
 //! Cached content downloads: the transfer half of the editor's `DownloadCachedContentFile`.
 //!
-//! The editor claims the row (moving it to Downloading), holds its playlist's download lock
-//! and resolves the source URL and file path; this streams the source into `<path>.part` on
-//! the cache disk, every redirect hop checked by the private network guard and pinned to the
-//! address that was checked, then moves it into place and completes the row. Byte progress is
-//! written every MiB. Cancelling deletes the row, which the download polls for.
+//! An attempt (`media::cached_content_attempt`, or the editor's first) claims the row (moving
+//! it to Downloading), holds its playlist's download lock and resolves the source URL and file
+//! path; this streams the source into `<path>.part` on the cache disk, every redirect hop
+//! checked by the private network guard and pinned to the address that was checked, then moves
+//! it into place and completes the row. Byte progress is written every MiB. Cancelling deletes
+//! the row, which the download polls for.
 
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
@@ -30,7 +31,7 @@ const PROGRESS_THRESHOLD: u64 = 1_048_576;
 const READ_CHUNK_SIZE: u64 = 65_536;
 const CANCELLATION_CHECK_INTERVAL: Duration = Duration::from_secs(2);
 
-/// What the editor's `DownloadCachedContentFile` hands over once it claimed the row.
+/// What an attempt hands over once it claimed the row.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Options {
     pub file_id: i64,
@@ -424,7 +425,7 @@ impl<'a> Download<'a> {
 }
 
 /// `markFailed()`: Failed, with the reason (cut to 8,000 characters) and one more failure.
-async fn mark_failed(id: i64, reason: &str, timezone: &TimeZone) -> laravel::Result<()> {
+pub(crate) async fn mark_failed(id: i64, reason: &str, timezone: &TimeZone) -> laravel::Result<()> {
     let Some(row) = CachedContentFile::query()
         .filter(CachedContentFile::id.eq(id))
         .first()
@@ -447,7 +448,7 @@ async fn mark_failed(id: i64, reason: &str, timezone: &TimeZone) -> laravel::Res
 
 /// `markCancelled()`: Failed with the reason, without counting a failure (a no-op once the
 /// cancel deleted the row).
-async fn mark_cancelled(id: i64, reason: &str, timezone: &TimeZone) -> laravel::Result<()> {
+pub(crate) async fn mark_cancelled(id: i64, reason: &str, timezone: &TimeZone) -> laravel::Result<()> {
     let now = Some(app_time::to_second(app_time::now(timezone)));
     update!(CachedContentFile::query().filter(CachedContentFile::id.eq(id)) {
         status: "failed".to_string(),
