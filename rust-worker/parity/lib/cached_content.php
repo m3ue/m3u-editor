@@ -146,6 +146,9 @@ if ($mode === 'php') {
     $job->setJob(Mockery::mock(Job::class));
     $job->handle();
 } elseif ($mode === 'callback') {
+    // A retryable failure queues the next attempt through the worker: stubbed so it isn't
+    // pushed onto the parity Redis queue
+    app(RustWorker::class)->shouldReceive('requestEditorJob')->andReturn('parity');
     $data = json_decode(file_get_contents("{$argv[2]}/cache-{$argv[3]}.json"), true);
     $output = file_get_contents("{$argv[2]}/cache-{$argv[3]}.out");
     $result = json_decode(substr($output, strrpos($output, '{"')), true);

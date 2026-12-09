@@ -312,10 +312,12 @@ pub async fn sync_xtream_series(options: PathBuf, console: &mut Console) -> lara
 }
 
 /// Run an `xtream.stats`, `xtream.refresh-profiles` or `xtream.dns-health` job now, without
-/// queueing (for local testing): the calls and their finish (the DNS checks only print). The
-/// file holds `{"job": ..., "data": ...}` as the editor pushes it.
+/// queueing (for local testing): the calls and their finish (the DNS checks only print), with
+/// the queue faked (a playlist save can queue the primary profile's refresh). The file holds
+/// `{"job": ..., "data": ...}` as the editor pushes it.
 #[command("xtream:account-calls")]
 pub async fn xtream_account_calls(pushed: PathBuf, console: &mut Console) -> laravel::Result<()> {
+    let _queue = laravel::queue::fake();
     let pushed: Value = serde_json::from_slice(&std::fs::read(pushed)?)?;
     let data = &pushed["data"];
     let result = match pushed["job"].as_str() {
