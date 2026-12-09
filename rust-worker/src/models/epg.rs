@@ -1,3 +1,4 @@
+use laravel::db::{self, col};
 use laravel::model::model;
 use laravel::str::Uuid;
 use laravel::time::Timestamp;
@@ -27,6 +28,7 @@ pub struct Epg {
     pub errors: Option<String>,
     pub source_type: Option<String>,
     pub sd_username: Option<String>,
+    pub uploads: Option<String>,
     pub updated_at: Option<Timestamp>,
 }
 
@@ -34,6 +36,49 @@ impl Epg {
     /// `isSchedulesDirectDisabled()`: a SchedulesDirect EPG while `SCHEDULES_DIRECT_ENABLED` is off.
     pub fn is_schedules_direct_disabled(&self) -> bool {
         self.source_type.as_deref() == Some("schedules_direct") && !crate::config::schedules_direct_enabled()
+    }
+
+    /// `hasDvrEnabled()`: whether a channel mapped to this EPG belongs to a playlist, a
+    /// merged playlist's source or a custom playlist with DVR enabled (`resolveDvrEnabledOwners()`).
+    pub async fn has_dvr_enabled(&self) -> laravel::Result<bool> {
+        let settings: Vec<(Option<i64>, Option<i64>, Option<i64>)> = db::table("dvr_settings")
+            .select(["playlist_id", "custom_playlist_id", "merged_playlist_id"])
+            .filter(col("enabled").eq(true))
+            .get()
+            .await?;
+        let mut playlist_ids: Vec<i64> = settings.iter().filter_map(|setting| setting.0).collect();
+        let custom_playlist_ids: Vec<i64> = settings.iter().filter_map(|setting| setting.1).collect();
+        let merged_playlist_ids: Vec<i64> = settings.iter().filter_map(|setting| setting.2).collect();
+        if !merged_playlist_ids.is_empty() {
+            let sources: Vec<i64> = db::table("merged_playlist_playlist")
+                .filter(col("merged_playlist_id").is_in(merged_playlist_ids))
+                .pluck("playlist_id")
+                .await?;
+            playlist_ids.extend(sources);
+        }
+        // `constrainToDvrOwners()`: no owner, no channel
+        if playlist_ids.is_empty() && custom_playlist_ids.is_empty() {
+            return Ok(false);
+        }
+
+        let mut owned = col("channels.playlist_id").is_in(playlist_ids);
+        if !custom_playlist_ids.is_empty() {
+            owned = owned
+                | col("channels.custom_playlist_id").is_in(custom_playlist_ids.clone())
+                | col("channels.id").is_in(
+                    db::table("channel_custom_playlist")
+                        .select(["channel_id"])
+                        .filter(col("custom_playlist_id").is_in(custom_playlist_ids)),
+                );
+        }
+        db::table("channels")
+            .join(
+                "epg_channels",
+                col("epg_channels.id").eq(col("channels.epg_channel_id")),
+            )
+            .filter(col("epg_channels.epg_id").eq(self.id) & owned)
+            .exists()
+            .await
     }
 }
 

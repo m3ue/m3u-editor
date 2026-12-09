@@ -4,7 +4,6 @@ namespace App\Jobs\RustWorker;
 
 use App\Jobs\DownloadCachedContentFile;
 use App\Jobs\FetchTmdbIds;
-use App\Jobs\GenerateEpgCache;
 use App\Jobs\MapPlaylistChannelsToEpg;
 use App\Jobs\MatchMediaServerSources;
 use App\Jobs\ProcessEpgImport;
@@ -30,7 +29,7 @@ use Illuminate\Support\Facades\Bus;
  * Pushed onto the `default` queue by the Rust app's panel API when an action it served
  * hands work to the editor's jobs: a playlist import in the sync run the action started,
  * a media server library sync, a playlist's series or VOD metadata fetch, a TMDB fetch, an
- * EPG import, cache build, mapping or candidate build, or a Plex DVR sync. Delayed work
+ * EPG import or mapping, or a Plex DVR sync. Delayed work
  * comes back here too, once the worker has held it for the delay (`editor.request-job`). The worker's jobs
  * use it too: a media server library refresh after a STRM sync, or the rest of the PHP job
  * chain a run took over (`resume_chain`), that chain's catch callbacks when the run failed
@@ -39,7 +38,7 @@ use Illuminate\Support\Facades\Bus;
 class PanelJobRequested
 {
     /**
-     * @param  array{job: string, data: array<string, mixed>}  $data  `job` is process_m3u_import, process_series, process_vod, fetch_tmdb_ids (`match_source_playlist_ids` chains a source match rebuild for each after the lookup), process_epg_import (`queued_at` for a delayed resync), generate_epg_cache, map_epg, queue_dynamic_group_cache_downloads, download_cached_content_file (a held-back download attempt), dvr_recording (`action` is retry, cancel, comskip or nfo), plex_dvr_sync, refresh_media_server_library, held_media_server_library_refresh (one queueAfter() held for its delay), resume_chain, fail_chain (`chain` and `message`), dispatch_chain or panel_action
+     * @param  array{job: string, data: array<string, mixed>}  $data  `job` is process_m3u_import, process_series, process_vod, fetch_tmdb_ids (`match_source_playlist_ids` chains a source match rebuild for each after the lookup), process_epg_import (`queued_at` for a delayed resync), map_epg, queue_dynamic_group_cache_downloads, download_cached_content_file (a held-back download attempt), dvr_recording (`action` is retry, cancel, comskip or nfo), plex_dvr_sync, refresh_media_server_library, held_media_server_library_refresh (one queueAfter() held for its delay), resume_chain, fail_chain (`chain` and `message`), dispatch_chain or panel_action
      */
     public function handle(Job $job, array $data): void
     {
@@ -75,7 +74,6 @@ class PanelJobRequested
             'process_epg_import' => ($epg = Epg::find($input['epg_id'] ?? null))
                 ? Bus::dispatch($this->epgImport($epg, $input['queued_at'] ?? null))
                 : null,
-            'generate_epg_cache' => Bus::dispatch(new GenerateEpgCache((string) $input['uuid'], notify: true)),
             'map_epg' => Bus::dispatch(new MapPlaylistChannelsToEpg(
                 epg: (int) $input['epg_id'],
                 playlist: $input['playlist_id'] ?? null,

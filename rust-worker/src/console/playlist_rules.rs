@@ -956,7 +956,7 @@ pub async fn sync_completed(cases: PathBuf, console: &mut Console) -> laravel::R
 
     use crate::jobs::{
         MergePlaylistChannels, MergePlaylistSeries, ProbeLiveStreams, ProcessChannelScrubber, RequestEditorJob,
-        RunCustomPlaylistProcessing, RunFindReplaceRules, RunPostProcess, SyncCustomPlaylist,
+        RunCustomPlaylistProcessing, RunFindReplaceRules, RunPostProcess, StartEpgCache, SyncCustomPlaylist,
     };
     use crate::playlist::sync_listener::{self, Synced};
 
@@ -1057,6 +1057,10 @@ pub async fn sync_completed(cases: PathBuf, console: &mut Console) -> laravel::R
         for pushed in queue.pushed::<RunPostProcess>() {
             let job = pushed.job();
             lines.push(json!({"job": "post-process.run", "post_process_id": job.post_process_id, "target": job.target, "sync_status_id": job.sync_status_id}));
+        }
+        // As the editor request it replaced (`generate_epg_cache`), the line the golden recorded
+        for pushed in queue.pushed::<StartEpgCache>() {
+            lines.push(request("generate_epg_cache", &json!({"uuid": pushed.job().uuid})));
         }
         for (_, data) in callbacks.take() {
             lines.push(request(data["job"].as_str().unwrap_or_default(), &data["data"]));

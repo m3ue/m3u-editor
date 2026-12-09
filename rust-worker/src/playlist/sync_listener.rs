@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use crate::http::panel::request_job;
 use crate::jobs::{
     MergePlaylistChannels, MergePlaylistSeries, ProbeLiveStreams, ProcessChannelScrubber, RunFindReplaceRules,
+    StartEpgCache,
 };
 use crate::models::{ChannelScrubber, Epg, Playlist, SyncRun, SyncRunPhase as Phase};
 use crate::playlist::sync_pipeline;
@@ -297,7 +298,12 @@ async fn epg_synced(epg_id: i64) -> laravel::Result<()> {
                 .set("updated_at", now),
         )
         .await?;
-    request_job("generate_epg_cache", json!({"uuid": epg.uuid.to_string()})).await?;
+    StartEpgCache {
+        uuid: epg.uuid.to_string(),
+        notify: true,
+    }
+    .dispatch()
+    .await?;
 
     // The Plex DVR's guide (the EPG data changed)
     request_job("plex_dvr_sync", json!({"trigger": "epg_sync"})).await?;

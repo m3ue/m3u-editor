@@ -7,6 +7,7 @@ use serde_json::json;
 
 use super::{Call, Changes, request_job};
 use crate::http::response::php_json;
+use crate::jobs::StartEpgCache;
 use crate::models::{Epg, EpgPolicy};
 use crate::playlist::sync_reset;
 
@@ -71,7 +72,12 @@ pub(super) async fn cache(call: &Call<'_>) -> laravel::Result<Response> {
             .zero("cache_progress", epg.cache_progress)
             .save(call, Epg::query().filter(Epg::id.eq(epg.id)))
             .await?;
-        request_job("generate_epg_cache", json!({ "uuid": epg.uuid.to_string() })).await?;
+        StartEpgCache {
+            uuid: epg.uuid.to_string(),
+            notify: true,
+        }
+        .dispatch()
+        .await?;
         caching.push(epg.id);
     }
     Ok(php_json(200, &json!({ "caching": caching })))

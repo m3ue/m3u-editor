@@ -12,14 +12,16 @@ use serde_json::{Value, json};
 use crate::epg::cache::{self, BuildOptions};
 use crate::models::Epg;
 use crate::notifications::Notification;
-use crate::support::{app_time, callbacks, lock::RedisLock};
+use crate::support::settings::GeneralSettings;
+use crate::support::{app_time, callbacks, lock::RedisLock, storage, strings};
 
 /// Longer than a rebuild may take (the job's timeout), so a crashed worker can't hold it forever.
 const LOCK_SECONDS: u64 = 125 * 60;
 
 /// Queued by the editor's `GenerateEpgCache` (when `RUST_WORKER_ENABLED=true`) in place of
-/// `EpgCacheService::cacheEpgData()`'s XMLTV parse. The editor finishes the cache (metadata,
-/// DVR programmes, notifications) when the outcome comes back on its `import` queue.
+/// `EpgCacheService::cacheEpgData()`'s XMLTV parse, and by the worker's `StartEpgCache`. The
+/// editor finishes the cache (metadata, DVR programmes, notifications) when the outcome comes
+/// back on its `import` queue.
 #[derive(Queueable)]
 pub struct GenerateEpgCache {
     pub epg_id: i64,
@@ -73,6 +75,128 @@ impl GenerateEpgCache {
     }
 }
 
+/// `EpgCacheService::DVR_PROGRESS_START`: with DVR, the parse reports up to here.
+const DVR_PROGRESS_START: i64 = 60;
+
+/// The editor's `GenerateEpgCache` job, queued by the worker (the EPG sync's listener and the
+/// panel's Generate Cache): a merged EPG has no cache of its own, a missing XMLTV file fails
+/// the cache, otherwise the EPG is marked as caching and its build (`GenerateEpgCache`)
+/// queued. The editor's job was unique per EPG until it ran; a duplicate here marks the EPG
+/// as caching again, and the build's lock keeps the two builds apart.
+#[derive(Queueable)]
+pub struct StartEpgCache {
+    pub uuid: String,
+    #[serde(default)]
+    pub notify: bool,
+}
+
+#[job(name = "epg.start-cache", timeout = 5.minutes(), tries = 2)]
+impl StartEpgCache {
+    async fn handle(self) -> laravel::Result<()> {
+        let uuid = self.uuid.as_str();
+        let epg = match uuid.parse::<laravel::str::Uuid>() {
+            Ok(parsed) => Epg::query().filter(Epg::uuid.eq(parsed)).first().await?,
+            Err(_) => None,
+        };
+        let Some(epg) = epg else {
+            tracing::error!("EPG with UUID {uuid} not found for cache generation.");
+            return Ok(());
+        };
+        let notify = self.notify;
+        let timezone = GeneralSettings::load().await?.timezone_name();
+        let now = app_time::to_second(app_time::now(&app_time::timezone(Some(&timezone))));
+        // `microtime(true)`, for the build's duration
+        let started_at = app_time::instant().as_microsecond() as f64 / 1_000_000.0;
+
+        if epg.is_merged.unwrap_or(false) {
+            tracing::info!("Skipping cache generation for merged EPG {}.", epg.uuid);
+            Epg::query()
+                .filter(Epg::id.eq(epg.id))
+                .update_values(
+                    Values::new()
+                        .set("status", "completed")
+                        .set("is_cached", false)
+                        .set("cache_progress", 0)
+                        .set("processing_started_at", None::<Timestamp>)
+                        .set("processing_phase", None::<String>)
+                        .set("updated_at", now),
+                )
+                .await?;
+            return Ok(());
+        }
+
+        Epg::query()
+            .filter(Epg::id.eq(epg.id))
+            .update_values(
+                Values::new()
+                    .set("status", "processing")
+                    .set("processing_started_at", now)
+                    .set("processing_phase", "cache")
+                    .set("updated_at", now),
+            )
+            .await?;
+
+        let Some(file) = source_file_path(&epg) else {
+            return mark_failed(&epg, &timezone).await;
+        };
+
+        // `cacheBuildPlan()`
+        let has_dvr = epg.has_dvr_enabled().await?;
+        // `markCacheCleared()`
+        Epg::query()
+            .filter(Epg::id.eq(epg.id))
+            .update_values(
+                Values::new()
+                    .set("is_cached", false)
+                    .set("cache_meta", None::<Value>)
+                    .set("cache_progress", 0)
+                    .set("updated_at", now),
+            )
+            .await?;
+        let uuid = epg.uuid.to_string();
+        GenerateEpgCache {
+            epg_id: epg.id,
+            cache_root: storage::local_disk().join(format!("epg-cache/{uuid}")),
+            uuid,
+            file,
+            timezone,
+            progress_ceiling: if has_dvr { DVR_PROGRESS_START } else { 99 },
+            total_channels: epg.channel_count.into(),
+            total_programmes: epg.programme_count.into(),
+            context: json!({ "has_dvr": has_dvr, "notify": notify, "started_at": started_at }),
+        }
+        .dispatch()
+        .await?;
+        Ok(())
+    }
+}
+
+/// `EpgCacheService::sourceFilePath()`: the downloaded XMLTV (SchedulesDirect, or a URL),
+/// else the upload, else a local path in the URL; `None` (logged) when it isn't there.
+fn source_file_path(epg: &Epg) -> Option<PathBuf> {
+    let url = epg.url.as_deref().filter(|url| !strings::falsy(url));
+    let upload = epg.uploads.as_deref().filter(|upload| !strings::falsy(upload));
+    let path =
+        if epg.source_type.as_deref() == Some("schedules_direct") || url.is_some_and(|url| url.starts_with("http")) {
+            Some(storage::local_disk().join(format!("epg/{}/epg.xml", epg.uuid)))
+        } else if let Some(upload) = upload
+            .map(|upload| storage::local_disk().join(upload))
+            .filter(|path| path.exists())
+        {
+            Some(upload)
+        } else {
+            url.map(PathBuf::from)
+        };
+    match path {
+        Some(path) if path.exists() => Some(path),
+        path => {
+            let shown = path.map(|path| path.display().to_string()).unwrap_or_default();
+            tracing::error!("EPG file not found: {shown}");
+            None
+        }
+    }
+}
+
 /// `GenerateEpgCache::cacheFailed()`, as the editor's `EpgCacheGenerationFailed` ran it for a
 /// failed rebuild: the error logged, the cache marked failed and the owner told to run it again.
 pub async fn cache_failed(epg_id: i64, error: &laravel::Error, timezone: &str) -> laravel::Result<()> {
@@ -80,6 +204,11 @@ pub async fn cache_failed(epg_id: i64, error: &laravel::Error, timezone: &str) -
         return Ok(());
     };
     tracing::error!("Failed to cache EPG data for {}: {error}", epg.name);
+    mark_failed(&epg, timezone).await
+}
+
+/// `cacheFailed()`: the cache marked failed and the owner told to run it again.
+async fn mark_failed(epg: &Epg, timezone: &str) -> laravel::Result<()> {
     // The status leaves processing, so the update always writes (with `updated_at`)
     let now = app_time::to_second(app_time::now(&app_time::timezone(Some(timezone))));
     Epg::query()
