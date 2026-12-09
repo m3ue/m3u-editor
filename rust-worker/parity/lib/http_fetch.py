@@ -16,6 +16,8 @@ the server's database, and `{sql:<query>}` the first column of the query's first
 rows without a uuid; the query can't hold `{` or `}`). `@panel <user>` signs the request as the editor's panel API client does
 (the editor's RustPanel), as that user id (or `email:<address>`'s). Lines starting with # are
 comments.
+With `PARITY_EDITOR_JOBS_PORT`, the editor jobs a request handed back run after it (see
+run_editor_jobs()).
 Gzipped bodies are written unzipped (the two apps' compressors differ byte for byte).
 """
 
@@ -27,6 +29,7 @@ import hmac
 import http.client
 import os
 import re
+import socket
 import subprocess
 import sys
 import time
@@ -56,6 +59,34 @@ def psql(query: str) -> subprocess.CompletedProcess:
         [os.path.join(os.environ.get("PG_BIN", ""), "psql"), "-d", os.environ["PARITY_HTTP_DB"], "-At", "-c", query],
         capture_output=True, check=False,
     )
+
+
+def editor_jobs_waiting() -> bool:
+    """Whether the editor's queue (`PARITY_REDIS_DB`) holds work the worker handed back."""
+    prefix = os.environ.get("PARITY_REDIS_PREFIX") or "m3u_editor_database_"
+    key = f"{prefix}queues:default".encode()
+    command = b"".join(
+        b"*%d\r\n" % len(parts) + b"".join(b"$%d\r\n%s\r\n" % (len(part), part) for part in parts)
+        for parts in ([b"SELECT", os.environ.get("PARITY_REDIS_DB", "0").encode()], [b"LLEN", key])
+    )
+    with socket.create_connection(("127.0.0.1", int(os.environ.get("PARITY_REDIS_PORT") or 6379))) as redis:
+        redis.sendall(command)
+        replies = b""
+        while replies.count(b"\r\n") < 2:
+            replies += redis.recv(64)
+    return replies.split(b"\r\n")[1] != b":0"
+
+
+def run_editor_jobs() -> None:
+    """The editor jobs the worker handed back, run by the editor beside it
+    (`PARITY_EDITOR_JOBS_PORT`, the router's `/__parity/editor-jobs`) as its queue would."""
+    port = os.environ.get("PARITY_EDITOR_JOBS_PORT")
+    if not port or not editor_jobs_waiting():
+        return
+    connection = http.client.HTTPConnection("127.0.0.1", int(port), timeout=300)
+    connection.request("POST", "/__parity/editor-jobs")
+    connection.getresponse().read()
+    connection.close()
 
 
 def jwt(claims: str) -> str:
@@ -172,6 +203,8 @@ def main() -> int:
             file.write(("\n".join(lines) + "\n\n").encode())
             file.write(body)
         connection.close()
+        if target == port:
+            run_editor_jobs()
     return 0
 
 

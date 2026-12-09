@@ -903,7 +903,7 @@ suite_cached_content() {
 # (each takes the database, the port, then any NAME=value settings to start it with)
 start_http_php() {
     # The parity ffprobe first, as the worker's PATH has it
-    (cd "$EDITOR/public" && exec env PATH="$HERE/bin:$PATH" DB_DATABASE="$1" "${@:3}" "$PHP" -S "127.0.0.1:$2" "$LIB/http_router.php" > "$OUT/http-php.log" 2>&1) &
+    (cd "$EDITOR/public" && exec env PATH="$HERE/bin:$PATH" DB_DATABASE="$1" "${@:3}" "$PHP" -S "127.0.0.1:$2" "$LIB/http_router.php" > "$OUT/${HTTP_PHP_LOG:-http-php}.log" 2>&1) &
     HTTP_PIDS="${HTTP_PIDS:-} $!"
 }
 start_http_rust() {
@@ -924,6 +924,7 @@ wait_http() {
 stop_http() {
     [ -n "${HTTP_PIDS:-}" ] && kill $HTTP_PIDS 2>/dev/null
     pkill -f -- "-S 127.0.0.1:${PARITY_HTTP_PHP_PORT:-18781} " 2>/dev/null
+    pkill -f -- "-S 127.0.0.1:${PARITY_HTTP_EDITOR_PORT:-18783} " 2>/dev/null
     HTTP_PIDS=
     return 0
 }
@@ -935,7 +936,7 @@ HTTP_OVERRIDES=(DISABLE_M3U_XTREAM_FORMAT=true PROXY_URL_OVERRIDE=https://overri
     PROXY_URL_OVERRIDE_INCLUDE_LOGOS=false "TVGID_REGEX=/[^a-z0-9]/")
 suite_http() {
     echo "### http: the public routes the worker serves (responses compared with PHP's)"
-    local php_port=${PARITY_HTTP_PHP_PORT:-18781} rust_port=${PARITY_HTTP_RUST_PORT:-18782} pass settings
+    local php_port=${PARITY_HTTP_PHP_PORT:-18781} rust_port=${PARITY_HTTP_RUST_PORT:-18782} editor_port=${PARITY_HTTP_EDITOR_PORT:-18783} pass settings
     # Both servers (and the fixtures) run at one pinned instant, before any file the run writes,
     # so a guide cached on disk is fresh for its six hours unless the setup aged it. Each server
     # gets its own local disk, a copy of the fixtures' (the EPG caches and planted guides).
@@ -984,7 +985,13 @@ suite_http() {
             DVR_STORAGE_PATH="$rust_storage/app/private/dvr-disk" REVERB_APP_SECRET=parity-secret \
             REDIS_DB="$HTTP_REDIS_DB" REDIS_CACHE_DB="$HTTP_REDIS_CACHE_DB" "${HTTP_STREMIO[@]}" ${settings[@]+"${settings[@]}"}
         wait_http "$rust_port"
-        PARITY_HTTP_DB="${PREFIX}_rust" python3 -I "$LIB/http_fetch.py" "$rust_port" "$LIB/http_requests.tsv" "$OUT/http-rust/$pass"
+        # The editor beside it, on its copy: runs the editor jobs the worker hands back after
+        # each request, as the editor's queue would (the PHP side ran them in its request)
+        HTTP_PHP_LOG=http-editor start_http_php "${PREFIX}_rust" "$editor_port" PARITY_EDITOR_JOBS=1 PARITY_LOCAL_DISK="$rust_storage/app/private" PARITY_NOW="$PARITY_NOW" PARITY_TMDB_URL="$PROVIDER/tmdb" DVR_STORAGE_PATH="$rust_storage/app/private/dvr-disk" REVERB_APP_SECRET=parity-secret \
+            REDIS_DB="$HTTP_REDIS_DB" REDIS_CACHE_DB="$HTTP_REDIS_CACHE_DB" "${HTTP_STREMIO[@]}" ${settings[@]+"${settings[@]}"}
+        wait_http "$editor_port"
+        PARITY_EDITOR_JOBS_PORT="$editor_port" PARITY_REDIS_PORT="$(dotenv REDIS_SERVER_PORT)" PARITY_REDIS_DB="$HTTP_REDIS_DB" PARITY_REDIS_PREFIX="$(dotenv REDIS_PREFIX)" \
+            PARITY_HTTP_DB="${PREFIX}_rust" python3 -I "$LIB/http_fetch.py" "$rust_port" "$LIB/http_requests.tsv" "$OUT/http-rust/$pass"
         stop_http
         echo "== $pass"
         python3 -I "$LIB/http_compare.py" "$OUT/http-php/$pass" "$OUT/http-rust/$pass" "$LIB/http_requests.tsv" || FAILED=1
