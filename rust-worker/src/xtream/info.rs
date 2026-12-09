@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use laravel::db::{self, AnyRow, col};
+use laravel::db::{self, Row, col};
 use laravel::time::Timestamp;
 use serde_json::{Map, Value, json};
 
@@ -46,7 +46,7 @@ struct VodRow {
 }
 
 impl db::FromRow for VodRow {
-    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
+    fn from_row(row: &Row) -> laravel::Result<Self> {
         Ok(Self {
             id: row.try_get("id")?,
             playlist_id: row.try_get("playlist_id")?,
@@ -649,7 +649,7 @@ struct SeriesInfoRow {
 }
 
 impl db::FromRow for SeriesInfoRow {
-    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
+    fn from_row(row: &Row) -> laravel::Result<Self> {
         Ok(Self {
             id: row.try_get("id")?,
             playlist_id: row.try_get("playlist_id")?,

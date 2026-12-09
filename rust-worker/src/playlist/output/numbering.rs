@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::fmt;
 
-use laravel::db::{self, AnyRow};
+use laravel::db::{self, Row};
 use laravel::stream::TryStreamExt;
 
 use super::channels::{self, Vod};
@@ -121,7 +121,7 @@ struct NumberedChannel {
 }
 
 impl db::FromRow for NumberedChannel {
-    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
+    fn from_row(row: &Row) -> laravel::Result<Self> {
         let pivot = row.column_names().contains(&"pivot_channel_number");
         Ok(Self {
             id: row.try_get("id")?,

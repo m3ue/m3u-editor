@@ -807,7 +807,7 @@ struct SeriesRow {
 
 impl db::FromRow for SeriesRow {
     /// A `series` row, with the custom playlist pivot's sort when the relation selected it.
-    fn from_row(row: &db::AnyRow) -> laravel::Result<Self> {
+    fn from_row(row: &db::Row) -> laravel::Result<Self> {
         let pivot_sort = if row.column_names().contains(&"pivot_sort") {
             row.try_get::<Option<Decimal>>("pivot_sort")?
                 .as_ref()

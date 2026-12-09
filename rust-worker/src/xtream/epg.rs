@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use laravel::db::{self, AnyRow, col};
+use laravel::db::{self, Row, col};
 use laravel::time::civil::{self, Date, DateTime};
 use laravel::time::tz::{Offset, TimeZone};
 use laravel::time::{Span, Timestamp, ZonedDateTime};
@@ -48,7 +48,7 @@ struct GuideChannel {
 }
 
 impl db::FromRow for GuideChannel {
-    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
+    fn from_row(row: &Row) -> laravel::Result<Self> {
         let tvg_shift: Option<String> = row.try_get("tvg_shift")?;
         Ok(Self {
             id: row.try_get("id")?,

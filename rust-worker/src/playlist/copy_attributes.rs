@@ -10,7 +10,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use laravel::db::sqlx::AssertSqlSafe;
+use laravel::db::AssertSqlSafe;
 use laravel::db::{self, Builder, Condition, Expr, IntoExpr, col};
 use laravel::numeric::Decimal;
 use laravel::time::civil::DateTime;
@@ -176,7 +176,7 @@ async fn in_transaction<T>(work: impl AsyncFnOnce() -> Result<T, String>) -> Res
 struct TextRow(Channel);
 
 impl db::FromRow for TextRow {
-    fn from_row(row: &db::AnyRow) -> laravel::Result<Self> {
+    fn from_row(row: &db::Row) -> laravel::Result<Self> {
         let mut columns = HashMap::new();
         for name in row.column_names() {
             columns.insert(name.to_owned(), row.try_get::<Option<String>>(name)?);

@@ -12,7 +12,7 @@
 
 use std::collections::HashMap;
 
-use laravel::db::sqlx::{self, PgPool, Postgres, Row, Transaction};
+use laravel::db::{AssertSqlSafe, Connection, Row, Transaction};
 use laravel::time::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 
@@ -81,26 +81,26 @@ pub async fn notify(options: &Options, outcome: &Result<Copied, Failure>) -> lar
 }
 
 pub async fn duplicate(options: &Options, timezone: &TimeZone) -> Result<Copied, Failure> {
-    let pool = sql::pool().await.map_err(|error| error.to_string())?;
-    let mut tx = pool.begin().await.map_err(|error| error.to_string())?;
+    let connection = sql::connection().map_err(|error| error.to_string())?;
+    let mut tx = connection.begin().await.map_err(|error| error.to_string())?;
     let now = wall_clock(app_time::instant(), timezone);
-    let copied = copy_playlist(&pool, &mut tx, options, &now).await?;
+    let copied = copy_playlist(&connection, &mut tx, options, &now).await?;
     tx.commit().await.map_err(|error| error.to_string())?;
     Ok(copied)
 }
 
-fn db_error(error: sqlx::Error) -> Failure {
+fn db_error(error: laravel::Error) -> Failure {
     error.to_string()
 }
 
 async fn copy_playlist(
-    pool: &PgPool,
-    tx: &mut Transaction<'_, Postgres>,
+    connection: &Connection,
+    tx: &mut Transaction<'_>,
     options: &Options,
     now: &str,
 ) -> Result<Copied, Failure> {
     let mut copier = Copier {
-        pool,
+        connection,
         columns: HashMap::new(),
         now: now.to_string(),
     };
@@ -187,18 +187,19 @@ async fn copy_playlist(
         // `->with('failovers')`: one read for the group's channels, in id order
         // Eloquent inlines integer keys (`whereIntegerInRaw`): the same SQL, the same row order
         let list = channels.iter().map(i64::to_string).collect::<Vec<_>>().join(", ");
-        let failovers = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "select id, channel_id from channel_failovers where channel_failovers.channel_id in ({list}) order by id"
-        )))
-        .fetch_all(&mut **tx)
-        .await
+        let failovers = tx
+            .query(AssertSqlSafe(format!(
+                "select id, channel_id from channel_failovers where channel_failovers.channel_id in ({list}) order by id"
+            )))
+            .select()
+            .await
         .map_err(db_error)?;
         let mut by_channel: HashMap<i64, Vec<i64>> = HashMap::new();
         for failover in &failovers {
             by_channel
-                .entry(failover.get::<i64, _>("channel_id"))
+                .entry(failover.try_get::<i64>("channel_id").map_err(db_error)?)
                 .or_default()
-                .push(failover.get::<i64, _>("id"));
+                .push(failover.try_get::<i64>("id").map_err(db_error)?);
         }
         for channel in channels {
             channel_ids.push(channel);
@@ -395,32 +396,44 @@ struct Parentable {
     kind: Option<String>,
 }
 
-async fn rows(tx: &mut Transaction<'_, Postgres>, query: &str, id: i64) -> Result<Vec<Parentable>, Failure> {
-    let rows = sqlx::query(sqlx::AssertSqlSafe(query.to_string()))
+async fn rows(tx: &mut Transaction<'_>, query: &str, id: i64) -> Result<Vec<Parentable>, Failure> {
+    let rows = tx
+        .query(AssertSqlSafe(query.to_string()))
         .bind(id)
-        .fetch_all(&mut **tx)
+        .select()
         .await
         .map_err(db_error)?;
-    Ok(rows
-        .iter()
-        .map(|row| Parentable {
-            id: row.get("id"),
-            parent_id: row.get("parent_id"),
-            is_merged: row.get("is_merged"),
-            kind: row.get("type"),
+    rows.iter()
+        .map(|row| {
+            Ok(Parentable {
+                id: row.try_get("id")?,
+                parent_id: row.try_get("parent_id")?,
+                is_merged: row.try_get("is_merged")?,
+                kind: row.try_get("type")?,
+            })
         })
-        .collect())
+        .collect::<laravel::Result<_>>()
+        .map_err(db_error)
 }
 
-async fn ids(tx: &mut Transaction<'_, Postgres>, query: &str, id: i64) -> Result<Vec<i64>, Failure> {
+async fn ids(tx: &mut Transaction<'_>, query: &str, id: i64) -> Result<Vec<i64>, Failure> {
     ids_of(tx, query, id).await
 }
 
-async fn ids_of(tx: &mut Transaction<'_, Postgres>, query: &str, id: i64) -> Result<Vec<i64>, Failure> {
-    sqlx::query_scalar(sqlx::AssertSqlSafe(query.to_string()))
+async fn ids_of(tx: &mut Transaction<'_>, query: &str, id: i64) -> Result<Vec<i64>, Failure> {
+    let rows = tx
+        .query(AssertSqlSafe(query.to_string()))
         .bind(id)
-        .fetch_all(&mut **tx)
+        .select()
         .await
+        .map_err(db_error)?;
+    first_column(&rows)
+}
+
+fn first_column(rows: &[Row]) -> Result<Vec<i64>, Failure> {
+    rows.iter()
+        .map(|row| row.try_get::<i64>(0))
+        .collect::<laravel::Result<_>>()
         .map_err(db_error)
 }
 
@@ -428,7 +441,7 @@ async fn ids_of(tx: &mut Transaction<'_, Postgres>, query: &str, id: i64) -> Res
 /// merged rules it checks.
 #[allow(clippy::too_many_arguments)]
 async fn fold(
-    tx: &mut Transaction<'_, Postgres>,
+    tx: &mut Transaction<'_>,
     table: &str,
     noun: &str,
     child: &Parentable,
@@ -451,13 +464,13 @@ async fn fold(
     if table == "groups" && parent_row.is_some_and(|row| row.kind != child.kind) {
         return Err("A merged group must belong to the same playlist and type as its children.".into());
     }
-    sqlx::query(sqlx::AssertSqlSafe(format!(
+    tx.query(AssertSqlSafe(format!(
         "update \"{table}\" set parent_id = $1, updated_at = $2::timestamp where id = $3"
     )))
-    .bind(new_parent)
+    .bind(*new_parent)
     .bind(now)
     .bind(map[&child.id])
-    .execute(&mut **tx)
+    .statement()
     .await
     .map_err(db_error)?;
     Ok(())
@@ -475,7 +488,7 @@ enum Value {
 }
 
 struct Copier<'a> {
-    pool: &'a PgPool,
+    connection: &'a Connection,
     columns: HashMap<String, Vec<String>>,
     now: String,
 }
@@ -485,13 +498,17 @@ impl Copier<'_> {
         if let Some(columns) = self.columns.get(table) {
             return Ok(columns.clone());
         }
-        let columns: Vec<String> = sqlx::query_scalar(
-            "select column_name::text from information_schema.columns where table_schema = current_schema() and table_name = $1 order by ordinal_position",
-        )
-        .bind(table)
-        .fetch_all(self.pool)
-        .await
-        .map_err(db_error)?;
+        let columns: Vec<String> = self
+            .connection
+            .query("select column_name::text from information_schema.columns where table_schema = current_schema() and table_name = $1 order by ordinal_position")
+            .bind(table)
+            .select()
+            .await
+            .map_err(db_error)?
+            .iter()
+            .map(|row| row.try_get::<String>(0))
+            .collect::<laravel::Result<_>>()
+            .map_err(db_error)?;
         self.columns.insert(table.to_string(), columns.clone());
         Ok(columns)
     }
@@ -501,7 +518,7 @@ impl Copier<'_> {
     /// new ids, in the same order.
     async fn copy(
         &mut self,
-        tx: &mut Transaction<'_, Postgres>,
+        tx: &mut Transaction<'_>,
         table: &str,
         ids: &[i64],
         except: &[&str],
@@ -573,18 +590,19 @@ impl Copier<'_> {
             targets.join(", "),
             selects.join(", ")
         );
-        let mut query = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(statement)).bind(ids);
+        let mut query = tx.query(AssertSqlSafe(statement)).bind(sql::int_array(ids));
         for bind in binds {
             query = match bind {
                 Value::Int(value) => query.bind(value),
                 Value::Text(value) => query.bind(value),
-                Value::Ints(values) => query.bind(values),
-                Value::Texts(values) => query.bind(values),
+                Value::Ints(values) => query.bind(sql::int_array(&values)),
+                Value::Texts(values) => query.bind(sql::text_array(values.iter().map(Some))),
                 Value::Sql(_) => query,
             };
         }
         // Ids come from the table's sequence in insertion order, so sorted they line up with `ids`
-        let mut new_ids = query.fetch_all(&mut **tx).await.map_err(db_error)?;
+        let rows = query.insert_returning_all().await.map_err(db_error)?;
+        let mut new_ids = first_column(&rows)?;
         new_ids.sort_unstable();
         Ok(new_ids)
     }

@@ -4,7 +4,7 @@
 
 use std::time::Instant;
 
-use laravel::db::sqlx::AssertSqlSafe;
+use laravel::db::AssertSqlSafe;
 use laravel::db::{self, col};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

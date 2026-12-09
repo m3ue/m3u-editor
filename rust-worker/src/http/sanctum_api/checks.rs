@@ -51,7 +51,7 @@ struct Checked {
 }
 
 impl db::FromRow for Checked {
-    fn from_row(row: &db::AnyRow) -> laravel::Result<Self> {
+    fn from_row(row: &db::Row) -> laravel::Result<Self> {
         let url_custom = row.try_get::<Option<String>>("url_custom")?;
         let stream_id_custom = row.try_get::<Option<String>>("stream_id_custom")?;
         Ok(Self {

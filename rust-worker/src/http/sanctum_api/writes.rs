@@ -533,7 +533,7 @@ struct Current {
 }
 
 impl db::FromRow for Current {
-    fn from_row(row: &db::AnyRow) -> laravel::Result<Self> {
+    fn from_row(row: &db::Row) -> laravel::Result<Self> {
         let text = |column: &str| row.try_get::<Option<String>>(column);
         Ok(Self {
             user_id: row.try_get("user_id")?,

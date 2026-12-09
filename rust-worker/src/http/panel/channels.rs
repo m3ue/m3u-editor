@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use laravel::db::sqlx::AssertSqlSafe;
+use laravel::db::AssertSqlSafe;
 use laravel::db::{self, Builder, Condition, Expr, IntoExpr, Values};
 use laravel::prelude::*;
 use laravel::validation::Sometimes;
@@ -286,10 +286,10 @@ pub(super) async fn recount(call: &Call<'_>) -> laravel::Result<Response> {
     sql::connection()?
         .query(AssertSqlSafe(
             "UPDATE channels SET channel = t.rn + $1, channel_minor = NULL FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY sort, id) AS rn \
-             FROM channels WHERE id = ANY($2)) t WHERE channels.id = t.id",
+             FROM channels WHERE id = ANY($2::bigint[])) t WHERE channels.id = t.id",
         ))
         .bind((input.start - 1).max(0))
-        .bind(input.ids.clone())
+        .bind(sql::int_array(&input.ids))
         .update()
         .await?;
     epg::clear_cache_for_channel_ids(&input.ids).await?;

@@ -4,7 +4,7 @@
 
 use std::sync::LazyLock;
 
-use laravel::db::{self, AnyRow, col};
+use laravel::db::{self, Row, col};
 use regex::Regex;
 use serde_json::Value;
 
@@ -91,7 +91,7 @@ impl StreamChannel {
 }
 
 impl db::FromRow for StreamChannel {
-    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
+    fn from_row(row: &Row) -> laravel::Result<Self> {
         Ok(Self {
             row: OutputChannel::from_row(row)?,
             is_vod: row.try_get("is_vod")?,

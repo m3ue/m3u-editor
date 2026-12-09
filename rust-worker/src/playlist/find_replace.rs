@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use futures_util::stream::BoxStream;
 use futures_util::{StreamExt, TryStreamExt};
-use laravel::db::sqlx::AssertSqlSafe;
+use laravel::db::AssertSqlSafe;
 use laravel::db::{Builder, Condition, Values, col};
 use laravel::model::Model;
 use laravel::time::tz::TimeZone;
@@ -284,9 +284,9 @@ async fn batch_update(
             "update \"{table}\" set {set}, \"updated_at\" = $3::timestamp \
              from unnest($1::bigint[], $2::text[]) as \"updates\"(\"id\", \"value\") where \"{table}\".\"id\" = \"updates\".\"id\""
         )))
-        .bind(ids)
-        .bind(values)
-        // A native query binds SQLx types: the wall clock as text
+        .bind(sql::int_array(ids))
+        .bind(sql::text_array(values.iter().map(Some)))
+        // The wall clock as text
         .bind(
             app_time::column(app_time::instant(), timezone)
                 .strftime("%Y-%m-%d %H:%M:%S")

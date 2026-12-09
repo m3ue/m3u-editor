@@ -1178,7 +1178,7 @@ struct GroupRow {
 }
 
 impl db::FromRow for GroupRow {
-    fn from_row(row: &db::AnyRow) -> laravel::Result<Self> {
+    fn from_row(row: &db::Row) -> laravel::Result<Self> {
         // The index selects fewer columns than `show()`; one it didn't select reads as none
         let optional = |column: &str| row.try_get::<Option<i64>>(column).ok().flatten();
         let flag = |column: &str| row.try_get::<Option<bool>>(column).ok().flatten();

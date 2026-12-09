@@ -4,7 +4,6 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use laravel::db::sqlx::PgPool;
 use laravel::db::{self, col};
 use laravel::model::update;
 use laravel::time::Timestamp;
@@ -147,7 +146,6 @@ const VOD_UPDATES: [&str; 19] = [
 ];
 
 pub async fn import(options: &Options) -> laravel::Result<Finished> {
-    let pool = sql::pool().await?;
     let timezone = app_time::timezone(options.timezone.as_deref());
     let preserve_vod_metadata = Playlist::find(options.playlist_id)
         .await?
@@ -179,7 +177,7 @@ pub async fn import(options: &Options) -> laravel::Result<Finished> {
             advance_progress(options, slot == 1, total, &timezone).await?;
         }
 
-        channels += import_chunk(&pool, options, chunk, preserve_vod_metadata, &timezone).await?;
+        channels += import_chunk(options, chunk, preserve_vod_metadata, &timezone).await?;
     }
 
     let _ = std::fs::remove_file(&options.stage_file);
@@ -215,7 +213,6 @@ async fn advance_progress(options: &Options, vod: bool, total: usize, timezone: 
 }
 
 async fn import_chunk(
-    pool: &PgPool,
     options: &Options,
     mut chunk: StagedChunk,
     preserve_vod_metadata: bool,
@@ -338,12 +335,12 @@ async fn import_chunk(
         update.push("updated_at");
         let with_year: Vec<Vec<Cell>> = with_year.into_iter().map(&cells).collect();
         let without_year: Vec<Vec<Cell>> = without_year.into_iter().map(&cells).collect();
-        sql::upsert(pool, "channels", &columns, &with_year, &unique_by, &with_year_update).await?;
-        sql::upsert(pool, "channels", &columns, &without_year, &unique_by, &update).await?;
+        sql::upsert("channels", &columns, &with_year, &unique_by, &with_year_update).await?;
+        sql::upsert("channels", &columns, &without_year, &unique_by, &update).await?;
     } else {
         update.push("updated_at");
         let rows: Vec<Vec<Cell>> = rows.iter().map(&cells).collect();
-        sql::upsert(pool, "channels", &columns, &rows, &unique_by, &update).await?;
+        sql::upsert("channels", &columns, &rows, &unique_by, &update).await?;
     }
 
     Ok(rows.len())

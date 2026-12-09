@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use laravel::db::sqlx::AssertSqlSafe;
+use laravel::db::AssertSqlSafe;
 use laravel::db::{self, Builder, Condition, Json, col};
 use laravel::model::{create, row, update};
 use laravel::time::ToSpan;

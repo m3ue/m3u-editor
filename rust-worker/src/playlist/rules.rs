@@ -8,7 +8,7 @@
 
 use std::time::Instant;
 
-use laravel::db::sqlx::AssertSqlSafe;
+use laravel::db::AssertSqlSafe;
 use laravel::model::update;
 use laravel::stream::TryStreamExt;
 use laravel::time::tz::TimeZone;

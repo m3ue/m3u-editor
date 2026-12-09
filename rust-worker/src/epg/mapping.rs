@@ -9,8 +9,8 @@
 
 use std::collections::{HashMap, HashSet};
 
-use laravel::db::sqlx::{self, PgPool, Row};
 use laravel::db::{self, Values, col};
+use laravel::db::{AssertSqlSafe, Connection, Row};
 use laravel::model::update;
 use laravel::time::tz::TimeZone;
 use serde::{Deserialize, Serialize};
@@ -123,7 +123,7 @@ pub struct Counts {
 
 /// Every chunk, in order, as the mapping chain runs them.
 pub async fn map(options: &Options, timezone: &TimeZone) -> laravel::Result<Counts> {
-    let pool = sql::pool().await?;
+    let pool = sql::connection()?;
     let mut counts = Counts::default();
     let mut matcher = Matcher::new(&options.settings)?;
     for chunk in options.channel_ids.chunks(CHUNK_SIZE) {
@@ -369,7 +369,7 @@ pub async fn candidates_built(map_id: i64, timezone: &TimeZone) -> laravel::Resu
 /// `BuildEpgMapCandidatesJob::build()`: the map's review candidates for its unmapped channels,
 /// replacing the previous ones. The number of channels reviewed.
 pub async fn build_candidates(options: &CandidateOptions, timezone: &TimeZone) -> laravel::Result<u64> {
-    let pool = sql::pool().await?;
+    let pool = sql::connection()?;
     let Some(epg) = EpgSource::find(&pool, options.epg_id).await? else {
         return Ok(0);
     };
@@ -465,11 +465,11 @@ pub async fn build_candidates(options: &CandidateOptions, timezone: &TimeZone) -
                 .insert(std::mem::take(&mut rows))
                 .await?;
             let progress = numbers::round((processed + 1) as f64 / total as f64 * 100.0, 1);
-            sqlx::query("update \"epg_maps\" set \"candidates_progress\" = $1, \"updated_at\" = $2::timestamp where \"id\" = $3")
+            pool.query("update \"epg_maps\" set \"candidates_progress\" = $1, \"updated_at\" = $2::timestamp where \"id\" = $3")
                 .bind(progress)
                 .bind(wall_clock(app_time::instant(), timezone))
                 .bind(options.map_id)
-                .execute(&pool)
+                .statement()
                 .await?;
         }
     }
@@ -487,10 +487,11 @@ struct EpgSource {
 }
 
 impl EpgSource {
-    async fn find(pool: &PgPool, id: i64) -> laravel::Result<Option<Self>> {
-        let row = sqlx::query("select \"is_merged\", \"preferred_local\" from \"epgs\" where \"id\" = $1")
+    async fn find(pool: &Connection, id: i64) -> laravel::Result<Option<Self>> {
+        let row = pool
+            .query("select \"is_merged\", \"preferred_local\" from \"epgs\" where \"id\" = $1")
             .bind(id)
-            .fetch_optional(pool)
+            .select_one()
             .await?;
         let Some(row) = row else {
             return Ok(None);
@@ -498,13 +499,16 @@ impl EpgSource {
         let is_merged: Option<bool> = row.try_get("is_merged")?;
         // `matchableEpgIds()`: a merged EPG's sources in `sort_order`
         let matchable_ids = if is_merged.unwrap_or(false) {
-            sqlx::query_scalar(
+            pool.query(
                 "select \"epgs\".\"id\" from \"epgs\" inner join \"merged_epg_epg\" on \"epgs\".\"id\" = \"merged_epg_epg\".\"epg_id\" \
                  where \"merged_epg_epg\".\"merged_epg_id\" = $1 order by \"merged_epg_epg\".\"sort_order\" asc",
             )
             .bind(id)
-            .fetch_all(pool)
+            .select()
             .await?
+            .iter()
+            .map(|row| row.try_get::<i64>(0))
+            .collect::<laravel::Result<_>>()?
         } else {
             vec![id]
         };
@@ -567,15 +571,15 @@ impl Query {
         format!("${}", self.binds.len())
     }
 
-    async fn fetch(self, pool: &PgPool, text: String) -> laravel::Result<Vec<sqlx::postgres::PgRow>> {
-        let mut query = sqlx::query(sqlx::AssertSqlSafe(text));
+    async fn fetch(self, pool: &Connection, text: String) -> laravel::Result<Vec<Row>> {
+        let mut query = pool.query(AssertSqlSafe(text));
         for bind in self.binds {
             query = match bind {
                 Bind::Int(value) => query.bind(value),
                 Bind::Text(value) => query.bind(value),
             };
         }
-        Ok(query.fetch_all(pool).await?)
+        query.select().await
     }
 }
 
@@ -594,7 +598,7 @@ struct Candidate {
 }
 
 impl Candidate {
-    fn from_row(row: &sqlx::postgres::PgRow, lowered: bool, full: bool) -> laravel::Result<Self> {
+    fn from_row(row: &Row, lowered: bool, full: bool) -> laravel::Result<Self> {
         let additional: Option<String> = if full {
             row.try_get("additional_display_names")?
         } else {
@@ -666,7 +670,7 @@ struct Mapped {
 /// `MapPlaylistChannelsToEpgChunk::handle()` and the chunk's `MapEpgToChannels` writes. The
 /// number of channels it linked.
 async fn chunk_mapping(
-    pool: &PgPool,
+    pool: &Connection,
     options: &Options,
     matcher: &mut Matcher,
     ids: &[i64],
@@ -676,10 +680,13 @@ async fn chunk_mapping(
         tracing::error!("EPG not found: {}", options.epg_id);
         return Ok(0);
     };
-    let map_progress: Option<f64> = sqlx::query_scalar("select \"progress\" from \"epg_maps\" where \"id\" = $1")
+    let map_progress: Option<f64> = pool
+        .query("select \"progress\" from \"epg_maps\" where \"id\" = $1")
         .bind(options.map_id)
-        .fetch_optional(pool)
-        .await?;
+        .select_one()
+        .await?
+        .map(|row| row.try_get::<f64>(0))
+        .transpose()?;
     let Some(map_progress) = map_progress else {
         tracing::error!("EPG Map not found for ID: {}", options.map_id);
         return Ok(0);
@@ -816,11 +823,11 @@ async fn chunk_mapping(
         let increment = (ids.len() as f64 / options.total_channels as f64) * 95.0;
         let progress = (map_progress + increment).min(99.0);
         if progress != map_progress {
-            sqlx::query("update \"epg_maps\" set \"progress\" = $1, \"updated_at\" = $2::timestamp where \"id\" = $3")
+            pool.query("update \"epg_maps\" set \"progress\" = $1, \"updated_at\" = $2::timestamp where \"id\" = $3")
                 .bind(progress)
                 .bind(wall_clock(app_time::instant(), timezone))
                 .bind(options.map_id)
-                .execute(pool)
+                .statement()
                 .await?;
         }
     }
@@ -856,14 +863,14 @@ struct ExactCandidates {
 }
 
 async fn exact_candidates(
-    pool: &PgPool,
+    pool: &Connection,
     epg: &EpgSource,
     terms: &[String],
     callsigns: &[String],
 ) -> laravel::Result<ExactCandidates> {
     const SELECT: &str = "\"id\", \"channel_id\", \"name\", \"display_name\", LOWER(channel_id) AS channel_id_lower, \
                           LOWER(name) AS name_lower, LOWER(display_name) AS display_name_lower";
-    let rows = |rows: Vec<sqlx::postgres::PgRow>| -> laravel::Result<Vec<Candidate>> {
+    let rows = |rows: Vec<Row>| -> laravel::Result<Vec<Candidate>> {
         rows.iter().map(|row| Candidate::from_row(row, true, false)).collect()
     };
     let in_list = |query: &mut Query| -> String {
@@ -934,7 +941,7 @@ fn insert_conditions(head: String, conditions: &str) -> String {
 /// Links each matched channel as `MapEpgToChannels` does: custom channels (no source id or
 /// playlist) by id, grouped by the values they get; the others with one upsert on
 /// `(source_id, playlist_id, is_vod)`.
-async fn write_links(pool: &PgPool, mapped: Vec<Mapped>, timezone: &TimeZone) -> laravel::Result<()> {
+async fn write_links(pool: &Connection, mapped: Vec<Mapped>, timezone: &TimeZone) -> laravel::Result<()> {
     if mapped.is_empty() {
         return Ok(());
     }
@@ -1010,7 +1017,7 @@ async fn write_links(pool: &PgPool, mapped: Vec<Mapped>, timezone: &TimeZone) ->
         " on conflict (\"source_id\", \"playlist_id\", \"is_vod\") do update set \"epg_channel_id\" = \"excluded\".\"epg_channel_id\", \
          \"logo_type\" = \"excluded\".\"logo_type\", \"updated_at\" = \"excluded\".\"updated_at\"",
     );
-    let mut statement = sqlx::query(sqlx::AssertSqlSafe(query));
+    let mut statement = pool.query(AssertSqlSafe(query));
     for row in rows {
         statement = statement
             .bind(stamp.clone())
@@ -1025,7 +1032,7 @@ async fn write_links(pool: &PgPool, mapped: Vec<Mapped>, timezone: &TimeZone) ->
             .bind(stamp.clone())
             .bind(row.user_id);
     }
-    statement.execute(pool).await?;
+    statement.statement().await?;
     Ok(())
 }
 
@@ -1180,15 +1187,16 @@ impl Matcher {
         normalized
     }
 
-    async fn trigram_active(&mut self, pool: &PgPool) -> laravel::Result<bool> {
+    async fn trigram_active(&mut self, pool: &Connection) -> laravel::Result<bool> {
         if !self.trigram_matching_enabled {
             return Ok(false);
         }
         if self.trigram_available.is_none() {
-            let installed: bool =
-                sqlx::query_scalar("select exists(select * from \"pg_extension\" where \"extname\" = 'pg_trgm')")
-                    .fetch_one(pool)
-                    .await?;
+            let installed = pool
+                .query("select exists(select * from \"pg_extension\" where \"extname\" = 'pg_trgm')")
+                .scalar::<bool>()
+                .await?
+                .unwrap_or(false);
             self.trigram_available = Some(installed);
         }
         Ok(self.trigram_available == Some(true))
@@ -1197,7 +1205,7 @@ impl Matcher {
     /// `loadEpgCandidates()`: every matchable row a term finds, 200 terms per query.
     async fn load_candidates(
         &mut self,
-        pool: &PgPool,
+        pool: &Connection,
         epg: &EpgSource,
         terms: &[String],
     ) -> laravel::Result<CandidatePool> {

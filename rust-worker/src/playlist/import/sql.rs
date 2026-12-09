@@ -4,7 +4,7 @@
 //! get ids in the same order as Laravel's multi-row inserts.
 
 use crate::support::json;
-use laravel::db::sqlx::{self, PgPool, Postgres};
+use laravel::db::AssertSqlSafe;
 use serde_json::Value;
 
 /// A value as PHP binds it: `null`, or its text after `prepareBindings()` (bools as `1`/`0`).
@@ -55,15 +55,29 @@ pub fn required(value: &Value, column: &str) -> Result<String, String> {
 /// The default connection, for the statements the query builder has no form for (window
 /// function updates, `unnest()` batches, set-based copies): the framework's raw queries, with
 /// PostgreSQL's own binds, joining a transaction the task has open.
-pub fn connection() -> laravel::Result<laravel::db::Connection<Postgres>> {
-    laravel::db::default_connection()?.typed::<Postgres>()
+pub fn connection() -> laravel::Result<laravel::db::Connection> {
+    laravel::db::default_connection()
 }
 
-pub async fn pool() -> laravel::Result<PgPool> {
-    laravel::db::default_connection()?
-        .typed::<Postgres>()?
-        .native_pool()
-        .await
+/// A PostgreSQL array literal (`{"a",NULL}`) of text values, bound as text and cast in SQL
+/// (`$1::text[]`): the framework binds no arrays, and one bound array per column keeps a batch
+/// clear of the 65,535-parameter limit.
+pub fn text_array<S: AsRef<str>>(values: impl IntoIterator<Item = Option<S>>) -> String {
+    let items: Vec<String> = values
+        .into_iter()
+        .map(|value| match value {
+            None => "NULL".to_owned(),
+            Some(text) => format!("\"{}\"", text.as_ref().replace('\\', "\\\\").replace('"', "\\\"")),
+        })
+        .collect();
+    format!("{{{}}}", items.join(","))
+}
+
+/// A PostgreSQL array literal (`{1,2}`) of integers, bound as text and cast in SQL
+/// (`$1::bigint[]`).
+pub fn int_array(values: &[i64]) -> String {
+    let items: Vec<String> = values.iter().map(i64::to_string).collect();
+    format!("{{{}}}", items.join(","))
 }
 
 /// A column and the PostgreSQL type its text is cast to.
@@ -85,7 +99,6 @@ pub const fn column(name: &'static str, cast: &'static str) -> Column {
 /// `rows[i][j]` is row `i`'s value for `columns[j]`; the caller adds `created_at`/`updated_at`
 /// like Eloquent does.
 pub async fn upsert(
-    pool: &PgPool,
     table: &str,
     columns: &[Column],
     rows: &[Vec<Cell>],
@@ -111,13 +124,12 @@ pub async fn upsert(
         ));
     }
 
-    let mut query = sqlx::query(sqlx::AssertSqlSafe(sql));
+    let mut query = connection()?.query(AssertSqlSafe(sql));
     for index in 0..columns.len() {
-        let values: Vec<Cell> = rows.iter().map(|row| row[index].clone()).collect();
-        query = query.bind(values);
+        query = query.bind(text_array(rows.iter().map(|row| row[index].as_deref())));
     }
 
-    Ok(query.execute(pool).await?.rows_affected())
+    Ok(query.statement().await?.rows_affected())
 }
 
 /// `insert into … select … from unnest(…) with ordinality … order by ord`

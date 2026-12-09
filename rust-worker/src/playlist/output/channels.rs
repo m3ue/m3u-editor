@@ -8,7 +8,7 @@
 
 use futures_util::StreamExt;
 use futures_util::stream::BoxStream;
-use laravel::db::{self, AnyRow, Builder, Condition, Raw, Selection, col};
+use laravel::db::{self, Builder, Condition, Raw, Row, Selection, col};
 use serde_json::Value;
 
 use super::{Kind, Playlist};
@@ -376,7 +376,7 @@ pub struct OutputChannel {
 impl db::FromRow for OutputChannel {
     /// A `channels` row, with whichever of the output query's joined columns the statement
     /// selected.
-    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
+    fn from_row(row: &Row) -> laravel::Result<Self> {
         let columns = row.column_names();
         let optional = |column: &str| columns.contains(&column);
         Ok(Self {
@@ -447,7 +447,7 @@ impl db::FromRow for OutputChannel {
 }
 
 /// A column only some statements select.
-fn optional_column<T: db::Decode>(row: &AnyRow, selected: bool, column: &str) -> laravel::Result<Option<T>> {
+fn optional_column<T: db::Decode>(row: &Row, selected: bool, column: &str) -> laravel::Result<Option<T>> {
     if selected {
         row.try_get::<Option<T>>(column)
     } else {

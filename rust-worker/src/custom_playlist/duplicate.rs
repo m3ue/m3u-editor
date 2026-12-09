@@ -9,7 +9,7 @@
 //! `insert ... select` (PHP's `DB::table()->insert()`); the per-item `attachTag()` loop is one
 //! set-based raw statement, its `distinct on` and `unnest()` beyond the query builder.
 
-use laravel::db::sqlx::{AssertSqlSafe, Row};
+use laravel::db::AssertSqlSafe;
 use laravel::db::{self, Selection, Values, col};
 use serde::{Deserialize, Serialize};
 
@@ -220,7 +220,7 @@ async fn replicate(
         .select()
         .await?
         .iter()
-        .map(|row| row.try_get::<String, _>(0))
+        .map(|row| row.try_get::<String>(0))
         .collect::<Result<_, _>>()?;
     let copied: Vec<&String> = columns
         .iter()
@@ -254,7 +254,7 @@ async fn replicate(
         .insert_returning_all()
         .await?
         .iter()
-        .map(|row| row.try_get::<i64, _>("id"))
+        .map(|row| row.try_get::<i64>("id"))
         .collect::<Result<Vec<_>, _>>()?;
     ids.sort_unstable();
     Ok(ids)
@@ -337,8 +337,8 @@ async fn copy_rows(options: &Links) -> laravel::Result<(u64, u64)> {
         .bind(options.source_id)
         .bind(&tag_type)
         .bind(item_type)
-        .bind(&old)
-        .bind(&new)
+        .bind(crate::playlist::import::sql::int_array(&old))
+        .bind(crate::playlist::import::sql::int_array(&new))
         .statement()
         .await?;
     }
