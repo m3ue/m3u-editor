@@ -4,7 +4,6 @@ namespace App\Services;
 
 use App\Enums\DvrRecordingStatus;
 use App\Enums\DvrRuleType;
-use App\Jobs\PostProcessDvrRecording;
 use App\Jobs\SendPushNotificationRelay;
 use App\Models\CustomPlaylist;
 use App\Models\DvrRecording;
@@ -364,8 +363,7 @@ class DvrRecorderService
      * Release a recording's proxy-side broadcast/segment files without running
      * post-processing.
      *
-     * PostProcessDvrRecording normally owns this cleanup (see
-     * DvrPostProcessorService), but that job may never get the chance to run
+     * The Rust app's post-processing (`dvr.post_process`) normally owns this cleanup, but that job may never get the chance to run
      * on a recording that's about to be deleted - e.g. the TV app's "Delete
      * recording" choice calls cancel_dvr_recording then delete_dvr_recording
      * back-to-back, well before the (delayed/callback-triggered) job executes.
@@ -408,9 +406,7 @@ class DvrRecorderService
         // Safety net: if the proxy callback never arrives, fall back to post-processing
         // after 60s. By that point FFmpeg is definitely done flushing segments.
         // The callback (if it arrives) will dispatch immediately and this will be a no-op.
-        PostProcessDvrRecording::dispatch($recording->id)
-            ->onQueue('dvr-post')
-            ->delay(now()->addSeconds(60));
+        app(RustWorker::class)->postProcessDvrRecording($recording->id, delaySeconds: 60);
 
         Log::info('DVR: Post-processing queued (fallback)', [
             'recording_id' => $recording->id,

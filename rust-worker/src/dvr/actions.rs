@@ -6,8 +6,8 @@ use laravel::db::{self, Builder, Selection, Values, col};
 use laravel::time::Timestamp;
 use laravel::time::civil::DateTime;
 use laravel::time::tz::TimeZone;
-use serde_json::json;
 
+use crate::jobs::PostProcessDvrRecording;
 use crate::models::{DvrRecording, DvrRecordingRule};
 use crate::support::app_time;
 use crate::support::settings::GeneralSettings;
@@ -90,8 +90,8 @@ pub async fn delete_rule(rule_id: i64) -> laravel::Result<()> {
 
 /// `DvrRecorderService::cancel()`: the proxy's broadcast stopped, a once rule removed, then
 /// a recording with no footage cancelled outright, or one with footage stopped into
-/// post-processing so what was captured is kept. The editor finishes it
-/// (`DvrRecordingCancelled`).
+/// post-processing so what was captured is kept. The TV app hears about it, and a recording
+/// with footage is post-processed a minute on unless the proxy's callback gets there first.
 pub async fn cancel(clock: &Clock<'_>, target: &Target) -> laravel::Result<()> {
     let had_footage = target
         .proxy_network_id
@@ -137,12 +137,11 @@ pub async fn cancel(clock: &Clock<'_>, target: &Target) -> laravel::Result<()> {
         // The `updated` hook: a cancelled recording's spent one-shot rule goes
         delete_rule(rule_id).await?;
     }
-    crate::support::callbacks::push(
-        "default",
-        "App\\Jobs\\RustWorker\\DvrRecordingCancelled@handle",
-        json!({ "recording_id": target.id, "post_process": had_footage }),
-    )
-    .await?;
+    crate::dvr::recording::notify_tv(target.id, "Recording Cancelled", "warning", &clock.timezone).await?;
+    if had_footage {
+        // `finalizeStop()`'s fallback, a minute on, in case the proxy's callback never comes
+        PostProcessDvrRecording::queue(target.id, 60).await?;
+    }
     Ok(())
 }
 

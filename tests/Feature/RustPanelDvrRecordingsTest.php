@@ -7,8 +7,6 @@
  */
 
 use App\Enums\DvrRecordingStatus;
-use App\Jobs\PostProcessDvrRecording;
-use App\Jobs\ProcessComskipOnRecording;
 use App\Jobs\StopDvrRecording;
 use App\Models\DvrRecording;
 use App\Models\User;
@@ -35,7 +33,8 @@ it('retries post-processing with the error cleared', function () {
 
     expect(RetryDvrRecordings::run(['ids' => [$failed->id]], $this->user))->toBe(['queued' => [$failed->id]])
         ->and($failed->refresh()->only(['status', 'error_message']))->toBe(['status' => DvrRecordingStatus::PostProcessing, 'error_message' => null]);
-    Bus::assertDispatchedTimes(PostProcessDvrRecording::class, 1);
+    expect(collect(app(RustWorker::class)->pushed)->where('job', 'dvr.post_process')->pluck('data')->all())
+        ->toBe([['recording_id' => $failed->id]]);
 });
 
 it('queues cancellation and comskip for owned recordings only', function () {
@@ -44,7 +43,8 @@ it('queues cancellation and comskip for owned recordings only', function () {
     expect(CancelDvrRecordings::run(['ids' => [$recording->id]], $this->user))->toBe(['queued' => [$recording->id]])
         ->and(ReprocessDvrComskip::run(['ids' => [$recording->id]], $this->user))->toBe(['queued' => [$recording->id]]);
     Bus::assertDispatchedTimes(StopDvrRecording::class, 1);
-    Bus::assertDispatchedTimes(ProcessComskipOnRecording::class, 1);
+    expect(collect(app(RustWorker::class)->pushed)->where('job', 'dvr.comskip')->pluck('data')->all())
+        ->toBe([['recording_id' => $recording->id]]);
 
     $foreign = DvrRecording::withoutEvents(fn () => DvrRecording::factory()->create());
     expect(fn () => CancelDvrRecordings::run(['ids' => [$foreign->id]], $this->user))

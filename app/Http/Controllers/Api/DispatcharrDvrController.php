@@ -14,13 +14,13 @@ use App\Http\Resources\Dvr\SeriesRuleMatchResource;
 use App\Http\Resources\Dvr\SeriesRuleResource;
 use App\Jobs\EnrichDvrMetadata;
 use App\Jobs\IntegrateDvrRecordingToVod;
-use App\Jobs\ProcessComskipOnRecording;
 use App\Models\DvrRecording;
 use App\Models\DvrRecordingRule;
 use App\Models\EpgProgramme;
 use App\Services\DvrAccessScope;
 use App\Services\DvrRecorderService;
 use App\Services\DvrSchedulerService;
+use App\Services\RustWorker;
 use App\Support\SeriesKey;
 use Carbon\Carbon;
 use Dedoc\Scramble\Attributes\BodyParameter;
@@ -349,7 +349,7 @@ class DispatcharrDvrController extends Controller
             return response()->json(['success' => false, 'error' => 'Recording file is not available'], 400);
         }
 
-        ProcessComskipOnRecording::dispatch($recording->id);
+        app(RustWorker::class)->reprocessDvrComskip($recording->id);
 
         return response()->json(['success' => true, 'queued' => true]);
     }

@@ -13,7 +13,6 @@ use App\Enums\DvrRuleType;
 use App\Enums\DvrSeriesMode;
 use App\Jobs\EnrichDvrMetadata;
 use App\Jobs\IntegrateDvrRecordingToVod;
-use App\Jobs\ProcessComskipOnRecording;
 use App\Models\Channel;
 use App\Models\CustomPlaylist;
 use App\Models\DvrRecording;
@@ -26,6 +25,7 @@ use App\Models\Group;
 use App\Models\Playlist;
 use App\Models\PlaylistAuth;
 use App\Models\User;
+use App\Services\RustWorker;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
@@ -411,7 +411,8 @@ it('queues comskip for a recording with a file', function () {
     $this->postJson("/recordings/{$completed->id}/comskip/", [], $headers)
         ->assertOk()
         ->assertJson(['success' => true, 'queued' => true]);
-    Queue::assertPushed(ProcessComskipOnRecording::class, fn ($job) => $job->recordingId === $completed->id);
+    expect(collect(app(RustWorker::class)->pushed)->where('job', 'dvr.comskip')->pluck('data')->all())
+        ->toBe([['recording_id' => $completed->id]]);
 
     $this->postJson("/recordings/{$scheduled->id}/comskip/", [], $headers)->assertStatus(400);
 });

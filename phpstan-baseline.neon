@@ -6523,18 +6523,6 @@ parameters:
 			path: app/Jobs/MapPlaylistChannelsToEpg.php
 
 		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$type\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Jobs/PostProcessDvrRecording.php
-
-		-
-			message: '#^Strict comparison using \=\=\= between string and App\\Enums\\DvrRecordingStatus\:\:Cancelled will always evaluate to false\.$#'
-			identifier: identical.alwaysFalse
-			count: 1
-			path: app/Jobs/PostProcessDvrRecording.php
-
-		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$epg_id\.$#'
 			identifier: property.notFound
 			count: 1
@@ -7321,12 +7309,6 @@ parameters:
 			path: app/Models/CustomPlaylist.php
 
 		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$comskip_ini_path\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Models/DvrRecording.php
-
-		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$cover\.$#'
 			identifier: property.notFound
 			count: 1
@@ -7371,7 +7353,7 @@ parameters:
 		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$storage_disk\.$#'
 			identifier: property.notFound
-			count: 4
+			count: 3
 			path: app/Models/DvrRecording.php
 
 		-
@@ -9145,87 +9127,9 @@ parameters:
 			path: app/Services/DvrPostProcessorService.php
 
 		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$storage_disk\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Services/DvrPostProcessorService.php
-
-		-
-			message: '#^Cannot access property \$value on string\.$#'
-			identifier: property.nonObject
-			count: 2
-			path: app/Services/DvrPostProcessorService.php
-
-		-
-			message: '#^Cannot call method diffInSeconds\(\) on string\.$#'
-			identifier: method.nonObject
-			count: 2
-			path: app/Services/DvrPostProcessorService.php
-
-		-
 			message: '#^Cannot call method format\(\) on string\.$#'
 			identifier: method.nonObject
 			count: 2
-			path: app/Services/DvrPostProcessorService.php
-
-		-
-			message: '#^Method App\\Services\\DvrPostProcessorService\:\:concatHls\(\) is unused\.$#'
-			identifier: method.unused
-			count: 1
-			path: app/Services/DvrPostProcessorService.php
-
-		-
-			message: '#^Method App\\Services\\DvrPostProcessorService\:\:countSegments\(\) is unused\.$#'
-			identifier: method.unused
-			count: 1
-			path: app/Services/DvrPostProcessorService.php
-
-		-
-			message: '#^Method App\\Services\\DvrPostProcessorService\:\:deleteSupersededOutput\(\) is unused\.$#'
-			identifier: method.unused
-			count: 1
-			path: app/Services/DvrPostProcessorService.php
-
-		-
-			message: '#^Method App\\Services\\DvrPostProcessorService\:\:durationFromManifest\(\) is unused\.$#'
-			identifier: method.unused
-			count: 1
-			path: app/Services/DvrPostProcessorService.php
-
-		-
-			message: '#^Method App\\Services\\DvrPostProcessorService\:\:estimateDuration\(\) is unused\.$#'
-			identifier: method.unused
-			count: 1
-			path: app/Services/DvrPostProcessorService.php
-
-		-
-			message: '#^Method App\\Services\\DvrPostProcessorService\:\:markFailed\(\) is unused\.$#'
-			identifier: method.unused
-			count: 1
-			path: app/Services/DvrPostProcessorService.php
-
-		-
-			message: '#^Method App\\Services\\DvrPostProcessorService\:\:releaseEmptyReservation\(\) is unused\.$#'
-			identifier: method.unused
-			count: 1
-			path: app/Services/DvrPostProcessorService.php
-
-		-
-			message: '#^Method App\\Services\\DvrPostProcessorService\:\:restorePreviousOutput\(\) is unused\.$#'
-			identifier: method.unused
-			count: 1
-			path: app/Services/DvrPostProcessorService.php
-
-		-
-			message: '#^Strict comparison using \!\=\= between string and App\\Enums\\DvrRecordingStatus\:\:PostProcessing will always evaluate to true\.$#'
-			identifier: notIdentical.alwaysTrue
-			count: 1
-			path: app/Services/DvrPostProcessorService.php
-
-		-
-			message: '#^Unreachable statement \- code above always terminates\.$#'
-			identifier: deadCode.unreachable
-			count: 1
 			path: app/Services/DvrPostProcessorService.php
 
 		-

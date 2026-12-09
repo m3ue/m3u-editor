@@ -2,8 +2,6 @@
 
 namespace App\Panel\DvrRecordings;
 
-use App\Jobs\PostProcessDvrRecording;
-use App\Jobs\ProcessComskipOnRecording;
 use App\Jobs\StopDvrRecording;
 use App\Services\RustWorker;
 use InvalidArgumentException;
@@ -20,9 +18,9 @@ trait QueuesDvrJobs
     public static function queueDvrJob(string $action, int $recordingId): void
     {
         match ($action) {
-            'retry' => PostProcessDvrRecording::dispatch($recordingId),
+            'retry' => app(RustWorker::class)->postProcessDvrRecording($recordingId),
             'cancel' => StopDvrRecording::dispatch($recordingId),
-            'comskip' => ProcessComskipOnRecording::dispatch($recordingId),
+            'comskip' => app(RustWorker::class)->reprocessDvrComskip($recordingId),
             'nfo' => app(RustWorker::class)->generateDvrNfo($recordingId),
             default => throw new InvalidArgumentException("Unknown DVR recording job [{$action}]."),
         };

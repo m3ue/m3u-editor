@@ -22,6 +22,12 @@ pub(crate) fn cache_queue_name() -> String {
     format!("{}-cache", queue_name())
 }
 
+/// The queue DVR post-processing and comskip go on (`<RUST_WORKER_QUEUE>-dvr`, as the editor
+/// pushes them), worked apart so an hour of comskip can't hold up import and sync work.
+pub(crate) fn dvr_queue_name() -> String {
+    format!("{}-dvr", queue_name())
+}
+
 /// `CACHED_CONTENT_ENABLED`, as the editor's `env()` reads it: only an explicit false turns
 /// cached content off.
 pub(crate) fn cached_content_enabled() -> bool {

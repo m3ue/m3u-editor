@@ -4,10 +4,10 @@ namespace App\Filament\GuestPanel\Resources\DvrRecordings;
 
 use App\Enums\DvrRecordingStatus;
 use App\Filament\GuestPanel\Pages\Concerns\HasGuestDvr;
-use App\Jobs\ProcessComskipOnRecording;
 use App\Jobs\StopDvrRecording;
 use App\Models\DvrRecording;
 use App\Models\PlaylistAuth;
+use App\Services\RustWorker;
 use App\Tables\Columns\AnimatedStatusColumn;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
@@ -297,7 +297,7 @@ class GuestDvrRecordingResource extends Resource
                         ->requiresConfirmation()
                         ->modalDescription(__('Re-run commercial detection (comskip) on the existing recording file. Any existing .edl file will be overwritten.'))
                         ->action(function (DvrRecording $record): void {
-                            ProcessComskipOnRecording::dispatch($record->id);
+                            app(RustWorker::class)->reprocessDvrComskip($record->id);
 
                             Notification::make()
                                 ->success()

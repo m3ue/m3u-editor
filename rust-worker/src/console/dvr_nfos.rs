@@ -1,6 +1,6 @@
 use laravel::console::{Console, command};
 
-use crate::dvr::nfo::{Recording, Setting};
+use crate::dvr::recording::{Recording, Setting};
 use crate::jobs::GenerateDvrNfo;
 
 /// Backfill .nfo sidecar files for existing DVR recordings: the completed recordings with a

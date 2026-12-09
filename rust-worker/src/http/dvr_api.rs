@@ -916,16 +916,6 @@ async fn extend(call: &Call<'_>, id: i64) -> laravel::Result<Response> {
     ))
 }
 
-/// The editor's job for a recording (`DvrRecordingJobRequested`).
-async fn request_job(job: &str, id: i64) -> laravel::Result<()> {
-    crate::support::callbacks::push(
-        "default",
-        "App\\Jobs\\RustWorker\\DvrRecordingJobRequested@handle",
-        json!({ "job": job, "recording_id": id }),
-    )
-    .await
-}
-
 /// `updateMetadata()`: a new title and/or description (blanks ignored); a completed recording
 /// is integrated into the library again.
 async fn update_metadata(call: &Call<'_>, id: i64) -> laravel::Result<Response> {
@@ -956,7 +946,7 @@ async fn update_metadata(call: &Call<'_>, id: i64) -> laravel::Result<Response> 
             .await?;
     }
     if row.has_file() {
-        request_job("integrate", id).await?;
+        crate::dvr::recording::request_editor_job("integrate", id).await?;
     }
     Ok(php_json(200, &json!({ "success": true })))
 }
@@ -978,7 +968,7 @@ async fn refresh_artwork(call: &Call<'_>, id: i64) -> laravel::Result<Response> 
     if !enrichment {
         return Ok(failure(400, "Metadata enrichment is disabled for this DVR"));
     }
-    request_job("enrich", id).await?;
+    crate::dvr::recording::request_editor_job("enrich", id).await?;
     Ok(php_json(
         200,
         &json!({ "success": true, "message": "Artwork refresh started" }),
@@ -993,7 +983,7 @@ async fn comskip(call: &Call<'_>, id: i64) -> laravel::Result<Response> {
     if !row.has_file() {
         return Ok(failure(400, "Recording file is not available"));
     }
-    request_job("comskip", id).await?;
+    crate::jobs::ProcessComskipOnRecording::queue(id).await?;
     Ok(php_json(200, &json!({ "success": true, "queued": true })))
 }
 

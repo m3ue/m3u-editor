@@ -4294,7 +4294,8 @@ class M3uProxyService
     /**
      * Delete a completed DVR broadcast from the proxy, freeing its HLS segment storage.
      *
-     * Called by DvrPostProcessorService after segments have been downloaded and concatenated.
+     * Called by DvrRecorderService::releaseProxyResources() for a recording deleted before its
+     * post-processing ran (the Rust app's post-processing releases the broadcast itself).
      * Failures are logged and swallowed — the recording is already complete at this point.
      */
     public function cleanupDvrBroadcast(string $networkId): bool

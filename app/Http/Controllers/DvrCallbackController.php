@@ -3,8 +3,8 @@
 namespace App\Http\Controllers;
 
 use App\Enums\DvrRecordingStatus;
-use App\Jobs\PostProcessDvrRecording;
 use App\Models\DvrRecording;
+use App\Services\RustWorker;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -112,7 +112,7 @@ class DvrCallbackController extends Controller
 
         DB::transaction(function () use ($recording, $updateData): void {
             $recording->update($updateData);
-            PostProcessDvrRecording::dispatch($recording->id)->onQueue('dvr-post');
+            app(RustWorker::class)->postProcessDvrRecording($recording->id);
         });
 
         Log::info('DVR callback: dispatched post-processing', [

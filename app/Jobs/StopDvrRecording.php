@@ -13,7 +13,7 @@ use Illuminate\Support\Facades\Log;
  * StopDvrRecording — Signal the proxy to stop a running DVR broadcast.
  *
  * The proxy handles graceful FFmpeg shutdown and fires a callback to
- * DvrCallbackController when done, which dispatches PostProcessDvrRecording.
+ * the Rust app when done, which queues the recording's post-processing.
  * No blocking sleep loops needed here.
  *
  * ShouldBeUnique prevents the scheduler from queuing a second stop job for the

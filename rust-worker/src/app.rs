@@ -41,9 +41,11 @@ pub fn configure() -> ApplicationBuilder {
 
 /// `config/horizon.php` for the Rust queues, named apart from the PHP master's supervisors
 /// (the job monitor lists both masters under the same prefix): one auto-balanced supervisor,
-/// and one for cached content downloads, so an hour-long download can't hold up import and
-/// sync work. Like the editor's `cache-queue`, the download supervisor takes its size from
-/// `HORIZON_CACHE_MAX_PROCESSES` and goes when `CACHED_CONTENT_ENABLED` is false.
+/// one for DVR post-processing and one for cached content downloads, so an hour-long
+/// recording or download can't hold up import and sync work. Like the editor's `dvr-queue`
+/// and `cache-queue`, they take their sizes from `HORIZON_DVR_MAX_PROCESSES` and
+/// `HORIZON_CACHE_MAX_PROCESSES`, and the download one goes when `CACHED_CONTENT_ENABLED` is
+/// false.
 fn supervisors(horizon: &mut laravel_horizon::HorizonConfig) {
     // The crate's stock `production` and `local` supervisors work `default`, the PHP queue
     horizon.defaults.clear();
@@ -60,6 +62,18 @@ fn supervisors(horizon: &mut laravel_horizon::HorizonConfig) {
             .balance_cooldown(3)
             .memory(crate::config::env_number("RUST_WORKER_MEMORY", 512)),
     )];
+    supervisors.push((
+        "rust-dvr-queue",
+        SupervisorConfig::new()
+            .connection("redis")
+            .queue([crate::config::dvr_queue_name()])
+            .balance(Balance::Auto)
+            .min_processes(1)
+            .max_processes(crate::config::env_number("HORIZON_DVR_MAX_PROCESSES", 4))
+            .balance_max_shift(1)
+            .balance_cooldown(3)
+            .memory(crate::config::env_number("RUST_WORKER_MEMORY", 512)),
+    ));
     if crate::config::cached_content_enabled() {
         supervisors.push((
             "rust-cache-queue",

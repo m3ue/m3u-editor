@@ -6,12 +6,10 @@
 
 use std::sync::LazyLock;
 
-use laravel::model::model;
 use laravel::storage;
 use serde_json::{Map, Value};
 
-use crate::dvr::programmes::normalize;
-use crate::models::DvrRecordingRule;
+use super::recording::{Recording, Setting};
 use crate::playlist::output::m3u::Environment;
 use crate::playlist::strm_sync::{
     append_scalar, coalesce, empty, is_scalar, item_name, key, list_items, scalar_value, substr4, tmdb_image_url,
@@ -20,55 +18,6 @@ use crate::playlist::strm_sync::{
 use crate::support::pcre::Pattern;
 use crate::support::settings::GeneralSettings;
 use crate::support::{json, strings};
-
-/// The `dvr_recordings` columns the NFOs read.
-#[model(table = "dvr_recordings")]
-pub struct Recording {
-    pub id: i64,
-    pub dvr_setting_id: i64,
-    pub dvr_recording_rule_id: Option<i64>,
-    pub status: String,
-    pub title: String,
-    pub subtitle: Option<String>,
-    pub description: Option<String>,
-    pub season: Option<i16>,
-    pub episode: Option<i16>,
-    pub duration_seconds: Option<i32>,
-    pub file_path: Option<String>,
-    pub metadata: Option<Value>,
-    pub epg_programme_data: Option<Value>,
-}
-
-/// The `dvr_settings` columns the NFOs read.
-#[model(table = "dvr_settings")]
-pub struct Setting {
-    pub id: i64,
-    pub playlist_id: Option<i64>,
-    pub storage_disk: String,
-    pub use_proxy: bool,
-    pub generate_nfo_files: bool,
-}
-
-/// `DvrRecording::FILM_GENRE_CATEGORIES`: bare genres that, alone, say nothing about series.
-const FILM_GENRE_CATEGORIES: &[&str] = &[
-    "drama",
-    "action",
-    "thriller",
-    "comedy",
-    "horror",
-    "romance",
-    "western",
-    "sci-fi",
-    "science fiction",
-    "fantasy",
-    "adventure",
-    "crime",
-    "mystery",
-    "suspense",
-];
-
-static PROGRAMME_ID: LazyLock<Pattern> =
-    LazyLock::new(|| Pattern::compile(r"/^(MV|EP|SH|SP)\d{6}/i").expect("valid pattern"));
 
 /// `GenerateDvrNfo::handle()`: nothing without the recording, its setting, the setting's
 /// `generate_nfo_files` or a file. Failures are logged, never thrown (post-processing moves on).
@@ -97,9 +46,9 @@ pub async fn generate(recording_id: i64) -> laravel::Result<()> {
         tracing::warn!("GenerateDvrNfo: recording {recording_id} has no file_path - skipping");
         return Ok(());
     };
-    let disk = setting_disk(&setting);
+    let disk = setting.disk();
 
-    let series = match is_tv_content(&recording).await {
+    let series = match recording.is_tv_content().await {
         Ok(series) => series,
         Err(error) => {
             tracing::error!("GenerateDvrNfo: unexpected error for recording {recording_id}: {error}");
@@ -131,76 +80,6 @@ pub async fn generate(recording_id: i64) -> laravel::Result<()> {
         write(&disk, &nfo_path(&file_path), &nfo.movie()).await;
     }
     Ok(())
-}
-
-/// `$setting->storage_disk ?: config('dvr.storage_disk', 'local')`
-fn setting_disk(setting: &Setting) -> String {
-    if strings::falsy(&setting.storage_disk) {
-        crate::dvr::files::default_disk()
-    } else {
-        setting.storage_disk.clone()
-    }
-}
-
-/// `DvrRecording::isTvContent()`: whether the recording is filed as a series episode. The
-/// TMDB match decides when there is one; then a parsed season or episode; then a Gracenote
-/// style programme id; then the category and the recording rule's type; a bare film genre
-/// with only a subtitle stays a movie.
-pub async fn is_tv_content(recording: &Recording) -> laravel::Result<bool> {
-    let metadata = recording.metadata.as_ref().unwrap_or(&Value::Null);
-    if let Some(tmdb_type) = key(metadata, "tmdb").and_then(|tmdb| key(tmdb, "type")) {
-        return Ok(tmdb_type.as_str() == Some("tv"));
-    }
-    if recording.season.is_some() || recording.episode.is_some() {
-        return Ok(true);
-    }
-
-    let programme = recording.epg_programme_data.as_ref().unwrap_or(&Value::Null);
-    let episode_num = match key(programme, "episode_num") {
-        None => None,
-        Some(value) if is_scalar(value) => Some(json::to_string(value)),
-        // fromRaw(?string) given an array
-        Some(_) => return Err(laravel::Error::msg("episode_num is not a string")),
-    };
-    if let Some(episode_num) = &episode_num {
-        let (season, episode) = normalize::from_raw(episode_num);
-        if season.is_some() || episode.is_some() {
-            return Ok(true);
-        }
-        if let Some(groups) = PROGRAMME_ID.groups(strings::trim(episode_num)) {
-            return Ok(!groups[1].eq_ignore_ascii_case("MV"));
-        }
-    }
-
-    let category = match key(programme, "category") {
-        Some(value) if !is_scalar(value) => return Err(laravel::Error::msg("Array to string conversion")),
-        value => strings::trim(&json::to_string(value.unwrap_or(&Value::Null))).to_lowercase(),
-    };
-    if ["movie", "film"].iter().any(|needle| category.contains(needle)) {
-        return Ok(false);
-    }
-    if let Some(rule_id) = recording.dvr_recording_rule_id {
-        let rule = DvrRecordingRule::query()
-            .filter(DvrRecordingRule::id.eq(rule_id))
-            .first()
-            .await?;
-        if rule.is_some_and(|rule| rule.r#type == "series") {
-            return Ok(true);
-        }
-    }
-    if category.is_empty() {
-        return Ok(false);
-    }
-    if ["series", "episode", "tv", "show", "news", "documentary", "talk"]
-        .iter()
-        .any(|needle| category.contains(needle))
-    {
-        return Ok(true);
-    }
-    if FILM_GENRE_CATEGORIES.contains(&category.as_str()) {
-        return Ok(false);
-    }
-    Ok(!strings::trim(recording.subtitle.as_deref().unwrap_or_default()).is_empty())
 }
 
 /// `dvrNfoPath()`: the recording's file with its extension swapped for `.nfo`.

@@ -15,7 +15,6 @@
  */
 
 use App\Enums\DvrRecordingStatus;
-use App\Jobs\PostProcessDvrRecording;
 use App\Jobs\StartDvrRecording;
 use App\Models\Channel;
 use App\Models\DvrRecording;
@@ -25,6 +24,7 @@ use App\Models\PlaylistProfile;
 use App\Models\User;
 use App\Services\DvrRecorderService;
 use App\Services\M3uProxyService;
+use App\Services\RustWorker;
 use Filament\Notifications\DatabaseNotification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
@@ -257,7 +257,8 @@ it('cancel() on a recording with captured footage stops the proxy and routes thr
     expect($fresh->error_message)->toBe('Cancelled by user');
     expect($fresh->actual_end)->not->toBeNull();
 
-    Queue::assertPushed(PostProcessDvrRecording::class);
+    expect(collect(app(RustWorker::class)->pushed)->where('job', 'dvr.post_process')->map(fn (array $push): array => [$push['data'], $push['queue_suffix'], $push['delay_seconds']])->values()->all())
+        ->toBe([[['recording_id' => $recording->id], RustWorker::DVR_QUEUE_SUFFIX, 60]]);
 });
 
 it('cancel() on a recording that never started (no footage) marks it Cancelled immediately with no post-processing', function () {
@@ -279,7 +280,7 @@ it('cancel() on a recording that never started (no footage) marks it Cancelled i
     expect($fresh->proxy_network_id)->toBeNull();
     expect($fresh->user_cancelled)->toBeTrue();
 
-    Queue::assertNotPushed(PostProcessDvrRecording::class);
+    expect(collect(app(RustWorker::class)->pushed)->where('job', 'dvr.post_process'))->toBeEmpty();
 });
 
 // ── releaseProxyResources() ───────────────────────────────────────────────────

@@ -38,6 +38,9 @@ class RustWorker
      */
     public const CACHE_QUEUE_SUFFIX = '-cache';
 
+    /** DVR post-processing and comskip go on their own queue, worked by the Rust app's `rust-dvr-queue`. */
+    public const DVR_QUEUE_SUFFIX = '-dvr';
+
     /**
      * Whether jobs go to the Rust worker: always, on the PostgreSQL the app requires (the
      * SQLite test database keeps the PHP jobs until they're removed).
@@ -112,6 +115,24 @@ class RustWorker
             'estimated_total' => $estimatedTotal,
             'context' => $context,
         ]);
+    }
+
+    /**
+     * Queue the Rust comskip reprocessing of a finished DVR recording (`dvr.comskip`, in place
+     * of ProcessComskipOnRecording).
+     */
+    public function reprocessDvrComskip(int $recordingId): string
+    {
+        return $this->push('dvr.comskip', ['recording_id' => $recordingId], self::DVR_QUEUE_SUFFIX);
+    }
+
+    /**
+     * Queue the Rust post-processing of a finished DVR recording (`dvr.post_process`, in place
+     * of PostProcessDvrRecording) after `$delaySeconds`.
+     */
+    public function postProcessDvrRecording(int $recordingId, int $delaySeconds = 0): string
+    {
+        return $this->push('dvr.post_process', ['recording_id' => $recordingId], self::DVR_QUEUE_SUFFIX, $delaySeconds);
     }
 
     /**

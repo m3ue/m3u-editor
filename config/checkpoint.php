@@ -238,10 +238,6 @@ return [
         '1581e67a6553',
         'a7ab544d3f1b',
         'fe1b0d7dc7fe',
-        // DvrPostProcessorService::hlsConcat — $cmd is built by passing every
-        // argument through escapeshellarg(). $ffmpegPath and $outputPath are
-        // server-resolved filesystem paths, not user input.
-        '2027df1d5791',
 
         // ── TLS Verification ─────────────────────────────────────────────────
         // MediaServerProxyController + WebDavMediaService — SSL verification is

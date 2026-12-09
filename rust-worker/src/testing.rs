@@ -34,6 +34,22 @@ pub fn configure() -> ApplicationBuilder {
                 "CACHE_STORAGE_PATH",
                 concat!(env!("CARGO_MANIFEST_DIR"), "/target/test-storage/cache"),
             ),
+            // Recordings the DVR tests post-process and run comskip on, which need real paths (a faked disk has none)
+            (
+                "DVR_STORAGE_PATH",
+                concat!(env!("CARGO_MANIFEST_DIR"), "/target/test-storage/dvr"),
+            ),
+            // A stand-in comskip (see the script), capped so its "slow" case times out
+            (
+                "DVR_COMSKIP_PATH",
+                concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/fake-comskip.sh"),
+            ),
+            ("DVR_COMSKIP_TIMEOUT_SECONDS", "2"),
+            // A stand-in ffmpeg that joins the concat list's files (see the script)
+            (
+                "DVR_FFMPEG_PATH",
+                concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/fake-ffmpeg.sh"),
+            ),
         ])
         .refresh_database()
 }

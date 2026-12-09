@@ -8,10 +8,11 @@ use serde_json::{Map, Value, json};
 
 use super::proxy_callback::{Callback, guard};
 use super::response::{editor, php_json};
+use crate::jobs::PostProcessDvrRecording;
 use crate::models::{DvrRecording, DvrRecordingRule};
+use crate::support::app_time;
 use crate::support::json as php;
 use crate::support::settings::GeneralSettings;
-use crate::support::{app_time, callbacks};
 
 pub(super) fn routes(router: &mut Router) {
     router.post("/api/dvr/callback", handle);
@@ -92,7 +93,7 @@ fn timestamps(timezone: &TimeZone) -> (laravel::time::Timestamp, laravel::time::
 }
 
 /// `handleRecordingStopped()`: into post-processing (stamping the end unless something
-/// already did), and the editor post-processes it.
+/// already did), and post-processing queued.
 async fn recording_stopped(recording: &DvrRecording, timezone: &TimeZone) -> laravel::Result<Response> {
     if !matches!(recording.status.as_str(), "recording" | "scheduled" | "post_processing") {
         return Ok(php_json(
@@ -117,12 +118,7 @@ async fn recording_stopped(recording: &DvrRecording, timezone: &TimeZone) -> lar
             crate::dvr::events::broadcast_status(recording.id, None, timezone).await;
         }
     }
-    callbacks::push(
-        "default",
-        "App\\Jobs\\RustWorker\\DvrRecordingStopped@handle",
-        json!({ "recording_id": recording.id, "failed": false }),
-    )
-    .await?;
+    PostProcessDvrRecording::queue(recording.id, 0).await?;
     tracing::info!(recording_id = recording.id, "DVR callback: dispatched post-processing");
     Ok(php_json(200, &json!({ "status": "ok" })))
 }
@@ -170,12 +166,7 @@ async fn broadcast_failed(
                 .await?;
         }
     }
-    callbacks::push(
-        "default",
-        "App\\Jobs\\RustWorker\\DvrRecordingStopped@handle",
-        json!({ "recording_id": recording.id, "failed": true }),
-    )
-    .await?;
+    crate::dvr::recording::notify_tv(recording.id, "Recording Failed", "danger", timezone).await?;
     tracing::error!(recording_id = recording.id, error, "DVR callback: broadcast failed");
     Ok(php_json(200, &json!({ "status": "ok" })))
 }

@@ -93,6 +93,24 @@ pub struct Editor {
     #[env("DVR_STORAGE_DISK")]
     pub dvr_storage_disk: Option<String>,
 
+    /// `env('DVR_FFMPEG_PATH', '/usr/bin/ffmpeg')`: the ffmpeg that joins a recording's HLS
+    /// segments into one file.
+    #[env("DVR_FFMPEG_PATH")]
+    pub dvr_ffmpeg_path: Option<String>,
+
+    /// `env('DVR_COMSKIP_PATH', '/usr/local/bin/comskip')`: the comskip binary.
+    #[env("DVR_COMSKIP_PATH")]
+    pub dvr_comskip_path: Option<String>,
+
+    /// `env('DVR_COMSKIP_INI', config_path('comskip.default.ini'))`: the bundled ini used when
+    /// a DVR setting has none.
+    #[env("DVR_COMSKIP_INI")]
+    pub dvr_comskip_ini: Option<String>,
+
+    /// `(int) env('DVR_COMSKIP_TIMEOUT_SECONDS', 0)`: a cap on one comskip run (0 for none).
+    #[env("DVR_COMSKIP_TIMEOUT_SECONDS")]
+    pub dvr_comskip_timeout_seconds: Option<String>,
+
     /// `env('PUSH_RELAY_URL', 'https://push-relay.sparkison.dev')`: the relay TV notifications
     /// are pushed to devices through.
     #[env("PUSH_RELAY_URL")]
@@ -204,6 +222,36 @@ pub struct Editor {
 }
 
 impl Editor {
+    /// `config('dvr.ffmpeg_path')`
+    pub fn dvr_ffmpeg_path(&self) -> String {
+        self.dvr_ffmpeg_path.clone().unwrap_or_else(|| "/usr/bin/ffmpeg".into())
+    }
+
+    /// `config('dvr.comskip_path')`
+    pub fn comskip_path(&self) -> String {
+        self.dvr_comskip_path
+            .clone()
+            .unwrap_or_else(|| "/usr/local/bin/comskip".into())
+    }
+
+    /// `config('dvr.comskip_default_ini')`: `DVR_COMSKIP_INI`, else the editor's bundled
+    /// `config/comskip.default.ini`.
+    pub fn comskip_default_ini(&self) -> String {
+        self.dvr_comskip_ini.clone().unwrap_or_else(|| {
+            crate::support::version::base_path()
+                .join("config/comskip.default.ini")
+                .to_string_lossy()
+                .into_owned()
+        })
+    }
+
+    /// `config('dvr.comskip_timeout_seconds')`, as `(int)` reads it (0 for no cap).
+    pub fn comskip_timeout_seconds(&self) -> i64 {
+        self.dvr_comskip_timeout_seconds
+            .as_deref()
+            .map_or(0, crate::support::numbers::int)
+    }
+
     /// `config('dev.sync_run_stale_minutes')`, as `(int)` reads it.
     pub fn sync_run_stale_minutes(&self) -> i64 {
         self.sync_run_stale_minutes

@@ -5,6 +5,7 @@ use serde_json::json;
 
 use super::{Call, Changes, request_job};
 use crate::http::response::php_json;
+use crate::jobs::PostProcessDvrRecording;
 use crate::models::DvrRecording;
 use crate::support::strings::falsy;
 
@@ -29,7 +30,7 @@ async fn recordings(call: &Call<'_>, ids: &[i64]) -> laravel::Result<Vec<DvrReco
     .await
 }
 
-/// Asks the editor for the DVR job (`retry`, `cancel` or `comskip`) of each recording.
+/// Asks the editor for the DVR job (`cancel`) of each recording.
 async fn queue(job: &str, ids: &[i64]) -> laravel::Result<()> {
     for id in ids {
         request_job("dvr_recording", json!({ "action": job, "recording_id": id })).await?;
@@ -53,7 +54,9 @@ pub(super) async fn retry(call: &Call<'_>) -> laravel::Result<Response> {
             crate::dvr::events::broadcast_status(recording.id, None, &call.timezone).await;
         }
     }
-    queue("retry", &ids).await?;
+    for &recording_id in &ids {
+        PostProcessDvrRecording::queue(recording_id, 0).await?;
+    }
     Ok(php_json(200, &json!({ "queued": ids })))
 }
 
@@ -69,7 +72,9 @@ pub(super) async fn cancel(call: &Call<'_>) -> laravel::Result<Response> {
 pub(super) async fn comskip(call: &Call<'_>) -> laravel::Result<Response> {
     let Selection { ids } = call.input().await?;
     recordings(call, &ids).await?;
-    queue("comskip", &ids).await?;
+    for &recording_id in &ids {
+        crate::jobs::ProcessComskipOnRecording::queue(recording_id).await?;
+    }
     Ok(php_json(200, &json!({ "queued": ids })))
 }
 

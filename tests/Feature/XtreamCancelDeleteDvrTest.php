@@ -18,13 +18,12 @@
  *   4. delete_dvr_recording still rejects Scheduled/Recording (nothing has told
  *      the proxy to stop yet).
  *   5. delete_dvr_recording releases the proxy broadcast itself when deleting a
- *      PostProcessing recording — PostProcessDvrRecording (which normally owns
- *      that cleanup) hasn't had a chance to run yet in the cancel-then-delete
+ *      PostProcessing recording — post-processing (the Rust app's, which normally
+ *      owns that cleanup) hasn't had a chance to run yet in the cancel-then-delete
  *      flow, so without this the proxy-side segment files would be orphaned.
  */
 
 use App\Enums\DvrRecordingStatus;
-use App\Jobs\PostProcessDvrRecording;
 use App\Models\Channel;
 use App\Models\DvrRecording;
 use App\Models\DvrSetting;
@@ -32,8 +31,8 @@ use App\Models\Group;
 use App\Models\Playlist;
 use App\Models\PlaylistAuth;
 use App\Models\User;
-use App\Services\DvrPostProcessorService;
 use App\Services\M3uProxyService;
+use App\Services\RustWorker;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
@@ -102,7 +101,7 @@ it('cancels a scheduled (never-started) recording immediately with no post-proce
     $response->assertOk()->assertJson(['success' => true]);
     expect($recording->fresh()->status)->toBe(DvrRecordingStatus::Cancelled);
 
-    Queue::assertNotPushed(PostProcessDvrRecording::class);
+    expect(collect(app(RustWorker::class)->pushed)->where('job', 'dvr.post_process'))->toBeEmpty();
 });
 
 it('cancels a recording with captured footage into PostProcessing, not Cancelled', function () {
@@ -127,7 +126,8 @@ it('cancels a recording with captured footage into PostProcessing, not Cancelled
     expect($fresh->proxy_network_id)->toBe('test-network-id');
     expect($fresh->user_cancelled)->toBeTrue();
 
-    Queue::assertPushed(PostProcessDvrRecording::class);
+    expect(collect(app(RustWorker::class)->pushed)->where('job', 'dvr.post_process')->map(fn (array $push): array => [$push['data'], $push['delay_seconds']])->values()->all())
+        ->toBe([[['recording_id' => $recording->id], 60]]);
 });
 
 it('deletes a PostProcessing recording — the state a cancelled in-progress recording is in when "Delete recording" chains cancel then delete', function () {
@@ -176,7 +176,7 @@ it('releases the proxy broadcast when deleting a PostProcessing recording that s
     expect(DvrRecording::find($recording->id))->toBeNull();
 });
 
-it('reproduces the TV app "Delete recording" flow — cancel then immediate delete releases the proxy broadcast exactly once, before PostProcessDvrRecording ever runs', function () {
+it('reproduces the TV app "Delete recording" flow — cancel then immediate delete releases the proxy broadcast exactly once, before post-processing ever runs', function () {
     $recording = DvrRecording::factory()
         ->for($this->setting, 'dvrSetting')
         ->for($this->user)
@@ -207,15 +207,11 @@ it('reproduces the TV app "Delete recording" flow — cancel then immediate dele
 
     expect(DvrRecording::find($recording->id))->toBeNull();
 
-    // The safety-net job was queued by cancel()'s finalizeStop() but the row is
-    // already gone. Running it now must be a graceful no-op — in particular it
-    // must NOT call cleanupDvrBroadcast() again (the ->once() expectation above
-    // would fail the test if it did).
-    Queue::assertPushed(
-        PostProcessDvrRecording::class,
-        fn (PostProcessDvrRecording $job) => $job->recordingId === $recording->id
-    );
-    (new PostProcessDvrRecording($recording->id))->handle(app(DvrPostProcessorService::class));
+    // The safety-net post-processing was queued by cancel()'s finalizeStop(), but the row is
+    // already gone: the Rust app's run finds no recording and releases nothing again
+    // (rust-worker/tests/dvr_post_process.rs).
+    expect(collect(app(RustWorker::class)->pushed)->where('job', 'dvr.post_process')->pluck('data')->all())
+        ->toBe([['recording_id' => $recording->id]]);
 });
 
 it('rejects deleting a Scheduled or Recording recording — nothing has told the proxy to stop yet', function (DvrRecordingStatus $status) {

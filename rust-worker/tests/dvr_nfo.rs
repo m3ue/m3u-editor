@@ -4,7 +4,8 @@
 
 use std::time::Duration;
 
-use app::dvr::nfo::{self, Recording};
+use app::dvr::nfo;
+use app::dvr::recording::Recording;
 use app::playlist::output::m3u::Environment;
 use app::support::settings::GeneralSettings;
 use laravel::db::{self, Json, Values};
@@ -439,7 +440,7 @@ async fn classifies_series_like_the_vod_integration(_app: Application) -> larave
             .first()
             .await?
             .expect("the recording");
-        assert_eq!(nfo::is_tv_content(&row).await?, expected, "{attributes}");
+        assert_eq!(row.is_tv_content().await?, expected, "{attributes}");
     }
     Ok(())
 }

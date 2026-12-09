@@ -486,7 +486,7 @@ class DvrRecording extends Model
 
     /**
      * Recordings whose growing HLS window the proxy still serves: recording, or
-     * post-processing until DvrPostProcessorService step 4 deletes the broadcast
+     * post-processing until the Rust app's post-processing (step 4) deletes the broadcast
      * and clears proxy_network_id.
      */
     public function scopeServingLivePlaylist(Builder $query): Builder
@@ -790,30 +790,6 @@ class DvrRecording extends Model
         }
 
         return $this->dvrSetting?->enable_comskip ?? false;
-    }
-
-    /**
-     * Resolve the comskip .ini file path for this recording.
-     *
-     * If the DvrSetting specifies a custom ini path that exists on the storage
-     * disk, it is used. Otherwise the bundled default is returned.
-     */
-    public function resolveComskipIniPath(): string
-    {
-        $setting = $this->dvrSetting;
-        $diskName = $setting?->storage_disk ?: config('dvr.storage_disk', 'dvr');
-
-        if ($setting && $setting->comskip_ini_path) {
-            try {
-                if (Storage::disk($diskName)->exists($setting->comskip_ini_path)) {
-                    return Storage::disk($diskName)->path($setting->comskip_ini_path);
-                }
-            } catch (\Exception) {
-                // Fall through to default
-            }
-        }
-
-        return config('dvr.comskip_default_ini');
     }
 
     /**
