@@ -1,5 +1,5 @@
 //! `PostProcessDvrRecording` and `DvrPostProcessorService::run()`: what happens once a
-//! recording's broadcast ends.
+//! recording's broadcast ends (and `DvrRecorderService::stop()`, which ends it).
 //!
 //! - Step 0 (fatal): the HLS manifest and segments downloaded from the proxy, when it has them.
 //! - Step 1 (fatal): the segments joined into one file in the setting's format.
@@ -288,6 +288,53 @@ pub async fn run(mut recording: Recording, polling: ManifestPolling, timezone: &
     recording
         .notify_tv(Some(&setting), "Recording Complete", "success", timezone)
         .await
+}
+
+/// `DvrRecorderService::stop()`: the proxy's broadcast stopped (a recording without one is
+/// taken as stopped already), then the recording into post-processing.
+pub async fn stop(recording: &Recording, timezone: &TimeZone) -> laravel::Result<()> {
+    match recording.proxy_network_id.as_deref().filter(|id| !strings::falsy(id)) {
+        Some(network_id) => {
+            tracing::info!(
+                recording_id = recording.id,
+                proxy_network_id = network_id,
+                "DVR: Stopping proxy broadcast"
+            );
+            crate::proxy::client::stop_dvr_broadcast(network_id).await;
+        }
+        None => tracing::warn!(
+            recording_id = recording.id,
+            "DVR stop: no proxy_network_id on recording - assuming already stopped"
+        ),
+    }
+    finalize_stop(recording, timezone).await
+}
+
+/// `finalizeStop()`: a stopped recording into post-processing, with post-processing queued a
+/// minute on as a safety net. The proxy's callback, once ffmpeg has really stopped, is what
+/// normally queues it; by the time this one runs the recording is done and it does nothing.
+async fn finalize_stop(recording: &Recording, timezone: &TimeZone) -> laravel::Result<()> {
+    if matches!(recording.status.as_str(), "cancelled" | "failed") {
+        return Ok(());
+    }
+    if recording.status != "post_processing" {
+        Recording::query()
+            .filter(Recording::id.eq(recording.id))
+            .update_values(
+                Values::new()
+                    .set("status", "post_processing")
+                    .set("updated_at", app_time::column(app_time::instant(), timezone)),
+            )
+            .await?;
+        super::events::broadcast_status(recording.id, None, timezone).await;
+    }
+    crate::jobs::PostProcessDvrRecording::queue(recording.id, 60).await?;
+    tracing::info!(
+        recording_id = recording.id,
+        proxy_network_id = recording.proxy_network_id,
+        "DVR: Post-processing queued (fallback)"
+    );
+    Ok(())
 }
 
 /// Step 3: `EnrichDvrMetadata` when the setting enriches recordings, else NFOs (when it writes

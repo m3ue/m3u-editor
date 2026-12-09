@@ -8,7 +8,6 @@ use App\Enums\DvrRecordingStatus;
 use App\Enums\DvrRuleType;
 use App\Enums\DvrSeriesMode;
 use App\Jobs\StartDvrRecording;
-use App\Jobs\StopDvrRecording;
 use App\Models\Channel;
 use App\Models\DvrRecording;
 use App\Models\DvrRecordingRule;
@@ -926,7 +925,7 @@ class DvrSchedulerService
     }
 
     /**
-     * Stop recordings whose scheduled_end has passed (dispatch StopDvrRecording jobs).
+     * Stop recordings whose scheduled_end has passed (queue the Rust app's `dvr.stop`).
      */
     private function stopExpiredRecordings(): void
     {
@@ -936,7 +935,7 @@ class DvrSchedulerService
 
         foreach ($expired as $recording) {
             Log::info("DvrSchedulerService: Stopping expired recording {$recording->id} ({$recording->title})");
-            StopDvrRecording::dispatch($recording->id)->onQueue('dvr');
+            app(RustWorker::class)->stopDvrRecording($recording->id);
         }
     }
 

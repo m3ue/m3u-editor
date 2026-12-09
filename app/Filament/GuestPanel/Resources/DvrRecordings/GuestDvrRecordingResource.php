@@ -4,7 +4,6 @@ namespace App\Filament\GuestPanel\Resources\DvrRecordings;
 
 use App\Enums\DvrRecordingStatus;
 use App\Filament\GuestPanel\Pages\Concerns\HasGuestDvr;
-use App\Jobs\StopDvrRecording;
 use App\Models\DvrRecording;
 use App\Models\PlaylistAuth;
 use App\Services\RustWorker;
@@ -282,7 +281,7 @@ class GuestDvrRecordingResource extends Resource
                                 return;
                             }
 
-                            StopDvrRecording::dispatch($record->id);
+                            app(RustWorker::class)->stopDvrRecording($record->id);
 
                             Notification::make()
                                 ->success()

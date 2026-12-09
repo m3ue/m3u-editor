@@ -3,7 +3,7 @@
 use laravel::prelude::*;
 use serde_json::json;
 
-use super::{Call, Changes, request_job};
+use super::{Call, Changes};
 use crate::http::response::php_json;
 use crate::jobs::PostProcessDvrRecording;
 use crate::models::DvrRecording;
@@ -28,14 +28,6 @@ async fn recordings(call: &Call<'_>, ids: &[i64]) -> laravel::Result<Vec<DvrReco
         "DvrRecording not found.",
     )
     .await
-}
-
-/// Asks the editor for the DVR job (`cancel`) of each recording.
-async fn queue(job: &str, ids: &[i64]) -> laravel::Result<()> {
-    for id in ids {
-        request_job("dvr_recording", json!({ "action": job, "recording_id": id })).await?;
-    }
-    Ok(())
 }
 
 /// `POST /internal/panel/dvr-recordings/retry` (`RetryDvrRecordings`): back into
@@ -64,7 +56,9 @@ pub(super) async fn retry(call: &Call<'_>) -> laravel::Result<Response> {
 pub(super) async fn cancel(call: &Call<'_>) -> laravel::Result<Response> {
     let Selection { ids } = call.input().await?;
     recordings(call, &ids).await?;
-    queue("cancel", &ids).await?;
+    for &recording_id in &ids {
+        crate::jobs::StopDvrRecording::queue(recording_id).await?;
+    }
     Ok(php_json(200, &json!({ "queued": ids })))
 }
 

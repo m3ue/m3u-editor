@@ -7,7 +7,7 @@ use App\Models\User;
 use App\Panel\PanelAction;
 
 /**
- * Cancel recordings: each is stopped in the background (`StopDvrRecording`).
+ * Cancel recordings: each is stopped in the background (the Rust app's `dvr.stop`).
  */
 class CancelDvrRecordings extends PanelAction
 {

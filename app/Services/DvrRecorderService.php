@@ -266,36 +266,6 @@ class DvrRecorderService
     }
 
     /**
-     * Stop recording by signalling the proxy to terminate the broadcast.
-     *
-     * The proxy retains segment files after /stop, so post-processing can fetch
-     * them via HTTP afterward. We do NOT clear proxy_network_id here - the
-     * downloader needs it. It is cleared after successful cleanup in post-processing.
-     */
-    public function stop(DvrRecording $recording): void
-    {
-        $networkId = $recording->proxy_network_id;
-
-        if (! $networkId) {
-            Log::warning('DVR stop: no proxy_network_id on recording - assuming already stopped', [
-                'recording_id' => $recording->id,
-            ]);
-            $this->finalizeStop($recording);
-
-            return;
-        }
-
-        Log::info('DVR: Stopping proxy broadcast', [
-            'recording_id' => $recording->id,
-            'proxy_network_id' => $networkId,
-        ]);
-
-        $this->proxy->stopDvrBroadcast($networkId);
-
-        $this->finalizeStop($recording);
-    }
-
-    /**
      * Cancel a recording - stops the proxy broadcast (if any) and marks as cancelled.
      *
      * NOTE: We do NOT cleanup the proxy files here. The callback will fire when

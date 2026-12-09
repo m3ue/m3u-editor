@@ -9,7 +9,7 @@ use app::dvr::actions::{self, Clock, Target};
 use app::dvr::hls::ManifestPolling;
 use app::dvr::post_process::{self, Handled};
 use app::dvr::recording::{self, Recording, Setting};
-use app::jobs::{GenerateDvrNfo, PostProcessDvrRecording};
+use app::jobs::{GenerateDvrNfo, PostProcessDvrRecording, StopDvrRecording};
 use app::support::callbacks;
 use app::support::settings::GeneralSettings;
 use app::support::storage::disk_root;
@@ -765,5 +765,68 @@ async fn notifies_only_the_guest_who_recorded_while_they_may_use_the_dvr(_app: A
         .get()
         .await?;
     assert_eq!(notified, vec![(Some(allowed), false)]);
+    Ok(())
+}
+
+#[laravel::test]
+async fn stops_recordings_into_post_processing(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let queue = queue::fake();
+    let http = client::fake()
+        .with("/broadcast/net-stop/stop", 200)
+        .prevent_stray_requests();
+    let fixture = Fixture::new(Values::new()).await?;
+    let recording = fixture
+        .recording_in("recording", "15:00", |values| {
+            values.set("proxy_network_id", "net-stop")
+        })
+        .await?;
+    let unstarted = fixture.recording_in("scheduled", "16:00", |values| values).await?;
+    let cancelled = fixture.recording_in("cancelled", "17:00", |values| values).await?;
+    let failed = fixture.recording_in("failed", "18:00", |values| values).await?;
+
+    // Queued once per recording until the queued stop has run
+    for id in [recording, recording, unstarted, cancelled, failed] {
+        StopDvrRecording::queue(id).await?;
+    }
+    let pushed = queue.pushed::<StopDvrRecording>();
+    assert_eq!(
+        pushed.iter().map(|job| job.job().recording_id).collect::<Vec<_>>(),
+        vec![recording, unstarted, cancelled, failed]
+    );
+    assert!(pushed[0].queue().ends_with("-dvr"), "{}", pushed[0].queue());
+
+    for id in [recording, unstarted, cancelled, failed] {
+        app.job(StopDvrRecording { recording_id: id }).await.assert_succeeded();
+    }
+
+    http.assert_sent_count(1);
+    http.assert_sent(|request| request.method() == "POST" && request.url().ends_with("/broadcast/net-stop/stop"));
+    let stopped = fixture.row(recording).await?;
+    assert_eq!(stopped.status, "post_processing");
+    // The broadcast id stays for the download; the proxy's callback stamps the real end
+    assert_eq!(stopped.proxy_network_id.as_deref(), Some("net-stop"));
+    assert_eq!(stopped.actual_end, None);
+    assert_eq!(fixture.row(unstarted).await?.status, "post_processing");
+    assert_eq!(fixture.row(cancelled).await?.status, "cancelled");
+    assert_eq!(fixture.row(failed).await?.status, "failed");
+    let fallbacks = queue.pushed::<PostProcessDvrRecording>();
+    assert_eq!(
+        fallbacks.iter().map(|job| job.job().recording_id).collect::<Vec<_>>(),
+        vec![recording, unstarted]
+    );
+    assert!(fallbacks.iter().all(|job| job.delay().as_secs() == 60));
+
+    // Once it ran, the recording can be stopped again; a missing one fails the job
+    StopDvrRecording::queue(recording).await?;
+    assert_eq!(queue.pushed::<StopDvrRecording>().len(), 5);
+    app.job(StopDvrRecording {
+        recording_id: recording,
+    })
+    .await
+    .assert_succeeded();
+    app.job(StopDvrRecording { recording_id: i64::MAX })
+        .await
+        .assert_failed();
     Ok(())
 }

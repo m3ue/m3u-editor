@@ -18,6 +18,7 @@ use App\Models\PostProcess;
 use App\Settings\GeneralSettings;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Str;
@@ -124,6 +125,20 @@ class RustWorker
     public function reprocessDvrComskip(int $recordingId): string
     {
         return $this->push('dvr.comskip', ['recording_id' => $recordingId], self::DVR_QUEUE_SUFFIX);
+    }
+
+    /**
+     * Queue the Rust stop of a running DVR recording (`dvr.stop`, in place of StopDvrRecording),
+     * unless one is already waiting: the Rust app shares the job's unique lock, and releases it
+     * once the stop has run. Returns null when one was already queued.
+     */
+    public function stopDvrRecording(int $recordingId): ?string
+    {
+        if (! Cache::lock("laravel_unique_job:App\\Jobs\\StopDvrRecording:{$recordingId}", 60)->get()) {
+            return null;
+        }
+
+        return $this->push('dvr.stop', ['recording_id' => $recordingId], self::DVR_QUEUE_SUFFIX);
     }
 
     /**

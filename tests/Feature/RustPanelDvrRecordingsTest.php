@@ -7,7 +7,6 @@
  */
 
 use App\Enums\DvrRecordingStatus;
-use App\Jobs\StopDvrRecording;
 use App\Models\DvrRecording;
 use App\Models\User;
 use App\Panel\DvrRecordings\CancelDvrRecordings;
@@ -42,7 +41,8 @@ it('queues cancellation and comskip for owned recordings only', function () {
 
     expect(CancelDvrRecordings::run(['ids' => [$recording->id]], $this->user))->toBe(['queued' => [$recording->id]])
         ->and(ReprocessDvrComskip::run(['ids' => [$recording->id]], $this->user))->toBe(['queued' => [$recording->id]]);
-    Bus::assertDispatchedTimes(StopDvrRecording::class, 1);
+    expect(collect(app(RustWorker::class)->pushed)->where('job', 'dvr.stop')->pluck('data')->all())
+        ->toBe([['recording_id' => $recording->id]]);
     expect(collect(app(RustWorker::class)->pushed)->where('job', 'dvr.comskip')->pluck('data')->all())
         ->toBe([['recording_id' => $recording->id]]);
 

@@ -11,7 +11,6 @@ use App\Jobs\ProcessVodChannels;
 use App\Models\Epg;
 use App\Models\Playlist;
 use App\Models\User;
-use App\Panel\DvrRecordings\RetryDvrRecordings;
 use App\Panel\PanelAction;
 use App\Panel\QueuedPanelAction;
 use App\Services\RustWorker;
@@ -32,7 +31,7 @@ use Illuminate\Support\Facades\Bus;
 class PanelJobRequested
 {
     /**
-     * @param  array{job: string, data: array<string, mixed>}  $data  `job` is process_m3u_import, process_series, process_vod, fetch_tmdb_ids (`match_source_playlist_ids` chains a source match rebuild for each after the lookup), process_epg_import (`queued_at` for a delayed resync), dvr_recording (`action` is retry, cancel, comskip or nfo), resume_chain, fail_chain (`chain` and `message`), dispatch_chain or panel_action
+     * @param  array{job: string, data: array<string, mixed>}  $data  `job` is process_m3u_import, process_series, process_vod, fetch_tmdb_ids (`match_source_playlist_ids` chains a source match rebuild for each after the lookup), process_epg_import (`queued_at` for a delayed resync), resume_chain, fail_chain (`chain` and `message`), dispatch_chain or panel_action
      */
     public function handle(Job $job, array $data): void
     {
@@ -68,8 +67,6 @@ class PanelJobRequested
             'process_epg_import' => ($epg = Epg::find($input['epg_id'] ?? null))
                 ? Bus::dispatch($this->epgImport($epg, $input['queued_at'] ?? null))
                 : null,
-            // dispatch(), not Bus::dispatch(): the job is unique until it runs
-            'dvr_recording' => RetryDvrRecordings::queueDvrJob((string) $input['action'], (int) $input['recording_id']),
             'resume_chain' => app(RustWorker::class)->resumeChain($input['chain'] ?? null),
             // A failed run outside the sync pipeline: the catch callbacks of the chain it took over
             'fail_chain' => app(RustWorker::class)->failChain($input['chain'] ?? null, new Exception((string) ($input['message'] ?? ''))),

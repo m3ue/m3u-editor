@@ -2,13 +2,12 @@
 
 namespace App\Panel\DvrRecordings;
 
-use App\Jobs\StopDvrRecording;
 use App\Services\RustWorker;
 use InvalidArgumentException;
 
 /**
- * The DVR jobs the recordings' actions queue, by name, so the Rust app's actions can ask the
- * editor for the same ones (`PanelJobRequested`'s `dvr_recording`).
+ * The DVR jobs the recordings' actions queue, by name: the Rust app's, which its own panel
+ * routes queue directly.
  */
 trait QueuesDvrJobs
 {
@@ -19,7 +18,7 @@ trait QueuesDvrJobs
     {
         match ($action) {
             'retry' => app(RustWorker::class)->postProcessDvrRecording($recordingId),
-            'cancel' => StopDvrRecording::dispatch($recordingId),
+            'cancel' => app(RustWorker::class)->stopDvrRecording($recordingId),
             'comskip' => app(RustWorker::class)->reprocessDvrComskip($recordingId),
             'nfo' => app(RustWorker::class)->generateDvrNfo($recordingId),
             default => throw new InvalidArgumentException("Unknown DVR recording job [{$action}]."),

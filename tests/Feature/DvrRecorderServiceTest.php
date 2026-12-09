@@ -202,33 +202,6 @@ it('skips start when recording is not in SCHEDULED state', function () {
     expect($recording->fresh()->status)->toBe(DvrRecordingStatus::Completed);
 });
 
-// ── stop() ────────────────────────────────────────────────────────────────────
-
-it('calls proxy stop and transitions to PostProcessing while preserving proxy_network_id', function () {
-    $recording = makeScheduledRecording();
-    $networkId = $recording->uuid;
-    $recording->update([
-        'status' => DvrRecordingStatus::Recording,
-        'proxy_network_id' => $networkId,
-    ]);
-
-    $proxy = Mockery::mock(M3uProxyService::class);
-    $proxy->shouldReceive('stopDvrBroadcast')->once()->with($networkId)->andReturn(true);
-    // cleanupDvrBroadcast is NOT called by stop() — it runs after post-processing succeeds.
-    $proxy->shouldNotReceive('cleanupDvrBroadcast');
-    app()->instance(M3uProxyService::class, $proxy);
-
-    app(DvrRecorderService::class)->stop($recording);
-
-    $fresh = $recording->fresh();
-    expect($fresh->status)->toBe(DvrRecordingStatus::PostProcessing);
-    // proxy_network_id is preserved through post-processing — the HLS downloader needs it.
-    expect($fresh->proxy_network_id)->toBe($networkId);
-    // actual_end is NOT set here — it's set by the proxy callback when FFmpeg actually stops.
-    // This ensures we capture the true end time, not a premature one.
-    expect($fresh->actual_end)->toBeNull();
-});
-
 it('cancel() on a recording with captured footage stops the proxy and routes through post-processing instead of marking Cancelled directly', function () {
     // "Keep recording" in the TV app: a recording that had already started has real
     // footage worth keeping, so cancel() preserves it through the same stop() →

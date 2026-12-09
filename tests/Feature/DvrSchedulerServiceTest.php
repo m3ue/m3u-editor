@@ -12,7 +12,7 @@
  * - Manual rules: create a recording from manual_start/end window
  * - Capacity enforcement: skip scheduling when at max_concurrent_recordings
  * - triggerPendingRecordings: dispatch StartDvrRecording for due recordings
- * - stopExpiredRecordings: dispatch StopDvrRecording for overdue recordings
+ * - stopExpiredRecordings: queue the Rust app's dvr.stop for overdue recordings
  * - Disabled rules are not processed
  */
 
@@ -23,7 +23,6 @@ use App\Enums\DvrRuleType;
 use App\Enums\DvrSeriesMode;
 use App\Jobs\DvrDeepScan;
 use App\Jobs\StartDvrRecording;
-use App\Jobs\StopDvrRecording;
 use App\Models\Channel;
 use App\Models\DvrRecording;
 use App\Models\DvrRecordingRule;
@@ -35,6 +34,7 @@ use App\Models\PlaylistAuth;
 use App\Models\User;
 use App\Services\DvrSchedulerService;
 use App\Services\M3uProxyService;
+use App\Services\RustWorker;
 use App\Support\SeriesKey;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -532,7 +532,7 @@ it('does not dispatch StartDvrRecording for a future recording', function () {
 
 // --- Stop expired recordings ---
 
-it('dispatches StopDvrRecording for recordings whose scheduled_end has passed', function () {
+it('queues the stop of recordings whose scheduled_end has passed', function () {
     $recording = DvrRecording::factory()
         ->recording()
         ->for($this->setting, 'dvrSetting')
@@ -544,7 +544,8 @@ it('dispatches StopDvrRecording for recordings whose scheduled_end has passed', 
 
     $this->service->tick();
 
-    Queue::assertPushed(StopDvrRecording::class, fn ($job) => $job->recordingId === $recording->id);
+    expect(collect(app(RustWorker::class)->pushed)->where('job', 'dvr.stop')->pluck('data')->all())
+        ->toBe([['recording_id' => $recording->id]]);
 });
 
 // --- Re-scheduling after failure ---
