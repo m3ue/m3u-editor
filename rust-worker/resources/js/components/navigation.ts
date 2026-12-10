@@ -1,150 +1,253 @@
 import {
+    Activity,
     Blocks,
+    CalendarRange,
     Clapperboard,
+    CloudDownload,
+    Cog,
+    FileClock,
     Film,
+    HardDrive,
+    HeartPulse,
+    History,
+    Image,
+    KeyRound,
     LayoutDashboard,
     ListVideo,
     type LucideIcon,
+    MonitorSmartphone,
     Network,
-    Radio,
-    ServerCog,
-    Settings,
+    Rss,
+    Server,
+    SlidersHorizontal,
+    Sparkles,
     Tv,
+    Users,
     Video,
-    Wrench,
+    Workflow,
 } from 'lucide-react';
 
-export type NavItem = {
-    /** The panel's label, also the translation key. */
+/** A page. `ported` pages are served by this app; the rest are still the panel's (a full page load to /prev). */
+export type NavPage = {
+    /** The label, also the translation key. */
     title: string;
     href: string;
-    /** Served by this app; the others are still the panel's (a full page load to /prev). */
     ported?: boolean;
 };
 
-export type NavGroup = {
-    title: string;
+/**
+ * A sidebar entry. Related pages are its tabs rather than sidebar entries of their own, so the
+ * sidebar stays short: the first tab is where the entry goes, and any tab keeps it highlighted.
+ */
+export type NavItem = NavPage & {
     icon: LucideIcon;
     adminOnly?: boolean;
+    tabs?: NavPage[];
+};
+
+export type NavSection = {
+    /** Untitled for the top section. */
+    title?: string;
     items: NavItem[];
 };
 
-export const dashboard: NavItem & { icon: LucideIcon } = { title: 'Dashboard', href: '/', ported: true, icon: LayoutDashboard };
-
-/** The panel's navigation (`AdminPanelProvider`), group by group. */
-export const navigation: NavGroup[] = [
+export const navigation: NavSection[] = [
     {
-        title: 'Playlist',
-        icon: ListVideo,
+        items: [{ title: 'Dashboard', href: '/', ported: true, icon: LayoutDashboard }],
+    },
+    {
+        title: 'Sources',
         items: [
-            { title: 'Playlists', href: '/playlists' },
-            { title: 'Custom Playlists', href: '/custom-playlists' },
-            { title: 'Merged Playlists', href: '/merged-playlists' },
-            { title: 'Playlist Aliases', href: '/aliases' },
-            { title: 'Playlist Viewers', href: '/playlist-viewers' },
-            { title: 'Playlist Auths', href: '/playlist-auths' },
-            { title: 'Stream File Settings', href: '/stream-file-settings' },
-            { title: 'Channel Scrubbers', href: '/channel-scrubbers' },
-            { title: 'Cached Downloads', href: '/cached-downloads' },
+            {
+                title: 'Playlists',
+                href: '/playlists',
+                icon: ListVideo,
+                tabs: [
+                    { title: 'Playlists', href: '/playlists' },
+                    { title: 'Merged Playlists', href: '/merged-playlists' },
+                    { title: 'Playlist Aliases', href: '/aliases' },
+                ],
+            },
+            {
+                title: 'EPGs',
+                href: '/epgs',
+                icon: CalendarRange,
+                tabs: [
+                    { title: 'EPGs', href: '/epgs' },
+                    { title: 'Merged EPGs', href: '/merged-epgs' },
+                ],
+            },
+            { title: 'Media Servers', href: '/media-server-integrations', icon: Server },
         ],
     },
     {
-        title: 'Live Channels',
-        icon: Tv,
+        title: 'Library',
         items: [
-            { title: 'Groups', href: '/groups' },
-            { title: 'Channels', href: '/channels' },
+            {
+                title: 'Live TV',
+                href: '/channels',
+                icon: Tv,
+                tabs: [
+                    { title: 'Channels', href: '/channels' },
+                    { title: 'Groups', href: '/groups' },
+                ],
+            },
+            {
+                title: 'Movies',
+                href: '/vods',
+                icon: Film,
+                tabs: [
+                    { title: 'Movies', href: '/vods' },
+                    { title: 'Groups', href: '/vod-groups' },
+                    { title: 'Dynamic Groups', href: '/vod-dynamic-groups' },
+                ],
+            },
+            {
+                title: 'Series',
+                href: '/series',
+                icon: Clapperboard,
+                tabs: [
+                    { title: 'Series', href: '/series' },
+                    { title: 'Categories', href: '/categories' },
+                    { title: 'Dynamic Groups', href: '/series-dynamic-groups' },
+                ],
+            },
+            { title: 'Cached Downloads', href: '/cached-downloads', icon: CloudDownload },
         ],
     },
     {
-        title: 'VOD Channels',
-        icon: Film,
+        title: 'Publish',
         items: [
-            { title: 'Groups', href: '/vod-groups' },
-            { title: 'Dynamic Groups', href: '/vod-dynamic-groups' },
-            { title: 'Channels', href: '/vods' },
+            { title: 'Custom Playlists', href: '/custom-playlists', icon: Sparkles },
+            { title: 'Networks', href: '/networks', icon: Rss },
+            {
+                title: 'Access',
+                href: '/playlist-auths',
+                icon: KeyRound,
+                tabs: [
+                    { title: 'Playlist Auths', href: '/playlist-auths' },
+                    { title: 'Playlist Viewers', href: '/playlist-viewers' },
+                ],
+            },
         ],
     },
     {
-        title: 'Series',
-        icon: Clapperboard,
+        title: 'Guide & DVR',
         items: [
-            { title: 'Categories', href: '/categories' },
-            { title: 'Dynamic Groups', href: '/series-dynamic-groups' },
-            { title: 'Series', href: '/series' },
+            {
+                title: 'Guide Mapping',
+                href: '/epg-maps',
+                icon: Network,
+                tabs: [
+                    { title: 'EPG Maps', href: '/epg-maps' },
+                    { title: 'EPG Channels', href: '/epg-channels' },
+                    { title: 'AED Profiles', href: '/aed-profiles' },
+                ],
+            },
+            {
+                title: 'Recordings',
+                href: '/dvr-recordings',
+                icon: Video,
+                tabs: [
+                    { title: 'Recordings', href: '/dvr-recordings' },
+                    { title: 'Recording Rules', href: '/dvr-recording-rules' },
+                    { title: 'Browse Shows', href: '/browse-shows' },
+                ],
+            },
         ],
     },
     {
-        title: 'EPG',
-        icon: Radio,
+        title: 'Streaming',
         items: [
-            { title: 'EPGs', href: '/epgs' },
-            { title: 'Merged EPGs', href: '/merged-epgs' },
-            { title: 'EPG Channels', href: '/epg-channels' },
-            { title: 'EPG Maps', href: '/epg-maps' },
-            { title: 'AED Profiles', href: '/aed-profiles' },
+            { title: 'Stream Monitor', href: '/m3u-proxy-stream-monitor', icon: Activity },
+            {
+                title: 'Stream Profiles',
+                href: '/stream-profiles',
+                icon: SlidersHorizontal,
+                tabs: [
+                    { title: 'Stream Profiles', href: '/stream-profiles' },
+                    { title: 'Stream File Settings', href: '/stream-file-settings' },
+                ],
+            },
+            {
+                title: 'Watch History',
+                href: '/watch-history',
+                icon: History,
+                tabs: [
+                    { title: 'Watch History', href: '/watch-history' },
+                    { title: 'Watch Tracking', href: '/watch-history-integrations' },
+                ],
+            },
         ],
     },
     {
-        title: 'DVR',
-        icon: Video,
+        title: 'System',
         items: [
-            { title: 'Recordings', href: '/dvr-recordings' },
-            { title: 'Recording Rules', href: '/dvr-recording-rules' },
-            { title: 'Browse Shows', href: '/browse-shows' },
-        ],
-    },
-    {
-        title: 'Proxy',
-        icon: Network,
-        items: [
-            { title: 'Stream Profiles', href: '/stream-profiles' },
-            { title: 'Stream Monitor', href: '/m3u-proxy-stream-monitor' },
-            { title: 'Watch History', href: '/watch-history' },
-        ],
-    },
-    {
-        title: 'Integrations',
-        icon: ServerCog,
-        items: [
-            { title: 'Media Servers', href: '/media-server-integrations' },
-            { title: 'Watch Tracking', href: '/watch-history-integrations' },
-            { title: 'Networks', href: '/networks' },
-        ],
-    },
-    {
-        title: 'Plugins',
-        icon: Blocks,
-        adminOnly: true,
-        items: [
-            { title: 'Overview', href: '/plugins-dashboard' },
-            { title: 'Plugins', href: '/plugins' },
-            { title: 'Installs', href: '/plugin-install-reviews' },
-            { title: 'Create Plugin', href: '/create-plugin' },
-        ],
-    },
-    {
-        title: 'Tools',
-        icon: Wrench,
-        items: [
-            { title: 'API Tokens', href: '/personal-access-tokens' },
-            { title: 'Assets', href: '/assets' },
-            { title: 'Post Processing', href: '/post-processes' },
-            { title: 'Debug Logs', href: '/log-viewer' },
-            { title: 'Release Logs', href: '/release-logs' },
-            { title: 'System Health', href: '/system-health' },
-            { title: 'Backup & Restore', href: '/backups' },
-            { title: 'Job Monitor', href: '/queue-monitor/queue-monitors' },
+            {
+                title: 'Automation',
+                href: '/post-processes',
+                icon: Workflow,
+                tabs: [
+                    { title: 'Post Processing', href: '/post-processes' },
+                    { title: 'Channel Scrubbers', href: '/channel-scrubbers' },
+                ],
+            },
+            { title: 'Assets', href: '/assets', icon: Image },
+            {
+                title: 'Plugins',
+                href: '/plugins-dashboard',
+                icon: Blocks,
+                adminOnly: true,
+                tabs: [
+                    { title: 'Overview', href: '/plugins-dashboard' },
+                    { title: 'Plugins', href: '/plugins' },
+                    { title: 'Installs', href: '/plugin-install-reviews' },
+                    { title: 'Create Plugin', href: '/create-plugin' },
+                ],
+            },
+            {
+                title: 'Logs',
+                href: '/log-viewer',
+                icon: FileClock,
+                tabs: [
+                    { title: 'Debug Logs', href: '/log-viewer' },
+                    { title: 'Job Monitor', href: '/queue-monitor/queue-monitors' },
+                    { title: 'Release Logs', href: '/release-logs' },
+                ],
+            },
+            { title: 'System Health', href: '/system-health', icon: HeartPulse },
+            { title: 'Backup & Restore', href: '/backups', icon: HardDrive },
         ],
     },
     {
         title: 'Administration',
-        icon: Settings,
-        adminOnly: true,
         items: [
-            { title: 'Users', href: '/users' },
-            { title: 'Devices', href: '/devices' },
-            { title: 'Settings', href: '/settings' },
+            { title: 'Users', href: '/users', icon: Users, adminOnly: true },
+            { title: 'Devices', href: '/devices', icon: MonitorSmartphone, adminOnly: true },
+            { title: 'Settings', href: '/settings', icon: Cog, adminOnly: true },
         ],
     },
 ];
+
+/** Pages that belong in the user menu rather than the sidebar. */
+export const accountPages: NavPage[] = [
+    { title: 'Profile', href: '/profile' },
+    { title: 'API Tokens', href: '/personal-access-tokens' },
+];
+
+export function isCurrent(url: string, href: string): boolean {
+    const path = url.split('?')[0];
+    return href === '/' ? path === '/' : path === href || path.startsWith(`${href}/`);
+}
+
+/** Whether an entry, or any of its tabs, is the current page. */
+export function isActive(url: string, item: NavItem): boolean {
+    return [item, ...(item.tabs ?? [])].some((page) => isCurrent(url, page.href));
+}
+
+/** The sections and entries a user sees. */
+export function visibleNavigation(isAdmin: boolean): NavSection[] {
+    return navigation
+        .map((section) => ({ ...section, items: section.items.filter((item) => isAdmin || !item.adminOnly) }))
+        .filter((section) => section.items.length > 0);
+}

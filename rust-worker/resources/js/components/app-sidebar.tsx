@@ -1,34 +1,31 @@
 import { usePage } from '@inertiajs/react';
-import { ChevronRight } from 'lucide-react';
+import { Search } from 'lucide-react';
+import { useState } from 'react';
 
+import { CommandMenu } from '@/components/command-menu';
 import { NavLink } from '@/components/nav-link';
-import { dashboard, navigation } from '@/components/navigation';
+import { isActive, visibleNavigation } from '@/components/navigation';
 import { UserMenu } from '@/components/user-menu';
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
+import { Kbd } from '@/components/ui/kbd';
 import {
     Sidebar,
     SidebarContent,
     SidebarFooter,
     SidebarGroup,
+    SidebarGroupLabel,
     SidebarHeader,
     SidebarMenu,
     SidebarMenuButton,
     SidebarMenuItem,
-    SidebarMenuSub,
-    SidebarMenuSubButton,
-    SidebarMenuSubItem,
     SidebarRail,
 } from '@/components/ui/sidebar';
 import { __ } from '@/lib/i18n';
 
-function isCurrent(url: string, href: string): boolean {
-    const path = url.split('?')[0];
-    return href === '/' ? path === '/' : path === href || path.startsWith(`${href}/`);
-}
+const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 
 export function AppSidebar() {
     const { url, props } = usePage();
-    const isAdmin = props.user?.is_admin ?? false;
+    const [searching, setSearching] = useState(false);
 
     return (
         <Sidebar collapsible="icon" variant="inset">
@@ -42,57 +39,43 @@ export function AppSidebar() {
                             </NavLink>
                         </SidebarMenuButton>
                     </SidebarMenuItem>
+                    <SidebarMenuItem>
+                        <SidebarMenuButton
+                            tooltip={__('Search')}
+                            onClick={() => setSearching(true)}
+                            className="border bg-background text-muted-foreground shadow-xs group-data-[collapsible=icon]:border-0"
+                        >
+                            <Search />
+                            <span>{__('Search')}</span>
+                            <Kbd className="ml-auto group-data-[collapsible=icon]:hidden">{isMac ? '⌘K' : 'Ctrl K'}</Kbd>
+                        </SidebarMenuButton>
+                    </SidebarMenuItem>
                 </SidebarMenu>
             </SidebarHeader>
             <SidebarContent>
-                <SidebarGroup>
-                    <SidebarMenu>
-                        <SidebarMenuItem>
-                            <SidebarMenuButton asChild isActive={isCurrent(url, dashboard.href)} tooltip={__(dashboard.title)}>
-                                <NavLink href={dashboard.href} ported>
-                                    <dashboard.icon />
-                                    <span>{__(dashboard.title)}</span>
-                                </NavLink>
-                            </SidebarMenuButton>
-                        </SidebarMenuItem>
-                        {navigation
-                            .filter((group) => isAdmin || !group.adminOnly)
-                            .map((group) => {
-                                const open = group.items.some((item) => isCurrent(url, item.href));
-                                return (
-                                    <Collapsible key={group.title} asChild defaultOpen={open} className="group/collapsible">
-                                        <SidebarMenuItem>
-                                            <CollapsibleTrigger asChild>
-                                                <SidebarMenuButton tooltip={__(group.title)} isActive={open}>
-                                                    <group.icon />
-                                                    <span>{__(group.title)}</span>
-                                                    <ChevronRight className="ml-auto transition-transform duration-200 group-data-[state=open]/collapsible:rotate-90" />
-                                                </SidebarMenuButton>
-                                            </CollapsibleTrigger>
-                                            <CollapsibleContent>
-                                                <SidebarMenuSub>
-                                                    {group.items.map((item) => (
-                                                        <SidebarMenuSubItem key={item.href}>
-                                                            <SidebarMenuSubButton asChild isActive={isCurrent(url, item.href)}>
-                                                                <NavLink href={item.href} ported={item.ported}>
-                                                                    <span>{__(item.title)}</span>
-                                                                </NavLink>
-                                                            </SidebarMenuSubButton>
-                                                        </SidebarMenuSubItem>
-                                                    ))}
-                                                </SidebarMenuSub>
-                                            </CollapsibleContent>
-                                        </SidebarMenuItem>
-                                    </Collapsible>
-                                );
-                            })}
-                    </SidebarMenu>
-                </SidebarGroup>
+                {visibleNavigation(props.user?.is_admin ?? false).map((section) => (
+                    <SidebarGroup key={section.title ?? ''} className="py-1">
+                        {section.title && <SidebarGroupLabel>{__(section.title)}</SidebarGroupLabel>}
+                        <SidebarMenu>
+                            {section.items.map((item) => (
+                                <SidebarMenuItem key={item.href}>
+                                    <SidebarMenuButton asChild isActive={isActive(url, item)} tooltip={__(item.title)}>
+                                        <NavLink href={item.href} ported={item.ported}>
+                                            <item.icon />
+                                            <span>{__(item.title)}</span>
+                                        </NavLink>
+                                    </SidebarMenuButton>
+                                </SidebarMenuItem>
+                            ))}
+                        </SidebarMenu>
+                    </SidebarGroup>
+                ))}
             </SidebarContent>
             <SidebarFooter>
                 <UserMenu />
             </SidebarFooter>
             <SidebarRail />
+            <CommandMenu open={searching} onOpenChange={setSearching} />
         </Sidebar>
     );
 }

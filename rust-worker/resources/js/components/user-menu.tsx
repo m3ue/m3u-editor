@@ -1,5 +1,5 @@
 import { Link, usePage } from '@inertiajs/react';
-import { ChevronsUpDown, LogOut, Monitor, Moon, Sun, UserRound } from 'lucide-react';
+import { ChevronsUpDown, KeyRound, LogOut, Monitor, Moon, Sun, UserRound } from 'lucide-react';
 import { useState } from 'react';
 
 import { destroy } from '@/actions/app/http/ui/auth';
@@ -70,6 +70,12 @@ export function UserMenu() {
                             <a href="/profile">
                                 <UserRound />
                                 {__('Profile')}
+                            </a>
+                        </DropdownMenuItem>
+                        <DropdownMenuItem asChild>
+                            <a href="/personal-access-tokens">
+                                <KeyRound />
+                                {__('API Tokens')}
                             </a>
                         </DropdownMenuItem>
                         <DropdownMenuSeparator />
