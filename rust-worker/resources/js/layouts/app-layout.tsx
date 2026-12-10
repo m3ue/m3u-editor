@@ -25,7 +25,8 @@ export default function AppLayout({ children }: { children: ReactNode }) {
     return (
         <SidebarProvider>
             <AppSidebar />
-            <SidebarInset>{children}</SidebarInset>
+            {/* On desktop the inset is a fixed rounded card that scrolls inside, so the sticky header keeps its corners */}
+            <SidebarInset className="md:h-[calc(100svh-1rem)] md:overflow-y-auto">{children}</SidebarInset>
         </SidebarProvider>
     );
 }
@@ -35,7 +36,7 @@ export function PageHeader({ title, actions }: { title: string; actions?: ReactN
     return (
         <header className="sticky top-0 z-10 flex h-14 shrink-0 items-center gap-2 border-b bg-background/80 px-4 backdrop-blur">
             <SidebarTrigger className="-ml-1" />
-            <Separator orientation="vertical" className="mr-2 data-[orientation=vertical]:h-4" />
+            <Separator orientation="vertical" className="mr-2 data-vertical:h-4 data-vertical:self-center" />
             <h1 className="truncate text-base font-semibold">{title}</h1>
             <PageTabs />
             <div className="ml-auto flex items-center gap-2">{actions}</div>

@@ -1,6 +1,8 @@
 import {
     Activity,
     Blocks,
+    Cable,
+    CalendarClock,
     CalendarRange,
     Clapperboard,
     CloudDownload,
@@ -13,18 +15,25 @@ import {
     Image,
     KeyRound,
     LayoutDashboard,
+    Library,
+    Link,
     ListVideo,
     type LucideIcon,
+    Merge,
     MonitorSmartphone,
     Network,
+    Radio,
     Rss,
+    Send,
     Server,
+    ShieldCheck,
     SlidersHorizontal,
     Sparkles,
     Tv,
     Users,
     Video,
     Workflow,
+    Wrench,
 } from 'lucide-react';
 
 /** A page. `ported` pages are served by this app; the rest are still the panel's (a full page load to /prev). */
@@ -48,6 +57,8 @@ export type NavItem = NavPage & {
 export type NavSection = {
     /** Untitled for the top section. */
     title?: string;
+    /** The section's icon when the sidebar is collapsed: one per section, its entries in a flyout. */
+    icon?: LucideIcon;
     items: NavItem[];
 };
 
@@ -57,17 +68,13 @@ export const navigation: NavSection[] = [
     },
     {
         title: 'Providers',
+        icon: Cable,
         items: [
             {
                 // The provider playlists (M3U and Xtream), still `/playlists` and the API's playlists
                 title: 'Sources',
                 href: '/playlists',
                 icon: ListVideo,
-                tabs: [
-                    { title: 'Sources', href: '/playlists' },
-                    { title: 'Merged Playlists', href: '/merged-playlists' },
-                    { title: 'Playlist Aliases', href: '/aliases' },
-                ],
             },
             {
                 title: 'EPGs',
@@ -83,6 +90,7 @@ export const navigation: NavSection[] = [
     },
     {
         title: 'Library',
+        icon: Library,
         items: [
             {
                 title: 'Live TV',
@@ -118,8 +126,11 @@ export const navigation: NavSection[] = [
     },
     {
         title: 'Publish',
+        icon: Send,
         items: [
             { title: 'Custom Playlists', href: '/custom-playlists', icon: Sparkles },
+            { title: 'Merged Playlists', href: '/merged-playlists', icon: Merge },
+            { title: 'Playlist Aliases', href: '/aliases', icon: Link },
             { title: 'Networks', href: '/networks', icon: Rss },
             {
                 title: 'Access',
@@ -134,6 +145,7 @@ export const navigation: NavSection[] = [
     },
     {
         title: 'Guide & DVR',
+        icon: CalendarClock,
         items: [
             {
                 title: 'Guide Mapping',
@@ -159,6 +171,7 @@ export const navigation: NavSection[] = [
     },
     {
         title: 'Streaming',
+        icon: Radio,
         items: [
             { title: 'Stream Monitor', href: '/m3u-proxy-stream-monitor', icon: Activity },
             {
@@ -183,6 +196,7 @@ export const navigation: NavSection[] = [
     },
     {
         title: 'System',
+        icon: Wrench,
         items: [
             {
                 title: 'Automation',
@@ -222,6 +236,7 @@ export const navigation: NavSection[] = [
     },
     {
         title: 'Administration',
+        icon: ShieldCheck,
         items: [
             { title: 'Users', href: '/users', icon: Users, adminOnly: true },
             { title: 'Devices', href: '/devices', icon: MonitorSmartphone, adminOnly: true },

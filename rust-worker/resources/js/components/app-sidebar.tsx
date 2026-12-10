@@ -1,11 +1,30 @@
 import { usePage } from '@inertiajs/react';
-import { Search } from 'lucide-react';
+import { ChevronRight, type LucideIcon, Search } from 'lucide-react';
 import { useState } from 'react';
 
 import { CommandMenu } from '@/components/command-menu';
 import { NavLink } from '@/components/nav-link';
-import { isActive, visibleNavigation } from '@/components/navigation';
+import {
+    isActive,
+    isCurrent,
+    type NavItem,
+    type NavPage,
+    type NavSection,
+    visibleNavigation,
+} from '@/components/navigation';
 import { UserMenu } from '@/components/user-menu';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuLabel,
+    DropdownMenuSeparator,
+    DropdownMenuSub,
+    DropdownMenuSubContent,
+    DropdownMenuSubTrigger,
+    DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Kbd } from '@/components/ui/kbd';
 import {
     Sidebar,
@@ -18,6 +37,7 @@ import {
     SidebarMenuButton,
     SidebarMenuItem,
     SidebarRail,
+    useSidebar,
 } from '@/components/ui/sidebar';
 import { __ } from '@/lib/i18n';
 
@@ -39,36 +59,26 @@ export function AppSidebar() {
                             </NavLink>
                         </SidebarMenuButton>
                     </SidebarMenuItem>
+                </SidebarMenu>
+                <SidebarMenu>
                     <SidebarMenuItem>
                         <SidebarMenuButton
                             tooltip={__('Search')}
                             onClick={() => setSearching(true)}
-                            className="border bg-background text-muted-foreground shadow-xs group-data-[collapsible=icon]:border-0"
+                            className="border bg-background text-muted-foreground shadow-xs group-data-[collapsible=icon]:border-0 group-data-[collapsible=icon]:bg-transparent group-data-[collapsible=icon]:shadow-none"
                         >
                             <Search />
                             <span>{__('Search')}</span>
-                            <Kbd className="ml-auto group-data-[collapsible=icon]:hidden">{isMac ? '⌘K' : 'Ctrl K'}</Kbd>
+                            <Kbd className="ml-auto group-data-[collapsible=icon]:hidden">
+                                {isMac ? '⌘K' : 'Ctrl K'}
+                            </Kbd>
                         </SidebarMenuButton>
                     </SidebarMenuItem>
                 </SidebarMenu>
             </SidebarHeader>
             <SidebarContent>
                 {visibleNavigation(props.user?.is_admin ?? false).map((section) => (
-                    <SidebarGroup key={section.title ?? ''} className="py-1">
-                        {section.title && <SidebarGroupLabel>{__(section.title)}</SidebarGroupLabel>}
-                        <SidebarMenu>
-                            {section.items.map((item) => (
-                                <SidebarMenuItem key={item.href}>
-                                    <SidebarMenuButton asChild isActive={isActive(url, item)} tooltip={__(item.title)}>
-                                        <NavLink href={item.href} ported={item.ported}>
-                                            <item.icon />
-                                            <span>{__(item.title)}</span>
-                                        </NavLink>
-                                    </SidebarMenuButton>
-                                </SidebarMenuItem>
-                            ))}
-                        </SidebarMenu>
-                    </SidebarGroup>
+                    <NavSectionGroup key={section.title ?? ''} section={section} url={url} />
                 ))}
             </SidebarContent>
             <SidebarFooter>
@@ -77,5 +87,145 @@ export function AppSidebar() {
             <SidebarRail />
             <CommandMenu open={searching} onOpenChange={setSearching} />
         </Sidebar>
+    );
+}
+
+const COLLAPSED_SECTIONS_KEY = 'sidebar_collapsed_sections';
+
+function storedCollapsedSections(): string[] {
+    try {
+        return JSON.parse(localStorage.getItem(COLLAPSED_SECTIONS_KEY) ?? '[]') as string[];
+    } catch {
+        return [];
+    }
+}
+
+/** Whether the user has left a section open, remembered across visits. */
+function useSectionOpen(title: string) {
+    const [open, setOpen] = useState(() => !storedCollapsedSections().includes(title));
+
+    const change = (next: boolean) => {
+        // Read the stored list again: each section changes its own entry in it
+        const others = storedCollapsedSections().filter((entry) => entry !== title);
+        localStorage.setItem(COLLAPSED_SECTIONS_KEY, JSON.stringify(next ? others : [...others, title]));
+        setOpen(next);
+    };
+
+    return [open, change] as const;
+}
+
+/**
+ * A sidebar section. Expanded, its title folds its entries away. Collapsed to icons, the section is one
+ * icon whose flyout lists its entries, with an entry's tabs in a submenu (as the panel's sidebar did).
+ */
+function NavSectionGroup({ section, url }: { section: NavSection; url: string }) {
+    const { state, isMobile } = useSidebar();
+    const [open, setOpen] = useSectionOpen(section.title ?? '');
+
+    if (!section.title) {
+        return (
+            <SidebarGroup className="py-1">
+                <SidebarMenu>
+                    {section.items.map((item) => (
+                        <NavEntry key={item.href} item={item} url={url} />
+                    ))}
+                </SidebarMenu>
+            </SidebarGroup>
+        );
+    }
+
+    if (state === 'collapsed' && !isMobile && section.icon) {
+        return <NavSectionFlyout section={section} icon={section.icon} url={url} />;
+    }
+
+    return (
+        <Collapsible open={open} onOpenChange={setOpen} className="group/collapsible">
+            <SidebarGroup className="py-1">
+                <SidebarGroupLabel asChild>
+                    <CollapsibleTrigger className="w-full hover:bg-sidebar-accent hover:text-sidebar-accent-foreground">
+                        {__(section.title)}
+                        <ChevronRight className="ml-auto transition-transform group-data-[state=open]/collapsible:rotate-90" />
+                    </CollapsibleTrigger>
+                </SidebarGroupLabel>
+                <CollapsibleContent>
+                    <SidebarMenu>
+                        {section.items.map((item) => (
+                            <NavEntry key={item.href} item={item} url={url} />
+                        ))}
+                    </SidebarMenu>
+                </CollapsibleContent>
+            </SidebarGroup>
+        </Collapsible>
+    );
+}
+
+function NavSectionFlyout({ section, icon: Icon, url }: { section: NavSection; icon: LucideIcon; url: string }) {
+    const title = __(section.title ?? '');
+
+    return (
+        <SidebarGroup className="py-0">
+            <SidebarMenu>
+                <SidebarMenuItem>
+                    <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                            <SidebarMenuButton
+                                isActive={section.items.some((item) => isActive(url, item))}
+                                tooltip={title}
+                            >
+                                <Icon />
+                                <span>{title}</span>
+                            </SidebarMenuButton>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent side="right" align="start" className="min-w-52">
+                            <DropdownMenuLabel>{title}</DropdownMenuLabel>
+                            <DropdownMenuSeparator />
+                            {section.items.map((item) =>
+                                item.tabs ? (
+                                    <DropdownMenuSub key={item.href}>
+                                        <DropdownMenuSubTrigger
+                                            className={isActive(url, item) ? 'bg-accent' : undefined}
+                                        >
+                                            <item.icon />
+                                            {__(item.title)}
+                                        </DropdownMenuSubTrigger>
+                                        <DropdownMenuSubContent className="min-w-44">
+                                            {item.tabs.map((tab) => (
+                                                <FlyoutLink key={tab.href} page={tab} url={url} />
+                                            ))}
+                                        </DropdownMenuSubContent>
+                                    </DropdownMenuSub>
+                                ) : (
+                                    <FlyoutLink key={item.href} page={item} icon={item.icon} url={url} />
+                                ),
+                            )}
+                        </DropdownMenuContent>
+                    </DropdownMenu>
+                </SidebarMenuItem>
+            </SidebarMenu>
+        </SidebarGroup>
+    );
+}
+
+function FlyoutLink({ page, icon: Icon, url }: { page: NavPage; icon?: LucideIcon; url: string }) {
+    return (
+        <DropdownMenuItem asChild className={isCurrent(url, page.href) ? 'bg-accent' : undefined}>
+            <NavLink href={page.href} ported={page.ported}>
+                {Icon && <Icon />}
+                {__(page.title)}
+            </NavLink>
+        </DropdownMenuItem>
+    );
+}
+
+function NavEntry({ item, url }: { item: NavItem; url: string }) {
+    return (
+        <SidebarMenuItem>
+            <SidebarMenuButton asChild isActive={isActive(url, item)} tooltip={__(item.title)}>
+                <NavLink href={item.href} ported={item.ported}>
+                    <item.icon />
+                    <span>{__(item.title)}</span>
+                </NavLink>
+            </SidebarMenuButton>
+        </SidebarMenuItem>
     );
 }
