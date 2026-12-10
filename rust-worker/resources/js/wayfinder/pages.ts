@@ -27,7 +27,7 @@ export type AuthUser = { id: number, name: string, email: string, avatar_url: st
 /**
  * A select's option.
  */
-export type Choice = { value: string, label: string, };
+export type Choice = { value: string, label: string, description: string | null, };
 
 /**
  * A column.
@@ -53,18 +53,22 @@ export type Direction = "asc" | "desc";
 /**
  * A form field in an action's dialog.
  */
-export type Field = { name: string, label: string, help: string | null, required: boolean, input: Input, };
+export type Field = { name: string, label: string, help: string | null, required: boolean, input: Input, 
+/**
+ * The toggle field that shows this one: hidden (and not required) while it's off.
+ */
+visible_when: string | null, };
 
 /**
  * The icons actions may show (Lucide's, in `components/resource/icons.ts`). Add one in both
  * places.
  */
-export type Icon = "archive-restore" | "database-backup" | "download" | "pencil" | "plus" | "refresh-cw" | "trash2" | "upload";
+export type Icon = "archive-restore" | "bell-ring" | "database-backup" | "download" | "pencil" | "plus" | "refresh-cw" | "trash2" | "upload" | "user-plus" | "venetian-mask";
 
 /**
  * What a field takes.
  */
-export type Input = { "type": "text", default: string | null, } | { "type": "toggle", default: boolean, } | { "type": "select", options: Array<Choice>, default: string | null, } | { "type": "file", accept: Array<string>, };
+export type Input = { "type": "text", default: string | null, } | { "type": "email", default: string | null, } | { "type": "textarea", default: string | null, } | { "type": "password", generate: boolean, } | { "type": "toggle", default: boolean, } | { "type": "select", options: Array<Choice>, default: string | null, } | { "type": "file", accept: Array<string>, } | { "type": "checkboxes", options: Array<Choice>, default: Array<string>, };
 
 export type JsonValue = number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
 
@@ -76,10 +80,10 @@ export type Method = "get" | "post" | "put" | "patch" | "delete";
 export type Pagination = { page: number, per_page: number, total: number, last_page: number, };
 
 /**
- * A row: its key (what row and bulk actions receive), its cells, already formatted, and the
- * row actions it offers.
+ * A row: its key (what row and bulk actions receive), its cells, already formatted, the row
+ * actions it offers, and what their forms start with (an edit form's current values).
  */
-export type Row = { key: string, cells: { [key in string]: JsonValue }, actions: Array<string>, };
+export type Row = { key: string, cells: { [key in string]: JsonValue }, actions: Array<string>, values: { [key in string]: JsonValue }, };
 
 /**
  * The table's order.
@@ -135,6 +139,11 @@ export type BackupsIndex = {
     table: Table;
 };
 
+/** The users. */
+export type UsersIndex = {
+    table: Table;
+};
+
 /** The props every page gets. */
 export type SharedData = {
     /** The product's name. */
@@ -143,6 +152,10 @@ export type SharedData = {
     user: AuthUser | null;
     /** The user's language (`SeedLocaleFromUser`): theirs, else the app's. */
     locale: string;
+    /** An admin is signed in as `user` (Users' "Impersonate"), and may leave. */
+    impersonating: boolean;
+    /** `AUTO_LOGIN`: everyone is signed in as one user, so there are no accounts to manage. */
+    auto_login: boolean;
 };
 
 /** Each page's props, by the page's component. */
@@ -151,6 +164,7 @@ export type PagePropsByComponent = {
     'NotPorted': NotPorted;
     'auth/Login': AuthLogin;
     'backups/Index': BackupsIndex;
+    'users/Index': UsersIndex;
 };
 
 /** The props of the page `Component`, such as `PageProps<'users/Index'>`. */

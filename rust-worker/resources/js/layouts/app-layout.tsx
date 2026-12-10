@@ -1,10 +1,12 @@
-import { usePage } from '@inertiajs/react';
+import { router, usePage } from '@inertiajs/react';
+import { VenetianMask } from 'lucide-react';
 import { type ReactNode, useEffect } from 'react';
 import { toast } from 'sonner';
 
 import { AppSidebar } from '@/components/app-sidebar';
 import { NavLink } from '@/components/nav-link';
 import { isActive, isCurrent, navigation } from '@/components/navigation';
+import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
 import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -26,8 +28,30 @@ export default function AppLayout({ children }: { children: ReactNode }) {
         <SidebarProvider>
             <AppSidebar />
             {/* On desktop the inset is a fixed rounded card that scrolls inside, so the sticky header keeps its corners */}
-            <SidebarInset className="md:h-[calc(100svh-1rem)] md:overflow-y-auto">{children}</SidebarInset>
+            <SidebarInset className="md:h-[calc(100svh-1rem)] md:overflow-y-auto">
+                <ImpersonationBanner />
+                {children}
+            </SidebarInset>
         </SidebarProvider>
+    );
+}
+
+/** While an admin is signed in as another user: who, and the way back. */
+function ImpersonationBanner() {
+    const { impersonating, user } = usePage().props;
+
+    if (!impersonating || !user) {
+        return null;
+    }
+
+    return (
+        <div className="flex items-center gap-2 bg-amber-500/15 px-4 py-2 text-sm text-amber-900 dark:text-amber-200">
+            <VenetianMask className="size-4 shrink-0" />
+            <span className="min-w-0 flex-1 truncate">{__('Impersonating :name', { name: user.name })}</span>
+            <Button size="xs" variant="outline" onClick={() => router.post('/impersonate/leave')}>
+                {__('Leave')}
+            </Button>
+        </div>
     );
 }
 

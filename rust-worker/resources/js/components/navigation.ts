@@ -51,6 +51,8 @@ export type NavPage = {
 export type NavItem = NavPage & {
     icon: LucideIcon;
     adminOnly?: boolean;
+    /** Hidden with `AUTO_LOGIN` on, where everyone is one user. */
+    hiddenWithAutoLogin?: boolean;
     tabs?: NavPage[];
 };
 
@@ -238,7 +240,7 @@ export const navigation: NavSection[] = [
         title: 'Administration',
         icon: ShieldCheck,
         items: [
-            { title: 'Users', href: '/users', icon: Users, adminOnly: true },
+            { title: 'Users', href: '/users', ported: true, icon: Users, adminOnly: true, hiddenWithAutoLogin: true },
             { title: 'Devices', href: '/devices', icon: MonitorSmartphone, adminOnly: true },
             { title: 'Settings', href: '/settings', icon: Cog, adminOnly: true },
         ],
@@ -262,8 +264,13 @@ export function isActive(url: string, item: NavItem): boolean {
 }
 
 /** The sections and entries a user sees. */
-export function visibleNavigation(isAdmin: boolean): NavSection[] {
+export function visibleNavigation(isAdmin: boolean, autoLogin: boolean): NavSection[] {
     return navigation
-        .map((section) => ({ ...section, items: section.items.filter((item) => isAdmin || !item.adminOnly) }))
+        .map((section) => ({
+            ...section,
+            items: section.items.filter(
+                (item) => (isAdmin || !item.adminOnly) && !(autoLogin && item.hiddenWithAutoLogin),
+            ),
+        }))
         .filter((section) => section.items.length > 0);
 }

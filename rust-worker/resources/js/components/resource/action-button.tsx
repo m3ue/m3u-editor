@@ -22,7 +22,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { __ } from '@/lib/i18n';
 import { type Action } from '@/wayfinder/pages';
 
-import { type FieldValue, FormField, initialValue } from './form-field';
+import { type FieldValue, FormField, initialValue, isVisible } from './form-field';
 import { icons } from './icons';
 
 type Target = {
@@ -30,13 +30,15 @@ type Target = {
     rowKey?: string;
     /** A bulk action's rows, posted as `keys`. */
     keys?: string[];
+    /** A row action's row's form values (`Row::value`), over its fields' defaults. */
+    values?: Record<string, unknown>;
     /** After the action succeeds (a bulk action clears the selection). */
     onSuccess?: () => void;
     size?: ComponentProps<typeof Button>['size'];
 };
 
 /** An action's button: it opens the action's dialog when it confirms or has a form, else runs it. */
-export function ActionButton({ action, rowKey, keys, onSuccess, size = 'sm' }: { action: Action } & Target) {
+export function ActionButton({ action, rowKey, keys, values, onSuccess, size = 'sm' }: { action: Action } & Target) {
     const [open, setOpen] = useState(false);
     const url = rowKey === undefined ? action.url : action.url.replace('{key}', rowKey);
     const Icon = action.icon ? icons[action.icon] : null;
@@ -82,6 +84,7 @@ export function ActionButton({ action, rowKey, keys, onSuccess, size = 'sm' }: {
                     action={action}
                     url={url}
                     keys={keys}
+                    values={values}
                     onClose={() => setOpen(false)}
                     onSuccess={() => {
                         setOpen(false);
@@ -107,17 +110,19 @@ function ActionDialog({
     action,
     url,
     keys,
+    values,
     onClose,
     onSuccess,
 }: {
     action: Action;
     url: string;
     keys?: string[];
+    values?: Record<string, unknown>;
     onClose: () => void;
     onSuccess: () => void;
 }) {
     const initial: Record<string, FieldValue | string[]> = Object.fromEntries(
-        action.fields.map((field) => [field.name, initialValue(field)]),
+        action.fields.map((field) => [field.name, initialValue(field, values)]),
     );
     if (keys) {
         initial.keys = keys;
@@ -126,8 +131,13 @@ function ActionDialog({
     const errors = form.errors as Record<string, string | undefined>;
     const uploads = action.fields.some((field) => field.input.type === 'file');
 
+    const visible = action.fields.filter((field) => isVisible(field, form.data));
+
     const submit = (event: FormEvent) => {
         event.preventDefault();
+        // Hidden fields aren't sent, as Filament leaves hidden fields out of its data
+        const hidden = action.fields.filter((field) => !isVisible(field, form.data)).map((field) => field.name);
+        form.transform((data) => Object.fromEntries(Object.entries(data).filter(([name]) => !hidden.includes(name))));
         form.submit(action.method, url, { preserveScroll: true, forceFormData: uploads, onSuccess });
     };
 
@@ -141,9 +151,9 @@ function ActionDialog({
                             <DialogDescription>{__(action.confirm.description)}</DialogDescription>
                         )}
                     </DialogHeader>
-                    {action.fields.length > 0 && (
+                    {visible.length > 0 && (
                         <FieldGroup>
-                            {action.fields.map((field) => (
+                            {visible.map((field) => (
                                 <FormField
                                     key={field.name}
                                     field={field}

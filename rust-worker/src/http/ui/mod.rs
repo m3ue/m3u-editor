@@ -9,6 +9,7 @@ mod dashboard;
 mod lang;
 mod not_ported;
 pub mod resource;
+mod users;
 
 use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::http::middleware::{LimitUploads, Timeout};
@@ -44,6 +45,16 @@ pub fn routes(route: &mut Router) {
                 .middleware(Timeout::after(60.minutes()));
             route.get("/backups/{disk}/{path}/download", backups::download);
             route.delete("/backups/{disk}/{path}", backups::destroy);
+            route.get("/users", users::index);
+            route.post("/users", users::store);
+            route.delete("/users", users::destroy_selected);
+            route.post("/users/notify", users::notify_selected);
+            route.post("/users/notify-all", users::notify_all);
+            route.put("/users/{record}", users::update);
+            route.delete("/users/{record}", users::destroy);
+            route.post("/users/{record}/notify", users::notify);
+            route.post("/users/{record}/impersonate", users::impersonate);
+            route.post("/impersonate/leave", users::leave);
             // make:resource adds routes above this line
         });
     });
@@ -82,6 +93,10 @@ pub struct Shared {
     user: Option<AuthUser>,
     /// The user's language (`SeedLocaleFromUser`): theirs, else the app's.
     locale: String,
+    /// An admin is signed in as `user` (Users' "Impersonate"), and may leave.
+    impersonating: bool,
+    /// `AUTO_LOGIN`: everyone is signed in as one user, so there are no accounts to manage.
+    auto_login: bool,
 }
 
 pub struct HandleInertiaRequests;
@@ -98,6 +113,8 @@ impl inertia::Middleware for HandleInertiaRequests {
             name: "M3U Editor".to_owned(),
             user: user.as_ref().map(AuthUser::from),
             locale,
+            impersonating: laravel_impersonate::ImpersonateManager::is_impersonating(request.session()?),
+            auto_login: crate::config::auto_login(),
         }
         .into_props())
     }

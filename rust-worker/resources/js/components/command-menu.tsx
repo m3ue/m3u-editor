@@ -20,7 +20,8 @@ function visit(page: NavPage) {
 
 /** Jump to any page by name (Cmd+K or Ctrl+K), tabs included. */
 export function CommandMenu({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
-    const isAdmin = usePage().props.user?.is_admin ?? false;
+    const { user, auto_login } = usePage().props;
+    const isAdmin = user?.is_admin ?? false;
 
     useEffect(() => {
         const onKeyDown = (event: KeyboardEvent) => {
@@ -44,7 +45,7 @@ export function CommandMenu({ open, onOpenChange }: { open: boolean; onOpenChang
                 <CommandInput placeholder={__('Go to a page')} />
                 <CommandList>
                     <CommandEmpty>{__('No pages found.')}</CommandEmpty>
-                    {visibleNavigation(isAdmin).map((section) => (
+                    {visibleNavigation(isAdmin, auto_login).map((section) => (
                         <CommandGroup key={section.title ?? ''} heading={section.title && __(section.title)}>
                             {section.items.flatMap((item) =>
                                 (item.tabs ?? [item]).map((page) => {

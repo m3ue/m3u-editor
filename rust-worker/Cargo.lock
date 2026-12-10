@@ -1917,6 +1917,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "laravel-impersonate"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cf88c34899a454d6f9c113bda5c16d04b0f685720ae4458bd9b0a626909bbb39"
+dependencies = [
+ "laravel-rust",
+ "serde",
+]
+
+[[package]]
 name = "laravel-rust"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2714,6 +2724,7 @@ dependencies = [
  "hmac",
  "image",
  "laravel-horizon",
+ "laravel-impersonate",
  "laravel-rust",
  "laravel-rust-wayfinder",
  "laravel-sanctum",

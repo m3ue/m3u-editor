@@ -19,6 +19,8 @@ image = { version = "0.25.10", default-features = false, features = ["jpeg", "pn
 laravel-horizon = "=0.3.0"
 # Community port of laravel/sanctum (pinned exactly; token model only, the guard is not registered).
 laravel-sanctum = { version = "=0.3.0", default-features = false, features = ["postgres"] }
+# Community port of lab404/laravel-impersonate (pinned exactly while pre-1.0): Users' "Impersonate".
+laravel-impersonate = "=0.3.0"
 laravel-rust = { version = "=0.3.0", default-features = false, features = ["database-postgres", "inertia", "minijinja", "redis", "reverb"] }
 # Community port of laravel/wayfinder (pinned exactly): typed TypeScript routes and Inertia page
 # props for the UI (`wayfinder:generate`). tighten-ziggy needs laravel-rust 0.2.

@@ -56,6 +56,7 @@ pub enum ColumnKind {
     Text,
     /// Muted, monospaced text, for paths and ids.
     Code,
+    /// A badge, or one per item of a list.
     Badge,
     /// A check or a cross.
     Boolean,
@@ -93,14 +94,15 @@ impl Column {
     }
 }
 
-/// A row: its key (what row and bulk actions receive), its cells, already formatted, and the
-/// row actions it offers.
+/// A row: its key (what row and bulk actions receive), its cells, already formatted, the row
+/// actions it offers, and what their forms start with (an edit form's current values).
 #[typescript]
 #[derive(Clone, Debug, Serialize)]
 pub struct Row {
     pub key: String,
     pub cells: BTreeMap<String, Value>,
     pub actions: Vec<String>,
+    pub values: BTreeMap<String, Value>,
 }
 
 impl Row {
@@ -109,11 +111,18 @@ impl Row {
             key: key.into(),
             cells: BTreeMap::new(),
             actions: Vec::new(),
+            values: BTreeMap::new(),
         }
     }
 
     pub fn cell(mut self, name: &str, value: impl Into<Value>) -> Self {
         self.cells.insert(name.to_owned(), value.into());
+        self
+    }
+
+    /// The value a row action's field starts with, over the field's default.
+    pub fn value(mut self, name: &str, value: impl Into<Value>) -> Self {
+        self.values.insert(name.to_owned(), value.into());
         self
     }
 
@@ -376,6 +385,7 @@ pub enum Method {
 #[serde(rename_all = "kebab-case")]
 pub enum Icon {
     ArchiveRestore,
+    BellRing,
     DatabaseBackup,
     Download,
     Pencil,
@@ -383,6 +393,8 @@ pub enum Icon {
     RefreshCw,
     Trash2,
     Upload,
+    UserPlus,
+    VenetianMask,
 }
 
 impl Action {
@@ -403,6 +415,10 @@ impl Action {
 
     pub fn post(name: &str, label: &str, url: impl Into<String>) -> Self {
         Self::new(name, label, url, Method::Post)
+    }
+
+    pub fn put(name: &str, label: &str, url: impl Into<String>) -> Self {
+        Self::new(name, label, url, Method::Put)
     }
 
     /// A deletion, confirmed first.
@@ -458,6 +474,8 @@ pub struct Field {
     pub help: Option<String>,
     pub required: bool,
     pub input: Input,
+    /// The toggle field that shows this one: hidden (and not required) while it's off.
+    pub visible_when: Option<String>,
 }
 
 /// What a field takes.
@@ -467,6 +485,17 @@ pub struct Field {
 pub enum Input {
     Text {
         default: Option<String>,
+    },
+    Email {
+        default: Option<String>,
+    },
+    Textarea {
+        default: Option<String>,
+    },
+    /// Hidden text, with a button that shows it and, with `generate`, one that fills in a
+    /// random password (`Str::password(16)`).
+    Password {
+        generate: bool,
     },
     Toggle {
         default: bool,
@@ -479,6 +508,11 @@ pub enum Input {
     File {
         accept: Vec<String>,
     },
+    /// A checkbox per option, posted as a list of the checked values.
+    Checkboxes {
+        options: Vec<Choice>,
+        default: Vec<String>,
+    },
 }
 
 /// A select's option.
@@ -487,6 +521,7 @@ pub enum Input {
 pub struct Choice {
     pub value: String,
     pub label: String,
+    pub description: Option<String>,
 }
 
 impl Field {
@@ -497,11 +532,24 @@ impl Field {
             help: None,
             required: false,
             input,
+            visible_when: None,
         }
     }
 
     pub fn text(name: &str, label: &str) -> Self {
         Self::new(name, label, Input::Text { default: None })
+    }
+
+    pub fn email(name: &str, label: &str) -> Self {
+        Self::new(name, label, Input::Email { default: None })
+    }
+
+    pub fn textarea(name: &str, label: &str) -> Self {
+        Self::new(name, label, Input::Textarea { default: None })
+    }
+
+    pub fn password(name: &str, label: &str) -> Self {
+        Self::new(name, label, Input::Password { generate: false })
     }
 
     pub fn toggle(name: &str, label: &str) -> Self {
@@ -511,9 +559,37 @@ impl Field {
     pub fn select(name: &str, label: &str, options: impl IntoIterator<Item = (String, String)>) -> Self {
         let options = options
             .into_iter()
-            .map(|(value, label)| Choice { value, label })
+            .map(|(value, label)| Choice {
+                value,
+                label,
+                description: None,
+            })
             .collect();
         Self::new(name, label, Input::Select { options, default: None })
+    }
+
+    /// Checkboxes over `(value, label, description)` options.
+    pub fn checkboxes(
+        name: &str,
+        label: &str,
+        options: impl IntoIterator<Item = (String, String, Option<String>)>,
+    ) -> Self {
+        let options = options
+            .into_iter()
+            .map(|(value, label, description)| Choice {
+                value,
+                label,
+                description,
+            })
+            .collect();
+        Self::new(
+            name,
+            label,
+            Input::Checkboxes {
+                options,
+                default: Vec::new(),
+            },
+        )
     }
 
     pub fn file(name: &str, label: &str, accept: &[&str]) -> Self {
@@ -528,6 +604,32 @@ impl Field {
 
     pub fn required(mut self) -> Self {
         self.required = true;
+        self
+    }
+
+    /// The text a text, email, textarea or select field starts with.
+    pub fn default(mut self, value: &str) -> Self {
+        match &mut self.input {
+            Input::Text { default }
+            | Input::Email { default }
+            | Input::Textarea { default }
+            | Input::Select { default, .. } => *default = Some(value.to_owned()),
+            Input::Password { .. } | Input::Toggle { .. } | Input::File { .. } | Input::Checkboxes { .. } => {}
+        }
+        self
+    }
+
+    /// A password field's "Generate" button.
+    pub fn generate(mut self) -> Self {
+        if let Input::Password { generate } = &mut self.input {
+            *generate = true;
+        }
+        self
+    }
+
+    /// Shown only while the `toggle` field is on.
+    pub fn visible_when(mut self, toggle: &str) -> Self {
+        self.visible_when = Some(toggle.to_owned());
         self
     }
 }

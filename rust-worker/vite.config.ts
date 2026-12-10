@@ -21,7 +21,8 @@ export default defineConfig(({ isSsrBuild }) => ({
             refresh: ['resources/views/**'],
             detectTls: false,
         }),
-        inertia(),
+        // No server-side rendering: the worker renders the root view itself
+        inertia({ ssr: false }),
         react(),
         tailwindcss(),
     ]),

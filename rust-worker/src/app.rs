@@ -42,6 +42,7 @@ pub fn configure() -> ApplicationBuilder {
         })
         .with_providers(|providers| {
             providers.add(HorizonServiceProvider::new().configure(supervisors));
+            providers.add(laravel_impersonate::ImpersonateServiceProvider);
             // Typed routes for the UI's handlers only: the public routes aren't linked from pages
             providers.add(WayfinderServiceProvider::new().except([
                 "app::http::aiostreams_proxy",
@@ -65,7 +66,7 @@ pub fn configure() -> ApplicationBuilder {
                 "app::http::tv_api",
                 "app::http::xtream",
                 "app::http::ui::build",
-                "app::http::ui::prev",
+                "app::http::ui::not_ported",
                 "laravel_horizon",
             ]));
         })

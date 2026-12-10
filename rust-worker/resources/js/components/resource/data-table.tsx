@@ -183,7 +183,7 @@ function ColumnHeader({ table, column }: { table: Table; column: Column }) {
 }
 
 function Cell({ column, value }: { column: Column; value: Row['cells'][string] | undefined }) {
-    if (value === null || value === undefined || value === '') {
+    if (value === null || value === undefined || value === '' || (Array.isArray(value) && value.length === 0)) {
         return <span className="text-muted-foreground">-</span>;
     }
     switch (column.kind) {
@@ -194,7 +194,17 @@ function Cell({ column, value }: { column: Column; value: Row['cells'][string] |
                 <X className="size-4 text-muted-foreground" />
             );
         case 'badge':
-            return <Badge variant="secondary">{String(value)}</Badge>;
+            return Array.isArray(value) ? (
+                <div className="flex flex-wrap gap-1">
+                    {value.map((item) => (
+                        <Badge key={String(item)} variant="secondary">
+                            {__(String(item))}
+                        </Badge>
+                    ))}
+                </div>
+            ) : (
+                <Badge variant="secondary">{String(value)}</Badge>
+            );
         case 'code':
             return <span className="font-mono text-xs text-muted-foreground">{String(value)}</span>;
         default:
@@ -208,7 +218,7 @@ function RowActions({ table, row }: { table: Table; row: Row }) {
             {table.row_actions
                 .filter((action) => row.actions.includes(action.name))
                 .map((action) => (
-                    <ActionButton key={action.name} action={action} rowKey={row.key} />
+                    <ActionButton key={action.name} action={action} rowKey={row.key} values={row.values} />
                 ))}
         </div>
     );

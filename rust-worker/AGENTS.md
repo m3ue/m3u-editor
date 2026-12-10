@@ -55,7 +55,7 @@ This app is becoming the main application, and PHP is going away. Until then, po
 
 ## UI resources
 
-List pages (Filament's resources) are built on the resource kit, `src/http/ui/resource.rs`: a handler describes its `Table` (columns, rows, search, sort, pages) and its header, row and bulk `Action`s (each with an optional confirmation and form `Field`s), and `resources/js/components/resource` draws them. Each action posts to a route of the page's own, which does the work and redirects back with a `toast`. Page a model query in the database with `resource::paginate`; `Listing` is for rows held in memory (a disk listing).
+List pages (Filament's resources) are built on the resource kit, `src/http/ui/resource.rs`: a handler describes its `Table` (columns, rows, search, sort, pages) and its header, row and bulk `Action`s (each with an optional confirmation and form `Field`s), and `resources/js/components/resource` draws them. Each action posts to a route of the page's own, which does the work and redirects back with a `toast`. Page a model query in the database with `resource::paginate`; `Listing` is for rows held in memory (a disk listing). Create and edit forms are actions too: `Field` has text, email, textarea, password (with `generate()`), toggle, select, checkbox and file inputs, `visible_when` shows a field only while a toggle is on (hidden fields aren't sent), and `Row::value` fills a row action's form with the record's current values (see `src/http/ui/users.rs`).
 
 Start a new page with the generator instead of by hand:
 
