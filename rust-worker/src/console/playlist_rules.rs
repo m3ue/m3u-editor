@@ -709,12 +709,30 @@ pub async fn duplicate_custom_playlist(options: PathBuf, console: &mut Console) 
     Ok(())
 }
 
-/// Copy playlist attributes now, without queueing (for local testing). The file holds the
-/// options `CopyAttributesToPlaylist` sends.
+/// Copy playlist attributes now, without queueing (for local testing): the writes and their
+/// finish (group tags, EPG cache file, notification). The file holds the job
+/// `CopyAttributesToPlaylist` queues (`options`, `timezone` and `context`).
 #[command("playlist:copy-attributes")]
-pub async fn copy_attributes(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
-    let options: crate::playlist::copy_attributes::Options = serde_json::from_slice(&std::fs::read(options)?)?;
-    match crate::playlist::copy_attributes::run(&options, &app_time::timezone(None)).await {
+pub async fn copy_attributes(job: PathBuf, console: &mut Console) -> laravel::Result<()> {
+    #[derive(serde::Deserialize)]
+    struct Queued {
+        options: crate::playlist::copy_attributes::Options,
+        #[serde(default)]
+        timezone: Option<String>,
+        #[serde(default)]
+        context: Value,
+    }
+    let Queued {
+        options,
+        timezone,
+        context,
+    } = serde_json::from_slice(&std::fs::read(job)?)?;
+    let job = crate::jobs::CopyAttributesToPlaylist {
+        options,
+        timezone,
+        context,
+    };
+    match job.run().await? {
         Ok(outcome) => console.success(json!(outcome).to_string()),
         Err(message) => console.error(message),
     }

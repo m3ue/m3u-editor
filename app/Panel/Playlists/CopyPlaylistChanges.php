@@ -11,8 +11,8 @@ use Illuminate\Support\Facades\Validator;
 
 /**
  * Copy a playlist's channel changes onto another playlist's matching channels, in the
- * background (the Rust worker makes the writes and App\Jobs\RustWorker\PlaylistAttributesCopied
- * notifies). Both playlists must be ones the user may update.
+ * background (the Rust worker makes the writes and notifies). Both playlists must be ones the
+ * user may update.
  */
 class CopyPlaylistChanges extends PanelAction
 {

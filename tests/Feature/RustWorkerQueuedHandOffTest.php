@@ -7,7 +7,6 @@
  */
 
 use App\Jobs\ProbeChannelStreams;
-use App\Jobs\RustWorker\MediaSourcesMatched;
 use App\Jobs\SyncSeriesStrmFiles;
 use App\Jobs\SyncVodStrmFiles;
 use App\Models\Channel;
@@ -15,7 +14,6 @@ use App\Models\Playlist;
 use App\Models\Series;
 use App\Models\User;
 use App\Services\RustWorker;
-use App\Services\SyncPipelineService;
 use Illuminate\Contracts\Queue\Job as QueueJob;
 use Illuminate\Support\Facades\Bus;
 
@@ -35,12 +33,6 @@ beforeEach(function () {
         app()->instance(RustWorker::class, $mock);
 
         return $mock;
-    };
-    $this->callbackJob = function (): QueueJob {
-        $job = Mockery::mock(QueueJob::class);
-        $job->shouldReceive('delete')->once();
-
-        return $job;
     };
 });
 
@@ -68,17 +60,4 @@ it('hands a playlist-wide STRM sync to the Rust worker, and a filtered one per p
     ($this->queued)(new SyncSeriesStrmFiles(notify: false, playlist_id: $this->playlist->id, user_id: $this->user->id))->handle();
     ($this->queued)(new SyncVodStrmFiles(playlist: $this->playlist, channel_ids: [$movie->id]))->handle();
     ($this->queued)(new SyncSeriesStrmFiles(playlist_id: $this->playlist->id, user_id: $this->user->id, series_ids: [$series->id]))->handle();
-});
-
-it('refreshes STRM files when an ad-hoc media source rebuild changed the matches', function () {
-    $this->playlist->updateQuietly(['auto_sync_vod_stream_files' => true]);
-    $this->mock(SyncPipelineService::class)->shouldNotReceive('completePhase');
-    (new MediaSourcesMatched)->handle(($this->callbackJob)(), [
-        'playlist_id' => $this->playlist->id,
-        'kind' => 'media_source_match',
-        'result' => ['rebuilt' => ['movies' => 1, 'episodes' => 0, 'changed' => true]],
-        'context' => ['sync_run_id' => null],
-    ]);
-
-    expect(app(RustWorker::class)->followUps())->toBe([['step' => 'vod_strm', 'playlist_id' => $this->playlist->id, 'notify' => false]]);
 });

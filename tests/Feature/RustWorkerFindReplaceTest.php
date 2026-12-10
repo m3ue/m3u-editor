@@ -2,21 +2,18 @@
 
 /**
  * Find & Replace jobs (and their resets) queued from the editor's tables hand their work to the
- * Rust worker when it's enabled; its FindReplaceRun callback sends the PHP job's notification and
- * resumes the job's chain.
+ * Rust worker when it's enabled, which also sends the job's notification and resumes its chain.
  */
 
 use App\Jobs\ChannelFindAndReplace;
 use App\Jobs\EpgChannelFindAndReplaceReset;
 use App\Jobs\GroupFindAndReplace;
 use App\Jobs\GroupFindAndReplaceReset;
-use App\Jobs\RustWorker\FindReplaceRun;
 use App\Jobs\SeriesFindAndReplace;
 use App\Models\Group;
 use App\Models\Playlist;
 use App\Models\User;
 use App\Services\RustWorker;
-use Filament\Notifications\DatabaseNotification;
 use Illuminate\Contracts\Queue\Job as QueueJob;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Notification;
@@ -38,12 +35,6 @@ beforeEach(function () {
         app()->instance(RustWorker::class, $mock);
 
         return $mock;
-    };
-    $this->callbackJob = function (): QueueJob {
-        $job = Mockery::mock(QueueJob::class);
-        $job->shouldReceive('delete')->once();
-
-        return $job;
     };
 });
 
@@ -95,36 +86,4 @@ it('hands an inline run to the Rust worker too', function () {
     ($this->worker)()->shouldReceive('findReplace')->once()->withArgs(fn (string $job): bool => $job === EpgChannelFindAndReplaceReset::class)->andReturn('id');
 
     (new EpgChannelFindAndReplaceReset(user_id: $this->user->id, column: 'name'))->handle();
-});
-
-it('sends the job\'s notification and resumes its chain when the Rust run finished', function () {
-    $worker = Mockery::mock(RustWorker::class)->makePartial();
-    $worker->shouldReceive('resumeChain')->once()->with('chain-state');
-    app()->instance(RustWorker::class, $worker);
-
-    (new FindReplaceRun)->handle(($this->callbackJob)(), [
-        'result' => ['updated' => 12, 'completed_in' => 0.5],
-        'context' => ['job' => GroupFindAndReplace::class, 'user_id' => $this->user->id, 'notify' => true, 'chain' => 'chain-state'],
-    ]);
-
-    Notification::assertSentTo($this->user, DatabaseNotification::class, fn (DatabaseNotification $notification): bool => $notification->data['body']
-        === 'Group find & replace has completed successfully. Operation completed in 0.5 seconds and updated 12 groups.');
-});
-
-it('sends nothing for a silent run, and runs the chain\'s catch callbacks when it failed', function () {
-    $worker = Mockery::mock(RustWorker::class)->makePartial();
-    $worker->shouldReceive('resumeChain')->once()->with(null);
-    $worker->shouldReceive('failChain')->once()->withArgs(fn (?string $chain, Throwable $e): bool => $chain === 'chain-state' && str_contains($e->getMessage(), 'Compilation failed'));
-    app()->instance(RustWorker::class, $worker);
-
-    (new FindReplaceRun)->handle(($this->callbackJob)(), [
-        'result' => ['updated' => 3, 'completed_in' => 0.1],
-        'context' => ['job' => ChannelFindAndReplace::class, 'user_id' => $this->user->id, 'notify' => false, 'chain' => null],
-    ]);
-    (new FindReplaceRun)->failed(($this->callbackJob)(), [
-        'result' => ['message' => 'preg_match(): Compilation failed'],
-        'context' => ['job' => ChannelFindAndReplace::class, 'user_id' => $this->user->id, 'notify' => true, 'chain' => 'chain-state'],
-    ]);
-
-    Notification::assertNothingSent();
 });

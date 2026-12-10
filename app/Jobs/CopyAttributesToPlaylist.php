@@ -2,10 +2,7 @@
 
 namespace App\Jobs;
 
-use App\Models\Channel;
-use App\Models\CustomPlaylist;
 use App\Models\Playlist;
-use App\Services\EpgCacheService;
 use App\Services\ProviderMigrationPlanner;
 use App\Services\RustWorker;
 use Filament\Notifications\Notification;
@@ -15,13 +12,6 @@ use Illuminate\Support\Facades\Log;
 class CopyAttributesToPlaylist
 {
     use Queueable;
-
-    /**
-     * The migration report of the worker's run, surfaced in the completion notification.
-     *
-     * @var array<string, int>
-     */
-    public array $report = [];
 
     /**
      * Create a new job instance.
@@ -79,8 +69,8 @@ class CopyAttributesToPlaylist
             }
         }
 
-        // The Rust worker makes the writes; App\Jobs\RustWorker\PlaylistAttributesCopied finishes
-        // the job
+        // The Rust worker makes the writes and finishes the job (group tags, EPG cache file,
+        // notification)
         try {
             app(RustWorker::class)->push('playlist.copy-attributes', [
                 'options' => $this->rustOptions($sourcePlaylist, $playlist),
@@ -123,35 +113,6 @@ class CopyAttributesToPlaylist
     }
 
     /**
-     * Finish a run the Rust worker wrote (App\Jobs\RustWorker\PlaylistAttributesCopied): the
-     * custom playlist group tags, the log lines, the EPG cache file and the notification.
-     *
-     * @param  array{results: int, updated: int, created: int, duplicate_match_keys: int, report: array<string, int>|null, tag_candidates: array<int, array{source_channel_id: int, target_channel_id: int, custom_playlist_id: int}>}  $outcome
-     */
-    public function finishFromRust(array $outcome): void
-    {
-        $sourcePlaylist = $this->source;
-        $playlist = Playlist::find($this->targetId);
-        if (! $playlist) {
-            return;
-        }
-
-        if ($this->migrationMode) {
-            $this->moveCustomPlaylistGroupTags($outcome['tag_candidates']);
-            $this->report = $outcome['report'] ?? [];
-            $report = $this->report;
-            Log::info("CopyAttributesToPlaylist[migration]: {$report['updated']} channels migrated from playlist {$sourcePlaylist->id} onto playlist {$playlist->id} (epg copied {$report['epg_copied']}, disabled {$report['disabled']}, custom playlist rows repointed {$report['custom_playlist_rows_repointed']}).");
-        } else {
-            if ($outcome['duplicate_match_keys'] > 0) {
-                Log::warning("CopyAttributesToPlaylist: {$outcome['duplicate_match_keys']} duplicate match keys were collapsed (last row wins) while copying from playlist {$sourcePlaylist->id} to playlist {$playlist->id}. Consider narrowing the match attributes.");
-            }
-            Log::info("CopyAttributesToPlaylist: Updated {$outcome['updated']} and created {$outcome['created']} channels from playlist {$sourcePlaylist->id} to playlist {$playlist->id}");
-        }
-
-        $this->notifyCompleted($sourcePlaylist, $playlist, (int) $outcome['results']);
-    }
-
-    /**
      * The failure log and notification.
      */
     public function notifyFailed(Playlist $sourcePlaylist, Playlist $playlist, \Throwable $e): void
@@ -164,30 +125,6 @@ class CopyAttributesToPlaylist
             ->danger()
             ->title('Error copying playlist settings')
             ->body("There was an error copying the \"{$sourcePlaylist->name}\" settings to \"{$playlist->name}\". Please try again.")
-            ->broadcast($sourcePlaylist->user)
-            ->sendToDatabase($sourcePlaylist->user);
-    }
-
-    /**
-     * The EPG cache file and the completion notification.
-     */
-    private function notifyCompleted(Playlist $sourcePlaylist, Playlist $playlist, int $results): void
-    {
-        // Bulk channel writes skip model events, so drop the target's generated
-        // XMLTV/gzip guide; otherwise copied EPG mappings stay invisible until it expires.
-        if ($results > 0) {
-            EpgCacheService::clearPlaylistEpgCacheFile($playlist);
-        }
-
-        // If here, success! Notify the user
-        $body = $this->migrationMode
-            ? "\"{$sourcePlaylist->name}\" configuration migrated onto \"{$playlist->name}\". ".$this->summarizeReport()
-            : "\"{$sourcePlaylist->name}\" settings have been copied successfully. {$results} channels updated on target \"{$playlist->name}\".";
-
-        Notification::make()
-            ->success()
-            ->title($this->migrationMode ? 'Provider migration complete' : 'Playlist settings copied')
-            ->body($body)
             ->broadcast($sourcePlaylist->user)
             ->sendToDatabase($sourcePlaylist->user);
     }
@@ -238,69 +175,6 @@ class CopyAttributesToPlaylist
         }
 
         return $pairs;
-    }
-
-    /**
-     * Human-readable one-liner of the migration report for the completion notification.
-     */
-    private function summarizeReport(): string
-    {
-        $r = $this->report;
-
-        return trim(sprintf(
-            '%d channels updated, %d skipped, %d EPG mappings copied%s%s%s.',
-            $r['updated'] ?? 0,
-            $r['skipped'] ?? 0,
-            $r['epg_copied'] ?? 0,
-            ($r['epg_conflicts'] ?? 0) > 0 ? sprintf(', %d EPG conflicts left unchanged', $r['epg_conflicts']) : '',
-            ($r['disabled'] ?? 0) > 0 ? sprintf(', %d target-only channels disabled', $r['disabled']) : '',
-            ($r['custom_playlist_rows_repointed'] ?? 0) > 0 ? sprintf(', %d Custom Playlist entries repointed', $r['custom_playlist_rows_repointed']) : '',
-        ));
-    }
-
-    /**
-     * Re-apply each moved channel's per-custom-playlist "custom group" tag (a Spatie tag scoped
-     * to the Custom Playlist's uuid) onto its replacement channel, so the group label survives
-     * the repoint.
-     *
-     * @param  array<int, array{source_channel_id: int, target_channel_id: int, custom_playlist_id: int}>  $candidates
-     */
-    private function moveCustomPlaylistGroupTags(array $candidates): void
-    {
-        if (empty($candidates)) {
-            return;
-        }
-
-        $customPlaylistUuids = CustomPlaylist::query()
-            ->whereIn('id', array_unique(array_column($candidates, 'custom_playlist_id')))
-            ->pluck('uuid', 'id');
-
-        $sourceChannels = Channel::query()
-            ->whereIn('id', array_unique(array_column($candidates, 'source_channel_id')))
-            ->with('tags')
-            ->get()
-            ->keyBy('id');
-
-        $targetChannels = Channel::query()
-            ->whereIn('id', array_unique(array_column($candidates, 'target_channel_id')))
-            ->get()
-            ->keyBy('id');
-
-        foreach ($candidates as $candidate) {
-            $uuid = $customPlaylistUuids->get($candidate['custom_playlist_id']);
-            $sourceChannel = $sourceChannels->get($candidate['source_channel_id']);
-            $targetChannel = $targetChannels->get($candidate['target_channel_id']);
-            if (! $uuid || ! $sourceChannel || ! $targetChannel) {
-                continue;
-            }
-
-            $tag = $sourceChannel->tags->firstWhere('type', $uuid);
-            if (! $tag) {
-                continue;
-            }
-
-            $targetChannel->attachTag($tag->getAttributeValue('name'), $uuid);
-        }
     }
 
     /**

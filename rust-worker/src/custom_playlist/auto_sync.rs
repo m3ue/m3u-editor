@@ -382,9 +382,15 @@ pub async fn find_or_create_tag(name: &str, tag_type: &str) -> laravel::Result<i
 
 /// `$customPlaylist->attachTag($tag)` (`syncWithoutDetaching()`): linked unless it already is.
 pub async fn attach_tag(custom_playlist_id: i64, tag_id: i64) -> laravel::Result<()> {
+    attach_tag_to(CUSTOM_PLAYLIST_MORPH, custom_playlist_id, tag_id).await
+}
+
+/// `$model->attachTag($tag)` (`syncWithoutDetaching()`) for any taggable model (`morph` is its
+/// class): linked unless it already is.
+pub async fn attach_tag_to(morph: &str, taggable_id: i64, tag_id: i64) -> laravel::Result<()> {
     let linked = db::table("taggables")
-        .filter(col("taggable_id").eq(custom_playlist_id))
-        .filter(col("taggable_type").eq(CUSTOM_PLAYLIST_MORPH))
+        .filter(col("taggable_id").eq(taggable_id))
+        .filter(col("taggable_type").eq(morph))
         .filter(col("tag_id").eq(tag_id))
         .exists()
         .await?;
@@ -393,8 +399,8 @@ pub async fn attach_tag(custom_playlist_id: i64, tag_id: i64) -> laravel::Result
             .insert(
                 Values::new()
                     .set("tag_id", tag_id)
-                    .set("taggable_id", custom_playlist_id)
-                    .set("taggable_type", CUSTOM_PLAYLIST_MORPH),
+                    .set("taggable_id", taggable_id)
+                    .set("taggable_type", morph),
             )
             .await?;
     }

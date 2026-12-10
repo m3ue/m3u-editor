@@ -2,7 +2,6 @@
 
 namespace App\Jobs;
 
-use App\Models\User;
 use App\Services\RustWorker;
 use Filament\Notifications\Notification;
 use Illuminate\Database\Eloquent\Collection;
@@ -29,8 +28,7 @@ class GroupFindAndReplaceReset
      */
     public function handle(): void
     {
-        // The Rust worker does the work; App\Jobs\RustWorker\FindReplaceRun sends the
-        // notification and resumes the chain
+        // The Rust worker does the work, sends the notification and resumes the chain
         $rustWorker = app(RustWorker::class);
         $rustWorker->findReplace(static::class, $this->rustOptions(), $this->user_id, true, $rustWorker->takeChain($this));
     }
@@ -52,24 +50,5 @@ class GroupFindAndReplaceReset
                 'group_type' => $this->group_type ?: null,
             ],
         ];
-    }
-
-    /**
-     * The completion notifications, also sent by App\Jobs\RustWorker\FindReplaceRun.
-     */
-    public static function notifyCompleted(int $userId, int $updated, float $completedIn): void
-    {
-        $user = User::find($userId);
-
-        Notification::make()
-            ->success()
-            ->title('Find & Replace reset')
-            ->body("Group find & replace reset has completed successfully. {$updated} groups updated.")
-            ->broadcast($user);
-        Notification::make()
-            ->success()
-            ->title('Find & Replace reset completed')
-            ->body("Group find & replace reset has completed successfully. {$updated} groups updated in {$completedIn} seconds.")
-            ->sendToDatabase($user);
     }
 }

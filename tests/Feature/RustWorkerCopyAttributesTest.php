@@ -1,17 +1,14 @@
 <?php
 
 /**
- * CopyAttributesToPlaylist hands its writes to the Rust worker (the copy-attributes parity
- * suite checks them); PlaylistAttributesCopied finishes it.
+ * CopyAttributesToPlaylist hands its writes and their finish to the Rust worker (the
+ * copy-attributes parity suite checks the writes).
  */
 
 use App\Jobs\CopyAttributesToPlaylist;
-use App\Jobs\RustWorker\PlaylistAttributesCopied;
 use App\Models\Playlist;
 use App\Models\User;
 use App\Services\RustWorker;
-use Filament\Notifications\DatabaseNotification;
-use Illuminate\Contracts\Queue\Job as QueueJob;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Notification;
 
@@ -37,16 +34,4 @@ it('hands an attribute copy to the Rust worker with its mapping', function () {
     app()->instance(RustWorker::class, $worker);
 
     (new CopyAttributesToPlaylist($this->source, $this->target->id, ['name', 'logo'], ['stream_id']))->handle();
-});
-
-it('notifies once the Rust worker wrote the copy', function () {
-    $queueJob = Mockery::mock(QueueJob::class);
-    $queueJob->shouldReceive('delete')->once();
-
-    (new PlaylistAttributesCopied)->handle($queueJob, [
-        'result' => ['results' => 4, 'updated' => 3, 'created' => 1, 'duplicate_match_keys' => 0, 'report' => null, 'tag_candidates' => []],
-        'context' => ['source_id' => $this->source->id, 'target_id' => $this->target->id, 'migration_mode' => false],
-    ]);
-
-    Notification::assertSentTo($this->user, DatabaseNotification::class, fn (DatabaseNotification $notification): bool => $notification->data['body'] === '"Old" settings have been copied successfully. 4 channels updated on target "New".');
 });

@@ -10,7 +10,7 @@
  *        DB_DATABASE=<copy> php copy_attributes.php setup <playlist_id>   (prints the target id)
  *        DB_DATABASE=<copy> php copy_attributes.php php <playlist_id> <case>
  *        DB_DATABASE=<copy> php copy_attributes.php options <playlist_id> <case> <out.json>
- *        DB_DATABASE=<copy> php copy_attributes.php callback <out.json> <worker_output>
+ *        DB_DATABASE=<copy> php copy_attributes.php report <worker_output>   (keeps the worker run's report)
  *
  * Cases: overwrite (selected attributes onto matching channels by stream id), create (every
  * attribute by name and channel number, creating the missing channels, keeping set values),
@@ -22,7 +22,6 @@
 
 use App\Jobs\CopyAttributesToPlaylist;
 use App\Jobs\DuplicatePlaylist;
-use App\Jobs\RustWorker\PlaylistAttributesCopied;
 use App\Models\CustomPlaylist;
 use App\Models\Playlist;
 use App\Services\ProviderMigrationPlanner;
@@ -182,21 +181,17 @@ if ($mode === 'php') {
     $copy = $job(Playlist::findOrFail((int) $argv[2]), $argv[3]);
     $copy->setJob(Mockery::mock(Job::class));
     $copy->handle();
-} elseif ($mode === 'callback') {
-    $data = json_decode(file_get_contents($argv[2]), true);
-    $output = file_get_contents($argv[3]);
+} elseif ($mode === 'report') {
+    // The worker's run finished itself (group tags, EPG cache file, notification); keep its report
+    $output = file_get_contents($argv[2]);
     $at = strrpos($output, '{"results"');
-    $queueJob = Mockery::mock(Job::class);
-    $queueJob->shouldReceive('delete');
     if ($at === false) {
         // The worker's run failed (its console printed the error)
-        (new PlaylistAttributesCopied)->failed($queueJob, ['result' => ['message' => trim($output)], 'context' => $data['context']]);
         echo "  Rust failed\n";
 
         return;
     }
     $result = json_decode(substr($output, $at), true);
-    (new PlaylistAttributesCopied)->handle($queueJob, ['result' => $result, 'context' => $data['context']]);
     $keepReport((int) $result['results'], $result['report'] ?? null);
     echo "  Rust results={$result['results']}\n";
 }

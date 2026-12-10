@@ -6,6 +6,7 @@
 //! once it ends ([`crate::support::callbacks::resume_chain`]); a failed run drops them, as a
 //! failed chain does.
 
+use laravel::db::{self, col};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -96,6 +97,39 @@ pub async fn run(mut steps: Vec<FollowUp>) -> laravel::Result<()> {
         }
     }
     Ok(())
+}
+
+/// `Playlist::dispatchStrmRefresh()`: the playlist's VOD and series STRM files, for whichever
+/// it syncs automatically, without notifications.
+pub async fn strm_refresh(playlist_id: i64) -> laravel::Result<()> {
+    #[derive(db::FromRow)]
+    struct Flags {
+        user_id: Option<i64>,
+        auto_sync_vod_stream_files: Option<bool>,
+        auto_sync_series_stream_files: Option<bool>,
+    }
+    let Some(flags): Option<Flags> = db::table("playlists")
+        .filter(col("id").eq(playlist_id))
+        .select(["user_id", "auto_sync_vod_stream_files", "auto_sync_series_stream_files"])
+        .first()
+        .await?
+    else {
+        return Ok(());
+    };
+    let scope = |user_id| StrmScope {
+        playlist_id: Some(playlist_id),
+        user_id,
+        notify: false,
+        ..StrmScope::default()
+    };
+    let mut steps = Vec::new();
+    if flags.auto_sync_vod_stream_files.unwrap_or(false) {
+        steps.push(FollowUp::VodStrm(scope(None)));
+    }
+    if flags.auto_sync_series_stream_files.unwrap_or(false) {
+        steps.push(FollowUp::SeriesStrm(scope(flags.user_id)));
+    }
+    run(steps).await
 }
 
 /// The steps a finished run's context carries (`then`).

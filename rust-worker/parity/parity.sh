@@ -595,8 +595,8 @@ suite_copy_attributes() {
         runs=1; [ "$case" = repeat ] && runs=2
         for run in $(seq "$runs"); do
             php_on "${PREFIX}_rust" copy_attributes.php options "$XTREAM" "$case" "$OUT/copy-attributes.json" | grep -v "\] local\."
-            worker_log "${PREFIX}_rust" playlist:copy-attributes "$OUT/copy-attributes.json.options" > "$OUT/copy-attributes-out.txt"
-            php_on "${PREFIX}_rust" copy_attributes.php callback "$OUT/copy-attributes.json" "$OUT/copy-attributes-out.txt" | grep -v "\] local\."
+            worker_log "${PREFIX}_rust" playlist:copy-attributes "$OUT/copy-attributes.json" > "$OUT/copy-attributes-out.txt"
+            php_on "${PREFIX}_rust" copy_attributes.php report "$OUT/copy-attributes-out.txt" | grep -v "\] local\."
         done
         compare copy-attributes "$XTREAM" "copy-attributes-$case"
     done

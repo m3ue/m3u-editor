@@ -293,9 +293,8 @@ class RustWorker
     }
 
     /**
-     * Queue the Rust run of a Find & Replace job or its reset (one of FindReplaceRun::JOBS), in
-     * place of its PHP work. App\Jobs\RustWorker\FindReplaceRun sends the job's notification
-     * (when $notify) and resumes $chain.
+     * Queue the Rust run of a Find & Replace job or its reset in place of its PHP
+     * work. The worker sends the job's notification (when $notify) and resumes $chain.
      *
      * @param  class-string  $job
      * @param  array<string, mixed>  $options  the job's rustOptions()

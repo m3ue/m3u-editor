@@ -1,6 +1,6 @@
 use laravel::queue::{Attempt, Queueable, job};
 use laravel::time::ToSpan;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use laravel::db::{self, col};
 
@@ -109,15 +109,6 @@ impl RunChannelEnableRules {
     async fn failed(self, error: &laravel::Error) -> laravel::Result<()> {
         failed(self.playlist_id, "channel_enable", &error.to_string(), self.context).await
     }
-}
-
-async fn report(playlist_id: i64, kind: &str, job: &str, result: Value, context: Value) -> laravel::Result<()> {
-    callbacks::push(
-        "import",
-        job,
-        json!({"playlist_id": playlist_id, "kind": kind, "result": result, "context": context}),
-    )
-    .await
 }
 
 /// Stands in for the pipeline phase chain's `->catch()`: fails the sync run, or (outside the
@@ -532,8 +523,9 @@ async fn notify_series_merge(user_id: i64, counts: &crate::playlist::series_merg
 
 /// Queued by the editor's sync pipeline for its Media Source Match phase, in place of
 /// `MatchMediaServerSources`. Completes the phase whatever the outcome, as the PHP job's
-/// `finally` does; an ad-hoc rebuild goes to the editor's `MediaSourcesMatched` (its STRM
-/// refresh).
+/// `finally` does; pipeline runs regenerate STRM files in their own later phase, so only an
+/// ad-hoc rebuild that changed the matches refreshes the playlist's STRM files (otherwise
+/// "original"-url files stay on the old source).
 #[derive(Queueable)]
 pub struct MatchPlaylistMediaSources {
     pub playlist_id: i64,
@@ -554,39 +546,28 @@ impl MatchPlaylistMediaSources {
         let timezone = app_time::timezone(self.timezone.as_deref());
         let rebuilt = crate::media::source_match::rebuild_for_playlist(self.playlist_id, &timezone).await;
         lock.release().await?;
-        let result = match rebuilt {
-            Ok(rebuilt) => json!({"rebuilt": rebuilt}),
+        let changed = match rebuilt {
+            Ok(rebuilt) => rebuilt.is_some_and(|rebuilt| rebuilt.changed),
             Err(error) => {
                 tracing::error!(playlist_id = self.playlist_id, %error, "MatchMediaServerSources: unhandled error");
-                json!({"error": error.to_string()})
+                false
             }
         };
         if let Some(run_id) = sync_run_id(&self.context) {
             return sync_pipeline::complete_phase(run_id, SyncRunPhase::MediaSourceMatch).await;
         }
-        report(
-            self.playlist_id,
-            "media_source_match",
-            "App\\Jobs\\RustWorker\\MediaSourcesMatched@handle",
-            result,
-            self.context,
-        )
-        .await
+        if changed {
+            crate::playlist::follow_ups::strm_refresh(self.playlist_id).await?;
+        }
+        Ok(())
     }
 
     async fn failed(self, error: &laravel::Error) -> laravel::Result<()> {
+        tracing::error!(playlist_id = self.playlist_id, %error, "MatchMediaServerSources: unhandled error");
         if let Some(run_id) = sync_run_id(&self.context) {
-            tracing::error!(playlist_id = self.playlist_id, %error, "MatchMediaServerSources: unhandled error");
             return sync_pipeline::complete_phase(run_id, SyncRunPhase::MediaSourceMatch).await;
         }
-        report(
-            self.playlist_id,
-            "media_source_match",
-            "App\\Jobs\\RustWorker\\MediaSourcesMatched@handle",
-            json!({"error": error.to_string()}),
-            self.context,
-        )
-        .await
+        Ok(())
     }
 }
 

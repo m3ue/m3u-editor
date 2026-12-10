@@ -37,8 +37,7 @@ class SeriesFindAndReplace
      */
     public function handle(): void
     {
-        // The Rust worker does the work; App\Jobs\RustWorker\FindReplaceRun sends the
-        // notification and resumes the chain
+        // The Rust worker does the work, sends the notification and resumes the chain
         $rustWorker = app(RustWorker::class);
         $rustWorker->findReplace(static::class, $this->rustOptions(), $this->user_id, ! $this->silent, $rustWorker->takeChain($this));
     }
@@ -63,24 +62,5 @@ class SeriesFindAndReplace
                 'playlist_id' => ! $this->all_series && $this->playlist_id ? $this->playlist_id : null,
             ],
         ];
-    }
-
-    /**
-     * The completion notifications, also sent by App\Jobs\RustWorker\FindReplaceRun.
-     */
-    public static function notifyCompleted(int $userId, int $updated, float $completedIn): void
-    {
-        $user = User::find($userId);
-
-        Notification::make()
-            ->success()
-            ->title('Find & Replace completed')
-            ->body("Series find & replace has completed successfully. {$updated} series updated.")
-            ->broadcast($user);
-        Notification::make()
-            ->success()
-            ->title('Find & Replace completed')
-            ->body("Series find & replace has completed successfully. Operation completed in {$completedIn} seconds and updated {$updated} series.")
-            ->sendToDatabase($user);
     }
 }
