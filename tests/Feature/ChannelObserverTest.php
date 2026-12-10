@@ -1,15 +1,17 @@
 <?php
 
-use App\Jobs\SyncPlexDvrJob;
 use App\Models\Channel;
 use App\Models\Group;
 use App\Models\Playlist;
 use App\Models\User;
+use App\Services\RustWorker;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Cache;
 
 beforeEach(function () {
-    // Release the ShouldBeUnique lock from any prior test — the lock lives
+    Bus::fake();
+
+    // Release the sync's unique lock from any prior test: the lock lives
     // in Redis (hardcoded cache driver) and survives between tests.
     Cache::lock('laravel_unique_job:App\Jobs\SyncPlexDvrJob:sync-plex-dvr-all')->forceRelease();
 
@@ -23,9 +25,7 @@ beforeEach(function () {
     createEligiblePlexDvrIntegration($this->user->id);
 });
 
-it('dispatches SyncPlexDvrJob when channel enabled status changes', function () {
-    Bus::fake();
-
+it('dispatches a Plex DVR sync when channel enabled status changes', function () {
     $channel = Channel::factory()->create([
         'user_id' => $this->user->id,
         'playlist_id' => $this->playlist->id,
@@ -35,14 +35,10 @@ it('dispatches SyncPlexDvrJob when channel enabled status changes', function () 
 
     $channel->update(['enabled' => true]);
 
-    Bus::assertDispatched(SyncPlexDvrJob::class, function (SyncPlexDvrJob $job) {
-        return $job->trigger === 'channel_observer';
-    });
+    expect(channelObserverPlexSyncTriggers())->toBe(['channel_observer']);
 });
 
-it('dispatches SyncPlexDvrJob when channel is disabled', function () {
-    Bus::fake();
-
+it('dispatches a Plex DVR sync when channel is disabled', function () {
     $channel = Channel::factory()->create([
         'user_id' => $this->user->id,
         'playlist_id' => $this->playlist->id,
@@ -52,14 +48,10 @@ it('dispatches SyncPlexDvrJob when channel is disabled', function () {
 
     $channel->update(['enabled' => false]);
 
-    Bus::assertDispatched(SyncPlexDvrJob::class, function (SyncPlexDvrJob $job) {
-        return $job->trigger === 'channel_observer';
-    });
+    expect(channelObserverPlexSyncTriggers())->toBe(['channel_observer']);
 });
 
-it('does not dispatch SyncPlexDvrJob when other fields change', function () {
-    Bus::fake();
-
+it('does not dispatch a Plex DVR sync when other fields change', function () {
     $channel = Channel::factory()->create([
         'user_id' => $this->user->id,
         'playlist_id' => $this->playlist->id,
@@ -69,12 +61,10 @@ it('does not dispatch SyncPlexDvrJob when other fields change', function () {
 
     $channel->update(['name' => 'Updated Name']);
 
-    Bus::assertNotDispatched(SyncPlexDvrJob::class);
+    expect(channelObserverPlexSyncTriggers())->toBe([]);
 });
 
-it('does not dispatch SyncPlexDvrJob on mass update (query builder)', function () {
-    Bus::fake();
-
+it('does not dispatch a Plex DVR sync on mass update (query builder)', function () {
     $channel = Channel::factory()->create([
         'user_id' => $this->user->id,
         'playlist_id' => $this->playlist->id,
@@ -84,5 +74,15 @@ it('does not dispatch SyncPlexDvrJob on mass update (query builder)', function (
 
     Channel::where('id', $channel->id)->update(['enabled' => true]);
 
-    Bus::assertNotDispatched(SyncPlexDvrJob::class);
+    expect(channelObserverPlexSyncTriggers())->toBe([]);
 });
+
+/**
+ * The triggers of the Plex DVR syncs pushed to the Rust app.
+ *
+ * @return list<string>
+ */
+function channelObserverPlexSyncTriggers(): array
+{
+    return collect(app(RustWorker::class)->pushed)->where('job', 'media-server.plex-dvr-sync')->pluck('data.trigger')->values()->all();
+}

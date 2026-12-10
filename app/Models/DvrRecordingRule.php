@@ -78,8 +78,8 @@ class DvrRecordingRule extends Model
 
         static::created(function (self $rule): void {
             // Immediate scheduling matters for every rule type now that the per-minute
-            // tick no longer matches EPG data (see DvrSchedulerService::tick()) — Once
-            // and Manual rules would otherwise sit unscheduled until the next DvrDeepScan.
+            // tick no longer matches EPG data, so Once and Manual rules would otherwise
+            // sit unscheduled until the next DVR deep scan.
             if ($rule->enabled) {
                 app(DvrSchedulerService::class)->scheduleRuleImmediately($rule);
             }

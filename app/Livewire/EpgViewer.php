@@ -6,7 +6,6 @@ use App\Enums\ChannelLogoType;
 use App\Enums\DvrRuleType;
 use App\Filament\Resources\Channels\ChannelResource;
 use App\Filament\Resources\EpgChannels\EpgChannelResource;
-use App\Jobs\DvrSchedulerTick;
 use App\Models\Channel;
 use App\Models\CustomPlaylist;
 use App\Models\DvrRecordingRule;
@@ -16,6 +15,7 @@ use App\Models\EpgProgramme;
 use App\Models\MergedPlaylist;
 use App\Models\Playlist;
 use App\Services\EpgCacheService;
+use App\Services\RustWorker;
 use Carbon\Carbon;
 use Exception;
 use Filament\Actions\Action;
@@ -369,7 +369,7 @@ class EpgViewer extends Component implements HasActions, HasForms
             // dvr-recordings list within seconds instead of waiting up to 60s for the
             // next cron-driven tick. Padding (start_early_seconds / end_late_seconds)
             // is unaffected — the scheduler still honors per-rule and DvrSetting defaults.
-            DvrSchedulerTick::dispatch();
+            app(RustWorker::class)->tickDvrScheduler();
 
             $typeLabel = $ruleType === DvrRuleType::Series
                 ? __('series rule created')

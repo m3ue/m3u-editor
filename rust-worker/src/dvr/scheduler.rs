@@ -1,9 +1,8 @@
-//! Scheduling a rule's recordings as soon as it is made (`DvrSchedulerService::
-//! scheduleRuleImmediately()` from `DvrRecordingRule`'s `created` hook): a series rule's
-//! upcoming airings in the guide, or a manual rule's window, as scheduled recordings. A
-//! recording already due is handed to the editor's `StartDvrRecording`.
-//!
-//! The Xtream API makes series and manual rules only; once rules stay with the editor.
+//! `DvrSchedulerService`'s rule matching: a series rule's upcoming airings in the guide, a
+//! once rule's programme (or the current dummy EPG slot), or a manual rule's window, as
+//! scheduled recordings. Run for a rule as soon as it is made (`scheduleRuleImmediately()`),
+//! and for every enabled rule of the playlists an EPG refresh touched (`DvrDeepScan`). A
+//! recording already due is started straight away (`StartDvrRecording`).
 
 use laravel::db::{self, Builder, Condition, Values, col};
 use laravel::time::Timestamp;
@@ -15,13 +14,12 @@ use crate::models::{DvrRecording, DvrRecordingRule, DvrSetting, EpgChannel, EpgP
 use crate::playlist::output::channels;
 use crate::playlist::output::{self, Kind, Playlist};
 use crate::support::settings::GeneralSettings;
-use crate::support::{app_time, callbacks, hash, json as php};
-
-/// `config('dvr.initial_lookahead_days')`.
-const INITIAL_LOOKAHEAD_DAYS: i64 = 14;
+use crate::support::{app_time, hash, json as php};
 
 /// `config('dvr.max_attempts_per_airing')`.
-const MAX_ATTEMPTS_PER_AIRING: i64 = 3;
+fn max_attempts_per_airing() -> i64 {
+    crate::config::editor().max_attempts_per_airing()
+}
 
 /// The statuses that hold an airing (`Scheduled`, `Recording`, `PostProcessing`).
 const ACTIVE: [&str; 3] = ["scheduled", "recording", "post_processing"];
@@ -139,15 +137,58 @@ impl Scheduler<'_> {
             .datetime()
     }
 
-    /// `scheduleRuleImmediately()`: failures are logged, never raised.
+    /// `scheduleRuleImmediately()`: the rule matched over the whole initial lookahead, so a new
+    /// (or re-enabled) rule doesn't wait for the next deep scan. Failures are logged, never
+    /// raised.
     pub async fn schedule_rule_immediately(&self, rule: &DvrRecordingRule) {
-        let result = match rule.r#type.as_str() {
-            "series" => self.match_series_rule(rule).await,
+        let lookahead = crate::config::editor().initial_lookahead_days() * 1440;
+        if let Err(error) = self.match_rule(rule, lookahead).await {
+            tracing::error!("DVR: Failed to match rule {} immediately: {error}", rule.id);
+        }
+    }
+
+    /// `matchAndSchedule()` / `matchAndScheduleForOwners()`: every enabled rule (of the given
+    /// owners' DVR settings, when any are given) matched over the lookahead, highest priority
+    /// first. One rule's failure is logged and the rest go on.
+    pub async fn match_and_schedule(&self, lookahead_minutes: i64, owners: Option<&Owners>) -> laravel::Result<()> {
+        let mut query = DvrRecordingRule::query().filter(col("enabled").eq(true));
+        if let Some(owners) = owners {
+            if owners.is_empty() {
+                return Ok(());
+            }
+            let owned = [
+                ("playlist_id", &owners.playlist_ids),
+                ("custom_playlist_id", &owners.custom_playlist_ids),
+                ("merged_playlist_id", &owners.merged_playlist_ids),
+            ]
+            .into_iter()
+            .filter(|(_, ids)| !ids.is_empty())
+            .map(|(column, ids)| col(column).is_in(ids.clone()))
+            .reduce(|owned, condition| owned | condition)
+            .expect("an owner");
+            let settings = db::table("dvr_settings").select(["id"]).filter(owned);
+            query = query.filter(col("dvr_setting_id").is_in(settings));
+        }
+        let rules = query
+            .order_by(col("priority").desc())
+            .order_by(col("id").asc())
+            .get()
+            .await?;
+        for rule in &rules {
+            if let Err(error) = self.match_rule(rule, lookahead_minutes).await {
+                tracing::error!("DVR: Failed to match rule {}: {error}", rule.id);
+            }
+        }
+        Ok(())
+    }
+
+    /// `matchRule()`: the rule matched by its type.
+    async fn match_rule(&self, rule: &DvrRecordingRule, lookahead_minutes: i64) -> laravel::Result<()> {
+        match rule.r#type.as_str() {
+            "series" => self.match_series(rule, lookahead_minutes, None).await,
+            "once" => self.match_once_rule(rule, lookahead_minutes).await,
             "manual" => self.match_manual_rule(rule).await,
             _ => Ok(()),
-        };
-        if let Err(error) = result {
-            tracing::error!("DVR: Failed to match rule {} immediately: {error}", rule.id);
         }
     }
 
@@ -169,11 +210,6 @@ impl Scheduler<'_> {
             }
         }
         Ok(None)
-    }
-
-    /// `matchSeriesRule()`: every matching airing in the lookahead that isn't had yet.
-    async fn match_series_rule(&self, rule: &DvrRecordingRule) -> laravel::Result<()> {
-        self.match_series(rule, INITIAL_LOOKAHEAD_DAYS * 1440, None).await
     }
 
     /// `matchSeriesRuleDryRun()`: the programmes a (possibly unsaved) series rule would
@@ -417,32 +453,15 @@ impl Scheduler<'_> {
             .await
     }
 
-    /// `isAtCapacity()`.
     async fn at_capacity(setting: &DvrSetting) -> laravel::Result<bool> {
-        let active = DvrRecording::query()
-            .filter(col("dvr_setting_id").eq(setting.id) & col("status").is_in(RUNNING))
-            .count()
-            .await?;
-        Ok(active >= u64::try_from(setting.max_concurrent_recordings).unwrap_or(0))
+        at_capacity(setting, 0).await
     }
 
-    /// `$rule->playlistAuth?->hasReachedConcurrentLimit()`.
     async fn guest_at_limit(rule: &DvrRecordingRule) -> laravel::Result<bool> {
-        let Some(auth_id) = rule.playlist_auth_id else {
-            return Ok(false);
-        };
-        let limit = db::table("playlist_auths")
-            .filter(col("id").eq(auth_id))
-            .value::<i16>("dvr_max_concurrent_recordings")
-            .await?;
-        let Some(limit) = limit else {
-            return Ok(false);
-        };
-        let active = DvrRecording::query()
-            .filter(col("playlist_auth_id").eq(auth_id) & col("status").is_in(RUNNING))
-            .count()
-            .await?;
-        Ok(i64::try_from(active).unwrap_or(i64::MAX) >= i64::from(limit))
+        match rule.playlist_auth_id {
+            Some(auth_id) => guest_at_limit(auth_id, 0).await,
+            None => Ok(false),
+        }
     }
 
     /// `buildProgrammeUid()`.
@@ -505,7 +524,7 @@ impl Scheduler<'_> {
 
         // A failed recording of this airing with attempts left is retried in place
         let retriable = failed()
-            .filter(col("attempt_count").lt(MAX_ATTEMPTS_PER_AIRING))
+            .filter(col("attempt_count").lt(max_attempts_per_airing()))
             .value(DvrRecording::id)
             .await?;
         if let Some(id) = retriable {
@@ -516,7 +535,7 @@ impl Scheduler<'_> {
             return Ok(());
         }
         if failed()
-            .filter(col("attempt_count").ge(MAX_ATTEMPTS_PER_AIRING))
+            .filter(col("attempt_count").ge(max_attempts_per_airing()))
             .exists()
             .await?
             || same_airing().filter(col("status").is_in(ACTIVE)).exists().await?
@@ -573,6 +592,172 @@ impl Scheduler<'_> {
             start_recording(id).await?;
         }
         Ok(())
+    }
+
+    /// `matchOnceRule()`: the rule's programme scheduled as soon as the rule exists, unless it
+    /// already finished airing (the lookahead doesn't apply to a known air time). A rule whose
+    /// programme an EPG refresh replaced is disabled; one without a programme records the
+    /// current dummy EPG slot.
+    async fn match_once_rule(&self, rule: &DvrRecordingRule, lookahead_minutes: i64) -> laravel::Result<()> {
+        let Some(programme_id) = rule
+            .programme_id
+            .clone()
+            .filter(|id| !crate::support::strings::falsy(id))
+        else {
+            return self.match_once_rule_via_dummy_epg(rule, lookahead_minutes).await;
+        };
+        let id = programme_id
+            .parse::<i64>()
+            .map_err(|_| laravel::Error::msg(format!("invalid programme id {programme_id}")))?;
+        let Some(row) = EpgProgramme::query().find(id).await? else {
+            tracing::warn!(
+                "DVR ONCE rule {}: programme_id {programme_id} not found - disabling rule",
+                rule.id
+            );
+            return self.disable(rule).await;
+        };
+        let Some(programme) = self.programme(row) else {
+            return Ok(());
+        };
+        if programme.end <= self.now {
+            return Ok(());
+        }
+        // `createScheduledRecordingFromProgramme()`'s setting check
+        let Some(setting) = Self::setting(rule).await? else {
+            return Ok(());
+        };
+        if !setting.enabled {
+            return Ok(());
+        }
+        let owner = Self::owner(&setting).await?;
+        self.schedule_programme(rule, &setting, owner.as_ref(), &programme)
+            .await
+    }
+
+    /// `matchOnceRuleViaDummyEpg()`: the dummy EPG slot airing now (or starting within the
+    /// lookahead) on the rule's channel, then the rule disabled so only that slot records.
+    /// Slots are `dummy_epg_length` minutes from midnight in the app timezone.
+    async fn match_once_rule_via_dummy_epg(
+        &self,
+        rule: &DvrRecordingRule,
+        lookahead_minutes: i64,
+    ) -> laravel::Result<()> {
+        let Some(setting) = Self::setting(rule).await? else {
+            return Ok(());
+        };
+        if !setting.enabled {
+            return Ok(());
+        }
+        let Some(channel_id) = rule.channel_id else {
+            return Ok(());
+        };
+        let playlist = match setting.playlist_id {
+            Some(id) => {
+                db::table("playlists")
+                    .select(["dummy_epg", "dummy_epg_length"])
+                    .filter(col("id").eq(id))
+                    .first::<(bool, Option<String>)>()
+                    .await?
+            }
+            None => None,
+        };
+        let Some((true, length)) = playlist else {
+            return Ok(());
+        };
+        let length = length.as_deref().map_or(120, crate::support::numbers::int);
+        if length == 0 {
+            return Err(laravel::Error::msg("Division by zero"));
+        }
+        let Some((slot_start, slot_end)) = dummy_slot(self.now, &self.timezone, length) else {
+            return Ok(());
+        };
+        let lookahead = self.now.as_second() + lookahead_minutes * 60;
+        let airing = slot_start <= self.now && slot_end > self.now;
+        let upcoming = slot_start > self.now && slot_start.as_second() <= lookahead;
+        if !airing && !upcoming {
+            return Ok(());
+        }
+        if Self::at_capacity(&setting).await? || Self::guest_at_limit(rule).await? {
+            return Ok(());
+        }
+        let title = db::table("channels")
+            .select(["title_custom", "title"])
+            .filter(col("id").eq(channel_id) & col("is_aio_failover_clone").eq(false))
+            .first::<(Option<String>, Option<String>)>()
+            .await?
+            .map_or_else(
+                || "Recording".into(),
+                |(custom, title)| custom.or(title).unwrap_or_else(|| "Recording".into()),
+            );
+        let key = series_key(setting.id, &title).unwrap_or_else(|| format!("setting:{}|rule:{}", setting.id, rule.id));
+        let normalized = crate::xtream::normalize_series_title(&title);
+        let scheduled = DvrRecording::query()
+            .filter(
+                col("series_key").eq(key.as_str())
+                    & col("programme_start").eq(Self::utc(slot_start))
+                    & col("status").is_in(ACTIVE),
+            )
+            .exists()
+            .await?;
+        if scheduled {
+            return Ok(());
+        }
+        let (start_early, end_late) = Self::padding(rule, &setting);
+        let scheduled_start = Timestamp::from_second(slot_start.as_second() - start_early).unwrap_or(slot_start);
+        let scheduled_end = Timestamp::from_second(slot_end.as_second() + end_late).unwrap_or(slot_end);
+        if scheduled_end <= scheduled_start {
+            return Ok(());
+        }
+        let owner = Self::owner(&setting).await?;
+        let (stream_url, _) = self.stream_url(rule, &setting, owner.as_ref(), None).await?;
+        let recording = NewRecording {
+            setting: &setting,
+            rule,
+            channel_id: rule.channel_id,
+            title: title.clone(),
+            series_key: Some(key),
+            normalized_title: (!crate::support::strings::falsy(&normalized)).then_some(normalized),
+            scheduled_start,
+            scheduled_end,
+            programme_start: slot_start,
+            programme_end: slot_end,
+            stream_url,
+            from_programme: None,
+        };
+        self.create_recording(recording).await?;
+        // "Once" means this slot, then stop
+        self.disable(rule).await?;
+        tracing::info!(
+            rule_id = rule.id,
+            slot_start = %slot_start,
+            slot_end = %slot_end,
+            "DVR: Scheduled once recording via dummy EPG for '{title}'"
+        );
+        Ok(())
+    }
+
+    /// `$rule->update(['enabled' => false])`.
+    async fn disable(&self, rule: &DvrRecordingRule) -> laravel::Result<()> {
+        DvrRecordingRule::query()
+            .filter(col("id").eq(rule.id))
+            .update_values(
+                Values::new()
+                    .set("enabled", false)
+                    .set("updated_at", self.wall(self.now)),
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// `resolveStartEarlySeconds()` and `resolveEndLateSeconds()`: the rule's padding, else the
+    /// setting's default.
+    fn padding(rule: &DvrRecordingRule, setting: &DvrSetting) -> (i64, i64) {
+        (
+            rule.start_early_seconds
+                .map_or(i64::from(setting.default_start_early_seconds), i64::from),
+            rule.end_late_seconds
+                .map_or(i64::from(setting.default_end_late_seconds), i64::from),
+        )
     }
 
     /// `matchManualRule()`: the rule's window as one recording.
@@ -864,12 +1049,61 @@ impl Scope {
     }
 }
 
-/// `StartDvrRecording::dispatch($id)->onQueue('dvr')`, through the editor.
+/// `StartDvrRecording::dispatch($id)->onQueue('dvr')`.
 async fn start_recording(id: i64) -> laravel::Result<()> {
-    callbacks::push(
-        "default",
-        "App\\Jobs\\RustWorker\\DvrRecordingDue@handle",
-        json!({ "recording_id": id }),
-    )
-    .await
+    crate::jobs::StartDvrRecording::queue(id, false).await
+}
+
+/// The dummy EPG slot of `length` minutes (from midnight in the timezone) that `now` falls in.
+fn dummy_slot(now: Timestamp, timezone: &TimeZone, length: i64) -> Option<(Timestamp, Timestamp)> {
+    let midnight = now.to_zoned_datetime(timezone.clone()).start_of_day().ok()?.timestamp();
+    // `(int) floor($startOfDay->diffInMinutes($now))`
+    let minutes = (now.as_nanosecond() - midnight.as_nanosecond()).div_euclid(60_000_000_000);
+    let slot = i64::try_from(minutes).ok()?.div_euclid(length);
+    let start = Timestamp::from_second(midnight.as_second() + slot * length * 60).ok()?;
+    let end = Timestamp::from_second(start.as_second() + length * 60).ok()?;
+    Some((start, end))
+}
+
+/// `DvrSetting::isAtCapacity($pendingInTick)`: its running recordings, with the starts this
+/// tick already queued, at its concurrency limit.
+pub(super) async fn at_capacity(setting: &DvrSetting, pending: u64) -> laravel::Result<bool> {
+    let active = DvrRecording::query()
+        .filter(col("dvr_setting_id").eq(setting.id) & col("status").is_in(RUNNING))
+        .count()
+        .await?;
+    Ok(active + pending >= u64::try_from(setting.max_concurrent_recordings).unwrap_or(0))
+}
+
+/// `PlaylistAuth::hasReachedConcurrentLimit($pendingInTick)`: a guest's running recordings,
+/// with the starts this tick already queued, at the guest's limit (none without one, or
+/// without the credential).
+pub(super) async fn guest_at_limit(auth_id: i64, pending: u64) -> laravel::Result<bool> {
+    let limit = db::table("playlist_auths")
+        .filter(col("id").eq(auth_id))
+        .value::<Option<i16>>("dvr_max_concurrent_recordings")
+        .await?
+        .flatten();
+    let Some(limit) = limit else {
+        return Ok(false);
+    };
+    let active = DvrRecording::query()
+        .filter(col("playlist_auth_id").eq(auth_id) & col("status").is_in(RUNNING))
+        .count()
+        .await?;
+    Ok(i64::try_from(active + pending).unwrap_or(i64::MAX) >= i64::from(limit))
+}
+
+/// The playlists (by kind) whose DVR settings' rules a deep scan matches.
+#[derive(Debug, Default, Clone)]
+pub struct Owners {
+    pub playlist_ids: Vec<i64>,
+    pub custom_playlist_ids: Vec<i64>,
+    pub merged_playlist_ids: Vec<i64>,
+}
+
+impl Owners {
+    pub fn is_empty(&self) -> bool {
+        self.playlist_ids.is_empty() && self.custom_playlist_ids.is_empty() && self.merged_playlist_ids.is_empty()
+    }
 }

@@ -3,7 +3,6 @@
 namespace App\Services;
 
 use App\Facades\SortFacade;
-use App\Jobs\SyncPlexDvrJob;
 use App\Models\Channel;
 use App\Models\Group;
 use Illuminate\Database\Eloquent\Builder;
@@ -22,7 +21,7 @@ class GroupChannelStateService
     /**
      * @param  bool  $dispatchSync  Set false when calling this in a loop (e.g. a
      *                              bulk action over several groups) so the caller can dispatch a single
-     *                              SyncPlexDvrJob after the loop instead of one per group.
+     *                              Plex DVR sync after the loop instead of one per group.
      */
     public function enable(Group $group, bool $dispatchSync = true): void
     {
@@ -46,7 +45,7 @@ class GroupChannelStateService
         }
 
         if ($dispatchSync) {
-            SyncPlexDvrJob::dispatchIfConfigured(trigger: 'group_enable');
+            app(RustWorker::class)->syncPlexDvr(trigger: 'group_enable');
         }
     }
 
@@ -62,7 +61,7 @@ class GroupChannelStateService
         }
 
         if ($dispatchSync) {
-            SyncPlexDvrJob::dispatchIfConfigured(trigger: 'group_disable');
+            app(RustWorker::class)->syncPlexDvr(trigger: 'group_disable');
         }
     }
 

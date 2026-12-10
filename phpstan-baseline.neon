@@ -6613,36 +6613,6 @@ parameters:
 			path: app/Jobs/ResolveAioStreamsEpisode.php
 
 		-
-			message: '#^Cannot access property \$value on string\.$#'
-			identifier: property.nonObject
-			count: 1
-			path: app/Jobs/StartDvrRecording.php
-
-		-
-			message: '#^Method App\\Jobs\\StartDvrRecording\:\:resumeRecording\(\) returns void but does not have any side effects\.$#'
-			identifier: void.pure
-			count: 1
-			path: app/Jobs/StartDvrRecording.php
-
-		-
-			message: '#^Strict comparison using \!\=\= between string and App\\Enums\\DvrRecordingStatus\:\:Recording will always evaluate to true\.$#'
-			identifier: notIdentical.alwaysTrue
-			count: 1
-			path: app/Jobs/StartDvrRecording.php
-
-		-
-			message: '#^Strict comparison using \!\=\= between string and App\\Enums\\DvrRecordingStatus\:\:Scheduled will always evaluate to true\.$#'
-			identifier: notIdentical.alwaysTrue
-			count: 1
-			path: app/Jobs/StartDvrRecording.php
-
-		-
-			message: '#^Unreachable statement \- code above always terminates\.$#'
-			identifier: deadCode.unreachable
-			count: 2
-			path: app/Jobs/StartDvrRecording.php
-
-		-
 			message: '#^Cannot call method getLabel\(\) on string\.$#'
 			identifier: method.nonObject
 			count: 1
@@ -9045,18 +9015,6 @@ parameters:
 		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$id\.$#'
 			identifier: property.notFound
-			count: 2
-			path: app/Services/DvrRecorderService.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$name\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Services/DvrRecorderService.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$playlist\.$#'
-			identifier: property.notFound
 			count: 1
 			path: app/Services/DvrRecorderService.php
 
@@ -9079,61 +9037,19 @@ parameters:
 			path: app/Services/DvrRecorderService.php
 
 		-
-			message: '#^Cannot access property \$value on string\.$#'
-			identifier: property.nonObject
-			count: 1
-			path: app/Services/DvrRecorderService.php
-
-		-
-			message: '#^Method App\\Services\\DvrRecorderService\:\:resolveCaptureUrl\(\) is unused\.$#'
-			identifier: method.unused
-			count: 1
-			path: app/Services/DvrRecorderService.php
-
-		-
-			message: '#^Parameter \#2 \$channel of method App\\Services\\M3uProxyService\:\:getChannelUrl\(\) expects App\\Models\\Channel, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Services/DvrRecorderService.php
-
-		-
-			message: '#^Strict comparison using \!\=\= between string and App\\Enums\\DvrRecordingStatus\:\:Recording will always evaluate to true\.$#'
-			identifier: notIdentical.alwaysTrue
-			count: 2
-			path: app/Services/DvrRecorderService.php
-
-		-
-			message: '#^Strict comparison using \!\=\= between string and App\\Enums\\DvrRecordingStatus\:\:Scheduled will always evaluate to true\.$#'
-			identifier: notIdentical.alwaysTrue
-			count: 1
-			path: app/Services/DvrRecorderService.php
-
-		-
-			message: '#^Unreachable statement \- code above always terminates\.$#'
-			identifier: deadCode.unreachable
-			count: 2
-			path: app/Services/DvrRecorderService.php
-
-		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$enabled\.$#'
 			identifier: property.notFound
-			count: 4
+			count: 3
 			path: app/Services/DvrSchedulerService.php
 
 		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$id\.$#'
 			identifier: property.notFound
-			count: 16
+			count: 12
 			path: app/Services/DvrSchedulerService.php
 
 		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$playlist\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Services/DvrSchedulerService.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$priority\.$#'
 			identifier: property.notFound
 			count: 1
 			path: app/Services/DvrSchedulerService.php
@@ -9159,13 +9075,13 @@ parameters:
 		-
 			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Model\:\:hasReachedConcurrentLimit\(\)\.$#'
 			identifier: method.notFound
-			count: 4
+			count: 3
 			path: app/Services/DvrSchedulerService.php
 
 		-
 			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Model\:\:isAtCapacity\(\)\.$#'
 			identifier: method.notFound
-			count: 4
+			count: 3
 			path: app/Services/DvrSchedulerService.php
 
 		-
@@ -9247,12 +9163,6 @@ parameters:
 			path: app/Services/DvrSchedulerService.php
 
 		-
-			message: '#^Parameter \#1 \$rule of method App\\Services\\DvrSchedulerService\:\:matchRule\(\) expects App\\Models\\DvrRecordingRule, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Services/DvrSchedulerService.php
-
-		-
 			message: '#^Parameter \#1 \$value of static method App\\Casts\\UtcDateTime\:\:forQuery\(\) expects DateTimeInterface, string given\.$#'
 			identifier: argument.type
 			count: 5
@@ -9296,12 +9206,6 @@ parameters:
 
 		-
 			message: '#^Using nullsafe method call on non\-nullable type string\. Use \-\> instead\.$#'
-			identifier: nullsafe.neverNull
-			count: 1
-			path: app/Services/DvrSchedulerService.php
-
-		-
-			message: '#^Using nullsafe property access "\?\-\>priority" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
 			identifier: nullsafe.neverNull
 			count: 1
 			path: app/Services/DvrSchedulerService.php
@@ -9699,12 +9603,6 @@ parameters:
 		-
 			message: '#^Strict comparison using \=\=\= between bool and null will always evaluate to false\.$#'
 			identifier: identical.alwaysFalse
-			count: 1
-			path: app/Services/M3uProxyService.php
-
-		-
-			message: '#^Using nullsafe property access "\?\-\>format" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
-			identifier: nullsafe.neverNull
 			count: 1
 			path: app/Services/M3uProxyService.php
 

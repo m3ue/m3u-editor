@@ -4,7 +4,7 @@ namespace App\Filament\Resources\DvrRecordingRules\Pages;
 
 use App\Filament\Concerns\HasDvrMatchedAiringsPreviewCache;
 use App\Filament\Resources\DvrRecordingRules\DvrRecordingRuleResource;
-use App\Jobs\DvrSchedulerTick;
+use App\Services\RustWorker;
 use Filament\Resources\Pages\CreateRecord;
 use Illuminate\Support\Facades\Auth;
 
@@ -24,6 +24,6 @@ class CreateDvrRecordingRule extends CreateRecord
     protected function afterCreate(): void
     {
         // Dispatch immediate scheduler tick so matching recordings materialise without waiting up to 60s.
-        DvrSchedulerTick::dispatch();
+        app(RustWorker::class)->tickDvrScheduler();
     }
 }

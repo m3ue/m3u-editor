@@ -3,11 +3,11 @@
 namespace App\Panel\CustomPlaylists;
 
 use App\Facades\SortFacade;
-use App\Jobs\SyncPlexDvrJob;
 use App\Models\Channel;
 use App\Models\CustomPlaylist;
 use App\Models\User;
 use App\Panel\PanelAction;
+use App\Services\RustWorker;
 use Illuminate\Support\Facades\Validator;
 
 /**
@@ -33,7 +33,7 @@ class RecountCustomPlaylist extends PanelAction
         $ids = $this->owned($user, $input, Channel::class);
 
         SortFacade::bulkRecountCustomPlaylistChannels($playlist, Channel::query()->whereKey($ids)->get(['id']), (int) $options['start']);
-        SyncPlexDvrJob::dispatchIfConfigured(trigger: 'custom_playlist_recount');
+        app(RustWorker::class)->syncPlexDvr(trigger: 'custom_playlist_recount');
 
         return ['recounted' => count($ids)];
     }

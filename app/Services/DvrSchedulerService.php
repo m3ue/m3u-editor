@@ -7,7 +7,6 @@ use App\Enums\DvrMatchMode;
 use App\Enums\DvrRecordingStatus;
 use App\Enums\DvrRuleType;
 use App\Enums\DvrSeriesMode;
-use App\Jobs\StartDvrRecording;
 use App\Models\Channel;
 use App\Models\DvrRecording;
 use App\Models\DvrRecordingRule;
@@ -16,70 +15,34 @@ use App\Models\Epg;
 use App\Models\EpgProgramme;
 use App\Support\SeriesKey;
 use Carbon\CarbonInterface;
-use Closure;
 use Exception;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 /**
- * DvrSchedulerService — DVR scheduling, matching, trigger, and stop logic.
+ * DvrSchedulerService - DVR rule matching for the editor's own requests.
  *
- * Used by:
- *   - DvrSchedulerTick (every minute) — trigger/stop of due recordings
- *   - DvrDeepScan (dispatched after each EPG cache regen, scoped to the playlists
- *     that consume that EPG) — match rules against EPG with `initial_lookahead_days` window
- *   - DvrRecordingRule model — scheduleRuleImmediately() on rule create / re-enable
+ * The Rust app runs the scheduler itself (the per-minute tick that starts, stops and resumes
+ * recordings, and the deep scan after each EPG cache regen) with its port of this matching.
+ * This copy serves the requests that need an answer straight away:
+ *   - DvrRecordingRule model: scheduleRuleImmediately() on rule create / re-enable
+ *   - matchSeriesRuleDryRun() for the matched-airings previews
  *
  * Responsibilities:
- *   1. Match enabled rules against upcoming epg_programmes and create SCHEDULED rows
+ *   1. Match a rule against upcoming epg_programmes and create SCHEDULED rows
  *   2. Deduplicate: skip programmes that already have a recording row
  *   3. Conflict resolution: respect max_concurrent_recordings
- *   4. Trigger recordings whose scheduled_start <= now
- *   5. Stop recordings whose scheduled_end <= now
+ *   4. Queue the Rust start (`dvr.start`) of a recording already due
  */
 class DvrSchedulerService
 {
     /**
-     * Execute one scheduler tick (runs every minute via DvrSchedulerTick).
-     *
-     * Only handles trigger/stop of already-scheduled recordings. Rule matching
-     * runs in the daily DvrDeepScan job and on rule create/re-enable via
-     * DvrRecordingRule::scheduleRuleImmediately(), so there is no per-tick EPG
-     * query here. When there are no enabled rules and no active recordings the
-     * tick exits silently to avoid log noise.
-     */
-    public function tick(): void
-    {
-        try {
-            $hasRules = DvrRecordingRule::enabled()->exists();
-            $hasActiveRecordings = DvrRecording::whereIn('status', [
-                DvrRecordingStatus::Scheduled,
-                DvrRecordingStatus::Recording,
-                DvrRecordingStatus::PostProcessing,
-            ])->exists();
-
-            if (! $hasRules && ! $hasActiveRecordings) {
-                return;
-            }
-
-            // Minute-level precision for trigger and stop.
-            $this->triggerPendingRecordings();
-            $this->stopExpiredRecordings();
-            $this->resumeLostRecordings();
-        } catch (Exception $e) {
-            Log::error('DVR scheduler tick failed: '.$e->getMessage(), [
-                'exception' => $e,
-            ]);
-        }
-    }
-
-    /**
      * Schedule all upcoming matching programmes for a rule immediately, using the
      * full `initial_lookahead_days` window. Used for every rule type (Series, Once,
      * Manual) when a rule is first created or re-enabled, since the per-minute tick
-     * no longer matches EPG data — without this, a newly created rule would sit
-     * unscheduled until the next daily DvrDeepScan run.
+     * no longer matches EPG data. Without this, a newly created rule would sit
+     * unscheduled until the next DVR deep scan.
      */
     public function scheduleRuleImmediately(DvrRecordingRule $rule): void
     {
@@ -96,91 +59,11 @@ class DvrSchedulerService
     }
 
     /**
-     * Match all enabled rules against upcoming programmes and create SCHEDULED rows.
-     *
-     * Called by:
-     *   - DvrRecordingRule::scheduleRuleImmediately() (on rule create / re-enable)
-     *
-     * @param  int  $lookaheadMinutes  How many minutes ahead to search
+     * Match one rule's upcoming programmes (or window) within the lookahead and create its
+     * SCHEDULED rows, by rule type. The Rust app's deep scan runs the same over every
+     * enabled rule.
      */
-    public function matchAndSchedule(int $lookaheadMinutes): void
-    {
-        $this->runMatchAndSchedule($lookaheadMinutes, fn (Builder $query): Builder => $query);
-    }
-
-    /**
-     * Match enabled rules owned by the given Playlist/CustomPlaylist/MergedPlaylist
-     * scope against upcoming programmes. Used by DvrDeepScan when dispatched after
-     * an EPG cache regen, scoped to just the playlists that consume that EPG —
-     * rescanning every enabled rule on every regen would waste work on playlists
-     * whose EPG data hasn't changed.
-     *
-     * @param  array<int, int>  $playlistIds
-     * @param  array<int, int>  $customPlaylistIds
-     * @param  array<int, int>  $mergedPlaylistIds
-     */
-    public function matchAndScheduleForOwners(
-        int $lookaheadMinutes,
-        array $playlistIds = [],
-        array $customPlaylistIds = [],
-        array $mergedPlaylistIds = [],
-    ): void {
-        if (empty($playlistIds) && empty($customPlaylistIds) && empty($mergedPlaylistIds)) {
-            return;
-        }
-
-        $this->runMatchAndSchedule(
-            $lookaheadMinutes,
-            fn (Builder $query): Builder => $query->whereHas(
-                'dvrSetting',
-                function (Builder $q) use ($playlistIds, $customPlaylistIds, $mergedPlaylistIds): void {
-                    $q->where(function (Builder $q) use ($playlistIds, $customPlaylistIds, $mergedPlaylistIds): void {
-                        if (! empty($playlistIds)) {
-                            $q->orWhereIn('playlist_id', $playlistIds);
-                        }
-                        if (! empty($customPlaylistIds)) {
-                            $q->orWhereIn('custom_playlist_id', $customPlaylistIds);
-                        }
-                        if (! empty($mergedPlaylistIds)) {
-                            $q->orWhereIn('merged_playlist_id', $mergedPlaylistIds);
-                        }
-                    });
-                }
-            )
-        );
-    }
-
-    /**
-     * Shared rule-matching loop for matchAndSchedule() and matchAndScheduleForOwners().
-     *
-     * @param  Closure(Builder): Builder  $scopeQuery
-     */
-    private function runMatchAndSchedule(int $lookaheadMinutes, Closure $scopeQuery): void
-    {
-        $query = DvrRecordingRule::enabled()
-            ->with(['dvrSetting.playlist', 'channel.epgChannel', 'sourceChannel.epgChannel', 'epgChannel'])
-            ->orderByDesc('priority')
-            ->orderBy('id');
-
-        $rules = $scopeQuery($query)->get();
-
-        if ($rules->isEmpty()) {
-            return;
-        }
-
-        foreach ($rules as $rule) {
-            try {
-                $this->matchRule($rule, $lookaheadMinutes);
-            } catch (Exception $e) {
-                Log::error("DVR: Failed to match rule {$rule->id}: {$e->getMessage()}");
-            }
-        }
-    }
-
-    /**
-     * Dispatch rule matching to the appropriate type handler.
-     */
-    private function matchRule(DvrRecordingRule $rule, int $lookaheadMinutes): void
+    public function matchRule(DvrRecordingRule $rule, int $lookaheadMinutes): void
     {
         match ($rule->type) {
             DvrRuleType::Series => $this->matchSeriesRule($rule, $lookaheadMinutes),
@@ -554,8 +437,8 @@ class DvrSchedulerService
 
             // If the manual window is already in progress, dispatch immediately.
             if ($scheduledStart->lte(now())) {
-                Log::info("DVR: Manual recording for rule {$rule->id} already in progress — dispatching StartDvrRecording immediately");
-                StartDvrRecording::dispatch($recording->id)->onQueue('dvr');
+                Log::info("DVR: Manual recording for rule {$rule->id} already in progress - queuing its start immediately");
+                app(RustWorker::class)->startDvrRecording($recording->id);
             }
         });
     }
@@ -639,6 +522,7 @@ class DvrSchedulerService
                 'user_id' => $setting->user_id,
                 'dvr_setting_id' => $setting->id,
                 'dvr_recording_rule_id' => $rule->id,
+                'playlist_auth_id' => $rule->playlist_auth_id,
                 'channel_id' => $rule->channel_id,
                 'status' => DvrRecordingStatus::Scheduled,
                 'title' => $title,
@@ -730,7 +614,7 @@ class DvrSchedulerService
                 ]);
 
                 if ($programme->start_time->lte(now())) {
-                    StartDvrRecording::dispatch($existingFailed->id)->onQueue('dvr');
+                    app(RustWorker::class)->startDvrRecording($existingFailed->id);
                 }
 
                 return;
@@ -843,136 +727,10 @@ class DvrSchedulerService
             ]);
 
             if ($scheduledStart->lte(now())) {
-                Log::info("DVR: Programme '{$programme->title}' already in progress — dispatching StartDvrRecording immediately");
-                StartDvrRecording::dispatch($recording->id)->onQueue('dvr');
+                Log::info("DVR: Programme '{$programme->title}' already in progress - queuing its start immediately");
+                app(RustWorker::class)->startDvrRecording($recording->id);
             }
         });
-    }
-
-    /**
-     * Trigger recordings whose scheduled_start has arrived (dispatch StartDvrRecording jobs).
-     *
-     * Skips and fails any rows whose entire scheduled window has already passed
-     * (e.g. the queue was down). Counts rows already due against capacity so a
-     * single tick cannot dispatch more starts than free slots.
-     */
-    private function triggerPendingRecordings(): void
-    {
-        $now = UtcDateTime::forQuery(now());
-
-        DvrRecording::scheduled()
-            ->where('scheduled_end', '<=', $now)
-            ->get()
-            ->each(function (DvrRecording $stale): void {
-                Log::warning("DVR: Marking stale Scheduled recording {$stale->id} as Failed — window already ended", [
-                    'recording_id' => $stale->id,
-                    'scheduled_start' => $stale->scheduled_start,
-                    'scheduled_end' => $stale->scheduled_end,
-                ]);
-
-                $stale->update([
-                    'status' => DvrRecordingStatus::Failed->value,
-                    'error_message' => 'Missed recording window — scheduler did not fire before scheduled_end.',
-                ]);
-            });
-
-        $due = DvrRecording::scheduled()
-            ->where('scheduled_start', '<=', $now)
-            ->where('scheduled_end', '>', $now)
-            ->with(['dvrSetting', 'recordingRule'])
-            ->orderBy('scheduled_start')
-            ->get()
-            ->sortByDesc(fn (DvrRecording $r) => $r->recordingRule?->priority ?? 0)
-            ->values();
-
-        $pendingStartsBySetting = [];
-        $pendingStartsByPlaylistAuth = [];
-
-        foreach ($due as $recording) {
-            $setting = $recording->dvrSetting;
-
-            if (! $setting || ! $setting->enabled) {
-                continue;
-            }
-
-            $sid = $setting->id;
-            $extra = $pendingStartsBySetting[$sid] ?? 0;
-
-            if ($setting->isAtCapacity($extra)) {
-                Log::debug("DVR: Skipping trigger for recording {$recording->id} — at capacity (pending_in_tick={$extra})");
-
-                continue;
-            }
-
-            $playlistAuth = $recording->playlistAuth;
-            $paExtra = $playlistAuth ? ($pendingStartsByPlaylistAuth[$playlistAuth->id] ?? 0) : 0;
-
-            if ($playlistAuth?->hasReachedConcurrentLimit($paExtra)) {
-                Log::debug("DVR: Skipping trigger for recording {$recording->id} — guest at concurrent recording limit (pending_in_tick={$paExtra})");
-
-                continue;
-            }
-
-            $pendingStartsBySetting[$sid] = $extra + 1;
-
-            if ($playlistAuth) {
-                $pendingStartsByPlaylistAuth[$playlistAuth->id] = $paExtra + 1;
-            }
-
-            Log::info("DVR: Triggering recording {$recording->id} ({$recording->title})");
-            StartDvrRecording::dispatch($recording->id)->onQueue('dvr');
-        }
-    }
-
-    /**
-     * Stop recordings whose scheduled_end has passed (queue the Rust app's `dvr.stop`).
-     */
-    private function stopExpiredRecordings(): void
-    {
-        $expired = DvrRecording::recording()
-            ->where('scheduled_end', '<=', UtcDateTime::forQuery(now()))
-            ->get();
-
-        foreach ($expired as $recording) {
-            Log::info("DvrSchedulerService: Stopping expired recording {$recording->id} ({$recording->title})");
-            app(RustWorker::class)->stopDvrRecording($recording->id);
-        }
-    }
-
-    /**
-     * Resume in-progress recordings the proxy no longer has a broadcast for,
-     * which happens when the proxy restarts mid-recording. Without this the
-     * recording silently stops capturing and ends up truncated at scheduled_end.
-     *
-     * Skipped entirely when the proxy can't be asked, and recordings that only
-     * just started or are about to end are left alone.
-     */
-    private function resumeLostRecordings(): void
-    {
-        $now = now();
-        $candidates = DvrRecording::recording()
-            ->whereNotNull('proxy_network_id')
-            ->where('actual_start', '<=', UtcDateTime::forQuery($now->copy()->subMinute()))
-            ->where('scheduled_end', '>', UtcDateTime::forQuery($now->copy()->addSeconds(30)))
-            ->get(['id', 'proxy_network_id', 'title']);
-
-        if ($candidates->isEmpty()) {
-            return;
-        }
-
-        $activeIds = app(M3uProxyService::class)->activeBroadcastIds();
-        if ($activeIds === null) {
-            return;
-        }
-
-        foreach ($candidates as $recording) {
-            if (in_array($recording->proxy_network_id, $activeIds, true)) {
-                continue;
-            }
-
-            Log::warning("DvrSchedulerService: Recording {$recording->id} ({$recording->title}) is missing from the proxy, resuming");
-            StartDvrRecording::dispatch($recording->id, resume: true)->onQueue('dvr');
-        }
     }
 
     /**

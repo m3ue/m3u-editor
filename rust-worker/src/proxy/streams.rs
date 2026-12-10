@@ -179,6 +179,65 @@ fn stream_url(base: &str, stream_id: &str, format: &str) -> String {
     }
 }
 
+/// `getDvrCallbackUrl()`: the DVR callback on the failover resolver when one is set (even
+/// when it isn't in use), else on the editor's proxy base URL, with the proxy's token.
+pub fn dvr_callback_url(settings: &GeneralSettings, base_url: &str) -> String {
+    let url = Settings::load(settings)
+        .resolver_url
+        .unwrap_or_else(|| base_url.to_owned());
+    with_callback_token(&format!("{url}/api/dvr/callback"))
+}
+
+/// `getActiveStreamUrlForChannel()`: the internal URL of a live stream the proxy already has
+/// open for the channel (through any playlist), for a DVR recording to read from instead of
+/// opening its own provider connection. Catchup streams don't count, untranscoded ones win,
+/// and DASH (which has no capture path) is passed over.
+pub async fn active_stream_url_for_channel(channel_id: i64) -> Option<String> {
+    let streams = client::streams_by_metadata("original_channel_id", &channel_id.to_string()).await?;
+    let mut streams: Vec<Value> = streams
+        .into_iter()
+        .filter(|stream| {
+            let meta = &stream["metadata"];
+            php::loose_eq(&meta["original_channel_id"], &json!(channel_id))
+                && meta.get("timeshift").and_then(Value::as_str) != Some("true")
+        })
+        .collect();
+    // `sortBy()` is stable, so equal streams keep the proxy's order
+    streams.sort_by_key(|stream| stream["metadata"].get("transcoding").and_then(Value::as_str) == Some("true"));
+    let base = client::api_base_url()?;
+    for stream in &streams {
+        let format = active_stream_format(stream).await;
+        if format != "mpd" && format != "dash" {
+            let id = stream.get("stream_id").map(php::to_string).unwrap_or_default();
+            return Some(stream_url(&base, &id, &format));
+        }
+    }
+    None
+}
+
+/// `getActiveStreamFormat()`: the format a listed stream's viewers were given.
+async fn active_stream_format(stream: &Value) -> String {
+    let meta = &stream["metadata"];
+    let flag = |name: &str| meta.get(name).and_then(Value::as_str) == Some("true");
+    if flag("transcoding") {
+        let id = meta.get("profile_id").filter(|id| php::is_numeric(id)).map(php::int);
+        return StreamProfile::find_some(id)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|profile| profile.format)
+            .unwrap_or_else(|| "ts".into());
+    }
+    // Normalized streams are always served as MPEG-TS
+    if flag("normalize_live_output") {
+        return "ts".into();
+    }
+    if stream.get("stream_type").and_then(Value::as_str) == Some("HLS") {
+        return "hls".into();
+    }
+    format_from_url(stream.get("url").and_then(Value::as_str))
+}
+
 /// `getFormatFromUrl()`: the path's extension, `m3u8` as `hls`.
 pub fn format_from_url(url: Option<&str>) -> String {
     let url = url.unwrap_or("");

@@ -5500,7 +5500,7 @@ class XtreamApiController extends Controller
      *
      * Scheduling is handled by DvrRecordingRule::boot()'s created hook calling
      * scheduleRuleImmediately() for enabled rules; this action does NOT dispatch
-     * DvrSchedulerTick (the model's hook already covers the API path).
+     * a DVR scheduler tick (the model's hook already covers the API path).
      */
     private function createDvrSeriesRule(Request $request, $playlist, ?PlaylistAuth $playlistAuth): \Illuminate\Http\JsonResponse
     {

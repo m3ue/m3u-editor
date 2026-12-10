@@ -11,7 +11,6 @@ use App\Jobs\ResolveAioStreamsEpisode;
 use App\Models\Channel;
 use App\Models\CustomPlaylist;
 use App\Models\DvrRecording;
-use App\Models\DvrSetting;
 use App\Models\Episode;
 use App\Models\MediaServerIntegration;
 use App\Models\MergedPlaylist;
@@ -3441,89 +3440,6 @@ class M3uProxyService
     }
 
     /**
-     * Internal URL of a live stream the proxy already has open for a channel, for a DVR
-     * recording to read from instead of opening its own provider connection.
-     *
-     * Matches on the channel alone: a stream opened through a custom, merged or alias playlist
-     * is tagged with that playlist, but carries the same channel. Untranscoded streams win, so
-     * a recording keeps source quality when both kinds are open.
-     */
-    public function getActiveStreamUrlForChannel(int $channelId): ?string
-    {
-        try {
-            $endpoint = $this->apiBaseUrl.'/streams/by-metadata';
-            $response = Http::timeout(5)->acceptJson()
-                ->withHeaders(array_filter([
-                    'X-API-Token' => $this->apiToken,
-                ]))
-                ->get($endpoint, [
-                    'field' => 'original_channel_id',
-                    'value' => (string) $channelId,
-                    'active_only' => true,
-                ]);
-
-            if (! $response->successful()) {
-                return null;
-            }
-
-            $streams = collect($response->json('matching_streams') ?? [])
-                ->filter(fn (array $stream): bool => ($stream['metadata']['original_channel_id'] ?? null) == $channelId
-                    // Catchup plays the same channel, but an earlier programme
-                    && ($stream['metadata']['timeshift'] ?? null) !== 'true')
-                ->sortBy(fn (array $stream): int => ($stream['metadata']['transcoding'] ?? null) === 'true' ? 1 : 0);
-
-            foreach ($streams as $stream) {
-                $format = $this->getActiveStreamFormat($stream);
-
-                // No capture path for DASH, so the recording opens its own connection
-                if ($format !== 'mpd' && $format !== 'dash') {
-                    return $this->buildStreamUrl($this->getInternalBaseUrl(), $stream['stream_id'], $format);
-                }
-            }
-
-            return null;
-        } catch (Exception $e) {
-            Log::warning('Error finding active stream for DVR piggyback: '.$e->getMessage());
-
-            return null;
-        }
-    }
-
-    /**
-     * The output format of a stream listed by the proxy, as its viewers were given it.
-     *
-     * @param  array<string, mixed>  $stream
-     */
-    private function getActiveStreamFormat(array $stream): string
-    {
-        $metadata = $stream['metadata'] ?? [];
-
-        if (($metadata['transcoding'] ?? null) === 'true') {
-            return StreamProfile::find($metadata['profile_id'] ?? null)?->format ?? 'ts';
-        }
-
-        // Normalized streams are always served as MPEG-TS
-        if (($metadata['normalize_live_output'] ?? null) === 'true') {
-            return 'ts';
-        }
-
-        return ($stream['stream_type'] ?? null) === 'HLS' ? 'hls' : $this->getFormatFromUrl($stream['url'] ?? null);
-    }
-
-    /**
-     * The API base URL, with a scheme: it may be configured without one (e.g.
-     * "m3u-proxy:38085"), and the proxy requires HTTP/HTTPS for stream_url.
-     */
-    private function getInternalBaseUrl(): string
-    {
-        $baseUrl = $this->getApiBaseUrl();
-
-        return str_starts_with($baseUrl, 'http://') || str_starts_with($baseUrl, 'https://')
-            ? $baseUrl
-            : 'http://'.$baseUrl;
-    }
-
-    /**
      * Get m3u-proxy server information including configuration and capabilities
      *
      * @return array Array with 'success', 'info', and optional 'error' keys
@@ -4011,20 +3927,6 @@ class M3uProxyService
     }
 
     /**
-     * Get the DVR broadcast callback URL for m3u-proxy to send recording-lifecycle events.
-     *
-     * @return string|null The DVR callback endpoint URL, or null if not configured
-     */
-    public function getDvrCallbackUrl(): ?string
-    {
-        if (! empty($this->failoverResolverUrl)) {
-            return $this->withCallbackToken("$this->failoverResolverUrl/api/dvr/callback");
-        }
-
-        return $this->withCallbackToken(ProxyFacade::getBaseUrl().'/api/dvr/callback');
-    }
-
-    /**
      * Check that the proxy's webhooks reach M3U Editor: the webhook must be
      * registered with the proxy (registering it now if it isn't), and the
      * proxy must deliver a test event to it. Proxy > Watch History needs
@@ -4117,103 +4019,6 @@ class M3uProxyService
         $separator = str_contains($url, '?') ? '&' : '?';
 
         return $url.$separator.'api_token='.rawurlencode($this->apiToken);
-    }
-
-    /**
-     * Start a DVR broadcast on the proxy.
-     *
-     * Uses the proxy's BroadcastManager with dvr_mode=true so all HLS segments
-     * are preserved for post-processing. The recording UUID is used as the
-     * network_id so it is globally unique and traceable.
-     *
-     * Returns the network_id (= recording UUID) on success.
-     *
-     * @throws Exception when the proxy is unreachable or returns an error
-     */
-    public function startDvrBroadcast(DvrRecording $recording, DvrSetting $setting, string $streamUrl): string
-    {
-        if (empty($this->apiBaseUrl)) {
-            throw new Exception('M3U Proxy base URL is not configured');
-        }
-
-        $networkId = $recording->uuid;
-
-        // Record from now (a late start or a resume) to the scheduled end, so a
-        // restarted capture doesn't overrun the airing window.
-        $durationSeconds = 0;
-        if ($recording->scheduled_start && $recording->scheduled_end) {
-            // scheduled_end already includes the rule's end-late/finish-early padding,
-            // so adding the playlist default again would over-record.
-            $startsAt = now()->max($recording->scheduled_start);
-            $durationSeconds = max(0, (int) $startsAt->diffInSeconds($recording->scheduled_end, false));
-        }
-
-        // When transcoding is enabled the proxy runs FFmpeg for the DVR broadcast
-        // (deinterlace + MPEG-2 -> H.264/AAC) so segments land browser-playable and
-        // the editor's concat step still only stream-copies. Otherwise the proxy
-        // records the source as-is (-c copy).
-        $transcode = (bool) $setting->transcode_recordings;
-
-        $payload = [
-            'stream_url' => $streamUrl,
-            'duration_seconds' => $durationSeconds,
-            'dvr_mode' => true,
-            'hls_list_size' => 0,
-            'transcode' => $transcode,
-            'deinterlace' => $transcode,
-            'output_dir' => config('proxy.broadcast_temp_dir'),
-            'callback_url' => $this->getDvrCallbackUrl(),
-            'metadata' => [
-                'type' => 'dvr',
-                'recording_id' => $recording->uuid,
-                'recording_db_id' => (string) $recording->id,
-                'title' => $recording->title,
-            ],
-        ];
-
-        $endpoint = $this->apiBaseUrl.'/broadcast/'.rawurlencode($networkId).'/start';
-        $response = Http::timeout(10)
-            ->acceptJson()
-            ->withHeaders($this->apiToken ? ['X-API-Token' => $this->apiToken] : [])
-            ->post($endpoint, $payload);
-
-        if (! $response->successful()) {
-            throw new Exception("Proxy returned HTTP {$response->status()} starting DVR broadcast: ".$response->body());
-        }
-
-        return $networkId;
-    }
-
-    /**
-     * Network ids of every broadcast the proxy currently knows about, across all
-     * users (unlike fetchBroadcasts(), which is scoped to the logged-in user).
-     *
-     * @return list<string>|null null when the proxy could not be asked, so callers
-     *                           never act on "missing" when the answer is unknown
-     */
-    public function activeBroadcastIds(): ?array
-    {
-        if (empty($this->apiBaseUrl)) {
-            return null;
-        }
-
-        try {
-            $response = Http::connectTimeout(2)
-                ->timeout(5)
-                ->acceptJson()
-                ->withHeaders($this->apiToken ? ['X-API-Token' => $this->apiToken] : [])
-                ->get($this->apiBaseUrl.'/broadcast');
-
-            if (! $response->successful()) {
-                return null;
-            }
-
-            return array_values(array_filter(array_column($response->json('broadcasts') ?? [], 'network_id')));
-        } catch (Exception $e) {
-            Log::warning('Unable to list proxy broadcasts: '.$e->getMessage());
-
-            return null;
-        }
     }
 
     /**

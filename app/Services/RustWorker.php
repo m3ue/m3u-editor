@@ -12,6 +12,7 @@ use App\Jobs\SyncSeriesStrmFiles;
 use App\Jobs\SyncVodStrmFiles;
 use App\Models\Epg;
 use App\Models\EpgMap;
+use App\Models\MediaServerIntegration;
 use App\Models\Playlist;
 use App\Models\PlaylistSyncStatus;
 use App\Models\PostProcess;
@@ -20,6 +21,7 @@ use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Str;
 use Throwable;
@@ -139,6 +141,96 @@ class RustWorker
         }
 
         return $this->push('dvr.stop', ['recording_id' => $recordingId], self::DVR_QUEUE_SUFFIX);
+    }
+
+    /**
+     * Queue the Rust start of a scheduled DVR recording (`dvr.start`, in place of
+     * StartDvrRecording), unless one is already waiting: the Rust app takes the same lock when
+     * its scheduler starts a recording, and releases it once the start has run. Returns null
+     * when one was already queued.
+     */
+    public function startDvrRecording(int $recordingId): ?string
+    {
+        if (! Cache::lock("dvr.start:{$recordingId}", 120)->get()) {
+            return null;
+        }
+
+        return $this->push('dvr.start', ['recording_id' => $recordingId, 'resume' => false], self::DVR_QUEUE_SUFFIX);
+    }
+
+    /**
+     * Queue a Rust DVR scheduler tick (`dvr.tick`, in place of DvrSchedulerTick): due recordings
+     * started, ended ones stopped, lost ones resumed. Returns null when one is already waiting.
+     */
+    public function tickDvrScheduler(): ?string
+    {
+        if (! Cache::lock('dvr.tick', 120)->get()) {
+            return null;
+        }
+
+        return $this->push('dvr.tick', [], self::DVR_QUEUE_SUFFIX);
+    }
+
+    /**
+     * Queue a Rust DVR deep scan (`dvr.deep_scan`, in place of DvrDeepScan): the enabled rules
+     * of these playlists' DVR settings (every rule without any) matched over the lookahead.
+     * Unique per owner set; returns null when the same scan is already waiting.
+     *
+     * @param  array<int, int>  $playlistIds
+     * @param  array<int, int>  $customPlaylistIds
+     * @param  array<int, int>  $mergedPlaylistIds
+     */
+    public function deepScanDvr(array $playlistIds = [], array $customPlaylistIds = [], array $mergedPlaylistIds = []): ?string
+    {
+        $lock = 'dvr.deep_scan:p:'.implode(',', $playlistIds).'|c:'.implode(',', $customPlaylistIds).'|m:'.implode(',', $mergedPlaylistIds);
+        if (! Cache::lock($lock, 120)->get()) {
+            return null;
+        }
+
+        return $this->push('dvr.deep_scan', [
+            'playlist_ids' => array_values($playlistIds),
+            'custom_playlist_ids' => array_values($customPlaylistIds),
+            'merged_playlist_ids' => array_values($mergedPlaylistIds),
+        ], self::DVR_QUEUE_SUFFIX);
+    }
+
+    /**
+     * Queue the Rust Plex DVR channel map sync (`media-server.plex-dvr-sync`, in place of
+     * SyncPlexDvrJob::dispatchIfConfigured()) half a minute out, so bursts of channel, playlist
+     * and EPG changes collapse into one sync, when a Plex integration manages a DVR. The Rust
+     * app shares the job's unique lock. Whether a sync was asked for.
+     */
+    public function syncPlexDvr(?int $integrationId = null, string $trigger = 'unknown'): bool
+    {
+        if (! MediaServerIntegration::query()->eligibleForPlexDvr($integrationId)->exists()) {
+            Log::debug('SyncPlexDvrJob: skipped dispatch, no eligible Plex DVR integration', [
+                'integration_id' => $integrationId,
+                'trigger' => $trigger,
+            ]);
+
+            return false;
+        }
+
+        $scope = $integrationId ?? 'all';
+        if (Cache::lock("laravel_unique_job:App\\Jobs\\SyncPlexDvrJob:sync-plex-dvr-{$scope}", 120)->get()) {
+            $this->push('media-server.plex-dvr-sync', ['integration_id' => $integrationId, 'trigger' => $trigger], delaySeconds: 30);
+        }
+
+        return true;
+    }
+
+    /**
+     * Queue the Rust DVR retention run (`dvr.retention`, in place of DvrRetentionCleanup): the
+     * keepLast, retention_days and disk quota policies enforced on the enabled settings' local
+     * disks, with the owners told of recordings gone missing.
+     */
+    public function enforceDvrRetention(): string
+    {
+        return $this->push('dvr.retention', [
+            'options' => ['default_disk' => config('dvr.storage_disk'), 'disks' => DvrRetentionService::localDisks()],
+            'timezone' => date_default_timezone_get(),
+            'context' => [],
+        ]);
     }
 
     /**

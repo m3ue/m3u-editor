@@ -2,7 +2,10 @@
 
 namespace App\Console\Commands;
 
-use App\Services\DvrSchedulerService;
+use App\Enums\DvrRecordingStatus;
+use App\Models\DvrRecording;
+use App\Models\DvrRecordingRule;
+use App\Services\RustWorker;
 use Illuminate\Console\Command;
 
 class DvrSchedulerTick extends Command
@@ -24,14 +27,23 @@ class DvrSchedulerTick extends Command
     /**
      * Execute the console command.
      *
-     * Runs synchronously within the scheduler process, mirroring app:refresh-playlist
-     * and app:refresh-epg, so an idle tick (no rules, no active recordings) never
-     * shows up as a job in Horizon/queue monitoring. Actual recording work is still
-     * queued by DvrSchedulerService: StartDvrRecording on the dvr queue, and the Rust app's
-     * `dvr.stop`.
+     * Runs within the scheduler process, mirroring app:refresh-playlist and app:refresh-epg,
+     * so an idle tick (no enabled rules, no active recordings) never shows up as a job. Otherwise
+     * the Rust app's `dvr.tick` starts due recordings, stops ended ones and resumes lost ones.
      */
-    public function handle(DvrSchedulerService $scheduler): void
+    public function handle(RustWorker $worker): void
     {
-        $scheduler->tick();
+        $hasRules = DvrRecordingRule::enabled()->exists();
+        $hasActiveRecordings = DvrRecording::query()->whereIn('status', [
+            DvrRecordingStatus::Scheduled,
+            DvrRecordingStatus::Recording,
+            DvrRecordingStatus::PostProcessing,
+        ])->exists();
+
+        if (! $hasRules && ! $hasActiveRecordings) {
+            return;
+        }
+
+        $worker->tickDvrScheduler();
     }
 }

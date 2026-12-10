@@ -458,6 +458,55 @@ async fn dvr_broadcast(network_id: &str, stop: bool) -> bool {
     }
 }
 
+/// `M3uProxyService::startDvrBroadcast()`'s request: the broadcast started under the network
+/// id, or why not (a missing base URL, no connection, or the proxy's error).
+pub async fn start_dvr_broadcast(network_id: &str, payload: &Value) -> Result<(), String> {
+    let Some(endpoint) = endpoint(&format!(
+        "/broadcast/{}/start",
+        crate::support::url::rawurlencode(network_id)
+    )) else {
+        return Err("M3U Proxy base URL is not configured".into());
+    };
+    let failed = |response: &client::Response| {
+        format!(
+            "Proxy returned HTTP {} starting DVR broadcast: {}",
+            response.status().as_u16(),
+            String::from_utf8_lossy(response.bytes())
+        )
+    };
+    match request(client::post(endpoint), 10).json(payload.clone()).await {
+        Ok(response) if response.successful() => Ok(()),
+        Ok(response) => Err(failed(&response)),
+        Err(client::Error::Status(response)) => Err(failed(&response)),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// `activeBroadcastIds()`: the network ids of every broadcast the proxy knows about, `None`
+/// when it can't be asked (so nothing is taken as missing).
+pub async fn active_broadcast_ids() -> Option<Vec<String>> {
+    let url = endpoint("/broadcast")?;
+    let pending = request(client::get(url), 5)
+        .configure_transport(|transport| transport.connect_timeout(std::time::Duration::from_secs(2)));
+    let response = match pending.await {
+        Ok(response) if response.successful() => response,
+        Ok(_) | Err(client::Error::Status(_)) => return None,
+        Err(error) => {
+            tracing::warn!("Unable to list proxy broadcasts: {error}");
+            return None;
+        }
+    };
+    let body = response.json::<Value>().unwrap_or(Value::Null);
+    Some(
+        items(body.get("broadcasts"))
+            .iter()
+            .filter_map(|broadcast| broadcast.get("network_id"))
+            .filter(|id| json::truthy(id))
+            .map(json::to_string)
+            .collect(),
+    )
+}
+
 /// `M3uProxyService::stopDvrBroadcast()`.
 pub async fn stop_dvr_broadcast(network_id: &str) -> bool {
     dvr_broadcast(network_id, true).await

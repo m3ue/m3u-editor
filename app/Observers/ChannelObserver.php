@@ -2,12 +2,12 @@
 
 namespace App\Observers;
 
-use App\Jobs\SyncPlexDvrJob;
 use App\Models\Channel;
 use App\Models\ChannelFailover;
 use App\Models\DvrRecording;
 use App\Models\Group;
 use App\Models\Scopes\ExcludeAioFailoverClonesScope;
+use App\Services\RustWorker;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
@@ -62,13 +62,13 @@ class ChannelObserver
      * Handle the Channel "updated" event.
      *
      * Dispatches a Plex DVR sync when the enabled status changes.
-     * SyncPlexDvrJob is ShouldBeUnique (60s window), so rapid
+     * The sync is unique and delayed half a minute, so rapid
      * individual toggles are automatically debounced.
      */
     public function updated(Channel $channel): void
     {
         if ($channel->wasChanged('enabled')) {
-            SyncPlexDvrJob::dispatchIfConfigured(trigger: 'channel_observer');
+            app(RustWorker::class)->syncPlexDvr(trigger: 'channel_observer');
         }
     }
 

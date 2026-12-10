@@ -2,10 +2,10 @@
 
 namespace App\Panel\Groups;
 
-use App\Jobs\SyncPlexDvrJob;
 use App\Models\Group;
 use App\Models\User;
 use App\Panel\PanelAction;
+use App\Services\RustWorker;
 use Illuminate\Support\Facades\Validator;
 
 /**
@@ -54,7 +54,7 @@ class UpdateGroups extends PanelAction
         }
 
         if ($column === 'enabled' && Group::query()->whereKey($ids)->where('type', 'live')->exists()) {
-            SyncPlexDvrJob::dispatchIfConfigured(trigger: $value ? 'group_bulk_enable_groups' : 'group_bulk_disable_groups');
+            app(RustWorker::class)->syncPlexDvr(trigger: $value ? 'group_bulk_enable_groups' : 'group_bulk_disable_groups');
         }
 
         return ['updated' => $updated];

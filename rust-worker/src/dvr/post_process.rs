@@ -372,7 +372,7 @@ async fn queue_next(recording: &Recording, setting: &Setting, timezone: &TimeZon
 
 /// The model's `updated` hook for a recording that just completed or failed: its status
 /// broadcast, and its spent once or manual rule deleted.
-async fn status_changed(recording: &Recording, timezone: &TimeZone) -> laravel::Result<()> {
+pub(crate) async fn status_changed(recording: &Recording, timezone: &TimeZone) -> laravel::Result<()> {
     super::events::broadcast_status(recording.id, None, timezone).await;
     if let Some(rule_id) = recording.dvr_recording_rule_id {
         let spent = crate::models::DvrRecordingRule::query()

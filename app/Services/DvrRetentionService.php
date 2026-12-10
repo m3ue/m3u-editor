@@ -7,8 +7,8 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 
 /**
- * DVR retention's PHP side. The Rust worker enforces the policies (DvrRetentionCleanup hands
- * it the disks), in order: keepLast per series rule, retention_days and global_disk_quota_gb
+ * DVR retention's PHP side. The Rust worker enforces the policies (the hourly `dvr.retention`
+ * schedule hands it the disks), in order: keepLast per series rule, retention_days and global_disk_quota_gb
  * per DvrSetting, then sends the owners the "recordings missing" notifications.
  */
 class DvrRetentionService

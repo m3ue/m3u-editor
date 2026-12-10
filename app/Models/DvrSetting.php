@@ -100,14 +100,14 @@ class DvrSetting extends Model
     /**
      * Check if the DVR is at concurrent recording capacity.
      *
-     * Concurrent safety is provided at the scheduler level: DvrSchedulerTick implements
-     * ShouldBeUnique, ensuring only one tick executes at a time. The three
+     * Concurrent safety is provided at the scheduler level: the Rust app's `dvr.tick` is
+     * unique, ensuring only one tick executes at a time. The three
      * createScheduledRecording paths additionally wrap their check + insert in a
      * DB::transaction, giving row-level isolation there.
      *
      * @param  int  $pendingInTick  Recordings already scheduled to start in this tick
      *                              but whose status flip to Recording has not yet
-     *                              happened (the StartDvrRecording job is queued but
+     *                              happened (the `dvr.start` job is queued but
      *                              has not run). Counted toward the active total so
      *                              a single tick cannot dispatch more starts than
      *                              there are free slots.

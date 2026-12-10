@@ -11,8 +11,6 @@
  * - Once rules: disable rule when programme_id is not found
  * - Manual rules: create a recording from manual_start/end window
  * - Capacity enforcement: skip scheduling when at max_concurrent_recordings
- * - triggerPendingRecordings: dispatch StartDvrRecording for due recordings
- * - stopExpiredRecordings: queue the Rust app's dvr.stop for overdue recordings
  * - Disabled rules are not processed
  */
 
@@ -21,8 +19,6 @@ use App\Enums\DvrMatchMode;
 use App\Enums\DvrRecordingStatus;
 use App\Enums\DvrRuleType;
 use App\Enums\DvrSeriesMode;
-use App\Jobs\DvrDeepScan;
-use App\Jobs\StartDvrRecording;
 use App\Models\Channel;
 use App\Models\DvrRecording;
 use App\Models\DvrRecordingRule;
@@ -33,8 +29,6 @@ use App\Models\EpgProgramme;
 use App\Models\PlaylistAuth;
 use App\Models\User;
 use App\Services\DvrSchedulerService;
-use App\Services\M3uProxyService;
-use App\Services\RustWorker;
 use App\Support\SeriesKey;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -65,6 +59,24 @@ beforeEach(function () {
     $this->service = app(DvrSchedulerService::class);
 });
 
+/**
+ * Every enabled rule matched over the next half hour, highest priority first, as the
+ * scheduler's bulk pass (now the Rust app's deep scan) runs them. The tick, deep scan and
+ * recording start are covered by the Rust app's tests (`tests/dvr_schedule.rs`).
+ */
+function dvrSchedulerMatchEnabledRules(int $lookaheadMinutes = 30): void
+{
+    $scheduler = app(DvrSchedulerService::class);
+    DvrRecordingRule::enabled()->orderByDesc('priority')->orderBy('id')->get()
+        ->each(function (DvrRecordingRule $rule) use ($scheduler, $lookaheadMinutes): void {
+            try {
+                $scheduler->matchRule($rule, $lookaheadMinutes);
+            } catch (Exception) {
+                // Logged and skipped, as the bulk pass does
+            }
+        });
+}
+
 // --- Series rules ---
 
 it('creates a scheduled recording for a matching series programme', function () {
@@ -79,7 +91,7 @@ it('creates a scheduled recording for a matching series programme', function () 
         'epg_channel_id' => 'test.channel',
     ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     expect(DvrRecording::where('dvr_recording_rule_id', $rule->id)->count())->toBe(1);
     expect(DvrRecording::where('dvr_recording_rule_id', $rule->id)->first()->status)
@@ -110,7 +122,7 @@ it('does not duplicate a recording for a programme already scheduled', function 
             'status' => DvrRecordingStatus::Scheduled,
         ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     expect(DvrRecording::where('dvr_recording_rule_id', $rule->id)->count())->toBe(1);
 });
@@ -128,7 +140,7 @@ it('skips non-new programmes when new_only is enabled', function () {
         'is_new' => false,
     ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     expect(DvrRecording::where('dvr_recording_rule_id', $rule->id)->count())->toBe(0);
 });
@@ -145,7 +157,7 @@ it('schedules a new-only programme when is_new is true', function () {
         'epg_channel_id' => 'test.channel',
     ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     expect(DvrRecording::where('dvr_recording_rule_id', $rule->id)->count())->toBe(1);
 });
@@ -165,7 +177,7 @@ it('creates a scheduled recording for a once rule with a valid programme_id', fu
             'programme_id' => $programme->id,
         ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     expect(DvrRecording::where('dvr_recording_rule_id', $rule->id)->count())->toBe(1);
 });
@@ -179,7 +191,7 @@ it('disables a once rule when the programme_id no longer exists', function () {
             'programme_id' => 99999,
         ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     expect($rule->fresh()->enabled)->toBeFalse();
     expect(DvrRecording::where('dvr_recording_rule_id', $rule->id)->count())->toBe(0);
@@ -205,7 +217,7 @@ it('schedules a once rule with no programme_id using the current dummy epg slot'
             'channel_id' => $channel->id,
         ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     expect(DvrRecording::where('dvr_recording_rule_id', $rule->id)->count())->toBe(1);
     expect($rule->fresh()->enabled)->toBeFalse();
@@ -225,7 +237,7 @@ it('does not schedule a once rule with no programme_id when playlist has no dumm
             'channel_id' => $channel->id,
         ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     expect(DvrRecording::where('dvr_recording_rule_id', $rule->id)->count())->toBe(0);
     expect($rule->fresh()->enabled)->toBeTrue();
@@ -248,10 +260,10 @@ it('does not duplicate a dummy epg once recording on subsequent ticks', function
             'channel_id' => $channel->id,
         ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
     // Re-enable the rule and tick again to verify dedup works (not just the disabled-rule guard)
     $rule->update(['enabled' => true]);
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     expect(DvrRecording::where('dvr_recording_rule_id', $rule->id)->count())->toBe(1);
 });
@@ -269,7 +281,7 @@ it('creates a scheduled recording for a manual rule within the lookahead window'
             'manual_end' => now()->addMinutes(70),
         ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     expect(DvrRecording::where('dvr_recording_rule_id', $rule->id)->count())->toBe(1);
     expect(DvrRecording::where('dvr_recording_rule_id', $rule->id)->first()->title)
@@ -292,7 +304,7 @@ it('uses the channel display name when a manual rule has no series_title', funct
             'manual_end' => now()->addMinutes(70),
         ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     $recording = DvrRecording::where('dvr_recording_rule_id', $rule->id)->first();
     expect($recording->title)->toBe('News 24');
@@ -320,7 +332,7 @@ it('uses the rule\'s series_title (the real programme title) over the channel na
             'manual_end' => now()->addMinutes(70),
         ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     $recording = DvrRecording::where('dvr_recording_rule_id', $rule->id)->first();
     expect($recording->title)->toBe('Breaking Bad');
@@ -337,7 +349,7 @@ it('creates a scheduled recording for a manual rule more than 30 minutes in the 
             'manual_end' => now()->addHours(3),
         ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     expect(DvrRecording::where('dvr_recording_rule_id', $rule->id)->count())->toBe(1);
 });
@@ -352,7 +364,7 @@ it('skips a manual rule whose end time has already passed', function () {
             'manual_end' => now()->subMinutes(5),
         ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     expect(DvrRecording::where('dvr_recording_rule_id', $rule->id)->count())->toBe(0);
 });
@@ -374,7 +386,7 @@ it('starts a manual recording late and finishes it early when padding is negativ
             'end_late_seconds' => -300,
         ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     $recording = DvrRecording::where('dvr_recording_rule_id', $rule->id)->firstOrFail();
 
@@ -396,7 +408,7 @@ it('does not schedule a manual recording when negative padding leaves no window'
             'end_late_seconds' => -400,
         ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     expect(DvrRecording::where('dvr_recording_rule_id', $rule->id)->count())->toBe(0);
 });
@@ -418,7 +430,7 @@ it('falls back to the dvr setting default padding when the rule has none', funct
             'end_late_seconds' => null,
         ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     $recording = DvrRecording::where('dvr_recording_rule_id', $rule->id)->firstOrFail();
 
@@ -446,7 +458,7 @@ it('does not schedule when the dvr setting is at capacity', function () {
         'epg_channel_id' => 'test.channel',
     ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     expect(DvrRecording::where('dvr_recording_rule_id', $rule->id)->count())->toBe(0);
 });
@@ -473,7 +485,7 @@ it('does not schedule when the guest playlist auth is at its concurrent recordin
         'epg_channel_id' => 'test.channel',
     ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     expect(DvrRecording::where('dvr_recording_rule_id', $rule->id)->count())->toBe(0);
 });
@@ -493,59 +505,9 @@ it('does not process disabled rules', function () {
         'epg_channel_id' => 'test.channel',
     ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     expect(DvrRecording::where('dvr_recording_rule_id', $rule->id)->count())->toBe(0);
-});
-
-// --- Trigger pending recordings ---
-
-it('dispatches StartDvrRecording for recordings whose scheduled_start has passed', function () {
-    $recording = DvrRecording::factory()
-        ->for($this->setting, 'dvrSetting')
-        ->for($this->user)
-        ->create([
-            'status' => DvrRecordingStatus::Scheduled,
-            'scheduled_start' => now()->subMinutes(1),
-            'scheduled_end' => now()->addHour(),
-        ]);
-
-    $this->service->tick();
-
-    Queue::assertPushed(StartDvrRecording::class, fn ($job) => $job->recordingId === $recording->id);
-});
-
-it('does not dispatch StartDvrRecording for a future recording', function () {
-    DvrRecording::factory()
-        ->for($this->setting, 'dvrSetting')
-        ->for($this->user)
-        ->create([
-            'status' => DvrRecordingStatus::Scheduled,
-            'scheduled_start' => now()->addHour(),
-            'scheduled_end' => now()->addHours(2),
-        ]);
-
-    $this->service->tick();
-
-    Queue::assertNotPushed(StartDvrRecording::class);
-});
-
-// --- Stop expired recordings ---
-
-it('queues the stop of recordings whose scheduled_end has passed', function () {
-    $recording = DvrRecording::factory()
-        ->recording()
-        ->for($this->setting, 'dvrSetting')
-        ->for($this->user)
-        ->create([
-            'scheduled_start' => now()->subHour(),
-            'scheduled_end' => now()->subMinutes(5),
-        ]);
-
-    $this->service->tick();
-
-    expect(collect(app(RustWorker::class)->pushed)->where('job', 'dvr.stop')->pluck('data')->all())
-        ->toBe([['recording_id' => $recording->id]]);
 });
 
 // --- Re-scheduling after failure ---
@@ -573,7 +535,7 @@ it('re-schedules the same programme after a failed recording', function () {
             'epg_programme_data' => ['epg_channel_id' => 'test.channel'],
         ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     // A new Scheduled recording should have been created alongside the Failed one
     expect(
@@ -602,7 +564,7 @@ it('applies default_start_early_seconds and default_end_late_seconds offsets', f
         'epg_channel_id' => 'test.channel',
     ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     $recording = DvrRecording::where('dvr_recording_rule_id', $rule->id)->firstOrFail();
 
@@ -627,8 +589,8 @@ it('does not create a duplicate manual recording on a second tick', function () 
             'manual_end' => now()->addMinutes(70),
         ]);
 
-    $this->service->matchAndSchedule(30);
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
+    dvrSchedulerMatchEnabledRules();
 
     expect(DvrRecording::where('dvr_recording_rule_id', $rule->id)->count())->toBe(1);
 });
@@ -650,7 +612,7 @@ it('schedules a once rule for a programme starting more than 30 minutes in the f
             'programme_id' => $programme->id,
         ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     expect(DvrRecording::where('dvr_recording_rule_id', $rule->id)->count())->toBe(1);
 });
@@ -670,7 +632,7 @@ it('schedules a once rule for a programme that is currently airing', function ()
             'programme_id' => $programme->id,
         ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     expect(DvrRecording::where('dvr_recording_rule_id', $rule->id)->count())->toBe(1);
 });
@@ -698,7 +660,7 @@ it('resolves stream_url via programme epg_channel_id when rule has no channel_id
         'epg_channel_id' => 'channel.test.epg.fallback',
     ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     $recording = DvrRecording::where('dvr_recording_rule_id', $rule->id)->firstOrFail();
 
@@ -732,7 +694,7 @@ it('resolves stream_url from the programme\'s own EPG when another EPG reuses th
         'epg_channel_id' => 'shared.id',
     ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     $recording = DvrRecording::where('dvr_recording_rule_id', $rule->id)->sole();
 
@@ -753,7 +715,7 @@ it('does not match programmes from another user\'s EPG that reuses the XMLTV cha
         'epg_channel_id' => 'test.channel',
     ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     expect(DvrRecording::where('dvr_recording_rule_id', $rule->id)->count())->toBe(0);
 });
@@ -771,7 +733,7 @@ it('does not schedule a programme whose EPG channel has no playlist mapping', fu
         'epg_channel_id' => 'channel.no.match',
     ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     expect(DvrRecording::where('dvr_recording_rule_id', $rule->id)->count())->toBe(0);
 });
@@ -802,105 +764,9 @@ it('schedules via a duplicate-titled sibling channel when the pinned channel row
         'epg_channel_id' => 'ms.now',
     ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     expect(DvrRecording::where('dvr_recording_rule_id', $rule->id)->count())->toBe(1);
-});
-
-// --- Phase 0: Stale-window handling ---
-
-it('marks scheduled recordings whose window has fully passed as Failed', function () {
-    $recording = DvrRecording::factory()
-        ->for($this->setting, 'dvrSetting')
-        ->for($this->user)
-        ->create([
-            'status' => DvrRecordingStatus::Scheduled,
-            'scheduled_start' => now()->subHours(2),
-            'scheduled_end' => now()->subHour(),
-        ]);
-
-    $this->service->tick();
-
-    $fresh = $recording->fresh();
-    expect($fresh->status)->toBe(DvrRecordingStatus::Failed)
-        ->and($fresh->error_message)->toContain('Missed recording window');
-
-    Queue::assertNotPushed(StartDvrRecording::class);
-});
-
-it('does not dispatch a start job for a recording whose end has already passed', function () {
-    DvrRecording::factory()
-        ->for($this->setting, 'dvrSetting')
-        ->for($this->user)
-        ->create([
-            'status' => DvrRecordingStatus::Scheduled,
-            'scheduled_start' => now()->subHours(2),
-            'scheduled_end' => now()->subMinutes(1),
-        ]);
-
-    $this->service->tick();
-
-    Queue::assertNotPushed(StartDvrRecording::class);
-});
-
-// --- Phase 0: Capacity race within a single tick ---
-
-it('does not dispatch more starts in one tick than free capacity slots', function () {
-    $this->setting->update(['max_concurrent_recordings' => 2]);
-
-    // One slot is already occupied by an in-flight recording
-    DvrRecording::factory()
-        ->recording()
-        ->for($this->setting, 'dvrSetting')
-        ->for($this->user)
-        ->create();
-
-    // Three rows are all due this tick — only one should start (1 active + 1 new = 2 max)
-    DvrRecording::factory()
-        ->count(3)
-        ->for($this->setting, 'dvrSetting')
-        ->for($this->user)
-        ->state(fn () => [
-            'status' => DvrRecordingStatus::Scheduled,
-            'scheduled_start' => now()->subMinute(),
-            'scheduled_end' => now()->addHour(),
-        ])
-        ->create();
-
-    $this->service->tick();
-
-    Queue::assertPushed(StartDvrRecording::class, 1);
-});
-
-it('does not dispatch more starts in one tick than a guest playlist auth has free slots', function () {
-    $this->setting->update(['max_concurrent_recordings' => 10]);
-
-    $playlistAuth = PlaylistAuth::factory()->create(['dvr_max_concurrent_recordings' => 2]);
-
-    // One slot is already occupied by an in-flight recording for this guest
-    DvrRecording::factory()
-        ->recording()
-        ->for($this->setting, 'dvrSetting')
-        ->for($this->user)
-        ->for($playlistAuth, 'playlistAuth')
-        ->create();
-
-    // Three rows for the same guest are all due this tick — only one should start (1 active + 1 new = 2 max)
-    DvrRecording::factory()
-        ->count(3)
-        ->for($this->setting, 'dvrSetting')
-        ->for($this->user)
-        ->for($playlistAuth, 'playlistAuth')
-        ->state(fn () => [
-            'status' => DvrRecordingStatus::Scheduled,
-            'scheduled_start' => now()->subMinute(),
-            'scheduled_end' => now()->addHour(),
-        ])
-        ->create();
-
-    $this->service->tick();
-
-    Queue::assertPushed(StartDvrRecording::class, 1);
 });
 
 // --- Phase 0: use_proxy honours both DVR setting and playlist ---
@@ -931,7 +797,7 @@ it('uses proxy URL only when both DVR setting use_proxy and playlist proxy are e
         'epg_channel_id' => 'proxy.test.channel',
     ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     $recording = DvrRecording::where('dvr_recording_rule_id', $rule->id)->firstOrFail();
 
@@ -971,7 +837,7 @@ it('unique_se mode skips a programme when the same (season, episode) was already
         'episode' => 5,
     ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     // Should NOT create a new recording for the re-run
     $newRecordings = DvrRecording::where('dvr_recording_rule_id', $rule->id)
@@ -1012,7 +878,7 @@ it('unique_se mode still records a different episode (different season/episode n
         'episode' => 6,
     ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     expect(DvrRecording::where('dvr_recording_rule_id', $rule->id)->count())->toBe(2);
 });
@@ -1049,7 +915,7 @@ it('unique_se mode does not re-record a purged episode after retention cleanup',
         'episode' => 5,
     ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     expect(DvrRecording::where('dvr_recording_rule_id', $rule->id)
         ->where('programme_start', $rerun->start_time)
@@ -1094,7 +960,7 @@ it('unique_se sports rule records a re-match on a different date despite an earl
         'episode' => null,
     ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     // programme_start is stored via App\Casts\UtcDateTime, which always
     // normalizes to an explicit-offset UTC string - a bare Carbon comparison
@@ -1128,7 +994,7 @@ it('unique_se sports rule dedups a same-day replay of the same game', function (
         'episode' => null,
     ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     expect(DvrRecording::where('dvr_recording_rule_id', $rule->id)->count())->toBe(1);
     // programme_start is stored via App\Casts\UtcDateTime, which always
@@ -1174,7 +1040,7 @@ it('unique_se sports rule skips a next-day replay inside the dedup window', func
         'episode' => null,
     ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     expect(DvrRecording::where('dvr_recording_rule_id', $rule->id)
         ->where('programme_start', $replay->start_time)
@@ -1214,7 +1080,7 @@ it('unique_se sports rule records a re-match outside the dedup window', function
         'episode' => null,
     ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     // programme_start is stored via App\Casts\UtcDateTime, which always
     // normalizes to an explicit-offset UTC string - a bare Carbon comparison
@@ -1253,7 +1119,7 @@ it('all mode records every programme regardless of prior S/E recordings', functi
         'episode' => 5,
     ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     // All mode ignores S/E dedup — re-run is recorded.
     // programme_start is stored via App\Casts\UtcDateTime, which always
@@ -1284,7 +1150,7 @@ it('does not create a duplicate recording when two rules match the same programm
         'epg_channel_id' => 'test.channel',
     ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     expect(DvrRecording::count())->toBe(1);
     expect(DvrRecording::first()->dvr_recording_rule_id)->toBe($ruleA->id);
@@ -1312,7 +1178,7 @@ it('dedup is scoped per DVR setting — a recording in setting A does not block 
         'epg_channel_id' => 'test.channel',
     ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     expect(DvrRecording::count())->toBe(2);
 });
@@ -1329,7 +1195,7 @@ it('recordings store the correct series_key and normalized_title', function () {
         'epg_channel_id' => 'test.channel',
     ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     $recording = DvrRecording::firstOrFail();
 
@@ -1352,7 +1218,7 @@ it('manual rules derive series_key from the channel title when available', funct
             'manual_end' => now()->addMinutes(65),
         ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     $recording = DvrRecording::firstOrFail();
 
@@ -1391,7 +1257,7 @@ it('does not re-schedule a programme that was user-cancelled', function () {
             'scheduled_end' => $programme->end_time->copy()->addMinutes(5),
         ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     // User cancelled — scheduler should not create a new recording
     expect(DvrRecording::where('dvr_recording_rule_id', $rule->id)->count())->toBe(1);
@@ -1430,7 +1296,7 @@ it('retries a failed recording within the airing window when attempt_count is be
 
     Queue::fake();
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     $failedRecording->refresh();
 
@@ -1479,7 +1345,7 @@ it('retries a failed recording once the programme has already started airing (is
 
     Queue::fake();
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     $failedRecording->refresh();
 
@@ -1524,7 +1390,7 @@ it('does not retry a failed recording when attempt_count has reached max', funct
             'attempt_count' => 3,
         ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     // Should not retry — no new row, existing row still Failed
     expect(DvrRecording::where('dvr_recording_rule_id', $rule->id)->count())->toBe(1)
@@ -1543,7 +1409,7 @@ it('attempt_count starts at 1 for newly created recordings', function () {
         'epg_channel_id' => 'test.channel',
     ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     $recording = DvrRecording::firstOrFail();
 
@@ -1583,7 +1449,7 @@ it('match_mode exact only records exact title match', function () {
         'start_time' => now()->addMinutes(6),
     ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     expect(DvrRecording::where('dvr_recording_rule_id', $rule->id)->count())->toBe(2);
 });
@@ -1615,7 +1481,7 @@ it('match_mode starts_with records titles beginning with the pattern', function 
         'epg_channel_id' => 'test.channel',
     ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     expect(DvrRecording::where('dvr_recording_rule_id', $rule->id)->count())->toBe(2);
 });
@@ -1643,7 +1509,7 @@ it('match_mode contains records titles containing the pattern', function () {
         'epg_channel_id' => 'test.channel',
     ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     expect(DvrRecording::where('dvr_recording_rule_id', $rule->id)->count())->toBe(3);
 });
@@ -1669,7 +1535,7 @@ it('match_mode contains treats a literal % in the series title as a literal char
         'epg_channel_id' => 'test.channel',
     ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     expect(DvrRecording::where('dvr_recording_rule_id', $rule->id)->count())->toBe(1);
 });
@@ -1701,7 +1567,7 @@ it('match_mode tmdb records programmes by tmdb_id', function () {
         'tmdb_id' => '12345',
     ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     expect(DvrRecording::where('dvr_recording_rule_id', $rule->id)->count())->toBe(2);
 });
@@ -1723,7 +1589,7 @@ it('match_mode tmdb with no tmdb_id on rule matches nothing', function () {
         'tmdb_id' => '12345',
     ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     expect(DvrRecording::where('dvr_recording_rule_id', $rule->id)->count())->toBe(0);
 });
@@ -1754,98 +1620,10 @@ it('higher priority rules are processed first during scheduling', function () {
         'start_time' => now()->addMinutes(5),
     ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     expect(DvrRecording::where('dvr_recording_rule_id', $highPriority->id)->count())->toBe(1);
     expect(DvrRecording::where('dvr_recording_rule_id', $lowPriority->id)->count())->toBe(1);
-});
-
-it('triggerPendingRecordings dispatches higher priority recordings before lower priority when both are due', function () {
-    $lowPriority = DvrRecordingRule::factory()
-        ->series()
-        ->for($this->setting, 'dvrSetting')
-        ->for($this->user)
-        ->create(['series_title' => 'Show A', 'priority' => 10]);
-
-    $highPriority = DvrRecordingRule::factory()
-        ->series()
-        ->for($this->setting, 'dvrSetting')
-        ->for($this->user)
-        ->create(['series_title' => 'Show B', 'priority' => 100]);
-
-    DvrRecording::factory()
-        ->for($this->setting, 'dvrSetting')
-        ->for($this->user)
-        ->for($lowPriority, 'recordingRule')
-        ->create([
-            'title' => 'Show A',
-            'status' => DvrRecordingStatus::Scheduled,
-            'scheduled_start' => now()->subMinutes(1),
-            'scheduled_end' => now()->addHour(),
-        ]);
-
-    DvrRecording::factory()
-        ->for($this->setting, 'dvrSetting')
-        ->for($this->user)
-        ->for($highPriority, 'recordingRule')
-        ->create([
-            'title' => 'Show B',
-            'status' => DvrRecordingStatus::Scheduled,
-            'scheduled_start' => now()->subMinutes(1),
-            'scheduled_end' => now()->addHour(),
-        ]);
-
-    Queue::fake();
-
-    $this->service->tick();
-
-    $highId = DvrRecording::where('dvr_recording_rule_id', $highPriority->id)->first()->id;
-
-    Queue::assertPushed(StartDvrRecording::class, fn ($job) => $job->recordingId === $highId);
-});
-
-it('triggerPendingRecordings dispatches at most max_concurrent_recordings per setting', function () {
-    $this->setting->update(['max_concurrent_recordings' => 1]);
-
-    $ruleA = DvrRecordingRule::factory()
-        ->series()
-        ->for($this->setting, 'dvrSetting')
-        ->for($this->user)
-        ->create(['series_title' => 'Show A', 'priority' => 10]);
-
-    $ruleB = DvrRecordingRule::factory()
-        ->series()
-        ->for($this->setting, 'dvrSetting')
-        ->for($this->user)
-        ->create(['series_title' => 'Show B', 'priority' => 100]);
-
-    DvrRecording::factory()
-        ->for($this->setting, 'dvrSetting')
-        ->for($this->user)
-        ->for($ruleA, 'recordingRule')
-        ->create([
-            'title' => 'Show A',
-            'status' => DvrRecordingStatus::Scheduled,
-            'scheduled_start' => now()->subMinutes(1),
-            'scheduled_end' => now()->addHour(),
-        ]);
-
-    DvrRecording::factory()
-        ->for($this->setting, 'dvrSetting')
-        ->for($this->user)
-        ->for($ruleB, 'recordingRule')
-        ->create([
-            'title' => 'Show B',
-            'status' => DvrRecordingStatus::Scheduled,
-            'scheduled_start' => now()->subMinutes(1),
-            'scheduled_end' => now()->addHour(),
-        ]);
-
-    Queue::fake();
-
-    $this->service->tick();
-
-    Queue::assertPushed(StartDvrRecording::class, 1);
 });
 
 // --- Stable EPG dedup ---
@@ -1866,7 +1644,7 @@ it('does not create a duplicate recording when the same programme drifts to a ne
         'episode' => 12,
     ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     expect(DvrRecording::where('dvr_recording_rule_id', $rule->id)->count())->toBe(1);
 
@@ -1881,7 +1659,7 @@ it('does not create a duplicate recording when the same programme drifts to a ne
         'episode' => 12,
     ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     expect(DvrRecording::where('dvr_recording_rule_id', $rule->id)->count())->toBe(1);
     expect(DvrRecording::first()->id)->toBe($originalRecording->id);
@@ -1911,7 +1689,7 @@ it('dedup by programme_uid is case-sensitive for title', function () {
         'episode' => 13,
     ]);
 
-    $this->service->matchAndSchedule(30);
+    dvrSchedulerMatchEnabledRules();
 
     expect(DvrRecording::where('dvr_recording_rule_id', $rule->id)->count())->toBe(2);
 });
@@ -1974,106 +1752,13 @@ it('immediately schedules recordings when a disabled series rule is re-enabled',
         ->toBe($programme->start_time->toDateTimeString());
 });
 
-// --- tick() does NOT scan EPG (deep scan is separate) ---
-
-it('tick() does not scan EPG or create scheduled recordings from rules', function () {
-    // A series rule with a matching programme would normally be scheduled by
-    // matchAndSchedule. After the architecture change, tick() only handles
-    // trigger/stop of already-scheduled recordings, so the rule stays un-scheduled
-    // until the daily DvrDeepScan job (or scheduleRuleImmediately on create) runs.
-    $rule = DvrRecordingRule::factory()
-        ->series()
-        ->for($this->setting, 'dvrSetting')
-        ->for($this->user)
-        ->create(['series_title' => 'Outside Tick Window']);
-
-    EpgProgramme::factory()->for($this->epg)->create([
-        'title' => 'Outside Tick Window',
-        'epg_channel_id' => 'test.channel',
-        'start_time' => now()->addHour(),
-        'end_time' => now()->addHour()->addMinutes(30),
-    ]);
-
-    $this->service->tick();
-
-    expect(DvrRecording::where('dvr_recording_rule_id', $rule->id)->count())->toBe(0);
-});
-
-// --- DvrDeepScan: daily job covers the full initial_lookahead_days window ---
-
-it('DvrDeepScan schedules programmes outside the 30-minute window', function () {
-    config(['dvr.initial_lookahead_days' => 14]);
-
-    $rule = DvrRecordingRule::factory()
-        ->series()
-        ->for($this->setting, 'dvrSetting')
-        ->for($this->user)
-        ->create(['series_title' => 'Deep Scan Show']);
-
-    // Programme starts 5 days from now — well outside the 30-min tick window
-    $programme = EpgProgramme::factory()->for($this->epg)->create([
-        'title' => 'Deep Scan Show',
-        'epg_channel_id' => 'test.channel',
-        'start_time' => now()->addDays(5),
-        'end_time' => now()->addDays(5)->addHour(),
-    ]);
-
-    $job = new DvrDeepScan;
-    $job->handle(app(DvrSchedulerService::class));
-
-    expect(DvrRecording::where('dvr_recording_rule_id', $rule->id)->count())->toBe(1);
-    expect(DvrRecording::where('dvr_recording_rule_id', $rule->id)->first()->programme_start->toDateTimeString())
-        ->toBe($programme->start_time->toDateTimeString());
-});
-
-it('DvrDeepScan schedules programmes outside the default initial_lookahead_days window', function () {
-    $rule = DvrRecordingRule::factory()
-        ->series()
-        ->for($this->setting, 'dvrSetting')
-        ->for($this->user)
-        ->create(['series_title' => 'Deep Scan Default']);
-
-    EpgProgramme::factory()->for($this->epg)->create([
-        'title' => 'Deep Scan Default',
-        'epg_channel_id' => 'test.channel',
-        'start_time' => now()->addDays(13)->addHour(),
-        'end_time' => now()->addDays(13)->addHours(2),
-    ]);
-
-    $job = new DvrDeepScan;
-    $job->handle(app(DvrSchedulerService::class));
-
-    expect(DvrRecording::where('dvr_recording_rule_id', $rule->id)->count())->toBe(1);
-});
-
-it('DvrDeepScan is idempotent — running it twice does not create duplicate recordings', function () {
-    $rule = DvrRecordingRule::factory()
-        ->series()
-        ->for($this->setting, 'dvrSetting')
-        ->for($this->user)
-        ->create(['series_title' => 'Idempotent Show']);
-
-    EpgProgramme::factory()->for($this->epg)->create([
-        'title' => 'Idempotent Show',
-        'epg_channel_id' => 'test.channel',
-        'start_time' => now()->addDays(2),
-        'end_time' => now()->addDays(2)->addHour(),
-    ]);
-
-    $job = new DvrDeepScan;
-    $job->handle(app(DvrSchedulerService::class));
-    $job->handle(app(DvrSchedulerService::class));
-
-    expect(DvrRecording::where('dvr_recording_rule_id', $rule->id)->count())->toBe(1);
-});
-
 // --- Immediate scheduling must cover every rule type, not just Series ---
 //
 // The per-minute tick no longer matches EPG data at all (see above), so if
 // DvrRecordingRule::boot() only fired scheduleRuleImmediately() for Series
 // rules, a newly created Once or Manual rule would sit unscheduled until the
-// next daily DvrDeepScan (up to 24h). UI flows like Browse Shows and the EPG
-// Viewer create Once rules and dispatch DvrSchedulerTick expecting the
+// next DVR deep scan (up to 24h). UI flows like Browse Shows and the EPG
+// Viewer create Once rules and queue a DVR scheduler tick expecting the
 // recording to materialise within seconds — these tests guard that path.
 
 it('immediately schedules a recording when a once rule with a valid programme_id is created', function () {
@@ -2112,70 +1797,6 @@ it('immediately schedules a recording when a manual rule is created', function (
     expect(DvrRecording::where('dvr_recording_rule_id', $rule->id)->count())->toBe(1);
     expect(DvrRecording::where('dvr_recording_rule_id', $rule->id)->first()->status)
         ->toBe(DvrRecordingStatus::Scheduled);
-});
-
-// --- Resume recordings the proxy lost ---
-
-function makeLostRecording(DvrSetting $setting, User $user): DvrRecording
-{
-    return DvrRecording::factory()
-        ->recording()
-        ->for($setting, 'dvrSetting')
-        ->for($user)
-        ->create([
-            'proxy_network_id' => 'lost-net',
-            'actual_start' => now()->subMinutes(10),
-            'scheduled_start' => now()->subMinutes(10),
-            'scheduled_end' => now()->addMinutes(20),
-        ]);
-}
-
-/**
- * @param  list<string>|null  $activeIds
- */
-function fakeActiveBroadcastIds(?array $activeIds): void
-{
-    $proxy = Mockery::mock(M3uProxyService::class);
-    $proxy->shouldReceive('activeBroadcastIds')->once()->andReturn($activeIds);
-    app()->instance(M3uProxyService::class, $proxy);
-}
-
-it('resumes an in-progress recording the proxy no longer has a broadcast for', function () {
-    $recording = makeLostRecording($this->setting, $this->user);
-    fakeActiveBroadcastIds(['some-other-net']);
-
-    $this->service->tick();
-
-    Queue::assertPushed(StartDvrRecording::class, fn ($job) => $job->recordingId === $recording->id && $job->resume);
-});
-
-it('leaves a recording alone while the proxy still has its broadcast', function () {
-    makeLostRecording($this->setting, $this->user);
-    fakeActiveBroadcastIds(['lost-net']);
-
-    $this->service->tick();
-
-    Queue::assertNotPushed(StartDvrRecording::class);
-});
-
-it('does not resume anything when the proxy cannot be asked', function () {
-    makeLostRecording($this->setting, $this->user);
-    fakeActiveBroadcastIds(null);
-
-    $this->service->tick();
-
-    Queue::assertNotPushed(StartDvrRecording::class);
-});
-
-it('does not resume a recording that only just started', function () {
-    makeLostRecording($this->setting, $this->user)->update(['actual_start' => now()->subSeconds(10)]);
-    $proxy = Mockery::mock(M3uProxyService::class);
-    $proxy->shouldNotReceive('activeBroadcastIds');
-    app()->instance(M3uProxyService::class, $proxy);
-
-    $this->service->tick();
-
-    Queue::assertNotPushed(StartDvrRecording::class);
 });
 
 it('finds a sports airing already had within the dedup window whatever the app timezone', function () {

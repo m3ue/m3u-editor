@@ -1,9 +1,9 @@
 <?php
 
-use App\Jobs\DvrRetentionCleanup;
 use App\Jobs\SweepArrCacheFailback;
 use App\Models\Plugin;
 use App\Services\OptionalQueueSupervisors;
+use App\Services\RustWorker;
 use Illuminate\Console\Command;
 use Illuminate\Console\Scheduling\CallbackEvent;
 use Illuminate\Support\Facades\Artisan;
@@ -178,7 +178,7 @@ if (config('proxy.proxy_integration_enabled', true)) {
         // DVR retention cleanup — run hourly to enforce keepLast, age, and quota policies
         // Only queued while DVR is in use, so an hourly no-op job doesn't start the DVR
         // queue supervisor on installs that never use DVR. If the check fails, it's queued.
-        Schedule::job(new DvrRetentionCleanup)->hourly()->withoutOverlapping()
+        Schedule::call(fn (): string => app(RustWorker::class)->enforceDvrRetention())->name('dvr-retention-cleanup')->hourly()->withoutOverlapping()
             ->when(function (): bool {
                 try {
                     return OptionalQueueSupervisors::dvrInUse();

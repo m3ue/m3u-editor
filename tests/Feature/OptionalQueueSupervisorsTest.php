@@ -224,7 +224,7 @@ it('does nothing while Horizon is not running', function () {
 function optionalQueueRetentionEvent(): Event
 {
     return collect(app(Schedule::class)->events())
-        ->first(fn (Event $event) => $event->description === 'App\Jobs\DvrRetentionCleanup');
+        ->first(fn (Event $event) => $event->description === 'dvr-retention-cleanup');
 }
 
 it('queues DVR retention cleanup only while DVR is in use', function () {

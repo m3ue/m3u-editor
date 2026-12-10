@@ -3,10 +3,10 @@
 namespace App\Panel\Channels;
 
 use App\Facades\SortFacade;
-use App\Jobs\SyncPlexDvrJob;
 use App\Models\Channel;
 use App\Models\User;
 use App\Panel\PanelAction;
+use App\Services\RustWorker;
 use Illuminate\Support\Facades\Validator;
 
 /**
@@ -31,7 +31,7 @@ class RecountChannels extends PanelAction
 
         SortFacade::bulkRecountChannels(Channel::whereKey($ids)->get(['id', 'sort']), (int) $options['start']);
         if (! ($options['vod'] ?? false)) {
-            SyncPlexDvrJob::dispatchIfConfigured(trigger: 'channel_recount');
+            app(RustWorker::class)->syncPlexDvr(trigger: 'channel_recount');
         }
 
         return ['renumbered' => count($ids)];

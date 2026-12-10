@@ -7,13 +7,13 @@ use App\Enums\DvrSeriesMode;
 use App\Filament\Concerns\HasBrowseShowsFiltersForm;
 use App\Filament\GuestPanel\Pages\Concerns\HasGuestDvr;
 use App\Filament\Support\DvrPaddingFields;
-use App\Jobs\DvrSchedulerTick;
 use App\Models\Channel;
 use App\Models\DvrRecordingRule;
 use App\Models\DvrSetting;
 use App\Models\Epg;
 use App\Models\EpgProgramme;
 use App\Services\EpgProgrammeChannelResolver;
+use App\Services\RustWorker;
 use App\Services\ShowMetadataService;
 use App\Settings\GeneralSettings;
 use App\Support\EpgProgrammeNormalizer;
@@ -368,7 +368,7 @@ class GuestBrowseShows extends Page
 
         $this->refreshRuleBadgeForProgramme($programmeId, 'once');
 
-        DvrSchedulerTick::dispatch();
+        app(RustWorker::class)->tickDvrScheduler();
 
         Notification::make()
             ->title(__('Once rule created for ":title"', ['title' => $programme->title]))
@@ -490,7 +490,7 @@ class GuestBrowseShows extends Page
 
         $this->refreshRuleBadgeForTitle($title, 'series');
 
-        DvrSchedulerTick::dispatch();
+        app(RustWorker::class)->tickDvrScheduler();
 
         Notification::make()
             ->title(__('Series rule created for ":title"', ['title' => $title]))

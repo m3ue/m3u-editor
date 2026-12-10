@@ -34,8 +34,8 @@ return [
     |--------------------------------------------------------------------------
     |
     | How many days ahead to scan when a series rule is created or re-enabled
-    | (via DvrRecordingRule::scheduleRuleImmediately) and during the daily
-    | DvrDeepScan job. Covers up to this many days of EPG so users see scheduled
+    | (via DvrRecordingRule::scheduleRuleImmediately) and during the
+    | DVR deep scan. Covers up to this many days of EPG so users see scheduled
     | recordings well in advance of airtime.
     |
     */
@@ -59,7 +59,7 @@ return [
     | DVR — Retry cap per airing
     |--------------------------------------------------------------------------
     |
-    | Maximum number of StartDvrRecording attempts for a single recording row
+    | Maximum number of recording start attempts for a single recording row
     | before the scheduler refuses to re-schedule it within its airing window.
     | Set to 0 to disable retries entirely; null for unlimited retries.
     |

@@ -1,11 +1,14 @@
 <?php
 
+use App\Enums\DvrRecordingStatus;
+use App\Models\DvrRecording;
 use App\Models\Plugin;
 use App\Plugins\PluginManager;
-use App\Services\DvrSchedulerService;
+use App\Services\RustWorker;
 use Illuminate\Console\Scheduling\CallbackEvent;
 use Illuminate\Console\Scheduling\Event;
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
@@ -125,12 +128,24 @@ it('starts the scheduled plugin process when the check itself fails', function (
 });
 
 it('runs the command when the event fires', function () {
-    $this->mock(DvrSchedulerService::class)->shouldReceive('tick')->once();
+    Cache::lock('dvr.tick')->forceRelease();
+    DvrRecording::factory()->create(['status' => DvrRecordingStatus::Scheduled]);
 
     $event = scheduledEventNamed('app:dvr-scheduler-tick');
     $event->run(app());
 
-    expect($event->exitCode)->toBe(0);
+    expect($event->exitCode)->toBe(0)
+        ->and(collect(app(RustWorker::class)->pushed)->where('job', 'dvr.tick'))->toHaveCount(1);
+});
+
+it('leaves an idle DVR tick out of the queue', function () {
+    Cache::lock('dvr.tick')->forceRelease();
+
+    $event = scheduledEventNamed('app:dvr-scheduler-tick');
+    $event->run(app());
+
+    expect($event->exitCode)->toBe(0)
+        ->and(collect(app(RustWorker::class)->pushed)->where('job', 'dvr.tick'))->toBeEmpty();
 });
 
 it('surfaces a failing check to schedule:run instead of swallowing it', function () {

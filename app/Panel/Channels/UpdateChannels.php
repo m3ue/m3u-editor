@@ -2,11 +2,11 @@
 
 namespace App\Panel\Channels;
 
-use App\Jobs\SyncPlexDvrJob;
 use App\Models\Channel;
 use App\Models\User;
 use App\Panel\PanelAction;
 use App\Services\EpgCacheService;
+use App\Services\RustWorker;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Validator;
 
@@ -72,7 +72,7 @@ class UpdateChannels extends PanelAction
 
         if ($column === 'enabled') {
             $kind = ($options['vod'] ?? false) ? 'vod' : 'channel';
-            SyncPlexDvrJob::dispatchIfConfigured(trigger: $kind.($value ? '_bulk_enable' : '_bulk_disable'));
+            app(RustWorker::class)->syncPlexDvr(trigger: $kind.($value ? '_bulk_enable' : '_bulk_disable'));
         }
 
         return ['updated' => $updated];

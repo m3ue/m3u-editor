@@ -1,4 +1,4 @@
-//! DVR: the programmes recording rules match against, scheduling a new rule's recordings,
+//! DVR: the programmes recording rules match against, scheduling and starting recordings,
 //! their status broadcasts, post-processing a finished capture, and recording retention.
 
 pub mod actions;
@@ -12,6 +12,8 @@ pub mod library;
 pub mod nfo;
 pub mod post_process;
 pub mod programmes;
+pub mod recorder;
 pub mod recording;
 pub mod retention;
 pub mod scheduler;
+pub mod tick;

@@ -121,6 +121,14 @@ pub struct Editor {
     #[env("DVR_STREAM_BASE_URL")]
     pub dvr_stream_base_url: Option<String>,
 
+    /// `(int) env('DVR_INITIAL_LOOKAHEAD_DAYS', 14)`: how far ahead rule matching schedules.
+    #[env("DVR_INITIAL_LOOKAHEAD_DAYS")]
+    pub dvr_initial_lookahead_days: Option<String>,
+
+    /// `(int) env('DVR_MAX_ATTEMPTS_PER_AIRING', 3)`: the starts a failed airing gets.
+    #[env("DVR_MAX_ATTEMPTS_PER_AIRING")]
+    pub dvr_max_attempts_per_airing: Option<String>,
+
     /// `env('PUSH_RELAY_URL', 'https://push-relay.sparkison.dev')`: the relay TV notifications
     /// are pushed to devices through.
     #[env("PUSH_RELAY_URL")]
@@ -260,6 +268,20 @@ impl Editor {
         self.dvr_comskip_timeout_seconds
             .as_deref()
             .map_or(0, crate::support::numbers::int)
+    }
+
+    /// `config('dvr.initial_lookahead_days')`, as `(int)` reads it.
+    pub fn initial_lookahead_days(&self) -> i64 {
+        self.dvr_initial_lookahead_days
+            .as_deref()
+            .map_or(14, crate::support::numbers::int)
+    }
+
+    /// `config('dvr.max_attempts_per_airing')`, as `(int)` reads it.
+    pub fn max_attempts_per_airing(&self) -> i64 {
+        self.dvr_max_attempts_per_airing
+            .as_deref()
+            .map_or(3, crate::support::numbers::int)
     }
 
     /// `config('dev.sync_run_stale_minutes')`, as `(int)` reads it.

@@ -7,7 +7,7 @@
  * - search finds upcoming programmes by title keyword
  * - search returns empty message when no matches
  * - search scopes to user's mapped channels only
- * - schedule_once creates a Once rule and dispatches DvrSchedulerTick
+ * - schedule_once creates a Once rule and queues a DVR scheduler tick
  * - schedule_once prevents duplicate rules
  * - schedule_once without dvr_setting_id lists settings
  * - schedule_series creates a Series rule
@@ -19,7 +19,6 @@
 use App\Enums\DvrRuleType;
 use App\Enums\DvrSeriesMode;
 use App\Filament\CopilotTools\DvrScheduleTool;
-use App\Jobs\DvrSchedulerTick;
 use App\Models\Channel;
 use App\Models\DvrRecordingRule;
 use App\Models\DvrSetting;
@@ -28,8 +27,10 @@ use App\Models\EpgChannel;
 use App\Models\EpgProgramme;
 use App\Models\Playlist;
 use App\Models\User;
+use App\Services\RustWorker;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
 use Laravel\Ai\Tools\Request;
@@ -60,6 +61,8 @@ uses(RefreshDatabase::class);
 beforeEach(function () {
     Event::fake();
     Queue::fake();
+    // The tick's unique lock lives in the shared cache and outlives a test
+    Cache::lock('dvr.tick')->forceRelease();
 });
 
 // ── Search Action ─────────────────────────────────────────────────────────────
@@ -217,7 +220,7 @@ it('search ignores programmes from another EPG that reuses the channel XMLTV id'
 
 // ── Schedule Once Action ───────────────────────────────────────────────────────
 
-it('schedule_once creates a Once rule and dispatches DvrSchedulerTick', function () {
+it('schedule_once creates a Once rule and queues a DVR scheduler tick', function () {
     $user = User::factory()->create();
     $playlist = Playlist::factory()->for($user)->create();
     $setting = DvrSetting::factory()->for($user)->for($playlist)->create();
@@ -252,7 +255,7 @@ it('schedule_once creates a Once rule and dispatches DvrSchedulerTick', function
         ->where('programme_id', $programme->id)
         ->exists())->toBeTrue();
 
-    Queue::assertPushed(DvrSchedulerTick::class);
+    expect(collect(app(RustWorker::class)->pushed)->where('job', 'dvr.tick'))->toHaveCount(1);
 });
 
 it('schedule_once prevents duplicate rules', function () {
@@ -406,7 +409,7 @@ it('schedule_series creates a Series rule', function () {
         ->where('series_title', 'The Simpsons')
         ->exists())->toBeTrue();
 
-    Queue::assertPushed(DvrSchedulerTick::class);
+    expect(collect(app(RustWorker::class)->pushed)->where('job', 'dvr.tick'))->toHaveCount(1);
 });
 
 it('schedule_series prevents duplicate rules', function () {

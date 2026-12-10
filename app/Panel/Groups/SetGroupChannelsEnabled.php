@@ -2,11 +2,11 @@
 
 namespace App\Panel\Groups;
 
-use App\Jobs\SyncPlexDvrJob;
 use App\Models\Group;
 use App\Models\User;
 use App\Panel\PanelAction;
 use App\Services\GroupChannelStateService;
+use App\Services\RustWorker;
 use Illuminate\Support\Facades\Validator;
 
 /**
@@ -34,7 +34,7 @@ class SetGroupChannelsEnabled extends PanelAction
 
         if ($groups->contains(fn (Group $group): bool => $group->type === 'live')) {
             $trigger = $groups->count() === 1 ? 'group_' : 'group_bulk_';
-            SyncPlexDvrJob::dispatchIfConfigured(trigger: $trigger.($enabled ? 'enable' : 'disable'));
+            app(RustWorker::class)->syncPlexDvr(trigger: $trigger.($enabled ? 'enable' : 'disable'));
         }
 
         return ['groups' => $groups->count()];

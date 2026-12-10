@@ -172,8 +172,8 @@ class GenerateEpgCache implements ShouldBeUnique, ShouldQueue
     /**
      * Dispatch a DVR deep scan scoped to the playlists that consume this EPG, so
      * existing DVR rules get rescanned against the freshly-cached programme data.
-     * Replaces the old daily unscoped DvrDeepScan cron — this runs on every EPG
-     * sync instead, scoped to just the affected playlists.
+     * Replaces the old daily unscoped deep scan cron: this runs on every EPG sync
+     * instead, scoped to just the affected playlists.
      *
      * @param  SupportCollection<int, Playlist|CustomPlaylist|MergedPlaylist|PlaylistAlias>  $playlists
      */
@@ -200,7 +200,7 @@ class GenerateEpgCache implements ShouldBeUnique, ShouldQueue
             return;
         }
 
-        dispatch(new DvrDeepScan($playlistIds, $customPlaylistIds, $mergedPlaylistIds));
+        app(RustWorker::class)->deepScanDvr($playlistIds, $customPlaylistIds, $mergedPlaylistIds);
     }
 
     /**

@@ -11,7 +11,6 @@ use App\Filament\Resources\ChannelResource\Pages;
 use App\Filament\Resources\Channels\Pages\ListChannels;
 use App\Filament\Resources\EpgMaps\EpgMapResource;
 use App\Filament\Tables\ProbeStatusColumn;
-use App\Jobs\SyncPlexDvrJob;
 use App\Models\AedProfile;
 use App\Models\Channel;
 use App\Models\ChannelFailover;
@@ -31,6 +30,7 @@ use App\Panel\Channels\UnmapChannelEpg;
 use App\Panel\Channels\UpdateChannels;
 use App\Services\DateFormatService;
 use App\Services\PlaylistService;
+use App\Services\RustWorker;
 use App\Support\ChannelNumber;
 use App\Traits\HasUserFiltering;
 use Closure;
@@ -239,7 +239,7 @@ class ChannelResource extends Resource implements CopilotResource
                 ->toggleable()
                 ->sortable()
                 ->afterStateUpdated(function (): void {
-                    SyncPlexDvrJob::dispatchIfConfigured(trigger: 'channel_toggle');
+                    app(RustWorker::class)->syncPlexDvr(trigger: 'channel_toggle');
                 }),
             ToggleColumn::make('can_merge')
                 ->label(__('Merge Enabled'))

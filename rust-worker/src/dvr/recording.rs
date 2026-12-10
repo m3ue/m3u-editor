@@ -42,6 +42,8 @@ pub struct Recording {
     pub file_path: Option<String>,
     pub file_size_bytes: Option<i64>,
     pub proxy_network_id: Option<String>,
+    pub stream_url: Option<String>,
+    pub attempt_count: i16,
     pub metadata: Option<Value>,
     pub epg_programme_data: Option<Value>,
 }
@@ -61,6 +63,8 @@ pub struct Setting {
     pub enable_comskip: bool,
     pub comskip_ini_path: Option<String>,
     pub tmdb_api_key: Option<String>,
+    pub enabled: bool,
+    pub transcode_recordings: bool,
 }
 
 /// `DvrRecording::FILM_GENRE_CATEGORIES`: bare genres that, alone, say nothing about series.

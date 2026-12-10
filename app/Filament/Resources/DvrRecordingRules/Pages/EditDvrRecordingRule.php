@@ -4,7 +4,7 @@ namespace App\Filament\Resources\DvrRecordingRules\Pages;
 
 use App\Filament\Concerns\HasDvrMatchedAiringsPreviewCache;
 use App\Filament\Resources\DvrRecordingRules\DvrRecordingRuleResource;
-use App\Jobs\DvrSchedulerTick;
+use App\Services\RustWorker;
 use Filament\Actions;
 use Filament\Resources\Pages\EditRecord;
 
@@ -24,6 +24,6 @@ class EditDvrRecordingRule extends EditRecord
     protected function afterSave(): void
     {
         // Dispatch immediate scheduler tick so any newly-matching recordings materialise quickly.
-        DvrSchedulerTick::dispatch();
+        app(RustWorker::class)->tickDvrScheduler();
     }
 }

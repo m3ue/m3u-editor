@@ -6,12 +6,12 @@ namespace App\Filament\CopilotTools;
 
 use App\Enums\DvrRuleType;
 use App\Enums\DvrSeriesMode;
-use App\Jobs\DvrSchedulerTick;
 use App\Models\Channel;
 use App\Models\DvrRecordingRule;
 use App\Models\DvrSetting;
 use App\Models\EpgProgramme;
 use App\Services\EpgProgrammeChannelResolver;
+use App\Services\RustWorker;
 use Carbon\CarbonInterface;
 use EslamRedaDiv\FilamentCopilot\Tools\BaseTool;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
@@ -580,7 +580,7 @@ class DvrScheduleTool extends BaseTool
             'priority' => 50,
         ]);
 
-        DvrSchedulerTick::dispatch();
+        app(RustWorker::class)->tickDvrScheduler();
 
         $scheduledTime = $programme->start_time->format('Y-m-d H:i');
 
@@ -656,7 +656,7 @@ class DvrScheduleTool extends BaseTool
             'priority' => 50,
         ]);
 
-        DvrSchedulerTick::dispatch();
+        app(RustWorker::class)->tickDvrScheduler();
 
         $modeLabel = $seriesMode->getLabel();
         $channelInfo = $channelId !== null ? " pinned to channel #{$channelId}" : ' (any channel)';
@@ -686,7 +686,7 @@ class DvrScheduleTool extends BaseTool
 
         $rule->delete();
 
-        DvrSchedulerTick::dispatch();
+        app(RustWorker::class)->tickDvrScheduler();
 
         return "Recording rule '{$title}' (ID: {$ruleId}) has been deleted.";
     }
@@ -753,7 +753,7 @@ class DvrScheduleTool extends BaseTool
             'priority' => 50,
         ]);
 
-        DvrSchedulerTick::dispatch();
+        app(RustWorker::class)->tickDvrScheduler();
 
         $scheduledTime = $programme->start_time->format('Y-m-d H:i');
         $channelName = $channel?->name ?? 'Unknown channel';

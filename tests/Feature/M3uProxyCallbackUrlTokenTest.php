@@ -33,13 +33,6 @@ it('embeds the shared token in the webhook url', function () {
     $this->assertStringContainsString('api_token=super-secret-token', $url);
 });
 
-it('embeds the shared token in the dvr callback url', function () {
-    $url = (new M3uProxyService)->getDvrCallbackUrl();
-
-    $this->assertStringContainsString('/api/dvr/callback', $url);
-    $this->assertStringContainsString('api_token=super-secret-token', $url);
-});
-
 it('omits the token param in callback urls when none configured', function () {
     config(['proxy.m3u_proxy_token' => null]);
 

@@ -139,7 +139,7 @@ it('schedules only the mapped EPG\'s airing for a channel-pinned series rule', f
         'channel_id' => $this->channel->id,
     ]);
 
-    app(DvrSchedulerService::class)->matchAndSchedule(30);
+    app(DvrSchedulerService::class)->matchRule($rule, 30);
 
     $recordings = DvrRecording::where('dvr_recording_rule_id', $rule->id)->get();
 

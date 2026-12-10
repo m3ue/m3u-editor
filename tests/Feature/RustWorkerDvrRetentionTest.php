@@ -6,7 +6,6 @@
  * "recordings missing" notifications itself (rust-worker/src/dvr/retention.rs).
  */
 
-use App\Jobs\DvrRetentionCleanup;
 use App\Models\DvrSetting;
 use App\Models\User;
 use App\Services\RustWorker;
@@ -23,7 +22,7 @@ it('hands the run to the Rust worker with the settings\' local disk roots', func
     DvrSetting::factory()->create(['user_id' => $this->user->id, 'enabled' => true, 'storage_disk' => 'dvr']);
     $root = rtrim(Storage::disk('dvr')->path(''), '/');
 
-    (new DvrRetentionCleanup)->handle();
+    app(RustWorker::class)->enforceDvrRetention();
 
     expect(app(RustWorker::class)->pushed)->toHaveCount(1)
         ->and(app(RustWorker::class)->pushed[0]['job'])->toBe('dvr.retention')
@@ -35,7 +34,7 @@ it('leaves out a disk that isn\'t local, so the worker skips its settings', func
     DvrSetting::factory()->create(['user_id' => $this->user->id, 'enabled' => true, 'storage_disk' => 'remote']);
     Log::spy();
 
-    (new DvrRetentionCleanup)->handle();
+    app(RustWorker::class)->enforceDvrRetention();
 
     expect(app(RustWorker::class)->pushed[0]['data']['options']['disks'])->toBe(['dvr' => rtrim(Storage::disk('dvr')->path(''), '/')]);
     Log::shouldHaveReceived('warning')->with("DVR retention: skipping the recordings on disk [remote], which isn't a local disk");
