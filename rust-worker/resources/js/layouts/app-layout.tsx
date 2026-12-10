@@ -59,9 +59,7 @@ function PageTabs() {
             <TabsList>
                 {item.tabs.map((tab) => (
                     <TabsTrigger key={tab.href} value={tab.href} asChild>
-                        <NavLink href={tab.href} ported={tab.ported}>
-                            {__(tab.title)}
-                        </NavLink>
+                        <NavLink href={tab.href}>{__(tab.title)}</NavLink>
                     </TabsTrigger>
                 ))}
             </TabsList>

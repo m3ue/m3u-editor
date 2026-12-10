@@ -36,7 +36,7 @@ import {
     Wrench,
 } from 'lucide-react';
 
-/** A page. `ported` pages are served by this app; the rest are still the panel's (a full page load to /prev). */
+/** A page. `ported` pages are built; the rest show that they aren't available yet. */
 export type NavPage = {
     /** The label, also the translation key. */
     title: string;

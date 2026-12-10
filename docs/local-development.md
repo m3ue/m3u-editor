@@ -3,7 +3,7 @@
 M3U Editor is moving from Laravel (PHP) to [Laravel for Rust](https://github.com/laravel/rust). While the move is under way, it runs as two apps that share one PostgreSQL database, one Redis and the `storage/` folder:
 
 - **The Rust app** (`rust-worker/`): the UI (Inertia, React and shadcn/ui), the public routes (playlists, EPGs, the Xtream API, HDHomeRun, streams), the panel API, Reverb and most queued jobs.
-- **The PHP app** (this folder): the Filament panel, now under `/prev` while its pages move to the UI, plus the database migrations, settings, the scheduler and the jobs not ported yet.
+- **The PHP app** (this folder): the database migrations, settings, the scheduler and the jobs not ported yet. Its old Filament panel (under `/prev`) is kept only as a reference while its pages move to the UI.
 
 In the Docker image, nginx sits in front of both and sends each path to the right app (`docker/8.4/nginx/laravel.conf`). Locally, `tools/Caddyfile.dev` does the same job with FrankenPHP, so one address serves both apps.
 
@@ -92,7 +92,7 @@ When nginx's routing changes (`docker/8.4/nginx/laravel.conf`), make the same ch
 You can serve PHP any other way (Herd, Valet, `php artisan serve`) and open the Rust app directly at `http://127.0.0.1:36402`. Two things don't work that way:
 
 - Requests the Rust app hands back to PHP. These are some playlist and EPG URLs.
-- The `/prev` hand-off, because the two apps are on different addresses. Sign in to the panel at your PHP address separately.
+- Signing out of both apps at once, because they are on different addresses.
 
 ## Testing
 
@@ -142,7 +142,7 @@ What runs where today. Update this section as work moves from PHP to Rust.
 
 **Rust** (`rust-worker/`):
 
-- The UI: the dashboard, sign-in, and Backup & Restore. Pages not ported yet redirect to the same page under `/prev`, through a hand-off that keeps you signed in.
+- The UI: the dashboard, sign-in, and Backup & Restore. Pages not ported yet say that they aren't available yet. New list pages start from `m3ue-worker make:resource` (see `rust-worker/AGENTS.md`).
 - The public routes: playlists (M3U), EPGs, the Xtream API, HDHomeRun, streams and media proxies, artwork, short URLs, a network's live HLS broadcast, and the M3U TV web app.
 - Network broadcasts: the `network:broadcast` daemon (with `network:broadcast:ensure` and `network:broadcast:heal`), the panel's start and stop, and m3u-proxy's broadcast callbacks.
 - The panel API (`/internal/panel/*`), which the Filament panel calls for its actions.
@@ -162,7 +162,7 @@ What runs where today. Update this section as work moves from PHP to Rust.
 
 **PHP** (this folder):
 
-- The Filament panel under `/prev`, for the pages not yet in the UI.
+- The old Filament panel under `/prev`, as a reference for porting its pages. The UI doesn't link to it.
 - The database migrations and settings.
 - The scheduler (`schedule:run`) and Horizon for the jobs not yet ported.
 - The callbacks the Rust app still hands back: schedule notifications, and resuming (or failing) a PHP job chain that a Rust run took over. Chains come from panel actions and go away as those actions move to the UI.

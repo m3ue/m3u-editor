@@ -120,6 +120,10 @@ export type Dashboard = {
     epgs: number;
 };
 
+/** A page the UI doesn't have yet. */
+export type NotPorted = {
+};
+
 /** The sign-in form. */
 export type AuthLogin = {
     /** Where the form posts: its own path (`LOGIN_PATH`). */
@@ -144,6 +148,7 @@ export type SharedData = {
 /** Each page's props, by the page's component. */
 export type PagePropsByComponent = {
     'Dashboard': Dashboard;
+    'NotPorted': NotPorted;
     'auth/Login': AuthLogin;
     'backups/Index': BackupsIndex;
 };

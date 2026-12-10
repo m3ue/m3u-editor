@@ -1,13 +1,13 @@
 //! The UI: Inertia pages (React, shadcn/ui) taking over from the editor's Filament panel at the
-//! same paths, resource by resource. Until a page is ported, its path redirects to the panel,
-//! which now lives under `/prev`.
+//! same paths, resource by resource. Until a page is ported, its path shows that it isn't
+//! available yet.
 
 pub(crate) mod auth;
 mod backups;
 mod build;
 mod dashboard;
 mod lang;
-mod prev;
+mod not_ported;
 pub mod resource;
 
 use laravel::auth::{Authenticate, RedirectIfAuthenticated};
@@ -44,9 +44,10 @@ pub fn routes(route: &mut Router) {
                 .middleware(Timeout::after(60.minutes()));
             route.get("/backups/{disk}/{path}/download", backups::download);
             route.delete("/backups/{disk}/{path}", backups::destroy);
+            // make:resource adds routes above this line
         });
     });
-    prev::routes(route);
+    not_ported::routes(route);
 }
 
 /// The signed-in user, as every page sees them.

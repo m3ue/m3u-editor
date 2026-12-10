@@ -3,15 +3,19 @@ import { UserRound } from 'lucide-react';
 import { useEffect } from 'react';
 
 import { accountPages, type NavPage, visibleNavigation } from '@/components/navigation';
-import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
+import {
+    Command,
+    CommandDialog,
+    CommandEmpty,
+    CommandGroup,
+    CommandInput,
+    CommandItem,
+    CommandList,
+} from '@/components/ui/command';
 import { __ } from '@/lib/i18n';
 
 function visit(page: NavPage) {
-    if (page.ported) {
-        router.visit(page.href);
-    } else {
-        window.location.assign(page.href);
-    }
+    router.visit(page.href);
 }
 
 /** Jump to any page by name (Cmd+K or Ctrl+K), tabs included. */
@@ -44,7 +48,10 @@ export function CommandMenu({ open, onOpenChange }: { open: boolean; onOpenChang
                         <CommandGroup key={section.title ?? ''} heading={section.title && __(section.title)}>
                             {section.items.flatMap((item) =>
                                 (item.tabs ?? [item]).map((page) => {
-                                    const label = item.tabs && page.title !== item.title ? `${__(item.title)} / ${__(page.title)}` : __(page.title);
+                                    const label =
+                                        item.tabs && page.title !== item.title
+                                            ? `${__(item.title)} / ${__(page.title)}`
+                                            : __(page.title);
                                     return (
                                         <CommandItem key={page.href} value={label} onSelect={() => go(page)}>
                                             <item.icon />

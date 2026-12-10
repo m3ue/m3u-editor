@@ -1,13 +1,13 @@
 # M3U Editor (Laravel for Rust)
 
-This is the Laravel for Rust side of M3U Editor. It runs the queued jobs (under its own Horizon supervisors), the Reverb server, the public HTTP surface (playlists, EPGs, HDHomeRun), and the UI (Inertia, React and shadcn/ui) at the paths the Filament panel had. The panel now lives under `/prev` in the PHP app one directory up, which also owns the database migrations and settings; the UI redirects the pages it hasn't ported yet there, through a one-time hand-off that keeps the user signed in to both. Both apps share one database, one Redis, and the `storage/app/private` disk.
+This is the Laravel for Rust side of M3U Editor. It runs the queued jobs (under its own Horizon supervisors), the Reverb server, the public HTTP surface (playlists, EPGs, HDHomeRun), and the UI (Inertia, React and shadcn/ui) at the paths the Filament panel had. The PHP app one directory up owns the database migrations and settings; its old Filament panel (under `/prev`) is only a reference for porting, and the UI shows a "not available yet" page for the pages it doesn't have yet. Both apps share one database, one Redis, and the `storage/app/private` disk.
 
 This app is becoming the main application, and PHP is going away. Until then, ports are faithful: a Rust port matches the PHP code's output byte for byte, and the parity suite proves it.
 
 ## Project Layout
 
 - `src/app.rs`: application configuration (`Application::configure()`), providers (Horizon), middleware and routing.
-- `src/http/ui/`: the UI's routes and handlers (Inertia pages, sign-in, the `/prev` hand-off). Its frontend is in `resources/js` (pages in `resources/js/pages`, shadcn/ui components in `resources/js/components/ui`), built with `npm run build` into `public/build`; `m3ue-worker wayfinder:generate` writes the typed routes and page props it imports.
+- `src/http/ui/`: the UI's routes and handlers (Inertia pages, sign-in, the pages not ported yet). Its frontend is in `resources/js` (pages in `resources/js/pages`, shadcn/ui components in `resources/js/components/ui`), built with `npm run build` into `public/build`; `m3ue-worker wayfinder:generate` writes the typed routes and page props it imports.
 - `src/http/`: the public routes and their handlers. A request Rust doesn't serve yet goes back to PHP with `response::editor()` (an `X-Accel-Redirect` to nginx's internal `/@php` location).
 - `src/jobs/`: queued jobs, one per PHP job class they replace.
 - `src/console/`: console commands.
@@ -52,6 +52,18 @@ This app is becoming the main application, and PHP is going away. Until then, po
 - Check sibling files before adding new code and match the existing patterns. Keep a model's enums and helpers in the model's file.
 - Write expressive, direct, idiomatic Rust. Use comments sparingly, for a non-obvious why, often naming the PHP method a function ports.
 - No em or en dashes anywhere. Use American English, and call the product "M3U Editor".
+
+## UI resources
+
+List pages (Filament's resources) are built on the resource kit, `src/http/ui/resource.rs`: a handler describes its `Table` (columns, rows, search, sort, pages) and its header, row and bulk `Action`s (each with an optional confirmation and form `Field`s), and `resources/js/components/resource` draws them. Each action posts to a route of the page's own, which does the work and redirects back with a `toast`. Page a model query in the database with `resource::paginate`; `Listing` is for rows held in memory (a disk listing).
+
+Start a new page with the generator instead of by hand:
+
+```
+m3ue-worker make:resource Network --columns=name,loop_content,updated_at
+```
+
+It reads the model's fields from `src/models`, writes the handler (policy, search, sort, pages, delete actions) and the React page from `stubs/`, registers the module and routes in `src/http/ui/mod.rs`, takes the list page over in `src/http/ui/not_ported.rs`, and marks the sidebar entry ported. Records are scoped to their `user_id` unless you pass `--admin`; `--path` and `--title` override the defaults. Then fill in the page, add its strings to every `lang/*.json`, and run `wayfinder:generate` and `npm run build`. Record routes use the `{record}` parameter, which the not-ported routes share.
 
 ## Skills
 

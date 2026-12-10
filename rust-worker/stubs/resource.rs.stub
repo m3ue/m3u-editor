@@ -1,0 +1,98 @@
+//! {{ title }}: TODO say what the page lists, and name the Filament resource it replaces.
+
+use laravel::auth::{Authenticated, policy};
+use laravel::prelude::*;
+use laravel_rust_wayfinder::Page;
+
+use super::resource::{self, Action, Column, Row, Table, TableQuery, toast};
+use crate::models::{User, {{ model }}};
+
+/// Who may see and change {{ words }}.
+pub struct {{ model }}Policy;
+
+#[policy]
+impl {{ model }}Policy {
+{{ policy }}
+}
+
+/// The columns the search box looks in.
+const SEARCHABLE: &[&str] = &[{{ searchable }}];
+
+/// The columns that sort.
+const SORTABLE: &[&str] = &[{{ sortable }}];
+
+/// The {{ words }}.
+#[derive(Page)]
+#[page("{{ page }}")]
+pub struct Index {
+    table: Table,
+}
+
+pub async fn index(
+    user: Authenticated<User>,
+    Query(query): Query<TableQuery>,
+) -> laravel::Result<laravel::inertia::Page> {
+    user.authorize({{ model }}Policy::view_any, ()).await?;
+
+    let records = {{ model }}::query(){{ scope }};
+    let (records, sort, pagination) = resource::paginate(records, &query, SEARCHABLE, SORTABLE, "id").await?;
+    let rows = records
+        .into_iter()
+        .map(|record| {
+            Row::new(record.id.to_string())
+{{ cells }}
+                .actions(&["delete"])
+        })
+        .collect();
+
+    let table = Table {
+        columns: vec![
+{{ columns }}
+        ],
+        rows,
+        search: query.search().map(str::to_owned),
+        searchable: !SEARCHABLE.is_empty(),
+        sort,
+        pagination,
+        header_actions: vec![],
+        row_actions: vec![
+            Action::delete("delete", "Delete", "{{ path }}/{key}")
+                .icon_only()
+                .confirm("Delete", Some("Are you sure you would like to do this?"), "Confirm"),
+        ],
+        bulk_actions: vec![
+            Action::delete("delete", "Delete selected", "{{ path }}")
+                .confirm("Delete selected", Some("Are you sure you would like to do this?"), "Confirm"),
+        ],
+        empty: "No {{ words }}".to_owned(),
+    };
+    Ok(Index { table }.render())
+}
+
+/// Delete one.
+pub async fn destroy(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Redirect> {
+    let {{ var }} = {{ model }}::query().find(id).await?.or_abort(404)?;
+    user.authorize({{ model }}Policy::delete, &{{ var }}).await?;
+    {{ var }}.delete().await?;
+    toast("success", "Deleted", None)?;
+    Ok(Redirect::back())
+}
+
+#[laravel::input]
+#[validate(authorize({{ model }}Policy::view_any))]
+pub struct Selected {
+    #[validate(required)]
+    keys: Vec<String>,
+}
+
+/// Delete the selected ones the user may delete.
+pub async fn destroy_selected(user: Authenticated<User>, Valid(input): Valid<Selected>) -> laravel::Result<Redirect> {
+    let ids: Vec<i64> = input.keys.iter().filter_map(|key| key.parse().ok()).collect();
+    for record in {{ model }}::query().filter({{ model }}::id.is_in(ids)).get().await? {
+        if user.can({{ model }}Policy::delete, &record).await? {
+            record.delete().await?;
+        }
+    }
+    toast("success", "Deleted", None)?;
+    Ok(Redirect::back())
+}

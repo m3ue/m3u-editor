@@ -7,6 +7,7 @@
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
+use laravel::db::{self, col};
 use laravel::inertia;
 use laravel_rust_wayfinder::typescript;
 use serde::Serialize;
@@ -234,6 +235,46 @@ impl<T> Listing<T> {
         };
         (items, sort, pagination)
     }
+}
+
+/// A table over a model query, paged in the database: searched with `ilike` over `searchable`'s
+/// columns, ordered by the query's column when `sortable` allows it (else the query's own order),
+/// then by `key` so rows keep their pages. Column names only ever come from these allowlists.
+pub async fn paginate<M>(
+    builder: db::Builder<M>,
+    query: &TableQuery,
+    searchable: &[&str],
+    sortable: &[&str],
+    key: &str,
+) -> laravel::Result<(Vec<M>, Option<Sort>, Pagination)>
+where
+    M: laravel::model::Model + Send + 'static,
+{
+    let mut builder = builder;
+    if let Some(search) = query.search().filter(|_| !searchable.is_empty()) {
+        let terms: Vec<db::Condition> = searchable.iter().map(|column| col(*column).contains(search)).collect();
+        builder = builder.filter(db::any(terms));
+    }
+    let sort = query.sort(sortable);
+    if let Some(sort) = &sort {
+        let column = col(sort.column.as_str());
+        builder = builder.unordered().order_by(match sort.direction {
+            Direction::Asc => column.asc(),
+            Direction::Desc => column.desc(),
+        });
+    }
+    let paginator = builder
+        .order_by(col(key))
+        .paginate(PER_PAGE as u64)
+        .page(Some(query.page as u64))
+        .await?;
+    let pagination = Pagination {
+        page: paginator.current_page() as usize,
+        per_page: paginator.per_page() as usize,
+        total: paginator.total() as usize,
+        last_page: (paginator.last_page() as usize).max(1),
+    };
+    Ok((paginator.into_items(), sort, pagination))
 }
 
 fn compare(a: Option<SortKey>, b: Option<SortKey>) -> Ordering {

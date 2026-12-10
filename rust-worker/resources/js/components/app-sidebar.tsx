@@ -53,7 +53,7 @@ export function AppSidebar() {
                 <SidebarMenu>
                     <SidebarMenuItem>
                         <SidebarMenuButton size="lg" asChild>
-                            <NavLink href="/" ported>
+                            <NavLink href="/">
                                 <img src="/logo.svg" alt="" className="size-8 shrink-0" />
                                 <span className="truncate font-semibold">{props.name}</span>
                             </NavLink>
@@ -209,7 +209,7 @@ function NavSectionFlyout({ section, icon: Icon, url }: { section: NavSection; i
 function FlyoutLink({ page, icon: Icon, url }: { page: NavPage; icon?: LucideIcon; url: string }) {
     return (
         <DropdownMenuItem asChild className={isCurrent(url, page.href) ? 'bg-accent' : undefined}>
-            <NavLink href={page.href} ported={page.ported}>
+            <NavLink href={page.href}>
                 {Icon && <Icon />}
                 {__(page.title)}
             </NavLink>
@@ -221,7 +221,7 @@ function NavEntry({ item, url }: { item: NavItem; url: string }) {
     return (
         <SidebarMenuItem>
             <SidebarMenuButton asChild isActive={isActive(url, item)} tooltip={__(item.title)}>
-                <NavLink href={item.href} ported={item.ported}>
+                <NavLink href={item.href}>
                     <item.icon />
                     <span>{__(item.title)}</span>
                 </NavLink>

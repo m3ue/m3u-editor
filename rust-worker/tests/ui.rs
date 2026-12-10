@@ -1,5 +1,5 @@
 //! The UI's shell: signing in and out, the dashboard, the translations, and the panel's pages
-//! that aren't ported yet (redirected to `/prev`).
+//! that aren't ported yet.
 
 use app::models::User;
 use app::support::php_cache;
@@ -118,25 +118,23 @@ async fn signing_out_ends_the_session_in_both_apps(app: Application) -> laravel:
 }
 
 #[laravel::test]
-async fn panel_pages_not_ported_yet_hand_off_to_prev(app: Application) -> laravel::Result<()> {
+async fn pages_not_ported_yet_say_so(app: Application) -> laravel::Result<()> {
     let user = user("taylor@example.com", false).await?;
     app.get("/playlists").await.assert_redirect_to("/login");
 
-    for (page, target) in [
-        ("/playlists", "%2Fprev%2Fplaylists"),
-        (
-            "/playlists/12/edit?tab=output",
-            "%2Fprev%2Fplaylists%2F12%2Fedit%3Ftab%3Doutput",
-        ),
-        ("/series/4/edit", "%2Fprev%2Fseries%2F4%2Fedit"),
+    // Three segments too, which the Xtream stream route would otherwise take
+    for page in [
+        "/playlists",
+        "/playlists/12/edit?tab=output",
+        "/series/4/edit",
+        "/networks/create",
     ] {
-        let response = app.get(page).acting_as(&user).await;
-        response.assert_redirect_contains(&format!("?to={target}"));
-        let location = response.header("location").unwrap_or_default();
-        assert_eq!(
-            handoff_user(location).await,
-            Some(serde_json::json!(user.id.to_string()))
-        );
+        app.get(page)
+            .acting_as(&user)
+            .await
+            .assert_ok()
+            .assert_inertia()
+            .component("NotPorted");
     }
 
     // The editor's own routes under those paths go back to PHP, for guests too
