@@ -1,0 +1,564 @@
+//! The UI's resource kit, in place of Filament's tables and actions: a page describes its table
+//! (columns, rows, search, sort, pages) and its actions (header, row and bulk, each with an
+//! optional confirmation and form) here, and `resources/js/components/resource` draws them.
+//! Every action posts to a route of the page's own, which does the work and redirects back
+//! with a [`toast`]. `m3ue-worker make:resource` writes a new page on this kit.
+
+use std::cmp::Ordering;
+use std::collections::BTreeMap;
+
+use laravel::inertia;
+use laravel_rust_wayfinder::typescript;
+use serde::Serialize;
+use serde_json::Value;
+
+/// How many rows a page shows unless the table says otherwise.
+pub const PER_PAGE: usize = 25;
+
+/// A table, as the page's props carry it.
+#[typescript]
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Table {
+    pub columns: Vec<Column>,
+    pub rows: Vec<Row>,
+    /// The search box's text, when the table has one.
+    pub search: Option<String>,
+    pub searchable: bool,
+    pub sort: Option<Sort>,
+    pub pagination: Pagination,
+    /// The actions above the table.
+    pub header_actions: Vec<Action>,
+    /// The actions on each row (those its `actions` name).
+    pub row_actions: Vec<Action>,
+    /// The actions on the selected rows. The table has checkboxes when there are any.
+    pub bulk_actions: Vec<Action>,
+    /// What the table says when it has no rows.
+    pub empty: String,
+}
+
+/// A column.
+#[typescript]
+#[derive(Clone, Debug, Serialize)]
+pub struct Column {
+    /// The row's cell it shows.
+    pub name: String,
+    pub label: String,
+    pub kind: ColumnKind,
+    pub sortable: bool,
+}
+
+/// How a column's cells look.
+#[typescript]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ColumnKind {
+    Text,
+    /// Muted, monospaced text, for paths and ids.
+    Code,
+    Badge,
+    /// A check or a cross.
+    Boolean,
+}
+
+impl Column {
+    pub fn new(name: &str, label: &str, kind: ColumnKind) -> Self {
+        Self {
+            name: name.to_owned(),
+            label: label.to_owned(),
+            kind,
+            sortable: false,
+        }
+    }
+
+    pub fn text(name: &str, label: &str) -> Self {
+        Self::new(name, label, ColumnKind::Text)
+    }
+
+    pub fn code(name: &str, label: &str) -> Self {
+        Self::new(name, label, ColumnKind::Code)
+    }
+
+    pub fn badge(name: &str, label: &str) -> Self {
+        Self::new(name, label, ColumnKind::Badge)
+    }
+
+    pub fn boolean(name: &str, label: &str) -> Self {
+        Self::new(name, label, ColumnKind::Boolean)
+    }
+
+    pub fn sortable(mut self) -> Self {
+        self.sortable = true;
+        self
+    }
+}
+
+/// A row: its key (what row and bulk actions receive), its cells, already formatted, and the
+/// row actions it offers.
+#[typescript]
+#[derive(Clone, Debug, Serialize)]
+pub struct Row {
+    pub key: String,
+    pub cells: BTreeMap<String, Value>,
+    pub actions: Vec<String>,
+}
+
+impl Row {
+    pub fn new(key: impl Into<String>) -> Self {
+        Self {
+            key: key.into(),
+            cells: BTreeMap::new(),
+            actions: Vec::new(),
+        }
+    }
+
+    pub fn cell(mut self, name: &str, value: impl Into<Value>) -> Self {
+        self.cells.insert(name.to_owned(), value.into());
+        self
+    }
+
+    /// The row actions this row offers, by name.
+    pub fn actions(mut self, names: &[&str]) -> Self {
+        self.actions = names.iter().map(|name| (*name).to_owned()).collect();
+        self
+    }
+}
+
+/// The table's order.
+#[typescript]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Sort {
+    pub column: String,
+    pub direction: Direction,
+}
+
+#[typescript]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, serde::Deserialize, laravel::Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum Direction {
+    #[default]
+    Asc,
+    Desc,
+}
+
+/// Which page of rows the table shows.
+#[typescript]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Pagination {
+    pub page: usize,
+    pub per_page: usize,
+    pub total: usize,
+    pub last_page: usize,
+}
+
+/// A table's query string: `?search=..&sort=..&direction=..&page=..`, as the table sends it.
+#[laravel::query]
+#[derive(Clone, Debug, Default)]
+pub struct TableQuery {
+    pub search: Option<String>,
+    pub sort: Option<String>,
+    pub direction: Option<Direction>,
+    #[default = 1]
+    #[validate(min_value(1))]
+    pub page: usize,
+}
+
+impl TableQuery {
+    /// The order asked for, when `sortable` allows it.
+    pub fn sort(&self, sortable: &[&str]) -> Option<Sort> {
+        let column = self.sort.as_deref().filter(|column| sortable.contains(column))?;
+        Some(Sort {
+            column: column.to_owned(),
+            direction: self.direction.unwrap_or_default(),
+        })
+    }
+
+    /// The search text, trimmed, when there is any.
+    pub fn search(&self) -> Option<&str> {
+        self.search
+            .as_deref()
+            .map(str::trim)
+            .filter(|search| !search.is_empty())
+    }
+}
+
+/// A table over rows held in memory (a disk listing, say): searched case-insensitively over
+/// `searchable`'s text, sorted by the query's column (by `sort_key`, else naturally on the
+/// cell's text), then paged.
+pub struct Listing<T> {
+    pub items: Vec<T>,
+    pub searchable: fn(&T) -> String,
+    pub sort_key: fn(&T, &str) -> Option<SortKey>,
+}
+
+/// A value rows are ordered by.
+#[derive(Clone, Debug, PartialEq, PartialOrd)]
+pub enum SortKey {
+    Number(f64),
+    Text(String),
+}
+
+impl<T> Listing<T> {
+    /// The rows of the query's page, with what the table needs to page and sort them.
+    pub fn query(mut self, query: &TableQuery, sortable: &[&str]) -> (Vec<T>, Option<Sort>, Pagination) {
+        if let Some(search) = query.search().map(str::to_lowercase) {
+            let searchable = self.searchable;
+            self.items
+                .retain(|item| searchable(item).to_lowercase().contains(&search));
+        }
+        let sort = query.sort(sortable);
+        if let Some(sort) = &sort {
+            let key = self.sort_key;
+            self.items.sort_by(|a, b| {
+                let order = compare(key(a, &sort.column), key(b, &sort.column));
+                if sort.direction == Direction::Desc {
+                    order.reverse()
+                } else {
+                    order
+                }
+            });
+        }
+        let total = self.items.len();
+        let last_page = total.div_ceil(PER_PAGE).max(1);
+        let page = query.page.clamp(1, last_page);
+        let items = self
+            .items
+            .into_iter()
+            .skip((page - 1) * PER_PAGE)
+            .take(PER_PAGE)
+            .collect();
+        let pagination = Pagination {
+            page,
+            per_page: PER_PAGE,
+            total,
+            last_page,
+        };
+        (items, sort, pagination)
+    }
+}
+
+fn compare(a: Option<SortKey>, b: Option<SortKey>) -> Ordering {
+    match (a, b) {
+        (Some(SortKey::Text(a)), Some(SortKey::Text(b))) => natural(&a, &b),
+        (a, b) => a.partial_cmp(&b).unwrap_or(Ordering::Equal),
+    }
+}
+
+/// `SORT_NATURAL`: digit runs compare as numbers.
+fn natural(a: &str, b: &str) -> Ordering {
+    let (mut a, mut b) = (a.chars().peekable(), b.chars().peekable());
+    loop {
+        match (a.peek().copied(), b.peek().copied()) {
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(x), Some(y)) if x.is_ascii_digit() && y.is_ascii_digit() => {
+                let take = |chars: &mut std::iter::Peekable<std::str::Chars<'_>>| {
+                    let mut digits = String::new();
+                    while let Some(digit) = chars.next_if(char::is_ascii_digit) {
+                        digits.push(digit);
+                    }
+                    digits
+                };
+                let (x, y) = (take(&mut a), take(&mut b));
+                let (x, y) = (x.trim_start_matches('0'), y.trim_start_matches('0'));
+                match x.len().cmp(&y.len()).then_with(|| x.cmp(y)) {
+                    Ordering::Equal => {}
+                    order => return order,
+                }
+            }
+            (Some(x), Some(y)) => {
+                if x != y {
+                    return x.cmp(&y);
+                }
+                a.next();
+                b.next();
+            }
+        }
+    }
+}
+
+/// An action: a button, which may ask for confirmation and fill a form before it posts
+/// (or, for a link, before it opens).
+#[typescript]
+#[derive(Clone, Debug, Serialize)]
+pub struct Action {
+    pub name: String,
+    pub label: String,
+    pub icon: Option<Icon>,
+    pub variant: Variant,
+    /// Only the icon shows, with the label as its tooltip.
+    pub icon_only: bool,
+    /// Where it goes. A row action's `{key}` is the row's key; a bulk action posts the keys.
+    pub url: String,
+    pub method: Method,
+    /// A link (a download) instead of a submission.
+    pub link: bool,
+    pub confirm: Option<Confirm>,
+    pub fields: Vec<Field>,
+}
+
+/// What an action's dialog says.
+#[typescript]
+#[derive(Clone, Debug, Serialize)]
+pub struct Confirm {
+    pub title: String,
+    pub description: Option<String>,
+    pub submit_label: String,
+}
+
+#[typescript]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Variant {
+    Default,
+    Secondary,
+    Outline,
+    Ghost,
+    Destructive,
+}
+
+#[typescript]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Method {
+    Get,
+    Post,
+    Put,
+    Patch,
+    Delete,
+}
+
+/// The icons actions may show (Lucide's, in `components/resource/icons.ts`). Add one in both
+/// places.
+#[typescript]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Icon {
+    ArchiveRestore,
+    DatabaseBackup,
+    Download,
+    Pencil,
+    Plus,
+    RefreshCw,
+    Trash2,
+    Upload,
+}
+
+impl Action {
+    fn new(name: &str, label: &str, url: impl Into<String>, method: Method) -> Self {
+        Self {
+            name: name.to_owned(),
+            label: label.to_owned(),
+            icon: None,
+            variant: Variant::Outline,
+            icon_only: false,
+            url: url.into(),
+            method,
+            link: false,
+            confirm: None,
+            fields: Vec::new(),
+        }
+    }
+
+    pub fn post(name: &str, label: &str, url: impl Into<String>) -> Self {
+        Self::new(name, label, url, Method::Post)
+    }
+
+    /// A deletion, confirmed first.
+    pub fn delete(name: &str, label: &str, url: impl Into<String>) -> Self {
+        Self::new(name, label, url, Method::Delete)
+            .icon(Icon::Trash2)
+            .variant(Variant::Destructive)
+    }
+
+    /// A link, opened in a new tab (a download).
+    pub fn link(name: &str, label: &str, url: impl Into<String>) -> Self {
+        let mut action = Self::new(name, label, url, Method::Get);
+        action.link = true;
+        action
+    }
+
+    pub fn icon(mut self, icon: Icon) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    pub fn variant(mut self, variant: Variant) -> Self {
+        self.variant = variant;
+        self
+    }
+
+    pub fn icon_only(mut self) -> Self {
+        self.icon_only = true;
+        self
+    }
+
+    pub fn confirm(mut self, title: &str, description: Option<&str>, submit_label: &str) -> Self {
+        self.confirm = Some(Confirm {
+            title: title.to_owned(),
+            description: description.map(str::to_owned),
+            submit_label: submit_label.to_owned(),
+        });
+        self
+    }
+
+    pub fn field(mut self, field: Field) -> Self {
+        self.fields.push(field);
+        self
+    }
+}
+
+/// A form field in an action's dialog.
+#[typescript]
+#[derive(Clone, Debug, Serialize)]
+pub struct Field {
+    pub name: String,
+    pub label: String,
+    pub help: Option<String>,
+    pub required: bool,
+    pub input: Input,
+}
+
+/// What a field takes.
+#[typescript]
+#[derive(Clone, Debug, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Input {
+    Text {
+        default: Option<String>,
+    },
+    Toggle {
+        default: bool,
+    },
+    Select {
+        options: Vec<Choice>,
+        default: Option<String>,
+    },
+    /// A file, of the types `accept` lists (`.zip`, `application/zip`).
+    File {
+        accept: Vec<String>,
+    },
+}
+
+/// A select's option.
+#[typescript]
+#[derive(Clone, Debug, Serialize)]
+pub struct Choice {
+    pub value: String,
+    pub label: String,
+}
+
+impl Field {
+    fn new(name: &str, label: &str, input: Input) -> Self {
+        Self {
+            name: name.to_owned(),
+            label: label.to_owned(),
+            help: None,
+            required: false,
+            input,
+        }
+    }
+
+    pub fn text(name: &str, label: &str) -> Self {
+        Self::new(name, label, Input::Text { default: None })
+    }
+
+    pub fn toggle(name: &str, label: &str) -> Self {
+        Self::new(name, label, Input::Toggle { default: false })
+    }
+
+    pub fn select(name: &str, label: &str, options: impl IntoIterator<Item = (String, String)>) -> Self {
+        let options = options
+            .into_iter()
+            .map(|(value, label)| Choice { value, label })
+            .collect();
+        Self::new(name, label, Input::Select { options, default: None })
+    }
+
+    pub fn file(name: &str, label: &str, accept: &[&str]) -> Self {
+        let accept = accept.iter().map(|kind| (*kind).to_owned()).collect();
+        Self::new(name, label, Input::File { accept })
+    }
+
+    pub fn help(mut self, help: &str) -> Self {
+        self.help = Some(help.to_owned());
+        self
+    }
+
+    pub fn required(mut self) -> Self {
+        self.required = true;
+        self
+    }
+}
+
+/// The toast the next page shows (`flash.toast`): a title, and a line under it.
+#[derive(Serialize)]
+pub struct Toast<'a> {
+    #[serde(rename = "type")]
+    pub kind: &'a str,
+    pub message: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<&'a str>,
+}
+
+/// Flash a toast for the page the action redirects back to.
+pub fn toast(kind: &str, message: &str, description: Option<&str>) -> laravel::Result<()> {
+    inertia::flash(
+        "toast",
+        Toast {
+            kind,
+            message,
+            description,
+        },
+    )?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cmp::Ordering;
+
+    use super::{Direction, Listing, SortKey, TableQuery, natural};
+
+    #[test]
+    fn sorts_digit_runs_as_numbers() {
+        assert_eq!(natural("backup-9.zip", "backup-10.zip"), Ordering::Less);
+        assert_eq!(natural("a2", "a2"), Ordering::Equal);
+        assert_eq!(natural("b", "a10"), Ordering::Greater);
+    }
+
+    #[test]
+    fn searches_sorts_and_pages() {
+        let items: Vec<(String, u64)> = (1..=30).map(|n| (format!("item-{n}"), n)).collect();
+        let listing = || Listing {
+            items: items.clone(),
+            searchable: |item: &(String, u64)| item.0.clone(),
+            sort_key: |item: &(String, u64), column: &str| match column {
+                "size" => Some(SortKey::Number(item.1 as f64)),
+                _ => Some(SortKey::Text(item.0.clone())),
+            },
+        };
+
+        let query = TableQuery {
+            search: Some(" ITEM-2 ".into()),
+            sort: Some("size".into()),
+            direction: Some(Direction::Desc),
+            page: 1,
+        };
+        let (rows, sort, pagination) = listing().query(&query, &["size"]);
+        let sizes: Vec<u64> = rows.iter().map(|row| row.1).collect();
+        assert_eq!(sizes, [29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 2]);
+        assert_eq!(sort.map(|sort| sort.column), Some("size".to_owned()));
+        assert_eq!((pagination.total, pagination.last_page), (11, 1));
+
+        // An unknown column leaves the order, and a page past the last shows the last
+        let query = TableQuery {
+            sort: Some("secret".into()),
+            page: 9,
+            ..TableQuery::default()
+        };
+        let (rows, sort, pagination) = listing().query(&query, &["size"]);
+        assert_eq!(sort, None);
+        assert_eq!((pagination.page, rows.len(), rows[0].1), (2, 5, 26));
+    }
+}

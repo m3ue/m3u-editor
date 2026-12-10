@@ -7,7 +7,6 @@ use App\Filament\Clusters\Devices\Pages\PairDevice;
 use App\Filament\Clusters\MediaServers\MediaServersCluster;
 use App\Filament\Clusters\PlaylistAliases\PlaylistAliasesCluster;
 use App\Filament\Clusters\Settings\SettingsCluster;
-use App\Filament\Pages\Backups;
 use App\Filament\Pages\BrowseShows;
 use App\Filament\Pages\CreatePlugin;
 use App\Filament\Pages\CustomDashboard;
@@ -237,7 +236,16 @@ final class AdminNavigationSchema
                     'log_viewer' => self::entry(LogViewer::class),
                     'release_logs' => self::entry(ReleaseLogs::class),
                     'system_health' => self::entry(SystemHealth::class),
-                    'backups' => self::entry(Backups::class),
+                    'backups' => [
+                        'resolve' => fn () => [
+                            NavigationItem::make('Backup & Restore')
+                                ->key('backups')
+                                ->label(fn () => __('Backup & Restore'))
+                                ->url('/backups')
+                                ->icon(null)
+                                ->visible(self::isAdmin(...)),
+                        ],
+                    ],
                     'queue_monitor' => self::entry(QueueMonitorResource::class),
                     'api_docs' => [
                         'resolve' => fn () => [

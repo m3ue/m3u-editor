@@ -142,7 +142,7 @@ What runs where today. Update this section as work moves from PHP to Rust.
 
 **Rust** (`rust-worker/`):
 
-- The UI: the dashboard and sign-in. Pages not ported yet redirect to the same page under `/prev`, through a hand-off that keeps you signed in.
+- The UI: the dashboard, sign-in, and Backup & Restore. Pages not ported yet redirect to the same page under `/prev`, through a hand-off that keeps you signed in.
 - The public routes: playlists (M3U), EPGs, the Xtream API, HDHomeRun, streams and media proxies, artwork, short URLs, a network's live HLS broadcast, and the M3U TV web app.
 - Network broadcasts: the `network:broadcast` daemon (with `network:broadcast:ensure` and `network:broadcast:heal`), the panel's start and stop, and m3u-proxy's broadcast callbacks.
 - The panel API (`/internal/panel/*`), which the Filament panel calls for its actions.
@@ -155,6 +155,7 @@ What runs where today. Update this section as work moves from PHP to Rust.
   - DVR scheduling and post-processing
   - media server syncs, cached content and network schedules
   - sports AED game refreshes
+  - backups: creating (including the scheduled backup's prune and the backup a playlist takes before it syncs), restoring, uploading, downloading and deleting them
   - an episode stream's side effects: prefetching the next episodes into the cache and repairing series failover links
   - watch history accounts (Trakt, SIMKL and MDBList): pushing a viewer's progress once it goes quiet, and the panel's imports and exports (signing in, testing and disconnecting an account stay in the panel)
   - AIOStreams resolution: a movie or episode's best streams stored behind the media proxy with its failover chain (match profiles and manual picks honored), on its own `rust-aiostreams-queue` (`HORIZON_AIOSTREAMS_MAX_PROCESSES`), the summary once a batch settles, and the browse page's bulk "Add to Library" (the panel's single-title add, manual picker and profile tester stay in PHP)
@@ -164,7 +165,7 @@ What runs where today. Update this section as work moves from PHP to Rust.
 - The Filament panel under `/prev`, for the pages not yet in the UI.
 - The database migrations and settings.
 - The scheduler (`schedule:run`) and Horizon for the jobs not yet ported.
-- The callbacks the Rust app still hands back: schedule notifications, the playlist backup before a sync, and resuming (or failing) a PHP job chain that a Rust run took over. Chains come from panel actions and go away as those actions move to the UI.
+- The callbacks the Rust app still hands back: schedule notifications, and resuming (or failing) a PHP job chain that a Rust run took over. Chains come from panel actions and go away as those actions move to the UI.
 
 **Next:**
 

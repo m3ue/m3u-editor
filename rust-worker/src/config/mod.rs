@@ -5,6 +5,8 @@
 
 mod database;
 pub mod editor;
+
+pub(crate) use database::{PostgresClient, postgres_client};
 pub(crate) mod filesystems;
 mod queue;
 
@@ -126,8 +128,43 @@ pub(crate) fn encode_userinfo(value: &str) -> String {
         .collect()
 }
 
+/// Decodes what [`encode_userinfo`] encoded.
+pub(crate) fn decode_userinfo(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        let escaped = (byte == b'%')
+            .then(|| bytes.get(index + 1..index + 3))
+            .flatten()
+            .and_then(|hex| std::str::from_utf8(hex).ok())
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        match escaped {
+            Some(escaped) => {
+                decoded.push(escaped);
+                index += 3;
+            }
+            None => {
+                decoded.push(byte);
+                index += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&decoded).into_owned()
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn decodes_what_it_encodes() {
+        assert_eq!(
+            super::decode_userinfo(&super::encode_userinfo("p@ss:w/rd#1 é")),
+            "p@ss:w/rd#1 é"
+        );
+        assert_eq!(super::decode_userinfo("100%"), "100%");
+    }
+
     #[test]
     fn encodes_reserved_characters() {
         assert_eq!(super::encode_userinfo("p@ss:w/rd#1"), "p%40ss%3Aw%2Frd%231");

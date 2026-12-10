@@ -1,4 +1,5 @@
 mod app;
+pub mod backup;
 mod config;
 mod console;
 pub mod custom_playlist;

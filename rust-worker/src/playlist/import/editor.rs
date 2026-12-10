@@ -749,13 +749,15 @@ pub async fn staged(
         queued_at: context.queued_at,
     };
     if context.backup {
-        // The backup (Spatie's `backup:run`) stays in the editor, which then queues the chunks
-        return crate::support::callbacks::push(
-            "import",
-            "App\\Jobs\\RustWorker\\PlaylistBackupRequested@handle",
-            json!({"playlist_id": playlist_id, "options": options, "context": context}),
-        )
-        .await;
+        // A database backup first, which then queues the chunks
+        crate::jobs::BackupBeforePlaylistImport {
+            playlist_id,
+            options,
+            context,
+        }
+        .dispatch()
+        .await?;
+        return Ok(());
     }
     ImportPlaylistChunks { options, context }.dispatch().await?;
     Ok(())

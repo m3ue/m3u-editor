@@ -77,7 +77,7 @@ class CustomDashboard extends Dashboard
             $additionalActions[] = Action::make('backups')
                 ->label(__('Backups'))
                 ->icon('heroicon-m-archive-box')
-                ->url(Backups::getUrl())
+                ->url('/backups')
                 ->color('gray');
             $additionalActions[] = Action::make('logs')
                 ->label(__('Logs'))

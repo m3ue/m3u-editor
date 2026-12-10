@@ -2,9 +2,116 @@
 // The props of the Inertia pages, from the Rust types their handlers render.
 
 /**
+ * An action: a button, which may ask for confirmation and fill a form before it posts
+ * (or, for a link, before it opens).
+ */
+export type Action = { name: string, label: string, icon: Icon | null, variant: Variant, 
+/**
+ * Only the icon shows, with the label as its tooltip.
+ */
+icon_only: boolean, 
+/**
+ * Where it goes. A row action's `{key}` is the row's key; a bulk action posts the keys.
+ */
+url: string, method: Method, 
+/**
+ * A link (a download) instead of a submission.
+ */
+link: boolean, confirm: Confirm | null, fields: Array<Field>, };
+
+/**
  * The signed-in user, as every page sees them.
  */
 export type AuthUser = { id: number, name: string, email: string, avatar_url: string | null, is_admin: boolean, };
+
+/**
+ * A select's option.
+ */
+export type Choice = { value: string, label: string, };
+
+/**
+ * A column.
+ */
+export type Column = { 
+/**
+ * The row's cell it shows.
+ */
+name: string, label: string, kind: ColumnKind, sortable: boolean, };
+
+/**
+ * How a column's cells look.
+ */
+export type ColumnKind = "text" | "code" | "badge" | "boolean";
+
+/**
+ * What an action's dialog says.
+ */
+export type Confirm = { title: string, description: string | null, submit_label: string, };
+
+export type Direction = "asc" | "desc";
+
+/**
+ * A form field in an action's dialog.
+ */
+export type Field = { name: string, label: string, help: string | null, required: boolean, input: Input, };
+
+/**
+ * The icons actions may show (Lucide's, in `components/resource/icons.ts`). Add one in both
+ * places.
+ */
+export type Icon = "archive-restore" | "database-backup" | "download" | "pencil" | "plus" | "refresh-cw" | "trash2" | "upload";
+
+/**
+ * What a field takes.
+ */
+export type Input = { "type": "text", default: string | null, } | { "type": "toggle", default: boolean, } | { "type": "select", options: Array<Choice>, default: string | null, } | { "type": "file", accept: Array<string>, };
+
+export type JsonValue = number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
+
+export type Method = "get" | "post" | "put" | "patch" | "delete";
+
+/**
+ * Which page of rows the table shows.
+ */
+export type Pagination = { page: number, per_page: number, total: number, last_page: number, };
+
+/**
+ * A row: its key (what row and bulk actions receive), its cells, already formatted, and the
+ * row actions it offers.
+ */
+export type Row = { key: string, cells: { [key in string]: JsonValue }, actions: Array<string>, };
+
+/**
+ * The table's order.
+ */
+export type Sort = { column: string, direction: Direction, };
+
+/**
+ * A table, as the page's props carry it.
+ */
+export type Table = { columns: Array<Column>, rows: Array<Row>, 
+/**
+ * The search box's text, when the table has one.
+ */
+search: string | null, searchable: boolean, sort: Sort | null, pagination: Pagination, 
+/**
+ * The actions above the table.
+ */
+header_actions: Array<Action>, 
+/**
+ * The actions on each row (those its `actions` name).
+ */
+row_actions: Array<Action>, 
+/**
+ * The actions on the selected rows. The table has checkboxes when there are any.
+ */
+bulk_actions: Array<Action>, 
+/**
+ * What the table says when it has no rows.
+ */
+empty: string, };
+
+export type Variant = "default" | "secondary" | "outline" | "ghost" | "destructive";
 
 /** The signed-in user's home: what they have, at a glance. */
 export type Dashboard = {
@@ -17,6 +124,11 @@ export type Dashboard = {
 export type AuthLogin = {
     /** Where the form posts: its own path (`LOGIN_PATH`). */
     action: string;
+};
+
+/** The backups. */
+export type BackupsIndex = {
+    table: Table;
 };
 
 /** The props every page gets. */
@@ -33,6 +145,7 @@ export type SharedData = {
 export type PagePropsByComponent = {
     'Dashboard': Dashboard;
     'auth/Login': AuthLogin;
+    'backups/Index': BackupsIndex;
 };
 
 /** The props of the page `Component`, such as `PageProps<'users/Index'>`. */

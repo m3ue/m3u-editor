@@ -157,6 +157,20 @@ pub struct Editor {
     #[env("BROADCAST_ON_DEMAND_STARTUP_GRACE_SECONDS")]
     pub broadcast_on_demand_startup_grace_seconds: Option<String>,
 
+    /// `env('BACKUP_ARCHIVE_PASSWORD')`: the password backup archives are encrypted with.
+    #[env("BACKUP_ARCHIVE_PASSWORD")]
+    pub backup_archive_password: Option<String>,
+
+    /// `env('PG_CLIENT_VERSION')`: the PostgreSQL client tools' major version backups dump and
+    /// restore with, when an external server is newer than the bundled client.
+    #[env("PG_CLIENT_VERSION")]
+    pub pg_client_version: Option<String>,
+
+    /// The PHP binary the editor's `artisan` runs with (maintenance mode and migrations around a
+    /// backup restore). `php` on the `PATH` unless set.
+    #[env("PHP_BINARY")]
+    pub php_binary: Option<String>,
+
     /// `env('PUSH_RELAY_URL', 'https://push-relay.sparkison.dev')`: the relay TV notifications
     /// are pushed to devices through.
     #[env("PUSH_RELAY_URL")]

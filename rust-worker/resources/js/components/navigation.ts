@@ -217,7 +217,7 @@ export const navigation: NavSection[] = [
                 ],
             },
             { title: 'System Health', href: '/system-health', icon: HeartPulse },
-            { title: 'Backup & Restore', href: '/backups', icon: HardDrive },
+            { title: 'Backup & Restore', href: '/backups', ported: true, icon: HardDrive, adminOnly: true },
         ],
     },
     {

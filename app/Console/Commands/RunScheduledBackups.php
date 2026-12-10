@@ -2,12 +2,10 @@
 
 namespace App\Console\Commands;
 
-use App\Jobs\CreateBackup;
-use App\Jobs\PruneOldBackups;
+use App\Services\RustWorker;
 use App\Settings\GeneralSettings;
 use Cron\CronExpression;
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\Bus;
 
 class RunScheduledBackups extends Command
 {
@@ -28,7 +26,7 @@ class RunScheduledBackups extends Command
     /**
      * Execute the console command.
      */
-    public function handle(GeneralSettings $settings)
+    public function handle(GeneralSettings $settings, RustWorker $worker): void
     {
         if ($settings->auto_backup_database) {
             // Check if due yet
@@ -39,14 +37,16 @@ class RunScheduledBackups extends Command
                 $max = $settings->auto_backup_database_max_backups;
                 $deleteAfterDays = $settings->auto_backup_database_delete_after_days;
 
-                // Create the replacement backup first, then prune to the configured
-                // max/age limits. Pruning before the replacement exists (the previous
-                // behavior) could leave zero backups available if the replacement
-                // job was delayed or failed.
-                Bus::chain([
-                    new CreateBackup,
-                    new PruneOldBackups($max, $deleteAfterDays, requireBackupSince: now()),
-                ])->dispatch();
+                // The worker creates the replacement backup first, then prunes to the
+                // configured max/age limits once it exists, so a delayed or failed
+                // backup can't leave zero backups available.
+                $worker->push('backup.create', [
+                    'include_files' => false,
+                    'prune' => [
+                        'max_backups' => $max,
+                        'delete_after_days' => $deleteAfterDays,
+                    ],
+                ]);
             }
         }
     }

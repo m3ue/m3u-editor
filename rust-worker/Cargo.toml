@@ -34,6 +34,15 @@ regex = "1.13.2"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Port of spatie/laravel-backup (pinned exactly while pre-1.0): the editor's backups.
+spatie-laravel-backup = { version = "=0.1.5", default-features = false, features = ["database-postgres"] }
+# The backup crate's own date and archive types, for listing and restoring its archives
+bzip2 = "0.6"
+chrono = "0.4"
+chrono-tz = "0.10"
+spatie-db-dumper = "0.1"
+tempfile = "3"
+zip = { version = "9.8", default-features = false, features = ["deflate", "bzip2", "aes-crypto"] }
 sha2 = "0.11.3"
 # The TypeScript of the UI's page props (Wayfinder's `#[derive(Page)]` builds on it)
 ts-rs = { version = "12", features = ["serde-compat", "serde-json-impl"] }

@@ -6,7 +6,6 @@ use App\Filament\Auth\EditProfile;
 use App\Filament\Auth\Login;
 use App\Filament\CopilotTools\EpgMappingStateTool;
 use App\Filament\Navigation\AdminNavigationMenuBuilder;
-use App\Filament\Pages\Backups;
 use App\Filament\Pages\CustomDashboard;
 use App\Filament\Widgets\ActiveStreamsWidget;
 use App\Filament\Widgets\ContentBreakdownChart;
@@ -56,7 +55,6 @@ use Illuminate\Routing\Middleware\SubstituteBindings;
 use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\View\Middleware\ShareErrorsFromSession;
-use ShuvroRoy\FilamentSpatieLaravelBackup\FilamentSpatieLaravelBackupPlugin;
 use Throwable;
 
 class AdminPanelProvider extends DeferrablePanelProvider
@@ -174,9 +172,6 @@ class AdminPanelProvider extends DeferrablePanelProvider
                 PluginsOverviewWidget::class,
             ])
             ->plugins(array_filter([
-                FilamentSpatieLaravelBackupPlugin::make()
-                    ->authorize($this->isAdmin(...))
-                    ->usingPage(Backups::class),
                 FilamentLanguageSwitcherPlugin::make()
                     ->locales([
                         ['code' => 'en', 'name' => 'English', 'flag' => 'us'],

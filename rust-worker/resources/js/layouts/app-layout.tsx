@@ -16,7 +16,9 @@ export default function AppLayout({ children }: { children: ReactNode }) {
 
     useEffect(() => {
         if (flash.toast) {
-            toast[flash.toast.type](flash.toast.message);
+            toast[flash.toast.type](__(flash.toast.message), {
+                description: flash.toast.description ? __(flash.toast.description) : undefined,
+            });
         }
     }, [flash]);
 

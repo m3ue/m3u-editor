@@ -1,5 +1,6 @@
 mod aiostreams;
 mod alerts;
+mod backups;
 mod cached_content_download;
 mod channel_scrubber;
 mod copy_attributes;
@@ -49,6 +50,7 @@ pub use aiostreams::{
     queue_resolution as queue_aiostreams_resolution,
 };
 pub use alerts::{SendAlertEmail, SendChatAlert};
+pub use backups::{BackupBeforePlaylistImport, CreateBackup, Prune as BackupPrune, RestoreBackup};
 pub use cached_content_download::{DownloadCachedContent, DownloadCachedContentFile};
 pub use channel_scrubber::{ProcessChannelScrubber, ScrubChannels};
 pub use copy_attributes::CopyAttributesToPlaylist;
@@ -76,8 +78,8 @@ pub use follow_ups::RunFollowUps;
 pub use generate_epg_cache::{GenerateEpgCache, StartEpgCache, cache_failed};
 pub use import_epg_channels::ImportEpgChannels;
 pub use import_playlist::{
-    CompletePlaylistImport, FailPlaylistImport, ImportM3uPlaylist, ImportPlaylistChunks, ImportPlaylistSeries,
-    ImportXtreamPlaylist, ProcessPlaylistImport,
+    CompletePlaylistImport, ImportM3uPlaylist, ImportPlaylistChunks, ImportPlaylistSeries, ImportXtreamPlaylist,
+    ProcessPlaylistImport,
 };
 pub use media_server_sync::{RefreshMediaServerLibrary, StartMediaServerSync, SyncMediaServer};
 pub use network_broadcast::{ControlNetworkBroadcast, HandleNetworkBroadcastCallback};

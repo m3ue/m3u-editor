@@ -112,7 +112,7 @@
 		import rust @ui_exact
 		@ui path_regexp ^/(?:logout|handoff/[^/]+|lang/[A-Za-z_]+\.json)$
 		import rust @ui
-		@ui_pages path_regexp ^/(?:actor-filmography|aed-profiles|aliases|assets|backups|browse-shows|cached-downloads|categories|channel-scrubbers|channels|create-plugin|custom-playlists|devices|download-queue|dvr-recording-rules|dvr-recordings|dynamic-groups|easy-editor|epg-channels|epg-maps|epgs|filament-spatie-backup|groups|log-viewer|m3u-proxy-stream-monitor|media-server-integrations|merged-epgs|merged-playlists|networks|personal-access-tokens|playlist-auths|playlist-viewers|playlists|plugin-install-reviews|plugins|plugins-dashboard|post-processes|profile|queue-monitor|release-logs|series|series-dynamic-groups|settings|sports-games|stream-file-settings|stream-profiles|system-health|users|vod-dynamic-groups|vod-groups|vods|watch-history|watch-history-integrations)(?:/.*)?$
+		@ui_pages path_regexp ^/(?:actor-filmography|aed-profiles|aliases|assets|backups|browse-shows|cached-downloads|categories|channel-scrubbers|channels|create-plugin|custom-playlists|devices|download-queue|dvr-recording-rules|dvr-recordings|dynamic-groups|easy-editor|epg-channels|epg-maps|epgs|groups|log-viewer|m3u-proxy-stream-monitor|media-server-integrations|merged-epgs|merged-playlists|networks|personal-access-tokens|playlist-auths|playlist-viewers|playlists|plugin-install-reviews|plugins|plugins-dashboard|post-processes|profile|queue-monitor|release-logs|series|series-dynamic-groups|settings|sports-games|stream-file-settings|stream-profiles|system-health|users|vod-dynamic-groups|vod-groups|vods|watch-history|watch-history-integrations)(?:/.*)?$
 		import rust @ui_pages
 
 		# Vite's build: the editor's own files, else the UI's (rust-worker/public/build)

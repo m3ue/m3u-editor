@@ -4,7 +4,6 @@ namespace App\Filament\Clusters\Settings\Pages;
 
 use App\Filament\Actions\CronHelperAction;
 use App\Filament\Clusters\Settings\Pages\Concerns\BaseSettingsPage;
-use App\Filament\Pages\Backups;
 use App\Rules\Cron;
 use App\Services\DateFormatService;
 use BackedEnum;
@@ -41,7 +40,7 @@ class ManageBackupSettings extends BaseSettingsPage
                 ->label(__('Manage Backups'))
                 ->color('gray')
                 ->icon('heroicon-o-archive-box')
-                ->url(Backups::getUrl()),
+                ->url('/backups'),
         ];
     }
 

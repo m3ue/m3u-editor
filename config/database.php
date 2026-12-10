@@ -252,22 +252,6 @@ return [
 
     /*
     |--------------------------------------------------------------------------
-    | PostgreSQL Backup/Restore Client Version
-    |--------------------------------------------------------------------------
-    |
-    | The image bundles PostgreSQL 17 and 18 client tools. Set PG_CLIENT_VERSION
-    | to the major version backup/restore should use when it differs from the
-    | bundled default (17) - never auto-detected. start-container sets this
-    | automatically to match the active embedded Postgres major; it only
-    | needs to be set by hand when connecting to an external server. See
-    | App\Services\PostgresDumpBinaryResolver.
-    |
-    */
-
-    'pg_client_version' => env('PG_CLIENT_VERSION'),
-
-    /*
-    |--------------------------------------------------------------------------
     | Embedded PostgreSQL Status File
     |--------------------------------------------------------------------------
     |

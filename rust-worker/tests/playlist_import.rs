@@ -5,8 +5,8 @@
 //! are the xtream, m3u, import-options and complete parity suites'.
 
 use app::jobs::{
-    CompletePlaylistImport, ImportM3uPlaylist, ImportPlaylistChunks, ImportPlaylistSeries, ImportXtreamPlaylist,
-    ProcessPlaylistImport, SendChatAlert, SyncCompleted,
+    BackupBeforePlaylistImport, CompletePlaylistImport, ImportM3uPlaylist, ImportPlaylistChunks, ImportPlaylistSeries,
+    ImportXtreamPlaylist, ProcessPlaylistImport, SendChatAlert, SyncCompleted,
 };
 use app::models::{SyncRun, SyncRunPhase as Phase};
 use app::playlist::import::editor::{self, Context, Failure, Staged, Start};
@@ -894,9 +894,8 @@ async fn staged_rows_get_the_deferred_edits_then_the_chunk_import(_app: Applicat
 }
 
 #[laravel::test]
-async fn a_pre_sync_backup_runs_in_the_editor_before_the_chunks(_app: Application) -> laravel::Result<()> {
+async fn a_pre_sync_backup_runs_before_the_chunks(_app: Application) -> laravel::Result<()> {
     let queue = queue::fake();
-    let callbacks = app::support::callbacks::fake();
     let fixture = fixture().await?;
     let playlist_id = fixture.xtream_playlist().await?;
 
@@ -913,12 +912,9 @@ async fn a_pre_sync_backup_runs_in_the_editor_before_the_chunks(_app: Applicatio
     .await?;
 
     queue.assert_not_pushed::<ImportPlaylistChunks>();
-    let pushed = callbacks.take();
-    assert_eq!(pushed.len(), 1);
-    assert_eq!(pushed[0].0, "App\\Jobs\\RustWorker\\PlaylistBackupRequested@handle");
-    assert_eq!(pushed[0].1["playlist_id"], playlist_id);
-    assert_eq!(pushed[0].1["options"]["batch_no"], "batch-1");
-    assert_eq!(pushed[0].1["context"]["backup"], true);
+    queue.assert_pushed_where::<BackupBeforePlaylistImport>(|job| {
+        job.playlist_id == playlist_id && job.options.batch_no == "batch-1" && job.context.backup
+    });
     Ok(())
 }
 

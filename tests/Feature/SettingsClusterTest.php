@@ -14,7 +14,6 @@ use App\Filament\Clusters\Settings\Pages\ManageSmtpSettings;
 use App\Filament\Clusters\Settings\Pages\ManageSyncSettings;
 use App\Filament\Clusters\Settings\Pages\ManageTvAppSettings;
 use App\Filament\Clusters\Settings\SettingsCluster;
-use App\Filament\Pages\Backups;
 use App\Filament\Resources\CachedContentFiles\CachedContentFileResource;
 use App\Jobs\RestartQueue;
 use App\Models\User;
@@ -183,7 +182,7 @@ it('shows only the header actions that belong to each settings sub-page', functi
 it('links the backups page header to the backups manager', function () {
     Livewire::test(ManageBackupSettings::class)
         ->assertActionVisible('manage_backups')
-        ->assertActionHasUrl('manage_backups', Backups::getUrl());
+        ->assertActionHasUrl('manage_backups', '/backups');
 });
 
 it('only links to cached items while caching is enabled', function () {

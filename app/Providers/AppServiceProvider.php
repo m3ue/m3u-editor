@@ -12,7 +12,6 @@ use App\Events\PlaylistDeleted;
 use App\Events\PlaylistUpdated;
 use App\Filament\Support\LazyPanelRegistry;
 use App\Http\Middleware\EnsureUserCanUseCopilot;
-use App\Livewire\BackupDestinationListRecords;
 use App\Livewire\CopilotChat;
 use App\Livewire\TmdbSearch;
 use App\Models\Bouquet;
@@ -165,9 +164,6 @@ class AppServiceProvider extends ServiceProvider
         // Set WAL mode on SQLite connections
         $this->setWalModeOnSqlite();
 
-        // Setup the gates
-        $this->setupGates();
-
         // Register the model event listeners
         $this->registerModelEventListeners();
 
@@ -192,9 +188,8 @@ class AppServiceProvider extends ServiceProvider
         // Queue workers (Horizon) boot the application once and stay alive
         // for days, so a timezone change made in Preferences after a worker
         // started would otherwise never be picked up by that worker. Re-apply
-        // it before every job so queued jobs (e.g. CreateBackup, whose
-        // filename is generated from the current timezone) stay in sync with
-        // what's configured, without requiring a worker restart.
+        // it before every job so queued jobs stay in sync with what's
+        // configured, without requiring a worker restart.
         Event::listen(JobProcessing::class, function (): void {
             $this->applyTimezoneFromSettings();
         });
@@ -530,20 +525,6 @@ class AppServiceProvider extends ServiceProvider
         } catch (Throwable $e) {
             Log::error('Failed to create jobs table: '.$e->getMessage());
         }
-    }
-
-    /**
-     * Setup the gates.
-     */
-    private function setupGates(): void
-    {
-        // Allow only the admin to download and delete backups
-        Gate::define('download-backup', function (User $user) {
-            return $user->isAdmin();
-        });
-        Gate::define('delete-backup', function (User $user) {
-            return $user->isAdmin();
-        });
     }
 
     /**
@@ -1298,9 +1279,6 @@ class AppServiceProvider extends ServiceProvider
      */
     private function registerLivewireComponents(): void
     {
-        // Register the backup destination list records component
-        Livewire::component('backup-destination-list-records', BackupDestinationListRecords::class);
-
         // Register the TMDB search component
         Livewire::component('tmdb-search', TmdbSearch::class);
         // Replaces the package's registration; package providers boot before this one.

@@ -41,31 +41,6 @@ impl ProcessPlaylistImport {
     }
 }
 
-/// `PlaylistImportFailed`: queued by the editor when a step it still runs (the pre-sync
-/// backup) fails.
-#[derive(Queueable)]
-pub struct FailPlaylistImport {
-    pub playlist_id: i64,
-    pub batch_no: String,
-    pub failure: Failure,
-    #[serde(default)]
-    pub context: Context,
-}
-
-#[job(name = "playlist.import-failed", tries = 1)]
-impl FailPlaylistImport {
-    async fn handle(self) -> laravel::Result<()> {
-        editor::failed(
-            self.playlist_id,
-            &self.batch_no,
-            &Value::Null,
-            self.failure,
-            &self.context,
-        )
-        .await
-    }
-}
-
 /// Queued by `playlist.import` for an Xtream API playlist: fetches the provider's streams,
 /// syncs source groups, groups and series categories, and stages the channel rows, then
 /// hands them to `playlist.import-chunks` ([`editor::staged`]).

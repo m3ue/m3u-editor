@@ -5005,18 +5005,6 @@ parameters:
 			path: app/Http/Controllers/Auth/OidcController.php
 
 		-
-			message: '#^Call to function abort_if\(\) with false and 404 will always evaluate to false\.$#'
-			identifier: function.impossibleType
-			count: 1
-			path: app/Http/Controllers/BackupDownloadController.php
-
-		-
-			message: '#^Strict comparison using \=\=\= between resource\|null and false will always evaluate to false\.$#'
-			identifier: identical.alwaysFalse
-			count: 1
-			path: app/Http/Controllers/BackupDownloadController.php
-
-		-
 			message: '#^Parameter \#2 \$direction of method Illuminate\\Database\\Eloquent\\Builder\<App\\Models\\Channel\>\:\:orderBy\(\) expects ''asc''\|''desc''\|SortDirection, ''ASC''\|''DESC'' given\.$#'
 			identifier: argument.type
 			count: 1
@@ -6623,24 +6611,6 @@ parameters:
 			identifier: nullsafe.neverNull
 			count: 1
 			path: app/Livewire/ArrSearch.php
-
-		-
-			message: '#^Call to method getPollingInterval\(\) on an unknown class App\\Livewire\\FilamentSpatieLaravelBackupPlugin\.$#'
-			identifier: class.notFound
-			count: 1
-			path: app/Livewire/BackupDestinationListRecords.php
-
-		-
-			message: '#^PHPDoc tag @var for variable \$plugin contains unknown class App\\Livewire\\FilamentSpatieLaravelBackupPlugin\.$#'
-			identifier: class.notFound
-			count: 1
-			path: app/Livewire/BackupDestinationListRecords.php
-
-		-
-			message: '#^PHPDoc tag @var with type App\\Livewire\\FilamentSpatieLaravelBackupPlugin is not subtype of native type Filament\\Contracts\\Plugin\.$#'
-			identifier: varTag.nativeType
-			count: 1
-			path: app/Livewire/BackupDestinationListRecords.php
 
 		-
 			message: '#^Negated boolean expression is always true\.$#'

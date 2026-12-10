@@ -397,12 +397,87 @@ fn timezone(text: &[u8], at: &mut usize) -> Option<TimeZone> {
     }
 }
 
+/// PHP's `date()` (`DateTime::format()`, as `Carbon::format()` calls it): `at` written with a
+/// PHP format string, such as the `date_format` setting.
+pub fn format(at: &ZonedDateTime, format: &str) -> String {
+    let mut out = String::new();
+    let mut chars = format.chars();
+    while let Some(char) = chars.next() {
+        let hour12 = match at.hour() % 12 {
+            0 => 12,
+            hour => hour,
+        };
+        match char {
+            'd' => out.push_str(&format!("{:02}", at.day())),
+            'D' => out.push_str(&at.strftime("%a").to_string()),
+            'j' => out.push_str(&at.day().to_string()),
+            'l' => out.push_str(&at.strftime("%A").to_string()),
+            'N' => out.push_str(&at.weekday().to_monday_one_offset().to_string()),
+            'S' => out.push_str(match at.day() {
+                1 | 21 | 31 => "st",
+                2 | 22 => "nd",
+                3 | 23 => "rd",
+                _ => "th",
+            }),
+            'w' => out.push_str(&at.weekday().to_sunday_zero_offset().to_string()),
+            'z' => out.push_str(&(at.day_of_year() - 1).to_string()),
+            'W' => out.push_str(&format!("{:02}", at.date().iso_week_date().week())),
+            'F' => out.push_str(&at.strftime("%B").to_string()),
+            'M' => out.push_str(&at.strftime("%b").to_string()),
+            'm' => out.push_str(&format!("{:02}", at.month())),
+            'n' => out.push_str(&at.month().to_string()),
+            't' => out.push_str(&at.days_in_month().to_string()),
+            'L' => out.push(if at.in_leap_year() { '1' } else { '0' }),
+            'o' => out.push_str(&at.date().iso_week_date().year().to_string()),
+            'Y' => out.push_str(&at.year().to_string()),
+            'y' => out.push_str(&format!("{:02}", at.year().rem_euclid(100))),
+            'a' => out.push_str(if at.hour() < 12 { "am" } else { "pm" }),
+            'A' => out.push_str(if at.hour() < 12 { "AM" } else { "PM" }),
+            'g' => out.push_str(&hour12.to_string()),
+            'G' => out.push_str(&at.hour().to_string()),
+            'h' => out.push_str(&format!("{hour12:02}")),
+            'H' => out.push_str(&format!("{:02}", at.hour())),
+            'i' => out.push_str(&format!("{:02}", at.minute())),
+            's' => out.push_str(&format!("{:02}", at.second())),
+            'u' => out.push_str(&format!("{:06}", at.subsec_nanosecond() / 1_000)),
+            'v' => out.push_str(&format!("{:03}", at.subsec_nanosecond() / 1_000_000)),
+            'e' => out.push_str(at.time_zone().iana_name().unwrap_or("UTC")),
+            'T' => out.push_str(&at.strftime("%Z").to_string()),
+            'P' => out.push_str(&at.strftime("%:z").to_string()),
+            'p' if at.offset().seconds() == 0 => out.push('Z'),
+            'p' => out.push_str(&at.strftime("%:z").to_string()),
+            'O' => out.push_str(&at.strftime("%z").to_string()),
+            'Z' => out.push_str(&at.offset().seconds().to_string()),
+            'c' => out.push_str(&self::format(at, "Y-m-d\\TH:i:sP")),
+            'r' => out.push_str(&self::format(at, "D, d M Y H:i:s O")),
+            'U' => out.push_str(&at.timestamp().as_second().to_string()),
+            '\\' => out.extend(chars.next()),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     /// Outputs of PHP 8.4's `DateTime::createFromFormat($format, $text, new
     /// DateTimeZone('America/New_York'))` at 2026-12-04 17:57:36 there.
+    #[test]
+    fn formats_like_php_date() {
+        let at: Timestamp = "2026-03-01T17:05:09.123456Z".parse().unwrap();
+        let at = at.to_zoned_datetime(TimeZone::get("America/New_York").unwrap());
+        assert_eq!(format(&at, "Y-m-d H:i:s"), "2026-03-01 12:05:09");
+        assert_eq!(format(&at, "D, M jS Y g:i A T"), "Sun, Mar 1st 2026 12:05 PM EST");
+        assert_eq!(
+            format(&at, "l \\a\\t G \\o\\f N w z t L u v O P"),
+            "Sunday at 12 of 7 0 59 31 0 123456 123 -0500 -05:00"
+        );
+        assert_eq!(format(&at, "c"), "2026-03-01T12:05:09-05:00");
+        assert_eq!(format(&at, "U"), "1772384709");
+    }
+
     #[test]
     fn parses_like_php() {
         let zone = TimeZone::get("America/New_York").unwrap();

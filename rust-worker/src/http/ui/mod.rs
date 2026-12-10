@@ -3,12 +3,15 @@
 //! which now lives under `/prev`.
 
 pub(crate) mod auth;
+mod backups;
 mod build;
 mod dashboard;
 mod lang;
 mod prev;
+pub mod resource;
 
 use laravel::auth::{Authenticate, RedirectIfAuthenticated};
+use laravel::http::middleware::{LimitUploads, Timeout};
 use laravel::inertia::{self, Props, RootPage};
 use laravel::prelude::*;
 use laravel::view::Html;
@@ -31,6 +34,16 @@ pub fn routes(route: &mut Router) {
         route.middleware(Authenticate).group(|route| {
             route.post("/logout", auth::destroy);
             route.get("/", dashboard::show);
+            route.get("/backups", backups::index);
+            route.post("/backups", backups::store);
+            route.delete("/backups", backups::destroy_selected);
+            route.post("/backups/restore", backups::restore);
+            route
+                .post("/backups/upload", backups::upload)
+                .middleware(LimitUploads::megabytes(1024))
+                .middleware(Timeout::after(60.minutes()));
+            route.get("/backups/{disk}/{path}/download", backups::download);
+            route.delete("/backups/{disk}/{path}", backups::destroy);
         });
     });
     prev::routes(route);
