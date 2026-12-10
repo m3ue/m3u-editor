@@ -2718,6 +2718,7 @@ dependencies = [
  "bzip2",
  "chrono",
  "chrono-tz",
+ "cronexpr",
  "flate2",
  "futures-util",
  "hex",

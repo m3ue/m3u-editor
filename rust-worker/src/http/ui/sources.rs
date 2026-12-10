@@ -5,8 +5,8 @@
 use laravel::auth::Authenticated;
 use laravel::cache;
 use laravel::prelude::*;
-use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
+use laravel::time::{Timestamp, ZonedDateTime};
 use laravel_rust_wayfinder::Page;
 use serde_json::{Value, json};
 
@@ -34,6 +34,7 @@ const SORTABLE: &[&str] = &[
     "enable_proxy",
     "auto_sync",
     "synced",
+    "sync_interval",
     "sync_time",
     "created_at",
     "updated_at",
@@ -93,16 +94,17 @@ pub async fn index(
     }
     let (playlists, _, pagination) = resource::paginate(records, &page_query, SEARCHABLE, SORTABLE, "id").await?;
 
+    let format_zoned = |at: &ZonedDateTime| php_date_format::format(at, &date_format);
     let formatted = |at: Option<Timestamp>| {
         // The columns hold the editor's wall clock, which reads back as UTC
-        at.map(|at| php_date_format::format(&at.to_zoned_datetime(TimeZone::UTC), &date_format))
+        at.map(|at| format_zoned(&at.to_zoned_datetime(TimeZone::UTC)))
     };
     let mut syncing = false;
     let mut rows = Vec::with_capacity(playlists.len());
     for playlist in &playlists {
         let processing = is_processing(playlist);
         syncing |= processing || playlist.status == "processing";
-        rows.push(row(playlist, processing, &formatted, &timezone).await?);
+        rows.push(row(playlist, processing, &formatted, &format_zoned, &timezone).await?);
     }
 
     let sports = crate::sports::Sports::new(&settings, app_time::instant(), timezone.clone()).is_enabled();
@@ -201,6 +203,7 @@ fn columns(proxy: bool) -> Vec<Column> {
     columns.extend([
         Column::boolean("auto_sync", "Auto Sync").sortable().toggleable(),
         Column::text("synced", "Last Synced").sortable().toggleable(),
+        Column::text("sync_interval", "Next Sync").sortable().toggleable(),
         Column::text("sync_time", "Sync Time").sortable().toggleable(),
         Column::text("exp_date", "Expiry Date").hidden(),
         Column::text("created_at", "Created at").sortable().hidden(),
@@ -214,6 +217,7 @@ async fn row(
     playlist: &Playlist,
     processing: bool,
     formatted: &impl Fn(Option<Timestamp>) -> Option<String>,
+    format_zoned: &impl Fn(&ZonedDateTime) -> String,
     timezone: &TimeZone,
 ) -> laravel::Result<Row> {
     let source = playlist.source_type.as_deref().unwrap_or_default();
@@ -252,6 +256,10 @@ async fn row(
         .cell("enable_proxy", playlist.enable_proxy)
         .cell("auto_sync", playlist.auto_sync)
         .cell("synced", formatted(playlist.synced))
+        .cell(
+            "sync_interval",
+            next_sync(playlist, timezone).map_or_else(|| "N/A".to_owned(), |next| format_zoned(&next)),
+        )
         .cell("sync_time", playlist.sync_time.map(sync_time))
         .cell("exp_date", expiry(playlist, timezone))
         .cell("created_at", formatted(playlist.created_at))
@@ -427,6 +435,28 @@ fn status_label(status: &str) -> String {
 
 fn enabled(count: u64) -> String {
     lang::trans("Enabled: :count", &[("count", &count)])
+}
+
+/// `Playlist::nextScheduledSyncAfter(now())`, while auto sync is on: the sync interval's next
+/// run, or `None` when it isn't a valid cron expression ("24hr" is midnight).
+fn next_sync(playlist: &Playlist, timezone: &TimeZone) -> Option<ZonedDateTime> {
+    if !playlist.auto_sync {
+        return None;
+    }
+    let expression = match playlist.sync_interval.trim() {
+        "24hr" => "0 0 * * *",
+        "" => return None,
+        expression => expression,
+    };
+    let zone = timezone.iana_name().unwrap_or("UTC");
+    let crontab = cronexpr::parse_crontab(&format!("{expression} {zone}")).ok()?;
+    let now = app_time::instant().to_string();
+    let next = crontab.find_next(now.as_str()).ok()?;
+    Some(
+        Timestamp::from_second(next.timestamp().as_second())
+            .ok()?
+            .to_zoned_datetime(timezone.clone()),
+    )
 }
 
 /// `gmdate('H:i:s', (int) $state)`.

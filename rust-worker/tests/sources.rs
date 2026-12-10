@@ -71,7 +71,14 @@ async fn users_list_their_own_sources_with_counts(app: Application) -> laravel::
         Values::new().set("status", "completed").set("xtream", true),
     )
     .await?;
-    let sports = playlist(&alice, "Sports", Values::new().set("status", "processing")).await?;
+    let sports = playlist(
+        &alice,
+        "Sports",
+        Values::new()
+            .set("status", "processing")
+            .set("sync_interval", "not cron"),
+    )
+    .await?;
     playlist(&bob, "Bob's", Values::new()).await?;
     channels(&alice, news, 3, false, true).await?;
     channels(&alice, news, 2, false, false).await?;
@@ -91,6 +98,11 @@ async fn users_list_their_own_sources_with_counts(app: Application) -> laravel::
         .equals("table.rows.0.descriptions.live_channels_count", "Enabled: 3")
         .equals("table.rows.0.cells.vod_channels_count", 1)
         .equals("table.rows.0.cells.available_streams", "∞")
+        // "24hr" syncs at midnight; an interval that isn't cron never does
+        .satisfies("table.rows.0.cells.sync_interval", |next: String| {
+            next.ends_with("00:00:00")
+        })
+        .equals("table.rows.1.cells.sync_interval", "N/A")
         .equals("table.rows.0.selectable", true)
         .equals("table.rows.1.selectable", false)
         .equals("table.poll", 3);

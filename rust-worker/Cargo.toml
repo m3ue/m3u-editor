@@ -46,6 +46,8 @@ spatie-db-dumper = "0.1"
 tempfile = "3"
 zip = { version = "9.8", default-features = false, features = ["deflate", "bzip2", "aes-crypto"] }
 sha2 = "0.11.3"
+# Cron expressions (the version the framework's scheduler uses): when a playlist syncs next
+cronexpr = "1.7.2"
 # The TypeScript of the UI's page props (Wayfinder's `#[derive(Page)]` builds on it)
 ts-rs = { version = "12", features = ["serde-compat", "serde-json-impl"] }
 tokio = { version = "1.54.1", features = ["fs", "io-util", "sync", "time"] }
