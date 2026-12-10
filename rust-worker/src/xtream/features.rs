@@ -45,6 +45,9 @@ pub struct Integration {
     pub aiostreams_tmdb_enrich: Option<bool>,
     /// The id prefixes the manifest's `meta` resource serves (`null` before a sync).
     pub aiostreams_meta_id_prefixes: Option<Value>,
+    /// The default match profile for movies, and for series.
+    pub aiostreams_movie_profile_id: Option<i64>,
+    pub aiostreams_series_profile_id: Option<i64>,
 }
 
 impl Integration {

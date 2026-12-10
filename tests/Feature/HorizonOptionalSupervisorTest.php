@@ -11,13 +11,12 @@ use Laravel\Horizon\ProvisioningPlan;
 dataset('optional feature supervisors', [
     'plugins' => ['PLUGINS_ENABLED', 'm3u-editor-plugin-queue', 'plugins', 'enabled'],
     'schedules direct' => ['SCHEDULES_DIRECT_ENABLED', 'm3u-editor-sd-queue', 'services', 'schedules_direct.enabled'],
-    'aiostreams' => ['AIOSTREAMS_ENABLED', 'aiostreams-queue', 'services', 'aiostreams.enabled'],
     'cached content' => ['CACHED_CONTENT_ENABLED', 'cache-queue', 'cached_content', 'enabled'],
 ]);
 
 it('provisions every optional supervisor by default', function () {
     expect(array_keys(configFileWith('horizon', [])['defaults']))
-        ->toContain('m3u-editor-plugin-queue', 'm3u-editor-sd-queue', 'aiostreams-queue', 'cache-queue');
+        ->toContain('m3u-editor-plugin-queue', 'm3u-editor-sd-queue', 'cache-queue');
 });
 
 it('keeps an optional feature and its supervisor on unless the switch is explicitly false', function (string $envKey, string $supervisor, string $configFile, string $configKey, string $value) {

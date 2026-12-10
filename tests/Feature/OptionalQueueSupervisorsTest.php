@@ -6,7 +6,6 @@ use App\Models\CachedContentFile;
 use App\Models\DvrRecording;
 use App\Models\DvrSetting;
 use App\Models\Epg;
-use App\Models\MediaServerIntegration;
 use App\Models\Plugin;
 use App\Models\User;
 use App\Services\OptionalQueueSupervisors;
@@ -33,7 +32,6 @@ const OPTIONAL_QUEUE_SUPERVISORS = [
     'm3u-editor-plugin-queue',
     'm3u-editor-sd-queue',
     'dvr-queue',
-    'aiostreams-queue',
     'cache-queue',
 ];
 
@@ -46,7 +44,6 @@ beforeEach(function () {
         'm3u-editor-plugin-queue' => ['connection' => 'plugin', 'queue' => ['plugin-invocations'], 'balance' => 'simple', 'maxProcesses' => 1],
         'm3u-editor-sd-queue' => ['connection' => 'redis', 'queue' => ['schedules-direct'], 'balance' => 'simple', 'maxProcesses' => 1],
         'dvr-queue' => ['connection' => 'redis', 'queue' => ['dvr', 'dvr-post', 'dvr-meta'], 'balance' => 'auto', 'maxProcesses' => 4],
-        'aiostreams-queue' => ['connection' => 'redis', 'queue' => ['aiostreams-resolve'], 'balance' => 'auto', 'minProcesses' => 1, 'maxProcesses' => 2],
         'cache-queue' => ['connection' => 'redis', 'queue' => ['cache'], 'balance' => 'auto', 'minProcesses' => 1, 'maxProcesses' => 4],
     ])]);
 });
@@ -125,7 +122,6 @@ it('keeps the supervisor of a feature that is in use', function (string $supervi
     'SchedulesDirect' => ['m3u-editor-sd-queue', fn () => Epg::factory()->create(['source_type' => EpgSourceType::SCHEDULES_DIRECT])],
     'DVR switched on' => ['dvr-queue', fn () => DvrSetting::factory()->enabled()->create()],
     'DVR recordings' => ['dvr-queue', fn () => DvrRecording::factory()->create()],
-    'AIOStreams' => ['aiostreams-queue', fn () => MediaServerIntegration::factory()->create(['type' => 'aiostreams'])],
     'cached content' => ['cache-queue', fn () => CachedContentFile::factory()->create()],
 ]);
 
@@ -149,11 +145,11 @@ it('keeps every supervisor when the feature checks fail', function () {
 
 it('ignores supervisors switched off in config', function () {
     $defaults = config('horizon.defaults');
-    unset($defaults['aiostreams-queue']);
+    unset($defaults['cache-queue']);
     config(['horizon.defaults' => $defaults]);
 
-    expect(app(OptionalQueueSupervisors::class)->leaveOutUnusedSupervisors())->not->toContain('aiostreams-queue')
-        ->and(config('horizon.defaults.aiostreams-queue'))->toBeNull();
+    expect(app(OptionalQueueSupervisors::class)->leaveOutUnusedSupervisors())->not->toContain('cache-queue')
+        ->and(config('horizon.defaults.cache-queue'))->toBeNull();
 });
 
 it('leaves out unused supervisors only when the Horizon master starts', function (string $command, bool $leavesOut) {

@@ -4,10 +4,9 @@ namespace App\Filament\Resources\MediaServerIntegrations\RelationManagers;
 
 use App\Filament\Actions\AioStreamsRescanAction;
 use App\Filament\Resources\Vods\VodResource;
-use App\Jobs\NotifyAioStreamsResolutionComplete;
-use App\Jobs\ResolveAioStreamsChannel;
 use App\Models\Channel;
 use App\Services\AioStreamsCandidateService;
+use App\Services\RustWorker;
 use Filament\Actions\BulkAction;
 use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteBulkAction;
@@ -122,15 +121,15 @@ class AioStreamsMoviesRelationManager extends RelationManager
                     ->action(function (Collection $records) {
                         $records->each(function (Channel $record) {
                             $record->update(['aio_resolution_status' => 'pending']);
-                            ResolveAioStreamsChannel::dispatch($record->id);
+                            app(RustWorker::class)->resolveAioStreamsChannel($record->id);
                         });
 
-                        NotifyAioStreamsResolutionComplete::dispatch(
+                        app(RustWorker::class)->notifyAioStreamsResolution(
                             $records->pluck('id')->all(),
                             [],
                             $records->first()?->user_id,
                             __('Movie rescan'),
-                        )->delay(now()->addSeconds(15));
+                        );
 
                         Notification::make()->success()->title(__(':count movie(s) rescanning, check back shortly', ['count' => $records->count()]))->send();
                     }),

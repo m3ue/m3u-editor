@@ -4,7 +4,6 @@ use App\Filament\Resources\MediaServerIntegrations\Pages\EditMediaServerIntegrat
 use App\Filament\Resources\MediaServerIntegrations\RelationManagers\AioStreamsMoviesRelationManager;
 use App\Filament\Resources\Series\Pages\EditSeries;
 use App\Filament\Resources\Series\RelationManagers\EpisodesRelationManager;
-use App\Jobs\ResolveAioStreamsChannel;
 use App\Models\Channel;
 use App\Models\ChannelFailover;
 use App\Models\Episode;
@@ -14,7 +13,7 @@ use App\Models\Playlist;
 use App\Models\Series;
 use App\Models\User;
 use App\Services\AioStreamsCandidateService;
-use App\Services\AioStreamsQualityParser;
+use App\Services\RustWorker;
 use Filament\Actions\Testing\TestAction;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
@@ -111,34 +110,6 @@ it('lets the user pick and order streams manually from the rescan action', funct
         ->and($this->channel->aio_resolution_status)->toBe('resolved');
 });
 
-it('keeps a manual selection when the item is re-resolved automatically', function () {
-    $service = app(AioStreamsCandidateService::class);
-    $ranked = (new AioStreamsQualityParser)->rank($this->streams);
-    $service->apply($this->channel, $service->selectByKeys($ranked, [AioStreamsCandidateService::streamKey($this->streams[1])]), [AioStreamsCandidateService::streamKey($this->streams[1])]);
-
-    Http::fake(['aiostreams.test/abc/stream/movie/tt1234567.json*' => Http::response(['streams' => $this->streams])]);
-
-    (new ResolveAioStreamsChannel($this->channel->id))->handle(new AioStreamsQualityParser);
-
-    $this->channel->refresh();
-    expect($this->channel->movie_data['aiostreams']['resolved_url'])->toBe('https://debrid.test/movie.1080p.orig.mkv')
-        ->and($this->channel->movie_data['aiostreams']['manual_keys'])->toHaveCount(1)
-        ->and(ChannelFailover::where('channel_id', $this->channel->id)->count())->toBe(0);
-});
-
-it('falls back to the automatic ranking when none of the manual picks are offered anymore', function () {
-    $this->channel->update(['movie_data' => ['aiostreams' => ['manual_keys' => [sha1('gone')]]]]);
-
-    Http::fake(['aiostreams.test/abc/stream/movie/tt1234567.json*' => Http::response(['streams' => $this->streams])]);
-
-    (new ResolveAioStreamsChannel($this->channel->id))->handle(new AioStreamsQualityParser);
-
-    $this->channel->refresh();
-    expect($this->channel->movie_data['aiostreams'])->not->toHaveKey('manual_keys')
-        ->and($this->channel->movie_data['aiostreams']['resolved_url'])->toBe('https://debrid.test/movie.2160p.vo.mkv')
-        ->and(ChannelFailover::where('channel_id', $this->channel->id)->count())->toBe(2);
-});
-
 it('clears a manual selection when rescanning automatically', function () {
     Bus::fake();
     $this->channel->update(['movie_data' => ['aiostreams' => ['manual_keys' => ['abc']]]]);
@@ -152,7 +123,7 @@ it('clears a manual selection when rescanning automatically', function () {
     $this->channel->refresh();
     expect($this->channel->movie_data['aiostreams'])->not->toHaveKey('manual_keys')
         ->and($this->channel->aio_resolution_status)->toBe('pending');
-    Bus::assertDispatched(ResolveAioStreamsChannel::class, fn ($job) => $job->channelId === $this->channel->id);
+    expect(array_column(app(RustWorker::class)->pushedData('aiostreams.resolve-channel'), 'channel_id'))->toContain($this->channel->id);
 });
 
 it('applies a manual selection to an AIOStreams episode', function () {

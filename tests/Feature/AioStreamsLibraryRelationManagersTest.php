@@ -3,14 +3,13 @@
 use App\Filament\Resources\MediaServerIntegrations\Pages\EditMediaServerIntegration;
 use App\Filament\Resources\MediaServerIntegrations\RelationManagers\AioStreamsMoviesRelationManager;
 use App\Filament\Resources\MediaServerIntegrations\RelationManagers\AioStreamsSeriesRelationManager;
-use App\Jobs\ResolveAioStreamsChannel;
-use App\Jobs\ResolveAioStreamsEpisode;
 use App\Models\Channel;
 use App\Models\Episode;
 use App\Models\MediaServerIntegration;
 use App\Models\Playlist;
 use App\Models\Series;
 use App\Models\User;
+use App\Services\RustWorker;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Http;
@@ -91,7 +90,7 @@ it('rescans a movie from the relation manager, even if already resolved', functi
     ])
         ->callTableAction('rescan', $resolved);
 
-    Bus::assertDispatched(ResolveAioStreamsChannel::class, fn ($job) => $job->channelId === $resolved->id);
+    expect(array_column(app(RustWorker::class)->pushedData('aiostreams.resolve-channel'), 'channel_id'))->toContain($resolved->id);
     expect($resolved->fresh()->aio_resolution_status)->toBe('pending');
 });
 
@@ -190,9 +189,9 @@ it('rescans every aired episode for an AIOStreams series from the relation manag
     ])
         ->callTableAction('rescan', $series);
 
-    Bus::assertDispatched(ResolveAioStreamsEpisode::class, fn ($job) => $job->episodeId === $failedEpisode->id);
-    Bus::assertDispatched(ResolveAioStreamsEpisode::class, fn ($job) => $job->episodeId === $resolvedEpisode->id);
-    Bus::assertNotDispatched(ResolveAioStreamsEpisode::class, fn ($job) => $job->episodeId === $unairedEpisode->id);
+    expect(array_column(app(RustWorker::class)->pushedData('aiostreams.resolve-episode'), 'episode_id'))->toContain($failedEpisode->id);
+    expect(array_column(app(RustWorker::class)->pushedData('aiostreams.resolve-episode'), 'episode_id'))->toContain($resolvedEpisode->id);
+    expect(array_column(app(RustWorker::class)->pushedData('aiostreams.resolve-episode'), 'episode_id'))->not->toContain($unairedEpisode->id);
     expect($failedEpisode->fresh()->aio_resolution_status)->toBe('pending')
         ->and($resolvedEpisode->fresh()->aio_resolution_status)->toBe('pending')
         ->and($unairedEpisode->fresh()->aio_resolution_status)->toBe('scheduled');

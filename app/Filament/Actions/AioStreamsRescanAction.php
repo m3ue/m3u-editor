@@ -3,12 +3,10 @@
 namespace App\Filament\Actions;
 
 use App\Filament\Resources\AioStreamsMatchProfiles\AioStreamsMatchProfileResource;
-use App\Jobs\NotifyAioStreamsResolutionComplete;
-use App\Jobs\ResolveAioStreamsChannel;
-use App\Jobs\ResolveAioStreamsEpisode;
 use App\Models\Channel;
 use App\Models\Episode;
 use App\Services\AioStreamsCandidateService;
+use App\Services\RustWorker;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Repeater;
@@ -221,15 +219,13 @@ final class AioStreamsRescanAction
                 'aio_resolution_status' => 'pending',
             ]);
 
-            ResolveAioStreamsChannel::dispatch($record->id);
-            NotifyAioStreamsResolutionComplete::dispatch([$record->id], [], $record->user_id, $record->title_custom ?? $record->title ?? $record->name)
-                ->delay(now()->addSeconds(15));
+            app(RustWorker::class)->resolveAioStreamsChannel($record->id);
+            app(RustWorker::class)->notifyAioStreamsResolution([$record->id], [], $record->user_id, $record->title_custom ?? $record->title ?? $record->name);
         } else {
             $record->update(['aio_resolution_status' => 'pending']);
 
-            ResolveAioStreamsEpisode::dispatch($record->id);
-            NotifyAioStreamsResolutionComplete::dispatch([], [$record->id], $record->user_id, $record->title)
-                ->delay(now()->addSeconds(15));
+            app(RustWorker::class)->resolveAioStreamsEpisode($record->id);
+            app(RustWorker::class)->notifyAioStreamsResolution([], [$record->id], $record->user_id, $record->title);
         }
 
         Notification::make()->success()->title(__('Rescanning stream, check back shortly'))->send();

@@ -6529,30 +6529,6 @@ parameters:
 			path: app/Jobs/QueueEpisodePrefetch.php
 
 		-
-			message: '#^Offset ''streams'' on array\{streams\: array\<int, array\<string, mixed\>\>\} on left side of \?\? always exists and is not nullable\.$#'
-			identifier: nullCoalesce.offset
-			count: 1
-			path: app/Jobs/ResolveAioStreamsChannel.php
-
-		-
-			message: '#^Parameter \#1 \$integration of static method App\\Services\\AIOStreamsService\:\:make\(\) expects App\\Models\\MediaServerIntegration, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Jobs/ResolveAioStreamsChannel.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$aioIntegration\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Jobs/ResolveAioStreamsEpisode.php
-
-		-
-			message: '#^Offset ''streams'' on array\{streams\: array\<int, array\<string, mixed\>\>\} on left side of \?\? always exists and is not nullable\.$#'
-			identifier: nullCoalesce.offset
-			count: 1
-			path: app/Jobs/ResolveAioStreamsEpisode.php
-
-		-
 			message: '#^Using nullsafe method call on non\-nullable type Illuminate\\Http\\Client\\Response\. Use \-\> instead\.$#'
 			identifier: nullsafe.neverNull
 			count: 1

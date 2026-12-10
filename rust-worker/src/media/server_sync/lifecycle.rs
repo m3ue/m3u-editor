@@ -431,7 +431,7 @@ async fn options(
 
 /// `ProxyFacade::getBaseUrl()` outside a request: a valid override without its trailing
 /// slash, else `url('')` (the console root).
-fn proxy_base_url(settings: &GeneralSettings) -> String {
+pub(crate) fn proxy_base_url(settings: &GeneralSettings) -> String {
     match crate::playlist::output::m3u::url_override(settings) {
         Some(url) if crate::support::php_url::is_valid(&url) => url.trim_end_matches('/').to_owned(),
         _ => crate::support::url::console_root(),

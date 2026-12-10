@@ -1,6 +1,5 @@
 <?php
 
-use App\Jobs\ResolveAioStreamsEpisode;
 use App\Models\Episode;
 use App\Models\EpisodeFailover;
 use App\Models\MediaServerIntegration;
@@ -8,6 +7,7 @@ use App\Models\Playlist;
 use App\Models\Series;
 use App\Models\User;
 use App\Services\M3uProxyService;
+use App\Services\RustWorker;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
 
@@ -72,7 +72,7 @@ it('returns the next failover episode url when one is available', function () {
     expect($result['next_url'])->toBe('https://example.com/failover.mkv');
 });
 
-it('dispatches ResolveAioStreamsEpisode to refresh candidates once the failover chain is exhausted', function () {
+it('queues an episode resolve to refresh candidates once the failover chain is exhausted', function () {
     Bus::fake();
 
     $result = app(M3uProxyService::class)->resolveEpisodeFailoverUrl(
@@ -84,9 +84,7 @@ it('dispatches ResolveAioStreamsEpisode to refresh candidates once the failover 
 
     expect($result['next_url'])->toBeNull();
 
-    Bus::assertDispatched(ResolveAioStreamsEpisode::class, function (ResolveAioStreamsEpisode $job) {
-        return $job->episodeId === $this->episode->id;
-    });
+    expect(array_column(app(RustWorker::class)->pushedData('aiostreams.resolve-episode'), 'episode_id'))->toBe([$this->episode->id]);
 });
 
 it('does not dispatch a re-resolve for non-AIOStreams episodes when failovers are exhausted', function () {
@@ -108,7 +106,7 @@ it('does not dispatch a re-resolve for non-AIOStreams episodes when failovers ar
         index: 0,
     );
 
-    Bus::assertNotDispatched(ResolveAioStreamsEpisode::class);
+    expect(app(RustWorker::class)->pushedData('aiostreams.resolve-episode'))->toBeEmpty();
 });
 
 it('routes episode metadata to the episode failover resolver via the API endpoint', function () {
@@ -126,7 +124,5 @@ it('routes episode metadata to the episode failover resolver via the API endpoin
 
     $response->assertOk()->assertJson(['next_url' => null]);
 
-    Bus::assertDispatched(ResolveAioStreamsEpisode::class, function (ResolveAioStreamsEpisode $job) {
-        return $job->episodeId === $this->episode->id;
-    });
+    expect(array_column(app(RustWorker::class)->pushedData('aiostreams.resolve-episode'), 'episode_id'))->toBe([$this->episode->id]);
 });

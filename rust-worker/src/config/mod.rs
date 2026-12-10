@@ -16,6 +16,13 @@ pub(crate) fn queue_name() -> String {
     std::env::var("RUST_WORKER_QUEUE").unwrap_or_else(|_| queue::DEFAULT_QUEUE.into())
 }
 
+/// The queue AIOStreams resolves go on (`<RUST_WORKER_QUEUE>-aiostreams`, as the editor pushes
+/// them), worked apart so a burst of resolves (each throttled by the AIOStreams rate limit)
+/// can't hold up import and sync work.
+pub(crate) fn aiostreams_queue_name() -> String {
+    format!("{}-aiostreams", queue_name())
+}
+
 /// The queue cached content downloads go on (`<RUST_WORKER_QUEUE>-cache`, as the editor pushes
 /// them).
 pub(crate) fn cache_queue_name() -> String {
@@ -39,6 +46,14 @@ pub(crate) fn schedules_direct_queue_name() -> String {
 /// cached content off.
 pub(crate) fn cached_content_enabled() -> bool {
     std::env::var("CACHED_CONTENT_ENABLED")
+        .map(|value| !matches!(value.trim().to_lowercase().as_str(), "false" | "(false)"))
+        .unwrap_or(true)
+}
+
+/// `AIOSTREAMS_ENABLED`, read before the application's configuration exists (the supervisor
+/// list): only an explicit false turns AIOStreams off.
+pub(crate) fn aiostreams_enabled() -> bool {
+    std::env::var("AIOSTREAMS_ENABLED")
         .map(|value| !matches!(value.trim().to_lowercase().as_str(), "false" | "(false)"))
         .unwrap_or(true)
 }

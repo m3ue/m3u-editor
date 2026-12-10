@@ -209,7 +209,7 @@ class AIOStreamsService implements MediaServer
 
         // Deliberately no Http::retry() here: fetchStreams() failures are
         // already surfaced to user-facing retry actions (e.g. AioStreamsBrowse's
-        // "retry" button, ResolveAioStreamsChannel's own delayed re-attempts),
+        // "retry" button, the Rust resolve's own delayed re-attempts),
         // so retrying silently inside the service would double up on that and
         // change the existing failure-surfacing behavior other callers rely on.
         $response = Http::timeout(30)->get("{$this->baseUrl}/stream/{$type}/{$id}.json");

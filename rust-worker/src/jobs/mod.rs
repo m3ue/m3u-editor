@@ -1,3 +1,4 @@
+mod aiostreams;
 mod alerts;
 mod cached_content_download;
 mod channel_scrubber;
@@ -41,6 +42,10 @@ mod unmerge;
 mod watch_history;
 mod xtream_account;
 
+pub use aiostreams::{
+    NotifyAioStreamsResolutionComplete, ResolveAioStreamsChannel, ResolveAioStreamsEpisode,
+    Resolved as AioStreamsResolved, queue_resolution as queue_aiostreams_resolution,
+};
 pub use alerts::{SendAlertEmail, SendChatAlert};
 pub use cached_content_download::{DownloadCachedContent, DownloadCachedContentFile};
 pub use channel_scrubber::{ProcessChannelScrubber, ScrubChannels};

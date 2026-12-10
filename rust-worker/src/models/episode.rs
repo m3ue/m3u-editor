@@ -27,6 +27,8 @@ pub struct Episode {
     #[default]
     pub enabled: bool,
     pub aio_item_id: Option<String>,
+    pub aio_resolution_status: Option<String>,
+    pub aio_last_resolved_at: Option<Timestamp>,
     pub dvr_recording_id: Option<i64>,
     #[default]
     pub probe_enabled: bool,

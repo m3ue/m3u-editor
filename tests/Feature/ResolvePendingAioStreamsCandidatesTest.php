@@ -1,8 +1,5 @@
 <?php
 
-use App\Jobs\NotifyAioStreamsResolutionComplete;
-use App\Jobs\ResolveAioStreamsChannel;
-use App\Jobs\ResolveAioStreamsEpisode;
 use App\Models\Channel;
 use App\Models\Episode;
 use App\Models\MediaServerIntegration;
@@ -10,6 +7,7 @@ use App\Models\Playlist;
 use App\Models\Series;
 use App\Models\User;
 use App\Services\AioStreamsCandidateService;
+use App\Services\RustWorker;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
 
@@ -76,19 +74,18 @@ it('resolves failed channels and episodes, and scheduled episodes whose air date
 
     $this->artisan('app:resolve-pending-aiostreams-candidates')->assertSuccessful();
 
-    Bus::assertDispatched(ResolveAioStreamsChannel::class, fn ($job) => $job->channelId === $failedChannel->id);
-    Bus::assertDispatched(ResolveAioStreamsEpisode::class, fn ($job) => $job->episodeId === $dueEpisode->id);
-    Bus::assertDispatched(ResolveAioStreamsEpisode::class, fn ($job) => $job->episodeId === $failedEpisode->id);
-    Bus::assertNotDispatched(ResolveAioStreamsEpisode::class, fn ($job) => $job->episodeId === $notYetDueEpisode->id);
+    expect(array_column(app(RustWorker::class)->pushedData('aiostreams.resolve-channel'), 'channel_id'))->toContain($failedChannel->id);
+    expect(array_column(app(RustWorker::class)->pushedData('aiostreams.resolve-episode'), 'episode_id'))->toContain($dueEpisode->id);
+    expect(array_column(app(RustWorker::class)->pushedData('aiostreams.resolve-episode'), 'episode_id'))->toContain($failedEpisode->id);
+    expect(array_column(app(RustWorker::class)->pushedData('aiostreams.resolve-episode'), 'episode_id'))->not->toContain($notYetDueEpisode->id);
 
     // All four items belong to the same user, so a single grouped notification job
     // is queued covering the failed channel plus both resolved-eligible episodes.
-    Bus::assertDispatched(NotifyAioStreamsResolutionComplete::class, function ($job) use ($failedChannel, $dueEpisode, $failedEpisode) {
-        return $job->userId === $this->user->id
-            && $job->channelIds === [$failedChannel->id]
-            && empty(array_diff([$dueEpisode->id, $failedEpisode->id], $job->episodeIds))
-            && count($job->episodeIds) === 2;
-    });
+    $notifications = app(RustWorker::class)->pushedData('aiostreams.notify-resolution');
+    expect($notifications)->toHaveCount(1)
+        ->and($notifications[0]['user_id'])->toBe($this->user->id)
+        ->and($notifications[0]['channel_ids'])->toBe([$failedChannel->id])
+        ->and($notifications[0]['episode_ids'])->toEqualCanonicalizing([$dueEpisode->id, $failedEpisode->id]);
 });
 
 it('never re-dispatches resolution for already-resolved candidates (debrid ban-avoidance)', function () {
@@ -115,9 +112,9 @@ it('never re-dispatches resolution for already-resolved candidates (debrid ban-a
 
     $this->artisan('app:resolve-pending-aiostreams-candidates')->assertSuccessful();
 
-    Bus::assertNotDispatched(ResolveAioStreamsChannel::class, fn ($job) => $job->channelId === $resolvedChannel->id);
-    Bus::assertNotDispatched(ResolveAioStreamsEpisode::class, fn ($job) => $job->episodeId === $resolvedEpisode->id);
-    Bus::assertNotDispatched(NotifyAioStreamsResolutionComplete::class);
+    expect(array_column(app(RustWorker::class)->pushedData('aiostreams.resolve-channel'), 'channel_id'))->not->toContain($resolvedChannel->id);
+    expect(array_column(app(RustWorker::class)->pushedData('aiostreams.resolve-episode'), 'episode_id'))->not->toContain($resolvedEpisode->id);
+    expect(app(RustWorker::class)->pushedData('aiostreams.notify-resolution'))->toBeEmpty();
 });
 
 it('rotates titles that keep failing instead of retrying the same batch forever', function () {
@@ -147,7 +144,7 @@ it('rotates titles that keep failing instead of retrying the same batch forever'
 
     $this->artisan('app:resolve-pending-aiostreams-candidates', ['--limit' => 2]);
 
-    Bus::assertDispatched(ResolveAioStreamsChannel::class, fn ($job) => $job->channelId === $waiting->id);
+    expect(array_column(app(RustWorker::class)->pushedData('aiostreams.resolve-channel'), 'channel_id'))->toContain($waiting->id);
 });
 
 it('splits the batch so failed movies cannot starve episodes', function () {
@@ -175,8 +172,8 @@ it('splits the batch so failed movies cannot starve episodes', function () {
     $this->artisan('app:resolve-pending-aiostreams-candidates', ['--limit' => 4]);
 
     // Two movies up front, the one due episode, then movies take back the unused slot.
-    Bus::assertDispatchedTimes(ResolveAioStreamsChannel::class, 3);
-    Bus::assertDispatched(ResolveAioStreamsEpisode::class, fn ($job) => $job->episodeId === $dueEpisode->id);
+    expect(app(RustWorker::class)->pushedData('aiostreams.resolve-channel'))->toHaveCount(3);
+    expect(array_column(app(RustWorker::class)->pushedData('aiostreams.resolve-episode'), 'episode_id'))->toContain($dueEpisode->id);
 });
 
 it('skips episodes whose series lost its integration', function () {
@@ -208,6 +205,6 @@ it('skips episodes whose series lost its integration', function () {
 
     $this->artisan('app:resolve-pending-aiostreams-candidates', ['--limit' => 1]);
 
-    Bus::assertDispatched(ResolveAioStreamsEpisode::class, fn ($job) => $job->episodeId === $live->id);
-    Bus::assertNotDispatched(ResolveAioStreamsEpisode::class, fn ($job) => $job->episodeId === $orphaned->id);
+    expect(array_column(app(RustWorker::class)->pushedData('aiostreams.resolve-episode'), 'episode_id'))->toContain($live->id);
+    expect(array_column(app(RustWorker::class)->pushedData('aiostreams.resolve-episode'), 'episode_id'))->not->toContain($orphaned->id);
 });

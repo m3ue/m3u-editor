@@ -6,7 +6,6 @@ use App\Filament\Actions\AioStreamsRescanAction;
 use App\Filament\Resources\AioStreamsMatchProfiles\AioStreamsMatchProfileResource;
 use App\Http\Controllers\MediaServerProxyController;
 use App\Jobs\AddAioStreamsItemsToLibrary;
-use App\Jobs\NotifyAioStreamsResolutionComplete;
 use App\Models\Channel;
 use App\Models\CustomPlaylist;
 use App\Models\Episode;
@@ -19,6 +18,7 @@ use App\Models\Series;
 use App\Models\ViewerWatchProgress;
 use App\Services\AioStreamsLibraryService;
 use App\Services\AIOStreamsService;
+use App\Services\RustWorker;
 use Filament\Actions\Action;
 use Filament\Actions\Concerns\InteractsWithActions;
 use Filament\Actions\Contracts\HasActions;
@@ -784,8 +784,7 @@ class AioStreamsBrowse extends Component implements HasActions, HasSchemas
             return;
         }
 
-        NotifyAioStreamsResolutionComplete::dispatch([$channel->id], [], $integration->user_id, $channel->title ?? $channel->name)
-            ->delay(now()->addSeconds(15));
+        app(RustWorker::class)->notifyAioStreamsResolution([$channel->id], [], $integration->user_id, $channel->title ?? $channel->name);
 
         Notification::make()->success()->title(__('Added - resolving stream, check back shortly'))->send();
     }
@@ -847,8 +846,7 @@ class AioStreamsBrowse extends Component implements HasActions, HasSchemas
         }
 
         if ($episodeRow->enabled) {
-            NotifyAioStreamsResolutionComplete::dispatch([], [$episodeRow->id], $integration->user_id, $series->name)
-                ->delay(now()->addSeconds(15));
+            app(RustWorker::class)->notifyAioStreamsResolution([], [$episodeRow->id], $integration->user_id, $series->name);
         }
 
         $this->library()->queueTmdbEnrichment($integration, series: $series);
@@ -938,8 +936,7 @@ class AioStreamsBrowse extends Component implements HasActions, HasSchemas
         }
 
         if (! empty($dispatchedIds)) {
-            NotifyAioStreamsResolutionComplete::dispatch([], $dispatchedIds, $integration->user_id, $series->name)
-                ->delay(now()->addSeconds(15));
+            app(RustWorker::class)->notifyAioStreamsResolution([], $dispatchedIds, $integration->user_id, $series->name);
         }
 
         $message = trans_choice(':count episode added — resolving streams, check back shortly|:count episodes added — resolving streams, check back shortly', $added, ['count' => $added]);

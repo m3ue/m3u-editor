@@ -291,15 +291,9 @@ async fn skipped_as_failing(playlist: &Streaming, conditions: &FailConditions) -
 }
 
 /// `ResolveAioStreamsChannel::dispatch()` / `ResolveAioStreamsEpisode::dispatch()`: fresh
-/// candidates for the next attempt, resolved by the editor.
+/// candidates for the next attempt.
 async fn resolve_aio_later(kind: &str, id: i64) {
-    if let Err(error) = crate::support::callbacks::push(
-        "default",
-        "App\\Jobs\\RustWorker\\AioStreamsResolutionNeeded@handle",
-        json!({ "type": kind, "id": id }),
-    )
-    .await
-    {
+    if let Err(error) = crate::jobs::queue_aiostreams_resolution(kind, id).await {
         tracing::warn!(kind, id, error = %error, "Could not queue the AIOStreams re-resolution");
     }
 }

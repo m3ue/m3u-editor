@@ -8,7 +8,7 @@ use Illuminate\Database\Eloquent\Scope;
 
 /**
  * Excludes the lightweight sibling Channel/Episode rows that
- * ResolveAioStreamsChannel/ResolveAioStreamsEpisode create purely to give
+ * the Rust AIOStreams resolves (aiostreams.resolve-*) create purely to give
  * ChannelFailover/EpisodeFailover something real to point at for each
  * failover candidate. These rows duplicate the primary row's identity
  * (same title/season/episode_num/is_vod) and must never appear anywhere

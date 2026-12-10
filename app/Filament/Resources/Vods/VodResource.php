@@ -2127,7 +2127,7 @@ class VodResource extends Resource implements CopilotResource
 
             Fieldset::make(__('Failover Channels'))
                 // AIOStreams-added VODs manage their failover chain internally (ChannelFailover
-                // rows created by ResolveAioStreamsChannel from ranked stream candidates) — manual
+                // rows created by the Rust AIOStreams resolve from ranked stream candidates), so manual
                 // failover management here would conflict with that mechanism.
                 ->hidden(fn (?Channel $record): bool => (bool) $record?->aio_integration_id)
                 ->schema([

@@ -1,5 +1,6 @@
 use laravel::model::model;
 use laravel::time::Timestamp;
+use serde_json::Value;
 
 /// The editor's `series_failovers` table: a master series' ordered failover series.
 #[model(table = "series_failovers")]
@@ -21,6 +22,7 @@ pub struct EpisodeFailover {
     pub episode_id: i64,
     pub episode_failover_id: i64,
     pub sort: Option<i32>,
+    pub metadata: Option<Value>,
     pub created_at: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,
 }

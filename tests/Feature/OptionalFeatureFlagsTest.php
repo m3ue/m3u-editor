@@ -15,8 +15,6 @@ use App\Filament\Resources\CachedContentFiles\CachedContentFileResource;
 use App\Filament\Resources\MediaServerIntegrations\MediaServerIntegrationResource;
 use App\Filament\Resources\Playlists\Pages\EditPlaylist;
 use App\Filament\Resources\Plugins\PluginResource;
-use App\Jobs\ResolveAioStreamsChannel;
-use App\Jobs\ResolveAioStreamsEpisode;
 use App\Models\Epg;
 use App\Models\MediaServerIntegration;
 use App\Models\Playlist;
@@ -76,14 +74,15 @@ it('rejects API syncs of SchedulesDirect EPGs while SD is disabled', function ()
     expect(app(RustWorker::class)->pushedData('epg.process-import'))->toBeEmpty();
 });
 
-it('keeps AIOStreams resolution off its queue and skips it while AIOStreams is disabled', function () {
-    expect((new ResolveAioStreamsChannel(1))->queue)->toBe('aiostreams-resolve')
-        ->and((new ResolveAioStreamsEpisode(1))->queue)->toBe('aiostreams-resolve');
+it('keeps AIOStreams resolution on its own queue and off it while AIOStreams is disabled', function () {
+    $worker = app(RustWorker::class);
+    $worker->resolveAioStreamsChannel(1);
+    $worker->resolveAioStreamsEpisode(1);
 
     config()->set('services.aiostreams.enabled', false);
+    $worker->resolveAioStreamsChannel(2);
 
-    expect((new ResolveAioStreamsChannel(1))->queue)->toBeNull()
-        ->and((new ResolveAioStreamsEpisode(1))->queue)->toBeNull();
+    expect(array_column($worker->pushed, 'queue_suffix'))->toBe(['-aiostreams', '-aiostreams', '']);
 });
 
 it('hides AIOStreams integrations and the AIOStreams type while AIOStreams is disabled', function () {

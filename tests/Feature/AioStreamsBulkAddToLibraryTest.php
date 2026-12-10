@@ -1,8 +1,6 @@
 <?php
 
 use App\Jobs\AddAioStreamsItemsToLibrary;
-use App\Jobs\ResolveAioStreamsChannel;
-use App\Jobs\ResolveAioStreamsEpisode;
 use App\Livewire\AioStreamsBrowse;
 use App\Models\AioStreamsMatchProfile;
 use App\Models\Channel;
@@ -11,6 +9,7 @@ use App\Models\MediaServerIntegration;
 use App\Models\Series;
 use App\Models\User;
 use App\Services\AioStreamsLibraryService;
+use App\Services\RustWorker;
 use Filament\Actions\Testing\TestAction;
 use Filament\Notifications\DatabaseNotification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -61,7 +60,6 @@ function bulkAddProfile(User $user, string $name = 'Prefer 4K'): AioStreamsMatch
 }
 
 it('adds a movie straight away with no picker when the user has no profiles', function () {
-    Bus::fake([ResolveAioStreamsChannel::class]);
 
     Livewire::test(AioStreamsBrowse::class, ['integrationId' => $this->integration->id])
         ->call('openDetail', 'movie', 'tt1')
@@ -73,7 +71,6 @@ it('adds a movie straight away with no picker when the user has no profiles', fu
 });
 
 it('stores the profile picked in the add to library modal', function () {
-    Bus::fake([ResolveAioStreamsChannel::class]);
     $profile = bulkAddProfile($this->user);
 
     Livewire::test(AioStreamsBrowse::class, ['integrationId' => $this->integration->id])
@@ -120,7 +117,6 @@ it('hides the bulk add action in guest mode', function () {
 });
 
 it('adds movies and series in bulk with the latest aired season', function () {
-    Bus::fake([ResolveAioStreamsChannel::class, ResolveAioStreamsEpisode::class]);
     Notification::fake();
     $profile = bulkAddProfile($this->user);
 
@@ -139,7 +135,7 @@ it('adds movies and series in bulk with the latest aired season', function () {
         ->and(Episode::where('series_id', $series->id)->orderBy('episode_num')->pluck('aio_resolution_status', 'aio_item_id')->all())
         ->toBe(['tt2:2:1' => 'pending', 'tt2:2:2' => 'scheduled']);
 
-    Bus::assertDispatchedTimes(ResolveAioStreamsEpisode::class, 1);
+    expect(app(RustWorker::class)->pushedData('aiostreams.resolve-episode'))->toHaveCount(1);
     Notification::assertSentTo(
         $this->user,
         DatabaseNotification::class,
@@ -157,7 +153,6 @@ it('adds only the series row in bulk when the latest season is not requested', f
 });
 
 it('skips titles already in the library and ignores another user\'s profile', function () {
-    Bus::fake([ResolveAioStreamsChannel::class]);
     $otherProfile = bulkAddProfile(User::factory()->create(), 'Not mine');
 
     $job = new AddAioStreamsItemsToLibrary($this->integration->id, [['type' => 'movie', 'id' => 'tt1']], $otherProfile->id);
@@ -195,7 +190,6 @@ it('refuses a latest-season bulk add over the series limit', function () {
 });
 
 it('falls back to the video poster when a bulk-added episode has no thumbnail', function () {
-    Bus::fake([ResolveAioStreamsEpisode::class]);
 
     $series = app(AioStreamsLibraryService::class)->findOrCreateSeries($this->integration, 'tt2', ['name' => 'Bulk Series']);
     $episode = app(AioStreamsLibraryService::class)->createEpisode($series, 1, 1, [

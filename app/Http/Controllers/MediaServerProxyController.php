@@ -719,7 +719,7 @@ class MediaServerProxyController extends Controller
      * torrent-streaming host) rather than a stable item ID we could re-query — so
      * unlike Plex/Emby, there's nothing to look up from the integration itself.
      * That resolved URL was already discovered and stored on the channel by
-     * ResolveAioStreamsChannel (movie_data['aiostreams']['resolved_url']), so this
+     * the Rust AIOStreams resolve (movie_data['aiostreams']['resolved_url']), so this
      * route just references that row's own ID, the same way generateStreamProxyUrl()
      * references a Plex/Emby itemId — no payload, no cache.
      */
@@ -924,7 +924,7 @@ class MediaServerProxyController extends Controller
      *
      * Route: /aiostreams-media/{integration}/channel/{channel}/stream
      *
-     * The resolved URL was already discovered and stored by ResolveAioStreamsChannel
+     * The resolved URL was already discovered and stored by the Rust AIOStreams resolve
      * (movie_data['aiostreams']['resolved_url']) — this is a plain DB lookup keyed
      * by the channel's own ID. Supports range requests for seeking.
      */

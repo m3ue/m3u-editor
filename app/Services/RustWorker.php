@@ -207,6 +207,61 @@ class RustWorker
         }
     }
 
+    /** AIOStreams resolves go on their own queue, worked by the Rust app's `rust-aiostreams-queue`. */
+    public const AIOSTREAMS_QUEUE_SUFFIX = '-aiostreams';
+
+    /**
+     * Queue the Rust resolve of an AIOStreams movie's streams (`aiostreams.resolve-channel`, in
+     * place of ResolveAioStreamsChannel): its best stream stored as its URL and the rest as its
+     * failover chain. The Rust app shares the job's unique lock (held until the resolve
+     * starts), so repeated triggers within two minutes collapse into one.
+     */
+    public function resolveAioStreamsChannel(int $channelId): void
+    {
+        if (Cache::lock("laravel_unique_job:App\\Jobs\\ResolveAioStreamsChannel:resolve-aio-channel-{$channelId}", 120)->get()) {
+            $this->push('aiostreams.resolve-channel', ['channel_id' => $channelId, 'attempt' => 1], $this->aioStreamsQueueSuffix());
+        }
+    }
+
+    /**
+     * Queue the Rust resolve of an AIOStreams episode's streams (`aiostreams.resolve-episode`,
+     * in place of ResolveAioStreamsEpisode), as resolveAioStreamsChannel() does for movies.
+     */
+    public function resolveAioStreamsEpisode(int $episodeId): void
+    {
+        if (Cache::lock("laravel_unique_job:App\\Jobs\\ResolveAioStreamsEpisode:resolve-aio-episode-{$episodeId}", 120)->get()) {
+            $this->push('aiostreams.resolve-episode', ['episode_id' => $episodeId, 'attempt' => 1], $this->aioStreamsQueueSuffix());
+        }
+    }
+
+    /**
+     * Queue the Rust summary of a set of AIOStreams resolves (`aiostreams.notify-resolution`,
+     * in place of NotifyAioStreamsResolutionComplete): polled from 15 seconds out until none is
+     * pending, then one notification to the owner.
+     *
+     * @param  array<int>  $channelIds
+     * @param  array<int>  $episodeIds
+     */
+    public function notifyAioStreamsResolution(array $channelIds, array $episodeIds, ?int $userId, string $context): void
+    {
+        $this->push('aiostreams.notify-resolution', [
+            'channel_ids' => array_values(array_map('intval', $channelIds)),
+            'episode_ids' => array_values(array_map('intval', $episodeIds)),
+            'user_id' => $userId,
+            'context' => $context,
+            'attempt' => 1,
+        ], delaySeconds: 15);
+    }
+
+    /**
+     * With AIOStreams turned off its supervisor isn't running, so a resolve stays on the main
+     * queue, where the worker drops it instead of it waiting forever.
+     */
+    private function aioStreamsQueueSuffix(): string
+    {
+        return config('services.aiostreams.enabled', true) ? self::AIOSTREAMS_QUEUE_SUFFIX : '';
+    }
+
     /**
      * Queue the Rust push of one watch progress row to one watch history account
      * (`watch-history.push-progress`, in place of PushWatchHistoryProgress) a quiet period

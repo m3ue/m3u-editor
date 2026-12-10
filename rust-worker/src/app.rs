@@ -131,6 +131,21 @@ fn supervisors(horizon: &mut laravel_horizon::HorizonConfig) {
                 .memory(crate::config::env_number("RUST_WORKER_MEMORY", 512)),
         ));
     }
+    // The editor's `aiostreams-queue`: AIOStreams resolves, gone with `AIOSTREAMS_ENABLED` false
+    if crate::config::aiostreams_enabled() {
+        supervisors.push((
+            "rust-aiostreams-queue",
+            SupervisorConfig::new()
+                .connection("redis")
+                .queue([crate::config::aiostreams_queue_name()])
+                .balance(Balance::Auto)
+                .min_processes(1)
+                .max_processes(crate::config::env_number("HORIZON_AIOSTREAMS_MAX_PROCESSES", 2))
+                .balance_max_shift(1)
+                .balance_cooldown(3)
+                .memory(crate::config::env_number("RUST_WORKER_MEMORY", 512)),
+        ));
+    }
     // `m3u-editor-sd-queue`: SchedulesDirect syncs, one at a time unless raised
     if crate::config::schedules_direct_enabled() {
         supervisors.push((

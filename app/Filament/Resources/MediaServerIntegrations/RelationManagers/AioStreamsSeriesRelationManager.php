@@ -4,9 +4,8 @@ namespace App\Filament\Resources\MediaServerIntegrations\RelationManagers;
 
 use App\Filament\Actions\AioStreamsRescanAction;
 use App\Filament\Resources\Series\SeriesResource;
-use App\Jobs\NotifyAioStreamsResolutionComplete;
-use App\Jobs\ResolveAioStreamsEpisode;
 use App\Models\Series;
+use App\Services\RustWorker;
 use Filament\Actions\Action;
 use Filament\Actions\BulkAction;
 use Filament\Actions\BulkActionGroup;
@@ -132,8 +131,7 @@ class AioStreamsSeriesRelationManager extends RelationManager
 
                         $episodeIds = self::rescanSeriesEpisodes($record);
 
-                        NotifyAioStreamsResolutionComplete::dispatch([], $episodeIds, $record->user_id, $record->name)
-                            ->delay(now()->addSeconds(15));
+                        app(RustWorker::class)->notifyAioStreamsResolution([], $episodeIds, $record->user_id, $record->name);
 
                         Notification::make()->success()->title(__(':count episode(s) rescanning, check back shortly', ['count' => count($episodeIds)]))->send();
                     })
@@ -150,8 +148,7 @@ class AioStreamsSeriesRelationManager extends RelationManager
                     ->action(function (Collection $records) {
                         $episodeIds = $records->flatMap(fn (Series $record) => self::rescanSeriesEpisodes($record))->all();
 
-                        NotifyAioStreamsResolutionComplete::dispatch([], $episodeIds, $records->first()?->user_id, __('Series rescan'))
-                            ->delay(now()->addSeconds(15));
+                        app(RustWorker::class)->notifyAioStreamsResolution([], $episodeIds, $records->first()?->user_id, __('Series rescan'));
 
                         Notification::make()->success()->title(__(':count episode(s) rescanning, check back shortly', ['count' => count($episodeIds)]))->send();
                     }),
@@ -173,7 +170,7 @@ class AioStreamsSeriesRelationManager extends RelationManager
 
         foreach ($episodes as $episode) {
             $episode->update(['aio_resolution_status' => 'pending']);
-            ResolveAioStreamsEpisode::dispatch($episode->id);
+            app(RustWorker::class)->resolveAioStreamsEpisode($episode->id);
         }
 
         return $episodes->pluck('id')->all();

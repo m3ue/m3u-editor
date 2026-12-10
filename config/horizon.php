@@ -257,27 +257,6 @@ $config = [
             'nice' => 5,
         ],
 
-        // ResolveAioStreamsChannel/ResolveAioStreamsEpisode run here exclusively, kept
-        // low-concurrency and isolated from the general queue on purpose: bursts of
-        // resolution jobs (e.g. bulk-add, or many exhausted failover chains around the
-        // same time) hit AIOStreams and, transitively, debrid backends that penalize
-        // aggressive/concurrent request patterns. Auto balancing idles at one worker
-        // and adds the second only while jobs are waiting ('simple' kept both running).
-        'aiostreams-queue' => [
-            'connection' => 'redis',
-            'queue' => ['aiostreams-resolve'],
-            'balance' => 'auto',
-            'autoScalingStrategy' => 'time',
-            'minProcesses' => 1,
-            'maxProcesses' => $horizonIntEnv('HORIZON_AIOSTREAMS_MAX_PROCESSES', 2),
-            'maxTime' => $horizonIntEnv('HORIZON_AIOSTREAMS_MAX_TIME', 1800), // recycle every 30 min, jobs are short
-            'maxJobs' => $horizonIntEnv('HORIZON_AIOSTREAMS_MAX_JOBS', 300),
-            'memory' => $horizonIntEnv('HORIZON_AIOSTREAMS_MEMORY', 128), // MB
-            'tries' => 1, // jobs handle their own empty-result retry/backoff internally
-            'timeout' => 60 * 5,
-            'nice' => 5,
-        ],
-
         // Cached content downloads (DownloadCachedContentFile) run here only, so a
         // slow provider or a 1-hour download can't stall import/sync work. The job
         // itself allows one download per playlist at a time; maxProcesses caps
@@ -319,7 +298,6 @@ if (! (env('DVR_ENABLED', true) && env('M3U_PROXY_INTEGRATION_ENABLED', true))) 
 $optionalFeatureSupervisors = [
     'PLUGINS_ENABLED' => 'm3u-editor-plugin-queue', // config('plugins.enabled')
     'SCHEDULES_DIRECT_ENABLED' => 'm3u-editor-sd-queue', // config('services.schedules_direct.enabled')
-    'AIOSTREAMS_ENABLED' => 'aiostreams-queue', // config('services.aiostreams.enabled')
     'CACHED_CONTENT_ENABLED' => 'cache-queue', // config('cached_content.enabled')
 ];
 

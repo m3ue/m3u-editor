@@ -14,6 +14,7 @@ pub struct Series {
     pub enabled: Option<bool>,
     pub is_custom: Option<bool>,
     pub aio_integration_id: Option<i64>,
+    pub aio_match_profile_id: Option<i64>,
     pub source_series_id: Option<i64>,
     pub import_batch_no: Option<String>,
     pub new: Option<bool>,

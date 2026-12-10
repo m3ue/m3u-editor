@@ -6,8 +6,6 @@ use App\Enums\DvrRecordingStatus;
 use App\Facades\PlaylistFacade;
 use App\Facades\ProxyFacade;
 use App\Http\Controllers\MediaServerProxyController;
-use App\Jobs\ResolveAioStreamsChannel;
-use App\Jobs\ResolveAioStreamsEpisode;
 use App\Models\Channel;
 use App\Models\CustomPlaylist;
 use App\Models\DvrRecording;
@@ -3618,7 +3616,7 @@ class M3uProxyService
             // asynchronously re-resolve fresh candidates for the *next* playback
             // attempt rather than trying to serve a URL synchronously mid-request.
             if ($nextUrl === null && $channel->aio_integration_id && config('services.aiostreams.enabled', true)) {
-                ResolveAioStreamsChannel::dispatch($channel->id);
+                app(RustWorker::class)->resolveAioStreamsChannel($channel->id);
             }
 
             // Return the first viable URL as the best option
@@ -3753,7 +3751,7 @@ class M3uProxyService
             // asynchronously re-resolve fresh candidates for the *next* playback
             // attempt rather than trying to serve a URL synchronously mid-request.
             if ($nextUrl === null && $episode->is_custom && $episode->aio_item_id && config('services.aiostreams.enabled', true)) {
-                ResolveAioStreamsEpisode::dispatch($episode->id);
+                app(RustWorker::class)->resolveAioStreamsEpisode($episode->id);
             }
 
             // Return the first viable URL as the best option

@@ -44,6 +44,7 @@ pub trait Keyed {
     fn key(&self) -> i64;
 }
 
+mod aio_match_profile;
 mod arr_integration;
 mod cached_content_file;
 mod category;
@@ -80,6 +81,7 @@ mod user;
 mod viewer;
 mod watch_history;
 
+pub use aio_match_profile::AioStreamsMatchProfile;
 pub use arr_integration::ArrIntegration;
 pub use cached_content_file::CachedContentFile;
 pub use category::{Category, CategoryPolicy};

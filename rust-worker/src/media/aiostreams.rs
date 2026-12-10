@@ -147,6 +147,21 @@ impl<'a> AioStreams<'a> {
         rate_limiter::hit(&key, 60, self.now).await;
     }
 
+    /// `fetchStreams()`: the streams the instance offers for an item, or `None` when the
+    /// request failed (PHP's `MediaServerException`, which every caller treats as no streams).
+    /// Deliberately no retry: the callers' own retries surface failures.
+    pub async fn fetch_streams(&self, kind: &str, id: &str) -> Option<Value> {
+        self.wait_for_rate_limit().await;
+        let answer = get(&format!("{}/stream/{kind}/{id}.json", self.base_url), 30)
+            .await
+            .ok()?;
+        if !answer.successful() {
+            tracing::warn!("AIOStreams stream fetch failed: HTTP {}", answer.status);
+            return None;
+        }
+        Some(if answer.json.is_null() { json!({}) } else { answer.json })
+    }
+
     /// `fetchMeta()`.
     pub async fn fetch_meta(&self, kind: &str, id: &str) -> Result<Option<Value>, Unreachable> {
         if let Some(data) = self.fetch_meta_raw(kind, id).await? {

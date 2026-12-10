@@ -5,6 +5,7 @@ namespace App\Jobs;
 use App\Models\MediaServerIntegration;
 use App\Services\AioStreamsLibraryService;
 use App\Services\AIOStreamsService;
+use App\Services\RustWorker;
 use Filament\Notifications\Notification;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
@@ -38,10 +39,10 @@ class AddAioStreamsItemsToLibrary implements ShouldQueue
     public int $tries = 1;
 
     /**
-     * Runs on the default queue rather than 'aiostreams-resolve': at the
+     * Runs on the default queue rather than the AIOStreams resolve queue: at the
      * integration's per-minute rate limit, a full selection of meta lookups can
      * outlast that supervisor's 5 minute timeout. The stream resolves it
-     * queues still go to 'aiostreams-resolve' as usual.
+     * queues still go to the Rust app's resolve queue as usual.
      */
     public int $timeout = 1800;
 
@@ -130,8 +131,7 @@ class AddAioStreamsItemsToLibrary implements ShouldQueue
         }
 
         if ($channelIds !== [] || $episodeIds !== []) {
-            NotifyAioStreamsResolutionComplete::dispatch($channelIds, $episodeIds, $integration->user_id, __('bulk add'))
-                ->delay(now()->addSeconds(15));
+            app(RustWorker::class)->notifyAioStreamsResolution($channelIds, $episodeIds, $integration->user_id, __('bulk add'));
         }
 
         $this->notify($integration, $added, $skipped, $failed);

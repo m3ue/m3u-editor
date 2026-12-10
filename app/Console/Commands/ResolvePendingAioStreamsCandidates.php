@@ -2,11 +2,9 @@
 
 namespace App\Console\Commands;
 
-use App\Jobs\NotifyAioStreamsResolutionComplete;
-use App\Jobs\ResolveAioStreamsChannel;
-use App\Jobs\ResolveAioStreamsEpisode;
 use App\Models\Channel;
 use App\Models\Episode;
+use App\Services\RustWorker;
 use Illuminate\Console\Command;
 use Illuminate\Support\Collection;
 
@@ -51,11 +49,11 @@ class ResolvePendingAioStreamsCandidates extends Command
         }
 
         foreach ($channels as $channel) {
-            ResolveAioStreamsChannel::dispatch($channel->id);
+            app(RustWorker::class)->resolveAioStreamsChannel($channel->id);
         }
 
         foreach ($episodes as $episode) {
-            ResolveAioStreamsEpisode::dispatch($episode->id);
+            app(RustWorker::class)->resolveAioStreamsEpisode($episode->id);
         }
 
         $this->notifyByUser($channels, $episodes);
@@ -100,7 +98,7 @@ class ResolvePendingAioStreamsCandidates extends Command
             ->where('is_custom', true)
             ->whereNotNull('aio_item_id')
             // Deleting an integration nulls its series' aio_integration_id, and
-            // ResolveAioStreamsEpisode returns early for those without marking
+            // the Rust episode resolve returns early for those without marking
             // anything, so they'd keep their place at the front of the queue
             // every hour. (The channel query already requires an integration.)
             ->whereHas('series', fn ($query) => $query->whereNotNull('aio_integration_id'))
@@ -131,12 +129,12 @@ class ResolvePendingAioStreamsCandidates extends Command
         $userIds = $channelIdsByUser->keys()->merge($episodeIdsByUser->keys())->unique();
 
         foreach ($userIds as $userId) {
-            NotifyAioStreamsResolutionComplete::dispatch(
+            app(RustWorker::class)->notifyAioStreamsResolution(
                 $channelIdsByUser->get($userId, []),
                 $episodeIdsByUser->get($userId, []),
                 $userId,
                 __('Scheduled resync'),
-            )->delay(now()->addSeconds(15));
+            );
         }
     }
 }

@@ -572,7 +572,7 @@ Route::get('/webdav-media/{integration}/stream/{item}', [
  * stable item ID we could re-query later, so the resolved URL itself is
  * never put in the route:
  *  - channel/episode: the URL was already discovered and stored by
- *    ResolveAioStreamsChannel/Episode on the row itself — this is a plain
+ *    the Rust AIOStreams resolve on the row itself; this is a plain
  *    DB lookup keyed by that row's own ID, exactly like proxyStream() looks
  *    up Plex/Emby items by their own itemId. No payload, no cache.
  *  - live: for the ad-hoc browse-and-preview flow and the Xtream-style

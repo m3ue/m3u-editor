@@ -312,12 +312,17 @@ pub(crate) async fn streams(
 /// `URL::signedRoute('aiostreams-media.live.stream', [...], absolute: false)` behind
 /// `ProxyFacade::getBaseUrl()`.
 fn live_proxy_url(base_url: &str, integration_id: i64, token: &str) -> String {
+    media_proxy_url(base_url, integration_id, "live", &rawurlencode(token))
+}
+
+/// `URL::signedRoute('aiostreams-media.{kind}.stream', [...], absolute: false)` behind a base
+/// URL: an AIOStreams item's stream through `MediaServerProxyController`
+/// (`generateAioStreamsChannelProxyUrl()` and `generateAioStreamsEpisodeProxyUrl()` for
+/// `channel` and `episode`).
+pub(crate) fn media_proxy_url(base_url: &str, integration_id: i64, kind: &str, item: &str) -> String {
     use hmac::{Hmac, KeyInit, Mac};
     let version = crate::config::editor().media_server_url_version();
-    let unsigned = format!(
-        "/aiostreams-media/{integration_id}/live/{}/stream?v={version}",
-        rawurlencode(token)
-    );
+    let unsigned = format!("/aiostreams-media/{integration_id}/{kind}/{item}/stream?v={version}");
     let key = laravel::config().app.key.clone().unwrap_or_default();
     let mut mac = <Hmac<sha2::Sha256> as KeyInit>::new_from_slice(key.as_bytes()).expect("HMAC takes any key length");
     mac.update(unsigned.as_bytes());
@@ -338,7 +343,7 @@ fn playback_extension(url: &str) -> String {
 }
 
 /// `pathinfo(parse_url($url, PHP_URL_PATH), PATHINFO_EXTENSION)`.
-fn path_extension(url: &str) -> &str {
+pub(crate) fn path_extension(url: &str) -> &str {
     let mut rest = url;
     if let Some(colon) = rest.find(':')
         && rest[..colon]

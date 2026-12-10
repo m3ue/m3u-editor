@@ -8,11 +8,8 @@ use App\Filament\Resources\AioStreamsMatchProfiles\Pages\ListAioStreamsMatchProf
 use App\Filament\Resources\MediaServerIntegrations\Pages\EditMediaServerIntegration;
 use App\Filament\Resources\MediaServerIntegrations\RelationManagers\AioStreamsMoviesRelationManager;
 use App\Filament\Resources\MediaServerIntegrations\RelationManagers\AioStreamsSeriesRelationManager;
-use App\Jobs\ResolveAioStreamsChannel;
-use App\Jobs\ResolveAioStreamsEpisode;
 use App\Models\AioStreamsMatchProfile;
 use App\Models\Channel;
-use App\Models\ChannelFailover;
 use App\Models\Episode;
 use App\Models\MediaServerIntegration;
 use App\Models\Playlist;
@@ -20,6 +17,7 @@ use App\Models\Series;
 use App\Models\User;
 use App\Services\AioStreamsCandidateService;
 use App\Services\AioStreamsQualityParser;
+use App\Services\RustWorker;
 use Filament\Actions\Testing\TestAction;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
@@ -68,38 +66,7 @@ function aioMatchProfile(User $user, array $rules, string $name = 'Profile'): Ai
     return AioStreamsMatchProfile::create(['user_id' => $user->id, 'name' => $name, 'rules' => $rules]);
 }
 
-function resolveAioMatchChannel(Channel $channel): Channel
-{
-    (new ResolveAioStreamsChannel($channel->id))->handle(new AioStreamsQualityParser);
-
-    return $channel->fresh();
-}
-
-it('uses the built-in ranking when no profile applies', function () {
-    // Largest 2160p first - the voice-over release, exactly the problem profiles solve.
-    expect(resolveAioMatchChannel($this->channel)->movie_data['aiostreams']['resolved_url'])->toBe('https://debrid.test/ru-4k');
-});
-
-it('applies the integration movie default profile', function () {
-    $profile = aioMatchProfile($this->user, ['languages' => ['en', 'original'], 'require_language' => true]);
-    $this->integration->update(['aiostreams_movie_profile_id' => $profile->id]);
-
-    $channel = resolveAioMatchChannel($this->channel);
-
-    expect($channel->movie_data['aiostreams']['resolved_url'])->toBe('https://debrid.test/en-4k')
-        ->and(ChannelFailover::where('channel_id', $channel->id)->count())->toBe(1);
-});
-
-it('lets a title override the integration default', function () {
-    $english = aioMatchProfile($this->user, ['languages' => ['en', 'original'], 'require_language' => true]);
-    $french = aioMatchProfile($this->user, ['languages' => ['fr'], 'require_language' => true]);
-    $this->integration->update(['aiostreams_movie_profile_id' => $english->id]);
-    $this->channel->update(['aio_match_profile_id' => $french->id]);
-
-    expect(resolveAioMatchChannel($this->channel)->movie_data['aiostreams']['resolved_url'])->toBe('https://debrid.test/fr-1080');
-});
-
-it('resolves an episode with its series override, then the integration series default', function () {
+it('picks an episode profile from its series override, then the integration series default', function () {
     $series = Series::factory()->create([
         'user_id' => $this->user->id,
         'playlist_id' => $this->playlist->id,
@@ -122,50 +89,8 @@ it('resolves an episode with its series override, then the integration series de
     expect($service->profileFor($episode->fresh())?->id)->toBe($seriesDefault->id);
 
     $series->update(['aio_match_profile_id' => $override->id]);
-    (new ResolveAioStreamsEpisode($episode->id))->handle(new AioStreamsQualityParser);
 
-    expect($service->profileFor($episode->fresh())?->id)->toBe($override->id)
-        ->and($episode->fresh()->info['aiostreams']['resolved_url'])->toBe('https://debrid.test/en-4k');
-});
-
-it('falls back to the best available stream when nothing matches, by default', function () {
-    $profile = aioMatchProfile($this->user, ['languages' => ['de'], 'require_language' => true]);
-    $this->channel->update(['aio_match_profile_id' => $profile->id]);
-
-    $channel = resolveAioMatchChannel($this->channel);
-
-    expect($channel->aio_resolution_status)->not->toBe('failed')
-        ->and($channel->movie_data['aiostreams']['resolved_url'])->not->toBeNull();
-});
-
-it('leaves the title unresolved when the profile says so', function () {
-    $profile = aioMatchProfile($this->user, ['languages' => ['de'], 'require_language' => true, 'when_no_match' => 'leave_unresolved']);
-    $this->channel->update(['aio_match_profile_id' => $profile->id]);
-
-    $channel = resolveAioMatchChannel($this->channel);
-
-    expect($channel->aio_resolution_status)->toBe('failed')
-        ->and($channel->movie_data['aiostreams']['resolved_url'] ?? null)->toBeNull();
-});
-
-it('keeps the number of streams the profile asks for', function () {
-    $profile = aioMatchProfile($this->user, ['max_candidates' => 1]);
-    $this->channel->update(['aio_match_profile_id' => $profile->id]);
-
-    $channel = resolveAioMatchChannel($this->channel);
-
-    expect(ChannelFailover::where('channel_id', $channel->id)->count())->toBe(0)
-        ->and($channel->aio_resolution_status)->toBe('resolved');
-});
-
-it('keeps a manual pick even when the profile would exclude it', function () {
-    $profile = aioMatchProfile($this->user, ['languages' => ['en', 'original'], 'require_language' => true]);
-    $this->channel->update([
-        'aio_match_profile_id' => $profile->id,
-        'movie_data' => ['aiostreams' => ['manual_keys' => [AioStreamsCandidateService::streamKey($this->streams[2])]]],
-    ]);
-
-    expect(resolveAioMatchChannel($this->channel)->movie_data['aiostreams']['resolved_url'])->toBe('https://debrid.test/ru-4k');
+    expect($service->profileFor($episode->fresh())?->id)->toBe($override->id);
 });
 
 it('ignores another user\'s profile id and clears overrides when a profile is deleted', function () {
@@ -216,7 +141,7 @@ it('saves a movie profile override from the rescan action', function () {
     ])->callAction(TestAction::make('rescan')->table($this->channel), ['mode' => 'automatic', 'profile_id' => $profile->id]);
 
     expect($this->channel->fresh()->aio_match_profile_id)->toBe($profile->id);
-    Bus::assertDispatched(ResolveAioStreamsChannel::class);
+    expect(app(RustWorker::class)->pushedData('aiostreams.resolve-channel'))->not->toBeEmpty();
 });
 
 it('saves a series profile override from the series rescan action', function () {

@@ -2062,7 +2062,7 @@ class ChannelResource extends Resource implements CopilotResource
                 ]),
             Fieldset::make(__('Failover Channels'))
                 // AIOStreams-added channels manage their failover chain internally
-                // (ChannelFailover rows created by ResolveAioStreamsChannel from ranked
+                // (ChannelFailover rows created by the Rust AIOStreams resolve from ranked
                 // stream candidates) — manual failover management here would conflict
                 // with that mechanism.
                 ->hidden(fn (?Channel $record): bool => (bool) $record?->aio_integration_id)

@@ -2,8 +2,6 @@
 
 namespace App\Services;
 
-use App\Jobs\ResolveAioStreamsChannel;
-use App\Jobs\ResolveAioStreamsEpisode;
 use App\Models\AioStreamsMatchProfile;
 use App\Models\Channel;
 use App\Models\Episode;
@@ -69,7 +67,7 @@ class AioStreamsLibraryService
             'aio_resolution_status' => 'pending',
         ]);
 
-        ResolveAioStreamsChannel::dispatch($channel->id);
+        app(RustWorker::class)->resolveAioStreamsChannel($channel->id);
         $this->queueTmdbEnrichment($integration, channel: $channel);
 
         return $channel;
@@ -191,7 +189,7 @@ class AioStreamsLibraryService
         ]);
 
         if ($hasAired) {
-            ResolveAioStreamsEpisode::dispatch($episodeRow->id);
+            app(RustWorker::class)->resolveAioStreamsEpisode($episodeRow->id);
         }
 
         return $episodeRow;

@@ -7,7 +7,6 @@ use App\Models\CachedContentFile;
 use App\Models\DvrRecording;
 use App\Models\DvrSetting;
 use App\Models\Epg;
-use App\Models\MediaServerIntegration;
 use App\Models\Plugin;
 use Closure;
 use Illuminate\Support\Facades\Cache;
@@ -62,7 +61,6 @@ class OptionalQueueSupervisors
                 ->where('source_type', EpgSourceType::SCHEDULES_DIRECT->value)
                 ->exists(),
             'dvr-queue' => fn (): bool => self::dvrInUse(),
-            'aiostreams-queue' => fn (): bool => MediaServerIntegration::query()->where('type', 'aiostreams')->exists(),
             'cache-queue' => fn (): bool => CachedContentFile::query()->exists(),
         ];
     }
