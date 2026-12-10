@@ -3,12 +3,10 @@
 use App\Enums\Status;
 use App\Enums\SyncRunStatus;
 use App\Filament\Resources\EpgMaps\Pages\ListEpgMaps;
-use App\Filament\Resources\Epgs\Pages\ListEpgs;
 use App\Filament\Resources\Playlists\Pages\EditPlaylist;
 use App\Filament\Resources\Playlists\Pages\ListPlaylists;
 use App\Jobs\MapPlaylistChannelsToEpg;
 use App\Jobs\Middleware\SkipIfSyncReset;
-use App\Jobs\ProcessEpgImport;
 use App\Models\Epg;
 use App\Models\EpgMap;
 use App\Models\Playlist;
@@ -120,19 +118,6 @@ it('cancels the running sync of every playlist reset in bulk', function () {
         ->callAction(TestAction::make('reset')->table()->bulk());
 
     expect($run->fresh()->status)->toBe(SyncRunStatus::Cancelled->value);
-});
-
-it('skips an EPG import queued before the EPG was reset', function () {
-    Queue::fake();
-    $this->actingAs($this->user);
-    $this->epg->update(['status' => Status::Processing, 'processing' => true]);
-    $queuedImport = new ProcessEpgImport($this->epg, force: true);
-
-    Livewire::test(ListEpgs::class)
-        ->callAction(TestAction::make('reset')->table($this->epg));
-
-    expect(syncResetGuardLetsJobRun($queuedImport))->toBeFalse()
-        ->and(syncResetGuardLetsJobRun(new ProcessEpgImport($this->epg->fresh(), force: true)))->toBeTrue();
 });
 
 it('skips the previous run of an EPG map once it is restarted', function () {

@@ -181,12 +181,12 @@ pub async fn fail_import(epg_id: i64, error: &str, timezone: &TimeZone) -> larav
         .await?;
 
     sync_listener::completed(Synced::Epg, epg.id, None).await?;
-    schedule_resync_if_needed(epg.id, timezone).await
+    schedule_resync_if_needed(epg.id, None, timezone).await
 }
 
-/// `ProcessEpgImport::scheduleResyncIfNeeded()` (without `$at`): the next attempt after a
-/// linear backoff, while the EPG has retries left.
-async fn schedule_resync_if_needed(epg_id: i64, timezone: &TimeZone) -> laravel::Result<()> {
+/// `ProcessEpgImport::scheduleResyncIfNeeded()`: the next attempt after a linear backoff, or
+/// at `at` (an instant), while the EPG has retries left.
+pub async fn schedule_resync_if_needed(epg_id: i64, at: Option<Timestamp>, timezone: &TimeZone) -> laravel::Result<()> {
     let Some(epg) = Epg::query().filter(Epg::id.eq(epg_id)).first().await? else {
         return Ok(());
     };
@@ -194,7 +194,14 @@ async fn schedule_resync_if_needed(epg_id: i64, timezone: &TimeZone) -> laravel:
         return Ok(());
     }
     let attempt = epg.resync_attempt + 1;
-    let delay = i64::from(attempt) * 60;
+    let delay = match at {
+        // `max(1, (int) ceil(now()->diffInSeconds($at, false)))`
+        Some(at) => {
+            let microseconds = at.as_microsecond() - app_time::instant().as_microsecond();
+            (microseconds as f64 / 1_000_000.0).ceil().max(1.0) as i64
+        }
+        None => i64::from(attempt) * 60,
+    };
     Epg::query()
         .filter(Epg::id.eq(epg.id))
         .update_values(

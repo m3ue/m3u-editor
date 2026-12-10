@@ -6,8 +6,9 @@ use laravel::time::{Timestamp, ToSpan};
 use laravel::{str, task};
 use serde_json::json;
 
+use crate::epg::schedules_direct::{self, SdError};
 use crate::epg::{import, merge};
-use crate::jobs::{ImportEpgChannels, RequestEditorJob};
+use crate::jobs::ImportEpgChannels;
 use crate::models::{Epg, EpgChannel};
 use crate::notifications::Notification;
 use crate::playlist::import::provider::Provider;
@@ -22,7 +23,7 @@ const USER_AGENT: &str =
 
 /// The editor's `ProcessEpgImport`: an EPG's XMLTV resolved (downloaded, uploaded or a local
 /// path) and its channels imported (`ImportEpgChannels`), or a merged EPG's guide built from
-/// its sources. SchedulesDirect EPGs still sync in the editor, so they're handed back to it.
+/// its sources, or a SchedulesDirect EPG's guide synced (on its single-process queue).
 #[derive(Queueable)]
 pub struct ProcessEpgImport {
     pub epg_id: i64,
@@ -31,6 +32,9 @@ pub struct ProcessEpgImport {
     pub force: bool,
     /// When the import was queued (`microtime(true)`), for its reset guard.
     pub queued_at: f64,
+    /// Already on the SchedulesDirect queue (the editor's constructor routed it there).
+    #[serde(default)]
+    pub schedules_direct_queue: bool,
 }
 
 #[job(name = "epg.process-import", tries = 1, timeout = 60.minutes())]
@@ -43,12 +47,24 @@ impl ProcessEpgImport {
         let Some(epg) = Epg::find(self.epg_id).await? else {
             return Ok(());
         };
-        if epg.source_type.as_deref() == Some("schedules_direct") {
-            RequestEditorJob {
-                job: "process_epg_import".into(),
-                data: json!({ "epg_id": epg.id, "queued_at": self.queued_at, "force": self.force }),
+        let schedules_direct = epg.source_type.as_deref() == Some("schedules_direct");
+        if epg.is_schedules_direct_disabled() {
+            tracing::info!(
+                epg_id = epg.id,
+                name = epg.name,
+                "ProcessEpgImport: SchedulesDirect is disabled, skipping sync"
+            );
+            return Ok(());
+        }
+        // SchedulesDirect syncs share one external account, and running more than one at a
+        // time gets it blocked, so they run on a single-process queue
+        if schedules_direct && !self.schedules_direct_queue {
+            Self {
+                schedules_direct_queue: true,
+                ..self
             }
             .dispatch()
+            .on_queue(crate::config::schedules_direct_queue_name())
             .await?;
             return Ok(());
         }
@@ -87,6 +103,9 @@ impl ProcessEpgImport {
 
         if epg.is_merged.unwrap_or(false) {
             return merged(&epg, started_at, &timezone).await;
+        }
+        if schedules_direct {
+            return self.schedules_direct(&epg, started_at, &timezone_name).await;
         }
 
         // A fresh URL download that hasn't replaced the guide file yet
@@ -175,6 +194,152 @@ impl ProcessEpgImport {
         *download = None;
         Ok(())
     }
+}
+
+impl ProcessEpgImport {
+    /// The SchedulesDirect sync (unless the guide is under 10 minutes old and the import isn't
+    /// forced), then its channel import. A login limit or backoff fails it with one actionable
+    /// notification and no resync ladder, which is what exhausts the provider's daily limit.
+    async fn schedules_direct(&self, epg: &Epg, started_at: f64, timezone_name: &str) -> laravel::Result<()> {
+        let timezone = app_time::timezone(Some(timezone_name));
+        let synced = self.sync_schedules_direct(epg, started_at, timezone_name).await;
+        match synced {
+            Ok(()) => Ok(()),
+            Err(SdError::RateLimited(limit)) => {
+                tracing::warn!(
+                    "SchedulesDirect paused for \"{}\" ({}); cooldown until {}",
+                    epg.name,
+                    limit.reason.as_str(),
+                    limit
+                        .retry_at
+                        .to_zoned_datetime(timezone.clone())
+                        .strftime("%Y-%m-%dT%H:%M:%S%:z")
+                );
+                // Server and unrecognised errors are real failures, so they keep the danger
+                // notification and the opt-in resync; limits are a warning
+                let failure = matches!(
+                    limit.reason,
+                    schedules_direct::Reason::ServerError | schedules_direct::Reason::LoginFailed
+                );
+                fail_schedules_direct(
+                    epg,
+                    &limit.user_title(&epg.name),
+                    &limit.user_message(),
+                    failure,
+                    &timezone,
+                )
+                .await?;
+                if failure {
+                    import::schedule_resync_if_needed(epg.id, Some(limit.retry_at), &timezone).await?;
+                }
+                Ok(())
+            }
+            Err(SdError::AuthBlocked { message, code }) => {
+                tracing::warn!(
+                    "SchedulesDirect login rejected for \"{}\" (code {code}); scheduled syncs stopped",
+                    epg.name
+                );
+                let title = format!("SchedulesDirect login rejected for \"{}\"", epg.name);
+                fail_schedules_direct(epg, &title, &message, false, &timezone).await
+            }
+            Err(error) => import::fail_import(epg.id, &error.to_string(), &timezone).await,
+        }
+    }
+
+    async fn sync_schedules_direct(&self, epg: &Epg, started_at: f64, timezone_name: &str) -> Result<(), SdError> {
+        let timezone = app_time::timezone(Some(timezone_name));
+        if !epg.has_schedules_direct_credentials() {
+            return Err(SdError::failed(
+                "Invalid SchedulesDirect credentials. Unable to get results from the API. Please check the credentials and try again.",
+            ));
+        }
+        Notification::info()
+            .title("Starting SchedulesDirect Data Sync")
+            .body(format!("SchedulesDirect Data Sync started for EPG \"{}\".", epg.name))
+            .send_to(epg.user_id)
+            .await?;
+
+        let guide = storage::local_disk().join(epg.file_path());
+        // Unless forced, a guide written in the last 10 minutes isn't synced again
+        let recent = !self.force
+            && std::fs::metadata(&guide)
+                .and_then(|metadata| metadata.modified())
+                .is_ok_and(|modified| modified.elapsed().map_or(true, |age| age.as_secs() < 600));
+        if !recent {
+            schedules_direct::Client::new(epg.clone(), timezone.clone())
+                .sync()
+                .await?;
+        }
+
+        let completed_in = numbers::round(microtime() - started_at, 2);
+        Notification::success()
+            .title("SchedulesDirect Data Synced")
+            .body(format!(
+                "SchedulesDirect Data Synced successfully for EPG \"{}\". Completed in {} seconds. Now parsing data and generating EPG cache...",
+                epg.name,
+                numbers::float_to_string(completed_in)
+            ))
+            .send_to(epg.user_id)
+            .await?;
+
+        set_progress(epg.id, 5, &timezone).await?;
+        if !guide.exists() {
+            return Err(SdError::failed(
+                "Invalid EPG file. Unable to read or download your EPG file. Please check the URL or uploaded file and try again.",
+            ));
+        }
+        set_progress(epg.id, 10, &timezone).await?;
+        ImportEpgChannels {
+            epg_id: epg.id,
+            file: guide,
+            timezone: Some(timezone_name.to_owned()),
+            context: json!({ "download_path": None::<String>, "queued_at": self.queued_at, "started_at": started_at }),
+        }
+        .dispatch()
+        .await?;
+        Ok(())
+    }
+}
+
+/// `failSchedulesDirectSync()`: one notification (a warning, or danger for real failures)
+/// and no resync; the caller decides whether a retry is allowed.
+async fn fail_schedules_direct(
+    epg: &Epg,
+    title: &str,
+    error: &str,
+    danger: bool,
+    timezone: &laravel::time::tz::TimeZone,
+) -> laravel::Result<()> {
+    let notification = || {
+        if danger {
+            Notification::danger()
+        } else {
+            Notification::warning()
+        }
+    };
+    notification().title(title).body(error).broadcast(epg.user_id).await;
+    notification()
+        .title(title)
+        .body(error)
+        .send_to_database(epg.user_id)
+        .await?;
+
+    let now = app_time::to_second(app_time::now(timezone));
+    Epg::query()
+        .filter(Epg::id.eq(epg.id))
+        .update_values(
+            Values::new()
+                .set("status", "failed")
+                .set("synced", now)
+                .set("errors", error)
+                .set("progress", 100)
+                .set("processing", false)
+                .set("processing_started_at", None::<Timestamp>)
+                .set("processing_phase", None::<String>)
+                .set("updated_at", now),
+        )
+        .await?;
+    sync_listener::completed(Synced::Epg, epg.id, None).await
 }
 
 /// `ProcessEpgImport::processMergedEpg()`: the guide rebuilt from the sources, then the EPG
@@ -343,6 +508,7 @@ impl ProcessEpgImport {
             epg_id,
             force,
             queued_at: microtime(),
+            schedules_direct_queue: false,
         }
     }
 

@@ -28,6 +28,13 @@ pub(crate) fn dvr_queue_name() -> String {
     format!("{}-dvr", queue_name())
 }
 
+/// The queue SchedulesDirect syncs go on (`<RUST_WORKER_QUEUE>-sd`), worked by one process so
+/// only one sync talks to SchedulesDirect at a time (it blocks accounts that make concurrent
+/// requests for the same station and date).
+pub(crate) fn schedules_direct_queue_name() -> String {
+    format!("{}-sd", queue_name())
+}
+
 /// `CACHED_CONTENT_ENABLED`, as the editor's `env()` reads it: only an explicit false turns
 /// cached content off.
 pub(crate) fn cached_content_enabled() -> bool {

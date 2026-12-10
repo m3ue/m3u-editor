@@ -223,9 +223,9 @@ $config = [
             'nice' => 5,
         ],
 
-        // SchedulesDirect syncs (ProcessEpgImport for SD-sourced EPGs) run here
-        // exclusively. maxProcesses defaults to 1 regardless of DB driver so only
-        // one SD sync runs at a time across all accounts/EPGs - SD blocks accounts
+        // SchedulesDirect syncs ran here exclusively; the Rust worker's single-process
+        // rust-sd-queue runs them now. maxProcesses defaults to 1 regardless of DB driver so
+        // only one SD sync runs at a time across all accounts/EPGs - SD blocks accounts
         // that make concurrent/duplicate requests for the same station+date.
         'm3u-editor-sd-queue' => [
             'connection' => 'redis',

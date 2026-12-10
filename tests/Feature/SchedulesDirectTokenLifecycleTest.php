@@ -9,17 +9,13 @@ use App\Models\Epg;
 use App\Models\User;
 use App\Services\RustWorker;
 use App\Services\SchedulesDirectService;
-use Filament\Notifications\DatabaseNotification;
 use GuzzleHttp\Promise\PromiseInterface;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
-use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Notification as NotificationFacade;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 
@@ -29,7 +25,7 @@ beforeEach(fn () => fakeSchedulesDirectChangeDetection());
 
 /**
  * The EPG imports handed to the Rust worker (`epg.process-import`: scheduled syncs and the
- * delayed resyncs of ProcessEpgImport::queueResync()).
+ * delayed resyncs the worker queues itself).
  *
  * @return array<int, array<string, mixed>>
  */
@@ -144,20 +140,6 @@ it('keeps the 24 hour fallback lifetime in elapsed time across a DST change', fu
     'fall back' => '2026-10-24 12:00:00',
 ]);
 
-it('reuses a valid stored token and issues zero /token requests during a sync', function () {
-    Storage::fake('local');
-    fakeLineupSyncEndpoints();
-
-    $epg = sdEpg([
-        'sd_token' => 'still-good',
-        'sd_token_expires_at' => now()->addHours(6),
-    ]);
-
-    (new SchedulesDirectService)->syncEpgData($epg);
-
-    Http::assertNotSent(fn ($request) => str_contains($request->url(), '/20141201/token'));
-});
-
 it('is single-flight per account: a second authentication reuses the token another call just stored', function () {
     Http::fake([
         'json.schedulesdirect.org/20141201/token' => Http::response([
@@ -232,72 +214,6 @@ it('clears the cooldown after a later successful authentication', function () {
     expect($epg->fresh()->sd_token)->toBe('recovered-token');
 });
 
-it('recovers from a mid-sync TOKEN_EXPIRED (4006) with exactly one re-authentication', function () {
-    Storage::fake('local');
-
-    Http::fake([
-        'json.schedulesdirect.org/20141201/token' => Http::response([
-            'code' => 0,
-            'token' => 'reissued-token',
-            'tokenExpires' => now()->addDay()->timestamp,
-        ]),
-        'json.schedulesdirect.org/20141201/lineups/*' => Http::sequence()
-            ->push(['code' => 4006, 'message' => 'Token has expired.'], 200)
-            ->push([
-                'map' => [['stationID' => '12345', 'channel' => '1.1']],
-                'stations' => [['stationID' => '12345', 'name' => 'Test Channel', 'callsign' => 'TEST']],
-            ], 200),
-        'json.schedulesdirect.org/20141201/schedules' => Http::response([['stationID' => '12345', 'programs' => []]]),
-        'json.schedulesdirect.org/20141201/programs' => Http::response([]),
-    ]);
-
-    $epg = sdEpg([
-        'sd_token' => 'stale-token',
-        'sd_token_expires_at' => now()->addHours(6),
-    ]);
-
-    (new SchedulesDirectService)->syncEpgData($epg);
-
-    // Re-authenticated once against /token, then the sync completed.
-    expect($epg->fresh()->sd_token)->toBe('reissued-token');
-    Http::assertSent(fn ($request) => str_contains($request->url(), '/20141201/token'));
-    $tokenCalls = collect(Http::recorded())
-        ->filter(fn ($pair) => str_contains($pair[0]->url(), '/20141201/token'))
-        ->count();
-    expect($tokenCalls)->toBe(1);
-});
-
-it('does not log an error when a 4006 during XMLTV streaming is recovered by the re-authentication', function () {
-    Storage::fake('local');
-    Log::spy();
-
-    Http::fake([
-        'json.schedulesdirect.org/20141201/token' => Http::response([
-            'code' => 0,
-            'token' => 'reissued-token',
-            'tokenExpires' => now()->addDay()->timestamp,
-        ]),
-        'json.schedulesdirect.org/20141201/lineups/*' => Http::response([
-            'map' => [['stationID' => '12345', 'channel' => '1.1']],
-            'stations' => [['stationID' => '12345', 'name' => 'Test Channel', 'callsign' => 'TEST']],
-        ]),
-        'json.schedulesdirect.org/20141201/schedules' => Http::sequence()
-            ->push(['code' => 4006, 'message' => 'Token has expired.'], 200)
-            ->push([['stationID' => '12345', 'programs' => []]], 200),
-        'json.schedulesdirect.org/20141201/programs' => Http::response([]),
-    ]);
-
-    $epg = sdEpg([
-        'sd_token' => 'stale-token',
-        'sd_token_expires_at' => now()->addHours(6),
-    ]);
-
-    (new SchedulesDirectService)->syncEpgData($epg);
-
-    expect($epg->fresh()->sd_token)->toBe('reissued-token');
-    Log::shouldNotHaveReceived('error');
-});
-
 it('clears the stored token and raises a typed exception on 4006', function () {
     Storage::fake('local');
 
@@ -318,38 +234,6 @@ it('clears the stored token and raises a typed exception on 4006', function () {
 
     expect($epg->fresh()->sd_token)->toBeNull();
     expect($epg->fresh()->sd_token_expires_at)->toBeNull();
-});
-
-it('does not schedule the 60/120/180s resync when the sync hits the SD login limit', function () {
-    Storage::fake('local');
-
-    $epg = sdEpg([
-        'auto_resync_on_failure' => true,
-        'auto_resync_retries' => 3,
-        'resync_attempt' => 0,
-    ]);
-
-    // Fake the queue only after factory creation, so the EpgCreated-triggered
-    // import is not what we are asserting against.
-    Queue::fake();
-
-    $this->mock(SchedulesDirectService::class, function ($mock) {
-        $mock->shouldReceive('syncEpgData')
-            ->once()
-            ->andThrow(new SchedulesDirectRateLimitException(now()->addHours(24)));
-    });
-
-    (new ProcessEpgImport($epg, force: true))->handle(app(SchedulesDirectService::class));
-
-    $fresh = $epg->fresh();
-    expect($fresh->status->value)->toBe('failed');
-    expect($fresh->resync_attempt)->toBe(0);            // no linear-backoff retry chain
-    Queue::assertNotPushed(ProcessEpgImport::class);    // no self-redispatch
-    expect(sdEpgResyncRequests())->toBeEmpty();
-
-    // The user-facing error carries a retry time but no credentials or token.
-    expect($fresh->errors)->not->toContain('super-secret-password');
-    expect($fresh->errors)->toContain('login limit');
 });
 
 it('reuses a sibling EPG token for the same provider account instead of logging in', function () {
@@ -583,29 +467,6 @@ it('blocks every EPG on the provider account, not just the one that hit the reje
     expect($second->fresh()->isSchedulesDirectAuthBlocked())->toBeTrue();
 });
 
-it('does not schedule any resync when the login is permanently rejected', function () {
-    Storage::fake('local');
-
-    $epg = sdEpg([
-        'auto_resync_on_failure' => true,
-        'auto_resync_retries' => 3,
-        'resync_attempt' => 0,
-    ]);
-
-    Queue::fake();
-    fakeAccountExpired();
-
-    (new ProcessEpgImport($epg, force: true))->handle(new SchedulesDirectService);
-
-    $fresh = $epg->fresh();
-    expect($fresh->status->value)->toBe('failed');
-    expect($fresh->resync_attempt)->toBe(0);
-    expect($fresh->errors)->toContain('expired on May 4, 2026');
-    expect($fresh->errors)->not->toContain('super-secret-password');
-    Queue::assertNotPushed(ProcessEpgImport::class);
-    expect(sdEpgResyncRequests())->toBeEmpty();
-});
-
 it('skips blocked EPGs in the scheduled refresh', function () {
     $epg = sdEpg([
         'auto_sync' => true,
@@ -779,37 +640,6 @@ it('resets the backoff after a successful login', function () {
     expect($epg->fresh()->sd_login_cooldown_until)->toBeNull();
 });
 
-it('backs off on a data endpoint server error and retries the sync when the backoff ends', function () {
-    Storage::fake('local');
-
-    $epg = sdEpg([
-        'sd_token' => 'still-good',
-        'sd_token_expires_at' => now()->addHours(6),
-        'auto_resync_on_failure' => true,
-        'auto_resync_retries' => 3,
-        'resync_attempt' => 0,
-    ]);
-
-    Queue::fake();
-    NotificationFacade::fake();
-    Http::fake([
-        'json.schedulesdirect.org/20141201/lineups/*' => Http::response('Bad Gateway', 502),
-    ]);
-
-    (new ProcessEpgImport($epg, force: true))->handle(new SchedulesDirectService);
-
-    $fresh = $epg->fresh();
-    expect($fresh->status->value)->toBe('failed');
-    expect($fresh->sd_backoff_attempts)->toBe(1);
-    expect($fresh->resync_attempt)->toBe(1);
-    Http::assertNotSent(fn ($request) => str_contains($request->url(), '/20141201/token'));
-    expect(sdEpgResyncRequests())->toHaveCount(1)
-        ->and(sdEpgResyncRequests()[0]['data']['epg_id'])->toBe($epg->id);
-
-    // A server error is a real failure, so it keeps the danger notification.
-    NotificationFacade::assertSentTo($fresh->user, DatabaseNotification::class, fn (DatabaseNotification $notification) => ($notification->data['status'] ?? null) === 'danger');
-});
-
 it('reuses a cached token for repeated raw-credential logins', function () {
     Http::fake([
         'json.schedulesdirect.org/20141201/token' => Http::response(['code' => 0, 'token' => 'form-token', 'tokenExpires' => now()->addDay()->timestamp]),
@@ -848,19 +678,6 @@ it('backs off instead of blocking when SD is offline for maintenance (3000)', fu
     expect($fresh->isSchedulesDirectAuthBlocked())->toBeFalse()
         ->and($fresh->sd_backoff_attempts)->toBe(1);
 })->with(['HTTP 200' => [200], 'HTTP 400' => [400]]);
-
-it('backs off a data endpoint that reports SERVICE_OFFLINE in a 200 body', function () {
-    Storage::fake('local');
-    fakeLineupSyncEndpoints([
-        'json.schedulesdirect.org/20141201/lineups/*' => Http::response(['code' => 3000, 'response' => 'SERVICE_OFFLINE', 'message' => 'Server offline for maintenance.']),
-    ]);
-
-    $epg = sdEpg(['sd_token' => 'still-good', 'sd_token_expires_at' => now()->addHours(6)]);
-
-    expect(fn () => (new SchedulesDirectService)->syncEpgData($epg))
-        ->toThrow(SchedulesDirectRateLimitException::class);
-    expect($epg->fresh()->sd_backoff_attempts)->toBe(1);
-});
 
 it('names the active cooldown correctly on suppressed attempts', function (array $state, string $reason) {
     Http::fake();
@@ -950,134 +767,6 @@ function sdTokenRequestCount(): int
     return collect(Http::recorded())->filter(fn (array $pair) => str_ends_with($pair[0]->url(), '/20141201/token'))->count();
 }
 
-it('logs in again and restarts the sync when /programs reports the token expired mid-sync', function () {
-    Storage::fake('local');
-    Bus::fake();
-
-    $epg = sdEpg(['sd_token' => 'expired-early', 'sd_token_expires_at' => now()->addHours(6)]);
-
-    $programsCalls = 0;
-    fakeLineupSyncEndpoints([
-        'json.schedulesdirect.org/20141201/token' => sdFreshTokenResponse(),
-        'json.schedulesdirect.org/20141201/schedules' => Http::response(sdScheduleWithProgramme()),
-        'json.schedulesdirect.org/20141201/programs' => function (Request $request) use (&$programsCalls) {
-            return ++$programsCalls === 1 ? sdTokenExpiredResponse() : sdProgrammesFor($request);
-        },
-    ]);
-
-    (new SchedulesDirectService)->syncEpgData($epg);
-
-    expect(sdTokenRequestCount())->toBe(1);
-    expect($epg->fresh()->sd_token)->toBe('fresh-token');
-    expect(Storage::disk('local')->get($epg->file_path))->toContain('Synthetic EP0000000001');
-});
-
-it('logs in again when /schedules reports the token expired instead of skipping the chunk', function () {
-    Storage::fake('local');
-    Bus::fake();
-
-    $epg = sdEpg(['sd_token' => 'expired-early', 'sd_token_expires_at' => now()->addHours(6)]);
-
-    // SD rejects the old token on every request until a new one is issued.
-    $schedulesCalls = 0;
-    fakeLineupSyncEndpoints([
-        'json.schedulesdirect.org/20141201/token' => sdFreshTokenResponse(),
-        'json.schedulesdirect.org/20141201/schedules' => function (Request $request) use (&$schedulesCalls) {
-            $schedulesCalls++;
-
-            return $request->header('token') === ['fresh-token'] ? Http::response(sdScheduleWithProgramme()) : sdTokenExpiredResponse();
-        },
-        'json.schedulesdirect.org/20141201/programs' => fn (Request $request) => sdProgrammesFor($request),
-    ]);
-
-    (new SchedulesDirectService)->syncEpgData($epg);
-
-    // One rejected request (no HTTP-level repeats of the 4xx), one login, one good request.
-    expect($schedulesCalls)->toBe(2);
-    expect(sdTokenRequestCount())->toBe(1);
-    expect(Storage::disk('local')->get($epg->file_path))->toContain('Synthetic EP0000000001');
-});
-
-it('logs in again when /metadata/programs/ reports the token expired', function () {
-    Storage::fake('local');
-    Bus::fake();
-
-    $epg = sdEpg(['sd_token' => 'expired-early', 'sd_token_expires_at' => now()->addHours(6), 'sd_metadata' => ['enabled' => true]]);
-
-    $artworkCalls = 0;
-    fakeLineupSyncEndpoints([
-        'json.schedulesdirect.org/20141201/token' => sdFreshTokenResponse(),
-        'json.schedulesdirect.org/20141201/schedules' => Http::response(sdScheduleWithProgramme()),
-        'json.schedulesdirect.org/20141201/metadata/programs/' => function () use (&$artworkCalls) {
-            return ++$artworkCalls === 1 ? sdTokenExpiredResponse() : Http::response([]);
-        },
-        'json.schedulesdirect.org/20141201/programs' => fn (Request $request) => sdProgrammesFor($request),
-    ]);
-
-    (new SchedulesDirectService)->syncEpgData($epg);
-
-    expect(sdTokenRequestCount())->toBe(1);
-    expect(Storage::disk('local')->get($epg->file_path))->toContain('Synthetic EP0000000001');
-});
-
-it('keeps the existing guide when the token keeps being rejected after logging in again', function () {
-    Storage::fake('local');
-    Bus::fake();
-
-    $epg = sdEpg(['sd_token' => 'expired-early', 'sd_token_expires_at' => now()->addHours(6)]);
-    Storage::disk('local')->put($epg->file_path, '<tv>previous guide</tv>');
-
-    fakeLineupSyncEndpoints([
-        'json.schedulesdirect.org/20141201/token' => sdFreshTokenResponse(),
-        'json.schedulesdirect.org/20141201/schedules' => Http::response(sdScheduleWithProgramme()),
-        'json.schedulesdirect.org/20141201/programs' => fn () => sdTokenExpiredResponse(),
-    ]);
-
-    expect(fn () => (new SchedulesDirectService)->syncEpgData($epg))
-        ->toThrow(SchedulesDirectTokenExpiredException::class);
-
-    expect(sdTokenRequestCount())->toBe(1);
-    expect(Storage::disk('local')->get($epg->file_path))->toBe('<tv>previous guide</tv>');
-    expect(Storage::disk('local')->exists("{$epg->file_path}.download"))->toBeFalse();
-});
-
-it('fails the sync and keeps the existing guide when no listed programme can be fetched', function () {
-    Storage::fake('local');
-    Bus::fake();
-
-    $epg = sdEpg(['sd_token' => 'still-good', 'sd_token_expires_at' => now()->addHours(6)]);
-    Storage::disk('local')->put($epg->file_path, '<tv>previous guide</tv>');
-
-    fakeLineupSyncEndpoints([
-        'json.schedulesdirect.org/20141201/schedules' => Http::response(sdScheduleWithProgramme()),
-        'json.schedulesdirect.org/20141201/programs' => Http::response(['response' => 'FORBIDDEN', 'message' => 'Forbidden'], 403),
-    ]);
-
-    expect(fn () => (new SchedulesDirectService)->syncEpgData($epg))
-        ->toThrow(Exception::class, 'returned no programmes');
-
-    expect(Storage::disk('local')->get($epg->file_path))->toBe('<tv>previous guide</tv>');
-});
-
-it('backs off and keeps the existing guide when /programs fails with a server error', function () {
-    Storage::fake('local');
-    Bus::fake();
-
-    $epg = sdEpg(['sd_token' => 'still-good', 'sd_token_expires_at' => now()->addHours(6)]);
-    Storage::disk('local')->put($epg->file_path, '<tv>previous guide</tv>');
-
-    fakeLineupSyncEndpoints([
-        'json.schedulesdirect.org/20141201/schedules' => Http::response(sdScheduleWithProgramme()),
-        'json.schedulesdirect.org/20141201/programs' => Http::response('Bad Gateway', 502),
-    ]);
-
-    expect(fn () => (new SchedulesDirectService)->syncEpgData($epg))
-        ->toThrow(SchedulesDirectRateLimitException::class);
-
-    expect($epg->fresh()->sd_backoff_attempts)->toBe(1);
-    expect(Storage::disk('local')->get($epg->file_path))->toBe('<tv>previous guide</tv>');
-});
-
 it('measures the token lifetime on the Schedules Direct clock', function () {
     $this->freezeTime();
 
@@ -1099,25 +788,4 @@ it('measures the token lifetime on the Schedules Direct clock', function () {
     // Absolute tokenExpires would give now + 24h05m; the real lifetime is 24h. Seconds,
     // not addDay(): a calendar day is 23h or 25h across a DST change.
     expect($epg->fresh()->sd_token_expires_at->timestamp)->toBe(now()->addSeconds(86400 - 60)->timestamp);
-});
-
-it('replaces a leftover from an interrupted sync and leaves only the guide file and SD cache', function () {
-    Storage::fake('local');
-    Bus::fake();
-
-    $epg = sdEpg(['sd_token' => 'still-good', 'sd_token_expires_at' => now()->addHours(6)]);
-    Storage::disk('local')->put($epg->file_path, '<tv>previous guide</tv>');
-    Storage::disk('local')->put("{$epg->file_path}.download", '<tv><channel id="half-written"');
-
-    fakeLineupSyncEndpoints([
-        'json.schedulesdirect.org/20141201/schedules' => Http::response(sdScheduleWithProgramme()),
-        'json.schedulesdirect.org/20141201/programs' => fn (Request $request) => sdProgrammesFor($request),
-    ]);
-
-    (new SchedulesDirectService)->syncEpgData($epg);
-
-    expect(Storage::disk('local')->files($epg->folder_path))->toBe([$epg->file_path, "{$epg->folder_path}/".SchedulesDirectService::CACHE_FILE]);
-    expect(Storage::disk('local')->get($epg->file_path))
-        ->toContain('Synthetic EP0000000001')
-        ->not->toContain('half-written');
 });

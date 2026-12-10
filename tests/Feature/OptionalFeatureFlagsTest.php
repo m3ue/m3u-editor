@@ -15,7 +15,6 @@ use App\Filament\Resources\CachedContentFiles\CachedContentFileResource;
 use App\Filament\Resources\MediaServerIntegrations\MediaServerIntegrationResource;
 use App\Filament\Resources\Playlists\Pages\EditPlaylist;
 use App\Filament\Resources\Plugins\PluginResource;
-use App\Jobs\ProcessEpgImport;
 use App\Jobs\ResolveAioStreamsChannel;
 use App\Jobs\ResolveAioStreamsEpisode;
 use App\Models\Epg;
@@ -24,7 +23,6 @@ use App\Models\Playlist;
 use App\Models\User;
 use App\Services\CachedContentDispatchService;
 use App\Services\RustWorker;
-use App\Services\SchedulesDirectService;
 use App\Settings\GeneralSettings;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Bus;
@@ -45,27 +43,6 @@ it('hides plugin management while plugins are disabled', function () {
     expect($this->user->canManagePlugins())->toBeFalse()
         ->and(PluginResource::canAccess())->toBeFalse()
         ->and(PluginsDashboard::canAccess())->toBeFalse();
-});
-
-it('keeps SchedulesDirect EPG imports off the SD queue and skips them while SD is disabled', function () {
-    Bus::fake();
-
-    $epg = Epg::factory()->for($this->user)->createQuietly([
-        'source_type' => EpgSourceType::SCHEDULES_DIRECT,
-        'status' => Status::Completed,
-        'auto_sync' => true,
-    ]);
-
-    expect((new ProcessEpgImport($epg))->queue)->toBe('schedules-direct');
-
-    config()->set('services.schedules_direct.enabled', false);
-
-    $job = new ProcessEpgImport($epg, force: true);
-    expect($job->queue)->toBeNull();
-
-    $job->handle(Mockery::mock(SchedulesDirectService::class));
-
-    expect($epg->refresh()->status)->toBe(Status::Completed);
 });
 
 it('does not schedule SchedulesDirect EPG refreshes while SD is disabled', function (bool $enabled) {

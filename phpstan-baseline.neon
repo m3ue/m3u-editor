@@ -10129,12 +10129,6 @@ parameters:
 			path: app/Services/SchedulesDirectService.php
 
 		-
-			message: '#^Ternary operator condition is always false\.$#'
-			identifier: ternary.alwaysFalse
-			count: 1
-			path: app/Services/SchedulesDirectService.php
-
-		-
 			message: '#^Access to an undefined property App\\Models\\Episode\:\:\$season_number\.$#'
 			identifier: property.notFound
 			count: 1

@@ -53,26 +53,7 @@ class RustWorker
     }
 
     /**
-     * Queue the Rust EPG channel import in place of ProcessEpgImport's parse and chunk jobs. The
-     * worker installs the download at $downloadPath as the guide file and completes the import
-     * (or drops it and fails the import).
-     */
-    public function importEpgChannels(Epg $epg, string $filePath, ?string $downloadPath, float $queuedAt, CarbonInterface $startedAt): string
-    {
-        return $this->push('epg.import-channels', [
-            'epg_id' => $epg->id,
-            'file' => $filePath,
-            'timezone' => date_default_timezone_get(),
-            'context' => [
-                'download_path' => $downloadPath,
-                'queued_at' => $queuedAt,
-                'started_at' => (float) $startedAt->format('U.u'),
-            ],
-        ]);
-    }
-
-    /**
-     * Queue an EPG import (`epg.process-import`, in place of the ProcessEpgImport job) after
+     * Queue an EPG import (`epg.process-import`, SchedulesDirect syncs included) after
      * `$delaySeconds`, timed now so a reset of the EPG in the meantime drops it. Unless forced,
      * an EPG that is processing, or synced with auto sync off, is left alone.
      */

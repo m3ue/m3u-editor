@@ -1,6 +1,6 @@
 //! The EPGs resource's actions (`App\Panel\Epgs\...`).
 
-use laravel::db::{self, Values, col};
+use laravel::db::{Values, col};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde_json::json;
@@ -115,17 +115,10 @@ pub(super) async fn retry_sd_login(call: &Call<'_>) -> laravel::Result<Response>
         return Err(laravel::Error::msg("Epg not found."));
     };
 
-    // `SchedulesDirectService::clearAuthBlock()`, over `scopeSchedulesDirectAccount()`: the
-    // builder has no `LOWER(TRIM())`, so the username match is a raw expression
-    let username = epg.sd_username.clone().unwrap_or_default();
-    let username = username
-        .trim_matches([' ', '\t', '\n', '\r', '\0', '\x0B'])
-        .to_lowercase();
+    // `SchedulesDirectService::clearAuthBlock()`
     Epg::query()
         .filter(
-            col("source_type").eq("schedules_direct")
-                & db::expr(db::raw!("LOWER(TRIM(sd_username))")).eq(username)
-                & col("user_id").eq(epg.user_id)
+            Epg::schedules_direct_account(epg.sd_username.as_deref().unwrap_or_default(), epg.user_id)
                 & col("sd_auth_blocked_code").is_not_null(),
         )
         .update_values(

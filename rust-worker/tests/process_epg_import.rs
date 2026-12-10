@@ -1,10 +1,10 @@
 //! An EPG import's start (the editor's `ProcessEpgImport`): the XMLTV downloaded next to the
 //! guide file and its channel import queued, a refused download failing the import, a merged
-//! EPG's guide built from its sources, and SchedulesDirect EPGs handed back to the editor.
+//! EPG's guide built from its sources, and SchedulesDirect EPGs routed onto their own queue.
 
 use std::path::PathBuf;
 
-use app::jobs::{ImportEpgChannels, ProcessEpgImport, RequestEditorJob, StartEpgCache};
+use app::jobs::{ImportEpgChannels, ProcessEpgImport, StartEpgCache};
 use app::playlist::sync_reset;
 use app::support::{plugin_hooks, storage};
 use laravel::db::{self, Values, col};
@@ -145,6 +145,7 @@ async fn drops_an_import_queued_before_a_reset(_app: Application) -> laravel::Re
         epg_id: fixture.epg_id,
         force: true,
         queued_at: laravel::time::Timestamp::now().as_second() as f64 - 5.0,
+        schedules_direct_queue: false,
     };
     sync_reset::record_reset("Epg", fixture.epg_id).await?;
 
@@ -156,22 +157,41 @@ async fn drops_an_import_queued_before_a_reset(_app: Application) -> laravel::Re
 }
 
 #[laravel::test]
-async fn hands_schedules_direct_back_to_the_editor(_app: Application) -> laravel::Result<()> {
-    let queue = queue::fake().only::<RequestEditorJob>();
+async fn routes_schedules_direct_onto_its_single_worker_queue(app: Application) -> laravel::Result<()> {
+    let queue = queue::fake().only::<ProcessEpgImport>();
     let fixture = epg(user().await?, Values::new().set("source_type", "schedules_direct")).await?;
 
-    ProcessEpgImport {
+    app.job(ProcessEpgImport {
         epg_id: fixture.epg_id,
         force: false,
         queued_at: 12.5,
-    }
-    .dispatch_sync()
-    .await?;
+        schedules_direct_queue: false,
+    })
+    .await
+    .assert_succeeded();
 
-    queue.assert_pushed_where::<RequestEditorJob>(|job| {
-        job.job == "process_epg_import"
-            && job.data == json!({ "epg_id": fixture.epg_id, "queued_at": 12.5, "force": false })
+    queue.assert_pushed_where::<ProcessEpgImport>(|job| {
+        job.epg_id == fixture.epg_id
+            && job.queued_at == 12.5
+            && !job.force
+            && job.schedules_direct_queue
+            && job.queue().ends_with("-sd")
     });
+    // Untouched until the single-process queue runs it
+    assert_eq!(state(&fixture).await?.0, "pending");
+    Ok(())
+}
+
+#[laravel::test]
+async fn leaves_other_imports_on_the_main_queue(app: Application) -> laravel::Result<()> {
+    let queue = queue::fake().only::<ProcessEpgImport>();
+    let fixture = epg(user().await?, Values::new().set("url", "/nowhere/guide.xml")).await?;
+
+    app.job(ProcessEpgImport::new(fixture.epg_id, true))
+        .await
+        .assert_succeeded();
+
+    queue.assert_not_pushed::<ProcessEpgImport>();
     Ok(())
 }
 

@@ -84,7 +84,8 @@ pub fn configure() -> ApplicationBuilder {
 /// `config/horizon.php` for the Rust queues, named apart from the PHP master's supervisors
 /// (the job monitor lists both masters under the same prefix): one auto-balanced supervisor,
 /// one for DVR post-processing and one for cached content downloads, so an hour-long
-/// recording or download can't hold up import and sync work. Like the editor's `dvr-queue`
+/// recording or download can't hold up import and sync work, and a single-process one for
+/// SchedulesDirect syncs (gone with `SCHEDULES_DIRECT_ENABLED` false). Like the editor's `dvr-queue`
 /// and `cache-queue`, they take their sizes from `HORIZON_DVR_MAX_PROCESSES` and
 /// `HORIZON_CACHE_MAX_PROCESSES`, and the download one goes when `CACHED_CONTENT_ENABLED` is
 /// false.
@@ -127,6 +128,19 @@ fn supervisors(horizon: &mut laravel_horizon::HorizonConfig) {
                 .max_processes(crate::config::env_number("HORIZON_CACHE_MAX_PROCESSES", 4))
                 .balance_max_shift(1)
                 .balance_cooldown(3)
+                .memory(crate::config::env_number("RUST_WORKER_MEMORY", 512)),
+        ));
+    }
+    // `m3u-editor-sd-queue`: SchedulesDirect syncs, one at a time unless raised
+    if crate::config::schedules_direct_enabled() {
+        supervisors.push((
+            "rust-sd-queue",
+            SupervisorConfig::new()
+                .connection("redis")
+                .queue([crate::config::schedules_direct_queue_name()])
+                .balance(Balance::Simple)
+                .min_processes(1)
+                .max_processes(crate::config::env_number("HORIZON_SD_MAX_PROCESSES", 1))
                 .memory(crate::config::env_number("RUST_WORKER_MEMORY", 512)),
         ));
     }

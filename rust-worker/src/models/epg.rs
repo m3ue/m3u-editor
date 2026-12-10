@@ -1,7 +1,8 @@
-use laravel::db::{self, col};
+use laravel::db::{self, Condition, col};
 use laravel::model::model;
 use laravel::str::Uuid;
 use laravel::time::Timestamp;
+use laravel::time::civil::DateTime;
 
 /// The editor's existing `epgs` table, limited to the columns the import and the panel's actions read or write.
 #[model]
@@ -28,6 +29,19 @@ pub struct Epg {
     pub errors: Option<String>,
     pub source_type: Option<String>,
     pub sd_username: Option<String>,
+    pub sd_password: Option<String>,
+    pub sd_token: Option<String>,
+    pub sd_token_expires_at: Option<DateTime>,
+    pub sd_login_cooldown_until: Option<DateTime>,
+    pub sd_cooldown_reason: Option<String>,
+    pub sd_auth_blocked_code: Option<i16>,
+    pub sd_auth_blocked_message: Option<String>,
+    pub sd_backoff_attempts: i16,
+    pub sd_lineup_ids: Option<serde_json::Value>,
+    pub sd_days_to_import: i64,
+    pub sd_metadata: Option<serde_json::Value>,
+    pub sd_debug: bool,
+    pub sd_errors: Option<serde_json::Value>,
     pub uploads: Option<String>,
     pub auto_sync: bool,
     pub user_agent: Option<String>,
@@ -57,6 +71,33 @@ impl Epg {
     /// `isSchedulesDirectDisabled()`: a SchedulesDirect EPG while `SCHEDULES_DIRECT_ENABLED` is off.
     pub fn is_schedules_direct_disabled(&self) -> bool {
         self.source_type.as_deref() == Some("schedules_direct") && !crate::config::schedules_direct_enabled()
+    }
+
+    /// `hasSchedulesDirectCredentials()`.
+    pub fn has_schedules_direct_credentials(&self) -> bool {
+        let filled = |value: &Option<String>| value.as_deref().is_some_and(|value| !value.is_empty() && value != "0");
+        filled(&self.sd_username) && filled(&self.sd_password)
+    }
+
+    /// `sd_lineup_ids`, as the array cast reads it.
+    pub fn lineup_ids(&self) -> Vec<String> {
+        match &self.sd_lineup_ids {
+            Some(serde_json::Value::Array(ids)) => ids.iter().map(crate::support::json::to_string).collect(),
+            Some(serde_json::Value::Object(ids)) => ids.values().map(crate::support::json::to_string).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// `scopeSchedulesDirectAccount()`: the SchedulesDirect EPGs that log in to one provider
+    /// account, the same owner and username (case and whitespace folded). The builder has no
+    /// `LOWER(TRIM())`, so the username match is a raw expression.
+    pub fn schedules_direct_account(username: &str, user_id: i64) -> Condition {
+        let username = username
+            .trim_matches([' ', '\t', '\n', '\r', '\0', '\x0B'])
+            .to_lowercase();
+        col("source_type").eq("schedules_direct")
+            & db::expr(db::raw!("LOWER(TRIM(sd_username))")).eq(username)
+            & col("user_id").eq(user_id)
     }
 
     /// `hasDvrEnabled()`: whether a channel mapped to this EPG belongs to a playlist, a

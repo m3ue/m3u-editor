@@ -1,12 +1,11 @@
 <?php
 
 /**
- * The hand-off of ProcessEpgImport's channel parse to the Rust worker, which then completes the
- * import itself (rust-worker/tests/epg_import_completed.rs).
+ * The hand-off of EPG imports to the Rust worker, which runs and completes them itself
+ * (rust-worker/tests/process_epg_import.rs and schedules_direct_sync.rs).
  */
 
 use App\Enums\Status;
-use App\Jobs\ProcessEpgImport;
 use App\Models\Epg;
 use App\Models\User;
 use App\Services\RustWorker;
@@ -52,13 +51,13 @@ it('pushes jobs in the Laravel for Rust queue format without the key prefix', fu
             && $dueAt === '0'
             && Str::isUuid($delivery)
             && $decoded['version'] === 1
-            && $decoded['job'] === 'epg.import-channels'
+            && $decoded['job'] === 'epg.process-import'
             && $decoded['data']['epg_id'] === $this->epg->id
-            && $decoded['data']['file'] === '/data/guide.xml'
-            && $decoded['data']['context']['download_path'] === 'epg/x/epg.xml.download';
+            && $decoded['data']['force'] === true
+            && is_float($decoded['data']['queued_at']);
     });
 
-    $id = (new RustWorker)->importEpgChannels($this->epg, '/data/guide.xml', 'epg/x/epg.xml.download', 1.5, now());
+    $id = (new RustWorker)->processEpgImport($this->epg, force: true);
 
     expect(Str::isUuid($id))->toBeTrue();
 });
