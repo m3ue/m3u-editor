@@ -183,7 +183,7 @@ fn http_build_query(query: &Map<String, Value>) -> String {
 }
 
 /// The M3U TV web app's content types by extension (`CONTENT_TYPES`).
-fn web_content_type(extension: &str) -> Option<&'static str> {
+pub(crate) fn web_content_type(extension: &str) -> Option<&'static str> {
     Some(match extension {
         "html" => "text/html; charset=utf-8",
         "js" | "mjs" => "text/javascript; charset=utf-8",

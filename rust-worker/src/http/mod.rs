@@ -12,7 +12,7 @@ mod dvr_callback;
 mod dvr_stream;
 mod epg;
 mod epg_api;
-mod files;
+pub(crate) mod files;
 mod hdhr;
 mod images;
 pub mod input;
@@ -29,6 +29,7 @@ mod signature;
 mod stream;
 mod throttle;
 mod tv_api;
+pub mod ui;
 mod xtream;
 
 pub(crate) use base_url::{root_url, scheme_and_host};

@@ -39,6 +39,14 @@ fn lang_path() -> PathBuf {
         .unwrap_or_default()
 }
 
+/// A locale's translation file, when the editor has one. Locale names are letters and `_`
+/// (`de`, `zh_CN`), so a name can't reach outside the lang directory.
+pub fn file(locale: &str) -> Option<PathBuf> {
+    let plain = !locale.is_empty() && locale.chars().all(|c| c.is_ascii_alphabetic() || c == '_');
+    let path = lang_path().join(format!("{locale}.json"));
+    (plain && path.is_file()).then_some(path)
+}
+
 /// `__($key)`.
 pub fn get(key: &str) -> String {
     lines().get(key).cloned().unwrap_or_else(|| key.to_string())

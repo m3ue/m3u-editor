@@ -19,7 +19,10 @@ image = { version = "0.25.10", default-features = false, features = ["jpeg", "pn
 laravel-horizon = "=0.3.0"
 # Community port of laravel/sanctum (pinned exactly; token model only, the guard is not registered).
 laravel-sanctum = { version = "=0.3.0", default-features = false, features = ["postgres"] }
-laravel-rust = { version = "=0.3.0", default-features = false, features = ["database-postgres", "minijinja", "redis", "reverb"] }
+laravel-rust = { version = "=0.3.0", default-features = false, features = ["database-postgres", "inertia", "minijinja", "redis", "reverb"] }
+# Community port of laravel/wayfinder (pinned exactly): typed TypeScript routes and Inertia page
+# props for the UI (`wayfinder:generate`). tighten-ziggy needs laravel-rust 0.2.
+laravel-rust-wayfinder = "=0.3.1"
 # SMTP for the framework's mail (it ships no SMTP transport): rustls with ring and the platform
 # verifier, as reqwest already uses, so no second TLS stack.
 lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls", "ring", "rustls-platform-verifier"] }
@@ -32,6 +35,8 @@ rusqlite = { version = "0.43.0", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11.3"
+# The TypeScript of the UI's page props (Wayfinder's `#[derive(Page)]` builds on it)
+ts-rs = { version = "12", features = ["serde-compat", "serde-json-impl"] }
 tokio = { version = "1.54.1", features = ["fs", "io-util", "sync", "time"] }
 tracing = "0.1"
 unicode-normalization = "0.1"

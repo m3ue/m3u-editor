@@ -6,3 +6,7 @@
 !/database/schema/postgres-schema.sql
 # Python bytecode from the parity scripts
 __pycache__/
+# The UI's frontend: its dependencies and Vite's output
+/node_modules
+/public/build
+/public/hot

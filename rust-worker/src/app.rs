@@ -1,14 +1,19 @@
-use laravel::Application;
 use laravel::config::mail::MailerConfig;
 use laravel::foundation::ApplicationBuilder;
+use laravel::{Application, inertia, model};
 use laravel_horizon::{Balance, HorizonServiceProvider, SupervisorConfig};
+use laravel_rust_wayfinder::WayfinderServiceProvider;
+
+use crate::http::ui::HandleInertiaRequests;
+use crate::models::User;
 
 /// The key Laravel Echo connects with: fixed, since the editor's compiled `echo.js` carries it
 /// (as `config/broadcasting.php` and `config/reverb.php` do on the PHP side).
 pub const REVERB_APP_KEY: &str = "5e2a227aacd3bc04713e595428195896617947b8f5ec11db31029abd13b13538";
 
 /// The worker's application: its jobs, the `horizon` master that runs them, the Reverb server
-/// (`reverb:start`), the editor's public routes (`serve`), and its email over the SMTP settings.
+/// (`reverb:start`), the editor's public routes and the UI (`serve`), and its email over the
+/// SMTP settings.
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
         .with_config(|config, _| {
@@ -19,6 +24,11 @@ pub fn configure() -> ApplicationBuilder {
             config.mail.add_mailer("smtp", MailerConfig::custom("smtp"));
             config.mail.default = "smtp".into();
             config.mail.from = crate::mail::SmtpSettings::default().from();
+            // The editor's session cookie has the name `APP_NAME` gives this one too
+            config.session.cookie = "m3u_editor_ui_session".into();
+        })
+        .with_auth(|auth, _| {
+            auth.session::<model::Users<User>>();
         })
         .with_services(|app| {
             app.mail().extend("smtp", async |_, _| Ok(crate::mail::SmtpTransport));
@@ -32,10 +42,41 @@ pub fn configure() -> ApplicationBuilder {
         })
         .with_providers(|providers| {
             providers.add(HorizonServiceProvider::new().configure(supervisors));
+            // Typed routes for the UI's handlers only: the public routes aren't linked from pages
+            providers.add(WayfinderServiceProvider::new().except([
+                "app::http::aiostreams_proxy",
+                "app::http::client_api",
+                "app::http::dispatcharr",
+                "app::http::dvr_api",
+                "app::http::dvr_callback",
+                "app::http::dvr_stream",
+                "app::http::epg",
+                "app::http::epg_api",
+                "app::http::files",
+                "app::http::hdhr",
+                "app::http::images",
+                "app::http::media_proxy",
+                "app::http::network",
+                "app::http::panel",
+                "app::http::playlist",
+                "app::http::proxy_callback",
+                "app::http::sanctum_api",
+                "app::http::stream",
+                "app::http::tv_api",
+                "app::http::xtream",
+                "app::http::ui::build",
+                "app::http::ui::prev",
+                "laravel_horizon",
+            ]));
         })
-        .with_middleware(|middleware, _| crate::http::middleware(middleware))
+        .with_middleware(|middleware, _| {
+            crate::http::middleware(middleware);
+            middleware.web(|web| {
+                web.append(inertia::middleware(HandleInertiaRequests));
+            });
+        })
         .with_routing(|routing, _| {
-            routing.routes(crate::http::routes);
+            routing.routes(crate::http::routes).web(crate::http::ui::routes);
         })
 }
 

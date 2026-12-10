@@ -1,0 +1,51 @@
+import { Form, Head } from '@inertiajs/react';
+
+import { store } from '@/actions/app/http/ui/auth';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Field, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field';
+import { Input } from '@/components/ui/input';
+import { __ } from '@/lib/i18n';
+
+export default function Login() {
+    return (
+        <div className="flex min-h-svh items-center justify-center bg-muted/40 p-6">
+            <Head title={__('Sign in')} />
+            <Card className="w-full max-w-sm">
+                <CardHeader className="items-center text-center">
+                    <img src="/logo.svg" alt="" className="mx-auto mb-2 size-12" />
+                    <CardTitle className="text-xl">{__('Sign in')}</CardTitle>
+                    <CardDescription>M3U Editor</CardDescription>
+                </CardHeader>
+                <CardContent>
+                    <Form action={store()} resetOnError={['password']}>
+                        {({ errors, processing }) => (
+                            <FieldGroup>
+                                <Field data-invalid={!!errors.email}>
+                                    <FieldLabel htmlFor="email">{__('Email address')}</FieldLabel>
+                                    <Input id="email" name="email" type="email" autoComplete="username" required autoFocus />
+                                    {errors.email && <FieldError>{errors.email}</FieldError>}
+                                </Field>
+                                <Field data-invalid={!!errors.password}>
+                                    <FieldLabel htmlFor="password">{__('Password')}</FieldLabel>
+                                    <Input id="password" name="password" type="password" autoComplete="current-password" required />
+                                    {errors.password && <FieldError>{errors.password}</FieldError>}
+                                </Field>
+                                <Field orientation="horizontal">
+                                    <Checkbox id="remember" name="remember" value="1" />
+                                    <FieldLabel htmlFor="remember" className="font-normal">
+                                        {__('Remember me')}
+                                    </FieldLabel>
+                                </Field>
+                                <Button type="submit" disabled={processing} className="w-full">
+                                    {__('Sign in')}
+                                </Button>
+                            </FieldGroup>
+                        )}
+                    </Form>
+                </CardContent>
+            </Card>
+        </div>
+    );
+}
