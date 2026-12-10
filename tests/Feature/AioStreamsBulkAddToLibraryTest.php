@@ -1,21 +1,16 @@
 <?php
 
-use App\Jobs\AddAioStreamsItemsToLibrary;
 use App\Livewire\AioStreamsBrowse;
 use App\Models\AioStreamsMatchProfile;
 use App\Models\Channel;
-use App\Models\Episode;
 use App\Models\MediaServerIntegration;
 use App\Models\Series;
 use App\Models\User;
 use App\Services\AioStreamsLibraryService;
 use App\Services\RustWorker;
 use Filament\Actions\Testing\TestAction;
-use Filament\Notifications\DatabaseNotification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Notification;
 use Livewire\Livewire;
 
 uses(RefreshDatabase::class);
@@ -91,7 +86,6 @@ it('stores the picked profile on a series added from the modal', function () {
 });
 
 it('queues the bulk add with only valid, de-duplicated items', function () {
-    Bus::fake([AddAioStreamsItemsToLibrary::class]);
     $profile = bulkAddProfile($this->user);
 
     Livewire::test(AioStreamsBrowse::class, ['integrationId' => $this->integration->id])
@@ -105,62 +99,17 @@ it('queues the bulk add with only valid, de-duplicated items', function () {
         ]]), ['profile_id' => $profile->id, 'include_latest_season' => true])
         ->assertDispatched('aio-selection-cleared');
 
-    Bus::assertDispatched(AddAioStreamsItemsToLibrary::class, fn (AddAioStreamsItemsToLibrary $job) => $job->integrationId === $this->integration->id
-        && $job->items === [['type' => 'movie', 'id' => 'tt1'], ['type' => 'series', 'id' => 'tt2']]
-        && $job->profileId === $profile->id
-        && $job->includeLatestSeason);
+    expect(app(RustWorker::class)->pushedData('aiostreams.add-to-library'))->toBe([[
+        'integration_id' => $this->integration->id,
+        'items' => [['type' => 'movie', 'id' => 'tt1'], ['type' => 'series', 'id' => 'tt2']],
+        'profile_id' => $profile->id,
+        'include_latest_season' => true,
+    ]]);
 });
 
 it('hides the bulk add action in guest mode', function () {
     Livewire::test(AioStreamsBrowse::class, ['integrationId' => $this->integration->id, 'guestMode' => true])
         ->assertActionHidden('bulkAddToLibrary');
-});
-
-it('adds movies and series in bulk with the latest aired season', function () {
-    Notification::fake();
-    $profile = bulkAddProfile($this->user);
-
-    (new AddAioStreamsItemsToLibrary($this->integration->id, [
-        ['type' => 'movie', 'id' => 'tt1'],
-        ['type' => 'series', 'id' => 'tt2'],
-        ['type' => 'movie', 'id' => 'missing'],
-    ], $profile->id, includeLatestSeason: true))->handle(app(AioStreamsLibraryService::class));
-
-    $series = Series::where('aio_item_id', 'tt2')->firstOrFail();
-
-    expect(Channel::where('aio_item_id', 'tt1')->value('aio_match_profile_id'))->toBe($profile->id)
-        ->and($series->aio_match_profile_id)->toBe($profile->id)
-        // Season 3 hasn't started airing, so season 2 is the latest; its unaired
-        // episode is added as scheduled.
-        ->and(Episode::where('series_id', $series->id)->orderBy('episode_num')->pluck('aio_resolution_status', 'aio_item_id')->all())
-        ->toBe(['tt2:2:1' => 'pending', 'tt2:2:2' => 'scheduled']);
-
-    expect(app(RustWorker::class)->pushedData('aiostreams.resolve-episode'))->toHaveCount(1);
-    Notification::assertSentTo(
-        $this->user,
-        DatabaseNotification::class,
-        fn ($notification) => $notification->toArray()['body'] === '2 titles added | 1 could not be loaded from AIOStreams',
-    );
-});
-
-it('adds only the series row in bulk when the latest season is not requested', function () {
-    (new AddAioStreamsItemsToLibrary($this->integration->id, [
-        ['type' => 'series', 'id' => 'tt2'],
-    ]))->handle(app(AioStreamsLibraryService::class));
-
-    expect(Series::where('aio_item_id', 'tt2')->exists())->toBeTrue()
-        ->and(Episode::count())->toBe(0);
-});
-
-it('skips titles already in the library and ignores another user\'s profile', function () {
-    $otherProfile = bulkAddProfile(User::factory()->create(), 'Not mine');
-
-    $job = new AddAioStreamsItemsToLibrary($this->integration->id, [['type' => 'movie', 'id' => 'tt1']], $otherProfile->id);
-    $job->handle(app(AioStreamsLibraryService::class));
-    $job->handle(app(AioStreamsLibraryService::class));
-
-    expect(Channel::where('aio_item_id', 'tt1')->count())->toBe(1)
-        ->and(Channel::where('aio_item_id', 'tt1')->value('aio_match_profile_id'))->toBeNull();
 });
 
 it('opens other addon types with their own type and offers no selection for them', function () {
@@ -176,9 +125,7 @@ it('opens other addon types with their own type and offers no selection for them
 });
 
 it('refuses a latest-season bulk add over the series limit', function () {
-    Bus::fake([AddAioStreamsItemsToLibrary::class]);
-
-    $items = collect(range(1, AddAioStreamsItemsToLibrary::MAX_SERIES_WITH_LATEST_SEASON + 1))
+    $items = collect(range(1, AioStreamsLibraryService::MAX_SERIES_WITH_LATEST_SEASON + 1))
         ->map(fn (int $i): array => ['type' => 'series', 'id' => "tt{$i}0"])
         ->all();
 
@@ -186,7 +133,7 @@ it('refuses a latest-season bulk add over the series limit', function () {
         ->callAction(TestAction::make('bulkAddToLibrary')->arguments(['items' => $items]), ['include_latest_season' => true])
         ->assertNotified(__('Too many series to include their latest season'));
 
-    Bus::assertNotDispatched(AddAioStreamsItemsToLibrary::class);
+    expect(app(RustWorker::class)->pushedData('aiostreams.add-to-library'))->toBeEmpty();
 });
 
 it('falls back to the video poster when a bulk-added episode has no thumbnail', function () {
@@ -197,12 +144,4 @@ it('falls back to the video poster when a bulk-added episode has no thumbnail', 
     ]);
 
     expect($episode->cover)->toBe('https://x/still.jpg');
-});
-
-it('notifies the user when the bulk add job fails', function () {
-    Notification::fake();
-
-    (new AddAioStreamsItemsToLibrary($this->integration->id, [['type' => 'movie', 'id' => 'tt1']]))->failed(new RuntimeException('timeout'));
-
-    Notification::assertSentTo($this->user, DatabaseNotification::class);
 });

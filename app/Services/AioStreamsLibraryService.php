@@ -13,11 +13,24 @@ use Illuminate\Support\Str;
 /**
  * Creates the library rows for AIOStreams titles: a custom VOD channel per
  * movie, a custom Series per show and Season/Episode rows on demand. Shared by
- * the browse page's single "Add to Library" buttons and the bulk add job
- * (AddAioStreamsItemsToLibrary), so both store titles the same way.
+ * the browse page's single "Add to Library" buttons; the Rust worker's bulk add
+ * (`aiostreams.add-to-library`) is its port, so both store titles the same way.
  */
 class AioStreamsLibraryService
 {
+    /**
+     * Upper bound on one bulk add, so a runaway selection can't queue
+     * thousands of meta lookups (and stream resolves) in one go.
+     */
+    public const MAX_ITEMS = 100;
+
+    /**
+     * Lower bound when "Include latest season" is on: each series then adds a
+     * whole season of stream lookups (about 10 episodes), all sharing the
+     * integration's per-minute rate limit with the bulk add's own meta lookups.
+     */
+    public const MAX_SERIES_WITH_LATEST_SEASON = 10;
+
     /**
      * Add a movie as a custom VOD channel and queue its stream resolution.
      * Returns null when the movie is already in the library.

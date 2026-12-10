@@ -10,7 +10,7 @@
     x-init="
         Alpine.store('aioSelection', {
             canSelect: @js(! $guestMode),
-            max: @js(\App\Jobs\AddAioStreamsItemsToLibrary::MAX_ITEMS),
+            max: @js(\App\Services\AioStreamsLibraryService::MAX_ITEMS),
             items: {},
             count() {
                 return Object.keys(this.items).length

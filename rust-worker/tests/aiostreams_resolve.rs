@@ -4,7 +4,8 @@
 //! honored, empty answers retried, and one summary once a batch settles.
 
 use app::jobs::{
-    AioStreamsResolved, NotifyAioStreamsResolutionComplete, ResolveAioStreamsChannel, ResolveAioStreamsEpisode,
+    AddAioStreamsItemsToLibrary, AioStreamsBulkAdded, AioStreamsResolved, NotifyAioStreamsResolutionComplete,
+    ResolveAioStreamsChannel, ResolveAioStreamsEpisode,
 };
 use app::media::aiostreams_candidates::stream_key;
 use app::support::php_cache::CacheLock;
@@ -715,5 +716,206 @@ async fn sends_nothing_for_an_empty_batch(_app: Application) -> laravel::Result<
     let fixture = fixture().await?;
     assert_eq!(notify(vec![], vec![], &fixture, "Nothing", 1).step().await?, None);
     assert!(fixture.bell().await?.is_empty());
+    Ok(())
+}
+
+// --- Bulk add ---
+
+fn bulk_add_http() -> client::HttpFake {
+    client::fake()
+        .with(
+            "https://aiostreams.test/abc/meta/movie/tt1.json*",
+            json!({"meta": {"id": "tt1", "name": "Bulk Movie", "releaseInfo": "2020"}}),
+        )
+        .with(
+            "https://aiostreams.test/abc/meta/series/tt2.json*",
+            json!({"meta": {
+                "id": "tt2",
+                "name": "Bulk Series",
+                "videos": [
+                    {"season": 0, "episode": 1, "title": "Special", "released": "2019-01-01"},
+                    {"season": 1, "episode": 1, "title": "S1E1", "released": "2020-01-01"},
+                    {"season": 2, "episode": 1, "title": "S2E1", "released": "2021-01-01"},
+                    {"season": 2, "episode": 2, "title": "S2E2", "released": "2099-01-01"},
+                    {"season": 3, "episode": 1, "title": "S3E1", "released": "2099-06-01"},
+                ],
+            }}),
+        )
+        // A missing title, and the Stremio addon fallback it tries
+        .with("*", client::response().status(404))
+}
+
+impl Fixture {
+    async fn without_tmdb(&self) -> laravel::Result<()> {
+        db::table("media_server_integrations")
+            .filter(col("id").eq(self.integration_id))
+            .update(Values::new().set("aiostreams_tmdb_enrich", false))
+            .await?;
+        Ok(())
+    }
+
+    fn bulk_add(
+        &self,
+        items: Value,
+        profile_id: Option<i64>,
+        include_latest_season: bool,
+    ) -> AddAioStreamsItemsToLibrary {
+        AddAioStreamsItemsToLibrary {
+            integration_id: self.integration_id,
+            items: serde_json::from_value(items).expect("items"),
+            profile_id,
+            include_latest_season,
+        }
+    }
+}
+
+/// The resolve locks a bulk add took, so the next run's resolves queue again.
+async fn release_resolve_locks(added: &AioStreamsBulkAdded) {
+    for id in &added.channel_ids {
+        CacheLock::force_release(&format!(
+            "laravel_unique_job:App\\Jobs\\ResolveAioStreamsChannel:resolve-aio-channel-{id}"
+        ))
+        .await;
+    }
+    for id in &added.episode_ids {
+        CacheLock::force_release(&format!(
+            "laravel_unique_job:App\\Jobs\\ResolveAioStreamsEpisode:resolve-aio-episode-{id}"
+        ))
+        .await;
+    }
+}
+
+#[laravel::test]
+async fn bulk_adds_movies_and_series_with_the_latest_aired_season(_app: Application) -> laravel::Result<()> {
+    let fixture = fixture().await?;
+    fixture.without_tmdb().await?;
+    let queue = queue::fake();
+    let _http = bulk_add_http();
+    let profile = fixture.profile(json!({})).await?;
+
+    let added = fixture
+        .bulk_add(
+            json!([
+                {"type": "movie", "id": "tt1"},
+                {"type": "series", "id": "tt2"},
+                {"type": "movie", "id": "missing"},
+            ]),
+            Some(profile),
+            true,
+        )
+        .run()
+        .await?
+        .expect("the integration");
+    release_resolve_locks(&added).await;
+
+    let movie_profile: Option<i64> = db::table("channels")
+        .filter(col("aio_item_id").eq("tt1"))
+        .value("aio_match_profile_id")
+        .await?;
+    assert_eq!(movie_profile, Some(profile));
+    let year: String = db::table("channels")
+        .filter(col("aio_item_id").eq("tt1"))
+        .value("year")
+        .await?
+        .expect("the movie");
+    assert_eq!(year, "2020");
+    let (series_id, series_profile): (i64, Option<i64>) = db::table("series")
+        .select(["id", "aio_match_profile_id"])
+        .filter(col("aio_item_id").eq("tt2"))
+        .first()
+        .await?
+        .expect("the series");
+    assert_eq!(series_profile, Some(profile));
+    // Season 3 hasn't started airing, so season 2 is the latest; its unaired episode waits
+    let episodes: Vec<(String, String)> = db::table("episodes")
+        .select(["aio_item_id", "aio_resolution_status"])
+        .filter(col("series_id").eq(series_id))
+        .order_by("episode_num")
+        .get()
+        .await?;
+    assert_eq!(
+        episodes,
+        vec![
+            ("tt2:2:1".to_owned(), "pending".to_owned()),
+            ("tt2:2:2".to_owned(), "scheduled".to_owned())
+        ]
+    );
+    let season_name: String = db::table("seasons")
+        .filter(col("series_id").eq(series_id))
+        .value("name")
+        .await?
+        .expect("the season");
+    assert_eq!(season_name, "Season 02");
+
+    assert_eq!(queue.pushed::<ResolveAioStreamsEpisode>().len(), 1);
+    assert_eq!(queue.pushed::<ResolveAioStreamsChannel>().len(), 1);
+    let summary = queue.pushed::<NotifyAioStreamsResolutionComplete>();
+    assert_eq!(summary.len(), 1);
+    assert_eq!(summary[0].channel_ids, added.channel_ids);
+    assert_eq!(summary[0].episode_ids.len(), 1);
+    assert_eq!(
+        fixture.bell().await?[0].1,
+        "2 titles added | 1 could not be loaded from AIOStreams"
+    );
+    Ok(())
+}
+
+#[laravel::test]
+async fn bulk_adds_only_the_series_without_the_latest_season(_app: Application) -> laravel::Result<()> {
+    let fixture = fixture().await?;
+    fixture.without_tmdb().await?;
+    let _queue = queue::fake();
+    let _http = bulk_add_http();
+
+    fixture
+        .bulk_add(json!([{"type": "series", "id": "tt2"}]), None, false)
+        .run()
+        .await?;
+
+    assert_eq!(
+        db::table("series").filter(col("aio_item_id").eq("tt2")).count().await?,
+        1
+    );
+    assert_eq!(db::table("episodes").count().await?, 0);
+    Ok(())
+}
+
+#[laravel::test]
+async fn bulk_add_skips_titles_in_the_library_and_foreign_profiles(_app: Application) -> laravel::Result<()> {
+    let fixture = fixture().await?;
+    fixture.without_tmdb().await?;
+    let _queue = queue::fake();
+    let _http = bulk_add_http();
+    let stranger: i64 = db::table("users")
+        .insert_get_id(
+            Values::new()
+                .set("name", "stranger")
+                .set("email", "stranger@example.test")
+                .set("password", "secret"),
+            "id",
+        )
+        .await?;
+    let theirs: i64 = db::table("aio_streams_match_profiles")
+        .insert_get_id(
+            Values::new()
+                .set("user_id", stranger)
+                .set("name", "Not mine")
+                .set("rules", json!({})),
+            "id",
+        )
+        .await?;
+    let job = fixture.bulk_add(json!([{"type": "movie", "id": "tt1"}]), Some(theirs), false);
+
+    let first = job.run().await?.expect("the integration");
+    release_resolve_locks(&first).await;
+    let second = job.run().await?.expect("the integration");
+
+    assert_eq!((second.added, second.skipped), (0, 1));
+    let profiles: Vec<Option<i64>> = db::table("channels")
+        .filter(col("aio_item_id").eq("tt1"))
+        .pluck("aio_match_profile_id")
+        .await?;
+    assert_eq!(profiles, vec![None]);
+    assert_eq!(fixture.bell().await?[1].1, "0 titles added | 1 already in library");
     Ok(())
 }

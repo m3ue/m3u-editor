@@ -109,6 +109,15 @@ async fn fail_start(
     sync_failed(integration, playlist, &stats, &message, None, timezone).await
 }
 
+/// `getOrCreatePlaylist()` for an integration by id (the AIOStreams library add), `None` when
+/// the integration is gone.
+pub(crate) async fn integration_playlist_id(integration_id: i64, timezone: &TimeZone) -> laravel::Result<Option<i64>> {
+    match find(integration_id).await? {
+        Some(integration) => Ok(Some(ensure_playlist(&integration, timezone).await?.id)),
+        None => Ok(None),
+    }
+}
+
 /// `getOrCreatePlaylist()`: the integration's playlist, else a new one (created quietly) that
 /// the integration then points at.
 async fn ensure_playlist(integration: &MediaServerSyncSettings, timezone: &TimeZone) -> laravel::Result<Playlist> {

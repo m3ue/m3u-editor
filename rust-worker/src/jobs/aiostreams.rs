@@ -1,7 +1,9 @@
 use laravel::queue::{Queueable, job};
 use laravel::time::ToSpan;
 
+use crate::media::aiostreams::AioStreams;
 use crate::media::aiostreams_candidates::{Item, Resolver};
+use crate::media::aiostreams_library::Library;
 use crate::models::{Channel, Episode, Series};
 use crate::notifications::{Notification, existing_user};
 use crate::support::lang;
@@ -366,4 +368,184 @@ pub async fn queue_resolution(kind: &str, id: i64) -> laravel::Result<()> {
         "episode" => ResolveAioStreamsEpisode::queue(id).await,
         _ => ResolveAioStreamsChannel::queue(id).await,
     }
+}
+
+/// `MAX_ITEMS`: one bulk add can't queue thousands of meta lookups (and resolves).
+const ADD_MAX_ITEMS: usize = 100;
+/// `MAX_SERIES_WITH_LATEST_SEASON`: each such series adds a season of stream lookups that
+/// share the integration's rate limit with the meta lookups.
+const ADD_MAX_SERIES_WITH_LATEST_SEASON: usize = 10;
+
+/// The editor's `AddAioStreamsItemsToLibrary`: the AIOStreams browse page's bulk "Add to
+/// Library". Each title's meta is fetched (rate limited) and added as the single-title
+/// buttons add it; series get only their series row unless the latest season is asked for.
+/// On the main queue: a full selection at the rate limit outlasts the resolve queue's timeout.
+#[derive(Queueable)]
+pub struct AddAioStreamsItemsToLibrary {
+    pub integration_id: i64,
+    /// `{type, id}` entries.
+    pub items: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub profile_id: Option<i64>,
+    #[serde(default)]
+    pub include_latest_season: bool,
+}
+
+/// What a bulk add did, for tests.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct BulkAdded {
+    pub added: i64,
+    pub skipped: i64,
+    pub failed: i64,
+    pub channel_ids: Vec<i64>,
+    pub episode_ids: Vec<i64>,
+}
+
+#[job(name = "aiostreams.add-to-library", tries = 1, timeout = 30.minutes())]
+impl AddAioStreamsItemsToLibrary {
+    async fn handle(self) -> laravel::Result<()> {
+        self.run().await.map(|_| ())
+    }
+
+    /// With one try, a timeout or crash would otherwise end the add silently part way.
+    async fn failed(self, _error: &laravel::Error) -> laravel::Result<()> {
+        let owner = find_integration(Some(self.integration_id))
+            .await?
+            .and_then(|integration| integration.user_id);
+        let Some(user_id) = existing_user(owner).await? else {
+            return Ok(());
+        };
+        Notification::danger()
+            .title(lang::get("AIOStreams bulk add stopped early"))
+            .body(lang::get(
+                "Some titles may not have been added. Titles already added are kept, so you can select the rest again.",
+            ))
+            .send_to(user_id)
+            .await
+    }
+}
+
+impl AddAioStreamsItemsToLibrary {
+    pub async fn run(&self) -> laravel::Result<Option<BulkAdded>> {
+        let Some(integration) = find_integration(Some(self.integration_id))
+            .await?
+            .filter(|integration| integration.r#type.as_deref() == Some("aiostreams"))
+        else {
+            return Ok(None);
+        };
+        let settings = GeneralSettings::load().await?;
+        let library = Library::new(integration, settings.clone());
+        let service = AioStreams::new(&library.integration, &settings, crate::support::app_time::instant());
+        let profile_id = library.owned_profile_id(self.profile_id).await?;
+
+        let mut outcome = BulkAdded::default();
+        let mut series_with_seasons = 0;
+        for item in self.items.iter().take(ADD_MAX_ITEMS) {
+            let kind = item.get("type").and_then(serde_json::Value::as_str);
+            let item_id = item.get("id").and_then(serde_json::Value::as_str).unwrap_or_default();
+            let Some(kind) = kind.filter(|kind| matches!(*kind, "movie" | "series")) else {
+                continue;
+            };
+            if item_id.is_empty() {
+                continue;
+            }
+
+            let meta = match service.fetch_meta(kind, item_id).await {
+                Ok(meta) => meta.and_then(|meta| meta.get("meta").and_then(serde_json::Value::as_object).cloned()),
+                Err(error) => {
+                    tracing::warn!(item = item_id, "AIOStreams bulk add: meta lookup failed: {error:?}");
+                    None
+                }
+            };
+            let Some(meta) = meta else {
+                outcome.failed += 1;
+                continue;
+            };
+
+            if kind == "movie" {
+                match library.add_movie(item_id, &meta, profile_id).await? {
+                    Some(channel_id) => {
+                        outcome.added += 1;
+                        outcome.channel_ids.push(channel_id);
+                    }
+                    None => outcome.skipped += 1,
+                }
+                continue;
+            }
+
+            let found = library.find_or_create_series(item_id, &meta, profile_id).await?;
+            let with_season = self.include_latest_season && series_with_seasons < ADD_MAX_SERIES_WITH_LATEST_SEASON;
+            if self.include_latest_season {
+                series_with_seasons += 1;
+            }
+            let new_episodes = if with_season {
+                let videos = match meta.get("videos") {
+                    Some(serde_json::Value::Array(videos)) => videos.clone(),
+                    Some(serde_json::Value::Object(videos)) => videos.values().cloned().collect(),
+                    _ => Vec::new(),
+                };
+                library.add_latest_season(&found.series, &videos).await?
+            } else {
+                Vec::new()
+            };
+            if found.created || !new_episodes.is_empty() {
+                outcome.added += 1;
+                library.queue_tmdb_enrichment(None, Some(found.series.id)).await?;
+            } else {
+                outcome.skipped += 1;
+            }
+            outcome.episode_ids.extend(
+                new_episodes
+                    .iter()
+                    .filter(|episode| episode.enabled)
+                    .map(|episode| episode.id),
+            );
+        }
+
+        if !outcome.channel_ids.is_empty() || !outcome.episode_ids.is_empty() {
+            NotifyAioStreamsResolutionComplete {
+                channel_ids: outcome.channel_ids.clone(),
+                episode_ids: outcome.episode_ids.clone(),
+                user_id: library.integration.user_id,
+                context: lang::get("bulk add"),
+                attempt: 1,
+            }
+            .dispatch()
+            .delay(NOTIFY_POLL_SECONDS.seconds())
+            .await?;
+        }
+        notify_bulk_add(library.integration.user_id, &outcome).await?;
+        Ok(Some(outcome))
+    }
+}
+
+/// `notify()`: the bulk add's summary for the owner.
+async fn notify_bulk_add(owner: Option<i64>, outcome: &BulkAdded) -> laravel::Result<()> {
+    let Some(user_id) = existing_user(owner).await? else {
+        return Ok(());
+    };
+    let mut lines = vec![lang::choice(
+        ":count title added|:count titles added",
+        outcome.added,
+        &[],
+    )];
+    if outcome.skipped > 0 {
+        lines.push(lang::trans(":count already in library", &[("count", &outcome.skipped)]));
+    }
+    if outcome.failed > 0 {
+        lines.push(lang::trans(
+            ":count could not be loaded from AIOStreams",
+            &[("count", &outcome.failed)],
+        ));
+    }
+    let notification = if outcome.added > 0 {
+        Notification::success()
+    } else {
+        Notification::warning()
+    };
+    notification
+        .title(lang::get("AIOStreams bulk add finished"))
+        .body(lines.join(" | "))
+        .send_to(user_id)
+        .await
 }

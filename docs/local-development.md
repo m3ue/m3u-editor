@@ -155,7 +155,7 @@ What runs where today. Update this section as work moves from PHP to Rust.
   - sports AED game refreshes
   - an episode stream's side effects: prefetching the next episodes into the cache and repairing series failover links
   - watch history accounts (Trakt, SIMKL and MDBList): pushing a viewer's progress once it goes quiet, and the panel's imports and exports (signing in, testing and disconnecting an account stay in the panel)
-  - AIOStreams resolution: a movie or episode's best streams stored behind the media proxy with its failover chain (match profiles and manual picks honored), on its own `rust-aiostreams-queue` (`HORIZON_AIOSTREAMS_MAX_PROCESSES`), and the summary once a batch settles (the panel's manual picker and profile tester stay in PHP)
+  - AIOStreams resolution: a movie or episode's best streams stored behind the media proxy with its failover chain (match profiles and manual picks honored), on its own `rust-aiostreams-queue` (`HORIZON_AIOSTREAMS_MAX_PROCESSES`), the summary once a batch settles, and the browse page's bulk "Add to Library" (the panel's single-title add, manual picker and profile tester stay in PHP)
 
 **PHP** (this folder):
 

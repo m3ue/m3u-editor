@@ -235,6 +235,23 @@ class RustWorker
     }
 
     /**
+     * Queue the Rust bulk "Add to Library" of AIOStreams titles (`aiostreams.add-to-library`, in
+     * place of AddAioStreamsItemsToLibrary): each title's meta fetched and added as the browse
+     * page's single buttons add it, then one summary notification.
+     *
+     * @param  array<int, array{type: string, id: string}>  $items
+     */
+    public function addAioStreamsItemsToLibrary(int $integrationId, array $items, ?int $profileId, bool $includeLatestSeason): void
+    {
+        $this->push('aiostreams.add-to-library', [
+            'integration_id' => $integrationId,
+            'items' => array_values($items),
+            'profile_id' => $profileId,
+            'include_latest_season' => $includeLatestSeason,
+        ]);
+    }
+
+    /**
      * Queue the Rust summary of a set of AIOStreams resolves (`aiostreams.notify-resolution`,
      * in place of NotifyAioStreamsResolutionComplete): polled from 15 seconds out until none is
      * pending, then one notification to the owner.

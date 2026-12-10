@@ -3,6 +3,7 @@
 
 pub mod aiostreams;
 pub mod aiostreams_candidates;
+pub mod aiostreams_library;
 pub mod aiostreams_quality;
 pub mod arr;
 pub mod cached_content;

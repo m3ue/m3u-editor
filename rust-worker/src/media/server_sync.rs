@@ -24,7 +24,7 @@ use sha2::Sha256;
 
 mod library;
 mod lifecycle;
-pub(crate) use lifecycle::proxy_base_url;
+pub(crate) use lifecycle::{integration_playlist_id, proxy_base_url};
 mod local;
 mod plex;
 mod preflight;

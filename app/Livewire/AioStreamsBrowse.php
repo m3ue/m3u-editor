@@ -5,7 +5,6 @@ namespace App\Livewire;
 use App\Filament\Actions\AioStreamsRescanAction;
 use App\Filament\Resources\AioStreamsMatchProfiles\AioStreamsMatchProfileResource;
 use App\Http\Controllers\MediaServerProxyController;
-use App\Jobs\AddAioStreamsItemsToLibrary;
 use App\Models\Channel;
 use App\Models\CustomPlaylist;
 use App\Models\Episode;
@@ -673,7 +672,7 @@ class AioStreamsBrowse extends Component implements HasActions, HasSchemas
                     ->helperText(__('Applies to every selected title. The integration default uses its movie or series profile per title.')),
                 Toggle::make('include_latest_season')
                     ->label(__('Include latest season'))
-                    ->helperText(__('Also add every episode of each series\' most recent season (up to :max series per add). Otherwise only the series is added, and you pick episodes later.', ['max' => AddAioStreamsItemsToLibrary::MAX_SERIES_WITH_LATEST_SEASON]))
+                    ->helperText(__('Also add every episode of each series\' most recent season (up to :max series per add). Otherwise only the series is added, and you pick episodes later.', ['max' => AioStreamsLibraryService::MAX_SERIES_WITH_LATEST_SEASON]))
                     ->default(false)
                     ->visible(fn (): bool => collect($this->bulkItemsFromArguments($arguments))->contains('type', 'series')),
             ])
@@ -687,20 +686,20 @@ class AioStreamsBrowse extends Component implements HasActions, HasSchemas
 
                 $seriesCount = collect($items)->where('type', 'series')->count();
 
-                if (($data['include_latest_season'] ?? false) && $seriesCount > AddAioStreamsItemsToLibrary::MAX_SERIES_WITH_LATEST_SEASON) {
+                if (($data['include_latest_season'] ?? false) && $seriesCount > AioStreamsLibraryService::MAX_SERIES_WITH_LATEST_SEASON) {
                     Notification::make()
                         ->danger()
                         ->title(__('Too many series to include their latest season'))
                         ->body(__(':count series selected, the limit with "Include latest season" is :max. Turn it off or select fewer series.', [
                             'count' => $seriesCount,
-                            'max' => AddAioStreamsItemsToLibrary::MAX_SERIES_WITH_LATEST_SEASON,
+                            'max' => AioStreamsLibraryService::MAX_SERIES_WITH_LATEST_SEASON,
                         ]))
                         ->send();
 
                     $action->halt();
                 }
 
-                AddAioStreamsItemsToLibrary::dispatch(
+                app(RustWorker::class)->addAioStreamsItemsToLibrary(
                     $integration->id,
                     $items,
                     $this->profileIdFromData($data),
@@ -734,7 +733,7 @@ class AioStreamsBrowse extends Component implements HasActions, HasSchemas
                 && filled($item['id']))
             ->map(fn (array $item): array => ['type' => $item['type'], 'id' => $item['id']])
             ->unique(fn (array $item): string => "{$item['type']}:{$item['id']}")
-            ->take(AddAioStreamsItemsToLibrary::MAX_ITEMS)
+            ->take(AioStreamsLibraryService::MAX_ITEMS)
             ->values()
             ->all();
     }
