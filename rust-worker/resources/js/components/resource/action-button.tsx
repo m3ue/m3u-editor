@@ -20,6 +20,7 @@ import {
 import { FieldGroup } from '@/components/ui/field';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { __ } from '@/lib/i18n';
+import { cn } from '@/lib/utils';
 import { type Action } from '@/wayfinder/pages';
 
 import { type FieldValue, FormField, initialValue, isVisible } from './form-field';
@@ -105,6 +106,14 @@ function runAction(action: Action, url: string, openDialog: () => void, keys?: s
     }
 }
 
+/** Room for the form: a confirmation stays narrow, a long form (or a checkbox grid) gets wide. */
+function dialogWidth(action: Action): string | undefined {
+    if (action.fields.some((field) => field.input.type === 'checkboxes') || action.fields.length > 4) {
+        return 'sm:max-w-2xl';
+    }
+    return action.fields.length > 0 ? 'sm:max-w-lg' : undefined;
+}
+
 /** The action's confirmation and form. */
 function ActionDialog({
     action,
@@ -143,7 +152,7 @@ function ActionDialog({
 
     return (
         <Dialog open onOpenChange={(open) => !open && onClose()}>
-            <DialogContent>
+            <DialogContent className={cn('max-h-[calc(100svh-2rem)] overflow-y-auto', dialogWidth(action))}>
                 <form onSubmit={submit} className="grid gap-6">
                     <DialogHeader>
                         <DialogTitle>{__(action.confirm?.title ?? action.label)}</DialogTitle>

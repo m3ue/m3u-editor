@@ -92,11 +92,11 @@ export function FormField({
         return (
             <Field orientation="horizontal" data-invalid={!!error}>
                 <Switch id={id} checked={value === true} onCheckedChange={(checked) => onChange(checked)} />
-                <div className="grid gap-1">
+                <FieldContent>
                     <FieldLabel htmlFor={id}>{label}</FieldLabel>
                     {help}
                     {invalid}
-                </div>
+                </FieldContent>
             </Field>
         );
     }
