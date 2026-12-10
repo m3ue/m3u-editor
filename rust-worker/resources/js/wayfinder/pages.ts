@@ -15,6 +15,8 @@ export type Dashboard = {
 
 /** The sign-in form. */
 export type AuthLogin = {
+    /** Where the form posts: its own path (`LOGIN_PATH`). */
+    action: string;
 };
 
 /** The props every page gets. */

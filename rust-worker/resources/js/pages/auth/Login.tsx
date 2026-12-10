@@ -1,6 +1,7 @@
 import { Form, Head } from '@inertiajs/react';
 
-import { store } from '@/actions/app/http/ui/auth';
+import { type PageProps } from '@/wayfinder/pages';
+
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -8,7 +9,7 @@ import { Field, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field
 import { Input } from '@/components/ui/input';
 import { __ } from '@/lib/i18n';
 
-export default function Login() {
+export default function Login({ action }: PageProps<'auth/Login'>) {
     return (
         <div className="flex min-h-svh items-center justify-center bg-muted/40 p-6">
             <Head title={__('Sign in')} />
@@ -19,7 +20,7 @@ export default function Login() {
                     <CardDescription>M3U Editor</CardDescription>
                 </CardHeader>
                 <CardContent>
-                    <Form action={store()} resetOnError={['password']}>
+                    <Form action={action} method="post" resetOnError={['password']}>
                         {({ errors, processing }) => (
                             <FieldGroup>
                                 <Field data-invalid={!!errors.email}>

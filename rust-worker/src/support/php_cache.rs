@@ -116,6 +116,17 @@ pub async fn many(names: &[String]) -> Vec<Option<serde_json::Value>> {
         .collect()
 }
 
+/// `Cache::pull($key)`: the value, removed in the same step so only one request gets it.
+pub async fn pull(name: &str) -> Option<serde_json::Value> {
+    let connection = redis::connection(CONNECTION).ok()?;
+    let value: Option<Vec<u8>> = connection
+        .eval("local value = redis.call('get', KEYS[1]) redis.call('del', KEYS[1]) return value")
+        .key(key(name))
+        .await
+        .ok()?;
+    decode(&value?)
+}
+
 /// `Cache::has($key)`.
 pub async fn has(name: &str) -> bool {
     get(name).await.is_some()

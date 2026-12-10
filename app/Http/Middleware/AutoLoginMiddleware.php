@@ -17,10 +17,10 @@ class AutoLoginMiddleware
     public function handle(Request $request, Closure $next): Response
     {
         if (config('auth.auto_login') && ! auth()->check()) {
-            $user = User::query()
-                ->where('email', config('auth.auto_login_email'))
-                ->orWhere('is_admin', true)
-                ->first();
+            // The configured user, else the first admin (one query with orWhere() picked
+            // whichever matching row the database returned first)
+            $user = User::query()->where('email', config('auth.auto_login_email'))->first()
+                ?? User::query()->where('is_admin', true)->oldest('id')->first();
             if ($user) {
                 auth()->login($user);
             }

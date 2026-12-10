@@ -21,6 +21,7 @@ use App\Filament\Widgets\SystemHealthWidget;
 use App\Filament\Widgets\UpcomingRecordingsWidget;
 use App\Filament\Widgets\UpdateNoticeWidget;
 use App\Http\Middleware\DashboardMiddleware;
+use App\Http\Middleware\PreventRequestForgery;
 // use App\Filament\Widgets\PayPalDonateWidget;
 use App\Http\Middleware\SeedLocaleFromUser;
 use App\Http\Middleware\SyncTableColumnPreferences;
@@ -51,7 +52,6 @@ use Filament\Support\Facades\FilamentView;
 use Filament\View\PanelsRenderHook;
 use Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse;
 use Illuminate\Cookie\Middleware\EncryptCookies;
-use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Routing\Middleware\SubstituteBindings;
 use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Blade;
@@ -61,6 +61,12 @@ use Throwable;
 
 class AdminPanelProvider extends DeferrablePanelProvider
 {
+    /**
+     * The panel's path: the Rust app's UI serves the old one, page by page, and sends the pages
+     * it hasn't ported yet here.
+     */
+    public const PATH = 'prev';
+
     public function panel(Panel $panel): Panel
     {
         $userPreferences = app(GeneralSettings::class);
@@ -110,7 +116,7 @@ class AdminPanelProvider extends DeferrablePanelProvider
         $adminPanel = $panel
             ->default()
             ->id('admin')
-            ->path('')
+            ->path(self::PATH)
             // ->topbar(false)
             ->login(Login::class)
             ->loginRouteSlug(trim(config('app.login_path', 'login'), '/') ?? 'login')

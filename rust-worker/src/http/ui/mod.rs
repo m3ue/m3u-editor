@@ -2,7 +2,7 @@
 //! same paths, resource by resource. Until a page is ported, its path redirects to the panel,
 //! which now lives under `/prev`.
 
-mod auth;
+pub(crate) mod auth;
 mod build;
 mod dashboard;
 mod lang;
@@ -19,15 +19,19 @@ use crate::models::User;
 
 /// The UI's routes, in the `web` group (session, CSRF, Inertia).
 pub fn routes(route: &mut Router) {
+    let login = format!("/{}", crate::config::login_path());
     route.middleware(RedirectIfAuthenticated).group(|route| {
-        route.get("/login", auth::show);
-        route.post("/login", auth::store);
+        route.get(&login, auth::show);
+        route.post(&login, auth::store);
     });
+    route.get("/handoff/{token}", auth::from_panel);
     route.get("/build/{*path}", build::show);
     route.get("/lang/{file}", lang::show);
-    route.middleware(Authenticate).group(|route| {
-        route.post("/logout", auth::destroy);
-        route.get("/", dashboard::show);
+    route.middleware(auth::hide_sign_in).group(|route| {
+        route.middleware(Authenticate).group(|route| {
+            route.post("/logout", auth::destroy);
+            route.get("/", dashboard::show);
+        });
     });
     prev::routes(route);
 }

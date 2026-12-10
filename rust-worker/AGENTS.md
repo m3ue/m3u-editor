@@ -1,12 +1,13 @@
 # M3U Editor (Laravel for Rust)
 
-This is the Laravel for Rust side of M3U Editor. It runs the queued jobs (under its own Horizon supervisors), the Reverb server, and the public HTTP surface (playlists, EPGs, HDHomeRun). The Filament admin panel stays in the PHP app one directory up, which also owns the database migrations and settings. Both apps share one database, one Redis, and the `storage/app/private` disk.
+This is the Laravel for Rust side of M3U Editor. It runs the queued jobs (under its own Horizon supervisors), the Reverb server, the public HTTP surface (playlists, EPGs, HDHomeRun), and the UI (Inertia, React and shadcn/ui) at the paths the Filament panel had. The panel now lives under `/prev` in the PHP app one directory up, which also owns the database migrations and settings; the UI redirects the pages it hasn't ported yet there, through a one-time hand-off that keeps the user signed in to both. Both apps share one database, one Redis, and the `storage/app/private` disk.
 
-The plan is for this app to become the main application, with PHP trimmed to the Filament admin. Until then, ports are faithful: a Rust port matches the PHP code's output byte for byte, and the parity suite proves it.
+This app is becoming the main application, and PHP is going away. Until then, ports are faithful: a Rust port matches the PHP code's output byte for byte, and the parity suite proves it.
 
 ## Project Layout
 
 - `src/app.rs`: application configuration (`Application::configure()`), providers (Horizon), middleware and routing.
+- `src/http/ui/`: the UI's routes and handlers (Inertia pages, sign-in, the `/prev` hand-off). Its frontend is in `resources/js` (pages in `resources/js/pages`, shadcn/ui components in `resources/js/components/ui`), built with `npm run build` into `public/build`; `m3ue-worker wayfinder:generate` writes the typed routes and page props it imports.
 - `src/http/`: the public routes and their handlers. A request Rust doesn't serve yet goes back to PHP with `response::editor()` (an `X-Accel-Redirect` to nginx's internal `/@php` location).
 - `src/jobs/`: queued jobs, one per PHP job class they replace.
 - `src/console/`: console commands.
@@ -54,4 +55,4 @@ Load the relevant skill under `.agents/skills/` when working on these areas:
 - `testing-laravel-rust-apps`: feature tests, fakes, and testing jobs directly.
 - `upgrading-laravel-rust`: upgrading `laravel-rust` and applying the bundled `docs/upgrade.md`.
 
-The skills come from the Laravel for Rust starter app (`laravel/rust`, branch `0.x`) and are kept as published so they can be refreshed from it. Its `inertia-frontend` skill is left out: the UI is the PHP app's Filament panel.
+The skills come from the Laravel for Rust starter app (`laravel/rust`, branch `0.x`) and are kept as published so they can be refreshed from it. Its `inertia-frontend` skill isn't copied in yet; use the framework's `inertia.md` docs for the UI.

@@ -34,6 +34,7 @@ use App\Http\Controllers\ProxyController;
 use App\Http\Controllers\QueueIndicatorController;
 use App\Http\Controllers\SchedulesDirectImageProxyController;
 use App\Http\Controllers\ShortURLController;
+use App\Http\Controllers\UiHandoffController;
 use App\Http\Controllers\UserController;
 use App\Http\Controllers\WatchProgressController;
 use App\Http\Controllers\WebhookTestController;
@@ -55,6 +56,11 @@ Route::get('/pdt', function () {
 // OIDC SSO authentication
 Route::get('/auth/oidc/redirect', [OidcController::class, 'redirect'])->name('auth.oidc.redirect');
 Route::get('/auth/oidc/callback', [OidcController::class, 'callback'])->name('auth.oidc.callback');
+
+// Signing in and out across the Rust app's UI and this panel (under /prev) while pages move over
+Route::get('/prev/handoff/{token}', [UiHandoffController::class, 'signIn'])->name('ui.handoff');
+Route::get('/prev/handoff/{token}/sign-out', [UiHandoffController::class, 'signOut'])->name('ui.handoff.sign-out');
+Route::get('/prev/to-ui', [UiHandoffController::class, 'toUi'])->name('ui.handoff.to-ui');
 
 // In-app watch progress tracking (admin panel + guest panel)
 // Fetch and update share the 60/min limit. If clients report 429s, check this first.

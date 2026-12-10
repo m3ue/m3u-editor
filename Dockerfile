@@ -175,12 +175,30 @@ WORKDIR /build
 
 COPY rust-worker/Cargo.toml rust-worker/Cargo.lock ./
 COPY rust-worker/src ./src
+# Embedded in the binary (laravel::embed!): the UI's root view and the mail views
+COPY rust-worker/resources/views ./resources/views
 
 # A static musl binary, so the runtime stage needs no Rust toolchain or extra libraries
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/build/target \
     cargo build --release --locked && \
     cp target/release/m3ue-worker /usr/local/bin/m3ue-worker
+
+########################################
+# Stage 3.7: UI builder - the Rust app's Inertia, React and shadcn/ui frontend (rust-worker/resources/js)
+########################################
+FROM node:22-alpine AS ui_builder
+WORKDIR /ui
+
+COPY rust-worker/package.json rust-worker/package-lock.json ./
+# npm rebuild picks the musl variants of the native build tools (see the node_builder stage)
+RUN npm ci --silent && npm rebuild
+
+COPY rust-worker/vite.config.ts rust-worker/tsconfig.json rust-worker/components.json ./
+COPY rust-worker/resources ./resources
+COPY rust-worker/public ./public
+
+RUN NODE_ENV=production npm run build
 
 ########################################
 # Stage 4: Runtime image
@@ -360,6 +378,8 @@ COPY --from=comskip_builder /usr/local/lib/libargtable2.so.* /usr/lib/
 
 # The Rust worker (Horizon for the Rust queue, and Reverb), started by docker/8.4/rust-worker.sh
 COPY --from=rust_worker_builder /usr/local/bin/m3ue-worker /usr/local/bin/m3ue-worker
+# The UI's built assets, served from the worker's directory (docker/8.4/rust-worker.sh)
+COPY --from=ui_builder /ui/public /opt/m3ue-worker/public
 
 # Copy application code (changes more frequently)
 COPY --chown=${WWWUSER}:${WWWGROUP} . /var/www/html

@@ -72,6 +72,7 @@ pub fn configure() -> ApplicationBuilder {
         .with_middleware(|middleware, _| {
             crate::http::middleware(middleware);
             middleware.web(|web| {
+                web.append(crate::http::ui::auth::auto_login);
                 web.append(inertia::middleware(HandleInertiaRequests));
             });
         })

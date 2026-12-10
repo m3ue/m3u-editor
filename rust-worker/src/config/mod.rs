@@ -44,6 +44,47 @@ pub(crate) fn schedules_direct_enabled() -> bool {
         .unwrap_or(true)
 }
 
+/// PHP's `env()` truthiness of a flag: `true` and `(true)` are true; `false`, `(false)`,
+/// `empty` and `(empty)` are false; any other text is truthy unless it's empty or `0`.
+fn env_flag(name: &str, default: bool) -> bool {
+    std::env::var(name).map_or(default, |value| {
+        !matches!(
+            value.to_lowercase().as_str(),
+            "" | "0" | "false" | "(false)" | "empty" | "(empty)"
+        )
+    })
+}
+
+/// `auth.auto_login` (`env('AUTO_LOGIN', false)`).
+pub(crate) fn auto_login() -> bool {
+    env_flag("AUTO_LOGIN", false)
+}
+
+/// `app.redirect_guest_to_login` (`env('REDIRECT_GUEST_TO_LOGIN', true)`): off, a guest is sent
+/// to `/not-found` rather than shown where the sign-in page is (`DashboardMiddleware`).
+pub(crate) fn redirect_guest_to_login() -> bool {
+    env_flag("REDIRECT_GUEST_TO_LOGIN", true)
+}
+
+/// `app.login_path` (`LOGIN_PATH`, else `login`): the sign-in page's path, without slashes.
+pub(crate) fn login_path() -> String {
+    let path = std::env::var("LOGIN_PATH").unwrap_or_default();
+    match path.trim_matches('/') {
+        "" => "login".to_owned(),
+        path => path.to_owned(),
+    }
+}
+
+/// `services.oidc.enabled` (`OIDC_ENABLED`).
+pub(crate) fn oidc_enabled() -> bool {
+    env_flag("OIDC_ENABLED", false)
+}
+
+/// `auth.auto_login_email` (`AUTO_LOGIN_EMAIL`, else the default install's `admin@test.com`).
+pub(crate) fn auto_login_email() -> String {
+    std::env::var("AUTO_LOGIN_EMAIL").unwrap_or_else(|_| "admin@test.com".into())
+}
+
 /// A whole-number setting from the environment, or `default` when unset or invalid.
 pub(crate) fn env_number<T: std::str::FromStr>(name: &str, default: T) -> T {
     std::env::var(name)

@@ -2,6 +2,7 @@
 //! that aren't ported yet (redirected to `/prev`).
 
 use app::models::User;
+use app::support::php_cache;
 use laravel::db::{self, Values, col};
 use laravel::testing::prelude::*;
 
@@ -95,27 +96,50 @@ async fn user_id_of(email: &str) -> laravel::Result<i64> {
     Ok(user(email, false).await?.id)
 }
 
+/// The token a hand-off redirect carries, and the user the panel will trade it for.
+async fn handoff_user(location: &str) -> Option<serde_json::Value> {
+    let token = location.strip_prefix("/prev/handoff/")?.split(['/', '?']).next()?;
+    php_cache::get(&format!("ui-handoff:{token}")).await
+}
+
 #[laravel::test]
-async fn signing_out_ends_the_session(app: Application) -> laravel::Result<()> {
+async fn signing_out_ends_the_session_in_both_apps(app: Application) -> laravel::Result<()> {
     let user = user("taylor@example.com", false).await?;
-    app.post("/logout")
-        .acting_as(&user)
-        .await
-        .assert_redirect_to("/login")
-        .assert_guest();
+    let response = app.post("/logout").acting_as(&user).await;
+    response.assert_redirect_contains("/sign-out").assert_guest();
+
+    let location = response.header("location").unwrap_or_default();
+    assert!(location.ends_with("/sign-out"), "{location}");
+    assert_eq!(
+        handoff_user(location).await,
+        Some(serde_json::json!(user.id.to_string()))
+    );
     Ok(())
 }
 
 #[laravel::test]
-async fn panel_pages_not_ported_yet_redirect_to_prev(app: Application) -> laravel::Result<()> {
-    app.get("/playlists").await.assert_redirect_to("/prev/playlists");
-    app.get("/playlists/12/edit?tab=output")
-        .await
-        .assert_redirect_to("/prev/playlists/12/edit?tab=output");
-    app.get("/series/4/edit")
-        .await
-        .assert_redirect_to("/prev/series/4/edit");
-    // The editor's own routes under those paths go back to PHP
+async fn panel_pages_not_ported_yet_hand_off_to_prev(app: Application) -> laravel::Result<()> {
+    let user = user("taylor@example.com", false).await?;
+    app.get("/playlists").await.assert_redirect_to("/login");
+
+    for (page, target) in [
+        ("/playlists", "%2Fprev%2Fplaylists"),
+        (
+            "/playlists/12/edit?tab=output",
+            "%2Fprev%2Fplaylists%2F12%2Fedit%3Ftab%3Doutput",
+        ),
+        ("/series/4/edit", "%2Fprev%2Fseries%2F4%2Fedit"),
+    ] {
+        let response = app.get(page).acting_as(&user).await;
+        response.assert_redirect_contains(&format!("?to={target}"));
+        let location = response.header("location").unwrap_or_default();
+        assert_eq!(
+            handoff_user(location).await,
+            Some(serde_json::json!(user.id.to_string()))
+        );
+    }
+
+    // The editor's own routes under those paths go back to PHP, for guests too
     app.get("/epgs/abc/epg.xml")
         .await
         .assert_header("x-accel-redirect", "/@php");

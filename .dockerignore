@@ -81,3 +81,8 @@ public/hot
 
 # Rust worker build output (built inside the image)
 rust-worker/target
+
+# The Rust app UI's local dependencies and build (built in the ui_builder stage)
+rust-worker/node_modules
+rust-worker/public/build
+rust-worker/public/hot

@@ -3,12 +3,14 @@
 use App\Http\Middleware\AutoLoginMiddleware;
 use App\Http\Middleware\DispatcharrAuthMiddleware;
 use App\Http\Middleware\DispatcharrDvrAuthMiddleware;
+use App\Http\Middleware\PreventRequestForgery;
 use App\Http\Middleware\ProxyRateLimitMiddleware;
 use App\Http\Middleware\VerifyM3uProxyCallback;
 use App\Http\Middleware\VerifyPanelSignature;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Foundation\Http\Middleware\PreventRequestForgery as BasePreventRequestForgery;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
@@ -56,6 +58,9 @@ return Application::configure(basePath: dirname(__DIR__))
                 'series-rules/*',
                 'player_api.php',
                 'get.php',
+            ])
+            ->web(replace: [
+                BasePreventRequestForgery::class => PreventRequestForgery::class,
             ])
             ->throttleWithRedis();
     })
