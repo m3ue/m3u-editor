@@ -83,3 +83,76 @@ impl Epg {
 }
 
 owner_policy!(EpgPolicy for Epg);
+
+impl Epg {
+    /// `getAllPlaylists()`: the playlists, custom playlists, merged playlists and aliases whose
+    /// channels map to this EPG, as `(getTable(), id)` in that order. Each `whereIn()->get()`
+    /// left the order to PostgreSQL; this sorts by id.
+    pub async fn all_playlists(&self) -> laravel::Result<Vec<(&'static str, i64)>> {
+        let mapped = || col("epg_channels.epg_id").eq(self.id);
+        let on_epg = col("epg_channels.id").eq(col("channels.epg_channel_id"));
+
+        let playlists: Vec<i64> = db::table("channels")
+            .join("epg_channels", on_epg.clone())
+            .filter(mapped() & col("channels.playlist_id").is_not_null())
+            .distinct()
+            .pluck("channels.playlist_id")
+            .await?;
+        let mut customs: Vec<i64> = db::table("channels")
+            .join("epg_channels", on_epg.clone())
+            .filter(mapped() & col("channels.custom_playlist_id").is_not_null())
+            .distinct()
+            .pluck("channels.custom_playlist_id")
+            .await?;
+        let pivot_customs: Vec<i64> = db::table("channel_custom_playlist")
+            .join(
+                "channels",
+                col("channels.id").eq(col("channel_custom_playlist.channel_id")),
+            )
+            .join("epg_channels", on_epg.clone())
+            .filter(mapped())
+            .distinct()
+            .pluck("channel_custom_playlist.custom_playlist_id")
+            .await?;
+        customs.extend(pivot_customs.iter().copied());
+        let merged: Vec<i64> = db::table("merged_playlist_playlist")
+            .join(
+                "channels",
+                col("channels.playlist_id").eq(col("merged_playlist_playlist.playlist_id")),
+            )
+            .join("epg_channels", on_epg.clone())
+            .filter(mapped())
+            .distinct()
+            .pluck("merged_playlist_playlist.merged_playlist_id")
+            .await?;
+        let mut aliases: Vec<i64> = Vec::new();
+        for (column, owners) in [
+            ("playlist_id", playlists.clone()),
+            // Only the pivot's custom playlists, as `getPlaylistAliases()` joins them
+            ("custom_playlist_id", pivot_customs),
+            ("merged_playlist_id", merged.clone()),
+        ] {
+            if !owners.is_empty() {
+                aliases.extend(
+                    db::table("playlist_aliases")
+                        .filter(col(column).is_in(owners))
+                        .pluck::<i64>("id")
+                        .await?,
+                );
+            }
+        }
+
+        let mut all = Vec::new();
+        for (table, mut ids) in [
+            ("playlists", playlists),
+            ("custom_playlists", customs),
+            ("merged_playlists", merged),
+            ("playlist_aliases", aliases),
+        ] {
+            ids.sort_unstable();
+            ids.dedup();
+            all.extend(ids.into_iter().map(|id| (table, id)));
+        }
+        Ok(all)
+    }
+}

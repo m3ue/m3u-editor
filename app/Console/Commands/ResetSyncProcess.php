@@ -4,7 +4,6 @@ namespace App\Console\Commands;
 
 use App\Enums\Status;
 use App\Enums\SyncRunStatus;
-use App\Jobs\GenerateEpgCache;
 use App\Jobs\ProcessEpgImport;
 use App\Models\Epg;
 use App\Models\Playlist;
@@ -103,7 +102,7 @@ class ResetSyncProcess extends Command
                 // Optionally restart cache generation
                 if ($epg->auto_sync) {
                     $this->line("  → Restarting cache generation for \"{$epg->name}\"");
-                    dispatch(new GenerateEpgCache($epg->uuid, notify: true));
+                    app(RustWorker::class)->startEpgCache($epg, notify: true);
                 } else {
                     $epg->update([
                         'status' => Status::Failed,

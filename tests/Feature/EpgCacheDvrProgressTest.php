@@ -1,7 +1,6 @@
 <?php
 
 use App\Filament\Resources\Epgs\Pages\ListEpgs;
-use App\Jobs\GenerateEpgCache;
 use App\Models\Channel;
 use App\Models\CustomPlaylist;
 use App\Models\DvrSetting;
@@ -126,14 +125,6 @@ it('only reports 100% cache progress after DVR programmes are populated', functi
         ->and($this->epg->fresh()->cache_progress)->toEqual(100);
 });
 
-it('records the cache time when the cache job completes', function () {
-    (new GenerateEpgCache($this->epg->uuid))->cacheGenerated($this->epg->fresh(), 2.5);
-
-    $epg = $this->epg->fresh();
-    expect($epg->is_cached)->toBeTrue()
-        ->and($epg->cache_time)->toEqual(2.5);
-});
-
 it('shows the Has DVR and Cache Time columns on the EPG table', function () {
     DvrSetting::factory()->enabled()->for($this->user)->for($this->playlist)->create();
     $otherEpg = Epg::factory()->for($this->user)->create(['cache_time' => 75]);
@@ -176,5 +167,5 @@ it('skips an EPG without DVR in the populate command', function () {
 it('queues the cache job from the cache command', function () {
     $this->artisan('app:epg-cache-generate', ['id' => $this->epg->id])->assertSuccessful();
 
-    Bus::assertDispatched(GenerateEpgCache::class, fn (GenerateEpgCache $job): bool => $job->uuid === $this->epg->uuid && $job->notify);
+    expect(app(RustWorker::class)->pushedData('epg.start-cache'))->toBe([['uuid' => $this->epg->uuid, 'notify' => true]]);
 });

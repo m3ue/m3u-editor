@@ -9396,17 +9396,7 @@ parameters:
 			count: 1
 			path: app/Services/EpgCacheEnrichmentService.php
 
-		-
-			message: '#^Parameter \#1 \$path of method Illuminate\\Filesystem\\FilesystemAdapter\:\:exists\(\) expects string, array given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Services/EpgCacheService.php
 
-		-
-			message: '#^Parameter \#1 \$path of method Illuminate\\Filesystem\\FilesystemAdapter\:\:path\(\) expects string, array given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Services/EpgCacheService.php
 
 		-
 			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Builder\:\:onEpgChannels\(\)\.$#'

@@ -3,11 +3,10 @@
 namespace App\Panel\Epgs;
 
 use App\Enums\Status;
-use App\Jobs\GenerateEpgCache;
 use App\Models\Epg;
 use App\Models\User;
 use App\Panel\PanelAction;
-use Illuminate\Support\Facades\Bus;
+use App\Services\RustWorker;
 
 /**
  * Generate Cache: each EPG's cache is rebuilt in the background, notifying on completion.
@@ -28,7 +27,7 @@ class GenerateEpgCaches extends PanelAction
                 'status' => Status::Processing,
                 'cache_progress' => 0,
             ]);
-            Bus::dispatch(new GenerateEpgCache($epg->uuid, notify: true));
+            app(RustWorker::class)->startEpgCache($epg, notify: true);
             $caching[] = $epg->getKey();
         }
 

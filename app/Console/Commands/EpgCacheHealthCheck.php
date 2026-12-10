@@ -3,9 +3,9 @@
 namespace App\Console\Commands;
 
 use App\Enums\Status;
-use App\Jobs\GenerateEpgCache;
 use App\Models\Epg;
 use App\Services\EpgCacheService;
+use App\Services\RustWorker;
 use Illuminate\Console\Command;
 
 class EpgCacheHealthCheck extends Command
@@ -42,7 +42,7 @@ class EpgCacheHealthCheck extends Command
                 if (! $cacheService->isCacheValid($epg)) {
                     $this->warn("Cache for EPG \"{$epg->name}\" is invalid. Regenerating...");
                     $epg->update(['is_cached' => false]);
-                    dispatch(new GenerateEpgCache($epg->uuid, notify: false));
+                    app(RustWorker::class)->startEpgCache($epg, notify: false);
                 } else {
                     $this->info("Cache for EPG \"{$epg->name}\" is valid.");
                 }

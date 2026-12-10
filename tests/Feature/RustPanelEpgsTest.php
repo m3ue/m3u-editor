@@ -8,7 +8,6 @@
 
 use App\Enums\EpgSourceType;
 use App\Enums\Status;
-use App\Jobs\GenerateEpgCache;
 use App\Jobs\ProcessEpgImport;
 use App\Models\Epg;
 use App\Models\User;
@@ -16,6 +15,7 @@ use App\Panel\Epgs\GenerateEpgCaches;
 use App\Panel\Epgs\ProcessEpgs;
 use App\Panel\Epgs\ResetEpgs;
 use App\Panel\Epgs\RetrySchedulesDirectLogin;
+use App\Services\RustWorker;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Http;
@@ -46,7 +46,7 @@ it('processes EPGs, skipping SchedulesDirect ones while SchedulesDirect is off',
 it('generates caches and resets sync status', function () {
     expect(GenerateEpgCaches::run(['ids' => [$this->epg->id]], $this->user))->toBe(['caching' => [$this->epg->id]])
         ->and($this->epg->refresh()->only(['status', 'cache_progress']))->toEqual(['status' => Status::Processing, 'cache_progress' => 0]);
-    Bus::assertDispatched(GenerateEpgCache::class, fn (GenerateEpgCache $job) => $job->uuid === $this->epg->uuid && $job->notify);
+    expect(app(RustWorker::class)->pushedData('epg.start-cache'))->toBe([['uuid' => $this->epg->uuid, 'notify' => true]]);
 
     expect(ResetEpgs::run(['ids' => [$this->epg->id]], $this->user))->toBe(['reset' => [$this->epg->id]])
         ->and($this->epg->refresh()->only(['status', 'processing', 'progress', 'synced', 'errors', 'resync_attempt']))

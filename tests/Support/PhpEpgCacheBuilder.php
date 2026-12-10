@@ -2,6 +2,7 @@
 
 namespace Tests\Support;
 
+use App\Enums\EpgSourceType;
 use App\Models\Epg;
 use App\Models\EpgProgramme;
 use App\Services\EpgCacheService;
@@ -27,6 +28,117 @@ use XMLReader;
 class PhpEpgCacheBuilder extends EpgCacheService
 {
     private const MAX_PROGRAMMES = 10000000; // Safety limit
+
+    /**
+     * cache_progress value at which XML parsing hands off to the DVR epg_programmes
+     * population, for EPGs consumed by a DVR-enabled playlist. Parsing reports
+     * 0-60%, the DVR phase 60-99%, and 100% only once both are done.
+     */
+    protected const DVR_PROGRESS_START = 60;
+
+    /**
+     * The XMLTV file a cache build reads, or null (logged) when it is missing.
+     */
+    public function sourceFilePath(Epg $epg): ?string
+    {
+        $filePath = null;
+        if ($epg->source_type === EpgSourceType::SCHEDULES_DIRECT || ($epg->url && str_starts_with($epg->url, 'http'))) {
+            $filePath = Storage::disk('local')->path($epg->file_path);
+        } elseif ($epg->uploads && Storage::disk('local')->exists($epg->uploads)) {
+            $filePath = Storage::disk('local')->path($epg->uploads);
+        } elseif ($epg->url) {
+            $filePath = $epg->url;
+        }
+        if (! file_exists($filePath)) {
+            Log::error("EPG file not found: {$filePath}");
+
+            return null;
+        }
+
+        return $filePath;
+    }
+
+    /**
+     * Progress tracking for a cache build. When DVR is enabled on a consuming playlist, the
+     * epg_programmes population runs after parsing, so part of the progress bar is reserved
+     * for it instead of reporting 100% before the job is actually done.
+     *
+     * @return array{has_dvr: bool, progress_ceiling: int, total_channels: int, total_programmes: int}
+     */
+    public function cacheBuildPlan(Epg $epg): array
+    {
+        $hasDvr = $epg->hasDvrEnabled();
+
+        return [
+            'has_dvr' => $hasDvr,
+            'progress_ceiling' => $hasDvr ? self::DVR_PROGRESS_START : 99,
+            'total_channels' => $epg->channel_count ?? $epg->channels()->count(),
+            'total_programmes' => $epg->programme_count ?? 150000, // Default estimate
+        ];
+    }
+
+    /**
+     * Absolute path of an EPG's cache root (every version's directory lives under it).
+     */
+    public function cacheRootPath(Epg $epg): string
+    {
+        return Storage::disk('local')->path("epg-cache/{$epg->uuid}");
+    }
+
+    /**
+     * Everything after the Rust worker's parse (the Rust worker's epg.generate-cache):
+     * metadata.json and the EPG's cache fields and counts. With DVR, the worker then populates
+     * the epg_programmes rows and its epg.populate-dvr job finishes it.
+     *
+     * @param  array{channels: int, programmes: int, date_range: array{min_date: ?string, max_date: ?string}}  $stats
+     */
+    public function finishCacheBuild(Epg $epg, array $stats, bool $hasDvr): void
+    {
+        // Drop any read handle memoized before this rebuild so the freshly
+        // swapped-in SQLite store (not the pre-rebuild file, or a cached
+        // "no store, use JSONL" null) is what later reads on this instance pick up.
+        $this->forgetProgrammeStore($epg);
+
+        // Save metadata
+        $metadata = [
+            'cache_created' => time(),
+            'cache_version' => self::CACHE_VERSION,
+            'epg_uuid' => $epg->uuid,
+            'total_channels' => $stats['channels'],
+            'total_programmes' => $stats['programmes'],
+            'programme_date_range' => $stats['date_range'],
+        ];
+
+        Storage::disk('local')->put(
+            $this->getCacheFilePath($epg, self::METADATA_FILE),
+            json_encode($metadata, JSON_PRETTY_PRINT)
+        );
+
+        // Flag EPG as cached
+        $epg->update([
+            'is_cached' => true,
+            'cache_progress' => $hasDvr ? self::DVR_PROGRESS_START : 100,
+            'cache_meta' => $metadata,
+            // Update counts
+            'channel_count' => $stats['channels'],
+            'programme_count' => $stats['programmes'],
+        ]);
+
+        Log::debug('EPG cache generated successfully', $metadata);
+    }
+
+    /**
+     * Completes the cache progress once the DVR epg_programmes rows are written.
+     */
+    public function finishDvrPopulation(Epg $epg): void
+    {
+        $epg->update(['cache_progress' => 100]);
+
+        // Release the read handle opened while populating DVR so a long-lived
+        // service instance (a command caching several EPGs) does not hold one
+        // open PDO connection per EPG for the rest of its life.
+        $this->forgetProgrammeStore($epg);
+    }
 
     /**
      * Cache EPG data from XML file, then (with DVR) populate the epg_programmes rows

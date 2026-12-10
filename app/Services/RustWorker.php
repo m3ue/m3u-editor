@@ -72,38 +72,18 @@ class RustWorker
     }
 
     /**
-     * Queue the Rust EPG cache build: the worker parses the XMLTV into channels.json and
-     * programmes.sqlite under $cacheRoot, then
-     * App\Jobs\RustWorker\EpgCacheGenerated finishes the job (the worker fails the cache
-     * itself when the build fails).
-     *
-     * @param  array{has_dvr: bool, progress_ceiling: int, total_channels: int, total_programmes: int}  $plan  from EpgCacheService::cacheBuildPlan()
+     * Queue an EPG cache rebuild (`epg.start-cache`, in place of the GenerateEpgCache job): the
+     * worker parses the XMLTV into the cache, populates the DVR programmes and completes it,
+     * notifying the owner when $notify is set.
      */
-    public function generateEpgCache(Epg $epg, string $filePath, string $cacheRoot, array $plan, bool $notify, float $startedAt): string
+    public function startEpgCache(Epg $epg, bool $notify): string
     {
-        return $this->push('epg.generate-cache', [
-            'epg_id' => $epg->id,
-            'uuid' => $epg->uuid,
-            'file' => $filePath,
-            'cache_root' => $cacheRoot,
-            // Per-day buckets follow the app timezone, which may come from the General Settings
-            'timezone' => date_default_timezone_get(),
-            'progress_ceiling' => $plan['progress_ceiling'],
-            'total_channels' => (int) $plan['total_channels'],
-            'total_programmes' => (int) $plan['total_programmes'],
-            'context' => [
-                'has_dvr' => $plan['has_dvr'],
-                'notify' => $notify,
-                'started_at' => $startedAt,
-            ],
-        ]);
+        return $this->push('epg.start-cache', ['uuid' => $epg->uuid, 'notify' => $notify]);
     }
 
     /**
-     * Queue the Rust DVR epg_programmes population, reading the EPG's freshly built programme
-     * store. App\Jobs\RustWorker\EpgDvrProgrammesPopulated
-     * gets $context back and finishes the cache (the worker fails the cache itself when the
-     * population fails).
+     * Queue the Rust DVR epg_programmes population, reading the EPG's built programme store
+     * (the epg:populate-dvr command, with `standalone` set so the cache isn't finished again).
      *
      * @param  array{has_dvr: bool, notify: bool, started_at: float, standalone?: bool}  $context
      */

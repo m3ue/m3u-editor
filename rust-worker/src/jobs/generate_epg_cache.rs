@@ -10,18 +10,18 @@ use laravel::time::{Timestamp, ToSpan};
 use serde_json::{Value, json};
 
 use crate::epg::cache::{self, BuildOptions};
+use crate::jobs::PopulateDvrProgrammes;
 use crate::models::Epg;
 use crate::notifications::Notification;
 use crate::support::settings::GeneralSettings;
-use crate::support::{app_time, callbacks, lock::RedisLock, storage, strings};
+use crate::support::{app_time, lock::RedisLock, numbers, storage, strings};
 
 /// Longer than a rebuild may take (the job's timeout), so a crashed worker can't hold it forever.
 const LOCK_SECONDS: u64 = 125 * 60;
 
-/// Queued by the editor's `GenerateEpgCache` (when `RUST_WORKER_ENABLED=true`) in place of
-/// `EpgCacheService::cacheEpgData()`'s XMLTV parse, and by the worker's `StartEpgCache`. The
-/// editor finishes the cache (metadata, DVR programmes, notifications) when the outcome comes
-/// back on its `import` queue.
+/// The XMLTV parse of `EpgCacheService::cacheEpgData()`, queued by `StartEpgCache`, then the
+/// rest of the build (the editor's `EpgCacheGenerated`): the metadata, the DVR programmes
+/// (`PopulateDvrProgrammes`, which completes the cache) or the completion itself.
 #[derive(Queueable)]
 pub struct GenerateEpgCache {
     pub epg_id: i64,
@@ -61,12 +61,7 @@ impl GenerateEpgCache {
             "generated EPG cache"
         );
 
-        callbacks::push(
-            "import",
-            "App\\Jobs\\RustWorker\\EpgCacheGenerated@handle",
-            json!({ "epg_id": self.epg_id, "stats": stats, "context": self.context }),
-        )
-        .await
+        self.finish(&stats).await
     }
 
     /// Stands in for `cacheEpgData()` returning false: the cache is marked as failed.
@@ -78,8 +73,8 @@ impl GenerateEpgCache {
 /// `EpgCacheService::DVR_PROGRESS_START`: with DVR, the parse reports up to here.
 const DVR_PROGRESS_START: i64 = 60;
 
-/// The editor's `GenerateEpgCache` job, queued by the worker (the EPG sync's listener and the
-/// panel's Generate Cache): a merged EPG has no cache of its own, a missing XMLTV file fails
+/// The editor's `GenerateEpgCache` job (the EPG sync's listener, the panel's Generate Cache and
+/// the editor's cache commands): a merged EPG has no cache of its own, a missing XMLTV file fails
 /// the cache, otherwise the EPG is marked as caching and its build (`GenerateEpgCache`)
 /// queued. The editor's job was unique per EPG until it ran; a duplicate here marks the EPG
 /// as caching again, and the build's lock keeps the two builds apart.
@@ -291,4 +286,211 @@ impl GenerateEpgCache {
         let (stats, ()) = task::try_join!(parse, report)?;
         Ok(stats)
     }
+}
+
+impl GenerateEpgCache {
+    /// The editor's `EpgCacheGenerated`: the metadata, then the DVR programmes from the store
+    /// just written (they complete the cache) or the completion. A failure here fails the cache.
+    async fn finish(&self, stats: &cache::BuildStats) -> laravel::Result<()> {
+        let Some(epg) = Epg::query().filter(Epg::id.eq(self.epg_id)).first().await? else {
+            return Ok(());
+        };
+        if stats.duplicates_removed > 0 {
+            tracing::info!(
+                "Removed {} exact duplicate programmes from EPG cache for {}",
+                stats.duplicates_removed,
+                epg.name
+            );
+        }
+        let has_dvr = self.context.get("has_dvr").and_then(Value::as_bool).unwrap_or(false);
+        let timezone = app_time::timezone(Some(&self.timezone));
+
+        let finished = async {
+            finish_cache_build(&epg, &self.cache_root, stats, has_dvr, &timezone).await?;
+            if has_dvr {
+                let cache_dir = self.cache_root.join(CACHE_VERSION);
+                let store = cache_dir.join(PROGRAMMES_DB_FILE);
+                // `getProgrammeStorePath()`
+                if cache_dir.join(METADATA_FILE).exists() && store.exists() {
+                    PopulateDvrProgrammes {
+                        epg_id: epg.id,
+                        store,
+                        timezone: self.timezone.clone(),
+                        estimated_total: stats.programmes as i64,
+                        context: self.context.clone(),
+                    }
+                    .dispatch()
+                    .await?;
+                    return Ok(true);
+                }
+                tracing::warn!("No programme store to populate DVR programmes from for {}", epg.name);
+                finish_dvr_population(epg.id, &timezone).await?;
+            }
+            Ok::<_, laravel::Error>(false)
+        };
+        match finished.await {
+            Ok(true) => Ok(()),
+            Ok(false) => cache_generated(epg.id, &self.context, &timezone).await,
+            Err(error) => cache_failed(epg.id, &error, &self.timezone).await,
+        }
+    }
+}
+
+/// `EpgCacheService::CACHE_VERSION`, `METADATA_FILE` and `PROGRAMMES_DB_FILE`.
+const CACHE_VERSION: &str = "v2";
+const METADATA_FILE: &str = "metadata.json";
+const PROGRAMMES_DB_FILE: &str = "programmes.sqlite";
+
+/// `EpgCacheService::finishCacheBuild()`: `metadata.json`, and the EPG flagged as cached with
+/// its counts.
+async fn finish_cache_build(
+    epg: &Epg,
+    cache_root: &std::path::Path,
+    stats: &cache::BuildStats,
+    has_dvr: bool,
+    timezone: &laravel::time::tz::TimeZone,
+) -> laravel::Result<()> {
+    let metadata = json!({
+        "cache_created": Timestamp::now().as_second(),
+        "cache_version": CACHE_VERSION,
+        "epg_uuid": epg.uuid.to_string(),
+        "total_channels": stats.channels,
+        "total_programmes": stats.programmes,
+        "programme_date_range": stats.date_range,
+    });
+    let cache_dir = cache_root.join(CACHE_VERSION);
+    std::fs::create_dir_all(&cache_dir)?;
+    std::fs::write(cache_dir.join(METADATA_FILE), pretty_json(&metadata))?;
+
+    Epg::query()
+        .filter(Epg::id.eq(epg.id))
+        .update_values(
+            Values::new()
+                .set("is_cached", true)
+                .set("cache_progress", if has_dvr { DVR_PROGRESS_START } else { 100 })
+                .set("cache_meta", metadata.clone())
+                .set("channel_count", stats.channels as i64)
+                .set("programme_count", stats.programmes as i64)
+                .set("updated_at", app_time::to_second(app_time::now(timezone))),
+        )
+        .await?;
+    tracing::debug!(metadata = %metadata, "EPG cache generated successfully");
+    Ok(())
+}
+
+/// `json_encode($value, JSON_PRETTY_PRINT)`: four-space indents.
+fn pretty_json(value: &Value) -> Vec<u8> {
+    use serde::Serialize;
+    let mut out = Vec::new();
+    let mut serializer =
+        serde_json::Serializer::with_formatter(&mut out, serde_json::ser::PrettyFormatter::with_indent(b"    "));
+    value.serialize(&mut serializer).expect("JSON values serialize");
+    out
+}
+
+/// `EpgCacheService::finishDvrPopulation()`: the cache's progress completed.
+pub async fn finish_dvr_population(epg_id: i64, timezone: &laravel::time::tz::TimeZone) -> laravel::Result<()> {
+    Epg::query()
+        .filter(Epg::id.eq(epg_id))
+        .update_values(
+            Values::new()
+                .set("cache_progress", 100)
+                .set("updated_at", app_time::to_second(app_time::now(timezone))),
+        )
+        .await?;
+    Ok(())
+}
+
+/// `GenerateEpgCache::cacheGenerated()`: the cache completed (timed from the context's
+/// `started_at`), the playlists' cached EPG files cleared, their DVR rules rescanned, the owner
+/// told when `notify` asks for it, and the `epg.cache.generated` plugin hook fired.
+pub async fn cache_generated(
+    epg_id: i64,
+    context: &Value,
+    timezone: &laravel::time::tz::TimeZone,
+) -> laravel::Result<()> {
+    let Some(epg) = Epg::query().filter(Epg::id.eq(epg_id)).first().await? else {
+        return Ok(());
+    };
+    let started_at = context.get("started_at").and_then(Value::as_f64).unwrap_or(0.0);
+    let duration = Timestamp::now().as_microsecond() as f64 / 1_000_000.0 - started_at;
+    Epg::query()
+        .filter(Epg::id.eq(epg.id))
+        .update_values(
+            Values::new()
+                .set("status", "completed")
+                .set("is_cached", true)
+                .set("cache_progress", 100)
+                .set("cache_time", duration)
+                .set("processing_started_at", None::<Timestamp>)
+                .set("processing_phase", None::<String>)
+                .set("updated_at", app_time::to_second(app_time::now(timezone))),
+        )
+        .await?;
+
+    // Cleared after the new cache is in, so the old files are served during the rebuild
+    let playlists = epg.all_playlists().await?;
+    for (table, id) in &playlists {
+        crate::playlist::output::epg::bulk_delete_cache_files(&[(table, &[*id])]).await?;
+    }
+    dispatch_dvr_rescan(&playlists).await?;
+
+    if context.get("notify").and_then(Value::as_bool).unwrap_or(false) {
+        Notification::success()
+            .title(format!("EPG cache created for \"{}\"", epg.name))
+            .body(format!(
+                "Cache generated successfully in {} seconds",
+                numbers::float_to_string(numbers::round(duration, 2))
+            ))
+            .send_to(epg.user_id)
+            .await?;
+    }
+
+    let playlist_ids: Vec<i64> = playlists.iter().map(|(_, id)| *id).collect();
+    crate::support::plugin_hooks::dispatch(
+        "epg.cache.generated",
+        epg.user_id,
+        json!({ "epg_id": epg.id, "playlist_ids": playlist_ids, "user_id": epg.user_id }),
+        json!({ "user_id": epg.user_id, "dry_run": true }),
+    )
+    .await
+}
+
+/// `GenerateEpgCache::dispatchDvrRescan()`: a DVR deep scan scoped to the playlists that use
+/// the guide, unless one for them is already queued (`RustWorker::deepScanDvr()`).
+async fn dispatch_dvr_rescan(playlists: &[(&str, i64)]) -> laravel::Result<()> {
+    use crate::xtream::features::{dvr_enabled, proxy_integration_enabled};
+    if !proxy_integration_enabled() || !dvr_enabled() {
+        return Ok(());
+    }
+    let ids = |table: &str| -> Vec<i64> {
+        playlists
+            .iter()
+            .filter(|(owner, _)| *owner == table)
+            .map(|(_, id)| *id)
+            .collect()
+    };
+    let owners = crate::dvr::scheduler::Owners {
+        playlist_ids: ids("playlists"),
+        custom_playlist_ids: ids("custom_playlists"),
+        merged_playlist_ids: ids("merged_playlists"),
+    };
+    if owners.is_empty() {
+        return Ok(());
+    }
+    if crate::support::php_cache::CacheLock::try_acquire(&super::deep_scan_lock(&owners), 120)
+        .await
+        .is_none()
+    {
+        return Ok(());
+    }
+    super::DvrDeepScan {
+        playlist_ids: owners.playlist_ids,
+        custom_playlist_ids: owners.custom_playlist_ids,
+        merged_playlist_ids: owners.merged_playlist_ids,
+    }
+    .dispatch()
+    .on_queue(crate::config::dvr_queue_name())
+    .await?;
+    Ok(())
 }

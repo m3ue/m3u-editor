@@ -2,8 +2,8 @@
 
 namespace App\Console\Commands;
 
-use App\Jobs\GenerateEpgCache as GenerateEpgCacheJob;
 use App\Models\Epg;
+use App\Services\RustWorker;
 use Illuminate\Console\Command;
 
 class GenerateEpgCache extends Command
@@ -37,7 +37,7 @@ class GenerateEpgCache extends Command
         }
 
         // The Rust worker builds the cache; the queued job hands it over and notifies when done
-        dispatch(new GenerateEpgCacheJob($epg->uuid, notify: true));
+        app(RustWorker::class)->startEpgCache($epg, notify: true);
         $this->info("Queued cache generation for EPG: {$epg->name}. You will be notified when it is done.");
 
         return 0;

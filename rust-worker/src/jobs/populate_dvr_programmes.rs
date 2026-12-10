@@ -6,12 +6,12 @@ use laravel::task;
 use laravel::time::Timestamp;
 use laravel::time::civil::DateTime;
 use laravel::time::tz::TimeZone;
-use serde_json::{Value, json};
+use serde_json::Value;
 use tokio::sync::mpsc;
 
 use crate::dvr::programmes::{self, DvrRow};
 use crate::models::{Epg, EpgProgramme};
-use crate::support::{app_time, callbacks};
+use crate::support::app_time;
 
 /// Rows per insert, as `bufferDvrProgramme()` flushes them: a failed insert skips its batch.
 const BATCH_SIZE: usize = 500;
@@ -19,8 +19,8 @@ const BATCH_SIZE: usize = 500;
 /// `EpgCacheService::DVR_PROGRESS_START`: the DVR phase reports 60-99%.
 const PROGRESS_START: f64 = 60.0;
 
-/// Queued by the editor's `EpgCacheGenerated` handler when the EPG feeds a DVR-enabled
-/// playlist, in place of `writeDvrProgrammes()`. The editor then finishes the cache.
+/// `writeDvrProgrammes()`, queued by `GenerateEpgCache` when the EPG feeds a DVR-enabled
+/// playlist (it then finishes the cache) and by the `epg:populate-dvr` command (`standalone`).
 #[derive(Queueable)]
 pub struct PopulateDvrProgrammes {
     pub epg_id: i64,
@@ -30,7 +30,7 @@ pub struct PopulateDvrProgrammes {
     pub timezone: String,
     /// The cached programme count, the progress denominator.
     pub estimated_total: i64,
-    /// Opaque state the editor needs back.
+    /// The build's `has_dvr`, `notify` and `started_at`, and `standalone` from the command.
     #[serde(default)]
     pub context: Value,
 }
@@ -54,12 +54,16 @@ impl PopulateDvrProgrammes {
             "EPG programmes populated for DVR"
         );
 
-        callbacks::push(
-            "import",
-            "App\\Jobs\\RustWorker\\EpgDvrProgrammesPopulated@handle",
-            json!({ "epg_id": self.epg_id, "inserted": inserted, "skipped": skipped, "context": self.context }),
-        )
-        .await
+        // The editor's `EpgDvrProgrammesPopulated`: the cache's progress completed and, unless
+        // the rows were repopulated on their own (`epg:populate-dvr`), the build finished
+        if !Epg::query().filter(Epg::id.eq(self.epg_id)).exists().await? {
+            return Ok(());
+        }
+        super::generate_epg_cache::finish_dvr_population(self.epg_id, &timezone).await?;
+        if !self.context.get("standalone").and_then(Value::as_bool).unwrap_or(false) {
+            super::generate_epg_cache::cache_generated(self.epg_id, &self.context, &timezone).await?;
+        }
+        Ok(())
     }
 
     /// Fails the cache, as an exception from `writeDvrProgrammes()` fails `cacheEpgData()`.
