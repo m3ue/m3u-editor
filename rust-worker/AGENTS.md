@@ -28,6 +28,16 @@ This app is becoming the main application, and PHP is going away. Until then, po
 - Format Rust: `cargo fmt`
 - Build: `cargo build --release`
 - Parity: `PARITY_MODE=compare parity/parity.sh <suite>` (or `all`). Use `PARITY_MODE=check` for a suite whose PHP side has been removed; never `record` it, or its goldens are lost.
+- Run both apps locally: `docs/local-development.md` (one directory up), with `tools/dev-rust.sh` and `tools/Caddyfile.dev`.
+
+## Keeping the local development docs current
+
+`docs/local-development.md` is how contributors run and test both apps. Update it in the same change when:
+
+- work moves from PHP to Rust (its "Port status" section);
+- a process is added or removed (a supervisor in `docker/8.4/supervisord.conf` or `start-container`);
+- the Rust app reads a new environment variable (add it to `tools/dev-rust.sh` too);
+- nginx's routing changes (`docker/8.4/nginx/laravel.conf`; make the same change in `tools/Caddyfile.dev`).
 
 ## Conventions
 

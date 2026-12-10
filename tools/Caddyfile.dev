@@ -1,0 +1,125 @@
+# Local development routing for M3U Editor under FrankenPHP: what the container's nginx does
+# (docker/8.4/nginx/laravel.conf), so one address serves both apps. Keep the two in step.
+#
+#   frankenphp run --config tools/Caddyfile.dev --adapter caddyfile   (from the editor's folder)
+#
+# - PHP (the editor, and the Filament panel under /prev) runs in FrankenPHP itself.
+# - The Rust app (tools/dev-rust.sh serve) is on 127.0.0.1:36402. A request it hands back
+#   (X-Accel-Redirect: /@php) is answered by PHP, as nginx's internal /@php location does.
+# - Reverb (tools/dev-rust.sh reverb:start) is on 127.0.0.1:6005, m3u-proxy on 127.0.0.1:8085.
+#
+# nginx's regex locations exclude some prefixes with lookaheads, which Caddy's regexes don't
+# have: those prefixes are matched first instead (the "carve-outs" below).
+#
+# See docs/local-development.md.
+{
+	auto_https off
+	admin off
+	frankenphp
+	servers {
+		# Requests may arrive through a local proxy (Flock, Herd, Valet): keep its X-Forwarded-* headers
+		trusted_proxies static 127.0.0.1/8 ::1
+	}
+}
+
+# The Rust app, for the requests matching the given matcher
+(rust) {
+	reverse_proxy {args[0]} 127.0.0.1:{$RUST_HTTP_PORT:36402} {
+		flush_interval -1
+		transport http {
+			read_timeout 3600s
+			write_timeout 3600s
+		}
+		@editor header X-Accel-Redirect /@php*
+		handle_response @editor {
+			php_server
+		}
+	}
+}
+
+:{$DEV_HTTP_PORT:8899} {
+	root * public
+	encode gzip zstd
+
+	route {
+		# The editor's internal routes: plugin hooks from the Rust app on this machine only
+		@hooks {
+			path /internal/hooks/*
+			remote_ip 127.0.0.1/8 ::1
+		}
+		php_server @hooks
+		respond /internal/* 404
+
+		@dotfiles {
+			path /.*
+			not path /.well-known/*
+		}
+		respond @dotfiles 403
+
+		redir /m3u-proxy /m3u-proxy/ 302
+		handle_path /m3u-proxy/* {
+			reverse_proxy {$M3U_PROXY_DEV_TARGET:127.0.0.1:8085} {
+				flush_interval -1
+			}
+		}
+
+		@reverb path /app /app/* /apps /apps/*
+		reverse_proxy @reverb 127.0.0.1:{$REVERB_PORT:6005}
+
+		# The Xtream API
+		@xtream path /player_api.php /xmltv.php /get.php
+		import rust @xtream
+
+		# Playlist and EPG files, HDHomeRun
+		@files path_regexp ^/(?:network/[^/]+/epg\.xml(?:\.gz)?|[^/]+/(?:playlist\.m3u|epg\.xml(?:\.gz)?|hdhr(?:/[^/]+/[^/]+)?/(?:device\.xml|discover\.json|lineup\.json|lineup_status\.json)|hdhr)|[^/]+/hdhr/[^/]+/[^/]+)$
+		import rust @files
+
+		# Artwork
+		@artwork path_regexp ^/(?:logo-proxy/[^/]+(?:/[^/]+)?|media-server/[^/]+/image/[^/]+(?:/[^/]+)?|logo-repository(?:/index\.json|/logos/[^/]+)?)$
+		import rust @artwork
+
+		# Short URLs, the M3U TV web app, AIOStreams addon routes
+		@short path_regexp ^/(?:s/[^/]+(?:/.*)?|m3u-tv(?:/.*)?|[^/]+/[^/]+/aiostreams/[^/]+/(?:catalog|meta|stream)/[^/]+/[^/]+)$
+		import rust @short
+
+		# Carve-outs: PHP's own paths the stream and DVR patterns below would otherwise take
+		@php_carveouts path_regexp ^/(?:(?:filament|playlist|logo-repository|dvr|network|livewire-[^/]*)/[^/]+/[0-9]+(?:\.[^/]*)?|dvr/artwork/.*)$
+		php_server @php_carveouts
+
+		# Xtream streams, timeshift, the TS stream proxy
+		@streams path_regexp ^/(?:(?:live|movie|series)/[^/]+/[^/]+/[^/]+|proxy/ts/stream/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|timeshift/[^/]+/[^/]+/[^/]+/[^/]+/[^/]+|[^/]+/[^/]+/[0-9]+(?:\.[^/]*)?)$
+		import rust @streams
+
+		# m3u-proxy and DVR callbacks, the token API's ported routes
+		@api path_regexp ^/api/(?:m3u-proxy/(?:failover-resolver|webhooks|broadcast/callback)|dvr/callback|device/(?:code|token)|accounts/token(?:/refresh)?/?|channels/(?:profiles|channels)/?|vod/movies/[0-9]+(?:/providers)?/?|webhooks/arr/[^/]+|epg/(?:playlist/)?[^/]+/data|epg/playlist/[^/]+/groups|tv/[^/]+/[^/]+/(?:notifications(?:/[^/]+/read)?|broadcasting/auth|push/(?:subscribe|unsubscribe)|player-stream/stop|logs))$
+		import rust @api
+
+		@user_api path_regexp ^/(?:user/(?:playlists|epgs)|channel/(?:get|toggle|bulk-update|check-availability|bulk-set-failovers|trigger-failover|[0-9]+(?:/(?:health|availability|stability-test|failovers))?|playlist/[^/]+/health/[^/]+)|group(?:/(?:get|[0-9]+(?:/move-channels)?))?|playlist/[^/]+/stats|custom-playlist/[^/]+/(?:channels|groups)(?:/[0-9]+)?|proxy/(?:status|streams/active))$
+		import rust @user_api
+
+		# Media streams: DVR recordings, media servers, local media, cached content
+		@media path_regexp ^/(?:recordings(?:/.*)?|series-rules(?:/.*)?|media-server/[^/]+/stream/[^/]+|(?:local|webdav)-media/[^/]+/stream/[^/]+|aiostreams-media/[^/]+/[^/]+/[^/]+/stream|cached-content/[^/]+/[^/]+/[^/]+|dvr/(?:signed/[^/]+(?:/live\.m3u8)?|[^/]+/[^/]+/[^/]+(?:/(?:live\.m3u8|edl))?))$
+		import rust @media
+
+		# The UI: the dashboard, signing in and out, its translations, and the panel's paths
+		# (ported pages, or a redirect to the same page under /prev). Keep the panel's paths in
+		# step with PANEL_PATHS in rust-worker/src/http/ui/prev.rs.
+		@ui_exact path / /{$LOGIN_PATH:login}
+		import rust @ui_exact
+		@ui path_regexp ^/(?:logout|handoff/[^/]+|lang/[A-Za-z_]+\.json)$
+		import rust @ui
+		@ui_pages path_regexp ^/(?:actor-filmography|aed-profiles|aliases|assets|backups|browse-shows|cached-downloads|categories|channel-scrubbers|channels|create-plugin|custom-playlists|devices|download-queue|dvr-recording-rules|dvr-recordings|dynamic-groups|easy-editor|epg-channels|epg-maps|epgs|filament-spatie-backup|groups|log-viewer|m3u-proxy-stream-monitor|media-server-integrations|merged-epgs|merged-playlists|networks|personal-access-tokens|playlist-auths|playlist-viewers|playlists|plugin-install-reviews|plugins|plugins-dashboard|post-processes|profile|queue-monitor|release-logs|series|series-dynamic-groups|settings|sports-games|stream-file-settings|stream-profiles|system-health|users|vod-dynamic-groups|vod-groups|vods|watch-history|watch-history-integrations)(?:/.*)?$
+		import rust @ui_pages
+
+		# Vite's build: the editor's own files, else the UI's (rust-worker/public/build)
+		@editor_build {
+			path /build/*
+			file
+		}
+		file_server @editor_build
+		import rust /build/*
+
+		# Everything else is the editor's
+		php_server
+	}
+}

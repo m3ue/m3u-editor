@@ -1,0 +1,167 @@
+# Local Development
+
+M3U Editor is moving from Laravel (PHP) to [Laravel for Rust](https://github.com/laravel/rust). While the move is under way, it runs as two apps that share one PostgreSQL database, one Redis and the `storage/` folder:
+
+- **The Rust app** (`rust-worker/`): the UI (Inertia, React and shadcn/ui), the public routes (playlists, EPGs, the Xtream API, HDHomeRun, streams), the panel API, Reverb and most queued jobs.
+- **The PHP app** (this folder): the Filament panel, now under `/prev` while its pages move to the UI, plus the database migrations, settings, the scheduler and the jobs not ported yet.
+
+In the Docker image, nginx sits in front of both and sends each path to the right app (`docker/8.4/nginx/laravel.conf`). Locally, `tools/Caddyfile.dev` does the same job with FrankenPHP, so one address serves both apps.
+
+See [Port status](#port-status) for what has moved so far.
+
+## Prerequisites
+
+- PHP 8.4 and Composer
+- Node.js 22+ and npm
+- Rust stable, from [rustup](https://rustup.rs)
+- PostgreSQL 15+. The Rust app only supports PostgreSQL, so SQLite won't work here. Its tests also need `psql`, `createdb` and `dropdb` on the `PATH`.
+- Redis
+- [FrankenPHP](https://frankenphp.dev), to serve both apps on one address. Flock and Herd both ship it. Without it, see [Without FrankenPHP](#without-frankenphp).
+- Optional: [m3u-proxy](https://github.com/sparkison/m3u-proxy) on `127.0.0.1:8085`, for proxied streams.
+
+> If `cargo` fails with "Rust is not installed", another tool's shim is shadowing rustup's. Put `~/.rustup/toolchains/stable-<your-target>/bin` (or `~/.cargo/bin`) first on your `PATH`.
+
+## First-time setup
+
+From the editor's folder (`m3u-editor/`):
+
+```sh
+# PHP app
+composer install
+cp .env.example .env            # then set DB_CONNECTION=pgsql and the DB_* and REDIS_* values
+php artisan key:generate
+php artisan migrate
+npm install && npm run build    # the Filament panel's assets
+
+# Rust app
+cd rust-worker
+npm install && npm run build    # the UI's assets (rust-worker/public/build)
+cargo build --profile fastdev   # rust-worker/target/fastdev/m3ue-worker
+cd ..
+```
+
+`fastdev` is an optimized profile that builds much faster than `--release`. Docker ships `--release`. The PHP app owns the schema, so run `php artisan migrate` after pulling migrations. The Rust app has no migrations of its own.
+
+## Running it
+
+The Rust app reads its configuration from the environment, but it expects different values than PHP for some shared names (`DB_CONNECTION`, `CACHE_STORE`, `QUEUE_CONNECTION` and more). `tools/dev-rust.sh` runs it with only the variables it reads, taken from your `.env`, as `docker/8.4/rust-worker.sh` does in the container.
+
+Run each process in its own terminal, from the editor's folder:
+
+| Command | What it's for |
+| --- | --- |
+| `tools/dev-rust.sh serve --host 127.0.0.1 --port 36402` | **Required.** The UI, the public routes and the panel API. The PHP app calls the panel API at `RUST_HTTP_URL` (default `http://127.0.0.1:36402`). |
+| `tools/dev-rust.sh horizon` | The Rust app's queued jobs (imports, EPGs, DVR and more). |
+| `tools/dev-rust.sh reverb:start --host=127.0.0.1 --port=6005` | Websockets (live notifications and progress). Use your `.env`'s `REVERB_PORT`. |
+| `php artisan horizon` | The PHP app's queued jobs, including the callbacks the Rust app hands back. |
+| `php artisan schedule:work` | Scheduled tasks (syncs, cleanups). |
+| `frankenphp run --config tools/Caddyfile.dev --adapter caddyfile` | Serves both apps on `http://127.0.0.1:8899` (see below). |
+
+Then open `http://127.0.0.1:8899`, or the local domain you proxy to it. Set `APP_URL` in `.env` to the address you use, because both apps build links from it.
+
+For frontend work on the UI, run `npm run dev` in `rust-worker/` instead of `npm run build`. It writes `rust-worker/public/hot`, and the UI loads its assets from Vite with hot reload. Delete `public/hot` (or stop Vite) to go back to the build.
+
+After a Rust change, rebuild (`cargo build --profile fastdev`) and restart `serve`. Restart `horizon` too if job code changed.
+
+### Serving both apps (`tools/Caddyfile.dev`)
+
+`tools/Caddyfile.dev` mirrors the container's nginx routing:
+
+- UI pages, the public routes and the Xtream API go to the Rust app.
+- `/prev`, Livewire and everything else go to PHP, which runs inside FrankenPHP.
+- `/app` and `/apps` go to Reverb, and `/m3u-proxy/` goes to m3u-proxy.
+- When the Rust app hands a request back (`X-Accel-Redirect: /@php`), PHP answers it.
+
+Run FrankenPHP from the editor's folder, with your PHP's `php.ini` if you need its extensions or settings (`PHPRC=/path/to/php/8.4`). These variables change its ports:
+
+| Variable | Default | |
+| --- | --- | --- |
+| `DEV_HTTP_PORT` | `8899` | where it listens |
+| `RUST_HTTP_PORT` | `36402` | the Rust app's `serve` port |
+| `REVERB_PORT` | `6005` | Reverb's port |
+| `M3U_PROXY_DEV_TARGET` | `127.0.0.1:8085` | m3u-proxy's address |
+| `LOGIN_PATH` | `login` | match the `.env` value if you changed it |
+
+To use a local domain, point it at port 8899 with your environment's proxy feature. For example, Flock: `flock proxy m3ueditor 8899`. Herd: `herd proxy m3ueditor http://127.0.0.1:8899`. Valet: `valet proxy m3ueditor http://127.0.0.1:8899`.
+
+When nginx's routing changes (`docker/8.4/nginx/laravel.conf`), make the same change in `tools/Caddyfile.dev`.
+
+### Without FrankenPHP
+
+You can serve PHP any other way (Herd, Valet, `php artisan serve`) and open the Rust app directly at `http://127.0.0.1:36402`. Two things don't work that way:
+
+- Requests the Rust app hands back to PHP. These are some playlist and EPG URLs.
+- The `/prev` hand-off, because the two apps are on different addresses. Sign in to the panel at your PHP address separately.
+
+## Testing
+
+Run only the tests your change touches, never the whole suite.
+
+**PHP** (Pest):
+
+```sh
+php artisan test --compact tests/Feature/SomeTest.php
+vendor/bin/pint --dirty
+vendor/bin/phpstan analyse --memory-limit=2G
+```
+
+**Rust** (from `rust-worker/`):
+
+```sh
+cargo fmt
+cargo clippy --profile fastdev --all-targets -- -D warnings
+cargo test --profile fastdev --lib                 # unit tests (filter: --lib epg)
+cargo test --profile fastdev --test <name>         # one integration test file (tests/<name>.rs)
+```
+
+The integration tests need a PostgreSQL user that can create databases, plus Redis. Configure both in `rust-worker/.env.testing`:
+
+```ini
+DB_HOST=127.0.0.1
+DB_PORT=5432
+DB_USERNAME=postgres
+DB_PASSWORD=
+REDIS_SERVER_PORT=6379
+```
+
+Each test gets its own copy of a database built from `rust-worker/database/schema/postgres-schema.sql`. Redis tests use database 15. After the PHP app's migrations change, refresh the schema dump as `rust-worker/AGENTS.md` describes.
+
+**Parity** (PHP against Rust): `rust-worker/parity/parity.sh` runs both sides on the same data and compares the results. From the editor's folder:
+
+```sh
+mkdir -p /path/to/out
+WORKER=$PWD/rust-worker/target/fastdev/m3ue-worker PARITY_OUT=/path/to/out PARITY_MODE=compare rust-worker/parity/parity.sh http
+```
+
+`WORKER` defaults to the release build, so point it at the build you just made. Suites whose PHP side is gone run with `PARITY_MODE=check` instead. Never `record` those, because that would overwrite their golden files. Most suites need the provider fakes from m3u-api-tester. See `rust-worker/parity/README.md` for the suites and their setup.
+
+## Port status
+
+What runs where today. Update this section as work moves from PHP to Rust.
+
+**Rust** (`rust-worker/`):
+
+- The UI: the dashboard and sign-in. Pages not ported yet redirect to the same page under `/prev`, through a hand-off that keeps you signed in.
+- The public routes: playlists (M3U), EPGs, the Xtream API, HDHomeRun, streams and media proxies, artwork, short URLs, and the M3U TV web app.
+- The panel API (`/internal/panel/*`), which the Filament panel calls for its actions.
+- Reverb (websockets).
+- Queued jobs:
+  - imports: playlists (Xtream and M3U), series, and EPGs, including Schedules Direct
+  - EPG cache, mapping and DVR programmes
+  - the sync pipeline phases: find & replace, sorting, channel merge, custom playlist sync, stream probes and STRM files
+  - metadata (VOD, series and TMDB)
+  - DVR scheduling and post-processing
+  - media server syncs, cached content and network schedules
+
+**PHP** (this folder):
+
+- The Filament panel under `/prev`, for the pages not yet in the UI.
+- The database migrations and settings.
+- The scheduler (`schedule:run`), `network:broadcast`, and Horizon for the jobs not yet ported.
+- The callbacks the Rust app still hands back: playlist backups before a sync, Find & Replace notifications, copied playlist attributes, and media source matches.
+
+**Next:**
+
+1. The remaining PHP callbacks and jobs, so every background job runs in Rust.
+2. The UI pages, starting with Sources (playlists).
+3. Removing PHP, nginx's PHP routes, and PHP's Horizon.
