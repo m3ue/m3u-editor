@@ -100,16 +100,11 @@ async fn credentials_user(auth: &Auth<User>, login: &str, password: &Password) -
     })
 }
 
-/// Signs the user out here, then in the panel too (`/prev/handoff/{token}/sign-out`), which
-/// comes back to the sign-in page.
+/// Signs the user out, back to the sign-in page.
 pub async fn destroy(auth: Auth<User>, inertia: Inertia) -> laravel::Result<Redirect> {
-    let user_id = auth.id().await?;
     auth.logout().await?;
     inertia.clear_history();
-    Ok(match user_id {
-        Some(user_id) => Redirect::to(format!("/prev/handoff/{}/sign-out", handoff_token(user_id).await)),
-        None => Redirect::to(format!("/{}", crate::config::login_path())),
-    })
+    Ok(Redirect::to(format!("/{}", crate::config::login_path())))
 }
 
 /// Signs in the user the panel handed over (`UiHandoffController::toUi()`), then goes on to the
@@ -134,14 +129,6 @@ pub async fn hide_sign_in(auth: Auth<User>, request: Request, next: Next) -> lar
         return Ok(Redirect::to("/not-found").into_response());
     }
     Ok(next.run(request).await)
-}
-
-/// A one-time token (a minute long) the panel trades for this user, so moving between the UI
-/// and the panel (`UiHandoffController`) keeps them signed in, or signs them out of both.
-pub(super) async fn handoff_token(user_id: i64) -> String {
-    let token = laravel::str::random(40);
-    crate::support::php_cache::put(&format!("ui-handoff:{token}"), &serde_json::json!(user_id), 60).await;
-    token
 }
 
 /// `AutoLoginMiddleware`: with `AUTO_LOGIN` on, guests are signed in as the `AUTO_LOGIN_EMAIL`

@@ -2,7 +2,6 @@
 //! that aren't ported yet.
 
 use app::models::User;
-use app::support::php_cache;
 use laravel::db::{self, Values, col};
 use laravel::testing::prelude::*;
 
@@ -114,24 +113,14 @@ async fn user_id_of(email: &str) -> laravel::Result<i64> {
     Ok(user(email, false).await?.id)
 }
 
-/// The token a hand-off redirect carries, and the user the panel will trade it for.
-async fn handoff_user(location: &str) -> Option<serde_json::Value> {
-    let token = location.strip_prefix("/prev/handoff/")?.split(['/', '?']).next()?;
-    php_cache::get(&format!("ui-handoff:{token}")).await
-}
-
 #[laravel::test]
-async fn signing_out_ends_the_session_in_both_apps(app: Application) -> laravel::Result<()> {
+async fn signing_out_goes_back_to_the_sign_in_page(app: Application) -> laravel::Result<()> {
     let user = user("taylor@example.com", false).await?;
-    let response = app.post("/logout").acting_as(&user).await;
-    response.assert_redirect_contains("/sign-out").assert_guest();
-
-    let location = response.header("location").unwrap_or_default();
-    assert!(location.ends_with("/sign-out"), "{location}");
-    assert_eq!(
-        handoff_user(location).await,
-        Some(serde_json::json!(user.id.to_string()))
-    );
+    app.post("/logout")
+        .acting_as(&user)
+        .await
+        .assert_redirect_to("/login")
+        .assert_guest();
     Ok(())
 }
 

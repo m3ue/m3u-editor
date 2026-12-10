@@ -1,4 +1,5 @@
 import { Form, Head } from '@inertiajs/react';
+import { type KeyboardEvent } from 'react';
 
 import { type PageProps } from '@/wayfinder/pages';
 
@@ -8,6 +9,19 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Field, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { __ } from '@/lib/i18n';
+
+/**
+ * Enter in a text field submits, as a form's implicit submission should. Password manager
+ * extensions that overlay the fields can swallow the browser's own, so it's asked for here
+ * (`requestSubmit()` still checks the required fields first).
+ */
+function submitOnEnter(event: KeyboardEvent<HTMLFormElement>) {
+    const target = event.target;
+    if (event.key === 'Enter' && target instanceof HTMLInputElement && target.type !== 'checkbox') {
+        event.preventDefault();
+        event.currentTarget.requestSubmit();
+    }
+}
 
 export default function Login({ action }: PageProps<'auth/Login'>) {
     return (
@@ -20,7 +34,7 @@ export default function Login({ action }: PageProps<'auth/Login'>) {
                     <CardDescription>M3U Editor</CardDescription>
                 </CardHeader>
                 <CardContent>
-                    <Form action={action} method="post" resetOnError={['password']}>
+                    <Form action={action} method="post" resetOnError={['password']} onKeyDown={submitOnEnter}>
                         {({ errors, processing }) => (
                             <FieldGroup>
                                 <Field data-invalid={!!errors.login}>
