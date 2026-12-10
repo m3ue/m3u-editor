@@ -56,14 +56,15 @@ export const navigation: NavSection[] = [
         items: [{ title: 'Dashboard', href: '/', ported: true, icon: LayoutDashboard }],
     },
     {
-        title: 'Sources',
+        title: 'Providers',
         items: [
             {
-                title: 'Playlists',
+                // The provider playlists (M3U and Xtream), still `/playlists` and the API's playlists
+                title: 'Sources',
                 href: '/playlists',
                 icon: ListVideo,
                 tabs: [
-                    { title: 'Playlists', href: '/playlists' },
+                    { title: 'Sources', href: '/playlists' },
                     { title: 'Merged Playlists', href: '/merged-playlists' },
                     { title: 'Playlist Aliases', href: '/aliases' },
                 ],

@@ -8,7 +8,7 @@ import { type PageProps } from '@/wayfinder/pages';
 
 export default function Dashboard({ playlists, channels, epgs }: PageProps<'Dashboard'>) {
     const stats = [
-        { label: __('Playlists'), value: playlists, icon: ListVideo },
+        { label: __('Sources'), value: playlists, icon: ListVideo },
         { label: __('Channels'), value: channels, icon: Film },
         { label: __('EPGs'), value: epgs, icon: Radio },
     ];
