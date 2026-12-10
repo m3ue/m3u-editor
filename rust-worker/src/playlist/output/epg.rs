@@ -805,8 +805,46 @@ pub async fn clear_cache_for_channel_ids(channel_ids: &[i64]) -> laravel::Result
         .distinct()
         .pluck("custom_playlist_id")
         .await?;
+    clear_with_dependents(&sources, &customs).await
+}
 
-    // `withDependentPlaylists()`
+/// `EpgCacheService::clearForAedProfile()`: the cached EPG files of every playlist whose
+/// guide uses the sports AED profile, through a channel or its group.
+pub async fn clear_cache_for_aed_profile(aed_profile_id: i64) -> laravel::Result<()> {
+    let profile_groups = db::table("groups")
+        .select(["id"])
+        .filter(col("aed_profile_id").eq(aed_profile_id));
+
+    // Source playlists owning a channel or group with the profile
+    let mut sources: Vec<i64> = db::table("groups")
+        .filter(col("aed_profile_id").eq(aed_profile_id) & col("playlist_id").is_not_null())
+        .distinct()
+        .pluck("playlist_id")
+        .await?;
+    let channel_sources: Vec<i64> = db::table("channels")
+        .filter(col("aed_profile_id").eq(aed_profile_id) & col("playlist_id").is_not_null())
+        .distinct()
+        .pluck("playlist_id")
+        .await?;
+    for id in channel_sources {
+        if !sources.contains(&id) {
+            sources.push(id);
+        }
+    }
+
+    // Custom playlists containing any of those channels
+    let customs: Vec<i64> = db::table("channel_custom_playlist as ccp")
+        .join("channels as c", col("c.id").eq(col("ccp.channel_id")))
+        .filter(col("c.aed_profile_id").eq(aed_profile_id) | col("c.group_id").is_in(profile_groups))
+        .distinct()
+        .pluck("ccp.custom_playlist_id")
+        .await?;
+    clear_with_dependents(&sources, &customs).await
+}
+
+/// `withDependentPlaylists()`, then `bulkDeleteCacheFiles()`: the source and custom
+/// playlists' cached EPG files, with those of the merged playlists and aliases that output them.
+async fn clear_with_dependents(sources: &[i64], customs: &[i64]) -> laravel::Result<()> {
     let merged: Vec<i64> = if sources.is_empty() {
         Vec::new()
     } else {
@@ -830,8 +868,8 @@ pub async fn clear_cache_for_channel_ids(channel_ids: &[i64]) -> laravel::Result
     };
 
     bulk_delete_cache_files(&[
-        ("playlists", &sources),
-        ("custom_playlists", &customs),
+        ("playlists", sources),
+        ("custom_playlists", customs),
         ("merged_playlists", &merged),
         ("playlist_aliases", &aliases),
     ])

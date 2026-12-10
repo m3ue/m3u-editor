@@ -2,8 +2,6 @@
 
 use App\Filament\Resources\AedProfiles\Pages\CreateAedProfile;
 use App\Filament\Resources\AedProfiles\Pages\ListAedProfiles;
-use App\Jobs\RefreshSportsAedProfile;
-use App\Jobs\RustWorker\SportsAedRefreshNeeded;
 use App\Models\AedProfile;
 use App\Models\Channel;
 use App\Models\Epg;
@@ -13,11 +11,11 @@ use App\Models\PlaylistAuth;
 use App\Models\User;
 use App\Services\AedExtractorService;
 use App\Services\EpgCacheService;
+use App\Services\RustWorker;
 use App\Services\Sports\SportsAedRefresher;
 use App\Services\Sports\SportsTeamMatcher;
 use App\Settings\GeneralSettings;
 use Filament\Actions\Testing\TestAction;
-use Illuminate\Contracts\Queue\Job;
 use Illuminate\Http\Client\Request as HttpRequest;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
@@ -156,7 +154,7 @@ it('matches games in any provider title format and falls back for the rest', fun
     expect(app(AedExtractorService::class)->resolve($profile, 'ESPN+ 53: Winnipeg Jets vs. Montreal Canadiens')->title)
         ->toBe('ESPN+ 53: Winnipeg Jets vs. Montreal Canadiens');
     Http::assertNothingSent();
-    Queue::assertPushed(RefreshSportsAedProfile::class, fn (RefreshSportsAedProfile $job): bool => $job->profileId === $profile->id && ! $job->force);
+    expect(sportsRefreshPushes())->toBe([['profile_id' => $profile->id, 'force' => false]]);
 
     warmSportsAed($profile);
     $extractor = app(AedExtractorService::class);
@@ -348,8 +346,7 @@ it('only queues the scheduled refresh, so schedule:run never waits on a provider
     $this->artisan('app:refresh-sports-aed-epg')->assertSuccessful();
 
     Http::assertNothingSent();
-    $job = Queue::pushed(RefreshSportsAedProfile::class)->sole();
-    expect($job->profileId)->toBe($profile->id)->and($job->force)->toBeFalse();
+    expect(sportsRefreshPushes())->toBe([['profile_id' => $profile->id, 'force' => false]]);
 });
 
 it('matches a renamed channel by its custom title in the Xtream guide, as xmltv does', function () {
@@ -407,19 +404,14 @@ it('refreshes a profile\'s games from ESPN on demand, at most every couple of mi
         ->assertActionHidden(TestAction::make('refresh_games')->table($plain))
         ->callAction(TestAction::make('refresh_games')->table($profile))
         ->assertNotified('Refreshing games');
-    expect(count(Http::recorded()))->toBe($sent);
-    $job = Queue::pushed(RefreshSportsAedProfile::class)->sole();
-    expect($job->profileId)->toBe($profile->id)->and($job->force)->toBeTrue();
-
-    // The job refetches from ESPN and clears the guide whatever changed
-    app()->call([$job, 'handle']);
-    expect(Storage::disk('local')->exists($cachePath))->toBeFalse()
-        ->and(count(Http::recorded()))->toBeGreaterThan($sent);
+    // The Rust app refetches from the providers and clears the guide whatever changed
+    expect(count(Http::recorded()))->toBe($sent)
+        ->and(sportsRefreshPushes())->toBe([['profile_id' => $profile->id, 'force' => true]]);
 
     Livewire::test(ListAedProfiles::class)
         ->callAction(TestAction::make('refresh_games')->table($profile))
         ->assertNotified('Games were just refreshed');
-    expect(Queue::pushed(RefreshSportsAedProfile::class))->toHaveCount(1);
+    expect(sportsRefreshPushes())->toHaveCount(1);
 
     RateLimiter::clear($limiterKey);
 });
@@ -449,12 +441,12 @@ it('saves the sports fields from the AED profile form', function () {
         ->sports_event_duration_minutes->toBe(180);
 });
 
-it('queues the refresh the Rust app found a sports profile needs', function () {
-    Queue::fake();
-    $queueJob = Mockery::mock(Job::class);
-    $queueJob->shouldReceive('delete')->once();
-
-    (new SportsAedRefreshNeeded)->handle($queueJob, ['profile_id' => 42]);
-
-    Queue::assertPushed(RefreshSportsAedProfile::class, fn (RefreshSportsAedProfile $job): bool => $job->profileId === 42 && ! $job->force);
-});
+/**
+ * The sports AED refreshes handed to the Rust app.
+ *
+ * @return list<array<string, mixed>>
+ */
+function sportsRefreshPushes(): array
+{
+    return collect(app(RustWorker::class)->pushed)->where('job', 'sports.refresh-aed-profile')->pluck('data')->values()->all();
+}

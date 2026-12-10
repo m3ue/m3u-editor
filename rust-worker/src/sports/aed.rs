@@ -1,21 +1,19 @@
 //! The "Sports" step of an AED profile (`SportsAedResolver::match()`): the game a channel
 //! title names in the profile's leagues, as an event with its real kickoff, a clean title and
 //! the league crest. Games come from the cache alone, so an EPG request never waits on a
-//! provider; what isn't cached is left to the editor's background refresh.
+//! provider; what isn't cached is left to the background refresh ([`super::refresh`]).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use laravel::time::tz::TimeZone;
 use laravel::time::{Span, Timestamp, ZonedDateTime};
-use serde_json::json;
 
 use super::Sports;
 use super::catalog::is_home_first;
 use super::matching::{Game, Games, best_game, prepare};
 use crate::epg::aed::{AedEvent, AedProfile, date_and_time, replace_each};
 use crate::playlist::output::m3u::Environment;
-use crate::support::callbacks;
 use crate::support::settings::GeneralSettings;
 
 /// `WINDOW_PAST_HOURS`: how far back the window reaches, so games under way still match.
@@ -114,12 +112,7 @@ impl SportsAed {
         }
         let teams = self.sports.teams_by_league(&playing, false).await;
         if !complete || teams.len() < playing.len() {
-            callbacks::push(
-                "default",
-                "App\\Jobs\\RustWorker\\SportsAedRefreshNeeded@handle",
-                json!({ "profile_id": profile.id }),
-            )
-            .await?;
+            crate::jobs::RefreshSportsAedProfile::queue(profile.id).await?;
         }
         let prepared = Arc::new(prepare(&self.sports, &fixtures, &teams));
         if let Ok(mut cache) = self.prepared.lock() {

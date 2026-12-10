@@ -8,6 +8,7 @@ pub mod channels;
 pub mod espn;
 mod espn_details;
 pub mod matching;
+pub mod refresh;
 pub mod thesportsdb;
 pub mod value;
 
@@ -214,6 +215,17 @@ impl Sports {
         }
         fixtures.sort_by(|a, b| espn::start_text(a).cmp(espn::start_text(b)));
         fixtures
+    }
+
+    /// `forgetFixtures()`: the cached games of `[from, to)`, so the next fetch reads them from
+    /// the providers.
+    pub async fn forget_fixtures(&self, league_ids: &[String], from: Timestamp, to: Timestamp) {
+        for (provider, served) in self.by_provider(league_ids) {
+            match provider {
+                Provider::Espn => self.espn.forget_fixtures(&served, from, to).await,
+                Provider::TheSportsDb => self.the_sports_db.forget_fixtures(from, to).await,
+            }
+        }
     }
 
     /// `cachedFixtures()`: from the cache alone, and whether it held them all.

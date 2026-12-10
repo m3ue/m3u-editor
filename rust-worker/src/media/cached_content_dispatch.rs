@@ -1,13 +1,13 @@
 //! A dynamic group's auto-cache (`CachedContentDispatchService::dispatchForDynamicGroup()`,
 //! with the automatic half of `dispatch()` and `requeue()`, and of `CachedContentArrService`):
 //! each enabled member, or the latest season of each series member, queued top-ranked first.
+//! Playback prefetch (`prefetchUpcomingEpisodes()`) queues the next episodes the same way.
 //!
 //! Members already on the user's media server are skipped (local media wins), and a copy the
 //! group cached before the match appeared is marked dropped so retention releases it. New
 //! titles go to the owner's caching Radarr or Sonarr instead of the provider when the playlist
 //! prefers media server sources. A Never expire rule keeps its files, and its movies out of
-//! Radarr cleanup, like Cache Now. Cache Now, the series actions and playback prefetch stay in
-//! the editor.
+//! Radarr cleanup, like Cache Now. Cache Now and the series actions stay in the editor.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -102,12 +102,13 @@ struct Group {
     name: String,
 }
 
-/// The group's playlist, with the columns routing reads.
+/// The run's playlist (the group's, or the played episode's), with the columns it reads.
 #[model(table = "playlists")]
 struct GroupPlaylist {
     id: i64,
     user_id: i64,
     prefer_media_server_sources: bool,
+    cache_prefetch_episodes: i16,
 }
 
 /// `ArrCacheMovie`: a movie auto-cache added to a Radarr with cleanup on.
@@ -327,6 +328,10 @@ struct Run<'a> {
     playlist: &'a GroupPlaylist,
     group_id: i64,
     timezone: &'a TimeZone,
+    /// `CachedContentManagedBy`: who owns the rows this run creates.
+    owner: &'static str,
+    /// Whether new titles may go to a caching Radarr or Sonarr (`$viaArr`).
+    via_arr: bool,
     counts: Counts,
     /// The caching Radarr or Sonarr, by type.
     integrations: HashMap<&'static str, Option<Arc<ArrIntegration>>>,
@@ -361,6 +366,8 @@ pub async fn dispatch_for_dynamic_group(group_id: i64, timezone: &TimeZone) -> l
         playlist: &playlist,
         group_id,
         timezone,
+        owner: MANAGED_BY_GROUP,
+        via_arr: true,
         counts: Counts::default(),
         integrations: HashMap::new(),
         unreachable: HashSet::new(),
@@ -383,6 +390,61 @@ pub async fn dispatch_for_dynamic_group(group_id: i64, timezone: &TimeZone) -> l
         }
     }
     Ok(Some(run.counts))
+}
+
+/// `prefetchUpcomingEpisodes()`: the next `cache_prefetch_episodes` episodes after this one
+/// queued, owned by the prefetch (released after the playlist's keep days without playback).
+/// Existing manual, group or shared copies are left as they are, and episodes with a media
+/// server match are skipped, like a group's auto-cache. Never sent to an Arr.
+pub async fn prefetch_upcoming_episodes(episode_id: i64, timezone: &TimeZone) -> laravel::Result<Counts> {
+    let mut counts = Counts::default();
+    let Some(episode) = Episode::query().filter(Episode::id.eq(episode_id)).first().await? else {
+        return Ok(counts);
+    };
+    let Some(playlist) = GroupPlaylist::query()
+        .filter(GroupPlaylist::id.eq(episode.playlist_id))
+        .first()
+        .await?
+    else {
+        return Ok(counts);
+    };
+    let limit = u64::try_from(playlist.cache_prefetch_episodes).unwrap_or(0);
+    if limit < 1 || !cached::is_enabled(&GeneralSettings::load().await?) {
+        return Ok(counts);
+    }
+    let Some(upcoming) = episode.upcoming_in_series() else {
+        return Ok(counts);
+    };
+    let upcoming = upcoming.limit(limit).get().await?;
+    let Some(series) = Series::query()
+        .filter(Series::id.eq(episode.series_id.unwrap_or_default()))
+        .first()
+        .await?
+    else {
+        return Ok(counts);
+    };
+
+    let mut run = Run {
+        playlist: &playlist,
+        // Only a group's run links its files to the group
+        group_id: 0,
+        timezone,
+        owner: MANAGED_BY_PREFETCH,
+        via_arr: false,
+        counts: Counts::default(),
+        integrations: HashMap::new(),
+        unreachable: HashSet::new(),
+        series: HashMap::new(),
+    };
+    for row in upcoming {
+        let next = StreamEpisode { row };
+        if media_source::has_eligible_episode_match(&next).await? {
+            continue;
+        }
+        let result = run.dispatch(&Member::Episode(&next, &series)).await?;
+        counts.add(result);
+    }
+    Ok(counts)
 }
 
 /// `cacheMembers()` for a VOD group: its enabled channels by rank.
@@ -545,7 +607,7 @@ impl Run<'_> {
         Ok(())
     }
 
-    /// `dispatch($item, automatic: true)`: a new row owned by dynamic groups and its download
+    /// `dispatch($item, automatic: true)`: a new row owned by the run's owner and its download
     /// queued, unless the item is queued or cached already, or an Arr takes it. A Failed row
     /// is left alone (its download already retried for a day).
     async fn dispatch(&mut self, member: &Member<'_>) -> laravel::Result<Dispatched> {
@@ -569,7 +631,9 @@ impl Run<'_> {
         if cached::find_playable(member.item()).await?.is_some() {
             return Ok(Dispatched::AlreadyCached);
         }
-        if let Some(sent) = self.request_arr(member).await? {
+        if self.via_arr
+            && let Some(sent) = self.request_arr(member).await?
+        {
             return Ok(sent);
         }
 
@@ -590,7 +654,7 @@ impl Run<'_> {
             episode_number: attributes.episode_number,
             content_fingerprint: attributes.content_fingerprint,
             title: attributes.title,
-            managed_by: Some(MANAGED_BY_GROUP.to_owned()),
+            managed_by: Some(self.owner.to_owned()),
             source: "provider".to_owned(),
             status: "pending".to_owned(),
             failure_count: 0,

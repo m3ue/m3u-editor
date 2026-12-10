@@ -1,13 +1,16 @@
-//! Playback side effects the editor still runs: `SeriesFailoverLinker::repairEpisode()` and
-//! `QueueEpisodePrefetch::dispatchForPlayback()`. Their database gates run here; when one
-//! passes, the editor's `EpisodePlaybackRequested` callback runs the method (with its own
-//! cooldown), after the redirect where PHP ran it before.
+//! Playback side effects of an episode stream: `SeriesFailoverLinker::repairEpisode()` and
+//! `QueueEpisodePrefetch::dispatchForPlayback()`. Their cheap database gates run here, and
+//! the work is queued, so the stream's redirect never waits on it.
 
 use laravel::db::{self, col};
-use serde_json::json;
 
 use super::source::StreamEpisode;
-use crate::support::callbacks;
+use crate::jobs::{QueueEpisodePrefetch, RepairEpisodeFailovers};
+use crate::support::php_cache;
+
+/// `QueueEpisodePrefetch::THROTTLE_SECONDS`: repeat plays (and player Range retries) of the
+/// same episode inside this window queue nothing new.
+const PREFETCH_THROTTLE_SECONDS: i64 = 600;
 
 /// Whether the table has a row for this id (a failed query reads as none).
 async fn has_row(table: &str, column: &str, id: i64) -> bool {
@@ -16,18 +19,6 @@ async fn has_row(table: &str, column: &str, id: i64) -> bool {
         .exists()
         .await
         .unwrap_or(false)
-}
-
-async fn callback(action: &str, episode_id: i64) {
-    if let Err(error) = callbacks::push(
-        "default",
-        "App\\Jobs\\RustWorker\\EpisodePlaybackRequested@handle",
-        json!({ "action": action, "episode_id": episode_id }),
-    )
-    .await
-    {
-        tracing::warn!(episode_id, "Failed to queue an episode playback callback: {error}");
-    }
 }
 
 /// `repairEpisode()`'s gates: the series has failover series and the episode has none.
@@ -41,10 +32,14 @@ pub async fn repair_episode(episode: &StreamEpisode) {
     if has_row("episode_failovers", "episode_id", episode.id()).await {
         return;
     }
-    callback("repair_failovers", episode.id()).await;
+    let episode_id = episode.id();
+    if let Err(error) = (RepairEpisodeFailovers { episode_id }).dispatch().await {
+        tracing::warn!(episode_id, "Failed to queue an episode failover repair: {error}");
+    }
 }
 
-/// `dispatchForPlayback()`'s gates: the playlist prefetches and caching is on.
+/// `dispatchForPlayback()`: the prefetch queued when the playlist prefetches and caching is
+/// on, at most once per episode per throttle window.
 pub async fn prefetch(
     episode: &StreamEpisode,
     settings: &crate::support::settings::GeneralSettings,
@@ -57,6 +52,16 @@ pub async fn prefetch(
     if count < 1 || !super::cached::is_enabled(settings) {
         return Ok(());
     }
-    callback("prefetch", episode.id()).await;
+    let episode_id = episode.id();
+    if !php_cache::add_number(
+        &format!("cache-prefetch:episode:{episode_id}"),
+        1,
+        PREFETCH_THROTTLE_SECONDS,
+    )
+    .await
+    {
+        return Ok(());
+    }
+    QueueEpisodePrefetch { episode_id }.dispatch().await?;
     Ok(())
 }

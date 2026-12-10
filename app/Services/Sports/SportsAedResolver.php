@@ -2,10 +2,10 @@
 
 namespace App\Services\Sports;
 
-use App\Jobs\RefreshSportsAedProfile;
 use App\Models\AedProfile;
 use App\Services\AedEvent;
 use App\Services\EspnSportsService;
+use App\Services\RustWorker;
 use Carbon\Carbon;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
@@ -445,7 +445,7 @@ class SportsAedResolver
         $playingLeagueIds = array_values(array_unique(array_column($cached['fixtures'], 'league_id')));
         $teamsByLeague = $this->sports->teamsByLeague($playingLeagueIds, fetchMissing: false);
         if (! $cached['complete'] || count($teamsByLeague) < count($playingLeagueIds)) {
-            RefreshSportsAedProfile::dispatch($profile->id);
+            app(RustWorker::class)->refreshSportsAedProfile($profile->id);
         }
 
         return $this->prepared[$key] = $this->prepareFixtures($cached['fixtures'], $teamsByLeague);

@@ -149,16 +149,19 @@ pub async fn put(name: &str, value: &serde_json::Value, seconds: i64) {
     let _: Result<(), _> = AsyncCommands::set_ex(&mut connection, key(name), stored, seconds as u64).await;
 }
 
-/// `Cache::add($key, $number, $seconds)` of a number: set only when missing.
-pub async fn add_number(name: &str, value: i64, seconds: i64) {
-    if let Ok(connection) = redis::connection(CONNECTION) {
-        let _: Result<Option<String>, _> = connection
-            .eval("return redis.call('exists',KEYS[1])<1 and redis.call('setex',KEYS[1],ARGV[2],ARGV[1])")
-            .key(key(name))
-            .arg(value)
-            .arg(seconds.max(1))
-            .await;
-    }
+/// `Cache::add($key, $number, $seconds)` of a number: set only when missing, and whether it
+/// was (an unreachable cache reads as not set).
+pub async fn add_number(name: &str, value: i64, seconds: i64) -> bool {
+    let Ok(connection) = redis::connection(CONNECTION) else {
+        return false;
+    };
+    let added: Result<Option<String>, _> = connection
+        .eval("return redis.call('exists',KEYS[1])<1 and redis.call('setex',KEYS[1],ARGV[2],ARGV[1])")
+        .key(key(name))
+        .arg(value)
+        .arg(seconds.max(1))
+        .await;
+    matches!(added, Ok(Some(_)))
 }
 
 /// `Cache::increment($key, $by)`: the new count.

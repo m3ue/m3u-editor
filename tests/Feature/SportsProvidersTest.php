@@ -1,7 +1,6 @@
 <?php
 
 use App\Filament\Clusters\Settings\Pages\ManageIntegrationSettings;
-use App\Jobs\RefreshSportsAedProfile;
 use App\Models\AedProfile;
 use App\Models\Playlist;
 use App\Models\User;
@@ -24,7 +23,6 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
-use Illuminate\Support\Sleep;
 use Livewire\Livewire;
 
 const TSDB_TEST_KEY = 'test-paid-key';
@@ -409,85 +407,6 @@ it('stops at the minute\'s request budget and leaves room for schedules', functi
 
     $this->travel(1)->minutes();
     expect(count($provider->teamsByLeague($leagueIds)))->toBeGreaterThan(count($first));
-});
-
-/**
- * Runs the job as the queue would: each release comes back as the next attempt.
- *
- * @return list<int> the delay of each release
- */
-function runRefreshJobLikeTheQueue(AedProfile $profile, bool $force = false): array
-{
-    $delays = [];
-    for ($attempt = 1; $attempt <= 100; $attempt++) {
-        $job = (new RefreshSportsAedProfile($profile->id, $force))->withFakeQueueInteractions();
-        $job->job->attempts = $attempt;
-        $job->handle(app(SportsService::class), app(SportsAedRefresher::class));
-        if (! $job->job->isReleased()) {
-            return $delays;
-        }
-        $delays[] = $job->job->releaseDelay;
-        test()->travel($job->job->releaseDelay)->seconds();
-    }
-
-    throw new RuntimeException('The job never finished');
-}
-
-it('waits for a first run\'s team lists by releasing the job, never by sleeping on a worker', function () {
-    Sleep::fake();
-    enableProviders(espn: false, theSportsDb: true);
-    $events = array_map(
-        fn (array $league, int $index): array => tsdbEvent((string) $index, '2026-11-03T20:00:00', leagueId: $league['tsdb_id']),
-        array_slice(TheSportsDbLeagueCatalog::LEAGUES, 0, 50),
-        range(1, 50),
-    );
-    fakeTheSportsDb(['2026-11-03' => $events]);
-    $leagueIds = array_column(array_slice(TheSportsDbService::leagues(), 0, 50), 'id');
-    $user = User::factory()->create();
-    $profile = AedProfile::factory()->for($user)->sportsMatching($leagueIds)->create();
-
-    $delays = runRefreshJobLikeTheQueue($profile);
-
-    Sleep::assertNeverSlept();
-    expect($delays)->toContain(60)
-        ->and(app(TheSportsDbService::class)->teamsByLeague($leagueIds, fetchMissing: false))->toHaveCount(50);
-});
-
-it('gives way between batches of a wide league set, keeping soccer together', function () {
-    Sleep::fake();
-    enableProviders(espn: true, theSportsDb: false);
-    Http::fake(fn () => Http::response(['events' => [], 'leagues' => [], 'sports' => []]));
-    $leagueIds = array_column(EspnSportsService::leagues(), 'id');
-    $soccer = array_values(array_filter($leagueIds, fn (string $id): bool => str_starts_with($id, 'soccer/')));
-    $user = User::factory()->create();
-    $profile = AedProfile::factory()->for($user)->sportsMatching($leagueIds)->create();
-
-    $batches = app(SportsAedRefresher::class)->gameBatches($profile);
-
-    expect($batches[0])->toBe($soccer)
-        ->and(max(array_map('count', array_slice($batches, 1))))->toBeLessThanOrEqual(30)
-        ->and(array_merge(...$batches))->toEqualCanonicalizing($leagueIds);
-
-    $delays = runRefreshJobLikeTheQueue($profile);
-
-    Sleep::assertNeverSlept();
-    expect(array_slice($delays, 0, count($batches) - 1))->toBe(array_fill(0, count($batches) - 1, 5));
-});
-
-it('still reads a few soccer leagues back after a batched refresh', function () {
-    enableProviders(espn: true, theSportsDb: false);
-    Http::fake(fn () => Http::response(['events' => [], 'leagues' => []]));
-    $soccer = array_slice(array_values(array_filter(
-        array_column(EspnSportsService::leagues(), 'id'),
-        fn (string $id): bool => str_starts_with($id, 'soccer/'),
-    )), 0, 5);
-    $user = User::factory()->create();
-    $profile = AedProfile::factory()->for($user)->sportsMatching($soccer)->create(['dummy_epg_days' => 2]);
-
-    runRefreshJobLikeTheQueue($profile);
-
-    $now = CarbonImmutable::now('UTC');
-    expect(app(SportsService::class)->cachedFixtures($soccer, $now->subHours(SportsAedResolver::WINDOW_PAST_HOURS), $now->addDays(2))['complete'])->toBeTrue();
 });
 
 it('matches a channel title by a team\'s nickname from the team list', function () {

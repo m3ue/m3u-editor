@@ -208,6 +208,23 @@ impl Espn {
         (in_window(scoreboards, from, to), missing)
     }
 
+    /// `forgetFixtures()`: the cached scoreboards of the leagues' days in `[from, to)` (and the
+    /// all-soccer ones), so the next fetch reads them from ESPN.
+    pub async fn forget_fixtures(&self, league_ids: &[String], from: Timestamp, to: Timestamp) {
+        let mut leagues: Vec<&'static League> = Vec::new();
+        for league in league_ids.iter().filter_map(|id| catalog::espn_league(id)) {
+            if !leagues.iter().any(|known| std::ptr::eq(*known, league)) {
+                leagues.push(league);
+            }
+        }
+        let mut keys = Vec::new();
+        for day in days(from, to) {
+            keys.push(self.all_soccer_key(day));
+            keys.extend(leagues.iter().map(|league| self.cache_key(league, day)));
+        }
+        php_cache::forget_many(&keys).await;
+    }
+
     /// `scoreboards()`: each league-day's fixtures, cached where fresh, fetched otherwise.
     async fn scoreboards(
         &self,

@@ -8,13 +8,13 @@ use App\Filament\Concerns\HasCopilotSupport;
 use App\Filament\Resources\AedProfiles\Pages\CreateAedProfile;
 use App\Filament\Resources\AedProfiles\Pages\EditAedProfile;
 use App\Filament\Resources\AedProfiles\Pages\ListAedProfiles;
-use App\Jobs\RefreshSportsAedProfile;
 use App\Models\AedProfile;
 use App\Models\Channel;
 use App\Models\Group;
 use App\Services\AedAiRegexSuggestionService;
 use App\Services\AedExtractorService;
 use App\Services\DateFormatService;
+use App\Services\RustWorker;
 use App\Services\Sports\SportsAedResolver;
 use App\Services\Sports\SportsService;
 use App\Settings\GeneralSettings;
@@ -668,7 +668,7 @@ class AedProfileResource extends Resource implements CopilotResource
 
                             // In the background: a wide league set is hundreds of
                             // provider requests, too long to hold the page for
-                            RefreshSportsAedProfile::dispatch($record->id, force: true);
+                            app(RustWorker::class)->refreshSportsAedProfile($record->id, force: true);
                             Notification::make()
                                 ->success()
                                 ->title(__('Refreshing games'))

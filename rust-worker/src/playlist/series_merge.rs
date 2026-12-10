@@ -15,8 +15,9 @@ use laravel::stream::TryStreamExt;
 use laravel::time::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 
+use crate::jobs::ProcessSeriesMetadata;
 use crate::models::{Episode, EpisodeFailover, Series, SeriesFailover};
-use crate::support::app_time;
+use crate::support::{app_time, php_cache};
 
 /// What `MergeEpisodes::rustOptions()` sends.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -293,32 +294,7 @@ impl Merge<'_> {
         sort: i32,
     ) -> laravel::Result<()> {
         let now = app_time::now(self.timezone);
-        let existing = EpisodeFailover::query()
-            .filter(EpisodeFailover::episode_id.eq(master) & EpisodeFailover::episode_failover_id.eq(failover))
-            .first()
-            .await?;
-        match existing {
-            Some(mut link) => {
-                if link.user_id != self.options.user_id || link.sort != Some(sort) {
-                    link.update()
-                        .user_id(self.options.user_id)
-                        .sort(Some(sort))
-                        .updated_at(Some(now))
-                        .await?;
-                }
-            }
-            None => {
-                create!(EpisodeFailover {
-                    episode_id: master,
-                    episode_failover_id: failover,
-                    user_id: self.options.user_id,
-                    sort: Some(sort),
-                    created_at: now,
-                    updated_at: now,
-                })
-                .await?;
-            }
-        }
+        save_episode_link(master, failover, self.options.user_id, sort, Some(now)).await?;
 
         if self.options.deactivate_failover_episodes && failover_enabled {
             // `$failover->update(['enabled' => false])`
@@ -514,6 +490,145 @@ impl Merge<'_> {
         self.link_episode(master, failover, failover_enabled, sort + 1).await?;
         Ok(sort + 1)
     }
+}
+
+/// `SeriesFailoverLinker::linkEpisode()`: the link's `updateOrCreate`, saved only when it changed.
+async fn save_episode_link(
+    master: i64,
+    failover: i64,
+    user_id: i64,
+    sort: i32,
+    now: Option<laravel::time::Timestamp>,
+) -> laravel::Result<()> {
+    let existing = EpisodeFailover::query()
+        .filter(EpisodeFailover::episode_id.eq(master) & EpisodeFailover::episode_failover_id.eq(failover))
+        .first()
+        .await?;
+    match existing {
+        Some(mut link) => {
+            if link.user_id != user_id || link.sort != Some(sort) {
+                link.update().user_id(user_id).sort(Some(sort)).updated_at(now).await?;
+            }
+        }
+        None => {
+            create!(EpisodeFailover {
+                episode_id: master,
+                episode_failover_id: failover,
+                user_id,
+                sort: Some(sort),
+                created_at: now,
+                updated_at: now,
+            })
+            .await?;
+        }
+    }
+    Ok(())
+}
+
+/// `SeriesFailoverLinker::REPAIR_COOLDOWN_SECONDS`: how long a play-time repair waits before
+/// checking the same episode (or fetching the same backup) again.
+const REPAIR_COOLDOWN_SECONDS: i64 = 600;
+
+/// `SeriesFailoverLinker::repairEpisode()`: when a played episode with no failovers belongs to
+/// a series with failover series, its series is paired now (an episode added since the last
+/// merge, say), writing only this episode's links. Backups with no episodes yet get a metadata
+/// fetch queued, so the next request can fail over.
+pub async fn repair_episode(episode_id: i64, timezone: &TimeZone) -> laravel::Result<()> {
+    let Some(episode) = Episode::query()
+        .filter(Episode::id.eq(episode_id) & Episode::is_aio_failover_clone.eq(false))
+        .first()
+        .await?
+    else {
+        return Ok(());
+    };
+    // Most episodes belong to series without failover series: one query, then out
+    let Some(series_id) = episode.series_id.filter(|id| *id != 0) else {
+        return Ok(());
+    };
+    if !SeriesFailover::query()
+        .filter(SeriesFailover::series_id.eq(series_id))
+        .exists()
+        .await?
+    {
+        return Ok(());
+    }
+    if EpisodeFailover::query()
+        .filter(EpisodeFailover::episode_id.eq(episode.id))
+        .exists()
+        .await?
+    {
+        return Ok(());
+    }
+    if !php_cache::add_number(
+        &format!("series-failover-repair:{}", episode.id),
+        1,
+        REPAIR_COOLDOWN_SECONDS,
+    )
+    .await
+    {
+        return Ok(());
+    }
+    let Some(series) = Series::query().filter(Series::id.eq(series_id)).first().await? else {
+        return Ok(());
+    };
+
+    // `failoverSeries()`: the linked series that still exist, in failover order
+    let mut failover_series = Vec::new();
+    for link in SeriesFailover::query()
+        .filter(SeriesFailover::series_id.eq(series.id))
+        .order_by(SeriesFailover::sort.asc())
+        .get()
+        .await?
+    {
+        if Series::query()
+            .filter(Series::id.eq(link.series_failover_id))
+            .exists()
+            .await?
+        {
+            failover_series.push(link.series_failover_id);
+        }
+    }
+
+    // Backups with no episodes yet get one fetch per cooldown, however many of the series'
+    // episodes are played
+    for backup in &failover_series {
+        let has_episodes = Episode::query()
+            .filter(Episode::series_id.eq(*backup) & Episode::is_aio_failover_clone.eq(false))
+            .exists()
+            .await?;
+        if !has_episodes
+            && php_cache::add_number(&format!("series-failover-fetch:{backup}"), 1, REPAIR_COOLDOWN_SECONDS).await
+        {
+            ProcessSeriesMetadata {
+                series_ids: Some(vec![*backup]),
+                playlist_id: None,
+                all_playlists: false,
+                user_id: None,
+                notify: false,
+                overwrite_existing: false,
+                sync_stream_files: Some(false),
+                import: false,
+            }
+            .dispatch()
+            .await?;
+        }
+    }
+
+    // `linkEpisodes(onlyEpisodeId:)`: the whole series is paired, so duplicate keys are
+    // judged as a full merge judges them
+    let master_episodes = episodes_for_series(series.id).await?;
+    let now = Some(app_time::now(timezone));
+    for (index, failover) in failover_series.iter().enumerate() {
+        let failover_episodes = episodes_for_series(*failover).await?;
+        for (master, backup) in pair_episodes(&master_episodes, &failover_episodes) {
+            if master.id != episode.id {
+                continue;
+            }
+            let sort = i32::try_from(index + 1).unwrap_or(i32::MAX);
+            save_episode_link(master.id, backup.id, series.user_id.unwrap_or_default(), sort, now).await?;
+        }
+    }
+    Ok(())
 }
 
 /// `SeriesFailoverLinker::episodesForSeries()`: no ORDER BY, as PHP reads them.

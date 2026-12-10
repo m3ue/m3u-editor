@@ -43,3 +43,29 @@ pub struct Episode {
 }
 
 owner_policy!(EpisodePolicy for Episode);
+
+impl Episode {
+    /// `upcomingInSeries()`: the enabled episodes after this one in the same series, in
+    /// playback order, or `None` when the episode has no series.
+    pub fn upcoming_in_series(&self) -> Option<laravel::db::Builder<Self>> {
+        let series_id = self.series_id?;
+        let base = Self::query()
+            .filter(Self::series_id.eq(series_id) & Self::enabled.eq(true) & Self::is_aio_failover_clone.eq(false));
+        let query = match self.season {
+            None => base.filter(Self::season.gt(0)),
+            Some(season) => match self.episode_num {
+                Some(number) => {
+                    base.filter((Self::season.eq(season) & Self::episode_num.gt(number)) | Self::season.gt(season))
+                }
+                // `episode_num > null` matches nothing
+                None => base.filter(Self::season.gt(season)),
+            },
+        };
+        Some(
+            query
+                .order_by(Self::season.asc())
+                .order_by(Self::episode_num.asc())
+                .order_by(Self::id.asc()),
+        )
+    }
+}

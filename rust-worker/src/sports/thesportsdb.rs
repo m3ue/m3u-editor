@@ -240,6 +240,13 @@ impl TheSportsDb {
         (self.with_team_names(fixtures).await, missing)
     }
 
+    /// `forgetFixtures()`: the day markers of `[from, to)`, so the next fetch reads those days
+    /// from TheSportsDB again.
+    pub async fn forget_fixtures(&self, from: Timestamp, to: Timestamp) {
+        let keys: Vec<String> = days(from, to).into_iter().map(Self::day_key).collect();
+        php_cache::forget_many(&keys).await;
+    }
+
     async fn day_markers(&self, days: &[Timestamp]) -> Vec<Option<Value>> {
         let keys: Vec<String> = days.iter().map(|day| Self::day_key(*day)).collect();
         php_cache::many(&keys).await

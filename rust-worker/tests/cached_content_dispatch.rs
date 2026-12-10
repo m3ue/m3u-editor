@@ -2,10 +2,11 @@
 //! `QueueDynamicGroupCacheDownloads` and `media::cached_content_dispatch`): group-managed rows
 //! queued top-ranked first and linked to the group, the latest season of each series, copies
 //! already cached or queued left alone, members on the media server skipped, Never expire rules
-//! keeping their files, and new titles sent to a caching Radarr or Sonarr instead.
+//! keeping their files, and new titles sent to a caching Radarr or Sonarr instead. Playback
+//! prefetch (`prefetchUpcomingEpisodes()`) queues the episodes after a played one the same way.
 
 use app::jobs::{DownloadCachedContentFile, QueueDynamicGroupCacheDownloads};
-use app::media::cached_content_dispatch::{Counts, Dispatched, dispatch_for_dynamic_group};
+use app::media::cached_content_dispatch::{Counts, Dispatched, dispatch_for_dynamic_group, prefetch_upcoming_episodes};
 use app::support::{app_time, storage};
 use laravel::crypt;
 use laravel::db::{self, Json, Values, col};
@@ -1003,5 +1004,105 @@ async fn queues_one_run_per_group_until_it_starts(_app: Application) -> laravel:
     QueueDynamicGroupCacheDownloads::queue(930_001).await?;
     assert_eq!(queue.pushed::<QueueDynamicGroupCacheDownloads>().len(), 2);
     QueueDynamicGroupCacheDownloads::forget_lock(930_001).await;
+    Ok(())
+}
+
+// --- prefetchUpcomingEpisodes() ---
+
+/// A series on a playlist that prefetches `episodes` episodes after the one played.
+async fn prefetch_series(episodes: i16) -> laravel::Result<(Group, i64)> {
+    let group = Group::new("series", json!({})).await?;
+    group
+        .playlist(Values::new().set("cache_prefetch_episodes", episodes))
+        .await?;
+    let series_id = group.series(None).await?;
+    Ok((group, series_id))
+}
+
+#[laravel::test]
+async fn prefetches_the_next_episodes_across_a_season_boundary(_app: Application) -> laravel::Result<()> {
+    let queue = queue::fake().only::<DownloadCachedContentFile>();
+    let (group, series_id) = prefetch_series(3).await?;
+    group.episode(series_id, 1, 1).await?;
+    let playing = group.episode(series_id, 1, 2).await?;
+    let next_in_season = group.episode(series_id, 1, 3).await?;
+    let disabled = group.episode(series_id, 1, 4).await?;
+    db::table("episodes")
+        .filter(col("id").eq(disabled))
+        .update(Values::new().set("enabled", false))
+        .await?;
+    let next_season_first = group.episode(series_id, 2, 1).await?;
+    let next_season_second = group.episode(series_id, 2, 2).await?;
+    group.episode(series_id, 2, 3).await?;
+
+    let counts = prefetch_upcoming_episodes(playing, &app_time::timezone(None)).await?;
+
+    assert_eq!(counts.get(Dispatched::Queued), 3);
+    let rows: Vec<(i64, Option<String>)> = db::table("cached_content_files")
+        .select(["cacheable_id", "managed_by"])
+        .order_by(col("id").asc())
+        .get()
+        .await?;
+    assert_eq!(
+        rows,
+        [next_in_season, next_season_first, next_season_second]
+            .into_iter()
+            .map(|id| (id, Some("playback_prefetch".to_owned())))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(queue.pushed::<DownloadCachedContentFile>().len(), 3);
+    Ok(())
+}
+
+#[laravel::test]
+async fn prefetches_nothing_when_off_or_caching_is_disabled(_app: Application) -> laravel::Result<()> {
+    let (group, series_id) = prefetch_series(0).await?;
+    let playing = group.episode(series_id, 1, 1).await?;
+    group.episode(series_id, 1, 2).await?;
+    prefetch_upcoming_episodes(playing, &app_time::timezone(None)).await?;
+
+    group
+        .playlist(Values::new().set("cache_prefetch_episodes", 2_i16))
+        .await?;
+    enable_cache(false).await?;
+    prefetch_upcoming_episodes(playing, &app_time::timezone(None)).await?;
+
+    assert_eq!(db::table("cached_content_files").count().await?, 0);
+    Ok(())
+}
+
+#[laravel::test]
+async fn prefetch_leaves_an_existing_manual_copy_manual(_app: Application) -> laravel::Result<()> {
+    let (group, series_id) = prefetch_series(1).await?;
+    let playing = group.episode(series_id, 1, 1).await?;
+    let next = group.episode(series_id, 1, 2).await?;
+    let path = format!("{}/{}.mkv", group.playlist_id, laravel::str::uuid());
+    let root = storage::disk_root("cache").expect("the cache disk");
+    std::fs::create_dir_all(root.join(group.playlist_id.to_string()))?;
+    std::fs::write(root.join(&path), b"bytes")?;
+    let manual = db::table("cached_content_files")
+        .insert_get_id(
+            Values::new()
+                .set("uuid", laravel::str::uuid().to_string())
+                .set("user_id", group.user_id)
+                .set("playlist_id", group.playlist_id)
+                .set("cacheable_type", "App\\Models\\Episode")
+                .set("cacheable_id", next)
+                .set("content_type", "episode")
+                .set("content_fingerprint", format!("episode:{next}"))
+                .set("status", "completed")
+                .set("file_path", path),
+            "id",
+        )
+        .await?;
+
+    let counts = prefetch_upcoming_episodes(playing, &app_time::timezone(None)).await?;
+
+    assert_eq!(counts.get(Dispatched::AlreadyCached), 1);
+    let managed_by: Vec<Option<String>> = db::table("cached_content_files")
+        .filter(col("id").eq(manual))
+        .pluck("managed_by")
+        .await?;
+    assert_eq!(managed_by, vec![None]);
     Ok(())
 }

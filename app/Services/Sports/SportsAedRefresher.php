@@ -2,7 +2,6 @@
 
 namespace App\Services\Sports;
 
-use App\Jobs\RefreshSportsAedProfile;
 use App\Models\AedProfile;
 use App\Services\EpgCacheService;
 use Carbon\CarbonImmutable;
@@ -29,8 +28,9 @@ class SportsAedRefresher
     /**
      * Refreshes [$profile]'s games in one go and returns how many it has in its
      * window. This holds the caller for as long as the provider takes, so
-     * background work uses {@see RefreshSportsAedProfile}, which runs these
-     * steps one at a time. [$force] (a manual refresh) refetches the games
+     * background work uses the Rust app's refresh (`sports.refresh-aed-profile`,
+     * see RustWorker::refreshSportsAedProfile()), which runs these steps one at
+     * a time. [$force] (a manual refresh) refetches the games
      * instead of reading the cache, and clears the profile's EPG files whatever
      * changed.
      */

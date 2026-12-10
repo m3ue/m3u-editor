@@ -1237,28 +1237,10 @@ async fn up_next(
 
 /// `Episode::nextInSeries()`: the next enabled episode in playback order.
 async fn next_in_series(current: &Episode) -> laravel::Result<Option<Episode>> {
-    let Some(series_id) = current.series_id else {
-        return Ok(None);
-    };
-    let base = Episode::query().filter(
-        Episode::series_id.eq(series_id) & Episode::enabled.eq(true) & Episode::is_aio_failover_clone.eq(false),
-    );
-    let query = match current.season {
-        None => base.filter(Episode::season.gt(0)),
-        Some(season) => match current.episode_num {
-            Some(number) => {
-                base.filter((Episode::season.eq(season) & Episode::episode_num.gt(number)) | Episode::season.gt(season))
-            }
-            // `episode_num > null` matches nothing
-            None => base.filter(Episode::season.gt(season)),
-        },
-    };
-    query
-        .order_by(Episode::season.asc())
-        .order_by(Episode::episode_num.asc())
-        .order_by(Episode::id.asc())
-        .first()
-        .await
+    match current.upcoming_in_series() {
+        Some(upcoming) => upcoming.first().await,
+        None => Ok(None),
+    }
 }
 
 /// `buildUpNextEntry()`.

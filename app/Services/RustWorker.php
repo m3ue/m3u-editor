@@ -193,6 +193,20 @@ class RustWorker
     }
 
     /**
+     * Queue the Rust sports AED profile refresh (`sports.refresh-aed-profile`, in place of
+     * RefreshSportsAedProfile): the profile's games fetched one batch of leagues at a time, its
+     * cached guides cleared when they changed. `$force` (a manual refresh) refetches the games
+     * and clears the guides whatever changed. The Rust app shares the job's unique lock, so a
+     * refresh already queued or running takes the request.
+     */
+    public function refreshSportsAedProfile(int $profileId, bool $force = false): void
+    {
+        if (Cache::lock("laravel_unique_job:App\\Jobs\\RefreshSportsAedProfile:sports_aed_refresh_{$profileId}", 1800)->get()) {
+            $this->push('sports.refresh-aed-profile', ['profile_id' => $profileId, 'force' => $force]);
+        }
+    }
+
+    /**
      * Queue the Rust DVR retention run (`dvr.retention`, in place of DvrRetentionCleanup): the
      * keepLast, retention_days and disk quota policies enforced on the enabled settings' local
      * disks, with the owners told of recordings gone missing.

@@ -2,8 +2,8 @@
 
 namespace App\Console\Commands;
 
-use App\Jobs\RefreshSportsAedProfile;
 use App\Models\AedProfile;
+use App\Services\RustWorker;
 use App\Services\Sports\SportsAedRefresher;
 use App\Services\Sports\SportsService;
 use Illuminate\Console\Command;
@@ -41,7 +41,7 @@ class RefreshSportsAedEpg extends Command
             if ($this->option('now')) {
                 $refresher->refresh($profile);
             } else {
-                RefreshSportsAedProfile::dispatch($profile->id);
+                app(RustWorker::class)->refreshSportsAedProfile($profile->id);
             }
             $profiles++;
         });

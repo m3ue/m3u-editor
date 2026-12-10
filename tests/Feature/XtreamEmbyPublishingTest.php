@@ -1,7 +1,6 @@
 <?php
 
 use App\Jobs\RefreshMediaServerLibraryJob;
-use App\Jobs\RustWorker\LibraryRevisionApplied;
 use App\Models\Channel;
 use App\Models\EmbyLibraryMapping;
 use App\Models\Group;
@@ -10,7 +9,6 @@ use App\Models\Playlist;
 use App\Models\PlaylistAuth;
 use App\Models\User;
 use App\Settings\GeneralSettings;
-use Illuminate\Contracts\Queue\Job;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
 
@@ -341,26 +339,5 @@ it('rejects cross-integration sync results without changing mapping state', func
         ->assertJsonPath('error.code', 'mapping_not_found');
 
     expect($this->mapping->refresh()->last_applied_revision)->toBeNull();
-    Bus::assertNotDispatched(RefreshMediaServerLibraryJob::class);
-});
-
-it('refreshes the library for a revision the Rust app applied', function () {
-    Bus::fake();
-    $queueJob = Mockery::mock(Job::class);
-    $queueJob->shouldReceive('delete')->once();
-
-    (new LibraryRevisionApplied)->handle($queueJob, ['integration_id' => $this->integration->id]);
-
-    Bus::assertDispatched(RefreshMediaServerLibraryJob::class, fn (RefreshMediaServerLibraryJob $job): bool => $job->integration->is($this->integration)
-        && $job->notify === false);
-});
-
-it('drops an applied revision whose integration no longer exists', function () {
-    Bus::fake();
-    $queueJob = Mockery::mock(Job::class);
-    $queueJob->shouldReceive('delete')->once();
-
-    (new LibraryRevisionApplied)->handle($queueJob, ['integration_id' => 999999]);
-
     Bus::assertNotDispatched(RefreshMediaServerLibraryJob::class);
 });

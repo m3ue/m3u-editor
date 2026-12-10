@@ -20,7 +20,7 @@ use crate::models::{EmbyLibraryMapping, PublishingIntegration};
 use crate::playlist::output::{Playlist, m3u::url_override};
 use crate::support::eloquent::{self, CHANNEL, EPISODE};
 use crate::support::pcre::Pattern;
-use crate::support::{app_time, callbacks, json as php, numbers, php_url, strings, url};
+use crate::support::{app_time, json as php, numbers, php_url, strings, url};
 
 const CHANNEL_MORPH: &str = "App\\Models\\Channel";
 const SERIES_MORPH: &str = "App\\Models\\Series";
@@ -1860,13 +1860,10 @@ pub async fn sync_result(context: &Context) -> laravel::Result<Reply> {
             duplicate,
             refresh,
         } => {
+            // A quiet refresh of the server's library, as the editor's own handler does
             if refresh {
-                callbacks::push(
-                    "default",
-                    "App\\Jobs\\RustWorker\\LibraryRevisionApplied@handle",
-                    json!({ "integration_id": mapping.media_server_integration_id }),
-                )
-                .await?;
+                crate::jobs::RefreshMediaServerLibrary::queue_after(mapping.media_server_integration_id, false, 0)
+                    .await?;
             }
             Ok(request_success(
                 json!({
