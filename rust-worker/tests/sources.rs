@@ -1,6 +1,6 @@
 //! Sources: the user's provider playlists, with their counts, and the actions on them.
 
-use app::jobs::DuplicatePlaylist;
+use app::jobs::{DuplicatePlaylist, RunPostProcess};
 use app::models::User;
 use laravel::db::{self, Values, col};
 use laravel::queue;
@@ -206,5 +206,128 @@ async fn links_go_to_the_sources_urls(app: Application) -> laravel::Result<()> {
         .await
         .assert_inertia()
         .component("NotPorted");
+    Ok(())
+}
+
+async fn exists(table: &str, column: &str, id: i64) -> laravel::Result<bool> {
+    db::table(table).filter(col(column).eq(id)).exists().await
+}
+
+#[laravel::test]
+async fn switches_save_auto_sync_and_guard_proxy(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let news = playlist(&alice, "News", Values::new().set("auto_sync", true)).await?;
+
+    app.put(format!("/playlists/{news}/flags"))
+        .acting_as(&alice)
+        .from("/playlists")
+        .json(json!({"auto_sync": false}))
+        .await
+        .assert_redirect_to("/playlists");
+    let (auto_sync,): (bool,) = db::table("playlists")
+        .select(["auto_sync"])
+        .filter(col("id").eq(news))
+        .first()
+        .await?
+        .or_abort(404)?;
+    assert!(!auto_sync);
+
+    // Proxy is for users who may use the proxy
+    app.put(format!("/playlists/{news}/flags"))
+        .acting_as(&alice)
+        .json(json!({"enable_proxy": true}))
+        .await
+        .assert_forbidden();
+    Ok(())
+}
+
+#[laravel::test]
+async fn deleting_a_source_cleans_up_after_it(app: Application) -> laravel::Result<()> {
+    let queue = queue::fake().only::<RunPostProcess>();
+    let alice = user("alice@example.com").await?;
+    let news = playlist(&alice, "News", Values::new().set("status", "completed")).await?;
+    let busy = playlist(
+        &alice,
+        "Busy",
+        Values::new()
+            .set("status", "processing")
+            .set("processing", json!({"live_processing": true})),
+    )
+    .await?;
+    channels(&alice, news, 2, false, true).await?;
+    let (uuid,): (String,) = db::table("playlists")
+        .select(["uuid"])
+        .filter(col("id").eq(news))
+        .first()
+        .await?
+        .or_abort(404)?;
+
+    let post_process: i64 = db::table("post_processes")
+        .insert_get_id(
+            Values::new()
+                .set("name", "On delete")
+                .set("user_id", alice.id)
+                .set("event", "deleted")
+                .set("enabled", true)
+                .set("metadata", json!({})),
+            "id",
+        )
+        .await?;
+    db::table("processables")
+        .insert(
+            Values::new()
+                .set("post_process_id", post_process)
+                .set("processable_type", "playlist")
+                .set("processable_id", news),
+        )
+        .await?;
+    db::table("short_urls")
+        .insert(
+            Values::new()
+                .set("destination_url", format!("http://localhost/{uuid}/playlist.m3u"))
+                .set("url_key", "abc")
+                .set("default_short_url", "http://localhost/s/abc")
+                .set("single_use", false)
+                .set("track_visits", false),
+        )
+        .await?;
+
+    // Not while it processes
+    app.delete(format!("/playlists/{busy}"))
+        .acting_as(&alice)
+        .await
+        .assert_forbidden();
+
+    app.delete(format!("/playlists/{news}"))
+        .acting_as(&alice)
+        .from("/playlists")
+        .await
+        .assert_redirect_to("/playlists");
+    assert!(!exists("playlists", "id", news).await?);
+    assert!(!exists("channels", "playlist_id", news).await?);
+    assert!(!exists("processables", "processable_id", news).await?);
+    assert!(
+        !db::table("short_urls")
+            .filter(col("destination_url").contains(&uuid))
+            .exists()
+            .await?
+    );
+    queue.assert_pushed_where::<RunPostProcess>(|job| {
+        job.post_process_id == post_process
+            && job
+                .target
+                .attributes
+                .as_ref()
+                .is_some_and(|attributes| attributes.name == "News")
+    });
+
+    // The bulk delete leaves what can't be selected
+    app.delete("/playlists")
+        .acting_as(&alice)
+        .from("/playlists")
+        .json(json!({"keys": [busy.to_string()]}))
+        .await
+        .assert_redirect_to("/playlists");
+    assert!(exists("playlists", "id", busy).await?);
     Ok(())
 }

@@ -1,6 +1,7 @@
 //! Sources (`App\Filament\Resources\Playlists\PlaylistResource`): the user's provider
 //! playlists, with their counts and sync progress, and the actions that sync, reset, fetch
-//! metadata for, duplicate and purge them. The forms (create, edit) aren't here yet.
+//! metadata for, duplicate, purge and delete them, and their Proxy and Auto Sync switches.
+//! The forms (create, edit) aren't here yet.
 
 use laravel::auth::Authenticated;
 use laravel::cache;
@@ -160,6 +161,11 @@ pub async fn index(
                     ),
                     "Yes, reset now",
                 ),
+            Action::delete("delete", "Delete selected", "/playlists").confirm(
+                "Delete selected",
+                Some("Are you sure you would like to do this?"),
+                "Delete",
+            ),
         ],
         record_action: None,
         // `ListPlaylists`: quicker while a sync runs
@@ -198,10 +204,16 @@ fn columns(proxy: bool) -> Vec<Column> {
             .toggleable(),
     ];
     if proxy {
-        columns.push(Column::boolean("enable_proxy", "Proxy").sortable().toggleable());
+        columns.push(
+            Column::toggle("enable_proxy", "Proxy", "/playlists/{key}/flags")
+                .sortable()
+                .toggleable(),
+        );
     }
     columns.extend([
-        Column::boolean("auto_sync", "Auto Sync").sortable().toggleable(),
+        Column::toggle("auto_sync", "Auto Sync", "/playlists/{key}/flags")
+            .sortable()
+            .toggleable(),
         Column::text("synced", "Last Synced").sortable().toggleable(),
         Column::text("sync_interval", "Next Sync").sortable().toggleable(),
         Column::text("sync_time", "Sync Time").sortable().toggleable(),
@@ -295,6 +307,7 @@ async fn row(
         ("sync_runs", standard),
         ("reset", standard),
         ("purge_series", playlist.xtream),
+        ("delete", true),
         ("edit", true),
         ("manage", true),
         ("sports", true),
@@ -313,6 +326,13 @@ async fn row(
     }
     if !processing {
         row = row.disable("reset_processing");
+    }
+    if processing {
+        row = row.disable("delete");
+    }
+    // Proxy is required with provider profiles on
+    if playlist.profiles_enabled {
+        row = row.disable("enable_proxy");
     }
     Ok(row)
 }
@@ -400,6 +420,11 @@ fn playlist_actions() -> Action {
                     Some("This action will permanently delete all series associated with the playlist. Proceed with caution."),
                     "Purge now",
                 ),
+            Action::delete("delete", "Delete", "/playlists/{key}").confirm(
+                "Delete",
+                Some("Are you sure you would like to do this?"),
+                "Delete",
+            ),
         ],
     )
     .icon(Icon::Ellipsis)
@@ -798,4 +823,53 @@ pub async fn link(
         _ => None,
     };
     Ok(Redirect::to(url.or_abort(404)?))
+}
+
+#[laravel::input]
+#[validate(anyone)]
+pub struct Flags {
+    enable_proxy: Option<bool>,
+    auto_sync: Option<bool>,
+}
+
+/// The Proxy and Auto Sync switches (`ToggleColumn`). Proxy is the user's only with the
+/// proxy, and stays on while provider profiles are.
+pub async fn flags(
+    user: Authenticated<User>,
+    Params(id): Params<i64>,
+    Valid(input): Valid<Flags>,
+) -> laravel::Result<Redirect> {
+    let playlist = find(&user, id).await?;
+    let now = fresh_timestamp().await?;
+    if let Some(value) = input.enable_proxy {
+        laravel::abort_if(!can_use_proxy(&user) || playlist.profiles_enabled, 403)?;
+        actions::set_flag(&playlist, actions::Flag::EnableProxy, value, now).await?;
+    }
+    if let Some(value) = input.auto_sync {
+        let playlist = find(&user, id).await?;
+        actions::set_flag(&playlist, actions::Flag::AutoSync, value, now).await?;
+    }
+    Ok(Redirect::back())
+}
+
+/// "Delete", which waits while the source processes.
+pub async fn destroy(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Redirect> {
+    let playlist = find(&user, id).await?;
+    laravel::abort_if(is_processing(&playlist), 403)?;
+    actions::delete(&playlist).await?;
+    toast("success", "Deleted", None)?;
+    Ok(Redirect::back())
+}
+
+/// "Delete selected": the selected sources that can be selected (not processing, not a
+/// media server's).
+pub async fn destroy_selected(user: Authenticated<User>, Valid(input): Valid<Selected>) -> laravel::Result<Redirect> {
+    for playlist in selected(&user, &input.keys).await? {
+        let media_server = MEDIA_SERVER_SOURCES.contains(&playlist.source_type.as_deref().unwrap_or_default());
+        if playlist.status != "processing" && !media_server {
+            actions::delete(&playlist).await?;
+        }
+    }
+    toast("success", "Deleted", None)?;
+    Ok(Redirect::back())
 }

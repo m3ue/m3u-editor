@@ -3,12 +3,36 @@
 
 import { action as $action, type ParamValue as $Value } from '../../../../wayfinder';
 
+/** `DELETE /playlists/{record}`: `app::http::ui::sources::destroy` */
+export const destroy = $action<{ record: $Value } | [record: $Value] | $Value, ['delete']>({
+    handler: 'app::http::ui::sources::destroy',
+    methods: ['delete'],
+    uri: '/playlists/{record}',
+    segments: ['playlists', ['', { name: 'record' }]],
+});
+
+/** `DELETE /playlists`: `app::http::ui::sources::destroy_selected` */
+export const destroySelected = $action<void, ['delete']>({
+    handler: 'app::http::ui::sources::destroy_selected',
+    methods: ['delete'],
+    uri: '/playlists',
+    segments: ['playlists'],
+});
+
 /** `POST /playlists/{record}/duplicate`: `app::http::ui::sources::duplicate` */
 export const duplicate = $action<{ record: $Value } | [record: $Value] | $Value, ['post']>({
     handler: 'app::http::ui::sources::duplicate',
     methods: ['post'],
     uri: '/playlists/{record}/duplicate',
     segments: ['playlists', ['', { name: 'record' }], 'duplicate'],
+});
+
+/** `PUT /playlists/{record}/flags`: `app::http::ui::sources::flags` */
+export const flags = $action<{ record: $Value } | [record: $Value] | $Value, ['put']>({
+    handler: 'app::http::ui::sources::flags',
+    methods: ['put'],
+    uri: '/playlists/{record}/flags',
+    segments: ['playlists', ['', { name: 'record' }], 'flags'],
 });
 
 /** `GET|HEAD /playlists`: `app::http::ui::sources::index` */
@@ -91,4 +115,4 @@ export const resetSelected = $action<void, ['post']>({
     segments: ['playlists', 'reset'],
 });
 
-export default { duplicate, index, link, process, processSelected, processSeries, processVod, purgeSeries, reset, resetProcessing, resetSelected };
+export default { destroy, destroySelected, duplicate, flags, index, link, process, processSelected, processSeries, processVod, purgeSeries, reset, resetProcessing, resetSelected };

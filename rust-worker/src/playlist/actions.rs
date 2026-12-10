@@ -12,6 +12,7 @@ use crate::models::{MediaServerIntegration, Playlist, Series, SyncRun};
 use crate::playlist::duplicate::Options as DuplicateOptions;
 use crate::playlist::sync_pipeline::{self, Started};
 use crate::playlist::sync_reset;
+use crate::post_process;
 use crate::support::settings::GeneralSettings;
 
 /// `ProcessPlaylists::MEDIA_SERVER_SOURCES`.
@@ -219,4 +220,132 @@ pub async fn purge_series(playlist: &Playlist) -> laravel::Result<u64> {
         .filter(Series::playlist_id.eq(playlist.id))
         .delete()
         .await
+}
+
+/// The columns a list's switches change (`ToggleColumn`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Flag {
+    EnableProxy,
+    AutoSync,
+}
+
+/// A switch flipped: `$playlist->update([$column => $value])`, with the model's `updating`
+/// fixes, then (when it changed) `PlaylistListener::handlePlaylistUpdated()`. The other
+/// `updated` hooks watch columns a switch doesn't touch.
+pub async fn set_flag(playlist: &Playlist, flag: Flag, value: bool, now: Timestamp) -> laravel::Result<()> {
+    let current = match flag {
+        Flag::EnableProxy => playlist.enable_proxy,
+        Flag::AutoSync => playlist.auto_sync,
+    };
+    if current == value {
+        return Ok(());
+    }
+    let column = match flag {
+        Flag::EnableProxy => "enable_proxy",
+        Flag::AutoSync => "auto_sync",
+    };
+    let mut values = Values::new().set(column, value).set("updated_at", now);
+    // `Playlist::updating`: an empty interval becomes midnight, and the Xtream URL loses a
+    // trailing slash
+    if playlist.sync_interval.is_empty() {
+        values = values.set("sync_interval", "0 0 * * *");
+    }
+    if let Some(mut config) = playlist.xtream_config.clone()
+        && let Some(url) = config.get("url").and_then(serde_json::Value::as_str)
+        && url.ends_with('/')
+    {
+        let trimmed = url.trim_end_matches('/').to_owned();
+        config["url"] = json!(trimmed);
+        values = values.set("xtream_config", config);
+    }
+    db::table("playlists")
+        .filter(col("id").eq(playlist.id))
+        .update(values)
+        .await?;
+    crate::playlist::profiles::playlist_updated(playlist.id).await
+}
+
+/// "Delete" (`$playlist->delete()`): the `deleting` hook (its folder and upload, its DVR
+/// recordings through their own delete, its viewers, short URLs and cached EPG files), then
+/// `PlaylistListener::handlePlaylistDeleted()` (the `deleted` post processes, its auths and
+/// post processes detached, its EPG maps deleted), then the row, whose foreign keys cascade.
+pub async fn delete(playlist: &Playlist) -> laravel::Result<()> {
+    let disk = laravel::storage::disk("local")?;
+    // Storage returns false rather than failing, as the hook expects
+    let _ = disk.delete_directory(&format!("playlist/{}", playlist.uuid)).await;
+    if let Some(uploads) = playlist.uploads.as_deref().filter(|uploads| !uploads.is_empty()) {
+        let _ = disk.delete(uploads).await;
+    }
+
+    // Each recording through its own delete, so its files go too (not just the cascade)
+    let dvr_setting = db::table("dvr_settings")
+        .filter(col("playlist_id").eq(playlist.id))
+        .value::<i64>("id")
+        .await?;
+    if let Some(dvr_setting) = dvr_setting {
+        let settings = GeneralSettings::load().await?;
+        let clock = crate::dvr::actions::Clock {
+            now: crate::support::app_time::instant(),
+            timezone: settings.timezone(),
+            settings: &settings,
+        };
+        let recordings: Vec<crate::dvr::actions::Target> = crate::dvr::actions::Target::query()
+            .filter(col("dvr_setting_id").eq(dvr_setting))
+            .get()
+            .await?;
+        for mut recording in recordings {
+            // The model's delete releases nothing on the proxy (`releaseProxyResources()`
+            // is the DVR actions' own step)
+            recording.proxy_network_id = None;
+            crate::dvr::actions::delete(&clock, &recording).await?;
+        }
+    }
+
+    db::table("playlist_viewers")
+        .filter(col("viewerable_type").eq("playlist") & col("viewerable_id").eq(playlist.id))
+        .delete()
+        .await?;
+    // `removeShortUrls()`
+    db::table("short_urls")
+        .filter(col("destination_url").contains(&playlist.uuid))
+        .delete()
+        .await?;
+    crate::playlist::output::epg::bulk_delete_cache_files(&[("playlists", &[playlist.id])]).await?;
+
+    post_process::dispatch(
+        post_process::Target {
+            kind: post_process::Kind::Playlist,
+            id: playlist.id,
+            attributes: Some(post_process::Attributes {
+                id: playlist.id,
+                uuid: playlist.uuid.clone(),
+                name: playlist.name.clone(),
+                url: playlist.url.clone(),
+                status: playlist.status.clone(),
+                sync_time: playlist.sync_time,
+                user_id: playlist.user_id,
+            }),
+        },
+        "deleted",
+        None,
+    )
+    .await?;
+    // The morph alias, and the class name assignments saved before it (which `detach()`,
+    // naming only the alias, left behind)
+    let morphs = vec!["playlist", "App\\Models\\Playlist"];
+    db::table("authenticatables")
+        .filter(col("authenticatable_type").is_in(morphs.clone()) & col("authenticatable_id").eq(playlist.id))
+        .delete()
+        .await?;
+    db::table("processables")
+        .filter(col("processable_type").is_in(morphs) & col("processable_id").eq(playlist.id))
+        .delete()
+        .await?;
+    db::table("epg_maps")
+        .filter(col("playlist_id").eq(playlist.id))
+        .delete()
+        .await?;
+
+    Playlist::query().filter(Playlist::id.eq(playlist.id)).delete().await?;
+    Ok(())
 }

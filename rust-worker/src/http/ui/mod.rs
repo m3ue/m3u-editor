@@ -59,6 +59,9 @@ pub fn routes(route: &mut Router) {
             route.get("/playlists", sources::index);
             route.post("/playlists/process", sources::process_selected);
             route.post("/playlists/reset", sources::reset_selected);
+            route.delete("/playlists", sources::destroy_selected);
+            route.delete("/playlists/{record}", sources::destroy);
+            route.put("/playlists/{record}/flags", sources::flags);
             route.post("/playlists/{record}/process", sources::process);
             route.post("/playlists/{record}/reset", sources::reset);
             route.post("/playlists/{record}/reset-processing", sources::reset_processing);

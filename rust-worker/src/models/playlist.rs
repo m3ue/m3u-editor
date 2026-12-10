@@ -33,12 +33,14 @@ pub struct Playlist {
     pub sync_interval: String,
     #[default]
     pub xtream: bool,
+    pub xtream_config: Option<Value>,
     pub xtream_status: Option<Value>,
     #[default]
     pub enable_proxy: bool,
     #[default]
     pub available_streams: i32,
     pub source_type: Option<String>,
+    pub uploads: Option<String>,
     #[default]
     pub profiles_enabled: bool,
     #[default]
