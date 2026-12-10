@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 
 use app::epg::import::fail_import;
-use app::jobs::{ImportEpgChannels, RequestEditorJob};
+use app::jobs::{ImportEpgChannels, ProcessEpgImport};
 use laravel::db::{self, Values};
 use laravel::testing::prelude::*;
 use laravel::time::ToSpan;
@@ -77,9 +77,8 @@ async fn fails_the_import_and_schedules_a_resync(app: Application) -> laravel::R
         sent[0].payload["body"],
         json!("Please view your notifications for details.")
     );
-    queue.assert_pushed_where::<RequestEditorJob>(|job| {
-        job.job == "process_epg_import" && job.data["epg_id"] == json!(epg_id) && job.delay() == 2.minutes()
-    });
+    queue
+        .assert_pushed_where::<ProcessEpgImport>(|job| job.epg_id == epg_id && job.force && job.delay() == 2.minutes());
 
     Ok(())
 }
@@ -94,7 +93,7 @@ async fn stops_resyncing_once_the_retries_are_spent(app: Application) -> laravel
 
     app.assert_database_has("epgs", json!({ "id": epg_id, "status": "failed", "resync_attempt": 3 }))
         .await;
-    queue.assert_not_pushed::<RequestEditorJob>();
+    queue.assert_not_pushed::<ProcessEpgImport>();
 
     Ok(())
 }

@@ -4,7 +4,6 @@ namespace App\Console\Commands;
 
 use App\Enums\Status;
 use App\Enums\SyncRunStatus;
-use App\Jobs\ProcessEpgImport;
 use App\Models\Epg;
 use App\Models\Playlist;
 use App\Services\RustWorker;
@@ -117,7 +116,7 @@ class ResetSyncProcess extends Command
                 // Optionally restart import
                 if ($epg->auto_sync) {
                     $this->line("  → Restarting import for \"{$epg->name}\"");
-                    dispatch(new ProcessEpgImport($epg, force: true));
+                    app(RustWorker::class)->processEpgImport($epg, force: true);
                 } else {
                     $epg->update([
                         'status' => Status::Failed,

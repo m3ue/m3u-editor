@@ -6517,36 +6517,6 @@ parameters:
 			path: app/Jobs/MapPlaylistChannelsToEpg.php
 
 		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$epg_id\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Jobs/ProcessEpgImport.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$id\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Jobs/ProcessEpgImport.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$playlist_id\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Jobs/ProcessEpgImport.php
-
-		-
-			message: '#^Parameter \#2 \$sourceEpgs of method App\\Jobs\\ProcessEpgImport\:\:buildMergedEpgFile\(\) expects Illuminate\\Database\\Eloquent\\Collection\<int, App\\Models\\Epg\>, Illuminate\\Database\\Eloquent\\Collection\<int, Illuminate\\Database\\Eloquent\\Model\> given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Jobs/ProcessEpgImport.php
-
-		-
-			message: '#^Using nullsafe method call on non\-nullable type Illuminate\\Http\\Client\\Response\. Use \-\> instead\.$#'
-			identifier: nullsafe.neverNull
-			count: 1
-			path: app/Jobs/ProcessEpgImport.php
-
-		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$cache_prefetch_episodes\.$#'
 			identifier: property.notFound
 			count: 1
@@ -9395,8 +9365,6 @@ parameters:
 			identifier: arrayValues.list
 			count: 1
 			path: app/Services/EpgCacheEnrichmentService.php
-
-
 
 		-
 			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Builder\:\:onEpgChannels\(\)\.$#'

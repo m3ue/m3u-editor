@@ -5,7 +5,6 @@ namespace App\Listeners;
 use App\Events\EpgCreated;
 use App\Events\EpgDeleted;
 use App\Events\EpgUpdated;
-use App\Jobs\ProcessEpgImport;
 use App\Services\RustWorker;
 
 class EpgListener
@@ -31,7 +30,7 @@ class EpgListener
             return;
         }
 
-        dispatch(new ProcessEpgImport($event->epg));
+        app(RustWorker::class)->processEpgImport($event->epg);
         app(RustWorker::class)->runPostProcesses($event->epg, 'created');
     }
 

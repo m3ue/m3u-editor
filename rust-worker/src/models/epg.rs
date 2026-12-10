@@ -29,10 +29,31 @@ pub struct Epg {
     pub source_type: Option<String>,
     pub sd_username: Option<String>,
     pub uploads: Option<String>,
+    pub auto_sync: bool,
+    pub user_agent: Option<String>,
+    pub disable_ssl_verification: bool,
     pub updated_at: Option<Timestamp>,
 }
 
 impl Epg {
+    /// `getFolderPathAttribute()` and `getFilePathAttribute()`, on the local disk.
+    pub fn folder_path(&self) -> String {
+        format!("epg/{}", self.uuid)
+    }
+
+    pub fn file_path(&self) -> String {
+        format!("epg/{}/epg.xml", self.uuid)
+    }
+
+    /// The upload (`uploads`, cast to an array): the stored path, or the first of a list.
+    pub fn upload_path(&self) -> Option<String> {
+        match serde_json::from_str::<serde_json::Value>(self.uploads.as_deref()?).ok()? {
+            serde_json::Value::String(path) => Some(path),
+            serde_json::Value::Array(paths) => paths.first().and_then(|path| path.as_str()).map(str::to_owned),
+            _ => None,
+        }
+    }
+
     /// `isSchedulesDirectDisabled()`: a SchedulesDirect EPG while `SCHEDULES_DIRECT_ENABLED` is off.
     pub fn is_schedules_direct_disabled(&self) -> bool {
         self.source_type.as_deref() == Some("schedules_direct") && !crate::config::schedules_direct_enabled()

@@ -228,6 +228,10 @@ pub struct Editor {
     #[env("PLAYLIST_DOWNLOAD_TIMEOUT")]
     pub playlist_download_timeout: Option<String>,
 
+    /// `env('EPG_DOWNLOAD_TIMEOUT', 900)`: seconds an EPG download may take.
+    #[env("EPG_DOWNLOAD_TIMEOUT")]
+    pub epg_download_timeout: Option<String>,
+
     /// `env('DISABLE_SYNC_LOGS', false)`.
     #[env("DISABLE_SYNC_LOGS")]
     pub disable_sync_logs: Option<String>,
@@ -401,6 +405,11 @@ impl Editor {
     /// `(int) config('dev.playlist_download_timeout', 900)`.
     pub fn playlist_download_timeout(&self) -> i64 {
         Self::int_or(self.playlist_download_timeout.as_deref(), 900)
+    }
+
+    /// `(int) config('dev.epg_download_timeout', 900)`.
+    pub fn epg_download_timeout(&self) -> i64 {
+        Self::int_or(self.epg_download_timeout.as_deref(), 900)
     }
 
     /// `config('dev.disable_sync_logs', false)`, truthy.

@@ -4,7 +4,7 @@ namespace App\Filament\Resources\MergedEpgs\Pages;
 
 use App\Filament\Concerns\RefreshesOnSyncActivity;
 use App\Filament\Resources\MergedEpgs\MergedEpgResource;
-use App\Jobs\ProcessEpgImport;
+use App\Services\RustWorker;
 use Filament\Actions\CreateAction;
 use Filament\Resources\Pages\ListRecords;
 use Illuminate\Contracts\Support\Htmlable;
@@ -26,8 +26,7 @@ class ListMergedEpgs extends ListRecords
             CreateAction::make()
                 ->slideOver()
                 ->after(function ($record): void {
-                    app('Illuminate\Contracts\Bus\Dispatcher')
-                        ->dispatch(new ProcessEpgImport($record, force: true));
+                    app(RustWorker::class)->processEpgImport($record, force: true);
                 }),
         ];
     }

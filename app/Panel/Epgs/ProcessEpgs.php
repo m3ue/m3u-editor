@@ -3,11 +3,10 @@
 namespace App\Panel\Epgs;
 
 use App\Enums\Status;
-use App\Jobs\ProcessEpgImport;
 use App\Models\Epg;
 use App\Models\User;
 use App\Panel\PanelAction;
-use Illuminate\Support\Facades\Bus;
+use App\Services\RustWorker;
 
 /**
  * Process EPGs: each starts a forced import, its progress and resync attempts back to 0. A
@@ -47,6 +46,6 @@ class ProcessEpgs extends PanelAction
             'cache_progress' => 0,
             'resync_attempt' => 0,
         ]);
-        Bus::dispatch(new ProcessEpgImport($epg, force: true));
+        app(RustWorker::class)->processEpgImport($epg, force: true);
     }
 }

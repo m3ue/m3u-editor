@@ -2,8 +2,8 @@
 
 namespace App\Http\Controllers;
 
-use App\Jobs\ProcessEpgImport;
 use App\Models\Epg;
+use App\Services\RustWorker;
 use Dedoc\Scramble\Attributes\Group;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -42,7 +42,7 @@ class EpgController extends Controller
 
         // Refresh the EPG
         // Refresh the playlist
-        dispatch(new ProcessEpgImport($epg, $request->force ?? true));
+        app(RustWorker::class)->processEpgImport($epg, (bool) ($request->force ?? true));
 
         return response()->json([
             'message' => "EPG \"{$epg->name}\" is currently being synced...",

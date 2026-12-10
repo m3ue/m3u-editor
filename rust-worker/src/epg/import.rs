@@ -5,13 +5,12 @@ use std::time::{Duration, Instant};
 
 use laravel::db::{Json, Values};
 use laravel::model::{Columns, row, update};
+use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
-use laravel::time::{Timestamp, ToSpan};
 use laravel::{str, task};
-use serde_json::json;
 
 use crate::epg::xmltv::{self, ParsedChannel};
-use crate::jobs::{RequestEditorJob, StartEpgMap};
+use crate::jobs::{ProcessEpgImport, StartEpgMap};
 use crate::models::{Epg, EpgChannel, EpgMap};
 use crate::notifications::Notification;
 use crate::playlist::sync_listener::{self, Synced};
@@ -221,17 +220,28 @@ async fn schedule_resync_if_needed(epg_id: i64, timezone: &TimeZone) -> laravel:
     queue_resync(epg.id, delay).await
 }
 
-/// `ProcessEpgImport::queueResync()`: the forced re-import in `delay` seconds, handed back with
-/// the time it was queued so a reset in the meantime still drops it.
+/// `ProcessEpgImport::queueResync()`: the forced re-import in `delay` seconds, timed when it
+/// was queued so a reset in the meantime still drops it.
 pub async fn queue_resync(epg_id: i64, delay: i64) -> laravel::Result<()> {
-    let queued_at = Timestamp::now().as_microsecond() as f64 / 1_000_000.0;
-    RequestEditorJob {
-        job: "process_epg_import".into(),
-        data: json!({ "epg_id": epg_id, "queued_at": queued_at }),
+    ProcessEpgImport::queue_resync(epg_id, delay).await
+}
+
+/// The EPG's recurring maps rerun, now its guide is fresh.
+pub async fn rerun_recurring_maps(epg_id: i64) -> laravel::Result<()> {
+    let maps = EpgMap::query()
+        .filter(EpgMap::epg_id.eq(epg_id) & EpgMap::recurring.eq(true))
+        .get()
+        .await?;
+    for map in maps {
+        StartEpgMap {
+            epg_id: map.epg_id,
+            playlist_id: map.playlist_id,
+            epg_map_id: map.id,
+            queued_at: Timestamp::now().as_microsecond() as f64 / 1_000_000.0,
+        }
+        .dispatch()
+        .await?;
     }
-    .dispatch()
-    .delay(delay.seconds())
-    .await?;
     Ok(())
 }
 
@@ -311,20 +321,6 @@ pub async fn complete(epg_id: i64, batch_no: &str, started_at: f64, timezone: &T
         )
         .await?;
 
-    let maps = EpgMap::query()
-        .filter(EpgMap::epg_id.eq(epg.id) & EpgMap::recurring.eq(true))
-        .get()
-        .await?;
-    for map in maps {
-        StartEpgMap {
-            epg_id: map.epg_id,
-            playlist_id: map.playlist_id,
-            epg_map_id: map.id,
-            queued_at: Timestamp::now().as_microsecond() as f64 / 1_000_000.0,
-        }
-        .dispatch()
-        .await?;
-    }
-
+    rerun_recurring_maps(epg.id).await?;
     sync_listener::completed(Synced::Epg, epg.id, None).await
 }

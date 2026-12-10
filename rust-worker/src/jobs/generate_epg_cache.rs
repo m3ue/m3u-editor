@@ -170,7 +170,7 @@ impl StartEpgCache {
 /// else the upload, else a local path in the URL; `None` (logged) when it isn't there.
 fn source_file_path(epg: &Epg) -> Option<PathBuf> {
     let url = epg.url.as_deref().filter(|url| !strings::falsy(url));
-    let upload = epg.uploads.as_deref().filter(|upload| !strings::falsy(upload));
+    let upload = epg.upload_path().filter(|upload| !strings::falsy(upload));
     let path =
         if epg.source_type.as_deref() == Some("schedules_direct") || url.is_some_and(|url| url.starts_with("http")) {
             Some(storage::local_disk().join(format!("epg/{}/epg.xml", epg.uuid)))

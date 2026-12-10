@@ -10,7 +10,6 @@ use App\Jobs\ProcessEpgImport;
 use App\Models\Epg;
 use App\Models\User;
 use App\Services\RustWorker;
-use App\Services\SchedulesDirectService;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Redis;
@@ -62,22 +61,4 @@ it('pushes jobs in the Laravel for Rust queue format without the key prefix', fu
     $id = (new RustWorker)->importEpgChannels($this->epg, '/data/guide.xml', 'epg/x/epg.xml.download', 1.5, now());
 
     expect(Str::isUuid($id))->toBeTrue();
-});
-
-it('hands the parse to the Rust worker and keeps the download for it', function () {
-    Http::fake(['epg.example.test/*' => Http::response('<tv><channel id="a"><display-name>A</display-name></channel></tv>')]);
-    $this->mock(RustWorker::class, function ($mock) {
-        $mock->shouldReceive('runPostProcesses');
-        $mock->shouldReceive('importEpgChannels')->once()->withArgs(
-            fn (Epg $epg, string $file, ?string $download) => $epg->is($this->epg)
-                && $download === "{$this->epg->file_path}.download"
-                && $file === Storage::disk('local')->path($download)
-        )->andReturn('job-id');
-    });
-
-    (new ProcessEpgImport($this->epg->fresh(), force: true))->handle(app(SchedulesDirectService::class));
-
-    expect(Storage::disk('local')->exists("{$this->epg->file_path}.download"))->toBeTrue()
-        ->and($this->epg->fresh()->progress)->toEqual(10)
-        ->and($this->epg->fresh()->channels()->count())->toBe(0);
 });

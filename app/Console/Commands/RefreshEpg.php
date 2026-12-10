@@ -4,8 +4,8 @@ namespace App\Console\Commands;
 
 use App\Enums\EpgSourceType;
 use App\Enums\Status;
-use App\Jobs\ProcessEpgImport;
 use App\Models\Epg;
+use App\Services\RustWorker;
 use App\Settings\GeneralSettings;
 use Cron\CronExpression;
 use Illuminate\Console\Command;
@@ -42,7 +42,7 @@ class RefreshEpg extends Command
             $force = $this->argument('force') ?? false;
             $this->info("Refreshing EPG with ID: {$epgId}");
             $epg = Epg::findOrFail($epgId);
-            dispatch(new ProcessEpgImport($epg, (bool) $force));
+            app(RustWorker::class)->processEpgImport($epg, (bool) $force);
             $this->info('Dispatched EPG for refresh');
         } else {
             $this->info('Refreshing all EPGs');
@@ -137,7 +137,7 @@ class RefreshEpg extends Command
 
                 if (now() >= $nextDue) {
                     $count++;
-                    dispatch(new ProcessEpgImport($epg, $force));
+                    app(RustWorker::class)->processEpgImport($epg, (bool) $force);
                 }
             });
             $this->info('Dispatched '.$count.' epgs for refresh');

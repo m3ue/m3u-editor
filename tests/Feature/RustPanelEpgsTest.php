@@ -8,7 +8,6 @@
 
 use App\Enums\EpgSourceType;
 use App\Enums\Status;
-use App\Jobs\ProcessEpgImport;
 use App\Models\Epg;
 use App\Models\User;
 use App\Panel\Epgs\GenerateEpgCaches;
@@ -40,7 +39,7 @@ it('processes EPGs, skipping SchedulesDirect ones while SchedulesDirect is off',
         ->toEqual(['status' => Status::Processing, 'progress' => 0, 'sd_progress' => 0, 'cache_progress' => 0, 'resync_attempt' => 0])
         ->and(fn () => ProcessEpgs::run(['ids' => [Epg::factory()->createQuietly()->id]], $this->user))->toThrow(AuthorizationException::class)
         ->and(fn () => ProcessEpgs::run(['ids' => []], $this->user))->toThrow(ValidationException::class);
-    Bus::assertDispatchedTimes(ProcessEpgImport::class, 1);
+    expect(app(RustWorker::class)->pushedData('epg.process-import'))->toHaveCount(1);
 });
 
 it('generates caches and resets sync status', function () {
@@ -64,5 +63,8 @@ it('clears the login block across the SchedulesDirect account, then processes th
         ->and($epg->status)->toBe(Status::Processing)
         ->and($twin->refresh()->sd_auth_blocked_code)->toBeNull()
         ->and($other->refresh()->sd_auth_blocked_code)->toBe(4003);
-    Bus::assertDispatched(ProcessEpgImport::class, fn (ProcessEpgImport $job) => $job->epg->is($epg) && $job->force);
+    $pushed = app(RustWorker::class)->pushedData('epg.process-import');
+    expect($pushed)->toHaveCount(1)
+        ->and($pushed[0]['epg_id'])->toBe($epg->id)
+        ->and($pushed[0]['force'])->toBeTrue();
 });

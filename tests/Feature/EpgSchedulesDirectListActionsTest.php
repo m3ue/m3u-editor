@@ -9,9 +9,9 @@
 
 use App\Enums\EpgSourceType;
 use App\Filament\Resources\Epgs\Pages\ListEpgs;
-use App\Jobs\ProcessEpgImport;
 use App\Models\Epg;
 use App\Models\User;
+use App\Services\RustWorker;
 use Filament\Actions\Testing\TestAction;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Bus;
@@ -288,6 +288,6 @@ it('lifts the block across the account and queues one sync when the user retries
     expect($blocked->fresh()->isSchedulesDirectAuthBlocked())->toBeFalse()
         ->and($blocked->fresh()->resync_attempt)->toBe(0)
         ->and($sibling->fresh()->isSchedulesDirectAuthBlocked())->toBeFalse();
-    Bus::assertDispatched(ProcessEpgImport::class, 1);
+    expect(app(RustWorker::class)->pushedData('epg.process-import'))->toHaveCount(1);
     Http::assertNothingSent();
 });

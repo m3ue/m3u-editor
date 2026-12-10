@@ -23,7 +23,7 @@ use Illuminate\Support\Facades\Bus;
 class PanelJobRequested
 {
     /**
-     * @param  array{job: string, data: array<string, mixed>}  $data  `job` is process_epg_import (`queued_at` for a delayed resync), resume_chain, fail_chain (`chain` and `message`) or panel_action
+     * @param  array{job: string, data: array<string, mixed>}  $data  `job` is process_epg_import (a SchedulesDirect import, with `queued_at` and `force`), resume_chain, fail_chain (`chain` and `message`) or panel_action
      */
     public function handle(Job $job, array $data): void
     {
@@ -31,7 +31,7 @@ class PanelJobRequested
 
         match ($data['job']) {
             'process_epg_import' => ($epg = Epg::find($input['epg_id'] ?? null))
-                ? Bus::dispatch($this->epgImport($epg, $input['queued_at'] ?? null))
+                ? Bus::dispatch($this->epgImport($epg, $input['queued_at'] ?? null, (bool) ($input['force'] ?? true)))
                 : null,
             'resume_chain' => app(RustWorker::class)->resumeChain($input['chain'] ?? null),
             // A failed run outside the sync pipeline: the catch callbacks of the chain it took over
@@ -44,12 +44,12 @@ class PanelJobRequested
     }
 
     /**
-     * A forced EPG import. A delayed resync (ProcessEpgImport::queueResync()) keeps the time
-     * it was queued, so a reset while it waited drops it.
+     * A SchedulesDirect EPG's import, handed back by the worker's `epg.process-import` (forced
+     * unless it says otherwise). It keeps the time it was queued, so a reset since drops it.
      */
-    private function epgImport(Epg $epg, float|int|null $queuedAt): ProcessEpgImport
+    private function epgImport(Epg $epg, float|int|null $queuedAt, bool $force): ProcessEpgImport
     {
-        $import = new ProcessEpgImport($epg, force: true);
+        $import = new ProcessEpgImport($epg, force: $force);
         if ($queuedAt !== null) {
             $import->queuedAt = (float) $queuedAt;
         }

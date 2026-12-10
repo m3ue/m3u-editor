@@ -1,0 +1,308 @@
+//! An EPG import's start (the editor's `ProcessEpgImport`): the XMLTV downloaded next to the
+//! guide file and its channel import queued, a refused download failing the import, a merged
+//! EPG's guide built from its sources, and SchedulesDirect EPGs handed back to the editor.
+
+use std::path::PathBuf;
+
+use app::jobs::{ImportEpgChannels, ProcessEpgImport, RequestEditorJob, StartEpgCache};
+use app::playlist::sync_reset;
+use app::support::{plugin_hooks, storage};
+use laravel::db::{self, Values, col};
+use laravel::http::client;
+use laravel::testing::prelude::*;
+use laravel::{broadcast, queue};
+
+/// The plugin hooks fake is process-wide, so these tests take turns.
+static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+const GUIDE: &str = r#"<tv><channel id="news"><display-name>News</display-name></channel><programme channel="news" start="20260101000000 +0000"><title>Bulletin</title></programme></tv>"#;
+
+struct Fixture {
+    user_id: i64,
+    epg_id: i64,
+    uuid: String,
+}
+
+async fn user() -> laravel::Result<i64> {
+    db::table("users")
+        .insert_get_id(
+            Values::new()
+                .set("name", "owner")
+                .set("email", laravel::str::uuid().to_string() + "@example.test")
+                .set("password", "secret"),
+            "id",
+        )
+        .await
+}
+
+async fn epg(user_id: i64, attributes: Values) -> laravel::Result<Fixture> {
+    let uuid = laravel::str::uuid();
+    let epg_id: i64 = db::table("epgs")
+        .insert_get_id(
+            attributes
+                .set("name", "Guide")
+                .set("uuid", uuid)
+                .set("user_id", user_id),
+            "id",
+        )
+        .await?;
+    Ok(Fixture {
+        user_id,
+        epg_id,
+        uuid: uuid.to_string(),
+    })
+}
+
+fn guide_dir(fixture: &Fixture) -> PathBuf {
+    storage::local_disk().join(format!("epg/{}", fixture.uuid))
+}
+
+async fn state(fixture: &Fixture) -> laravel::Result<(String, f64, bool, Option<String>)> {
+    Ok(db::table("epgs")
+        .select(["status", "progress", "processing", "errors"])
+        .filter(col("id").eq(fixture.epg_id))
+        .first()
+        .await?
+        .expect("the EPG"))
+}
+
+#[laravel::test]
+async fn downloads_the_guide_and_queues_its_channel_import(_app: Application) -> laravel::Result<()> {
+    let queue = queue::fake().only::<ImportEpgChannels>();
+    let http = client::fake().with("guide.example.test/*", GUIDE);
+    let fixture = epg(
+        user().await?,
+        Values::new().set("url", "http://guide.example.test/my guide.xml"),
+    )
+    .await?;
+
+    ProcessEpgImport::new(fixture.epg_id, false).dispatch_sync().await?;
+
+    http.assert_sent(|request| request.url() == "http://guide.example.test/my%20guide.xml");
+    assert_eq!(state(&fixture).await?, ("processing".into(), 10.0, true, None));
+    let pushed = queue.pushed::<ImportEpgChannels>();
+    assert_eq!(pushed.len(), 1);
+    let import = pushed[0].job();
+    let download = format!("epg/{}/epg.xml.download", fixture.uuid);
+    assert_eq!(import.file, storage::local_disk().join(&download));
+    assert_eq!(std::fs::read_to_string(&import.file)?, GUIDE);
+    assert_eq!(import.context["download_path"], json!(download));
+
+    std::fs::remove_dir_all(guide_dir(&fixture))?;
+    Ok(())
+}
+
+#[laravel::test]
+async fn fails_the_import_and_drops_a_refused_download(_app: Application) -> laravel::Result<()> {
+    let _serial = SERIAL.lock().await;
+    let _broadcasts = broadcast::fake();
+    let _hooks = plugin_hooks::fake();
+    let queue = queue::fake().except::<ProcessEpgImport>();
+    let _http = client::fake().with("guide.example.test/*", 404);
+    let fixture = epg(
+        user().await?,
+        Values::new().set("url", "http://guide.example.test/guide.xml"),
+    )
+    .await?;
+
+    ProcessEpgImport::new(fixture.epg_id, true).dispatch_sync().await?;
+
+    let (status, progress, processing, errors) = state(&fixture).await?;
+    assert_eq!((status.as_str(), progress, processing), ("failed", 100.0, false));
+    assert!(errors.is_some_and(|errors| errors.contains("404")));
+    assert!(!guide_dir(&fixture).join("epg.xml.download").exists());
+    queue.assert_not_pushed::<ImportEpgChannels>();
+
+    let _ = std::fs::remove_dir_all(guide_dir(&fixture));
+    Ok(())
+}
+
+#[laravel::test]
+async fn leaves_a_processing_epg_alone_unless_forced(_app: Application) -> laravel::Result<()> {
+    let queue = queue::fake().only::<ImportEpgChannels>();
+    let fixture = epg(
+        user().await?,
+        Values::new()
+            .set("url", "/nowhere/guide.xml")
+            .set("status", "processing")
+            .set("processing", true)
+            .set("progress", 40),
+    )
+    .await?;
+
+    ProcessEpgImport::new(fixture.epg_id, false).dispatch_sync().await?;
+
+    assert_eq!(state(&fixture).await?, ("processing".into(), 40.0, true, None));
+    queue.assert_not_pushed::<ImportEpgChannels>();
+    Ok(())
+}
+
+#[laravel::test]
+async fn drops_an_import_queued_before_a_reset(_app: Application) -> laravel::Result<()> {
+    let queue = queue::fake().only::<ImportEpgChannels>();
+    let fixture = epg(user().await?, Values::new().set("url", "/nowhere/guide.xml")).await?;
+    let import = ProcessEpgImport {
+        epg_id: fixture.epg_id,
+        force: true,
+        queued_at: laravel::time::Timestamp::now().as_second() as f64 - 5.0,
+    };
+    sync_reset::record_reset("Epg", fixture.epg_id).await?;
+
+    import.dispatch_sync().await?;
+
+    assert_eq!(state(&fixture).await?.0, "pending");
+    queue.assert_not_pushed::<ImportEpgChannels>();
+    Ok(())
+}
+
+#[laravel::test]
+async fn hands_schedules_direct_back_to_the_editor(_app: Application) -> laravel::Result<()> {
+    let queue = queue::fake().only::<RequestEditorJob>();
+    let fixture = epg(user().await?, Values::new().set("source_type", "schedules_direct")).await?;
+
+    ProcessEpgImport {
+        epg_id: fixture.epg_id,
+        force: false,
+        queued_at: 12.5,
+    }
+    .dispatch_sync()
+    .await?;
+
+    queue.assert_pushed_where::<RequestEditorJob>(|job| {
+        job.job == "process_epg_import"
+            && job.data == json!({ "epg_id": fixture.epg_id, "queued_at": 12.5, "force": false })
+    });
+    Ok(())
+}
+
+#[laravel::test]
+async fn builds_a_merged_guide_from_its_sources(_app: Application) -> laravel::Result<()> {
+    let _serial = SERIAL.lock().await;
+    let _broadcasts = broadcast::fake();
+    let _hooks = plugin_hooks::fake();
+    let queue = queue::fake().except::<ProcessEpgImport>();
+    let user_id = user().await?;
+    let merged = epg(user_id, Values::new().set("is_merged", true)).await?;
+    let mut sources = Vec::new();
+    for (order, id) in ["first.test", "second.test"].iter().enumerate() {
+        let source = epg(
+            user_id,
+            Values::new().set("url", format!("https://guide.example.test/{id}.xml")),
+        )
+        .await?;
+        std::fs::create_dir_all(guide_dir(&source))?;
+        std::fs::write(
+            guide_dir(&source).join("epg.xml"),
+            format!(
+                r#"<tv><channel id="{id}"><display-name>{id}</display-name></channel><channel id="first.test"/><programme channel="{id}"/></tv>"#
+            ),
+        )?;
+        db::table("merged_epg_epg")
+            .insert(
+                Values::new()
+                    .set("merged_epg_id", merged.epg_id)
+                    .set("epg_id", source.epg_id)
+                    .set("sort_order", order as i64),
+            )
+            .await?;
+        sources.push(source);
+    }
+
+    ProcessEpgImport::new(merged.epg_id, true).dispatch_sync().await?;
+
+    let counts: (i32, i32) = db::table("epgs")
+        .select(["channel_count", "programme_count"])
+        .filter(col("id").eq(merged.epg_id))
+        .first()
+        .await?
+        .expect("the EPG");
+    assert_eq!(counts, (2, 2));
+    let guide = std::fs::read_to_string(guide_dir(&merged).join("epg.xml"))?;
+    assert!(guide.starts_with("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE tv SYSTEM \"xmltv.dtd\"><tv generator-info-name=\"Generated by m3u editor\""));
+    assert_eq!(guide.matches("<channel ").count(), 2);
+    let titles: Vec<String> = db::table("notifications")
+        .select([db::raw!("data::json->>'title'").alias("title")])
+        .filter(col("notifiable_id").eq(merged.user_id))
+        .pluck("title")
+        .await?;
+    assert_eq!(titles, ["EPG Synced"]);
+    // The sync listener rebuilds its cache
+    queue.assert_pushed_where::<StartEpgCache>(|cache| cache.uuid == merged.uuid);
+    assert_eq!(std::fs::read_dir(guide_dir(&merged))?.count(), 1);
+
+    for fixture in sources.iter().chain([&merged]) {
+        std::fs::remove_dir_all(guide_dir(fixture))?;
+    }
+    Ok(())
+}
+
+#[laravel::test]
+async fn fails_a_merged_epg_without_sources_and_keeps_its_guide(_app: Application) -> laravel::Result<()> {
+    let _serial = SERIAL.lock().await;
+    let _broadcasts = broadcast::fake();
+    let _hooks = plugin_hooks::fake();
+    let _queue = queue::fake().except::<ProcessEpgImport>();
+    let merged = epg(user().await?, Values::new().set("is_merged", true)).await?;
+    std::fs::create_dir_all(guide_dir(&merged))?;
+    std::fs::write(guide_dir(&merged).join("epg.xml"), "last good")?;
+
+    ProcessEpgImport::new(merged.epg_id, true).dispatch_sync().await?;
+
+    let (status, _, processing, errors) = state(&merged).await?;
+    assert_eq!((status.as_str(), processing), ("failed", false));
+    assert!(errors.is_some_and(|errors| errors.starts_with("Invalid merged EPG configuration.")));
+    assert_eq!(
+        std::fs::read_to_string(guide_dir(&merged).join("epg.xml"))?,
+        "last good"
+    );
+
+    std::fs::remove_dir_all(guide_dir(&merged))?;
+    Ok(())
+}
+
+#[laravel::test]
+async fn hands_a_local_xmltv_file_to_the_channel_import(_app: Application) -> laravel::Result<()> {
+    let queue = queue::fake().only::<ImportEpgChannels>();
+    let file = std::env::temp_dir().join(format!("{}.xml", laravel::str::uuid()));
+    std::fs::write(&file, GUIDE)?;
+    let fixture = epg(user().await?, Values::new().set("url", file.display().to_string())).await?;
+
+    ProcessEpgImport::new(fixture.epg_id, true).dispatch_sync().await?;
+
+    let pushed = queue.pushed::<ImportEpgChannels>();
+    assert_eq!(pushed.len(), 1);
+    assert_eq!(pushed[0].job().file, file);
+    assert_eq!(pushed[0].job().context["download_path"], json!(null));
+
+    std::fs::remove_file(file)?;
+    Ok(())
+}
+
+#[laravel::test]
+async fn fails_without_a_readable_xmltv_file_and_keeps_the_channels(app: Application) -> laravel::Result<()> {
+    let _serial = SERIAL.lock().await;
+    let _broadcasts = broadcast::fake();
+    let _hooks = plugin_hooks::fake();
+    let queue = queue::fake().except::<ProcessEpgImport>();
+    let fixture = epg(user().await?, Values::new()).await?;
+    let channel_id: i64 = db::table("epg_channels")
+        .insert_get_id(
+            Values::new()
+                .set("name", "One")
+                .set("channel_id", "one")
+                .set("epg_id", fixture.epg_id)
+                .set("user_id", fixture.user_id),
+            "id",
+        )
+        .await?;
+
+    ProcessEpgImport::new(fixture.epg_id, true).dispatch_sync().await?;
+
+    let (status, _, processing, errors) = state(&fixture).await?;
+    assert_eq!((status.as_str(), processing), ("failed", false));
+    assert!(errors.is_some_and(|errors| errors.starts_with("Invalid EPG file.")));
+    app.assert_database_has("epg_channels", json!({ "id": channel_id }))
+        .await;
+    queue.assert_not_pushed::<ImportEpgChannels>();
+    Ok(())
+}

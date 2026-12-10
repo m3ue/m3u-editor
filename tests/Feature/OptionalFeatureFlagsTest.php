@@ -23,6 +23,7 @@ use App\Models\MediaServerIntegration;
 use App\Models\Playlist;
 use App\Models\User;
 use App\Services\CachedContentDispatchService;
+use App\Services\RustWorker;
 use App\Services\SchedulesDirectService;
 use App\Settings\GeneralSettings;
 use Illuminate\Support\Facades\Artisan;
@@ -81,9 +82,7 @@ it('does not schedule SchedulesDirect EPG refreshes while SD is disabled', funct
 
     Artisan::call('app:refresh-epg');
 
-    $enabled
-        ? Bus::assertDispatched(ProcessEpgImport::class)
-        : Bus::assertNotDispatched(ProcessEpgImport::class);
+    expect(app(RustWorker::class)->pushedData('epg.process-import'))->toHaveCount($enabled ? 1 : 0);
 })->with(['enabled' => true, 'disabled' => false]);
 
 it('rejects API syncs of SchedulesDirect EPGs while SD is disabled', function () {
@@ -97,7 +96,7 @@ it('rejects API syncs of SchedulesDirect EPGs while SD is disabled', function ()
     $this->getJson(route('api.epg.sync', ['uuid' => $epg->uuid]))
         ->assertStatus(409);
 
-    Bus::assertNotDispatched(ProcessEpgImport::class);
+    expect(app(RustWorker::class)->pushedData('epg.process-import'))->toBeEmpty();
 });
 
 it('keeps AIOStreams resolution off its queue and skips it while AIOStreams is disabled', function () {

@@ -5,7 +5,7 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde_json::json;
 
-use super::{Call, Changes, request_job};
+use super::{Call, Changes};
 use crate::http::response::php_json;
 use crate::jobs::StartEpgCache;
 use crate::models::{Epg, EpgPolicy};
@@ -44,7 +44,8 @@ async fn start_import(call: &Call<'_>, epg: &Epg) -> laravel::Result<()> {
         .set_if(epg.resync_attempt != 0, "resync_attempt", 0)
         .save(call, Epg::query().filter(Epg::id.eq(epg.id)))
         .await?;
-    request_job("process_epg_import", json!({ "epg_id": epg.id })).await
+    crate::jobs::ProcessEpgImport::new(epg.id, true).dispatch().await?;
+    Ok(())
 }
 
 /// `POST /internal/panel/epgs/process` (`ProcessEpgs`): a SchedulesDirect EPG is skipped

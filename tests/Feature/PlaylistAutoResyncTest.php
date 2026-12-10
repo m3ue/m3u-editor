@@ -13,7 +13,6 @@ use App\Enums\Status;
 use App\Filament\Clusters\Settings\Pages\ManageSyncSettings;
 use App\Filament\Resources\Playlists\Pages\EditPlaylist;
 use App\Filament\Resources\Playlists\Pages\ListPlaylists;
-use App\Jobs\ProcessEpgImport;
 use App\Models\Epg;
 use App\Models\Playlist;
 use App\Models\User;
@@ -116,12 +115,12 @@ describe('Failed sync retry cooldown', function () {
         backdateAutoResyncRecord($epg, 20);
 
         $this->artisan('app:refresh-epg')->assertSuccessful();
-        Queue::assertNotPushed(ProcessEpgImport::class);
+        expect(app(RustWorker::class)->pushedData('epg.process-import'))->toBeEmpty();
 
         backdateAutoResyncRecord($epg, 40);
 
         $this->artisan('app:refresh-epg')->assertSuccessful();
-        Queue::assertPushed(ProcessEpgImport::class);
+        expect(app(RustWorker::class)->pushedData('epg.process-import'))->toHaveCount(1);
     });
 });
 

@@ -28,7 +28,8 @@ uses(RefreshDatabase::class);
 beforeEach(fn () => fakeSchedulesDirectChangeDetection());
 
 /**
- * The delayed EPG resyncs handed to the Rust worker (ProcessEpgImport::queueResync()).
+ * The EPG imports handed to the Rust worker (`epg.process-import`: scheduled syncs and the
+ * delayed resyncs of ProcessEpgImport::queueResync()).
  *
  * @return array<int, array<string, mixed>>
  */
@@ -36,13 +37,13 @@ function sdEpgResyncRequests(): array
 {
     return array_values(array_filter(
         app(RustWorker::class)->pushed,
-        fn (array $pushed): bool => $pushed['job'] === 'editor.request-job' && $pushed['data']['job'] === 'process_epg_import',
+        fn (array $pushed): bool => $pushed['job'] === 'epg.process-import',
     ));
 }
 
 function sdEpg(array $overrides = []): Epg
 {
-    return Epg::factory()->create(array_merge([
+    $epg = Epg::factory()->create(array_merge([
         'user_id' => User::factory()->create()->id,
         'source_type' => EpgSourceType::SCHEDULES_DIRECT,
         'sd_username' => 'person@example.com',
@@ -50,6 +51,10 @@ function sdEpg(array $overrides = []): Epg
         'sd_lineup_ids' => ['USA-NY12345-X'],
         'sd_days_to_import' => 1,
     ], $overrides));
+    // Only what the code under test hands the worker, not the created EPG's first import
+    app(RustWorker::class)->pushed = [];
+
+    return $epg;
 }
 
 function fakeLineupSyncEndpoints(array $extra = []): void
@@ -613,7 +618,7 @@ it('skips blocked EPGs in the scheduled refresh', function () {
     Queue::fake();
     Artisan::call('app:refresh-epg');
 
-    Queue::assertNotPushed(ProcessEpgImport::class);
+    expect(sdEpgResyncRequests())->toBeEmpty();
 });
 
 it('waits at least an hour between scheduled Schedules Direct syncs whatever the cron says', function (int $minutesSinceSync, bool $dispatched) {
@@ -622,7 +627,7 @@ it('waits at least an hour between scheduled Schedules Direct syncs whatever the
     Queue::fake();
     Artisan::call('app:refresh-epg');
 
-    $dispatched ? Queue::assertPushed(ProcessEpgImport::class) : Queue::assertNotPushed(ProcessEpgImport::class);
+    expect(sdEpgResyncRequests())->toHaveCount($dispatched ? 1 : 0);
 })->with([
     'synced 10 minutes ago' => [10, false],
     'synced 61 minutes ago' => [61, true],
@@ -636,7 +641,7 @@ it('does not make a failed Schedules Direct sync wait an hour to retry', functio
     Queue::fake();
     Artisan::call('app:refresh-epg');
 
-    Queue::assertPushed(ProcessEpgImport::class);
+    expect(sdEpgResyncRequests())->toHaveCount(1);
 });
 
 it('keeps the configured schedule for EPGs that are not Schedules Direct', function () {
@@ -647,11 +652,12 @@ it('keeps the configured schedule for EPGs that are not Schedules Direct', funct
         'status' => 'completed',
         'synced' => now()->subMinutes(10),
     ]);
+    app(RustWorker::class)->pushed = [];
 
     Queue::fake();
     Artisan::call('app:refresh-epg');
 
-    Queue::assertPushed(ProcessEpgImport::class);
+    expect(sdEpgResyncRequests())->toHaveCount(1);
 });
 
 it('lifts the block when the credentials change', function () {
@@ -798,7 +804,7 @@ it('backs off on a data endpoint server error and retries the sync when the back
     expect($fresh->resync_attempt)->toBe(1);
     Http::assertNotSent(fn ($request) => str_contains($request->url(), '/20141201/token'));
     expect(sdEpgResyncRequests())->toHaveCount(1)
-        ->and(sdEpgResyncRequests()[0]['data']['data']['epg_id'])->toBe($epg->id);
+        ->and(sdEpgResyncRequests()[0]['data']['epg_id'])->toBe($epg->id);
 
     // A server error is a real failure, so it keeps the danger notification.
     NotificationFacade::assertSentTo($fresh->user, DatabaseNotification::class, fn (DatabaseNotification $notification) => ($notification->data['status'] ?? null) === 'danger');

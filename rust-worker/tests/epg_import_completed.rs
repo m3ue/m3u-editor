@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 
 use app::epg::import;
-use app::jobs::{ImportEpgChannels, RequestEditorJob, StartEpgCache, StartEpgMap};
+use app::jobs::{ImportEpgChannels, ProcessEpgImport, StartEpgCache, StartEpgMap};
 use app::playlist::sync_reset;
 use app::support::plugin_hooks;
 use laravel::db::{self, Values, col};
@@ -189,8 +189,8 @@ async fn retries_a_guide_that_came_back_empty(app: Application) -> laravel::Resu
     let mut titles = titles(&fixture).await?;
     titles.sort();
     assert_eq!(titles, ["EPG Synced", "EPG resync queued"]);
-    queue.assert_pushed_where::<RequestEditorJob>(|job| {
-        job.job == "process_epg_import" && job.data["epg_id"] == json!(fixture.epg_id) && job.delay() == 1.minutes()
+    queue.assert_pushed_where::<ProcessEpgImport>(|job| {
+        job.epg_id == fixture.epg_id && job.force && job.delay() == 1.minutes()
     });
     queue.assert_not_pushed::<StartEpgCache>();
     Ok(())

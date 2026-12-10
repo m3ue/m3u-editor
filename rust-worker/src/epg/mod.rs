@@ -5,5 +5,6 @@ pub mod artwork;
 pub mod cache;
 pub mod import;
 pub mod mapping;
+pub mod merge;
 pub mod store;
 pub mod xmltv;

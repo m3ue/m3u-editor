@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\Status;
 use App\Enums\SyncRunPhase;
 use App\Jobs\MergeChannels;
 use App\Jobs\MergeEpisodes;
@@ -68,6 +69,20 @@ class RustWorker
                 'started_at' => (float) $startedAt->format('U.u'),
             ],
         ]);
+    }
+
+    /**
+     * Queue an EPG import (`epg.process-import`, in place of the ProcessEpgImport job) after
+     * `$delaySeconds`, timed now so a reset of the EPG in the meantime drops it. Unless forced,
+     * an EPG that is processing, or synced with auto sync off, is left alone.
+     */
+    public function processEpgImport(Epg $epg, bool $force = false, int $delaySeconds = 0): string
+    {
+        return $this->push('epg.process-import', [
+            'epg_id' => $epg->id,
+            'force' => $force,
+            'queued_at' => microtime(true),
+        ], delaySeconds: $delaySeconds);
     }
 
     /**
@@ -831,7 +846,8 @@ class RustWorker
                 'uuid' => (string) $model->uuid,
                 'name' => (string) $model->name,
                 'url' => $model->url,
-                'status' => $model->status->value,
+                // A model created in this request doesn't carry the column's default
+                'status' => ($model->status ?? Status::Pending)->value,
                 'sync_time' => $model->sync_time === null ? null : (float) $model->sync_time,
                 'user_id' => $model->user_id,
             ] : null,

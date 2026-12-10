@@ -1105,7 +1105,7 @@ async fn provider_epg(playlist: &Playlist) -> laravel::Result<()> {
         )
         .await?;
     // `EpgListener::handleEpgCreated()`
-    crate::http::panel::request_job("process_epg_import", json!({ "epg_id": epg_id })).await?;
+    crate::jobs::ProcessEpgImport::new(epg_id, false).dispatch().await?;
     post_process::dispatch(
         post_process::Target {
             kind: post_process::Kind::Epg,
