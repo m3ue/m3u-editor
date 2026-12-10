@@ -5,8 +5,8 @@ namespace App\Http\Controllers;
 use App\Models\MediaServerIntegration;
 use App\Models\Network;
 use App\Models\User;
-use App\Services\NetworkBroadcastService;
 use App\Services\NetworkEpgService;
+use App\Services\RustWorker;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -65,9 +65,7 @@ class NetworkPlaylistController extends Controller
 
         // For on-demand broadcast: trigger startup so the stream is ready when the client connects.
         if ($network->broadcast_enabled && $network->broadcast_requested && $network->broadcast_on_demand && ! $network->isBroadcasting()) {
-            $broadcastService = app(NetworkBroadcastService::class);
-            $broadcastService->markConnectionSeen($network);
-            $broadcastService->startNow($network);
+            app(RustWorker::class)->controlNetworkBroadcast($network, 'start_on_connection');
         }
 
         $baseUrl = url('/');

@@ -99,7 +99,7 @@ pub use media_failover::{EpisodeFailover, SeriesFailover};
 pub use media_request::{ArrQueueEvent, MediaRequest};
 pub use media_server::{MediaServerChannel, MediaServerConnection, MediaServerSyncProgress, MediaServerSyncSettings};
 pub use media_source_match::{MediaServerIntegration, MediaSourceMatch};
-pub use network::{Network, NetworkContent, NetworkProgramme};
+pub use network::{BroadcastNetwork, Network, NetworkContent, NetworkProgramme};
 pub use output::{
     Bouquet, CustomPlaylistPolicy, OutputCustomPlaylist, OutputMergedPlaylist, OutputPlaylist, OutputPlaylistAlias,
     OutputUser, PlaylistAuth, Tag,

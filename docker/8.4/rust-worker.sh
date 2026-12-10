@@ -1,7 +1,7 @@
 #!/bin/sh
 # Runs the Rust worker's binary (rust-worker/) with only the variables it reads: `horizon` (the
-# Rust queue's master and its workers), `reverb:start` (the websocket server) and `serve` (the
-# public routes that have moved from PHP). Laravel for Rust also reads DB_CONNECTION, CACHE_STORE, QUEUE_CONNECTION and more,
+# Rust queue's master and its workers), `reverb:start` (the websocket server), `serve` (the
+# public routes that have moved from PHP) and `network:broadcast` (the network broadcast daemon). Laravel for Rust also reads DB_CONNECTION, CACHE_STORE, QUEUE_CONNECTION and more,
 # but expects different values than the PHP app does (postgres vs pgsql, memory vs array), so the
 # container's environment must not leak into it. Its config (rust-worker/src/config/) maps the
 # editor's DB_* and REDIS_* variables itself.
@@ -76,6 +76,12 @@ exec env -i \
     ${DVR_INITIAL_LOOKAHEAD_DAYS+DVR_INITIAL_LOOKAHEAD_DAYS="${DVR_INITIAL_LOOKAHEAD_DAYS}"} \
     ${DVR_MAX_ATTEMPTS_PER_AIRING+DVR_MAX_ATTEMPTS_PER_AIRING="${DVR_MAX_ATTEMPTS_PER_AIRING}"} \
     ${AIOSTREAMS_ENABLED+AIOSTREAMS_ENABLED="${AIOSTREAMS_ENABLED}"} \
+    ${BROADCAST_ON_DEMAND_DISCONNECT_SECONDS+BROADCAST_ON_DEMAND_DISCONNECT_SECONDS="${BROADCAST_ON_DEMAND_DISCONNECT_SECONDS}"} \
+    ${BROADCAST_ON_DEMAND_OVERLAP_SECONDS+BROADCAST_ON_DEMAND_OVERLAP_SECONDS="${BROADCAST_ON_DEMAND_OVERLAP_SECONDS}"} \
+    ${BROADCAST_ON_DEMAND_STARTUP_GRACE_SECONDS+BROADCAST_ON_DEMAND_STARTUP_GRACE_SECONDS="${BROADCAST_ON_DEMAND_STARTUP_GRACE_SECONDS}"} \
+    ${BROADCAST_ON_DEMAND_STARTUP_WAIT_SECONDS+BROADCAST_ON_DEMAND_STARTUP_WAIT_SECONDS="${BROADCAST_ON_DEMAND_STARTUP_WAIT_SECONDS}"} \
+    ${BROADCAST_ON_DEMAND_STARTUP_POLL_MS+BROADCAST_ON_DEMAND_STARTUP_POLL_MS="${BROADCAST_ON_DEMAND_STARTUP_POLL_MS}"} \
+    ${BROADCAST_ON_DEMAND_STARTUP_MIN_SEGMENTS+BROADCAST_ON_DEMAND_STARTUP_MIN_SEGMENTS="${BROADCAST_ON_DEMAND_STARTUP_MIN_SEGMENTS}"} \
     ${TRAKT_CLIENT_ID+TRAKT_CLIENT_ID="${TRAKT_CLIENT_ID}"} \
     ${SIMKL_CLIENT_ID+SIMKL_CLIENT_ID="${SIMKL_CLIENT_ID}"} \
     ${MDBLIST_CLIENT_ID+MDBLIST_CLIENT_ID="${MDBLIST_CLIENT_ID}"} \

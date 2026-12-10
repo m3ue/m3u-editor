@@ -15,9 +15,8 @@ This document explains the features and technical details of the Network broadca
 
 ## Quick operational checklist (when to use what) 📋
 
-- Enable and start broadcasting for one network: `php artisan network:broadcast:ensure {network_uuid_or_id}`
-- Fix stale/failed broadcasts: `php artisan network:broadcast:heal [--dry-run]`
-- Manually clean up old network segments: `php artisan network:cleanup-segments`
+- Enable and start broadcasting for one network: `sh docker/8.4/rust-worker.sh network:broadcast:ensure {network_uuid_or_id}`
+- Fix stale/failed broadcasts: `sh docker/8.4/rust-worker.sh network:broadcast:heal [--dry-run]`
 - Regenerate schedules (hourly job exists): `php artisan networks:regenerate-schedules`
 
 **Scheduled Broadcasts:**
@@ -27,7 +26,9 @@ This document explains the features and technical details of the Network broadca
 - The broadcast worker will automatically start the stream when the scheduled time is reached
 - Scheduled networks show status "Scheduled" with countdown in the networks list
 
-Tip: All HLS and broadcast segment GC runs automatically inside the proxy. Use `php artisan network:cleanup-segments` for a manual one-off sweep of old network segments. ✅
+The broadcast commands run in the Rust app (`rust-worker/`); `docker/8.4/rust-worker.sh` runs its binary with the container's settings. Locally, use `tools/dev-rust.sh` in its place.
+
+Tip: All HLS and broadcast segment GC runs automatically inside the proxy. ✅
 
 ---
 
@@ -37,7 +38,7 @@ Tip: All HLS and broadcast segment GC runs automatically inside the proxy. Use `
 - **Persisted broadcast reference**: When a broadcast starts we persist `broadcast_programme_id` and `broadcast_initial_offset_seconds` on the Network so restarts can resume at the right position.
 - **Real seeking**: The broadcast uses FFmpeg input-level seeking (`-ss` before `-i`) to ensure the stream actually begins at the calculated offset. The media server `StartTimeTicks` parameter is still used as a hint when fetching the media.
 - **Resilience & healing**: If FFmpeg dies, the heal command clears stale PID entries and attempts to restart using the persisted reference.
-- **HLS Garbage Collection**: The proxy runs background GC tasks automatically — one for streaming HLS temp dirs and one for broadcast segment directories. Use `php artisan network:cleanup-segments` for a manual sweep.
+- **HLS Garbage Collection**: The proxy runs background GC tasks automatically: one for streaming HLS temp dirs and one for broadcast segment directories.
 - **Xtream API support for networks**: `player_api.php` endpoints are supported so IPTV players can list networks and fetch EPG; `/live/` stream requests redirect to the network HLS URL.
 
 ---
@@ -46,13 +47,11 @@ Tip: All HLS and broadcast segment GC runs automatically inside the proxy. Use `
 
 ### Key classes & methods
 
-- NetworkBroadcastService
-  - `start(Network $network)`: Start a network broadcast; builds FFmpeg command & executes it in the background.
-  - `buildFfmpegCommand(Network $network, NetworkProgramme $programme, int $seekPosition)`: Builds command and adds `-ss` if seeking.
-  - `executeCommand(...)`: Runs `nohup ... & echo $!`, stores the PID, and persists `broadcast_programme_id` and `broadcast_initial_offset_seconds`.
-  - `isProcessRunning(Network $network)`: Verifies `/proc/<pid>/cmdline` contains `ffmpeg`.
-  - `cleanupSegments(Network $network)`: Deletes old `.ts` files older than a short retention (used in periodic cleanup and the `hls:gc` command).
-  - `getStatus(Network $network)`: Returns broadcast status including `playlist_exists`, `segment_count`, current programme timings.
+- `Broadcaster` (`rust-worker/src/network/broadcast.rs`)
+  - `start_now()` / `start_requested()`: Start a network broadcast by asking m3u-proxy to run it, seeking into the current programme and persisting `broadcast_programme_id` and `broadcast_initial_offset_seconds`.
+  - `stop()`: Stop the proxy's broadcast and clear the persisted state.
+  - `tick()`: One pass of the `network:broadcast` daemon (start scheduled and requested broadcasts, stop idle on-demand ones, heal dead ones).
+  - `handle_programme_ended()` / `handle_broadcast_failed()`: m3u-proxy's broadcast callbacks (the next programme, or a retry with backoff).
 
 - NetworkScheduleService
   - Generates daily programme schedules used by EPG actions and to determine current content.
@@ -87,7 +86,6 @@ ffmpeg -y -ss 3600 -re -reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 1
 - **Important:** tmpfs is RAM-backed and **non‑persistent** — contents are lost on reboot/container restart. Do **not** rely on tmpfs if you need segments to survive restarts.
 - **Sizing & GC guidance:** pick tmpfs size >= (segments_per_stream × avg_segment_size × concurrent_streams × safety_factor). Example: 20 segments × 1.5MB × 100 streams ≈ 3GB; add ×2 headroom. If using tmpfs, make GC more aggressive (e.g. `HLS_GC_INTERVAL=60`, `HLS_GC_AGE_THRESHOLD=180`) to avoid memory exhaustion.
 - **Recommendation:** for ephemeral/high‑performance staging use tmpfs; for production use a host directory (or host tmpfs) mapped into the container and tune `HLS_GC_*`. See `docs/hls-storage-config.md` for full examples and verification steps.
-- **Per-network cleanup** - `NetworkBroadcastService::cleanupSegments()` deletes segments older than the retention window.
 - **Hourly schedule** - `networks:regenerate-schedules` is scheduled to ensure daily EPG schedules are kept fresh.
 
 ---
@@ -111,10 +109,10 @@ ffmpeg -y -ss 3600 -re -reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 1
 - Run garbage collection (dry-run):
   - `php artisan hls:gc --dry-run --threshold=3600`
 - Heal stale broadcast state (dry-run then run):
-  - `php artisan network:broadcast:heal --dry-run`
-  - If dry-run shows stale pids, then `php artisan network:broadcast:heal` will clear them and attempt restarts
+  - `sh docker/8.4/rust-worker.sh network:broadcast:heal --dry-run`
+  - If dry-run shows stale broadcasts, then `sh docker/8.4/rust-worker.sh network:broadcast:heal` will clear them and attempt restarts
 - Manually enable, generate schedule, and start a network in one step:
-  - `php artisan network:broadcast:ensure <network_uuid_or_id>`
+  - `sh docker/8.4/rust-worker.sh network:broadcast:ensure <network_uuid_or_id>`
 
 ---
 
@@ -157,7 +155,7 @@ This section summarizes what has already been implemented for the Network → HL
 
 ### Completed (✅)
 - **Controller guards**: playlist/segment endpoints and legacy stream endpoint now require the network to be actively broadcasting (`isBroadcasting()`) before serving content.
-- **Stop cleanup**: `NetworkBroadcastService::stop()` clears persisted broadcast refs and deletes `live.m3u8`, `*.m3u8.tmp`, and `*.ts` files to prevent stale playback.
+- **Stop cleanup**: `Broadcaster::stop()` (`rust-worker/src/network/broadcast.rs`) clears persisted broadcast refs and deletes `live.m3u8`, `*.m3u8.tmp`, and `*.ts` files to prevent stale playback.
 - **Sequence tracking**: `broadcast_segment_sequence` and `broadcast_discontinuity_sequence` columns track HLS continuity across programme transitions. FFmpeg uses `-start_number` to continue segment numbering.
 - **Discontinuity markers**: `insertDiscontinuityMarker()` adds `#EXT-X-DISCONTINUITY` to playlists when transitioning between programmes.
 - **Non-cache headers**: segment and stream responses include `Cache-Control: no-cache, no-store, must-revalidate` (and related headers) to avoid proxies/browsers replaying stopped content.
@@ -197,9 +195,9 @@ This section summarizes what has already been implemented for the Network → HL
 - [ ] Add race-condition tests
 
 ### How to verify manually 🔍
-1. Start a broadcast: `php artisan network:broadcast:ensure <network_id>` or use Filament UI.
+1. Start a broadcast: `sh docker/8.4/rust-worker.sh network:broadcast:ensure <network_id>` or use Filament UI.
 2. Confirm playlist & segment are reachable (200 status) and segment header contains `Cache-Control` that includes `no-cache`.
-3. Stop the broadcast via Filament action (**Stop Broadcast**) or `app(\App\Services\NetworkBroadcastService::class)->stop($network)`.
+3. Stop the broadcast via Filament action (**Stop Broadcast**).
 4. Confirm playlist returns `503` (or `404` if files removed) and segment returns `503`/`404`.
 5. Confirm `storage/app/networks/<uuid>` no longer contains `live.m3u8`/`.ts` files for that network.
 6. Check Laravel logs for `HLS_METRIC: broadcast_stopped`.
@@ -215,19 +213,18 @@ This section summarizes what has already been implemented for the Network → HL
 - Configuration should be read via `config()` rather than `env()` in application code (config caching). `network_broadcast_enabled` lives in `config/app.php` and is controlled via `NETWORK_BROADCAST_ENABLED` env var.
 - Keep `HLS_GC_ENABLED=true` in environments where automatic cleanup is acceptable.
 - Always `--dry-run` the `hls:gc` command the first time you run it in a new environment.
-- When restarting broadcasts, persistent references ensure correct seek; however, if schedules are changed, the persisted programme may no longer match the current timeline — `network:broadcast:ensure` regenerates schedules if missing.
+- When restarting broadcasts, persistent references ensure correct seek; however, if schedules are changed, the persisted programme may no longer match the current timeline; `network:broadcast:ensure` regenerates schedules if missing.
 
 ---
 
 ## Where to look in the codebase 🔎
 
 - Service & logic:
-  - `app/Services/NetworkBroadcastService.php`
+  - `rust-worker/src/network/broadcast.rs` (broadcasts), `rust-worker/src/http/network_hls.rs` (the HLS routes)
   - `app/Services/NetworkScheduleService.php`
   - `app/Models/Network.php` (helpers like `getCurrentProgramme()`, persisted reference logic)
 - Commands:
-  - `app/Console/Commands/NetworkBroadcastEnsure.php`
-  - `app/Console/Commands/NetworkBroadcastHeal.php`
+  - `rust-worker/src/console/network_broadcast.rs` (`network:broadcast`, `network:broadcast:ensure`, `network:broadcast:heal`)
   - `app/Console/Commands/RegenerateNetworkSchedulesCommand.php`
 - Xtream API:
   - `app/Http/Controllers/XtreamApiController.php`

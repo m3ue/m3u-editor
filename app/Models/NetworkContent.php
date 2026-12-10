@@ -3,8 +3,8 @@
 namespace App\Models;
 
 use App\Jobs\RegenerateNetworkSchedule;
-use App\Services\NetworkBroadcastService;
 use App\Services\NetworkEpgService;
+use App\Services\RustWorker;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -105,7 +105,7 @@ class NetworkContent extends Model
                 // Stop any active broadcast
                 if ($network->broadcast_enabled && $network->broadcast_pid) {
                     try {
-                        app(NetworkBroadcastService::class)->stop($network);
+                        app(RustWorker::class)->controlNetworkBroadcast($network, 'stop');
                     } catch (\Throwable $e) {
                         Log::warning('Failed to stop broadcast after content removal', [
                             'network_id' => $network->id,
@@ -145,6 +145,8 @@ class NetworkContent extends Model
 
     /**
      * Get the network this content belongs to.
+     *
+     * @return BelongsTo<Network, $this>
      */
     public function network(): BelongsTo
     {

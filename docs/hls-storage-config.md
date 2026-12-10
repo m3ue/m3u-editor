@@ -222,7 +222,6 @@ The broadcast GC performs two passes on each interval:
 **Tips:**
 - Use `HLS_GC_ENABLED=false` to disable automatic GC (useful for local development or debugging).
 - Use `BROADCAST_GC_ENABLED=false` to disable broadcast segment cleanup independently.
-- Use `php artisan network:cleanup-segments` to manually trigger a one-off cleanup of old segments across all networks.
 
 ---
 

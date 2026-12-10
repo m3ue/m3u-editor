@@ -4,7 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Network;
 use App\Services\M3uProxyService;
-use App\Services\NetworkBroadcastService;
+use App\Services\RustWorker;
 use Illuminate\Http\Client\Response as ClientResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -18,12 +18,9 @@ class NetworkHlsController extends Controller
 {
     protected M3uProxyService $proxyService;
 
-    protected NetworkBroadcastService $broadcastService;
-
     public function __construct()
     {
         $this->proxyService = new M3uProxyService;
-        $this->broadcastService = app(NetworkBroadcastService::class);
     }
 
     /**
@@ -50,9 +47,7 @@ class NetworkHlsController extends Controller
                         $network->refresh();
 
                         if (! $network->isBroadcasting()) {
-                            $this->broadcastService->markConnectionSeen($network);
-                            $this->broadcastService->startNow($network);
-                            $network->refresh();
+                            app(RustWorker::class)->controlNetworkBroadcast($network, 'start_on_connection');
                         }
                     } finally {
                         $lock->release();
@@ -68,7 +63,7 @@ class NetworkHlsController extends Controller
                 return response('Broadcast not available', $response->status());
             }
 
-            if ($this->broadcastService->subtitlesEnabledForCurrentBroadcast($network)) {
+            if ($network->subtitlesEnabledForCurrentBroadcast()) {
                 // FFmpeg auto-converts a mapped subtitle stream to WebVTT and writes it
                 // as a companion sub-playlist (live_vtt.m3u8, derived from the video
                 // playlist's own filename) — but it never upgrades live.m3u8 itself
@@ -119,10 +114,10 @@ class NetworkHlsController extends Controller
         }
 
         if ($network->enabled && $network->broadcast_requested && $network->broadcast_on_demand) {
-            $this->broadcastService->markConnectionSeen($network);
+            $network->update(['broadcast_last_connection_at' => now()]);
 
             if (! $network->isBroadcasting()) {
-                $this->broadcastService->startRequested($network);
+                app(RustWorker::class)->controlNetworkBroadcast($network, 'start_requested');
             }
         }
 
@@ -146,7 +141,7 @@ class NetworkHlsController extends Controller
 
         if (! str_ends_with($filename, '.m3u8')) {
             if ($network->enabled && $network->broadcast_requested && $network->broadcast_on_demand) {
-                $this->broadcastService->markConnectionSeen($network);
+                $network->update(['broadcast_last_connection_at' => now()]);
             }
 
             return redirect()->to($this->proxyService->getProxyBroadcastFileUrl($network, $filename));

@@ -1709,7 +1709,7 @@ fn request_exception(status: u16, body: &[u8]) -> String {
 
 /// The route parameter encoding of Laravel's URL generator: `rawurlencode()`, with the
 /// characters it leaves readable put back.
-fn route_encode(value: &str) -> String {
+pub(crate) fn route_encode(value: &str) -> String {
     let mut encoded = String::new();
     for byte in value.bytes() {
         match byte {

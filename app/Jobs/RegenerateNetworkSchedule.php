@@ -3,7 +3,6 @@
 namespace App\Jobs;
 
 use App\Models\Network;
-use App\Services\NetworkBroadcastService;
 use App\Services\RustWorker;
 use Filament\Notifications\Notification;
 use Illuminate\Foundation\Queue\Queueable;
@@ -120,7 +119,7 @@ class RegenerateNetworkSchedule
 
         if ($restartBroadcast) {
             try {
-                app(NetworkBroadcastService::class)->restart($network);
+                app(RustWorker::class)->controlNetworkBroadcast($network, 'restart');
             } catch (Throwable $e) {
                 Log::error('Failed to restart broadcast after schedule generation', [
                     'network_id' => $network->id,

@@ -300,8 +300,8 @@ async fn invalidate_stream_caches(data: &Map<String, Value>) {
 }
 
 /// `handleBroadcastCallback()`: a network broadcast's FFmpeg exited. The transition or
-/// recovery runs in the editor (`NetworkBroadcastService`), queued so a retry's backoff
-/// doesn't hold the proxy's request open.
+/// recovery (`network::broadcast`) is queued so a retry's backoff doesn't hold the proxy's
+/// request open.
 async fn broadcast_callback(request: Request) -> laravel::Result<Response> {
     if let Some(response) = guard(&request, Callback::Broadcast).await {
         return Ok(response);
@@ -332,11 +332,12 @@ async fn broadcast_callback(request: Request) -> laravel::Result<Response> {
     };
     match event.as_deref() {
         Some("programme_ended" | "broadcast_failed") => {
-            crate::support::callbacks::push(
-                "default",
-                "App\\Jobs\\RustWorker\\NetworkBroadcastCallbackReceived@handle",
-                json!({ "network_id": id, "event": event, "data": data }),
-            )
+            crate::jobs::HandleNetworkBroadcastCallback {
+                network_id: id,
+                event: event.clone().unwrap_or_default(),
+                data,
+            }
+            .dispatch()
             .await?;
         }
         _ => tracing::warn!(network_id = id, event = event.as_deref(), "Unknown broadcast event"),

@@ -18,6 +18,7 @@ mod images;
 pub mod input;
 mod media_proxy;
 mod network;
+mod network_hls;
 pub(crate) mod panel;
 mod playlist;
 mod proxy_callback;
@@ -54,6 +55,7 @@ pub fn routes(router: &mut Router) {
     images::routes(router);
     media_proxy::routes(router);
     network::routes(router);
+    network_hls::routes(router);
     panel::routes(router);
     playlist::routes(router);
     proxy_callback::routes(router);

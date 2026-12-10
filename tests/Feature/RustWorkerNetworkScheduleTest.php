@@ -10,12 +10,12 @@ use App\Jobs\RegenerateNetworkSchedule;
 use App\Jobs\RustWorker\NetworkScheduleGenerated;
 use App\Models\Network;
 use App\Models\User;
-use App\Services\NetworkBroadcastService;
 use App\Services\RustWorker;
 use Filament\Notifications\DatabaseNotification;
 use Illuminate\Contracts\Queue\Job as QueueJob;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Notification;
+use Tests\Support\RecordingRustWorker;
 
 beforeEach(function () {
     Bus::fake();
@@ -61,25 +61,27 @@ it('leaves a content-change generation alone when auto-regeneration is off', fun
 });
 
 it('finishes the Rust worker\'s generation as the PHP job does', function () {
-    $this->mock(NetworkBroadcastService::class, fn ($mock) => $mock->shouldReceive('restart')->once()->andReturnTrue());
-
     (new NetworkScheduleGenerated)->handle(rustNetworkScheduleQueueJob(), [
         'result' => ['programmes' => 40],
         'context' => ['network_id' => $this->network->id, 'force_reset' => true, 'notify' => true, 'restart_broadcast' => true],
     ]);
 
     Notification::assertSentTo($this->user, DatabaseNotification::class, fn (DatabaseNotification $notification): bool => $notification->data['body'] === 'Fresh schedule generated for Parity TV.');
+    $worker = app(RustWorker::class);
+    assert($worker instanceof RecordingRustWorker);
+    expect(array_column($worker->pushedData('network.broadcast'), 'action'))->toBe(['restart']);
 });
 
 it('stays quiet for a background generation', function () {
-    $this->mock(NetworkBroadcastService::class, fn ($mock) => $mock->shouldNotReceive('restart'));
-
     (new NetworkScheduleGenerated)->handle(rustNetworkScheduleQueueJob(), [
         'result' => ['programmes' => 40],
         'context' => ['network_id' => $this->network->id, 'force_reset' => false, 'notify' => false, 'restart_broadcast' => false],
     ]);
 
     Notification::assertNothingSent();
+    $worker = app(RustWorker::class);
+    assert($worker instanceof RecordingRustWorker);
+    expect($worker->pushedData('network.broadcast'))->toBe([]);
 });
 
 it('reports a failed generation to the owner who asked for it', function () {

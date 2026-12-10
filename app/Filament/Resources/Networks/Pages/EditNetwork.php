@@ -6,7 +6,7 @@ use App\Filament\Resources\Networks\NetworkResource;
 use App\Filament\Resources\Playlists\PlaylistResource;
 use App\Models\Network;
 use App\Panel\Networks\GenerateNetworkSchedules;
-use App\Services\NetworkBroadcastService;
+use App\Services\RustWorker;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
 use Filament\Actions\DeleteAction;
@@ -50,35 +50,23 @@ class EditNetwork extends EditRecord
                     return null;
                 })
                 ->action(function (Network $record) {
-                    $service = app(NetworkBroadcastService::class);
-
                     // Mark as requested so worker will start it when time comes
                     $record->update(['broadcast_requested' => true]);
 
-                    $result = $service->startNow($record);
-
-                    // Refresh to get updated error message
-                    $record->refresh();
-
-                    if ($result) {
-                        Notification::make()
-                            ->success()
-                            ->title(__('Broadcast Started'))
-                            ->body("Broadcasting started for {$record->name}")
-                            ->send();
-                    } elseif ($record->broadcast_schedule_enabled && $record->broadcast_scheduled_start && now()->lt($record->broadcast_scheduled_start)) {
+                    if ($record->broadcast_schedule_enabled && $record->broadcast_scheduled_start && now()->lt($record->broadcast_scheduled_start)) {
                         Notification::make()
                             ->info()
                             ->title(__('Broadcast Scheduled'))
                             ->body("Broadcast will start at {$record->broadcast_scheduled_start->format('M j, Y H:i:s')} ({$record->broadcast_scheduled_start->diffForHumans()})")
                             ->send();
                     } else {
-                        $errorMsg = $record->broadcast_error ?? 'Could not start broadcast. Check that there is content scheduled.';
+                        // The worker starts it and notifies the owner how it went
+                        app(RustWorker::class)->controlNetworkBroadcast($record, 'start_now', notify: true);
 
                         Notification::make()
-                            ->danger()
-                            ->title(__('Failed to Start'))
-                            ->body($errorMsg)
+                            ->info()
+                            ->title(__('Starting Broadcast'))
+                            ->body(__('The broadcast for :name is starting. You will be notified when it is on air or if it fails to start.', ['name' => $record->name]))
                             ->send();
                     }
                 }),
@@ -94,8 +82,7 @@ class EditNetwork extends EditRecord
                 ->modalDescription(__('Stop the current broadcast. Viewers will be disconnected.'))
                 ->visible(fn (Network $record): bool => $record->isBroadcasting())
                 ->action(function (Network $record) {
-                    $service = app(NetworkBroadcastService::class);
-                    $service->stop($record);
+                    app(RustWorker::class)->controlNetworkBroadcast($record, 'stop');
 
                     Notification::make()
                         ->warning()

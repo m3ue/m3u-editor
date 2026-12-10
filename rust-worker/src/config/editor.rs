@@ -129,6 +129,34 @@ pub struct Editor {
     #[env("DVR_MAX_ATTEMPTS_PER_AIRING")]
     pub dvr_max_attempts_per_airing: Option<String>,
 
+    /// `(int) env('BROADCAST_ON_DEMAND_DISCONNECT_SECONDS', 120)`: how long an on-demand
+    /// network broadcast keeps running after the last viewer request.
+    #[env("BROADCAST_ON_DEMAND_DISCONNECT_SECONDS")]
+    pub broadcast_on_demand_disconnect_seconds: Option<String>,
+
+    /// `(int) env('BROADCAST_ON_DEMAND_OVERLAP_SECONDS', 30)`: added to the disconnect window to
+    /// absorb short reconnects.
+    #[env("BROADCAST_ON_DEMAND_OVERLAP_SECONDS")]
+    pub broadcast_on_demand_overlap_seconds: Option<String>,
+
+    /// `(int) env('BROADCAST_ON_DEMAND_STARTUP_WAIT_SECONDS', 8)`: how long a cold-started
+    /// on-demand network's first playlist request waits for FFmpeg's first segments.
+    #[env("BROADCAST_ON_DEMAND_STARTUP_WAIT_SECONDS")]
+    pub broadcast_on_demand_startup_wait_seconds: Option<String>,
+
+    /// `(int) env('BROADCAST_ON_DEMAND_STARTUP_POLL_MS', 400)`.
+    #[env("BROADCAST_ON_DEMAND_STARTUP_POLL_MS")]
+    pub broadcast_on_demand_startup_poll_ms: Option<String>,
+
+    /// `(int) env('BROADCAST_ON_DEMAND_STARTUP_MIN_SEGMENTS', 3)`.
+    #[env("BROADCAST_ON_DEMAND_STARTUP_MIN_SEGMENTS")]
+    pub broadcast_on_demand_startup_min_segments: Option<String>,
+
+    /// `(int) env('BROADCAST_ON_DEMAND_STARTUP_GRACE_SECONDS', 30)`: after a start, how long the
+    /// broadcast counts as running before the proxy reports it.
+    #[env("BROADCAST_ON_DEMAND_STARTUP_GRACE_SECONDS")]
+    pub broadcast_on_demand_startup_grace_seconds: Option<String>,
+
     /// `env('PUSH_RELAY_URL', 'https://push-relay.sparkison.dev')`: the relay TV notifications
     /// are pushed to devices through.
     #[env("PUSH_RELAY_URL")]
@@ -325,6 +353,48 @@ impl Editor {
         self.dvr_comskip_timeout_seconds
             .as_deref()
             .map_or(0, crate::support::numbers::int)
+    }
+
+    /// `config('proxy.broadcast_on_demand_disconnect_seconds')`, as `(int)` reads it.
+    pub fn broadcast_on_demand_disconnect_seconds(&self) -> i64 {
+        self.broadcast_on_demand_disconnect_seconds
+            .as_deref()
+            .map_or(120, crate::support::numbers::int)
+    }
+
+    /// `config('proxy.broadcast_on_demand_overlap_seconds')`, as `(int)` reads it.
+    pub fn broadcast_on_demand_overlap_seconds(&self) -> i64 {
+        self.broadcast_on_demand_overlap_seconds
+            .as_deref()
+            .map_or(30, crate::support::numbers::int)
+    }
+
+    /// `config('proxy.broadcast_on_demand_startup_wait_seconds')`, as `(int)` reads it.
+    pub fn broadcast_on_demand_startup_wait_seconds(&self) -> i64 {
+        self.broadcast_on_demand_startup_wait_seconds
+            .as_deref()
+            .map_or(8, crate::support::numbers::int)
+    }
+
+    /// `config('proxy.broadcast_on_demand_startup_poll_ms')`, as `(int)` reads it.
+    pub fn broadcast_on_demand_startup_poll_ms(&self) -> i64 {
+        self.broadcast_on_demand_startup_poll_ms
+            .as_deref()
+            .map_or(400, crate::support::numbers::int)
+    }
+
+    /// `config('proxy.broadcast_on_demand_startup_min_segments')`, as `(int)` reads it.
+    pub fn broadcast_on_demand_startup_min_segments(&self) -> i64 {
+        self.broadcast_on_demand_startup_min_segments
+            .as_deref()
+            .map_or(3, crate::support::numbers::int)
+    }
+
+    /// `config('proxy.broadcast_on_demand_startup_grace_seconds')`, as `(int)` reads it.
+    pub fn broadcast_on_demand_startup_grace_seconds(&self) -> i64 {
+        self.broadcast_on_demand_startup_grace_seconds
+            .as_deref()
+            .map_or(30, crate::support::numbers::int)
     }
 
     /// `config('dvr.initial_lookahead_days')`, as `(int)` reads it.

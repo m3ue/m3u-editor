@@ -38,7 +38,6 @@ class LazyPanelRegistry extends PanelRegistry
         'queue:work',
         'reverb:start',
         'schedule:run',
-        'network:broadcast',
     ];
 
     /**

@@ -3,8 +3,6 @@
 namespace App\Providers;
 
 use App\AI\PatchedAiManager;
-use App\Console\Commands\NetworkBroadcastEnsure;
-use App\Console\Commands\NetworkBroadcastHeal;
 use App\Enums\Status;
 use App\Events\EpgCreated;
 use App\Events\EpgDeleted;
@@ -39,7 +37,6 @@ use App\Services\AlertService;
 use App\Services\DateFormatService;
 use App\Services\EpgCacheService;
 use App\Services\GitInfoService;
-use App\Services\NetworkBroadcastService;
 use App\Services\NetworkChannelSyncService;
 use App\Services\OptionalQueueSupervisors;
 use App\Services\PlaylistService;
@@ -131,20 +128,6 @@ class AppServiceProvider extends ServiceProvider
                 $this->configureDynamicHttpsDetection();
             }
         });
-
-        // Register Artisan commands for HLS maintenance
-        if ($this->app->runningInConsole()) {
-            // Ensure command class file is loaded in environments without composer dump-autoload
-            $ensurePath = __DIR__.'/../Console/Commands/NetworkBroadcastEnsure.php';
-            if (file_exists($ensurePath)) {
-                require_once $ensurePath;
-            }
-
-            $this->commands([
-                NetworkBroadcastHeal::class,
-                NetworkBroadcastEnsure::class,
-            ]);
-        }
     }
 
     /**
@@ -1064,9 +1047,10 @@ class AppServiceProvider extends ServiceProvider
                 }
             });
             Network::deleting(function (Network $network) {
-                // Ensure any running broadcast is stopped and HLS files are removed
+                // Ensure any running broadcast is stopped and HLS files are removed (the row is
+                // gone by the time the worker runs, so it goes by the network's uuid)
                 try {
-                    app(NetworkBroadcastService::class)->stop($network);
+                    app(RustWorker::class)->controlNetworkBroadcast($network, 'stop_deleted');
                 } catch (Throwable $e) {
                     Log::warning('Failed to stop network broadcast during deletion', [
                         'network_id' => $network->id,

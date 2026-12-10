@@ -17,6 +17,17 @@ pub(crate) fn php_json(status: u16, data: &impl Serialize) -> Response {
     response
 }
 
+/// `response($text, $status)`: a plain body as Laravel sends it, as HTML.
+pub(crate) fn php_text(status: u16, body: &str) -> Response {
+    let mut response = Response::new(body.to_owned())
+        .with_status(StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR));
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/html; charset=UTF-8"),
+    );
+    response
+}
+
 /// Hands the request back to the editor: the container's nginx answers an `X-Accel-Redirect`
 /// to its internal `/@php` location by running PHP for the same request (same URI, headers
 /// and query), so the client gets the editor's own response.

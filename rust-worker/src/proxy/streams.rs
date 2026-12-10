@@ -188,6 +188,15 @@ pub fn dvr_callback_url(settings: &GeneralSettings, base_url: &str) -> String {
     with_callback_token(&format!("{url}/api/dvr/callback"))
 }
 
+/// `getBroadcastCallbackUrl()`: the network broadcast callback on the failover resolver when
+/// one is set, else on `ProxyFacade::getBaseUrl()`, with the proxy's token.
+pub fn broadcast_callback_url(settings: &GeneralSettings, base_url: &str) -> String {
+    let url = Settings::load(settings)
+        .resolver_url
+        .unwrap_or_else(|| base_url.to_owned());
+    with_callback_token(&format!("{url}/api/m3u-proxy/broadcast/callback"))
+}
+
 /// `getActiveStreamUrlForChannel()`: the internal URL of a live stream the proxy already has
 /// open for the channel (through any playlist), for a DVR recording to read from instead of
 /// opening its own provider connection. Catchup streams don't count, untranscoded ones win,

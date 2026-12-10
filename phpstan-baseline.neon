@@ -43,12 +43,6 @@ parameters:
 			path: app/Console/Commands/CleanupDuplicateMediaServerSeries.php
 
 		-
-			message: '#^Call to an undefined method App\\Services\\NetworkBroadcastService\:\:cleanupSegments\(\)\.$#'
-			identifier: method.notFound
-			count: 1
-			path: app/Console/Commands/CleanupNetworkSegments.php
-
-		-
 			message: '#^Call to function is_array\(\) with array will always evaluate to true\.$#'
 			identifier: function.alreadyNarrowedType
 			count: 1
@@ -71,24 +65,6 @@ parameters:
 			identifier: property.notFound
 			count: 1
 			path: app/Console/Commands/FixEmbySeriesLibraryId.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$name\.$#'
-			identifier: property.notFound
-			count: 2
-			path: app/Console/Commands/NetworkBroadcastWorker.php
-
-		-
-			message: '#^Parameter \#1 \$network of method App\\Services\\NetworkBroadcastService\:\:tick\(\) expects App\\Models\\Network, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 2
-			path: app/Console/Commands/NetworkBroadcastWorker.php
-
-		-
-			message: '#^While loop condition is always true\.$#'
-			identifier: while.alwaysTrue
-			count: 2
-			path: app/Console/Commands/NetworkBroadcastWorker.php
 
 		-
 			message: '#^Match expression does not handle remaining value\: string$#'
@@ -3187,24 +3163,6 @@ parameters:
 			path: app/Filament/Resources/Networks/RelationManagers/NetworkContentRelationManager.php
 
 		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$mediaServerIntegration\.$#'
-			identifier: property.notFound
-			count: 2
-			path: app/Filament/Resources/Networks/RelationManagers/NetworkContentRelationManager.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$name\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Filament/Resources/Networks/RelationManagers/NetworkContentRelationManager.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$playlist_id\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Filament/Resources/Networks/RelationManagers/NetworkContentRelationManager.php
-
-		-
 			message: '#^Method App\\Filament\\Resources\\Networks\\RelationManagers\\NetworkContentRelationManager\:\:getAvailableTracksFor\(\) should return array\{audio\: list\<array\{index\: int, label\: string, language\: string\|null\}\>, subtitle\: list\<array\{index\: int, label\: string, language\: string\|null\}\>\} but returns array\{audio\: list\<array\{index\: string, label\: string, language\: string\|null\}\>, subtitle\: list\<array\{index\: string, label\: string, language\: string\|null\}\>\}\.$#'
 			identifier: return.type
 			count: 1
@@ -5345,24 +5303,6 @@ parameters:
 			identifier: nullCoalesce.offset
 			count: 1
 			path: app/Http/Controllers/NetworkHlsController.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$api_key\.$#'
-			identifier: property.notFound
-			count: 2
-			path: app/Http/Controllers/NetworkStreamController.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$base_url\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Http/Controllers/NetworkStreamController.php
-
-		-
-			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Model\:\:isJellyfin\(\)\.$#'
-			identifier: method.notFound
-			count: 2
-			path: app/Http/Controllers/NetworkStreamController.php
 
 		-
 			message: '#^Call to function method_exists\(\) with App\\Models\\CustomPlaylist\|App\\Models\\MergedPlaylist\|App\\Models\\Playlist\|App\\Models\\PlaylistAlias and ''series'' will always evaluate to true\.$#'
@@ -7657,27 +7597,15 @@ parameters:
 			path: app/Models/Network.php
 
 		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$broadcast_enabled\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Models/NetworkContent.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$broadcast_pid\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Models/NetworkContent.php
-
-		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$id\.$#'
 			identifier: property.notFound
-			count: 5
+			count: 1
 			path: app/Models/NetworkContent.php
 
 		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$name\.$#'
 			identifier: property.notFound
-			count: 2
+			count: 1
 			path: app/Models/NetworkContent.php
 
 		-
@@ -7687,26 +7615,8 @@ parameters:
 			path: app/Models/NetworkContent.php
 
 		-
-			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Model\:\:networkContent\(\)\.$#'
-			identifier: method.notFound
-			count: 1
-			path: app/Models/NetworkContent.php
-
-		-
-			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Model\:\:programmes\(\)\.$#'
-			identifier: method.notFound
-			count: 1
-			path: app/Models/NetworkContent.php
-
-		-
 			message: '#^PHPDoc type array of property App\\Models\\NetworkContent\:\:\$casts is not covariant with PHPDoc type array\<string, string\> of overridden property Illuminate\\Database\\Eloquent\\Model\:\:\$casts\.$#'
 			identifier: property.phpDocType
-			count: 1
-			path: app/Models/NetworkContent.php
-
-		-
-			message: '#^Parameter \#1 \$network of method App\\Services\\NetworkBroadcastService\:\:stop\(\) expects App\\Models\\Network, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
 			count: 1
 			path: app/Models/NetworkContent.php
 
@@ -9563,72 +9473,6 @@ parameters:
 			identifier: nullsafe.neverNull
 			count: 1
 			path: app/Services/MergedGroupService.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$broadcast_transcode_session_id\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Services/NetworkBroadcastService.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$id\.$#'
-			identifier: property.notFound
-			count: 4
-			path: app/Services/NetworkBroadcastService.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$name\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Services/NetworkBroadcastService.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$uuid\.$#'
-			identifier: property.notFound
-			count: 2
-			path: app/Services/NetworkBroadcastService.php
-
-		-
-			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Model\:\:isEmby\(\)\.$#'
-			identifier: method.notFound
-			count: 1
-			path: app/Services/NetworkBroadcastService.php
-
-		-
-			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Model\:\:isPlex\(\)\.$#'
-			identifier: method.notFound
-			count: 4
-			path: app/Services/NetworkBroadcastService.php
-
-		-
-			message: '#^Offset 0 on non\-empty\-list\<string\> on left side of \?\? always exists and is not nullable\.$#'
-			identifier: nullCoalesce.offset
-			count: 1
-			path: app/Services/NetworkBroadcastService.php
-
-		-
-			message: '#^Parameter \#1 \$integration of class App\\Services\\PlexService constructor expects App\\Models\\MediaServerIntegration, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 2
-			path: app/Services/NetworkBroadcastService.php
-
-		-
-			message: '#^Parameter \#1 \$integration of static method App\\Services\\MediaServerService\:\:make\(\) expects App\\Models\\MediaServerIntegration, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 3
-			path: app/Services/NetworkBroadcastService.php
-
-		-
-			message: '#^Parameter \#1 \$network of method App\\Services\\NetworkBroadcastService\:\:cleanupTranscodeSession\(\) expects App\\Models\\Network, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Services/NetworkBroadcastService.php
-
-		-
-			message: '#^Property App\\Services\\NetworkBroadcastService\:\:\$proxyService in isset\(\) is not nullable nor uninitialized\.$#'
-			identifier: isset.initializedProperty
-			count: 1
-			path: app/Services/NetworkBroadcastService.php
 
 		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$id\.$#'

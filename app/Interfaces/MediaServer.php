@@ -79,7 +79,7 @@ interface MediaServer
      *
      * 'index' is a composite "{type_relative_position}:{native_id}" string, e.g.
      * "1:395784" — the type-relative position (0-indexed among streams of that same
-     * type, e.g. "the 2nd audio stream") is what NetworkBroadcastService forwards to
+     * type, e.g. "the 2nd audio stream") is what the Rust worker's network broadcast forwards to
      * the proxy for FFmpeg's `-map 0:a:{N}?` in Direct/Local mode; native_id (the
      * media server's own stream identifier — Plex's database-wide stream ID, Emby's
      * absolute container index) is what's forwarded to the media server's own

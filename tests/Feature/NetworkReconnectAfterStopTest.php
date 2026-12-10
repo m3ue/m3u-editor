@@ -2,18 +2,32 @@
 
 use App\Models\Network;
 use App\Models\User;
-use App\Services\NetworkBroadcastService;
+use App\Services\RustWorker;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Sleep;
+use Tests\Support\RecordingRustWorker;
 
 beforeEach(function () {
     $this->user = User::factory()->create();
     config()->set('session.driver', 'array');
 });
 
-it('playlist returns 503 after broadcast is stopped', function () {
+/**
+ * The broadcast controls handed to the Rust worker so far.
+ *
+ * @return list<array<string, mixed>>
+ */
+function networkReconnectBroadcastControls(): array
+{
+    $worker = app(RustWorker::class);
+    assert($worker instanceof RecordingRustWorker);
+
+    return $worker->pushedData('network.broadcast');
+}
+
+it('playlist returns 503 once the broadcast is stopped', function () {
     Carbon::setTestNow(now());
 
     // Mock proxy returning 404 (broadcast not running)
@@ -27,12 +41,9 @@ it('playlist returns 503 after broadcast is stopped', function () {
     $network = Network::factory()->for($this->user)->create([
         'broadcast_enabled' => true,
         'enabled' => true,
-        'broadcast_started_at' => now(),
-        'broadcast_pid' => 999999,
+        'broadcast_started_at' => null,
+        'broadcast_pid' => null,
     ]);
-
-    // Stop the broadcast
-    app(NetworkBroadcastService::class)->stop($network);
 
     // Verify playlist returns 503/404 (proxy returns 404)
     $playlistResp = $this->followingRedirects()->get(route('network.hls.playlist', ['network' => $network->uuid]));
@@ -41,7 +52,7 @@ it('playlist returns 503 after broadcast is stopped', function () {
     Carbon::setTestNow();
 })->group('serial');
 
-it('segment returns error after broadcast is stopped', function () {
+it('segment returns error once the broadcast is stopped', function () {
     Carbon::setTestNow(now());
 
     // Mock proxy returning 404 for segment (broadcast not running)
@@ -55,12 +66,9 @@ it('segment returns error after broadcast is stopped', function () {
     $network = Network::factory()->for($this->user)->create([
         'broadcast_enabled' => true,
         'enabled' => true,
-        'broadcast_started_at' => now(),
-        'broadcast_pid' => 999999,
+        'broadcast_started_at' => null,
+        'broadcast_pid' => null,
     ]);
-
-    // Stop the broadcast
-    app(NetworkBroadcastService::class)->stop($network);
 
     // Verify segment returns error (proxy returns 404)
     $segmentResp = $this->followingRedirects()->get(route('network.hls.segment', ['network' => $network->uuid, 'segment' => 'live000001']));
@@ -98,7 +106,7 @@ it('playlist works while broadcast is running', function () {
     Carbon::setTestNow();
 })->group('serial');
 
-it('playlist touch starts on-demand requested broadcast', function () {
+it('playlist touch asks the worker to start an on-demand requested broadcast', function () {
     Carbon::setTestNow(now());
 
     Http::fake([
@@ -114,27 +122,11 @@ it('playlist touch starts on-demand requested broadcast', function () {
         'broadcast_pid' => null,
     ]);
 
-    $service = Mockery::mock(NetworkBroadcastService::class);
-    $service->shouldReceive('subtitlesEnabledForCurrentBroadcast')->andReturn(false);
-    $service->shouldReceive('markConnectionSeen')->once()->andReturnUsing(function (Network $n): void {
-        $n->update(['broadcast_last_connection_at' => now()]);
-    });
-    $service->shouldReceive('startNow')->once()->andReturnUsing(function (Network $n): bool {
-        $n->update([
-            'broadcast_started_at' => now(),
-            'broadcast_pid' => 777,
-        ]);
-
-        return true;
-    });
-
-    app()->instance(NetworkBroadcastService::class, $service);
-
     $playlistResp = $this->get(route('network.hls.playlist', ['network' => $network->uuid]));
     $playlistResp->assertStatus(200);
 
-    $network->refresh();
-    expect($network->broadcast_last_connection_at)->not->toBeNull();
+    expect(networkReconnectBroadcastControls())->toHaveCount(1)
+        ->and(networkReconnectBroadcastControls()[0]['action'])->toBe('start_on_connection');
 
     Carbon::setTestNow();
 })->group('serial');
@@ -158,22 +150,17 @@ it('playlist fetch does not refresh on-demand connection heartbeat while already
         'broadcast_last_connection_at' => $initialHeartbeat,
     ]);
 
-    $service = Mockery::mock(NetworkBroadcastService::class);
-    $service->shouldReceive('subtitlesEnabledForCurrentBroadcast')->andReturn(false);
-    $service->shouldNotReceive('markConnectionSeen');
-    $service->shouldNotReceive('startRequested');
-    app()->instance(NetworkBroadcastService::class, $service);
-
     $playlistResp = $this->get(route('network.hls.playlist', ['network' => $network->uuid]));
     $playlistResp->assertStatus(200);
 
     expect($network->fresh()->broadcast_last_connection_at?->toIso8601String())
-        ->toBe($initialHeartbeat->toIso8601String());
+        ->toBe($initialHeartbeat->toIso8601String())
+        ->and(networkReconnectBroadcastControls())->toBe([]);
 
     Carbon::setTestNow();
 })->group('serial');
 
-it('waits briefly for first on-demand playlist after start', function () {
+it('waits briefly for the first on-demand playlist of a broadcast that just started', function () {
     Carbon::setTestNow(now());
     Sleep::fake();
 
@@ -194,27 +181,9 @@ it('waits briefly for first on-demand playlist after start', function () {
         'broadcast_requested' => true,
         'broadcast_on_demand' => true,
         'enabled' => true,
-        'broadcast_started_at' => null,
-        'broadcast_pid' => null,
+        'broadcast_started_at' => now(),
+        'broadcast_pid' => 9876,
     ]);
-
-    $service = Mockery::mock(NetworkBroadcastService::class);
-    $service->shouldReceive('subtitlesEnabledForCurrentBroadcast')->andReturn(false);
-    $service->shouldReceive('markConnectionSeen')->once()->andReturnUsing(function (Network $n): void {
-        $n->update([
-            'broadcast_last_connection_at' => now(),
-        ]);
-    });
-    $service->shouldReceive('startNow')->once()->andReturnUsing(function (Network $n): bool {
-        $n->update([
-            'broadcast_started_at' => now(),
-            'broadcast_pid' => 9876,
-        ]);
-
-        return true;
-    });
-
-    app()->instance(NetworkBroadcastService::class, $service);
 
     $playlistResp = $this->get(route('network.hls.playlist', ['network' => $network->uuid]));
     $playlistResp->assertStatus(200);
@@ -244,14 +213,9 @@ it('playlist cold-start is skipped when lock is already held by a concurrent req
     $lock = Cache::lock("network.on_demand.start.{$network->id}", 10);
     $lock->get();
 
-    $service = Mockery::mock(NetworkBroadcastService::class);
-    $service->shouldReceive('subtitlesEnabledForCurrentBroadcast')->andReturn(false);
-    $service->shouldNotReceive('startNow');
-    $service->shouldNotReceive('markConnectionSeen');
-    app()->instance(NetworkBroadcastService::class, $service);
-
     $playlistResp = $this->get(route('network.hls.playlist', ['network' => $network->uuid]));
     $playlistResp->assertStatus(200);
+    expect(networkReconnectBroadcastControls())->toBe([]);
 
     $lock->release();
     Carbon::setTestNow();
@@ -280,11 +244,6 @@ it('waits for runway even when startup playlist initially returns 200 with too f
         'broadcast_started_at' => now(),
         'broadcast_pid' => 9876,
     ]);
-
-    $service = Mockery::mock(NetworkBroadcastService::class);
-    $service->shouldReceive('subtitlesEnabledForCurrentBroadcast')->andReturn(false);
-    $service->shouldNotReceive('startNow');
-    app()->instance(NetworkBroadcastService::class, $service);
 
     $playlistResp = $this->get(route('network.hls.playlist', ['network' => $network->uuid]));
     $playlistResp->assertStatus(200);

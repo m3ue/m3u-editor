@@ -94,7 +94,6 @@ it('defers only for long-running background commands', function (?string $comman
     ['queue:work', true],
     ['reverb:start', true],
     ['schedule:run', true],
-    ['network:broadcast', true],
     ['filament:optimize', false],
     ['route:cache', false],
     ['app:refresh-playlist', false],

@@ -15,7 +15,7 @@ use App\Models\Network;
 use App\Models\Playlist;
 use App\Panel\Networks\GenerateNetworkSchedules;
 use App\Services\LogoCacheService;
-use App\Services\NetworkBroadcastService;
+use App\Services\RustWorker;
 use App\Support\Iso639Languages;
 use App\Traits\HasUserFiltering;
 use Carbon\Carbon;
@@ -297,8 +297,7 @@ class NetworkResource extends Resource implements CopilotResource
                                         ->afterStateUpdated(function ($state, $record) {
                                             // If network is being disabled and is currently broadcasting, stop it
                                             if ($state === false && $record && $record->isBroadcasting()) {
-                                                $service = app(NetworkBroadcastService::class);
-                                                $service->stop($record);
+                                                app(RustWorker::class)->controlNetworkBroadcast($record, 'stop');
 
                                                 Notification::make()
                                                     ->warning()
@@ -658,8 +657,7 @@ class NetworkResource extends Resource implements CopilotResource
                                 ->afterStateUpdated(function ($state, $record) {
                                     // If broadcast is being disabled and is currently running, stop it
                                     if ($state === false && $record && $record->isBroadcasting()) {
-                                        $service = app(NetworkBroadcastService::class);
-                                        $service->stop($record);
+                                        app(RustWorker::class)->controlNetworkBroadcast($record, 'stop');
 
                                         Notification::make()
                                             ->warning()
@@ -941,8 +939,7 @@ class NetworkResource extends Resource implements CopilotResource
                     ->afterStateUpdated(function ($record, $state) {
                         // If network is being disabled and is currently broadcasting, stop it
                         if ($state === false && $record->isBroadcasting()) {
-                            $service = app(NetworkBroadcastService::class);
-                            $service->stop($record);
+                            app(RustWorker::class)->controlNetworkBroadcast($record, 'stop');
 
                             Notification::make()
                                 ->warning()
@@ -1115,35 +1112,23 @@ class NetworkResource extends Resource implements CopilotResource
                         return null;
                     })
                     ->action(function (Network $record) {
-                        $service = app(NetworkBroadcastService::class);
-
                         // Mark as requested so worker will start it when time comes
                         $record->update(['broadcast_requested' => true]);
 
-                        $result = $service->startNow($record);
-
-                        // Refresh to get updated error message
-                        $record->refresh();
-
-                        if ($result) {
-                            Notification::make()
-                                ->success()
-                                ->title(__('Broadcast Started'))
-                                ->body("Broadcasting started for {$record->name}")
-                                ->send();
-                        } elseif ($record->broadcast_schedule_enabled && $record->broadcast_scheduled_start && now()->lt($record->broadcast_scheduled_start)) {
+                        if ($record->broadcast_schedule_enabled && $record->broadcast_scheduled_start && now()->lt($record->broadcast_scheduled_start)) {
                             Notification::make()
                                 ->info()
                                 ->title(__('Broadcast Scheduled'))
                                 ->body("Broadcast will start at {$record->broadcast_scheduled_start->format('M j, Y H:i:s')} ({$record->broadcast_scheduled_start->diffForHumans()})")
                                 ->send();
                         } else {
-                            $errorMsg = $record->broadcast_error ?? 'Could not start broadcast. Check that there is content scheduled.';
+                            // The worker starts it and notifies the owner how it went
+                            app(RustWorker::class)->controlNetworkBroadcast($record, 'start_now', notify: true);
 
                             Notification::make()
-                                ->danger()
-                                ->title(__('Failed to Start'))
-                                ->body($errorMsg)
+                                ->info()
+                                ->title(__('Starting Broadcast'))
+                                ->body(__('The broadcast for :name is starting. You will be notified when it is on air or if it fails to start.', ['name' => $record->name]))
                                 ->send();
                         }
                     })->button()->hiddenLabel()->size('sm'),
@@ -1157,8 +1142,7 @@ class NetworkResource extends Resource implements CopilotResource
                     ->modalDescription(__('Stop the current broadcast. Viewers will be disconnected.'))
                     ->visible(fn (Network $record): bool => $record->isBroadcasting())
                     ->action(function (Network $record) {
-                        $service = app(NetworkBroadcastService::class);
-                        $service->stop($record);
+                        app(RustWorker::class)->controlNetworkBroadcast($record, 'stop');
 
                         Notification::make()
                             ->warning()
@@ -1191,11 +1175,9 @@ class NetworkResource extends Resource implements CopilotResource
                         ->modalHeading(__('Start Broadcasting'))
                         ->modalDescription(__('Start broadcasting for the selected networks.'))
                         ->action(function (Collection $records): void {
-                            $service = app(NetworkBroadcastService::class);
-
                             foreach ($records as $record) {
                                 $record->update(['broadcast_requested' => true]);
-                                $service->startNow($record);
+                                app(RustWorker::class)->controlNetworkBroadcast($record, 'start_now');
                             }
 
                             Notification::make()
@@ -1214,10 +1196,8 @@ class NetworkResource extends Resource implements CopilotResource
                         ->modalHeading(__('Stop Broadcasting'))
                         ->modalDescription(__('Stop broadcasting for the selected networks.'))
                         ->action(function (Collection $records): void {
-                            $service = app(NetworkBroadcastService::class);
-
                             foreach ($records as $record) {
-                                $service->stop($record);
+                                app(RustWorker::class)->controlNetworkBroadcast($record, 'stop');
                             }
 
                             Notification::make()

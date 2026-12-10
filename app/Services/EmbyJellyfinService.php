@@ -1342,7 +1342,7 @@ class EmbyJellyfinService implements MediaServer
                 fn (array $s): bool => ($s['Type'] ?? '') === 'Subtitle' && ($s['IsTextSubtitleStream'] ?? false)
             ));
 
-            // A per-item override resolves (see NetworkBroadcastService::resolveTrackPreference)
+            // A per-item override resolves (see the Rust worker's network::broadcast track_preference())
             // to a numeric type-relative position — the same "Nth embedded subtitle stream,
             // counting bitmap ones too" position getAvailableTracks() reports — not a language
             // code, even though this parameter carries the network-level default's language when

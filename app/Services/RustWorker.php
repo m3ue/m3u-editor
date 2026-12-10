@@ -12,6 +12,7 @@ use App\Jobs\SyncVodStrmFiles;
 use App\Models\Epg;
 use App\Models\EpgMap;
 use App\Models\MediaServerIntegration;
+use App\Models\Network;
 use App\Models\Playlist;
 use App\Models\PlaylistSyncStatus;
 use App\Models\PostProcess;
@@ -248,6 +249,42 @@ class RustWorker
             'items' => array_values($items),
             'profile_id' => $profileId,
             'include_latest_season' => $includeLatestSeason,
+        ]);
+    }
+
+    /**
+     * Queue a network broadcast change on the Rust worker (`network.broadcast`, in place of
+     * the removed NetworkBroadcastService): `start_now` (with `notify`, the owner hears how it went),
+     * `start_requested` (an on-demand broadcast waits for a viewer), `start_on_connection` (a
+     * viewer was seen, so it starts now), `stop`, `restart`, or `stop_deleted` for a network
+     * being deleted (only the proxy's broadcast for its uuid is cleared).
+     *
+     * @param  'start_now'|'start_requested'|'start_on_connection'|'stop'|'restart'|'stop_deleted'  $action
+     */
+    public function controlNetworkBroadcast(Network $network, string $action, bool $notify = false): void
+    {
+        $this->push('network.broadcast', [
+            'network_id' => $network->id,
+            'action' => $action,
+            'uuid' => $network->uuid,
+            'notify' => $notify,
+        ]);
+    }
+
+    /**
+     * Queue the Rust handling of a network broadcast callback from the proxy
+     * (`network.broadcast-callback`): the next programme starts, or the failed broadcast
+     * recovers with backoff.
+     *
+     * @param  'programme_ended'|'broadcast_failed'  $event
+     * @param  array<string, mixed>  $data
+     */
+    public function handleNetworkBroadcastCallback(Network $network, string $event, array $data): void
+    {
+        $this->push('network.broadcast-callback', [
+            'network_id' => $network->id,
+            'event' => $event,
+            'data' => (object) $data,
         ]);
     }
 

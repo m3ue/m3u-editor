@@ -9,7 +9,6 @@ use App\Models\Episode;
 use App\Models\Network;
 use App\Models\NetworkContent;
 use App\Services\MediaServerService;
-use App\Services\NetworkBroadcastService;
 use Filament\Actions\Action;
 use Filament\Actions\BulkAction;
 use Filament\Actions\BulkActionGroup;
@@ -404,7 +403,7 @@ class NetworkContentRelationManager extends RelationManager
             return $empty;
         }
 
-        $itemId = app(NetworkBroadcastService::class)->getMediaServerItemId($content);
+        $itemId = Network::mediaServerItemIdFor($content);
         if (! $itemId) {
             return $empty;
         }

@@ -106,6 +106,8 @@ class Network extends Model
 
     /**
      * Get the media server integration this network is associated with.
+     *
+     * @return BelongsTo<MediaServerIntegration, $this>
      */
     public function mediaServerIntegration(): BelongsTo
     {
@@ -323,6 +325,58 @@ class Network extends Model
     public function getEffectiveGroupNameAttribute(): string
     {
         return $this->group_name ?: 'Networks';
+    }
+
+    /**
+     * The media server's id for a programme's content: the id in its info, else an episode's
+     * source id, else a VOD's movie data id (the Rust worker's `media_server_item_id()`).
+     */
+    public static function mediaServerItemIdFor(mixed $content): ?string
+    {
+        if (isset($content->info['media_server_id'])) {
+            return (string) $content->info['media_server_id'];
+        }
+
+        if (isset($content->source_episode_id) && $content->source_episode_id) {
+            return (string) $content->source_episode_id;
+        }
+
+        if (isset($content->source_channel_id) && $content->source_channel_id) {
+            return (string) $content->source_channel_id;
+        }
+
+        if (isset($content->movie_data['movie_data']['id'])) {
+            return (string) $content->movie_data['movie_data']['id'];
+        }
+
+        return null;
+    }
+
+    /**
+     * Whether the programme airing now exposes subtitles: a subtitle track preference (the
+     * content's override on this network, else the network's default) outside Server mode,
+     * whose transcode strips subtitles. The Rust worker's `subtitles_enabled_for_proxy()`.
+     */
+    public function subtitlesEnabledForCurrentBroadcast(): bool
+    {
+        $content = $this->getCurrentProgramme()?->contentable;
+
+        $preference = null;
+        if ($content instanceof Model) {
+            $override = NetworkContent::findForNetwork($this, $content)?->preferred_subtitle_track;
+            if ($override !== null && $override !== '') {
+                $preference = $override;
+            }
+        }
+        $preference ??= $this->preferred_subtitle_track;
+
+        if ($preference !== null && $preference !== '' && str_contains($preference, ':')) {
+            [$position, $nativeId] = explode(':', $preference, 2);
+            $preference = $this->transcode_mode === TranscodeMode::Server ? $nativeId : $position;
+        }
+
+        return $preference !== null && $preference !== ''
+            && $this->transcode_mode !== TranscodeMode::Server;
     }
 
     /**

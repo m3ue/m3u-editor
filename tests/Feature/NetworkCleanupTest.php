@@ -4,10 +4,11 @@ use App\Models\Channel;
 use App\Models\Network;
 use App\Models\NetworkContent;
 use App\Models\NetworkProgramme;
-use App\Services\NetworkBroadcastService;
 use App\Services\NetworkEpgService;
+use App\Services\RustWorker;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
+use Tests\Support\RecordingRustWorker;
 
 use function Pest\Laravel\mock;
 
@@ -22,52 +23,31 @@ beforeEach(function () {
     ]);
 });
 
-it('calls NetworkBroadcastService::stop when a network is deleted', function () {
-    $network = Network::factory()->activeBroadcast()->create();
+/**
+ * The broadcast controls handed to the Rust worker so far.
+ *
+ * @return list<array<string, mixed>>
+ */
+function networkCleanupBroadcastControls(): array
+{
+    $worker = app(RustWorker::class);
+    assert($worker instanceof RecordingRustWorker);
 
-    // Mock the service and expect stop() to be called with the network
-    mock(NetworkBroadcastService::class)
-        ->shouldReceive('stop')
-        ->once()
-        ->withArgs(function ($arg) use ($network) {
-            return $arg->id === $network->id;
-        })
-        ->andReturnTrue();
+    return $worker->pushedData('network.broadcast');
+}
+
+it('asks the worker to stop the broadcast by uuid when a network is deleted', function () {
+    $network = Network::factory()->activeBroadcast()->create();
 
     $network->delete();
 
     $this->assertDatabaseMissing('networks', ['id' => $network->id]);
-});
-
-it('stop sends cleanup request to proxy', function () {
-    $network = Network::factory()->activeBroadcast()->create();
-
-    $service = app(NetworkBroadcastService::class);
-    $service->stop($network);
-
-    // Verify proxy cleanup endpoint was called
-    Http::assertSent(function ($request) use ($network) {
-        return str_contains($request->url(), "/broadcast/{$network->uuid}") &&
-               $request->method() === 'DELETE';
-    });
-});
-
-it('stop updates network state correctly', function () {
-    $network = Network::factory()->activeBroadcast()->create([
-        'broadcast_requested' => true,
-        'broadcast_pid' => 12345,
-        'broadcast_started_at' => now(),
-        'broadcast_segment_sequence' => 100,
-    ]);
-
-    $service = app(NetworkBroadcastService::class);
-    $service->stop($network);
-
-    $network->refresh();
-    expect($network->broadcast_requested)->toBeFalse();
-    expect($network->broadcast_pid)->toBeNull();
-    expect($network->broadcast_started_at)->toBeNull();
-    expect($network->broadcast_segment_sequence)->toBe(0);
+    expect(networkCleanupBroadcastControls())->toBe([[
+        'network_id' => $network->id,
+        'action' => 'stop_deleted',
+        'uuid' => $network->uuid,
+        'notify' => false,
+    ]]);
 });
 
 it('deleted network endpoints return 404', function () {
@@ -117,12 +97,6 @@ it('stops broadcast and clears schedule when last content is removed', function 
 
     expect($network->programmes()->count())->toBe(1);
 
-    // Mock the services
-    mock(NetworkBroadcastService::class)
-        ->shouldReceive('stop')
-        ->once()
-        ->withArgs(fn ($arg) => $arg->id === $network->id);
-
     mock(NetworkEpgService::class)
         ->shouldReceive('generateEpg')
         ->once()
@@ -135,4 +109,6 @@ it('stops broadcast and clears schedule when last content is removed', function 
     $network->refresh();
     expect($network->programmes()->count())->toBe(0);
     expect($network->schedule_generated_at)->toBeNull();
+    expect(networkCleanupBroadcastControls())->toHaveCount(1)
+        ->and(networkCleanupBroadcastControls()[0]['action'])->toBe('stop');
 });

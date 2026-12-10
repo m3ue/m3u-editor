@@ -101,6 +101,10 @@
 		@media path_regexp ^/(?:recordings(?:/.*)?|series-rules(?:/.*)?|media-server/[^/]+/stream/[^/]+|(?:local|webdav)-media/[^/]+/stream/[^/]+|aiostreams-media/[^/]+/[^/]+/[^/]+/stream|cached-content/[^/]+/[^/]+/[^/]+|dvr/(?:signed/[^/]+(?:/live\.m3u8)?|[^/]+/[^/]+/[^/]+(?:/(?:live\.m3u8|edl))?))$
 		import rust @media
 
+		# A network's live HLS broadcast
+		@network_hls path_regexp ^/network/[^/]+/(?:live\.m3u8|live[0-9]+\.ts|hls-variant/live[^/]*\.(?:ts|vtt|m3u8))$
+		import rust @network_hls
+
 		# The UI: the dashboard, signing in and out, its translations, and the panel's paths
 		# (ported pages, or a redirect to the same page under /prev). Keep the panel's paths in
 		# step with PANEL_PATHS in rust-worker/src/http/ui/prev.rs.

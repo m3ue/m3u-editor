@@ -516,3 +516,26 @@ pub async fn stop_dvr_broadcast(network_id: &str) -> bool {
 pub async fn cleanup_dvr_broadcast(network_id: &str) -> bool {
     dvr_broadcast(network_id, false).await
 }
+
+/// The method of a `proxyRequest()`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Method {
+    Get,
+    Post,
+    Delete,
+}
+
+/// `M3uProxyService::proxyRequest()`: a request to the proxy's API with a 30 second timeout. A
+/// POST without data sends PHP's empty JSON array. Fails when the proxy can't be reached (or no
+/// base URL is configured, where PHP requests a relative URL).
+pub async fn proxy_request(method: Method, path: &str, data: Option<&Value>) -> laravel::Result<client::Response> {
+    let Some(url) = endpoint(path) else {
+        return Err(laravel::Error::msg(format!("No proxy base URL for {path}")));
+    };
+    let pending = match method {
+        Method::Get => request(client::get(url), 30),
+        Method::Post => request(client::post(url), 30).json(data.cloned().unwrap_or_else(|| serde_json::json!([]))),
+        Method::Delete => request(client::delete(url), 30),
+    };
+    Ok(pending.await?)
+}

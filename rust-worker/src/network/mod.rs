@@ -1,4 +1,5 @@
-//! Networks: generated programme schedules and their XMLTV guides.
+//! Networks: generated programme schedules, their XMLTV guides and their HLS broadcasts.
 
+pub mod broadcast;
 pub mod epg;
 pub mod schedule;

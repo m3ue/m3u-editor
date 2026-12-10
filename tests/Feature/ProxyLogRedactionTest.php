@@ -1,14 +1,10 @@
 <?php
 
 use App\Console\Commands\RegisterM3uProxyWebhook;
-use App\Enums\TranscodeMode;
 use App\Logging\AlertsHandler;
-use App\Models\Network;
-use App\Models\NetworkProgramme;
 use App\Models\StreamProfile;
 use App\Services\AlertService;
 use App\Services\M3uProxyService;
-use App\Services\NetworkBroadcastService;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Monolog\Formatter\JsonFormatter;
@@ -75,43 +71,6 @@ it('does not log transcode payloads or proxy response bodies', function () {
         ->not->toContain($secret)
         ->not->toContain('source_url')
         ->not->toContain('Authorization');
-});
-
-it('does not log broadcast payloads or source URLs', function () {
-    $secret = 'BROADCAST-PAYLOAD-SENTINEL';
-    $network = Network::factory()->create([
-        'enabled' => true,
-        'broadcast_enabled' => true,
-        'broadcast_requested' => true,
-        'transcode_mode' => TranscodeMode::Direct->value,
-    ]);
-    $programme = NetworkProgramme::factory()->create([
-        'network_id' => $network->id,
-        'start_time' => now()->subMinutes(5),
-        'end_time' => now()->addMinutes(55),
-        'duration_seconds' => 3600,
-    ]);
-
-    Http::fake([
-        '*/broadcast/*/start' => Http::response(['status' => 'started', 'ffmpeg_pid' => 12345]),
-    ]);
-
-    (new ReflectionMethod(NetworkBroadcastService::class, 'startViaProxy'))->invoke(
-        app(NetworkBroadcastService::class),
-        $network,
-        "https://provider.test/video?api_key={$secret}",
-        0,
-        3600,
-        $programme,
-    );
-
-    expect(formattedProxyLogs($this->proxyLogHandler))
-        ->toContain('Starting broadcast via proxy')
-        ->toContain((string) $network->id)
-        ->not->toContain($secret)
-        ->not->toContain('stream_url')
-        ->not->toContain('callback_url')
-        ->not->toContain('payload');
 });
 
 it('does not log failover response bodies', function () {

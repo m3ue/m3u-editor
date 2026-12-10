@@ -26,6 +26,7 @@ mod generate_epg_cache;
 mod import_epg_channels;
 mod import_playlist;
 mod media_server_sync;
+mod network_broadcast;
 mod network_schedule;
 mod plex_dvr_sync;
 mod populate_dvr_programmes;
@@ -79,6 +80,7 @@ pub use import_playlist::{
     ImportXtreamPlaylist, ProcessPlaylistImport,
 };
 pub use media_server_sync::{RefreshMediaServerLibrary, StartMediaServerSync, SyncMediaServer};
+pub use network_broadcast::{ControlNetworkBroadcast, HandleNetworkBroadcastCallback};
 pub use network_schedule::GenerateNetworkSchedule;
 pub use plex_dvr_sync::SyncPlexDvr;
 pub use populate_dvr_programmes::PopulateDvrProgrammes;

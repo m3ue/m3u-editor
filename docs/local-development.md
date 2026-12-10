@@ -53,6 +53,7 @@ Run each process in its own terminal, from the editor's folder:
 | `tools/dev-rust.sh serve --host 127.0.0.1 --port 36402` | **Required.** The UI, the public routes and the panel API. The PHP app calls the panel API at `RUST_HTTP_URL` (default `http://127.0.0.1:36402`). |
 | `tools/dev-rust.sh horizon` | The Rust app's queued jobs (imports, EPGs, DVR and more). |
 | `tools/dev-rust.sh reverb:start --host=127.0.0.1 --port=6005` | Websockets (live notifications and progress). Use your `.env`'s `REVERB_PORT`. |
+| `tools/dev-rust.sh network:broadcast` | Optional. Network broadcasts (the daemon that starts, transitions and heals live network streams). Only needed when working on networks. |
 | `php artisan horizon` | The PHP app's queued jobs, including the callbacks the Rust app hands back. |
 | `php artisan schedule:work` | Scheduled tasks (syncs, cleanups). |
 | `frankenphp run --config tools/Caddyfile.dev --adapter caddyfile` | Serves both apps on `http://127.0.0.1:8899` (see below). |
@@ -142,7 +143,8 @@ What runs where today. Update this section as work moves from PHP to Rust.
 **Rust** (`rust-worker/`):
 
 - The UI: the dashboard and sign-in. Pages not ported yet redirect to the same page under `/prev`, through a hand-off that keeps you signed in.
-- The public routes: playlists (M3U), EPGs, the Xtream API, HDHomeRun, streams and media proxies, artwork, short URLs, and the M3U TV web app.
+- The public routes: playlists (M3U), EPGs, the Xtream API, HDHomeRun, streams and media proxies, artwork, short URLs, a network's live HLS broadcast, and the M3U TV web app.
+- Network broadcasts: the `network:broadcast` daemon (with `network:broadcast:ensure` and `network:broadcast:heal`), the panel's start and stop, and m3u-proxy's broadcast callbacks.
 - The panel API (`/internal/panel/*`), which the Filament panel calls for its actions.
 - Reverb (websockets).
 - Queued jobs:
@@ -161,8 +163,8 @@ What runs where today. Update this section as work moves from PHP to Rust.
 
 - The Filament panel under `/prev`, for the pages not yet in the UI.
 - The database migrations and settings.
-- The scheduler (`schedule:run`), `network:broadcast`, and Horizon for the jobs not yet ported.
-- The callbacks the Rust app still hands back: network broadcast events and schedule notifications, the playlist backup before a sync, and resuming (or failing) a PHP job chain that a Rust run took over. Chains come from panel actions and go away as those actions move to the UI.
+- The scheduler (`schedule:run`) and Horizon for the jobs not yet ported.
+- The callbacks the Rust app still hands back: schedule notifications, the playlist backup before a sync, and resuming (or failing) a PHP job chain that a Rust run took over. Chains come from panel actions and go away as those actions move to the UI.
 
 **Next:**
 

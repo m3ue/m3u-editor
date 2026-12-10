@@ -12,9 +12,9 @@ use App\Models\PlaylistProfile;
 use App\Models\StreamProfile;
 use App\Services\M3uProxyService;
 use App\Services\MediaSourcePreferenceService;
-use App\Services\NetworkBroadcastService;
 use App\Services\PlaylistService;
 use App\Services\ProfileService;
+use App\Services\RustWorker;
 use App\Services\StreamHistoryRecorder;
 use App\Services\StreamProfileRuleEvaluator;
 use App\Settings\GeneralSettings;
@@ -503,17 +503,12 @@ class M3uProxyApiController extends Controller
         }
 
         try {
-            $service = app(NetworkBroadcastService::class);
-
             switch ($event) {
                 case 'programme_ended':
-                    // Programme completed normally - transition to next
-                    $service->handleProgrammeEnded($network, $data);
-                    break;
-
                 case 'broadcast_failed':
-                    // Broadcast failed - log error and attempt recovery
-                    $service->handleBroadcastFailed($network, $data);
+                    // The transition or recovery runs on the Rust worker, queued so a retry's
+                    // backoff doesn't hold the proxy's request open
+                    app(RustWorker::class)->handleNetworkBroadcastCallback($network, $event, (array) $data);
                     break;
 
                 default:

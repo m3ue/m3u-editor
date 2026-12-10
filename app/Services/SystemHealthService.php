@@ -55,7 +55,7 @@ class SystemHealthService
         'postgresql' => '/^(\S*\/)?postgres(\s|:|$)/',
         'redis' => '/(^|\/)redis-server(\s|$)/',
         'm3u_proxy' => '/m3u-proxy\/main\.py/',
-        'network_broadcast' => '/artisan network:broadcast/',
+        'network_broadcast' => '/m3ue-worker network:broadcast(\s|$)/',
     ];
 
     /**
