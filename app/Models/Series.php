@@ -4,8 +4,7 @@ namespace App\Models;
 
 use App\Enums\PlaylistSourceType;
 use App\Exceptions\XtreamRateLimitedException;
-use App\Jobs\FetchTmdbIds;
-use App\Jobs\SyncSeriesStrmFiles;
+use App\Services\RustWorker;
 use App\Services\XtreamService;
 use App\Settings\GeneralSettings;
 use App\Support\LocalMetadata;
@@ -20,7 +19,6 @@ use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasManyThrough;
 use Illuminate\Database\Eloquent\Relations\MorphToMany;
-use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -133,6 +131,8 @@ class Series extends Model
 
     /**
      * The same series in other playlists, in failover order.
+     *
+     * @return HasManyThrough<Series, SeriesFailover, $this>
      */
     public function failoverSeries(): HasManyThrough
     {
@@ -681,22 +681,18 @@ class Series extends Model
                 // Update last fetched timestamp for the series (always, regardless of episode count).
                 $this->update($update);
 
-                $jobs = [];
+                $steps = [];
                 if ($dispatchTmdb && $settings->tmdb_auto_lookup_on_import && $this->enabled) {
-                    // If TMDB auto lookup enabled, dispatch job to fetch TMDB metadata for episodes
-                    $jobs[] = new FetchTmdbIds(
-                        seriesIds: [$this->id],
-                        overwriteExisting: $refresh,
-                        sendCompletionNotification: false,
-                    );
+                    // The episodes' TMDB metadata
+                    $steps[] = ['step' => 'tmdb_lookup', 'series_ids' => [$this->id], 'overwrite_existing' => $refresh, 'send_completion_notification' => false];
                 }
                 if ($sync && $this->enabled) {
-                    // Dispatch the job to sync .strm files
-                    $jobs[] = new SyncSeriesStrmFiles(series: $this, notify: false);
+                    // Then the .strm files
+                    $steps[] = ['step' => 'series_strm', 'ids' => [$this->id], 'notify' => false];
                 }
 
-                if (count($jobs) > 0) {
-                    Bus::chain($jobs)->dispatch();
+                if ($steps !== []) {
+                    app(RustWorker::class)->runFollowUps($steps);
                 }
 
             }
@@ -705,9 +701,8 @@ class Series extends Model
             return true;
         } catch (XtreamRateLimitedException $e) {
             // Let the account-wide cooldown propagate to the caller instead of
-            // being swallowed here as a single-series failure — callers that
-            // loop over many series (e.g. ProcessM3uImportSeriesEpisodes::processBatch)
-            // need to know to stop, not just skip this one series.
+            // being swallowed here as a single-series failure: callers that
+            // loop over many series need to know to stop, not just skip this one.
             throw $e;
         } catch (\Throwable $e) {
             // Catch Throwable, not Exception: a TypeError/Error here (e.g. bad

@@ -3,11 +3,10 @@
 namespace App\Panel\Playlists;
 
 use App\Enums\Status;
-use App\Jobs\ProcessM3uImportSeries;
 use App\Models\Playlist;
 use App\Models\User;
 use App\Panel\PanelAction;
-use Illuminate\Support\Facades\Bus;
+use App\Services\RustWorker;
 use Illuminate\Support\Facades\Validator;
 
 /**
@@ -34,7 +33,7 @@ class ProcessPlaylistSeries extends PanelAction
                 'status' => Status::Processing,
                 'series_progress' => 0,
             ]);
-            Bus::dispatch(new ProcessM3uImportSeries($playlist, force: true, overwriteExisting: $overwrite));
+            app(RustWorker::class)->processSeriesMetadata(['playlist_id' => $playlist->id, 'user_id' => $playlist->user_id, 'overwrite_existing' => $overwrite, 'import' => true]);
         }
 
         return ['processing' => $playlists->modelKeys()];

@@ -524,8 +524,8 @@ class RustWorker
     }
 
     /**
-     * Queue the Rust series import of SyncXtreamSeries. App\Jobs\RustWorker\XtreamSeriesSynced
-     * queues the enabled series' episodes.
+     * Queue the Rust series import of SyncXtreamSeries, which then fetches the enabled series'
+     * episodes.
      *
      * @param  array<string, mixed>  $options
      */
@@ -588,21 +588,6 @@ class RustWorker
     }
 
     /**
-     * Rebuild a playlist's media source matches for its Media Source Match phase, in place of
-     * MatchMediaServerSources (`playlist.media-source-match`).
-     * App\Jobs\RustWorker\MediaSourcesMatched gets $context back.
-     *
-     * @param  array{sync_run_id: ?int, chain?: ?string}  $context
-     */
-    public function matchMediaSources(Playlist $playlist, array $context): string
-    {
-        return $this->push('playlist.media-source-match', [
-            'playlist_id' => $playlist->id,
-            'timezone' => date_default_timezone_get(),
-            'context' => $context,
-        ]);
-    }
-
     /**
      * Sync one of a playlist's Custom Playlist Sync rules for its pipeline phase, in place of
      * AutoSyncGroupsToCustomPlaylist (`playlist.custom-playlist-sync`).
@@ -736,61 +721,43 @@ class RustWorker
     }
 
     /**
-     * Fetch a playlist's due VOD metadata from its Xtream provider for ProcessVodChannels
-     * (`playlist.fetch-vod-metadata`).
+     * Run follow-up steps in order (`follow-ups`), in place of a chain of FetchTmdbIds,
+     * RunPlaylistFindReplaceRules, SyncVodStrmFiles, SyncSeriesStrmFiles and
+     * MatchMediaServerSources. Each step is `['step' => tmdb_lookup|series_strm|vod_strm|find_replace|match_sources, ...]`.
      *
-     * @param  array<int, array<int, int>>  $chunks
-     * @param  array<string, mixed>  $context
+     * @param  list<array<string, mixed>>  $steps
      */
-    public function fetchVodMetadata(Playlist $playlist, array $chunks, array $context, bool $refresh = false): string
+    public function runFollowUps(array $steps): string
     {
-        return $this->pushVodMetadata($playlist, $chunks, $context, false, $refresh);
+        return $this->push('follow-ups', ['steps' => $steps]);
     }
 
     /**
-     * Fetch named VOD channels' metadata (the fetch actions, through ProcessVodChannels):
-     * the playlist's progress is left alone, and
-     * App\Jobs\RustWorker\VodMetadataFetched notifies $notifyUserId and looks the fetched
-     * channels' TMDB ids up instead of finishing a playlist run. $refresh fetches channels
-     * fetched before again (Overwrite Existing Metadata).
+     * Fetch VOD metadata from the Xtream provider (`vod.process`), in place of
+     * ProcessVodChannels: the named channels (the fetch actions), or a playlist's due movies.
+     * $force fetches channels fetched before again.
      *
-     * @param  array<int>  $channelIds  channels of $playlist
+     * @param  array<int>|null  $channelIds
      */
-    public function fetchVodMetadataItems(Playlist $playlist, array $channelIds, ?int $notifyUserId, bool $refresh = false): string
+    public function processVodMetadata(?int $playlistId, ?array $channelIds = null, bool $force = false): string
     {
-        $channelIds = array_values(array_map('intval', $channelIds));
-        sort($channelIds);
-
-        return $this->pushVodMetadata($playlist, array_chunk($channelIds, 100), [
-            'sync_run_id' => null,
-            'items' => true,
-            'notify_user_id' => $notifyUserId,
-            'channel_ids' => $channelIds,
-        ], true, $refresh);
-    }
-
-    /**
-     * @param  array<int, array<int, int>>  $chunks
-     * @param  array<string, mixed>  $context
-     */
-    private function pushVodMetadata(Playlist $playlist, array $chunks, array $context, bool $items, bool $refresh): string
-    {
-        $xtream = app(XtreamService::class)->init(playlist: $playlist, retryLimit: 5);
-
-        return $this->push('playlist.fetch-vod-metadata', [
-            'options' => [
-                'playlist_id' => $playlist->id,
-                'chunks' => $chunks,
-                'xtream' => $xtream ? $xtream->rustConnection() : null,
-                'rate_limited' => $xtream ? $xtream->isRateLimited() : false,
-                'throttle' => self::providerThrottle(),
-                'batch_concurrency' => (int) config('horizon.defaults.m3u-editor-queue.maxProcesses', 12),
-                'items' => $items,
-                'refresh' => $refresh,
-            ],
-            'timezone' => date_default_timezone_get(),
-            'context' => $context,
+        return $this->push('vod.process', [
+            'channel_ids' => $channelIds === null ? null : array_values(array_map('intval', $channelIds)),
+            'playlist_id' => $playlistId,
+            'force' => $force,
         ]);
+    }
+
+    /**
+     * Fetch series metadata from the Xtream provider (`series.process`), in place of
+     * ProcessM3uImportSeries (`import`) and ProcessM3uImportSeriesEpisodes: named series, a
+     * playlist's eligible series, or those of every playlist of the user's.
+     *
+     * @param  array{series_ids?: list<int>, playlist_id?: int|null, all_playlists?: bool, user_id?: int|null, notify?: bool, overwrite_existing?: bool, sync_stream_files?: bool|null, import?: bool}  $arguments
+     */
+    public function processSeriesMetadata(array $arguments): string
+    {
+        return $this->push('series.process', $arguments);
     }
 
     /**
@@ -813,60 +780,6 @@ class RustWorker
     public function refreshDynamicGroups(int $playlistId, int $delaySeconds = 0): string
     {
         return $this->push('playlist.refresh-dynamic-groups', ['playlist_id' => $playlistId], delaySeconds: $delaySeconds);
-    }
-
-    /**
-     * Fetch a playlist's series metadata for its Series Metadata phase, in place of
-     * ProcessM3uImportSeriesEpisodes' chains of batches (`playlist.fetch-series-metadata`).
-     *
-     * @param  array<string, mixed>  $options
-     * @param  array<string, mixed>  $context
-     */
-    public function fetchSeriesMetadata(Playlist $playlist, array $options, array $context): string
-    {
-        $xtream = app(XtreamService::class)->init(playlist: $playlist, retryLimit: 5);
-
-        return $this->push('playlist.fetch-series-metadata', [
-            'options' => [
-                ...$options,
-                'xtream' => $xtream ? $xtream->rustConnection() : null,
-                'rate_limited' => $xtream ? $xtream->isRateLimited() : false,
-                'throttle' => self::providerThrottle(),
-            ],
-            'timezone' => date_default_timezone_get(),
-            'context' => $context,
-        ]);
-    }
-
-    /**
-     * Fetch named series' metadata (the fetch actions and failover repairs, through
-     * ProcessM3uImportSeriesEpisodes), eligible or not, without the playlist's progress:
-     * App\Jobs\RustWorker\SeriesMetadataFetched notifies and queues the fetched series'
-     * TMDB lookup and STRM sync as Series::fetchMetadata() does.
-     *
-     * @param  array<int>  $seriesIds  series of $playlist
-     */
-    public function fetchSeriesMetadataItems(Playlist $playlist, array $seriesIds, bool $overwriteExisting, bool $notify, bool $syncStreamFiles): string
-    {
-        $seriesIds = array_values(array_map('intval', $seriesIds));
-        sort($seriesIds);
-
-        return $this->fetchSeriesMetadata($playlist, [
-            'playlist_id' => $playlist->id,
-            'user_id' => $playlist->user_id,
-            'total' => count($seriesIds),
-            'preserve_series_metadata' => ! $overwriteExisting && (bool) $playlist->preserve_series_metadata,
-            'overwrite_existing' => $overwriteExisting,
-            'abort_on_failure' => false,
-            'series_ids' => $seriesIds,
-        ], [
-            'sync_run_id' => null,
-            'items' => true,
-            'series_ids' => $seriesIds,
-            'notify' => $notify,
-            'overwrite_existing' => $overwriteExisting,
-            'sync_stream_files' => $syncStreamFiles,
-        ]);
     }
 
     /**

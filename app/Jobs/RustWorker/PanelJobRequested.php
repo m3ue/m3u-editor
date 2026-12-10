@@ -2,12 +2,8 @@
 
 namespace App\Jobs\RustWorker;
 
-use App\Jobs\FetchTmdbIds;
-use App\Jobs\MatchMediaServerSources;
 use App\Jobs\ProcessEpgImport;
 use App\Jobs\ProcessM3uImport;
-use App\Jobs\ProcessM3uImportSeries;
-use App\Jobs\ProcessVodChannels;
 use App\Models\Epg;
 use App\Models\Playlist;
 use App\Models\User;
@@ -21,17 +17,15 @@ use Illuminate\Support\Facades\Bus;
 /**
  * Pushed onto the `default` queue by the Rust app's panel API when an action it served
  * hands work to the editor's jobs: a playlist import in the sync run the action started,
- * a media server library sync, a playlist's series or VOD metadata fetch, a TMDB fetch, an
- * EPG import, or a Plex DVR sync. Delayed work
- * comes back here too, once the worker has held it for the delay (`editor.request-job`). The worker's jobs
- * use it too: the rest of the PHP job
- * chain a run took over (`resume_chain`), that chain's catch callbacks when the run failed
- * (`fail_chain`), or the jobs a TMDB lookup runs once it finished (`dispatch_chain`).
+ * an EPG import, or a queued panel action. Delayed work comes back here too, once the worker
+ * has held it for the delay (`editor.request-job`). The worker's jobs use it too: the rest of
+ * the PHP job chain a run took over (`resume_chain`), or that chain's catch callbacks when the
+ * run failed (`fail_chain`).
  */
 class PanelJobRequested
 {
     /**
-     * @param  array{job: string, data: array<string, mixed>}  $data  `job` is process_m3u_import, process_series, process_vod, fetch_tmdb_ids (`match_source_playlist_ids` chains a source match rebuild for each after the lookup), process_epg_import (`queued_at` for a delayed resync), resume_chain, fail_chain (`chain` and `message`), dispatch_chain or panel_action
+     * @param  array{job: string, data: array<string, mixed>}  $data  `job` is process_m3u_import, process_epg_import (`queued_at` for a delayed resync), resume_chain, fail_chain (`chain` and `message`) or panel_action
      */
     public function handle(Job $job, array $data): void
     {
@@ -42,38 +36,12 @@ class PanelJobRequested
             'process_m3u_import' => ($found = $playlist())
                 ? Bus::dispatch(new ProcessM3uImport($found, force: true, syncRunId: (int) $input['sync_run_id']))
                 : null,
-            'process_series' => ($found = $playlist())
-                ? Bus::dispatch(new ProcessM3uImportSeries($found, force: true, overwriteExisting: (bool) $input['overwrite_existing']))
-                : null,
-            'process_vod' => ($found = $playlist())
-                ? Bus::dispatch(new ProcessVodChannels(playlist: $found, force: (bool) $input['overwrite_existing']))
-                : null,
-            'fetch_tmdb_ids' => Bus::dispatch(new FetchTmdbIds(
-                vodChannelIds: $input['vod_channel_ids'] ?? null,
-                seriesIds: $input['series_ids'] ?? null,
-                vodPlaylistId: $input['vod_playlist_id'] ?? null,
-                seriesPlaylistId: $input['series_playlist_id'] ?? null,
-                allVodPlaylists: (bool) ($input['all_vod_playlists'] ?? false),
-                allSeriesPlaylists: (bool) ($input['all_series_playlists'] ?? false),
-                overwriteExisting: (bool) $input['overwrite_existing'],
-                user: User::find($input['user_id']),
-                postCompletionJobs: array_map(
-                    fn (int $playlistId): MatchMediaServerSources => new MatchMediaServerSources($playlistId),
-                    $input['match_source_playlist_ids'] ?? [],
-                ),
-                vodGroupIds: $input['vod_group_ids'] ?? null,
-                seriesCategoryIds: $input['series_category_ids'] ?? null,
-            )),
             'process_epg_import' => ($epg = Epg::find($input['epg_id'] ?? null))
                 ? Bus::dispatch($this->epgImport($epg, $input['queued_at'] ?? null))
                 : null,
             'resume_chain' => app(RustWorker::class)->resumeChain($input['chain'] ?? null),
             // A failed run outside the sync pipeline: the catch callbacks of the chain it took over
             'fail_chain' => app(RustWorker::class)->failChain($input['chain'] ?? null, new Exception((string) ($input['message'] ?? ''))),
-            // A finished TMDB lookup's post-completion jobs (FetchTmdbIds' serialized list)
-            'dispatch_chain' => filled($input['jobs'] ?? null)
-                ? Bus::chain(unserialize(base64_decode((string) $input['jobs'])))->dispatch()
-                : null,
             'panel_action' => $this->queuePanelAction($input),
             default => null,
         };

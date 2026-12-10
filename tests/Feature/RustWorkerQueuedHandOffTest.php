@@ -1,14 +1,12 @@
 <?php
 
 /**
- * Probes, STRM syncs, series metadata fetches and ad-hoc media source rebuilds queued outside the
- * sync pipeline hand their work to the Rust worker when it's enabled, and its callbacks finish
+ * Probes and STRM syncs queued outside the sync pipeline, and ad-hoc media source rebuilds,
+ * hand their work to the Rust worker when it's enabled, and its callbacks finish
  * them as the PHP orchestrators would (no phase to complete).
  */
 
-use App\Jobs\MatchMediaServerSources;
 use App\Jobs\ProbeChannelStreams;
-use App\Jobs\ProcessM3uImportSeriesEpisodes;
 use App\Jobs\RustWorker\MediaSourcesMatched;
 use App\Jobs\SyncSeriesStrmFiles;
 use App\Jobs\SyncVodStrmFiles;
@@ -72,24 +70,7 @@ it('hands a playlist-wide STRM sync to the Rust worker, and a filtered one per p
     ($this->queued)(new SyncSeriesStrmFiles(playlist_id: $this->playlist->id, user_id: $this->user->id, series_ids: [$series->id]))->handle();
 });
 
-it('hands a playlist\'s series metadata fetch to the Rust worker without aborting on a failed series', function () {
-    Series::factory()->create(['user_id' => $this->user->id, 'playlist_id' => $this->playlist->id, 'enabled' => true]);
-    ($this->worker)()->shouldReceive('fetchSeriesMetadata')->once()->withArgs(fn (Playlist $playlist, array $options, array $context): bool => $playlist->is($this->playlist)
-        && $options['overwrite_existing'] === true
-        && $options['abort_on_failure'] === false
-        && $options['preserve_series_metadata'] === false
-        && $context['sync_run_id'] === null
-        && $context['total'] === 1);
-
-    ($this->queued)(new ProcessM3uImportSeriesEpisodes(playlist_id: $this->playlist->id, overwrite_existing: true, user_id: $this->user->id))
-        ->handle(app(RustWorker::class));
-});
-
-it('hands an ad-hoc media source rebuild to the Rust worker, which refreshes STRM files when it changed', function () {
-    ($this->worker)()->shouldReceive('matchMediaSources')->once()->withArgs(fn (Playlist $playlist, array $context): bool => $playlist->is($this->playlist)
-        && $context === ['sync_run_id' => null]);
-    ($this->queued)(new MatchMediaServerSources($this->playlist->id))->handle(app(RustWorker::class));
-
+it('refreshes STRM files when an ad-hoc media source rebuild changed the matches', function () {
     $this->playlist->updateQuietly(['auto_sync_vod_stream_files' => true]);
     $this->mock(SyncPipelineService::class)->shouldNotReceive('completePhase');
     (new MediaSourcesMatched)->handle(($this->callbackJob)(), [
@@ -99,5 +80,5 @@ it('hands an ad-hoc media source rebuild to the Rust worker, which refreshes STR
         'context' => ['sync_run_id' => null],
     ]);
 
-    Bus::assertDispatched(SyncVodStrmFiles::class);
+    expect(app(RustWorker::class)->followUps())->toBe([['step' => 'vod_strm', 'playlist_id' => $this->playlist->id, 'notify' => false]]);
 });

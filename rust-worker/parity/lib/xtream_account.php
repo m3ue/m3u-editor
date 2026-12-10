@@ -19,10 +19,10 @@
 use App\Jobs\CheckXtreamDnsHealth;
 use App\Jobs\ProcessM3uImportSeriesEpisodes;
 use App\Jobs\RefreshPlaylistProfiles;
-use App\Jobs\RustWorker\XtreamSeriesSynced;
 use App\Jobs\SyncXtreamSeries;
 use App\Jobs\UpdateXtreamStats;
 use App\Models\Playlist;
+use App\Models\Series;
 use App\Services\RustWorker;
 use App\Services\XtreamService;
 use Illuminate\Contracts\Queue\Job;
@@ -129,13 +129,11 @@ if ($mode === 'php') {
     $output = file_get_contents($argv[3]);
     // The command's last line: an object, or the DNS checks' list
     $result = json_decode(trim($output), true) ?? json_decode(substr($output, strpos($output, '{')), true);
-    $queueJob = Mockery::mock(Job::class);
-    $queueJob->shouldReceive('delete');
-    $context = $pushed['data']['context'] ?? [];
     match ($pushed['job']) {
         // The worker's console run stored these itself
         'xtream.stats', 'xtream.refresh-profiles' => null,
-        'xtream.sync-series' => (new XtreamSeriesSynced)->handle($queueJob, ['result' => $result, 'context' => $context]),
+        // The worker's console run finished the import itself, its queue faked
+        'xtream.sync-series' => null,
         // The worker caches the checks itself, in the shared store this run's array cache isn't
         'xtream.dns-health' => CheckXtreamDnsHealth::storeResults($pushed['data']['playlist_id'], $result),
     };
@@ -143,6 +141,8 @@ if ($mode === 'php') {
         $printHealth($pushed['data']['playlist_id']);
     }
     if ($pushed['job'] === 'xtream.sync-series') {
-        $printQueued();
+        // The series whose episodes the worker queued, as $printQueued() prints PHP's
+        $ids = array_map(fn (int $id) => Series::find($id)?->source_series_id, $result['queued_series_ids'] ?? []);
+        echo '  episodes queued for ', count($ids), ' series: ', md5(implode(',', $ids)), "\n";
     }
 }

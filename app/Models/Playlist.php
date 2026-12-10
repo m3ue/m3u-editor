@@ -7,11 +7,9 @@ use App\Enums\PlaylistChannelId;
 use App\Enums\PlaylistSourceType;
 use App\Enums\SeriesProbeScope;
 use App\Enums\Status;
-use App\Jobs\MatchMediaServerSources;
-use App\Jobs\SyncSeriesStrmFiles;
-use App\Jobs\SyncVodStrmFiles;
 use App\Jobs\UpdateXtreamStats;
 use App\Services\DvrVodIntegrationService;
+use App\Services\RustWorker;
 use App\Settings\GeneralSettings;
 use App\Traits\HasDefaultAuth;
 use App\Traits\ShortUrlTrait;
@@ -129,13 +127,10 @@ class Playlist extends Model
     protected static function booted(): void
     {
         // Rebuild (or clear) media source matches whenever the toggle flips.
-        // On → match the current content; off → the rebuild deletes the rows.
-        // Uses the job's own ::dispatch (not the global dispatch() helper):
-        // the helper's PendingDispatch path acquires ShouldBeUnique locks
-        // before the bus fake sees the job, which silently drops it in tests.
+        // On: match the current content; off: the rebuild deletes the rows.
         static::updated(function (Playlist $playlist): void {
             if ($playlist->wasChanged('prefer_media_server_sources')) {
-                MatchMediaServerSources::dispatch($playlist->id);
+                app(RustWorker::class)->runFollowUps([['step' => 'match_sources', 'playlist_id' => $playlist->id]]);
             }
 
             // Stored links follow the default login: legacy DVR VOD URLs carrying the
@@ -154,16 +149,17 @@ class Playlist extends Model
      */
     public function dispatchStrmRefresh(): void
     {
+        $steps = [];
         if ($this->auto_sync_vod_stream_files) {
-            dispatch(new SyncVodStrmFiles(notify: false, playlist: $this));
+            $steps[] = ['step' => 'vod_strm', 'playlist_id' => $this->id, 'notify' => false];
         }
 
         if ($this->auto_sync_series_stream_files) {
-            dispatch(new SyncSeriesStrmFiles(
-                notify: false,
-                playlist_id: $this->id,
-                user_id: $this->user_id,
-            ));
+            $steps[] = ['step' => 'series_strm', 'playlist_id' => $this->id, 'user_id' => $this->user_id, 'notify' => false];
+        }
+
+        if ($steps !== []) {
+            app(RustWorker::class)->runFollowUps($steps);
         }
     }
 

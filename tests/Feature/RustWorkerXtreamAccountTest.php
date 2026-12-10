@@ -8,8 +8,6 @@
  */
 
 use App\Jobs\CheckXtreamDnsHealth;
-use App\Jobs\ProcessM3uImportSeriesEpisodes;
-use App\Jobs\RustWorker\XtreamSeriesSynced;
 use App\Jobs\SyncXtreamSeries;
 use App\Models\Playlist;
 use App\Models\Series;
@@ -42,16 +40,9 @@ beforeEach(function () {
 
         return $job;
     };
-    $this->callbackJob = function (): QueueJob {
-        $job = Mockery::mock(QueueJob::class);
-        $job->shouldReceive('delete')->once();
-
-        return $job;
-    };
 });
 
-it('hands a category\'s series import to the Rust worker and queues the enabled series\' episodes', function () {
-    $series = Series::factory()->create(['user_id' => $this->user->id, 'playlist_id' => $this->playlist->id, 'enabled' => true]);
+it('hands a category\'s series import to the Rust worker', function () {
     $xtream = Mockery::mock(XtreamService::class);
     $xtream->shouldReceive('init')->andReturnSelf();
     $xtream->shouldReceive('rustConnection')->andReturn(['server' => 'http://provider.test', 'username' => 'user', 'password' => 'pass']);
@@ -61,13 +52,6 @@ it('hands a category\'s series import to the Rust worker and queues the enabled 
         && $data['options']['import_all'] === false
         && $data['options']['category_id'] !== null);
     ($this->queued)(new SyncXtreamSeries(playlist: $this->playlist->id, catId: 7, catName: 'Drama | Shows', series: [11, 12]))->handle($xtream);
-
-    (new XtreamSeriesSynced)->handle(($this->callbackJob)(), [
-        'result' => ['enabled_series_ids' => [$series->id], 'rate_limited' => false, 'cooldown_started' => false, 'promoted_url' => null],
-        'context' => ['playlist_id' => $this->playlist->id, 'category_id' => 7],
-    ]);
-
-    Bus::assertDispatched(ProcessM3uImportSeriesEpisodes::class, fn (ProcessM3uImportSeriesEpisodes $job): bool => $job->playlistSeries?->is($series));
 });
 
 it('hands a URL health check to the Rust worker', function () {

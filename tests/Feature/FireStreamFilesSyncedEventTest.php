@@ -6,15 +6,11 @@
  */
 
 use App\Enums\Status;
-use App\Jobs\CheckSeriesImportProgress;
-use App\Jobs\FetchTmdbIds;
 use App\Jobs\FireStreamFilesSyncedEvent;
-use App\Jobs\SyncSeriesStrmFiles;
 use App\Models\Playlist;
 use App\Models\PostProcess;
 use App\Models\User;
 use App\Services\RustWorker;
-use App\Settings\GeneralSettings;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
 use Tests\Support\RecordingRustWorker;
@@ -136,66 +132,4 @@ it('dispatches nothing when the playlist has no post-processes', function () {
     (new FireStreamFilesSyncedEvent($this->playlist))->handle();
 
     expect(fireStreamFilesPostProcessRuns())->toBeEmpty();
-});
-
-// ──────────────────────────────────────────────────────────────────────────────
-// CheckSeriesImportProgress — dispatches SyncSeriesStrmFiles (event fires from inside it)
-// ──────────────────────────────────────────────────────────────────────────────
-
-it('chains SyncSeriesStrmFiles when series STRM sync is enabled', function () {
-    $mock = Mockery::mock(GeneralSettings::class);
-    $mock->tmdb_auto_lookup_on_import = false;
-    app()->instance(GeneralSettings::class, $mock);
-
-    (new CheckSeriesImportProgress(
-        currentOffset: 0,
-        totalSeries: 0,
-        notify: false,
-        playlist_id: $this->playlist->id,
-        user_id: $this->user->id,
-        sync_stream_files: true,
-    ))->handle(app(GeneralSettings::class));
-
-    Bus::assertChained([SyncSeriesStrmFiles::class]);
-    Bus::assertNotDispatched(FireStreamFilesSyncedEvent::class);
-});
-
-it('does not dispatch SyncSeriesStrmFiles when series STRM sync is disabled', function () {
-    $mock = Mockery::mock(GeneralSettings::class);
-    $mock->tmdb_auto_lookup_on_import = false;
-    app()->instance(GeneralSettings::class, $mock);
-
-    (new CheckSeriesImportProgress(
-        currentOffset: 0,
-        totalSeries: 0,
-        notify: false,
-        playlist_id: $this->playlist->id,
-        user_id: $this->user->id,
-        sync_stream_files: false,
-    ))->handle(app(GeneralSettings::class));
-
-    Bus::assertNotDispatched(SyncSeriesStrmFiles::class);
-    Bus::assertNotDispatched(FireStreamFilesSyncedEvent::class);
-});
-
-it('chains TMDB fetch before SyncSeriesStrmFiles', function () {
-    $mock = Mockery::mock(GeneralSettings::class);
-    $mock->tmdb_auto_lookup_on_import = true;
-    app()->instance(GeneralSettings::class, $mock);
-
-    (new CheckSeriesImportProgress(
-        currentOffset: 0,
-        totalSeries: 0,
-        notify: false,
-        playlist_id: $this->playlist->id,
-        user_id: $this->user->id,
-        sync_stream_files: true,
-    ))->handle(app(GeneralSettings::class));
-
-    // FetchTmdbIds is dispatched directly with SyncSeriesStrmFiles in postCompletionJobs
-    // so it fires after all TMDB chunk jobs complete — not chained alongside them.
-    Bus::assertDispatched(FetchTmdbIds::class, function (FetchTmdbIds $job): bool {
-        return count($job->postCompletionJobs) === 1
-            && $job->postCompletionJobs[0] instanceof SyncSeriesStrmFiles;
-    });
 });

@@ -137,6 +137,92 @@ pub async fn fetch_vod_metadata(options: PathBuf, console: &mut Console) -> lara
     Ok(())
 }
 
+/// Plan a VOD or series metadata fetch now, with the queue faked (for the parity suite): the
+/// options of the `playlist.fetch-*-metadata` run its entry would queue, written to `out` (its
+/// context to `out.context`), with a batch concurrency of 1. `vod`: a playlist's due movies;
+/// `vod-items`: the channels `ids` names (comma-separated), fetched again with `flag` 1;
+/// `series`: a playlist's eligible series, all of them with `flag` 1, for a sync run with
+/// `pipeline` 1; `series-items`: the series `ids` names, `flag` 1 overwriting.
+#[command("playlist:metadata-plan")]
+pub async fn metadata_plan(
+    kind: String,
+    playlist_id: i64,
+    out: PathBuf,
+    ids: Option<String>,
+    flag: Option<i64>,
+    pipeline: Option<i64>,
+    console: &mut Console,
+) -> laravel::Result<()> {
+    use crate::jobs::{FetchSeriesMetadata, FetchVodMetadata};
+    use crate::media::series_sync::{self, Request};
+    use crate::media::vod_sync;
+    use crate::models::Playlist;
+
+    let queue = laravel::queue::fake();
+    let ids: Vec<i64> = ids
+        .unwrap_or_default()
+        .split(',')
+        .filter_map(|id| id.trim().parse().ok())
+        .collect();
+    let flag = flag.unwrap_or(0) == 1;
+    let Some(playlist) = Playlist::query().filter(Playlist::id.eq(playlist_id)).first().await? else {
+        console.error(format!("playlist {playlist_id} not found"));
+        return Ok(());
+    };
+    match kind.as_str() {
+        "vod" => vod_sync::process_playlist(&playlist, None, false, None).await?,
+        "vod-items" => vod_sync::process_named(&ids, flag, None).await?,
+        "series" => {
+            let request = Request {
+                user_id: playlist.user_id,
+                overwrite_existing: flag,
+                ..Request::default()
+            };
+            let sync_run_id = (pipeline.unwrap_or(1) == 1).then_some(1);
+            series_sync::fetch_playlist(&playlist, sync_run_id, &request, None).await?;
+        }
+        "series-items" => {
+            let request = Request {
+                notify: false,
+                overwrite_existing: flag,
+                sync_stream_files: Some(false),
+                ..Request::default()
+            };
+            series_sync::process_named(&ids, &request, None).await?;
+        }
+        _ => {
+            console.error(format!("unknown kind {kind}"));
+            return Ok(());
+        }
+    }
+    let (mut options, context) = if kind.starts_with("vod") {
+        let pushed = queue.pushed::<FetchVodMetadata>();
+        let Some(pushed) = pushed.first() else {
+            console.error("nothing queued");
+            return Ok(());
+        };
+        let job = pushed.job();
+        (json!(job.options), job.context.clone())
+    } else {
+        let pushed = queue.pushed::<FetchSeriesMetadata>();
+        let Some(pushed) = pushed.first() else {
+            console.error("nothing queued");
+            return Ok(());
+        };
+        let job = pushed.job();
+        (json!(job.options), job.context.clone())
+    };
+    if kind.starts_with("vod") {
+        options["batch_concurrency"] = json!(1);
+    }
+    std::fs::write(&out, options.to_string())?;
+    let mut context_path = out.into_os_string();
+    context_path.push(".context");
+    std::fs::write(context_path, context.to_string())?;
+    console.success(format!("planned {kind}"));
+    Ok(())
+}
+
 /// Collect Dynamic Group rules' TMDB ids now, without queueing or callbacks (for local
 /// testing). The file holds `{"tmdb": …, "rules": […]}` as the editor sends them.
 #[command("playlist:dynamic-group-ids")]
@@ -373,13 +459,51 @@ pub async fn start_epg_map(job: PathBuf, console: &mut Console) -> laravel::Resu
     Ok(())
 }
 
-/// Run a series category import now, without queueing (for local testing). The file holds
-/// the options `SyncXtreamSeries` sends.
+/// Run a series category import and its finish now, with the queue faked (for local testing
+/// and the parity suite): the outcome, with the series whose episodes it queued
+/// (`queued_series_ids`). The file holds the options `SyncXtreamSeries` sends.
 #[command("xtream:sync-series")]
 pub async fn sync_xtream_series(options: PathBuf, console: &mut Console) -> laravel::Result<()> {
+    let queue = laravel::queue::fake();
     let options: crate::playlist::xtream_account::SeriesOptions = serde_json::from_slice(&std::fs::read(options)?)?;
     let outcome = crate::playlist::xtream_account::sync_series(&options, &app_time::timezone(None)).await?;
-    console.success(json!(outcome).to_string());
+    crate::jobs::series_synced(options.playlist_id, &outcome, None).await?;
+    let queued: Vec<i64> = queue
+        .pushed::<crate::jobs::FetchSeriesMetadata>()
+        .into_iter()
+        .flat_map(|pushed| pushed.job().options.series_ids.clone().unwrap_or_default())
+        .collect();
+    let mut result = json!(outcome);
+    result["queued_series_ids"] = json!(queued);
+    console.success(result.to_string());
+    Ok(())
+}
+
+/// Record a VOD metadata fetch now (`VodMetadataFetched` up to `ProcessVodChannelsComplete`),
+/// with the queue faked (for the parity suite): the release years, the provider's outcome, and
+/// the named channels' toast and TMDB lookup or a stopped chunk's warning. The output file
+/// holds `playlist:fetch-vod-metadata`'s outcome; the context defaults to a run outside the
+/// pipeline.
+#[command("playlist:vod-metadata-fetched")]
+pub async fn vod_metadata_fetched(
+    playlist_id: i64,
+    output: PathBuf,
+    context: Option<PathBuf>,
+    console: &mut Console,
+) -> laravel::Result<()> {
+    let _queue = laravel::queue::fake();
+    let output = std::fs::read_to_string(output)?;
+    let outcome: crate::media::vod_metadata::Outcome =
+        serde_json::from_str(output.get(output.find('{').unwrap_or(0)..).unwrap_or_default())?;
+    let context = match context {
+        Some(path) => serde_json::from_slice(&std::fs::read(path)?)?,
+        None => json!({"sync_run_id": null}),
+    };
+    crate::media::vod_sync::record_fetch(playlist_id, &context, Ok(&outcome)).await?;
+    console.success(format!(
+        "  Rust vod metadata attempted={} failed={} failed_chunks={}",
+        outcome.attempted, outcome.failed, outcome.failed_chunks
+    ));
     Ok(())
 }
 
@@ -775,16 +899,18 @@ pub async fn dispatch_sync_phases(phases: PathBuf, console: &mut Console) -> lar
                     } else {
                         Ok(&outcome)
                     };
-                    crate::media::series_sync::fetched(run.playlist_id, run.id, &context, outcome).await?;
+                    crate::media::series_sync::fetched(run.playlist_id, &context, outcome).await?;
                 }
                 Some(fetched) if fetched["stage"] == "failed" => {
                     let message = fetched["result"]["message"].as_str().unwrap_or_default();
-                    crate::media::vod_sync::fetched(run.playlist_id, run.id, Err(message)).await?;
+                    let context = json!({"sync_run_id": run.id});
+                    crate::media::vod_sync::fetched(run.playlist_id, &context, Err(message)).await?;
                 }
                 Some(fetched) => {
                     let outcome: crate::media::vod_metadata::Outcome =
                         serde_json::from_value(fetched["result"].clone())?;
-                    crate::media::vod_sync::fetched(run.playlist_id, run.id, Ok(&outcome)).await?;
+                    let context = json!({"sync_run_id": run.id});
+                    crate::media::vod_sync::fetched(run.playlist_id, &context, Ok(&outcome)).await?;
                 }
                 None => crate::playlist::sync_pipeline::dispatch_phase(&run, dispatch.phase).await?,
             }

@@ -31,7 +31,7 @@ fn default_true() -> bool {
 }
 const JOBS_PER_CHAIN: usize = 10;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Options {
     pub playlist_id: i64,
     #[serde(default)]

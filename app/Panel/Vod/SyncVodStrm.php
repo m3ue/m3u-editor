@@ -2,12 +2,11 @@
 
 namespace App\Panel\Vod;
 
-use App\Jobs\SyncVodStrmFiles;
 use App\Models\Channel;
 use App\Models\Playlist;
 use App\Models\User;
 use App\Panel\QueuedPanelAction;
-use Illuminate\Support\Facades\Bus;
+use App\Services\RustWorker;
 
 /**
  * Sync VOD .strm files: the selected VOD channels (`ids`, a run per playlist as each owner's),
@@ -25,11 +24,11 @@ class SyncVodStrm extends QueuedPanelAction
     public function queue(User $user, array $input): void
     {
         if (array_key_exists('ids', $input)) {
-            Bus::dispatch(new SyncVodStrmFiles(channel_ids: array_map(intval(...), $input['ids'])));
+            app(RustWorker::class)->runFollowUps([['step' => 'vod_strm', 'ids' => array_map(intval(...), $input['ids'])]]);
 
             return;
         }
 
-        Bus::dispatch(new SyncVodStrmFiles(playlist: Playlist::find($input['playlist_id'])));
+        app(RustWorker::class)->runFollowUps([['step' => 'vod_strm', 'playlist_id' => Playlist::find($input['playlist_id'])?->id]]);
     }
 }

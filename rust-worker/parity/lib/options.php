@@ -7,17 +7,12 @@
  *   xtream <playlist_id> <out>          playlist.import-xtream
  *   m3u <playlist_id> <out>             playlist.import-m3u
  *   complete <job.ser> <out>            playlist.import-complete (a dumped ProcessM3uImportComplete)
- *   vod-metadata <playlist_id> <out>    playlist.fetch-vod-metadata (sequential chunks)
- *   series-metadata <playlist_id> <out> <overwrite:0|1> <pipeline:0|1>
  *   timezone                            the app timezone, for the worker's TZ
  */
 
 use App\Jobs\ProcessM3uImport;
 use App\Jobs\ProcessM3uImportComplete;
-use App\Jobs\ProcessM3uImportSeriesEpisodes;
-use App\Jobs\ProcessVodChannels;
 use App\Models\Playlist;
-use App\Services\RustWorker;
 use App\Settings\GeneralSettings;
 use Illuminate\Support\Str;
 
@@ -71,27 +66,6 @@ if ($kind === 'xtream') {
         $options['chunk_options'][$key] = $job->{$property};
     }
     $write($out, $options);
-} elseif ($kind === 'vod-metadata') {
-    $worker = Mockery::mock(RustWorker::class)->makePartial();
-    $worker->shouldReceive('push')->andReturnUsing(function (string $name, array $data) use ($write, $out): string {
-        $write($out, [...$data['options'], 'batch_concurrency' => 1]);
-
-        return 'parity';
-    });
-    (new ProcessVodChannels(playlist: $playlist))->handle($worker);
-} elseif ($kind === 'series-metadata') {
-    $worker = Mockery::mock(RustWorker::class)->makePartial();
-    $worker->shouldReceive('push')->andReturnUsing(function (string $name, array $data) use ($write, $out): string {
-        $write($out, $data['options']);
-
-        return 'parity';
-    });
-    (new ProcessM3uImportSeriesEpisodes(
-        playlist_id: $playlist->id,
-        overwrite_existing: (bool) ($argv[4] ?? false),
-        user_id: $playlist->user_id,
-        syncRunId: ($argv[5] ?? true) ? 1 : null,
-    ))->handle($worker);
 } else {
     fwrite(STDERR, "Unknown kind {$kind}\n");
     exit(1);

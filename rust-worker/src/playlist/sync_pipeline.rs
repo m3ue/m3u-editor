@@ -621,7 +621,7 @@ fn strm_context(run_id: i64, phase: Phase) -> Value {
 
 /// `SyncVodStrmFiles::rustOptions()` for a whole playlist, or none when its owner is gone
 /// (PHP's `findOrFail()` throws there).
-async fn vod_strm_options(
+pub(crate) async fn vod_strm_options(
     playlist: &Playlist,
     settings: &GeneralSettings,
 ) -> laravel::Result<Option<strm_sync::VodOptions>> {
@@ -688,7 +688,10 @@ async fn vod_strm_options(
 }
 
 /// `SyncSeriesStrmFiles::rustOptions()` for a whole playlist.
-async fn series_strm_options(playlist: &Playlist, settings: &GeneralSettings) -> laravel::Result<SeriesOptions> {
+pub(crate) async fn series_strm_options(
+    playlist: &Playlist,
+    settings: &GeneralSettings,
+) -> laravel::Result<SeriesOptions> {
     let (stream_file_settings, naming_settings) = stream_file_settings().await?;
     Ok(SeriesOptions {
         playlist_id: playlist.id,

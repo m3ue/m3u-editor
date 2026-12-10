@@ -6,7 +6,6 @@
  * same contract (rust-worker/src/http/panel/channels.rs), held to it by the http parity suite.
  */
 
-use App\Jobs\AddItemsToCustomPlaylist;
 use App\Jobs\ChannelFindAndReplace;
 use App\Jobs\ChannelFindAndReplaceReset;
 use App\Jobs\MapPlaylistChannelsToEpg;
@@ -165,7 +164,8 @@ it('queues adds to the user\'s custom playlists, and merges and unmerges of the 
         ->and(fn () => AddToCustomPlaylist::run(['ids' => $this->ids, 'type' => 'channel', 'playlist' => CustomPlaylist::factory()->createQuietly()->id], $this->user))->toThrow(AuthorizationException::class)
         ->and(fn () => MergeItems::run(['content_type' => 'live', 'playlist_id' => Playlist::factory()->createQuietly()->id], $this->user))->toThrow(AuthorizationException::class);
 
-    Bus::assertDispatched(AddItemsToCustomPlaylist::class, fn (AddItemsToCustomPlaylist $job): bool => $job->itemIds === $this->ids && $job->customPlaylistId === $custom->id && $job->data === ['playlist' => $custom->id, 'mode' => 'create', 'new_category' => 'Sports']);
+    expect(app(RustWorker::class)->customPlaylistEdits())->toHaveCount(1)
+        ->and(app(RustWorker::class)->customPlaylistEdits()[0]['request'])->toMatchArray(['user_id' => $this->user->id, 'custom_playlist_id' => $custom->id, 'ids' => $this->ids, 'data' => ['playlist' => $custom->id, 'mode' => 'create', 'new_category' => 'Sports'], 'type' => 'channel']);
     Bus::assertDispatched(MergeChannels::class, fn (MergeChannels $job): bool => $job->groupId === $group->id && $job->checkResolution && $job->weightedConfig['prefer_codec'] === 'hevc' && $job->playlists->count() === 1);
     Bus::assertDispatched(MergeEpisodes::class, fn (MergeEpisodes $job): bool => $job->forceCompleteRemerge && $job->playlistId === $this->playlist->id);
     Bus::assertDispatched(UnmergeChannels::class, fn (UnmergeChannels $job): bool => $job->playlistId === $this->playlist->id && $job->reactivateChannels);

@@ -3,11 +3,11 @@
 use App\Events\PlaylistCreated;
 use App\Filament\Resources\Series\Pages\ListSeries;
 use App\Filament\Resources\Vods\Pages\ListVod;
-use App\Jobs\FetchTmdbIds;
 use App\Models\Channel;
 use App\Models\Playlist;
 use App\Models\Series;
 use App\Models\User;
+use App\Services\RustWorker;
 use App\Settings\GeneralSettings;
 use Filament\Actions\Testing\TestAction;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -44,11 +44,7 @@ it('dispatches the VOD row Fetch TMDB Metadata action with overwrite off by defa
         ->callAction(TestAction::make('fetch_tmdb_ids')->table($channel), ['overwrite_existing' => false])
         ->assertHasNoActionErrors();
 
-    Bus::assertDispatched(FetchTmdbIds::class, function (FetchTmdbIds $job) use ($channel) {
-        return $job->vodChannelIds === [$channel->id]
-            && $job->overwriteExisting === false
-            && $job->user?->is($this->user);
-    });
+    expect(app(RustWorker::class)->followUps())->toBe([['step' => 'tmdb_lookup', 'vod_channel_ids' => [$channel->id], 'series_ids' => null, 'overwrite_existing' => false, 'user_id' => $this->user->id]]);
 });
 
 it('dispatches the VOD row Fetch TMDB Metadata action with overwrite on when toggled', function () {
@@ -64,7 +60,7 @@ it('dispatches the VOD row Fetch TMDB Metadata action with overwrite on when tog
         ->callAction(TestAction::make('fetch_tmdb_ids')->table($channel), ['overwrite_existing' => true])
         ->assertHasNoActionErrors();
 
-    Bus::assertDispatched(FetchTmdbIds::class, fn (FetchTmdbIds $job) => $job->overwriteExisting === true);
+    expect(app(RustWorker::class)->followUps()[0]['overwrite_existing'])->toBeTrue();
 });
 
 it('dispatches the Series row Fetch TMDB Metadata action honoring the overwrite toggle', function () {
@@ -79,9 +75,5 @@ it('dispatches the Series row Fetch TMDB Metadata action honoring the overwrite 
         ->callAction(TestAction::make('fetch_tmdb_ids')->table($series), ['overwrite_existing' => true])
         ->assertHasNoActionErrors();
 
-    Bus::assertDispatched(FetchTmdbIds::class, function (FetchTmdbIds $job) use ($series) {
-        return $job->seriesIds === [$series->id]
-            && $job->overwriteExisting === true
-            && $job->user?->is($this->user);
-    });
+    expect(app(RustWorker::class)->followUps())->toBe([['step' => 'tmdb_lookup', 'vod_channel_ids' => null, 'series_ids' => [$series->id], 'overwrite_existing' => true, 'user_id' => $this->user->id]]);
 });

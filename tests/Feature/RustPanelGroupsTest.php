@@ -13,8 +13,6 @@ use App\Jobs\CategoryFindAndReplace;
 use App\Jobs\CategoryFindAndReplaceReset;
 use App\Jobs\GroupFindAndReplace;
 use App\Jobs\GroupFindAndReplaceReset;
-use App\Jobs\ProcessM3uImportSeriesEpisodes;
-use App\Jobs\SyncSeriesStrmFiles;
 use App\Models\Bouquet;
 use App\Models\Category;
 use App\Models\Channel;
@@ -165,8 +163,8 @@ it('moves, toggles, processes and syncs a category\'s series through the series 
     CategoryResource::moveSeries(new Collection([$this->category]), $target->id);
     CategoryResource::setSeriesEnabled(new Collection([$target]), true);
 
-    Bus::assertDispatched(ProcessM3uImportSeriesEpisodes::class, fn (ProcessM3uImportSeriesEpisodes $job): bool => $job->seriesIds === [$series[0]->id]);
-    Bus::assertDispatched(SyncSeriesStrmFiles::class, fn (SyncSeriesStrmFiles $job): bool => $job->series_ids === [$series[0]->id]);
+    expect(app(RustWorker::class)->pushedData('series.process')[0]['series_ids'])->toBe([$series[0]->id])
+        ->and(app(RustWorker::class)->followUps())->toBe([['step' => 'series_strm', 'ids' => [$series[0]->id]]]);
 
     expect(Series::query()->whereKey($series->modelKeys())->pluck('category_id')->unique()->all())->toBe([$target->id])
         ->and(Series::query()->whereKey($series->modelKeys())->where('enabled', false)->count())->toBe(0);

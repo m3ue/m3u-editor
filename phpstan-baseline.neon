@@ -6571,12 +6571,6 @@ parameters:
 			path: app/Jobs/ProcessM3uImport.php
 
 		-
-			message: '#^Parameter \$user of job class App\\Jobs\\FetchTmdbIds constructor expects App\\Models\\User\|null in App\\Jobs\\FetchTmdbIds\:\:dispatch\(\), Illuminate\\Database\\Eloquent\\Model\|null given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Jobs/ProcessVodChannelsComplete.php
-
-		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$cache_prefetch_episodes\.$#'
 			identifier: property.notFound
 			count: 1
@@ -8707,12 +8701,6 @@ parameters:
 			path: app/Services/AioStreamsLibraryService.php
 
 		-
-			message: '#^Parameter \$user of class App\\Jobs\\FetchTmdbIds constructor expects App\\Models\\User\|null, Illuminate\\Database\\Eloquent\\Model\|null given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Services/AioStreamsLibraryService.php
-
-		-
 			message: '#^Offset 1 on array\{non\-falsy\-string, '''', numeric\-string\}\|array\{non\-falsy\-string, numeric\-string\} on left side of \?\? always exists and is not nullable\.$#'
 			identifier: nullCoalesce.offset
 			count: 1
@@ -10258,30 +10246,6 @@ parameters:
 			message: '#^Access to an undefined property App\\Models\\Series\:\:\$episodes_exists\.$#'
 			identifier: property.notFound
 			count: 1
-			path: app/Services/SeriesFailoverLinker.php
-
-		-
-			message: '#^Parameter \#1 \$callback of method Illuminate\\Support\\Collection\<int,Illuminate\\Database\\Eloquent\\Model\>\:\:each\(\) expects callable\(Illuminate\\Database\\Eloquent\\Model, int\)\: mixed, Closure\(App\\Models\\Series\)\: Illuminate\\Foundation\\Bus\\PendingDispatch given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Services/SeriesFailoverLinker.php
-
-		-
-			message: '#^Parameter \#1 \$callback of method Illuminate\\Support\\Collection\<int,Illuminate\\Database\\Eloquent\\Model\>\:\:filter\(\) expects \(callable\(Illuminate\\Database\\Eloquent\\Model, int\)\: bool\)\|null, Closure\(App\\Models\\Series\)\: bool given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Services/SeriesFailoverLinker.php
-
-		-
-			message: '#^Parameter \#1 \$callback of method Illuminate\\Support\\Collection\<int,Illuminate\\Database\\Eloquent\\Model\>\:\:reject\(\) expects bool\|\(callable\(Illuminate\\Database\\Eloquent\\Model, int\)\: bool\)\|Illuminate\\Database\\Eloquent\\Model, Closure\(App\\Models\\Series\)\: bool given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Services/SeriesFailoverLinker.php
-
-		-
-			message: '#^Parameter \#2 \$failoverSeries of method App\\Services\\SeriesFailoverLinker\:\:linkEpisodes\(\) expects Illuminate\\Support\\Collection\<int, App\\Models\\Series\>, Illuminate\\Database\\Eloquent\\Collection\<int, Illuminate\\Database\\Eloquent\\Model\> given\.$#'
-			identifier: argument.type
-			count: 2
 			path: app/Services/SeriesFailoverLinker.php
 
 		-

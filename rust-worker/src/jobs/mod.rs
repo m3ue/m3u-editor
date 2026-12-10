@@ -18,6 +18,7 @@ mod epg_mapping;
 pub(crate) mod fetch_tmdb_ids;
 mod fetch_vod_metadata;
 mod find_replace;
+mod follow_ups;
 mod generate_epg_cache;
 mod import_epg_channels;
 mod import_playlist;
@@ -27,6 +28,7 @@ mod plex_dvr_sync;
 mod populate_dvr_programmes;
 mod post_process;
 mod probe_streams;
+mod process_metadata;
 pub(crate) mod run_playlist_rules;
 mod series_metadata;
 mod sync_pipeline;
@@ -53,8 +55,10 @@ pub use dvr_stop::StopDvrRecording;
 pub use dynamic_group_cache::QueueDynamicGroupCacheDownloads;
 pub use dynamic_groups::{CollectDynamicGroupIds, RefreshDynamicGroups, Rule as DynamicGroupRule};
 pub use epg_mapping::{BuildEpgMapCandidates, MapEpgChannels, StartEpgMap};
+pub use fetch_tmdb_ids::FetchTmdbIds;
 pub use fetch_vod_metadata::FetchVodMetadata;
 pub use find_replace::FindAndReplace;
+pub use follow_ups::RunFollowUps;
 pub use generate_epg_cache::{GenerateEpgCache, StartEpgCache, cache_failed};
 pub use import_epg_channels::ImportEpgChannels;
 pub use import_playlist::{
@@ -66,6 +70,7 @@ pub use plex_dvr_sync::SyncPlexDvr;
 pub use populate_dvr_programmes::PopulateDvrProgrammes;
 pub use post_process::RunPostProcess;
 pub use probe_streams::{ProbeLiveStreams, ProbeVodStreams};
+pub use process_metadata::{ProcessSeriesMetadata, ProcessVodMetadata};
 pub use run_playlist_rules::{
     MatchPlaylistMediaSources, MergePlaylistChannels, MergePlaylistSeries, RunChannelEnableRules, RunFindReplaceRules,
     SyncCustomPlaylist,
@@ -74,4 +79,6 @@ pub use series_metadata::FetchSeriesMetadata;
 pub use sync_pipeline::{CompleteSyncPhase, RequestEditorJob, StartSyncRun, SyncCompleted};
 pub use sync_strm::{SyncSeriesStrm, SyncVodStrm};
 pub use unmerge::Unmerge;
-pub use xtream_account::{CheckXtreamDnsHealth, FetchXtreamStats, RefreshPlaylistProfiles, SyncXtreamSeries};
+pub use xtream_account::{
+    CheckXtreamDnsHealth, FetchXtreamStats, RefreshPlaylistProfiles, SyncXtreamSeries, series_synced,
+};

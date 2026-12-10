@@ -1,12 +1,12 @@
 <?php
 
-use App\Jobs\FetchTmdbIds;
 use App\Livewire\AioStreamsBrowse;
 use App\Models\Channel;
 use App\Models\MediaServerIntegration;
 use App\Models\Playlist;
 use App\Models\Series;
 use App\Models\User;
+use App\Services\RustWorker;
 use App\Services\TmdbService;
 use App\Settings\GeneralSettings;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -67,9 +67,14 @@ it('queues TMDB backfill enrichment for a movie added to the library', function 
 
     $channel = Channel::where('aio_item_id', 'tt1')->firstOrFail();
 
-    Bus::assertDispatched(FetchTmdbIds::class, fn (FetchTmdbIds $job) => $job->vodChannelIds === [$channel->id]
-        && $job->backfillEnrichment
-        && ! $job->sendCompletionNotification);
+    expect(app(RustWorker::class)->followUps())->toBe([[
+        'step' => 'tmdb_lookup',
+        'vod_channel_ids' => [$channel->id],
+        'series_ids' => null,
+        'user_id' => $this->integration->user_id,
+        'send_completion_notification' => false,
+        'backfill_enrichment' => true,
+    ]]);
 });
 
 it('queues TMDB backfill enrichment for a series and again when episodes are added', function () {
@@ -83,8 +88,9 @@ it('queues TMDB backfill enrichment for a series and again when episodes are add
 
     $series = Series::where('aio_item_id', 'tt2')->firstOrFail();
 
-    Bus::assertDispatchedTimes(FetchTmdbIds::class, 2);
-    Bus::assertDispatched(FetchTmdbIds::class, fn (FetchTmdbIds $job) => $job->seriesIds === [$series->id] && $job->backfillEnrichment);
+    $lookups = app(RustWorker::class)->followUps();
+    expect($lookups)->toHaveCount(2)
+        ->and($lookups[0])->toMatchArray(['series_ids' => [$series->id], 'backfill_enrichment' => true]);
 });
 
 it('does not queue TMDB enrichment when the integration opts out of it', function () {
@@ -96,7 +102,7 @@ it('does not queue TMDB enrichment when the integration opts out of it', functio
         ->call('openDetail', 'movie', 'tt1')
         ->call('addMovieToLibrary');
 
-    Bus::assertNotDispatched(FetchTmdbIds::class);
+    expect(app(RustWorker::class)->followUps())->toBe([]);
 });
 
 it('fills cast and clearlogo on a Stremio-sourced movie only when backfilling', function () {

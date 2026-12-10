@@ -11,7 +11,9 @@ use sha2::{Digest, Sha256};
 
 use super::{Boolean, Call, clear_playlist_epg_cache, request_job};
 use crate::http::response::php_json;
-use crate::jobs::{CopyAttributesToPlaylist, DuplicatePlaylist, StartMediaServerSync};
+use crate::jobs::{
+    CopyAttributesToPlaylist, DuplicatePlaylist, ProcessSeriesMetadata, ProcessVodMetadata, StartMediaServerSync,
+};
 use crate::models::{
     Channel, MediaServerIntegration, Playlist, PlaylistPolicy, ProviderMigrationPlanRow, Series, SyncRun,
 };
@@ -237,8 +239,8 @@ struct Fetching {
     processing: Vec<i64>,
 }
 
-/// A metadata fetch: the playlists set processing, then the editor's job for each.
-async fn fetch_metadata(call: &Call<'_>, progress_column: &str, job: &str) -> laravel::Result<Response> {
+/// A metadata fetch: the playlists set processing, then the run for each.
+async fn fetch_metadata(call: &Call<'_>, progress_column: &str, series: bool) -> laravel::Result<Response> {
     let MetadataFetch {
         ids,
         overwrite_existing: overwrite,
@@ -247,11 +249,29 @@ async fn fetch_metadata(call: &Call<'_>, progress_column: &str, job: &str) -> la
     let mut processing = Vec::with_capacity(playlists.len());
     for playlist in playlists {
         start_processing(call, &playlist, &[progress_column], None).await?;
-        request_job(
-            job,
-            json!({ "playlist_id": playlist.id, "overwrite_existing": overwrite }),
-        )
-        .await?;
+        if series {
+            // `ProcessM3uImportSeries($playlist, force: true, overwriteExisting: ...)`
+            ProcessSeriesMetadata {
+                series_ids: None,
+                playlist_id: Some(playlist.id),
+                all_playlists: false,
+                user_id: playlist.user_id,
+                notify: true,
+                overwrite_existing: overwrite,
+                sync_stream_files: None,
+                import: true,
+            }
+            .dispatch()
+            .await?;
+        } else {
+            ProcessVodMetadata {
+                channel_ids: None,
+                playlist_id: Some(playlist.id),
+                force: overwrite,
+            }
+            .dispatch()
+            .await?;
+        }
         processing.push(playlist.id);
     }
     Ok(php_json(200, &Fetching { processing }))
@@ -259,12 +279,12 @@ async fn fetch_metadata(call: &Call<'_>, progress_column: &str, job: &str) -> la
 
 /// `POST /internal/panel/playlists/process-series` (`ProcessPlaylistSeries`).
 pub(super) async fn process_series(call: &Call<'_>) -> laravel::Result<Response> {
-    fetch_metadata(call, "series_progress", "process_series").await
+    fetch_metadata(call, "series_progress", true).await
 }
 
 /// `POST /internal/panel/playlists/process-vod` (`ProcessPlaylistVod`).
 pub(super) async fn process_vod(call: &Call<'_>) -> laravel::Result<Response> {
-    fetch_metadata(call, "progress", "process_vod").await
+    fetch_metadata(call, "progress", false).await
 }
 
 #[derive(Serialize)]

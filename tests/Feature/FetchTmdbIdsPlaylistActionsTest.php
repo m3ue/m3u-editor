@@ -1,11 +1,9 @@
 <?php
 
 use App\Filament\Resources\Playlists\Pages\EditPlaylist;
-use App\Jobs\FetchTmdbIds;
-use App\Jobs\ProcessM3uImportSeries;
-use App\Jobs\ProcessVodChannels;
 use App\Models\Playlist;
 use App\Models\User;
+use App\Services\RustWorker;
 use App\Settings\GeneralSettings;
 use Illuminate\Support\Facades\Bus;
 use Livewire\Livewire;
@@ -22,7 +20,7 @@ beforeEach(function () {
     app()->instance(GeneralSettings::class, $settings);
 });
 
-it('dispatches playlist-scoped FetchTmdbIds from the EditPlaylist header actions', function () {
+it('looks a playlist\'s TMDB ids up from the EditPlaylist header actions', function () {
     $this->playlist->update(['xtream' => true]);
 
     Livewire::test(EditPlaylist::class, ['record' => $this->playlist->id])
@@ -32,18 +30,10 @@ it('dispatches playlist-scoped FetchTmdbIds from the EditPlaylist header actions
         ->callAction('fetch_tmdb_series', ['overwrite_existing' => false])
         ->assertHasNoActionErrors();
 
-    Bus::assertDispatched(FetchTmdbIds::class, function (FetchTmdbIds $job) {
-        return $job->vodPlaylistId === $this->playlist->id
-            && $job->seriesPlaylistId === null
-            && $job->overwriteExisting === true
-            && $job->user?->is($this->user);
-    });
-    Bus::assertDispatched(FetchTmdbIds::class, function (FetchTmdbIds $job) {
-        return $job->seriesPlaylistId === $this->playlist->id
-            && $job->vodPlaylistId === null
-            && $job->overwriteExisting === false
-            && $job->user?->is($this->user);
-    });
+    expect(app(RustWorker::class)->followUps())->toBe([
+        ['step' => 'tmdb_lookup', 'vod_playlist_id' => $this->playlist->id, 'series_playlist_id' => null, 'overwrite_existing' => true, 'user_id' => $this->user->id],
+        ['step' => 'tmdb_lookup', 'vod_playlist_id' => null, 'series_playlist_id' => $this->playlist->id, 'overwrite_existing' => false, 'user_id' => $this->user->id],
+    ]);
 });
 
 it('hides the playlist TMDB actions for non-Xtream playlists', function () {
@@ -65,9 +55,6 @@ it('passes the overwrite toggle through the playlist provider metadata actions',
         ->callAction('process_series', ['overwrite_existing' => $overwrite])
         ->assertHasNoActionErrors();
 
-    Bus::assertDispatched(ProcessVodChannels::class, fn (ProcessVodChannels $job) => $job->playlist?->is($this->playlist)
-        && $job->force === $overwrite);
-    Bus::assertDispatched(ProcessM3uImportSeries::class, fn (ProcessM3uImportSeries $job) => $job->playlist->is($this->playlist)
-        && $job->force === true
-        && $job->overwriteExisting === $overwrite);
+    expect(app(RustWorker::class)->pushedData('vod.process'))->toBe([['channel_ids' => null, 'playlist_id' => $this->playlist->id, 'force' => $overwrite]])
+        ->and(app(RustWorker::class)->pushedData('series.process'))->toBe([['playlist_id' => $this->playlist->id, 'user_id' => $this->user->id, 'overwrite_existing' => $overwrite, 'import' => true]]);
 })->with([true, false]);

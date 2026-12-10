@@ -240,6 +240,8 @@ suite_complete() {
 
 suite_vod_metadata() {
     echo "### vod-metadata: get_vod_info for due movies (base, then failures and a rate limit)"
+    # PHP's ProcessVodChannels is gone, so its side is the golden (but items-refresh), whatever the run's mode
+    local MODE=check
     imported_db
     local scenario offset
     for scenario in base faulty; do
@@ -252,9 +254,9 @@ suite_vod_metadata() {
             "update channels set enabled = true, last_metadata_fetch = null where id in (select id from channels where playlist_id = $XTREAM and is_vod and source_id is not null order by id offset $offset limit 300) or (playlist_id = $XTREAM and is_vod and source_id = '100037')" \
             "update channels set year = null where playlist_id = $XTREAM and is_vod and id % 2 = 0"
         php_side metadata.php vod "$XTREAM"
-        php_on "${PREFIX}_rust" options.php vod-metadata "$XTREAM" "$OUT/vod.json"
+        worker "${PREFIX}_rust" playlist:metadata-plan vod "$XTREAM" "$OUT/vod.json"
         worker "${PREFIX}_rust" playlist:fetch-vod-metadata "$OUT/vod.json" > "$OUT/vod-out.txt"
-        php_on "${PREFIX}_rust" metadata.php vod-callback "$XTREAM" "$OUT/vod-out.txt"
+        worker "${PREFIX}_rust" playlist:vod-metadata-fetched "$XTREAM" "$OUT/vod-out.txt"
         compare vod-metadata "$XTREAM" "vod-$scenario"
     done
     echo "== items (the fetch actions' named channels)"
@@ -264,9 +266,9 @@ suite_vod_metadata() {
         "update channels set last_metadata_fetch = null where id in (select id from channels where playlist_id = $XTREAM and is_vod and source_id is not null order by id offset 700 limit 30)" \
         "update channels set year = null where playlist_id = $XTREAM and is_vod and id % 2 = 0"
     php_side metadata.php vod-items "$XTREAM"
-    php_on "${PREFIX}_rust" metadata.php vod-items-options "$XTREAM" "$OUT/vod-items.json"
+    worker "${PREFIX}_rust" playlist:metadata-plan vod-items "$XTREAM" "$OUT/vod-items.json" "$(php_on "${PREFIX}_rust" metadata.php named-channels "$XTREAM" | tail -1)" 0
     worker "${PREFIX}_rust" playlist:fetch-vod-metadata "$OUT/vod-items.json" > "$OUT/vod-items-out.txt"
-    php_on "${PREFIX}_rust" metadata.php vod-callback "$XTREAM" "$OUT/vod-items-out.txt" "$OUT/vod-items.json.context"
+    worker "${PREFIX}_rust" playlist:vod-metadata-fetched "$XTREAM" "$OUT/vod-items-out.txt" "$OUT/vod-items.json.context"
     compare vod-metadata "$XTREAM" "vod-items"
     # Its PHP reference (Channel::fetchMetadata(refresh: true)) is still there: run live in every mode
     echo "== items-refresh (Overwrite Existing Metadata: every named channel fetched again)"
@@ -275,9 +277,9 @@ suite_vod_metadata() {
         "update channels set last_metadata_fetch = now() - interval '1 day' where playlist_id = $XTREAM and is_vod" \
         "update channels set year = null where playlist_id = $XTREAM and is_vod and id % 2 = 0"
     php_on "${PREFIX}_php" metadata.php vod-items-refresh "$XTREAM"
-    php_on "${PREFIX}_rust" metadata.php vod-items-options "$XTREAM" "$OUT/vod-items.json" 1
+    worker "${PREFIX}_rust" playlist:metadata-plan vod-items "$XTREAM" "$OUT/vod-items.json" "$(php_on "${PREFIX}_rust" metadata.php named-channels "$XTREAM" | tail -1)" 1
     worker "${PREFIX}_rust" playlist:fetch-vod-metadata "$OUT/vod-items.json" > "$OUT/vod-items-out.txt"
-    php_on "${PREFIX}_rust" metadata.php vod-callback "$XTREAM" "$OUT/vod-items-out.txt" "$OUT/vod-items.json.context"
+    worker "${PREFIX}_rust" playlist:vod-metadata-fetched "$XTREAM" "$OUT/vod-items-out.txt" "$OUT/vod-items.json.context"
     php_on "${PREFIX}_php" snapshot.php vod-metadata "$XTREAM" > "$OUT/vod-items-refresh-php.txt"
     php_on "${PREFIX}_rust" snapshot.php vod-metadata "$XTREAM" > "$OUT/vod-items-refresh-rust.txt"
     python3 -I "$LIB/diff.py" "$OUT/vod-items-refresh-php.txt" "$OUT/vod-items-refresh-rust.txt" || FAILED=1
@@ -285,6 +287,8 @@ suite_vod_metadata() {
 
 suite_series_metadata() {
     echo "### series-metadata: get_series_info (cumulative: base, changed, failures with and without the pipeline's abort)"
+    # PHP's ProcessM3uImportSeriesEpisodes is gone, so its side is always the golden, whatever the run's mode
+    local MODE=check
     imported_db
     copy_db "${PREFIX}_imported" "${PREFIX}_php"; copy_db "${PREFIX}_imported" "${PREFIX}_rust"
     local step scenario overwrite pipeline count
@@ -294,7 +298,7 @@ suite_series_metadata() {
         on_both scenario.php "$scenario" \
             "update series set enabled = true, last_metadata_fetch = null where id in (select id from series where playlist_id = $XTREAM and source_series_id is not null order by id limit $count)"
         php_side metadata.php series "$XTREAM" "$overwrite" "$pipeline"
-        php_on "${PREFIX}_rust" options.php series-metadata "$XTREAM" "$OUT/series.json" "$overwrite" "$pipeline"
+        worker "${PREFIX}_rust" playlist:metadata-plan series "$XTREAM" "$OUT/series.json" - "$overwrite" "$pipeline"
         worker "${PREFIX}_rust" playlist:fetch-series-metadata "$OUT/series.json" | cut -c1-200
         compare series-metadata "$XTREAM" "series-$scenario-$overwrite-$pipeline"
     done
@@ -305,7 +309,7 @@ suite_series_metadata() {
     for overwrite in 0 1; do
         echo "== items overwrite=$overwrite"
         php_side metadata.php series-items "$XTREAM" "$overwrite"
-        php_on "${PREFIX}_rust" metadata.php series-items-options "$XTREAM" "$overwrite" "$OUT/series-items.json"
+        worker "${PREFIX}_rust" playlist:metadata-plan series-items "$XTREAM" "$OUT/series-items.json" "$(php_on "${PREFIX}_rust" metadata.php named-series "$XTREAM" | tail -1)" "$overwrite"
         worker "${PREFIX}_rust" playlist:fetch-series-metadata "$OUT/series-items.json" | cut -c1-200
         compare series-metadata "$XTREAM" "series-items-$overwrite"
     done

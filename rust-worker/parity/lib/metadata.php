@@ -1,29 +1,26 @@
 <?php
 
 /**
- * Runs the editor's PHP VOD or series metadata fetch for a playlist, or feeds the Rust worker's
- * VOD result to its callback (which parses release years in PHP).
+ * Runs the editor's PHP VOD or series metadata fetch for a playlist (`vod-items-refresh` still
+ * live; the rest are goldens since the fetches moved to the worker), or names the fetch
+ * actions' channels and series for the worker's `playlist:metadata-plan`.
  *
  * Usage: DB_DATABASE=<copy> php metadata.php vod <playlist_id>
- *        DB_DATABASE=<copy> php metadata.php vod-callback <playlist_id> <worker_output> [<context>]
  *        DB_DATABASE=<copy> php metadata.php vod-items <playlist_id>
  *        DB_DATABASE=<copy> php metadata.php vod-items-refresh <playlist_id>
- *        DB_DATABASE=<copy> php metadata.php vod-items-options <playlist_id> <out> [<refresh:0|1>]
+ *        DB_DATABASE=<copy> php metadata.php named-channels <playlist_id>
  *        DB_DATABASE=<copy> php metadata.php series <playlist_id> <overwrite:0|1> <pipeline:0|1>
  *        DB_DATABASE=<copy> php metadata.php series-items <playlist_id> <overwrite:0|1>
- *        DB_DATABASE=<copy> php metadata.php series-items-options <playlist_id> <overwrite:0|1> <out>
+ *        DB_DATABASE=<copy> php metadata.php named-series <playlist_id>
  */
 
 use App\Jobs\ProcessM3uImportSeriesEpisodes;
 use App\Jobs\ProcessVodChannels;
-use App\Jobs\RustWorker\VodMetadataFetched;
 use App\Models\Channel;
 use App\Models\Playlist;
 use App\Models\Series;
-use App\Services\RustWorker;
 use App\Services\XtreamService;
 use App\Settings\GeneralSettings;
-use Illuminate\Contracts\Queue\Job;
 use Illuminate\Support\Facades\Bus;
 
 require __DIR__.'/bootstrap.php';
@@ -65,14 +62,6 @@ if ($mode === 'vod') {
         }
     }
     echo '  PHP vod metadata chunks='.count($jobs)." failed_chunks={$failed}\n";
-} elseif ($mode === 'vod-callback') {
-    $output = file_get_contents($argv[3]);
-    $result = json_decode(substr($output, strpos($output, '{')), true);
-    $job = Mockery::mock(Job::class);
-    $job->shouldReceive('delete');
-    $context = isset($argv[4]) ? json_decode(file_get_contents($argv[4]), true) : ['sync_run_id' => null];
-    (new VodMetadataFetched)->handle($job, ['playlist_id' => $playlist->id, 'stage' => 'completed', 'result' => $result, 'context' => $context]);
-    echo "  Rust vod metadata attempted={$result['attempted']} failed={$result['failed']} failed_chunks={$result['failed_chunks']}\n";
 } elseif ($mode === 'vod-items') {
     // One ProcessVodChannels job per channel, as the fetch actions queue them
     foreach ($namedChannels() as $channelId) {
@@ -86,16 +75,11 @@ if ($mode === 'vod') {
         Channel::findOrFail($channelId)->fetchMetadata($xtream, refresh: true, skipTmdb: true);
     }
     echo '  PHP vod metadata refreshed items='.count($namedChannels())."\n";
-} elseif ($mode === 'vod-items-options') {
-    $worker = Mockery::mock(RustWorker::class)->makePartial();
-    $worker->shouldReceive('push')->andReturnUsing(function (string $name, array $data) use ($argv): string {
-        $data['options']['batch_concurrency'] = 1;
-        file_put_contents($argv[3], json_encode($data['options'], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
-        file_put_contents($argv[3].'.context', json_encode($data['context'], JSON_THROW_ON_ERROR));
-
-        return 'parity';
-    });
-    $worker->fetchVodMetadataItems($playlist, $namedChannels(), $playlist->user_id, (bool) ($argv[4] ?? false));
+} elseif ($mode === 'named-channels') {
+    // The worker's playlist:metadata-plan takes them
+    echo implode(',', $namedChannels()), "\n";
+} elseif ($mode === 'named-series') {
+    echo implode(',', $namedSeries()), "\n";
 } elseif ($mode === 'series-items') {
     // One ProcessM3uImportSeriesEpisodes job per series, as the fetch actions queue them
     foreach ($namedSeries() as $seriesId) {
@@ -107,14 +91,6 @@ if ($mode === 'vod') {
         }
     }
     echo '  PHP series metadata items='.count($namedSeries())."\n";
-} elseif ($mode === 'series-items-options') {
-    $worker = Mockery::mock(RustWorker::class)->makePartial();
-    $worker->shouldReceive('push')->andReturnUsing(function (string $name, array $data) use ($argv): string {
-        file_put_contents($argv[4], json_encode($data['options'], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
-
-        return 'parity';
-    });
-    $worker->fetchSeriesMetadataItems($playlist, $namedSeries(), (bool) $argv[3], false, false);
 } elseif ($mode === 'series') {
     $overwrite = (bool) $argv[3];
     $pipeline = (bool) $argv[4];

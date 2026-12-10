@@ -2,12 +2,11 @@
 
 namespace App\Panel\Vod;
 
-use App\Jobs\ProcessVodChannels;
 use App\Models\Channel;
 use App\Models\Playlist;
 use App\Models\User;
 use App\Panel\QueuedPanelAction;
-use Illuminate\Support\Facades\Bus;
+use App\Services\RustWorker;
 use Illuminate\Support\Facades\Validator;
 
 /**
@@ -34,12 +33,12 @@ class ProcessVod extends QueuedPanelAction
                 array_push($channelIds, ...Channel::query()->whereKey($chunk)->where('is_vod', true)->pluck('id')->all());
             }
             if ($channelIds !== []) {
-                Bus::dispatch(new ProcessVodChannels(force: $force, channelIds: $channelIds));
+                app(RustWorker::class)->processVodMetadata(null, $channelIds, $force);
             }
 
             return;
         }
 
-        Bus::dispatch(new ProcessVodChannels(playlist: Playlist::find($input['playlist_id']), force: $force));
+        app(RustWorker::class)->processVodMetadata(Playlist::find($input['playlist_id'])?->id, force: $force);
     }
 }

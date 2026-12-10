@@ -5,8 +5,9 @@ use laravel::prelude::*;
 use serde::Serialize;
 use serde_json::json;
 
-use super::{Boolean, Call, hand_back, request_job};
+use super::{Boolean, Call, hand_back};
 use crate::http::response::php_json;
+use crate::jobs::RunFollowUps;
 use crate::media::on_demand;
 use crate::media::tmdb::matching::Tmdb;
 use crate::media::tmdb::selection;
@@ -14,6 +15,7 @@ use crate::models::{
     Category, CategoryPolicy, Channel, ChannelPolicy, Group, GroupPolicy, Playlist, PlaylistPolicy, Series,
     SeriesPolicy,
 };
+use crate::playlist::follow_ups::{FollowUp, TmdbLookup};
 use crate::support::settings::GeneralSettings;
 
 /// `FetchTmdbMetadata`'s input: what to fetch (`vod` or `series`) for which records
@@ -52,11 +54,7 @@ pub(super) async fn fetch(call: &Call<'_>) -> laravel::Result<Response> {
         } else {
             "all_series_playlists"
         };
-        request_job(
-            "fetch_tmdb_ids",
-            json!({ (scope): true, "overwrite_existing": overwrite, "user_id": user_id }),
-        )
-        .await?;
+        fetch_tmdb(json!({ (scope): true, "overwrite_existing": overwrite, "user_id": user_id })).await?;
         return Ok(php_json(200, &Fetching { fetching: Vec::new() }));
     }
     let Some(ids) = input.ids else {
@@ -74,11 +72,7 @@ pub(super) async fn fetch(call: &Call<'_>) -> laravel::Result<Response> {
                 .await?;
             "series_ids"
         };
-        request_job(
-            "fetch_tmdb_ids",
-            json!({ (scope): ids, "overwrite_existing": overwrite, "user_id": user_id }),
-        )
-        .await?;
+        fetch_tmdb(json!({ (scope): ids, "overwrite_existing": overwrite, "user_id": user_id })).await?;
         return Ok(php_json(200, &Fetching { fetching: ids }));
     }
 
@@ -91,11 +85,7 @@ pub(super) async fn fetch(call: &Call<'_>) -> laravel::Result<Response> {
             categories.await?.iter().map(|category| category.id).collect()
         };
         let scope = if is_vod { "vod_group_ids" } else { "series_category_ids" };
-        request_job(
-            "fetch_tmdb_ids",
-            json!({ (scope): ids, "overwrite_existing": overwrite, "user_id": user_id }),
-        )
-        .await?;
+        fetch_tmdb(json!({ (scope): ids, "overwrite_existing": overwrite, "user_id": user_id })).await?;
         return Ok(php_json(200, &Fetching { fetching: ids }));
     }
 
@@ -109,14 +99,21 @@ pub(super) async fn fetch(call: &Call<'_>) -> laravel::Result<Response> {
     };
     let mut fetching = Vec::with_capacity(playlists.len());
     for playlist in playlists {
-        request_job(
-            "fetch_tmdb_ids",
-            json!({ (scope): playlist.id, "overwrite_existing": overwrite, "user_id": user_id }),
-        )
-        .await?;
+        fetch_tmdb(json!({ (scope): playlist.id, "overwrite_existing": overwrite, "user_id": user_id })).await?;
         fetching.push(playlist.id);
     }
     Ok(php_json(200, &Fetching { fetching }))
+}
+
+/// `FetchTmdbIds::dispatch()` with these arguments.
+async fn fetch_tmdb(arguments: serde_json::Value) -> laravel::Result<()> {
+    let lookup: TmdbLookup = serde_json::from_value(arguments)?;
+    RunFollowUps {
+        steps: vec![FollowUp::TmdbLookup(lookup)],
+    }
+    .dispatch()
+    .await?;
+    Ok(())
 }
 
 /// `ApplyTmdbMatch`'s input: the VOD channel (`vod`) or series (`series`) and the TMDB title

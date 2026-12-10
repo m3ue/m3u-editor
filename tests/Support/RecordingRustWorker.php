@@ -35,6 +35,29 @@ class RecordingRustWorker extends RustWorker
         return $edits;
     }
 
+    /**
+     * The data of each push of `$job` so far.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function pushedData(string $job): array
+    {
+        return array_values(array_map(
+            fn (array $pushed): array => $pushed['data'],
+            array_filter($this->pushed, fn (array $pushed): bool => $pushed['job'] === $job),
+        ));
+    }
+
+    /**
+     * Every follow-up step pushed so far (`runFollowUps()`), in order.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function followUps(): array
+    {
+        return array_merge(...array_map(fn (array $data): array => $data['steps'], $this->pushedData('follow-ups')));
+    }
+
     public function push(string $job, array $data, string $queueSuffix = '', int $delaySeconds = 0): string
     {
         $this->pushed[] = ['job' => $job, 'data' => $data, 'queue_suffix' => $queueSuffix, 'delay_seconds' => $delaySeconds];

@@ -1,13 +1,13 @@
 use laravel::queue::{Queueable, job};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::media::series_metadata::{self, Options};
-use crate::media::{series_sync, vod_sync};
-use crate::support::{app_time, callbacks};
+use crate::media::series_sync;
+use crate::support::app_time;
 
-/// Queued for the sync pipeline's Series Metadata phase ([`series_sync::start`]), which also
-/// completes or fails it, or by the editor's `ProcessM3uImportSeriesEpisodes` and fetch actions,
-/// whose `SeriesMetadataFetched` finishes them.
+/// Queued by a series metadata run ([`series_sync`]): the sync pipeline's Series Metadata
+/// phase, a playlist's or a user's series fetch, or the fetch actions' named series. Its
+/// outcome finishes the run ([`series_sync::fetched`]).
 #[derive(Queueable)]
 pub struct FetchSeriesMetadata {
     pub options: Options,
@@ -31,37 +31,11 @@ impl FetchSeriesMetadata {
         if let Ok(outcome) = &result {
             tracing::info!(playlist_id, processed = outcome.processed, "fetched series metadata");
         }
-        if let Some(run_id) = vod_sync::pipeline_run(&self.context) {
-            let outcome = result.as_ref().map_err(String::as_str);
-            return series_sync::fetched(playlist_id, run_id, &self.context, outcome).await;
-        }
-        let (stage, result) = match result {
-            Ok(outcome) => ("completed", json!(outcome)),
-            Err(message) => ("failed", json!({"message": message})),
-        };
-        report(playlist_id, stage, result, &self.context).await
+        series_sync::fetched(playlist_id, &self.context, result.as_ref().map_err(String::as_str)).await
     }
 
     async fn failed(self, error: &laravel::Error) -> laravel::Result<()> {
-        if let Some(run_id) = vod_sync::pipeline_run(&self.context) {
-            let message = error.to_string();
-            return series_sync::fetched(self.options.playlist_id, run_id, &self.context, Err(&message)).await;
-        }
-        report(
-            self.options.playlist_id,
-            "failed",
-            json!({"message": error.to_string()}),
-            &self.context,
-        )
-        .await
+        let message = error.to_string();
+        series_sync::fetched(self.options.playlist_id, &self.context, Err(&message)).await
     }
-}
-
-async fn report(playlist_id: i64, stage: &str, result: Value, context: &Value) -> laravel::Result<()> {
-    callbacks::push(
-        "import",
-        "App\\Jobs\\RustWorker\\SeriesMetadataFetched@handle",
-        json!({"playlist_id": playlist_id, "stage": stage, "result": result, "context": context}),
-    )
-    .await
 }

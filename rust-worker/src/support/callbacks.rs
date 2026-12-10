@@ -83,10 +83,15 @@ pub async fn push(queue: &str, job: &str, data: Value) -> laravel::Result<()> {
     Ok(())
 }
 
-/// `RustWorker::resumeChain()`: the next job of the PHP chain a worker run took over (the
+/// `RustWorker::resumeChain()`: the steps a worker run was handed (`then`), then the next job of the PHP chain a worker run took over (the
 /// `chain` its context carries, from `takeChain()`), dispatched by the editor. Nothing to do
 /// when the job wasn't part of a chain.
 pub async fn resume_chain(context: &Value) -> laravel::Result<()> {
+    // The worker's own steps after the run (`follow_ups`)
+    let steps = crate::playlist::follow_ups::from_context(context);
+    if !steps.is_empty() {
+        Box::pin(crate::playlist::follow_ups::run(steps)).await?;
+    }
     match context.get("chain").and_then(Value::as_str) {
         Some(chain) if !chain.is_empty() => {
             push(

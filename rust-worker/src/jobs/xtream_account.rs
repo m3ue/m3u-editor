@@ -1,10 +1,13 @@
 use laravel::queue::{Queueable, job};
 use serde_json::{Value, json};
 
-use crate::media::vod_metadata::Xtream;
+use crate::media::series_sync::{self, Request};
+use crate::media::{on_demand, vod_metadata::Xtream};
+use crate::models::{Playlist, Series};
 use crate::playlist::profiles;
-use crate::playlist::xtream_account::{self, DnsHealthOptions, ProfileCall, SeriesOptions};
-use crate::support::{app_time, callbacks, lock::RedisLock, php_cache};
+use crate::playlist::xtream_account::{self, DnsHealthOptions, ProfileCall, SeriesOptions, SeriesOutcome};
+use crate::playlist::xtream_connection;
+use crate::support::{app_time, lock::RedisLock, php_cache};
 
 /// Queued by the editor's `UpdateXtreamStats` in place of its `userInfo()` call, then
 /// `XtreamStatsFetched`: the status stored and cached. A second run for the same playlist
@@ -52,8 +55,9 @@ impl RefreshPlaylistProfiles {
     }
 }
 
-/// Queued by the editor's `SyncXtreamSeries` once it resolved the category. The editor's
-/// `XtreamSeriesSynced` records the provider outcome and queues the enabled series' episodes.
+/// Queued by the editor's `SyncXtreamSeries` once it resolved the category. Its outcome
+/// finishes as `XtreamSeriesSynced` did: the provider outcome recorded, then each enabled
+/// series' episodes fetched.
 #[derive(Queueable)]
 pub struct SyncXtreamSeries {
     pub options: SeriesOptions,
@@ -67,17 +71,46 @@ pub struct SyncXtreamSeries {
 impl SyncXtreamSeries {
     async fn handle(self) -> laravel::Result<()> {
         let timezone = app_time::timezone(self.timezone.as_deref());
-        let (method, result) = match xtream_account::sync_series(&self.options, &timezone).await {
-            Ok(outcome) => ("handle", json!(outcome)),
-            Err(error) => ("failed", json!({"message": error.to_string()})),
-        };
-        callbacks::push(
-            "default",
-            &format!("App\\Jobs\\RustWorker\\XtreamSeriesSynced@{method}"),
-            json!({"result": result, "context": self.context}),
-        )
-        .await
+        match xtream_account::sync_series(&self.options, &timezone).await {
+            Ok(outcome) => series_synced(self.options.playlist_id, &outcome, self.timezone).await,
+            Err(error) => {
+                tracing::error!(
+                    "Rust worker series import failed for playlist {} category {}: {error}",
+                    self.options.playlist_id,
+                    self.options.category_id
+                );
+                Ok(())
+            }
+        }
     }
+}
+
+/// `XtreamSeriesSynced::handle()`: the provider outcome recorded, then each enabled series'
+/// episodes fetched (`ProcessM3uImportSeriesEpisodes($series)`), in the import's order.
+pub async fn series_synced(
+    playlist_id: i64,
+    outcome: &SeriesOutcome,
+    timezone_name: Option<String>,
+) -> laravel::Result<()> {
+    if Playlist::query().filter(Playlist::id.eq(playlist_id)).exists().await? {
+        let xtream = xtream_connection::connection(playlist_id).await?;
+        on_demand::record_provider_outcome(
+            playlist_id,
+            xtream.as_ref(),
+            outcome.promoted_url.as_deref(),
+            outcome.cooldown_started,
+            &app_time::timezone(timezone_name.as_deref()),
+        )
+        .await?;
+    }
+    let existing = Series::query()
+        .filter(Series::id.is_in(outcome.enabled_series_ids.clone()))
+        .pluck(Series::id)
+        .await?;
+    for id in outcome.enabled_series_ids.iter().filter(|id| existing.contains(id)) {
+        series_sync::process_named(&[*id], &Request::default(), timezone_name.clone()).await?;
+    }
+    Ok(())
 }
 
 /// Queued by the editor's `CheckXtreamDnsHealth` in place of `XtreamHealthService::checkAllUrls()`,

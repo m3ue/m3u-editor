@@ -1,8 +1,8 @@
-//! The sync pipeline's Series Metadata phase: `ProcessM3uImportSeries` and
-//! `ProcessM3uImportSeriesEpisodes::fetchPlaylist()` start it (the playlist's eligible series,
-//! for `playlist.fetch-series-metadata`), and `SeriesMetadataFetched` with
-//! `CheckSeriesImportProgress` (or the batch's `failed()`) finish it. Runs outside the pipeline
-//! (the fetch actions, a manual sync) still finish in the editor.
+//! Series metadata runs: `ProcessM3uImportSeries` and `ProcessM3uImportSeriesEpisodes` start
+//! them (a playlist's eligible series, every playlist of a user's, or named series, for
+//! `playlist.fetch-series-metadata`), and `SeriesMetadataFetched` with
+//! `CheckSeriesImportProgress` (or the batch's `failed()`) finish them: the sync pipeline's
+//! Series Metadata phase, or the TMDB lookup and STRM sync that follow outside it.
 
 use laravel::db::Values;
 use laravel::time::tz::TimeZone;
@@ -10,9 +10,12 @@ use serde_json::{Value, json};
 
 use crate::jobs::{CompleteSyncPhase, FetchSeriesMetadata};
 use crate::media::series_metadata::{self, Options, Outcome};
-use crate::models::{Playlist, SyncRun, SyncRunPhase};
+use crate::media::tmdb::scope::Scope;
+use crate::models::{Episode, Playlist, Series, SyncRun, SyncRunPhase};
 use crate::notifications::{self, Notification};
+use crate::playlist::follow_ups::{self, FollowUp, StrmScope, TmdbLookup};
 use crate::playlist::{sync_pipeline, xtream_connection};
+use crate::support::lang;
 use crate::support::settings::GeneralSettings;
 use crate::support::{app_time, json as php, strings};
 
@@ -21,25 +24,162 @@ const BATCH_SIZE: usize = 100;
 /// `CheckSeriesImportProgress::JOBS_PER_CHAIN`.
 const JOBS_PER_CHAIN: usize = 10;
 
+/// What a series metadata run was asked for: `ProcessM3uImportSeriesEpisodes`' arguments.
+#[derive(Debug, Clone)]
+pub struct Request {
+    /// Whose series are fetched, and who hears about it.
+    pub user_id: Option<i64>,
+    pub notify: bool,
+    pub overwrite_existing: bool,
+    pub sync_stream_files: Option<bool>,
+}
+
+impl Default for Request {
+    fn default() -> Self {
+        Self {
+            user_id: None,
+            notify: true,
+            overwrite_existing: false,
+            sync_stream_files: Some(true),
+        }
+    }
+}
+
 /// `ProcessM3uImportSeries(force: true)` for a sync run, then its bulk
 /// `ProcessM3uImportSeriesEpisodes::fetchPlaylist()`: the playlist's eligible series, fetched by
 /// the worker; with none, the phase finishes straight away.
 pub async fn start(playlist: &Playlist, sync_run_id: i64, timezone_name: Option<String>) -> laravel::Result<()> {
+    process_playlist(playlist, Some(sync_run_id), false, timezone_name).await
+}
+
+/// `ProcessM3uImportSeries(force: true)`: the playlist's series status starts processing, then
+/// its eligible series are fetched, their STRM files synced as the playlist says.
+pub async fn process_playlist(
+    playlist: &Playlist,
+    sync_run_id: Option<i64>,
+    overwrite_existing: bool,
+    timezone_name: Option<String>,
+) -> laravel::Result<()> {
+    let timezone = GeneralSettings::load().await?.timezone();
+    set_status(playlist.id, Status::Processing, &timezone).await?;
+    let (_, sync_stream_files) = series_columns(playlist.id).await?;
+    let request = Request {
+        user_id: playlist.user_id,
+        notify: true,
+        overwrite_existing,
+        sync_stream_files: Some(sync_stream_files),
+    };
+    fetch_playlist(playlist, sync_run_id, &request, timezone_name).await
+}
+
+/// `ProcessM3uImportSeriesEpisodes::handle()` for every playlist of the user's with series to
+/// fetch, one run each.
+pub async fn process_all(request: &Request, timezone_name: Option<String>) -> laravel::Result<()> {
+    let Some(user_id) = request.user_id else {
+        return Ok(());
+    };
+    let playlists = Playlist::query()
+        .filter(Playlist::user_id.eq(user_id))
+        .order_by(Playlist::id.asc())
+        .get()
+        .await?;
+    for playlist in playlists {
+        let eligible = series_metadata::eligible_series(&Options {
+            playlist_id: playlist.id,
+            user_id: request.user_id,
+            overwrite_existing: request.overwrite_existing,
+            ..Options::default()
+        })
+        .exists()
+        .await?;
+        if eligible {
+            fetch_playlist(&playlist, None, request, timezone_name.clone()).await?;
+        }
+    }
+    Ok(())
+}
+
+/// `fetchNamedSeries()`: one run per playlist of the named series (each has its own
+/// provider), fetched eligible or not, without the playlist's progress.
+pub async fn process_named(
+    series_ids: &[i64],
+    request: &Request,
+    timezone_name: Option<String>,
+) -> laravel::Result<()> {
+    let settings = GeneralSettings::load().await?;
+    let series = Series::query()
+        .filter(Series::id.is_in(series_ids.to_vec()) & Series::playlist_id.is_not_null())
+        .order_by(Series::id.asc())
+        .get()
+        .await?;
+    let mut by_playlist: Vec<(i64, Vec<i64>)> = Vec::new();
+    for series in series {
+        let playlist_id = series.playlist_id.unwrap_or_default();
+        match by_playlist.iter_mut().find(|(id, _)| *id == playlist_id) {
+            Some((_, ids)) => ids.push(series.id),
+            None => by_playlist.push((playlist_id, vec![series.id])),
+        }
+    }
+    for (playlist_id, ids) in by_playlist {
+        let Some(playlist) = Playlist::query().filter(Playlist::id.eq(playlist_id)).first().await? else {
+            continue;
+        };
+        // `RustWorker::fetchSeriesMetadataItems()`
+        let (preserve_series_metadata, _) = series_columns(playlist.id).await?;
+        let mut options = Options {
+            playlist_id: playlist.id,
+            user_id: playlist.user_id,
+            total: ids.len(),
+            preserve_series_metadata: !request.overwrite_existing && preserve_series_metadata,
+            overwrite_existing: request.overwrite_existing,
+            abort_on_failure: false,
+            throttle: xtream_connection::provider_throttle(&settings),
+            series_ids: Some(ids.clone()),
+            ..Options::default()
+        };
+        options.xtream = xtream_connection::connection(playlist.id).await?;
+        if let Some(xtream) = &options.xtream {
+            options.rate_limited = xtream_connection::is_rate_limited(xtream).await;
+        }
+        FetchSeriesMetadata {
+            options,
+            timezone: timezone_name.clone(),
+            context: json!({
+                "sync_run_id": null,
+                "items": true,
+                "series_ids": ids,
+                "notify": request.notify,
+                "overwrite_existing": request.overwrite_existing,
+                "sync_stream_files": request.sync_stream_files.unwrap_or(false),
+            }),
+        }
+        .dispatch()
+        .await?;
+    }
+    Ok(())
+}
+
+/// `ProcessM3uImportSeriesEpisodes::fetchPlaylist()`: the playlist's eligible series, finished
+/// by [`fetched`]; with none, the playlist's series status completes (and a sync run's phase).
+pub async fn fetch_playlist(
+    playlist: &Playlist,
+    sync_run_id: Option<i64>,
+    request: &Request,
+    timezone_name: Option<String>,
+) -> laravel::Result<()> {
     let settings = GeneralSettings::load().await?;
     let timezone = settings.timezone();
-    set_status(playlist.id, Status::Processing, &timezone).await?;
-
-    let (preserve_series_metadata, sync_stream_files) = series_columns(playlist.id).await?;
+    let (preserve_series_metadata, _) = series_columns(playlist.id).await?;
     let mut options = Options {
         playlist_id: playlist.id,
-        user_id: playlist.user_id,
+        user_id: request.user_id,
         total: 0,
         xtream: None,
         rate_limited: false,
-        preserve_series_metadata,
-        overwrite_existing: false,
+        preserve_series_metadata: !request.overwrite_existing && preserve_series_metadata,
+        overwrite_existing: request.overwrite_existing,
         // A pipeline sync run aborts on the first series it could not fetch
-        abort_on_failure: true,
+        abort_on_failure: sync_run_id.is_some(),
         throttle: xtream_connection::provider_throttle(&settings),
         series_ids: None,
         refresh: false,
@@ -50,7 +190,10 @@ pub async fn start(playlist: &Playlist, sync_run_id: i64, timezone_name: Option<
         tracing::info!("Series Sync: No series to process");
         set_status(playlist.id, Status::Completed, &timezone).await?;
         // Advance the pipeline so the run is not left stuck in running
-        return complete(sync_run_id).await;
+        if let Some(sync_run_id) = sync_run_id {
+            complete(sync_run_id).await?;
+        }
+        return Ok(());
     }
 
     // `RustWorker::fetchSeriesMetadata()`
@@ -65,9 +208,9 @@ pub async fn start(playlist: &Playlist, sync_run_id: i64, timezone_name: Option<
         context: json!({
             "sync_run_id": sync_run_id,
             "total": total,
-            "notify": true,
-            "overwrite_existing": false,
-            "sync_stream_files": sync_stream_files,
+            "notify": request.notify,
+            "overwrite_existing": request.overwrite_existing,
+            "sync_stream_files": request.sync_stream_files,
             "started_at": app_time::instant().as_millisecond() as f64 / 1000.0,
         }),
     }
@@ -75,7 +218,7 @@ pub async fn start(playlist: &Playlist, sync_run_id: i64, timezone_name: Option<
     .await?;
 
     // `notifySyncStarted()`
-    if let Some(user_id) = notifications::existing_user(playlist.user_id).await? {
+    if let Some(user_id) = notifications::existing_user(request.user_id).await? {
         let chains = total.div_ceil(BATCH_SIZE).div_ceil(JOBS_PER_CHAIN);
         Notification::info()
             .title("Series Sync Started")
@@ -88,15 +231,11 @@ pub async fn start(playlist: &Playlist, sync_run_id: i64, timezone_name: Option<
     Ok(())
 }
 
-/// `SeriesMetadataFetched::handle()` for a sync run's fetch (`outcome` is the run's error when
-/// it failed): the provider's outcome, then the phase completes as `CheckSeriesImportProgress`
-/// does, or fails as the batch's `failed()` does.
-pub async fn fetched(
-    playlist_id: i64,
-    sync_run_id: i64,
-    context: &Value,
-    outcome: Result<&Outcome, &str>,
-) -> laravel::Result<()> {
+/// `SeriesMetadataFetched::handle()` (`outcome` is the run's error when it failed): the
+/// provider's outcome, then the run finishes as `CheckSeriesImportProgress` does, or fails as
+/// the batch's `failed()` does. Named series finish as `Series::fetchMetadata()` does.
+pub async fn fetched(playlist_id: i64, context: &Value, outcome: Result<&Outcome, &str>) -> laravel::Result<()> {
+    let sync_run_id = context.get("sync_run_id").filter(|id| php::truthy(id)).map(php::int);
     let playlist = Playlist::query().filter(Playlist::id.eq(playlist_id)).first().await?;
     let timezone = GeneralSettings::load().await?.timezone();
     if playlist.is_some()
@@ -111,6 +250,13 @@ pub async fn fetched(
             &timezone,
         )
         .await?;
+    }
+
+    if context.get("items").is_some_and(php::truthy) {
+        if let (Some(playlist), Ok(outcome)) = (&playlist, outcome) {
+            finish_items(playlist, context, outcome).await?;
+        }
+        return Ok(());
     }
 
     let failure = match outcome {
@@ -129,8 +275,10 @@ pub async fn fetched(
             failed_series: Some(series),
             ..
         }) => Some(format!(
-            "Series metadata fetch failed for series {} ({}) on playlist {playlist_id}. Aborting sync run {sync_run_id}.",
-            series.id, series.name
+            "Series metadata fetch failed for series {} ({}) on playlist {playlist_id}. Aborting sync run {}.",
+            series.id,
+            series.name,
+            sync_run_id.map(|id| id.to_string()).unwrap_or_default()
         )),
         Ok(_) => None,
     };
@@ -140,21 +288,59 @@ pub async fn fetched(
     }
 }
 
-/// `CheckSeriesImportProgress::handle()` for a sync run: the phase completes, the user hears
-/// how long it took, and the playlist's series status completes.
+/// `CheckSeriesImportProgress::handle()`: a sync run's phase completes, or the playlist's TMDB
+/// lookup and STRM sync follow; the user hears how long it took, and the playlist's series
+/// status completes.
 async fn progressed(
     playlist: Option<&Playlist>,
-    sync_run_id: i64,
+    sync_run_id: Option<i64>,
     context: &Value,
     timezone: &TimeZone,
 ) -> laravel::Result<()> {
     let total = context.get("total").map_or(0, php::int);
+    let playlist_id = playlist.map(|playlist| playlist.id);
+    let user_id = playlist.and_then(|playlist| playlist.user_id);
     tracing::info!(total_series = total, "Series Import: All metadata batches complete");
-    tracing::info!("Series Import: Handing off to SyncPipeline. run={sync_run_id}");
-    complete(sync_run_id).await?;
+    match sync_run_id {
+        Some(sync_run_id) => {
+            tracing::info!("Series Import: Handing off to SyncPipeline. run={sync_run_id}");
+            complete(sync_run_id).await?;
+        }
+        None => {
+            let strm = context.get("sync_stream_files").is_some_and(php::truthy).then(|| {
+                FollowUp::SeriesStrm(StrmScope {
+                    playlist_id,
+                    user_id,
+                    notify: true,
+                    ..StrmScope::default()
+                })
+            });
+            let steps = if GeneralSettings::load().await?.bool("tmdb_auto_lookup_on_import", false) {
+                tracing::info!("Series Import: Queuing bulk TMDB fetch for playlist");
+                std::iter::once(FollowUp::TmdbLookup(TmdbLookup {
+                    scope: Scope {
+                        series_playlist_id: playlist_id,
+                        ..Scope::default()
+                    },
+                    overwrite_existing: context.get("overwrite_existing").is_some_and(php::truthy),
+                    user_id,
+                    send_completion_notification: false,
+                    ..TmdbLookup::default()
+                }))
+                .chain(strm)
+                .collect()
+            } else {
+                if strm.is_some() {
+                    tracing::info!("Series Import: Queuing STRM sync");
+                }
+                strm.into_iter().collect()
+            };
+            follow_ups::run(steps).await?;
+        }
+    }
 
     if context.get("notify").is_some_and(php::truthy)
-        && let Some(user_id) = notifications::existing_user(playlist.and_then(|playlist| playlist.user_id)).await?
+        && let Some(user_id) = notifications::existing_user(user_id).await?
     {
         let started_at = context.get("started_at").and_then(Value::as_f64).unwrap_or(0.0);
         let now = app_time::instant().as_millisecond() as f64 / 1000.0;
@@ -174,6 +360,84 @@ async fn progressed(
     Ok(())
 }
 
+/// `SeriesMetadataFetched::finishItems()`: the fetched series' TMDB lookup and STRM sync, then
+/// the "Series Sync Completed" toast (a single series counts its episodes).
+async fn finish_items(playlist: &Playlist, context: &Value, outcome: &Outcome) -> laravel::Result<()> {
+    let settings = GeneralSettings::load().await?;
+    let overwrite_existing = context.get("overwrite_existing").is_some_and(php::truthy);
+    let fetched = Series::query()
+        .filter(Series::id.is_in(outcome.fetched_ids.clone().unwrap_or_default()) & Series::enabled.eq(true))
+        .order_by(Series::id.asc())
+        .pluck(Series::id)
+        .await?;
+    if !fetched.is_empty() {
+        let mut steps = Vec::new();
+        if settings.bool("tmdb_auto_lookup_on_import", false) {
+            steps.push(FollowUp::TmdbLookup(TmdbLookup {
+                scope: Scope {
+                    series_ids: Some(fetched.iter().map(|id| json!(id)).collect()),
+                    ..Scope::default()
+                },
+                overwrite_existing,
+                send_completion_notification: false,
+                ..TmdbLookup::default()
+            }));
+        }
+        if context.get("sync_stream_files").is_some_and(php::truthy) {
+            steps.push(FollowUp::SeriesStrm(StrmScope {
+                ids: Some(fetched),
+                notify: false,
+                ..StrmScope::default()
+            }));
+        }
+        follow_ups::run(steps).await?;
+    }
+
+    let succeeded = outcome.succeeded_ids.clone().unwrap_or_default();
+    let Some(user_id) = notifications::existing_user(playlist.user_id).await? else {
+        return Ok(());
+    };
+    if !context.get("notify").is_some_and(php::truthy) || succeeded.is_empty() {
+        return Ok(());
+    }
+    let strm_note = if settings.bool("stream_file_sync_enabled", false) {
+        " .strm file sync is enabled, syncing now."
+    } else {
+        " .strm file sync is not enabled."
+    };
+    let named = context.get("series_ids").and_then(Value::as_array).map_or(0, Vec::len);
+    let single = if named == 1 {
+        Series::query().filter(Series::id.eq(succeeded[0])).first().await?
+    } else {
+        None
+    };
+    let body = match single {
+        Some(series) => {
+            let episodes = Episode::query()
+                .filter(Episode::series_id.eq(series.id))
+                .count()
+                .await?;
+            format!(
+                "Series sync completed successfully for \"{}\". Imported {episodes} episodes.{strm_note}",
+                series.name.unwrap_or_default()
+            )
+        }
+        None => format!(
+            "{}{strm_note}",
+            lang::trans(
+                "Series sync completed successfully for :count series.",
+                &[("count", &succeeded.len())]
+            )
+        ),
+    };
+    Notification::success()
+        .title("Series Sync Completed")
+        .body(body)
+        .send_to(user_id)
+        .await?;
+    Ok(())
+}
+
 /// The completion toast's duration: whole minutes and seconds, or whole seconds under a minute
 /// (PHP's `%` truncates the seconds before they're rounded).
 fn duration_text(elapsed: f64) -> String {
@@ -187,12 +451,12 @@ fn duration_text(elapsed: f64) -> String {
     }
 }
 
-/// `ProcessM3uImportSeriesEpisodes::failed()` for a sync run: the playlist's series status
-/// fails with the error, and so does the run.
-async fn failed(playlist_id: i64, sync_run_id: i64, message: &str, timezone: &TimeZone) -> laravel::Result<()> {
+/// `ProcessM3uImportSeriesEpisodes::failed()`: the playlist's series status fails with the
+/// error, and so does a sync run.
+async fn failed(playlist_id: i64, sync_run_id: Option<i64>, message: &str, timezone: &TimeZone) -> laravel::Result<()> {
     tracing::error!(
         playlist_id,
-        sync_run_id,
+        ?sync_run_id,
         error = message,
         "ProcessM3uImportSeriesEpisodes failed"
     );
@@ -204,7 +468,9 @@ async fn failed(playlist_id: i64, sync_run_id: i64, message: &str, timezone: &Ti
         limited
     };
     set_status(playlist_id, Status::Failed(error), timezone).await?;
-    if let Some(run) = SyncRun::query().filter(SyncRun::id.eq(sync_run_id)).first().await? {
+    if let Some(sync_run_id) = sync_run_id
+        && let Some(run) = SyncRun::query().filter(SyncRun::id.eq(sync_run_id)).first().await?
+    {
         sync_pipeline::fail(run, &format!("Series metadata batch failed: {message}")).await?;
     }
     Ok(())

@@ -1,13 +1,13 @@
 use laravel::queue::{Queueable, job};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::media::vod_metadata::{self, Options};
 use crate::media::vod_sync;
-use crate::support::{app_time, callbacks};
+use crate::support::app_time;
 
-/// Queued for the sync pipeline's VOD Metadata phase ([`vod_sync::start`]), which also finishes
-/// it, or by the editor's `ProcessVodChannels` and fetch actions, whose `VodMetadataFetched`
-/// records the provider outcomes and runs `ProcessVodChannelsComplete`.
+/// Queued by a VOD metadata run ([`vod_sync`]): the sync pipeline's VOD Metadata phase, a
+/// playlist's fetch, or the fetch actions' named channels. Its outcome finishes the run
+/// ([`vod_sync::fetched`]).
 #[derive(Queueable)]
 pub struct FetchVodMetadata {
     pub options: Options,
@@ -36,35 +36,10 @@ impl FetchVodMetadata {
                 "fetched VOD metadata"
             );
         }
-        if let Some(run_id) = vod_sync::pipeline_run(&self.context) {
-            return vod_sync::fetched(playlist_id, run_id, result.as_ref().map_err(String::as_str)).await;
-        }
-        let (stage, result) = match result {
-            Ok(outcome) => ("completed", json!(outcome)),
-            Err(message) => ("failed", json!({"message": message})),
-        };
-        report(playlist_id, stage, result, &self.context).await
+        vod_sync::fetched(playlist_id, &self.context, result.as_ref().map_err(String::as_str)).await
     }
 
     async fn failed(self, error: &laravel::Error) -> laravel::Result<()> {
-        if let Some(run_id) = vod_sync::pipeline_run(&self.context) {
-            return vod_sync::fetched(self.options.playlist_id, run_id, Err(&error.to_string())).await;
-        }
-        report(
-            self.options.playlist_id,
-            "failed",
-            json!({"message": error.to_string()}),
-            &self.context,
-        )
-        .await
+        vod_sync::fetched(self.options.playlist_id, &self.context, Err(&error.to_string())).await
     }
-}
-
-async fn report(playlist_id: i64, stage: &str, result: Value, context: &Value) -> laravel::Result<()> {
-    callbacks::push(
-        "import",
-        "App\\Jobs\\RustWorker\\VodMetadataFetched@handle",
-        json!({"playlist_id": playlist_id, "stage": stage, "result": result, "context": context}),
-    )
-    .await
 }

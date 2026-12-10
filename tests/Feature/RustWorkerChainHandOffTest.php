@@ -124,14 +124,3 @@ it('resumes the chain the worker hands back once its run finished', function () 
 
     (new PanelJobRequested)->handle($queueJob, ['job' => 'resume_chain', 'data' => ['chain' => 'chain-state']]);
 });
-
-it('chains a TMDB lookup\'s post-completion jobs the worker hands back', function () {
-    $queueJob = Mockery::mock(QueueJob::class);
-    $queueJob->shouldReceive('delete')->once();
-
-    (new PanelJobRequested)->handle($queueJob, ['job' => 'dispatch_chain', 'data' => [
-        'jobs' => base64_encode(serialize([new RunPlaylistSortAlpha($this->playlist), new RunPlaylistChannelEnableDisableRules($this->playlist)])),
-    ]]);
-
-    Bus::assertChained([RunPlaylistSortAlpha::class, RunPlaylistChannelEnableDisableRules::class]);
-});

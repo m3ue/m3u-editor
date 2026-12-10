@@ -61,8 +61,8 @@ class SyncXtreamSeries
                 ]);
         }
 
-        // The Rust worker makes the provider calls and writes the series;
-        // App\Jobs\RustWorker\XtreamSeriesSynced queues the episodes
+        // The Rust worker makes the provider calls, writes the series and
+        // fetches the enabled series' episodes
         $rustWorker = app(RustWorker::class);
         $rustWorker->syncXtreamSeries([
             'playlist_id' => $playlist->id,

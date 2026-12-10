@@ -2,7 +2,6 @@
 
 namespace App\Services;
 
-use App\Jobs\ProcessM3uImportSeriesEpisodes;
 use App\Models\Episode;
 use App\Models\EpisodeFailover;
 use App\Models\Series;
@@ -177,11 +176,11 @@ class SeriesFailoverLinker
         $failoverSeries
             ->reject(fn (Series $backup): bool => (bool) $backup->episodes_exists)
             ->filter(fn (Series $backup): bool => Cache::add('series-failover-fetch:'.$backup->id, true, self::REPAIR_COOLDOWN_SECONDS))
-            ->each(fn (Series $backup) => dispatch(new ProcessM3uImportSeriesEpisodes(
-                playlistSeries: $backup,
-                notify: false,
-                sync_stream_files: false,
-            )));
+            ->each(fn (Series $backup): string => app(RustWorker::class)->processSeriesMetadata([
+                'series_ids' => [$backup->id],
+                'notify' => false,
+                'sync_stream_files' => false,
+            ]));
 
         $this->linkEpisodes($series, $failoverSeries, onlyEpisodeId: $episode->id);
     }

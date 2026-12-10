@@ -6,6 +6,7 @@ pub mod channel_scrubber;
 pub mod copy_attributes;
 pub mod duplicate;
 pub mod find_replace;
+pub mod follow_ups;
 pub mod import;
 pub mod output;
 pub mod probe_finish;

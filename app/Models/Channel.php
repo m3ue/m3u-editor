@@ -6,10 +6,10 @@ use App\Enums\ChannelLogoType;
 use App\Enums\PlaylistChannelId;
 use App\Enums\PlaylistSourceType;
 use App\Exceptions\XtreamRateLimitedException;
-use App\Jobs\FetchTmdbIds;
 use App\Models\Scopes\ExcludeAioFailoverClonesScope;
 use App\Observers\ChannelObserver;
 use App\Services\PlaylistService;
+use App\Services\RustWorker;
 use App\Services\StreamProfileRuleEvaluator;
 use App\Services\XtreamService;
 use App\Settings\GeneralSettings;
@@ -29,6 +29,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
 use Illuminate\Database\Eloquent\Relations\MorphOne;
 use Illuminate\Database\Eloquent\Relations\MorphToMany;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
@@ -1082,11 +1083,12 @@ class Channel extends Model
             if (! $skipTmdb && $this->enabled) {
                 $settings = app(GeneralSettings::class);
                 if ($settings->tmdb_auto_lookup_on_import) {
-                    dispatch(new FetchTmdbIds(
-                        vodChannelIds: [$this->id],
-                        overwriteExisting: $refresh,
-                        sendCompletionNotification: false,
-                    ))->afterCommit();
+                    DB::afterCommit(fn (): string => app(RustWorker::class)->runFollowUps([[
+                        'step' => 'tmdb_lookup',
+                        'vod_channel_ids' => [$this->id],
+                        'overwrite_existing' => $refresh,
+                        'send_completion_notification' => false,
+                    ]]));
                 }
             }
 

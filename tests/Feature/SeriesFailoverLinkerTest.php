@@ -4,16 +4,15 @@ use App\Events\PlaylistCreated;
 use App\Events\PlaylistDeleted;
 use App\Events\PlaylistUpdated;
 use App\Filament\Resources\Series\Pages\EditSeries;
-use App\Jobs\ProcessM3uImportSeriesEpisodes;
 use App\Models\Episode;
 use App\Models\MediaServerIntegration;
 use App\Models\Playlist;
 use App\Models\Series;
 use App\Models\SeriesFailover;
 use App\Models\User;
+use App\Services\RustWorker;
 use App\Services\SeriesFailoverLinker;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Livewire\Livewire;
@@ -22,7 +21,6 @@ uses(RefreshDatabase::class);
 
 beforeEach(function () {
     Event::fake([PlaylistCreated::class, PlaylistUpdated::class, PlaylistDeleted::class]);
-    Bus::fake([ProcessM3uImportSeriesEpisodes::class]);
     config(['cache.default' => 'array']);
 
     $this->user = User::factory()->create();
@@ -129,7 +127,7 @@ it('repairs a missing episode link at play time, at most once per cooldown', fun
     $linker->repairEpisode($a['episodes'][1]);
 
     expect($a['episodes'][1]->failoverEpisodes()->pluck('episodes.id')->all())->toBe([$late->id]);
-    Bus::assertNotDispatched(ProcessM3uImportSeriesEpisodes::class);
+    expect(app(RustWorker::class)->pushedData('series.process'))->toBe([]);
 });
 
 it('queues an episode fetch for a linked backup series that has no episodes yet', function () {
@@ -139,8 +137,7 @@ it('queues an episode fetch for a linked backup series that has no episodes yet'
 
     app(SeriesFailoverLinker::class)->repairEpisode($a['episodes'][0]);
 
-    Bus::assertDispatched(ProcessM3uImportSeriesEpisodes::class, fn (ProcessM3uImportSeriesEpisodes $job): bool => $job->playlistSeries?->id === $b['series']->id
-        && $job->sync_stream_files === false);
+    expect(app(RustWorker::class)->pushedData('series.process'))->toBe([['series_ids' => [$b['series']->id], 'notify' => false, 'sync_stream_files' => false]]);
     $this->assertDatabaseCount('episode_failovers', 0);
 });
 
@@ -150,7 +147,7 @@ it('does nothing at play time for an episode that already has failovers or whose
     app(SeriesFailoverLinker::class)->repairEpisode($a['episodes'][0]);
 
     $this->assertDatabaseCount('episode_failovers', 0);
-    Bus::assertNotDispatched(ProcessM3uImportSeriesEpisodes::class);
+    expect(app(RustWorker::class)->pushedData('series.process'))->toBe([]);
 });
 
 it('adds failover series from the Series edit page and links their episodes', function () {
@@ -211,5 +208,5 @@ it('queues one fetch per empty backup series however many episodes are played', 
         $linker->repairEpisode($episode);
     }
 
-    Bus::assertDispatchedTimes(ProcessM3uImportSeriesEpisodes::class, 1);
+    expect(app(RustWorker::class)->pushedData('series.process'))->toHaveCount(1);
 });

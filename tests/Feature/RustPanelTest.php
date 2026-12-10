@@ -10,10 +10,7 @@ use App\Enums\Status;
 use App\Enums\SyncRunStatus;
 use App\Jobs\CopyAttributesToPlaylist;
 use App\Jobs\DuplicatePlaylist;
-use App\Jobs\FetchTmdbIds;
 use App\Jobs\ProcessM3uImport;
-use App\Jobs\ProcessM3uImportSeries;
-use App\Jobs\ProcessVodChannels;
 use App\Models\Category;
 use App\Models\Channel;
 use App\Models\Group;
@@ -154,8 +151,8 @@ it('fetches series and VOD metadata, overwriting only when asked', function () {
     ProcessPlaylistSeries::run(['ids' => [$this->playlist->id], 'overwrite_existing' => true], $this->user);
     ProcessPlaylistVod::run(['ids' => [$this->playlist->id]], $this->user);
 
-    Bus::assertDispatched(ProcessM3uImportSeries::class, fn (ProcessM3uImportSeries $job): bool => $job->overwriteExisting);
-    Bus::assertDispatched(ProcessVodChannels::class, fn (ProcessVodChannels $job): bool => ! $job->force);
+    expect(app(RustWorker::class)->pushedData('series.process'))->toBe([['playlist_id' => $this->playlist->id, 'user_id' => $this->user->id, 'overwrite_existing' => true, 'import' => true]])
+        ->and(app(RustWorker::class)->pushedData('vod.process'))->toBe([['channel_ids' => null, 'playlist_id' => $this->playlist->id, 'force' => false]]);
     expect($this->playlist->fresh()->progress)->toEqual(0)
         ->and(fn () => ProcessPlaylistVod::run(['ids' => [$this->playlist->id], 'overwrite_existing' => 'yes'], $this->user))
         ->toThrow(ValidationException::class);
@@ -208,10 +205,11 @@ it('fetches TMDB metadata for a playlist\'s VOD, or for VOD groups and series ca
         ->and(fn () => FetchTmdbMetadata::run(['type' => 'series', 'scope' => 'groups', 'ids' => [$category->id]], User::factory()->create()))
         ->toThrow(AuthorizationException::class);
 
-    Bus::assertDispatched(FetchTmdbIds::class, fn (FetchTmdbIds $job): bool => $job->vodPlaylistId === $this->playlist->id && $job->overwriteExisting && $job->user->is($this->user));
-    Bus::assertDispatched(FetchTmdbIds::class, fn (FetchTmdbIds $job): bool => $job->vodGroupIds === $groups->modelKeys() && ! $job->overwriteExisting);
-    Bus::assertDispatched(FetchTmdbIds::class, fn (FetchTmdbIds $job): bool => $job->seriesCategoryIds === [$category->id]);
-    Bus::assertDispatchedTimes(FetchTmdbIds::class, 3);
+    expect(app(RustWorker::class)->followUps())->toBe([
+        ['step' => 'tmdb_lookup', 'vod_playlist_id' => $this->playlist->id, 'series_playlist_id' => null, 'overwrite_existing' => true, 'user_id' => $this->user->id],
+        ['step' => 'tmdb_lookup', 'vod_group_ids' => $groups->modelKeys(), 'series_category_ids' => null, 'overwrite_existing' => false, 'user_id' => $this->user->id],
+        ['step' => 'tmdb_lookup', 'vod_group_ids' => null, 'series_category_ids' => [$category->id], 'overwrite_existing' => false, 'user_id' => $this->user->id],
+    ]);
 });
 
 it('purges only the selected playlist\'s series', function () {

@@ -11,9 +11,9 @@ use Illuminate\Support\Facades\Log;
 /**
  * Pushed onto the `import` queue by the Rust worker once it rebuilt a playlist's media source
  * matches for the sync pipeline (`playlist.media-source-match`). Completes the Media Source
- * Match phase whatever the outcome, as MatchMediaServerSources' `finally` does; pipeline runs
- * regenerate STRM files in their own later phase. An ad-hoc rebuild (no sync run) that changed
- * the matches queues the playlist's STRM refresh instead.
+ * Match phase whatever the outcome; pipeline runs regenerate STRM files in their own later
+ * phase. An ad-hoc rebuild (no sync run) that changed the matches queues the playlist's STRM
+ * refresh instead.
  */
 class MediaSourcesMatched
 {

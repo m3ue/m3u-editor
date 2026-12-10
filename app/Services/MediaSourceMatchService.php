@@ -12,7 +12,7 @@ use Illuminate\Support\Facades\DB;
 /**
  * The media server integrations a provider playlist's media_source_matches can point at, and
  * the merged playlist of a provider with them. The Rust worker rebuilds the matches
- * (`playlist.media-source-match`, see MatchMediaServerSources): provider VOD movies / series
+ * (`playlist.media-source-match`): provider VOD movies / series
  * episodes keyed to same-user Emby/Jellyfin/Plex/local media items by external IDs.
  */
 class MediaSourceMatchService

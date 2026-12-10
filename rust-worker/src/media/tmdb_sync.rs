@@ -8,7 +8,6 @@ use laravel::time::tz::TimeZone;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::http::panel::request_job;
 use crate::jobs::CompleteSyncPhase;
 use crate::jobs::fetch_tmdb_ids::FetchTmdbIds;
 use crate::media::on_demand;
@@ -95,7 +94,6 @@ pub async fn start(
             "user_id": user_id,
             "vod_playlist_ids": playlist_ids(vod),
             "series_playlist_ids": playlist_ids(!vod),
-            "post_completion": null,
         })
     };
 
@@ -116,26 +114,11 @@ pub async fn start(
     // A lookup the size the batch used to split up still says so when it starts and ends
     let (vod_count, series_count) = if vod { (count, 0) } else { (0, count) };
     let batched = vod_count + series_count > BATCH_CHUNK_SIZE || series_count > SERIES_BATCH_CHUNK_SIZE;
-    let patterns = |name: &str| crate::playlist::output::items(settings.value(name));
     FetchTmdbIds {
         options: Options {
             kind: if vod { "vod" } else { "series" }.into(),
             playlist_id: playlist.id,
-            channel_ids: None,
-            series_ids: None,
-            user_id,
-            lookup_scope: lookup_scope_name,
-            overwrite_existing: false,
-            backfill_enrichment: false,
-            auto_create_groups: settings.bool("tmdb_auto_create_groups", false),
-            vod_name_filter_enabled: settings.bool("vod_stream_file_sync_name_filter_enabled", false),
-            vod_name_filter_patterns: patterns("vod_stream_file_sync_name_filter_patterns"),
-            series_name_filter_enabled: settings.bool("stream_file_sync_name_filter_enabled", false),
-            series_name_filter_patterns: patterns("stream_file_sync_name_filter_patterns"),
-            tmdb,
-            confidence_threshold: settings
-                .value("tmdb_confidence_threshold")
-                .map_or(70, crate::support::json::int),
+            ..lookup_options(&settings, tmdb, user_id, lookup_scope_name, false, false)
         },
         timezone: timezone_name,
         context: context(batched),
@@ -147,6 +130,38 @@ pub async fn start(
         notify_started(user_id, vod_count, series_count).await?;
     }
     Ok(())
+}
+
+/// `FetchTmdbIds::rustOptions()`: a lookup's settings, without its items (a playlist run or a
+/// resolved scope sets those).
+pub fn lookup_options(
+    settings: &GeneralSettings,
+    tmdb: Config,
+    user_id: Option<i64>,
+    lookup_scope: String,
+    overwrite_existing: bool,
+    backfill_enrichment: bool,
+) -> Options {
+    let patterns = |name: &str| crate::playlist::output::items(settings.value(name));
+    Options {
+        kind: String::new(),
+        playlist_id: 0,
+        channel_ids: None,
+        series_ids: None,
+        user_id,
+        lookup_scope,
+        overwrite_existing,
+        backfill_enrichment,
+        auto_create_groups: settings.bool("tmdb_auto_create_groups", false),
+        vod_name_filter_enabled: settings.bool("vod_stream_file_sync_name_filter_enabled", false),
+        vod_name_filter_patterns: patterns("vod_stream_file_sync_name_filter_patterns"),
+        series_name_filter_enabled: settings.bool("stream_file_sync_name_filter_enabled", false),
+        series_name_filter_patterns: patterns("stream_file_sync_name_filter_patterns"),
+        tmdb,
+        confidence_threshold: settings
+            .value("tmdb_confidence_threshold")
+            .map_or(70, crate::support::json::int),
+    }
 }
 
 /// `FetchTmdbIds::handle()` for a lookup outside the sync pipeline (the editor checked TMDB is
@@ -233,9 +248,9 @@ struct Context {
     vod_playlist_ids: Option<Vec<i64>>,
     #[serde(default)]
     series_playlist_ids: Option<Vec<i64>>,
-    /// `base64_encode(serialize($postCompletionJobs))`
+    /// The steps after the lookup (its `postCompletionJobs`).
     #[serde(default)]
-    post_completion: Option<String>,
+    then: Option<Vec<Value>>,
     /// The rest of the editor's chain the lookup was a step of (`RustWorker::takeChain()`).
     #[serde(default)]
     chain: Option<String>,
@@ -304,19 +319,15 @@ pub async fn finished(
         (Some(sync_run_id), Some(phase)) => {
             CompleteSyncPhase { sync_run_id, phase }.dispatch().await?;
         }
+        // The steps after it (`Bus::chain($postCompletionJobs)`) and the rest of the editor's
+        // chain run once the lookup ended (a batch's once it was queued)
         _ => {
-            if let Some(jobs) = context.post_completion.filter(|jobs| !jobs.is_empty())
-                && (!failed || context.batched)
-            {
-                // `Bus::chain($postCompletionJobs)->dispatch()`: PHP jobs
-                request_job("dispatch_chain", json!({"jobs": jobs})).await?;
+            let continues = context.chain.is_some_and(|chain| !chain.is_empty())
+                || context.then.is_some_and(|steps| !steps.is_empty());
+            if continues && (!failed || context.batched) {
+                callbacks::resume_chain(raw_context).await?;
             }
         }
-    }
-
-    // The queue ran the chain's next job once the lookup ended (a batch's once it was queued)
-    if context.chain.is_some_and(|chain| !chain.is_empty()) && (!failed || context.batched) {
-        callbacks::resume_chain(raw_context).await?;
     }
     Ok(())
 }

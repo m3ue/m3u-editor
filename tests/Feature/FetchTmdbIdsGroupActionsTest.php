@@ -4,11 +4,11 @@ use App\Filament\Resources\Categories\Pages\EditCategory;
 use App\Filament\Resources\Categories\Pages\ListCategories;
 use App\Filament\Resources\VodGroups\Pages\EditVodGroup;
 use App\Filament\Resources\VodGroups\Pages\ListVodGroups;
-use App\Jobs\FetchTmdbIds;
 use App\Models\Category;
 use App\Models\Group;
 use App\Models\Playlist;
 use App\Models\User;
+use App\Services\RustWorker;
 use App\Settings\GeneralSettings;
 use Filament\Actions\Testing\TestAction;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -45,7 +45,7 @@ function seriesCategory(User $user, Playlist $playlist, array $attributes = []):
     return Category::factory()->for($user)->for($playlist)->create($attributes);
 }
 
-it('dispatches FetchTmdbIds from the VOD group record action', function () {
+it('looks TMDB ids up from the VOD group record action', function () {
     $group = vodGroup($this->user, $this->playlist, ['name' => 'Movies', 'name_internal' => 'Movies']);
 
     Livewire::test(ListVodGroups::class)
@@ -54,15 +54,10 @@ it('dispatches FetchTmdbIds from the VOD group record action', function () {
         ->assertHasNoActionErrors()
         ->assertNotified('TMDB metadata fetch started');
 
-    Bus::assertDispatched(FetchTmdbIds::class, function (FetchTmdbIds $job) use ($group) {
-        return $job->vodGroupIds === [$group->id]
-            && $job->seriesCategoryIds === null
-            && $job->overwriteExisting === true
-            && $job->user?->is($this->user);
-    });
+    expect(app(RustWorker::class)->followUps())->toBe([['step' => 'tmdb_lookup', 'vod_group_ids' => [$group->id], 'series_category_ids' => null, 'overwrite_existing' => true, 'user_id' => $this->user->id]]);
 });
 
-it('dispatches FetchTmdbIds from the VOD group bulk action with overwrite off', function () {
+it('looks TMDB ids up from the VOD group bulk action with overwrite off', function () {
     $g1 = vodGroup($this->user, $this->playlist, ['name' => 'A']);
     $g2 = vodGroup($this->user, $this->playlist, ['name' => 'B']);
 
@@ -72,15 +67,12 @@ it('dispatches FetchTmdbIds from the VOD group bulk action with overwrite off', 
         ->assertHasNoTableBulkActionErrors()
         ->assertNotified('TMDB metadata fetch started');
 
-    Bus::assertDispatched(FetchTmdbIds::class, function (FetchTmdbIds $job) use ($g1, $g2) {
-        return $job->vodGroupIds !== null
-            && collect($job->vodGroupIds)->sort()->values()->all() === collect([$g1->id, $g2->id])->sort()->values()->all()
-            && $job->seriesCategoryIds === null
-            && $job->overwriteExisting === false;
-    });
+    expect(app(RustWorker::class)->followUps())->toHaveCount(1)
+        ->and(collect(app(RustWorker::class)->followUps()[0]['vod_group_ids'])->sort()->values()->all())->toBe(collect([$g1->id, $g2->id])->sort()->values()->all())
+        ->and(app(RustWorker::class)->followUps()[0])->toMatchArray(['series_category_ids' => null, 'overwrite_existing' => false]);
 });
 
-it('dispatches FetchTmdbIds from the EditVodGroup header action', function () {
+it('looks TMDB ids up from the EditVodGroup header action', function () {
     $group = vodGroup($this->user, $this->playlist, ['name' => 'Movies', 'name_internal' => 'Movies']);
 
     Livewire::test(EditVodGroup::class, ['record' => $group->id])
@@ -88,15 +80,10 @@ it('dispatches FetchTmdbIds from the EditVodGroup header action', function () {
         ->assertHasNoActionErrors()
         ->assertNotified('TMDB metadata fetch started');
 
-    Bus::assertDispatched(FetchTmdbIds::class, function (FetchTmdbIds $job) use ($group) {
-        return $job->vodGroupIds === [$group->id]
-            && $job->seriesCategoryIds === null
-            && $job->overwriteExisting === false
-            && $job->user?->is($this->user);
-    });
+    expect(app(RustWorker::class)->followUps())->toBe([['step' => 'tmdb_lookup', 'vod_group_ids' => [$group->id], 'series_category_ids' => null, 'overwrite_existing' => false, 'user_id' => $this->user->id]]);
 });
 
-it('dispatches FetchTmdbIds from the series category record action', function () {
+it('looks TMDB ids up from the series category record action', function () {
     $category = seriesCategory($this->user, $this->playlist, ['name' => 'Shows', 'name_internal' => 'Shows']);
 
     Livewire::test(ListCategories::class)
@@ -105,15 +92,10 @@ it('dispatches FetchTmdbIds from the series category record action', function ()
         ->assertHasNoActionErrors()
         ->assertNotified('TMDB metadata fetch started');
 
-    Bus::assertDispatched(FetchTmdbIds::class, function (FetchTmdbIds $job) use ($category) {
-        return $job->seriesCategoryIds === [$category->id]
-            && $job->vodGroupIds === null
-            && $job->overwriteExisting === true
-            && $job->user?->is($this->user);
-    });
+    expect(app(RustWorker::class)->followUps())->toBe([['step' => 'tmdb_lookup', 'vod_group_ids' => null, 'series_category_ids' => [$category->id], 'overwrite_existing' => true, 'user_id' => $this->user->id]]);
 });
 
-it('dispatches FetchTmdbIds from the series category bulk action', function () {
+it('looks TMDB ids up from the series category bulk action', function () {
     $c1 = seriesCategory($this->user, $this->playlist, ['name' => 'A']);
     $c2 = seriesCategory($this->user, $this->playlist, ['name' => 'B']);
 
@@ -123,15 +105,12 @@ it('dispatches FetchTmdbIds from the series category bulk action', function () {
         ->assertHasNoTableBulkActionErrors()
         ->assertNotified('TMDB metadata fetch started');
 
-    Bus::assertDispatched(FetchTmdbIds::class, function (FetchTmdbIds $job) use ($c1, $c2) {
-        return $job->seriesCategoryIds !== null
-            && collect($job->seriesCategoryIds)->sort()->values()->all() === collect([$c1->id, $c2->id])->sort()->values()->all()
-            && $job->vodGroupIds === null
-            && $job->overwriteExisting === false;
-    });
+    expect(app(RustWorker::class)->followUps())->toHaveCount(1)
+        ->and(collect(app(RustWorker::class)->followUps()[0]['series_category_ids'])->sort()->values()->all())->toBe(collect([$c1->id, $c2->id])->sort()->values()->all())
+        ->and(app(RustWorker::class)->followUps()[0])->toMatchArray(['vod_group_ids' => null, 'overwrite_existing' => false]);
 });
 
-it('dispatches FetchTmdbIds from the EditCategory header action', function () {
+it('looks TMDB ids up from the EditCategory header action', function () {
     $category = seriesCategory($this->user, $this->playlist, ['name' => 'Shows', 'name_internal' => 'Shows']);
 
     Livewire::test(EditCategory::class, ['record' => $category->id])
@@ -139,15 +118,10 @@ it('dispatches FetchTmdbIds from the EditCategory header action', function () {
         ->assertHasNoActionErrors()
         ->assertNotified('TMDB metadata fetch started');
 
-    Bus::assertDispatched(FetchTmdbIds::class, function (FetchTmdbIds $job) use ($category) {
-        return $job->seriesCategoryIds === [$category->id]
-            && $job->vodGroupIds === null
-            && $job->overwriteExisting === false
-            && $job->user?->is($this->user);
-    });
+    expect(app(RustWorker::class)->followUps())->toBe([['step' => 'tmdb_lookup', 'vod_group_ids' => null, 'series_category_ids' => [$category->id], 'overwrite_existing' => false, 'user_id' => $this->user->id]]);
 });
 
-it('does not dispatch FetchTmdbIds when the TMDB API key is missing', function () {
+it('does not look TMDB ids up when the TMDB API key is missing', function () {
     mockTmdbApiKeyForActions(null);
 
     $group = vodGroup($this->user, $this->playlist, ['name' => 'Movies', 'name_internal' => 'Movies']);
@@ -157,7 +131,7 @@ it('does not dispatch FetchTmdbIds when the TMDB API key is missing', function (
         ->callAction(TestAction::make('fetch_tmdb_ids')->table($group), ['overwrite_existing' => false])
         ->assertNotified('TMDB API Key Required');
 
-    Bus::assertNotDispatched(FetchTmdbIds::class);
+    expect(app(RustWorker::class)->followUps())->toBe([]);
 });
 
 it('does not show the "lookup started" notification when the TMDB API key is missing', function () {
@@ -175,5 +149,5 @@ it('does not show the "lookup started" notification when the TMDB API key is mis
         ->callAction(TestAction::make('fetch_tmdb_ids')->table($group), ['overwrite_existing' => false])
         ->assertNotNotified('TMDB metadata fetch started');
 
-    Bus::assertNotDispatched(FetchTmdbIds::class);
+    expect(app(RustWorker::class)->followUps())->toBe([]);
 });

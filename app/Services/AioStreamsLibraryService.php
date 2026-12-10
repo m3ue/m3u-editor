@@ -2,7 +2,6 @@
 
 namespace App\Services;
 
-use App\Jobs\FetchTmdbIds;
 use App\Jobs\ResolveAioStreamsChannel;
 use App\Jobs\ResolveAioStreamsEpisode;
 use App\Models\AioStreamsMatchProfile;
@@ -286,13 +285,14 @@ class AioStreamsLibraryService
             return;
         }
 
-        dispatch(new FetchTmdbIds(
-            vodChannelIds: $channel ? [$channel->id] : null,
-            seriesIds: $series ? [$series->id] : null,
-            user: $integration->user,
-            sendCompletionNotification: false,
-            backfillEnrichment: true,
-        ));
+        app(RustWorker::class)->runFollowUps([[
+            'step' => 'tmdb_lookup',
+            'vod_channel_ids' => $channel ? [$channel->id] : null,
+            'series_ids' => $series ? [$series->id] : null,
+            'user_id' => $integration->user_id,
+            'send_completion_notification' => false,
+            'backfill_enrichment' => true,
+        ]]);
     }
 
     /**

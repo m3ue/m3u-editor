@@ -12,7 +12,6 @@ use App\Facades\PlaylistFacade;
 use App\Filament\GuestPanel\Resources\DvrRecordings\GuestDvrRecordingResource;
 use App\Filament\GuestPanel\Resources\Vods\VodResource as GuestVodResource;
 use App\Filament\Resources\Playlists\Pages\EditPlaylist;
-use App\Jobs\SyncSeriesStrmFiles;
 use App\Jobs\SyncVodStrmFiles;
 use App\Livewire\XtreamApiInfo;
 use App\Models\Channel;
@@ -403,8 +402,8 @@ it('queues STRM rewrites when the playlist\'s internal password changes', functi
 
     defaultAuthSetMode($this->playlist, DefaultAuthMode::Custom, 'tv-pass-123');
 
-    Bus::assertDispatched(SyncVodStrmFiles::class, fn (SyncVodStrmFiles $job): bool => $job->playlist?->is($this->playlist) === true);
-    Bus::assertDispatched(SyncSeriesStrmFiles::class, fn (SyncSeriesStrmFiles $job): bool => $job->playlist_id === $this->playlist->id);
+    expect(app(RustWorker::class)->followUps())->toContain(['step' => 'vod_strm', 'playlist_id' => $this->playlist->id, 'notify' => false])
+        ->toContain(['step' => 'series_strm', 'playlist_id' => $this->playlist->id, 'user_id' => $this->user->id, 'notify' => false]);
 });
 
 describe('expired playlist auths on M3U/HDHR output (issue #1817)', function () {

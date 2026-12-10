@@ -3,9 +3,9 @@
 //! reads) and the finish (the statuses, the notifications and the follow-up jobs). The library
 //! syncs themselves are the media-server and media-library parity suites'.
 
-use app::jobs::{MatchPlaylistMediaSources, StartMediaServerSync, SyncMediaServer};
+use app::jobs::{MatchPlaylistMediaSources, RunFollowUps, StartMediaServerSync, SyncMediaServer};
 use app::media::server_sync::{self, Options, Outcome, Stats};
-use app::support::{app_time, callbacks};
+use app::support::app_time;
 use laravel::broadcast;
 use laravel::db::{self, Values, col};
 use laravel::queue;
@@ -541,10 +541,8 @@ async fn leaves_a_connected_or_deleted_sync_alone(_app: Application) -> laravel:
 }
 
 #[laravel::test]
-async fn hands_the_editor_a_tmdb_lookup_that_chains_the_matching(_app: Application) -> laravel::Result<()> {
-    let queue = queue::fake().only::<MatchPlaylistMediaSources>();
-    // The only test here to record editor requests (the fake is process-wide)
-    let callbacks = callbacks::fake();
+async fn queues_a_tmdb_lookup_followed_by_the_matching(_app: Application) -> laravel::Result<()> {
+    let queue = queue::fake();
     let _broadcasts = broadcast::fake();
     let fixture = fixture().await?;
     db::table("settings")
@@ -570,20 +568,29 @@ async fn hands_the_editor_a_tmdb_lookup_that_chains_the_matching(_app: Applicati
     result.enabled_changed = true;
     server_sync::finish(&options, &result, &app_time::timezone(None)).await?;
 
-    let requested: Vec<Value> = callbacks.take().into_iter().map(|(_, data)| data).collect();
+    let pushed = queue.pushed::<RunFollowUps>();
+    assert_eq!(pushed.len(), 1);
     assert_eq!(
-        requested,
-        [serde_json::json!({"job": "fetch_tmdb_ids", "data": {
-            "vod_channel_ids": null,
-            "series_ids": null,
-            "vod_playlist_id": options.playlist_id,
-            "series_playlist_id": null,
-            "all_vod_playlists": false,
-            "all_series_playlists": false,
-            "overwrite_existing": false,
-            "user_id": fixture.user_id,
-            "match_source_playlist_ids": [provider],
-        }}),]
+        serde_json::to_value(&pushed[0].job().steps)?,
+        serde_json::json!([
+            {
+                "step": "tmdb_lookup",
+                "vod_playlist_id": options.playlist_id,
+                "series_playlist_id": null,
+                "all_vod_playlists": false,
+                "all_series_playlists": false,
+                "vod_channel_ids": null,
+                "series_ids": null,
+                "vod_group_ids": null,
+                "series_category_ids": null,
+                "overwrite_existing": false,
+                "lookup_scope": "enabled",
+                "user_id": fixture.user_id,
+                "send_completion_notification": true,
+                "backfill_enrichment": false,
+            },
+            {"step": "match_sources", "playlist_id": provider},
+        ])
     );
     // The lookup carries the matching, so none runs now
     queue.assert_not_pushed::<MatchPlaylistMediaSources>();

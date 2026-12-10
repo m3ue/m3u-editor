@@ -246,7 +246,9 @@ $finished = function (string $case, int $runId, int $playlistId) use ($playlist)
     $sort = ['live' => 2, 'vod' => 0, 'series' => 1, 'completed_in' => 0.5];
     $probe = fn (string $kind, string $stage, array $result, array $context = [], ?int $playlistId = null): array => ['callback' => 'StreamProbeProgress', 'data' => ['playlist_id' => $playlistId ?? $playlist->id, 'kind' => $kind, 'stage' => $stage, 'result' => $result, 'context' => ['sync_run_id' => $runId, ...$context]]];
     $tmdb = fn (string $stage, array $result, array $context): array => ['callback' => 'TmdbIdsFetched', 'data' => ['playlist_id' => $playlistId, 'stage' => $stage, 'result' => $result, 'context' => ['sync_run_id' => $runId, 'completion_phase' => null, 'batched' => false, 'send_completion_notification' => false, 'user_id' => $playlist->user_id, ...$context]]];
-    $postCompletion = fn (): string => base64_encode(serialize([new ParityChainedScrubber((int) ChannelScrubber::query()->orderBy('id')->value('id'))]));
+    // The jobs after a lookup outside the pipeline, now the editor chain it hands back (the
+    // worker's own follow-ups after it are the metadata_runs tests')
+    $postCompletion = fn (): string => app(RustWorker::class)->takeChain((new ParityChainedScrubber(1))->chain([new ParityChainedScrubber((int) ChannelScrubber::query()->orderBy('id')->value('id'))]));
     // The setup stamps these as probed at noon (start is the probe pass's)
     $start = '2026-11-30 00:00:00';
     $probedLive = fn (): array => Channel::query()->where('playlist_id', $playlist->id)->where('is_vod', false)->whereNotNull('stream_stats_probed_at')->orderBy('id')->limit(2)->pluck('id')->all();
@@ -272,8 +274,8 @@ $finished = function (string $case, int $runId, int $playlistId) use ($playlist)
         'tmdb-done-series-batched' => $tmdb('completed', ['found' => 120, 'not_found' => 7, 'skipped' => 0, 'errors' => 2], ['completion_phase' => 'series_tmdb', 'batched' => true]),
         'tmdb-done-failed' => $tmdb('failed', ['message' => null], ['completion_phase' => 'vod_tmdb', 'vod_playlist_ids' => [$playlistId], 'series_playlist_ids' => []]),
         // Outside the pipeline: the post-completion jobs run (not after a failed small run)
-        'tmdb-done-outside' => $tmdb('completed', ['found' => 0, 'not_found' => 0, 'skipped' => 0, 'errors' => 0], ['sync_run_id' => null, 'send_completion_notification' => true, 'vod_playlist_ids' => [], 'series_playlist_ids' => [$playlist->id], 'post_completion' => $postCompletion()]),
-        'tmdb-done-outside-failed' => $tmdb('failed', ['message' => 'TMDB unreachable'], ['sync_run_id' => null, 'post_completion' => $postCompletion()]),
+        'tmdb-done-outside' => $tmdb('completed', ['found' => 0, 'not_found' => 0, 'skipped' => 0, 'errors' => 0], ['sync_run_id' => null, 'send_completion_notification' => true, 'vod_playlist_ids' => [], 'series_playlist_ids' => [$playlist->id], 'chain' => $postCompletion()]),
+        'tmdb-done-outside-failed' => $tmdb('failed', ['message' => 'TMDB unreachable'], ['sync_run_id' => null, 'chain' => $postCompletion()]),
         'probe-started-live' => $probe('live', 'started', ['total' => 7]),
         'probe-started-vod' => $probe('vod', 'started', ['total' => 12]),
         'probe-done-live' => $probe('live', 'completed', ['total' => 6, 'start' => $start]),

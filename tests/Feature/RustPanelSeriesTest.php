@@ -7,13 +7,7 @@
  * parity suite.
  */
 
-use App\Jobs\FetchTmdbIds;
-use App\Jobs\ProcessM3uImportSeriesEpisodes;
-use App\Jobs\ProcessVodChannels;
-use App\Jobs\RustWorker\PanelJobRequested;
 use App\Jobs\SeriesFindAndReplace;
-use App\Jobs\SyncSeriesStrmFiles;
-use App\Jobs\SyncVodStrmFiles;
 use App\Jobs\SyncXtreamSeries;
 use App\Models\Category;
 use App\Models\Channel;
@@ -39,12 +33,12 @@ use App\Panel\Vod\SyncVodStrm;
 use App\Services\LogoCacheService;
 use App\Services\RustWorker;
 use Illuminate\Auth\Access\AuthorizationException;
-use Illuminate\Contracts\Queue\Job;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\HttpException;
+use Tests\Support\RecordingRustWorker;
 
 beforeEach(function () {
     Bus::fake();
@@ -105,7 +99,7 @@ it('enables or disables selected episodes only where they differ, and a series\'
 
 it('queues series metadata fetches, .strm syncs, find and replace, imports and probes for what the user owns', function () {
     $this->episodes[0]->forceFill(['probe_enabled' => true])->saveQuietly();
-    $worker = Mockery::mock(RustWorker::class)->makePartial();
+    $worker = Mockery::mock(RecordingRustWorker::class)->makePartial();
     $worker->shouldReceive('probeItems')->once()->with([], [$this->episodeIds[0]], $this->user->id);
     $worker->shouldReceive('probeItems')->once()->with([], $this->episodeIds, $this->user->id);
     app()->instance(RustWorker::class, $worker);
@@ -120,10 +114,13 @@ it('queues series metadata fetches, .strm syncs, find and replace, imports and p
         ->and(ProbeSeries::run(['ids' => $this->seriesIds], $this->user))->toBe(['queued' => true])
         ->and(ProbeEpisodes::run(['ids' => $this->episodeIds], $this->user))->toBe(['queued' => true]);
 
-    Bus::assertDispatched(ProcessM3uImportSeriesEpisodes::class, fn (ProcessM3uImportSeriesEpisodes $job): bool => $job->seriesIds === [$this->seriesIds[0]] && $job->sync_stream_files === false);
-    Bus::assertDispatched(ProcessM3uImportSeriesEpisodes::class, fn (ProcessM3uImportSeriesEpisodes $job): bool => $job->all_playlists && $job->overwrite_existing && $job->user_id === $this->user->id);
-    Bus::assertDispatched(SyncSeriesStrmFiles::class, fn (SyncSeriesStrmFiles $job): bool => $job->series_ids === $this->seriesIds && $job->user_id === null);
-    Bus::assertDispatched(SyncSeriesStrmFiles::class, fn (SyncSeriesStrmFiles $job): bool => $job->playlist_id === $this->playlist->id && ! $job->all_playlists);
+    expect($worker->pushedData('series.process'))->toBe([
+        ['series_ids' => [$this->seriesIds[0]], 'overwrite_existing' => false, 'sync_stream_files' => false],
+        ['all_playlists' => true, 'playlist_id' => null, 'overwrite_existing' => true, 'user_id' => $this->user->id],
+    ])->and($worker->followUps())->toBe([
+        ['step' => 'series_strm', 'ids' => $this->seriesIds],
+        ['step' => 'series_strm', 'all_playlists' => false, 'playlist_id' => $this->playlist->id, 'user_id' => $this->user->id],
+    ]);
     Bus::assertDispatched(SeriesFindAndReplace::class, fn (SeriesFindAndReplace $job): bool => $job->series_ids === $this->seriesIds && $job->use_regex && $job->replace_with === '');
     Bus::assertDispatched(SeriesFindAndReplace::class, fn (SeriesFindAndReplace $job): bool => $job->series_id === $this->seriesIds[1] && ! $job->use_regex && $job->series_ids === null);
     Bus::assertDispatched(SyncXtreamSeries::class, fn (SyncXtreamSeries $job): bool => $job->playlist === $this->playlist->id && $job->catId === 7 && $job->importAll && $job->series === []);
@@ -140,6 +137,7 @@ it('refuses to queue series work on another user\'s series or playlist', functio
         ->and(fn () => ProbeEpisodes::run(['ids' => [999999]], $this->user))->toThrow(HttpException::class, 'Episode not found.');
 
     Bus::assertNothingDispatched();
+    expect(app(RustWorker::class)->pushed)->toBe([]);
 });
 
 it('queues VOD metadata fetches and .strm syncs, and sorts a playlist\'s VOD by release date', function () {
@@ -153,9 +151,10 @@ it('queues VOD metadata fetches and .strm syncs, and sorts a playlist\'s VOD by 
         ->and(fn () => SortVodByReleaseDate::run(['ids' => [$this->playlist->id], 'sort' => 'up'], $this->user))->toThrow(ValidationException::class)
         ->and(fn () => SyncVodStrm::run(['playlist_id' => Playlist::factory()->createQuietly()->id], $this->user))->toThrow(AuthorizationException::class);
 
-    Bus::assertDispatched(ProcessVodChannels::class, fn (ProcessVodChannels $job): bool => $job->channelIds === [$vod->id] && $job->force);
-    Bus::assertDispatched(ProcessVodChannels::class, fn (ProcessVodChannels $job): bool => $job->playlist?->is($this->playlist) && ! $job->force);
-    Bus::assertDispatched(SyncVodStrmFiles::class, fn (SyncVodStrmFiles $job): bool => $job->channel_ids === [$vod->id] && $job->user_id === null);
+    expect(app(RustWorker::class)->pushedData('vod.process'))->toBe([
+        ['channel_ids' => [$vod->id], 'playlist_id' => null, 'force' => true],
+        ['channel_ids' => null, 'playlist_id' => $this->playlist->id, 'force' => false],
+    ])->and(app(RustWorker::class)->followUps())->toBe([['step' => 'vod_strm', 'ids' => [$vod->id]]]);
 });
 
 it('fetches TMDB metadata for selected items, or all the user\'s playlists', function () {
@@ -163,17 +162,8 @@ it('fetches TMDB metadata for selected items, or all the user\'s playlists', fun
         ->and(FetchTmdbMetadata::run(['type' => 'vod', 'scope' => 'all', 'overwrite_existing' => true], $this->user))->toBe(['fetching' => []])
         ->and(fn () => FetchTmdbMetadata::run(['ids' => [Series::factory()->createQuietly()->id], 'type' => 'series', 'scope' => 'items'], $this->user))->toThrow(HttpException::class, 'This action is unauthorized.');
 
-    Bus::assertDispatched(FetchTmdbIds::class, fn (FetchTmdbIds $job): bool => $job->seriesIds === $this->seriesIds && $job->vodChannelIds === null);
-    Bus::assertDispatched(FetchTmdbIds::class, fn (FetchTmdbIds $job): bool => $job->allVodPlaylists && $job->overwriteExisting && ! $job->allSeriesPlaylists);
-});
-
-it('fetches TMDB metadata the Rust app accepted for selected items or all playlists', function () {
-    $job = Mockery::mock(Job::class);
-    $job->shouldReceive('delete')->twice();
-
-    (new PanelJobRequested)->handle($job, ['job' => 'fetch_tmdb_ids', 'data' => ['series_ids' => $this->seriesIds, 'overwrite_existing' => false, 'user_id' => $this->user->id]]);
-    (new PanelJobRequested)->handle($job, ['job' => 'fetch_tmdb_ids', 'data' => ['all_series_playlists' => true, 'overwrite_existing' => true, 'user_id' => $this->user->id]]);
-
-    Bus::assertDispatched(FetchTmdbIds::class, fn (FetchTmdbIds $job): bool => $job->seriesIds === $this->seriesIds && $job->user?->is($this->user));
-    Bus::assertDispatched(FetchTmdbIds::class, fn (FetchTmdbIds $job): bool => $job->allSeriesPlaylists && $job->overwriteExisting);
+    expect(app(RustWorker::class)->followUps())->toBe([
+        ['step' => 'tmdb_lookup', 'vod_channel_ids' => null, 'series_ids' => $this->seriesIds, 'overwrite_existing' => false, 'user_id' => $this->user->id],
+        ['step' => 'tmdb_lookup', 'all_vod_playlists' => true, 'all_series_playlists' => false, 'overwrite_existing' => true, 'user_id' => $this->user->id],
+    ]);
 });

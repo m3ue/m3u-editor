@@ -2,7 +2,6 @@
 
 namespace App\Panel\Tmdb;
 
-use App\Jobs\FetchTmdbIds;
 use App\Models\Category;
 use App\Models\Channel;
 use App\Models\Group;
@@ -10,7 +9,7 @@ use App\Models\Playlist;
 use App\Models\Series;
 use App\Models\User;
 use App\Panel\PanelAction;
-use Illuminate\Support\Facades\Bus;
+use App\Services\RustWorker;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 
@@ -37,50 +36,46 @@ class FetchTmdbMetadata extends PanelAction
         ])->validate();
         $isVod = $options['type'] === 'vod';
         $overwrite = (bool) ($options['overwrite_existing'] ?? false);
+        // FetchTmdbIds' lookup of a scope, on the worker
+        $lookup = fn (array $scope): string => app(RustWorker::class)->runFollowUps([
+            ['step' => 'tmdb_lookup', ...$scope, 'overwrite_existing' => $overwrite, 'user_id' => $user->id],
+        ]);
 
         if ($options['scope'] === 'all') {
-            Bus::dispatch(new FetchTmdbIds(
-                allVodPlaylists: $isVod,
-                allSeriesPlaylists: ! $isVod,
-                overwriteExisting: $overwrite,
-                user: $user,
-            ));
+            $lookup([
+                'all_vod_playlists' => $isVod,
+                'all_series_playlists' => ! $isVod,
+            ]);
 
             return ['fetching' => []];
         }
 
         if ($options['scope'] === 'items') {
             $ids = $this->owned($user, $input, $isVod ? Channel::class : Series::class);
-            Bus::dispatch(new FetchTmdbIds(
-                vodChannelIds: $isVod ? $ids : null,
-                seriesIds: $isVod ? null : $ids,
-                overwriteExisting: $overwrite,
-                user: $user,
-            ));
+            $lookup([
+                'vod_channel_ids' => $isVod ? $ids : null,
+                'series_ids' => $isVod ? null : $ids,
+            ]);
 
             return ['fetching' => $ids];
         }
 
         if ($options['scope'] === 'groups') {
             $ids = $this->authorized($user, $input, $isVod ? Group::class : Category::class)->modelKeys();
-            Bus::dispatch(new FetchTmdbIds(
-                overwriteExisting: $overwrite,
-                user: $user,
-                vodGroupIds: $isVod ? $ids : null,
-                seriesCategoryIds: $isVod ? null : $ids,
-            ));
+            $lookup([
+                'vod_group_ids' => $isVod ? $ids : null,
+                'series_category_ids' => $isVod ? null : $ids,
+            ]);
 
             return ['fetching' => $ids];
         }
 
         $playlists = $this->authorized($user, $input, Playlist::class);
         foreach ($playlists as $playlist) {
-            Bus::dispatch(new FetchTmdbIds(
-                vodPlaylistId: $isVod ? $playlist->id : null,
-                seriesPlaylistId: $isVod ? null : $playlist->id,
-                overwriteExisting: $overwrite,
-                user: $user,
-            ));
+            $lookup([
+                'vod_playlist_id' => $isVod ? $playlist->id : null,
+                'series_playlist_id' => $isVod ? null : $playlist->id,
+            ]);
         }
 
         return ['fetching' => $playlists->modelKeys()];

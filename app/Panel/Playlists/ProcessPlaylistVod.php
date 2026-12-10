@@ -3,11 +3,10 @@
 namespace App\Panel\Playlists;
 
 use App\Enums\Status;
-use App\Jobs\ProcessVodChannels;
 use App\Models\Playlist;
 use App\Models\User;
 use App\Panel\PanelAction;
-use Illuminate\Support\Facades\Bus;
+use App\Services\RustWorker;
 use Illuminate\Support\Facades\Validator;
 
 /**
@@ -34,7 +33,7 @@ class ProcessPlaylistVod extends PanelAction
                 'status' => Status::Processing,
                 'progress' => 0,
             ]);
-            Bus::dispatch(new ProcessVodChannels(playlist: $playlist, force: $overwrite));
+            app(RustWorker::class)->processVodMetadata($playlist->id, force: $overwrite);
         }
 
         return ['processing' => $playlists->modelKeys()];

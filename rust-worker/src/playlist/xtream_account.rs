@@ -108,7 +108,7 @@ pub struct SeriesOptions {
     pub throttle: Throttle,
 }
 
-/// What the series import did, for the editor's callback.
+/// What the series import did, for its finish.
 #[derive(Debug, Default, Serialize)]
 pub struct SeriesOutcome {
     /// The enabled series, in order, whose episodes the editor queues.

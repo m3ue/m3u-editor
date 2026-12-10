@@ -10,10 +10,11 @@ use serde_json::{Value, json};
 
 use super::library::{LibraryOptions, PathConfig, WebDavConnection};
 use super::{AioStreamsOptions, Options, Outcome, PlexLibraries, Stats, local};
-use crate::http::panel::request_job;
-use crate::jobs::MatchPlaylistMediaSources;
+use crate::jobs::{MatchPlaylistMediaSources, RunFollowUps};
+use crate::media::tmdb::scope::Scope;
 use crate::models::{EmbyLibraryMapping, MediaServerSyncSettings, Playlist};
 use crate::notifications::{Notification, existing_user};
+use crate::playlist::follow_ups::{FollowUp, TmdbLookup};
 use crate::proxy::media_server::Integration as ServerConnection;
 use crate::support::json as php;
 use crate::support::settings::GeneralSettings;
@@ -584,23 +585,22 @@ async fn dispatch_metadata_lookup(
         series_synced = stats.series_synced,
         "SyncMediaServer: Dispatching TMDB metadata lookup for local-style media"
     );
-    // Ids only exist after the lookup completes, so the editor chains one rebuild per
-    // provider playlist that prefers media server sources
-    request_job(
-        "fetch_tmdb_ids",
-        json!({
-            "vod_channel_ids": null,
-            "series_ids": null,
-            "vod_playlist_id": (stats.movies_synced > 0).then_some(playlist.id),
-            "series_playlist_id": (stats.series_synced > 0).then_some(playlist.id),
-            "all_vod_playlists": false,
-            "all_series_playlists": false,
-            "overwrite_existing": false,
-            "user_id": integration.user_id,
-            "match_source_playlist_ids": source_matching_playlist_ids(integration).await?,
-        }),
-    )
-    .await
+    // Ids only exist after the lookup completes, so a rebuild per provider playlist that
+    // prefers media server sources follows it
+    let mut steps = vec![FollowUp::TmdbLookup(TmdbLookup {
+        scope: Scope {
+            vod_playlist_id: (stats.movies_synced > 0).then_some(playlist.id),
+            series_playlist_id: (stats.series_synced > 0).then_some(playlist.id),
+            ..Scope::default()
+        },
+        user_id: Some(integration.user_id),
+        ..TmdbLookup::default()
+    })];
+    for playlist_id in source_matching_playlist_ids(integration).await? {
+        steps.push(FollowUp::MatchSources { playlist_id });
+    }
+    RunFollowUps { steps }.dispatch().await?;
+    Ok(())
 }
 
 /// `dispatchSourceMatching()`: an ad-hoc source match rebuild for each provider playlist.
