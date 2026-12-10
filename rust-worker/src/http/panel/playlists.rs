@@ -9,7 +9,7 @@ use serde::Serialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
-use super::{Boolean, Call, clear_playlist_epg_cache, request_job};
+use super::{Boolean, Call, clear_playlist_epg_cache};
 use crate::http::response::php_json;
 use crate::jobs::{
     CopyAttributesToPlaylist, DuplicatePlaylist, ProcessSeriesMetadata, ProcessVodMetadata, StartMediaServerSync,
@@ -224,10 +224,14 @@ pub(super) async fn process(call: &Call<'_>) -> laravel::Result<Response> {
             trigger: "filament_refresh",
         };
         let sync_run_id = sync_pipeline::start_import(&started, call.fresh_timestamp()).await?;
-        request_job(
-            "process_m3u_import",
-            json!({ "playlist_id": playlist.id, "sync_run_id": sync_run_id }),
-        )
+        crate::jobs::ProcessPlaylistImport {
+            playlist_id: playlist.id,
+            force: true,
+            is_new: false,
+            sync_run_id: Some(sync_run_id),
+            queued_at: crate::support::app_time::instant().as_microsecond() as f64 / 1_000_000.0,
+        }
+        .dispatch()
         .await?;
         answer.processing.push(playlist.id);
     }

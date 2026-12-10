@@ -389,6 +389,8 @@ it('writes the internal password into proxy STRM files', function () {
         'container_extension' => 'mkv',
     ]);
 
+    // Only what the sync hands the worker, not the fixture playlists' imports
+    app(RustWorker::class)->pushed = [];
     (new SyncVodStrmFiles(channel: $movie))->handle();
 
     // The Rust worker writes the files with the URL prefix the editor hands it

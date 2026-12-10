@@ -1,9 +1,9 @@
 <?php
 
 use App\Enums\PlaylistSourceType;
-use App\Jobs\ProcessM3uImport;
 use App\Models\Playlist;
 use App\Models\User;
+use App\Services\RustWorker;
 use Illuminate\Support\Facades\Bus;
 
 beforeEach(function () {
@@ -29,7 +29,7 @@ it('updates the url for an m3u playlist', function () {
         ->assertJsonMissingPath('data.source_type');
 
     expect($playlist->fresh()->url)->toBe('https://new.example.com/playlist.m3u');
-    Bus::assertNotDispatched(ProcessM3uImport::class);
+    expect(app(RustWorker::class)->pushedData('playlist.import'))->toBe([]);
 });
 
 it('dispatches a resync when resync=true is passed', function () {
@@ -48,10 +48,10 @@ it('dispatches a resync when resync=true is passed', function () {
         ->assertJsonPath('data.resync_dispatched', true)
         ->assertJsonPath('message', 'Playlist updated successfully and resync dispatched');
 
-    Bus::assertDispatched(
-        ProcessM3uImport::class,
-        fn (ProcessM3uImport $job) => $job->playlist->is($playlist) && $job->force === true,
-    );
+    $imports = app(RustWorker::class)->pushedData('playlist.import');
+    expect($imports)->toHaveCount(1)
+        ->and($imports[0]['playlist_id'])->toBe($playlist->id)
+        ->and($imports[0]['force'])->toBeTrue();
 });
 
 it('does not dispatch a resync when the url is unchanged even with resync=true', function () {
@@ -66,7 +66,7 @@ it('does not dispatch a resync when the url is unchanged even with resync=true',
         'resync' => true,
     ])->assertOk()->assertJsonPath('data.resync_dispatched', false);
 
-    Bus::assertNotDispatched(ProcessM3uImport::class);
+    expect(app(RustWorker::class)->pushedData('playlist.import'))->toBe([]);
 });
 
 it('does not dispatch a resync when resync=false', function () {
@@ -81,7 +81,7 @@ it('does not dispatch a resync when resync=false', function () {
         'resync' => false,
     ])->assertOk()->assertJsonPath('data.resync_dispatched', false);
 
-    Bus::assertNotDispatched(ProcessM3uImport::class);
+    expect(app(RustWorker::class)->pushedData('playlist.import'))->toBe([]);
 });
 
 it('strips trailing slashes from the url', function () {

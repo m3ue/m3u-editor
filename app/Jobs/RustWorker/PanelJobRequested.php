@@ -3,9 +3,7 @@
 namespace App\Jobs\RustWorker;
 
 use App\Jobs\ProcessEpgImport;
-use App\Jobs\ProcessM3uImport;
 use App\Models\Epg;
-use App\Models\Playlist;
 use App\Models\User;
 use App\Panel\PanelAction;
 use App\Panel\QueuedPanelAction;
@@ -25,17 +23,13 @@ use Illuminate\Support\Facades\Bus;
 class PanelJobRequested
 {
     /**
-     * @param  array{job: string, data: array<string, mixed>}  $data  `job` is process_m3u_import, process_epg_import (`queued_at` for a delayed resync), resume_chain, fail_chain (`chain` and `message`) or panel_action
+     * @param  array{job: string, data: array<string, mixed>}  $data  `job` is process_epg_import (`queued_at` for a delayed resync), resume_chain, fail_chain (`chain` and `message`) or panel_action
      */
     public function handle(Job $job, array $data): void
     {
         $input = $data['data'];
-        $playlist = fn (): ?Playlist => Playlist::find($input['playlist_id'] ?? null);
 
         match ($data['job']) {
-            'process_m3u_import' => ($found = $playlist())
-                ? Bus::dispatch(new ProcessM3uImport($found, force: true, syncRunId: (int) $input['sync_run_id']))
-                : null,
             'process_epg_import' => ($epg = Epg::find($input['epg_id'] ?? null))
                 ? Bus::dispatch($this->epgImport($epg, $input['queued_at'] ?? null))
                 : null,

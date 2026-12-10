@@ -62,8 +62,8 @@ pub struct Invalidation {
     pub series_threshold: i64,
 }
 
-/// How the cleanup ended, for the editor's `PlaylistImportCompleted`.
-#[derive(Debug, Serialize)]
+/// How the cleanup ended, for the rest of the completion (`editor::completed()`).
+#[derive(Debug, Clone, Serialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
 pub enum Outcome {
     Completed {

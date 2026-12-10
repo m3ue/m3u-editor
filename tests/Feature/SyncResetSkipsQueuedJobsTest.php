@@ -9,7 +9,6 @@ use App\Filament\Resources\Playlists\Pages\ListPlaylists;
 use App\Jobs\MapPlaylistChannelsToEpg;
 use App\Jobs\Middleware\SkipIfSyncReset;
 use App\Jobs\ProcessEpgImport;
-use App\Jobs\ProcessM3uImport;
 use App\Models\Epg;
 use App\Models\EpgMap;
 use App\Models\Playlist;
@@ -68,12 +67,13 @@ it('runs a sync queued after the reset, and runs as before with no reset', funct
 
 it('only skips syncs of the model that was reset', function () {
     $otherPlaylist = Playlist::withoutEvents(fn () => Playlist::factory()->for($this->user)->create());
-    $queued = new ProcessM3uImport($this->playlist, force: true);
+    // The guard a playlist import (the worker's `playlist.import`) is queued with
+    $queued = new SkipIfSyncReset(Playlist::class, $this->playlist->id, microtime(true));
 
     SkipIfSyncReset::recordReset($otherPlaylist);
     SkipIfSyncReset::recordReset($this->epg);
 
-    expect(syncResetGuardLetsJobRun($queued))->toBeTrue();
+    expect($queued->wasReset())->toBeFalse();
 });
 
 it('cancels the running sync when a playlist is reset', function (string $action) {
@@ -88,7 +88,7 @@ it('cancels the running sync when a playlist is reset', function (string $action
         'started_at' => now()->subHour(),
         'finished_at' => null,
     ]);
-    $queuedImport = new ProcessM3uImport($this->playlist, force: true, syncRunId: $run->id);
+    $queuedImport = new SkipIfSyncReset(Playlist::class, $this->playlist->id, microtime(true));
 
     Livewire::test(EditPlaylist::class, ['record' => $this->playlist->id])
         ->callAction($action);
@@ -96,12 +96,12 @@ it('cancels the running sync when a playlist is reset', function (string $action
     $run->refresh();
     expect($run->status)->toBe(SyncRunStatus::Cancelled->value)
         ->and($run->finished_at)->not->toBeNull()
-        ->and(syncResetGuardLetsJobRun($queuedImport))->toBeFalse();
+        ->and($queuedImport->wasReset())->toBeTrue();
 
     // The next sync gets its own run instead of attaching to the cancelled one, and runs
     $nextRun = app(SyncPipelineService::class)->startImport($this->playlist->fresh());
     expect($nextRun->id)->not->toBe($run->id)
-        ->and(syncResetGuardLetsJobRun(new ProcessM3uImport($this->playlist->fresh(), force: true, syncRunId: $nextRun->id)))->toBeTrue();
+        ->and((new SkipIfSyncReset(Playlist::class, $this->playlist->id, microtime(true)))->wasReset())->toBeFalse();
 })->with(['reset', 'reset_processing']);
 
 it('cancels the running sync of every playlist reset in bulk', function () {

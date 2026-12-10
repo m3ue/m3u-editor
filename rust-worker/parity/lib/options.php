@@ -1,25 +1,19 @@
 <?php
 
 /**
- * Writes the options the editor would send the Rust worker for a job.
+ * What the parity suites read from the editor for a Rust run.
  *
  * Usage: DB_DATABASE=<copy> php options.php <kind> <args...>
- *   xtream <playlist_id> <out>          playlist.import-xtream
- *   m3u <playlist_id> <out>             playlist.import-m3u
- *   complete <job.ser> <out>            playlist.import-complete (a dumped ProcessM3uImportComplete)
+ *   complete <job.ser> <out>            the run of a dumped ProcessM3uImportComplete, for the
+ *                                       worker's playlist:import-complete
  *   timezone                            the app timezone, for the worker's TZ
  */
 
-use App\Jobs\ProcessM3uImport;
-use App\Jobs\ProcessM3uImportComplete;
-use App\Models\Playlist;
-use App\Settings\GeneralSettings;
-use Illuminate\Support\Str;
+use Illuminate\Support\Carbon;
 
 require __DIR__.'/bootstrap.php';
 
 $kind = $argv[1];
-$write = fn (string $out, array $options) => file_put_contents($out, json_encode($options, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
 
 if ($kind === 'timezone') {
     echo date_default_timezone_get(), "\n";
@@ -28,45 +22,25 @@ if ($kind === 'timezone') {
 }
 
 if ($kind === 'complete') {
-    /** @var ProcessM3uImportComplete $job */
-    $job = unserialize(file_get_contents($argv[2]));
-    $playlist = Playlist::findOrFail($job->playlistId);
-    $write($argv[3], [
-        'playlist_id' => $job->playlistId,
-        'user_id' => $job->userId,
-        'batch_no' => $job->batchNo,
-        'started_at' => (float) $job->start->format('U.u'),
-        'is_new' => $job->isNew,
-        'max_hit' => $job->maxHit,
-        'running_live_import' => $job->runningLiveImport,
-        'running_vod_import' => $job->runningVodImport,
-        'running_series_import' => $job->runningSeriesImport,
-        'previous_series_batch_no' => $job->previousSeriesBatchNo,
-        'invalidate' => $job->resolveInvalidation(app(GeneralSettings::class)),
-        'sync_logs_disabled' => ProcessM3uImportComplete::syncLogsDisabled($playlist),
-        'log_limit' => (int) config('dev.max_channels'),
-        'timezone' => date_default_timezone_get(),
-    ]);
+    // The job class is gone: its properties are read from the incomplete object
+    $job = (array) unserialize(file_get_contents($argv[2]), ['allowed_classes' => [Carbon::class]]);
+    /** @var Carbon $start */
+    $start = $job['start'];
+    file_put_contents($argv[3], json_encode([
+        'playlist_id' => $job['playlistId'],
+        'batch_no' => $job['batchNo'],
+        'started_at' => (float) $start->format('U.u'),
+        // Older dumps predate some properties: the class's defaults filled them in
+        'is_new' => $job['isNew'] ?? false,
+        'max_hit' => $job['maxHit'] ?? false,
+        'running_live_import' => $job['runningLiveImport'] ?? true,
+        'running_vod_import' => $job['runningVodImport'] ?? true,
+        'running_series_import' => $job['runningSeriesImport'] ?? false,
+        'previous_series_batch_no' => $job['previousSeriesBatchNo'] ?? null,
+    ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
 
     return;
 }
 
-$playlist = Playlist::findOrFail((int) $argv[2]);
-$out = $argv[3];
-
-if ($kind === 'xtream') {
-    $job = new ProcessM3uImport($playlist, force: true);
-    $options = (new ReflectionMethod($job, 'xtreamImportOptions'))
-        ->invoke($job, $playlist, $playlist->xtream_config['url'], Str::orderedUuid()->toString());
-    $write($out, $options);
-} elseif ($kind === 'm3u') {
-    $job = new ProcessM3uImport($playlist, force: true);
-    $options = (new ReflectionMethod($job, 'm3uImportOptions'))->invoke($job, $playlist, Str::orderedUuid()->toString());
-    foreach (['canMergeEnabled' => 'can_merge_enabled', 'epgMapEnabled' => 'epg_map_enabled', 'probeEnabled' => 'probe_enabled'] as $property => $key) {
-        $options['chunk_options'][$key] = $job->{$property};
-    }
-    $write($out, $options);
-} else {
-    fwrite(STDERR, "Unknown kind {$kind}\n");
-    exit(1);
-}
+fwrite(STDERR, "Unknown kind {$kind}\n");
+exit(1);

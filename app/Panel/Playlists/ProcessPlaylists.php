@@ -4,14 +4,12 @@ namespace App\Panel\Playlists;
 
 use App\Enums\PlaylistSourceType;
 use App\Enums\Status;
-use App\Jobs\ProcessM3uImport;
 use App\Models\MediaServerIntegration;
 use App\Models\Playlist;
 use App\Models\User;
 use App\Panel\PanelAction;
 use App\Services\RustWorker;
 use App\Services\SyncPipelineService;
-use Illuminate\Support\Facades\Bus;
 
 /**
  * Sync and process playlists: a media server playlist with an integration syncs its
@@ -57,7 +55,7 @@ class ProcessPlaylists extends PanelAction
                 'resync_attempt' => 0,
             ]);
             $syncRun = $this->syncPipeline->startImport($playlist, trigger: 'filament_refresh');
-            Bus::dispatch(new ProcessM3uImport($playlist, force: true, syncRunId: $syncRun->id));
+            app(RustWorker::class)->importPlaylist($playlist, force: true, syncRunId: $syncRun->id);
             $processing[] = $playlist->id;
         }
 

@@ -13,7 +13,7 @@ use laravel::numeric::Decimal;
 use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::provider::{self, Provider, RequestFailed, Throttle};
 use super::rules::{self, GroupFilter, UrlRule, UrlRules};
@@ -1438,15 +1438,4 @@ pub fn loose_insert(seen: &mut HashSet<String>, value: String) -> bool {
         None => format!("s{value}"),
     };
     seen.insert(canonical)
-}
-
-/// The payload of the editor callbacks: deferred steps plus the outcome or failure.
-pub fn callback_data(options: &Options, deferred: &Deferred, extra: Value, context: &Value) -> Value {
-    json!({
-        "playlist_id": options.playlist_id,
-        "batch_no": options.batch_no,
-        "deferred": deferred,
-        "result": extra,
-        "context": context,
-    })
 }

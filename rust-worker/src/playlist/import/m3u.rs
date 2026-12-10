@@ -184,6 +184,12 @@ pub async fn stage(options: &Options) -> Result<Outcome, M3uFailure> {
                 throttle: options.throttle.clone(),
             };
             let download = options.folder.with_extension("rust-download");
+            // Storage::put() creates the directories (the first playlist has none yet)
+            if let Some(parent) = download.parent() {
+                tokio::fs::create_dir_all(parent)
+                    .await
+                    .map_err(|error| error.to_string())?;
+            }
             let status = provider
                 .download(url, &download, *timeout_seconds)
                 .await

@@ -320,6 +320,22 @@ pub async fn check_all_urls(options: &DnsHealthOptions) -> Vec<Value> {
     results
 }
 
+/// `findWorkingUrl()`: the first of the URLs that answers.
+pub async fn find_working_url(options: &DnsHealthOptions) -> Option<String> {
+    for url in &options.urls {
+        let (reachable, elapsed, error) = check_url(url, options).await;
+        if reachable {
+            tracing::info!("Xtream health check: {url} is reachable ({elapsed}ms)");
+            return Some(url.clone());
+        }
+        tracing::warn!(
+            error = error.as_deref().unwrap_or_default(),
+            "Xtream health check: {url} is unreachable"
+        );
+    }
+    None
+}
+
 /// `checkUrl()`: `GET {url}/player_api.php?username=..&password=..` (5 second timeout);
 /// reachable on a 200, otherwise the status or the failure as the error.
 async fn check_url(url: &str, options: &DnsHealthOptions) -> (bool, i64, Option<String>) {

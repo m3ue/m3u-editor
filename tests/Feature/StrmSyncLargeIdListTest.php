@@ -33,6 +33,8 @@ it('syncs VOD with more selected ids than the database parameter limit', functio
 
     $channelIds = [$channel->id, ...range(10_000_000, 10_070_000)];
 
+    // Only what the code under test hands the worker, not the fixture playlists' imports
+    app(RustWorker::class)->pushed = [];
     (new SyncVodStrmFiles(user_id: $this->user->id, channel_ids: $channelIds))->handle();
 
     // One Rust run for the playlist, with the selected ids that exist
@@ -49,6 +51,8 @@ it('syncs series with more selected ids than the database parameter limit', func
 
     $seriesIds = [$series->id, ...range(10_000_000, 10_070_000)];
 
+    // Only what the code under test hands the worker, not the fixture playlists' imports
+    app(RustWorker::class)->pushed = [];
     (new SyncSeriesStrmFiles(user_id: $this->user->id, series_ids: $seriesIds))->handle();
 
     expect(app(RustWorker::class)->pushed)->toHaveCount(1)

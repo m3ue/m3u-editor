@@ -22,6 +22,8 @@ it('hands the run to the Rust worker with the settings\' local disk roots', func
     DvrSetting::factory()->create(['user_id' => $this->user->id, 'enabled' => true, 'storage_disk' => 'dvr']);
     $root = rtrim(Storage::disk('dvr')->path(''), '/');
 
+    // Only what the code under test hands the worker, not the fixture playlists' imports
+    app(RustWorker::class)->pushed = [];
     app(RustWorker::class)->enforceDvrRetention();
 
     expect(app(RustWorker::class)->pushed)->toHaveCount(1)
@@ -34,6 +36,8 @@ it('leaves out a disk that isn\'t local, so the worker skips its settings', func
     DvrSetting::factory()->create(['user_id' => $this->user->id, 'enabled' => true, 'storage_disk' => 'remote']);
     Log::spy();
 
+    // Only what the code under test hands the worker, not the fixture playlists' imports
+    app(RustWorker::class)->pushed = [];
     app(RustWorker::class)->enforceDvrRetention();
 
     expect(app(RustWorker::class)->pushed[0]['data']['options']['disks'])->toBe(['dvr' => rtrim(Storage::disk('dvr')->path(''), '/')]);

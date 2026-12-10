@@ -6,9 +6,9 @@ use App\Enums\Status;
 use App\Enums\SyncRunStatus;
 use App\Jobs\GenerateEpgCache;
 use App\Jobs\ProcessEpgImport;
-use App\Jobs\ProcessM3uImport;
 use App\Models\Epg;
 use App\Models\Playlist;
+use App\Services\RustWorker;
 use App\Services\SyncPipelineService;
 use Filament\Notifications\Notification;
 use Illuminate\Console\Command;
@@ -67,7 +67,7 @@ class ResetSyncProcess extends Command
             if ($playlist->auto_sync) {
                 $this->line("  → Restarting sync for \"{$playlist->name}\"");
                 $syncRun = app(SyncPipelineService::class)->startImport($playlist, trigger: 'reset_sync_process');
-                dispatch(new ProcessM3uImport($playlist, force: true, syncRunId: $syncRun->id));
+                app(RustWorker::class)->importPlaylist($playlist, force: true, syncRunId: $syncRun->id);
             } else {
                 $playlist->update([
                     'processing' => [

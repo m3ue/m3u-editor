@@ -6,11 +6,28 @@ use serde_json::json;
 
 use crate::playlist::import::chunks::{self, Finished};
 use crate::playlist::import::xtream::{self, Outcome};
-use crate::playlist::import::{m3u, series};
+use crate::playlist::import::{editor, m3u, series};
+
+/// Write the options a playlist's import would queue its staging with
+/// (`playlist.import-xtream` or `playlist.import-m3u`), for the commands below.
+#[command("playlist:import-options")]
+pub async fn import_options(
+    /// The playlist's id.
+    playlist_id: i64,
+    /// Where to write the JSON.
+    out: PathBuf,
+    console: &mut Console,
+) -> laravel::Result<()> {
+    match editor::import_options(playlist_id).await? {
+        Some(options) => std::fs::write(&out, serde_json::to_vec_pretty(&options)?)?,
+        None => console.error(format!("No playlist {playlist_id}.")),
+    }
+    Ok(())
+}
 
 /// Run an Xtream playlist import now, without queueing: both Rust phases back to back,
-/// skipping the editor-side steps (for local testing and benchmarks). The options are the
-/// JSON the editor sends as `playlist.import-xtream`'s `options`.
+/// skipping the editor-side steps but the deferred edits (for local testing and benchmarks).
+/// The options are `playlist:import-options`'.
 #[command("playlist:import-xtream")]
 pub async fn import(
     /// A JSON file of the import's options.
@@ -18,23 +35,33 @@ pub async fn import(
     /// Also import the series categories, as `playlist.import-series` does.
     #[arg(long)]
     series: bool,
+    /// Apply the deferred edits (import preferences, provider renames, new group names; not
+    /// the user info) once the rows are staged.
+    #[arg(long)]
+    deferred: bool,
     console: &mut Console,
 ) -> laravel::Result<()> {
     let options: xtream::Options = serde_json::from_slice(&std::fs::read(&options)?)?;
 
     let started = Instant::now();
-    let (result, deferred) = xtream::stage(&options).await;
+    let (result, deferred_edits) = xtream::stage(&options).await;
     let staged_in = started.elapsed();
     // The user info carries the provider credentials, so only its presence is shown
     console.line(
         json!({
-            "user_info": deferred.user_info.is_some(),
-            "import_prefs": deferred.import_prefs,
-            "renames": deferred.renames,
-            "new_group_names": deferred.new_group_names,
+            "user_info": deferred_edits.user_info.is_some(),
+            "import_prefs": deferred_edits.import_prefs,
+            "renames": deferred_edits.renames,
+            "new_group_names": deferred_edits.new_group_names,
         })
         .to_string(),
     );
+
+    if deferred {
+        let mut edits = json!(deferred_edits);
+        edits["user_info"] = serde_json::Value::Null;
+        crate::playlist::import::deferred::apply(options.playlist_id, &edits).await?;
+    }
 
     let outcome = match result {
         Ok(outcome) => outcome,
@@ -110,7 +137,7 @@ pub async fn import(
 }
 
 /// Run an M3U playlist import now, without queueing (for local testing and benchmarks). The
-/// options are the JSON the editor sends as `playlist.import-m3u`'s `options`.
+/// options are `playlist:import-options`'.
 #[command("playlist:import-m3u")]
 pub async fn import_m3u(
     /// A JSON file of the import's options.
@@ -170,18 +197,42 @@ pub async fn import_m3u(
     Ok(())
 }
 
-/// Run the Rust half of an import's completion now, without queueing (for local testing).
-/// The options are the JSON the editor sends as `playlist.import-complete`'s `options`.
+/// Run an import's completion now, without queueing: the counts, invalidation, sync log and
+/// cleanup, then the editor's steps (provider EPG, status, auto-sync pruning, the pipeline
+/// hand-off). The run is a JSON file of its playlist, batch, start and
+/// `editor::Completion` settings.
 #[command("playlist:import-complete")]
 pub async fn import_complete(
-    /// A JSON file of the completion's options.
-    options: PathBuf,
+    /// A JSON file of the run.
+    run: PathBuf,
     console: &mut Console,
 ) -> laravel::Result<()> {
-    let options: crate::playlist::import::complete::Options = serde_json::from_slice(&std::fs::read(&options)?)?;
+    #[derive(serde::Deserialize)]
+    struct Run {
+        playlist_id: i64,
+        batch_no: String,
+        started_at: f64,
+        #[serde(default)]
+        is_new: bool,
+        #[serde(flatten)]
+        completion: editor::Completion,
+    }
+    let run: Run = serde_json::from_slice(&std::fs::read(&run)?)?;
     let started = Instant::now();
-    let outcome = crate::playlist::import::complete::complete(&options).await?;
-    console.line(json!(outcome).to_string());
-    console.success(format!("Completed in {:.2?}.", started.elapsed()));
+    match editor::complete_now(
+        run.playlist_id,
+        &run.batch_no,
+        run.started_at,
+        run.is_new,
+        run.completion,
+    )
+    .await?
+    {
+        Some(outcome) => {
+            console.line(json!(outcome).to_string());
+            console.success(format!("Completed in {:.2?}.", started.elapsed()));
+        }
+        None => console.error(format!("No playlist {}.", run.playlist_id)),
+    }
     Ok(())
 }

@@ -220,6 +220,47 @@ pub struct Editor {
     #[env("SYNC_RUN_STALE_MINUTES")]
     pub sync_run_stale_minutes: Option<String>,
 
+    /// `env('MAX_CHANNELS', 50000)`: the M3U import's channel limit.
+    #[env("MAX_CHANNELS")]
+    pub max_channels: Option<String>,
+
+    /// `env('PLAYLIST_DOWNLOAD_TIMEOUT', 900)`: seconds an M3U download may take.
+    #[env("PLAYLIST_DOWNLOAD_TIMEOUT")]
+    pub playlist_download_timeout: Option<String>,
+
+    /// `env('DISABLE_SYNC_LOGS', false)`.
+    #[env("DISABLE_SYNC_LOGS")]
+    pub disable_sync_logs: Option<String>,
+
+    /// `env('INVALIDATE_IMPORT')`: over the sync invalidation settings when set.
+    #[env("INVALIDATE_IMPORT")]
+    pub invalidate_import: Option<String>,
+
+    #[env("INVALIDATE_IMPORT_THRESHOLD")]
+    pub invalidate_import_threshold: Option<String>,
+
+    #[env("INVALIDATE_IMPORT_SERIES_THRESHOLD")]
+    pub invalidate_import_series_threshold: Option<String>,
+
+    #[env("INVALIDATE_IMPORT_GROUP_THRESHOLD")]
+    pub invalidate_import_group_threshold: Option<String>,
+
+    /// `env('AUTO_RETRY_503_ENABLED', true)`: a sync the provider answered 5xx retries later.
+    #[env("AUTO_RETRY_503_ENABLED")]
+    pub auto_retry_503_enabled: Option<String>,
+
+    #[env("AUTO_RETRY_503_MAX")]
+    pub auto_retry_503_max: Option<String>,
+
+    #[env("AUTO_RETRY_503_COOLDOWN_MINUTES")]
+    pub auto_retry_503_cooldown_minutes: Option<String>,
+
+    #[env("AUTO_RETRY_503_DELAY_MIN_SECONDS")]
+    pub auto_retry_503_delay_min_seconds: Option<String>,
+
+    #[env("AUTO_RETRY_503_DELAY_MAX_SECONDS")]
+    pub auto_retry_503_delay_max_seconds: Option<String>,
+
     /// `env('M3U_PROXY_NORMALIZE_LIVE_OUTPUT', false)`.
     #[env("M3U_PROXY_NORMALIZE_LIVE_OUTPUT")]
     pub m3u_proxy_normalize_live_output: Option<String>,
@@ -350,6 +391,60 @@ impl Editor {
                 _ => Value::from(value),
             },
         }
+    }
+
+    /// `config('dev.max_channels')`, as `(int)` reads it.
+    pub fn max_channels(&self) -> i64 {
+        Self::int_or(self.max_channels.as_deref(), 50000)
+    }
+
+    /// `(int) config('dev.playlist_download_timeout', 900)`.
+    pub fn playlist_download_timeout(&self) -> i64 {
+        Self::int_or(self.playlist_download_timeout.as_deref(), 900)
+    }
+
+    /// `config('dev.disable_sync_logs', false)`, truthy.
+    pub fn sync_logs_disabled(&self) -> bool {
+        self.disable_sync_logs
+            .as_deref()
+            .is_some_and(crate::xtream::features::php_env_truthy)
+    }
+
+    /// `config('dev.invalidate_import')` and its thresholds, or `None` when the switch isn't
+    /// set (the General Settings decide). An unset threshold reads `(int) null`: 0.
+    pub fn invalidate_import(&self) -> Option<crate::playlist::import::complete::Invalidation> {
+        let enabled = Self::env_value(self.invalidate_import.as_deref())?;
+        let threshold = |value: Option<&str>| Self::env_value(value).map_or(0, crate::support::numbers::int);
+        Some(crate::playlist::import::complete::Invalidation {
+            enabled: crate::xtream::features::php_env_truthy(enabled),
+            threshold: threshold(self.invalidate_import_threshold.as_deref()),
+            group_threshold: threshold(self.invalidate_import_group_threshold.as_deref()),
+            series_threshold: threshold(self.invalidate_import_series_threshold.as_deref()),
+        })
+    }
+
+    /// `config('dev.auto_retry_503_*')`: enabled, max retries, cooldown minutes and the delay
+    /// range in seconds.
+    pub fn auto_retry_503(&self) -> (bool, i64, i64, i64, i64) {
+        (
+            self.auto_retry_503_enabled
+                .as_deref()
+                .is_none_or(crate::xtream::features::php_env_truthy),
+            Self::int_or(self.auto_retry_503_max.as_deref(), 3),
+            Self::int_or(self.auto_retry_503_cooldown_minutes.as_deref(), 10),
+            Self::int_or(self.auto_retry_503_delay_min_seconds.as_deref(), 300),
+            Self::int_or(self.auto_retry_503_delay_max_seconds.as_deref(), 900),
+        )
+    }
+
+    /// An `env()` value, `None` when unset or `null`.
+    fn env_value(value: Option<&str>) -> Option<&str> {
+        value.filter(|value| !matches!(value.trim().to_lowercase().as_str(), "null" | "(null)"))
+    }
+
+    /// `(int) env(..., $default)`.
+    fn int_or(value: Option<&str>, default: i64) -> i64 {
+        Self::env_value(value).map_or(default, crate::support::numbers::int)
     }
 
     /// `config('proxy.allow_private_webhook_urls')`.

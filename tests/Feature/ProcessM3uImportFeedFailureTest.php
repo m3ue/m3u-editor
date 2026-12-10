@@ -2,10 +2,7 @@
 
 use App\Enums\PlaylistSourceType;
 use App\Enums\Status;
-use App\Events\SyncCompleted;
 use App\Filament\Resources\Playlists\Resources\SyncRuns\SyncRunResource;
-use App\Jobs\ProcessM3uImport;
-use App\Jobs\RustWorker\PlaylistImportFailed;
 use App\Models\Playlist;
 use App\Models\SyncRun;
 use App\Models\User;
@@ -13,20 +10,15 @@ use App\Services\DateFormatService;
 use App\Services\RustWorker;
 use App\Settings\GeneralSettings;
 use Filament\Facades\Filament;
-use Filament\Notifications\DatabaseNotification;
 use Illuminate\Cache\RateLimiter;
-use Illuminate\Contracts\Queue\Job as QueueJob;
 use Illuminate\Routing\Middleware\ThrottleRequests;
 use Illuminate\Support\Facades\Bus;
-use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 beforeEach(function () {
     Bus::fake();
-    Notification::fake();
     Http::preventStrayRequests();
     Storage::fake('local');
     Storage::fake('public');
@@ -41,10 +33,6 @@ beforeEach(function () {
     $this->travelTo(now()->startOfSecond());
     $this->actingAs(User::factory()->admin()->create());
     Filament::setCurrentPanel(Filament::getPanel('admin'));
-    $this->syncEvents = [];
-    Event::listen(SyncCompleted::class, function (SyncCompleted $event): void {
-        $this->syncEvents[] = $event;
-    });
 });
 
 afterEach(function () {
@@ -86,36 +74,36 @@ function feedFailurePlaylist(): Playlist
 
 function feedFailureStart(TestCase $test, Playlist $playlist): SyncRun
 {
-    Bus::fake();
     $test->getJson(route('api.playlist.sync', ['uuid' => $playlist->uuid]))->assertOk();
-    $job = Bus::dispatched(ProcessM3uImport::class)->sole();
-    expect($job->playlist->id)->toBe($playlist->id)->and($job->force)->toBeTrue();
-    $run = SyncRun::findOrFail($job->syncRunId);
+    $pushed = app(RustWorker::class)->pushedData('playlist.import');
+    $import = end($pushed);
+    expect($import['playlist_id'])->toBe($playlist->id)->and($import['force'])->toBeTrue();
+    $run = SyncRun::findOrFail($import['sync_run_id']);
     expect($run->trigger)->toBe('api_refresh')->and($run->status)->toBe('running');
 
     return $run;
 }
 
 /**
- * Run the queued ProcessM3uImport (the hand-off to the Rust worker), then the worker's report
- * that the feed could not be downloaded, as App\Jobs\RustWorker\PlaylistImportFailed runs it.
+ * What the Rust worker writes when the feed can't be downloaded $seconds into the import (its
+ * editor::failed(), covered by rust-worker/tests/playlist_import.rs): the run and the playlist
+ * failed.
  */
-function feedFailureFail(TestCase $test, Playlist $playlist, string $error): void
+function feedFailureFail(TestCase $test, Playlist $playlist, SyncRun $run, string $error, int $seconds): void
 {
-    $job = Bus::dispatched(ProcessM3uImport::class)->sole();
-    $test->travel(7)->seconds();
-    app()->call([$job, 'handle']);
-    $pushed = app(RustWorker::class)->pushed;
-    expect(end($pushed)['job'])->toBe('playlist.import-m3u');
-
-    $queueJob = Mockery::mock(QueueJob::class);
-    $queueJob->shouldReceive('delete')->once();
-    (new PlaylistImportFailed)->handle($queueJob, [
-        'playlist_id' => $playlist->id,
-        'batch_no' => end($pushed)['data']['options']['batch_no'],
-        'result' => ['kind' => 'm3u_exception', 'message' => $error],
-        'context' => end($pushed)['data']['context'],
+    $test->travel($seconds)->seconds();
+    $run->update([
+        'status' => 'failed',
+        'phase_statuses' => ['import' => ['status' => 'failed', 'at' => now()->toIso8601String()]],
+        'finished_at' => now(),
+        'progress_message' => $error,
     ]);
+    Playlist::withoutEvents(fn () => $playlist->update([
+        'status' => Status::Failed,
+        'errors' => $error,
+        'progress' => 100,
+        'processing' => ['live_processing' => false, 'vod_processing' => false, 'series_processing' => false],
+    ]));
 }
 
 function feedFailureTimeline(TestCase $test, SyncRun $run): string
@@ -134,32 +122,17 @@ function feedFailureTimeline(TestCase $test, SyncRun $run): string
     return $text;
 }
 
-it('finishes a failed feed attempt in its own run and leaves the playlist data alone', function () {
+it('shows a failed feed attempt as a finished run and gives the retry its own', function () {
     $playlist = feedFailurePlaylist();
     $other = feedFailurePlaylist();
     $otherRun = SyncRun::factory()->for($other)->create();
     $otherBefore = $other->refresh()->getAttributes();
     $otherRunBefore = $otherRun->refresh()->getAttributes();
-    $notificationsBefore = Notification::sent($playlist->user, DatabaseNotification::class)->count();
 
     $failed = feedFailureStart($this, $playlist);
-    feedFailureFail($this, $playlist, 'Synthetic feed connection failure');
+    feedFailureFail($this, $playlist, $failed, 'Synthetic feed connection failure', 7);
 
-    $playlist->refresh();
-    expect($playlist->status)->toBe(Status::Failed)
-        ->and($playlist->progress)->toBe(100.0)
-        ->and($playlist->processing['live_processing'])->toBeFalse()
-        ->and($playlist->processing['vod_processing'])->toBeFalse()
-        ->and($playlist->isProcessing())->toBeFalse()
-        ->and($playlist->channels()->count())->toBe(0)
-        ->and(Notification::sent($playlist->user, DatabaseNotification::class)->count())->toBe($notificationsBefore + 1);
-    expect(count($this->syncEvents))->toBe(1)
-        ->and(end($this->syncEvents)->syncRunId)->toBeNull();
-    expect($failed->refresh()->status)->toBe('failed')
-        ->and($failed->finished_at)->not->toBeNull()
-        ->and($failed->phase_statuses['import']['status'])->toBe('failed')
-        ->and($failed->progress_message)->toContain('Synthetic feed connection failure')
-        ->and($failed->duration)->toBe(7.0);
+    expect($failed->refresh()->duration)->toBe(7.0);
     $failedBefore = $failed->getAttributes();
     $timelineBefore = $failed->phase_timeline;
     expect(feedFailureTimeline($this, $failed))->toContain('Phase Timeline', 'Failed', '7s')

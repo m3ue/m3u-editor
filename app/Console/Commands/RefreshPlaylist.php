@@ -4,8 +4,8 @@ namespace App\Console\Commands;
 
 use App\Enums\Status;
 use App\Enums\SyncRunStatus;
-use App\Jobs\ProcessM3uImport;
 use App\Models\Playlist;
+use App\Services\RustWorker;
 use App\Services\SyncPipelineService;
 use App\Settings\GeneralSettings;
 use Illuminate\Console\Command;
@@ -37,7 +37,7 @@ class RefreshPlaylist extends Command
             $this->info("Refreshing playlist with ID: {$playlistId}");
             $playlist = Playlist::findOrFail($playlistId);
             $syncRun = app(SyncPipelineService::class)->startImport($playlist, trigger: 'console_refresh');
-            dispatch(new ProcessM3uImport($playlist, (bool) $force, syncRunId: $syncRun->id));
+            app(RustWorker::class)->importPlaylist($playlist, (bool) $force, syncRunId: $syncRun->id);
             $this->info('Dispatched playlist for refresh');
         } else {
             $this->info('Refreshing all playlists');
@@ -108,7 +108,7 @@ class RefreshPlaylist extends Command
 
                     $count++;
                     $syncRun = $pipeline->startImport($playlist, trigger: 'scheduled_refresh');
-                    dispatch(new ProcessM3uImport($playlist, true, syncRunId: $syncRun->id));
+                    app(RustWorker::class)->importPlaylist($playlist, true, syncRunId: $syncRun->id);
 
                     return;
                 }
@@ -125,7 +125,7 @@ class RefreshPlaylist extends Command
 
                     $count++;
                     $syncRun = $pipeline->startImport($playlist, trigger: 'scheduled_refresh');
-                    dispatch(new ProcessM3uImport($playlist, $isFailed, syncRunId: $syncRun->id));
+                    app(RustWorker::class)->importPlaylist($playlist, $isFailed, syncRunId: $syncRun->id);
                 }
             });
             $this->info('Dispatched '.$count.' playlists for refresh');

@@ -10,7 +10,6 @@ use App\Enums\Status;
 use App\Enums\SyncRunStatus;
 use App\Jobs\CopyAttributesToPlaylist;
 use App\Jobs\DuplicatePlaylist;
-use App\Jobs\ProcessM3uImport;
 use App\Models\Category;
 use App\Models\Channel;
 use App\Models\Group;
@@ -128,7 +127,10 @@ it('starts a forced import in the playlist\'s running sync run', function () {
         ->and($playlist->vod_progress)->toEqual(0)
         ->and($playlist->resync_attempt)->toBe(0);
     // The run still going is the one the import joins
-    Bus::assertDispatched(ProcessM3uImport::class, fn (ProcessM3uImport $job): bool => $job->force && $job->syncRunId === $this->run->id);
+    $imports = app(RustWorker::class)->pushedData('playlist.import');
+    expect($imports)->toHaveCount(1)
+        ->and($imports[0]['force'])->toBeTrue()
+        ->and($imports[0]['sync_run_id'])->toBe($this->run->id);
 });
 
 it('syncs a media server playlist\'s library, Plex included, and imports one without an integration', function () {
@@ -143,7 +145,7 @@ it('syncs a media server playlist\'s library, Plex included, and imports one wit
     expect($result)->toBe(['processing' => [$emby->id], 'media_server' => [$plex->id]]);
     expect(collect(app(RustWorker::class)->pushed)->where('job', 'media-server.start')->pluck('data.integration_id')->all())
         ->toBe([$integration->id]);
-    Bus::assertDispatched(ProcessM3uImport::class, 1);
+    expect(app(RustWorker::class)->pushedData('playlist.import'))->toHaveCount(1);
     expect(SyncRun::where('playlist_id', $emby->id)->where('trigger', 'filament_refresh')->exists())->toBeTrue();
 });
 

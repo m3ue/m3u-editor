@@ -5,9 +5,9 @@ namespace App\Http\Controllers;
 use App\Enums\PlaylistSourceType;
 use App\Facades\PlaylistFacade;
 use App\Jobs\MergeChannels;
-use App\Jobs\ProcessM3uImport;
 use App\Models\Playlist;
 use App\Services\M3uProxyService;
+use App\Services\RustWorker;
 use App\Services\SyncPipelineService;
 use Dedoc\Scramble\Attributes\Group;
 use Illuminate\Http\JsonResponse;
@@ -45,7 +45,7 @@ class PlaylistController extends Controller
         // Refresh the playlist
         $force = (bool) ($request->force ?? true);
         $syncRun = app(SyncPipelineService::class)->startImport($playlist, trigger: 'api_refresh');
-        dispatch(new ProcessM3uImport($playlist, $force, syncRunId: $syncRun->id));
+        app(RustWorker::class)->importPlaylist($playlist, $force, syncRunId: $syncRun->id);
 
         return response()->json([
             'message' => "Playlist \"{$playlist->name}\" is currently being synced...",
@@ -134,7 +134,7 @@ class PlaylistController extends Controller
         $resync = $saved && (bool) ($validated['resync'] ?? false);
         if ($resync) {
             $syncRun = app(SyncPipelineService::class)->startImport($playlist, trigger: 'api_save_resync');
-            dispatch(new ProcessM3uImport($playlist, force: true, syncRunId: $syncRun->id));
+            app(RustWorker::class)->importPlaylist($playlist, force: true, syncRunId: $syncRun->id);
         }
 
         return response()->json([

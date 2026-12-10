@@ -2,10 +2,10 @@
 
 use App\Enums\Status;
 use App\Enums\SyncRunStatus;
-use App\Jobs\ProcessM3uImport;
 use App\Models\Playlist;
 use App\Models\SyncRun;
 use App\Models\User;
+use App\Services\RustWorker;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
@@ -14,7 +14,7 @@ uses(RefreshDatabase::class);
 
 beforeEach(function () {
     Queue::fake();
-    Event::fake(); // prevents PlaylistListener from dispatching ProcessM3uImport during factory setup
+    Event::fake(); // prevents PlaylistListener from queueing an import during factory setup
     $this->user = User::factory()->create();
 });
 
@@ -34,7 +34,7 @@ it('fails a Running SyncRun and dispatches a fresh import on reset (container-re
 
     // Stale Running SyncRun must be failed so the fresh import starts clean.
     expect($run->fresh()->status)->toBe(SyncRunStatus::Failed->value);
-    Queue::assertPushed(ProcessM3uImport::class);
+    expect(app(RustWorker::class)->pushedData('playlist.import'))->toHaveCount(1);
 });
 
 it('dispatches a new import for a stuck playlist with no active SyncRun', function () {
@@ -51,7 +51,7 @@ it('dispatches a new import for a stuck playlist with no active SyncRun', functi
 
     $this->artisan('app:reset-sync-process')->assertSuccessful();
 
-    Queue::assertPushed(ProcessM3uImport::class);
+    expect(app(RustWorker::class)->pushedData('playlist.import'))->toHaveCount(1);
 });
 
 it('skips playlists that are already completed', function () {
@@ -62,7 +62,7 @@ it('skips playlists that are already completed', function () {
 
     $this->artisan('app:reset-sync-process')->assertSuccessful();
 
-    Queue::assertNotPushed(ProcessM3uImport::class);
+    expect(app(RustWorker::class)->pushedData('playlist.import'))->toBe([]);
 });
 
 it('resets a stuck playlist with auto_sync disabled to Pending without dispatching an import', function () {
@@ -73,6 +73,6 @@ it('resets a stuck playlist with auto_sync disabled to Pending without dispatchi
 
     $this->artisan('app:reset-sync-process')->assertSuccessful();
 
-    Queue::assertNotPushed(ProcessM3uImport::class);
+    expect(app(RustWorker::class)->pushedData('playlist.import'))->toBe([]);
     expect($playlist->fresh()->status)->toBe(Status::Pending);
 });

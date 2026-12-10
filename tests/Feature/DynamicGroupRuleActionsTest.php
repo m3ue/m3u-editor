@@ -51,6 +51,8 @@ beforeEach(function () {
         'name' => 'Fight Club',
         'name_custom' => null,
     ]);
+    // Only what the code under test hands the worker, not the fixture playlists' imports
+    app(RustWorker::class)->pushed = [];
 });
 
 function dynamicGroupRuleActionsRule(array $overrides = []): array

@@ -6547,30 +6547,6 @@ parameters:
 			path: app/Jobs/ProcessEpgImport.php
 
 		-
-			message: '#^If condition is always true\.$#'
-			identifier: if.alwaysTrue
-			count: 1
-			path: app/Jobs/ProcessM3uImport.php
-
-		-
-			message: '#^Parameter \#1 \$path of method Illuminate\\Filesystem\\FilesystemAdapter\:\:exists\(\) expects string, array given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Jobs/ProcessM3uImport.php
-
-		-
-			message: '#^Parameter \#1 \$path of method Illuminate\\Filesystem\\FilesystemAdapter\:\:path\(\) expects string, array given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Jobs/ProcessM3uImport.php
-
-		-
-			message: '#^Using nullsafe property access on non\-nullable type App\\Enums\\PlaylistSourceType\:\:Emby\|App\\Enums\\PlaylistSourceType\:\:Jellyfin\. Use \-\> instead\.$#'
-			identifier: nullsafe.neverNull
-			count: 1
-			path: app/Jobs/ProcessM3uImport.php
-
-		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$cache_prefetch_episodes\.$#'
 			identifier: property.notFound
 			count: 1
@@ -10421,12 +10397,6 @@ parameters:
 			identifier: nullsafe.neverNull
 			count: 1
 			path: app/Services/StreamHistoryRecorder.php
-
-		-
-			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Relations\\HasMany\:\:linkedAsFailover\(\)\.$#'
-			identifier: method.notFound
-			count: 1
-			path: app/Services/SyncPipelineService.php
 
 		-
 			message: '#^Strict comparison using \!\=\= between PDO and null will always evaluate to true\.$#'

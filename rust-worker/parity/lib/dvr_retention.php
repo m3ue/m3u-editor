@@ -1,12 +1,11 @@
 <?php
 
 /**
- * The dvr-retention suite: DvrRetentionCleanup (DvrRetentionService::runAll()) over two DVR
- * settings whose recordings sit in a local disk per side (PHP's and the worker's), in PHP or
- * as the options the editor hands the Rust worker. The clock is frozen at each case's time.
+ * The dvr-retention suite: the Rust DVR retention run (once DvrRetentionCleanup) over two DVR
+ * settings whose recordings sit in a local disk per side, as the options the editor hands the
+ * Rust worker (RustWorker::enforceDvrRetention()). The clock is frozen at each case's time.
  *
  * Usage: DB_DATABASE=<copy> php dvr_retention.php setup <user_id> <root>...
- *        DB_DATABASE=<copy> php dvr_retention.php php <case> <root>
  *        DB_DATABASE=<copy> php dvr_retention.php options <case> <root> <out.json>
  *
  * Setting 1 (enabled, 2 GB quota, 30 days): rules sharing a series key (two limits, and one
@@ -19,10 +18,7 @@
  * after one missing file came back.
  */
 
-use App\Jobs\DvrRetentionCleanup;
-use App\Services\DvrRetentionService;
 use App\Services\RustWorker;
-use Illuminate\Contracts\Queue\Job;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -143,9 +139,7 @@ if ($case === 'unmounted' || $case === 'partial') {
 }
 config(['filesystems.disks.dvr.root' => $root]);
 
-if ($mode === 'php') {
-    (new DvrRetentionCleanup)->handle(app(DvrRetentionService::class));
-} elseif ($mode === 'options') {
+if ($mode === 'options') {
     $worker = Mockery::mock(RustWorker::class)->makePartial();
     $worker->shouldReceive('isEnabled')->andReturnTrue();
     $worker->shouldReceive('push')->once()->andReturnUsing(function (string $job, array $data) use ($argv, $now): string {
@@ -155,7 +149,5 @@ if ($mode === 'php') {
         return 'parity';
     });
     app()->instance(RustWorker::class, $worker);
-    $job = new DvrRetentionCleanup;
-    $job->setJob(Mockery::mock(Job::class));
-    $job->handle(app(DvrRetentionService::class));
+    $worker->enforceDvrRetention();
 }

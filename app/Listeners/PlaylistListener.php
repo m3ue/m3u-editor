@@ -6,7 +6,6 @@ use App\Enums\Status;
 use App\Events\PlaylistCreated;
 use App\Events\PlaylistDeleted;
 use App\Events\PlaylistUpdated;
-use App\Jobs\ProcessM3uImport;
 use App\Services\ProfileService;
 use App\Services\RustWorker;
 use App\Services\SyncPipelineService;
@@ -56,7 +55,7 @@ class PlaylistListener
         }
 
         $syncRun = app(SyncPipelineService::class)->startImport($playlist, trigger: 'playlist_created');
-        dispatch(new ProcessM3uImport(playlist: $playlist, isNew: true, syncRunId: $syncRun->id));
+        app(RustWorker::class)->importPlaylist($playlist, isNew: true, syncRunId: $syncRun->id);
         app(RustWorker::class)->runPostProcesses($playlist, 'created');
     }
 

@@ -152,6 +152,8 @@ it('queues the DVR programmes of a DVR EPG on the Rust worker from the command',
     DvrSetting::factory()->enabled()->for($this->user)->for($this->playlist)->create();
     expect(app(PhpEpgCacheBuilder::class)->cacheEpgData($this->epg))->toBeTrue();
 
+    // Only what the code under test hands the worker, not the fixture playlists' imports
+    app(RustWorker::class)->pushed = [];
     $this->artisan('epg:populate-dvr', ['epg' => $this->epg->id])->assertSuccessful();
 
     $pushed = app(RustWorker::class)->pushed;
@@ -164,6 +166,8 @@ it('queues the DVR programmes of a DVR EPG on the Rust worker from the command',
 it('skips an EPG without DVR in the populate command', function () {
     expect(app(PhpEpgCacheBuilder::class)->cacheEpgData($this->epg))->toBeTrue();
 
+    // Only what the code under test hands the worker, not the fixture playlists' imports
+    app(RustWorker::class)->pushed = [];
     $this->artisan('epg:populate-dvr', ['epg' => $this->epg->id])->assertSuccessful();
 
     expect(app(RustWorker::class)->pushed)->toBe([]);

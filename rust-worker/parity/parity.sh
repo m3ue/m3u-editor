@@ -95,6 +95,12 @@ worker_log() {
         ${WORKER_ENV:-} "$WORKER" "${@:2}" 2>&1 | grep -v WARN)
 }
 worker() { worker_log "$@" | tail -1; }
+# The worker's import options, with the playlists' folders under the run's storage (the
+# worker's default is the container's /var/www/html/storage)
+import_options() {
+    mkdir -p "$OUT/import-storage"
+    WORKER_ENV="STORAGE_PATH=$OUT/import-storage ${WORKER_ENV:-}" worker "${PREFIX}_rust" playlist:import-options "$@"
+}
 
 copy_db() { pg dropdb --if-exists "$2" 2>/dev/null; pg createdb -T "$1" "$2"; }
 
@@ -157,7 +163,7 @@ make_base() {
 }
 
 # The imported playlist, from its golden database in every mode: the PHP import that recorded
-# it is gone (import.php only runs on an editor checkout from before the cut)
+# it is gone
 imported_db() {
     if [ -z "$IMPORTED" ]; then
         golden_db restore "${PREFIX}_imported" imported
@@ -169,31 +175,31 @@ on_both() { for db in "${PREFIX}_php" "${PREFIX}_rust"; do php_on "$db" "$@"; do
 
 suite_xtream() {
     echo "### xtream: live, VOD and series categories and streams (series listings included)"
+    # The editor's ProcessM3uImport is gone: the goldens are its runs
+    local MODE=check
     copy_db "${PREFIX}_base" "${PREFIX}_php"; copy_db "${PREFIX}_base" "${PREFIX}_rust"
     local scenario step=0
     for scenario in base base changed; do
         echo "== $scenario"
         on_both scenario.php "$scenario"
-        php_side import.php "$XTREAM" --stop-before-complete | tail -1
         php_on "${PREFIX}_rust" start.php "$XTREAM"
-        php_on "${PREFIX}_rust" options.php xtream "$XTREAM" "$OUT/xtream.json"
-        worker_log "${PREFIX}_rust" playlist:import-xtream --series "$OUT/xtream.json" > "$OUT/xtream-out.txt"
+        import_options "$XTREAM" "$OUT/xtream.json"
+        worker_log "${PREFIX}_rust" playlist:import-xtream --series --deferred "$OUT/xtream.json" > "$OUT/xtream-out.txt"
         tail -1 "$OUT/xtream-out.txt" | cut -c1-200
-        php_on "${PREFIX}_rust" deferred.php "$XTREAM" "$OUT/xtream-out.txt"
         step=$((step + 1)); compare import "$XTREAM" "xtream-$step-$scenario"
     done
 }
 
 suite_m3u() {
     echo "### m3u: an m3u_plus playlist (parsing, collision source ids, groups)"
+    local MODE=check
     copy_db "${PREFIX}_base" "${PREFIX}_php"; copy_db "${PREFIX}_base" "${PREFIX}_rust"
     local scenario step=0
     for scenario in base changed base; do
         echo "== $scenario"
         on_both scenario.php "$scenario"
-        php_side import.php "$M3U" --stop-before-series | tail -1
         php_on "${PREFIX}_rust" start.php "$M3U"
-        php_on "${PREFIX}_rust" options.php m3u "$M3U" "$OUT/m3u.json"
+        import_options "$M3U" "$OUT/m3u.json"
         worker "${PREFIX}_rust" playlist:import-m3u "$OUT/m3u.json" | cut -c1-200
         step=$((step + 1)); compare import "$M3U" "m3u-$step-$scenario"
     done
@@ -202,6 +208,8 @@ suite_m3u() {
 # The completion after a changed sync: removals, the invalidation thresholds and the sync log
 suite_complete() {
     echo "### complete: removals, invalidation and the sync log after a changed sync (and a live-only one, and an empty one)"
+    # The editor's ProcessM3uImportComplete is gone: the staged databases and the goldens are its runs
+    local MODE=check
     imported_db
     local variant
     # partial: an import of live channels only. empty: a provider blip that lists no live or VOD
@@ -212,26 +220,10 @@ suite_complete() {
         [ "$variant" = canceled ] && group_threshold=1
         export INVALIDATE_IMPORT=true INVALIDATE_IMPORT_THRESHOLD=100000 INVALIDATE_IMPORT_SERIES_THRESHOLD=100000
         export INVALIDATE_IMPORT_GROUP_THRESHOLD=$group_threshold
-        if [ "$MODE" = check ]; then
-            golden_db restore "${PREFIX}_rust" "complete-$variant-staged"
-            cp "$GOLDEN/complete-$variant.ser" "$OUT/complete.ser"
-        else
-            copy_db "${PREFIX}_imported" "${PREFIX}_php"
-            php_on "${PREFIX}_php" scenario.php "$([ "$variant" = empty ] && echo empty || echo changed)"
-            [ "$variant" = partial ] && php_on "${PREFIX}_php" scenario.php changed \
-                "update playlists set xtream_config = jsonb_set(xtream_config, '{import_options}', '[\"live\"]') where id = $XTREAM"
-            php_on "${PREFIX}_php" import.php "$XTREAM" "--stop-before-complete=$OUT/complete.ser" | tail -1
-            copy_db "${PREFIX}_php" "${PREFIX}_rust"
-            if [ "$MODE" = record ]; then
-                golden_db save "${PREFIX}_rust" "complete-$variant-staged"
-                cp "$OUT/complete.ser" "$GOLDEN/complete-$variant.ser"
-            fi
-            php_on "${PREFIX}_php" complete.php "$OUT/complete.ser"
-        fi
-        php_on "${PREFIX}_rust" options.php complete "$OUT/complete.ser" "$OUT/complete.json"
+        golden_db restore "${PREFIX}_rust" "complete-$variant-staged"
+        php_on "${PREFIX}_rust" options.php complete "$GOLDEN/complete-$variant.ser" "$OUT/complete.json"
         worker_log "${PREFIX}_rust" playlist:import-complete "$OUT/complete.json" > "$OUT/complete-out.txt"
         tail -1 "$OUT/complete-out.txt" | cut -c1-200
-        php_on "${PREFIX}_rust" completed.php "$OUT/complete.ser" "$OUT/complete-out.txt"
         compare import "$XTREAM" "complete-$variant"
         compare sync-logs "$XTREAM" "complete-$variant-logs"
         unset INVALIDATE_IMPORT INVALIDATE_IMPORT_THRESHOLD INVALIDATE_IMPORT_SERIES_THRESHOLD INVALIDATE_IMPORT_GROUP_THRESHOLD
@@ -632,6 +624,8 @@ suite_network_schedule() {
 # a new directory per run)
 suite_dvr_retention() {
     echo "### dvr-retention: DvrRetentionCleanup (DvrRetentionService::runAll)"
+    # The editor's DvrRetentionCleanup is gone: the goldens are its runs
+    local MODE=check
     PARITY_DVR_DIR=$(mktemp -d "$OUT/dvr.XXXXXX")
     export PARITY_DVR_DIR
     local php_root=$PARITY_DVR_DIR/${PREFIX}_php rust_root=$PARITY_DVR_DIR/${PREFIX}_rust user case
@@ -641,7 +635,6 @@ suite_dvr_retention() {
     copy_db "${PREFIX}_php" "${PREFIX}_rust"
     for case in unmounted partial first later; do
         echo "== $case"
-        php_side dvr_retention.php php "$case" "$php_root" | grep -v "\] local\."
         php_on "${PREFIX}_rust" dvr_retention.php options "$case" "$rust_root" "$OUT/dvr-retention.json" | grep -v "\] local\."
         worker "${PREFIX}_rust" dvr:retention "$OUT/dvr-retention.json" | cut -c1-200
         compare dvr-retention 0 "dvr-retention-$case"
@@ -862,6 +855,7 @@ suite_epg_cache() {
 # The Xtream and M3U imports under the playlist settings they read, case after case on one database
 suite_import_options() {
     echo "### import-options: the Xtream and M3U imports under their playlist settings"
+    local MODE=check
     copy_db "${PREFIX}_base" "${PREFIX}_php"; copy_db "${PREFIX}_base" "${PREFIX}_rust"
     local case scenario
     for case in $(php_on "${PREFIX}_php" import_options.php cases | tail -1); do
@@ -869,16 +863,13 @@ suite_import_options() {
         echo "== $case ($scenario)"
         on_both scenario.php "$scenario"
         on_both import_options.php prepare "$case" > /dev/null
-        php_side import.php "$XTREAM" --stop-before-complete | tail -1
         php_on "${PREFIX}_rust" start.php "$XTREAM"
-        php_on "${PREFIX}_rust" options.php xtream "$XTREAM" "$OUT/xtream.json"
-        worker_log "${PREFIX}_rust" playlist:import-xtream --series "$OUT/xtream.json" > "$OUT/xtream-out.txt"
+        import_options "$XTREAM" "$OUT/xtream.json"
+        worker_log "${PREFIX}_rust" playlist:import-xtream --series --deferred "$OUT/xtream.json" > "$OUT/xtream-out.txt"
         tail -1 "$OUT/xtream-out.txt" | cut -c1-200
-        php_on "${PREFIX}_rust" deferred.php "$XTREAM" "$OUT/xtream-out.txt"
         compare import "$XTREAM" "import-options-$case-xtream"
-        php_side import.php "$M3U" --stop-before-series | tail -1
         php_on "${PREFIX}_rust" start.php "$M3U"
-        php_on "${PREFIX}_rust" options.php m3u "$M3U" "$OUT/m3u.json"
+        import_options "$M3U" "$OUT/m3u.json"
         worker "${PREFIX}_rust" playlist:import-m3u "$OUT/m3u.json" | cut -c1-200
         compare import "$M3U" "import-options-$case-m3u"
     done

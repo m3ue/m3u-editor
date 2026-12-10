@@ -33,8 +33,8 @@ class EpgMap extends Model
     /**
      * Build the auto-generated display name for a map from its EPG and
      * (optional) playlist names. Single source of truth for the naming
-     * convention used at creation time (see MapPlaylistChannelsToEpg and
-     * ProcessM3uImportComplete) and by the AppServiceProvider model hooks
+     * convention used at creation time (see MapPlaylistChannelsToEpg and the
+     * Rust worker's provider EPG for an import) and by the AppServiceProvider model hooks
      * that keep the name in sync when an EPG or playlist is renamed.
      */
     public static function buildName(string $epgName, ?string $playlistName): string

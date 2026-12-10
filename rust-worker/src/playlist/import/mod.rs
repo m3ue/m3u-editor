@@ -4,6 +4,8 @@
 pub mod chunks;
 pub mod collision;
 pub mod complete;
+pub mod deferred;
+pub mod editor;
 pub mod m3u;
 pub mod m3u_parser;
 pub mod provider;

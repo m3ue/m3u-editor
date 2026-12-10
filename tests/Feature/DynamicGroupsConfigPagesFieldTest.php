@@ -31,6 +31,8 @@ beforeEach(function () {
     $this->playlist = Playlist::factory()->for($this->user)->create([
         'dynamic_groups_config' => null,
     ]);
+    // Only what the code under test hands the worker, not the fixture playlists' imports
+    app(RustWorker::class)->pushed = [];
 });
 
 it('persists tmdb_params.pages = 5 in dynamic_groups_config on round-trip', function () {

@@ -6,8 +6,6 @@ use App\Enums\SyncRunPhase;
 use App\Jobs\MergeChannels;
 use App\Jobs\MergeEpisodes;
 use App\Jobs\ProbeChannelStreams;
-use App\Jobs\ProcessM3uImport;
-use App\Jobs\ProcessM3uImportComplete;
 use App\Jobs\SyncSeriesStrmFiles;
 use App\Jobs\SyncVodStrmFiles;
 use App\Models\Epg;
@@ -270,34 +268,18 @@ class RustWorker
     }
 
     /**
-     * Queue the Rust Xtream import in place of ProcessM3uImport::processXtreamApi() after the
-     * base URL is resolved. App\Jobs\RustWorker\PlaylistImportStaged (or PlaylistImportFailed)
-     * gets $context back and runs the editor-side steps.
-     *
-     * @param  array<string, mixed>  $options  from ProcessM3uImport::xtreamImportOptions()
-     * @param  array{started_at: float, queued_at: ?float, is_new: bool, sync_run_id: ?int, backup: bool, chunk_options: array<string, bool>}  $context
+     * Queue a playlist import (`playlist.import`): the
+     * playlist marked processing, then its Xtream or M3U sync. `force` skips the processing
+     * and auto-sync guards.
      */
-    public function importXtreamPlaylist(Playlist $playlist, array $options, array $context): string
+    public function importPlaylist(Playlist $playlist, bool $force = false, bool $isNew = false, ?int $syncRunId = null): string
     {
-        return $this->push('playlist.import-xtream', [
-            'options' => $options,
-            'context' => $context,
-        ]);
-    }
-
-    /**
-     * Queue the Rust M3U import in place of ProcessM3uImport::processM3uPlus() once the batch
-     * is numbered. App\Jobs\RustWorker\PlaylistImportStaged (or PlaylistImportFailed) gets
-     * $context back.
-     *
-     * @param  array<string, mixed>  $options  from ProcessM3uImport::m3uImportOptions()
-     * @param  array<string, mixed>  $context
-     */
-    public function importM3uPlaylist(Playlist $playlist, array $options, array $context): string
-    {
-        return $this->push('playlist.import-m3u', [
-            'options' => $options,
-            'context' => $context,
+        return $this->push('playlist.import', [
+            'playlist_id' => $playlist->id,
+            'force' => $force,
+            'is_new' => $isNew,
+            'sync_run_id' => $syncRunId,
+            'queued_at' => microtime(true),
         ]);
     }
 
@@ -311,69 +293,6 @@ class RustWorker
     {
         return $this->push('playlist.import-chunks', [
             'options' => $options,
-            'context' => $context,
-        ]);
-    }
-
-    /**
-     * Queue the Rust series import of an Xtream import's series categories.
-     * App\Jobs\RustWorker\PlaylistSeriesImported (or PlaylistImportFailed) gets $context back.
-     *
-     * @param  list<array{category_id: mixed, category_name: mixed, auto_enable: bool}>  $categories
-     * @param  array<string, mixed>  $context
-     */
-    public function importPlaylistSeries(Playlist $playlist, string $batchNo, array $categories, array $context): string
-    {
-        $xtreamConfig = $playlist->xtream_config ?? [];
-
-        return $this->push('playlist.import-series', [
-            'options' => [
-                'playlist_id' => $playlist->id,
-                'user_id' => $playlist->user_id,
-                'batch_no' => $batchNo,
-                'base_url' => (string) ($xtreamConfig['url'] ?? ''),
-                'username' => (string) ($xtreamConfig['username'] ?? ''),
-                'password' => (string) ($xtreamConfig['password'] ?? ''),
-                'user_agent' => $playlist->user_agent ?: ProcessM3uImport::DEFAULT_USER_AGENT,
-                'verify_tls' => ! $playlist->disable_ssl_verification,
-                'throttle' => self::providerThrottle(),
-                'timezone' => date_default_timezone_get(),
-                'queued_at' => $context['queued_at'] ?? null,
-                'categories' => $categories,
-            ],
-            'context' => $context,
-        ]);
-    }
-
-    /**
-     * Queue the Rust half of ProcessM3uImportComplete (counts, invalidation, sync log and
-     * cleanup). App\Jobs\RustWorker\PlaylistImportCompleted (or PlaylistImportFailed) gets
-     * $context back and runs the rest of the job.
-     *
-     * @param  array<string, mixed>  $context
-     */
-    public function completeImport(ProcessM3uImportComplete $job, array $context): string
-    {
-        $playlist = Playlist::findOrFail($job->playlistId);
-
-        return $this->push('playlist.import-complete', [
-            'options' => [
-                'playlist_id' => $job->playlistId,
-                'user_id' => $job->userId,
-                'batch_no' => $job->batchNo,
-                'started_at' => (float) $job->start->format('U.u'),
-                'is_new' => $job->isNew,
-                'max_hit' => $job->maxHit,
-                'running_live_import' => $job->runningLiveImport,
-                'running_vod_import' => $job->runningVodImport,
-                'running_series_import' => $job->runningSeriesImport,
-                'previous_series_batch_no' => $job->previousSeriesBatchNo,
-                'invalidate' => $job->resolveInvalidation(app(GeneralSettings::class)),
-                'sync_logs_disabled' => ProcessM3uImportComplete::syncLogsDisabled($playlist),
-                'log_limit' => (int) config('dev.max_channels'),
-                'timezone' => date_default_timezone_get(),
-                'queued_at' => $context['queued_at'] ?? null,
-            ],
             'context' => $context,
         ]);
     }
@@ -966,15 +885,6 @@ class RustWorker
             'sync_run_id' => $syncRunId,
             'phase' => $phase->value,
         ]);
-    }
-
-    /**
-     * Start a built sync run at its first pending phase (`sync.start-run`,
-     * SyncPipelineService::startRun()).
-     */
-    public function startSyncRun(int $syncRunId): string
-    {
-        return $this->push('sync.start-run', ['sync_run_id' => $syncRunId]);
     }
 
     /**

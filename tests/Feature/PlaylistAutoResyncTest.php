@@ -14,21 +14,15 @@ use App\Filament\Clusters\Settings\Pages\ManageSyncSettings;
 use App\Filament\Resources\Playlists\Pages\EditPlaylist;
 use App\Filament\Resources\Playlists\Pages\ListPlaylists;
 use App\Jobs\ProcessEpgImport;
-use App\Jobs\ProcessM3uImport;
-use App\Jobs\RustWorker\PlaylistImportCompleted;
 use App\Models\Epg;
 use App\Models\Playlist;
 use App\Models\User;
-use App\Services\AlertService;
-use App\Services\SyncPipelineService;
+use App\Services\RustWorker;
 use App\Settings\GeneralSettings;
 use Carbon\Carbon;
 use Filament\Actions\Testing\TestAction;
-use Filament\Notifications\DatabaseNotification;
-use Illuminate\Contracts\Queue\Job as QueueJob;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Notification as NotificationFacade;
 use Illuminate\Support\Facades\Queue;
 use Livewire\Livewire;
 
@@ -66,33 +60,13 @@ function backdateAutoResyncRecord(Model $record, int $minutes): void
 }
 
 /**
- * Finish an import as App\Jobs\RustWorker\PlaylistImportCompleted does once the worker's
- * completion reports its outcome: an invalidated sync (5 channels down to 1, past a threshold
- * of 2) or a completed one.
+ * The playlist imports queued for the Rust worker so far.
+ *
+ * @return list<array<string, mixed>>
  */
-function runAutoResyncImportComplete(Playlist $playlist, bool $invalidated): void
+function autoResyncImports(): array
 {
-    $reason = 'The channel count would have been 1 after import, which is less than the current count of 5 minus the threshold of 2.';
-    $job = Mockery::mock(QueueJob::class);
-    $job->shouldReceive('delete');
-
-    (new PlaylistImportCompleted)->handle($job, [
-        'playlist_id' => $playlist->id,
-        'batch_no' => 'batch',
-        'result' => $invalidated
-            ? ['outcome' => 'canceled', 'completed_in' => 1.0, 'reason' => $reason, 'message' => "Playlist Sync Invalidated: {$reason}"]
-            : ['outcome' => 'completed', 'completed_in' => 1.0],
-        'context' => [
-            'queued_at' => microtime(true) - 60,
-            'started_at' => microtime(true) - 60,
-            'is_new' => false,
-            'sync_run_id' => null,
-            'live_enabled' => true,
-            'vod_enabled' => false,
-            'series_categories' => [],
-            'previous_series_batch_no' => null,
-        ],
-    ]);
+    return app(RustWorker::class)->pushedData('playlist.import');
 }
 
 describe('Failed sync retry cooldown', function () {
@@ -161,7 +135,7 @@ describe('RefreshPlaylist auto resync', function () {
 
         $this->artisan('app:refresh-playlist')->assertSuccessful();
 
-        Queue::assertNotPushed(ProcessM3uImport::class);
+        expect(autoResyncImports())->toBe([]);
         expect($this->playlist->fresh()->resync_attempt)->toBe(0);
     });
 
@@ -170,7 +144,7 @@ describe('RefreshPlaylist auto resync', function () {
 
         $this->artisan('app:refresh-playlist')->assertSuccessful();
 
-        Queue::assertPushed(ProcessM3uImport::class, fn (ProcessM3uImport $job) => $job->force === true);
+        expect(array_column(autoResyncImports(), 'force'))->toBe([true]);
         expect($this->playlist->fresh()->resync_attempt)->toBe(1);
     });
 
@@ -179,13 +153,13 @@ describe('RefreshPlaylist auto resync', function () {
         backdateAutoResyncRecord($this->playlist, 20);
 
         $this->artisan('app:refresh-playlist')->assertSuccessful();
-        Queue::assertNotPushed(ProcessM3uImport::class);
+        expect(autoResyncImports())->toBe([]);
 
         Carbon::setTestNow(Carbon::parse('2026-10-01 00:00:00'));
 
         $this->artisan('app:refresh-playlist')->assertSuccessful();
 
-        Queue::assertPushed(ProcessM3uImport::class, fn (ProcessM3uImport $job) => $job->force === true);
+        expect(array_column(autoResyncImports(), 'force'))->toBe([true]);
         expect($this->playlist->fresh()->resync_attempt)->toBe(0);
     });
 
@@ -195,95 +169,19 @@ describe('RefreshPlaylist auto resync', function () {
 
         $this->artisan('app:refresh-playlist')->assertSuccessful();
 
-        Queue::assertNotPushed(ProcessM3uImport::class);
+        expect(autoResyncImports())->toBe([]);
     });
 
     it('follows the regular schedule for playlists that did not fail', function () {
         $this->playlist->update(['status' => Status::Completed]);
 
         $this->artisan('app:refresh-playlist')->assertSuccessful();
-        Queue::assertNotPushed(ProcessM3uImport::class);
+        expect(autoResyncImports())->toBe([]);
 
         Carbon::setTestNow(Carbon::parse('2026-10-01 00:00:00'));
 
         $this->artisan('app:refresh-playlist')->assertSuccessful();
-        Queue::assertPushed(ProcessM3uImport::class, fn (ProcessM3uImport $job) => $job->force === false);
-    });
-});
-
-describe('import completion', function () {
-    beforeEach(function () {
-        $this->partialMock(SyncPipelineService::class, function ($mock) {
-            $mock->shouldReceive('startRun')->andReturnNull();
-            $mock->shouldReceive('expandPipelineAfterImport')->andReturnNull();
-            $mock->shouldReceive('completePhase')->andReturnNull();
-        });
-
-        NotificationFacade::fake();
-        $this->playlist->update(['status' => Status::Processing]);
-    });
-
-    it('skips the retry loop when a sync is invalidated', function () {
-        runAutoResyncImportComplete($this->playlist, invalidated: true);
-
-        $playlist = $this->playlist->fresh();
-        expect($playlist->status)->toBe(Status::Failed)
-            ->and($playlist->resync_attempt)->toBe(3);
-        NotificationFacade::assertSentToTimes($this->user, DatabaseNotification::class, 1);
-
-        Queue::fake();
-        backdateAutoResyncRecord($playlist, 20);
-
-        $this->artisan('app:refresh-playlist')->assertSuccessful();
-        Queue::assertNotPushed(ProcessM3uImport::class);
-    });
-
-    it('sends an alert when a sync is invalidated and invalidation alerts are enabled', function () {
-        $settings = app(GeneralSettings::class);
-        $settings->alerts_on_sync_invalidated = true;
-        $settings->save();
-
-        $alertMessage = null;
-        $this->mock(AlertService::class, function ($mock) use (&$alertMessage) {
-            $mock->shouldReceive('isEnabled')->andReturnTrue();
-            $mock->shouldReceive('send')->once()->andReturnUsing(function (string $message) use (&$alertMessage) {
-                $alertMessage = $message;
-            });
-        });
-
-        runAutoResyncImportComplete($this->playlist, invalidated: true);
-
-        expect($alertMessage)
-            ->toStartWith("[SYNC INVALIDATED] Playlist \"{$this->playlist->name}\"")
-            ->toContain('The channel count would have been 1')
-            ->not->toContain('Playlist Sync Invalidated:')
-            ->and($this->playlist->fresh()->errors)->toStartWith('Playlist Sync Invalidated: The channel count');
-    });
-
-    it('does not send an alert when invalidation alerts are disabled', function () {
-        config([
-            'dev.invalidate_import' => true,
-            'dev.invalidate_import_threshold' => 2,
-        ]);
-
-        $this->mock(AlertService::class, function ($mock) {
-            $mock->shouldReceive('isEnabled')->andReturnTrue();
-            $mock->shouldNotReceive('send');
-        });
-
-        runAutoResyncImportComplete($this->playlist, invalidated: true);
-
-        expect($this->playlist->fresh()->status)->toBe(Status::Failed);
-    });
-
-    it('resets the attempt counter after a successful sync', function () {
-        $this->playlist->update(['resync_attempt' => 2]);
-
-        runAutoResyncImportComplete($this->playlist, invalidated: false);
-
-        $playlist = $this->playlist->fresh();
-        expect($playlist->status)->toBe(Status::Completed)
-            ->and($playlist->resync_attempt)->toBe(0);
+        expect(array_column(autoResyncImports(), 'force'))->toBe([false]);
     });
 });
 
@@ -299,7 +197,7 @@ describe('Manual sync', function () {
             ->callAction('process');
 
         expect($this->playlist->fresh()->resync_attempt)->toBe(0);
-        Queue::assertPushed(ProcessM3uImport::class);
+        expect(autoResyncImports())->toHaveCount(1);
     });
 
     it('resets the attempt counter from the bulk action', function () {
@@ -308,7 +206,7 @@ describe('Manual sync', function () {
             ->callAction(TestAction::make('process')->table()->bulk());
 
         expect($this->playlist->fresh()->resync_attempt)->toBe(0);
-        Queue::assertPushed(ProcessM3uImport::class);
+        expect(autoResyncImports())->toHaveCount(1);
     });
 });
 

@@ -103,7 +103,11 @@ function migrationFixture(User $user, array $sourceZeeOverrides = [], array $tar
  */
 function handedMigration(): ?array
 {
-    $pushed = app(RustWorker::class)->pushed;
+    // Not the fixture playlists' imports
+    $pushed = array_values(array_filter(
+        app(RustWorker::class)->pushed,
+        fn (array $entry): bool => $entry['job'] !== 'playlist.import',
+    ));
 
     return $pushed === [] ? null : $pushed[0]['data']['options']['migration'];
 }

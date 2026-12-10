@@ -977,7 +977,7 @@ class AppServiceProvider extends ServiceProvider
                 // users' playlists (the staleness callout would reveal group/tag names
                 // on a playlist the requester doesn't own) - confirm the target actually
                 // belongs to this bouquet's user. No auth() dependency: this must also
-                // hold during queue-context saves (e.g. applyProviderRenames()).
+                // hold during queue-context saves.
                 $target = match (true) {
                     $hasPlaylist => Playlist::find($bouquet->playlist_id),
                     $hasCustom => CustomPlaylist::find($bouquet->custom_playlist_id),

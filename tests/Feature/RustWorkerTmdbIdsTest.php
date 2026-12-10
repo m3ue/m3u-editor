@@ -71,6 +71,8 @@ it('hands a lookup outside the pipeline over as its scope, with what follows it'
     $series = Series::factory()->for($this->playlist)->create(['user_id' => $this->user->id, 'enabled' => true]);
     $worker = app(RustWorker::class);
     $next = new SyncSeriesStrmFiles(notify: false, series_ids: [$series->id]);
+    // Only what the code under test hands the worker, not the fixture playlists' imports
+    app(RustWorker::class)->pushed = [];
 
     (new FetchTmdbIds(vodChannelIds: $channels->modelKeys(), seriesIds: [$series->id], user: $this->user, postCompletionJobs: [$next]))
         ->handle(app(TmdbService::class));

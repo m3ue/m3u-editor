@@ -137,6 +137,229 @@ pub async fn start_run(run_id: i64) -> laravel::Result<()> {
     dispatch_phase(&run, first).await
 }
 
+/// `expandPipelineAfterImport()`: once the import's rows exist, the run's phases become
+/// `[Import, ...resolved..., SyncCompleted]`. The Import phase is completed by the caller.
+pub async fn expand_after_import(run_id: i64, playlist_id: i64) -> laravel::Result<()> {
+    let phases = resolve_pipeline(playlist_id).await?;
+    let values: Vec<String> = std::iter::once(Phase::Import).chain(phases).map(Phase::value).collect();
+    update!(SyncRun::query().filter(SyncRun::id.eq(run_id)) {
+        phases: json!(values),
+        updated_at: Some(timestamp().await?),
+    })
+    .await?;
+    Ok(())
+}
+
+/// `buildPipeline()`: a pending run of the resolved phases, for an import that started
+/// without one. Its id, for [`start_run`].
+pub async fn build_pipeline(playlist_id: i64, user_id: Option<i64>, trigger: &str) -> laravel::Result<i64> {
+    let phases: Vec<String> = resolve_pipeline(playlist_id)
+        .await?
+        .into_iter()
+        .map(Phase::value)
+        .collect();
+    let now = timestamp().await?;
+    db::table("sync_runs")
+        .insert_get_id(
+            Values::new()
+                .set("playlist_id", playlist_id)
+                .set("user_id", user_id)
+                .set("trigger", trigger)
+                .set("status", "pending")
+                .set("phases", json!(phases))
+                .set("phase_statuses", json!({}))
+                .set("context", json!({ "playlist_id": playlist_id, "user_id": user_id }))
+                .set("updated_at", now)
+                .set("created_at", now),
+            "id",
+        )
+        .await
+}
+
+/// The playlist settings `resolvePipeline()` reads.
+#[derive(db::FromRow)]
+struct PipelineSettings {
+    auto_probe_vod_streams: Option<bool>,
+    auto_probe_vod_streams_include_disabled: Option<bool>,
+    auto_fetch_vod_metadata: Option<bool>,
+    auto_fetch_series_metadata: Option<bool>,
+    find_replace_rules: Option<Value>,
+    sort_alpha_config: Option<Value>,
+    channel_enable_rules: Option<Value>,
+    auto_merge_channels_enabled: Option<bool>,
+    auto_merge_config: Option<Value>,
+    auto_probe_streams: Option<bool>,
+    prefer_media_server_sources: Option<bool>,
+    auto_sync_vod_stream_files: Option<bool>,
+    auto_sync_series_stream_files: Option<bool>,
+    auto_sync_to_custom_config: Option<Value>,
+    dynamic_groups_config: Option<Value>,
+}
+
+/// `resolvePipeline()`: the phases after the import, from the playlist's settings and the
+/// content it now has, ending with SyncCompleted.
+pub async fn resolve_pipeline(playlist_id: i64) -> laravel::Result<Vec<Phase>> {
+    let settings = GeneralSettings::load().await?;
+    let Some(playlist): Option<PipelineSettings> = db::table("playlists")
+        .filter(col("id").eq(playlist_id))
+        .select([
+            "auto_probe_vod_streams",
+            "auto_probe_vod_streams_include_disabled",
+            "auto_fetch_vod_metadata",
+            "auto_fetch_series_metadata",
+            "find_replace_rules",
+            "sort_alpha_config",
+            "channel_enable_rules",
+            "auto_merge_channels_enabled",
+            "auto_merge_config",
+            "auto_probe_streams",
+            "prefer_media_server_sources",
+            "auto_sync_vod_stream_files",
+            "auto_sync_series_stream_files",
+            "auto_sync_to_custom_config",
+            "dynamic_groups_config",
+        ])
+        .first()
+        .await?
+    else {
+        return Ok(vec![Phase::SyncCompleted]);
+    };
+    let on = |flag: Option<bool>| flag.unwrap_or(false);
+    let channels = || db::table("channels").filter(col("playlist_id").eq(playlist_id));
+    let series = || db::table("series").filter(col("playlist_id").eq(playlist_id));
+
+    let has_vod = channels()
+        .filter(col("enabled").eq(true) & col("is_vod").eq(true))
+        .exists()
+        .await?;
+    let has_series = series().filter(col("enabled").eq(true)).exists().await?;
+    // Disabled series linked as another playlist's failover still need their episodes
+    let has_series_to_fetch = has_series
+        || series()
+            .filter(db::exists(
+                db::table("series_failovers").filter(col("series_failovers.series_failover_id").eq(col("series.id"))),
+            ))
+            .exists()
+            .await?;
+
+    let tmdb_enabled = settings.bool("tmdb_auto_lookup_on_import", false);
+    let lookup_scope = settings
+        .string("tmdb_auto_lookup_all_new")
+        .unwrap_or_else(|| "enabled".into());
+    let has_new_vod = lookup_scope != "enabled"
+        && channels()
+            .filter(col("new").eq(true) & col("is_vod").eq(true))
+            .exists()
+            .await?;
+    let has_new_series = lookup_scope != "enabled" && series().filter(col("new").eq(true)).exists().await?;
+
+    // Group 1: metadata and probes. Each probe phase probes only its own content type
+    let auto_probe_vod = on(playlist.auto_probe_vod_streams);
+    let probe_includes_disabled = on(playlist.auto_probe_vod_streams_include_disabled);
+    let probe_vod = auto_probe_vod
+        && (has_vod || (probe_includes_disabled && channels().filter(col("is_vod").eq(true)).exists().await?));
+    let probe_series = auto_probe_vod
+        && (has_series
+            || (has_vod
+                && db::table("episodes")
+                    .filter(col("playlist_id").eq(playlist_id))
+                    .when(!probe_includes_disabled, |query| query.filter(col("enabled").eq(true)))
+                    .exists()
+                    .await?));
+
+    let mut phases = Vec::new();
+    if has_vod || probe_vod {
+        if has_vod && on(playlist.auto_fetch_vod_metadata) {
+            phases.push(Phase::VodMetadata);
+        }
+        if probe_vod {
+            phases.push(Phase::VodProbe);
+        }
+    }
+    if has_series_to_fetch || probe_series {
+        if has_series_to_fetch && on(playlist.auto_fetch_series_metadata) {
+            phases.push(Phase::SeriesMetadata);
+        }
+        if probe_series {
+            phases.push(Phase::SeriesProbe);
+        }
+    }
+
+    // Group 2: find & replace and the live housekeeping, before TMDB searches cleaned titles
+    if has_enabled_rule(playlist.find_replace_rules.as_ref()) || has_enabled_rule(playlist.sort_alpha_config.as_ref()) {
+        phases.push(Phase::FindReplace);
+    }
+    if has_enabled_rule(playlist.channel_enable_rules.as_ref()) {
+        phases.push(Phase::ChannelEnableRules);
+    }
+    let merges = |key: &str| {
+        playlist
+            .auto_merge_config
+            .as_ref()
+            .and_then(|config| config.get(key))
+            .is_some_and(crate::support::json::truthy)
+    };
+    if on(playlist.auto_merge_channels_enabled) || merges("merge_vod") {
+        phases.push(Phase::ChannelMerge);
+    }
+    if on(playlist.auto_probe_streams) {
+        phases.push(Phase::LiveProbe);
+    }
+
+    // Group 3: TMDB, then what needs its ids (series merge, media source matching)
+    if tmdb_enabled {
+        if has_vod || has_new_vod {
+            phases.push(Phase::VodTmdb);
+        }
+        if has_series || has_new_series {
+            phases.push(Phase::SeriesTmdb);
+        }
+    }
+    if merges("merge_series") {
+        phases.push(Phase::SeriesMerge);
+    }
+    if (has_vod || has_series) && on(playlist.prefer_media_server_sources) {
+        phases.push(Phase::MediaSourceMatch);
+    }
+
+    // Group 4: STRM files, after find & replace so filenames carry corrected titles
+    let strm = |enabled: bool, plain: Phase, post_probe: Phase| -> Option<Phase> {
+        enabled.then_some(if auto_probe_vod { post_probe } else { plain })
+    };
+    if has_vod {
+        phases.extend(strm(
+            on(playlist.auto_sync_vod_stream_files),
+            Phase::VodStrm,
+            Phase::VodStrmPostProbe,
+        ));
+    }
+    if has_series {
+        phases.extend(strm(
+            on(playlist.auto_sync_series_stream_files),
+            Phase::SeriesStrm,
+            Phase::SeriesStrmPostProbe,
+        ));
+    }
+    if has_enabled_rule(playlist.auto_sync_to_custom_config.as_ref()) {
+        phases.push(Phase::CustomPlaylistSync);
+    }
+    if (has_vod || has_series) && has_enabled_rule(playlist.dynamic_groups_config.as_ref()) {
+        phases.push(Phase::DynamicGroups);
+    }
+    phases.push(Phase::SyncCompleted);
+    Ok(phases)
+}
+
+/// `hasEnabledRule()`: a rule with `enabled` set.
+fn has_enabled_rule(rules: Option<&Value>) -> bool {
+    let enabled = |rule: &Value| rule.get("enabled").is_some_and(crate::support::json::truthy);
+    match rules {
+        Some(Value::Array(rules)) => rules.iter().any(enabled),
+        Some(Value::Object(rules)) => rules.values().any(enabled),
+        _ => false,
+    }
+}
+
 /// What `completePhase()` leaves to do once its transaction commits.
 #[derive(Debug, PartialEq)]
 pub enum Step {

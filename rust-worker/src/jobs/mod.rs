@@ -1,3 +1,4 @@
+mod alerts;
 mod cached_content_download;
 mod channel_scrubber;
 mod copy_attributes;
@@ -36,6 +37,7 @@ mod sync_strm;
 mod unmerge;
 mod xtream_account;
 
+pub use alerts::{SendAlertEmail, SendChatAlert};
 pub use cached_content_download::{DownloadCachedContent, DownloadCachedContentFile};
 pub use channel_scrubber::{ProcessChannelScrubber, ScrubChannels};
 pub use copy_attributes::CopyAttributesToPlaylist;
@@ -62,7 +64,8 @@ pub use follow_ups::RunFollowUps;
 pub use generate_epg_cache::{GenerateEpgCache, StartEpgCache, cache_failed};
 pub use import_epg_channels::ImportEpgChannels;
 pub use import_playlist::{
-    CompletePlaylistImport, ImportM3uPlaylist, ImportPlaylistChunks, ImportPlaylistSeries, ImportXtreamPlaylist,
+    CompletePlaylistImport, FailPlaylistImport, ImportM3uPlaylist, ImportPlaylistChunks, ImportPlaylistSeries,
+    ImportXtreamPlaylist, ProcessPlaylistImport,
 };
 pub use media_server_sync::{RefreshMediaServerLibrary, StartMediaServerSync, SyncMediaServer};
 pub use network_schedule::GenerateNetworkSchedule;

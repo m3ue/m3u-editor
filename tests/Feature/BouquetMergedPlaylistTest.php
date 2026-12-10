@@ -206,24 +206,6 @@ it('flags a bouquet pair as stale when its source group is gone, keyed to that s
     ]);
 });
 
-it('propagates a provider group rename into merged bouquet pairs for that source only', function () {
-    $bouquet = Bouquet::factory()->forMergedPlaylist($this->merged)->create([
-        'user_id' => $this->user->id,
-        'group_selections' => ['selected_groups' => [
-            ['playlist_id' => $this->sourceA->id, 'name' => 'Sports'],
-            ['playlist_id' => $this->sourceB->id, 'name' => 'Sports'],
-        ]],
-    ]);
-
-    Bouquet::applyProviderRenames($this->sourceA->id, 'live', ['Sports' => 'Live Sports']);
-    $bouquet->refresh();
-
-    expect($bouquet->getSelectedLiveGroupSelections())->toBe([
-        ['playlist_id' => $this->sourceA->id, 'name' => 'Live Sports'],
-        ['playlist_id' => $this->sourceB->id, 'name' => 'Sports'],
-    ]);
-});
-
 it('creates a merged-target bouquet through the resource, persisting pairs from picker ids', function () {
     $sgA = SourceGroup::where(['playlist_id' => $this->sourceA->id, 'name' => 'Sports'])->firstOrFail();
     $sgB = SourceGroup::where(['playlist_id' => $this->sourceB->id, 'name' => 'Sports'])->firstOrFail();

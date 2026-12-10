@@ -4,6 +4,7 @@
 //! timestamps, JSON columns, user-written patterns), so the rows the worker writes match the
 //! rows the editor wrote.
 
+pub mod alerts;
 pub mod app_time;
 pub mod callbacks;
 pub mod carbon;
