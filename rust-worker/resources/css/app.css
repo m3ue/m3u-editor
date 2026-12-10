@@ -157,6 +157,8 @@
     html {
         @apply font-sans;
         color-scheme: light;
+        /* Never scroll sideways: password manager extensions put full-width icons beside inputs */
+        overflow-x: hidden;
     }
     html.dark {
         color-scheme: dark;

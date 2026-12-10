@@ -23,14 +23,20 @@ export default function Login({ action }: PageProps<'auth/Login'>) {
                     <Form action={action} method="post" resetOnError={['password']}>
                         {({ errors, processing }) => (
                             <FieldGroup>
-                                <Field data-invalid={!!errors.email}>
-                                    <FieldLabel htmlFor="email">{__('Email address')}</FieldLabel>
-                                    <Input id="email" name="email" type="email" autoComplete="username" required autoFocus />
-                                    {errors.email && <FieldError>{errors.email}</FieldError>}
+                                <Field data-invalid={!!errors.login}>
+                                    <FieldLabel htmlFor="login">{__('Login')}</FieldLabel>
+                                    <Input id="login" name="login" autoComplete="username" required autoFocus />
+                                    {errors.login && <FieldError>{errors.login}</FieldError>}
                                 </Field>
                                 <Field data-invalid={!!errors.password}>
                                     <FieldLabel htmlFor="password">{__('Password')}</FieldLabel>
-                                    <Input id="password" name="password" type="password" autoComplete="current-password" required />
+                                    <Input
+                                        id="password"
+                                        name="password"
+                                        type="password"
+                                        autoComplete="current-password"
+                                        required
+                                    />
                                     {errors.password && <FieldError>{errors.password}</FieldError>}
                                 </Field>
                                 <Field orientation="horizontal">

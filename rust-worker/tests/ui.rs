@@ -38,11 +38,29 @@ async fn users_sign_in_with_their_editor_password(app: Application) -> laravel::
     let user = user("taylor@example.com", false).await?;
 
     app.post("/login")
-        .form([("email", "taylor@example.com"), ("password", "wrong")])
+        .form([("login", "taylor@example.com"), ("password", "wrong")])
         .await
         .assert_guest();
     app.post("/login")
-        .form([("email", "taylor@example.com"), ("password", "secret-password")])
+        .form([("login", "taylor@example.com"), ("password", "secret-password")])
+        .await
+        .assert_redirect_to("/")
+        .assert_authenticated_as(&user);
+    Ok(())
+}
+
+#[laravel::test]
+async fn users_sign_in_with_their_username_too(app: Application) -> laravel::Result<()> {
+    let user = user("taylor@example.com", false).await?;
+
+    app.post("/login")
+        .from("/login")
+        .form([("login", "Taylor Otwell"), ("password", "wrong")])
+        .await
+        .assert_redirect_back_with_errors(&["login"])
+        .assert_guest();
+    app.post("/login")
+        .form([("login", "Taylor Otwell"), ("password", "secret-password")])
         .await
         .assert_redirect_to("/")
         .assert_authenticated_as(&user);
@@ -55,9 +73,9 @@ async fn two_factor_users_are_pointed_to_the_panel(app: Application) -> laravel:
 
     app.post("/login")
         .from("/login")
-        .form([("email", "mfa@example.com"), ("password", "secret-password")])
+        .form([("login", "mfa@example.com"), ("password", "secret-password")])
         .await
-        .assert_redirect_back_with_errors(&["email"])
+        .assert_redirect_back_with_errors(&["login"])
         .assert_guest();
     Ok(())
 }

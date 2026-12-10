@@ -3350,6 +3350,7 @@
     "Invalid Pattern": "无效模式",
     "Invalid Time": "无效时间",
     "Invalid candidate": "无效候选项",
+    "Invalid login or password. Please try again.": "登录名或密码无效，请重试。",
     "Invalid or expired code": "代码无效或已过期",
     "Invalid selection": "无效选择",
     "Invalid timeout (minutes)": "无效超时（分钟）",

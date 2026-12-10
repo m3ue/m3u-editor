@@ -1,11 +1,11 @@
 use laravel::auth::Auth;
 use laravel::db::col;
-use laravel::hash::Password;
+use laravel::hash::{self, Password};
 use laravel::http::{Next, middleware};
 use laravel::inertia::Inertia;
 use laravel::prelude::*;
 use laravel::rate_limit::{self, Limit};
-use laravel::validation::{ValidRequest, invalid};
+use laravel::validation::{ValidRequest, Validate, invalid};
 use laravel_rust_wayfinder::Page;
 
 use super::dashboard;
@@ -36,30 +36,31 @@ pub async fn show() -> laravel::Result<Response> {
 #[laravel::input]
 #[validate(anyone)]
 pub struct Credentials {
-    // Compared as stored, as Filament's login does (no lowercasing)
-    #[validate(required, email)]
-    email: String,
+    /// A username or an email address (the editor's `Login::getCredentialsFromFormData()`),
+    /// compared as stored (no lowercasing).
+    #[validate(required)]
+    login: String,
     #[validate(required)]
     password: Password,
     #[serde(default)]
     remember: bool,
 }
 
-/// Signs the user in, five failed attempts a minute per email and address (Filament's login
+/// Signs the user in, five failed attempts a minute per login and address (Filament's login
 /// allows five a minute).
 pub async fn store(auth: Auth<User>, login: ValidRequest<Credentials>) -> laravel::Result<Redirect> {
     let limit = Limit::per_minute(5);
-    let key = format!("ui-login:{}|{}", login.email.to_lowercase(), login.request().ip());
+    let key = format!("ui-login:{}|{}", login.login.to_lowercase(), login.request().ip());
     rate_limit::check(&key, limit).await??;
 
-    let Some(user) = auth.validate(&login.email, &login.password).await? else {
+    let Some(user) = credentials_user(&auth, &login.login, &login.password).await? else {
         rate_limit::hit(&key, limit).await?;
-        invalid!(email => crate::support::lang::get("These credentials do not match our records."));
+        invalid!(login => crate::support::lang::get("Invalid login or password. Please try again."));
     };
     if user.app_authentication_secret.is_some() {
         // Two-factor sign-in comes with the profile pages; until then the panel signs these
         // users in
-        invalid!(email => crate::support::lang::get(
+        invalid!(login => crate::support::lang::get(
             "Two-factor sign-in isn't available here yet. Sign in at /prev/login instead."
         ));
     }
@@ -67,6 +68,36 @@ pub async fn store(auth: Auth<User>, login: ValidRequest<Credentials>) -> larave
     auth.login(&user).remember(login.remember).await?;
 
     Ok(Redirect::intended(dashboard::show, ()))
+}
+
+/// An email address, as `FILTER_VALIDATE_EMAIL` decides which column a login names.
+#[derive(Validate)]
+struct EmailLogin {
+    #[validate(email)]
+    login: String,
+}
+
+/// The user a login and password name: by email address when the login is one, else by
+/// username (`name`).
+async fn credentials_user(auth: &Auth<User>, login: &str, password: &Password) -> laravel::Result<Option<User>> {
+    if (EmailLogin {
+        login: login.to_owned(),
+    })
+    .validate()
+    .await
+    .is_ok()
+    {
+        return auth.validate(login, password).await;
+    }
+    let user = User::query()
+        .filter(User::name.eq(login))
+        .order_by(col("id").asc())
+        .first()
+        .await?;
+    Ok(match user {
+        Some(user) if hash::check(password, &user.password).await => Some(user),
+        _ => None,
+    })
 }
 
 /// Signs the user out here, then in the panel too (`/prev/handoff/{token}/sign-out`), which

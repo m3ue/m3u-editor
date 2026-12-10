@@ -3350,6 +3350,7 @@
     "Invalid Pattern": "Patrón no válido",
     "Invalid Time": "Hora no válida",
     "Invalid candidate": "Candidato inválido",
+    "Invalid login or password. Please try again.": "Usuario o contraseña no válidos. Inténtalo de nuevo.",
     "Invalid or expired code": "Código inválido o caducado",
     "Invalid selection": "Selección inválida",
     "Invalid timeout (minutes)": "Tiempo de espera no válido (minutos)",
