@@ -42,3 +42,29 @@ pub struct Series {
 }
 
 owner_policy!(SeriesPolicy for Series);
+
+impl Series {
+    /// `getMovieDbIds()`: `(tmdb, tvdb, imdb)`, each the column, then the metadata's; TMDB
+    /// as an int, the others as they are.
+    pub fn movie_db_ids(&self) -> (Option<i64>, Option<Value>, Option<Value>) {
+        let lookup = |key: &str| {
+            self.metadata
+                .as_ref()
+                .and_then(|metadata| metadata.get(key))
+                .filter(|value| !value.is_null())
+                .cloned()
+        };
+        let column = |value: &Option<String>| value.clone().map(Value::String);
+        let tmdb = column(&self.tmdb_id)
+            .or_else(|| lookup("tmdb_id"))
+            .or_else(|| lookup("tmdb"))
+            .map(|id| crate::support::json::int(&id));
+        let tvdb = column(&self.tvdb_id)
+            .or_else(|| lookup("tvdb_id"))
+            .or_else(|| lookup("tvdb"));
+        let imdb = column(&self.imdb_id)
+            .or_else(|| lookup("imdb_id"))
+            .or_else(|| lookup("imdb"));
+        (tmdb, tvdb, imdb)
+    }
+}

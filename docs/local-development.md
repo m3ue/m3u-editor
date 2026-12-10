@@ -154,13 +154,14 @@ What runs where today. Update this section as work moves from PHP to Rust.
   - media server syncs, cached content and network schedules
   - sports AED game refreshes
   - an episode stream's side effects: prefetching the next episodes into the cache and repairing series failover links
+  - watch history accounts (Trakt, SIMKL and MDBList): pushing a viewer's progress once it goes quiet, and the panel's imports and exports (signing in, testing and disconnecting an account stay in the panel)
 
 **PHP** (this folder):
 
 - The Filament panel under `/prev`, for the pages not yet in the UI.
 - The database migrations and settings.
 - The scheduler (`schedule:run`), `network:broadcast`, and Horizon for the jobs not yet ported.
-- The callbacks the Rust app still hands back: re-resolving AIOStreams streams, network broadcast events and schedule notifications, watch history pushes (Trakt, SIMKL and MDBList), the playlist backup before a sync, and resuming (or failing) a PHP job chain that a Rust run took over. Chains come from panel actions and go away as those actions move to the UI.
+- The callbacks the Rust app still hands back: re-resolving AIOStreams streams, network broadcast events and schedule notifications, the playlist backup before a sync, and resuming (or failing) a PHP job chain that a Rust run took over. Chains come from panel actions and go away as those actions move to the UI.
 
 **Next:**
 

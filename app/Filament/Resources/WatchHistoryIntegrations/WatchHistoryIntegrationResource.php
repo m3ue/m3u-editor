@@ -4,9 +4,9 @@ namespace App\Filament\Resources\WatchHistoryIntegrations;
 
 use App\Enums\WatchHistoryProvider;
 use App\Filament\Resources\WatchHistoryIntegrations\Pages\ListWatchHistoryIntegrations;
-use App\Jobs\SyncWatchHistoryIntegration;
 use App\Models\PlaylistAuth;
 use App\Models\WatchHistoryIntegration;
+use App\Services\RustWorker;
 use App\Services\WatchHistory\WatchHistoryClient;
 use App\Services\WatchHistory\WatchHistoryException;
 use Filament\Actions\Action;
@@ -426,7 +426,7 @@ class WatchHistoryIntegrationResource extends Resource
                     return;
                 }
 
-                SyncWatchHistoryIntegration::dispatch($record->id, $playlistAuth->id, $data['mode']);
+                app(RustWorker::class)->syncWatchHistoryIntegration($record->id, $playlistAuth->id, $data['mode']);
 
                 Notification::make()
                     ->success()

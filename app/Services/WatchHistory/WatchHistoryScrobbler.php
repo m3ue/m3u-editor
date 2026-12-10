@@ -2,20 +2,18 @@
 
 namespace App\Services\WatchHistory;
 
-use App\Jobs\PushWatchHistoryProgress;
 use App\Models\ViewerWatchProgress;
 use App\Models\WatchHistoryIntegration;
-use App\Models\WatchHistorySyncState;
+use App\Services\RustWorker;
 
 /**
- * Sends Playlist Auth watch progress to the Trakt / SIMKL accounts attached
- * to the auth. Clients save progress every few seconds, but SIMKL forbids
- * timer-based events, so each save only (re)arms a delayed job and the push
- * happens once the row has been quiet for QUIET_SECONDS: one "pause" with
- * the position when someone stops part-way, one "stop" when a title is
- * finished. A client that scrobbles to a provider itself (M3U TV signed in
- * to Trakt on the device) names it in `client_scrobblers` and is skipped
- * for that provider.
+ * Sends Playlist Auth watch progress to the Trakt / SIMKL / MDBList accounts
+ * attached to the auth. Clients save progress every few seconds, but SIMKL
+ * forbids timer-based events, so each save only (re)arms a delayed push in the
+ * Rust app (`watch-history.push-progress`), which sends it once the row has
+ * been quiet for QUIET_SECONDS. A client that scrobbles to a provider itself
+ * (M3U TV signed in to Trakt on the device) names it in `client_scrobblers`
+ * and is skipped for that provider.
  */
 class WatchHistoryScrobbler
 {
@@ -24,10 +22,7 @@ class WatchHistoryScrobbler
      */
     public const QUIET_SECONDS = 60;
 
-    /**
-     * Progress changes smaller than this (in percent) aren't re-sent.
-     */
-    private const MIN_PROGRESS_CHANGE = 1.0;
+    public function __construct(private RustWorker $rustWorker) {}
 
     /**
      * Queue a push of $progress to every pushing account attached to the
@@ -51,8 +46,7 @@ class WatchHistoryScrobbler
                 continue;
             }
 
-            PushWatchHistoryProgress::dispatch($integration->id, $progress->id)
-                ->delay(now()->addSeconds(self::QUIET_SECONDS));
+            $this->rustWorker->pushWatchHistoryProgress($integration->id, $progress->id);
         }
     }
 
@@ -70,112 +64,5 @@ class WatchHistoryScrobbler
             fn ($provider): string => strtolower(trim((string) $provider)),
             $values,
         )));
-    }
-
-    /**
-     * Send what changed since the last push. Returns the action sent
-     * ('stop', 'pause') or why nothing was ('unidentified', 'unchanged').
-     */
-    public function push(WatchHistoryIntegration $integration, ViewerWatchProgress $progress): string
-    {
-        $item = $this->itemFor($progress);
-        if (! $item) {
-            return 'unidentified';
-        }
-
-        $state = WatchHistorySyncState::firstOrNew([
-            'watch_history_integration_id' => $integration->id,
-            'viewer_watch_progress_id' => $progress->id,
-        ]);
-
-        $client = WatchHistoryClient::make($integration);
-
-        if ($progress->completed) {
-            if ($state->exists && $state->completed) {
-                return 'unchanged';
-            }
-
-            $percent = max($item->progress ?? 100.0, 90.0);
-            $client->scrobble('stop', $item->withProgress($percent));
-            $action = 'stop';
-        } else {
-            $percent = $item->progress;
-            if ($percent === null || $percent < 1) {
-                return 'unchanged';
-            }
-
-            if ($state->exists && ! $state->completed && abs($state->progress - $percent) < self::MIN_PROGRESS_CHANGE) {
-                return 'unchanged';
-            }
-
-            $client->scrobble('pause', $item);
-            $action = 'pause';
-        }
-
-        $state->fill([
-            'completed' => (bool) $progress->completed,
-            'progress' => round($percent, 2),
-            'pushed_at' => now(),
-        ])->save();
-
-        $integration->forceFill(['last_pushed_at' => now(), 'last_error' => null])->save();
-
-        return $action;
-    }
-
-    /**
-     * How Trakt / SIMKL identify the movie or episode a progress row is for,
-     * or null when the library has no external id for it.
-     */
-    public function itemFor(ViewerWatchProgress $progress): ?WatchHistoryItem
-    {
-        $percent = $progress->duration_seconds > 0
-            ? min(100.0, $progress->position_seconds / $progress->duration_seconds * 100)
-            : ($progress->completed ? 100.0 : null);
-
-        if ($progress->content_type === 'vod') {
-            $channel = $progress->channel;
-            if (! $channel) {
-                return null;
-            }
-
-            $ids = WatchHistoryItem::normalizeIds([
-                'tmdb' => $progress->tmdb_id ?: $channel->getTmdbId(),
-                'imdb' => $channel->getImdbId(),
-            ]);
-
-            return $ids === [] ? null : new WatchHistoryItem(
-                type: 'movie',
-                ids: $ids,
-                title: $channel->title ?: $channel->name,
-                year: $channel->year ?: null,
-                progress: $percent,
-                watchedAt: $progress->last_watched_at,
-            );
-        }
-
-        if ($progress->content_type === 'episode') {
-            $episode = $progress->episode;
-            $series = $episode?->series;
-            if (! $episode || ! $series) {
-                return null;
-            }
-
-            $ids = WatchHistoryItem::normalizeIds($series->getMovieDbIds());
-            $season = $progress->season_number ?? $episode->season;
-            $number = $progress->episode_number ?? $episode->episode_num;
-
-            return ($ids === [] || $season === null || ! $number) ? null : new WatchHistoryItem(
-                type: 'episode',
-                ids: $ids,
-                title: $series->name,
-                season: (int) $season,
-                episode: (int) $number,
-                progress: $percent,
-                watchedAt: $progress->last_watched_at,
-            );
-        }
-
-        return null;
     }
 }

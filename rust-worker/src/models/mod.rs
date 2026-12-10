@@ -78,6 +78,7 @@ mod sync_run;
 mod tv_device;
 mod user;
 mod viewer;
+mod watch_history;
 
 pub use arr_integration::ArrIntegration;
 pub use cached_content_file::CachedContentFile;
@@ -116,3 +117,4 @@ pub use sync_run::{Phase as SyncRunPhase, SyncRun};
 pub use tv_device::{PushDeviceToken, TvDevice};
 pub use user::User;
 pub use viewer::{PlaylistViewer, ViewerFavorite, ViewerSportsFollow, ViewerWatchProgress, serialize_date};
+pub use watch_history::{WatchHistoryIntegration, WatchHistoryProvider, WatchHistorySyncState};

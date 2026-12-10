@@ -25,11 +25,6 @@ class SimklClient extends WatchHistoryClient
      */
     private const DEFAULT_TOKEN_LIFETIME = 604800;
 
-    /**
-     * SIMKL's per-user write lock is 20 seconds.
-     */
-    public const WRITE_LOCK_SECONDS = 21;
-
     public function startDeviceAuth(): array
     {
         $pkce = $this->pkcePair();
@@ -79,70 +74,6 @@ class SimklClient extends WatchHistoryClient
         };
     }
 
-    public function scrobble(string $action, WatchHistoryItem $item): void
-    {
-        $response = $this->authorized(fn (string $token): Response => $this->http($token)->post("/scrobble/{$action}", [
-            'progress' => round($item->progress ?? 0, 2),
-            ...$item->toScrobblePayload(),
-        ]));
-
-        // 409: this title was already marked watched within the last hour.
-        if ($response->successful() || $response->status() === 409) {
-            return;
-        }
-
-        $this->throwFor($response);
-    }
-
-    public function fetchWatched(): array
-    {
-        $data = $this->getJson('/sync/all-items', [
-            'extended' => 'full',
-            'episode_watched_at' => 'yes',
-        ]);
-
-        $items = [];
-
-        foreach ($data['movies'] ?? [] as $entry) {
-            if (($entry['status'] ?? null) !== 'completed') {
-                continue;
-            }
-            $movie = $entry['movie'] ?? [];
-            $item = self::itemFromRemote('movie', $movie, $movie['ids'] ?? [], watchedAt: $entry['last_watched_at'] ?? null);
-            if ($item) {
-                $items[] = $item;
-            }
-        }
-
-        foreach (['shows', 'anime'] as $bucket) {
-            foreach ($data[$bucket] ?? [] as $entry) {
-                $show = $entry['show'] ?? [];
-                foreach ($entry['seasons'] ?? [] as $season) {
-                    foreach ($season['episodes'] ?? [] as $episode) {
-                        $item = self::itemFromRemote(
-                            'episode',
-                            $show,
-                            $show['ids'] ?? [],
-                            season: (int) ($season['number'] ?? 0),
-                            episode: (int) ($episode['number'] ?? 0),
-                            watchedAt: $episode['watched_at'] ?? $entry['last_watched_at'] ?? null,
-                        );
-                        if ($item) {
-                            $items[] = $item;
-                        }
-                    }
-                }
-            }
-        }
-
-        return $items;
-    }
-
-    public function fetchPlayback(): array
-    {
-        return self::playbackItems($this->getJson('/sync/playback'));
-    }
-
     public function revoke(): void
     {
         $token = $this->integration->refresh_token ?: $this->integration->access_token;
@@ -185,24 +116,6 @@ class SimklClient extends WatchHistoryClient
         $response = $this->authorized(fn (string $token): Response => $this->http($token)->get('/users/settings'));
 
         return $response->successful() ? $response->json('user.name') : null;
-    }
-
-    protected function throwFor(Response $response): never
-    {
-        $error = $response->json('error');
-
-        // 400 RATE_LIMIT is SIMKL's 20 second per-user write lock, not a quota.
-        $retryAfter = match (true) {
-            $response->status() === 400 && $error === 'RATE_LIMIT' => self::WRITE_LOCK_SECONDS,
-            $response->status() === 429 => max(1, (int) ($response->header('Retry-After') ?: ($error === 'rate_limit' ? 2 : 3600))),
-            $response->serverError() => 300,
-            default => null,
-        };
-
-        throw new WatchHistoryException(
-            __('SIMKL returned HTTP :status:error.', ['status' => $response->status(), 'error' => $error ? " ({$error})" : '']),
-            retryAfter: $retryAfter,
-        );
     }
 
     private function clientId(): string

@@ -20,3 +20,4 @@ pub mod tmdb;
 pub mod tmdb_sync;
 pub mod vod_metadata;
 pub mod vod_sync;
+pub mod watch_history;

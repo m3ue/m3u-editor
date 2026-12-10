@@ -324,9 +324,9 @@ impl Recorder {
                 media_info.insert(key.to_owned(), value);
             }
         }
-        let tmdb_id = is_vod.then(|| channel_tmdb_id(&channel)).flatten();
+        let tmdb_id = is_vod.then(|| channel.movie_tmdb_id()).flatten();
         let imdb_id = if is_vod {
-            imdb_id(channel_imdb_id(&channel).as_ref())
+            imdb_id(channel.movie_imdb_id().as_ref())
         } else {
             None
         };
@@ -364,7 +364,7 @@ impl Recorder {
             .and_then(|series| series.name.clone())
             .or_else(|| episode.title.clone())
             .unwrap_or_default();
-        let series_imdb = series.as_ref().and_then(series_imdb_id);
+        let series_imdb = series.as_ref().and_then(|series| series.movie_db_ids().2);
         let thumbnail_url = match series
             .as_ref()
             .filter(|series| series.cover.as_deref().is_some_and(php_truthy_str))
@@ -520,45 +520,6 @@ async fn resolve_viewer_id(auth_id: i64, playlist: Option<&Playlist>) -> laravel
     Ok(matched
         .map(|viewer| viewer.id)
         .or_else(|| (viewers.len() == 1).then(|| viewers[0].id)))
-}
-
-/// `Channel::getTmdbId()`.
-fn channel_tmdb_id(channel: &Channel) -> Option<i64> {
-    channel
-        .tmdb_id
-        .clone()
-        .map(Value::String)
-        .or_else(|| lookup(&channel.info, "tmdb_id"))
-        .or_else(|| lookup(&channel.info, "tmdb"))
-        .or_else(|| lookup(&channel.movie_data, "tmdb_id"))
-        .or_else(|| lookup(&channel.movie_data, "tmdb"))
-        .map(|id| php::int(&id))
-}
-
-/// `Channel::getImdbId()`.
-fn channel_imdb_id(channel: &Channel) -> Option<Value> {
-    channel
-        .imdb_id
-        .clone()
-        .map(Value::String)
-        .or_else(|| lookup(&channel.info, "imdb_id"))
-        .or_else(|| lookup(&channel.info, "imdb"))
-        .or_else(|| lookup(&channel.movie_data, "imdb_id"))
-        .or_else(|| lookup(&channel.movie_data, "imdb"))
-}
-
-/// `Series::getMovieDbIds()['imdb']`.
-fn series_imdb_id(series: &Series) -> Option<Value> {
-    series
-        .imdb_id
-        .clone()
-        .map(Value::String)
-        .or_else(|| lookup(&series.metadata, "imdb_id"))
-        .or_else(|| lookup(&series.metadata, "imdb"))
-}
-
-fn lookup(bag: &Option<Value>, key: &str) -> Option<Value> {
-    bag.as_ref()?.get(key).filter(|value| !value.is_null()).cloned()
 }
 
 /// `imdbId()`: an IMDb id (`tt...`, at most 20 bytes).

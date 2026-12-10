@@ -38,6 +38,7 @@ mod sports_refresh;
 mod sync_pipeline;
 mod sync_strm;
 mod unmerge;
+mod watch_history;
 mod xtream_account;
 
 pub use alerts::{SendAlertEmail, SendChatAlert};
@@ -88,6 +89,10 @@ pub use sports_refresh::RefreshSportsAedProfile;
 pub use sync_pipeline::{CompleteSyncPhase, RequestEditorJob, StartSyncRun, SyncCompleted};
 pub use sync_strm::{SyncSeriesStrm, SyncVodStrm};
 pub use unmerge::Unmerge;
+pub use watch_history::{
+    PushWatchHistoryProgress, SyncWatchHistoryIntegration, queue_pushes as queue_watch_history_pushes,
+    summary as watch_history_summary,
+};
 pub use xtream_account::{
     CheckXtreamDnsHealth, FetchXtreamStats, RefreshPlaylistProfiles, SyncXtreamSeries, series_synced,
 };

@@ -70,3 +70,33 @@ pub struct Channel {
 }
 
 owner_policy!(ChannelPolicy for Channel);
+
+/// A key's value in a JSON bag, when it's there and not null (`$bag['key'] ?? ...`).
+fn lookup(bag: &Option<Value>, key: &str) -> Option<Value> {
+    bag.as_ref()?.get(key).filter(|value| !value.is_null()).cloned()
+}
+
+impl Channel {
+    /// `getTmdbId()`: the column, then the provider's info and movie data, as an int.
+    pub fn movie_tmdb_id(&self) -> Option<i64> {
+        self.tmdb_id
+            .clone()
+            .map(Value::String)
+            .or_else(|| lookup(&self.info, "tmdb_id"))
+            .or_else(|| lookup(&self.info, "tmdb"))
+            .or_else(|| lookup(&self.movie_data, "tmdb_id"))
+            .or_else(|| lookup(&self.movie_data, "tmdb"))
+            .map(|id| crate::support::json::int(&id))
+    }
+
+    /// `getImdbId()`: the column, then the provider's info and movie data, as they are.
+    pub fn movie_imdb_id(&self) -> Option<Value> {
+        self.imdb_id
+            .clone()
+            .map(Value::String)
+            .or_else(|| lookup(&self.info, "imdb_id"))
+            .or_else(|| lookup(&self.info, "imdb"))
+            .or_else(|| lookup(&self.movie_data, "imdb_id"))
+            .or_else(|| lookup(&self.movie_data, "imdb"))
+    }
+}

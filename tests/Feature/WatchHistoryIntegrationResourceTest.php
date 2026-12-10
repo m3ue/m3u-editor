@@ -4,14 +4,13 @@ use App\Enums\WatchHistoryProvider;
 use App\Filament\Clusters\MediaServers\MediaServersCluster;
 use App\Filament\Resources\WatchHistoryIntegrations\Pages\ListWatchHistoryIntegrations;
 use App\Filament\Resources\WatchHistoryIntegrations\WatchHistoryIntegrationResource;
-use App\Jobs\SyncWatchHistoryIntegration;
 use App\Models\PlaylistAuth;
 use App\Models\User;
 use App\Models\WatchHistoryIntegration;
+use App\Services\RustWorker;
 use Filament\Actions\Testing\TestAction;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
-use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Http;
 use Livewire\Livewire;
 
@@ -99,7 +98,6 @@ it('connects once the code is approved and keeps the modal open until then', fun
 });
 
 it('starts an import for an attached playlist auth', function () {
-    Bus::fake();
     $integration = WatchHistoryIntegration::factory()->for($this->user)->create();
     $playlistAuth = PlaylistAuth::factory()->for($this->user)->create();
     $integration->playlistAuths()->attach($playlistAuth);
@@ -108,9 +106,9 @@ it('starts an import for an attached playlist auth', function () {
         ->callAction(TestAction::make('sync')->table($integration), data: ['mode' => 'replace'])
         ->assertHasNoFormErrors();
 
-    Bus::assertDispatched(SyncWatchHistoryIntegration::class, fn (SyncWatchHistoryIntegration $job): bool => $job->integrationId === $integration->id
-        && $job->playlistAuthId === $playlistAuth->id
-        && $job->mode === 'replace');
+    expect(app(RustWorker::class)->pushedData('watch-history.sync'))->toBe([
+        ['integration_id' => $integration->id, 'playlist_auth_id' => $playlistAuth->id, 'mode' => 'replace'],
+    ]);
 });
 
 it('disconnects and revokes the tokens', function () {

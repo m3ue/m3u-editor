@@ -282,6 +282,18 @@ pub struct Editor {
     /// `env('DB_CONNECTION', 'sqlite')`.
     #[env("DB_CONNECTION")]
     pub db_connection: Option<String>,
+
+    /// `env('TRAKT_CLIENT_ID')`: the Trakt app watch history accounts sign in with.
+    #[env("TRAKT_CLIENT_ID")]
+    pub trakt_client_id: Option<String>,
+
+    /// `env('SIMKL_CLIENT_ID')`.
+    #[env("SIMKL_CLIENT_ID")]
+    pub simkl_client_id: Option<String>,
+
+    /// `env('MDBLIST_CLIENT_ID')`.
+    #[env("MDBLIST_CLIENT_ID")]
+    pub mdblist_client_id: Option<String>,
 }
 
 impl Editor {
@@ -348,6 +360,28 @@ impl Editor {
             .as_deref()
             .and_then(crate::support::numbers::numeric)
             .map_or(fallback, |value| (value as i64).max(0) as usize)
+    }
+
+    /// `config('services.{trakt,simkl,mdblist}.client_id')`: the env value when set, else the
+    /// editor's own public app (none of them is a secret).
+    pub fn watch_history_client_id(&self, provider: crate::models::WatchHistoryProvider) -> String {
+        use crate::models::WatchHistoryProvider::{Mdblist, Simkl, Trakt};
+        let (configured, default) = match provider {
+            Trakt => (
+                &self.trakt_client_id,
+                "1b95226b593a8c4eb9c933c307fe8e7cf9f5e4d5d73d2d743d73dc33c6dbd84f",
+            ),
+            Simkl => (
+                &self.simkl_client_id,
+                "a3a6b6b8105c1df0ebce03f1c52665c4b664e7fc0368d3b4c81c94ef842f4f13",
+            ),
+            Mdblist => (&self.mdblist_client_id, "cATsHhss7WwiKfuocEVFrNZQgPuLJojA31UqC8rX"),
+        };
+        // `env() ?: default`: unset, empty or "0" falls back
+        configured
+            .clone()
+            .filter(|id| !id.is_empty() && id != "0")
+            .unwrap_or_else(|| default.to_owned())
     }
 
     /// The base URL of the editor's internal routes (see `editor_http_url`).

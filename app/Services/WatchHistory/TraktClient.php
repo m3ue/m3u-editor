@@ -67,60 +67,6 @@ class TraktClient extends WatchHistoryClient
         };
     }
 
-    public function scrobble(string $action, WatchHistoryItem $item): void
-    {
-        $response = $this->authorized(fn (string $token): Response => $this->http($token)->post("/scrobble/{$action}", [
-            ...$item->toScrobblePayload(),
-            'progress' => round($item->progress ?? 0, 2),
-        ]));
-
-        // 409: this title was already scrobbled moments ago.
-        if ($response->successful() || $response->status() === 409) {
-            return;
-        }
-
-        $this->throwFor($response);
-    }
-
-    public function fetchWatched(): array
-    {
-        $items = [];
-
-        foreach ($this->getJson('/sync/watched/movies') as $entry) {
-            $movie = $entry['movie'] ?? [];
-            $item = self::itemFromRemote('movie', $movie, $movie['ids'] ?? [], watchedAt: $entry['last_watched_at'] ?? null);
-            if ($item) {
-                $items[] = $item;
-            }
-        }
-
-        foreach ($this->getJson('/sync/watched/shows') as $entry) {
-            $show = $entry['show'] ?? [];
-            foreach ($entry['seasons'] ?? [] as $season) {
-                foreach ($season['episodes'] ?? [] as $episode) {
-                    $item = self::itemFromRemote(
-                        'episode',
-                        $show,
-                        $show['ids'] ?? [],
-                        season: (int) ($season['number'] ?? 0),
-                        episode: (int) ($episode['number'] ?? 0),
-                        watchedAt: $episode['last_watched_at'] ?? null,
-                    );
-                    if ($item) {
-                        $items[] = $item;
-                    }
-                }
-            }
-        }
-
-        return $items;
-    }
-
-    public function fetchPlayback(): array
-    {
-        return self::playbackItems($this->getJson('/sync/playback'));
-    }
-
     public function revoke(): void
     {
         $token = $this->integration->access_token;
@@ -165,17 +111,6 @@ class TraktClient extends WatchHistoryClient
         return $response->successful()
             ? ($response->json('user.username') ?: $response->json('user.name'))
             : null;
-    }
-
-    protected function throwFor(Response $response): never
-    {
-        $retryAfter = match (true) {
-            $response->status() === 429 => max(1, (int) ($response->header('Retry-After') ?: 10)),
-            $response->serverError() => 300,
-            default => null,
-        };
-
-        throw new WatchHistoryException(__('Trakt returned HTTP :status.', ['status' => $response->status()]), retryAfter: $retryAfter);
     }
 
     private function clientId(): string

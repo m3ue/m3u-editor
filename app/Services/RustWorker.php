@@ -15,6 +15,7 @@ use App\Models\MediaServerIntegration;
 use App\Models\Playlist;
 use App\Models\PlaylistSyncStatus;
 use App\Models\PostProcess;
+use App\Services\WatchHistory\WatchHistoryScrobbler;
 use App\Settings\GeneralSettings;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
@@ -203,6 +204,34 @@ class RustWorker
     {
         if (Cache::lock("laravel_unique_job:App\\Jobs\\RefreshSportsAedProfile:sports_aed_refresh_{$profileId}", 1800)->get()) {
             $this->push('sports.refresh-aed-profile', ['profile_id' => $profileId, 'force' => $force]);
+        }
+    }
+
+    /**
+     * Queue the Rust push of one watch progress row to one watch history account
+     * (`watch-history.push-progress`, in place of PushWatchHistoryProgress) a quiet period
+     * out. The Rust app shares the job's unique lock, so the saves a player makes every few
+     * seconds collapse into the one queued push.
+     */
+    public function pushWatchHistoryProgress(int $integrationId, int $progressId): void
+    {
+        if (Cache::lock("laravel_unique_job:App\\Jobs\\PushWatchHistoryProgress:{$integrationId}:{$progressId}", 21600)->get()) {
+            $this->push('watch-history.push-progress', ['integration_id' => $integrationId, 'progress_id' => $progressId], delaySeconds: WatchHistoryScrobbler::QUIET_SECONDS);
+        }
+    }
+
+    /**
+     * Queue the Rust import or export between a Playlist Auth's watch progress and a watch
+     * history account (`watch-history.sync`, in place of SyncWatchHistoryIntegration), which
+     * notifies the owner when it finishes. A sync already queued or running for the pair
+     * takes the request.
+     *
+     * @param  'import'|'replace'|'export'|'sync'  $mode
+     */
+    public function syncWatchHistoryIntegration(int $integrationId, int $playlistAuthId, string $mode): void
+    {
+        if (Cache::lock("laravel_unique_job:App\\Jobs\\SyncWatchHistoryIntegration:{$integrationId}:{$playlistAuthId}", 1800)->get()) {
+            $this->push('watch-history.sync', ['integration_id' => $integrationId, 'playlist_auth_id' => $playlistAuthId, 'mode' => $mode]);
         }
     }
 

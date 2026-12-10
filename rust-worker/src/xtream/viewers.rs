@@ -9,7 +9,7 @@ use serde_json::{Map, Value, json};
 use super::{Context, Reply};
 use crate::models::{Episode, PlaylistViewer, Series, ViewerWatchProgress, serialize_date};
 use crate::playlist::output::m3u::Environment;
-use crate::support::{app_time, callbacks, eloquent, json as php, numbers, strings};
+use crate::support::{app_time, eloquent, json as php, numbers, strings};
 
 /// `now()` as the editor writes it into a `timestamp without time zone` column.
 pub(super) fn now(context: &Context) -> Timestamp {
@@ -509,12 +509,9 @@ pub async fn update_progress(context: &Context) -> laravel::Result<Reply> {
         if let Some((relation, item)) = loaded {
             body.insert(relation.into(), item);
         }
-        queue_watch_history(
-            &progress,
-            viewer.playlist_auth_id,
-            context.input.get("client_scrobblers"),
-        )
-        .await?;
+        let client_providers =
+            crate::media::watch_history::parse_client_providers(context.input.get("client_scrobblers"));
+        crate::jobs::queue_watch_history_pushes(&progress, viewer.playlist_auth_id, &client_providers).await?;
     }
     Ok(Reply::ok(Value::Object(body)))
 }
@@ -622,31 +619,6 @@ async fn backfill_tmdb_id(
     })
     .await?;
     Ok((Some(tmdb_id), loaded))
-}
-
-/// `WatchHistoryScrobbler::queue()`: the editor queues the pushes for the login's watch
-/// history integrations (the ones the client doesn't scrobble itself).
-async fn queue_watch_history(
-    progress: &ViewerWatchProgress,
-    playlist_auth_id: Option<i64>,
-    client_scrobblers: Option<&Value>,
-) -> laravel::Result<()> {
-    let Some(playlist_auth_id) = playlist_auth_id.filter(|id| *id != 0) else {
-        return Ok(());
-    };
-    if !matches!(progress.content_type.as_str(), "vod" | "episode") {
-        return Ok(());
-    }
-    callbacks::push(
-        "default",
-        "App\\Jobs\\RustWorker\\WatchProgressRecorded@handle",
-        json!({
-            "progress_id": progress.id,
-            "playlist_auth_id": playlist_auth_id,
-            "client_scrobblers": client_scrobblers.cloned().unwrap_or(Value::Null),
-        }),
-    )
-    .await
 }
 
 /// An episode by id (the model's clone scope applied).

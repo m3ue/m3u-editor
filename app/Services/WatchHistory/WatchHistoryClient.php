@@ -11,30 +11,14 @@ use Illuminate\Http\Client\Response;
 use Illuminate\Support\Str;
 
 /**
- * Talks to one Trakt, SIMKL or MDBList account: device sign-in, token
- * refresh, scrobbles, and reading or adding watch history. Ported from the
- * M3U TV app's TraktService / SimklService / MdblistService so both sides
- * behave alike.
+ * Talks to one Trakt, SIMKL or MDBList account for the panel: device
+ * sign-in, token refresh, testing the connection and revoking it. Scrobbles
+ * and history syncs run in the Rust app (`media::watch_history`). Ported
+ * from the M3U TV app's TraktService / SimklService / MdblistService so both
+ * sides behave alike.
  */
 abstract class WatchHistoryClient
 {
-    /**
-     * A stop at or past this percentage marks a title watched on both
-     * services; below it, the position is saved for resuming.
-     */
-    public const WATCHED_THRESHOLD = 80.0;
-
-    /**
-     * Where addToHistory() posts the `{movies, shows}` body.
-     */
-    protected string $historyPath = '/sync/history';
-
-    /**
-     * The response key holding the `{movies, episodes}` counts the service
-     * recognised from an addToHistory() call.
-     */
-    protected string $historyAddedKey = 'added';
-
     public function __construct(protected WatchHistoryIntegration $integration) {}
 
     public static function make(WatchHistoryIntegration $integration): self
@@ -64,27 +48,6 @@ abstract class WatchHistoryClient
     abstract public function pollDeviceAuth(string $deviceCode, string $codeVerifier): string;
 
     /**
-     * Report playback. `$action` is 'pause' (saves resumable progress) or
-     * 'stop' (at or past WATCHED_THRESHOLD, marks the title watched).
-     */
-    abstract public function scrobble(string $action, WatchHistoryItem $item): void;
-
-    /**
-     * Every movie and episode the account has watched.
-     *
-     * @return list<WatchHistoryItem>
-     */
-    abstract public function fetchWatched(): array;
-
-    /**
-     * Movies and episodes the account stopped part-way through, with
-     * `progress` as a percentage.
-     *
-     * @return list<WatchHistoryItem>
-     */
-    abstract public function fetchPlayback(): array;
-
-    /**
      * Invalidate the tokens at the provider. Best effort: the local copy is
      * cleared either way.
      */
@@ -98,12 +61,6 @@ abstract class WatchHistoryClient
      * A request to the service's API, authenticated when a token is given.
      */
     abstract protected function http(?string $accessToken = null): PendingRequest;
-
-    /**
-     * Turn an unsuccessful response into a WatchHistoryException, with
-     * `retryAfter` set when the request can be sent again later.
-     */
-    abstract protected function throwFor(Response $response): never;
 
     /**
      * Confirm the saved sign-in still works by reading the account, which
@@ -129,46 +86,6 @@ abstract class WatchHistoryClient
     public function integration(): WatchHistoryIntegration
     {
         return $this->integration;
-    }
-
-    /**
-     * Mark titles watched at their `watchedAt` time. Returns how many movies
-     * and episodes the service recognised.
-     *
-     * @param  list<WatchHistoryItem>  $items
-     */
-    public function addToHistory(array $items): int
-    {
-        if ($items === []) {
-            return 0;
-        }
-
-        $response = $this->authorized(fn (string $token): Response => $this->http($token)->post($this->historyPath, self::historyPayload($items)));
-
-        if (! $response->successful()) {
-            $this->throwFor($response);
-        }
-
-        return (int) $response->json("{$this->historyAddedKey}.movies", 0) + (int) $response->json("{$this->historyAddedKey}.episodes", 0);
-    }
-
-    /**
-     * GET a JSON endpoint as the signed-in account, throwing on failure.
-     *
-     * @param  array<string, int|string>  $query
-     * @return array<int|string, mixed>
-     */
-    protected function getJson(string $path, array $query = []): array
-    {
-        $response = $this->authorized(fn (string $token): Response => $this->http($token)->get($path, $query));
-
-        if (! $response->successful()) {
-            $this->throwFor($response);
-        }
-
-        $data = $response->json();
-
-        return is_array($data) ? $data : [];
     }
 
     /**
@@ -295,101 +212,5 @@ abstract class WatchHistoryClient
     protected function userAgent(): string
     {
         return 'M3U-Editor/'.VersionServiceProvider::getVersion();
-    }
-
-    /**
-     * @param  array<string, mixed>  $ids
-     */
-    protected static function itemFromRemote(string $type, array $media, array $ids, ?int $season = null, ?int $episode = null, ?float $progress = null, ?string $watchedAt = null): ?WatchHistoryItem
-    {
-        $normalized = WatchHistoryItem::normalizeIds($ids);
-        if ($normalized === []) {
-            return null;
-        }
-
-        return new WatchHistoryItem(
-            type: $type,
-            ids: $normalized,
-            title: $media['title'] ?? null,
-            year: isset($media['year']) ? (int) $media['year'] : null,
-            season: $season,
-            episode: $episode,
-            progress: $progress,
-            // Eloquent stores datetimes as wall-clock time without converting,
-            // so bring the services' UTC timestamps into the app's timezone.
-            watchedAt: $watchedAt ? now()->parse($watchedAt)->setTimezone(config('app.timezone')) : null,
-        );
-    }
-
-    /**
-     * Read a `/sync/playback` response, which both services return in the
-     * same shape (SIMKL may put an anime's show under `anime`).
-     *
-     * @param  array<int|string, mixed>  $entries
-     * @return list<WatchHistoryItem>
-     */
-    protected static function playbackItems(array $entries): array
-    {
-        $items = [];
-
-        foreach ($entries as $entry) {
-            if (! is_array($entry)) {
-                continue;
-            }
-
-            $isEpisode = ($entry['type'] ?? '') === 'episode';
-            $media = $isEpisode ? ($entry['show'] ?? $entry['anime'] ?? []) : ($entry['movie'] ?? []);
-            $item = self::itemFromRemote(
-                $isEpisode ? 'episode' : 'movie',
-                $media,
-                $media['ids'] ?? [],
-                season: $isEpisode ? (int) ($entry['episode']['season'] ?? 0) : null,
-                episode: $isEpisode ? (int) ($entry['episode']['number'] ?? 0) : null,
-                progress: (float) ($entry['progress'] ?? 0),
-                watchedAt: $entry['paused_at'] ?? null,
-            );
-            if ($item) {
-                $items[] = $item;
-            }
-        }
-
-        return $items;
-    }
-
-    /**
-     * Group items into the `{movies, shows}` body both services' history
-     * endpoints take.
-     *
-     * @param  list<WatchHistoryItem>  $items
-     * @return array{movies: list<array<string, mixed>>, shows: list<array<string, mixed>>}
-     */
-    protected static function historyPayload(array $items): array
-    {
-        $movies = [];
-        $shows = [];
-
-        foreach ($items as $item) {
-            $watchedAt = ($item->watchedAt ?? now())->toIso8601ZuluString();
-
-            if (! $item->isEpisode()) {
-                $movies[] = ['ids' => $item->ids, 'watched_at' => $watchedAt];
-
-                continue;
-            }
-
-            $showKey = json_encode($item->ids);
-            $shows[$showKey] ??= ['ids' => $item->ids, 'seasons' => []];
-            $shows[$showKey]['seasons'][$item->season] ??= ['number' => $item->season, 'episodes' => []];
-            $shows[$showKey]['seasons'][$item->season]['episodes'][] = ['number' => $item->episode, 'watched_at' => $watchedAt];
-        }
-
-        return [
-            'movies' => $movies,
-            'shows' => array_values(array_map(function (array $show): array {
-                $show['seasons'] = array_values($show['seasons']);
-
-                return $show;
-            }, $shows)),
-        ];
     }
 }

@@ -1,12 +1,11 @@
 <?php
 
 /**
- * MDBList as a watch tracking provider: device sign-in, scrobbles (episodes
- * nest the season inside `show`), paged history reads, and history export to
- * `/sync/watched`.
+ * MDBList as a watch tracking provider: device sign-in from the panel. Its
+ * scrobbles, paged history reads and history export are covered by the Rust
+ * app's `watch_history` tests.
  */
 
-use App\Jobs\PushWatchHistoryProgress;
 use App\Models\Channel;
 use App\Models\Episode;
 use App\Models\Playlist;
@@ -14,12 +13,9 @@ use App\Models\PlaylistAuth;
 use App\Models\PlaylistViewer;
 use App\Models\Series;
 use App\Models\User;
-use App\Models\ViewerWatchProgress;
 use App\Models\WatchHistoryIntegration;
 use App\Services\WatchHistory\WatchHistoryClient;
 use App\Services\WatchHistory\WatchHistoryException;
-use App\Services\WatchHistory\WatchHistoryScrobbler;
-use App\Services\WatchHistory\WatchHistorySyncService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
@@ -79,20 +75,6 @@ beforeEach(function () {
     ]);
 });
 
-function mdblistProgress(array $attributes = []): ViewerWatchProgress
-{
-    return ViewerWatchProgress::create([
-        'playlist_viewer_id' => test()->viewer->id,
-        'content_type' => 'vod',
-        'stream_id' => test()->movie->id,
-        'position_seconds' => 1800,
-        'duration_seconds' => 3600,
-        'completed' => false,
-        'last_watched_at' => now(),
-        ...$attributes,
-    ]);
-}
-
 it('signs in with the device flow and saves the account name', function () {
     $integration = WatchHistoryIntegration::factory()->mdblist()->disconnected()->for($this->user)->create();
     Http::fakeSequence('api.mdblist.com/oauth/token/')
@@ -134,90 +116,4 @@ it('explains a missing client id instead of calling MDBList', function () {
     expect(fn () => WatchHistoryClient::make($this->mdblist)->startDeviceAuth())
         ->toThrow(WatchHistoryException::class, 'MDBLIST_CLIENT_ID');
     Http::assertNothingSent();
-});
-
-it('scrobbles a movie in the Trakt shape', function () {
-    Http::fake(['api.mdblist.com/scrobble/pause' => Http::response(['action' => 'pause'])]);
-
-    expect(app(WatchHistoryScrobbler::class)->push($this->mdblist, mdblistProgress()))->toBe('pause');
-
-    Http::assertSent(fn (Request $request): bool => $request->url() === 'https://api.mdblist.com/scrobble/pause'
-        && $request->hasHeader('Authorization', 'Bearer '.$this->mdblist->access_token)
-        && $request['movie']['ids'] === ['tmdb' => 603]
-        && (float) $request['progress'] === 50.0);
-});
-
-it('scrobbles an episode with the season and episode nested inside the show', function () {
-    Http::fake(['api.mdblist.com/scrobble/stop' => Http::response(['action' => 'scrobble'])]);
-    $progress = mdblistProgress([
-        'content_type' => 'episode',
-        'stream_id' => $this->episode->id,
-        'series_id' => $this->series->id,
-        'completed' => true,
-    ]);
-
-    expect(app(WatchHistoryScrobbler::class)->push($this->mdblist, $progress))->toBe('stop');
-
-    Http::assertSent(fn (Request $request): bool => $request['show']['ids'] === ['tmdb' => 1396]
-        && $request['show']['season'] === ['number' => 1, 'episode' => ['number' => 2]]
-        && ! isset($request['episode']));
-});
-
-it('waits for the daily quota to reset when rate limited', function () {
-    $this->freezeTime();
-    Http::fake(['api.mdblist.com/scrobble/*' => Http::response(['error' => 'rate limit'], 429, [
-        'X-RateLimit-Reset' => (string) now()->addMinutes(10)->getTimestamp(),
-    ])]);
-    $progress = mdblistProgress(['completed' => true]);
-    $this->travel(2)->minutes();
-
-    $job = (new PushWatchHistoryProgress($this->mdblist->id, $progress->id))->withFakeQueueInteractions();
-    $job->handle(app(WatchHistoryScrobbler::class));
-
-    $job->assertReleased(480);
-});
-
-it('imports watched movies and episodes across pages, plus resume points', function () {
-    Http::fake([
-        'api.mdblist.com/sync/watched?limit=1000&offset=0' => Http::response([
-            'movies' => [['last_watched_at' => '2026-10-01T20:00:00.000Z', 'movie' => ['title' => 'The Matrix', 'ids' => ['tmdb' => 603, 'mdblist' => 'a0']]]],
-            'shows' => [['show' => ['title' => 'Breaking Bad', 'ids' => ['tmdb' => 1396]], 'watched_episodes' => 1]],
-            'seasons' => [],
-            'episodes' => [],
-            'pagination' => ['offset' => 0, 'limit' => 1000, 'has_more' => true],
-        ]),
-        'api.mdblist.com/sync/watched?limit=1000&offset=1000' => Http::response([
-            'movies' => [],
-            'shows' => [],
-            'seasons' => [],
-            'episodes' => [['last_watched_at' => '2026-10-02T21:00:00.000Z', 'episode' => [
-                'season' => 1, 'number' => 2, 'ids' => ['tmdb' => 62086],
-                'show' => ['title' => 'Breaking Bad', 'ids' => ['tmdb' => 1396, 'imdb' => 'tt0903747']],
-            ]]],
-            'pagination' => ['offset' => 1000, 'limit' => 1000, 'has_more' => false],
-        ]),
-        'api.mdblist.com/sync/playback' => Http::response([]),
-    ]);
-
-    $stats = app(WatchHistorySyncService::class)->run($this->mdblist, $this->playlistAuth, 'import');
-
-    expect($stats)->toMatchArray(['imported' => 2, 'unmatched' => 0]);
-    expect(ViewerWatchProgress::where('completed', true)->pluck('content_type')->sort()->values()->all())
-        ->toBe(['episode', 'vod']);
-});
-
-it('exports watched titles to /sync/watched', function () {
-    mdblistProgress(['completed' => true, 'last_watched_at' => now()->parse('2026-10-03 21:00:00')]);
-    Http::fake([
-        'api.mdblist.com/sync/watched?*' => Http::response(['movies' => [], 'shows' => [], 'seasons' => [], 'episodes' => [], 'pagination' => ['has_more' => false]]),
-        'api.mdblist.com/sync/playback' => Http::response([]),
-        'api.mdblist.com/sync/watched' => Http::response(['updated' => ['movies' => 1, 'shows' => 0, 'seasons' => 0, 'episodes' => 0]]),
-    ]);
-
-    $stats = app(WatchHistorySyncService::class)->run($this->mdblist, $this->playlistAuth, 'export');
-
-    expect($stats['exported'])->toBe(1);
-    Http::assertSent(fn (Request $request): bool => $request->method() === 'POST'
-        && $request->url() === 'https://api.mdblist.com/sync/watched'
-        && $request['movies'][0]['ids'] === ['tmdb' => 603]);
 });

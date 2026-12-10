@@ -9,14 +9,7 @@ use Illuminate\Support\Facades\Http;
 
 /**
  * MDBList API. Signs in with the OAuth device flow (a public "Device Code
- * App", no client secret), like the M3U TV app's MdblistService. Its sync
- * endpoints follow Trakt's shapes with a few differences: history is added
- * at `/sync/watched`, `/sync/watched` reads are paged, and an episode
- * scrobble nests the season and episode inside `show`.
- *
- * Every account shares one request quota across all of its apps (1000 a day
- * on a free account), so like SIMKL each viewing sends one event and bulk
- * reads only happen when the user starts an import.
+ * App", no client secret), like the M3U TV app's MdblistService.
  */
 class MdblistClient extends WatchHistoryClient
 {
@@ -26,15 +19,6 @@ class MdblistClient extends WatchHistoryClient
      * Access tokens last 30 days; used when a token response omits `expires_in`.
      */
     private const DEFAULT_TOKEN_LIFETIME = 2592000;
-
-    /**
-     * The most entries `/sync/watched` returns per page.
-     */
-    private const WATCHED_PAGE_SIZE = 1000;
-
-    protected string $historyPath = '/sync/watched';
-
-    protected string $historyAddedKey = 'updated';
 
     public function startDeviceAuth(): array
     {
@@ -83,65 +67,6 @@ class MdblistClient extends WatchHistoryClient
         };
     }
 
-    public function scrobble(string $action, WatchHistoryItem $item): void
-    {
-        $response = $this->authorized(fn (string $token): Response => $this->http($token)->post("/scrobble/{$action}", [
-            ...self::scrobbleMedia($item),
-            'progress' => round($item->progress ?? 0, 2),
-        ]));
-
-        if ($response->successful() || $response->status() === 409) {
-            return;
-        }
-
-        $this->throwFor($response);
-    }
-
-    public function fetchWatched(): array
-    {
-        $items = [];
-        $offset = 0;
-
-        do {
-            $data = $this->getJson('/sync/watched', ['limit' => self::WATCHED_PAGE_SIZE, 'offset' => $offset]);
-
-            foreach ($data['movies'] ?? [] as $entry) {
-                $movie = $entry['movie'] ?? [];
-                $item = self::itemFromRemote('movie', $movie, $movie['ids'] ?? [], watchedAt: $entry['last_watched_at'] ?? null);
-                if ($item) {
-                    $items[] = $item;
-                }
-            }
-
-            // `shows` and `seasons` are per-show summaries; `episodes` holds
-            // each watched episode with its show.
-            foreach ($data['episodes'] ?? [] as $entry) {
-                $episode = $entry['episode'] ?? [];
-                $show = $episode['show'] ?? [];
-                $item = self::itemFromRemote(
-                    'episode',
-                    $show,
-                    $show['ids'] ?? [],
-                    season: (int) ($episode['season'] ?? 0),
-                    episode: (int) ($episode['number'] ?? 0),
-                    watchedAt: $entry['last_watched_at'] ?? null,
-                );
-                if ($item) {
-                    $items[] = $item;
-                }
-            }
-
-            $offset += self::WATCHED_PAGE_SIZE;
-        } while ((bool) ($data['pagination']['has_more'] ?? false));
-
-        return $items;
-    }
-
-    public function fetchPlayback(): array
-    {
-        return self::playbackItems($this->getJson('/sync/playback'));
-    }
-
     public function revoke(): void
     {
         $token = $this->integration->access_token;
@@ -188,22 +113,6 @@ class MdblistClient extends WatchHistoryClient
             : null;
     }
 
-    protected function throwFor(Response $response): never
-    {
-        $retryAfter = match (true) {
-            $response->status() === 429 => max(1, ((int) $response->header('Retry-After')) ?: self::secondsUntilReset($response)),
-            $response->serverError() => 300,
-            default => null,
-        };
-
-        $error = $response->json('error');
-
-        throw new WatchHistoryException(
-            __('MDBList returned HTTP :status:error.', ['status' => $response->status(), 'error' => is_string($error) ? " ({$error})" : '']),
-            retryAfter: $retryAfter,
-        );
-    }
-
     protected function http(?string $accessToken = null): PendingRequest
     {
         return Http::baseUrl(self::BASE_URL)
@@ -212,39 +121,6 @@ class MdblistClient extends WatchHistoryClient
             ->timeout(30)
             ->withUserAgent($this->userAgent())
             ->when($accessToken, fn (PendingRequest $request) => $request->withToken($accessToken));
-    }
-
-    /**
-     * The `movie`, or `show` with its season and episode nested inside, that
-     * MDBList's scrobble endpoints take.
-     *
-     * @return array<string, mixed>
-     */
-    private static function scrobbleMedia(WatchHistoryItem $item): array
-    {
-        $payload = $item->toScrobblePayload();
-
-        if (! $item->isEpisode()) {
-            return $payload;
-        }
-
-        return [
-            'show' => [
-                ...$payload['show'],
-                'season' => ['number' => $item->season, 'episode' => ['number' => $item->episode]],
-            ],
-        ];
-    }
-
-    /**
-     * Without a Retry-After, wait until the daily quota resets (the
-     * `X-RateLimit-Reset` Unix time), capped at an hour so the job tries again.
-     */
-    private static function secondsUntilReset(Response $response): int
-    {
-        $reset = (int) $response->header('X-RateLimit-Reset');
-
-        return $reset > 0 ? min(3600, max(1, $reset - now()->getTimestamp())) : 60;
     }
 
     private function ensureClientId(): void
