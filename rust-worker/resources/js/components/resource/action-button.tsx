@@ -1,4 +1,5 @@
 import { router, useForm } from '@inertiajs/react';
+import { EllipsisVertical } from 'lucide-react';
 import { type ComponentProps, type FormEvent, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -10,6 +11,12 @@ import {
     DialogHeader,
     DialogTitle,
 } from '@/components/ui/dialog';
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { FieldGroup } from '@/components/ui/field';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { __ } from '@/lib/i18n';
@@ -46,13 +53,7 @@ export function ActionButton({ action, rowKey, keys, onSuccess, size = 'sm' }: {
         'aria-label': label,
     } as const;
 
-    const run = () => {
-        if (action.confirm || action.fields.length > 0) {
-            setOpen(true);
-        } else {
-            router.visit(url, { method: action.method, data: keys ? { keys } : {}, preserveScroll: true, onSuccess });
-        }
-    };
+    const run = () => runAction(action, url, () => setOpen(true), keys, onSuccess);
 
     const button = action.link ? (
         <Button {...buttonProps} asChild>
@@ -90,6 +91,15 @@ export function ActionButton({ action, rowKey, keys, onSuccess, size = 'sm' }: {
             )}
         </>
     );
+}
+
+/** Runs an action: its dialog when it confirms or has a form, else the request. */
+function runAction(action: Action, url: string, openDialog: () => void, keys?: string[], onSuccess?: () => void) {
+    if (action.confirm || action.fields.length > 0) {
+        openDialog();
+    } else {
+        router.visit(url, { method: action.method, data: keys ? { keys } : {}, preserveScroll: true, onSuccess });
+    }
 }
 
 /** The action's confirmation and form. */
@@ -163,13 +173,60 @@ function ActionDialog({
     );
 }
 
-/** A page's header actions, for `PageHeader`'s `actions`. */
+/** A page's header actions, for `PageHeader`'s `actions`: buttons, or a menu on small screens. */
 export function HeaderActions({ actions }: { actions: Action[] }) {
+    const [dialog, setDialog] = useState<Action | null>(null);
+
     return (
         <>
-            {actions.map((action) => (
-                <ActionButton key={action.name} action={action} />
-            ))}
+            <div className="hidden items-center gap-2 md:flex">
+                {actions.map((action) => (
+                    <ActionButton key={action.name} action={action} />
+                ))}
+            </div>
+            {/* Not modal, so a dialog opened from it doesn't inherit its pointer lock */}
+            <DropdownMenu modal={false}>
+                <DropdownMenuTrigger asChild>
+                    <Button variant="ghost" size="icon-sm" className="md:hidden" aria-label={__('Actions')}>
+                        <EllipsisVertical />
+                    </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="min-w-44">
+                    {actions.map((action) => {
+                        const Icon = action.icon ? icons[action.icon] : null;
+                        const content = (
+                            <>
+                                {Icon && <Icon />}
+                                {__(action.label)}
+                            </>
+                        );
+
+                        return action.link ? (
+                            <DropdownMenuItem key={action.name} asChild>
+                                <a href={action.url} target="_blank" rel="noopener">
+                                    {content}
+                                </a>
+                            </DropdownMenuItem>
+                        ) : (
+                            <DropdownMenuItem
+                                key={action.name}
+                                variant={action.variant === 'destructive' ? 'destructive' : 'default'}
+                                onSelect={() => runAction(action, action.url, () => setDialog(action))}
+                            >
+                                {content}
+                            </DropdownMenuItem>
+                        );
+                    })}
+                </DropdownMenuContent>
+            </DropdownMenu>
+            {dialog && (
+                <ActionDialog
+                    action={dialog}
+                    url={dialog.url}
+                    onClose={() => setDialog(null)}
+                    onSuccess={() => setDialog(null)}
+                />
+            )}
         </>
     );
 }
