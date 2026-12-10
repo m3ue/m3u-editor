@@ -1,0 +1,198 @@
+//! Sources: the user's provider playlists, with their counts, and the actions on them.
+
+use app::jobs::DuplicatePlaylist;
+use app::models::User;
+use laravel::db::{self, Values, col};
+use laravel::queue;
+use laravel::testing::prelude::*;
+use serde_json::json;
+
+async fn user(email: &str) -> laravel::Result<User> {
+    let id: i64 = db::table("users")
+        .insert_get_id(
+            Values::new()
+                .set("name", email)
+                .set("email", email)
+                .set("password", "unused")
+                .set("created_at", laravel::now())
+                .set("updated_at", laravel::now()),
+            "id",
+        )
+        .await?;
+    User::query().filter(col("id").eq(id)).first().await?.or_abort(404)
+}
+
+async fn playlist(user: &User, name: &str, values: Values) -> laravel::Result<i64> {
+    db::table("playlists")
+        .insert_get_id(
+            values
+                .set("name", name)
+                .set("uuid", laravel::str::uuid().to_string())
+                .set("user_id", user.id),
+            "id",
+        )
+        .await
+}
+
+/// `count` channels on the playlist, live or VOD, enabled or not.
+async fn channels(user: &User, playlist_id: i64, count: usize, is_vod: bool, enabled: bool) -> laravel::Result<()> {
+    for index in 0..count {
+        db::table("channels")
+            .insert(
+                Values::new()
+                    .set("name", format!("Channel {index}"))
+                    .set("user_id", user.id)
+                    .set("playlist_id", playlist_id)
+                    .set("is_vod", is_vod)
+                    .set("enabled", enabled),
+            )
+            .await?;
+    }
+    Ok(())
+}
+
+async fn status(playlist_id: i64) -> laravel::Result<String> {
+    db::table("playlists")
+        .select(["status"])
+        .filter(col("id").eq(playlist_id))
+        .first::<(String,)>()
+        .await?
+        .map(|(status,)| status)
+        .or_abort(404)
+}
+
+#[laravel::test]
+async fn users_list_their_own_sources_with_counts(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let bob = user("bob@example.com").await?;
+    let news = playlist(
+        &alice,
+        "News",
+        Values::new().set("status", "completed").set("xtream", true),
+    )
+    .await?;
+    let sports = playlist(&alice, "Sports", Values::new().set("status", "processing")).await?;
+    playlist(&bob, "Bob's", Values::new()).await?;
+    channels(&alice, news, 3, false, true).await?;
+    channels(&alice, news, 2, false, false).await?;
+    channels(&alice, news, 1, true, true).await?;
+    channels(&alice, sports, 1, false, true).await?;
+
+    app.get("/playlists")
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("sources/Index")
+        .equals("table.pagination.total", 2)
+        .equals("table.rows.0.cells.name", "News")
+        .equals("table.rows.0.cells.status", "Completed")
+        .equals("table.rows.0.cells.live_channels_count", 5)
+        .equals("table.rows.0.descriptions.live_channels_count", "Enabled: 3")
+        .equals("table.rows.0.cells.vod_channels_count", 1)
+        .equals("table.rows.0.cells.available_streams", "∞")
+        .equals("table.rows.0.selectable", true)
+        .equals("table.rows.1.selectable", false)
+        .equals("table.poll", 3);
+
+    // Sorted by a count, and searched
+    app.get("/playlists?sort=live_channels_count&direction=asc")
+        .acting_as(&alice)
+        .await
+        .assert_inertia()
+        .equals("table.rows.0.cells.name", "Sports")
+        .equals("table.sort.column", "live_channels_count");
+    app.get("/playlists?search=spo")
+        .acting_as(&alice)
+        .await
+        .assert_inertia()
+        .equals("table.pagination.total", 1)
+        .equals("table.rows.0.cells.name", "Sports");
+    Ok(())
+}
+
+#[laravel::test]
+async fn actions_reach_only_the_users_own_sources(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let bob = user("bob@example.com").await?;
+    let news = playlist(&alice, "News", Values::new().set("status", "failed")).await?;
+    let other = playlist(&bob, "Bob's", Values::new().set("status", "failed")).await?;
+
+    app.post(format!("/playlists/{other}/reset"))
+        .acting_as(&alice)
+        .await
+        .assert_not_found();
+    app.post(format!("/playlists/{news}/reset"))
+        .acting_as(&alice)
+        .from("/playlists")
+        .await
+        .assert_redirect_to("/playlists");
+    assert_eq!(status(news).await?, "pending");
+
+    // The bulk reset skips sources that aren't the user's
+    db::table("playlists")
+        .filter(col("id").eq(news))
+        .update(Values::new().set("status", "failed"))
+        .await?;
+    app.post("/playlists/reset")
+        .acting_as(&alice)
+        .from("/playlists")
+        .json(json!({"keys": [news.to_string(), other.to_string()]}))
+        .await
+        .assert_redirect_to("/playlists");
+    assert_eq!(status(news).await?, "pending");
+    assert_eq!(status(other).await?, "failed");
+    Ok(())
+}
+
+#[laravel::test]
+async fn duplicating_queues_the_copy(app: Application) -> laravel::Result<()> {
+    let queue = queue::fake().only::<DuplicatePlaylist>();
+    let alice = user("alice@example.com").await?;
+    let news = playlist(&alice, "News", Values::new()).await?;
+
+    app.post(format!("/playlists/{news}/duplicate"))
+        .acting_as(&alice)
+        .from("/playlists")
+        .json(json!({}))
+        .await
+        .assert_invalid(&["name"]);
+    app.post(format!("/playlists/{news}/duplicate"))
+        .acting_as(&alice)
+        .from("/playlists")
+        .json(json!({"name": "News copy"}))
+        .await
+        .assert_redirect_to("/playlists");
+    queue.assert_pushed_where::<DuplicatePlaylist>(|job| {
+        job.options.playlist_id == news && job.options.name == "News copy"
+    });
+    Ok(())
+}
+
+#[laravel::test]
+async fn links_go_to_the_sources_urls(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let news = playlist(&alice, "News", Values::new()).await?;
+    let (uuid,): (String,) = db::table("playlists")
+        .select(["uuid"])
+        .filter(col("id").eq(news))
+        .first()
+        .await?
+        .or_abort(404)?;
+
+    app.get(format!("/playlists/{news}/links/epg-gzip"))
+        .acting_as(&alice)
+        .await
+        .assert_redirect_contains(&format!("/{uuid}/epg.xml.gz"));
+    app.get(format!("/playlists/{news}/links/nope"))
+        .acting_as(&alice)
+        .await
+        .assert_not_found();
+    // A source's other pages aren't here yet
+    app.get(format!("/playlists/{news}/edit"))
+        .acting_as(&alice)
+        .await
+        .assert_inertia()
+        .component("NotPorted");
+    Ok(())
+}

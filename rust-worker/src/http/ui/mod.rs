@@ -9,6 +9,7 @@ mod dashboard;
 mod lang;
 mod not_ported;
 pub mod resource;
+mod sources;
 mod users;
 
 use laravel::auth::{Authenticate, RedirectIfAuthenticated};
@@ -55,6 +56,17 @@ pub fn routes(route: &mut Router) {
             route.post("/users/{record}/notify", users::notify);
             route.post("/users/{record}/impersonate", users::impersonate);
             route.post("/impersonate/leave", users::leave);
+            route.get("/playlists", sources::index);
+            route.post("/playlists/process", sources::process_selected);
+            route.post("/playlists/reset", sources::reset_selected);
+            route.post("/playlists/{record}/process", sources::process);
+            route.post("/playlists/{record}/reset", sources::reset);
+            route.post("/playlists/{record}/reset-processing", sources::reset_processing);
+            route.post("/playlists/{record}/process-series", sources::process_series);
+            route.post("/playlists/{record}/process-vod", sources::process_vod);
+            route.post("/playlists/{record}/duplicate", sources::duplicate);
+            route.post("/playlists/{record}/purge-series", sources::purge_series);
+            route.get("/playlists/{record}/links/{kind}", sources::link);
             // make:resource adds routes above this line
         });
     });

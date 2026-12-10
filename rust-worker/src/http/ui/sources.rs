@@ -1,0 +1,771 @@
+//! Sources (`App\Filament\Resources\Playlists\PlaylistResource`): the user's provider
+//! playlists, with their counts and sync progress, and the actions that sync, reset, fetch
+//! metadata for, duplicate and purge them. The forms (create, edit) aren't here yet.
+
+use laravel::auth::Authenticated;
+use laravel::cache;
+use laravel::prelude::*;
+use laravel::time::Timestamp;
+use laravel::time::tz::TimeZone;
+use laravel_rust_wayfinder::Page;
+use serde_json::{Value, json};
+
+use super::resource::{self, Action, Column, Field, Icon, Row, Table, TableQuery, Tone, Variant, toast};
+use crate::models::{MediaServerIntegration, Playlist, User};
+use crate::playlist::actions;
+use crate::playlist::output::{self, Kind};
+use crate::proxy::playlist::Pool;
+use crate::proxy::profiles::{self, PlaylistProfile};
+use crate::support::settings::GeneralSettings;
+use crate::support::{app_time, lang, php_date_format};
+
+/// The columns the search box reads.
+const SEARCHABLE: &[&str] = &["name", "url"];
+
+/// The columns that sort by their own value.
+const SORTABLE: &[&str] = &[
+    "id",
+    "name",
+    "available_streams",
+    "status",
+    "progress",
+    "vod_progress",
+    "series_progress",
+    "enable_proxy",
+    "auto_sync",
+    "synced",
+    "sync_time",
+    "created_at",
+    "updated_at",
+];
+
+/// The count columns, which sort by their relationship's count.
+const COUNTED: &[&str] = &[
+    "groups_count",
+    "live_channels_count",
+    "vod_channels_count",
+    "series_count",
+];
+
+/// `Playlist::isMediaServerPlaylist()`.
+const MEDIA_SERVER_SOURCES: [&str; 5] = ["emby", "jellyfin", "plex", "local_media", "aiostreams"];
+
+/// The sources.
+#[derive(Page)]
+#[page("sources/Index")]
+pub struct Index {
+    table: Table,
+}
+
+pub async fn index(
+    user: Authenticated<User>,
+    Query(query): Query<TableQuery>,
+) -> laravel::Result<laravel::inertia::Page> {
+    let settings = GeneralSettings::load().await?;
+    let timezone = settings.timezone();
+    let date_format = settings.string("date_format").unwrap_or_else(|| "Y-m-d H:i:s".into());
+
+    let mut records = Playlist::query().filter(Playlist::user_id.eq(user.id)).with_count((
+        Playlist::groups,
+        Playlist::series,
+        Playlist::enabled_series,
+        Playlist::live_channels,
+        Playlist::enabled_live_channels,
+        Playlist::vod_channels,
+        Playlist::enabled_vod_channels,
+    ));
+    // A count column sorts by its relationship's count, which `paginate` can't name
+    let sorted = [SORTABLE, COUNTED].concat();
+    let sort = query.sort(&sorted);
+    let mut page_query = query.clone();
+    if let Some(sort) = sort.as_ref().filter(|sort| COUNTED.contains(&sort.column.as_str())) {
+        let count = match sort.column.as_str() {
+            "groups_count" => Playlist::groups.count(),
+            "live_channels_count" => Playlist::live_channels.count(),
+            "vod_channels_count" => Playlist::vod_channels.count(),
+            _ => Playlist::series.count(),
+        };
+        records = records.order_by(match sort.direction {
+            resource::Direction::Asc => count.asc(),
+            resource::Direction::Desc => count.desc(),
+        });
+        page_query.sort = None;
+    }
+    let (playlists, _, pagination) = resource::paginate(records, &page_query, SEARCHABLE, SORTABLE, "id").await?;
+
+    let formatted = |at: Option<Timestamp>| {
+        // The columns hold the editor's wall clock, which reads back as UTC
+        at.map(|at| php_date_format::format(&at.to_zoned_datetime(TimeZone::UTC), &date_format))
+    };
+    let mut syncing = false;
+    let mut rows = Vec::with_capacity(playlists.len());
+    for playlist in &playlists {
+        let processing = is_processing(playlist);
+        syncing |= processing || playlist.status == "processing";
+        rows.push(row(playlist, processing, &formatted, &timezone).await?);
+    }
+
+    let sports = crate::sports::Sports::new(&settings, app_time::instant(), timezone.clone()).is_enabled();
+    let mut row_actions = vec![
+        playlist_actions(),
+        Action::visit("edit", "Edit", "/playlists/{key}/edit")
+            .icon(Icon::Pencil)
+            .icon_only(),
+        Action::visit("manage", "Manage", "/easy-editor?playlistId={key}")
+            .icon(Icon::Sparkles)
+            .icon_only(),
+    ];
+    if sports {
+        row_actions.push(
+            Action::visit("sports", "Sports", "/sports-games?playlistId={key}")
+                .icon(Icon::Trophy)
+                .icon_only(),
+        );
+    }
+    row_actions.push(
+        Action::visit("view", "View", "/playlists/{key}")
+            .icon(Icon::Eye)
+            .icon_only(),
+    );
+
+    let table = Table {
+        columns: columns(can_use_proxy(&user)),
+        rows,
+        search: query.search().map(str::to_owned),
+        searchable: true,
+        sort,
+        pagination,
+        header_actions: vec![
+            Action::visit("create", "New source", "/playlists/create")
+                .icon(Icon::Plus)
+                .variant(Variant::Default),
+        ],
+        row_actions,
+        bulk_actions: vec![
+            Action::post("process", "Process selected", "/playlists/process")
+                .icon(Icon::RefreshCw)
+                .confirm(
+                    "Process selected",
+                    Some("Process the selected playlist(s) now?"),
+                    "Yes, process now",
+                ),
+            Action::post("reset", "Reset status", "/playlists/reset")
+                .icon(Icon::RotateCcw)
+                .confirm(
+                    "Reset status",
+                    Some(
+                        "Reset status for the selected Playlists so they can be processed again. Only perform this action if you are having problems with the playlist syncing.",
+                    ),
+                    "Yes, reset now",
+                ),
+        ],
+        record_action: None,
+        // `ListPlaylists`: quicker while a sync runs
+        poll: Some(if syncing { 3 } else { 10 }),
+        empty: "No sources".to_owned(),
+    };
+    Ok(Index { table }.render())
+}
+
+/// The table's columns. Proxy is only for users who may use the proxy (`canUseProxy()`).
+fn columns(proxy: bool) -> Vec<Column> {
+    let mut columns = vec![
+        Column::text("id", "ID").sortable().toggleable(),
+        Column::text("name", "Name").sortable(),
+        Column::text("url", "Playlist URL").hidden(),
+        Column::text("user_info", "Provider Streams").hidden(),
+        Column::text("available_streams", "Proxy Streams")
+            .sortable()
+            .toggleable()
+            .tooltip("Total streams available for this playlist (∞ indicates no limit)"),
+        Column::text("groups_count", "Groups").sortable().toggleable(),
+        Column::text("live_channels_count", "Live").sortable().toggleable(),
+        Column::text("vod_channels_count", "VOD").sortable().toggleable(),
+        Column::text("series_count", "Series").sortable().toggleable(),
+        Column::badge("status", "Status").sortable().toggleable().colors(&[
+            ("Pending", Tone::Gray),
+            ("Processing", Tone::Warning),
+            ("Completed", Tone::Success),
+            ("Failed", Tone::Danger),
+            ("Cancelled", Tone::Gray),
+        ]),
+        Column::progress("progress", "Live Sync").sortable().toggleable(),
+        Column::progress("vod_progress", "VOD Sync").sortable().toggleable(),
+        Column::progress("series_progress", "Series Sync")
+            .sortable()
+            .toggleable(),
+    ];
+    if proxy {
+        columns.push(Column::boolean("enable_proxy", "Proxy").sortable().toggleable());
+    }
+    columns.extend([
+        Column::boolean("auto_sync", "Auto Sync").sortable().toggleable(),
+        Column::text("synced", "Last Synced").sortable().toggleable(),
+        Column::text("sync_time", "Sync Time").sortable().toggleable(),
+        Column::text("exp_date", "Expiry Date").hidden(),
+        Column::text("created_at", "Created at").sortable().hidden(),
+        Column::text("updated_at", "Updated at").sortable().hidden(),
+    ]);
+    columns
+}
+
+/// A playlist's row: its cells, and the actions it offers.
+async fn row(
+    playlist: &Playlist,
+    processing: bool,
+    formatted: &impl Fn(Option<Timestamp>) -> Option<String>,
+    timezone: &TimeZone,
+) -> laravel::Result<Row> {
+    let source = playlist.source_type.as_deref().unwrap_or_default();
+    let network = playlist.is_network_playlist;
+    let media_server = MEDIA_SERVER_SOURCES.contains(&source);
+    let aiostreams = source == "aiostreams";
+    let (provider_streams, provider_active) = provider_streams(playlist).await?;
+
+    let mut row = Row::new(playlist.id.to_string())
+        .cell("id", playlist.id)
+        .cell("name", playlist.name.clone())
+        .cell("url", playlist.url.clone())
+        .cell("user_info", provider_streams)
+        .cell(
+            "available_streams",
+            match playlist.available_streams {
+                0 => "∞".to_owned(),
+                streams => streams.to_string(),
+            },
+        )
+        .description(
+            "available_streams",
+            lang::trans("Active: :count", &[("count", &active_streams(playlist).await?)]),
+        )
+        .cell("groups_count", playlist.groups.count())
+        .cell("live_channels_count", playlist.live_channels.count())
+        .description("live_channels_count", enabled(playlist.enabled_live_channels.count()))
+        .cell("vod_channels_count", playlist.vod_channels.count())
+        .description("vod_channels_count", enabled(playlist.enabled_vod_channels.count()))
+        .cell("series_count", playlist.series.count())
+        .description("series_count", enabled(playlist.enabled_series.count()))
+        .cell("status", status_label(&playlist.status))
+        .cell("progress", playlist.progress)
+        .cell("vod_progress", playlist.vod_progress)
+        .cell("series_progress", playlist.series_progress)
+        .cell("enable_proxy", playlist.enable_proxy)
+        .cell("auto_sync", playlist.auto_sync)
+        .cell("synced", formatted(playlist.synced))
+        .cell("sync_time", playlist.sync_time.map(sync_time))
+        .cell("exp_date", expiry(playlist, timezone))
+        .cell("created_at", formatted(playlist.created_at))
+        .cell("updated_at", formatted(playlist.updated_at))
+        .value("name", playlist.name.clone())
+        .url("public_url", format!("/playlist/v/{}", playlist.uuid));
+    if let Some(active) = provider_active {
+        row = row.description("user_info", active);
+    }
+    if let Some(description) = name_description(playlist, source).await? {
+        row = row.description("name", description);
+    }
+    if playlist.status == "processing" || media_server {
+        row = row.unselectable();
+    }
+
+    // The "Playlist Actions" menu, as each action's `hidden()` and `visible()` leave it
+    let standard = !network && !media_server;
+    let xtream = playlist.xtream && !network;
+    let offered = [
+        ("process", !network && !media_server),
+        ("sync_media", !network && media_server),
+        ("reset_processing", standard),
+        ("process_series", xtream),
+        ("process_vod", xtream),
+        ("download_m3u", !aiostreams),
+        ("download_epg", !aiostreams),
+        ("download_epg_gzip", !aiostreams),
+        ("hdhr", !network && !aiostreams),
+        ("public_url", !aiostreams),
+        ("duplicate", standard),
+        ("sync_logs", standard),
+        ("sync_runs", standard),
+        ("reset", standard),
+        ("purge_series", playlist.xtream),
+        ("edit", true),
+        ("manage", true),
+        ("sports", true),
+        ("view", true),
+    ];
+    let names: Vec<&str> = offered
+        .iter()
+        .filter(|(_, shown)| *shown)
+        .map(|(name, _)| *name)
+        .collect();
+    row = row.actions(&names);
+    for name in ["process", "sync_media", "process_series", "process_vod"] {
+        if processing {
+            row = row.disable(name);
+        }
+    }
+    if !processing {
+        row = row.disable("reset_processing");
+    }
+    Ok(row)
+}
+
+/// The "Playlist Actions" menu (`getPlaylistActionSchema()`), less what isn't ported yet.
+fn playlist_actions() -> Action {
+    let metadata = |name: &str, label: &str, url: &str, help: &str, description: &str| {
+        Action::post(name, label, url)
+            .icon(Icon::Download)
+            .confirm(label, Some(description), "Yes, process now")
+            .field(Field::toggle("overwrite_existing", "Overwrite Existing Metadata").help(help))
+    };
+    Action::group(
+        "actions",
+        "Playlist Actions",
+        vec![
+            Action::post("process", "Sync and Process", "/playlists/{key}/process")
+                .icon(Icon::RefreshCw)
+                .confirm("Sync and Process", Some("Process playlist now?"), "Yes, sync now"),
+            Action::post("sync_media", "Sync and Process", "/playlists/{key}/process")
+                .icon(Icon::RefreshCw)
+                .confirm(
+                    "Sync and Process",
+                    Some(
+                        "Sync content from the media server now? This will fetch all movies, series, and episodes from your media server library.",
+                    ),
+                    "Yes, sync now",
+                ),
+            Action::post("reset_processing", "Reset Processing State", "/playlists/{key}/reset-processing")
+                .icon(Icon::RotateCcw)
+                .confirm(
+                    "Reset Processing State",
+                    Some("This will clear any stuck processing locks and allow new syncs to run. Use this if syncs appear stuck."),
+                    "Reset",
+                ),
+            metadata(
+                "process_series",
+                "Fetch Provider Series Metadata",
+                "/playlists/{key}/process-series",
+                "Overwrite existing metadata? Episodes and seasons will always be fetched/updated.",
+                "Fetch Series metadata for this playlist now? Only enabled Series will be included.",
+            ),
+            metadata(
+                "process_vod",
+                "Fetch Provider VOD Metadata",
+                "/playlists/{key}/process-vod",
+                "Overwrite existing metadata? If disabled, it will only fetch and process metadata if it does not already exist.",
+                "Fetch VOD metadata for this playlist now? Only enabled VOD channels will be included.",
+            ),
+            Action::link("download_m3u", "Download M3U", "/playlists/{key}/links/m3u").icon(Icon::Download),
+            Action::link("download_epg", "Download EPG", "/playlists/{key}/links/epg").icon(Icon::Download),
+            Action::link(
+                "download_epg_gzip",
+                "Download EPG (Gzip)",
+                "/playlists/{key}/links/epg-gzip",
+            )
+            .icon(Icon::Download),
+            Action::link("hdhr", "HDHomeRun URL", "/playlists/{key}/links/hdhr").icon(Icon::ExternalLink),
+            Action::link("public_url", "Public URL", "/playlist/v/{key}").icon(Icon::Globe),
+            Action::post("duplicate", "Duplicate", "/playlists/{key}/duplicate")
+                .icon(Icon::Copy)
+                .confirm("Duplicate", Some("Duplicate playlist now?"), "Yes, duplicate now")
+                .field(
+                    Field::text("name", "Playlist name")
+                        .required()
+                        .help("This will be the name of the duplicated playlist."),
+                ),
+            Action::visit("sync_logs", "View Sync Logs", "/playlists/{key}/playlist-sync-statuses")
+                .icon(Icon::ScrollText),
+            Action::visit("sync_runs", "View Sync Runs", "/playlists/{key}/sync-runs").icon(Icon::History),
+            Action::post("reset", "Reset status", "/playlists/{key}/reset")
+                .icon(Icon::RotateCcw)
+                .confirm(
+                    "Reset status",
+                    Some(
+                        "Reset playlist status so it can be processed again. Only perform this action if you are having problems with the playlist syncing.",
+                    ),
+                    "Yes, reset now",
+                ),
+            Action::post("purge_series", "Purge Series", "/playlists/{key}/purge-series")
+                .icon(Icon::Trash2)
+                .variant(Variant::Destructive)
+                .confirm(
+                    "Purge Series",
+                    Some("This action will permanently delete all series associated with the playlist. Proceed with caution."),
+                    "Purge now",
+                ),
+        ],
+    )
+    .icon(Icon::Ellipsis)
+}
+
+/// `User::canUseProxy()`.
+fn can_use_proxy(user: &User) -> bool {
+    crate::xtream::features::proxy_integration_enabled()
+        && (user.is_admin || user.permission_names().iter().any(|name| name == "use_proxy"))
+}
+
+/// `Playlist::isProcessing()`: any of its processing flags on.
+fn is_processing(playlist: &Playlist) -> bool {
+    match &playlist.processing {
+        Some(Value::Object(flags)) => flags.values().any(|flag| flag == &Value::Bool(true)),
+        Some(Value::Array(flags)) => flags.iter().any(|flag| flag == &Value::Bool(true)),
+        _ => false,
+    }
+}
+
+/// `Status::getLabel()`.
+fn status_label(status: &str) -> String {
+    match status {
+        "pending" => "Pending",
+        "processing" => "Processing",
+        "completed" => "Completed",
+        "failed" => "Failed",
+        "cancelled" => "Cancelled",
+        other => other,
+    }
+    .to_owned()
+}
+
+fn enabled(count: u64) -> String {
+    lang::trans("Enabled: :count", &[("count", &count)])
+}
+
+/// `gmdate('H:i:s', (int) $state)`.
+fn sync_time(seconds: f64) -> String {
+    let seconds = (seconds as i64).rem_euclid(86_400);
+    format!("{:02}:{:02}:{:02}", seconds / 3600, seconds % 3600 / 60, seconds % 60)
+}
+
+/// The account's expiry (`toDayDateTimeString()`), for an Xtream playlist that has one.
+fn expiry(playlist: &Playlist, timezone: &TimeZone) -> String {
+    let expires = playlist
+        .xtream_status
+        .as_ref()
+        .filter(|_| playlist.xtream)
+        .and_then(|status| status.get("user_info")?.get("exp_date"))
+        .and_then(|exp| match exp {
+            Value::Number(number) => number.as_i64(),
+            Value::String(text) => text.trim().parse().ok(),
+            _ => None,
+        })
+        .filter(|exp| *exp != 0)
+        .and_then(|exp| Timestamp::from_second(exp).ok());
+    expires.map_or_else(
+        || "N/A".to_owned(),
+        |at| php_date_format::format(&at.to_zoned_datetime(timezone.clone()), "D, M j, Y g:i A"),
+    )
+}
+
+/// The name's second line: a network playlist, or the integration a media server one syncs.
+async fn name_description(playlist: &Playlist, source: &str) -> laravel::Result<Option<String>> {
+    if playlist.is_network_playlist {
+        return Ok(Some(lang::trans("Network Playlist", &[])));
+    }
+    if !["local_media", "emby", "jellyfin", "aiostreams"].contains(&source) {
+        return Ok(None);
+    }
+    let Some(integration) = MediaServerIntegration::query()
+        .filter(MediaServerIntegration::playlist_id.eq(playlist.id))
+        .first()
+        .await?
+    else {
+        return Ok(None);
+    };
+    let prefix = match (source, integration.kind.as_str()) {
+        ("local_media", "webdav") => "WebDav",
+        ("local_media", _) => "Local Media",
+        _ => "Integration",
+    };
+    Ok(Some(format!("{prefix}: {}", integration.name)))
+}
+
+/// The proxy's active streams for the playlist, cached for 5 seconds as the panel did.
+async fn active_streams(playlist: &Playlist) -> laravel::Result<i64> {
+    let uuid = playlist.uuid.clone();
+    cache::remember(
+        &format!("active_streams_{}", playlist.id),
+        5.seconds(),
+        async move || Ok(crate::proxy::client::playlist_active_streams(&uuid).await),
+    )
+    .await
+}
+
+/// "Provider Streams": the profiles' pooled capacity, or the account's connection limit, and
+/// what's active of it.
+async fn provider_streams(playlist: &Playlist) -> laravel::Result<(Value, Option<String>)> {
+    if playlist.profiles_enabled {
+        let (capacity, active, profiles) = pool_status(playlist.id).await?;
+        let shown = if capacity > 0 { json!(capacity) } else { json!("N/A") };
+        let description = lang::trans(
+            "Active: :active (:count profiles)",
+            &[("active", &active), ("count", &profiles)],
+        );
+        return Ok((shown, Some(description)));
+    }
+    if playlist.xtream {
+        let user_info = playlist
+            .xtream_status
+            .as_ref()
+            .and_then(|status| status.get("user_info"));
+        let max = user_info
+            .and_then(|info| info.get("max_connections"))
+            .cloned()
+            .unwrap_or_else(|| json!("N/A"));
+        let active = user_info
+            .and_then(|info| info.get("active_cons"))
+            .map_or_else(|| "0".to_owned(), crate::support::json::to_string);
+        return Ok((max, Some(lang::trans("Active: :count", &[("count", &active)]))));
+    }
+    Ok((json!("N/A"), None))
+}
+
+/// `ProfileService::getPoolStatus()`'s totals: the enabled profiles' capacity and active
+/// streams, and how many profiles there are, cached for 5 seconds as the panel did.
+async fn pool_status(playlist_id: i64) -> laravel::Result<(i64, i64, usize)> {
+    cache::remember(
+        &format!("pool_status_totals_{playlist_id}"),
+        5.seconds(),
+        async move || {
+            let profiles = PlaylistProfile::query()
+                .filter(PlaylistProfile::playlist_id.eq(playlist_id))
+                .get()
+                .await?;
+            let Some(pool) = Pool::query().find(playlist_id).await? else {
+                return Ok((0, 0, 0));
+            };
+            let counts: std::collections::HashMap<String, i64> = if pool.uses_profile_redirect() {
+                // Redirected streams never reach m3u-proxy; count them the way Redirect mode does
+                let base = profiles::fetch_base_counts(&pool, &profiles, false).await;
+                profiles::connection_counts(&pool, &profiles, &base, None).await
+            } else {
+                let ids: Vec<String> = profiles.iter().map(|profile| profile.id.to_string()).collect();
+                crate::proxy::client::counts_by_metadata("provider_profile_id", &ids)
+                    .await
+                    .into_iter()
+                    .collect()
+            };
+            let (mut capacity, mut active) = (0, 0);
+            for profile in profiles.iter().filter(|profile| profile.enabled) {
+                capacity += profile.effective_max_streams().await;
+                active += counts.get(&profile.id.to_string()).copied().unwrap_or(0);
+            }
+            Ok((capacity, active, profiles.len()))
+        },
+    )
+    .await
+}
+
+/// One of the user's sources.
+async fn find(user: &User, id: i64) -> laravel::Result<Playlist> {
+    Playlist::query()
+        .filter(Playlist::user_id.eq(user.id))
+        .find(id)
+        .await?
+        .or_abort(404)
+}
+
+/// The user's sources the keys name.
+async fn selected(user: &User, keys: &[String]) -> laravel::Result<Vec<Playlist>> {
+    let ids: Vec<i64> = keys.iter().filter_map(|key| key.parse().ok()).collect();
+    Playlist::query()
+        .filter(Playlist::user_id.eq(user.id) & Playlist::id.is_in(ids))
+        .get()
+        .await
+}
+
+/// Now, as the editor writes it (Eloquent's `freshTimestamp()`).
+async fn fresh_timestamp() -> laravel::Result<Timestamp> {
+    let timezone = GeneralSettings::load().await?.timezone();
+    Ok(app_time::to_second(app_time::now(&timezone)))
+}
+
+#[laravel::input]
+#[validate(anyone)]
+pub struct Selected {
+    #[validate(required)]
+    keys: Vec<String>,
+}
+
+/// "Sync and Process".
+pub async fn process(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Redirect> {
+    let playlist = find(&user, id).await?;
+    actions::process(&playlist, fresh_timestamp().await?).await?;
+    // The panel's message names Emby, Jellyfin and AIOStreams (not Plex) as media servers
+    if ["emby", "jellyfin", "aiostreams"].contains(&playlist.source_type.as_deref().unwrap_or_default()) {
+        toast(
+            "success",
+            "Media server sync started",
+            Some(&lang::trans(
+                "Media server content is being synced in the background. Depending on the size of your library, this may take several minutes. You will be notified on completion.",
+                &[],
+            )),
+        )?;
+    } else {
+        toast(
+            "success",
+            "Playlist is processing",
+            Some(&lang::trans(
+                "Playlist is being processed in the background. Depending on the size of your playlist, this may take a while. You will be notified on completion.",
+                &[],
+            )),
+        )?;
+    }
+    Ok(Redirect::back())
+}
+
+/// "Process selected".
+pub async fn process_selected(user: Authenticated<User>, Valid(input): Valid<Selected>) -> laravel::Result<Redirect> {
+    let now = fresh_timestamp().await?;
+    for playlist in selected(&user, &input.keys).await? {
+        actions::process(&playlist, now).await?;
+    }
+    toast(
+        "success",
+        "Selected playlists are processing",
+        Some(&lang::trans(
+            "The selected playlists are being processed in the background. Depending on the size of your playlist, this may take a while.",
+            &[],
+        )),
+    )?;
+    Ok(Redirect::back())
+}
+
+/// "Reset status".
+pub async fn reset(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Redirect> {
+    let playlist = find(&user, id).await?;
+    actions::reset(&playlist, fresh_timestamp().await?).await?;
+    toast(
+        "success",
+        "Playlist status reset",
+        Some(&lang::trans("Playlist status has been reset.", &[])),
+    )?;
+    Ok(Redirect::back())
+}
+
+/// "Reset status" for the selected sources.
+pub async fn reset_selected(user: Authenticated<User>, Valid(input): Valid<Selected>) -> laravel::Result<Redirect> {
+    let now = fresh_timestamp().await?;
+    for playlist in selected(&user, &input.keys).await? {
+        actions::reset(&playlist, now).await?;
+    }
+    toast(
+        "success",
+        "Playlist status reset",
+        Some(&lang::trans("Status has been reset for the selected Playlists.", &[])),
+    )?;
+    Ok(Redirect::back())
+}
+
+/// "Reset Processing State".
+pub async fn reset_processing(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Redirect> {
+    let playlist = find(&user, id).await?;
+    actions::reset_processing(&playlist, fresh_timestamp().await?).await?;
+    toast(
+        "success",
+        "Processing state reset",
+        Some(&lang::trans(
+            "The playlist is no longer processing. You can now run new syncs.",
+            &[],
+        )),
+    )?;
+    Ok(Redirect::back())
+}
+
+#[laravel::input]
+#[validate(anyone)]
+pub struct MetadataFetch {
+    #[serde(default)]
+    overwrite_existing: bool,
+}
+
+/// "Fetch Provider Series Metadata".
+pub async fn process_series(
+    user: Authenticated<User>,
+    Params(id): Params<i64>,
+    Valid(input): Valid<MetadataFetch>,
+) -> laravel::Result<Redirect> {
+    let playlist = find(&user, id).await?;
+    actions::fetch_metadata(&playlist, true, input.overwrite_existing, fresh_timestamp().await?).await?;
+    toast(
+        "success",
+        "Playlist is fetching metadata for Series",
+        Some(&lang::trans(
+            "Playlist Series are being processed in the background. Depending on the number of enabled Series, this may take a while. You will be notified on completion.",
+            &[],
+        )),
+    )?;
+    Ok(Redirect::back())
+}
+
+/// "Fetch Provider VOD Metadata".
+pub async fn process_vod(
+    user: Authenticated<User>,
+    Params(id): Params<i64>,
+    Valid(input): Valid<MetadataFetch>,
+) -> laravel::Result<Redirect> {
+    let playlist = find(&user, id).await?;
+    actions::fetch_metadata(&playlist, false, input.overwrite_existing, fresh_timestamp().await?).await?;
+    toast(
+        "success",
+        "Playlist is fetching metadata for VOD channels",
+        Some(&lang::trans(
+            "Playlist VOD channels are being processed in the background. Depending on the number of enabled VOD channels, this may take a while. You will be notified on completion.",
+            &[],
+        )),
+    )?;
+    Ok(Redirect::back())
+}
+
+#[laravel::input]
+#[validate(anyone)]
+pub struct Duplicate {
+    #[validate(required)]
+    name: String,
+}
+
+/// "Duplicate".
+pub async fn duplicate(
+    user: Authenticated<User>,
+    Params(id): Params<i64>,
+    Valid(input): Valid<Duplicate>,
+) -> laravel::Result<Redirect> {
+    let playlist = find(&user, id).await?;
+    actions::duplicate(&playlist, input.name).await?;
+    toast(
+        "success",
+        "Playlist is being duplicated",
+        Some(&lang::trans(
+            "Playlist is being duplicated in the background. You will be notified on completion.",
+            &[],
+        )),
+    )?;
+    Ok(Redirect::back())
+}
+
+/// "Purge Series". The panel said nothing after it.
+pub async fn purge_series(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Redirect> {
+    let playlist = find(&user, id).await?;
+    actions::purge_series(&playlist).await?;
+    Ok(Redirect::back())
+}
+
+/// The source's M3U, EPG (plain or gzipped) or HDHomeRun URL (`PlaylistFacade::getUrls()`),
+/// worked out when asked for rather than for every row.
+pub async fn link(
+    user: Authenticated<User>,
+    Params((id, kind)): Params<(i64, String)>,
+    request: Request,
+) -> laravel::Result<Redirect> {
+    let playlist = find(&user, id).await?;
+    let output = output::find(Kind::Standard, playlist.id).await?.or_abort(404)?;
+    let now = app_time::now(&GeneralSettings::load().await?.timezone());
+    let root = crate::http::base_url::root_url(&request);
+    let urls = output::urls::urls(&output, &root, now).await?.or_abort(404)?;
+    let url = match kind.as_str() {
+        "m3u" => urls.m3u,
+        "epg" => urls.epg,
+        "epg-gzip" => Some(urls.epg_zip),
+        "hdhr" => urls.hdhr,
+        _ => None,
+    };
+    Ok(Redirect::to(url.or_abort(404)?))
+}

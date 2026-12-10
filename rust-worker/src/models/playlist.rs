@@ -1,6 +1,8 @@
-use laravel::model::model;
+use laravel::model::{HasMany, model};
 use laravel::time::Timestamp;
 use serde_json::Value;
+
+use crate::models::{Channel, Group, Series};
 
 /// The editor's `playlists` table, limited to the columns the worker reads or writes.
 #[model]
@@ -25,7 +27,39 @@ pub struct Playlist {
     pub reclassify_vod_groups_to_tmdb_genres: bool,
     pub reclassify_series_categories_to_tmdb_genres: bool,
     pub processing: Option<Value>,
+    #[default]
+    pub auto_sync: bool,
+    #[default]
+    pub sync_interval: String,
+    #[default]
+    pub xtream: bool,
+    pub xtream_status: Option<Value>,
+    #[default]
+    pub enable_proxy: bool,
+    #[default]
+    pub available_streams: i32,
+    pub source_type: Option<String>,
+    #[default]
+    pub profiles_enabled: bool,
+    #[default]
+    pub is_network_playlist: bool,
+    pub created_at: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,
+
+    #[has_many]
+    pub groups: HasMany<Group>,
+    #[has_many]
+    pub series: HasMany<Series>,
+    #[has_many(filter = Series::enabled.eq(true))]
+    pub enabled_series: HasMany<Series>,
+    #[has_many(filter = Channel::is_vod.eq(false))]
+    pub live_channels: HasMany<Channel>,
+    #[has_many(filter = Channel::is_vod.eq(false) & Channel::enabled.eq(true))]
+    pub enabled_live_channels: HasMany<Channel>,
+    #[has_many(filter = Channel::is_vod.eq(true))]
+    pub vod_channels: HasMany<Channel>,
+    #[has_many(filter = Channel::is_vod.eq(true) & Channel::enabled.eq(true))]
+    pub enabled_vod_channels: HasMany<Channel>,
 }
 
 owner_policy!(PlaylistPolicy for Playlist);

@@ -1,17 +1,37 @@
 import { router } from '@inertiajs/react';
-import { ArrowDown, ArrowUp, ArrowUpDown, Check, ChevronLeft, ChevronRight, Search, X } from 'lucide-react';
+import {
+    ArrowDown,
+    ArrowUp,
+    ArrowUpDown,
+    Check,
+    ChevronLeft,
+    ChevronRight,
+    Columns3,
+    Info,
+    Search,
+    X,
+} from 'lucide-react';
 import { type MouseEvent, useEffect, useMemo, useRef, useState } from 'react';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
+import {
+    DropdownMenu,
+    DropdownMenuCheckboxItem,
+    DropdownMenuContent,
+    DropdownMenuLabel,
+    DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
+import { Switch } from '@/components/ui/switch';
 import { Table as TableRoot, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { __ } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
-import { type Action, type Column, type Row, type Table } from '@/wayfinder/pages';
+import { type Action, type Column, type Row, type Table, type Tone } from '@/wayfinder/pages';
 
-import { ActionButton, ActionDialog, runAction } from './action-button';
+import { ActionButton, ActionDialog, ActionMenu, runAction } from './action-button';
 
 type TableState = { search?: string | null; sort?: string | null; direction?: string | null; page?: number | null };
 
@@ -35,6 +55,53 @@ function visit(table: Table, changes: TableState) {
     });
 }
 
+/** Where a row action goes for the row: the row's own URL for it, else the action's with the row's key. */
+function actionUrl(action: Action, row: Row): string {
+    return row.urls[action.name] ?? action.url.replace('{key}', row.key);
+}
+
+/** Whether the row offers the action (a group, when it offers any of its actions). */
+function offers(row: Row, action: Action): boolean {
+    return action.children.length > 0
+        ? action.children.some((child) => row.actions.includes(child.name))
+        : row.actions.includes(action.name);
+}
+
+/** The columns shown: the user's choice (kept per page), else hidden ones stay hidden. */
+function useVisibleColumns(table: Table) {
+    const storageKey = `table-columns:${window.location.pathname}`;
+    const [shown, setShown] = useState<Record<string, boolean>>(() => {
+        try {
+            return JSON.parse(window.localStorage.getItem(storageKey) ?? '{}') as Record<string, boolean>;
+        } catch {
+            return {};
+        }
+    });
+    const visible = table.columns.filter((column) => !column.toggleable || (shown[column.name] ?? !column.hidden));
+    const setVisible = (column: Column, value: boolean) => {
+        const next = { ...shown, [column.name]: value };
+        setShown(next);
+        window.localStorage.setItem(storageKey, JSON.stringify(next));
+    };
+
+    return { visible, setVisible };
+}
+
+/** Reloads the rows every `table.poll` seconds while the page is in view (Filament's `poll()`). */
+function usePolling(table: Table) {
+    useEffect(() => {
+        if (!table.poll) {
+            return;
+        }
+        const timer = setInterval(() => {
+            if (document.visibilityState === 'visible') {
+                router.reload({ only: ['table'] });
+            }
+        }, table.poll * 1000);
+        return () => clearInterval(timer);
+    }, [table.poll]);
+}
+
 /** The row action a click on the row runs: the table's, else the row's edit, else its view. */
 function recordAction(table: Table, row: Row): Action | undefined {
     const names = table.record_action ? [table.record_action] : ['edit', 'view'];
@@ -48,10 +115,13 @@ function recordAction(table: Table, row: Row): Action | undefined {
 export function DataTable({ table }: { table: Table }) {
     const [selected, setSelected] = useState<string[]>([]);
     const [opened, setOpened] = useState<{ action: Action; row: Row } | null>(null);
-    const keys = useMemo(() => table.rows.map((row) => row.key), [table.rows]);
+    const keys = useMemo(() => table.rows.filter((row) => row.selectable).map((row) => row.key), [table.rows]);
+    const { visible: columns, setVisible } = useVisibleColumns(table);
+    const toggleable = table.columns.filter((column) => column.toggleable);
     const selectable = table.bulk_actions.length > 0;
     const hasRowActions = table.row_actions.length > 0;
-    const span = table.columns.length + (selectable ? 1 : 0) + (hasRowActions ? 1 : 0);
+    const span = columns.length + (selectable ? 1 : 0) + (hasRowActions ? 1 : 0);
+    usePolling(table);
 
     // Rows that left the page leave the selection
     useEffect(() => setSelected((current) => current.filter((key) => keys.includes(key))), [keys]);
@@ -67,7 +137,7 @@ export function DataTable({ table }: { table: Table }) {
         if (!event.currentTarget.contains(target) || target.closest('button, a, input, label, [role="checkbox"]')) {
             return;
         }
-        const url = action.url.replace('{key}', row.key);
+        const url = actionUrl(action, row);
         if (action.link) {
             window.open(url, '_blank', 'noopener');
         } else {
@@ -79,21 +149,46 @@ export function DataTable({ table }: { table: Table }) {
         <div className="grid gap-3">
             <div className="flex flex-wrap items-center gap-2">
                 {table.searchable && <SearchBox table={table} />}
-                {selected.length > 0 && (
-                    <div className="ml-auto flex items-center gap-2">
-                        <span className="text-sm text-muted-foreground">
-                            {__(':count selected', { count: selected.length })}
-                        </span>
-                        {table.bulk_actions.map((action) => (
-                            <ActionButton
-                                key={action.name}
-                                action={action}
-                                keys={selected}
-                                onSuccess={() => setSelected([])}
-                            />
-                        ))}
-                    </div>
-                )}
+                <div className="ml-auto flex items-center gap-2">
+                    {selected.length > 0 && (
+                        <>
+                            <span className="text-sm text-muted-foreground">
+                                {__(':count selected', { count: selected.length })}
+                            </span>
+                            {table.bulk_actions.map((action) => (
+                                <ActionButton
+                                    key={action.name}
+                                    action={action}
+                                    keys={selected}
+                                    onSuccess={() => setSelected([])}
+                                />
+                            ))}
+                        </>
+                    )}
+                    {toggleable.length > 0 && (
+                        <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                                <Button variant="outline" size="sm">
+                                    <Columns3 />
+                                    {__('Columns')}
+                                </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end" className="min-w-44">
+                                <DropdownMenuLabel>{__('Columns')}</DropdownMenuLabel>
+                                {toggleable.map((column) => (
+                                    <DropdownMenuCheckboxItem
+                                        key={column.name}
+                                        checked={columns.includes(column)}
+                                        onCheckedChange={(checked) => setVisible(column, checked === true)}
+                                        onSelect={(event) => event.preventDefault()}
+                                    >
+                                        {__(column.label)}
+                                    </DropdownMenuCheckboxItem>
+                                ))}
+                            </DropdownMenuContent>
+                        </DropdownMenu>
+                    )}
+                </div>
             </div>
             <div className="overflow-hidden rounded-lg border">
                 <TableRoot>
@@ -108,7 +203,7 @@ export function DataTable({ table }: { table: Table }) {
                                     />
                                 </TableHead>
                             )}
-                            {table.columns.map((column) => (
+                            {columns.map((column) => (
                                 <TableHead key={column.name}>
                                     <ColumnHeader table={table} column={column} />
                                 </TableHead>
@@ -136,16 +231,23 @@ export function DataTable({ table }: { table: Table }) {
                                 >
                                     {selectable && (
                                         <TableCell>
-                                            <Checkbox
-                                                checked={selected.includes(row.key)}
-                                                onCheckedChange={(checked) => toggle(row.key, checked === true)}
-                                                aria-label={__('Select row')}
-                                            />
+                                            {row.selectable && (
+                                                <Checkbox
+                                                    checked={selected.includes(row.key)}
+                                                    onCheckedChange={(checked) => toggle(row.key, checked === true)}
+                                                    aria-label={__('Select row')}
+                                                />
+                                            )}
                                         </TableCell>
                                     )}
-                                    {table.columns.map((column) => (
+                                    {columns.map((column) => (
                                         <TableCell key={column.name}>
-                                            <Cell column={column} value={row.cells[column.name]} />
+                                            <Cell column={column} row={row} />
+                                            {row.descriptions[column.name] && (
+                                                <div className="text-xs text-muted-foreground">
+                                                    {row.descriptions[column.name]}
+                                                </div>
+                                            )}
                                         </TableCell>
                                     ))}
                                     {hasRowActions && (
@@ -163,7 +265,7 @@ export function DataTable({ table }: { table: Table }) {
             {opened && (
                 <ActionDialog
                     action={opened.action}
-                    url={opened.action.url.replace('{key}', opened.row.key)}
+                    url={actionUrl(opened.action, opened.row)}
                     values={opened.row.values}
                     onClose={() => setOpened(null)}
                     onSuccess={() => setOpened(null)}
@@ -204,7 +306,20 @@ function SearchBox({ table }: { table: Table }) {
 
 /** A column's title, which cycles its order (ascending, descending, none) when it sorts. */
 function ColumnHeader({ table, column }: { table: Table; column: Column }) {
-    const label = __(column.label);
+    const title = __(column.label);
+    const label = column.tooltip ? (
+        <Tooltip>
+            <TooltipTrigger asChild>
+                <span className="inline-flex items-center gap-1">
+                    {title}
+                    <Info className="size-3.5 text-muted-foreground" />
+                </span>
+            </TooltipTrigger>
+            <TooltipContent className="max-w-xs">{__(column.tooltip)}</TooltipContent>
+        </Tooltip>
+    ) : (
+        title
+    );
     if (!column.sortable) {
         return label;
     }
@@ -225,7 +340,28 @@ function ColumnHeader({ table, column }: { table: Table; column: Column }) {
     );
 }
 
-function Cell({ column, value }: { column: Column; value: Row['cells'][string] | undefined }) {
+/** A badge's classes for its color. */
+const tones: Record<Tone, string> = {
+    gray: '',
+    info: 'bg-sky-500/10 text-sky-700 dark:text-sky-400',
+    success: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400',
+    warning: 'bg-amber-500/10 text-amber-700 dark:text-amber-400',
+    danger: 'bg-destructive/10 text-destructive dark:bg-destructive/20',
+};
+
+function ToneBadge({ column, value }: { column: Column; value: string }) {
+    return (
+        <Badge variant="secondary" className={tones[column.colors[value] ?? 'gray']}>
+            {__(value)}
+        </Badge>
+    );
+}
+
+function Cell({ column, row }: { column: Column; row: Row }) {
+    const value = row.cells[column.name];
+    if (column.kind === 'toggle') {
+        return <ToggleCell column={column} row={row} />;
+    }
     if (value === null || value === undefined || value === '' || (Array.isArray(value) && value.length === 0)) {
         return <span className="text-muted-foreground">-</span>;
     }
@@ -240,14 +376,26 @@ function Cell({ column, value }: { column: Column; value: Row['cells'][string] |
             return Array.isArray(value) ? (
                 <div className="flex flex-wrap gap-1">
                     {value.map((item) => (
-                        <Badge key={String(item)} variant="secondary">
-                            {__(String(item))}
-                        </Badge>
+                        <ToneBadge key={String(item)} column={column} value={String(item)} />
                     ))}
                 </div>
             ) : (
-                <Badge variant="secondary">{String(value)}</Badge>
+                <ToneBadge column={column} value={String(value)} />
             );
+        case 'progress': {
+            const percent = Math.max(0, Math.min(100, Number(value)));
+            return (
+                <div className="flex min-w-24 items-center gap-2">
+                    <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
+                        <div
+                            className="h-full rounded-full bg-primary transition-all"
+                            style={{ width: `${percent}%` }}
+                        />
+                    </div>
+                    <span className="text-xs text-muted-foreground tabular-nums">{Math.round(percent)}%</span>
+                </div>
+            );
+        }
         case 'code':
             return <span className="font-mono text-xs text-muted-foreground">{String(value)}</span>;
         default:
@@ -255,14 +403,50 @@ function Cell({ column, value }: { column: Column; value: Row['cells'][string] |
     }
 }
 
+/** A switch that saves its column's value for the row as soon as it changes. */
+function ToggleCell({ column, row }: { column: Column; row: Row }) {
+    const checked = row.cells[column.name] === true;
+
+    return (
+        <Switch
+            checked={checked}
+            disabled={!column.url || row.disabled.includes(column.name)}
+            aria-label={__(column.label)}
+            onCheckedChange={(value) =>
+                column.url &&
+                router.put(column.url.replace('{key}', row.key), { [column.name]: value }, { preserveScroll: true })
+            }
+        />
+    );
+}
+
 function RowActions({ table, row }: { table: Table; row: Row }) {
     return (
         <div className="flex justify-end gap-1">
             {table.row_actions
-                .filter((action) => row.actions.includes(action.name))
-                .map((action) => (
-                    <ActionButton key={action.name} action={action} rowKey={row.key} values={row.values} />
-                ))}
+                .filter((action) => offers(row, action))
+                .map((action) =>
+                    action.children.length > 0 ? (
+                        <ActionMenu
+                            key={action.name}
+                            actions={action.children.filter((child) => row.actions.includes(child.name))}
+                            label={__(action.label)}
+                            icon={action.icon}
+                            rowKey={row.key}
+                            urls={row.urls}
+                            values={row.values}
+                            disabled={row.disabled}
+                        />
+                    ) : (
+                        <ActionButton
+                            key={action.name}
+                            action={action}
+                            url={actionUrl(action, row)}
+                            values={row.values}
+                            disabled={row.disabled.includes(action.name)}
+                        />
+                    ),
+                )}
         </div>
     );
 }

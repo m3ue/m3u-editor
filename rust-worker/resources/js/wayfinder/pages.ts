@@ -17,7 +17,11 @@ url: string, method: Method,
 /**
  * A link (a download) instead of a submission.
  */
-link: boolean, confirm: Confirm | null, fields: Array<Field>, };
+link: boolean, confirm: Confirm | null, fields: Array<Field>, 
+/**
+ * A menu of these actions instead of a button of its own. A row shows those it offers.
+ */
+children: Array<Action>, };
 
 /**
  * The signed-in user, as every page sees them.
@@ -36,12 +40,32 @@ export type Column = {
 /**
  * The row's cell it shows.
  */
-name: string, label: string, kind: ColumnKind, sortable: boolean, };
+name: string, label: string, kind: ColumnKind, sortable: boolean, 
+/**
+ * The user may hide it (Filament's `toggleable()`).
+ */
+toggleable: boolean, 
+/**
+ * Hidden until the user shows it (`toggleable(isToggledHiddenByDefault: true)`).
+ */
+hidden: boolean, 
+/**
+ * What the header's tooltip says.
+ */
+tooltip: string | null, 
+/**
+ * A badge's color for each value (Filament's `color()`); others are gray.
+ */
+colors: { [key in string]: Tone }, 
+/**
+ * Where a toggle cell sends its new value (`{key}` is the row's key), as `{name: bool}`.
+ */
+url: string | null, };
 
 /**
  * How a column's cells look.
  */
-export type ColumnKind = "text" | "code" | "badge" | "boolean";
+export type ColumnKind = "text" | "code" | "badge" | "boolean" | "progress" | "toggle";
 
 /**
  * What an action's dialog says.
@@ -63,7 +87,7 @@ visible_when: string | null, };
  * The icons actions may show (Lucide's, in `components/resource/icons.ts`). Add one in both
  * places.
  */
-export type Icon = "archive-restore" | "bell-ring" | "database-backup" | "download" | "pencil" | "plus" | "refresh-cw" | "trash2" | "upload" | "user-plus" | "venetian-mask";
+export type Icon = "archive-restore" | "bell-ring" | "copy" | "database-backup" | "download" | "ellipsis" | "eraser" | "external-link" | "eye" | "globe" | "history" | "pencil" | "plus" | "refresh-cw" | "rotate-ccw" | "scroll-text" | "sparkles" | "trash2" | "trophy" | "tv" | "upload" | "user-plus" | "venetian-mask";
 
 /**
  * What a field takes.
@@ -83,7 +107,23 @@ export type Pagination = { page: number, per_page: number, total: number, last_p
  * A row: its key (what row and bulk actions receive), its cells, already formatted, the row
  * actions it offers, and what their forms start with (an edit form's current values).
  */
-export type Row = { key: string, cells: { [key in string]: JsonValue }, actions: Array<string>, values: { [key in string]: JsonValue }, };
+export type Row = { key: string, cells: { [key in string]: JsonValue }, actions: Array<string>, values: { [key in string]: JsonValue }, 
+/**
+ * A cell's second, muted line (Filament's `description()`).
+ */
+descriptions: { [key in string]: string }, 
+/**
+ * Row actions shown but not usable, and toggle cells that can't change.
+ */
+disabled: Array<string>, 
+/**
+ * Where a row action goes for this row, over the action's `url`.
+ */
+urls: { [key in string]: string }, 
+/**
+ * The row has a checkbox for bulk actions (`checkIfRecordIsSelectableUsing()`).
+ */
+selectable: boolean, };
 
 /**
  * The table's order.
@@ -118,7 +158,16 @@ empty: string,
  * The row action a click on the row runs (Filament's `recordAction()`). Unset, it's the
  * row's `edit` action, else its `view`.
  */
-record_action: string | null, };
+record_action: string | null, 
+/**
+ * Reload the rows every this many seconds (Filament's `poll()`), while the page is open.
+ */
+poll: number | null, };
+
+/**
+ * A badge's color.
+ */
+export type Tone = "gray" | "info" | "success" | "warning" | "danger";
 
 export type Variant = "default" | "secondary" | "outline" | "ghost" | "destructive";
 
@@ -141,6 +190,11 @@ export type AuthLogin = {
 
 /** The backups. */
 export type BackupsIndex = {
+    table: Table;
+};
+
+/** The sources. */
+export type SourcesIndex = {
     table: Table;
 };
 
@@ -169,6 +223,7 @@ export type PagePropsByComponent = {
     'NotPorted': NotPorted;
     'auth/Login': AuthLogin;
     'backups/Index': BackupsIndex;
+    'sources/Index': SourcesIndex;
     'users/Index': UsersIndex;
 };
 

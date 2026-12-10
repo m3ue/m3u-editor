@@ -31,17 +31,30 @@ type Target = {
     rowKey?: string;
     /** A bulk action's rows, posted as `keys`. */
     keys?: string[];
+    /** Where the action goes, over its own URL (a row's `Row::url`). */
+    url?: string;
     /** A row action's row's form values (`Row::value`), over its fields' defaults. */
     values?: Record<string, unknown>;
+    /** Shown, but it can't run (`Row::disable`). */
+    disabled?: boolean;
     /** After the action succeeds (a bulk action clears the selection). */
     onSuccess?: () => void;
     size?: ComponentProps<typeof Button>['size'];
 };
 
 /** An action's button: it opens the action's dialog when it confirms or has a form, else runs it. */
-export function ActionButton({ action, rowKey, keys, values, onSuccess, size = 'sm' }: { action: Action } & Target) {
+export function ActionButton({
+    action,
+    rowKey,
+    keys,
+    url: target,
+    values,
+    disabled,
+    onSuccess,
+    size = 'sm',
+}: { action: Action } & Target) {
     const [open, setOpen] = useState(false);
-    const url = rowKey === undefined ? action.url : action.url.replace('{key}', rowKey);
+    const url = target ?? (rowKey === undefined ? action.url : action.url.replace('{key}', rowKey));
     const Icon = action.icon ? icons[action.icon] : null;
     const label = __(action.label);
     const content = (
@@ -58,7 +71,11 @@ export function ActionButton({ action, rowKey, keys, values, onSuccess, size = '
 
     const run = () => runAction(action, url, () => setOpen(true), keys, onSuccess);
 
-    const button = action.link ? (
+    const button = disabled ? (
+        <Button {...buttonProps} disabled>
+            {content}
+        </Button>
+    ) : action.link ? (
         <Button {...buttonProps} asChild>
             <a href={url} target="_blank" rel="noopener">
                 {content}
@@ -202,8 +219,6 @@ export function ActionDialog({
 
 /** A page's header actions, for `PageHeader`'s `actions`: buttons, or a menu on small screens. */
 export function HeaderActions({ actions }: { actions: Action[] }) {
-    const [dialog, setDialog] = useState<Action | null>(null);
-
     return (
         <>
             <div className="hidden items-center gap-2 md:flex">
@@ -211,16 +226,56 @@ export function HeaderActions({ actions }: { actions: Action[] }) {
                     <ActionButton key={action.name} action={action} />
                 ))}
             </div>
+            <ActionMenu actions={actions} label={__('Actions')} icon={null} triggerClassName="md:hidden" />
+        </>
+    );
+}
+
+/** A menu of actions (an action group, or the header's actions on small screens). */
+export function ActionMenu({
+    actions,
+    label,
+    icon = 'ellipsis',
+    rowKey,
+    urls = {},
+    values,
+    disabled = [],
+    triggerClassName,
+}: {
+    actions: Action[];
+    label: string;
+    icon?: Action['icon'];
+    rowKey?: string;
+    /** Where each action goes for the row, over its own URL. */
+    urls?: Record<string, string>;
+    values?: Record<string, unknown>;
+    /** The actions shown but not usable. */
+    disabled?: string[];
+    triggerClassName?: string;
+}) {
+    const [dialog, setDialog] = useState<Action | null>(null);
+    const Trigger = (icon && icons[icon]) || EllipsisVertical;
+    const urlOf = (action: Action) =>
+        urls[action.name] ?? (rowKey === undefined ? action.url : action.url.replace('{key}', rowKey));
+
+    return (
+        <>
             {/* Not modal, so a dialog opened from it doesn't inherit its pointer lock */}
             <DropdownMenu modal={false}>
-                <DropdownMenuTrigger asChild>
-                    <Button variant="ghost" size="icon-sm" className="md:hidden" aria-label={__('Actions')}>
-                        <EllipsisVertical />
-                    </Button>
-                </DropdownMenuTrigger>
+                <Tooltip>
+                    <TooltipTrigger asChild>
+                        <DropdownMenuTrigger asChild>
+                            <Button variant="ghost" size="icon-sm" className={triggerClassName} aria-label={label}>
+                                <Trigger />
+                            </Button>
+                        </DropdownMenuTrigger>
+                    </TooltipTrigger>
+                    <TooltipContent>{label}</TooltipContent>
+                </Tooltip>
                 <DropdownMenuContent align="end" className="min-w-44">
                     {actions.map((action) => {
                         const Icon = action.icon ? icons[action.icon] : null;
+                        const url = urlOf(action);
                         const content = (
                             <>
                                 {Icon && <Icon />}
@@ -229,16 +284,17 @@ export function HeaderActions({ actions }: { actions: Action[] }) {
                         );
 
                         return action.link ? (
-                            <DropdownMenuItem key={action.name} asChild>
-                                <a href={action.url} target="_blank" rel="noopener">
+                            <DropdownMenuItem key={action.name} disabled={disabled.includes(action.name)} asChild>
+                                <a href={url} target="_blank" rel="noopener">
                                     {content}
                                 </a>
                             </DropdownMenuItem>
                         ) : (
                             <DropdownMenuItem
                                 key={action.name}
+                                disabled={disabled.includes(action.name)}
                                 variant={action.variant === 'destructive' ? 'destructive' : 'default'}
-                                onSelect={() => runAction(action, action.url, () => setDialog(action))}
+                                onSelect={() => runAction(action, url, () => setDialog(action))}
                             >
                                 {content}
                             </DropdownMenuItem>
@@ -249,7 +305,8 @@ export function HeaderActions({ actions }: { actions: Action[] }) {
             {dialog && (
                 <ActionDialog
                     action={dialog}
-                    url={dialog.url}
+                    url={urlOf(dialog)}
+                    values={values}
                     onClose={() => setDialog(null)}
                     onSuccess={() => setDialog(null)}
                 />

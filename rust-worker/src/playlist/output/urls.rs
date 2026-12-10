@@ -7,13 +7,15 @@ use serde_json::Value;
 use super::{Playlist, auth};
 use crate::support::url::{rawurlencode, urlencode};
 
-/// A playlist's `m3u`, `hdhr` and `epg` URLs. With short URLs on, each is its short URL, or
-/// `None` when the playlist has none of that type.
+/// A playlist's `m3u`, `hdhr`, `epg` and `epg_zip` URLs. With short URLs on, each is its short
+/// URL, or `None` when the playlist has none of that type (the zipped EPG falls back to its
+/// route, since its short URL came later).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Urls {
     pub m3u: Option<String>,
     pub hdhr: Option<String>,
     pub epg: Option<String>,
+    pub epg_zip: String,
 }
 
 /// `getUrls()` on `root` (the request's root, or `support::url::console_root()` off one). The
@@ -62,7 +64,7 @@ pub async fn urls(playlist: &Playlist, root: &str, now: Timestamp) -> laravel::R
             Some(Some(url_to(root, &format!("/s/{key}{tail}"))))
         };
         // The zipped EPG key is read too, so it can fail PHP as well
-        let (Some(m3u), Some(hdhr), Some(epg), Some(_)) = (
+        let (Some(m3u), Some(hdhr), Some(epg), Some(epg_zip)) = (
             short("m3u", ""),
             short("hdhr", &auth_path),
             short("epg", ""),
@@ -74,6 +76,7 @@ pub async fn urls(playlist: &Playlist, root: &str, now: Timestamp) -> laravel::R
             m3u: with_auth(m3u),
             hdhr,
             epg,
+            epg_zip: epg_zip.unwrap_or_else(|| format!("{root}/{}/epg.xml.gz", playlist.uuid)),
         }));
     }
 
@@ -82,6 +85,7 @@ pub async fn urls(playlist: &Playlist, root: &str, now: Timestamp) -> laravel::R
         m3u: with_auth(Some(format!("{root}/{uuid}/playlist.m3u"))),
         hdhr: Some(format!("{root}/{uuid}/hdhr{auth_path}")),
         epg: Some(format!("{root}/{uuid}/epg.xml")),
+        epg_zip: format!("{root}/{uuid}/epg.xml.gz"),
     }))
 }
 

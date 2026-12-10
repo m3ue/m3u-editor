@@ -144,6 +144,7 @@ pub async fn index(
                 .confirm("Delete selected", Some("Delete the selected backup(s) now?"), "Yes, delete now"),
         ],
         record_action: None,
+        poll: None,
         empty: "No backups".to_owned(),
     };
     Ok(Index { table }.render())

@@ -23,6 +23,7 @@ pub struct MediaSourceMatch {
 pub struct MediaServerIntegration {
     pub id: i64,
     pub user_id: i64,
+    pub name: String,
     #[column("type")]
     pub kind: String,
     pub enabled: bool,

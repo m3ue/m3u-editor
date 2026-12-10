@@ -76,6 +76,7 @@ export const navigation: NavSection[] = [
                 // The provider playlists (M3U and Xtream), still `/playlists` and the API's playlists
                 title: 'Sources',
                 href: '/playlists',
+                ported: true,
                 icon: ListVideo,
             },
             {

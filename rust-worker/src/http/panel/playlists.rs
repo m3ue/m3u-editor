@@ -1,7 +1,6 @@
 //! The Playlists resource's actions (`App\Panel\Playlists\...`).
 
-use laravel::db::{self, Values, col};
-use laravel::model::update;
+use laravel::db::Values;
 use laravel::prelude::*;
 use laravel::str::Uuid;
 use laravel::time::civil::DateTime;
@@ -11,16 +10,10 @@ use sha2::{Digest, Sha256};
 
 use super::{Boolean, Call, clear_playlist_epg_cache};
 use crate::http::response::php_json;
-use crate::jobs::{
-    CopyAttributesToPlaylist, DuplicatePlaylist, ProcessSeriesMetadata, ProcessVodMetadata, StartMediaServerSync,
-};
-use crate::models::{
-    Channel, MediaServerIntegration, Playlist, PlaylistPolicy, ProviderMigrationPlanRow, Series, SyncRun,
-};
+use crate::jobs::CopyAttributesToPlaylist;
+use crate::models::{Channel, Playlist, PlaylistPolicy, ProviderMigrationPlanRow};
+use crate::playlist::actions;
 use crate::playlist::copy_attributes::{Mapping, Migration, Options as CopyOptions, Pair};
-use crate::playlist::duplicate::Options as DuplicateOptions;
-use crate::playlist::sync_pipeline::{self, Started};
-use crate::playlist::sync_reset;
 use crate::support::settings::GeneralSettings;
 
 /// `LoadsPlaylists`: `ids`, `['required', 'array', 'min:1']` of
@@ -65,46 +58,13 @@ async fn playlists(call: &Call<'_>, ids: &[i64]) -> laravel::Result<Vec<Playlist
         .await
 }
 
-/// `SyncPipelineService::cancelActiveRuns()`: the reset is recorded (so queued work stops),
-/// and the playlist's running sync runs are cancelled.
-async fn cancel_active_runs(call: &Call<'_>, playlist_id: i64) -> laravel::Result<()> {
-    sync_reset::record_reset("Playlist", playlist_id).await?;
-    let now = call.fresh_timestamp();
-    update!(SyncRun::query().filter(col("playlist_id").eq(playlist_id) & col("status").eq("running")) {
-        status: "cancelled".to_owned(),
-        finished_at: Some(now),
-        updated_at: Some(now),
-    })
-    .await?;
-    Ok(())
-}
-
-/// The processing flags, all off. The array cast never finds them equal to what's stored
-/// (jsonb orders keys by length), so Eloquent always writes them and touches `updated_at`.
-fn idle() -> serde_json::Value {
-    json!({"live_processing": false, "vod_processing": false, "series_processing": false})
-}
-
 /// `POST /internal/panel/playlists/reset` (`ResetPlaylists`).
 pub(super) async fn reset(call: &Call<'_>) -> laravel::Result<Response> {
     let Selection { ids } = call.input().await?;
     let playlists = playlists(call, &ids).await?;
     let mut ids = Vec::with_capacity(playlists.len());
     for playlist in playlists {
-        cancel_active_runs(call, playlist.id).await?;
-        let now = call.fresh_timestamp();
-        update!(Playlist::query().filter(Playlist::id.eq(playlist.id)) {
-            status: "pending".to_owned(),
-            processing: Some(idle()),
-            progress: 0.0,
-            series_progress: 0.0,
-            vod_progress: 0.0,
-            channels: 0,
-            synced: None,
-            errors: None,
-            updated_at: Some(now),
-        })
-        .await?;
+        actions::reset(&playlist, call.fresh_timestamp()).await?;
         ids.push(playlist.id);
     }
     Ok(php_json(200, &Reset { reset: ids }))
@@ -116,58 +76,10 @@ pub(super) async fn reset_processing(call: &Call<'_>) -> laravel::Result<Respons
     let playlists = playlists(call, &ids).await?;
     let mut ids = Vec::with_capacity(playlists.len());
     for playlist in playlists {
-        cancel_active_runs(call, playlist.id).await?;
-        let now = call.fresh_timestamp();
-        update!(Playlist::query().filter(Playlist::id.eq(playlist.id)) {
-            processing: Some(idle()),
-            updated_at: Some(now),
-        })
-        .await?;
+        actions::reset_processing(&playlist, call.fresh_timestamp()).await?;
         ids.push(playlist.id);
     }
     Ok(php_json(200, &Reset { reset: ids }))
-}
-
-/// `ProcessPlaylists::MEDIA_SERVER_SOURCES`.
-const MEDIA_SERVER_SOURCES: [&str; 4] = ["emby", "jellyfin", "plex", "aiostreams"];
-
-/// `$playlist->update([...])` of the columns that changed (`status` to processing, each
-/// listed progress column and `resync_attempt` to 0), touching `updated_at` only then. An
-/// uncast progress column compares as PHP's float text, so only 0 is unchanged.
-async fn start_processing(
-    call: &Call<'_>,
-    playlist: &Playlist,
-    progress_columns: &[&str],
-    resync_attempt: Option<i16>,
-) -> laravel::Result<()> {
-    let mut values = Values::new();
-    let mut dirty = false;
-    if playlist.status != "processing" {
-        values = values.set("status", "processing");
-        dirty = true;
-    }
-    for column in progress_columns {
-        let current = match *column {
-            "progress" => playlist.progress,
-            "vod_progress" => playlist.vod_progress,
-            _ => playlist.series_progress,
-        };
-        if current != 0.0 {
-            values = values.set(*column, 0.0);
-            dirty = true;
-        }
-    }
-    if resync_attempt.is_some_and(|attempt| attempt != 0) {
-        values = values.set("resync_attempt", 0);
-        dirty = true;
-    }
-    if dirty {
-        Playlist::query()
-            .filter(Playlist::id.eq(playlist.id))
-            .update_values(values.set("updated_at", call.fresh_timestamp()))
-            .await?;
-    }
-    Ok(())
 }
 
 #[derive(Serialize)]
@@ -185,55 +97,10 @@ pub(super) async fn process(call: &Call<'_>) -> laravel::Result<Response> {
         media_server: Vec::new(),
     };
     for playlist in playlists {
-        let (source_type, resync_attempt) = db::table("playlists")
-            .select(["source_type", "resync_attempt"])
-            .filter(col("id").eq(playlist.id))
-            .first::<(Option<String>, i16)>()
-            .await?
-            .unwrap_or((None, 0));
-        if source_type
-            .as_deref()
-            .is_some_and(|source| MEDIA_SERVER_SOURCES.contains(&source))
-        {
-            let integration = MediaServerIntegration::query()
-                .filter(col("playlist_id").eq(playlist.id))
-                .first()
-                .await?;
-            if let Some(integration) = integration {
-                StartMediaServerSync {
-                    integration_id: integration.id,
-                }
-                .dispatch()
-                .await?;
-                answer.media_server.push(playlist.id);
-                continue;
-            }
+        match actions::process(&playlist, call.fresh_timestamp()).await? {
+            actions::Processing::MediaServer => answer.media_server.push(playlist.id),
+            actions::Processing::Import => answer.processing.push(playlist.id),
         }
-
-        start_processing(call, &playlist, &["progress", "vod_progress"], Some(resync_attempt)).await?;
-        // `$playlist->updated_at` after the update above
-        let updated_at = Playlist::query()
-            .filter(Playlist::id.eq(playlist.id))
-            .value(Playlist::updated_at)
-            .await?
-            .flatten();
-        let started = Started {
-            playlist_id: playlist.id,
-            user_id: playlist.user_id,
-            updated_at,
-            trigger: "filament_refresh",
-        };
-        let sync_run_id = sync_pipeline::start_import(&started, call.fresh_timestamp()).await?;
-        crate::jobs::ProcessPlaylistImport {
-            playlist_id: playlist.id,
-            force: true,
-            is_new: false,
-            sync_run_id: Some(sync_run_id),
-            queued_at: crate::support::app_time::instant().as_microsecond() as f64 / 1_000_000.0,
-        }
-        .dispatch()
-        .await?;
-        answer.processing.push(playlist.id);
     }
     Ok(php_json(200, &answer))
 }
@@ -244,7 +111,7 @@ struct Fetching {
 }
 
 /// A metadata fetch: the playlists set processing, then the run for each.
-async fn fetch_metadata(call: &Call<'_>, progress_column: &str, series: bool) -> laravel::Result<Response> {
+async fn fetch_metadata(call: &Call<'_>, series: bool) -> laravel::Result<Response> {
     let MetadataFetch {
         ids,
         overwrite_existing: overwrite,
@@ -252,30 +119,7 @@ async fn fetch_metadata(call: &Call<'_>, progress_column: &str, series: bool) ->
     let playlists = playlists(call, &ids).await?;
     let mut processing = Vec::with_capacity(playlists.len());
     for playlist in playlists {
-        start_processing(call, &playlist, &[progress_column], None).await?;
-        if series {
-            // `ProcessM3uImportSeries($playlist, force: true, overwriteExisting: ...)`
-            ProcessSeriesMetadata {
-                series_ids: None,
-                playlist_id: Some(playlist.id),
-                all_playlists: false,
-                user_id: playlist.user_id,
-                notify: true,
-                overwrite_existing: overwrite,
-                sync_stream_files: None,
-                import: true,
-            }
-            .dispatch()
-            .await?;
-        } else {
-            ProcessVodMetadata {
-                channel_ids: None,
-                playlist_id: Some(playlist.id),
-                force: overwrite,
-            }
-            .dispatch()
-            .await?;
-        }
+        actions::fetch_metadata(&playlist, series, overwrite, call.fresh_timestamp()).await?;
         processing.push(playlist.id);
     }
     Ok(php_json(200, &Fetching { processing }))
@@ -283,12 +127,12 @@ async fn fetch_metadata(call: &Call<'_>, progress_column: &str, series: bool) ->
 
 /// `POST /internal/panel/playlists/process-series` (`ProcessPlaylistSeries`).
 pub(super) async fn process_series(call: &Call<'_>) -> laravel::Result<Response> {
-    fetch_metadata(call, "series_progress", true).await
+    fetch_metadata(call, true).await
 }
 
 /// `POST /internal/panel/playlists/process-vod` (`ProcessPlaylistVod`).
 pub(super) async fn process_vod(call: &Call<'_>) -> laravel::Result<Response> {
-    fetch_metadata(call, "progress", false).await
+    fetch_metadata(call, false).await
 }
 
 #[derive(Serialize)]
@@ -296,23 +140,13 @@ struct Duplicating {
     duplicating: i64,
 }
 
-/// `POST /internal/panel/playlists/duplicate` (`DuplicatePlaylists`): the Rust worker's copy
-/// queued straight away, as the editor's `DuplicatePlaylist` job would queue it.
+/// `POST /internal/panel/playlists/duplicate` (`DuplicatePlaylists`).
 pub(super) async fn duplicate(call: &Call<'_>) -> laravel::Result<Response> {
     let Duplicate { ids, name } = call.input().await?;
     let Some(playlist) = playlists(call, &ids).await?.into_iter().next() else {
         return Err(super::hand_back());
     };
-    DuplicatePlaylist {
-        options: DuplicateOptions {
-            playlist_id: playlist.id,
-            name,
-        },
-        timezone: Some(GeneralSettings::load().await?.timezone_name()),
-        context: json!({ "playlist_id": playlist.id }),
-    }
-    .dispatch()
-    .await?;
+    actions::duplicate(&playlist, name).await?;
     Ok(php_json(
         200,
         &Duplicating {
@@ -558,10 +392,7 @@ pub(super) async fn purge_series(call: &Call<'_>) -> laravel::Result<Response> {
     let Selection { ids } = call.input().await?;
     let mut purged = 0;
     for playlist in playlists(call, &ids).await? {
-        purged += Series::query()
-            .filter(Series::playlist_id.eq(playlist.id))
-            .delete()
-            .await?;
+        purged += actions::purge_series(&playlist).await?;
     }
     Ok(php_json(200, &Purged { purged }))
 }

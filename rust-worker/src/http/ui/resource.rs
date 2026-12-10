@@ -38,6 +38,8 @@ pub struct Table {
     /// The row action a click on the row runs (Filament's `recordAction()`). Unset, it's the
     /// row's `edit` action, else its `view`.
     pub record_action: Option<String>,
+    /// Reload the rows every this many seconds (Filament's `poll()`), while the page is open.
+    pub poll: Option<u32>,
 }
 
 /// A column.
@@ -49,6 +51,28 @@ pub struct Column {
     pub label: String,
     pub kind: ColumnKind,
     pub sortable: bool,
+    /// The user may hide it (Filament's `toggleable()`).
+    pub toggleable: bool,
+    /// Hidden until the user shows it (`toggleable(isToggledHiddenByDefault: true)`).
+    pub hidden: bool,
+    /// What the header's tooltip says.
+    pub tooltip: Option<String>,
+    /// A badge's color for each value (Filament's `color()`); others are gray.
+    pub colors: BTreeMap<String, Tone>,
+    /// Where a toggle cell sends its new value (`{key}` is the row's key), as `{name: bool}`.
+    pub url: Option<String>,
+}
+
+/// A badge's color.
+#[typescript]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tone {
+    Gray,
+    Info,
+    Success,
+    Warning,
+    Danger,
 }
 
 /// How a column's cells look.
@@ -63,6 +87,10 @@ pub enum ColumnKind {
     Badge,
     /// A check or a cross.
     Boolean,
+    /// A bar for a percentage (0 to 100).
+    Progress,
+    /// A switch that saves on change (Filament's `ToggleColumn`), to the column's `url`.
+    Toggle,
 }
 
 impl Column {
@@ -72,7 +100,49 @@ impl Column {
             label: label.to_owned(),
             kind,
             sortable: false,
+            toggleable: false,
+            hidden: false,
+            tooltip: None,
+            colors: BTreeMap::new(),
+            url: None,
         }
+    }
+
+    pub fn progress(name: &str, label: &str) -> Self {
+        Self::new(name, label, ColumnKind::Progress)
+    }
+
+    /// A switch saving to `url` (with `{key}`).
+    pub fn toggle(name: &str, label: &str, url: impl Into<String>) -> Self {
+        let mut column = Self::new(name, label, ColumnKind::Toggle);
+        column.url = Some(url.into());
+        column
+    }
+
+    pub fn toggleable(mut self) -> Self {
+        self.toggleable = true;
+        self
+    }
+
+    /// Hidden until the user shows it.
+    pub fn hidden(mut self) -> Self {
+        self.toggleable = true;
+        self.hidden = true;
+        self
+    }
+
+    pub fn tooltip(mut self, tooltip: &str) -> Self {
+        self.tooltip = Some(tooltip.to_owned());
+        self
+    }
+
+    /// A badge's color for each of its values.
+    pub fn colors(mut self, colors: &[(&str, Tone)]) -> Self {
+        self.colors = colors
+            .iter()
+            .map(|(value, tone)| ((*value).to_owned(), *tone))
+            .collect();
+        self
     }
 
     pub fn text(name: &str, label: &str) -> Self {
@@ -106,6 +176,14 @@ pub struct Row {
     pub cells: BTreeMap<String, Value>,
     pub actions: Vec<String>,
     pub values: BTreeMap<String, Value>,
+    /// A cell's second, muted line (Filament's `description()`).
+    pub descriptions: BTreeMap<String, String>,
+    /// Row actions shown but not usable, and toggle cells that can't change.
+    pub disabled: Vec<String>,
+    /// Where a row action goes for this row, over the action's `url`.
+    pub urls: BTreeMap<String, String>,
+    /// The row has a checkbox for bulk actions (`checkIfRecordIsSelectableUsing()`).
+    pub selectable: bool,
 }
 
 impl Row {
@@ -115,7 +193,35 @@ impl Row {
             cells: BTreeMap::new(),
             actions: Vec::new(),
             values: BTreeMap::new(),
+            descriptions: BTreeMap::new(),
+            disabled: Vec::new(),
+            urls: BTreeMap::new(),
+            selectable: true,
         }
+    }
+
+    /// A cell's second line.
+    pub fn description(mut self, name: &str, description: impl Into<String>) -> Self {
+        self.descriptions.insert(name.to_owned(), description.into());
+        self
+    }
+
+    /// Shows a row action, or a toggle cell, as disabled.
+    pub fn disable(mut self, name: &str) -> Self {
+        self.disabled.push(name.to_owned());
+        self
+    }
+
+    /// Where the named row action goes for this row.
+    pub fn url(mut self, action: &str, url: impl Into<String>) -> Self {
+        self.urls.insert(action.to_owned(), url.into());
+        self
+    }
+
+    /// No checkbox: bulk actions can't take the row.
+    pub fn unselectable(mut self) -> Self {
+        self.selectable = false;
+        self
     }
 
     pub fn cell(mut self, name: &str, value: impl Into<Value>) -> Self {
@@ -348,6 +454,8 @@ pub struct Action {
     pub link: bool,
     pub confirm: Option<Confirm>,
     pub fields: Vec<Field>,
+    /// A menu of these actions instead of a button of its own. A row shows those it offers.
+    pub children: Vec<Action>,
 }
 
 /// What an action's dialog says.
@@ -389,12 +497,24 @@ pub enum Method {
 pub enum Icon {
     ArchiveRestore,
     BellRing,
+    Copy,
     DatabaseBackup,
     Download,
+    Ellipsis,
+    Eraser,
+    ExternalLink,
+    Eye,
+    Globe,
+    History,
     Pencil,
     Plus,
     RefreshCw,
+    RotateCcw,
+    ScrollText,
+    Sparkles,
     Trash2,
+    Trophy,
+    Tv,
     Upload,
     UserPlus,
     VenetianMask,
@@ -413,7 +533,20 @@ impl Action {
             link: false,
             confirm: None,
             fields: Vec::new(),
+            children: Vec::new(),
         }
+    }
+
+    /// A page of the app, opened in place.
+    pub fn visit(name: &str, label: &str, url: impl Into<String>) -> Self {
+        Self::new(name, label, url, Method::Get)
+    }
+
+    /// A menu of actions.
+    pub fn group(name: &str, label: &str, actions: Vec<Action>) -> Self {
+        let mut group = Self::new(name, label, String::new(), Method::Get);
+        group.children = actions;
+        group
     }
 
     pub fn post(name: &str, label: &str, url: impl Into<String>) -> Self {

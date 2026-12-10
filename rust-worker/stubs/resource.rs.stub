@@ -65,6 +65,7 @@ pub async fn index(
                 .confirm("Delete selected", Some("Are you sure you would like to do this?"), "Confirm"),
         ],
         record_action: None,
+        poll: None,
         empty: "No {{ words }}".to_owned(),
     };
     Ok(Index { table }.render())
