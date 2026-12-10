@@ -6,9 +6,9 @@ use laravel::{broadcast, queue};
 use crate::epg;
 use crate::support::{app_time, callbacks, plugin_hooks};
 
-/// Import an EPG's channels now, without queueing (for local testing and benchmarks). A failed
-/// import is finished as the queued job's `failed()` finishes it, with the queue, editor
-/// callbacks, broadcasts and plugin hooks faked so nothing reaches the editor.
+/// Import an EPG's channels now, without queueing (for local testing and benchmarks), then
+/// complete or fail it as the queued job does, with the queue, editor callbacks, broadcasts and
+/// plugin hooks faked so nothing reaches the editor.
 #[command("epg:import")]
 pub async fn import(
     /// The EPG to import.
@@ -22,6 +22,7 @@ pub async fn import(
     console: &mut Console,
 ) -> laravel::Result<()> {
     let timezone = app_time::timezone(timezone.as_deref());
+    let started_at = laravel::time::Timestamp::now().as_microsecond() as f64 / 1_000_000.0;
     let imported = match epg::import::import(epg_id, file, &timezone).await {
         Ok(imported) => imported,
         Err(error) => {
@@ -41,5 +42,13 @@ pub async fn import(
         imported.channels, imported.programmes, imported.removed, imported.total, imported.parsed_in,
     ));
 
-    Ok(())
+    let (_queue, _callbacks, _broadcasts, _hooks) = (
+        queue::fake(),
+        callbacks::fake(),
+        broadcast::fake(),
+        plugin_hooks::fake(),
+    );
+    // The Plex DVR sync's unique lock from an earlier run
+    crate::jobs::SyncPlexDvr::forget_lock(None).await;
+    epg::import::complete(epg_id, &imported.batch_no, started_at, &timezone).await
 }

@@ -52,10 +52,9 @@ class RustWorker
     }
 
     /**
-     * Queue the Rust EPG channel import in place of ProcessEpgImport's parse and chunk jobs.
-     * The context comes back unchanged to App\Jobs\RustWorker\EpgChannelsImported, which
-     * then owns the download at $downloadPath (the worker drops it and fails the import itself
-     * when the import fails).
+     * Queue the Rust EPG channel import in place of ProcessEpgImport's parse and chunk jobs. The
+     * worker installs the download at $downloadPath as the guide file and completes the import
+     * (or drops it and fails the import).
      */
     public function importEpgChannels(Epg $epg, string $filePath, ?string $downloadPath, float $queuedAt, CarbonInterface $startedAt): string
     {

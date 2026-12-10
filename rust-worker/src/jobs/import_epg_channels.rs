@@ -2,15 +2,16 @@ use std::path::PathBuf;
 
 use laravel::queue::{Queueable, job};
 use laravel::storage;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::epg::import;
+use crate::models::Epg;
 use crate::playlist::sync_reset;
-use crate::support::{app_time, callbacks};
+use crate::support::app_time;
 
-/// Queued by the editor's `ProcessEpgImport` once it has the XMLTV file: parses the channels and
-/// upserts them. The outcome goes back to the editor's
-/// `import` queue, which runs the usual completion or failure handling.
+/// Queued by `ProcessEpgImport` once it has the XMLTV file: parses and upserts the channels,
+/// installs the download as the guide file and completes the import
+/// (`ProcessEpgImportComplete`), or fails it.
 #[derive(Queueable)]
 pub struct ImportEpgChannels {
     pub epg_id: i64,
@@ -19,7 +20,7 @@ pub struct ImportEpgChannels {
     /// The editor's `date_default_timezone_get()`, for the timestamps it writes.
     #[serde(default)]
     pub timezone: Option<String>,
-    /// Opaque state the editor needs back (its download path, queue time and start time).
+    /// The download to install, and when the import was queued and started (`microtime(true)`).
     #[serde(default)]
     pub context: Value,
 }
@@ -28,7 +29,7 @@ pub struct ImportEpgChannels {
 impl ImportEpgChannels {
     async fn handle(self) -> laravel::Result<()> {
         let timezone = app_time::timezone(self.timezone.as_deref());
-        let imported = import::import(self.epg_id, Some(self.file), &timezone).await?;
+        let imported = import::import(self.epg_id, Some(self.file.clone()), &timezone).await?;
 
         tracing::info!(
             epg_id = imported.epg_id,
@@ -40,19 +41,25 @@ impl ImportEpgChannels {
             imported.parsed_in,
         );
 
-        callbacks::push(
-            "import",
-            "App\\Jobs\\RustWorker\\EpgChannelsImported@handle",
-            json!({
-                "epg_id": imported.epg_id,
-                "user_id": imported.user_id,
-                "batch_no": imported.batch_no,
-                "channels": imported.channels,
-                "programmes": imported.programmes,
-                "context": self.context,
-            }),
-        )
-        .await
+        // The editor's `EpgChannelsImported`: like the chain's `SkipIfSyncReset`, a reset after
+        // queueing drops the rest
+        let queued_at = self.context.get("queued_at").and_then(Value::as_f64).unwrap_or(0.0);
+        let download = self.context.get("download_path").and_then(Value::as_str);
+        let Some(epg) = Epg::find(self.epg_id).await? else {
+            return self.skip(download).await;
+        };
+        if sync_reset::was_reset("Epg", epg.id, queued_at).await? {
+            return self.skip(download).await;
+        }
+
+        // The download parsed as XMLTV, so it becomes the EPG's guide file
+        if let Some(download) = download {
+            storage::disk("local")?
+                .move_to(download, &format!("epg/{}/epg.xml", epg.uuid))
+                .await?;
+        }
+        let started_at = self.context.get("started_at").and_then(Value::as_f64).unwrap_or(0.0);
+        import::complete(epg.id, &imported.batch_no, started_at, &timezone).await
     }
 
     /// Stands in for the `->catch()` on the PHP import chain, so the EPG never stays processing.
@@ -62,6 +69,18 @@ impl ImportEpgChannels {
 }
 
 impl ImportEpgChannels {
+    /// The EPG was deleted or its sync reset since the import was queued: the download is dropped.
+    async fn skip(&self, download: Option<&str>) -> laravel::Result<()> {
+        tracing::info!(
+            epg_id = self.epg_id,
+            "Skipping Rust EPG import completion: the EPG was deleted or its sync was reset"
+        );
+        if let Some(download) = download {
+            storage::disk("local")?.delete(download).await?;
+        }
+        Ok(())
+    }
+
     /// The editor's `EpgChannelsImportFailed`: a download that never became the guide file is
     /// dropped, as `ProcessEpgImport` does, then the import fails unless its sync was reset.
     pub async fn fail(&self, error: &str) -> laravel::Result<()> {

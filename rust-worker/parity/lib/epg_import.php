@@ -1,16 +1,14 @@
 <?php
 
 /**
- * The epg-import suite: the Rust worker's XMLTV channel import (`epg:import`, which fails an
- * import itself; a completed one finished as App\Jobs\RustWorker\EpgChannelsImported finishes
- * it), case after case on one EPG, against goldens of ProcessEpgImport's PHP import (the reader,
+ * The epg-import suite: the Rust worker's XMLTV channel import (`epg:import`, which completes or
+ * fails the import itself), case after case on one EPG, against goldens of ProcessEpgImport's PHP import (the reader,
  * its chunk jobs and ProcessEpgImportComplete), recorded before that import was removed.
  *
  * Usage: DB_DATABASE=<copy> php epg_import.php setup
  *        DB_DATABASE=<copy> php epg_import.php cases
  *        DB_DATABASE=<copy> php epg_import.php write <case> <file>
  *        DB_DATABASE=<copy> php epg_import.php prepare <case>
- *        DB_DATABASE=<copy> php epg_import.php rust-finish <worker_output> <sync_completed.json>
  *
  * The feeds carry what the reader must handle: duplicate channel ids (kept with a :dup:N
  * source id), the channel id "0", an empty id, ids and names with surrounding whitespace,
@@ -19,11 +17,7 @@
  * guide, a cut off file for an EPG without channels, and a feed past the 50,000 channel limit.
  */
 
-use App\Jobs\ProcessEpgImportComplete;
 use App\Models\Epg;
-use App\Services\RustWorker;
-use Carbon\Carbon;
-use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 
 require __DIR__.'/bootstrap.php';
@@ -128,27 +122,4 @@ if ($mode === 'prepare') {
     }
 
     return;
-}
-
-Bus::fake();
-
-if ($mode === 'rust-finish') {
-    // What EpgChannelsImported runs on completion (the worker's epg:import fails an import itself).
-    // Its SyncCompleted hand-off to the worker's `sync.completed` is written to a cases file for
-    // the worker's `sync:completed` instead of the real worker queue.
-    file_put_contents($argv[3], '[]');
-    $worker = Mockery::mock(RustWorker::class)->makePartial();
-    $worker->shouldReceive('syncCompleted')->andReturnUsing(function (string $model, int $id, ?int $syncRunId) use ($argv): string {
-        file_put_contents($argv[3], json_encode([['label' => 'epg-import', 'model' => $model, 'id' => $id, 'sync_run_id' => $syncRunId]]));
-
-        return 'parity';
-    });
-    app()->instance(RustWorker::class, $worker);
-    $record = $epg();
-    $output = trim((string) file_get_contents($argv[2]));
-    if (str_contains($output, 'Imported ')) {
-        $batch = DB::table('epg_channels')->where('epg_id', $record->id)->orderByDesc('id')->value('import_batch_no') ?? 'none';
-        (new ProcessEpgImportComplete($record->user_id, $record->id, $batch, Carbon::now()))->handle();
-    }
-    echo '  Rust '.($epg()->errors ?? 'imported')."\n";
 }

@@ -11,11 +11,11 @@ use laravel::{str, task};
 use serde_json::json;
 
 use crate::epg::xmltv::{self, ParsedChannel};
-use crate::jobs::RequestEditorJob;
-use crate::models::{Epg, EpgChannel};
+use crate::jobs::{RequestEditorJob, StartEpgMap};
+use crate::models::{Epg, EpgChannel, EpgMap};
 use crate::notifications::Notification;
 use crate::playlist::sync_listener::{self, Synced};
-use crate::support::app_time;
+use crate::support::{app_time, numbers};
 
 /// Rows per upsert statement (11 bound columns each, well under PostgreSQL's 65,535 limit).
 const UPSERT_BATCH: usize = 1_000;
@@ -218,15 +218,113 @@ async fn schedule_resync_if_needed(epg_id: i64, timezone: &TimeZone) -> laravel:
         .send_to_database(epg.user_id)
         .await?;
 
-    // `queueResync()`: the forced re-import, handed back with the time it was queued so a
-    // reset in the meantime still drops it
+    queue_resync(epg.id, delay).await
+}
+
+/// `ProcessEpgImport::queueResync()`: the forced re-import in `delay` seconds, handed back with
+/// the time it was queued so a reset in the meantime still drops it.
+pub async fn queue_resync(epg_id: i64, delay: i64) -> laravel::Result<()> {
     let queued_at = Timestamp::now().as_microsecond() as f64 / 1_000_000.0;
     RequestEditorJob {
         job: "process_epg_import".into(),
-        data: json!({ "epg_id": epg.id, "queued_at": queued_at }),
+        data: json!({ "epg_id": epg_id, "queued_at": queued_at }),
     }
     .dispatch()
     .delay(delay.seconds())
     .await?;
     Ok(())
+}
+
+/// `ProcessEpgImportComplete::handle()`: the owner told, the channels of older batches
+/// dropped, then either a resync while the guide came back empty and retries are left, or the
+/// EPG marked completed (timed from `started_at`, `microtime(true)`), its recurring maps rerun
+/// and the sync listener run.
+pub async fn complete(epg_id: i64, batch_no: &str, started_at: f64, timezone: &TimeZone) -> laravel::Result<()> {
+    let completed_in = Timestamp::now().as_microsecond() as f64 / 1_000_000.0 - started_at;
+    let rounded = numbers::float_to_string(numbers::round(completed_in, 2));
+    let epg = Epg::find_or_fail(epg_id).await?;
+
+    Notification::success()
+        .title("EPG Synced")
+        .body(format!("\"{}\" has been synced successfully.", epg.name))
+        .broadcast(epg.user_id)
+        .await;
+    Notification::success()
+        .title("EPG Synced")
+        .body(format!(
+            "\"{}\" has been synced successfully. Import completed in {rounded} seconds.",
+            epg.name
+        ))
+        .send_to_database(epg.user_id)
+        .await?;
+
+    EpgChannel::query()
+        .filter(EpgChannel::epg_id.eq(epg.id) & EpgChannel::import_batch_no.ne(batch_no))
+        .delete()
+        .await?;
+
+    let now = app_time::to_second(app_time::now(timezone));
+    // Before the maps run: an empty guide is retried while the EPG has retries left
+    if epg.channel_count == 0 && epg.auto_resync_on_failure && epg.resync_attempt < epg.auto_resync_retries {
+        let attempt = epg.resync_attempt + 1;
+        let delay = i64::from(attempt) * 60;
+        tracing::info!(
+            "ProcessEpgImportComplete: channel count is 0, scheduling resync attempt {attempt}/{} for EPG {} in {delay}s",
+            epg.auto_resync_retries,
+            epg.id
+        );
+        Notification::warning()
+            .title("EPG resync queued")
+            .body(format!(
+                "Channel count is 0. Retry {attempt} of {} scheduled for \"{}\" (delay: {delay}s).",
+                epg.auto_resync_retries, epg.name
+            ))
+            .send_to_database(epg.user_id)
+            .await?;
+        Epg::query()
+            .filter(Epg::id.eq(epg.id))
+            .update_values(
+                Values::new()
+                    .set("status", "pending")
+                    .set("progress", 0)
+                    .set("processing", false)
+                    .set("errors", "Channel count is 0 after sync, retrying...")
+                    .set("resync_attempt", attempt)
+                    .set("updated_at", now),
+            )
+            .await?;
+        return queue_resync(epg.id, delay).await;
+    }
+
+    Epg::query()
+        .filter(Epg::id.eq(epg.id))
+        .update_values(
+            Values::new()
+                .set("status", "completed")
+                .set("synced", now)
+                .set("errors", None::<String>)
+                .set("sync_time", completed_in)
+                .set("progress", 100)
+                .set("processing", false)
+                .set("resync_attempt", 0)
+                .set("updated_at", now),
+        )
+        .await?;
+
+    let maps = EpgMap::query()
+        .filter(EpgMap::epg_id.eq(epg.id) & EpgMap::recurring.eq(true))
+        .get()
+        .await?;
+    for map in maps {
+        StartEpgMap {
+            epg_id: map.epg_id,
+            playlist_id: map.playlist_id,
+            epg_map_id: map.id,
+            queued_at: Timestamp::now().as_microsecond() as f64 / 1_000_000.0,
+        }
+        .dispatch()
+        .await?;
+    }
+
+    sync_listener::completed(Synced::Epg, epg.id, None).await
 }

@@ -821,10 +821,8 @@ suite_epg_import() {
         echo "== $case"
         php_on "${PREFIX}_rust" epg_import.php write "$case" "$OUT/epg-$case.xml"
         on_both epg_import.php prepare "$case"
+        # The import, then its completion and the sync listener, their queue and requests faked
         worker_log "${PREFIX}_rust" epg:import "$epg" --file "$OUT/epg-$case.xml" > "$OUT/epg-import-out.txt" 2>&1
-        php_on "${PREFIX}_rust" epg_import.php rust-finish "$OUT/epg-import-out.txt" "$OUT/epg-import-synced.json" | grep -v "\] local\."
-        # The completed sync's listener (the EPG's cache rebuild), its queue and requests faked
-        worker_log "${PREFIX}_rust" sync:completed "$OUT/epg-import-synced.json" > "$OUT/epg-import-synced.txt"
         compare epg-import 0 "epg-import-$case"
     done
 }
