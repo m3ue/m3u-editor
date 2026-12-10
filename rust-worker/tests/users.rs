@@ -56,7 +56,9 @@ async fn admins_list_the_other_accounts(app: Application) -> laravel::Result<()>
         .equals("table.rows.0.key", alice.id.to_string().as_str())
         .equals("table.rows.0.cells.permissions", json!(["Use Proxy", "Use Tools"]))
         .equals("table.rows.0.values.permissions", json!(["use_proxy", "use_tools"]))
-        .equals("table.rows.0.values.must_change_password", false);
+        .equals("table.rows.0.values.must_change_password", false)
+        .equals("table.header_actions.1.fields.2.input.bulk_toggleable", true)
+        .equals("table.record_action", serde_json::Value::Null);
     app.get("/users?search=BOB@")
         .acting_as(&admin)
         .await

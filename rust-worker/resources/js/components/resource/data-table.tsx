@@ -1,6 +1,6 @@
 import { router } from '@inertiajs/react';
 import { ArrowDown, ArrowUp, ArrowUpDown, Check, ChevronLeft, ChevronRight, Search, X } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { type MouseEvent, useEffect, useMemo, useRef, useState } from 'react';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -8,9 +8,10 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Table as TableRoot, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { __ } from '@/lib/i18n';
-import { type Column, type Row, type Table } from '@/wayfinder/pages';
+import { cn } from '@/lib/utils';
+import { type Action, type Column, type Row, type Table } from '@/wayfinder/pages';
 
-import { ActionButton } from './action-button';
+import { ActionButton, ActionDialog, runAction } from './action-button';
 
 type TableState = { search?: string | null; sort?: string | null; direction?: string | null; page?: number | null };
 
@@ -34,9 +35,19 @@ function visit(table: Table, changes: TableState) {
     });
 }
 
+/** The row action a click on the row runs: the table's, else the row's edit, else its view. */
+function recordAction(table: Table, row: Row): Action | undefined {
+    const names = table.record_action ? [table.record_action] : ['edit', 'view'];
+    return names
+        .filter((name) => row.actions.includes(name))
+        .map((name) => table.row_actions.find((action) => action.name === name))
+        .find((action) => action !== undefined);
+}
+
 /** A table, as `resource::Table` describes it: search, sortable columns, row and bulk actions, and pages. */
 export function DataTable({ table }: { table: Table }) {
     const [selected, setSelected] = useState<string[]>([]);
+    const [opened, setOpened] = useState<{ action: Action; row: Row } | null>(null);
     const keys = useMemo(() => table.rows.map((row) => row.key), [table.rows]);
     const selectable = table.bulk_actions.length > 0;
     const hasRowActions = table.row_actions.length > 0;
@@ -49,6 +60,20 @@ export function DataTable({ table }: { table: Table }) {
     const toggleAll = (checked: boolean) => setSelected(checked ? keys : []);
     const toggle = (key: string, checked: boolean) =>
         setSelected((current) => (checked ? [...current, key] : current.filter((entry) => entry !== key)));
+
+    const clickRow = (event: MouseEvent<HTMLTableRowElement>, row: Row, action: Action) => {
+        const target = event.target as HTMLElement;
+        // Not a click on the row's own controls, nor one bubbling up from a dialog's portal
+        if (!event.currentTarget.contains(target) || target.closest('button, a, input, label, [role="checkbox"]')) {
+            return;
+        }
+        const url = action.url.replace('{key}', row.key);
+        if (action.link) {
+            window.open(url, '_blank', 'noopener');
+        } else {
+            runAction(action, url, () => setOpened({ action, row }));
+        }
+    };
 
     return (
         <div className="grid gap-3">
@@ -99,33 +124,51 @@ export function DataTable({ table }: { table: Table }) {
                                 </TableCell>
                             </TableRow>
                         )}
-                        {table.rows.map((row) => (
-                            <TableRow key={row.key} data-state={selected.includes(row.key) ? 'selected' : undefined}>
-                                {selectable && (
-                                    <TableCell>
-                                        <Checkbox
-                                            checked={selected.includes(row.key)}
-                                            onCheckedChange={(checked) => toggle(row.key, checked === true)}
-                                            aria-label={__('Select row')}
-                                        />
-                                    </TableCell>
-                                )}
-                                {table.columns.map((column) => (
-                                    <TableCell key={column.name}>
-                                        <Cell column={column} value={row.cells[column.name]} />
-                                    </TableCell>
-                                ))}
-                                {hasRowActions && (
-                                    <TableCell>
-                                        <RowActions table={table} row={row} />
-                                    </TableCell>
-                                )}
-                            </TableRow>
-                        ))}
+                        {table.rows.map((row) => {
+                            const action = recordAction(table, row);
+
+                            return (
+                                <TableRow
+                                    key={row.key}
+                                    data-state={selected.includes(row.key) ? 'selected' : undefined}
+                                    className={cn(action && 'cursor-pointer')}
+                                    onClick={action && ((event) => clickRow(event, row, action))}
+                                >
+                                    {selectable && (
+                                        <TableCell>
+                                            <Checkbox
+                                                checked={selected.includes(row.key)}
+                                                onCheckedChange={(checked) => toggle(row.key, checked === true)}
+                                                aria-label={__('Select row')}
+                                            />
+                                        </TableCell>
+                                    )}
+                                    {table.columns.map((column) => (
+                                        <TableCell key={column.name}>
+                                            <Cell column={column} value={row.cells[column.name]} />
+                                        </TableCell>
+                                    ))}
+                                    {hasRowActions && (
+                                        <TableCell>
+                                            <RowActions table={table} row={row} />
+                                        </TableCell>
+                                    )}
+                                </TableRow>
+                            );
+                        })}
                     </TableBody>
                 </TableRoot>
             </div>
             <Pagination table={table} />
+            {opened && (
+                <ActionDialog
+                    action={opened.action}
+                    url={opened.action.url.replace('{key}', opened.row.key)}
+                    values={opened.row.values}
+                    onClose={() => setOpened(null)}
+                    onSuccess={() => setOpened(null)}
+                />
+            )}
         </div>
     );
 }

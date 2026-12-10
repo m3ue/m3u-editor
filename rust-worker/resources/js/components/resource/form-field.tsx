@@ -1,6 +1,7 @@
 import { Eye, EyeOff, WandSparkles } from 'lucide-react';
 import { useState } from 'react';
 
+import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
     Field,
@@ -105,10 +106,27 @@ export function FormField({
         const checked = Array.isArray(value) ? value : [];
         const toggle = (option: string, on: boolean) =>
             onChange(on ? [...checked, option] : checked.filter((item) => item !== option));
+        const values = field.input.options.map((option) => option.value);
+        const allChecked = values.every((option) => checked.includes(option));
 
         return (
             <FieldSet data-invalid={!!error}>
-                <FieldLegend variant="label">{label}</FieldLegend>
+                <div className="flex items-center justify-between gap-2">
+                    <FieldLegend variant="label" className="mb-0">
+                        {label}
+                    </FieldLegend>
+                    {field.input.bulk_toggleable && (
+                        <Button
+                            type="button"
+                            variant="link"
+                            size="xs"
+                            className="h-auto px-0"
+                            onClick={() => onChange(allChecked ? [] : values)}
+                        >
+                            {allChecked ? __('Deselect all') : __('Select all')}
+                        </Button>
+                    )}
+                </div>
                 {help}
                 <div className="grid gap-3 sm:grid-cols-2">
                     {field.input.options.map((option) => (

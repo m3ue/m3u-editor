@@ -35,6 +35,9 @@ pub struct Table {
     pub bulk_actions: Vec<Action>,
     /// What the table says when it has no rows.
     pub empty: String,
+    /// The row action a click on the row runs (Filament's `recordAction()`). Unset, it's the
+    /// row's `edit` action, else its `view`.
+    pub record_action: Option<String>,
 }
 
 /// A column.
@@ -508,10 +511,12 @@ pub enum Input {
     File {
         accept: Vec<String>,
     },
-    /// A checkbox per option, posted as a list of the checked values.
+    /// A checkbox per option, posted as a list of the checked values. `bulk_toggleable` adds
+    /// "Select all" and "Deselect all" (Filament's `bulkToggleable()`).
     Checkboxes {
         options: Vec<Choice>,
         default: Vec<String>,
+        bulk_toggleable: bool,
     },
 }
 
@@ -588,6 +593,7 @@ impl Field {
             Input::Checkboxes {
                 options,
                 default: Vec::new(),
+                bulk_toggleable: false,
             },
         )
     }
@@ -615,6 +621,14 @@ impl Field {
             | Input::Textarea { default }
             | Input::Select { default, .. } => *default = Some(value.to_owned()),
             Input::Password { .. } | Input::Toggle { .. } | Input::File { .. } | Input::Checkboxes { .. } => {}
+        }
+        self
+    }
+
+    /// A checkbox field's "Select all" and "Deselect all".
+    pub fn bulk_toggleable(mut self) -> Self {
+        if let Input::Checkboxes { bulk_toggleable, .. } = &mut self.input {
+            *bulk_toggleable = true;
         }
         self
     }

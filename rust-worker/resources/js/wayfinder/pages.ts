@@ -68,7 +68,7 @@ export type Icon = "archive-restore" | "bell-ring" | "database-backup" | "downlo
 /**
  * What a field takes.
  */
-export type Input = { "type": "text", default: string | null, } | { "type": "email", default: string | null, } | { "type": "textarea", default: string | null, } | { "type": "password", generate: boolean, } | { "type": "toggle", default: boolean, } | { "type": "select", options: Array<Choice>, default: string | null, } | { "type": "file", accept: Array<string>, } | { "type": "checkboxes", options: Array<Choice>, default: Array<string>, };
+export type Input = { "type": "text", default: string | null, } | { "type": "email", default: string | null, } | { "type": "textarea", default: string | null, } | { "type": "password", generate: boolean, } | { "type": "toggle", default: boolean, } | { "type": "select", options: Array<Choice>, default: string | null, } | { "type": "file", accept: Array<string>, } | { "type": "checkboxes", options: Array<Choice>, default: Array<string>, bulk_toggleable: boolean, };
 
 export type JsonValue = number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
 
@@ -113,7 +113,12 @@ bulk_actions: Array<Action>,
 /**
  * What the table says when it has no rows.
  */
-empty: string, };
+empty: string, 
+/**
+ * The row action a click on the row runs (Filament's `recordAction()`). Unset, it's the
+ * row's `edit` action, else its `view`.
+ */
+record_action: string | null, };
 
 export type Variant = "default" | "secondary" | "outline" | "ghost" | "destructive";
 

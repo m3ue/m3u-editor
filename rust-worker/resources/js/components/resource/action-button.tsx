@@ -98,7 +98,13 @@ export function ActionButton({ action, rowKey, keys, values, onSuccess, size = '
 }
 
 /** Runs an action: its dialog when it confirms or has a form, else the request. */
-function runAction(action: Action, url: string, openDialog: () => void, keys?: string[], onSuccess?: () => void) {
+export function runAction(
+    action: Action,
+    url: string,
+    openDialog: () => void,
+    keys?: string[],
+    onSuccess?: () => void,
+) {
     if (action.confirm || action.fields.length > 0) {
         openDialog();
     } else {
@@ -115,7 +121,7 @@ function dialogWidth(action: Action): string | undefined {
 }
 
 /** The action's confirmation and form. */
-function ActionDialog({
+export function ActionDialog({
     action,
     url,
     keys,
@@ -152,7 +158,9 @@ function ActionDialog({
 
     return (
         <Dialog open onOpenChange={(open) => !open && onClose()}>
-            <DialogContent className={cn('max-h-[calc(100svh-2rem)] overflow-y-auto', dialogWidth(action))}>
+            <DialogContent
+                className={cn('max-h-[calc(100svh-2rem)] overflow-x-hidden overflow-y-auto', dialogWidth(action))}
+            >
                 <form onSubmit={submit} className="grid gap-6">
                     <DialogHeader>
                         <DialogTitle>{__(action.confirm?.title ?? action.label)}</DialogTitle>

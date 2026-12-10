@@ -143,6 +143,7 @@ pub async fn index(
                 "Delete",
             ),
         ],
+        record_action: None,
         empty: "No users".to_owned(),
     };
     Ok(Index { table }.render())
@@ -153,11 +154,7 @@ fn user_fields(action: Action, permissions: &[(String, String, Option<String>)])
     action
         .field(Field::text("name", "Username").required())
         .field(Field::email("email", "Email address").required())
-        .field(Field::checkboxes(
-            "permissions",
-            "Select Permissions",
-            permissions.to_vec(),
-        ))
+        .field(Field::checkboxes("permissions", "Select Permissions", permissions.to_vec()).bulk_toggleable())
         .field(
             Field::toggle("must_change_password", "Force password change on next login").help(
                 "When enabled, the user will be prompted to set a new password before they can use the application.",

@@ -143,6 +143,7 @@ pub async fn index(
             Action::delete("delete", "Delete selected", "/backups")
                 .confirm("Delete selected", Some("Delete the selected backup(s) now?"), "Yes, delete now"),
         ],
+        record_action: None,
         empty: "No backups".to_owned(),
     };
     Ok(Index { table }.render())
