@@ -4,11 +4,9 @@ namespace App\Jobs;
 
 use App\Models\Network;
 use App\Services\RustWorker;
-use Filament\Notifications\Notification;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
-use Throwable;
 
 /**
  * Generates a network's programme schedule: from the Generate Schedule actions and the
@@ -86,8 +84,8 @@ class RegenerateNetworkSchedule
     }
 
     /**
-     * Hand the schedule to the Rust worker; App\Jobs\RustWorker\NetworkScheduleGenerated
-     * finishes it (notifications, broadcast restart).
+     * Hand the schedule to the Rust worker, which also sends the notifications and restarts
+     * the broadcast when asked to.
      */
     private function pushToWorker(int $delaySeconds = 0): void
     {
@@ -101,77 +99,5 @@ class RegenerateNetworkSchedule
                 'restart_broadcast' => $this->restartBroadcast,
             ],
         ], delaySeconds: $delaySeconds);
-    }
-
-    /**
-     * After the schedule is generated (also run by App\Jobs\RustWorker\NetworkScheduleGenerated):
-     * the log, the broadcast restart and the owner's notification.
-     */
-    public static function generated(Network $network, int $programmes, bool $forceReset, bool $notify, bool $restartBroadcast): void
-    {
-        $network->refresh();
-
-        Log::info('Regenerated network schedule', [
-            'network_id' => $network->id,
-            'network_name' => $network->name,
-            'programmes' => $programmes,
-        ]);
-
-        if ($restartBroadcast) {
-            try {
-                app(RustWorker::class)->controlNetworkBroadcast($network, 'restart');
-            } catch (Throwable $e) {
-                Log::error('Failed to restart broadcast after schedule generation', [
-                    'network_id' => $network->id,
-                    'error' => $e->getMessage(),
-                ]);
-            }
-        }
-
-        if (! $notify || ! $network->user) {
-            return;
-        }
-
-        $body = $forceReset
-            ? __('Fresh schedule generated for :name.', ['name' => $network->name])
-            : __('Schedule generated for :name.', ['name' => $network->name]);
-        Notification::make()
-            ->success()
-            ->title(__('Schedule Generated'))
-            ->body($body)
-            ->broadcast($network->user);
-        Notification::make()
-            ->success()
-            ->title(__('Schedule Generated'))
-            ->body($body)
-            ->sendToDatabase($network->user);
-    }
-
-    /**
-     * The failure log and, when asked for, the owner's notification (also sent by
-     * App\Jobs\RustWorker\NetworkScheduleGenerated).
-     */
-    public static function generationFailed(Network $network, string $message, bool $notify): void
-    {
-        Log::error('Failed to regenerate network schedule', [
-            'network_id' => $network->id,
-            'network_name' => $network->name,
-            'error' => $message,
-        ]);
-
-        if (! $notify || ! $network->user) {
-            return;
-        }
-
-        Notification::make()
-            ->danger()
-            ->title(__('Schedule generation failed'))
-            ->body(__('Please view your notifications for details.'))
-            ->broadcast($network->user);
-        Notification::make()
-            ->danger()
-            ->title(__('Schedule generation failed'))
-            ->body("{$network->name}: {$message}")
-            ->sendToDatabase($network->user);
     }
 }
