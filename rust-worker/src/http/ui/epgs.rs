@@ -266,7 +266,16 @@ async fn row(
         .cell("updated_at", formatted(epg.updated_at));
 
     let schedules_direct = epg.source_type.as_deref() == Some("schedules_direct");
-    let mut offered = vec!["process", "cache", "download", "mediaflow", "reset", "delete"];
+    let mut offered = vec![
+        "process",
+        "cache",
+        "download",
+        "mediaflow",
+        "reset",
+        "delete",
+        "edit",
+        "view",
+    ];
     if epg.is_schedules_direct_disabled() {
         offered.retain(|action| *action != "process");
     }
