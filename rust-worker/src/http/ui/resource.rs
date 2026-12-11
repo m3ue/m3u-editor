@@ -706,19 +706,19 @@ impl FieldAction {
     }
 }
 
-/// A label a field takes while another field holds a value.
+/// A label a field takes while other fields hold their values.
 #[typescript]
 #[derive(Clone, Debug, Serialize)]
 pub struct LabelVariant {
-    pub when: Condition,
+    pub when: Vec<Condition>,
     pub label: String,
 }
 
-/// A select's options while another field holds a value.
+/// A select's options while other fields hold their values.
 #[typescript]
 #[derive(Clone, Debug, Serialize)]
 pub struct OptionsVariant {
-    pub when: Condition,
+    pub when: Vec<Condition>,
     pub options: Vec<Choice>,
 }
 
@@ -842,6 +842,14 @@ pub enum Input {
         default: Vec<String>,
         /// A "Clear all" beside the label, confirmed with this question.
         clearable: Option<String>,
+    },
+    /// Several options found by searching the server (Filament's `getSearchResultsUsing()`):
+    /// `url` answers `?search=` (with the `sends` fields as lists) with `[{value, label}]`.
+    /// `labels` names the values already picked.
+    SearchSelect {
+        url: String,
+        sends: Vec<String>,
+        labels: BTreeMap<String, String>,
     },
     /// Free text values, added with Tab or Return (Filament's `TagsInput`), with suggestions.
     Tags {
@@ -1080,6 +1088,26 @@ impl Field {
         self
     }
 
+    /// Several options searched for at `url`, which is sent the `sends` fields, with the picked
+    /// values' `labels`.
+    pub fn search_select(
+        name: &str,
+        label: &str,
+        url: impl Into<String>,
+        sends: &[&str],
+        labels: BTreeMap<String, String>,
+    ) -> Self {
+        Self::new(
+            name,
+            label,
+            Input::SearchSelect {
+                url: url.into(),
+                sends: sends.iter().map(|field| (*field).to_owned()).collect(),
+                labels,
+            },
+        )
+    }
+
     /// Free text values, with `suggestions`.
     pub fn tags(name: &str, label: &str, suggestions: &[&str]) -> Self {
         Self::new(
@@ -1101,10 +1129,10 @@ impl Field {
     /// Its placeholder is `placeholder` while `field` holds `value`.
     pub fn placeholder_when(mut self, field: &str, value: impl Into<Value>, placeholder: &str) -> Self {
         self.placeholder_variants.push(LabelVariant {
-            when: Condition {
+            when: vec![Condition {
                 field: field.to_owned(),
                 value: value.into(),
-            },
+            }],
             label: placeholder.to_owned(),
         });
         self
@@ -1113,10 +1141,25 @@ impl Field {
     /// Offers `options` while `field` holds `value`.
     pub fn options_when(mut self, field: &str, value: impl Into<Value>, options: Vec<Choice>) -> Self {
         self.option_variants.push(OptionsVariant {
-            when: Condition {
+            when: vec![Condition {
                 field: field.to_owned(),
                 value: value.into(),
-            },
+            }],
+            options,
+        });
+        self
+    }
+
+    /// Offers `options` while every one of `conditions` holds.
+    pub fn options_when_all(mut self, conditions: &[(&str, Value)], options: Vec<Choice>) -> Self {
+        self.option_variants.push(OptionsVariant {
+            when: conditions
+                .iter()
+                .map(|(field, value)| Condition {
+                    field: (*field).to_owned(),
+                    value: value.clone(),
+                })
+                .collect(),
             options,
         });
         self
@@ -1137,10 +1180,10 @@ impl Field {
     /// Labeled `label` while `field` holds `value`.
     pub fn label_when(mut self, field: &str, value: impl Into<Value>, label: &str) -> Self {
         self.label_variants.push(LabelVariant {
-            when: Condition {
+            when: vec![Condition {
                 field: field.to_owned(),
                 value: value.into(),
-            },
+            }],
             label: label.to_owned(),
         });
         self
@@ -1315,6 +1358,7 @@ impl Field {
             | Input::Actions { .. }
             | Input::Repeater { .. }
             | Input::Tags { .. }
+            | Input::SearchSelect { .. }
             | Input::Checkboxes { .. } => {}
         }
         self

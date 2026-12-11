@@ -47,6 +47,7 @@ import { icons } from './icons';
 import { ListInput } from './list-input';
 import { MultiSelect } from './multi-select';
 import { RepeaterInput, type RepeaterItem } from './repeater-input';
+import { SearchSelect } from './search-select';
 import { TagsInput } from './tags-input';
 
 /** What a form holds for a field. */
@@ -66,6 +67,8 @@ export function initialValue(field: FieldDefinition, values?: Record<string, unk
         case 'cron':
         case 'buttons':
             return field.input.default ?? '';
+        case 'search_select':
+            return [];
         case 'multi_select':
         case 'tags':
         case 'list':
@@ -104,16 +107,16 @@ export function isVisible(
     return field.visible_when.every(holds) && !hidden;
 }
 
-/** The first variant whose field holds its value. */
-function variantFor<T extends { when: { field: string; value: unknown } }>(
+/** The first variant whose fields all hold their values. */
+function variantFor<T extends { when: { field: string; value: unknown }[] }>(
     variants: T[],
     data: Record<string, unknown>,
 ): T | undefined {
-    return variants.find((variant) => data[variant.when.field] === variant.when.value);
+    return variants.find((variant) => variant.when.every((condition) => data[condition.field] === condition.value));
 }
 
 /** A select's options: those of the first variant that holds, else its own. */
-function optionsFor(field: FieldDefinition, own: Choice[], data: Record<string, unknown>): Choice[] {
+export function optionsFor(field: FieldDefinition, own: Choice[], data: Record<string, unknown>): Choice[] {
     return variantFor(field.option_variants, data)?.options ?? own;
 }
 
@@ -424,6 +427,26 @@ export function FormField({
                 <MultiSelect
                     id={id}
                     options={optionsFor(field, field.input.options, context ?? {})}
+                    value={Array.isArray(value) ? (value as string[]) : []}
+                    placeholder={placeholder}
+                    onChange={onChange}
+                />
+                {help}
+                {invalid}
+            </Field>
+        );
+    }
+
+    if (field.input.type === 'search_select') {
+        const scope = context ?? {};
+        return (
+            <Field data-invalid={!!error}>
+                {labelRow}
+                <SearchSelect
+                    id={id}
+                    url={field.input.url}
+                    params={Object.fromEntries(field.input.sends.map((name) => [name, scope[name]]))}
+                    labels={field.input.labels}
                     value={Array.isArray(value) ? (value as string[]) : []}
                     placeholder={placeholder}
                     onChange={onChange}

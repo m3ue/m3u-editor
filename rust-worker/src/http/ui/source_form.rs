@@ -1,6 +1,6 @@
 //! A source's edit form (`EditPlaylist`, `PlaylistResource::getForm()`), tab by tab: General,
 //! Auth, Type (with its Provider Profiles), Scheduling and Processing (in
-//! `source_processing.rs`, without its Dynamic Groups and Auto-Add yet) so far.
+//! `source_processing.rs`, without its Dynamic Groups yet) so far.
 //! A tab or field not ported yet isn't drawn, so its fields aren't sent and its columns keep
 //! their values.
 
@@ -12,7 +12,7 @@ use laravel::http::UploadedFile;
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
-use laravel::validation::{Field as InputField, RuleError, Sometimes, ValidationRule, invalid};
+use laravel::validation::{Field as InputField, InvalidInput, RuleError, Sometimes, ValidationRule, invalid};
 use laravel_rust_wayfinder::Page;
 use serde_json::{Value, json};
 
@@ -280,6 +280,7 @@ async fn form(playlist: &Playlist, settings: &GeneralSettings, user: &User) -> l
     values.extend(processing::values(playlist));
     values.extend(processing::rule_values(playlist));
     values.extend(processing::auto_merge_values(playlist));
+    values.extend(processing::auto_add_values(playlist));
 
     Ok(Form {
         url: format!("/playlists/{}", playlist.id),
@@ -959,6 +960,93 @@ pub struct SourceForm {
     priority_keywords: Sometimes<Vec<String>>,
     group_priorities: Sometimes<Vec<processing::GroupPriority>>,
     priority_attributes: Sometimes<Vec<processing::PriorityAttribute>>,
+    auto_sync_to_custom_config: Sometimes<Vec<processing::AutoAddRule>>,
+}
+
+/// The Auto-Add rules: groups picked unless a rule takes the new ones, a group named for the
+/// assignment that needs one, and their custom playlist, groups and channels the user's own
+/// and the source's (the selects offered only those).
+async fn check_auto_add(input: &SourceForm, playlist: &Playlist) -> laravel::Result<()> {
+    let Sometimes::Present(rules) = &input.auto_sync_to_custom_config else {
+        return Ok(());
+    };
+    let required = |label: &str| {
+        lang::trans(
+            "The :attribute field is required.",
+            &[("attribute", &lang::trans(label, &[]))],
+        )
+    };
+    let invalid_choice = |label: &str| {
+        lang::trans(
+            "The selected :attribute is invalid.",
+            &[("attribute", &lang::trans(label, &[]))],
+        )
+    };
+    let user_id = playlist.user_id.unwrap_or_default();
+    // Every rule's problems at once, as the panel showed them
+    let mut errors = InvalidInput::new();
+    for (index, rule) in rules.iter().enumerate() {
+        let path = |field: &str| format!("auto_sync_to_custom_config.{index}.{field}");
+        let picked = |values: &Option<Vec<String>>| -> Vec<i64> {
+            values.iter().flatten().filter_map(|value| value.parse().ok()).collect()
+        };
+        let groups = picked(&rule.groups);
+        if !rule.new_only() && groups.is_empty() {
+            errors.add(path("groups"), required("Groups"));
+        }
+        let blank = |value: &Option<String>| value.as_deref().is_none_or(str::is_empty);
+        match rule.mode.as_deref() {
+            Some("select") if blank(&rule.category) => {
+                errors.add(path("category"), required("Select Group"));
+            }
+            Some("create") if blank(&rule.new_category) => {
+                errors.add(path("new_category"), required("New Group Name"));
+            }
+            _ => {}
+        }
+        if let Some(id) = rule.custom_playlist_id.as_deref().filter(|id| !id.is_empty()) {
+            let owned = match id.parse::<i64>() {
+                Ok(id) => {
+                    db::table("custom_playlists")
+                        .filter(col("id").eq(id) & col("user_id").eq(user_id))
+                        .exists()
+                        .await?
+                }
+                Err(_) => false,
+            };
+            if !owned {
+                errors.add(path("custom_playlist_id"), invalid_choice("Custom Playlist"));
+            }
+        }
+        if !rule.new_only() && !groups.is_empty() {
+            let table = if rule.r#type.as_deref() == Some("series_categories") {
+                "categories"
+            } else {
+                "groups"
+            };
+            let found = db::table(table)
+                .filter(col("id").is_in(groups.clone()) & col("playlist_id").eq(playlist.id))
+                .count()
+                .await?;
+            if usize::try_from(found).unwrap_or_default() != groups.len() {
+                errors.add(path("groups"), invalid_choice("Groups"));
+            }
+        }
+        let channels = picked(&rule.channels);
+        if !channels.is_empty() {
+            let found = db::table("channels")
+                .filter(col("id").is_in(channels.clone()) & col("playlist_id").eq(playlist.id))
+                .count()
+                .await?;
+            if usize::try_from(found).unwrap_or_default() != channels.len() {
+                errors.add(path("channels"), invalid_choice("Limit to Channels"));
+            }
+        }
+    }
+    if !errors.is_empty() {
+        return Err(errors.into());
+    }
+    Ok(())
 }
 
 /// Auto-Merge's playlists and groups are the user's own (the selects offered only those), and
@@ -1236,6 +1324,9 @@ fn apply_processing(input: &SourceForm, after: &mut Playlist) {
     if config_changed {
         after.auto_merge_config = Some(config);
     }
+    if let Sometimes::Present(rules) = &input.auto_sync_to_custom_config {
+        after.auto_sync_to_custom_config = Some(processing::auto_add_rules(rules));
+    }
     // The rule repeaters, in their order
     if let Sometimes::Present(rules) = &input.url_find_replace_rules {
         after.url_find_replace_rules = Some(processing::url_rules(rules));
@@ -1257,6 +1348,7 @@ pub async fn update(user: Authenticated<User>, Params(id): Params<i64>, request:
     let input: SourceForm = request.validate().await?;
 
     check_auto_merge(&input, user.id).await?;
+    check_auto_add(&input, &playlist).await?;
     let mut after = playlist.clone();
     apply_processing(&input, &mut after);
     if let Sometimes::Present(name) = input.name {

@@ -1,16 +1,19 @@
 //! The source form's Processing tab (`PlaylistResource::getForm()`'s `$processingFields`):
 //! what an import takes (its groups, prefixes and file types), stream probing, what new
-//! content starts enabled, the series, VOD and media server options, Auto-Merge, and the rules
-//! (URL find & replace on import; find & replace, enable/disable and sorting after each sync). The
+//! content starts enabled, the series, VOD and media server options, Auto-Merge, the rules (URL
+//! find & replace on import; find & replace, enable/disable and sorting after each sync) and
+//! Auto-Add to Custom Playlist. The
 //! import preferences are flat fields here, merged back into `import_prefs` on save.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use laravel::db::{self, col};
+use laravel::prelude::*;
 use laravel::validation::{Field as InputField, InputValue, Message, RuleError, ValidationRule};
 use serde_json::{Value, json};
 
 use super::resource::{Choice, Field, FormSection, FormTab, Icon};
-use crate::models::{Category, Group, Playlist, SourceCategory, SourceGroup};
+use crate::models::{Category, Channel, Group, OutputCustomPlaylist, Playlist, SourceCategory, SourceGroup};
 use crate::support::pcre::Pattern;
 use crate::support::{json as php_json, lang};
 
@@ -194,6 +197,7 @@ pub(super) async fn tab(playlist: &Playlist) -> laravel::Result<FormTab> {
 
     sections.extend(auto_merge_sections(playlist).await?);
     sections.extend(rules_sections(playlist).await?);
+    sections.push(auto_add_section(playlist).await?);
 
     Ok(FormTab::new("processing", "Processing", sections).icon(Icon::RefreshCw))
 }
@@ -816,21 +820,34 @@ impl ValidationRule for ValidRegexWhenToggled {
         if !matches!(field.get("use_regex"), Some(InputValue::Bool(true))) {
             return Ok(());
         }
-        let patterns = match field.value {
-            Some(InputValue::Array(items)) => items.iter().filter_map(InputValue::as_str).collect(),
-            Some(value) => value.as_str().into_iter().collect::<Vec<_>>(),
-            None => Vec::new(),
-        };
-        for pattern in patterns.into_iter().filter(|pattern| !pattern.is_empty()) {
-            if Pattern::from_user_input(pattern, "u").is_err() {
-                return Err(field.reject(
-                    Message::new("The pattern \":pattern\" is not a valid regular expression.")
-                        .with("pattern", pattern),
-                ));
-            }
-        }
-        Ok(())
+        valid_patterns(field)
     }
+}
+
+/// `ValidRegexPattern`: the pattern (or each of a list's) compiles as the import wraps it.
+pub(super) struct ValidRegexPattern;
+
+impl ValidationRule for ValidRegexPattern {
+    async fn validate(&self, field: &InputField<'_>) -> Result<(), RuleError> {
+        valid_patterns(field)
+    }
+}
+
+/// `ValidRegexPattern::validate()`: the first pattern that doesn't compile, rejected.
+fn valid_patterns(field: &InputField<'_>) -> Result<(), RuleError> {
+    let patterns = match field.value {
+        Some(InputValue::Array(items)) => items.iter().filter_map(InputValue::as_str).collect(),
+        Some(value) => value.as_str().into_iter().collect::<Vec<_>>(),
+        None => Vec::new(),
+    };
+    for pattern in patterns.into_iter().filter(|pattern| !pattern.is_empty()) {
+        if Pattern::from_user_input(pattern, "u").is_err() {
+            return Err(field.reject(
+                Message::new("The pattern \":pattern\" is not a valid regular expression.").with("pattern", pattern),
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// A URL find & replace rule.
@@ -1409,4 +1426,417 @@ pub(super) fn priority_attributes(items: &[PriorityAttribute]) -> Value {
         .filter_map(|item| item.attribute.clone())
         .map(Value::from)
         .collect()
+}
+
+/// The morph name of a custom playlist's tags (`Relation::morphMap()`).
+const CUSTOM_PLAYLIST_MORPH: &str = "custom_playlist";
+
+/// Groups (or categories) of the source to pick from, by id, named (`pluck('name', 'id')`
+/// of those with a name).
+async fn auto_add_group_choices(playlist_id: i64, kind: &str) -> laravel::Result<Vec<Choice>> {
+    let named = |name: &Option<String>| name.as_deref().is_some_and(|name| !name.is_empty());
+    if kind == "series_categories" {
+        return Ok(Category::query()
+            .filter(Category::playlist_id.eq(playlist_id))
+            .order_by(Category::name.asc())
+            .get()
+            .await?
+            .into_iter()
+            .filter(|category| named(&category.name))
+            .map(|category| Choice::new(&category.id.to_string(), category.name.as_deref().unwrap_or_default()))
+            .collect());
+    }
+    let group_type = if kind == "vod_groups" { "vod" } else { "live" };
+    Ok(Group::query()
+        .filter(Group::playlist_id.eq(playlist_id) & Group::kind.eq(group_type))
+        .order_by(Group::name.asc())
+        .get()
+        .await?
+        .into_iter()
+        .filter(|group| named(&group.name))
+        .map(|group| Choice::new(&group.id.to_string(), group.name.as_deref().unwrap_or_default()))
+        .collect())
+}
+
+/// A custom playlist's groups (`groupTags()`) or, for series, categories (`categoryTags()`),
+/// by name.
+async fn custom_playlist_tags(custom_playlist: &OutputCustomPlaylist, series: bool) -> laravel::Result<Vec<Choice>> {
+    let tag_type = if series {
+        format!("{}-category", custom_playlist.uuid)
+    } else {
+        custom_playlist.uuid.clone()
+    };
+    let names: Vec<Value> = db::table("tags")
+        .join("taggables", col("tags.id").eq(col("taggables.tag_id")))
+        .filter(
+            col("taggables.taggable_type").eq(CUSTOM_PLAYLIST_MORPH)
+                & col("taggables.taggable_id").eq(custom_playlist.id)
+                & col("tags.type").eq(tag_type),
+        )
+        .order_by(col("tags.id").asc())
+        .pluck("tags.name")
+        .await?;
+    let mut seen = BTreeSet::new();
+    Ok(names
+        .iter()
+        .map(crate::playlist::output::alias::tag_name)
+        .filter(|name| seen.insert(name.clone()))
+        .map(|name| Choice::new(&name, &name))
+        .collect())
+}
+
+/// A channel as the picker names it: its custom title, else its title, custom name or name.
+fn channel_label(channel: &Channel) -> String {
+    [
+        &channel.title_custom,
+        &channel.title,
+        &channel.name_custom,
+        &channel.name,
+    ]
+    .into_iter()
+    .find_map(Clone::clone)
+    .unwrap_or_default()
+}
+
+/// Auto-Add to Custom Playlist: rules syncing the source's groups into a custom playlist after
+/// each sync.
+async fn auto_add_section(playlist: &Playlist) -> laravel::Result<FormSection> {
+    let user_id = playlist.user_id.unwrap_or_default();
+    let custom_playlists = OutputCustomPlaylist::query()
+        .filter(OutputCustomPlaylist::user_id.eq(user_id))
+        .order_by(OutputCustomPlaylist::name.asc())
+        .get()
+        .await?;
+    let mut category = Field::select("category", "Select Group", Vec::<(String, String)>::new())
+        .column_span(2)
+        .visible_when_equals("mode", "select")
+        .hidden_when_all(&[("custom_playlist_id", json!(""))]);
+    for custom_playlist in &custom_playlists {
+        let id = custom_playlist.id.to_string();
+        let groups = custom_playlist_tags(custom_playlist, false).await?;
+        for kind in ["live_groups", "vod_groups"] {
+            category = category.options_when_all(
+                &[("custom_playlist_id", json!(id)), ("type", json!(kind))],
+                groups.clone(),
+            );
+        }
+        category = category.options_when_all(
+            &[("custom_playlist_id", json!(id)), ("type", json!("series_categories"))],
+            custom_playlist_tags(custom_playlist, true).await?,
+        );
+    }
+    // The picked channels' names, for every rule's
+    let picked: Vec<i64> = crate::playlist::output::items(playlist.auto_sync_to_custom_config.as_ref())
+        .iter()
+        .flat_map(|rule| crate::playlist::output::items(rule.get("channels")))
+        .map(|id| php_json::int(&id))
+        .collect();
+    let labels: BTreeMap<String, String> = if picked.is_empty() {
+        BTreeMap::new()
+    } else {
+        Channel::query()
+            .filter(Channel::id.is_in(picked) & Channel::playlist_id.eq(playlist.id))
+            .get()
+            .await?
+            .iter()
+            .map(|channel| (channel.id.to_string(), channel_label(channel)))
+            .collect()
+    };
+    let new_only = [("group_filter", json!("new_only"))];
+    let series = [("type", json!("series_categories"))];
+    let no_custom_playlist = [("custom_playlist_id", json!(""))];
+
+    let rules = Field::repeater(
+        "auto_sync_to_custom_config",
+        "",
+        vec![
+            Field::select(
+                "type",
+                "Source Type",
+                [
+                    ("live_groups", "Live Groups"),
+                    ("vod_groups", "VOD Groups"),
+                    ("series_categories", "Series Categories"),
+                ]
+                .map(|(value, label)| (value.to_owned(), label.to_owned())),
+            )
+            .required()
+            .sets_on_change(
+                None,
+                &[
+                    ("groups", json!([])),
+                    ("channels", json!([])),
+                    ("channel_name_patterns", json!([])),
+                    ("group_filter", json!("selected")),
+                ],
+            ),
+            Field::select(
+                "group_filter",
+                "Group Filter",
+                [("selected", "Selected Groups"), ("new_only", "New Groups Only")]
+                    .map(|(value, label)| (value.to_owned(), label.to_owned())),
+            )
+            .required()
+            .info(r#""New Groups Only" automatically syncs any group flagged as new (first import or re-added) into the Custom Playlist, without needing to select them manually."#)
+            .hidden_when_all(&series)
+            .sets_on_change(
+                None,
+                &[
+                    ("groups", json!([])),
+                    ("channels", json!([])),
+                    ("channel_name_patterns", json!([])),
+                ],
+            ),
+            Field::select(
+                "custom_playlist_id",
+                "Custom Playlist",
+                custom_playlists
+                    .iter()
+                    .map(|custom_playlist| (custom_playlist.id.to_string(), custom_playlist.name.clone()))
+                    .collect::<Vec<_>>(),
+            )
+            .required()
+            .column_span(2)
+            .sets_on_change(
+                None,
+                &[
+                    ("mode", json!("original")),
+                    ("category", json!("")),
+                    ("new_category", json!("")),
+                    ("groups", json!([])),
+                ],
+            ),
+            Field::multi_select(
+                "groups",
+                "Groups",
+                auto_add_group_choices(playlist.id, "live_groups").await?,
+            )
+            .options_when(
+                "type",
+                "vod_groups",
+                auto_add_group_choices(playlist.id, "vod_groups").await?,
+            )
+            .options_when(
+                "type",
+                "series_categories",
+                auto_add_group_choices(playlist.id, "series_categories").await?,
+            )
+            .column_span_full()
+            .hidden_when_all(&new_only),
+            Field::search_select(
+                "channels",
+                "Limit to Channels",
+                format!("/playlists/{}/auto-add-channels", playlist.id),
+                &["groups"],
+                labels,
+            )
+            .column_span(2)
+            .visible_when_equals("group_filter", "selected")
+            .hidden_when_all(&series)
+            .help("Leave empty to include all channels in the selected groups."),
+            Field::tags("channel_name_patterns", "Channel Name Patterns", &[])
+                .placeholder("Regex, e.g. ^ESPN")
+                .column_span(2)
+                .visible_when_equals("group_filter", "selected")
+                .hidden_when_all(&series)
+                .info("Optional regex (case-sensitive, no delimiters). Only channels whose name matches, or that are picked, are synced. Leave empty to sync all."),
+            Field::select(
+                "sync_mode",
+                "Sync Mode",
+                [("full_sync", "Sync (add & remove)"), ("add_only", "Add only")]
+                    .map(|(value, label)| (value.to_owned(), label.to_owned())),
+            )
+            .required()
+            .column_span(2)
+            .info(r#""Sync" adds new channels and removes channels no longer in the source group. "Add only" never removes channels from the Custom Playlist."#),
+            Field::select(
+                "mode",
+                "Group Assignment",
+                [
+                    ("original", "Use original group name"),
+                    ("select", "Select existing group"),
+                    ("create", "Create new group"),
+                ]
+                .map(|(value, label)| (value.to_owned(), label.to_owned())),
+            )
+            .required()
+            .column_span(2)
+            .hidden_when_all(&no_custom_playlist),
+            category,
+            Field::text("new_category", "New Group Name")
+                .column_span(2)
+                .visible_when_equals("mode", "create")
+                .hidden_when_all(&no_custom_playlist),
+            Field::toggle("enabled", "Enabled").on().column_span_full(),
+        ],
+        4,
+    )
+    .repeater_items(
+        "Add auto-add rule",
+        &["type", "custom_playlist_id"],
+        "New rule",
+        BTreeMap::from([
+            ("enabled".to_owned(), json!(true)),
+            ("type".to_owned(), json!("live_groups")),
+            ("group_filter".to_owned(), json!("selected")),
+            ("groups".to_owned(), json!([])),
+            ("custom_playlist_id".to_owned(), json!("")),
+            ("channels".to_owned(), json!([])),
+            ("channel_name_patterns".to_owned(), json!([])),
+            ("sync_mode".to_owned(), json!("full_sync")),
+            ("mode".to_owned(), json!("original")),
+            ("category".to_owned(), json!("")),
+            ("new_category".to_owned(), json!("")),
+        ]),
+    )
+    .item_label_joined()
+    .reorderable()
+    .disabled_by("enabled")
+    .column_span_full();
+
+    Ok(FormSection::new(Some("Auto-Add to Custom Playlist"), vec![rules])
+        .description("Configure groups to automatically sync into Custom Playlists after each successful sync. Each rule syncs the selected source group(s) into one Custom Playlist."))
+}
+
+/// The Auto-Add rules as the form edits them: ids as text, and each unset field at its
+/// default.
+pub(super) fn auto_add_values(playlist: &Playlist) -> Vec<(String, Value)> {
+    let rules: Vec<Value> = crate::playlist::output::items(playlist.auto_sync_to_custom_config.as_ref())
+        .iter()
+        .map(|rule| {
+            let field = |name: &str| rule.get(name).filter(|value| !value.is_null());
+            let text = |name: &str, default: &str| field(name).map_or_else(|| default.to_owned(), php_json::to_string);
+            let ids = |name: &str| -> Vec<String> {
+                crate::playlist::output::items(field(name))
+                    .iter()
+                    .map(php_json::to_string)
+                    .collect()
+            };
+            json!({
+                "enabled": field("enabled").is_none_or(php_json::truthy),
+                "type": text("type", "live_groups"),
+                "group_filter": text("group_filter", "selected"),
+                "groups": ids("groups"),
+                "custom_playlist_id": text("custom_playlist_id", ""),
+                "channels": ids("channels"),
+                "channel_name_patterns": ids("channel_name_patterns"),
+                "sync_mode": text("sync_mode", "full_sync"),
+                "mode": text("mode", "original"),
+                "category": text("category", ""),
+                "new_category": text("new_category", ""),
+            })
+        })
+        .collect();
+    vec![("auto_sync_to_custom_config".to_owned(), json!(rules))]
+}
+
+/// An Auto-Add rule.
+#[laravel::input]
+pub struct AutoAddRule {
+    enabled: Option<bool>,
+    #[validate(
+        required,
+        one_of("live_groups", "vod_groups", "series_categories"),
+        label = "Source Type"
+    )]
+    pub(super) r#type: Option<String>,
+    #[validate(one_of("selected", "new_only"), label = "Group Filter")]
+    pub(super) group_filter: Option<String>,
+    pub(super) groups: Option<Vec<String>>,
+    #[validate(required, label = "Custom Playlist")]
+    pub(super) custom_playlist_id: Option<String>,
+    pub(super) channels: Option<Vec<String>>,
+    #[validate(ValidRegexPattern, label = "Channel Name Patterns")]
+    channel_name_patterns: Option<Vec<String>>,
+    #[validate(required, one_of("full_sync", "add_only"), label = "Sync Mode")]
+    sync_mode: Option<String>,
+    #[validate(required, one_of("original", "select", "create"), label = "Group Assignment")]
+    pub(super) mode: Option<String>,
+    pub(super) category: Option<String>,
+    pub(super) new_category: Option<String>,
+}
+
+impl AutoAddRule {
+    /// Whether it syncs the groups flagged new rather than those picked.
+    pub(super) fn new_only(&self) -> bool {
+        self.r#type.as_deref() != Some("series_categories") && self.group_filter.as_deref() == Some("new_only")
+    }
+}
+
+/// Ids picked in a select, as numbers.
+fn ids(values: Option<&Vec<String>>) -> Vec<i64> {
+    values
+        .into_iter()
+        .flatten()
+        .filter_map(|value| value.parse().ok())
+        .collect()
+}
+
+/// The Auto-Add rules as stored, in order.
+pub(super) fn auto_add_rules(rules: &[AutoAddRule]) -> Value {
+    rules
+        .iter()
+        .map(|rule| {
+            json!({
+                "enabled": rule.enabled.unwrap_or(true),
+                "type": rule.r#type,
+                "group_filter": if rule.new_only() { "new_only" } else { "selected" },
+                "groups": if rule.new_only() { Vec::new() } else { ids(rule.groups.as_ref()) },
+                "custom_playlist_id": rule.custom_playlist_id.as_deref().and_then(|id| id.parse::<i64>().ok()),
+                "channels": ids(rule.channels.as_ref()),
+                "channel_name_patterns": rule.channel_name_patterns.clone().unwrap_or_default(),
+                "sync_mode": rule.sync_mode,
+                "mode": rule.mode,
+                "category": filled(&rule.category),
+                "new_category": filled(&rule.new_category),
+            })
+        })
+        .collect()
+}
+
+/// The "Limit to Channels" search.
+#[laravel::query]
+pub struct ChannelSearch {
+    search: Option<String>,
+    groups: Option<Vec<String>>,
+}
+
+/// A found channel.
+#[derive(serde::Serialize)]
+pub struct FoundChannel {
+    value: String,
+    label: String,
+}
+
+/// "Limit to Channels"' search (`getSearchResultsUsing()`): the source's channels in the rule's
+/// groups whose title or name holds the search, at most 50.
+pub async fn auto_add_channels(
+    user: laravel::auth::Authenticated<crate::models::User>,
+    Params(id): Params<i64>,
+    Query(query): Query<ChannelSearch>,
+) -> laravel::Result<Json<Vec<FoundChannel>>> {
+    let playlist = super::sources::find(&user, id).await?;
+    let groups = ids(query.groups.as_ref());
+    let search = query.search.unwrap_or_default();
+    if groups.is_empty() {
+        return Ok(Json(Vec::new()));
+    }
+    let channels = Channel::query()
+        .filter(Channel::playlist_id.eq(playlist.id) & Channel::group_id.is_in(groups))
+        .filter(db::any(
+            ["title", "title_custom", "name", "name_custom"].map(|column| col(column).contains(search.as_str())),
+        ))
+        .order_by(Channel::title.asc())
+        .limit(50)
+        .get()
+        .await?;
+    Ok(Json(
+        channels
+            .iter()
+            .map(|channel| FoundChannel {
+                value: channel.id.to_string(),
+                label: channel_label(channel),
+            })
+            .collect(),
+    ))
 }

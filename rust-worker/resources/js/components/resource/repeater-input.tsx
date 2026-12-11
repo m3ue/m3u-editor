@@ -9,7 +9,7 @@ import { __ } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { type FieldAction, type Field as FieldDefinition } from '@/wayfinder/pages';
 
-import { effectsOf, type FieldValue, FormField, isVisible } from './form-field';
+import { effectsOf, type FieldValue, FormField, isVisible, optionsFor } from './form-field';
 import { icons } from './icons';
 
 /** A repeater's record: its fields' values (and its `id` once saved). */
@@ -41,13 +41,15 @@ function editable(value: unknown): FieldValue {
 }
 
 /** A card field's value as its title shows it: a select's by its option's label. */
-function shown(field: FieldDefinition | undefined, value: unknown): string | null {
+function shown(field: FieldDefinition | undefined, value: unknown, scope: Record<string, unknown>): string | null {
     const values = Array.isArray(value) ? value : [value];
     const labels = values
         .filter((item) => (typeof item === 'string' && item.trim() !== '') || typeof item === 'number')
         .map((item) => {
             const options =
-                field?.input.type === 'select' || field?.input.type === 'multi_select' ? field.input.options : [];
+                field && (field.input.type === 'select' || field.input.type === 'multi_select')
+                    ? optionsFor(field, field.input.options, scope)
+                    : [];
             const option = options.find((choice) => choice.value === String(item));
             return option ? __(option.label) : String(item);
         });
@@ -143,6 +145,7 @@ export function RepeaterInput({
                 shown(
                     fields.find((field) => field.name === name),
                     item[name],
+                    { ...context, ...item },
                 ),
             )
             .filter((part): part is string => part !== null);

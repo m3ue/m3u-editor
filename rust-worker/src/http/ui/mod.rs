@@ -82,6 +82,7 @@ pub fn routes(route: &mut Router) {
             route.post("/playlists/{record}/test-fallback-url", source_form::test_fallback_url);
             route.post("/playlists/{record}/test-primary-profile", source_form::test_primary_profile);
             route.post("/playlists/{record}/test-profile", source_form::test_profile);
+            route.get("/playlists/{record}/auto-add-channels", source_processing::auto_add_channels);
             // make:resource adds routes above this line
         });
     });

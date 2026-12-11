@@ -295,6 +295,7 @@ pub async fn save(before: &Playlist, after: &Playlist, root: Option<&str>, now: 
                 internal_auth_secret,
                 import_prefs,
                 auto_merge_config,
+                auto_sync_to_custom_config,
                 auto_merge_channels_enabled,
                 auto_merge_deactivate_failover,
                 url_find_replace_rules,

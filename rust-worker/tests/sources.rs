@@ -1316,3 +1316,102 @@ async fn auto_merge_settings_save_into_their_config(app: Application) -> laravel
     assert!(column::<bool>("auto_merge_deactivate_failover", news).await?);
     Ok(())
 }
+
+#[laravel::test]
+async fn auto_add_rules_save_and_search_the_sources_channels(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let bob = user("bob@example.com").await?;
+    let news = playlist(&alice, "News", Values::new()).await?;
+    let custom = |user: &User, name: &str| {
+        db::table("custom_playlists").insert_get_id(
+            Values::new()
+                .set("name", name)
+                .set("uuid", laravel::str::uuid().to_string())
+                .set("user_id", user.id),
+            "id",
+        )
+    };
+    let favorites: i64 = custom(&alice, "Favorites").await?;
+    let theirs: i64 = custom(&bob, "Theirs").await?;
+    let sports: i64 = db::table("groups")
+        .insert_get_id(
+            Values::new()
+                .set("name", "Sports")
+                .set("type", "live")
+                .set("user_id", alice.id)
+                .set("playlist_id", news),
+            "id",
+        )
+        .await?;
+    for (title, group) in [("ESPN", Some(sports)), ("ESPN 2", None)] {
+        db::table("channels")
+            .insert(
+                Values::new()
+                    .set("title", title)
+                    .set("name", title)
+                    .set("user_id", alice.id)
+                    .set("playlist_id", news)
+                    .set("group_id", group)
+                    .set("is_vod", false)
+                    .set("enabled", true),
+            )
+            .await?;
+    }
+
+    // The channel picker finds the rule's groups' channels only
+    let found = app
+        .get(format!("/playlists/{news}/auto-add-channels?search=espn&groups[]={sports}"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(found.as_array().map(Vec::len), Some(1));
+    assert_eq!(found[0]["label"], "ESPN");
+    let espn = found[0]["value"].as_str().unwrap_or_default().to_owned();
+
+    let rule = |custom_playlist: i64, groups: serde_json::Value, mode: &str| {
+        json!({
+            "enabled": true, "type": "live_groups", "group_filter": "selected", "groups": groups,
+            "custom_playlist_id": custom_playlist.to_string(), "channels": [espn], "channel_name_patterns": ["^ESPN"],
+            "sync_mode": "add_only", "mode": mode, "category": "", "new_category": "",
+        })
+    };
+    app.put(format!("/playlists/{news}"))
+        .acting_as(&alice)
+        .json(json!({"auto_sync_to_custom_config": [
+            rule(theirs, json!([sports.to_string()]), "original"),
+            rule(favorites, json!([]), "select"),
+        ]}))
+        .await
+        .assert_invalid(&[
+            "auto_sync_to_custom_config.0.custom_playlist_id",
+            "auto_sync_to_custom_config.1.groups",
+            "auto_sync_to_custom_config.1.category",
+        ]);
+
+    app.put(format!("/playlists/{news}"))
+        .acting_as(&alice)
+        .json(json!({"auto_sync_to_custom_config": [rule(favorites, json!([sports.to_string()]), "original")]}))
+        .await
+        .assert_redirect();
+    let rules: serde_json::Value = column("auto_sync_to_custom_config", news).await?;
+    assert_eq!(rules[0]["custom_playlist_id"], favorites);
+    assert_eq!(rules[0]["groups"], json!([sports]));
+    assert_eq!(rules[0]["channels"], json!([espn.parse::<i64>().unwrap_or_default()]));
+    assert_eq!(rules[0]["sync_mode"], "add_only");
+    assert_eq!(rules[0]["category"], serde_json::Value::Null);
+
+    // The picked channel shows by name on the form
+    app.get(format!("/playlists/{news}/edit"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("form.values.auto_sync_to_custom_config.0.groups", json!([sports.to_string()]))
+        .equals("form.tabs.4.sections.20.label", "Auto-Add to Custom Playlist")
+        .equals(
+            "form.tabs.4.sections.20.fields.0.input.fields.4.input.labels",
+            json!({ (espn.clone()): "ESPN" }),
+        );
+    Ok(())
+}

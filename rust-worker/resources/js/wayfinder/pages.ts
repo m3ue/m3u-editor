@@ -221,21 +221,21 @@ disabled_by: string | null, } | { "type": "list", default: Array<string>, placeh
 /**
  * A "Clear all" beside the label, confirmed with this question.
  */
-clearable: string | null, } | { "type": "tags", default: Array<string>, suggestions: Array<string>, } | { "type": "buttons", options: Array<Choice>, default: string | null, } | { "type": "file", accept: Array<string>, } | { "type": "checkboxes", options: Array<Choice>, default: Array<string>, bulk_toggleable: boolean, };
+clearable: string | null, } | { "type": "search_select", url: string, sends: Array<string>, labels: { [key in string]: string }, } | { "type": "tags", default: Array<string>, suggestions: Array<string>, } | { "type": "buttons", options: Array<Choice>, default: string | null, } | { "type": "file", accept: Array<string>, } | { "type": "checkboxes", options: Array<Choice>, default: Array<string>, bulk_toggleable: boolean, };
 
 export type JsonValue = number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
 
 /**
- * A label a field takes while another field holds a value.
+ * A label a field takes while other fields hold their values.
  */
-export type LabelVariant = { when: Condition, label: string, };
+export type LabelVariant = { when: Array<Condition>, label: string, };
 
 export type Method = "get" | "post" | "put" | "patch" | "delete";
 
 /**
- * A select's options while another field holds a value.
+ * A select's options while other fields hold their values.
  */
-export type OptionsVariant = { when: Condition, options: Array<Choice>, };
+export type OptionsVariant = { when: Array<Condition>, options: Array<Choice>, };
 
 /**
  * Which page of rows the table shows.
