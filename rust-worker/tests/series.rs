@@ -1,5 +1,6 @@
 //! Series: the playlist tabs, the filters, search and counts, the sort cell and switch, and
-//! the header's merge, metadata, TMDB, .strm sync, date sort and Find & Replace actions.
+//! the header's merge, metadata, TMDB, .strm sync, date sort and Find & Replace actions, the
+//! bulk and row actions, and the edit page.
 
 use app::jobs::{FindAndReplace, MergePlaylistSeries, ProbeVodStreams, ProcessSeriesMetadata, RunFollowUps, Unmerge};
 use app::models::User;
@@ -433,5 +434,182 @@ async fn running_the_bulk_and_row_actions(app: Application) -> laravel::Result<(
         db::table("series").filter(col("user_id").eq(alice.id)).count().await?,
         0
     );
+    Ok(())
+}
+
+#[laravel::test]
+async fn editing_a_series(app: Application) -> laravel::Result<()> {
+    let queue = queue::fake().only::<ProcessSeriesMetadata>();
+    let alice = user("alice@example.com").await?;
+    let bob = user("bob@example.com").await?;
+    let provider = playlist(&alice, "Provider").await?;
+    let backup_provider = playlist(&alice, "Backup").await?;
+    let drama = series(
+        &alice,
+        provider,
+        "Drama",
+        Values::new()
+            .set("release_date", "Aired 2019-05-03")
+            .set("rating_5based", 4.5)
+            .set("backdrop_path", json!(["https://images.test/one.jpg"])),
+    )
+    .await?;
+    let backup = series(&alice, backup_provider, "Drama", Values::new()).await?;
+    let pilot = episode(
+        &alice,
+        provider,
+        drama,
+        Values::new()
+            .set("season", 1)
+            .set("episode_num", 1)
+            .set("enabled", true),
+    )
+    .await?;
+    let backup_pilot = episode(
+        &alice,
+        backup_provider,
+        backup,
+        Values::new().set("season", 1).set("episode_num", 1),
+    )
+    .await?;
+    let category = insert(
+        "categories",
+        Values::new()
+            .set("name", "Dramas")
+            .set("name_internal", "Dramas")
+            .set("user_id", alice.id)
+            .set("playlist_id", provider),
+    )
+    .await?;
+    let elsewhere = insert(
+        "categories",
+        Values::new()
+            .set("name", "Elsewhere")
+            .set("name_internal", "Elsewhere")
+            .set("user_id", alice.id)
+            .set("playlist_id", backup_provider),
+    )
+    .await?;
+
+    app.get(format!("/series/{drama}/edit"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("series/Edit")
+        .equals("title", "Drama")
+        .equals("form.values.release_date", "2019-05-03")
+        .equals("form.values.rating_5based", 4)
+        .equals("form.values.backdrop_path", json!(["https://images.test/one.jpg"]))
+        .equals("form.values.failovers", json!([]));
+    app.get(format!("/series/{drama}/edit"))
+        .acting_as(&bob)
+        .await
+        .assert_not_found();
+
+    // The failover search leaves out the series itself and the picked ones
+    app.get(format!("/series/{drama}/failover-series?search=Dra"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_json(json!([{"value": backup.to_string(), "label": "Drama [Backup]"}]));
+    app.get(format!(
+        "/series/{drama}/failover-series?search=Dra&failovers[]={backup}"
+    ))
+    .acting_as(&alice)
+    .await
+    .assert_json(json!([]));
+
+    // A category of another playlist isn't offered, so it can't be saved
+    app.put(format!("/series/{drama}"))
+        .acting_as(&alice)
+        .json(json!({"name": "Drama", "category_id": [elsewhere.to_string()]}))
+        .await
+        .assert_unprocessable();
+    app.put(format!("/series/{drama}"))
+        .acting_as(&alice)
+        .json(json!({"name": "", "category_id": []}))
+        .await
+        .assert_unprocessable();
+    app.put(format!("/series/{drama}"))
+        .acting_as(&alice)
+        .json(json!({"failovers": [drama.to_string()]}))
+        .await
+        .assert_unprocessable();
+
+    app.put(format!("/series/{drama}"))
+        .acting_as(&alice)
+        .json(json!({
+            "name": "Drama HD",
+            "enabled": true,
+            "category_id": [category.to_string()],
+            "release_date": "2019-05-03",
+            "rating_5based": 4,
+            "genre": "",
+            "backdrop_path": ["https://images.test/two.jpg", ""],
+            "failovers": [backup.to_string()],
+        }))
+        .await
+        .assert_redirect();
+    assert_eq!(
+        column::<String>("series", drama, "name").await?.as_deref(),
+        Some("Drama HD")
+    );
+    assert_eq!(column::<i64>("series", drama, "category_id").await?, Some(category));
+    // Shown as stored, so left alone
+    assert_eq!(
+        column::<String>("series", drama, "release_date").await?.as_deref(),
+        Some("Aired 2019-05-03")
+    );
+    assert_eq!(column::<f64>("series", drama, "rating_5based").await?, Some(4.5));
+    assert_eq!(
+        column::<serde_json::Value>("series", drama, "backdrop_path").await?,
+        Some(json!(["https://images.test/two.jpg"]))
+    );
+    // The failover's episodes are linked by season and episode number
+    let linked = db::table("episode_failovers")
+        .filter(col("episode_id").eq(pilot) & col("episode_failover_id").eq(backup_pilot))
+        .count()
+        .await?;
+    assert_eq!(linked, 1);
+
+    // Taking the failover out unlinks its episodes
+    app.put(format!("/series/{drama}"))
+        .acting_as(&alice)
+        .json(json!({"failovers": []}))
+        .await
+        .assert_redirect();
+    assert_eq!(
+        db::table("series_failovers")
+            .filter(col("series_id").eq(drama))
+            .count()
+            .await?,
+        0
+    );
+    assert_eq!(
+        db::table("episode_failovers")
+            .filter(col("episode_id").eq(pilot))
+            .count()
+            .await?,
+        0
+    );
+
+    app.post(format!("/series/{drama}/disable-episodes"))
+        .acting_as(&alice)
+        .json(json!({}))
+        .await
+        .assert_redirect();
+    assert_eq!(column::<bool>("episodes", pilot, "enabled").await?, Some(false));
+    app.post(format!("/series/{drama}/fetch-metadata"))
+        .acting_as(&alice)
+        .json(json!({}))
+        .await
+        .assert_redirect();
+    queue.assert_pushed::<ProcessSeriesMetadata>();
+    app.post(format!("/series/{drama}/enable-episodes"))
+        .acting_as(&bob)
+        .json(json!({}))
+        .await
+        .assert_not_found();
     Ok(())
 }

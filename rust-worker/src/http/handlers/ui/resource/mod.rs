@@ -1103,6 +1103,10 @@ pub enum Input {
     Email {
         default: Option<String>,
     },
+    /// A date (Filament's `DatePicker`), sent as `YYYY-MM-DD`.
+    Date {
+        default: Option<String>,
+    },
     Textarea {
         default: Option<String>,
     },
@@ -1507,6 +1511,10 @@ impl Field {
 
     pub fn email(name: &str, label: &str) -> Self {
         Self::new(name, label, Input::Email { default: None })
+    }
+
+    pub fn date(name: &str, label: &str) -> Self {
+        Self::new(name, label, Input::Date { default: None })
     }
 
     pub fn textarea(name: &str, label: &str) -> Self {
@@ -1948,6 +1956,7 @@ impl Field {
         match &mut self.input {
             Input::Text { default }
             | Input::Email { default }
+            | Input::Date { default }
             | Input::Textarea { default }
             | Input::Select { default, .. }
             | Input::Buttons { default, .. }

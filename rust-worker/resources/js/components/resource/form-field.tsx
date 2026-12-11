@@ -692,12 +692,12 @@ export function FormField({
                     onChange={(event) => onChange(event.target.files?.[0] ?? null)}
                 />
             )}
-            {(field.input.type === 'text' || field.input.type === 'email' || field.input.type === 'cron') &&
+            {(field.input.type === 'text' || field.input.type === 'email' || field.input.type === 'date' || field.input.type === 'cron') &&
                 (field.suffix || (onAction && field.actions.length > 0) || inlineTester ? (
                     <InputGroup>
                         <InputGroupInput
                             id={id}
-                            type={field.input.type === 'email' ? 'email' : 'text'}
+                            type={field.input.type === 'email' || field.input.type === 'date' ? field.input.type : 'text'}
                             value={text}
                             placeholder={placeholder}
                             required={field.required}
@@ -720,7 +720,7 @@ export function FormField({
                 ) : (
                     <Input
                         id={id}
-                        type={field.input.type === 'email' ? 'email' : 'text'}
+                        type={field.input.type === 'email' || field.input.type === 'date' ? field.input.type : 'text'}
                         value={text}
                         placeholder={placeholder}
                         required={field.required}

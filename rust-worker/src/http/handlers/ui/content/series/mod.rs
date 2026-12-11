@@ -3,6 +3,7 @@
 //! .strm sync, date sort and Find & Replace actions.
 
 pub(super) mod actions;
+pub(super) mod form;
 
 use laravel::auth::Authenticated;
 use laravel::db::{self, col};
@@ -271,7 +272,7 @@ async fn table(user: &User, query: &SeriesQuery, root_url: &str) -> laravel::Res
             .cell("playlist", playlist.map(|playlist| playlist.name.clone()))
             .cell("created_at", formatted(series.created_at))
             .cell("updated_at", formatted(series.updated_at))
-            .actions(&["move", "fetch_tmdb_ids", "process", "sync", "probe", "delete"]);
+            .actions(&["move", "fetch_tmdb_ids", "process", "sync", "probe", "delete", "edit"]);
         if let Some(plot) = plot(series) {
             row = row.description("name", plot);
         }

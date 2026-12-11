@@ -88,6 +88,12 @@ pub(super) fn routes(route: &mut Router) {
     route.post("/series/{record}/sync-strm", series::actions::sync_strm);
     route.post("/series/{record}/probe", series::actions::probe);
     route.delete("/series/{record}", series::actions::destroy);
+    route.get("/series/{record}/edit", series::form::edit);
+    route.put("/series/{record}", series::form::update);
+    route.get("/series/{record}/failover-series", series::form::failover_series);
+    route.post("/series/{record}/fetch-metadata", series::form::fetch_metadata);
+    route.post("/series/{record}/enable-episodes", series::form::enable_episodes);
+    route.post("/series/{record}/disable-episodes", series::form::disable_episodes);
     route.put("/series/{record}/cells", series::cells);
     route.put("/series/{record}/flags", series::flags);
     route.get("/vods", vods::index);

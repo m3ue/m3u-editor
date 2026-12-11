@@ -90,6 +90,9 @@ pub(super) fn row_actions() -> Vec<Action> {
                 ),
             ],
         ),
+        Action::visit("edit", "Edit", format!("{one}/edit"))
+            .icon(Icon::Pencil)
+            .icon_only(),
     ]
 }
 
@@ -412,7 +415,7 @@ pub struct MetadataForm {
 }
 
 /// `ProcessSeries` over the series (the row's doesn't sync its stream files).
-async fn process_series(ids: Vec<i64>, overwrite_existing: bool, sync_stream_files: bool) -> laravel::Result<()> {
+pub(super) async fn process_series(ids: Vec<i64>, overwrite_existing: bool, sync_stream_files: bool) -> laravel::Result<()> {
     if ids.is_empty() {
         return Ok(());
     }

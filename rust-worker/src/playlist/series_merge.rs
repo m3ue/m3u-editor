@@ -572,22 +572,7 @@ pub async fn repair_episode(episode_id: i64, timezone: &TimeZone) -> laravel::Re
         return Ok(());
     };
 
-    // `failoverSeries()`: the linked series that still exist, in failover order
-    let mut failover_series = Vec::new();
-    for link in SeriesFailover::query()
-        .filter(SeriesFailover::series_id.eq(series.id))
-        .order_by(SeriesFailover::sort.asc())
-        .get()
-        .await?
-    {
-        if Series::query()
-            .filter(Series::id.eq(link.series_failover_id))
-            .exists()
-            .await?
-        {
-            failover_series.push(link.series_failover_id);
-        }
-    }
+    let failover_series = failover_series(series.id).await?;
 
     // Backups with no episodes yet get one fetch per cooldown, however many of the series'
     // episodes are played
@@ -614,20 +599,79 @@ pub async fn repair_episode(episode_id: i64, timezone: &TimeZone) -> laravel::Re
         }
     }
 
-    // `linkEpisodes(onlyEpisodeId:)`: the whole series is paired, so duplicate keys are
-    // judged as a full merge judges them
+    link_episodes(&series, &failover_series, Some(episode.id), timezone).await?;
+    Ok(())
+}
+
+/// `Series::failoverSeries()`: the linked series that still exist, in failover order.
+async fn failover_series(series_id: i64) -> laravel::Result<Vec<i64>> {
+    let mut failover_series = Vec::new();
+    for link in SeriesFailover::query()
+        .filter(SeriesFailover::series_id.eq(series_id))
+        .order_by(SeriesFailover::sort.asc())
+        .get()
+        .await?
+    {
+        if Series::query()
+            .filter(Series::id.eq(link.series_failover_id))
+            .exists()
+            .await?
+        {
+            failover_series.push(link.series_failover_id);
+        }
+    }
+    Ok(failover_series)
+}
+
+/// `SeriesFailoverLinker::linkEpisodesForSeries()`: links the series' episodes to each of its
+/// failover series' episodes, in failover order. Only adds or re-sorts links, never removes them.
+pub async fn link_episodes_for_series(series: &Series, timezone: &TimeZone) -> laravel::Result<()> {
+    let failover_series = failover_series(series.id).await?;
+    link_episodes(series, &failover_series, None, timezone).await
+}
+
+/// `SeriesFailoverLinker::linkEpisodes()`: the whole series is paired, so duplicate keys are
+/// judged as a full merge judges them, but with `only_episode` only that episode's links are
+/// written.
+async fn link_episodes(
+    series: &Series,
+    failover_series: &[i64],
+    only_episode: Option<i64>,
+    timezone: &TimeZone,
+) -> laravel::Result<()> {
+    if failover_series.is_empty() {
+        return Ok(());
+    }
     let master_episodes = episodes_for_series(series.id).await?;
     let now = Some(app_time::now(timezone));
     for (index, failover) in failover_series.iter().enumerate() {
         let failover_episodes = episodes_for_series(*failover).await?;
         for (master, backup) in pair_episodes(&master_episodes, &failover_episodes) {
-            if master.id != episode.id {
+            if only_episode.is_some_and(|id| id != master.id) {
                 continue;
             }
             let sort = i32::try_from(index + 1).unwrap_or(i32::MAX);
             save_episode_link(master.id, backup.id, series.user_id.unwrap_or_default(), sort, now).await?;
         }
     }
+    Ok(())
+}
+
+/// `SeriesFailoverLinker::unlinkEpisodes()`: drops the episode links between a series and the
+/// series it's no longer linked to.
+pub async fn unlink_episodes(series_id: i64, unlinked_series_ids: &[i64]) -> laravel::Result<()> {
+    if unlinked_series_ids.is_empty() {
+        return Ok(());
+    }
+    let episode_ids = |series: db::Condition| db::table("episodes").filter(series).select(["id"]);
+    EpisodeFailover::query()
+        .filter(EpisodeFailover::episode_id.is_in(episode_ids(col("series_id").eq(series_id))))
+        .filter(
+            EpisodeFailover::episode_failover_id
+                .is_in(episode_ids(col("series_id").is_in(unlinked_series_ids.to_vec()))),
+        )
+        .delete()
+        .await?;
     Ok(())
 }
 
