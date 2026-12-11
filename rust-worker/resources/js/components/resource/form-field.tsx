@@ -1,7 +1,18 @@
-import { Eye, EyeOff, Info, TriangleAlert, WandSparkles } from 'lucide-react';
+import { CircleHelp, Eye, EyeOff, Info, TriangleAlert, WandSparkles, X } from 'lucide-react';
 import { useState } from 'react';
 
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+    AlertDialogTrigger,
+} from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
@@ -36,6 +47,7 @@ import { icons } from './icons';
 import { ListInput } from './list-input';
 import { MultiSelect } from './multi-select';
 import { RepeaterInput, type RepeaterItem } from './repeater-input';
+import { TagsInput } from './tags-input';
 
 /** What a form holds for a field. */
 export type FieldValue = string | boolean | string[] | RepeaterItem[] | File | null;
@@ -55,6 +67,7 @@ export function initialValue(field: FieldDefinition, values?: Record<string, unk
         case 'buttons':
             return field.input.default ?? '';
         case 'multi_select':
+        case 'tags':
         case 'list':
             return field.input.default;
         case 'number':
@@ -204,7 +217,41 @@ export function FormField({
 }) {
     const [revealed, setRevealed] = useState(false);
     const id = `field-${field.name}`;
-    const label = __(field.label);
+    // The first label whose field holds its value, else the field's own
+    const variant = field.label_variants.find(
+        (candidate) => (context ?? {})[candidate.when.field] === candidate.when.value,
+    );
+    const label = __(variant?.label ?? field.label);
+    const info = field.info && (
+        <Tooltip>
+            <TooltipTrigger asChild>
+                <CircleHelp className="size-4 text-muted-foreground" aria-label={__(field.info)} />
+            </TooltipTrigger>
+            <TooltipContent className="max-w-xs">{__(field.info)}</TooltipContent>
+        </Tooltip>
+    );
+    const clear = field.input.type === 'multi_select' && field.input.clearable && (
+        <AlertDialog>
+            <AlertDialogTrigger asChild>
+                <Button type="button" variant="link" size="xs" className="h-auto px-0 text-destructive">
+                    <X />
+                    {__('Clear all')}
+                </Button>
+            </AlertDialogTrigger>
+            <AlertDialogContent>
+                <AlertDialogHeader>
+                    <AlertDialogTitle>{__('Clear selection')}</AlertDialogTitle>
+                    <AlertDialogDescription>{__(field.input.clearable)}</AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                    <AlertDialogCancel>{__('Cancel')}</AlertDialogCancel>
+                    <AlertDialogAction variant="destructive" onClick={() => onChange([])}>
+                        {__('Clear')}
+                    </AlertDialogAction>
+                </AlertDialogFooter>
+            </AlertDialogContent>
+        </AlertDialog>
+    );
     const hint = field.hint && (
         <Tooltip>
             <TooltipTrigger asChild>
@@ -221,11 +268,13 @@ export function FormField({
         />
     );
     const labelRow =
-        hint || helper ? (
+        hint || info || helper || clear ? (
             <div className="flex items-center justify-between gap-2">
                 <FieldLabel htmlFor={id}>{label}</FieldLabel>
                 <div className="flex items-center gap-1">
+                    {info}
                     {hint}
+                    {clear}
                     {helper}
                 </div>
             </div>
@@ -247,7 +296,15 @@ export function FormField({
                     onCheckedChange={(checked) => onChange(checked)}
                 />
                 <FieldContent>
-                    <FieldLabel htmlFor={id}>{label}</FieldLabel>
+                    {info || hint ? (
+                        <div className="flex items-center gap-1.5">
+                            <FieldLabel htmlFor={id}>{label}</FieldLabel>
+                            {info}
+                            {hint}
+                        </div>
+                    ) : (
+                        <FieldLabel htmlFor={id}>{label}</FieldLabel>
+                    )}
                     {help}
                     {invalid}
                 </FieldContent>
@@ -346,6 +403,23 @@ export function FormField({
                     id={id}
                     options={field.input.options}
                     value={Array.isArray(value) ? (value as string[]) : []}
+                    placeholder={placeholder}
+                    onChange={onChange}
+                />
+                {help}
+                {invalid}
+            </Field>
+        );
+    }
+
+    if (field.input.type === 'tags') {
+        return (
+            <Field data-invalid={!!error}>
+                {labelRow}
+                <TagsInput
+                    id={id}
+                    value={Array.isArray(value) ? (value as string[]) : []}
+                    suggestions={field.input.suggestions}
                     placeholder={placeholder}
                     onChange={onChange}
                 />

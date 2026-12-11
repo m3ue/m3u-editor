@@ -293,6 +293,30 @@ pub async fn save(before: &Playlist, after: &Playlist, root: Option<&str>, now: 
                 default_auth_mode,
                 default_auth_password,
                 internal_auth_secret,
+                import_prefs,
+                enable_channels,
+                enable_vod_channels,
+                enable_series,
+                auto_probe_streams,
+                auto_probe_streams_only_unprobed,
+                auto_probe_streams_include_disabled,
+                auto_probe_vod_streams,
+                auto_probe_vod_streams_only_unprobed,
+                auto_probe_vod_streams_include_disabled,
+                auto_probe_vod_streams_retry_failed_days,
+                auto_probe_vod_streams_failure_threshold,
+                auto_probe_series_scope,
+                probe_use_batching,
+                probe_timeout,
+                auto_fetch_series_metadata,
+                auto_sync_series_stream_files,
+                include_series_in_m3u,
+                preserve_series_metadata,
+                auto_fetch_vod_metadata,
+                auto_sync_vod_stream_files,
+                include_vod_in_m3u,
+                preserve_vod_metadata,
+                prefer_media_server_sources,
             )
         };
     }
@@ -364,6 +388,14 @@ pub async fn save(before: &Playlist, after: &Playlist, root: Option<&str>, now: 
                 .await?;
             }
         }
+    }
+    // `Playlist::updated`: media source matches are rebuilt (or cleared) when the toggle flips
+    if changed.contains(&"prefer_media_server_sources") {
+        crate::jobs::RunFollowUps {
+            steps: vec![crate::playlist::follow_ups::FollowUp::MatchSources { playlist_id: before.id }],
+        }
+        .dispatch()
+        .await?;
     }
     // `Playlist::updated`: stored links follow the default login (DVR VOD URLs re-signed,
     // STRM files rewritten with the new internal password)

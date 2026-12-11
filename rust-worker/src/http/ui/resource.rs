@@ -628,6 +628,11 @@ pub struct Field {
     pub disabled: bool,
     /// A warning beside the label (Filament's `hintIcon()` tooltip).
     pub hint: Option<String>,
+    /// An explanation beside the label (a question-mark `hintIcon()` tooltip).
+    pub info: Option<String>,
+    /// Labels it takes while another field holds a value (Filament's `label(fn (Get $get))`),
+    /// the first that holds winning.
+    pub label_variants: Vec<LabelVariant>,
     /// Text after the input (Filament's `suffix()`).
     pub suffix: Option<String>,
     pub placeholder: Option<String>,
@@ -691,6 +696,14 @@ impl FieldAction {
         self.sends = fields.iter().map(|field| (*field).to_owned()).collect();
         self
     }
+}
+
+/// A label a field takes while another field holds a value.
+#[typescript]
+#[derive(Clone, Debug, Serialize)]
+pub struct LabelVariant {
+    pub when: Condition,
+    pub label: String,
 }
 
 /// Another field's value that shows a field.
@@ -796,6 +809,13 @@ pub enum Input {
     MultiSelect {
         options: Vec<Choice>,
         default: Vec<String>,
+        /// A "Clear all" beside the label, confirmed with this question.
+        clearable: Option<String>,
+    },
+    /// Free text values, added with Tab or Return (Filament's `TagsInput`), with suggestions.
+    Tags {
+        default: Vec<String>,
+        suggestions: Vec<String>,
     },
     /// One option, as a row of buttons with their icons (Filament's grouped `ToggleButtons`).
     /// The picked option's description is the field's help.
@@ -859,6 +879,8 @@ impl Field {
             hidden_when: Vec::new(),
             disabled: false,
             hint: None,
+            info: None,
+            label_variants: Vec::new(),
             suffix: None,
             placeholder: None,
             column_span: ColumnSpan::One,
@@ -1011,8 +1033,47 @@ impl Field {
             Input::MultiSelect {
                 options,
                 default: Vec::new(),
+                clearable: None,
             },
         )
+    }
+
+    /// Adds "Clear all" to a multi-select, confirmed with `question`.
+    pub fn clearable(mut self, question: &str) -> Self {
+        if let Input::MultiSelect { clearable, .. } = &mut self.input {
+            *clearable = Some(question.to_owned());
+        }
+        self
+    }
+
+    /// Free text values, with `suggestions`.
+    pub fn tags(name: &str, label: &str, suggestions: &[&str]) -> Self {
+        Self::new(
+            name,
+            label,
+            Input::Tags {
+                default: Vec::new(),
+                suggestions: suggestions.iter().map(|suggestion| (*suggestion).to_owned()).collect(),
+            },
+        )
+    }
+
+    /// An explanation beside the label.
+    pub fn info(mut self, info: &str) -> Self {
+        self.info = Some(info.to_owned());
+        self
+    }
+
+    /// Labeled `label` while `field` holds `value`.
+    pub fn label_when(mut self, field: &str, value: impl Into<Value>, label: &str) -> Self {
+        self.label_variants.push(LabelVariant {
+            when: Condition {
+                field: field.to_owned(),
+                value: value.into(),
+            },
+            label: label.to_owned(),
+        });
+        self
     }
 
     /// A list of text values, at most `max_items`.
@@ -1156,6 +1217,7 @@ impl Field {
             | Input::Callout { .. }
             | Input::Actions { .. }
             | Input::Repeater { .. }
+            | Input::Tags { .. }
             | Input::Checkboxes { .. } => {}
         }
         self
@@ -1278,6 +1340,11 @@ impl FormSection {
     pub fn description(mut self, description: &str) -> Self {
         self.description = Some(description.to_owned());
         self
+    }
+
+    /// Shown only while the `toggle` is on, as are its fields.
+    pub fn visible_when(self, toggle: &str) -> Self {
+        self.visible_when_equals(toggle, true)
     }
 
     /// Shown only while `field` holds `value`, as are its fields.

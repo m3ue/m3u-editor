@@ -12,6 +12,7 @@ mod lang;
 mod not_ported;
 pub mod resource;
 mod source_form;
+mod source_processing;
 mod sources;
 mod url_rules;
 mod users;

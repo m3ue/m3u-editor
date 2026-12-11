@@ -106,6 +106,15 @@ disabled: boolean,
  */
 hint: string | null, 
 /**
+ * An explanation beside the label (a question-mark `hintIcon()` tooltip).
+ */
+info: string | null, 
+/**
+ * Labels it takes while another field holds a value (Filament's `label(fn (Get $get))`),
+ * the first that holds winning.
+ */
+label_variants: Array<LabelVariant>, 
+/**
  * Text after the input (Filament's `suffix()`).
  */
 suffix: string | null, placeholder: string | null, 
@@ -172,9 +181,18 @@ export type Icon = "archive-restore" | "ban" | "bell-ring" | "calendar-clock" | 
 /**
  * What a field takes.
  */
-export type Input = { "type": "text", default: string | null, } | { "type": "email", default: string | null, } | { "type": "textarea", default: string | null, } | { "type": "password", generate: boolean, url_safe: boolean, } | { "type": "toggle", default: boolean, } | { "type": "number", default: number | null, min: number | null, max: number | null, } | { "type": "cron", default: string | null, presets: Array<Choice>, } | { "type": "display", content: string, } | { "type": "select", options: Array<Choice>, default: string | null, } | { "type": "callout", title: string | null, description: string, tone: Tone, } | { "type": "actions", actions: Array<FieldAction>, } | { "type": "repeater", fields: Array<Field>, columns: number, add_label: string, item_label: Array<string>, new_item_label: string, item_defaults: { [key in string]: JsonValue }, item_action: FieldAction | null, } | { "type": "list", default: Array<string>, placeholder: string | null, max_items: number | null, add_label: string, item_action: FieldAction | null, } | { "type": "multi_select", options: Array<Choice>, default: Array<string>, } | { "type": "buttons", options: Array<Choice>, default: string | null, } | { "type": "file", accept: Array<string>, } | { "type": "checkboxes", options: Array<Choice>, default: Array<string>, bulk_toggleable: boolean, };
+export type Input = { "type": "text", default: string | null, } | { "type": "email", default: string | null, } | { "type": "textarea", default: string | null, } | { "type": "password", generate: boolean, url_safe: boolean, } | { "type": "toggle", default: boolean, } | { "type": "number", default: number | null, min: number | null, max: number | null, } | { "type": "cron", default: string | null, presets: Array<Choice>, } | { "type": "display", content: string, } | { "type": "select", options: Array<Choice>, default: string | null, } | { "type": "callout", title: string | null, description: string, tone: Tone, } | { "type": "actions", actions: Array<FieldAction>, } | { "type": "repeater", fields: Array<Field>, columns: number, add_label: string, item_label: Array<string>, new_item_label: string, item_defaults: { [key in string]: JsonValue }, item_action: FieldAction | null, } | { "type": "list", default: Array<string>, placeholder: string | null, max_items: number | null, add_label: string, item_action: FieldAction | null, } | { "type": "multi_select", options: Array<Choice>, default: Array<string>, 
+/**
+ * A "Clear all" beside the label, confirmed with this question.
+ */
+clearable: string | null, } | { "type": "tags", default: Array<string>, suggestions: Array<string>, } | { "type": "buttons", options: Array<Choice>, default: string | null, } | { "type": "file", accept: Array<string>, } | { "type": "checkboxes", options: Array<Choice>, default: Array<string>, bulk_toggleable: boolean, };
 
 export type JsonValue = number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
+
+/**
+ * A label a field takes while another field holds a value.
+ */
+export type LabelVariant = { when: Condition, label: string, };
 
 export type Method = "get" | "post" | "put" | "patch" | "delete";
 

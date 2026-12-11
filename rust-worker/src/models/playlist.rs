@@ -24,6 +24,46 @@ pub struct Playlist {
     pub series_progress: f64,
     pub preserve_vod_metadata: bool,
     pub prefer_media_server_sources: bool,
+    pub import_prefs: Option<Value>,
+    #[default]
+    pub enable_channels: bool,
+    #[default]
+    pub enable_vod_channels: bool,
+    #[default]
+    pub enable_series: bool,
+    #[default]
+    pub auto_probe_streams: bool,
+    #[default]
+    pub auto_probe_streams_only_unprobed: bool,
+    #[default]
+    pub auto_probe_streams_include_disabled: bool,
+    #[default]
+    pub auto_probe_vod_streams: bool,
+    #[default]
+    pub auto_probe_vod_streams_only_unprobed: bool,
+    #[default]
+    pub auto_probe_vod_streams_include_disabled: bool,
+    #[default]
+    pub auto_probe_vod_streams_retry_failed_days: i16,
+    #[default]
+    pub auto_probe_vod_streams_failure_threshold: i16,
+    #[default]
+    pub auto_probe_series_scope: String,
+    #[default]
+    pub probe_use_batching: bool,
+    #[default]
+    pub probe_timeout: i16,
+    pub auto_fetch_series_metadata: Option<bool>,
+    #[default]
+    pub auto_sync_series_stream_files: bool,
+    pub include_series_in_m3u: Option<bool>,
+    #[default]
+    pub preserve_series_metadata: bool,
+    #[default]
+    pub auto_fetch_vod_metadata: bool,
+    #[default]
+    pub auto_sync_vod_stream_files: bool,
+    pub include_vod_in_m3u: Option<bool>,
     pub reclassify_vod_groups_to_tmdb_genres: bool,
     pub reclassify_series_categories_to_tmdb_genres: bool,
     pub processing: Option<Value>,

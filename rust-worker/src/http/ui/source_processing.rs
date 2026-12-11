@@ -1,0 +1,461 @@
+//! The source form's Processing tab (`PlaylistResource::getForm()`'s `$processingFields`):
+//! what an import takes (its groups, prefixes and file types), stream probing, what new
+//! content starts enabled, and the series, VOD and media server options. The import
+//! preferences are flat fields here, merged back into `import_prefs` on save.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde_json::{Value, json};
+
+use super::resource::{Choice, Field, FormSection, FormTab, Icon};
+use crate::models::{Category, Group, Playlist, SourceCategory, SourceGroup};
+use crate::support::{json as php_json, lang};
+
+/// `MEDIA_SERVER_SOURCES`: a media server's own source (`isMediaServerPlaylist()`).
+const MEDIA_SERVER_SOURCES: [&str; 5] = ["emby", "jellyfin", "plex", "local_media", "aiostreams"];
+
+/// `ProbeCircuitBreaker::MIN_SAMPLE`: the probes a run makes before it may pause.
+const PROBE_MIN_SAMPLE: i64 = 20;
+
+/// The prefix fields' suggestions.
+const PREFIX_SUGGESTIONS: [&str; 6] = ["US -", "UK -", "CA -", "^(US|UK|CA)", "Sports.*HD$", r"\[.*\]"];
+
+/// The import preferences the tab edits, each a flat field: its key and its value when unset.
+pub(super) const IMPORT_PREF_TOGGLES: [(&str, bool); 7] = [
+    ("import_via_category", false),
+    ("preprocess", false),
+    ("use_regex", false),
+    // The importer treats a missing default option as on
+    ("channel_default_mapping_enabled", true),
+    ("channel_default_merge_enabled", true),
+    ("channel_default_probe_enabled", true),
+    ("vod_channel_default_merge_enabled", true),
+];
+
+/// The import preferences that are lists.
+pub(super) const IMPORT_PREF_LISTS: [&str; 7] = [
+    "selected_groups",
+    "included_group_prefixes",
+    "selected_vod_groups",
+    "included_vod_group_prefixes",
+    "selected_categories",
+    "included_category_prefixes",
+    "ignored_file_types",
+];
+
+/// The tab.
+pub(super) async fn tab(playlist: &Playlist) -> laravel::Result<FormTab> {
+    let xtream_only = |field: Field| field.visible_when_equals("xtream", "1");
+    let prefixes = |name: &str, label: &str| {
+        Field::tags(name, label, &PREFIX_SUGGESTIONS)
+            .label_when("use_regex", true, "Regex patterns to import")
+            .help("Press [tab] or [return] to add item.")
+    };
+
+    let mut sections = vec![
+        FormSection::new(
+            Some("Playlist Processing"),
+            vec![
+                xtream_only(
+                    Field::toggle("import_via_category", "Fetch by category")
+                        .info("This may slow down the import process but can help with larger playlists that time out when fetching all items at once.")
+                        .help("When enabled, the playlist will fetch items by category."),
+                ),
+                Field::toggle("preprocess", "Preprocess playlist").help(
+                    "When enabled, the playlist will be preprocessed before importing. You can then select which groups you would like to import.",
+                ),
+                Field::toggle("use_regex", "Use regex for filtering")
+                    .visible_when("preprocess")
+                    .help("When enabled, groups will be included based on regex pattern match instead of prefix."),
+            ],
+        )
+        .description("Processing settings for the playlist")
+        .columns(2),
+        FormSection::new(
+            Some("Live channel processing"),
+            vec![
+                Field::multi_select(
+                    "selected_groups",
+                    "Live groups to import",
+                    group_choices(playlist.id, "live").await?,
+                )
+                .placeholder("Select live groups")
+                .clearable("Are you sure you want to clear all selected live groups?")
+                .help("NOTE: If the list is empty, sync the playlist and check again once complete."),
+                prefixes("included_group_prefixes", "Live group prefixes to import"),
+            ],
+        )
+        .visible_when("preprocess")
+        .columns(2),
+        FormSection::new(
+            Some("VOD processing"),
+            vec![
+                Field::multi_select(
+                    "selected_vod_groups",
+                    "VOD groups to import",
+                    group_choices(playlist.id, "vod").await?,
+                )
+                .placeholder("Select VOD groups")
+                .clearable("Are you sure you want to clear all selected VOD groups?")
+                .help("NOTE: If the list is empty, sync the playlist and check again once complete."),
+                prefixes("included_vod_group_prefixes", "VOD group prefixes to import"),
+            ],
+        )
+        .visible_when("preprocess")
+        .visible_when_equals("xtream", "1")
+        .columns(2),
+        FormSection::new(
+            Some("Series processing"),
+            vec![
+                Field::multi_select(
+                    "selected_categories",
+                    "Categories to import",
+                    category_choices(playlist.id).await?,
+                )
+                .placeholder("Select categories")
+                .clearable("Are you sure you want to clear all selected categories?")
+                .help("NOTE: If the list is empty, sync the playlist and check again once complete."),
+                prefixes("included_category_prefixes", "Category prefixes to import"),
+            ],
+        )
+        .visible_when("preprocess")
+        .visible_when_equals("xtream", "1")
+        .columns(2),
+        FormSection::new(
+            None,
+            vec![
+                Field::tags("ignored_file_types", "Ignored file types", &[".avi", ".mkv", ".mp4"])
+                    .help("Press [tab] or [return] to add item. You can ignore certain file types from being imported (.e.g.: \".mkv\", \".mp4\", etc.) This is useful for ignoring VOD or other unwanted content."),
+            ],
+        ),
+        probing_section(),
+        auto_enable_section(),
+        FormSection::new(
+            Some("Series Processing"),
+            vec![
+                Field::toggle("auto_fetch_series_metadata", "Fetch metadata")
+                    .info("Recommend leaving this disabled unless you are including Series in the M3U output or syncing stream files. When accessing via the Xtream API, metadata will be automatically fetched.")
+                    .help("Fetches episode metadata for enabled series after each sync. Required for stream file sync."),
+                Field::toggle("auto_sync_series_stream_files", "Sync stream files")
+                    .info(r#"Requires "Fetch metadata" to be enabled. Stream files will be generated after metadata has been fully fetched."#)
+                    .help(r#"Generates .strm files for enabled series after metadata fetch completes. Requires "Fetch metadata" to be enabled."#),
+                Field::toggle("include_series_in_m3u", "Include series in M3U output")
+                    .info(r#"Enable this to output your enabled series in the M3U file. It is recommended to enable the "Fetch metadata" option when enabled, otherwise you will need to manually fetch metadata for each series."#)
+                    .help(r#"When enabled, series will be included in the M3U output. It is recommended to enable the "Fetch metadata" option when enabled."#),
+                Field::toggle("preserve_series_metadata", "Preserve local metadata")
+                    .column_span_full()
+                    .info(r#"New series, seasons and episodes still import normally, and removed ones are still cleaned up. Choosing "Overwrite Existing Metadata" on a metadata refresh replaces the stored values."#)
+                    .help("Keeps stored details, artwork and episode data (manual edits or TMDB) on existing series during provider syncs. The provider only fills blank fields."),
+            ],
+        )
+        .description("Processing options for playlist series")
+        .visible_when_equals("xtream", "1")
+        .columns(3),
+        FormSection::new(
+            Some("VOD Processing"),
+            vec![
+                Field::toggle("auto_fetch_vod_metadata", "Fetch metadata")
+                    .info("Enable this to automatically fetch metadata for enabled VOD channels. When accessing via the Xtream API, metadata will be automatically fetched.")
+                    .help("This will only fetch metadata for enabled VOD channels."),
+                Field::toggle("auto_sync_vod_stream_files", "Sync stream files")
+                    .info("Enable this to automatically sync stream files for enabled VOD channels.")
+                    .help("This will only sync stream files for enabled VOD channels."),
+                Field::toggle("include_vod_in_m3u", "Include VOD in M3U output")
+                    .info("Enable this to output your enabled VOD channels in the M3U file.")
+                    .help("When enabled, VOD channels will be included in the M3U output."),
+                Field::toggle("preserve_vod_metadata", "Preserve local metadata")
+                    .column_span_full()
+                    .info("New movies still import normally, and removed ones are still cleaned up. Stream URLs keep updating so playback is unaffected.")
+                    .help("Keeps stored details, rating, year and added date (manual edits or TMDB) on existing movies during provider syncs."),
+            ],
+        )
+        .description("Processing options for playlist VOD")
+        .visible_when_equals("xtream", "1")
+        .columns(3),
+    ];
+    if !is_media_server(playlist) {
+        sections.push(
+            FormSection::new(
+                Some("Media Server Sources"),
+                vec![
+                    Field::toggle("prefer_media_server_sources", "Prefer media server sources")
+                        .info("When a VOD movie or series episode matches an item in your Emby, Jellyfin, Plex, or local media integrations (by TMDB/TVDB/IMDB ID), stream the integration's file instead of the provider's. Falls back to the provider if the media source is unavailable.")
+                        .help("Requires TMDB IDs on this playlist (enable TMDB lookup or metadata fetch)."),
+                ],
+            )
+            .description("Use matching files from your media server integrations instead of provider streams")
+            .columns(3),
+        );
+    }
+
+    Ok(FormTab::new("processing", "Processing", sections).icon(Icon::RefreshCw))
+}
+
+/// Stream Probing: Live, then VOD and series, then what both share.
+fn probing_section() -> FormSection {
+    let either_probes = |field: Field| {
+        field.hidden_when_all(&[
+            ("auto_probe_streams", json!(false)),
+            ("auto_probe_vod_streams", json!(false)),
+        ])
+    };
+    FormSection::new(
+        Some("Stream Probing"),
+        vec![
+            Field::toggle("auto_probe_streams", "Probe Live streams after sync")
+                .column_span_full()
+                .info(&format!(
+                    "{} {}",
+                    lang::trans("When enabled, live channels will be probed with ffprobe after sync to collect stream metadata (codec, resolution, bitrate) and store it to the database for fast retrieval.", &[]),
+                    lang::trans("Required for fast channel switching when using the emby-xtream plugin.", &[]),
+                )),
+            Field::toggle("auto_probe_streams_only_unprobed", "Only probe Live streams that have not been probed before")
+                .on()
+                .visible_when("auto_probe_streams")
+                .info("Keeps automatic Live stream probing incremental by skipping streams that already have stored stream metadata."),
+            Field::toggle("auto_probe_streams_include_disabled", "Include disabled Live streams")
+                .visible_when("auto_probe_streams")
+                .info("Also probes disabled Live streams after sync while still respecting the per-channel probe opt-out setting."),
+            Field::toggle("auto_probe_vod_streams", "Probe VOD & series streams after sync")
+                .column_span_full()
+                .info("When enabled, both VOD movies and series episodes are automatically probed after each sync. This significantly increases sync time but enables Trash Guide naming with stream-stat-based quality/codec/HDR detection. It falls back to existing TMDB metadata where probing is not possible."),
+            Field::toggle(
+                "auto_probe_vod_streams_only_unprobed",
+                "Only probe VOD and series streams that have not been probed before",
+            )
+            .on()
+            .visible_when("auto_probe_vod_streams")
+            .info("Keeps automatic VOD and series probing incremental by skipping streams that already have stored stream metadata."),
+            Field::toggle("auto_probe_vod_streams_include_disabled", "Include disabled VOD and series streams")
+                .visible_when("auto_probe_vod_streams")
+                .info("Also probes disabled VOD streams and series episodes after sync while still respecting the per-stream probe opt-out setting."),
+            Field::number(
+                "auto_probe_vod_streams_retry_failed_days",
+                "Retry failed probes after (days)",
+                Some(0),
+                Some(365),
+            )
+            .required()
+            .default("7")
+            .visible_when("auto_probe_vod_streams")
+            .visible_when("auto_probe_vod_streams_only_unprobed")
+            .info("When only probing streams that have not been probed before, VOD streams and episodes whose probe failed are skipped until this many days have passed.")
+            .help("Set to 0 to retry on every sync."),
+            Field::number(
+                "auto_probe_vod_streams_failure_threshold",
+                "Pause probing when failures exceed (%)",
+                Some(0),
+                Some(100),
+            )
+            .required()
+            .default("80")
+            .visible_when("auto_probe_vod_streams")
+            .info(&lang::trans(
+                "Stops an automatic VOD and series probe run once at least :count streams have been probed and more than this share of them failed, which usually means the provider is unreachable.",
+                &[("count", &PROBE_MIN_SAMPLE)],
+            ))
+            .help("Set to 0 to never pause."),
+            Field::select(
+                "auto_probe_series_scope",
+                "Series episodes to probe",
+                vec![
+                    ("all".to_owned(), "All Episodes".to_owned()),
+                    ("season".to_owned(), "First episode of each season".to_owned()),
+                    ("series".to_owned(), "First episode of each series".to_owned()),
+                ],
+            )
+            .required()
+            .column_span_full()
+            .visible_when("auto_probe_vod_streams")
+            .info("Episodes of a season usually share codec, resolution, HDR and audio tracks. Probing only the first episode of each season or series and reusing its stream info for the others makes series probing much faster on large catalogs."),
+            either_probes(
+                Field::toggle("probe_use_batching", "Parallel processing")
+                    .info("Process in parallel rather than one-at-a-time for significantly faster results."),
+            ),
+            either_probes(
+                Field::number("probe_timeout", "Probe timeout (seconds)", Some(5), Some(60))
+                    .required()
+                    .default("15")
+                    .info("Seconds to wait per stream (5 to 60). Streams that do not respond within this window will be skipped."),
+            ),
+        ],
+    )
+    .description("Configure automatic stream probing after each playlist sync.")
+    .columns(2)
+}
+
+/// Auto-Enable Settings, with the default options for new Live and VOD channels.
+fn auto_enable_section() -> FormSection {
+    FormSection::new(
+        Some("Auto-Enable Settings"),
+        vec![
+            Field::toggle("enable_channels", "Enable new Live channels")
+                .column_span_full()
+                .help("When enabled, newly added Live channels will be enabled by default."),
+            Field::toggle("channel_default_mapping_enabled", "Enable EPG mapping by default")
+                .on()
+                .visible_when("enable_channels")
+                .help("When enabled, newly added channels will have EPG mapping enabled by default on sync."),
+            Field::toggle("channel_default_merge_enabled", "Enable merging by default")
+                .on()
+                .visible_when("enable_channels")
+                .help("When enabled, newly added channels will have merging enabled by default on sync."),
+            Field::toggle("channel_default_probe_enabled", "Enable stream probing by default")
+                .on()
+                .visible_when("enable_channels")
+                .help("When enabled, newly added channels will be included in automatic stream probing after sync."),
+            Field::toggle("enable_vod_channels", "Enable new VOD channels")
+                .column_span_full()
+                .visible_when_equals("xtream", "1")
+                .help("When enabled, newly added VOD channels will be enabled by default."),
+            Field::toggle("vod_channel_default_merge_enabled", "Enable merging by default")
+                .on()
+                .column_span_full()
+                .visible_when_equals("xtream", "1")
+                .visible_when("enable_vod_channels")
+                .help("When enabled, newly added VOD channels will have merging enabled by default on sync."),
+            Field::toggle("enable_series", "Enable new series")
+                .column_span_full()
+                .visible_when_equals("xtream", "1")
+                .help("When enabled, newly added series will be enabled by default on sync."),
+        ],
+    )
+    .description("Settings for automatically enabling new content")
+    .columns(2)
+}
+
+/// Whether the source is a media server's own (`isMediaServerPlaylist()`).
+fn is_media_server(playlist: &Playlist) -> bool {
+    MEDIA_SERVER_SOURCES.contains(&playlist.source_type.as_deref().unwrap_or_default())
+}
+
+/// The tab's values: the import preferences (each unset one at its default) and the columns.
+pub(super) fn values(playlist: &Playlist) -> Vec<(String, Value)> {
+    let prefs = playlist.import_prefs.as_ref().filter(|prefs| prefs.is_object());
+    let pref = |key: &str| prefs.and_then(|prefs| prefs.get(key)).filter(|value| !value.is_null());
+    let mut values = Vec::new();
+    for (key, default) in IMPORT_PREF_TOGGLES {
+        values.push((key.to_owned(), json!(pref(key).map_or(default, php_json::truthy))));
+    }
+    for key in IMPORT_PREF_LISTS {
+        let items: Vec<String> = crate::playlist::output::items(pref(key))
+            .iter()
+            .map(php_json::to_string)
+            .collect();
+        values.push((key.to_owned(), json!(items)));
+    }
+    let columns = [
+        ("auto_probe_streams", json!(playlist.auto_probe_streams)),
+        (
+            "auto_probe_streams_only_unprobed",
+            json!(playlist.auto_probe_streams_only_unprobed),
+        ),
+        (
+            "auto_probe_streams_include_disabled",
+            json!(playlist.auto_probe_streams_include_disabled),
+        ),
+        ("auto_probe_vod_streams", json!(playlist.auto_probe_vod_streams)),
+        (
+            "auto_probe_vod_streams_only_unprobed",
+            json!(playlist.auto_probe_vod_streams_only_unprobed),
+        ),
+        (
+            "auto_probe_vod_streams_include_disabled",
+            json!(playlist.auto_probe_vod_streams_include_disabled),
+        ),
+        (
+            "auto_probe_vod_streams_retry_failed_days",
+            json!(playlist.auto_probe_vod_streams_retry_failed_days),
+        ),
+        (
+            "auto_probe_vod_streams_failure_threshold",
+            json!(playlist.auto_probe_vod_streams_failure_threshold),
+        ),
+        ("auto_probe_series_scope", json!(playlist.auto_probe_series_scope)),
+        ("probe_use_batching", json!(playlist.probe_use_batching)),
+        ("probe_timeout", json!(playlist.probe_timeout)),
+        ("enable_channels", json!(playlist.enable_channels)),
+        ("enable_vod_channels", json!(playlist.enable_vod_channels)),
+        ("enable_series", json!(playlist.enable_series)),
+        (
+            "auto_fetch_series_metadata",
+            json!(playlist.auto_fetch_series_metadata.unwrap_or_default()),
+        ),
+        (
+            "auto_sync_series_stream_files",
+            json!(playlist.auto_sync_series_stream_files),
+        ),
+        (
+            "include_series_in_m3u",
+            json!(playlist.include_series_in_m3u.unwrap_or_default()),
+        ),
+        ("preserve_series_metadata", json!(playlist.preserve_series_metadata)),
+        ("auto_fetch_vod_metadata", json!(playlist.auto_fetch_vod_metadata)),
+        ("auto_sync_vod_stream_files", json!(playlist.auto_sync_vod_stream_files)),
+        (
+            "include_vod_in_m3u",
+            json!(playlist.include_vod_in_m3u.unwrap_or_default()),
+        ),
+        ("preserve_vod_metadata", json!(playlist.preserve_vod_metadata)),
+        (
+            "prefer_media_server_sources",
+            json!(playlist.prefer_media_server_sources),
+        ),
+    ];
+    values.extend(columns.into_iter().map(|(name, value)| (name.to_owned(), value)));
+    values
+}
+
+/// A type's provider groups to pick from (`SourceGroupsTable`), by name as they're stored,
+/// labeled with their custom name too (`SourceGroup::displayLabelsForIds()`).
+async fn group_choices(playlist_id: i64, kind: &str) -> laravel::Result<Vec<Choice>> {
+    let names = SourceGroup::query()
+        .filter(SourceGroup::playlist_id.eq(playlist_id) & SourceGroup::kind.eq(kind))
+        .order_by(SourceGroup::name.asc())
+        .pluck(SourceGroup::name)
+        .await?;
+    let custom: BTreeMap<String, String> = Group::query()
+        .filter(Group::playlist_id.eq(playlist_id) & Group::kind.eq(kind) & Group::deleted_at.is_null())
+        .get()
+        .await?
+        .into_iter()
+        .filter_map(|group| Some((group.name_internal?, group.name?)))
+        .collect();
+    Ok(choices(names, &custom))
+}
+
+/// The provider's series categories to pick from (`SourceCategoriesTable`).
+async fn category_choices(playlist_id: i64) -> laravel::Result<Vec<Choice>> {
+    let names = SourceCategory::query()
+        .filter(SourceCategory::playlist_id.eq(playlist_id))
+        .order_by(SourceCategory::name.asc())
+        .pluck(SourceCategory::name)
+        .await?;
+    let custom: BTreeMap<String, String> = Category::query()
+        .filter(Category::playlist_id.eq(playlist_id))
+        .get()
+        .await?
+        .into_iter()
+        .filter_map(|category| Some((category.name_internal?, category.name?)))
+        .collect();
+    Ok(choices(names, &custom))
+}
+
+/// Each name once, labeled `labelWithProviderName()`'s way.
+fn choices(names: Vec<String>, custom: &BTreeMap<String, String>) -> Vec<Choice> {
+    let mut seen = BTreeSet::new();
+    names
+        .into_iter()
+        .filter(|name| seen.insert(name.clone()))
+        .map(|name| {
+            let label = match custom.get(&name) {
+                Some(custom) if !custom.is_empty() && custom != &name => {
+                    let custom: &str = custom;
+                    lang::trans(":name (provider: :provider)", &[("name", &custom), ("provider", &name)])
+                }
+                _ => name.clone(),
+            };
+            Choice::new(&name, &label)
+        })
+        .collect()
+}

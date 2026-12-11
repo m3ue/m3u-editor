@@ -1,6 +1,7 @@
 //! Sources: the user's provider playlists, with their counts, and the actions on them.
 
-use app::jobs::{DuplicatePlaylist, RunPostProcess};
+use app::jobs::{DuplicatePlaylist, RunFollowUps, RunPostProcess};
+use app::playlist::follow_ups::FollowUp;
 use app::models::User;
 use laravel::db::{self, Values, col};
 use laravel::queue;
@@ -1035,5 +1036,114 @@ async fn profile_tests_report_and_fill_the_accounts_limit(app: Application) -> l
     toast_after(&app, &alice, news, &response)
         .await
         .flash("toast.message", "Missing Credentials");
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_processing_tab_saves_import_preferences_and_columns(app: Application) -> laravel::Result<()> {
+    let queue = queue::fake().only::<RunFollowUps>();
+    let alice = user("alice@example.com").await?;
+    let news = playlist(
+        &alice,
+        "News",
+        Values::new().set(
+            "import_prefs",
+            json!({"preprocess": true, "selected_groups": ["Sports"], "auto_include_new_live": true}),
+        ),
+    )
+    .await?;
+    for name in ["Sports", "News"] {
+        db::table("source_groups")
+            .insert(
+                Values::new()
+                    .set("name", name)
+                    .set("playlist_id", news)
+                    .set("type", "live"),
+            )
+            .await?;
+    }
+    db::table("groups")
+        .insert(
+            Values::new()
+                .set("name", "Sport")
+                .set("name_internal", "Sports")
+                .set("type", "live")
+                .set("user_id", alice.id)
+                .set("playlist_id", news),
+        )
+        .await?;
+
+    // The picker offers the provider's groups by name, with their custom name, and the default
+    // options for new channels show on while unset, as the importer reads them
+    app.get(format!("/playlists/{news}/edit"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("form.tabs.4.name", "processing")
+        .equals("form.values.preprocess", true)
+        .equals("form.values.selected_groups", json!(["Sports"]))
+        .equals("form.values.channel_default_mapping_enabled", true)
+        .equals("form.values.probe_timeout", 15)
+        .equals(
+            "form.tabs.4.sections.1.fields.0.input.options",
+            json!([
+                {"value": "News", "label": "News", "description": null, "icon": null},
+                {"value": "Sports", "label": "Sport (provider: Sports)", "description": null, "icon": null},
+            ]),
+        );
+
+    app.put(format!("/playlists/{news}"))
+        .acting_as(&alice)
+        .json(json!({
+            "use_regex": true,
+            "selected_groups": ["News", "Sports", "News"],
+            "included_group_prefixes": ["^US", "(broken"],
+        }))
+        .await
+        .assert_invalid(&["included_group_prefixes"]);
+
+    app.put(format!("/playlists/{news}"))
+        .acting_as(&alice)
+        .json(json!({
+            "use_regex": true,
+            "selected_groups": ["News", "Sports", "News"],
+            "included_group_prefixes": ["^US"],
+            "ignored_file_types": [".mkv"],
+            "channel_default_probe_enabled": false,
+            "auto_probe_vod_streams": true,
+            "auto_probe_vod_streams_failure_threshold": 50,
+            "auto_probe_series_scope": "season",
+            "probe_timeout": 30,
+            "include_series_in_m3u": true,
+            "prefer_media_server_sources": true,
+        }))
+        .await
+        .assert_redirect();
+
+    let prefs: serde_json::Value = column("import_prefs", news).await?;
+    // Keys the tab doesn't edit stay, and a selection holds each name once
+    assert_eq!(prefs["auto_include_new_live"], true);
+    assert_eq!(prefs["preprocess"], true);
+    assert_eq!(prefs["use_regex"], true);
+    assert_eq!(prefs["selected_groups"], json!(["News", "Sports"]));
+    assert_eq!(prefs["included_group_prefixes"], json!(["^US"]));
+    assert_eq!(prefs["ignored_file_types"], json!([".mkv"]));
+    assert_eq!(prefs["channel_default_probe_enabled"], false);
+    assert!(column::<bool>("auto_probe_vod_streams", news).await?);
+    assert_eq!(column::<i16>("auto_probe_vod_streams_failure_threshold", news).await?, 50);
+    assert_eq!(column::<String>("auto_probe_series_scope", news).await?, "season");
+    assert_eq!(column::<i16>("probe_timeout", news).await?, 30);
+    assert_eq!(column::<Option<bool>>("include_series_in_m3u", news).await?, Some(true));
+    // Turning media server sources on matches the source's content
+    queue.assert_pushed_where::<RunFollowUps>(|job| {
+        matches!(job.steps.as_slice(), [FollowUp::MatchSources { playlist_id }] if *playlist_id == news)
+    });
+
+    app.put(format!("/playlists/{news}"))
+        .acting_as(&alice)
+        .json(json!({"probe_timeout": 2, "auto_probe_series_scope": "episode"}))
+        .await
+        .assert_invalid(&["probe_timeout", "auto_probe_series_scope"]);
     Ok(())
 }

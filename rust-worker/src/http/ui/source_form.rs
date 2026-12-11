@@ -1,6 +1,7 @@
 //! A source's edit form (`EditPlaylist`, `PlaylistResource::getForm()`), tab by tab: General,
-//! Auth, Type (without its Provider Profiles yet) and Scheduling so far. A tab not ported yet isn't drawn, so its fields aren't sent and its
-//! columns keep their values.
+//! Auth, Type (with its Provider Profiles), Scheduling and Processing (in
+//! `source_processing.rs`, without its rules yet) so far. A tab or field not ported yet isn't
+//! drawn, so its fields aren't sent and its columns keep their values.
 
 use std::collections::BTreeMap;
 
@@ -27,6 +28,7 @@ use crate::playlist::{actions, xtream_account, xtream_connection};
 use crate::proxy::playlist::Pool;
 use crate::proxy::profiles::PlaylistProfile;
 use crate::support::cron::{self, NextRun};
+use crate::support::pcre::Pattern;
 use crate::support::settings::GeneralSettings;
 use crate::support::{json as php_json, lang, php_date_format};
 
@@ -142,6 +144,7 @@ async fn form(playlist: &Playlist, settings: &GeneralSettings, user: &User) -> l
     .icon(Icon::KeyRound);
 
     let types = type_tab(playlist, user).await?;
+    let processing = super::source_processing::tab(playlist).await?;
 
     let scheduling = FormTab::new(
         "scheduling",
@@ -208,7 +211,7 @@ async fn form(playlist: &Playlist, settings: &GeneralSettings, user: &User) -> l
         .iter()
         .map(php_json::to_string)
         .collect();
-    let values = BTreeMap::from([
+    let mut values = BTreeMap::from([
         ("xtream".to_owned(), json!(if playlist.xtream { "1" } else { "0" })),
         ("xtream_url".to_owned(), config("url")),
         ("xtream_fallback_urls".to_owned(), json!(fallback_urls)),
@@ -273,11 +276,12 @@ async fn form(playlist: &Playlist, settings: &GeneralSettings, user: &User) -> l
             json!(playlist.default_auth_password),
         ),
     ]);
+    values.extend(super::source_processing::values(playlist));
 
     Ok(Form {
         url: format!("/playlists/{}", playlist.id),
         method: Method::Put,
-        tabs: vec![general, auth, types, scheduling],
+        tabs: vec![general, auth, types, scheduling, processing],
         values,
         submit_label: "Save changes".to_owned(),
     })
@@ -868,6 +872,204 @@ pub struct SourceForm {
     #[validate(min_value(1), label = "Primary Max Streams")]
     primary_profile_max_streams: Sometimes<Option<i64>>,
     additional_profiles: Sometimes<Vec<ProfileItem>>,
+    // The Processing tab's import preferences, merged into `import_prefs`
+    import_via_category: Sometimes<bool>,
+    preprocess: Sometimes<bool>,
+    use_regex: Sometimes<bool>,
+    channel_default_mapping_enabled: Sometimes<bool>,
+    channel_default_merge_enabled: Sometimes<bool>,
+    channel_default_probe_enabled: Sometimes<bool>,
+    vod_channel_default_merge_enabled: Sometimes<bool>,
+    selected_groups: Sometimes<Vec<String>>,
+    included_group_prefixes: Sometimes<Vec<String>>,
+    selected_vod_groups: Sometimes<Vec<String>>,
+    included_vod_group_prefixes: Sometimes<Vec<String>>,
+    selected_categories: Sometimes<Vec<String>>,
+    included_category_prefixes: Sometimes<Vec<String>>,
+    ignored_file_types: Sometimes<Vec<String>>,
+    // And its columns
+    auto_probe_streams: Sometimes<bool>,
+    auto_probe_streams_only_unprobed: Sometimes<bool>,
+    auto_probe_streams_include_disabled: Sometimes<bool>,
+    auto_probe_vod_streams: Sometimes<bool>,
+    auto_probe_vod_streams_only_unprobed: Sometimes<bool>,
+    auto_probe_vod_streams_include_disabled: Sometimes<bool>,
+    #[validate(required, min_value(0), max_value(365), label = "Retry failed probes after (days)")]
+    auto_probe_vod_streams_retry_failed_days: Sometimes<i16>,
+    #[validate(
+        required,
+        min_value(0),
+        max_value(100),
+        label = "Pause probing when failures exceed (%)"
+    )]
+    auto_probe_vod_streams_failure_threshold: Sometimes<i16>,
+    #[validate(required, one_of("all", "season", "series"), label = "Series episodes to probe")]
+    auto_probe_series_scope: Sometimes<String>,
+    probe_use_batching: Sometimes<bool>,
+    #[validate(required, min_value(5), max_value(60), label = "Probe timeout (seconds)")]
+    probe_timeout: Sometimes<i16>,
+    enable_channels: Sometimes<bool>,
+    enable_vod_channels: Sometimes<bool>,
+    enable_series: Sometimes<bool>,
+    auto_fetch_series_metadata: Sometimes<bool>,
+    auto_sync_series_stream_files: Sometimes<bool>,
+    include_series_in_m3u: Sometimes<bool>,
+    preserve_series_metadata: Sometimes<bool>,
+    auto_fetch_vod_metadata: Sometimes<bool>,
+    auto_sync_vod_stream_files: Sometimes<bool>,
+    include_vod_in_m3u: Sometimes<bool>,
+    preserve_vod_metadata: Sometimes<bool>,
+    prefer_media_server_sources: Sometimes<bool>,
+}
+
+/// The Processing tab's fields onto the source: its import preferences merged into
+/// `import_prefs` (keeping the keys it doesn't edit), with each prefix a valid pattern while
+/// they're regexes (`ValidRegexPattern`), and its columns.
+fn apply_processing(input: &SourceForm, after: &mut Playlist) -> laravel::Result<()> {
+    let use_regex = input.use_regex.present().copied().unwrap_or_else(|| {
+        after
+            .import_prefs
+            .as_ref()
+            .is_some_and(|prefs| php_json::truthy(&prefs["use_regex"]))
+    });
+    if use_regex {
+        for (name, prefixes) in [
+            ("included_group_prefixes", &input.included_group_prefixes),
+            ("included_vod_group_prefixes", &input.included_vod_group_prefixes),
+            ("included_category_prefixes", &input.included_category_prefixes),
+        ] {
+            let Sometimes::Present(prefixes) = prefixes else {
+                continue;
+            };
+            for pattern in prefixes.iter().filter(|pattern| !pattern.is_empty()) {
+                if Pattern::from_user_input(pattern, "u").is_err() {
+                    invalid!(name.to_owned() => format!("The pattern \"{pattern}\" is not a valid regular expression."));
+                }
+            }
+        }
+    }
+
+    let toggles = [
+        ("import_via_category", &input.import_via_category),
+        ("preprocess", &input.preprocess),
+        ("use_regex", &input.use_regex),
+        (
+            "channel_default_mapping_enabled",
+            &input.channel_default_mapping_enabled,
+        ),
+        ("channel_default_merge_enabled", &input.channel_default_merge_enabled),
+        ("channel_default_probe_enabled", &input.channel_default_probe_enabled),
+        (
+            "vod_channel_default_merge_enabled",
+            &input.vod_channel_default_merge_enabled,
+        ),
+    ];
+    let lists = [
+        ("selected_groups", &input.selected_groups),
+        ("included_group_prefixes", &input.included_group_prefixes),
+        ("selected_vod_groups", &input.selected_vod_groups),
+        ("included_vod_group_prefixes", &input.included_vod_group_prefixes),
+        ("selected_categories", &input.selected_categories),
+        ("included_category_prefixes", &input.included_category_prefixes),
+        ("ignored_file_types", &input.ignored_file_types),
+    ];
+    let mut prefs = after
+        .import_prefs
+        .clone()
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({}));
+    let mut prefs_changed = false;
+    for (key, value) in toggles {
+        if let Sometimes::Present(value) = value {
+            prefs[key] = json!(value);
+            prefs_changed = true;
+        }
+    }
+    for (key, value) in lists {
+        if let Sometimes::Present(items) = value {
+            // A selection holds each name once, as the panel stored it
+            let mut unique: Vec<&String> = Vec::with_capacity(items.len());
+            for item in items {
+                if !unique.contains(&item) {
+                    unique.push(item);
+                }
+            }
+            prefs[key] = json!(unique);
+            prefs_changed = true;
+        }
+    }
+    if prefs_changed {
+        after.import_prefs = Some(prefs);
+    }
+
+    for (present, column) in [
+        (&input.auto_probe_streams, &mut after.auto_probe_streams),
+        (
+            &input.auto_probe_streams_only_unprobed,
+            &mut after.auto_probe_streams_only_unprobed,
+        ),
+        (
+            &input.auto_probe_streams_include_disabled,
+            &mut after.auto_probe_streams_include_disabled,
+        ),
+        (&input.auto_probe_vod_streams, &mut after.auto_probe_vod_streams),
+        (
+            &input.auto_probe_vod_streams_only_unprobed,
+            &mut after.auto_probe_vod_streams_only_unprobed,
+        ),
+        (
+            &input.auto_probe_vod_streams_include_disabled,
+            &mut after.auto_probe_vod_streams_include_disabled,
+        ),
+        (&input.probe_use_batching, &mut after.probe_use_batching),
+        (&input.enable_channels, &mut after.enable_channels),
+        (&input.enable_vod_channels, &mut after.enable_vod_channels),
+        (&input.enable_series, &mut after.enable_series),
+        (
+            &input.auto_sync_series_stream_files,
+            &mut after.auto_sync_series_stream_files,
+        ),
+        (&input.preserve_series_metadata, &mut after.preserve_series_metadata),
+        (&input.auto_fetch_vod_metadata, &mut after.auto_fetch_vod_metadata),
+        (&input.auto_sync_vod_stream_files, &mut after.auto_sync_vod_stream_files),
+        (&input.preserve_vod_metadata, &mut after.preserve_vod_metadata),
+        (
+            &input.prefer_media_server_sources,
+            &mut after.prefer_media_server_sources,
+        ),
+    ] {
+        if let Sometimes::Present(value) = present {
+            *column = *value;
+        }
+    }
+    for (present, column) in [
+        (&input.auto_fetch_series_metadata, &mut after.auto_fetch_series_metadata),
+        (&input.include_series_in_m3u, &mut after.include_series_in_m3u),
+        (&input.include_vod_in_m3u, &mut after.include_vod_in_m3u),
+    ] {
+        if let Sometimes::Present(value) = present {
+            *column = Some(*value);
+        }
+    }
+    for (present, column) in [
+        (
+            &input.auto_probe_vod_streams_retry_failed_days,
+            &mut after.auto_probe_vod_streams_retry_failed_days,
+        ),
+        (
+            &input.auto_probe_vod_streams_failure_threshold,
+            &mut after.auto_probe_vod_streams_failure_threshold,
+        ),
+        (&input.probe_timeout, &mut after.probe_timeout),
+    ] {
+        if let Sometimes::Present(value) = present {
+            *column = *value;
+        }
+    }
+    if let Sometimes::Present(scope) = &input.auto_probe_series_scope {
+        after.auto_probe_series_scope = scope.clone();
+    }
+    Ok(())
 }
 
 /// Save the form (`$playlist->update($data)`).
@@ -876,6 +1078,7 @@ pub async fn update(user: Authenticated<User>, Params(id): Params<i64>, request:
     let input: SourceForm = request.validate().await?;
 
     let mut after = playlist.clone();
+    apply_processing(&input, &mut after)?;
     if let Sometimes::Present(name) = input.name {
         after.name = name;
     }
