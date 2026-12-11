@@ -1,4 +1,4 @@
-import { Check, ChevronsUpDown, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, ChevronsUpDown, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import { Badge } from '@/components/ui/badge';
@@ -47,6 +47,7 @@ export function SearchSelect({
     labels,
     single = false,
     post = false,
+    reorderable = false,
     value,
     placeholder,
     onChange,
@@ -59,6 +60,8 @@ export function SearchSelect({
     single?: boolean;
     /** Searched with a POST, so the `params` stay out of the URL. */
     post?: boolean;
+    /** The picks are ranked: listed in order under the field, with arrows to move them. */
+    reorderable?: boolean;
     value: string[];
     placeholder?: string;
     onChange: (value: string[]) => void;
@@ -91,6 +94,12 @@ export function SearchSelect({
     }, [open, term, url, paramsKey, post]);
 
     const labelOf = (item: string) => picked[item] ?? labels[item] ?? item;
+    const move = (from: number, to: number) => {
+        const next = [...value];
+        const [moved] = next.splice(from, 1);
+        next.splice(to, 0, moved);
+        onChange(next);
+    };
     const toggle = (choice: Choice) => {
         if (value.includes(choice.value)) {
             onChange(value.filter((item) => item !== choice.value));
@@ -104,6 +113,7 @@ export function SearchSelect({
     };
 
     return (
+        <div className="grid gap-2">
         <Popover open={open} onOpenChange={setOpen}>
             <PopoverTrigger asChild>
                 <Button
@@ -174,5 +184,36 @@ export function SearchSelect({
                 </Command>
             </PopoverContent>
         </Popover>
+            {reorderable && value.length > 1 && (
+                <ol className="grid gap-1 rounded-md border p-1 text-sm">
+                    {value.map((item, index) => (
+                        <li key={item} className="flex items-center gap-2 rounded px-2 py-1 hover:bg-muted/50">
+                            <span className="w-5 text-right text-muted-foreground tabular-nums">{index + 1}.</span>
+                            <span className="min-w-0 flex-1 truncate">{labelOf(item)}</span>
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon-xs"
+                                aria-label={__('Move up')}
+                                disabled={index === 0}
+                                onClick={() => move(index, index - 1)}
+                            >
+                                <ArrowUp />
+                            </Button>
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon-xs"
+                                aria-label={__('Move down')}
+                                disabled={index === value.length - 1}
+                                onClick={() => move(index, index + 1)}
+                            >
+                                <ArrowDown />
+                            </Button>
+                        </li>
+                    ))}
+                </ol>
+            )}
+        </div>
     );
 }

@@ -2,6 +2,9 @@
 //! editable cells and switches, the status, EPG, AED and probe filters, and the header's merge,
 //! EPG map and Find & Replace actions.
 
+pub(super) mod actions;
+pub(super) mod form;
+
 use std::collections::HashMap;
 
 use laravel::auth::Authenticated;
@@ -17,7 +20,7 @@ use super::find_replace::{self, FindReplaceForm};
 use super::merge::{self, Content, MergeForm, UnmergePlaylistForm};
 use crate::http::handlers::ui::resource::list::{fresh_timestamp, since};
 use crate::http::handlers::ui::resource::{
-    self, Action, Choice, Column, Icon, Row, Table, TableFilter, TableQuery, TableTab, Tone, toast,
+    self, Action, Choice, Column, Icon, Row, Table, TableFilter, TableQuery, TableTab, Tone, Variant, toast,
 };
 use crate::jobs::SyncPlexDvr;
 use crate::media::logos::Logos;
@@ -388,7 +391,11 @@ async fn table(user: &User, query: &ChannelQuery, root_url: &str) -> laravel::Re
             .cell("url", channel.url.clone())
             .cell("created_at", formatted(channel.created_at))
             .cell("updated_at", formatted(channel.updated_at))
-            .actions(&[]);
+            .actions(if channel.is_custom.unwrap_or(false) {
+                &["edit", "delete"]
+            } else {
+                &["edit"]
+            });
         if let Some(description) = info_description(channel) {
             row = row.description("info", description);
         }
@@ -457,8 +464,15 @@ async fn table(user: &User, query: &ChannelQuery, root_url: &str) -> laravel::Re
         sort,
         pagination,
         header_actions: header_actions(user, &playlist_choices).await?,
-        row_actions: Vec::new(),
-        bulk_actions: Vec::new(),
+        row_actions: vec![
+            Action::visit("edit", "Edit", format!("{PATH}/{{key}}/edit"))
+                .icon(Icon::Pencil)
+                .icon_only(),
+            Action::delete("delete", "Delete", format!("{PATH}/{{key}}"))
+                .icon_only()
+                .confirm("Delete", Some("Are you sure you would like to do this?"), "Delete"),
+        ],
+        bulk_actions: actions::bulk_actions(user).await?,
         empty: "No channels".to_owned(),
         record_action: None,
         poll: None,
@@ -693,7 +707,7 @@ fn sorted(records: db::Builder<Channel>, column: &str, direction: resource::Dire
 }
 
 /// `getHeaderActions()`: Merge and Unmerge Same ID, the EPG map and its undo, and Find & Replace
-/// with its undo. The custom channel form and the import and export come later.
+/// with its undo, beside Create Custom Channel. The import and export come later.
 async fn header_actions(user: &User, playlists: &[(String, String)]) -> laravel::Result<Vec<Action>> {
     let mut actions = vec![
         merge::merge_action(
@@ -728,7 +742,12 @@ async fn header_actions(user: &User, playlists: &[(String, String)]) -> laravel:
             ("url", "Custom URL (tvg-url)"),
         ],
     ));
-    Ok(vec![Action::group("actions", "Actions", actions)])
+    Ok(vec![
+        Action::visit("create", "Create Custom Channel", format!("{PATH}/create"))
+            .icon(Icon::Plus)
+            .variant(Variant::Default),
+        Action::group("actions", "Actions", actions),
+    ])
 }
 
 /// The user's live channel.
@@ -821,18 +840,23 @@ pub async fn cells(
             Some(Ok(sort)) => Some(sort),
             Some(Err(message)) => laravel::validation::invalid!(sort => message),
         };
-        values = values.set("sort", sort);
-        dirty = true;
+        if sort != channel.sort.as_ref().map(decimal) {
+            values = values.set("sort", sort);
+            dirty = true;
+        }
     }
-    for (column, value) in [
-        ("stream_id_custom", input.stream_id_custom),
-        ("title_custom", input.title_custom),
-        ("name_custom", input.name_custom),
-        ("url_custom", input.url_custom),
+    for (column, value, current) in [
+        ("stream_id_custom", input.stream_id_custom, &channel.stream_id_custom),
+        ("title_custom", input.title_custom, &channel.title_custom),
+        ("name_custom", input.name_custom, &channel.name_custom),
+        ("url_custom", input.url_custom, &channel.url_custom),
     ] {
         if let Sometimes::Present(value) = value {
-            values = values.set(column, blank(value));
-            dirty = true;
+            let value = blank(value);
+            if &value != current {
+                values = values.set(column, value);
+                dirty = true;
+            }
         }
     }
     if let Sometimes::Present(number) = input.channel {
@@ -844,8 +868,14 @@ pub async fn cells(
             laravel::validation::invalid!(channel => lang::get("Use a whole number, or a sub-channel like 5.1."));
         }
         let (major, minor) = channel_number(number.map(Value::String).as_ref());
-        values = values.set("channel", major).set("channel_minor", minor);
-        dirty = true;
+        let current = (
+            channel.channel.map(i64::from),
+            channel.channel_minor.map(i64::from),
+        );
+        if (major, minor) != current {
+            values = values.set("channel", major).set("channel_minor", minor);
+            dirty = true;
+        }
     }
     if let Sometimes::Present(shift) = input.shift {
         let shift = match blank(shift).map(|shift| numeric(&shift, "Time Shift", true)) {
@@ -853,17 +883,22 @@ pub async fn cells(
             Some(Ok(shift)) => Some(shift as i64),
             Some(Err(message)) => laravel::validation::invalid!(shift => message),
         };
-        values = values.set("shift", shift);
-        dirty = true;
+        if shift != channel.shift.map(i64::from) {
+            values = values.set("shift", shift);
+            dirty = true;
+        }
     }
     if let Sometimes::Present(shift) = input.tvg_shift {
         let shift = blank(shift);
         if let Some(Err(message)) = shift.as_deref().map(|shift| numeric(shift, "EPG Shift", false)) {
             laravel::validation::invalid!(tvg_shift => message);
         }
-        values = values.set("tvg_shift", shift);
-        dirty = true;
+        if shift != channel.tvg_shift {
+            values = values.set("tvg_shift", shift);
+            dirty = true;
+        }
     }
+    // Saved only when something changed (`Model::save()` on a clean model)
     if dirty {
         save(&channel, values).await?;
     }
@@ -898,13 +933,13 @@ pub async fn flags(
     let channel = find(&user, id).await?;
     let mut values = db::Values::new();
     let mut dirty = false;
-    for (column, value) in [
-        ("enabled", input.enabled),
-        ("can_merge", input.can_merge),
-        ("probe_enabled", input.probe_enabled),
-        ("epg_map_enabled", input.epg_map_enabled),
+    for (column, value, current) in [
+        ("enabled", input.enabled, channel.enabled.unwrap_or(false)),
+        ("can_merge", input.can_merge, channel.can_merge.unwrap_or(false)),
+        ("probe_enabled", input.probe_enabled, channel.probe_enabled),
+        ("epg_map_enabled", input.epg_map_enabled, channel.epg_map_enabled),
     ] {
-        if let Some(value) = value {
+        if let Some(value) = value.filter(|value| *value != current) {
             values = values.set(column, value);
             dirty = true;
         }
@@ -933,7 +968,9 @@ pub async fn logo_type(
     Valid(input): Valid<LogoType>,
 ) -> laravel::Result<Redirect> {
     let channel = find(&user, id).await?;
-    save(&channel, db::Values::new().set("logo_type", input.logo_type)).await?;
+    if input.logo_type != channel.logo_type {
+        save(&channel, db::Values::new().set("logo_type", input.logo_type)).await?;
+    }
     Ok(Redirect::back())
 }
 

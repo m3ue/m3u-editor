@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::http::handlers::ui::resource::list::fresh_timestamp;
 use crate::http::handlers::ui::resource::{Action, Choice, Field, Icon, toast};
-use crate::jobs::AddGroupsToCustomPlaylist;
+use crate::jobs::{AddGroupsToCustomPlaylist, AddItemsToCustomPlaylist};
 use crate::models::{OutputCustomPlaylist, User};
 use crate::playlist::bouquets::{self, Added, Named};
 use crate::support::lang;
@@ -133,6 +133,31 @@ pub async fn add_to_custom_playlist(
     ids: Vec<i64>,
     item: Item,
 ) -> laravel::Result<Redirect> {
+    let request = request(user, form, ids, item).await?;
+    AddGroupsToCustomPlaylist { request }.dispatch().await?;
+    adding()
+}
+
+/// "Add to Custom Playlist" for the selected items themselves (`getAddToPlaylistBulkAction()`
+/// with `AddToCustomPlaylist`): queues their add, once the custom playlist is the user's.
+pub async fn add_items_to_custom_playlist(
+    user: &User,
+    form: &CustomPlaylistForm,
+    ids: Vec<i64>,
+    item: Item,
+) -> laravel::Result<Redirect> {
+    let request = request(user, form, ids, item).await?;
+    AddItemsToCustomPlaylist { request }.dispatch().await?;
+    adding()
+}
+
+/// The add's request, once the custom playlist is the user's and the form is complete.
+async fn request(
+    user: &User,
+    form: &CustomPlaylistForm,
+    ids: Vec<i64>,
+    item: Item,
+) -> laravel::Result<crate::custom_playlist::items::Request> {
     let playlist_id: i64 = form.playlist.parse().map_err(|_| laravel::abort(404))?;
     OutputCustomPlaylist::query()
         .filter(OutputCustomPlaylist::id.eq(playlist_id) & OutputCustomPlaylist::user_id.eq(user.id))
@@ -162,17 +187,16 @@ pub async fn add_to_custom_playlist(
     if mode == "create" {
         data["new_category"] = json!(form.new_category);
     }
-    AddGroupsToCustomPlaylist {
-        request: crate::custom_playlist::items::Request {
-            user_id: user.id,
-            custom_playlist_id: playlist_id,
-            ids,
-            data,
-            r#type: item.r#type().to_owned(),
-        },
-    }
-    .dispatch()
-    .await?;
+    Ok(crate::custom_playlist::items::Request {
+        user_id: user.id,
+        custom_playlist_id: playlist_id,
+        ids,
+        data,
+        r#type: item.r#type().to_owned(),
+    })
+}
+
+fn adding() -> laravel::Result<Redirect> {
     toast(
         "info",
         "Adding items to custom playlist",

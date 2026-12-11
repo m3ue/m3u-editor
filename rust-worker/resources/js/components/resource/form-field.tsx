@@ -293,6 +293,7 @@ export function FormField({
             <TooltipContent className="max-w-xs">{__(field.hint)}</TooltipContent>
         </Tooltip>
     );
+    const note = field.note && <span className="text-xs text-muted-foreground">{__(field.note)}</span>;
     const helper = field.input.type === 'cron' && (
         <CronHelper
             value={typeof value === 'string' ? value : ''}
@@ -327,10 +328,11 @@ export function FormField({
     const inlineTester = field.input.type === 'text' && testerPanel(true);
     const labelTester = field.input.type !== 'text' && testerPanel(false);
     const labelRow =
-        hint || info || helper || clear || link || labelTester ? (
+        hint || info || note || helper || clear || link || labelTester ? (
             <div className="flex items-center justify-between gap-2">
                 <FieldLabel htmlFor={id}>{label}</FieldLabel>
                 <div className="flex items-center gap-1">
+                    {note}
                     {info}
                     {hint}
                     {link}
@@ -492,6 +494,7 @@ export function FormField({
                     labels={field.input.labels}
                     single={field.input.single}
                     post={field.input.post}
+                    reorderable={field.input.reorderable}
                     value={Array.isArray(value) ? (value as string[]) : []}
                     placeholder={placeholder}
                     onChange={onChange}

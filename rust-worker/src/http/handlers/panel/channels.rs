@@ -1,19 +1,14 @@
 //! The Channels table's actions (`App\Panel\Channels\...`).
 
-use std::collections::HashMap;
-
-use laravel::db::AssertSqlSafe;
-use laravel::db::{self, Builder, Condition, Expr, IntoExpr, Values};
+use laravel::db::Builder;
 use laravel::prelude::*;
 use laravel::validation::Sometimes;
 use serde_json::{Value, json};
 
 use super::{Boolean, Call, Numeric, PhpArray, Size, hand_back};
 use crate::http::response::php_json;
-use crate::media::logo_cache;
-use crate::models::{Channel, ChannelPolicy, Epg, EpgChannel, EpgPolicy, Group, GroupPolicy};
-use crate::playlist::import::sql;
-use crate::playlist::output::epg;
+use crate::models::{Channel, ChannelPolicy, Epg, EpgPolicy, Group, GroupPolicy};
+use crate::playlist::channels::{self as shared, Update as Change};
 
 /// A selection and the one column to set on it (`UpdateChannels`).
 #[laravel::input]
@@ -77,83 +72,39 @@ struct Columns {
     stream_profile_id: Sometimes<Option<i64>>,
 }
 
-/// The column an update sets, its value as the column stores it (`stored()`), and the
-/// channels of the selection it skips (`scope()`).
-struct Change {
-    column: &'static str,
-    value: Expr,
-    scope: Option<Condition>,
-}
-
-impl Change {
-    fn set(column: &'static str, value: impl IntoExpr) -> Self {
-        Self {
-            column,
-            value: value.into_expr(),
-            scope: None,
-        }
-    }
-
-    fn only(self, scope: impl Into<Option<Condition>>) -> Self {
-        Self {
-            scope: scope.into(),
-            ..self
-        }
-    }
-}
-
 impl Columns {
-    fn change(self, overwrite: bool) -> Option<Change> {
+    /// The one column it sets.
+    fn update(self, overwrite: bool) -> Option<Change> {
         use Sometimes::Present;
 
-        // The columns their Filament action saved model by model only change where they differ
-        let differs = |column: &'static str, value: bool| laravel::db::col(column).ne(value);
-        let not_aio_managed = || Channel::aio_integration_id.is_null();
         Some(if let Present(value) = self.enabled {
-            Change::set("enabled", value)
+            Change::Enabled(value)
         } else if let Present(value) = self.epg_map_enabled {
-            Change::set("epg_map_enabled", value).only(differs("epg_map_enabled", value))
+            Change::EpgMapEnabled(value)
         } else if let Present(value) = self.can_merge {
-            Change::set("can_merge", value).only(if value {
-                not_aio_managed()
-            } else {
-                differs("can_merge", value)
-            })
+            Change::CanMerge(value)
         } else if let Present(value) = self.probe_enabled {
-            Change::set("probe_enabled", value).only(value.then(not_aio_managed))
+            Change::ProbeEnabled(value)
         } else if let Present(value) = self.logo_type {
-            Change::set("logo_type", value)
+            Change::LogoType(value)
         } else if let Present(value) = self.logo {
-            Change::set("logo", value.filter(|logo| !php_empty(logo)))
+            Change::Logo(value)
         } else if let Present(value) = self.aed_profile_id {
-            Change::set("aed_profile_id", value)
+            Change::AedProfile(value)
         } else if let Present(value) = self.shift {
-            Change::set("shift", value)
+            Change::Shift(value)
         } else if let Present(value) = self.tvg_shift {
-            Change::set("tvg_shift", value)
+            Change::TvgShift(value)
         } else if let Present(value) = self.stream_id_custom {
-            Change::set("stream_id_custom", trimmed_or_null(value))
+            Change::StreamIdCustom(value)
         } else if let Present(value) = self.tvg_type {
-            Change::set("tvg_type", trimmed_or_null(value))
+            Change::TvgType(value)
         } else if let Present(value) = self.stream_profile_id {
-            Change::set("stream_profile_id", value.filter(|id| *id != 0))
-                .only((!overwrite).then(|| Channel::stream_profile_id.is_null()))
+            Change::StreamProfile(value, overwrite)
         } else {
             return None;
         })
     }
-}
-
-/// PHP's `empty()` on a string: `""` and `"0"`.
-fn php_empty(text: &str) -> bool {
-    text.is_empty() || text == "0"
-}
-
-/// `trim((string) $value) ?: null`.
-fn trimmed_or_null(value: Option<String>) -> Option<String> {
-    let value = value?;
-    let trimmed = value.trim_matches([' ', '\t', '\n', '\r', '\0', '\x0B']);
-    (!php_empty(trimmed)).then(|| trimmed.to_owned())
 }
 
 /// `channels/update` (`UpdateChannels`): sets one column on every selected channel, 100 ids
@@ -162,43 +113,16 @@ fn trimmed_or_null(value: Option<String>) -> Option<String> {
 pub(super) async fn update(call: &Call<'_>) -> laravel::Result<Response> {
     let input: Update = call.input().await?;
     owned(call, &input.ids).await?;
-    let enabled = input.values.enabled.present().copied();
-    let Some(change) = input.values.change(input.overwrite) else {
+    let Some(update) = input.values.update(input.overwrite) else {
         return Err(super::hand_back());
     };
-
-    let now = call.fresh_timestamp();
-    let mut updated = 0;
-    for chunk in input.ids.chunks(100) {
-        let mut query = channels().filter(Channel::id.is_in(chunk.iter().copied()));
-        if let Some(scope) = &change.scope {
-            query = query.filter(scope.clone());
-        }
-        updated += query
-            .update_values(
-                Values::new()
-                    .set(change.column, change.value.clone())
-                    .set("updated_at", now),
-            )
-            .await?;
-        if change.column == "aed_profile_id" {
-            // A query update skips the Channel::updated cache clear
-            epg::clear_cache_for_channel_ids(chunk).await?;
-        }
-    }
-
-    if let Some(enabled) = enabled {
-        let kind = if input.vod { "vod" } else { "channel" };
-        let change = if enabled { "enable" } else { "disable" };
-        let trigger = format!("{kind}_bulk_{change}");
-        crate::jobs::SyncPlexDvr::queue_if_configured(None, &trigger).await?;
-    }
+    let updated = shared::update(&input.ids, update, input.vod, call.fresh_timestamp()).await?;
     Ok(php_json(200, &json!({ "updated": updated })))
 }
 
 /// `Channel::query()`: the channels, without AIOStreams failover clones.
 fn channels() -> Builder<Channel> {
-    Channel::query().filter(Channel::is_aio_failover_clone.eq(false))
+    shared::query()
 }
 
 /// `PanelAction::owned($user, $input, Channel::class)`.
@@ -266,20 +190,7 @@ struct Recount {
 pub(super) async fn recount(call: &Call<'_>) -> laravel::Result<Response> {
     let input: Recount = call.input().await?;
     owned(call, &input.ids).await?;
-    // A window function update, which the query builder has no form for
-    sql::connection()?
-        .query(AssertSqlSafe(
-            "UPDATE channels SET channel = t.rn + $1, channel_minor = NULL FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY sort, id) AS rn \
-             FROM channels WHERE id = ANY($2::bigint[])) t WHERE channels.id = t.id",
-        ))
-        .bind((input.start - 1).max(0))
-        .bind(sql::int_array(&input.ids))
-        .update()
-        .await?;
-    epg::clear_cache_for_channel_ids(&input.ids).await?;
-    if !input.vod {
-        crate::jobs::SyncPlexDvr::queue_if_configured(None, "channel_recount").await?;
-    }
+    shared::recount(&input.ids, input.start, input.vod).await?;
     Ok(php_json(200, &json!({ "renumbered": input.ids.len() })))
 }
 
@@ -288,40 +199,7 @@ pub(super) async fn recount(call: &Call<'_>) -> laravel::Result<Response> {
 pub(super) async fn refresh_logo_cache(call: &Call<'_>) -> laravel::Result<Response> {
     let input: Selection = call.input().await?;
     owned(call, &input.ids).await?;
-    let mut urls: Vec<String> = Vec::new();
-    for chunk in input.ids.chunks(500) {
-        let found = channels()
-            .filter(Channel::id.is_in(chunk.iter().copied()))
-            .get()
-            .await?;
-        let epg_ids: Vec<i64> = found.iter().filter_map(|channel| channel.epg_channel_id).collect();
-        let icons: HashMap<i64, EpgChannel> = if epg_ids.is_empty() {
-            HashMap::new()
-        } else {
-            EpgChannel::query()
-                .filter(EpgChannel::id.is_in(epg_ids))
-                .get()
-                .await?
-                .into_iter()
-                .map(|epg_channel| (epg_channel.id, epg_channel))
-                .collect()
-        };
-        for channel in found {
-            let epg_channel = channel.epg_channel_id.and_then(|id| icons.get(&id));
-            urls.extend(channel.logo);
-            urls.extend(channel.logo_internal);
-            urls.extend(epg_channel.and_then(|epg_channel| epg_channel.icon_custom.clone()));
-            urls.extend(epg_channel.and_then(|epg_channel| epg_channel.icon.clone()));
-            if input.vod {
-                for image in ["movie_image", "cover_big"] {
-                    if let Some(Value::String(url)) = channel.info.as_ref().and_then(|info| info.get(image)) {
-                        urls.push(url.clone());
-                    }
-                }
-            }
-        }
-    }
-    let cleared = logo_cache::clear_by_urls(urls.iter().map(String::as_str));
+    let cleared = shared::refresh_logo_cache(&input.ids, input.vod).await?;
     Ok(php_json(200, &json!({ "cleared": cleared })))
 }
 
@@ -330,15 +208,7 @@ pub(super) async fn refresh_logo_cache(call: &Call<'_>) -> laravel::Result<Respo
 pub(super) async fn unmap_epg(call: &Call<'_>) -> laravel::Result<Response> {
     let input: Selection = call.input().await?;
     owned(call, &input.ids).await?;
-    let now = call.fresh_timestamp();
-    let mut unmapped = 0;
-    for chunk in input.ids.chunks(500) {
-        unmapped += channels()
-            .filter(Channel::id.is_in(chunk.iter().copied()))
-            .update_values(Values::new().set("epg_channel_id", None::<i64>).set("updated_at", now))
-            .await?;
-        epg::clear_cache_for_channel_ids(chunk).await?;
-    }
+    let unmapped = shared::unmap_epg(&input.ids, call.fresh_timestamp()).await?;
     Ok(php_json(200, &json!({ "unmapped": unmapped })))
 }
 
@@ -366,28 +236,7 @@ pub(super) async fn add_failovers(call: &Call<'_>) -> laravel::Result<Response> 
         .await?
         .remove(0);
 
-    let now = call.fresh_timestamp();
-    let mut added = 0;
-    for id in input.ids.iter().copied().filter(|id| *id != master.id) {
-        let link = || {
-            db::table("channel_failovers")
-                .filter(db::col("channel_id").eq(master.id) & db::col("channel_failover_id").eq(id))
-        };
-        if link().exists().await? {
-            continue;
-        }
-        db::table("channel_failovers")
-            .insert(
-                Values::new()
-                    .set("channel_id", master.id)
-                    .set("channel_failover_id", id)
-                    .set("user_id", master.user_id)
-                    .set("updated_at", now)
-                    .set("created_at", now),
-            )
-            .await?;
-        added += 1;
-    }
+    let added = shared::add_failovers(&input.ids, &master, call.fresh_timestamp()).await?;
     Ok(php_json(200, &json!({ "added": added })))
 }
 

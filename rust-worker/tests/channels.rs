@@ -1,7 +1,7 @@
 //! Live Channels: the playlist tabs, the filters and search, the inline cells and switches, and
-//! the header's merge and Find & Replace actions.
+//! the header's merge and Find & Replace actions, and the bulk actions.
 
-use app::jobs::{FindAndReplace, Unmerge};
+use app::jobs::{AddItemsToCustomPlaylist, FindAndReplace, ProbeLiveStreams, StartEpgMap, Unmerge};
 use app::models::User;
 use laravel::db::{self, Values, col};
 use laravel::queue;
@@ -290,5 +290,316 @@ async fn running_the_header_actions(app: Application) -> laravel::Result<()> {
     queue.assert_pushed_where::<Unmerge>(|job| {
         job.options.kind == "channels" && job.options.playlist_id == Some(provider) && job.options.reactivate
     });
+    Ok(())
+}
+
+#[laravel::test]
+async fn running_the_bulk_actions(app: Application) -> laravel::Result<()> {
+    let queue = queue::fake()
+        .only::<StartEpgMap>()
+        .only::<ProbeLiveStreams>()
+        .only::<AddItemsToCustomPlaylist>();
+    let alice = user("alice@example.com").await?;
+    let bob = user("bob@example.com").await?;
+    let provider = playlist(&alice, "Provider", Values::new()).await?;
+    let news = channel(&alice, provider, "News", Values::new().set("sort", 2)).await?;
+    let sports = channel(&alice, provider, "Sports", Values::new().set("sort", 1)).await?;
+    let theirs = channel(
+        &bob,
+        playlist(&bob, "Bob's", Values::new()).await?,
+        "Theirs",
+        Values::new(),
+    )
+    .await?;
+    let keys = json!([news.to_string(), sports.to_string(), theirs.to_string()]);
+    let post = |path: &str, body: serde_json::Value| {
+        app.post(format!("/channels/{path}"))
+            .acting_as(&alice)
+            .from("/channels")
+            .json(body)
+    };
+
+    // Only the user's channels change
+    post("enable", json!({"keys": keys}))
+        .await
+        .assert_redirect_to("/channels");
+    assert!(column::<bool>(news, "enabled").await?);
+    assert!(!column::<bool>(theirs, "enabled").await?);
+
+    // Renumbered in sort order
+    post("recount", json!({"keys": keys, "start": 10}))
+        .await
+        .assert_redirect();
+    assert_eq!(nullable::<i32>(sports, "channel").await?, Some(10));
+    assert_eq!(nullable::<i32>(news, "channel").await?, Some(11));
+
+    let group = insert(
+        "groups",
+        Values::new()
+            .set("name", "Moved")
+            .set("name_internal", "Moved")
+            .set("type", "live")
+            .set("user_id", alice.id)
+            .set("playlist_id", provider),
+    )
+    .await?;
+    app.get(format!("/channels/move-groups?playlist={provider}"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_json_path("0.label", "Moved");
+    post(
+        "move",
+        json!({"keys": keys, "playlist": provider.to_string(), "group": group.to_string()}),
+    )
+    .await
+    .assert_redirect();
+    assert_eq!(nullable::<i64>(news, "group_id").await?, Some(group));
+    assert_eq!(nullable::<i64>(theirs, "group_id").await?, None);
+
+    post("tvg-id", json!({"keys": keys, "stream_id_custom": "  news.us "}))
+        .await
+        .assert_redirect();
+    assert_eq!(
+        nullable::<String>(news, "stream_id_custom").await?.as_deref(),
+        Some("news.us")
+    );
+    post("epg-shift", json!({"keys": keys, "tvg_shift": "-2"}))
+        .await
+        .assert_redirect();
+    assert_eq!(nullable::<String>(news, "tvg_shift").await?.as_deref(), Some("-2"));
+    post("epg-shift", json!({"keys": keys, "tvg_shift": "soon"}))
+        .await
+        .assert_unprocessable();
+    post("preferred-logo", json!({"keys": keys, "logo_type": "epg"}))
+        .await
+        .assert_redirect();
+    assert_eq!(column::<String>(news, "logo_type").await?, "epg");
+
+    // Failovers of the master, which isn't its own
+    post(
+        "failover",
+        json!({"keys": keys, "master_channel_id": sports.to_string()}),
+    )
+    .await
+    .assert_redirect();
+    let failovers: Vec<i64> = db::table("channel_failovers")
+        .filter(col("channel_id").eq(sports))
+        .pluck("channel_failover_id")
+        .await?;
+    assert_eq!(failovers, vec![news]);
+    app.get("/channels/failover-masters?search=spo")
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_json_path("0.label", "Sports [Provider]");
+
+    post("probe", json!({"keys": keys})).await.assert_redirect();
+    queue.assert_pushed_where::<ProbeLiveStreams>(|job| {
+        job.options.channel_ids.as_deref() == Some(&[news, sports][..]) && job.options.playlist_id == 0
+    });
+
+    let epg = insert(
+        "epgs",
+        Values::new()
+            .set("name", "Guide")
+            .set("uuid", laravel::str::uuid())
+            .set("user_id", alice.id),
+    )
+    .await?;
+    post("map", json!({"keys": keys, "epg_id": epg, "override": true}))
+        .await
+        .assert_redirect();
+    queue.assert_pushed_where::<StartEpgMap>(|job| job.epg_id == epg && job.playlist_id.is_none());
+    let channels: serde_json::Value = db::table("epg_maps").value("channels").await?.or_abort(404)?;
+    assert_eq!(channels, json!([news, sports]));
+
+    let custom = insert(
+        "custom_playlists",
+        Values::new()
+            .set("name", "Mine")
+            .set("uuid", laravel::str::uuid())
+            .set("user_id", alice.id),
+    )
+    .await?;
+    post(
+        "custom-playlist",
+        json!({"keys": keys, "playlist": custom.to_string(), "mode": "original"}),
+    )
+    .await
+    .assert_redirect();
+    queue.assert_pushed_where::<AddItemsToCustomPlaylist>(|job| {
+        job.request.ids == vec![news, sports] && job.request.r#type == "channel"
+    });
+    Ok(())
+}
+
+#[laravel::test]
+async fn creating_editing_and_deleting_a_custom_channel(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let bob = user("bob@example.com").await?;
+    let provider = playlist(&alice, "Provider", Values::new()).await?;
+    let profile = insert(
+        "stream_profiles",
+        Values::new()
+            .set("user_id", alice.id)
+            .set("name", "Transcode")
+            .set("args", "-c copy"),
+    )
+    .await?;
+    let group = insert(
+        "groups",
+        Values::new()
+            .set("name", "Local")
+            .set("name_internal", "Local")
+            .set("type", "live")
+            .set("user_id", alice.id)
+            .set("playlist_id", provider)
+            .set("stream_profile_id", profile),
+    )
+    .await?;
+    let merged = insert(
+        "groups",
+        Values::new()
+            .set("name", "Merged")
+            .set("name_internal", "Merged")
+            .set("type", "live")
+            .set("is_merged", true)
+            .set("user_id", alice.id)
+            .set("playlist_id", provider),
+    )
+    .await?;
+    let backup = channel(&alice, provider, "Backup", Values::new()).await?;
+    let spare = channel(&alice, provider, "Spare", Values::new()).await?;
+    let catchup = channel(&alice, provider, "Archive", Values::new().set("catchup", "default")).await?;
+
+    app.get("/channels/create")
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("channels/Edit")
+        .equals("form.method", "post");
+    app.get(format!("/channels/create/groups?playlist_id={provider}"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_json_path("0.label", "Local");
+
+    // A playlist or a custom playlist is required, and never a merged group
+    app.post("/channels")
+        .acting_as(&alice)
+        .json(json!({"title": "Mine", "playlist_id": "", "custom_playlist_id": ""}))
+        .await
+        .assert_unprocessable();
+    app.post("/channels")
+        .acting_as(&alice)
+        .json(json!({"title": "Mine", "playlist_id": provider.to_string(), "group_id": merged.to_string()}))
+        .await
+        .assert_unprocessable();
+
+    app.post("/channels")
+        .acting_as(&alice)
+        .json(json!({
+            "title": "Mine",
+            "playlist_id": provider.to_string(),
+            "group_id": group.to_string(),
+            "channel": "12.3",
+            "url": "http://mine.test/live.ts",
+            "failovers": [spare.to_string(), backup.to_string()],
+        }))
+        .await
+        .assert_redirect();
+    let mine: i64 = db::table("channels")
+        .filter(col("title").eq("Mine"))
+        .value("id")
+        .await?
+        .or_abort(404)?;
+    assert!(column::<bool>(mine, "is_custom").await?);
+    assert_eq!(column::<String>(mine, "group").await?, "Local");
+    assert_eq!(nullable::<i64>(mine, "stream_profile_id").await?, Some(profile));
+    assert_eq!(nullable::<i32>(mine, "channel").await?, Some(12));
+    assert_eq!(nullable::<i16>(mine, "channel_minor").await?, Some(3));
+    assert_eq!(nullable::<i32>(mine, "shift").await?, Some(0));
+    assert_eq!(column::<String>(mine, "logo_type").await?, "channel");
+    let failovers: Vec<i64> = db::table("channel_failovers")
+        .filter(col("channel_id").eq(mine))
+        .order_by(col("sort").asc())
+        .pluck("channel_failover_id")
+        .await?;
+    assert_eq!(failovers, vec![spare, backup]);
+
+    app.get(format!("/channels/{mine}/edit"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("form.values.channel", "12.3")
+        .equals("form.values.failovers.1", backup.to_string());
+    app.get(format!(
+        "/channels/{mine}/failover-channels?search=a&failovers[]={spare}"
+    ))
+    .acting_as(&alice)
+    .await
+    .assert_ok()
+    .assert_json_path("0.label", "Backup [Provider]");
+    app.get(format!("/channels/{mine}/catchup-channels?search=arch"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_json_path("0.label", "Archive [Provider]");
+
+    // Reordered and trimmed failovers, a catchup link and a proxy option
+    app.put(format!("/channels/{mine}"))
+        .acting_as(&alice)
+        .json(json!({
+            "title_custom": "Mine HD",
+            "failovers": [backup.to_string()],
+            "catchup_channel_id": [catchup.to_string()],
+            "normalize_live_output": "1",
+            "logo_type": "epg",
+        }))
+        .await
+        .assert_redirect();
+    assert_eq!(column::<String>(mine, "title_custom").await?, "Mine HD");
+    assert_eq!(nullable::<i64>(mine, "catchup_channel_id").await?, Some(catchup));
+    assert_eq!(
+        column::<serde_json::Value>(mine, "proxy_options").await?,
+        json!({"normalize_live_output": true})
+    );
+    let failovers: Vec<i64> = db::table("channel_failovers")
+        .filter(col("channel_id").eq(mine))
+        .pluck("channel_failover_id")
+        .await?;
+    assert_eq!(failovers, vec![backup]);
+    // A channel without catchup can't be linked
+    app.put(format!("/channels/{mine}"))
+        .acting_as(&alice)
+        .json(json!({"catchup_channel_id": [spare.to_string()]}))
+        .await
+        .assert_unprocessable();
+
+    // A provider channel's URL stays the provider's, and it can't be deleted here
+    app.put(format!("/channels/{backup}"))
+        .acting_as(&alice)
+        .json(json!({"url": "http://elsewhere.test", "url_custom": "http://mine.test/backup"}))
+        .await
+        .assert_redirect();
+    assert_eq!(column::<String>(backup, "url").await?, "http://provider.test/Backup");
+    assert_eq!(column::<String>(backup, "url_custom").await?, "http://mine.test/backup");
+    app.delete(format!("/channels/{backup}"))
+        .acting_as(&alice)
+        .await
+        .assert_forbidden();
+
+    app.get(format!("/channels/{mine}/edit"))
+        .acting_as(&bob)
+        .await
+        .assert_not_found();
+    app.delete(format!("/channels/{mine}"))
+        .acting_as(&alice)
+        .await
+        .assert_redirect_to("/channels");
+    assert_eq!(db::table("channels").filter(col("id").eq(mine)).count().await?, 0);
     Ok(())
 }

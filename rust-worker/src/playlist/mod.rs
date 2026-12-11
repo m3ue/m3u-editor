@@ -4,6 +4,7 @@
 pub mod actions;
 pub mod bouquets;
 pub mod categories;
+pub mod channels;
 pub mod channel_merge;
 pub mod channel_scrubber;
 pub mod copy_attributes;

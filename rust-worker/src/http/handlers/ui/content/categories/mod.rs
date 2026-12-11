@@ -379,12 +379,14 @@ async fn bulk_actions(user: &User) -> laravel::Result<Vec<Action>> {
             "categories",
             &format!("{PATH}/find-replace"),
             "Select what you would like to find and replace in the selected category names.",
+            &[],
         )
         .await?,
     );
     actions.push(find_replace::bulk_reset_action(
         &format!("{PATH}/find-replace-reset"),
         "Reset category names back to their original imported values? This will undo any find & replace changes.",
+        &[],
     ));
     Ok(actions)
 }

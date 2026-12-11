@@ -18,6 +18,7 @@ use crate::xtream::features::Integration;
 
 /// An AIOStreams-backed item.
 #[derive(Debug, Clone)]
+#[expect(clippy::large_enum_variant, reason = "one item is built per resolve")]
 pub enum Item {
     Movie(Channel),
     Episode { episode: Episode, series: Series },

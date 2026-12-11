@@ -663,6 +663,7 @@ pub enum Icon {
     ClipboardCopy,
     Clock,
     Copy,
+    Cpu,
     DatabaseBackup,
     Download,
     Ellipsis,
@@ -674,6 +675,8 @@ pub enum Icon {
     Film,
     Fingerprint,
     Globe,
+    IdCard,
+    Image,
     Hash,
     History,
     KeyRound,
@@ -685,6 +688,7 @@ pub enum Icon {
     Pencil,
     Plus,
     RefreshCw,
+    Repeat,
     Rocket,
     RotateCcw,
     ScrollText,
@@ -826,6 +830,8 @@ pub struct Field {
     pub hint: Option<String>,
     /// An explanation beside the label (a question-mark `hintIcon()` tooltip).
     pub info: Option<String>,
+    /// Plain text beside the label (Filament's text `hint()`, as the M3U attribute a field fills).
+    pub note: Option<String>,
     /// Labels it takes while another field holds a value (Filament's `label(fn (Get $get))`),
     /// the first that holds winning.
     pub label_variants: Vec<LabelVariant>,
@@ -1174,6 +1180,8 @@ pub enum Input {
         single: bool,
         /// Searched with a POST, its fields in the body: for one that sends a secret.
         post: bool,
+        /// Its picks are ranked, and can be moved (Filament's reorderable simple repeater).
+        reorderable: bool,
     },
     /// Values picked from a table in a dialog (Filament's `ModalTableSelect`), for lists too
     /// long for a dropdown: `url` answers a POST of a [`TableSelectQuery`] with a
@@ -1368,6 +1376,7 @@ impl Field {
             hidden_when: Vec::new(),
             disabled: false,
             hint: None,
+            note: None,
             info: None,
             label_variants: Vec::new(),
             placeholder_variants: Vec::new(),
@@ -1449,6 +1458,12 @@ impl Field {
 
     pub fn hint(mut self, hint: &str) -> Self {
         self.hint = Some(hint.to_owned());
+        self
+    }
+
+    /// Plain text beside the label (Filament's text `hint()`).
+    pub fn note(mut self, note: &str) -> Self {
+        self.note = Some(note.to_owned());
         self
     }
 
@@ -1568,6 +1583,7 @@ impl Field {
                 labels,
                 single: false,
                 post: false,
+                reorderable: false,
             },
         )
     }
@@ -1838,9 +1854,12 @@ impl Field {
         self
     }
 
-    /// Lets a repeater's cards, or a multi-select's picks, be reordered.
+    /// Lets a repeater's cards, or a multi-select's or search select's picks, be reordered.
     pub fn reorderable(mut self) -> Self {
-        if let Input::Repeater { reorderable, .. } | Input::MultiSelect { reorderable, .. } = &mut self.input {
+        if let Input::Repeater { reorderable, .. }
+        | Input::MultiSelect { reorderable, .. }
+        | Input::SearchSelect { reorderable, .. } = &mut self.input
+        {
             *reorderable = true;
         }
         self

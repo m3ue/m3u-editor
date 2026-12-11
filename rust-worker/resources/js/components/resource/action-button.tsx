@@ -249,6 +249,9 @@ export function ActionMenu({
     label,
     icon = 'ellipsis',
     rowKey,
+    keys,
+    onSuccess,
+    labeled = false,
     urls = {},
     values,
     disabled = [],
@@ -258,6 +261,12 @@ export function ActionMenu({
     label: string;
     icon?: Action['icon'];
     rowKey?: string;
+    /** A bulk menu's rows, posted as `keys`. */
+    keys?: string[];
+    /** After an action succeeds (a bulk menu clears the selection). */
+    onSuccess?: () => void;
+    /** A button with its label (a bulk menu), not an icon. */
+    labeled?: boolean;
     /** Where each action goes for the row, over its own URL. */
     urls?: Record<string, string>;
     values?: Record<string, unknown>;
@@ -277,9 +286,16 @@ export function ActionMenu({
                 <Tooltip>
                     <TooltipTrigger asChild>
                         <DropdownMenuTrigger asChild>
-                            <Button variant="ghost" size="icon-sm" className={triggerClassName} aria-label={label}>
-                                <Trigger />
-                            </Button>
+                            {labeled ? (
+                                <Button variant="outline" size="sm" className={triggerClassName}>
+                                    {icon && <Trigger />}
+                                    {label}
+                                </Button>
+                            ) : (
+                                <Button variant="ghost" size="icon-sm" className={triggerClassName} aria-label={label}>
+                                    <Trigger />
+                                </Button>
+                            )}
                         </DropdownMenuTrigger>
                     </TooltipTrigger>
                     <TooltipContent>{label}</TooltipContent>
@@ -310,7 +326,7 @@ export function ActionMenu({
                                 key={action.name}
                                 disabled={action.disabled || disabled.includes(action.name)}
                                 variant={action.variant === 'destructive' ? 'destructive' : 'default'}
-                                onSelect={() => runAction(action, url, () => setDialog(action))}
+                                onSelect={() => runAction(action, url, () => setDialog(action), keys, onSuccess)}
                             >
                                 {content}
                             </DropdownMenuItem>
@@ -322,9 +338,13 @@ export function ActionMenu({
                 <ActionDialog
                     action={dialog}
                     url={urlOf(dialog)}
+                    keys={keys}
                     values={values}
                     onClose={() => setDialog(null)}
-                    onSuccess={() => setDialog(null)}
+                    onSuccess={() => {
+                        setDialog(null);
+                        onSuccess?.();
+                    }}
                 />
             )}
         </>

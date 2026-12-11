@@ -20,6 +20,49 @@ pub(super) fn routes(route: &mut Router) {
     route.post("/channels/unmerge", channels::unmerge);
     route.post("/channels/find-replace", channels::find_replace);
     route.post("/channels/find-replace-reset", channels::find_replace_reset);
+    route.get(
+        "/channels/custom-playlist-categories",
+        channels::actions::custom_playlist_categories,
+    );
+    route.post("/channels/custom-playlist", channels::actions::custom_playlist);
+    route.get("/channels/move-groups", channels::actions::move_groups);
+    route.post("/channels/move", channels::actions::move_selected);
+    route.post("/channels/recount", channels::actions::recount);
+    route.post("/channels/preferred-logo", channels::actions::preferred_logo);
+    route.post("/channels/logo-override", channels::actions::logo_override);
+    route.post("/channels/refresh-logo-cache", channels::actions::refresh_logo_cache);
+    route.post("/channels/map", channels::actions::map);
+    route.post("/channels/unmap", channels::actions::unmap);
+    route.post("/channels/enable-epg-mapping", channels::actions::enable_epg_mapping);
+    route.post("/channels/disable-epg-mapping", channels::actions::disable_epg_mapping);
+    route.post("/channels/aed-profile", channels::actions::aed_profile);
+    route.post("/channels/remove-aed-profile", channels::actions::remove_aed_profile);
+    route.post("/channels/timeshift", channels::actions::timeshift);
+    route.post("/channels/epg-shift", channels::actions::epg_shift);
+    route.post("/channels/tvg-id", channels::actions::tvg_id);
+    route.post("/channels/stream-profile", channels::actions::stream_profile);
+    route.post("/channels/tvg-type", channels::actions::tvg_type);
+    route.post("/channels/enable-merge", channels::actions::enable_merge);
+    route.post("/channels/disable-merge", channels::actions::disable_merge);
+    route.get("/channels/failover-masters", channels::actions::failover_masters);
+    route.post("/channels/failover", channels::actions::failover);
+    route.post("/channels/enable-probing", channels::actions::enable_probing);
+    route.post("/channels/disable-probing", channels::actions::disable_probing);
+    route.post("/channels/probe", channels::actions::probe);
+    route.post("/channels/enable", channels::actions::enable);
+    route.post("/channels/disable", channels::actions::disable);
+    route.get("/channels/create", channels::form::create);
+    route.post("/channels", channels::form::store);
+    route.get("/channels/{record}/edit", channels::form::edit);
+    route.put("/channels/{record}", channels::form::update);
+    route.delete("/channels/{record}", channels::form::destroy);
+    route.get("/channels/{record}/groups", channels::form::groups);
+    route.get("/channels/{record}/epg-channels", channels::form::epg_channels);
+    route.get("/channels/{record}/catchup-channels", channels::form::catchup_channels);
+    route.get(
+        "/channels/{record}/failover-channels",
+        channels::form::failover_channels,
+    );
     route.put("/channels/{record}/cells", channels::cells);
     route.put("/channels/{record}/flags", channels::flags);
     route.put("/channels/{record}/logo-type", channels::logo_type);

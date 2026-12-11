@@ -118,24 +118,39 @@ fn playlist_fields(
     )
 }
 
-/// `getBulkActionSchema()`: the bulk action, over the selected rows.
-pub async fn bulk_action(user: &User, target: &str, url: &str, description: &str) -> laravel::Result<Action> {
+/// `getBulkActionSchema()`: the bulk action, over the selected rows (with the `columns` it may
+/// edit, when it edits more than one).
+pub async fn bulk_action(
+    user: &User,
+    target: &str,
+    url: &str,
+    description: &str,
+    columns: &[(&str, &str)],
+) -> laravel::Result<Action> {
     let patterns = saved_patterns(user, target).await?;
     let mut action = Action::post("find-replace", "Find & Replace", url)
         .icon(Icon::Search)
         .confirm("Find & Replace", Some(description), "Replace now");
-    if let Some(field) = saved_pattern_field(&patterns, &[]) {
+    if let Some(field) = saved_pattern_field(&patterns, columns) {
         action = action.field(field);
     }
-    Ok(pattern_fields(action.field(use_regex_field()), target))
+    action = action.field(use_regex_field());
+    if !columns.is_empty() {
+        action = action.field(column_field("Column to modify", columns));
+    }
+    Ok(pattern_fields(action, target))
 }
 
-/// The bulk "Undo Find & Replace".
-pub fn bulk_reset_action(url: &str, description: &str) -> Action {
-    Action::post("find-replace-reset", "Undo Find & Replace", url)
+/// The bulk "Undo Find & Replace" (with the `columns` it may reset, when there are several).
+pub fn bulk_reset_action(url: &str, description: &str, columns: &[(&str, &str)]) -> Action {
+    let mut action = Action::post("find-replace-reset", "Undo Find & Replace", url)
         .icon(Icon::Undo2)
         .variant(Variant::Outline)
-        .confirm("Undo Find & Replace", Some(description), "Reset now")
+        .confirm("Undo Find & Replace", Some(description), "Reset now");
+    if !columns.is_empty() {
+        action = action.field(column_field("Column to reset", columns));
+    }
+    action
 }
 
 /// `getHeaderActionSchema()`: the header action, over a playlist's rows or all of them

@@ -291,6 +291,63 @@ fn header_actions(epgs: &[(String, String)], playlists: &[(String, String)], tri
     ]
 }
 
+/// "Map EPG to selected", a channel table's bulk action (`getForm(showPlaylist: false)`), posting
+/// to `url`.
+pub(crate) async fn map_selected_action(user: &User, url: impl Into<String>) -> laravel::Result<Action> {
+    Ok(settings_fields_for(
+        Action::post("map", "Map EPG to selected", url)
+            .icon(Icon::Link)
+            .confirm(
+                "Map EPG to selected",
+                Some("Map the selected EPG to the selected channel(s)."),
+                "Map now",
+            )
+            .field(
+                Field::select("epg_id", "EPG", epg_choices(user).await?)
+                    .required()
+                    .help("Select the EPG you would like to map from."),
+            ),
+        trigram_available().await?,
+    ))
+}
+
+/// "Map EPG to selected" (`MapChannelsToEpg` with `ids`): a map of the user's selected channels
+/// (`ids`, already scoped to them), queued.
+pub(crate) async fn map_selected(user: &User, ids: Vec<i64>, input: &MapSettings) -> laravel::Result<()> {
+    let Some(epg_id) = input.epg_id else {
+        laravel::validation::invalid!(epg_id => lang::trans(
+            "The :attribute field is required.",
+            &[("attribute", &lang::trans("EPG", &[]))],
+        ));
+    };
+    let epg = Epg::query()
+        .filter(Epg::id.eq(epg_id) & Epg::user_id.eq(user.id))
+        .first()
+        .await?
+        .or_abort(404)?;
+    let new = NewMap {
+        user_id: epg.user_id,
+        epg_id: epg.id,
+        playlist_id: None,
+        channels: Some(ids),
+        group_ids: None,
+        r#override: input.r#override,
+        recurring: false,
+        settings: input.settings().await?,
+    };
+    let name = format!("{} custom channel mapping", epg.name);
+    let uuid = strings::ordered_uuid(app_time::instant());
+    map_actions::map(new, &name, &uuid, fresh_timestamp().await?).await?;
+    toast(
+        "success",
+        "EPG to Channel mapping",
+        Some(&lang::get(
+            "Mapping started, you will be notified when the process is complete.",
+        )),
+    )?;
+    Ok(())
+}
+
 /// The user's "Map EPG to Playlist" and "Undo EPG Map", for another page.
 pub(crate) async fn map_actions(user: &User) -> laravel::Result<Vec<Action>> {
     Ok(header_actions(
@@ -303,13 +360,20 @@ pub(crate) async fn map_actions(user: &User) -> laravel::Result<Vec<Action>> {
 /// `getForm()`'s fields after the EPG and playlist: the groups, the run's switches and the
 /// matching settings (`settings.*`).
 fn settings_fields(action: Action, trigram: bool) -> Action {
-    action
-        .field(
+    settings_fields_for(
+        action.field(
             Field::multi_select("group_ids", "Groups", Vec::new())
                 .options_from("/epg-maps/groups", &["playlist_id"])
                 .hidden_when_all(&[("playlist_id", json!(""))])
                 .help("Optionally scope this mapping to specific group(s) instead of the entire playlist. Leave empty to include all groups."),
-        )
+        ),
+        trigram,
+    )
+}
+
+/// The switches and matching settings, without the groups (`getForm(showPlaylist: false)`).
+fn settings_fields_for(action: Action, trigram: bool) -> Action {
+    action
         .field(Field::toggle("override", "Overwrite").help("Overwrite channels with existing mappings?"))
         .field(Field::toggle("recurring", "Recurring").help("Re-run this mapping everytime the EPG is synced?"))
         .field(
@@ -511,6 +575,9 @@ pub async fn groups(user: Authenticated<User>, Query(query): Query<GroupQuery>) 
 #[laravel::input]
 #[validate(anyone)]
 pub struct MapSettings {
+    /// A bulk "Map EPG to selected"'s channels.
+    #[serde(default)]
+    pub(crate) keys: Vec<String>,
     /// Map EPG to Playlist's (the edit form shows the map's playlist, but doesn't save it).
     epg_id: Option<i64>,
     playlist_id: Option<i64>,
@@ -619,7 +686,8 @@ pub async fn store(user: Authenticated<User>, Valid(input): Valid<MapSettings>) 
     let new = NewMap {
         user_id: epg.user_id,
         epg_id: epg.id,
-        playlist_id: playlist.id,
+        playlist_id: Some(playlist.id),
+        channels: None,
         group_ids: input.owned_groups(&user, Some(playlist.id)).await?,
         r#override: input.r#override,
         recurring: input.recurring,

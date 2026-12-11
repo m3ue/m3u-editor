@@ -153,6 +153,10 @@ hint: string | null,
  */
 info: string | null, 
 /**
+ * Plain text beside the label (Filament's text `hint()`, as the M3U attribute a field fills).
+ */
+note: string | null, 
+/**
  * Labels it takes while another field holds a value (Filament's `label(fn (Get $get))`),
  * the first that holds winning.
  */
@@ -263,7 +267,7 @@ name: string, label: string, icon: Icon | null, sections: Array<FormSection>, };
  * The icons actions may show (Lucide's, in `components/resource/icons.ts`). Add one in both
  * places.
  */
-export type Icon = "archive-restore" | "arrow-down-a-z" | "arrow-left-right" | "arrow-up-right" | "ban" | "bell-ring" | "calendar-clock" | "calendar-days" | "check" | "circle-check" | "circle-help" | "circle-minus" | "circle-play" | "circle-x" | "clipboard-copy" | "clock" | "copy" | "database-backup" | "download" | "ellipsis" | "eraser" | "external-link" | "eye" | "file-down" | "file-text" | "film" | "fingerprint" | "globe" | "hash" | "history" | "key-round" | "layers" | "layout-grid" | "link" | "list" | "lock-open" | "pencil" | "plus" | "refresh-cw" | "rocket" | "rotate-ccw" | "scroll-text" | "search" | "settings" | "shield-alert" | "shield-check" | "shrink" | "signal" | "sparkles" | "square-plus" | "tag" | "trash2" | "triangle-alert" | "trophy" | "tv" | "undo2" | "upload" | "user-plus" | "venetian-mask" | "video" | "wifi" | "x" | "zap";
+export type Icon = "archive-restore" | "arrow-down-a-z" | "arrow-left-right" | "arrow-up-right" | "ban" | "bell-ring" | "calendar-clock" | "calendar-days" | "check" | "circle-check" | "circle-help" | "circle-minus" | "circle-play" | "circle-x" | "clipboard-copy" | "clock" | "copy" | "cpu" | "database-backup" | "download" | "ellipsis" | "eraser" | "external-link" | "eye" | "file-down" | "file-text" | "film" | "fingerprint" | "globe" | "id-card" | "image" | "hash" | "history" | "key-round" | "layers" | "layout-grid" | "link" | "list" | "lock-open" | "pencil" | "plus" | "refresh-cw" | "repeat" | "rocket" | "rotate-ccw" | "scroll-text" | "search" | "settings" | "shield-alert" | "shield-check" | "shrink" | "signal" | "sparkles" | "square-plus" | "tag" | "trash2" | "triangle-alert" | "trophy" | "tv" | "undo2" | "upload" | "user-plus" | "venetian-mask" | "video" | "wifi" | "x" | "zap";
 
 /**
  * What a field takes.
@@ -298,7 +302,11 @@ single: boolean,
 /**
  * Searched with a POST, its fields in the body: for one that sends a secret.
  */
-post: boolean, } | { "type": "table_select", url: string, columns: Array<TableSelectColumn>, labels: { [key in string]: string }, 
+post: boolean, 
+/**
+ * Its picks are ranked, and can be moved (Filament's reorderable simple repeater).
+ */
+reorderable: boolean, } | { "type": "table_select", url: string, columns: Array<TableSelectColumn>, labels: { [key in string]: string }, 
 /**
  * The button that opens the dialog, and the dialog's heading.
  */
@@ -568,6 +576,13 @@ export type CategoriesIndex = {
     table: Table;
 };
 
+/** A channel's form page. */
+export type ChannelsEdit = {
+    title: string;
+    actions: Array<Action>;
+    form: Form;
+};
+
 /** The props of the page `channels/Index`. */
 export type ChannelsIndex = {
     subheading: string;
@@ -701,6 +716,7 @@ export type PagePropsByComponent = {
     'auth/TwoFactorChallenge': AuthTwoFactorChallenge;
     'backups/Index': BackupsIndex;
     'categories/Index': CategoriesIndex;
+    'channels/Edit': ChannelsEdit;
     'channels/Index': ChannelsIndex;
     'epg-channels/Index': EpgChannelsIndex;
     'epg-maps/Index': EpgMapsIndex;

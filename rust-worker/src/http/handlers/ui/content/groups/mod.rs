@@ -738,12 +738,14 @@ async fn bulk_actions(kind: Kind, user: &User, profiles: &[(String, String)]) ->
             kind.target(),
             &format!("{path}/find-replace"),
             "Select what you would like to find and replace in the selected group names.",
+            &[],
         )
         .await?,
     );
     actions.push(find_replace::bulk_reset_action(
         &format!("{path}/find-replace-reset"),
         "Reset group names back to their original imported values? This will undo any find & replace changes.",
+        &[],
     ));
     Ok(actions)
 }

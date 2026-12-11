@@ -57,7 +57,10 @@ pub async fn run(map: &EpgMap, restart: bool, now: Timestamp) -> laravel::Result
 pub struct NewMap {
     pub user_id: i64,
     pub epg_id: i64,
-    pub playlist_id: i64,
+    /// None for a map of hand-picked channels.
+    pub playlist_id: Option<i64>,
+    /// The hand-picked channels (`channels`), mapped instead of a playlist's.
+    pub channels: Option<Vec<i64>>,
     pub group_ids: Option<Vec<i64>>,
     pub r#override: bool,
     pub recurring: bool,
@@ -78,6 +81,7 @@ pub async fn map(new: NewMap, name: &str, uuid: &str, now: Timestamp) -> laravel
                 .set("override", new.r#override)
                 .set("recurring", new.recurring)
                 .set("settings", new.settings)
+                .set("channels", new.channels.map(|ids| serde_json::json!(ids)))
                 .set("group_ids", new.group_ids.map(|ids| serde_json::json!(ids)))
                 .set("created_at", now)
                 .set("updated_at", now),
@@ -86,7 +90,7 @@ pub async fn map(new: NewMap, name: &str, uuid: &str, now: Timestamp) -> laravel
         .await?;
     StartEpgMap {
         epg_id: new.epg_id,
-        playlist_id: Some(new.playlist_id),
+        playlist_id: new.playlist_id,
         epg_map_id: id,
         queued_at: Timestamp::now().as_microsecond() as f64 / 1_000_000.0,
     }

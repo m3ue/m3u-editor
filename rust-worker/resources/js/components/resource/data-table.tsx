@@ -176,14 +176,26 @@ export function DataTable({ table }: { table: Table }) {
                             <span className="text-sm text-muted-foreground">
                                 {__(':count selected', { count: selected.length })}
                             </span>
-                            {table.bulk_actions.map((action) => (
-                                <ActionButton
-                                    key={action.name}
-                                    action={action}
-                                    keys={selected}
-                                    onSuccess={() => setSelected([])}
-                                />
-                            ))}
+                            {table.bulk_actions.map((action) =>
+                                action.children.length > 0 ? (
+                                    <ActionMenu
+                                        key={action.name}
+                                        actions={action.children}
+                                        label={__(action.label)}
+                                        icon={action.icon}
+                                        keys={selected}
+                                        onSuccess={() => setSelected([])}
+                                        labeled
+                                    />
+                                ) : (
+                                    <ActionButton
+                                        key={action.name}
+                                        action={action}
+                                        keys={selected}
+                                        onSuccess={() => setSelected([])}
+                                    />
+                                ),
+                            )}
                         </>
                     )}
                     {toggleable.length > 0 && (
