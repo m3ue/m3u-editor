@@ -139,6 +139,34 @@ fn schedule(schedule: &mut Schedule) {
         .when(|| in_app_timezone("0 0 * * *"))
         .without_overlapping_for(15.minutes());
 
+    // `cache:cleanup`: remove cached files whose channel or episode left its playlist
+    // (playlists with automatic retention), and the group, prefetch and Radarr retention
+    schedule
+        .call(clean_up_cached_content)
+        .name("cache:cleanup")
+        .every_minute()
+        .when(cached_content_enabled)
+        .when(|| in_app_timezone("0 3 * * *"))
+        .without_overlapping_for(15.minutes());
+
+    // `cache:cleanup-orphans`: delete the cache rows that never got a file
+    schedule
+        .call(clean_up_cached_content_orphans)
+        .name("cache:cleanup-orphans")
+        .every_minute()
+        .when(cached_content_enabled)
+        .when(|| in_app_timezone("30 3 * * *"))
+        .without_overlapping_for(15.minutes());
+
+    // `SweepArrCacheFailback`: hand the arr-sourced cache requests an Arr can't deliver
+    // (a failed download, or nothing within 24 hours) to the provider
+    schedule
+        .call(sweep_arr_cache_failback)
+        .name("arr-cache-failback")
+        .every_ten_minutes()
+        .when(cached_content_enabled)
+        .without_overlapping_for(15.minutes());
+
     // `app:dvr-scheduler-tick`: start due recordings, stop ended ones, resume lost ones
     schedule
         .call(dvr_tick)
@@ -287,6 +315,26 @@ async fn register_proxy_webhook() -> laravel::Result<()> {
 
 /// `config('proxy.proxy_integration_enabled') && config('dvr.dvr_enabled')`, which gate the
 /// DVR tasks.
+async fn cached_content_enabled() -> bool {
+    crate::config::cached_content_enabled()
+}
+
+async fn clean_up_cached_content() -> laravel::Result<()> {
+    let cleanup = crate::media::cached_content_retention::cleanup().await?;
+    tracing::info!(?cleanup, "cleaned up cached content");
+    Ok(())
+}
+
+async fn clean_up_cached_content_orphans() -> laravel::Result<()> {
+    let deleted = crate::media::cached_content_retention::cleanup_orphans(7).await?;
+    tracing::info!("Deleted {deleted} orphaned cache row(s).");
+    Ok(())
+}
+
+async fn sweep_arr_cache_failback() -> laravel::Result<()> {
+    crate::media::arr_failback::sweep().await
+}
+
 async fn dvr_enabled() -> bool {
     crate::xtream::features::proxy_integration_enabled() && crate::xtream::features::dvr_enabled()
 }

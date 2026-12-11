@@ -29,6 +29,8 @@ pub struct Arr<'a> {
 /// A library title (`checkExists()`).
 pub struct Exists {
     pub id: i64,
+    /// Radarr's `hasFile` (Sonarr's lookup never says).
+    pub has_file: bool,
 }
 
 /// `$series['seasonNumber' => ['episodeNumber' => hasFile]]` (`fetchEpisodeData()['status']`).
@@ -121,9 +123,12 @@ impl<'a> Arr<'a> {
         };
         let body = Self::json(request).await?;
         let first = body.get(0).filter(|first| !first.is_null());
-        Ok(first
-            .and_then(|first| get(first, "id"))
-            .map(|id| Exists { id: php::int(id) }))
+        Ok(first.and_then(|first| {
+            get(first, "id").map(|id| Exists {
+                id: php::int(id),
+                has_file: self.kind == Kind::Radarr && first.get("hasFile") == Some(&Value::Bool(true)),
+            })
+        }))
     }
 
     /// `add()` (through `safeCall()`): what the Arr created (its decoded body, `[]` when not
@@ -203,6 +208,106 @@ impl<'a> Arr<'a> {
             status.entry(season).or_default().insert(number, has_file);
         }
         Ok(status)
+    }
+
+    /// `testConnection()`: whether `/system/status` answers, or why not.
+    pub async fn test_connection(&self) -> Result<(), String> {
+        let request = self.client().map_err(|error| error.to_string())?;
+        match request.get("/system/status").send().await {
+            Ok(response) if response.successful() => Ok(()),
+            Ok(response) => Err(format!("Server returned status: {}", response.status().as_u16())),
+            Err(error) => Err(error.to_string()),
+        }
+    }
+
+    /// Radarr's `fetchMovie()`: the library movie, `None` when Radarr has no such id.
+    pub async fn fetch_movie(&self, movie_id: i64) -> laravel::Result<Option<Value>> {
+        match self.client()?.get(format!("/movie/{movie_id}")).send().await {
+            Ok(response) => Ok(Some(
+                serde_json::from_slice(response.bytes())
+                    .map(php::decoded_as_array)
+                    .unwrap_or(Value::Null),
+            )),
+            Err(client::Error::Status(response)) if response.status().as_u16() == 404 => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// Radarr's `deleteMovie()` (through `safeCall()`): the movie and its files removed, without
+    /// an import exclusion so it can be added again. Whether it went.
+    pub async fn delete_movie(&self, movie_id: i64) -> bool {
+        let deleted = match self.client() {
+            Ok(request) => request
+                .delete(format!("/movie/{movie_id}?deleteFiles=true&addImportExclusion=false"))
+                .send()
+                .await
+                .map(|_| ())
+                .map_err(laravel::Error::from),
+            Err(error) => Err(error),
+        };
+        self.logged(deleted, "delete movie")
+    }
+
+    /// Radarr's `unmonitorMovie()` (through `safeCall()`): the movie no longer monitored, its
+    /// files untouched. A movie that's gone counts as done.
+    pub async fn unmonitor_movie(&self, movie_id: i64) -> bool {
+        let unmonitored = async {
+            let Some(mut movie) = self.fetch_movie(movie_id).await? else {
+                return Ok(());
+            };
+            if let Some(movie) = movie.as_object_mut() {
+                movie.insert("monitored".into(), Value::Bool(false));
+            }
+            self.client()?
+                .put(format!("/movie/{movie_id}"))
+                .json(movie)
+                .send()
+                .await?;
+            Ok(())
+        };
+        self.logged(unmonitored.await, "unmonitor movie")
+    }
+
+    /// Sonarr's `unmonitorEpisode()` (through `safeCall()`): the episode no longer monitored.
+    /// One Sonarr hasn't indexed yet counts as done.
+    pub async fn unmonitor_episode(&self, series_id: i64, season: i64, episode: i64) -> bool {
+        let unmonitored = async {
+            // `resolveEpisodeId()`, one attempt
+            let body = Self::json(
+                self.client()?
+                    .get("/episode")
+                    .query([("seriesId", series_id), ("seasonNumber", season)]),
+            )
+            .await?;
+            let Some(episode_id) = items(&body)
+                .iter()
+                .find(|item| get(item, "episodeNumber").is_some_and(|number| php::int(number) == episode))
+                .and_then(|item| get(item, "id").map(php::int))
+            else {
+                return Ok(());
+            };
+            self.client()?
+                .put("/episode/monitor")
+                .json(json!({"episodeIds": [episode_id], "monitored": false}))
+                .send()
+                .await?;
+            Ok(())
+        };
+        self.logged(unmonitored.await, "unmonitor episode")
+    }
+
+    /// `safeCall()`'s logging: whether the call worked.
+    fn logged(&self, outcome: laravel::Result<()>, operation: &str) -> bool {
+        match outcome {
+            Ok(()) => true,
+            Err(error) => {
+                tracing::warn!(
+                    integration_id = self.integration.id,
+                    "ArrService: {operation} failed: {error}"
+                );
+                false
+            }
+        }
     }
 
     /// `fetchQueue()`: the download queue (5 seconds, one attempt, empty on an error status).
@@ -342,5 +447,8 @@ fn queue_record(record: &Value, kind: Kind) -> Value {
         "quality": quality,
         "protocol": field(record, "protocol"),
         "trackedDownloadState": field(record, "trackedDownloadState"),
+        // Sonarr's, for matching a queued episode
+        "seasonNumber": get(record, "episode").and_then(|episode| get(episode, "seasonNumber")).map_or(Value::Null, |number| json!(php::int(number))),
+        "episodeNumber": get(record, "episode").and_then(|episode| get(episode, "episodeNumber")).map_or(Value::Null, |number| json!(php::int(number))),
     })
 }

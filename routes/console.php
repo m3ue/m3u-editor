@@ -1,6 +1,5 @@
 <?php
 
-use App\Jobs\SweepArrCacheFailback;
 use App\Models\Plugin;
 use Illuminate\Console\Command;
 use Illuminate\Console\Scheduling\CallbackEvent;
@@ -39,28 +38,11 @@ Schedule::command('app:update-check')
 // - app:refresh-dynamic-groups, app:logo-cleanup, app:prune-old-notifications and
 //   app:check-subscription-expirations, and model:prune (daily, at their times in the app
 //   timezone)
+// - cache:cleanup, cache:cleanup-orphans and the Arr cache failback sweep
 
 // Prune failed jobs
 Schedule::command('queue:prune-failed --hours=48')
     ->daily();
-
-if (config('cached_content.enabled', true)) {
-    // Cached content cleanup: remove files whose channel/episode left its playlist
-    // (playlists in "automatic" retention mode), then rows that never got a file.
-    Schedule::command('cache:cleanup')
-        ->dailyAt('03:00')
-        ->withoutOverlapping();
-
-    Schedule::command('cache:cleanup-orphans')
-        ->dailyAt('03:30')
-        ->withoutOverlapping();
-
-    // Arr cache failback: hand arr-sourced cache requests the arr can't deliver
-    // (failed download, or not downloaded or downloading within 24h) to the provider.
-    Schedule::job(new SweepArrCacheFailback)
-        ->everyTenMinutes()
-        ->withoutOverlapping();
-}
 
 // Start the Horizon supervisors of optional features (DVR, SchedulesDirect, AIOStreams,
 // plugins, cached content) that Horizon left out at startup, once the feature is used

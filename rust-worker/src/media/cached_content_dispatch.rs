@@ -89,15 +89,15 @@ impl Counts {
 }
 
 /// `CachedContentManagedBy`.
-const MANAGED_BY_GROUP: &str = "dynamic_group";
-const MANAGED_BY_PREFETCH: &str = "playback_prefetch";
+pub(crate) const MANAGED_BY_GROUP: &str = "dynamic_group";
+pub(crate) const MANAGED_BY_PREFETCH: &str = "playback_prefetch";
 
 #[model(table = "dynamic_groups")]
-struct Group {
-    id: i64,
-    playlist_id: i64,
+pub(crate) struct Group {
+    pub(crate) id: i64,
+    pub(crate) playlist_id: i64,
     #[column("type")]
-    kind: String,
+    pub(crate) kind: String,
     source: String,
     name: String,
 }
@@ -113,25 +113,27 @@ struct GroupPlaylist {
 
 /// `ArrCacheMovie`: a movie auto-cache added to a Radarr with cleanup on.
 #[model(table = "arr_cache_movies")]
-struct ArrCacheMovie {
-    id: i64,
-    arr_integration_id: i64,
-    tmdb_id: i32,
-    arr_movie_id: i32,
-    left_at: Option<laravel::time::Timestamp>,
+pub(crate) struct ArrCacheMovie {
+    pub(crate) id: i64,
+    pub(crate) arr_integration_id: i64,
+    pub(crate) tmdb_id: i32,
+    pub(crate) arr_movie_id: i32,
+    pub(crate) left_at: Option<laravel::time::Timestamp>,
     created_at: Option<laravel::time::Timestamp>,
     updated_at: Option<laravel::time::Timestamp>,
 }
 
 /// `cacheSettings()`: the group's rule (the first matching its identity), when it's still there.
-struct CacheSettings {
-    enabled: bool,
-    never_expire: bool,
-    max_items: Option<u64>,
+pub(crate) struct CacheSettings {
+    pub(crate) enabled: bool,
+    pub(crate) never_expire: bool,
+    /// Days a file that left the group's scope is kept.
+    pub(crate) keep_days: i64,
+    pub(crate) max_items: Option<u64>,
 }
 
 impl CacheSettings {
-    async fn of(group: &Group) -> laravel::Result<Option<Self>> {
+    pub(crate) async fn of(group: &Group) -> laravel::Result<Option<Self>> {
         let identity = (
             group.kind.clone(),
             group.source.clone(),
@@ -149,13 +151,14 @@ impl CacheSettings {
         Ok(Some(Self {
             enabled: flag("enabled") && flag("cache_enabled"),
             never_expire: flag("cache_never_expire"),
+            keep_days: rule.get("cache_keep_days").map_or(0, php::int).max(0),
             max_items: u64::try_from(max_items).ok().filter(|max| *max > 0),
         }))
     }
 }
 
 /// A member movie, or an episode of a member series.
-enum Member<'a> {
+pub(crate) enum Member<'a> {
     Channel(&'a StreamChannel),
     Episode(&'a StreamEpisode, &'a Series),
 }
@@ -234,7 +237,7 @@ impl Member<'_> {
     }
 
     /// `Channel::getTmdbId()`: the column, then the provider's info and movie data.
-    fn movie_tmdb_id(channel: &StreamChannel) -> i64 {
+    pub(crate) fn movie_tmdb_id(channel: &StreamChannel) -> i64 {
         if let Some(id) = &channel.row.tmdb_id {
             return crate::support::numbers::int(id);
         }
@@ -448,7 +451,7 @@ pub async fn prefetch_upcoming_episodes(episode_id: i64, timezone: &TimeZone) ->
 }
 
 /// `cacheMembers()` for a VOD group: its enabled channels by rank.
-async fn member_channels(group_id: i64, max_items: Option<u64>) -> laravel::Result<Vec<StreamChannel>> {
+pub(crate) async fn member_channels(group_id: i64, max_items: Option<u64>) -> laravel::Result<Vec<StreamChannel>> {
     let query = db::table("channels")
         .select(["channels.*"])
         .join(
@@ -470,7 +473,7 @@ async fn member_channels(group_id: i64, max_items: Option<u64>) -> laravel::Resu
 }
 
 /// `cacheMembers()` for a series group: its enabled series by rank.
-async fn member_series(group_id: i64, max_items: Option<u64>) -> laravel::Result<Vec<Series>> {
+pub(crate) async fn member_series(group_id: i64, max_items: Option<u64>) -> laravel::Result<Vec<Series>> {
     let query = db::table("series")
         .select(["series.*"])
         .join(
@@ -491,7 +494,7 @@ async fn member_series(group_id: i64, max_items: Option<u64>) -> laravel::Result
 
 /// `$series->episodes()->inLatestSeason()`: the enabled episodes of the series' latest
 /// enabled season, by episode number.
-async fn latest_season(series_id: i64) -> laravel::Result<Vec<StreamEpisode>> {
+pub(crate) async fn latest_season(series_id: i64) -> laravel::Result<Vec<StreamEpisode>> {
     // The editor's latest-season subquery reads the table directly, failover clones included
     let latest = Episode::query()
         .filter(Episode::series_id.eq(series_id) & Episode::enabled.eq(true) & Episode::season.is_not_null())
