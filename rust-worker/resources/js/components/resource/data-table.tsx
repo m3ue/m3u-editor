@@ -209,7 +209,7 @@ export function DataTable({ table }: { table: Table }) {
             <div className="overflow-hidden rounded-lg border">
                 {/* The table scrolls in its own box, so its header stays at the top and its
                     actions at the right while the rows scroll */}
-                <TableRoot containerClassName="max-h-[calc(100svh-12rem)] overflow-auto">
+                <TableRoot containerClassName="max-h-[calc(100svh-18rem)] overflow-auto">
                     <TableHeader className="sticky top-0 z-20 bg-background shadow-[inset_0_-1px_0_var(--border)] [&_tr]:border-b-0">
                         <TableRow className="hover:bg-transparent">
                             {selectable && (
@@ -424,8 +424,8 @@ function ColumnHeader({ table, column }: { table: Table; column: Column }) {
         direction === null
             ? { sort: column.name, direction: 'asc' }
             : direction === 'asc'
-              ? { sort: column.name, direction: 'desc' }
-              : { sort: null, direction: null };
+                ? { sort: column.name, direction: 'desc' }
+                : { sort: null, direction: null };
     const Icon = direction === 'asc' ? ArrowUp : direction === 'desc' ? ArrowDown : ArrowUpDown;
 
     return (
