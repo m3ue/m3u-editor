@@ -54,6 +54,10 @@ pub struct Playlist {
     pub auto_resync_on_failure: bool,
     #[default]
     pub auto_resync_retries: i16,
+    #[default]
+    pub default_auth_mode: String,
+    pub default_auth_password: Option<String>,
+    pub internal_auth_secret: Option<String>,
     pub created_at: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,
 

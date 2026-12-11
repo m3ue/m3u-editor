@@ -1,5 +1,5 @@
-//! A source's edit form (`EditPlaylist`, `PlaylistResource::getForm()`), tab by tab: General
-//! and Scheduling so far. A tab not ported yet isn't drawn, so its fields aren't sent and its
+//! A source's edit form (`EditPlaylist`, `PlaylistResource::getForm()`), tab by tab: General,
+//! Auth and Scheduling so far. A tab not ported yet isn't drawn, so its fields aren't sent and its
 //! columns keep their values.
 
 use std::collections::BTreeMap;
@@ -8,13 +8,14 @@ use laravel::auth::Authenticated;
 use laravel::db::{self, col};
 use laravel::prelude::*;
 use laravel::time::tz::TimeZone;
-use laravel::validation::{Field as InputField, RuleError, Sometimes, ValidationRule};
+use laravel::validation::{Field as InputField, RuleError, Sometimes, ValidationRule, invalid};
 use laravel_rust_wayfinder::Page;
 use serde_json::json;
 
-use super::resource::{Action, Field, Form, FormSection, FormTab, Icon, Method, toast};
+use super::default_auth::{self, UrlSafeCredential};
+use super::resource::{Action, Choice, Field, Form, FormSection, FormTab, Icon, Method, toast};
 use super::sources::{find, fresh_timestamp};
-use crate::models::{MediaServerIntegration, Network, Playlist, User};
+use crate::models::{MediaServerIntegration, Network, Playlist, PlaylistAuth, User};
 use crate::playlist::actions;
 use crate::support::cron::{self, NextRun};
 use crate::support::settings::GeneralSettings;
@@ -55,14 +56,14 @@ pub async fn edit(user: Authenticated<User>, Params(id): Params<i64>) -> laravel
     Ok(Edit {
         title: playlist.name.clone(),
         actions: vec![Action::visit("view", "View Playlist", format!("/playlists/{}", playlist.id)).icon(Icon::Eye)],
-        form: form(&playlist, &settings),
+        form: form(&playlist, &settings).await?,
     }
     .render()
     .into_response())
 }
 
 /// The form, filled with the source's values.
-fn form(playlist: &Playlist, settings: &GeneralSettings) -> Form {
+async fn form(playlist: &Playlist, settings: &GeneralSettings) -> laravel::Result<Form> {
     let timezone = settings.timezone();
     let date_format = settings.string("date_format").unwrap_or_else(|| "Y-m-d H:i:s".into());
     // `DateFormatService::format()`: the columns hold the editor's wall clock, read as UTC
@@ -111,6 +112,25 @@ fn form(playlist: &Playlist, settings: &GeneralSettings) -> Form {
         .columns(3)],
     )
     .icon(Icon::Settings);
+
+    let (auths, assigned) = auth_choices(playlist).await?;
+    let auth = FormTab::new(
+        "auth",
+        "Auth",
+        vec![
+            FormSection::new(
+                Some("Auth"),
+                vec![
+                    Field::multi_select("assigned_auth_ids", "Assigned Auths", auths)
+                        .placeholder("Select auths or leave empty")
+                        .help("Simple authentication for playlist access.")
+                        .hint("Only unassigned auths are available. Each auth can only be assigned to one playlist at a time. You will also be able to access the Xtream API using any assigned auths."),
+                ],
+            ),
+            default_auth::section(),
+        ],
+    )
+    .icon(Icon::KeyRound);
 
     let scheduling = FormTab::new(
         "scheduling",
@@ -161,15 +181,58 @@ fn form(playlist: &Playlist, settings: &GeneralSettings) -> Form {
             json!(playlist.auto_resync_on_failure),
         ),
         ("auto_resync_retries".to_owned(), json!(playlist.auto_resync_retries)),
+        ("assigned_auth_ids".to_owned(), json!(assigned)),
+        ("default_auth_mode".to_owned(), json!(playlist.default_auth_mode)),
+        (
+            "default_auth_password".to_owned(),
+            json!(playlist.default_auth_password),
+        ),
     ]);
 
-    Form {
+    Ok(Form {
         url: format!("/playlists/{}", playlist.id),
         method: Method::Put,
-        tabs: vec![general, scheduling],
+        tabs: vec![general, auth, scheduling],
         values,
         submit_label: "Save changes".to_owned(),
-    }
+    })
+}
+
+/// The Playlist Auths the source may have: those assigned to it ("(currently assigned)"),
+/// then the owner's that no playlist has. Also the assigned ones' ids.
+async fn auth_choices(playlist: &Playlist) -> laravel::Result<(Vec<Choice>, Vec<String>)> {
+    let assigned_ids = assigned_auth_ids(playlist.id).await?;
+    let taken: Vec<i64> = db::table("authenticatables").pluck("playlist_auth_id").await?;
+    let assigned = PlaylistAuth::query()
+        .filter(PlaylistAuth::id.is_in(assigned_ids.clone()))
+        .order_by(PlaylistAuth::id.asc())
+        .get()
+        .await?;
+    let unassigned = PlaylistAuth::query()
+        .filter(PlaylistAuth::user_id.eq(playlist.user_id) & PlaylistAuth::id.is_not_in(taken))
+        .order_by(PlaylistAuth::id.asc())
+        .get()
+        .await?;
+    let name = |auth: &PlaylistAuth| auth.name.clone().unwrap_or_default();
+    let choices = assigned
+        .iter()
+        .map(|auth| Choice::new(&auth.id.to_string(), &format!("{} (currently assigned)", name(auth))))
+        .chain(
+            unassigned
+                .iter()
+                .map(|auth| Choice::new(&auth.id.to_string(), &name(auth))),
+        )
+        .collect();
+    Ok((choices, assigned_ids.iter().map(i64::to_string).collect()))
+}
+
+/// The Playlist Auths assigned to the source (`playlistAuths()`).
+async fn assigned_auth_ids(playlist_id: i64) -> laravel::Result<Vec<i64>> {
+    db::table("authenticatables")
+        .filter(col("authenticatable_type").eq("playlist") & col("authenticatable_id").eq(playlist_id))
+        .order_by(col("playlist_auth_id").asc())
+        .pluck("playlist_auth_id")
+        .await
 }
 
 /// The `Cron` rule: a cron expression with a date that matches it.
@@ -233,6 +296,11 @@ pub struct SourceForm {
     auto_resync_on_failure: Sometimes<bool>,
     #[validate(min_value(1), max_value(10), label = "Max retry attempts")]
     auto_resync_retries: Sometimes<i16>,
+    assigned_auth_ids: Sometimes<Vec<String>>,
+    #[validate(one_of("disabled", "uuid", "custom"), label = "Default login")]
+    default_auth_mode: Sometimes<String>,
+    #[validate(required, UrlSafeCredential, label = "Custom Password")]
+    default_auth_password: Sometimes<String>,
 }
 
 /// Save the form (`$playlist->update($data)`).
@@ -265,9 +333,29 @@ pub async fn update(user: Authenticated<User>, Params(id): Params<i64>, request:
     if let Sometimes::Present(retries) = input.auto_resync_retries {
         after.auto_resync_retries = retries;
     }
+    if let Sometimes::Present(mode) = input.default_auth_mode {
+        after.default_auth_mode = mode;
+    }
+    if let Sometimes::Present(password) = input.default_auth_password {
+        if default_auth::password_taken(user.id, &password, ("playlists", playlist.id)).await? {
+            invalid!(default_auth_password => lang::trans("Another of your playlists already uses this password.", &[]));
+        }
+        after.default_auth_password = Some(password);
+    }
+    let now = fresh_timestamp().await?;
+    // "Assigned Auths" (saved directly, not a column): only those the field offered
+    if let Sometimes::Present(picked) = input.assigned_auth_ids {
+        let (offered, _) = auth_choices(&playlist).await?;
+        let picked: Vec<i64> = picked
+            .iter()
+            .filter(|id| offered.iter().any(|choice| &choice.value == *id))
+            .filter_map(|id| id.parse().ok())
+            .collect();
+        actions::assign_auths(playlist.id, &assigned_auth_ids(playlist.id).await?, &picked, now).await?;
+    }
 
     let root = crate::http::base_url::root_url(&request);
-    actions::save(&playlist, &after, Some(&root), fresh_timestamp().await?).await?;
+    actions::save(&playlist, &after, Some(&root), now).await?;
     toast("success", "Saved", None)?;
     Ok(Redirect::back())
 }

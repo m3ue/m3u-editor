@@ -243,8 +243,9 @@ pub async fn set_flag(playlist: &Playlist, flag: Flag, value: bool, now: Timesta
 
 /// `$playlist->update(...)`: the columns `after` changes, saved with the model's `updating`
 /// fixes (an empty interval becomes midnight, the Xtream URL loses a trailing slash, and the
-/// short URLs are made or removed as their switch or the UUID changes), then its `updated`
-/// hooks (generated EPG map names follow a rename, then
+/// short URLs are made or removed as their switch or the UUID changes, and a new default login
+/// rotates the internal token), then its `updated` hooks (generated EPG map names follow a
+/// rename, stored links follow the default login, then
 /// `PlaylistListener::handlePlaylistUpdated()`). Nothing happens when nothing changed. New
 /// short URLs point at `root` (the request's, as `route()` builds them), else `APP_URL`.
 pub async fn save(before: &Playlist, after: &Playlist, root: Option<&str>, now: Timestamp) -> laravel::Result<()> {
@@ -276,6 +277,9 @@ pub async fn save(before: &Playlist, after: &Playlist, root: Option<&str>, now: 
                 backup_before_sync,
                 auto_resync_on_failure,
                 auto_resync_retries,
+                default_auth_mode,
+                default_auth_password,
+                internal_auth_secret,
             )
         };
     }
@@ -294,6 +298,13 @@ pub async fn save(before: &Playlist, after: &Playlist, root: Option<&str>, now: 
     {
         let trimmed = url.trim_end_matches('/').to_owned();
         config["url"] = json!(trimmed);
+    }
+    // `HasDefaultAuth`'s `saving`: a new default login rotates the internal token, so links
+    // issued with the old one stop working
+    if before.default_auth_mode != after.default_auth_mode
+        || before.default_auth_password != after.default_auth_password
+    {
+        after.internal_auth_secret = Some(laravel::str::random(40));
     }
     let uuid_changed = before.uuid != after.uuid;
     if before.short_urls_enabled != after.short_urls_enabled || (uuid_changed && after.short_urls_enabled) {
@@ -341,7 +352,42 @@ pub async fn save(before: &Playlist, after: &Playlist, root: Option<&str>, now: 
             }
         }
     }
+    // `Playlist::updated`: stored links follow the default login (DVR VOD URLs re-signed,
+    // STRM files rewritten with the new internal password)
+    if changed.contains(&"default_auth_mode") || changed.contains(&"internal_auth_secret") {
+        crate::dvr::library::refresh_stream_urls(before.id, now).await?;
+        crate::playlist::follow_ups::strm_refresh(before.id).await?;
+    }
     crate::playlist::profiles::playlist_updated(before.id).await
+}
+
+/// "Assigned Auths" saved (`afterStateUpdated()`): the auths no longer picked are unassigned
+/// (`clearAssignment()`), and the newly picked are assigned here (`assignTo()`), leaving
+/// any other playlist they had.
+pub async fn assign_auths(playlist_id: i64, current: &[i64], picked: &[i64], now: Timestamp) -> laravel::Result<()> {
+    for auth in current.iter().filter(|auth| !picked.contains(auth)) {
+        db::table("authenticatables")
+            .filter(col("playlist_auth_id").eq(*auth))
+            .delete()
+            .await?;
+    }
+    for auth in picked.iter().filter(|auth| !current.contains(auth)) {
+        db::table("authenticatables")
+            .filter(col("playlist_auth_id").eq(*auth))
+            .delete()
+            .await?;
+        db::table("authenticatables")
+            .insert(
+                Values::new()
+                    .set("playlist_auth_id", *auth)
+                    .set("authenticatable_type", "playlist")
+                    .set("authenticatable_id", playlist_id)
+                    .set("created_at", now)
+                    .set("updated_at", now),
+            )
+            .await?;
+    }
+    Ok(())
 }
 
 /// "Delete" (`$playlist->delete()`): the `deleting` hook (its folder and upload, its DVR

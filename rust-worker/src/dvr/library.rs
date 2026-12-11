@@ -1061,11 +1061,12 @@ fn upgraded_series_metadata(
 /// rather than carrying the owner's credentials, on `DVR_STREAM_BASE_URL` (a proxy reaching
 /// the editor by its Docker hostname) or the app URL.
 pub fn stream_url(recording: &Recording, setting: &Setting) -> String {
-    let path = url::signed_relative(&format!(
-        "/dvr/signed/{}.{}",
-        recording.uuid,
-        container_extension(setting)
-    ));
+    signed_stream_url(recording, &container_extension(setting))
+}
+
+/// [`stream_url`] for a container format.
+fn signed_stream_url(recording: &Recording, format: &str) -> String {
+    let path = url::signed_relative(&format!("/dvr/signed/{}.{format}", recording.uuid));
     match crate::config::editor()
         .dvr_stream_base_url
         .filter(|base| !strings::falsy(base))
@@ -1073,6 +1074,53 @@ pub fn stream_url(recording: &Recording, setting: &Setting) -> String {
         Some(base) => format!("{}{path}", base.trim_end_matches('/')),
         None => format!("{}{path}", url::console_root()),
     }
+}
+
+/// `refreshStreamUrls()`: the playlist's DVR VOD channels and episodes pointed at their
+/// recordings' signed URLs again, after its default login changed. `now` is the editor's
+/// `freshTimestamp()`.
+pub async fn refresh_stream_urls(playlist_id: i64, now: laravel::time::Timestamp) -> laravel::Result<()> {
+    let channels: Vec<Channel> = Channel::query()
+        .filter(Channel::playlist_id.eq(playlist_id) & Channel::dvr_recording_id.is_not_null())
+        .get()
+        .await?;
+    for channel in channels {
+        if let Some(url) = recording_stream_url(channel.dvr_recording_id).await? {
+            Channel::query()
+                .filter(Channel::id.eq(channel.id))
+                .update_values(Values::new().set("url", url).set("updated_at", now))
+                .await?;
+        }
+    }
+    let episodes: Vec<Episode> = Episode::query()
+        .filter(Episode::playlist_id.eq(playlist_id) & Episode::dvr_recording_id.is_not_null())
+        .get()
+        .await?;
+    for episode in episodes {
+        if let Some(url) = recording_stream_url(episode.dvr_recording_id).await? {
+            Episode::query()
+                .filter(Episode::id.eq(episode.id))
+                .update_values(Values::new().set("url", url).set("updated_at", now))
+                .await?;
+        }
+    }
+    Ok(())
+}
+
+/// A recording's [`stream_url`], when the recording is still there (its setting may not be,
+/// which streams as TS).
+async fn recording_stream_url(recording_id: Option<i64>) -> laravel::Result<Option<String>> {
+    let Some(recording_id) = recording_id else {
+        return Ok(None);
+    };
+    let Some(recording) = Recording::query().find(recording_id).await? else {
+        return Ok(None);
+    };
+    let setting = Setting::query().find(recording.dvr_setting_id).await?;
+    let format = setting
+        .and_then(|setting| setting.dvr_output_format)
+        .unwrap_or_else(|| "ts".into());
+    Ok(Some(signed_stream_url(&recording, &format)))
 }
 
 /// `$setting->dvr_output_format ?? 'ts'`

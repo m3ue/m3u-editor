@@ -31,7 +31,7 @@ export type AuthUser = { id: number, name: string, email: string, avatar_url: st
 /**
  * A select's option.
  */
-export type Choice = { value: string, label: string, description: string | null, };
+export type Choice = { value: string, label: string, description: string | null, icon: Icon | null, };
 
 /**
  * A column.
@@ -73,6 +73,11 @@ export type ColumnKind = "text" | "code" | "badge" | "boolean" | "progress" | "t
 export type ColumnSpan = "one" | { "columns": number } | "full";
 
 /**
+ * Another field's value that shows a field.
+ */
+export type Condition = { field: string, value: JsonValue, };
+
+/**
  * What an action's dialog says.
  */
 export type Confirm = { title: string, description: string | null, submit_label: string, };
@@ -84,9 +89,10 @@ export type Direction = "asc" | "desc";
  */
 export type Field = { name: string, label: string, help: string | null, required: boolean, input: Input, 
 /**
- * The toggle fields that show this one: hidden (and not sent) while any is off.
+ * The values other fields must hold for this one to show: hidden (and not sent) while
+ * any doesn't.
  */
-visible_when: Array<string>, 
+visible_when: Array<Condition>, 
 /**
  * A warning beside the label (Filament's `hintIcon()` tooltip).
  */
@@ -129,12 +135,12 @@ name: string, label: string, icon: Icon | null, sections: Array<FormSection>, };
  * The icons actions may show (Lucide's, in `components/resource/icons.ts`). Add one in both
  * places.
  */
-export type Icon = "archive-restore" | "bell-ring" | "calendar-clock" | "copy" | "database-backup" | "download" | "ellipsis" | "eraser" | "external-link" | "eye" | "file-text" | "globe" | "history" | "key-round" | "pencil" | "plus" | "refresh-cw" | "rotate-ccw" | "scroll-text" | "settings" | "sparkles" | "trash2" | "trophy" | "tv" | "upload" | "user-plus" | "venetian-mask";
+export type Icon = "archive-restore" | "ban" | "bell-ring" | "calendar-clock" | "copy" | "database-backup" | "download" | "ellipsis" | "eraser" | "external-link" | "eye" | "file-text" | "fingerprint" | "globe" | "history" | "key-round" | "pencil" | "plus" | "refresh-cw" | "rotate-ccw" | "scroll-text" | "settings" | "sparkles" | "trash2" | "trophy" | "tv" | "upload" | "user-plus" | "venetian-mask";
 
 /**
  * What a field takes.
  */
-export type Input = { "type": "text", default: string | null, } | { "type": "email", default: string | null, } | { "type": "textarea", default: string | null, } | { "type": "password", generate: boolean, } | { "type": "toggle", default: boolean, } | { "type": "number", default: number | null, min: number | null, max: number | null, } | { "type": "cron", default: string | null, presets: Array<Choice>, } | { "type": "display", content: string, } | { "type": "select", options: Array<Choice>, default: string | null, } | { "type": "file", accept: Array<string>, } | { "type": "checkboxes", options: Array<Choice>, default: Array<string>, bulk_toggleable: boolean, };
+export type Input = { "type": "text", default: string | null, } | { "type": "email", default: string | null, } | { "type": "textarea", default: string | null, } | { "type": "password", generate: boolean, url_safe: boolean, } | { "type": "toggle", default: boolean, } | { "type": "number", default: number | null, min: number | null, max: number | null, } | { "type": "cron", default: string | null, presets: Array<Choice>, } | { "type": "display", content: string, } | { "type": "select", options: Array<Choice>, default: string | null, } | { "type": "multi_select", options: Array<Choice>, default: Array<string>, } | { "type": "buttons", options: Array<Choice>, default: string | null, } | { "type": "file", accept: Array<string>, } | { "type": "checkboxes", options: Array<Choice>, default: Array<string>, bulk_toggleable: boolean, };
 
 export type JsonValue = number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
 

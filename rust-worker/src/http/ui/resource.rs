@@ -496,6 +496,7 @@ pub enum Method {
 #[serde(rename_all = "kebab-case")]
 pub enum Icon {
     ArchiveRestore,
+    Ban,
     BellRing,
     CalendarClock,
     Copy,
@@ -506,6 +507,7 @@ pub enum Icon {
     ExternalLink,
     Eye,
     FileText,
+    Fingerprint,
     Globe,
     History,
     KeyRound,
@@ -614,8 +616,9 @@ pub struct Field {
     pub help: Option<String>,
     pub required: bool,
     pub input: Input,
-    /// The toggle fields that show this one: hidden (and not sent) while any is off.
-    pub visible_when: Vec<String>,
+    /// The values other fields must hold for this one to show: hidden (and not sent) while
+    /// any doesn't.
+    pub visible_when: Vec<Condition>,
     /// A warning beside the label (Filament's `hintIcon()` tooltip).
     pub hint: Option<String>,
     /// Text after the input (Filament's `suffix()`).
@@ -623,6 +626,14 @@ pub struct Field {
     pub placeholder: Option<String>,
     /// How many of its section's columns it takes (Filament's `columnSpan()`).
     pub column_span: ColumnSpan,
+}
+
+/// Another field's value that shows a field.
+#[typescript]
+#[derive(Clone, Debug, Serialize)]
+pub struct Condition {
+    pub field: String,
+    pub value: Value,
 }
 
 /// A field's width in its section's grid.
@@ -655,8 +666,11 @@ pub enum Input {
     },
     /// Hidden text, with a button that shows it and, with `generate`, one that fills in a
     /// random password (`Str::password(16)`).
+    /// `generate` adds a button that fills in a strong password, or with `url_safe` one of
+    /// lowercase letters and numbers that fits in a stream URL (`PasswordGeneratorService`).
     Password {
         generate: bool,
+        url_safe: bool,
     },
     Toggle {
         default: bool,
@@ -681,6 +695,17 @@ pub enum Input {
         options: Vec<Choice>,
         default: Option<String>,
     },
+    /// Several of the options, searchable, posted as a list (Filament's `multiple()` select).
+    MultiSelect {
+        options: Vec<Choice>,
+        default: Vec<String>,
+    },
+    /// One option, as a row of buttons with their icons (Filament's grouped `ToggleButtons`).
+    /// The picked option's description is the field's help.
+    Buttons {
+        options: Vec<Choice>,
+        default: Option<String>,
+    },
     /// A file, of the types `accept` lists (`.zip`, `application/zip`).
     File {
         accept: Vec<String>,
@@ -701,6 +726,28 @@ pub struct Choice {
     pub value: String,
     pub label: String,
     pub description: Option<String>,
+    pub icon: Option<Icon>,
+}
+
+impl Choice {
+    pub fn new(value: &str, label: &str) -> Self {
+        Self {
+            value: value.to_owned(),
+            label: label.to_owned(),
+            description: None,
+            icon: None,
+        }
+    }
+
+    pub fn description(mut self, description: &str) -> Self {
+        self.description = Some(description.to_owned());
+        self
+    }
+
+    pub fn icon(mut self, icon: Icon) -> Self {
+        self.icon = Some(icon);
+        self
+    }
 }
 
 impl Field {
@@ -752,6 +799,7 @@ impl Field {
                 value: (*value).to_owned(),
                 label: (*label).to_owned(),
                 description: None,
+                icon: None,
             })
             .collect();
         Self::new(name, label, Input::Cron { default: None, presets })
@@ -796,7 +844,14 @@ impl Field {
     }
 
     pub fn password(name: &str, label: &str) -> Self {
-        Self::new(name, label, Input::Password { generate: false })
+        Self::new(
+            name,
+            label,
+            Input::Password {
+                generate: false,
+                url_safe: false,
+            },
+        )
     }
 
     pub fn toggle(name: &str, label: &str) -> Self {
@@ -810,6 +865,7 @@ impl Field {
                 value,
                 label,
                 description: None,
+                icon: None,
             })
             .collect();
         Self::new(name, label, Input::Select { options, default: None })
@@ -827,6 +883,7 @@ impl Field {
                 value,
                 label,
                 description,
+                icon: None,
             })
             .collect();
         Self::new(
@@ -838,6 +895,23 @@ impl Field {
                 bulk_toggleable: false,
             },
         )
+    }
+
+    /// Several of `options`, searchable.
+    pub fn multi_select(name: &str, label: &str, options: Vec<Choice>) -> Self {
+        Self::new(
+            name,
+            label,
+            Input::MultiSelect {
+                options,
+                default: Vec::new(),
+            },
+        )
+    }
+
+    /// One of `options`, as a row of buttons.
+    pub fn buttons(name: &str, label: &str, options: Vec<Choice>) -> Self {
+        Self::new(name, label, Input::Buttons { options, default: None })
     }
 
     pub fn file(name: &str, label: &str, accept: &[&str]) -> Self {
@@ -862,6 +936,7 @@ impl Field {
             | Input::Email { default }
             | Input::Textarea { default }
             | Input::Select { default, .. }
+            | Input::Buttons { default, .. }
             | Input::Cron { default, .. } => *default = Some(value.to_owned()),
             Input::Number { default, .. } if let Ok(number) = value.parse() => *default = Some(number),
             Input::Password { .. }
@@ -869,6 +944,7 @@ impl Field {
             | Input::Number { .. }
             | Input::Display { .. }
             | Input::File { .. }
+            | Input::MultiSelect { .. }
             | Input::Checkboxes { .. } => {}
         }
         self
@@ -884,15 +960,33 @@ impl Field {
 
     /// A password field's "Generate" button.
     pub fn generate(mut self) -> Self {
-        if let Input::Password { generate } = &mut self.input {
+        if let Input::Password { generate, .. } = &mut self.input {
             *generate = true;
         }
         self
     }
 
-    /// Shown only while the `toggle` field is on (and any others it names).
-    pub fn visible_when(mut self, toggle: &str) -> Self {
-        self.visible_when.push(toggle.to_owned());
+    /// A generate button for a password that goes in stream URLs: lowercase letters and
+    /// numbers only.
+    pub fn generate_url_safe(mut self) -> Self {
+        if let Input::Password { generate, url_safe } = &mut self.input {
+            *generate = true;
+            *url_safe = true;
+        }
+        self
+    }
+
+    /// Shown only while the `toggle` field is on (and any other conditions hold).
+    pub fn visible_when(self, toggle: &str) -> Self {
+        self.visible_when_equals(toggle, true)
+    }
+
+    /// Shown only while `field` holds `value` (and any other conditions hold).
+    pub fn visible_when_equals(mut self, field: &str, value: impl Into<Value>) -> Self {
+        self.visible_when.push(Condition {
+            field: field.to_owned(),
+            value: value.into(),
+        });
         self
     }
 

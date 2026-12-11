@@ -25,9 +25,12 @@ import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { __ } from '@/lib/i18n';
+import { cn } from '@/lib/utils';
 import { type Field as FieldDefinition } from '@/wayfinder/pages';
 
 import { CronHelper } from './cron-helper';
+import { icons } from './icons';
+import { MultiSelect } from './multi-select';
 
 /** What a form holds for a field. */
 export type FieldValue = string | boolean | string[] | File | null;
@@ -41,7 +44,10 @@ export function initialValue(field: FieldDefinition, values?: Record<string, unk
     }
     switch (field.input.type) {
         case 'cron':
+        case 'buttons':
             return field.input.default ?? '';
+        case 'multi_select':
+            return field.input.default;
         case 'number':
             return field.input.default === null ? '' : String(field.input.default);
         case 'display':
@@ -61,7 +67,7 @@ export function initialValue(field: FieldDefinition, values?: Record<string, unk
 
 /** Whether a field shows: always, or while every toggle it follows is on. */
 export function isVisible(field: FieldDefinition, data: Record<string, unknown>): boolean {
-    return field.visible_when.every((toggle) => data[toggle] === true);
+    return field.visible_when.every((condition) => data[condition.field] === condition.value);
 }
 
 /**
@@ -105,6 +111,28 @@ function generatePassword(length = 16): string {
         .sort(([a], [b]) => a - b)
         .map(([, char]) => char)
         .join('');
+}
+
+/**
+ * `PasswordGeneratorService::generate()`: lowercase letters and numbers, so the password fits
+ * in a stream URL. Ten characters, at least two of each kind and three of one.
+ */
+function generateUrlSafePassword(length = 10): string {
+    const letters = 'abcdefghijklmnopqrstuvwxyz';
+    const numbers = '0123456789';
+    const random = (max: number) => crypto.getRandomValues(new Uint32Array(1))[0] % max;
+    const pick = (set: string) => set[random(set.length)];
+    const chars = [pick(letters), pick(letters), pick(numbers), pick(numbers)];
+    chars.push(random(2) === 0 ? pick(letters) : pick(numbers));
+    while (chars.length < length) {
+        chars.push(pick(letters + numbers));
+    }
+    // Fisher-Yates, as `random_int()` shuffles it
+    for (let index = chars.length - 1; index > 0; index--) {
+        const swap = random(index + 1);
+        [chars[index], chars[swap]] = [chars[swap], chars[index]];
+    }
+    return chars.join('');
 }
 
 /** One field of an action's form, as `resource::Field` describes it. */
@@ -210,6 +238,60 @@ export function FormField({
                 </div>
                 {invalid}
             </FieldSet>
+        );
+    }
+
+    if (field.input.type === 'buttons') {
+        const picked = field.input.options.find((option) => option.value === value);
+        const description = picked?.description ?? field.help;
+        return (
+            <Field data-invalid={!!error}>
+                {labelRow}
+                <div id={id} role="radiogroup" aria-label={label} className="flex flex-wrap">
+                    {field.input.options.map((option, index, options) => {
+                        const Icon = option.icon ? icons[option.icon] : null;
+                        const selected = option.value === value;
+                        return (
+                            <Button
+                                key={option.value}
+                                type="button"
+                                role="radio"
+                                aria-checked={selected}
+                                variant={selected ? 'default' : 'outline'}
+                                size="sm"
+                                className={cn(
+                                    'rounded-none first:rounded-l-md last:rounded-r-md',
+                                    index > 0 && 'border-l-0',
+                                    index < options.length - 1 && selected && 'border-r-0',
+                                )}
+                                onClick={() => onChange(option.value)}
+                            >
+                                {Icon && <Icon />}
+                                {__(option.label)}
+                            </Button>
+                        );
+                    })}
+                </div>
+                {description && <FieldDescription>{__(description)}</FieldDescription>}
+                {invalid}
+            </Field>
+        );
+    }
+
+    if (field.input.type === 'multi_select') {
+        return (
+            <Field data-invalid={!!error}>
+                {labelRow}
+                <MultiSelect
+                    id={id}
+                    options={field.input.options}
+                    value={Array.isArray(value) ? value : []}
+                    placeholder={placeholder}
+                    onChange={onChange}
+                />
+                {help}
+                {invalid}
+            </Field>
         );
     }
 
@@ -319,7 +401,11 @@ export function FormField({
                                 size="icon-xs"
                                 aria-label={__('Generate password')}
                                 onClick={() => {
-                                    onChange(generatePassword());
+                                    onChange(
+                                        field.input.type === 'password' && field.input.url_safe
+                                            ? generateUrlSafePassword()
+                                            : generatePassword(),
+                                    );
                                     setRevealed(true);
                                 }}
                             >

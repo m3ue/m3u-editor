@@ -1,5 +1,6 @@
 import {
     ArchiveRestore,
+    Ban,
     BellRing,
     CalendarClock,
     Copy,
@@ -10,6 +11,7 @@ import {
     ExternalLink,
     Eye,
     FileText,
+    Fingerprint,
     Globe,
     History,
     KeyRound,
@@ -34,6 +36,7 @@ import { type Icon } from '@/wayfinder/pages';
 /** The Lucide icons an action may name (`resource::Icon` in Rust). Add one in both places. */
 export const icons: Record<Icon, LucideIcon> = {
     'archive-restore': ArchiveRestore,
+    ban: Ban,
     'bell-ring': BellRing,
     'calendar-clock': CalendarClock,
     copy: Copy,
@@ -44,6 +47,7 @@ export const icons: Record<Icon, LucideIcon> = {
     'external-link': ExternalLink,
     eye: Eye,
     'file-text': FileText,
+    fingerprint: Fingerprint,
     globe: Globe,
     history: History,
     'key-round': KeyRound,

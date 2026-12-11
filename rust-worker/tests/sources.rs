@@ -362,20 +362,22 @@ async fn editing_a_source_shows_its_form(app: Application) -> laravel::Result<()
         .equals("title", "News")
         .equals("form.url", format!("/playlists/{news}"))
         .equals("form.tabs.0.name", "general")
-        .equals("form.tabs.1.name", "scheduling")
+        .equals("form.tabs.1.name", "auth")
+        .equals("form.tabs.2.name", "scheduling")
+        .equals("form.values.default_auth_mode", "uuid")
         .equals("form.values.name", "News")
         .equals("form.values.edit_uuid", false)
         .equals("form.values.auto_resync_retries", 3)
-        .satisfies("form.tabs.1.sections.0.fields.2.help", |help: String| {
+        .satisfies("form.tabs.2.sections.0.fields.2.help", |help: String| {
             help.starts_with("Next scheduled sync: ") && help.ends_with("03:00:00")
         })
-        .equals("form.tabs.1.sections.0.fields.5.input.content", "Never")
+        .equals("form.tabs.2.sections.0.fields.5.input.content", "Never")
         // Laid out as the panel's grids, with the cron helper on the schedule
         .equals("form.tabs.0.sections.0.columns", 3)
         .equals("form.tabs.0.sections.0.fields.1.column_span", json!({"columns": 2}))
-        .equals("form.tabs.1.sections.0.columns", 2)
-        .equals("form.tabs.1.sections.0.fields.2.column_span", "full")
-        .equals("form.tabs.1.sections.0.fields.2.input.type", "cron");
+        .equals("form.tabs.2.sections.0.columns", 2)
+        .equals("form.tabs.2.sections.0.fields.2.column_span", "full")
+        .equals("form.tabs.2.sections.0.fields.2.input.type", "cron");
 
     app.get(format!("/playlists/{news}/edit"))
         .acting_as(&bob)
@@ -512,5 +514,136 @@ async fn short_urls_follow_their_switch_and_the_uuid(app: Application) -> larave
     assert_eq!(short_urls("my-news".to_owned()).await?, 0);
     let (stored,): (Option<serde_json::Value>,) = column("short_urls", news).await?;
     assert!(stored.is_none());
+    Ok(())
+}
+
+async fn playlist_auth(user: &User, name: &str) -> laravel::Result<i64> {
+    db::table("playlist_auths")
+        .insert_get_id(
+            Values::new()
+                .set("name", name)
+                .set("user_id", user.id)
+                .set("username", name)
+                .set("password", "unused"),
+            "id",
+        )
+        .await
+}
+
+async fn assigned_to(playlist_id: i64) -> laravel::Result<Vec<i64>> {
+    db::table("authenticatables")
+        .filter(col("authenticatable_type").eq("playlist") & col("authenticatable_id").eq(playlist_id))
+        .order_by(col("playlist_auth_id").asc())
+        .pluck("playlist_auth_id")
+        .await
+}
+
+#[laravel::test]
+async fn sources_take_only_the_owners_free_auths(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let bob = user("bob@example.com").await?;
+    let news = playlist(&alice, "News", Values::new()).await?;
+    let sports = playlist(&alice, "Sports", Values::new()).await?;
+    let free = playlist_auth(&alice, "Free").await?;
+    let used = playlist_auth(&alice, "Used").await?;
+    let bobs = playlist_auth(&bob, "Bob's").await?;
+    db::table("authenticatables")
+        .insert(
+            Values::new()
+                .set("playlist_auth_id", used)
+                .set("authenticatable_type", "playlist")
+                .set("authenticatable_id", sports),
+        )
+        .await?;
+
+    // Offered: the free one only
+    app.get(format!("/playlists/{news}/edit"))
+        .acting_as(&alice)
+        .await
+        .assert_inertia()
+        .equals(
+            "form.tabs.1.sections.0.fields.0.input.options",
+            json!([
+                {"value": free.to_string(), "label": "Free", "description": null, "icon": null}
+            ]),
+        );
+
+    // Another playlist's or user's auth isn't taken
+    app.put(format!("/playlists/{news}"))
+        .acting_as(&alice)
+        .json(json!({"assigned_auth_ids": [free.to_string(), used.to_string(), bobs.to_string()]}))
+        .await
+        .assert_redirect();
+    assert_eq!(assigned_to(news).await?, [free]);
+    assert_eq!(assigned_to(sports).await?, [used]);
+
+    // Assigned shows as such, and an empty pick unassigns it
+    app.get(format!("/playlists/{news}/edit"))
+        .acting_as(&alice)
+        .await
+        .assert_inertia()
+        .equals(
+            "form.tabs.1.sections.0.fields.0.input.options.0.label",
+            "Free (currently assigned)",
+        )
+        .equals("form.values.assigned_auth_ids", json!([free.to_string()]));
+    app.put(format!("/playlists/{news}"))
+        .acting_as(&alice)
+        .json(json!({"assigned_auth_ids": []}))
+        .await
+        .assert_redirect();
+    assert!(assigned_to(news).await?.is_empty());
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_custom_default_password_is_url_safe_and_the_owners_only(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let news = playlist(&alice, "News", Values::new()).await?;
+    playlist(
+        &alice,
+        "Sports",
+        Values::new()
+            .set("default_auth_mode", "custom")
+            .set("default_auth_password", "taken123"),
+    )
+    .await?;
+
+    for password in ["has space", "slash/es", "taken123"] {
+        app.put(format!("/playlists/{news}"))
+            .acting_as(&alice)
+            .json(json!({"default_auth_mode": "custom", "default_auth_password": password}))
+            .await
+            .assert_invalid(&["default_auth_password"]);
+    }
+    app.put(format!("/playlists/{news}"))
+        .acting_as(&alice)
+        .json(json!({"default_auth_mode": "nope"}))
+        .await
+        .assert_invalid(&["default_auth_mode"]);
+
+    app.put(format!("/playlists/{news}"))
+        .acting_as(&alice)
+        .json(json!({"default_auth_mode": "custom", "default_auth_password": "secret123"}))
+        .await
+        .assert_redirect();
+    let (mode, password, secret): (String, Option<String>, Option<String>) = db::table("playlists")
+        .select(["default_auth_mode", "default_auth_password", "internal_auth_secret"])
+        .filter(col("id").eq(news))
+        .first()
+        .await?
+        .or_abort(404)?;
+    assert_eq!((mode.as_str(), password.as_deref()), ("custom", Some("secret123")));
+    // A new default login rotates the internal token
+    let first = secret.expect("a token");
+    assert_eq!(first.len(), 40);
+
+    app.put(format!("/playlists/{news}"))
+        .acting_as(&alice)
+        .json(json!({"default_auth_mode": "uuid"}))
+        .await
+        .assert_redirect();
+    let (secret,): (Option<String>,) = column("internal_auth_secret", news).await?;
+    assert_ne!(secret.as_deref(), Some(first.as_str()));
     Ok(())
 }

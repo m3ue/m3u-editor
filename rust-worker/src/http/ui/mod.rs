@@ -7,6 +7,7 @@ mod backups;
 mod build;
 mod cron_helper;
 mod dashboard;
+mod default_auth;
 mod lang;
 mod not_ported;
 pub mod resource;
