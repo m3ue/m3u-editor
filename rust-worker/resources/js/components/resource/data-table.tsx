@@ -409,6 +409,9 @@ function Cell({ column, row }: { column: Column; row: Row }) {
     if (column.kind === 'toggle') {
         return <ToggleCell column={column} row={row} />;
     }
+    if (column.kind === 'text_input') {
+        return <TextInputCell column={column} row={row} />;
+    }
     if (value === null || value === undefined || value === '' || (Array.isArray(value) && value.length === 0)) {
         return <span className="text-muted-foreground">-</span>;
     }
@@ -445,6 +448,8 @@ function Cell({ column, row }: { column: Column; row: Row }) {
         }
         case 'code':
             return <span className="font-mono text-xs text-muted-foreground">{String(value)}</span>;
+        case 'image':
+            return <img src={String(value)} alt="" loading="lazy" className="h-10 w-auto max-w-24 rounded object-contain" />;
         default:
             return String(value);
     }
@@ -463,6 +468,46 @@ function ToggleCell({ column, row }: { column: Column; row: Row }) {
                 column.url &&
                 router.put(column.url.replace('{key}', row.key), { [column.name]: value }, { preserveScroll: true })
             }
+        />
+    );
+}
+
+/** A text box that saves its column's value for the row on blur or Enter (an emptied one as null). */
+function TextInputCell({ column, row }: { column: Column; row: Row }) {
+    const saved = row.cells[column.name];
+    const initial = saved === null || saved === undefined ? '' : String(saved);
+    const [value, setValue] = useState(initial);
+    const placeholder = row.placeholders[column.name];
+    useEffect(() => setValue(initial), [initial]);
+    const save = () => {
+        if (!column.url || value === initial) {
+            return;
+        }
+        router.put(
+            column.url.replace('{key}', row.key),
+            { [column.name]: value === '' ? null : value },
+            { preserveScroll: true, onError: () => setValue(initial) },
+        );
+    };
+
+    return (
+        <Input
+            value={value}
+            placeholder={placeholder}
+            title={placeholder}
+            maxLength={255}
+            aria-label={__(column.label)}
+            className="h-8 min-w-40"
+            disabled={!column.url || row.disabled.includes(column.name)}
+            onClick={(event) => event.stopPropagation()}
+            onChange={(event) => setValue(event.target.value)}
+            onBlur={save}
+            onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                    event.preventDefault();
+                    event.currentTarget.blur();
+                }
+            }}
         />
     );
 }

@@ -69,7 +69,7 @@ url: string | null, };
 /**
  * How a column's cells look.
  */
-export type ColumnKind = "text" | "code" | "badge" | "boolean" | "progress" | "toggle";
+export type ColumnKind = "text" | "code" | "badge" | "boolean" | "progress" | "toggle" | "image" | "text_input";
 
 /**
  * A field's width in its section's grid.
@@ -337,6 +337,10 @@ export type Row = { key: string, cells: { [key in string]: JsonValue }, actions:
  */
 descriptions: { [key in string]: string }, 
 /**
+ * A text input cell's placeholder (and tooltip).
+ */
+placeholders: { [key in string]: string }, 
+/**
  * Row actions shown but not usable, and toggle cells that can't change.
  */
 disabled: Array<string>, 
@@ -457,6 +461,11 @@ export type BackupsIndex = {
     table: Table;
 };
 
+/** The EPG channels. */
+export type EpgChannelsIndex = {
+    table: Table;
+};
+
 /** The EPG maps. */
 export type EpgMapsIndex = {
     table: Table;
@@ -541,6 +550,7 @@ export type PagePropsByComponent = {
     'auth/Login': AuthLogin;
     'auth/TwoFactorChallenge': AuthTwoFactorChallenge;
     'backups/Index': BackupsIndex;
+    'epg-channels/Index': EpgChannelsIndex;
     'epg-maps/Index': EpgMapsIndex;
     'epgs/Edit': EpgsEdit;
     'epgs/Index': EpgsIndex;

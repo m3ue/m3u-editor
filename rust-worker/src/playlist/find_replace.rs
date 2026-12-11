@@ -410,15 +410,11 @@ async fn replace_page(
 }
 
 /// `EpgChannelFindAndReplace`: the column's `_custom` override, from the override or else the
-/// provider value. Not scoped to the user, as the PHP job isn't.
+/// provider value, on the user's channels (the job names them since every EPG's channels, not
+/// every user's, are what "All EPGs" means).
 async fn epg_channels(scope: &Scope, column: &str, replacer: &Replacer, timezone: &TimeZone) -> Result<u64, String> {
     let custom_column = epg_custom_column(column)?;
-    let mut query = EpgChannelCustom::query();
-    if scope.ids.is_none()
-        && let Some(epg_id) = scope.epg_id
-    {
-        query = query.filter(EpgChannelCustom::epg_id.eq(epg_id));
-    }
+    let query = epg_channel_scope(scope);
 
     let mut updated = 0;
     let mut pages = pages(query, scope.ids.as_deref(), |ids| EpgChannelCustom::id.is_in(ids));
@@ -622,14 +618,25 @@ async fn reset_names<M: NameReset>(scope: &Scope, timezone: &TimeZone) -> Result
 
 /// `EpgChannelFindAndReplaceReset`: the column's override cleared, for the scope's EPG channels
 /// that have one (not scoped to the user, as the PHP job isn't).
-async fn reset_epg_channels(scope: &Scope, column: &str, timezone: &TimeZone) -> Result<u64, String> {
-    let custom_column = epg_custom_column(column)?;
-    let error = |error: laravel::Error| error.to_string();
+/// The EPG channels a job reads without a selection: the user's, of one EPG or all of them.
+fn epg_channel_scope(scope: &Scope) -> laravel::db::Builder<EpgChannelCustom> {
     let mut query = EpgChannelCustom::query();
     if scope.ids.is_none() {
+        if let Some(user_id) = scope.user_id {
+            query = query.filter(EpgChannelCustom::user_id.eq(user_id));
+        }
         if let Some(epg_id) = scope.epg_id {
             query = query.filter(EpgChannelCustom::epg_id.eq(epg_id));
         }
+    }
+    query
+}
+
+async fn reset_epg_channels(scope: &Scope, column: &str, timezone: &TimeZone) -> Result<u64, String> {
+    let custom_column = epg_custom_column(column)?;
+    let error = |error: laravel::Error| error.to_string();
+    let mut query = epg_channel_scope(scope);
+    if scope.ids.is_none() {
         query = query.filter(col(custom_column.as_str()).is_not_null());
     }
 

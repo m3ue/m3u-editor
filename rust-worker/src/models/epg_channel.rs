@@ -35,6 +35,9 @@ pub struct EpgChannelCustom {
     pub display_name_custom: Option<String>,
     pub icon: Option<String>,
     pub icon_custom: Option<String>,
+    pub lang: Option<String>,
+    pub channel_id: Option<String>,
+    pub created_at: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,
 }
 

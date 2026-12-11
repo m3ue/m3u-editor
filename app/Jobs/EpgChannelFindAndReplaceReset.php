@@ -48,6 +48,7 @@ class EpgChannelFindAndReplaceReset
             'column' => $this->column,
             'scope' => [
                 'ids' => $this->channels?->modelKeys(),
+                'user_id' => $this->user_id,
                 'epg_id' => ! $this->all_epgs && $this->epg_id ? $this->epg_id : null,
             ],
         ];

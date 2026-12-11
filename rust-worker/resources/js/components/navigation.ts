@@ -158,7 +158,7 @@ export const navigation: NavSection[] = [
                 icon: Network,
                 tabs: [
                     { title: 'EPG Maps', href: '/epg-maps', ported: true },
-                    { title: 'EPG Channels', href: '/epg-channels' },
+                    { title: 'EPG Channels', href: '/epg-channels', ported: true },
                     { title: 'AED Profiles', href: '/aed-profiles' },
                 ],
             },

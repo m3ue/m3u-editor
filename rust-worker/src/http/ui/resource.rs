@@ -118,6 +118,11 @@ pub enum ColumnKind {
     Progress,
     /// A switch that saves on change (Filament's `ToggleColumn`), to the column's `url`.
     Toggle,
+    /// An image from the cell's URL (Filament's `ImageColumn`).
+    Image,
+    /// A text box that saves on blur or Enter (Filament's `TextInputColumn`), to the column's
+    /// `url`; an emptied one saves null. The row's `placeholder` shows in it while it's empty.
+    TextInput,
 }
 
 impl Column {
@@ -142,6 +147,17 @@ impl Column {
     /// A switch saving to `url` (with `{key}`).
     pub fn toggle(name: &str, label: &str, url: impl Into<String>) -> Self {
         let mut column = Self::new(name, label, ColumnKind::Toggle);
+        column.url = Some(url.into());
+        column
+    }
+
+    pub fn image(name: &str, label: &str) -> Self {
+        Self::new(name, label, ColumnKind::Image)
+    }
+
+    /// A text box saving to `url` (with `{key}`).
+    pub fn text_input(name: &str, label: &str, url: impl Into<String>) -> Self {
+        let mut column = Self::new(name, label, ColumnKind::TextInput);
         column.url = Some(url.into());
         column
     }
@@ -205,6 +221,8 @@ pub struct Row {
     pub values: BTreeMap<String, Value>,
     /// A cell's second, muted line (Filament's `description()`).
     pub descriptions: BTreeMap<String, String>,
+    /// A text input cell's placeholder (and tooltip).
+    pub placeholders: BTreeMap<String, String>,
     /// Row actions shown but not usable, and toggle cells that can't change.
     pub disabled: Vec<String>,
     /// Where a row action goes for this row, over the action's `url`.
@@ -221,6 +239,7 @@ impl Row {
             actions: Vec::new(),
             values: BTreeMap::new(),
             descriptions: BTreeMap::new(),
+            placeholders: BTreeMap::new(),
             disabled: Vec::new(),
             urls: BTreeMap::new(),
             selectable: true,
@@ -228,6 +247,12 @@ impl Row {
     }
 
     /// A cell's second line.
+    /// A text input cell's placeholder, shown while it's empty.
+    pub fn placeholder(mut self, name: &str, placeholder: impl Into<String>) -> Self {
+        self.placeholders.insert(name.to_owned(), placeholder.into());
+        self
+    }
+
     pub fn description(mut self, name: &str, description: impl Into<String>) -> Self {
         self.descriptions.insert(name.to_owned(), description.into());
         self
