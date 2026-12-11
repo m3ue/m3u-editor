@@ -903,11 +903,21 @@ pub async fn disable(user: Authenticated<User>, Valid(input): Valid<Selected>) -
 
 /// `RustWorker::probeItems()`: the named VOD, probed again even when probed before.
 pub(in crate::http::handlers::ui::content) async fn probe_vod(user: &User, ids: Vec<i64>) -> laravel::Result<()> {
+    probe_items(user, ids, Vec::new()).await
+}
+
+/// `RustWorker::probeItems()`: the named VOD channels and episodes, probed again even when
+/// probed before.
+pub(in crate::http::handlers::ui::content) async fn probe_items(
+    user: &User,
+    channel_ids: Vec<i64>,
+    episode_ids: Vec<i64>,
+) -> laravel::Result<()> {
     let settings = GeneralSettings::load().await?;
     ProbeVodStreams {
         options: VodOptions {
             playlist_id: 0,
-            is_series_probe: false,
+            is_series_probe: channel_ids.is_empty() && !episode_ids.is_empty(),
             only_unprobed: false,
             include_disabled: true,
             retry_failed_after_days: 7,
@@ -917,14 +927,14 @@ pub(in crate::http::handlers::ui::content) async fn probe_vod(user: &User, ids: 
             use_batching: false,
             batch_concurrency: crate::config::editor().queue_max_processes(),
             throttle: crate::playlist::xtream_connection::provider_throttle(&settings),
-            channel_ids: Some(ids.clone()),
-            episode_ids: Some(Vec::new()),
+            channel_ids: Some(channel_ids.clone()),
+            episode_ids: Some(episode_ids.clone()),
         },
         timezone: Some(settings.timezone_name()),
         context: json!({
             "sync_run_id": null,
-            "channel_ids": ids,
-            "episode_ids": [],
+            "channel_ids": channel_ids,
+            "episode_ids": episode_ids,
             "notify_user_id": user.id,
         }),
     }

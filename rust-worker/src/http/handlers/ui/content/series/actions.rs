@@ -1,0 +1,744 @@
+//! The Series list's row actions (`SeriesResource::getTableActions()`) and bulk actions
+//! (`getBulkActionSchema()`): move, the poster, the metadata, TMDB and .strm actions, Find &
+//! Replace, the episodes' probing, enable, disable and delete.
+
+use std::collections::BTreeMap;
+
+use laravel::auth::Authenticated;
+use laravel::db::{self, Values};
+use laravel::prelude::*;
+
+use super::{PATH, find, owned};
+use crate::http::handlers::ui::content::add_to::{self, CustomPlaylistForm, Item};
+use crate::http::handlers::ui::content::categories::actions::{TargetSearch, move_targets_for};
+use crate::http::handlers::ui::content::channels::actions::probe_items;
+use crate::http::handlers::ui::content::find_replace::{self, FindReplaceForm};
+use crate::http::handlers::ui::content::tmdb;
+use crate::http::handlers::ui::resource::list::{AfterDelete, Selected, fresh_timestamp};
+use crate::http::handlers::ui::resource::{Action, Choice, Field, Icon, Variant, toast};
+use crate::jobs::{ProcessSeriesMetadata, RunFollowUps};
+use crate::media::logo_cache;
+use crate::models::{Category, Episode, Series, User};
+use crate::playlist::find_replace::{Options, Scope};
+use crate::playlist::follow_ups::{FollowUp, StrmScope, TmdbLookup};
+use crate::support::lang;
+
+const PROBE: &str = "Probe all episodes of this series with ffprobe to collect stream metadata (codec, resolution, bitrate, HDR). This data enables Trash Guide naming with stream-stat-based detection.";
+
+/// The row's menu (`getTableActions()`'s `ActionGroup`). Manual TMDB Search and the cache
+/// actions come later.
+pub(super) fn row_actions() -> Vec<Action> {
+    let one = format!("{PATH}/{{key}}");
+    vec![
+        Action::group(
+            "actions",
+            "Actions",
+            vec![
+                Action::post("move", "Move Series to Category", format!("{one}/move"))
+                    .icon(Icon::ArrowLeftRight)
+                    .confirm(
+                        "Move Series to Category",
+                        Some("Move the series to another category."),
+                        "Move now",
+                    )
+                    .field(
+                        Field::search_select(
+                            "category",
+                            "Category",
+                            format!("{one}/move-targets"),
+                            &[],
+                            BTreeMap::new(),
+                        )
+                        .single()
+                        .required()
+                        .help("Select the category you would like to move the series to."),
+                    ),
+                Action::post("fetch_tmdb_ids", "Fetch TMDB Metadata", format!("{one}/fetch-tmdb"))
+                    .icon(Icon::Film)
+                    .confirm(
+                        "Fetch TMDB Metadata",
+                        Some("Fetch full metadata (plot, artwork, cast, genres, episodes) plus TMDB, TVDB and IMDB IDs for this title from The Movie Database."),
+                        "Fetch metadata now",
+                    )
+                    .field(Field::toggle("overwrite_existing", "Overwrite Existing Metadata").help(
+                        "Overwrite existing TMDB metadata? If disabled, only series missing metadata are fetched.",
+                    )),
+                Action::post("process", "Fetch Provider Metadata", format!("{one}/process"))
+                    .icon(Icon::Download)
+                    .confirm(
+                        "Fetch Provider Metadata",
+                        Some("Process series now? This will fetch all episodes and seasons for this series."),
+                        "Yes, process now",
+                    )
+                    .field(Field::toggle("overwrite_existing", "Overwrite Existing Metadata").help(
+                        "Overwrite existing metadata? If disabled, it will only fetch and process episodes for the Series.",
+                    )),
+                Action::post("sync", "Sync Series .strm files", format!("{one}/sync-strm"))
+                    .icon(Icon::FileDown)
+                    .confirm(
+                        "Sync Series .strm files",
+                        Some("Sync series .strm files now? This will generate .strm files for this series at the path set for this series."),
+                        "Yes, sync now",
+                    ),
+                Action::post("probe", "Probe Episode Streams", format!("{one}/probe"))
+                    .icon(Icon::Signal)
+                    .confirm("Probe Episode Streams", Some(PROBE), "Start probing"),
+                Action::delete("delete", "Delete", one.clone()).confirm(
+                    "Delete",
+                    Some("Are you sure you want to delete this series? This will delete all episodes and seasons for this series. This action cannot be undone."),
+                    "Yes, delete series",
+                ),
+            ],
+        ),
+    ]
+}
+
+/// The bulk actions, a menu per section (`BulkModalActionGroup::section()`).
+pub(super) async fn bulk_actions(user: &User) -> laravel::Result<Vec<Action>> {
+    let url = |path: &str| format!("{PATH}/{path}");
+    let playlist_and_groups = vec![
+        add_to::custom_playlist_action(
+            user,
+            url("custom-playlist"),
+            &url("custom-playlist-categories"),
+            Item::Series,
+            true,
+        )
+        .await?,
+        Action::post("move", "Move Series to Category", url("move"))
+            .icon(Icon::ArrowLeftRight)
+            .confirm(
+                "Move Series to Category",
+                Some("Move the category series to another category."),
+                "Move now",
+            )
+            .field(
+                Field::search_select("category", "Category", url("move-targets"), &[], BTreeMap::new())
+                    .single()
+                    .required()
+                    .help("Select the category you would like to move the series to."),
+            ),
+    ];
+    let poster = vec![
+        Action::post("set_poster_url", "Set poster URL", url("poster"))
+            .icon(Icon::Link)
+            .confirm(
+                "Set poster URL",
+                Some("Apply a single poster URL to all selected series. Leave empty to remove custom posters."),
+                "Apply URL",
+            )
+            .field(
+                Field::text("cover", "Series poster URL")
+                    .help("Leave empty to remove custom poster URL and use placeholder fallback."),
+            ),
+        Action::post(
+            "refresh_logo_cache",
+            "Refresh poster cache (selected)",
+            url("refresh-poster-cache"),
+        )
+        .icon(Icon::RefreshCw)
+        .confirm(
+            "Refresh poster cache (selected)",
+            Some("Clear cached poster images for selected series so they are fetched again on the next request."),
+            "Refresh selected cache",
+        ),
+    ];
+    let metadata = vec![
+        Action::post("process", "Fetch Provider Metadata", url("process"))
+            .icon(Icon::Download)
+            .confirm(
+                "Fetch Provider Metadata",
+                Some("Process selected series now? This will fetch all episodes and seasons for this series. This may take a while depending on the number of series selected."),
+                "Yes, process now",
+            )
+            .field(Field::toggle("overwrite_existing", "Overwrite Existing Metadata").help(
+                "Overwrite existing metadata? Episodes and seasons will always be fetched/updated.",
+            )),
+        Action::post("fetch_tmdb_ids", "Fetch TMDB Metadata", url("fetch-tmdb-selected"))
+            .icon(Icon::Search)
+            .confirm(
+                "Fetch TMDB Metadata",
+                Some("Search TMDB for matching TV series and fetch full metadata (plot, artwork, cast, genres, seasons and episodes) plus TMDB, TVDB and IMDB IDs for the selected series? This also enables Trash Guides compatibility for Sonarr."),
+                "Yes, fetch metadata now",
+            )
+            .field(Field::toggle("overwrite_existing", "Overwrite Existing Metadata").help(
+                "Overwrite existing TMDB metadata? If disabled, only series missing metadata are fetched.",
+            )),
+        Action::post("sync", "Sync Series .strm files", url("sync-strm-selected"))
+            .icon(Icon::FileDown)
+            .confirm(
+                "Sync Series .strm files",
+                Some("Sync selected series .strm files now? This will generate .strm files for the selected series at the path set for the series."),
+                "Yes, sync now",
+            ),
+    ];
+    let find_replace = vec![
+        find_replace::bulk_action(
+            user,
+            "series",
+            &url("find-replace-selected"),
+            "Select what you would like to find and replace in the selected epg channels.",
+            &[("name", "Series Name"), ("genre", "Genre"), ("plot", "Plot")],
+        )
+        .await?,
+    ];
+    let probing = vec![
+        Action::post("enable-probing", "Enable Probing", url("enable-probing"))
+            .icon(Icon::Signal)
+            .confirm(
+                "Enable Probing",
+                Some("Enable stream probing for all episodes of the selected series. They will be included in stream probing jobs."),
+                "Enable now",
+            ),
+        Action::post("disable-probing", "Disable Probing", url("disable-probing"))
+            .icon(Icon::Signal)
+            .variant(Variant::Outline)
+            .confirm(
+                "Disable Probing",
+                Some("Disable stream probing for all episodes of the selected series. They will be excluded from stream probing jobs."),
+                "Disable now",
+            ),
+        Action::post("probe-streams", "Probe Streams", url("probe"))
+            .icon(Icon::Signal)
+            .confirm(
+                "Probe Streams",
+                Some("Probe the episodes of the selected series with ffprobe to collect stream metadata (codec, resolution, bitrate, HDR). This data enables Trash Guide naming with stream-stat-based detection."),
+                "Start probing",
+            ),
+    ];
+    let enabling = vec![
+        Action::post("enable", "Enable selected", url("enable"))
+            .icon(Icon::CircleCheck)
+            .confirm(
+                "Enable selected",
+                Some("Enable the selected channel(s) now?"),
+                "Yes, enable now",
+            ),
+        Action::post("disable", "Disable selected", url("disable"))
+            .icon(Icon::CircleX)
+            .variant(Variant::Destructive)
+            .confirm(
+                "Disable selected",
+                Some("Disable the selected channel(s) now?"),
+                "Yes, disable now",
+            ),
+        Action::delete("delete", "Delete selected", PATH).confirm(
+            "Delete selected",
+            Some("Are you sure you would like to do this?"),
+            "Delete",
+        ),
+    ];
+    Ok(vec![
+        Action::group("playlist_groups", "Playlist & Groups", playlist_and_groups),
+        Action::group("poster", "Poster", poster),
+        Action::group("metadata", "Series Metadata", metadata),
+        Action::group("find_replace", "Find & Replace", find_replace),
+        Action::group("probing", "Probing", probing),
+        Action::group("enable_disable", "Enable / Disable", enabling),
+    ])
+}
+
+/// The selected series that are the user's, in id order.
+async fn ids(user: &User, keys: &[String]) -> laravel::Result<Vec<i64>> {
+    let keys: Vec<i64> = keys.iter().filter_map(|key| key.parse().ok()).collect();
+    owned(user)
+        .filter(Series::id.is_in(keys))
+        .order_by(Series::id.asc())
+        .pluck(Series::id)
+        .await
+}
+
+/// The selected series, or the row's.
+async fn targets(user: &User, id: Option<i64>, keys: &[String]) -> laravel::Result<Vec<i64>> {
+    match id {
+        Some(id) => Ok(vec![find(user, id).await?.id]),
+        None => ids(user, keys).await,
+    }
+}
+
+pub async fn custom_playlist(
+    user: Authenticated<User>,
+    Valid(input): Valid<CustomPlaylistForm>,
+) -> laravel::Result<Redirect> {
+    let ids = ids(&user, &input.keys).await?;
+    add_to::add_items_to_custom_playlist(&user, &input, ids, Item::Series).await
+}
+
+/// The categories the selection may move to: any of the user's, labeled "name (playlist)".
+pub async fn move_targets(
+    user: Authenticated<User>,
+    Query(query): Query<TargetSearch>,
+) -> laravel::Result<Json<Vec<Choice>>> {
+    Ok(Json(move_targets_for(&user, None, query.search.as_deref()).await?))
+}
+
+/// The categories a series may move to: its own playlist's.
+pub async fn series_move_targets(
+    user: Authenticated<User>,
+    Params(id): Params<i64>,
+    Query(query): Query<TargetSearch>,
+) -> laravel::Result<Json<Vec<Choice>>> {
+    let series = find(&user, id).await?;
+    Ok(Json(
+        move_targets_for(&user, series.playlist_id.or(Some(0)), query.search.as_deref()).await?,
+    ))
+}
+
+#[laravel::input]
+#[validate(anyone)]
+pub struct MoveForm {
+    #[serde(default)]
+    keys: Vec<String>,
+    #[validate(required, min_items(1), label = "Category")]
+    category: Vec<String>,
+}
+
+/// "Move Series to Category" (`MoveSeries`): the series of the category's playlist join it;
+/// the others are skipped by name, each with a warning.
+async fn move_series(user: &User, id: Option<i64>, input: &MoveForm) -> laravel::Result<Redirect> {
+    let ids = targets(user, id, &input.keys).await?;
+    let target_id: i64 = input.category[0].parse().map_err(|_| laravel::abort(404))?;
+    let category = Category::query()
+        .filter(Category::user_id.eq(user.id))
+        .filter(Category::id.eq(target_id))
+        .first()
+        .await?
+        .or_abort(404)?;
+    if category.is_merged {
+        laravel::validation::invalid!(category => lang::get(
+            "Series cannot be assigned to a merged category; assign them to one of its child categories instead.",
+        ));
+    }
+    let (_, skipped) = crate::playlist::categories::move_series(&ids, &category, fresh_timestamp().await?).await?;
+    for name in skipped {
+        toast(
+            "warning",
+            "Warning",
+            Some(&format!(
+                r#"Cannot move "{}" to "{name}" as they belong to different playlists."#,
+                category.name.clone().unwrap_or_default()
+            )),
+        )?;
+    }
+    let body = if id.is_some() {
+        "The series has been moved to the chosen category."
+    } else {
+        "The category series have been moved to the chosen category."
+    };
+    toast("success", "Series moved to category", Some(&lang::get(body)))?;
+    Ok(Redirect::back())
+}
+
+pub async fn move_one(
+    user: Authenticated<User>,
+    Params(id): Params<i64>,
+    Valid(input): Valid<MoveForm>,
+) -> laravel::Result<Redirect> {
+    move_series(&user, Some(id), &input).await
+}
+
+pub async fn move_selected(user: Authenticated<User>, Valid(input): Valid<MoveForm>) -> laravel::Result<Redirect> {
+    move_series(&user, None, &input).await
+}
+
+/// `UpdateSeries`: one column set on every selected series, 100 at a time.
+async fn update(ids: &[i64], values: Values) -> laravel::Result<()> {
+    let values = values.set("updated_at", fresh_timestamp().await?);
+    for chunk in ids.chunks(100) {
+        Series::query()
+            .filter(Series::id.is_in(chunk.iter().copied()))
+            .update_values(values.clone())
+            .await?;
+    }
+    Ok(())
+}
+
+#[laravel::input]
+#[validate(anyone)]
+pub struct PosterForm {
+    #[validate(required)]
+    keys: Vec<String>,
+    #[validate(url, label = "Series poster URL")]
+    cover: Option<String>,
+}
+
+/// "Set poster URL" (`UpdateSeries` with `cover`): an empty one clears it.
+pub async fn poster(user: Authenticated<User>, Valid(input): Valid<PosterForm>) -> laravel::Result<Redirect> {
+    let ids = ids(&user, &input.keys).await?;
+    let cover = input.cover.filter(|cover| !cover.is_empty());
+    update(&ids, Values::new().set("cover", cover)).await?;
+    toast(
+        "success",
+        "Poster URL updated",
+        Some(&lang::get("The poster URL has been updated for the selected series.")),
+    )?;
+    Ok(Redirect::back())
+}
+
+/// "Refresh poster cache (selected)" (`RefreshSeriesPosters`).
+pub async fn refresh_poster_cache(
+    user: Authenticated<User>,
+    Valid(input): Valid<Selected>,
+) -> laravel::Result<Redirect> {
+    let ids = ids(&user, &input.keys).await?;
+    let mut covers = Vec::new();
+    for chunk in ids.chunks(500) {
+        covers.extend(
+            Series::query()
+                .filter(Series::id.is_in(chunk.iter().copied()))
+                .pluck(Series::cover)
+                .await?
+                .into_iter()
+                .flatten()
+                .filter(|cover| !cover.is_empty() && cover != "0"),
+        );
+    }
+    let cleared = logo_cache::clear_by_urls(covers.iter().map(String::as_str));
+    toast(
+        "success",
+        "Selected series cache refreshed",
+        Some(&format!("Removed {cleared} cache file(s) for selected series posters.")),
+    )?;
+    Ok(Redirect::back())
+}
+
+#[laravel::input]
+#[validate(anyone)]
+pub struct MetadataForm {
+    #[serde(default)]
+    keys: Vec<String>,
+    #[serde(default)]
+    overwrite_existing: bool,
+}
+
+/// `ProcessSeries` over the series (the row's doesn't sync its stream files).
+async fn process_series(ids: Vec<i64>, overwrite_existing: bool, sync_stream_files: bool) -> laravel::Result<()> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    ProcessSeriesMetadata {
+        series_ids: Some(ids),
+        playlist_id: None,
+        all_playlists: false,
+        user_id: None,
+        notify: true,
+        overwrite_existing,
+        sync_stream_files: Some(sync_stream_files),
+        import: false,
+    }
+    .dispatch()
+    .await?;
+    Ok(())
+}
+
+/// "Fetch Provider Metadata" on the row's series.
+pub async fn process(
+    user: Authenticated<User>,
+    Params(id): Params<i64>,
+    Valid(input): Valid<MetadataForm>,
+) -> laravel::Result<Redirect> {
+    let series = find(&user, id).await?;
+    process_series(vec![series.id], input.overwrite_existing, false).await?;
+    toast(
+        "success",
+        "Series is being processed",
+        Some(&lang::get("You will be notified once complete.")),
+    )?;
+    Ok(Redirect::back())
+}
+
+/// "Fetch Provider Metadata" on the selection.
+pub async fn process_selected(
+    user: Authenticated<User>,
+    Valid(input): Valid<MetadataForm>,
+) -> laravel::Result<Redirect> {
+    let ids = ids(&user, &input.keys).await?;
+    process_series(ids, input.overwrite_existing, true).await?;
+    toast(
+        "success",
+        "Series are being processed",
+        Some(&lang::get("You will be notified once complete.")),
+    )?;
+    Ok(Redirect::back())
+}
+
+/// `FetchTmdbMetadata` with scope `items`.
+async fn fetch_series_tmdb(user: &User, ids: &[i64], overwrite_existing: bool) -> laravel::Result<()> {
+    RunFollowUps {
+        steps: vec![FollowUp::TmdbLookup(TmdbLookup {
+            scope: crate::media::tmdb::scope::Scope {
+                series_ids: Some(ids.iter().copied().map(Into::into).collect()),
+                ..Default::default()
+            },
+            overwrite_existing,
+            user_id: Some(user.id),
+            ..TmdbLookup::default()
+        })],
+    }
+    .dispatch()
+    .await?;
+    Ok(())
+}
+
+/// "Fetch TMDB Metadata" on the row's series.
+pub async fn fetch_tmdb(
+    user: Authenticated<User>,
+    Params(id): Params<i64>,
+    Valid(input): Valid<MetadataForm>,
+) -> laravel::Result<Redirect> {
+    if !tmdb::has_api_key().await? {
+        return Ok(Redirect::back());
+    }
+    let series = find(&user, id).await?;
+    fetch_series_tmdb(&user, &[series.id], input.overwrite_existing).await?;
+    toast(
+        "success",
+        "TMDB Search Started",
+        Some(&lang::get(
+            "Fetching metadata from TMDB. Check the logs or refresh the page in a few seconds.",
+        )),
+    )?;
+    Ok(Redirect::back())
+}
+
+/// "Fetch TMDB Metadata" on the selection.
+pub async fn fetch_tmdb_selected(
+    user: Authenticated<User>,
+    Valid(input): Valid<MetadataForm>,
+) -> laravel::Result<Redirect> {
+    if !tmdb::has_api_key().await? {
+        return Ok(Redirect::back());
+    }
+    let ids = ids(&user, &input.keys).await?;
+    if !ids.is_empty() {
+        fetch_series_tmdb(&user, &ids, input.overwrite_existing).await?;
+    }
+    toast(
+        "success",
+        &format!("Fetching TMDB/TVDB IDs for {} series", ids.len()),
+        Some(&lang::get(
+            "The TMDB metadata fetch has been started. You will be notified when it is complete.",
+        )),
+    )?;
+    Ok(Redirect::back())
+}
+
+/// `SyncSeriesStrm` over the series.
+async fn sync_series(ids: Vec<i64>) -> laravel::Result<()> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    RunFollowUps {
+        steps: vec![FollowUp::SeriesStrm(StrmScope {
+            ids: Some(ids),
+            ..StrmScope::default()
+        })],
+    }
+    .dispatch()
+    .await?;
+    Ok(())
+}
+
+/// "Sync Series .strm files" on the row's series.
+pub async fn sync_strm(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Redirect> {
+    let series = find(&user, id).await?;
+    sync_series(vec![series.id]).await?;
+    toast(
+        "success",
+        "Series .strm files are being synced",
+        Some(&lang::get("You will be notified once complete.")),
+    )?;
+    Ok(Redirect::back())
+}
+
+/// "Sync Series .strm files" on the selection.
+pub async fn sync_strm_selected(user: Authenticated<User>, Valid(input): Valid<Selected>) -> laravel::Result<Redirect> {
+    sync_series(ids(&user, &input.keys).await?).await?;
+    toast(
+        "success",
+        ".strm files are being synced for selected series",
+        Some(&lang::get("You will be notified once complete.")),
+    )?;
+    Ok(Redirect::back())
+}
+
+/// "Find & Replace" on the selection (`FindReplaceSeries` with `ids`).
+pub async fn find_replace_selected(
+    user: Authenticated<User>,
+    Valid(input): Valid<FindReplaceForm>,
+) -> laravel::Result<Redirect> {
+    let pattern = input.pattern()?;
+    let ids = ids(&user, &input.keys).await?;
+    let column = match input.column.as_deref() {
+        Some(column @ ("name" | "genre" | "plot")) => column.to_owned(),
+        _ => "name".to_owned(),
+    };
+    find_replace::queue(
+        &user,
+        "SeriesFindAndReplace",
+        Options {
+            target: "series".to_owned(),
+            reset: false,
+            column: Some(column),
+            use_regex: input.use_regex,
+            find_replace: pattern,
+            replace_with: input.replace_with.clone().unwrap_or_default(),
+            scope: Scope {
+                ids: Some(ids),
+                user_id: Some(user.id),
+                ..Scope::default()
+            },
+        },
+    )
+    .await?;
+    find_replace::started()?;
+    Ok(Redirect::back())
+}
+
+/// `UpdateEpisodes` with `series_ids`: probing switched for every episode of the selection
+/// (turning it on skips the AIOStreams-managed ones).
+async fn episodes_probing(user: &User, keys: &[String], enabled: bool) -> laravel::Result<()> {
+    let ids = ids(user, keys).await?;
+    for chunk in ids.chunks(100) {
+        let mut episodes = Episode::query().filter(Episode::series_id.is_in(chunk.iter().copied()));
+        if enabled {
+            episodes = episodes.filter(Episode::aio_item_id.is_null());
+        }
+        episodes
+            .update_values(
+                db::Values::new()
+                    .set("probe_enabled", enabled)
+                    .set("updated_at", fresh_timestamp().await?),
+            )
+            .await?;
+    }
+    Ok(())
+}
+
+pub async fn enable_probing(user: Authenticated<User>, Valid(input): Valid<Selected>) -> laravel::Result<Redirect> {
+    episodes_probing(&user, &input.keys, true).await?;
+    toast(
+        "success",
+        "Stream probing enabled",
+        Some(&lang::get(
+            "Stream probing has been enabled for all episodes of the selected series.",
+        )),
+    )?;
+    Ok(Redirect::back())
+}
+
+pub async fn disable_probing(user: Authenticated<User>, Valid(input): Valid<Selected>) -> laravel::Result<Redirect> {
+    episodes_probing(&user, &input.keys, false).await?;
+    toast(
+        "success",
+        "Stream probing disabled",
+        Some(&lang::get(
+            "Stream probing has been disabled for all episodes of the selected series.",
+        )),
+    )?;
+    Ok(Redirect::back())
+}
+
+/// `ProbeSeries`: the series' episodes that may be probed (not AIOStreams-managed, probing
+/// on), probed again.
+async fn probe_series(user: &User, ids: &[i64]) -> laravel::Result<()> {
+    let mut episode_ids = Vec::new();
+    for chunk in ids.chunks(1000) {
+        episode_ids.extend(
+            Episode::query()
+                .filter(Episode::series_id.is_in(chunk.iter().copied()))
+                .filter(Episode::aio_item_id.is_null())
+                .filter(Episode::probe_enabled.eq(true))
+                .order_by(Episode::id.asc())
+                .pluck(Episode::id)
+                .await?,
+        );
+    }
+    if !episode_ids.is_empty() {
+        probe_items(user, Vec::new(), episode_ids).await?;
+    }
+    Ok(())
+}
+
+fn probing_started() -> laravel::Result<()> {
+    toast(
+        "success",
+        "Stream probing started",
+        Some(&lang::get(
+            "Stream probing is running in the background. You will be notified once the process is complete.",
+        )),
+    )
+}
+
+/// "Probe Episode Streams" on the row's series.
+pub async fn probe(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Redirect> {
+    let series = find(&user, id).await?;
+    probe_series(&user, &[series.id]).await?;
+    probing_started()?;
+    Ok(Redirect::back())
+}
+
+/// "Probe Streams" on the selection.
+pub async fn probe_selected(user: Authenticated<User>, Valid(input): Valid<Selected>) -> laravel::Result<Redirect> {
+    let ids = ids(&user, &input.keys).await?;
+    probe_series(&user, &ids).await?;
+    probing_started()?;
+    Ok(Redirect::back())
+}
+
+pub async fn enable(user: Authenticated<User>, Valid(input): Valid<Selected>) -> laravel::Result<Redirect> {
+    let ids = ids(&user, &input.keys).await?;
+    update(&ids, Values::new().set("enabled", true)).await?;
+    toast(
+        "success",
+        "Selected series enabled",
+        Some(&lang::get("The selected series have been enabled.")),
+    )?;
+    Ok(Redirect::back())
+}
+
+pub async fn disable(user: Authenticated<User>, Valid(input): Valid<Selected>) -> laravel::Result<Redirect> {
+    let ids = ids(&user, &input.keys).await?;
+    update(&ids, Values::new().set("enabled", false)).await?;
+    toast(
+        "success",
+        "Selected series disabled",
+        Some(&lang::get("The selected series have been disabled.")),
+    )?;
+    Ok(Redirect::back())
+}
+
+/// Deletes the series; their seasons, episodes, failovers and custom playlist links go with
+/// them (the tables' cascades).
+async fn delete(ids: &[i64]) -> laravel::Result<()> {
+    for chunk in ids.chunks(100) {
+        Series::query()
+            .filter(Series::id.is_in(chunk.iter().copied()))
+            .delete()
+            .await?;
+    }
+    Ok(())
+}
+
+/// "Delete" on the row's series.
+pub async fn destroy(
+    user: Authenticated<User>,
+    Params(id): Params<i64>,
+    Query(after): Query<AfterDelete>,
+) -> laravel::Result<Redirect> {
+    let series = find(&user, id).await?;
+    delete(&[series.id]).await?;
+    toast("success", "Deleted", None)?;
+    Ok(match after.to.as_deref() {
+        Some("index") => Redirect::to(PATH),
+        _ => Redirect::back(),
+    })
+}
+
+/// "Delete selected".
+pub async fn destroy_selected(user: Authenticated<User>, Valid(input): Valid<Selected>) -> laravel::Result<Redirect> {
+    let ids = ids(&user, &input.keys).await?;
+    delete(&ids).await?;
+    toast("success", "Deleted", None)?;
+    Ok(Redirect::back())
+}

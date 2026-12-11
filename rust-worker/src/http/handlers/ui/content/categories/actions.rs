@@ -479,13 +479,17 @@ pub(super) fn move_action(category: &Category) -> Action {
 #[laravel::query]
 #[derive(Clone, Debug, Default)]
 pub struct TargetSearch {
-    search: Option<String>,
+    pub(in crate::http::handlers::ui::content) search: Option<String>,
 }
 
 /// The categories the series may move to (`assignableTarget()`): the user's non-merged ones,
 /// on `playlist` when it's one category's (labeled by name), else on any (labeled "name
 /// (playlist)").
-async fn move_targets_for(user: &User, playlist_id: Option<i64>, search: Option<&str>) -> laravel::Result<Vec<Choice>> {
+pub(in crate::http::handlers::ui::content) async fn move_targets_for(
+    user: &User,
+    playlist_id: Option<i64>,
+    search: Option<&str>,
+) -> laravel::Result<Vec<Choice>> {
     let mut query = owned(user)
         .filter(Category::is_merged.eq(false))
         .with(Category::playlist)

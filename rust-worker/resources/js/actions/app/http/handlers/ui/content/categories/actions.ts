@@ -43,14 +43,6 @@ export const childrenTable = $action<{ record: $Value } | [record: $Value] | $Va
     segments: ['categories', ['', { name: 'record' }], 'children-table'],
 });
 
-/** `GET|HEAD /categories/custom-playlist-categories`: `app::http::handlers::ui::content::categories::actions::custom_playlist_categories` */
-export const customPlaylistCategories = $action<void, ['get', 'head']>({
-    handler: 'app::http::handlers::ui::content::categories::actions::custom_playlist_categories',
-    methods: ['get', 'head'],
-    uri: '/categories/custom-playlist-categories',
-    segments: ['categories', 'custom-playlist-categories'],
-});
-
 /** `POST /categories/{record}/custom-playlist`: `app::http::handlers::ui::content::categories::actions::custom_playlist_one` */
 export const customPlaylistOne = $action<{ record: $Value } | [record: $Value] | $Value, ['post']>({
     handler: 'app::http::handlers::ui::content::categories::actions::custom_playlist_one',
@@ -211,4 +203,4 @@ export const syncStrmSelected = $action<void, ['post']>({
     segments: ['categories', 'sync-strm'],
 });
 
-export default { addToMergedCategory, bouquetOne, bouquetSelected, categoryMoveTargets, childrenTable, customPlaylistCategories, customPlaylistOne, customPlaylistSelected, disableSeriesOne, disableSeriesSelected, enableSeriesOne, enableSeriesSelected, fetchTmdbOne, fetchTmdbSelected, manageChildren, moveOne, moveSelected, moveTargets, processOne, processSelected, reclassifyOne, reclassifySelected, sortDateOne, sortDateSelected, syncStrmOne, syncStrmSelected };
+export default { addToMergedCategory, bouquetOne, bouquetSelected, categoryMoveTargets, childrenTable, customPlaylistOne, customPlaylistSelected, disableSeriesOne, disableSeriesSelected, enableSeriesOne, enableSeriesSelected, fetchTmdbOne, fetchTmdbSelected, manageChildren, moveOne, moveSelected, moveTargets, processOne, processSelected, reclassifyOne, reclassifySelected, sortDateOne, sortDateSelected, syncStrmOne, syncStrmSelected };

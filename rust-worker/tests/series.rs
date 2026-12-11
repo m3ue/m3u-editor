@@ -1,7 +1,7 @@
 //! Series: the playlist tabs, the filters, search and counts, the sort cell and switch, and
 //! the header's merge, metadata, TMDB, .strm sync, date sort and Find & Replace actions.
 
-use app::jobs::{FindAndReplace, MergePlaylistSeries, ProcessSeriesMetadata, RunFollowUps, Unmerge};
+use app::jobs::{FindAndReplace, MergePlaylistSeries, ProbeVodStreams, ProcessSeriesMetadata, RunFollowUps, Unmerge};
 use app::models::User;
 use laravel::db::{self, Values, col};
 use laravel::queue;
@@ -291,5 +291,147 @@ async fn running_the_header_actions(app: Application) -> laravel::Result<()> {
         .json(json!({"playlist": provider.to_string(), "column": "release_date", "sort": "DESC"}))
         .await
         .assert_not_found();
+    Ok(())
+}
+
+async fn column<T: laravel::db::Decode + Send + 'static>(
+    table: &str,
+    id: i64,
+    name: &str,
+) -> laravel::Result<Option<T>> {
+    Ok(db::table(table)
+        .filter(col("id").eq(id))
+        .value::<Option<T>>(name)
+        .await?
+        .flatten())
+}
+
+#[laravel::test]
+async fn running_the_bulk_and_row_actions(app: Application) -> laravel::Result<()> {
+    let queue = queue::fake()
+        .only::<ProcessSeriesMetadata>()
+        .only::<RunFollowUps>()
+        .only::<FindAndReplace>()
+        .only::<ProbeVodStreams>();
+    let alice = user("alice@example.com").await?;
+    let bob = user("bob@example.com").await?;
+    let provider = playlist(&alice, "Provider").await?;
+    let other_provider = playlist(&alice, "Other").await?;
+    let drama = series(&alice, provider, "Drama", Values::new()).await?;
+    let comedy = series(&alice, provider, "Comedy", Values::new()).await?;
+    let elsewhere = series(&alice, other_provider, "Elsewhere", Values::new()).await?;
+    let pilot = episode(&alice, provider, drama, Values::new().set("probe_enabled", false)).await?;
+    let category = insert(
+        "categories",
+        Values::new()
+            .set("name", "Dramas")
+            .set("name_internal", "Dramas")
+            .set("user_id", alice.id)
+            .set("playlist_id", provider),
+    )
+    .await?;
+    let keys = json!([drama.to_string(), comedy.to_string(), elsewhere.to_string()]);
+
+    app.get("/series")
+        .acting_as(&alice)
+        .await
+        .assert_inertia()
+        .equals("table.bulk_actions.0.name", "playlist_groups")
+        .equals("table.row_actions.0.name", "actions");
+
+    // A series of another playlist is skipped
+    app.post("/series/move")
+        .acting_as(&alice)
+        .json(json!({"keys": keys, "category": [category.to_string()]}))
+        .await
+        .assert_redirect();
+    assert_eq!(column::<i64>("series", drama, "category_id").await?, Some(category));
+    assert_eq!(column::<i64>("series", elsewhere, "category_id").await?, None);
+    app.get(format!("/series/{elsewhere}/move-targets"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_json(json!([]));
+
+    app.post("/series/poster")
+        .acting_as(&alice)
+        .json(json!({"keys": keys, "cover": "https://images.test/poster.jpg"}))
+        .await
+        .assert_redirect();
+    assert_eq!(
+        column::<String>("series", comedy, "cover").await?.as_deref(),
+        Some("https://images.test/poster.jpg")
+    );
+    app.post("/series/poster")
+        .acting_as(&alice)
+        .json(json!({"keys": keys, "cover": "not a url"}))
+        .await
+        .assert_unprocessable();
+
+    app.post("/series/disable")
+        .acting_as(&alice)
+        .json(json!({"keys": keys}))
+        .await
+        .assert_redirect();
+    assert_eq!(column::<bool>("series", drama, "enabled").await?, Some(false));
+    app.post("/series/enable-probing")
+        .acting_as(&alice)
+        .json(json!({"keys": [drama.to_string()]}))
+        .await
+        .assert_redirect();
+    assert_eq!(column::<bool>("episodes", pilot, "probe_enabled").await?, Some(true));
+
+    for path in ["process", "sync-strm-selected", "probe"] {
+        app.post(format!("/series/{path}"))
+            .acting_as(&alice)
+            .json(json!({"keys": keys}))
+            .await
+            .assert_redirect();
+    }
+    queue.assert_pushed::<ProcessSeriesMetadata>();
+    queue.assert_pushed::<RunFollowUps>();
+    queue.assert_pushed::<ProbeVodStreams>();
+    app.post("/series/find-replace-selected")
+        .acting_as(&alice)
+        .json(json!({"keys": keys, "use_regex": false, "column": "genre", "find_replace": "Drama", "replace_with": "Crime"}))
+        .await
+        .assert_redirect();
+    queue.assert_pushed::<FindAndReplace>();
+
+    for path in ["process", "sync-strm", "probe"] {
+        app.post(format!("/series/{drama}/{path}"))
+            .acting_as(&alice)
+            .json(json!({}))
+            .await
+            .assert_redirect();
+        app.post(format!("/series/{drama}/{path}"))
+            .acting_as(&bob)
+            .json(json!({}))
+            .await
+            .assert_not_found();
+    }
+
+    // Deleting takes the seasons and episodes with it
+    app.delete(format!("/series/{drama}?to=index"))
+        .acting_as(&alice)
+        .await
+        .assert_redirect_to("/series");
+    let episodes = db::table("episodes").filter(col("series_id").eq(drama)).count().await?;
+    assert_eq!(episodes, 0);
+    app.delete("/series")
+        .acting_as(&bob)
+        .json(json!({"keys": keys}))
+        .await
+        .assert_redirect();
+    assert_eq!(db::table("series").filter(col("id").eq(comedy)).count().await?, 1);
+    app.delete("/series")
+        .acting_as(&alice)
+        .json(json!({"keys": keys}))
+        .await
+        .assert_redirect();
+    assert_eq!(
+        db::table("series").filter(col("user_id").eq(alice.id)).count().await?,
+        0
+    );
     Ok(())
 }

@@ -62,6 +62,32 @@ pub(super) fn routes(route: &mut Router) {
     route.post("/series/sort-date", series::sort_date);
     route.post("/series/find-replace", series::find_replace);
     route.get("/series/search", series::search);
+    route.post("/series/custom-playlist", series::actions::custom_playlist);
+    route.get(
+        "/series/custom-playlist-categories",
+        categories::actions::custom_playlist_categories,
+    );
+    route.get("/series/move-targets", series::actions::move_targets);
+    route.post("/series/move", series::actions::move_selected);
+    route.post("/series/poster", series::actions::poster);
+    route.post("/series/refresh-poster-cache", series::actions::refresh_poster_cache);
+    route.post("/series/process", series::actions::process_selected);
+    route.post("/series/fetch-tmdb-selected", series::actions::fetch_tmdb_selected);
+    route.post("/series/sync-strm-selected", series::actions::sync_strm_selected);
+    route.post("/series/find-replace-selected", series::actions::find_replace_selected);
+    route.post("/series/enable-probing", series::actions::enable_probing);
+    route.post("/series/disable-probing", series::actions::disable_probing);
+    route.post("/series/probe", series::actions::probe_selected);
+    route.post("/series/enable", series::actions::enable);
+    route.post("/series/disable", series::actions::disable);
+    route.delete("/series", series::actions::destroy_selected);
+    route.get("/series/{record}/move-targets", series::actions::series_move_targets);
+    route.post("/series/{record}/move", series::actions::move_one);
+    route.post("/series/{record}/fetch-tmdb", series::actions::fetch_tmdb);
+    route.post("/series/{record}/process", series::actions::process);
+    route.post("/series/{record}/sync-strm", series::actions::sync_strm);
+    route.post("/series/{record}/probe", series::actions::probe);
+    route.delete("/series/{record}", series::actions::destroy);
     route.put("/series/{record}/cells", series::cells);
     route.put("/series/{record}/flags", series::flags);
     route.get("/vods", vods::index);

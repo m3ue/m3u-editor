@@ -2,6 +2,8 @@
 //! and switch, the status, ID and probe filters, and the header's merge, metadata, TMDB,
 //! .strm sync, date sort and Find & Replace actions.
 
+pub(super) mod actions;
+
 use laravel::auth::Authenticated;
 use laravel::db::{self, col};
 use laravel::prelude::*;
@@ -268,7 +270,8 @@ async fn table(user: &User, query: &SeriesQuery, root_url: &str) -> laravel::Res
             )
             .cell("playlist", playlist.map(|playlist| playlist.name.clone()))
             .cell("created_at", formatted(series.created_at))
-            .cell("updated_at", formatted(series.updated_at));
+            .cell("updated_at", formatted(series.updated_at))
+            .actions(&["move", "fetch_tmdb_ids", "process", "sync", "probe", "delete"]);
         if let Some(plot) = plot(series) {
             row = row.description("name", plot);
         }
@@ -292,8 +295,8 @@ async fn table(user: &User, query: &SeriesQuery, root_url: &str) -> laravel::Res
         sort,
         pagination,
         header_actions: header_actions(user, &playlist_choices).await?,
-        row_actions: Vec::new(),
-        bulk_actions: Vec::new(),
+        row_actions: actions::row_actions(),
+        bulk_actions: actions::bulk_actions(user).await?,
         empty: "No series".to_owned(),
         record_action: None,
         poll: None,
