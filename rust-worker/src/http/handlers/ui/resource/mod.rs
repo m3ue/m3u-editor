@@ -120,6 +120,19 @@ pub struct Column {
     pub colors: BTreeMap<String, Tone>,
     /// Where a toggle cell sends its new value (`{key}` is the row's key), as `{name: bool}`.
     pub url: Option<String>,
+    /// A select cell's options.
+    pub options: Vec<Choice>,
+    /// An icon cell's icon and color for each of its values (Filament's `IconColumn` with
+    /// `icon()` and `color()`).
+    pub icons: BTreeMap<String, StateIcon>,
+}
+
+/// An icon cell's look for one value.
+#[typescript]
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct StateIcon {
+    pub icon: Icon,
+    pub tone: Tone,
 }
 
 /// A badge's color.
@@ -155,6 +168,11 @@ pub enum ColumnKind {
     /// A text box that saves on blur or Enter (Filament's `TextInputColumn`), to the column's
     /// `url`; an emptied one saves null. The row's `placeholder` shows in it while it's empty.
     TextInput,
+    /// A select that saves on change (Filament's `SelectColumn`), to the column's `url`; its
+    /// placeholder clears it back to null.
+    Select,
+    /// An icon for the cell's value, from the column's `icons`.
+    Icon,
 }
 
 impl Column {
@@ -169,7 +187,27 @@ impl Column {
             tooltip: None,
             colors: BTreeMap::new(),
             url: None,
+            options: Vec::new(),
+            icons: BTreeMap::new(),
         }
+    }
+
+    /// An icon for each value the cells hold.
+    pub fn icon(name: &str, label: &str, states: &[(&str, Icon, Tone)]) -> Self {
+        let mut column = Self::new(name, label, ColumnKind::Icon);
+        column.icons = states
+            .iter()
+            .map(|(value, icon, tone)| {
+                (
+                    (*value).to_owned(),
+                    StateIcon {
+                        icon: *icon,
+                        tone: *tone,
+                    },
+                )
+            })
+            .collect();
+        column
     }
 
     pub fn progress(name: &str, label: &str) -> Self {
@@ -185,6 +223,14 @@ impl Column {
 
     pub fn image(name: &str, label: &str) -> Self {
         Self::new(name, label, ColumnKind::Image)
+    }
+
+    /// A select of `options` saving to `url` (with `{key}`).
+    pub fn select(name: &str, label: &str, url: impl Into<String>, options: Vec<Choice>) -> Self {
+        let mut column = Self::new(name, label, ColumnKind::Select);
+        column.url = Some(url.into());
+        column.options = options;
+        column
     }
 
     /// A text box saving to `url` (with `{key}`).
@@ -255,6 +301,8 @@ pub struct Row {
     pub descriptions: BTreeMap<String, String>,
     /// A text input cell's placeholder (and tooltip).
     pub placeholders: BTreeMap<String, String>,
+    /// A cell's own tooltip (Filament's `tooltip()` over the record).
+    pub tooltips: BTreeMap<String, String>,
     /// Row actions shown but not usable, and toggle cells that can't change.
     pub disabled: Vec<String>,
     /// Where a row action goes for this row, over the action's `url`.
@@ -275,6 +323,7 @@ impl Row {
             values: BTreeMap::new(),
             descriptions: BTreeMap::new(),
             placeholders: BTreeMap::new(),
+            tooltips: BTreeMap::new(),
             disabled: Vec::new(),
             urls: BTreeMap::new(),
             selectable: true,
@@ -292,6 +341,12 @@ impl Row {
     /// A text input cell's placeholder, shown while it's empty.
     pub fn placeholder(mut self, name: &str, placeholder: impl Into<String>) -> Self {
         self.placeholders.insert(name.to_owned(), placeholder.into());
+        self
+    }
+
+    /// A cell's tooltip.
+    pub fn tooltip(mut self, name: &str, tooltip: impl Into<String>) -> Self {
+        self.tooltips.insert(name.to_owned(), tooltip.into());
         self
     }
 
@@ -601,6 +656,7 @@ pub enum Icon {
     CalendarDays,
     Check,
     CircleCheck,
+    CircleHelp,
     CircleMinus,
     CirclePlay,
     CircleX,
@@ -634,6 +690,8 @@ pub enum Icon {
     ScrollText,
     Search,
     Settings,
+    ShieldAlert,
+    ShieldCheck,
     Shrink,
     Signal,
     Sparkles,

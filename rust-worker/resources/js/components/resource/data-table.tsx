@@ -443,13 +443,44 @@ function ToneBadge({ column, value }: { column: Column; value: string }) {
     );
 }
 
+/** A cell, with its row's tooltip for it when it has one. */
 function Cell({ column, row }: { column: Column; row: Row }) {
+    const tooltip = row.tooltips[column.name];
+    if (!tooltip) {
+        return <CellContent column={column} row={row} />;
+    }
+
+    return (
+        <Tooltip>
+            <TooltipTrigger asChild>
+                <span className="inline-flex">
+                    <CellContent column={column} row={row} />
+                </span>
+            </TooltipTrigger>
+            <TooltipContent className="max-w-xs">{tooltip}</TooltipContent>
+        </Tooltip>
+    );
+}
+
+/** The icon cells' colors. */
+const iconTones: Record<Tone, string> = {
+    gray: 'text-muted-foreground',
+    info: 'text-sky-600 dark:text-sky-400',
+    success: 'text-emerald-600 dark:text-emerald-400',
+    warning: 'text-amber-600 dark:text-amber-400',
+    danger: 'text-destructive',
+};
+
+function CellContent({ column, row }: { column: Column; row: Row }) {
     const value = row.cells[column.name];
     if (column.kind === 'toggle') {
         return <ToggleCell column={column} row={row} />;
     }
     if (column.kind === 'text_input') {
         return <TextInputCell column={column} row={row} />;
+    }
+    if (column.kind === 'select') {
+        return <SelectCell column={column} row={row} />;
     }
     if (value === null || value === undefined || value === '' || (Array.isArray(value) && value.length === 0)) {
         return <span className="text-muted-foreground">-</span>;
@@ -487,6 +518,14 @@ function Cell({ column, row }: { column: Column; row: Row }) {
         }
         case 'code':
             return <span className="font-mono text-xs text-muted-foreground">{String(value)}</span>;
+        case 'icon': {
+            const state = column.icons[String(value)];
+            if (!state) {
+                return String(value);
+            }
+            const StateIcon = icons[state.icon];
+            return <StateIcon className={cn('size-5', iconTones[state.tone])} aria-label={String(value)} />;
+        }
         case 'image':
             return <img src={String(value)} alt="" loading="lazy" className="h-10 w-auto max-w-24 rounded object-contain" />;
         default:
@@ -508,6 +547,42 @@ function ToggleCell({ column, row }: { column: Column; row: Row }) {
                 router.put(column.url.replace('{key}', row.key), { [column.name]: value }, { preserveScroll: true })
             }
         />
+    );
+}
+
+/** A select that saves its column's value for the row as soon as it changes (its placeholder as null). */
+function SelectCell({ column, row }: { column: Column; row: Row }) {
+    const saved = row.cells[column.name];
+    const value = saved === null || saved === undefined ? '' : String(saved);
+    const none = '__none__';
+
+    return (
+        <Select
+            value={value === '' ? none : value}
+            disabled={!column.url || row.disabled.includes(column.name)}
+            onValueChange={(picked) =>
+                column.url &&
+                router.put(
+                    column.url.replace('{key}', row.key),
+                    { [column.name]: picked === none ? null : picked },
+                    { preserveScroll: true },
+                )
+            }
+        >
+            <SelectTrigger size="sm" className="min-w-28" aria-label={__(column.label)}>
+                <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+                <SelectItem value={none}>
+                    <span className="text-muted-foreground">{__('Select an option')}</span>
+                </SelectItem>
+                {column.options.map((option) => (
+                    <SelectItem key={option.value} value={option.value}>
+                        {__(option.label)}
+                    </SelectItem>
+                ))}
+            </SelectContent>
+        </Select>
     );
 }
 

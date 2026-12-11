@@ -100,8 +100,9 @@ export const navigation: NavSection[] = [
                 title: 'Live TV',
                 href: '/channels',
                 icon: Tv,
+                ported: true,
                 tabs: [
-                    { title: 'Channels', href: '/channels' },
+                    { title: 'Channels', href: '/channels', ported: true },
                     { title: 'Groups', href: '/groups', ported: true },
                 ],
             },

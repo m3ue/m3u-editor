@@ -3,7 +3,7 @@
 
 mod channels;
 mod epgs;
-mod maps;
+pub(super) mod maps;
 mod merged;
 
 use laravel::prelude::*;

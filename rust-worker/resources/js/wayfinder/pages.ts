@@ -64,12 +64,21 @@ colors: { [key in string]: Tone },
 /**
  * Where a toggle cell sends its new value (`{key}` is the row's key), as `{name: bool}`.
  */
-url: string | null, };
+url: string | null, 
+/**
+ * A select cell's options.
+ */
+options: Array<Choice>, 
+/**
+ * An icon cell's icon and color for each of its values (Filament's `IconColumn` with
+ * `icon()` and `color()`).
+ */
+icons: { [key in string]: StateIcon }, };
 
 /**
  * How a column's cells look.
  */
-export type ColumnKind = "text" | "code" | "badge" | "boolean" | "progress" | "toggle" | "image" | "text_input";
+export type ColumnKind = "text" | "code" | "badge" | "boolean" | "progress" | "toggle" | "image" | "text_input" | "select" | "icon";
 
 /**
  * A field's width in its section's grid.
@@ -254,7 +263,7 @@ name: string, label: string, icon: Icon | null, sections: Array<FormSection>, };
  * The icons actions may show (Lucide's, in `components/resource/icons.ts`). Add one in both
  * places.
  */
-export type Icon = "archive-restore" | "arrow-down-a-z" | "arrow-left-right" | "arrow-up-right" | "ban" | "bell-ring" | "calendar-clock" | "calendar-days" | "check" | "circle-check" | "circle-minus" | "circle-play" | "circle-x" | "clipboard-copy" | "clock" | "copy" | "database-backup" | "download" | "ellipsis" | "eraser" | "external-link" | "eye" | "file-down" | "file-text" | "film" | "fingerprint" | "globe" | "hash" | "history" | "key-round" | "layers" | "layout-grid" | "link" | "list" | "lock-open" | "pencil" | "plus" | "refresh-cw" | "rocket" | "rotate-ccw" | "scroll-text" | "search" | "settings" | "shrink" | "signal" | "sparkles" | "square-plus" | "tag" | "trash2" | "triangle-alert" | "trophy" | "tv" | "undo2" | "upload" | "user-plus" | "venetian-mask" | "video" | "wifi" | "x" | "zap";
+export type Icon = "archive-restore" | "arrow-down-a-z" | "arrow-left-right" | "arrow-up-right" | "ban" | "bell-ring" | "calendar-clock" | "calendar-days" | "check" | "circle-check" | "circle-help" | "circle-minus" | "circle-play" | "circle-x" | "clipboard-copy" | "clock" | "copy" | "database-backup" | "download" | "ellipsis" | "eraser" | "external-link" | "eye" | "file-down" | "file-text" | "film" | "fingerprint" | "globe" | "hash" | "history" | "key-round" | "layers" | "layout-grid" | "link" | "list" | "lock-open" | "pencil" | "plus" | "refresh-cw" | "rocket" | "rotate-ccw" | "scroll-text" | "search" | "settings" | "shield-alert" | "shield-check" | "shrink" | "signal" | "sparkles" | "square-plus" | "tag" | "trash2" | "triangle-alert" | "trophy" | "tv" | "undo2" | "upload" | "user-plus" | "venetian-mask" | "video" | "wifi" | "x" | "zap";
 
 /**
  * What a field takes.
@@ -396,6 +405,10 @@ descriptions: { [key in string]: string },
  */
 placeholders: { [key in string]: string }, 
 /**
+ * A cell's own tooltip (Filament's `tooltip()` over the record).
+ */
+tooltips: { [key in string]: string }, 
+/**
  * Row actions shown but not usable, and toggle cells that can't change.
  */
 disabled: Array<string>, 
@@ -417,6 +430,11 @@ overrides: { [key in string]: Action }, };
  * The table's order.
  */
 export type Sort = { column: string, direction: Direction, };
+
+/**
+ * An icon cell's look for one value.
+ */
+export type StateIcon = { icon: Icon, tone: Tone, };
 
 /**
  * A table, as the page's props carry it.
@@ -550,6 +568,12 @@ export type CategoriesIndex = {
     table: Table;
 };
 
+/** The props of the page `channels/Index`. */
+export type ChannelsIndex = {
+    subheading: string;
+    table: Table;
+};
+
 /** The EPG channels. */
 export type EpgChannelsIndex = {
     table: Table;
@@ -677,6 +701,7 @@ export type PagePropsByComponent = {
     'auth/TwoFactorChallenge': AuthTwoFactorChallenge;
     'backups/Index': BackupsIndex;
     'categories/Index': CategoriesIndex;
+    'channels/Index': ChannelsIndex;
     'epg-channels/Index': EpgChannelsIndex;
     'epg-maps/Index': EpgMapsIndex;
     'epg-maps/Show': EpgMapsShow;

@@ -2,9 +2,10 @@
 //! and the status, time and timestamp formats their columns and actions use.
 
 use laravel::time::Timestamp;
+use laravel::time::tz::TimeZone;
 
-use crate::support::app_time;
 use crate::support::settings::GeneralSettings;
+use crate::support::{app_time, carbon};
 
 /// The rows a bulk action applies to, by key.
 #[laravel::input]
@@ -56,4 +57,11 @@ pub(crate) fn sync_time(seconds: f64) -> String {
 pub(crate) async fn fresh_timestamp() -> laravel::Result<Timestamp> {
     let timezone = GeneralSettings::load().await?.timezone();
     Ok(app_time::to_second(app_time::now(&timezone)))
+}
+
+/// `->since()`: how long ago, as Carbon's `diffForHumans()` says it.
+pub(crate) fn since(at: Timestamp, now: Timestamp, timezone: &TimeZone) -> String {
+    // The column holds the editor's wall clock, which reads back as UTC
+    let at = app_time::from_wall_clock(at, timezone);
+    format!("{} ago", carbon::diff_for_humans(at, now))
 }

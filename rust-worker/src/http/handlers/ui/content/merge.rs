@@ -541,6 +541,69 @@ pub async fn unmerge_group(user: &User, form: &UnmergeForm, group: &Group) -> la
     Ok(())
 }
 
+/// "Unmerge Same ID" for a playlist, or every one (`getUnmergeAction()`), posting to `url`.
+pub async fn unmerge_action(user: &User, url: impl Into<String>) -> laravel::Result<Action> {
+    let playlists: Vec<(String, String)> = Playlist::query()
+        .filter(Playlist::user_id.eq(user.id))
+        .get()
+        .await?
+        .into_iter()
+        .map(|playlist| (playlist.id.to_string(), playlist.name))
+        .collect();
+    Ok(Action::post("unmerge", "Unmerge Same ID", url)
+        .icon(Icon::Undo2)
+        .confirm(
+            "Unmerge Same ID",
+            Some("Unmerge all channels with the same ID, removing all failover relationships."),
+            "Unmerge now",
+        )
+        .field(
+            Field::select("playlist_id", "Unmerge Playlist", playlists)
+                .help("Playlist to unmerge channels from (or leave empty to unmerge all)."),
+        )
+        .field(
+            Field::toggle("reactivate_channels", "Reactivate disabled channels")
+                .help("Enable channels that were previously disabled during merge."),
+        ))
+}
+
+/// What the playlist "Unmerge Same ID" posts.
+#[laravel::input]
+#[validate(anyone)]
+pub struct UnmergePlaylistForm {
+    playlist_id: Option<String>,
+    #[serde(default)]
+    reactivate_channels: bool,
+}
+
+/// "Unmerge Same ID" for a playlist, or every one of the user's (`UnmergeItems` with
+/// `UnmergeChannels`): queues the Rust run.
+pub async fn unmerge(user: &User, form: &UnmergePlaylistForm) -> laravel::Result<()> {
+    let playlist_id = match form.playlist_id.as_deref().filter(|id| !id.is_empty()) {
+        Some(id) => Some(playlist(user, id).await?.id),
+        None => None,
+    };
+    Unmerge {
+        options: crate::playlist::unmerge::Options {
+            kind: "channels".to_owned(),
+            user_id: user.id,
+            playlist_id,
+            group_id: None,
+            reactivate: form.reactivate_channels,
+        },
+        timezone: Some(GeneralSettings::load().await?.timezone_name()),
+        context: json!({
+            "job": "App\\Jobs\\UnmergeChannels",
+            "user_id": user.id,
+            "playlist_id": playlist_id,
+            "group_id": null,
+        }),
+    }
+    .dispatch()
+    .await?;
+    Ok(())
+}
+
 /// "Channel merge started" or "Channel unmerge started", for a group.
 pub fn group_started(unmerge: bool) -> laravel::Result<()> {
     if unmerge {

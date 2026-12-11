@@ -10,18 +10,17 @@ use laravel::auth::Authenticated;
 use laravel::db::col;
 use laravel::prelude::*;
 use laravel::time::Timestamp;
-use laravel::time::tz::TimeZone;
 use laravel_rust_wayfinder::Page;
 use serde_json::{Map, Value, json};
 
 use crate::epg::map_actions::{self, NewMap};
-use crate::http::handlers::ui::resource::list::{Selected, fresh_timestamp, status_label, sync_time};
+use crate::http::handlers::ui::resource::list::{Selected, fresh_timestamp, since, status_label, sync_time};
 use crate::http::handlers::ui::resource::{
     self, Action, Choice, Column, Field, Icon, RegexTester, Row, Table, TableQuery, Tone, Variant, toast,
 };
 use crate::models::{Epg, EpgMap, Group, Playlist, User};
 use crate::support::settings::GeneralSettings;
-use crate::support::{app_time, carbon, lang, strings};
+use crate::support::{app_time, lang, strings};
 
 const SEARCHABLE: &[&str] = &["name"];
 
@@ -132,42 +131,7 @@ pub async fn index(
         searchable: true,
         sort,
         pagination,
-        header_actions: vec![
-            settings_fields(
-                Action::post("map", "Map EPG to Playlist", "/epg-maps")
-                    .icon(Icon::Link)
-                    .variant(Variant::Default)
-                    .confirm(
-                        "Map EPG to Playlist",
-                        Some("Map the selected EPG to the selected Playlist channels."),
-                        "Map now",
-                    )
-                    .field(
-                        Field::select("epg_id", "EPG", epgs)
-                            .required()
-                            .help("Select the EPG you would like to map from."),
-                    )
-                    .field(
-                        Field::select("playlist_id", "Playlist", playlists.clone())
-                            .required()
-                            .sets_on_change(None, &[("group_ids", json!([]))])
-                            .help("Select the playlist you would like to map to."),
-                    ),
-                trigram,
-            ),
-            Action::post("unmap", "Undo EPG Map", "/epg-maps/unmap")
-                .icon(Icon::Undo2)
-                .confirm(
-                    "Undo EPG Map",
-                    Some("Clear EPG mappings for all channels of the selected playlist."),
-                    "Reset now",
-                )
-                .field(
-                    Field::select("playlist_id", "Playlist", playlists.clone())
-                        .required()
-                        .help("Playlist to clear EPG mappings for."),
-                ),
-        ],
+        header_actions: header_actions(&epgs, &playlists, trigram),
         row_actions: vec![
             Action::delete("delete", "Delete", "/epg-maps/{key}")
                 .icon_only()
@@ -279,16 +243,61 @@ fn columns() -> Vec<Column> {
     ]
 }
 
-/// `->since()`: how long ago, as Carbon's `diffForHumans()` says it.
-fn since(at: Timestamp, now: Timestamp, timezone: &TimeZone) -> String {
-    // The column holds the editor's wall clock, which reads back as UTC
-    let at = app_time::from_wall_clock(at, timezone);
-    format!("{} ago", carbon::diff_for_humans(at, now))
-}
-
 /// A map's groups, when it's limited to some.
 fn group_ids(map: &EpgMap) -> Option<Vec<i64>> {
     crate::epg::mapping::map_ids(&map.group_ids).filter(|ids| !ids.is_empty())
+}
+
+/// The list's "Map EPG to Playlist" and "Undo EPG Map" (`ListEpgMaps::getHeaderActions()`),
+/// which the Channels list offers too.
+fn header_actions(epgs: &[(String, String)], playlists: &[(String, String)], trigram: bool) -> Vec<Action> {
+    let epgs = epgs.to_vec();
+    let playlists = playlists.to_vec();
+    vec![
+        settings_fields(
+            Action::post("map", "Map EPG to Playlist", "/epg-maps")
+                .icon(Icon::Link)
+                .variant(Variant::Default)
+                .confirm(
+                    "Map EPG to Playlist",
+                    Some("Map the selected EPG to the selected Playlist channels."),
+                    "Map now",
+                )
+                .field(
+                    Field::select("epg_id", "EPG", epgs)
+                        .required()
+                        .help("Select the EPG you would like to map from."),
+                )
+                .field(
+                    Field::select("playlist_id", "Playlist", playlists.clone())
+                        .required()
+                        .sets_on_change(None, &[("group_ids", json!([]))])
+                        .help("Select the playlist you would like to map to."),
+                ),
+            trigram,
+        ),
+        Action::post("unmap", "Undo EPG Map", "/epg-maps/unmap")
+            .icon(Icon::Undo2)
+            .confirm(
+                "Undo EPG Map",
+                Some("Clear EPG mappings for all channels of the selected playlist."),
+                "Reset now",
+            )
+            .field(
+                Field::select("playlist_id", "Playlist", playlists.clone())
+                    .required()
+                    .help("Playlist to clear EPG mappings for."),
+            ),
+    ]
+}
+
+/// The user's "Map EPG to Playlist" and "Undo EPG Map", for another page.
+pub(crate) async fn map_actions(user: &User) -> laravel::Result<Vec<Action>> {
+    Ok(header_actions(
+        &epg_choices(user).await?,
+        &playlist_choices(user).await?,
+        trigram_available().await?,
+    ))
 }
 
 /// `getForm()`'s fields after the EPG and playlist: the groups, the run's switches and the

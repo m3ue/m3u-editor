@@ -83,4 +83,9 @@ impl User {
     pub fn has_permission(&self, name: &str) -> bool {
         self.is_admin || self.permission_names().iter().any(|held| held == name)
     }
+
+    /// `User::canUseProxy()`: the proxy integration is on, and the user may use it.
+    pub fn can_use_proxy(&self) -> bool {
+        crate::playlist::output::proxy_integration_enabled() && self.has_permission("use_proxy")
+    }
 }

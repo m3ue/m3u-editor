@@ -1,7 +1,9 @@
-use laravel::model::model;
+use laravel::model::{BelongsTo, HasMany, model};
 use laravel::numeric::Decimal;
 use laravel::time::Timestamp;
 use serde_json::Value;
+
+use crate::models::{ChannelFailover, Playlist};
 
 /// The editor's `channels` table, limited to the columns the worker reads or writes. Like the
 /// editor's `Channel` model, queries should exclude AIOStreams failover clones
@@ -32,6 +34,12 @@ pub struct Channel {
     pub epg_channel_id: Option<i64>,
     /// The channel number.
     pub channel: Option<i32>,
+    /// A sub-channel's minor number (`5.1` is channel 5, minor 1).
+    pub channel_minor: Option<i16>,
+    pub lang: Option<String>,
+    pub country: Option<String>,
+    #[default]
+    pub enable_proxy: bool,
     pub enabled: Option<bool>,
     pub new: Option<bool>,
     pub is_vod: Option<bool>,
@@ -72,6 +80,12 @@ pub struct Channel {
     pub last_metadata_fetch: Option<Timestamp>,
     pub created_at: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,
+
+    #[belongs_to]
+    pub playlist: BelongsTo<Option<Playlist>>,
+    /// Its failover channels (`failovers()`).
+    #[has_many(foreign_key = "channel_id")]
+    pub failovers: HasMany<ChannelFailover>,
 }
 
 owner_policy!(ChannelPolicy for Channel);
