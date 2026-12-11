@@ -9,7 +9,7 @@ use laravel::time::{Timestamp, ZonedDateTime};
 use laravel_rust_wayfinder::Page;
 
 use super::resource::{self, Action, Column, Icon, Row, Table, TableQuery, Tone, Variant, toast};
-use super::sources::{Selected, fresh_timestamp, status_label, sync_time};
+use super::sources::{AfterDelete, Selected, fresh_timestamp, status_label, sync_time};
 use crate::epg::actions;
 use crate::models::{Epg, User};
 use crate::support::settings::GeneralSettings;
@@ -419,12 +419,31 @@ pub async fn flags(
     Ok(Redirect::back())
 }
 
-/// "Delete".
-pub async fn destroy(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Redirect> {
+/// The edit page's delete toggle.
+#[laravel::input]
+#[validate(anyone)]
+pub struct DeleteOptions {
+    delete_sd_lineup: Option<bool>,
+}
+
+/// "Delete", which first takes the EPG's SchedulesDirect lineups off the account when its
+/// toggle asks.
+pub async fn destroy(
+    user: Authenticated<User>,
+    Params(id): Params<i64>,
+    Query(after): Query<AfterDelete>,
+    Valid(options): Valid<DeleteOptions>,
+) -> laravel::Result<Redirect> {
     let epg = find(&user, id).await?;
+    if options.delete_sd_lineup == Some(true) {
+        super::epg_form::remove_lineups_before_delete(&epg).await?;
+    }
     actions::delete(&epg).await?;
     toast("success", "Deleted", None)?;
-    Ok(Redirect::back())
+    Ok(match after.to.as_deref() {
+        Some("index") => Redirect::to("/epgs"),
+        _ => Redirect::back(),
+    })
 }
 
 /// "Delete selected": the selected EPGs that aren't processing.

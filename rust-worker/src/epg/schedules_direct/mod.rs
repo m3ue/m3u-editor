@@ -1,9 +1,10 @@
 //! The editor's `SchedulesDirectService` sync: an EPG's selected lineups, schedules and programs
 //! downloaded from SchedulesDirect (only what changed since the last sync, through the
-//! [`cache`]) and written as its XMLTV guide file. The lineup forms, image proxy and login test
-//! stay in the editor, which shares the token, the per-account login lock and the cooldown
-//! columns with this.
+//! [`cache`]) and written as its XMLTV guide file, and the EPG form's account calls
+//! ([`account`]). The image proxy stays in the editor, which shares the token, the per-account
+//! login lock and the cooldown columns with this.
 
+pub mod account;
 mod artwork;
 pub mod cache;
 mod client;

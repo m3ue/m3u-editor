@@ -48,9 +48,9 @@ const PERMANENT_LOGIN_ERRORS: [(i64, &str); 6] = [
 /// rows sending the same password.
 const CREDENTIAL_LOGIN_ERRORS: [i64; 2] = [INVALID_HASH_CODE, INVALID_USER_CODE];
 
-const ACCOUNT_LOCKOUT_MINUTES: i64 = 15;
+pub(super) const ACCOUNT_LOCKOUT_MINUTES: i64 = 15;
 /// SchedulesDirect counts its login limits over a rolling 24 hours.
-const LOGIN_LIMIT_COOLDOWN_HOURS: i64 = 24;
+pub(super) const LOGIN_LIMIT_COOLDOWN_HOURS: i64 = 24;
 const BACKOFF_MAX_MINUTES: i64 = 60;
 /// Taken off the provider's token expiry, so a token never lapses in flight.
 const TOKEN_EXPIRY_SKEW_SECONDS: i64 = 60;
@@ -72,10 +72,7 @@ impl Client {
         Self {
             epg,
             timezone,
-            user_agent: format!(
-                "m3u-editor/{}",
-                crate::support::version::dev_config("version").unwrap_or_default()
-            ),
+            user_agent: user_agent(),
         }
     }
 
@@ -401,7 +398,11 @@ impl Client {
 
     /// `postToken()`: the credentials POSTed to `/token`, once more without the debug route
     /// when the account isn't enabled for it.
-    async fn post_token(&mut self, username: &str, password_hash: &str) -> Result<Map<String, Value>, SdError> {
+    pub(super) async fn post_token(
+        &mut self,
+        username: &str,
+        password_hash: &str,
+    ) -> Result<Map<String, Value>, SdError> {
         let payload = json!({ "username": username, "password": password_hash });
         let headers = self.headers(None);
         let mut response = send_token_request(headers, &payload).await?;
@@ -660,6 +661,14 @@ impl Client {
     }
 }
 
+/// `SchedulesDirectService::$USER_AGENT`.
+pub(super) fn user_agent() -> String {
+    format!(
+        "m3u-editor/{}",
+        crate::support::version::dev_config("version").unwrap_or_default()
+    )
+}
+
 /// `hasValidSchedulesDirectToken()`.
 fn token_valid(epg: &Epg, timezone: &TimeZone) -> bool {
     let valid_after = app_time::column(app_time::instant() + 60.seconds(), timezone);
@@ -692,7 +701,7 @@ fn log_completed(method: &str, endpoint: &str, started: std::time::Instant, resp
 
 /// `resolveTokenExpiry()`: `tokenExpires` measured on SchedulesDirect's clock when it sends
 /// `serverTime`, else read as is, else the documented 24 hours; less the skew margin.
-fn resolve_token_expiry(data: &Map<String, Value>) -> Timestamp {
+pub(super) fn resolve_token_expiry(data: &Map<String, Value>) -> Timestamp {
     let token_expires = data.get("tokenExpires").filter(|value| is_numeric(value));
     let server_time = data.get("serverTime").filter(|value| is_numeric(value));
     let now = app_time::instant();
@@ -712,7 +721,7 @@ fn is_service_offline(data: &Value) -> bool {
 }
 
 /// `loginLimitReason()`: a 4004, 4009 or 4010 rejection.
-fn login_limit_reason(data: &Map<String, Value>) -> Option<Reason> {
+pub(super) fn login_limit_reason(data: &Map<String, Value>) -> Option<Reason> {
     let code = data
         .get("code")
         .filter(|code| is_int(Some(code)))
@@ -731,7 +740,7 @@ fn login_limit_reason(data: &Map<String, Value>) -> Option<Reason> {
 
 /// `permanentLoginErrorCode()`: a rejection retrying can't fix, including any other error
 /// code SchedulesDirect returns.
-fn permanent_login_error_code(data: &Map<String, Value>) -> Option<i64> {
+pub(super) fn permanent_login_error_code(data: &Map<String, Value>) -> Option<i64> {
     let code = data.get("code");
     if let Some(code) = code.filter(|code| is_int(Some(code))).and_then(Value::as_i64)
         && PERMANENT_LOGIN_ERRORS.iter().any(|(known, _)| *known == code)
@@ -747,7 +756,7 @@ fn permanent_login_error_code(data: &Map<String, Value>) -> Option<i64> {
 }
 
 /// `permanentLoginErrorMessage()`: what the user should do, without credentials.
-fn permanent_login_error_message(code: i64, data: &Map<String, Value>) -> String {
+pub(super) fn permanent_login_error_message(code: i64, data: &Map<String, Value>) -> String {
     let expired_on = data
         .get("accountExpiration")
         .filter(|value| is_numeric(value))
@@ -797,7 +806,7 @@ pub(super) fn is_int(value: Option<&Value>) -> bool {
     value.is_some_and(|value| value.is_i64() || value.is_u64())
 }
 
-fn object(value: Value) -> Map<String, Value> {
+pub(super) fn object(value: Value) -> Map<String, Value> {
     match value {
         Value::Object(map) => map,
         _ => Map::new(),
@@ -805,11 +814,11 @@ fn object(value: Value) -> Map<String, Value> {
 }
 
 /// PHP truthiness of an optional string column.
-fn filled(value: &Option<String>) -> bool {
+pub(super) fn filled(value: &Option<String>) -> bool {
     value.as_deref().is_some_and(|value| !value.is_empty() && value != "0")
 }
 
-fn sha256_hex(value: &str) -> String {
+pub(super) fn sha256_hex(value: &str) -> String {
     use sha2::Digest;
     hex::encode(sha2::Sha256::digest(value.as_bytes()))
 }

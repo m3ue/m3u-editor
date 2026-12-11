@@ -54,6 +54,23 @@ pub fn signed_relative(path: &str) -> String {
     format!("{path}?signature={}", hex::encode(mac.finalize().into_bytes()))
 }
 
+/// `parse_url($url, PHP_URL_HOST)`.
+pub fn host(url: &str) -> Option<String> {
+    let rest = if let Some(at) = url.find("://") {
+        &url[at + 3..]
+    } else {
+        url.strip_prefix("//")?
+    };
+    let authority = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
+    let host = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
+    let host = if host.starts_with('[') {
+        &host[..host.find(']').map_or(host.len(), |end| end + 1)]
+    } else {
+        host.split(':').next().unwrap_or(host)
+    };
+    (!host.is_empty()).then(|| host.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

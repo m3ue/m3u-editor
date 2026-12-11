@@ -229,7 +229,7 @@ name: string, label: string, icon: Icon | null, sections: Array<FormSection>, };
  * The icons actions may show (Lucide's, in `components/resource/icons.ts`). Add one in both
  * places.
  */
-export type Icon = "archive-restore" | "arrow-left-right" | "arrow-up-right" | "ban" | "bell-ring" | "calendar-clock" | "check" | "clipboard-copy" | "clock" | "copy" | "database-backup" | "download" | "ellipsis" | "eraser" | "external-link" | "eye" | "file-text" | "film" | "fingerprint" | "globe" | "history" | "key-round" | "layers" | "link" | "lock-open" | "pencil" | "plus" | "refresh-cw" | "rocket" | "rotate-ccw" | "scroll-text" | "search" | "settings" | "shrink" | "signal" | "sparkles" | "square-plus" | "trash2" | "trophy" | "tv" | "upload" | "user-plus" | "venetian-mask" | "video" | "x" | "zap";
+export type Icon = "archive-restore" | "arrow-left-right" | "arrow-up-right" | "ban" | "bell-ring" | "calendar-clock" | "check" | "clipboard-copy" | "clock" | "copy" | "database-backup" | "download" | "ellipsis" | "eraser" | "external-link" | "eye" | "file-text" | "film" | "fingerprint" | "globe" | "history" | "key-round" | "layers" | "link" | "list" | "lock-open" | "pencil" | "plus" | "refresh-cw" | "rocket" | "rotate-ccw" | "scroll-text" | "search" | "settings" | "shrink" | "signal" | "sparkles" | "square-plus" | "trash2" | "trophy" | "tv" | "upload" | "user-plus" | "venetian-mask" | "video" | "wifi" | "x" | "zap";
 
 /**
  * What a field takes.
@@ -255,7 +255,11 @@ clearable: string | null, } | { "type": "search_select", url: string, sends: Arr
 /**
  * One value at most (Filament's searchable select without `multiple()`).
  */
-single: boolean, } | { "type": "tags", default: Array<string>, suggestions: Array<string>, } | { "type": "buttons", options: Array<Choice>, default: string | null, } | { "type": "file", accept: Array<string>, } | { "type": "checkboxes", options: Array<Choice>, default: Array<string>, bulk_toggleable: boolean, };
+single: boolean, 
+/**
+ * Searched with a POST, its fields in the body: for one that sends a secret.
+ */
+post: boolean, } | { "type": "tags", default: Array<string>, suggestions: Array<string>, } | { "type": "buttons", options: Array<Choice>, default: string | null, } | { "type": "file", accept: Array<string>, } | { "type": "checkboxes", options: Array<Choice>, default: Array<string>, bulk_toggleable: boolean, };
 
 export type JsonValue = number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
 
@@ -414,6 +418,13 @@ export type BackupsIndex = {
     table: Table;
 };
 
+/** An EPG's form page. */
+export type EpgsEdit = {
+    title: string;
+    actions: Array<Action>;
+    form: Form;
+};
+
 /** The EPGs. */
 export type EpgsIndex = {
     table: Table;
@@ -464,6 +475,7 @@ export type PagePropsByComponent = {
     'NotPorted': NotPorted;
     'auth/Login': AuthLogin;
     'backups/Index': BackupsIndex;
+    'epgs/Edit': EpgsEdit;
     'epgs/Index': EpgsIndex;
     'sources/Edit': SourcesEdit;
     'sources/Index': SourcesIndex;

@@ -169,23 +169,6 @@ fn first_set<'a>(item: &'a Value, names: &[&str]) -> Option<&'a Value> {
         .find_map(|name| item.get(*name).filter(|value| !value.is_null()))
 }
 
-/// The host of `parse_url($url, PHP_URL_HOST)`, for the URLs covers use.
-fn url_host(url: &str) -> Option<String> {
-    let rest = if let Some(at) = url.find("://") {
-        &url[at + 3..]
-    } else {
-        url.strip_prefix("//")?
-    };
-    let authority = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
-    let host = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
-    let host = if host.starts_with('[') {
-        &host[..host.find(']').map_or(host.len(), |end| end + 1)]
-    } else {
-        host.split(':').next().unwrap_or(host)
-    };
-    (!host.is_empty()).then(|| host.to_string())
-}
-
 /// `refreshedProviderCover()`: the provider's new cover for a stored series, or `None` to
 /// keep the stored one (another host's, or any TMDB cover).
 fn refreshed_cover(stored: Option<&str>, provider: Option<&Value>) -> Option<String> {
@@ -201,7 +184,7 @@ fn refreshed_cover(stored: Option<&str>, provider: Option<&Value>) -> Option<Str
         _ => return Some(provider),
     };
 
-    match (url_host(stored), url_host(&provider)) {
+    match (crate::support::url::host(stored), crate::support::url::host(&provider)) {
         (Some(stored_host), Some(provider_host))
             if stored_host.eq_ignore_ascii_case(&provider_host)
                 && !stored_host.eq_ignore_ascii_case(TMDB_IMAGE_HOST) =>

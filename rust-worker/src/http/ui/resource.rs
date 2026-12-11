@@ -548,6 +548,7 @@ pub enum Icon {
     KeyRound,
     Layers,
     Link,
+    List,
     LockOpen,
     Pencil,
     Plus,
@@ -568,6 +569,7 @@ pub enum Icon {
     UserPlus,
     VenetianMask,
     Video,
+    Wifi,
     X,
     Zap,
 }
@@ -1030,6 +1032,8 @@ pub enum Input {
         labels: BTreeMap<String, String>,
         /// One value at most (Filament's searchable select without `multiple()`).
         single: bool,
+        /// Searched with a POST, its fields in the body: for one that sends a secret.
+        post: bool,
     },
     /// Free text values, added with Tab or Return (Filament's `TagsInput`), with suggestions.
     Tags {
@@ -1296,8 +1300,18 @@ impl Field {
                 sends: sends.iter().map(|field| (*field).to_owned()).collect(),
                 labels,
                 single: false,
+                post: false,
             },
         )
+    }
+
+    /// A search select that searches with a POST, keeping the fields it sends (a password)
+    /// out of the URL.
+    pub fn search_by_post(mut self) -> Self {
+        if let Input::SearchSelect { post, .. } = &mut self.input {
+            *post = true;
+        }
+        self
     }
 
     /// A search select that holds one value at most, still posted as a list.

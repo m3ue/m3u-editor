@@ -23,6 +23,7 @@ import {
     KeyRound,
     Layers,
     Link,
+    List,
     LockOpen,
     type LucideIcon,
     Pencil,
@@ -44,6 +45,7 @@ import {
     UserPlus,
     VenetianMask,
     Video,
+    Wifi,
     X,
     Zap,
 } from 'lucide-react';
@@ -76,6 +78,7 @@ export const icons: Record<Icon, LucideIcon> = {
     'key-round': KeyRound,
     layers: Layers,
     link: Link,
+    list: List,
     'lock-open': LockOpen,
     pencil: Pencil,
     plus: Plus,
@@ -96,6 +99,7 @@ export const icons: Record<Icon, LucideIcon> = {
     'user-plus': UserPlus,
     'venetian-mask': VenetianMask,
     video: Video,
+    wifi: Wifi,
     x: X,
     zap: Zap,
 };

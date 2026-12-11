@@ -201,6 +201,26 @@ pub struct Playlist {
 }
 
 impl Playlist {
+    /// `getOrderedXtreamUrls()`: the primary Xtream URL, then the distinct fallbacks, each
+    /// without a trailing slash.
+    pub fn ordered_xtream_urls(&self) -> Vec<String> {
+        let mut urls: Vec<String> = Vec::new();
+        if let Some(primary) = self.config("url").filter(|url| crate::support::json::truthy(url)) {
+            urls.push(
+                crate::support::json::to_string(primary)
+                    .trim_end_matches('/')
+                    .to_owned(),
+            );
+        }
+        for url in crate::playlist::output::items(self.xtream_fallback_urls.as_ref()) {
+            let normalized = crate::support::json::to_string(&url).trim_end_matches('/').to_owned();
+            if !normalized.is_empty() && !urls.contains(&normalized) {
+                urls.push(normalized);
+            }
+        }
+        urls
+    }
+
     /// A key of `xtream_config`.
     pub fn config(&self, key: &str) -> Option<&Value> {
         self.xtream_config.as_ref()?.get(key)

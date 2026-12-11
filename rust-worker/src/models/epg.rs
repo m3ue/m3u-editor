@@ -30,6 +30,8 @@ pub struct Epg {
     pub source_type: Option<String>,
     pub sd_username: Option<String>,
     pub sd_password: Option<String>,
+    pub sd_country: Option<String>,
+    pub sd_postal_code: Option<String>,
     pub sd_token: Option<String>,
     pub sd_token_expires_at: Option<DateTime>,
     pub sd_login_cooldown_until: Option<DateTime>,
@@ -49,6 +51,7 @@ pub struct Epg {
     pub sync_interval: Option<String>,
     pub cache_time: Option<f64>,
     pub playlist_id: Option<i64>,
+    pub preferred_local: Option<String>,
     pub created_at: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,
     #[has_many]

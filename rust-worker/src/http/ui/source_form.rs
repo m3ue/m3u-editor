@@ -857,7 +857,7 @@ async fn assigned_auth_ids(playlist_id: i64) -> laravel::Result<Vec<i64>> {
 }
 
 /// The `Cron` rule: a cron expression with a date that matches it.
-struct Cron;
+pub(super) struct Cron;
 
 impl ValidationRule for Cron {
     async fn validate(&self, field: &InputField<'_>) -> Result<(), RuleError> {

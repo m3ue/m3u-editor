@@ -1323,7 +1323,7 @@ pub async fn flags(
 /// Where a delete goes after: back, or (from the source's own page) to the list.
 #[laravel::query]
 pub struct AfterDelete {
-    to: Option<String>,
+    pub(super) to: Option<String>,
 }
 
 /// "Delete", which waits while the source processes.

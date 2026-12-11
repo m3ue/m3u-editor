@@ -11,7 +11,19 @@ import { cn } from '@/lib/utils';
 import { type Choice } from '@/wayfinder/pages';
 
 /** The options `url` finds for `search`, sent the form's `params` too (each as a list). */
-async function search(url: string, term: string, params: Record<string, unknown>): Promise<Choice[]> {
+async function search(url: string, term: string, params: Record<string, unknown>, post: boolean): Promise<Choice[]> {
+    if (post) {
+        const response = await fetch(url, {
+            method: 'POST',
+            headers: {
+                Accept: 'application/json',
+                'Content-Type': 'application/json',
+                'X-XSRF-TOKEN': xsrfToken(),
+            },
+            body: JSON.stringify({ search: term, ...params }),
+        });
+        return response.ok ? ((await response.json()) as Choice[]) : [];
+    }
     const query = new URLSearchParams({ search: term });
     for (const [name, value] of Object.entries(params)) {
         for (const item of Array.isArray(value) ? value : value == null ? [] : [value]) {
@@ -20,6 +32,12 @@ async function search(url: string, term: string, params: Record<string, unknown>
     }
     const response = await fetch(`${url}?${query}`, { headers: { Accept: 'application/json' } });
     return response.ok ? ((await response.json()) as Choice[]) : [];
+}
+
+/** The `XSRF-TOKEN` cookie's value, which the CSRF check takes back in a header. */
+function xsrfToken(): string {
+    const cookie = document.cookie.split('; ').find((item) => item.startsWith('XSRF-TOKEN='));
+    return cookie ? decodeURIComponent(cookie.slice('XSRF-TOKEN='.length)) : '';
 }
 
 /**
@@ -33,6 +51,7 @@ export function SearchSelect({
     params,
     labels,
     single = false,
+    post = false,
     value,
     placeholder,
     onChange,
@@ -43,6 +62,8 @@ export function SearchSelect({
     labels: Record<string, string>;
     /** One value at most: picking another replaces it. */
     single?: boolean;
+    /** Searched with a POST, so the `params` stay out of the URL. */
+    post?: boolean;
     value: string[];
     placeholder?: string;
     onChange: (value: string[]) => void;
@@ -64,7 +85,7 @@ export function SearchSelect({
         setLoading(true);
         // Wait for a pause in typing
         const timer = setTimeout(() => {
-            search(url, term, JSON.parse(paramsKey) as Record<string, unknown>)
+            search(url, term, JSON.parse(paramsKey) as Record<string, unknown>, post)
                 .then((found) => current && setResults(found))
                 .finally(() => current && setLoading(false));
         }, 300);
@@ -72,7 +93,7 @@ export function SearchSelect({
             current = false;
             clearTimeout(timer);
         };
-    }, [open, term, url, paramsKey]);
+    }, [open, term, url, paramsKey, post]);
 
     const labelOf = (item: string) => picked[item] ?? labels[item] ?? item;
     const toggle = (choice: Choice) => {
