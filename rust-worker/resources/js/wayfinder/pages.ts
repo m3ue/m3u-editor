@@ -225,7 +225,7 @@ name: string, label: string, icon: Icon | null, sections: Array<FormSection>, };
  * The icons actions may show (Lucide's, in `components/resource/icons.ts`). Add one in both
  * places.
  */
-export type Icon = "archive-restore" | "arrow-left-right" | "arrow-up-right" | "ban" | "bell-ring" | "calendar-clock" | "check" | "clipboard-copy" | "clock" | "copy" | "database-backup" | "download" | "ellipsis" | "eraser" | "external-link" | "eye" | "file-text" | "film" | "fingerprint" | "globe" | "history" | "key-round" | "link" | "lock-open" | "pencil" | "plus" | "refresh-cw" | "rocket" | "rotate-ccw" | "scroll-text" | "settings" | "signal" | "sparkles" | "square-plus" | "trash2" | "trophy" | "tv" | "upload" | "user-plus" | "venetian-mask" | "video" | "x" | "zap";
+export type Icon = "archive-restore" | "arrow-left-right" | "arrow-up-right" | "ban" | "bell-ring" | "calendar-clock" | "check" | "clipboard-copy" | "clock" | "copy" | "database-backup" | "download" | "ellipsis" | "eraser" | "external-link" | "eye" | "file-text" | "film" | "fingerprint" | "globe" | "history" | "key-round" | "layers" | "link" | "lock-open" | "pencil" | "plus" | "refresh-cw" | "rocket" | "rotate-ccw" | "scroll-text" | "search" | "settings" | "signal" | "sparkles" | "square-plus" | "trash2" | "trophy" | "tv" | "upload" | "user-plus" | "venetian-mask" | "video" | "x" | "zap";
 
 /**
  * What a field takes.

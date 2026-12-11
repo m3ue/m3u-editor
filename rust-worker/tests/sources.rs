@@ -1693,6 +1693,11 @@ async fn the_dvr_requests_and_aiostreams_tabs_save_their_settings(app: Applicati
 #[laravel::test]
 async fn creating_a_source_saves_it_and_queues_its_first_import(app: Application) -> laravel::Result<()> {
     let queue = queue::fake().only::<ProcessPlaylistImport>();
+    let admin = user("admin@example.com").await?;
+    db::table("users")
+        .filter(col("id").eq(admin.id))
+        .update(Values::new().set("is_admin", true))
+        .await?;
     let alice = user("alice@example.com").await?;
     let spare: i64 = db::table("playlist_auths")
         .insert_get_id(
@@ -1779,6 +1784,18 @@ async fn creating_a_source_saves_it_and_queues_its_first_import(app: Application
     queue.assert_pushed_where::<ProcessPlaylistImport>(|job| {
         job.playlist_id == news && job.is_new && !job.force && job.sync_run_id.is_some()
     });
+    // The admin's viewer, as the model's `created` hook adds it
+    assert!(
+        db::table("playlist_viewers")
+            .filter(
+                col("viewerable_type").eq("playlist")
+                    & col("viewerable_id").eq(news)
+                    & col("is_admin").eq(true)
+                    & col("name").eq("admin@example.com")
+            )
+            .exists()
+            .await?
+    );
 
     // An M3U source takes an existing unassigned auth
     app.post("/playlists")
@@ -1901,5 +1918,138 @@ async fn copy_changes_queues_the_copy_onto_another_of_the_users_playlists(app: A
                 .collect::<Vec<_>>()
                 == ["name", "enabled"]
     });
+    Ok(())
+}
+
+#[laravel::test]
+async fn tmdb_fetches_need_a_key_and_queue_the_playlists_lookup(app: Application) -> laravel::Result<()> {
+    let queue = queue::fake().only::<RunFollowUps>();
+    let alice = user("alice@example.com").await?;
+    let news = playlist(&alice, "News", Values::new().set("xtream", true)).await?;
+
+    app.get(format!("/playlists/{news}/edit"))
+        .acting_as(&alice)
+        .await
+        .assert_inertia()
+        .satisfies("actions.1.children", |children: Vec<serde_json::Value>| {
+            let names: Vec<&str> = children.iter().filter_map(|child| child["name"].as_str()).collect();
+            names.contains(&"fetch_tmdb_series")
+                && names.contains(&"fetch_tmdb_vod")
+                && !names.contains(&"create_merged_with_local_media")
+        });
+
+    // Nothing without a TMDB API key
+    app.post(format!("/playlists/{news}/fetch-tmdb-vod"))
+        .acting_as(&alice)
+        .json(json!({"overwrite_existing": true}))
+        .await
+        .assert_redirect();
+    queue.assert_nothing_pushed();
+
+    db::table("settings")
+        .filter(col("group").eq("general") & col("name").eq("tmdb_api_key"))
+        .delete()
+        .await?;
+    db::table("settings")
+        .insert(
+            Values::new()
+                .set("group", "general")
+                .set("name", "tmdb_api_key")
+                .set("payload", db::raw!("'\"a-key\"'::json")),
+        )
+        .await?;
+    app.post(format!("/playlists/{news}/fetch-tmdb-vod"))
+        .acting_as(&alice)
+        .json(json!({"overwrite_existing": true}))
+        .await
+        .assert_redirect();
+    app.post(format!("/playlists/{news}/fetch-tmdb-series"))
+        .acting_as(&alice)
+        .json(json!({}))
+        .await
+        .assert_redirect();
+    queue.assert_pushed_where::<RunFollowUps>(|job| {
+        matches!(job.steps.as_slice(), [FollowUp::TmdbLookup(lookup)]
+            if lookup.scope.vod_playlist_id == Some(news)
+                && lookup.scope.series_playlist_id.is_none()
+                && lookup.overwrite_existing
+                && lookup.user_id == Some(alice.id))
+    });
+    queue.assert_pushed_where::<RunFollowUps>(|job| {
+        matches!(job.steps.as_slice(), [FollowUp::TmdbLookup(lookup)]
+            if lookup.scope.series_playlist_id == Some(news) && !lookup.overwrite_existing)
+    });
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_source_merges_with_the_users_local_media_once(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let news = playlist(&alice, "News", Values::new().set("prefer_media_server_sources", true)).await?;
+    let plain = playlist(&alice, "Plain", Values::new()).await?;
+
+    // Not offered without media server sources preferred
+    app.post(format!("/playlists/{plain}/merge-with-local-media"))
+        .acting_as(&alice)
+        .await
+        .assert_not_found();
+    app.get(format!("/playlists/{news}/edit"))
+        .acting_as(&alice)
+        .await
+        .assert_inertia()
+        .satisfies("actions.1.children", |children: Vec<serde_json::Value>| {
+            children
+                .iter()
+                .any(|child| child["name"] == "create_merged_with_local_media")
+        });
+
+    // No integration yet: nothing made
+    app.post(format!("/playlists/{news}/merge-with-local-media"))
+        .acting_as(&alice)
+        .await
+        .assert_redirect();
+    assert!(!db::table("merged_playlists").exists().await?);
+
+    let library = playlist(&alice, "Jellyfin", Values::new().set("source_type", "jellyfin")).await?;
+    db::table("media_server_integrations")
+        .insert(
+            Values::new()
+                .set("name", "Jellyfin")
+                .set("type", "jellyfin")
+                .set("user_id", alice.id)
+                .set("playlist_id", library),
+        )
+        .await?;
+    app.post(format!("/playlists/{news}/merge-with-local-media"))
+        .acting_as(&alice)
+        .await
+        .assert_redirect();
+    #[derive(db::FromRow)]
+    struct Merged {
+        id: i64,
+        name: String,
+        id_channel_by: String,
+    }
+    let merged: Vec<Merged> = db::table("merged_playlists")
+        .select(["id", "name", "id_channel_by"])
+        .get()
+        .await?;
+    assert_eq!(merged.len(), 1);
+    assert_eq!(merged[0].name, "News + Local Media");
+    assert_eq!(merged[0].id_channel_by, "stream_id");
+    let pivots: Vec<(i64, bool)> = db::table("merged_playlist_playlist")
+        .select(["playlist_id", "only_unmatched"])
+        .filter(col("merged_playlist_id").eq(merged[0].id))
+        .order_by(col("playlist_id").asc())
+        .get()
+        .await?;
+    assert_eq!(pivots, vec![(news, false), (library, true)]);
+
+    // A second click finds it rather than making another
+    app.post(format!("/playlists/{news}/merge-with-local-media"))
+        .acting_as(&alice)
+        .await
+        .assert_redirect();
+    assert_eq!(db::table("merged_playlists").count().await?, 1);
     Ok(())
 }

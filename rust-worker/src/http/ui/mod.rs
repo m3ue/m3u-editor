@@ -77,6 +77,9 @@ pub fn routes(route: &mut Router) {
             route.post("/playlists/{record}/reset-processing", sources::reset_processing);
             route.post("/playlists/{record}/process-series", sources::process_series);
             route.post("/playlists/{record}/process-vod", sources::process_vod);
+            route.post("/playlists/{record}/fetch-tmdb-series", sources::fetch_tmdb_series);
+            route.post("/playlists/{record}/fetch-tmdb-vod", sources::fetch_tmdb_vod);
+            route.post("/playlists/{record}/merge-with-local-media", sources::merge_with_local_media);
             route.post("/playlists/{record}/duplicate", sources::duplicate);
             route.post("/playlists/{record}/copy-changes", sources::copy_changes);
             route.get("/playlists/{record}/migrate-provider", migrate_provider::show);

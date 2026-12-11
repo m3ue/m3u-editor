@@ -489,6 +489,7 @@ pub async fn create(playlist: &Playlist, now: Timestamp) -> laravel::Result<i64>
     db::table("playlists").insert_get_id(values, "id").await
 }
 
+/// `Playlist::created`: the admin viewer (`$autoCreateAdminViewer`), then
 /// `PlaylistListener::handlePlaylistCreated()`: a network's source is done (its content comes
 /// from its networks); any other gets its primary profile when profiles are on, the first
 /// import, then the `created` post processes.
@@ -496,6 +497,7 @@ pub async fn created(playlist_id: i64, now: Timestamp) -> laravel::Result<()> {
     let Some(playlist) = Playlist::query().find(playlist_id).await? else {
         return Ok(());
     };
+    crate::models::PlaylistViewer::create_admin("playlist", playlist_id, now).await?;
     if playlist.is_network_playlist {
         db::table("playlists")
             .filter(col("id").eq(playlist_id))

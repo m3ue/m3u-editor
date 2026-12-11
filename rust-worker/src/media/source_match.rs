@@ -125,6 +125,99 @@ async fn eligible_integration_playlists(playlist: &Playlist) -> laravel::Result<
     Ok(integrations)
 }
 
+/// A merged playlist: its id and name.
+#[derive(Debug, db::FromRow)]
+pub struct Merged {
+    pub id: i64,
+    pub name: String,
+}
+
+/// The owner's eligible media server playlists, in playlist id order.
+async fn eligible_playlist_ids(provider: &Playlist) -> laravel::Result<Vec<i64>> {
+    let mut ids: Vec<i64> = eligible_integration_playlists(provider).await?.into_keys().collect();
+    ids.sort_unstable();
+    Ok(ids)
+}
+
+/// `findMergedWithLocalMedia()`: the owner's first merge of this provider (unflagged) with any
+/// of its eligible media server playlists flagged `only_unmatched`, so the one-click action
+/// doesn't make duplicates.
+pub async fn find_merged_with_local_media(provider: &Playlist) -> laravel::Result<Option<Merged>> {
+    let media_playlist_ids = eligible_playlist_ids(provider).await?;
+    if media_playlist_ids.is_empty() {
+        return Ok(None);
+    }
+    let sources = |playlists: db::Condition, only_unmatched: bool| {
+        db::exists(db::table("merged_playlist_playlist").filter(
+            col("merged_playlist_playlist.merged_playlist_id").eq(col("merged_playlists.id"))
+                & playlists
+                & col("merged_playlist_playlist.only_unmatched").eq(only_unmatched),
+        ))
+    };
+    db::table("merged_playlists")
+        .select(["id", "name"])
+        .filter(col("user_id").eq(provider.user_id))
+        .filter(sources(
+            col("merged_playlist_playlist.playlist_id").eq(provider.id),
+            false,
+        ))
+        .filter(sources(
+            col("merged_playlist_playlist.playlist_id").is_in(media_playlist_ids),
+            true,
+        ))
+        .order_by(col("id").asc())
+        .first()
+        .await
+}
+
+/// `createMergedWithLocalMedia()`: a merged playlist of the provider and its eligible media
+/// server playlists, each flagged `only_unmatched` so titles the provider already carries
+/// aren't listed twice, with the model's `creating` uuid and `created` admin viewer. `None`
+/// when the owner has no eligible integration.
+pub async fn create_merged_with_local_media(
+    provider: &Playlist,
+    now: laravel::time::Timestamp,
+) -> laravel::Result<Option<Merged>> {
+    let media_playlist_ids = eligible_playlist_ids(provider).await?;
+    if media_playlist_ids.is_empty() {
+        return Ok(None);
+    }
+    let name = crate::support::lang::trans(":name + Local Media", &[("name", &provider.name)]);
+    let merged = db::transaction(async |_| {
+        let id: i64 = db::table("merged_playlists")
+            .insert_get_id(
+                db::Values::new()
+                    .set("name", name.as_str())
+                    .set("uuid", strings::ordered_uuid(app_time::instant()))
+                    .set("user_id", provider.user_id)
+                    .set("id_channel_by", "stream_id")
+                    .set("created_at", now)
+                    .set("updated_at", now),
+                "id",
+            )
+            .await?;
+        let mut pivots = vec![
+            db::Values::new()
+                .set("merged_playlist_id", id)
+                .set("playlist_id", provider.id)
+                .set("only_unmatched", false),
+        ];
+        for playlist_id in &media_playlist_ids {
+            pivots.push(
+                db::Values::new()
+                    .set("merged_playlist_id", id)
+                    .set("playlist_id", *playlist_id)
+                    .set("only_unmatched", true),
+            );
+        }
+        db::table("merged_playlist_playlist").insert(pivots).await?;
+        laravel::Result::Ok(id)
+    })
+    .await?;
+    crate::models::PlaylistViewer::create_admin("merged_playlist", merged, now).await?;
+    Ok(Some(Merged { id: merged, name }))
+}
+
 /// `movieChannelsQuery()`: the VOD movie channels of the given playlists.
 fn movie_channels(playlist_ids: impl IntoIterator<Item = i64>) -> db::Builder<Channel> {
     Channel::query().filter(

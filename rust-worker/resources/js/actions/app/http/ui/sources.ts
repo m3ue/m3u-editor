@@ -35,6 +35,22 @@ export const duplicate = $action<{ record: $Value } | [record: $Value] | $Value,
     segments: ['playlists', ['', { name: 'record' }], 'duplicate'],
 });
 
+/** `POST /playlists/{record}/fetch-tmdb-series`: `app::http::ui::sources::fetch_tmdb_series` */
+export const fetchTmdbSeries = $action<{ record: $Value } | [record: $Value] | $Value, ['post']>({
+    handler: 'app::http::ui::sources::fetch_tmdb_series',
+    methods: ['post'],
+    uri: '/playlists/{record}/fetch-tmdb-series',
+    segments: ['playlists', ['', { name: 'record' }], 'fetch-tmdb-series'],
+});
+
+/** `POST /playlists/{record}/fetch-tmdb-vod`: `app::http::ui::sources::fetch_tmdb_vod` */
+export const fetchTmdbVod = $action<{ record: $Value } | [record: $Value] | $Value, ['post']>({
+    handler: 'app::http::ui::sources::fetch_tmdb_vod',
+    methods: ['post'],
+    uri: '/playlists/{record}/fetch-tmdb-vod',
+    segments: ['playlists', ['', { name: 'record' }], 'fetch-tmdb-vod'],
+});
+
 /** `PUT /playlists/{record}/flags`: `app::http::ui::sources::flags` */
 export const flags = $action<{ record: $Value } | [record: $Value] | $Value, ['put']>({
     handler: 'app::http::ui::sources::flags',
@@ -57,6 +73,14 @@ export const link = $action<{ record: $Value; kind: $Value } | [record: $Value, 
     methods: ['get', 'head'],
     uri: '/playlists/{record}/links/{kind}',
     segments: ['playlists', ['', { name: 'record' }], 'links', ['', { name: 'kind' }]],
+});
+
+/** `POST /playlists/{record}/merge-with-local-media`: `app::http::ui::sources::merge_with_local_media` */
+export const mergeWithLocalMedia = $action<{ record: $Value } | [record: $Value] | $Value, ['post']>({
+    handler: 'app::http::ui::sources::merge_with_local_media',
+    methods: ['post'],
+    uri: '/playlists/{record}/merge-with-local-media',
+    segments: ['playlists', ['', { name: 'record' }], 'merge-with-local-media'],
 });
 
 /** `POST /playlists/{record}/process`: `app::http::ui::sources::process` */
@@ -123,4 +147,4 @@ export const resetSelected = $action<void, ['post']>({
     segments: ['playlists', 'reset'],
 });
 
-export default { copyChanges, destroy, destroySelected, duplicate, flags, index, link, process, processSelected, processSeries, processVod, purgeSeries, reset, resetProcessing, resetSelected };
+export default { copyChanges, destroy, destroySelected, duplicate, fetchTmdbSeries, fetchTmdbVod, flags, index, link, mergeWithLocalMedia, process, processSelected, processSeries, processVod, purgeSeries, reset, resetProcessing, resetSelected };

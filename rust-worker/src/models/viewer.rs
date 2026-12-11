@@ -1,4 +1,4 @@
-use laravel::model::model;
+use laravel::model::{create, model};
 use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
 use serde_json::{Map, Value, json};
@@ -23,6 +23,30 @@ pub struct PlaylistViewer {
 }
 
 impl PlaylistViewer {
+    /// `$autoCreateAdminViewer` (`AppServiceProvider`): a new playlist's admin viewer, named
+    /// for the first admin, when there is one.
+    pub async fn create_admin(viewerable_type: &str, viewerable_id: i64, now: Timestamp) -> laravel::Result<()> {
+        let Some(admin) = super::User::query()
+            .filter(super::User::is_admin.eq(true))
+            .order_by(super::User::id.asc())
+            .first()
+            .await?
+        else {
+            return Ok(());
+        };
+        create!(PlaylistViewer {
+            ulid: laravel::str::ulid().to_string(),
+            name: admin.name,
+            is_admin: true,
+            viewerable_type: viewerable_type.to_owned(),
+            viewerable_id,
+            created_at: Some(now),
+            updated_at: Some(now),
+        })
+        .await?;
+        Ok(())
+    }
+
     /// `$viewer->only(['id', 'ulid', 'name', 'is_admin'])`.
     pub fn summary(&self) -> Value {
         json!({ "id": self.id, "ulid": self.ulid, "name": self.name, "is_admin": self.is_admin })

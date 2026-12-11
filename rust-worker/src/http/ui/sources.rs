@@ -12,8 +12,12 @@ use laravel_rust_wayfinder::Page;
 use serde_json::{Value, json};
 
 use super::resource::{self, Action, Choice, Column, Field, Icon, Row, Table, TableQuery, Tone, Variant, toast};
+use crate::jobs::RunFollowUps;
+use crate::media::source_match;
+use crate::media::tmdb::scope::Scope;
 use crate::models::{MediaServerIntegration, Playlist, User};
 use crate::playlist::actions;
+use crate::playlist::follow_ups::{FollowUp, TmdbLookup};
 use crate::playlist::output::{self, Kind};
 use crate::proxy::playlist::Pool;
 use crate::proxy::profiles::{self, PlaylistProfile};
@@ -321,6 +325,12 @@ fn offered_actions(playlist: &Playlist) -> Vec<&'static str> {
         ("reset_processing", standard),
         ("process_series", xtream),
         ("process_vod", xtream),
+        ("fetch_tmdb_series", xtream),
+        ("fetch_tmdb_vod", xtream),
+        (
+            "create_merged_with_local_media",
+            playlist.prefer_media_server_sources && !network && !media_server,
+        ),
         ("download_m3u", !aiostreams),
         ("download_epg", !aiostreams),
         ("download_epg_gzip", !aiostreams),
@@ -361,11 +371,14 @@ fn disabled_actions(processing: bool) -> Vec<&'static str> {
 /// less its own links (the public URL, sync logs and runs, purge), and a delete that goes back
 /// to the list.
 pub(super) fn header_actions(playlist: &Playlist) -> Action {
-    const HEADER: [&str; 12] = [
+    const HEADER: [&str; 15] = [
         "process",
         "sync_media",
         "process_series",
         "process_vod",
+        "fetch_tmdb_series",
+        "fetch_tmdb_vod",
+        "create_merged_with_local_media",
         "reset_processing",
         "download_m3u",
         "download_epg",
@@ -397,6 +410,13 @@ fn playlist_actions(copy_targets: Vec<(String, String)>) -> Action {
         Action::post(name, label, url)
             .icon(Icon::Download)
             .confirm(label, Some(description), "Yes, process now")
+            .field(Field::toggle("overwrite_existing", "Overwrite Existing Metadata").help(help))
+    };
+    // `FetchTmdbIdsForGroupsAction::makeForPlaylist()`
+    let tmdb_fetch = |name: &str, label: &str, url: &str, help: &str, description: &str| {
+        Action::post(name, label, url)
+            .icon(Icon::Search)
+            .confirm(label, Some(description), "Yes, fetch metadata now")
             .field(Field::toggle("overwrite_existing", "Overwrite Existing Metadata").help(help))
     };
     Action::group(
@@ -435,6 +455,33 @@ fn playlist_actions(copy_targets: Vec<(String, String)>) -> Action {
                 "/playlists/{key}/process-vod",
                 "Overwrite existing metadata? If disabled, it will only fetch and process metadata if it does not already exist.",
                 "Fetch VOD metadata for this playlist now? Only enabled VOD channels will be included.",
+            ),
+            tmdb_fetch(
+                "fetch_tmdb_series",
+                "Fetch TMDB Series Metadata",
+                "/playlists/{key}/fetch-tmdb-series",
+                "Overwrite existing TMDB metadata? If disabled, only series missing metadata are fetched.",
+                "Search TMDB for matching TV series and fetch full metadata (plot, artwork, cast, genres, seasons and episodes) plus TMDB, TVDB and IMDB IDs for the enabled series in this playlist? This also enables Trash Guides compatibility for Sonarr.",
+            ),
+            tmdb_fetch(
+                "fetch_tmdb_vod",
+                "Fetch TMDB VOD Metadata",
+                "/playlists/{key}/fetch-tmdb-vod",
+                "Overwrite existing TMDB metadata? If disabled, only items missing metadata are fetched.",
+                "Search TMDB for matching movies and fetch full metadata (plot, artwork, cast, genres) plus TMDB and IMDB IDs for the enabled VOD channels in this playlist? This also enables Trash Guides compatibility for Radarr.",
+            ),
+            Action::post(
+                "create_merged_with_local_media",
+                "Create Merged Playlist with Local Media",
+                "/playlists/{key}/merge-with-local-media",
+            )
+            .icon(Icon::Layers)
+            .confirm(
+                "Create Merged Playlist with Local Media",
+                Some(
+                    "Creates a new merged playlist containing this playlist plus your media server libraries. Local items this playlist already matches are not listed twice. Assign your auths to the new playlist to start using it; this playlist and its auths are not changed.",
+                ),
+                "Create",
             ),
             Action::link("download_m3u", "Download M3U", "/playlists/{key}/links/m3u").icon(Icon::Download),
             Action::link("download_epg", "Download EPG", "/playlists/{key}/links/epg").icon(Icon::Download),
@@ -1020,6 +1067,104 @@ pub async fn process_vod(
             &[],
         )),
     )?;
+    Ok(Redirect::back())
+}
+
+/// "Fetch TMDB Series Metadata" (`FetchTmdbIdsForGroupsAction::makeForPlaylist('series')`).
+pub async fn fetch_tmdb_series(
+    user: Authenticated<User>,
+    Params(id): Params<i64>,
+    Valid(input): Valid<MetadataFetch>,
+) -> laravel::Result<Redirect> {
+    fetch_tmdb(&user, id, false, input.overwrite_existing).await
+}
+
+/// "Fetch TMDB VOD Metadata" (`FetchTmdbIdsForGroupsAction::makeForPlaylist('vod')`).
+pub async fn fetch_tmdb_vod(
+    user: Authenticated<User>,
+    Params(id): Params<i64>,
+    Valid(input): Valid<MetadataFetch>,
+) -> laravel::Result<Redirect> {
+    fetch_tmdb(&user, id, true, input.overwrite_existing).await
+}
+
+/// `FetchTmdbMetadata` for one playlist, once a TMDB API key is set (`guardApiKey()`).
+async fn fetch_tmdb(user: &User, id: i64, is_vod: bool, overwrite_existing: bool) -> laravel::Result<Redirect> {
+    let playlist = find(user, id).await?;
+    let has_key = GeneralSettings::load()
+        .await?
+        .string("tmdb_api_key")
+        .is_some_and(|key| !key.is_empty());
+    if !has_key {
+        toast(
+            "error",
+            "TMDB API Key Required",
+            Some(&lang::trans(
+                "Please configure your TMDB API key in Settings > TMDB before using this feature.",
+                &[],
+            )),
+        )?;
+        return Ok(Redirect::back());
+    }
+    RunFollowUps {
+        steps: vec![FollowUp::TmdbLookup(TmdbLookup {
+            scope: Scope {
+                vod_playlist_id: is_vod.then_some(playlist.id),
+                series_playlist_id: (!is_vod).then_some(playlist.id),
+                ..Scope::default()
+            },
+            overwrite_existing,
+            user_id: Some(user.id),
+            ..TmdbLookup::default()
+        })],
+    }
+    .dispatch()
+    .await?;
+    let body = if is_vod {
+        "Only enabled VOD channels in this playlist will be processed. You will be notified when it is complete."
+    } else {
+        "Only enabled series in this playlist will be processed. You will be notified when it is complete."
+    };
+    toast("success", "TMDB metadata fetch started", Some(&lang::trans(body, &[])))?;
+    Ok(Redirect::back())
+}
+
+/// "Create Merged Playlist with Local Media" (`CreateMergedWithLocalMediaAction`).
+pub async fn merge_with_local_media(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Redirect> {
+    let playlist = find(&user, id).await?;
+    laravel::abort_if(
+        !playlist.prefer_media_server_sources || playlist.is_network_playlist || is_media_server(&playlist),
+        404,
+    )?;
+    if let Some(existing) = source_match::find_merged_with_local_media(&playlist).await? {
+        toast(
+            "info",
+            "Merged playlist already exists",
+            Some(&lang::trans(
+                "\":name\" already merges this playlist with your media server libraries.",
+                &[("name", &existing.name)],
+            )),
+        )?;
+        return Ok(Redirect::back());
+    }
+    match source_match::create_merged_with_local_media(&playlist, fresh_timestamp().await?).await? {
+        None => toast(
+            "warning",
+            "No media server integrations available",
+            Some(&lang::trans(
+                "Enable an Emby, Jellyfin, Plex, or local media integration that has synced a playlist, then try again.",
+                &[],
+            )),
+        )?,
+        Some(merged) => toast(
+            "success",
+            "Merged playlist created",
+            Some(&lang::trans(
+                "\":name\" was created. Assign auths to it to start using it.",
+                &[("name", &merged.name)],
+            )),
+        )?,
+    }
     Ok(Redirect::back())
 }
 
