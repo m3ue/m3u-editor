@@ -62,6 +62,15 @@ fn schedule(schedule: &mut Schedule) {
         .every_fifteen_minutes()
         .without_overlapping_for(15.minutes());
 
+    // `m3u-proxy:register-webhook`: keep the editor's webhook registered with m3u-proxy
+    // (proxy restarts, delayed startup)
+    schedule
+        .call(register_proxy_webhook)
+        .name("m3u-proxy:register-webhook")
+        .every_five_minutes()
+        .without_overlapping_for(15.minutes())
+        .when(proxy_integration_enabled);
+
     // `app:dvr-scheduler-tick`: start due recordings, stop ended ones, resume lost ones
     schedule
         .call(dvr_tick)
@@ -120,6 +129,20 @@ async fn check_epg_cache_health() -> laravel::Result<()> {
 
 async fn refresh_playlist_profiles() -> laravel::Result<()> {
     crate::playlist::profiles::queue_refresh_all().await?;
+    Ok(())
+}
+
+/// `config('proxy.proxy_integration_enabled')`.
+async fn proxy_integration_enabled() -> bool {
+    crate::xtream::features::proxy_integration_enabled()
+}
+
+/// Nothing to do without a failover resolver URL to call back on.
+async fn register_proxy_webhook() -> laravel::Result<()> {
+    let settings = GeneralSettings::load().await?;
+    if let Some(url) = crate::proxy::streams::webhook_url(&settings) {
+        crate::proxy::client::register_webhook(&url).await?;
+    }
     Ok(())
 }
 

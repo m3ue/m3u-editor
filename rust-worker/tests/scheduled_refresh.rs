@@ -502,3 +502,22 @@ async fn every_xtream_profile_is_refreshed_in_one_job(_app: Application) -> lara
     });
     Ok(())
 }
+
+#[laravel::test]
+async fn the_proxy_webhook_is_registered_once(_app: Application) -> laravel::Result<()> {
+    let url = "http://resolver.test/api/m3u-proxy/webhooks";
+    let http = laravel::http::client::fake().with("*/webhooks*", serde_json::json!({"webhooks": []}));
+    assert!(app::proxy::client::register_webhook(url).await?);
+    http.assert_sent(|request| {
+        let body = request.data();
+        request.method() == "POST"
+            && body["url"] == url
+            && body["events"].as_array().is_some_and(|events| events.len() == 4)
+    });
+    drop(http);
+
+    let http = laravel::http::client::fake().with("*/webhooks*", serde_json::json!({"webhooks": [{"url": url}]}));
+    assert!(!app::proxy::client::register_webhook(url).await?);
+    http.assert_not_sent(|request| request.method() == "POST");
+    Ok(())
+}

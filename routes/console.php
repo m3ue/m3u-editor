@@ -32,7 +32,8 @@ Schedule::command('app:update-check')
 // integrations (app:refresh-media-server-integrations), and the scheduled backups
 // (app:run-scheduled-backups), the sports AED refresh (app:refresh-sports-aed-epg), the EPG
 // cache health check (app:epg-cache-health-check) and the provider profile refresh
-// (app:refresh-playlist-profiles) run in the Rust app's schedule
+// (app:refresh-playlist-profiles) and the m3u-proxy webhook registration
+// (m3u-proxy:register-webhook) run in the Rust app's schedule
 // (rust-worker/src/console/schedule.rs)
 
 // Refresh TMDB dynamic groups (trending/popular/etc.) independent of playlist syncs
@@ -87,10 +88,6 @@ Schedule::command('app:prune-old-notifications --days=7')
 
 // Prune old model history (also handles DeviceAuthorization via its Prunable trait)
 Schedule::command('model:prune')->daily();
-
-// Ensure m3u-proxy webhook is registered (handles proxy restarts, delayed startup, etc.)
-$inProcess('m3u-proxy:register-webhook')
-    ->everyFiveMinutes();
 
 // Start the Horizon supervisors of optional features (DVR, SchedulesDirect, AIOStreams,
 // plugins, cached content) that Horizon left out at startup, once the feature is used

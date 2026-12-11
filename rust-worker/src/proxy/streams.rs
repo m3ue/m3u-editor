@@ -188,6 +188,14 @@ pub fn dvr_callback_url(settings: &GeneralSettings, base_url: &str) -> String {
     with_callback_token(&format!("{url}/api/dvr/callback"))
 }
 
+/// `getWebhookUrl()`: the proxy's event webhook on the failover resolver, with the proxy's
+/// token, or `None` when no resolver URL is set (webhooks are optional).
+pub fn webhook_url(settings: &GeneralSettings) -> Option<String> {
+    Settings::load(settings)
+        .resolver_url
+        .map(|url| with_callback_token(&format!("{url}/api/m3u-proxy/webhooks")))
+}
+
 /// `getBroadcastCallbackUrl()`: the network broadcast callback on the failover resolver when
 /// one is set, else on `ProxyFacade::getBaseUrl()`, with the proxy's token.
 pub fn broadcast_callback_url(settings: &GeneralSettings, base_url: &str) -> String {

@@ -525,6 +525,50 @@ pub enum Method {
     Delete,
 }
 
+/// `m3u-proxy:register-webhook` without `--force`: the editor's webhook registered for the
+/// client and stream events unless the proxy already lists it. Returns whether it registered
+/// it; fails when the proxy refused (or couldn't be reached). The URL carries the proxy's
+/// token, so it's never logged.
+pub async fn register_webhook(webhook_url: &str) -> laravel::Result<bool> {
+    let Some(webhooks) = endpoint("/webhooks") else {
+        return Err(laravel::Error::msg("No proxy base URL for /webhooks"));
+    };
+    let listed = request(client::get(webhooks.clone()), 5).await?;
+    if listed.successful() {
+        let body = listed.json::<Value>().unwrap_or(Value::Null);
+        let registered = body.get("webhooks").and_then(Value::as_array).is_some_and(|webhooks| {
+            webhooks
+                .iter()
+                .any(|webhook| webhook.get("url").and_then(Value::as_str) == Some(webhook_url))
+        });
+        if registered {
+            return Ok(false);
+        }
+    }
+    let events = [
+        "client_connected",
+        "client_disconnected",
+        "stream_started",
+        "stream_stopped",
+    ];
+    let response = request(client::post(webhooks), 10)
+        .json(serde_json::json!({
+            "url": webhook_url,
+            "events": events,
+            "timeout": 5,
+            "retry_attempts": 2,
+        }))
+        .await?;
+    if !response.successful() {
+        return Err(laravel::Error::msg(format!(
+            "Failed to register the m3u-proxy webhook (HTTP {})",
+            response.status()
+        )));
+    }
+    tracing::info!(events = ?events, status_code = response.status().as_u16(), "M3U Proxy webhook registered");
+    Ok(true)
+}
+
 /// `M3uProxyService::proxyRequest()`: a request to the proxy's API with a 30 second timeout. A
 /// POST without data sends PHP's empty JSON array. Fails when the proxy can't be reached (or no
 /// base URL is configured, where PHP requests a relative URL).

@@ -27,7 +27,6 @@ it('runs the frequent checks in the scheduler process with a short overlap lock'
         ->and($event->expiresAt)->toBe(15);
 })->with([
     ['plugins:recover-stale-runs', '* * * * *'],
-    ['m3u-proxy:register-webhook', '*/5 * * * *'],
     ['app:start-optional-queue-supervisors', '* * * * *'],
 ]);
 
