@@ -1,14 +1,10 @@
 <?php
 
-use App\Enums\DvrRecordingStatus;
-use App\Models\DvrRecording;
 use App\Models\Plugin;
 use App\Plugins\PluginManager;
-use App\Services\RustWorker;
 use Illuminate\Console\Scheduling\CallbackEvent;
 use Illuminate\Console\Scheduling\Event;
 use Illuminate\Console\Scheduling\Schedule;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
@@ -34,7 +30,6 @@ it('runs the frequent checks in the scheduler process with a short overlap lock'
     ['app:epg-cache-health-check', '*/15 * * * *'],
     ['app:run-scheduled-backups', '* * * * *'],
     ['plugins:recover-stale-runs', '* * * * *'],
-    ['app:dvr-scheduler-tick', '* * * * *'],
     ['m3u-proxy:register-webhook', '*/5 * * * *'],
     ['app:refresh-playlist-profiles', '*/15 * * * *'],
     ['app:start-optional-queue-supervisors', '* * * * *'],
@@ -123,27 +118,6 @@ it('starts the scheduled plugin process when the check itself fails', function (
     Schema::rename('extension_plugins', 'extension_plugins_moved');
 
     expect(scheduledPluginsEvent()->filtersPass(app()))->toBeTrue();
-});
-
-it('runs the command when the event fires', function () {
-    Cache::lock('dvr.tick')->forceRelease();
-    DvrRecording::factory()->create(['status' => DvrRecordingStatus::Scheduled]);
-
-    $event = scheduledEventNamed('app:dvr-scheduler-tick');
-    $event->run(app());
-
-    expect($event->exitCode)->toBe(0)
-        ->and(collect(app(RustWorker::class)->pushed)->where('job', 'dvr.tick'))->toHaveCount(1);
-});
-
-it('leaves an idle DVR tick out of the queue', function () {
-    Cache::lock('dvr.tick')->forceRelease();
-
-    $event = scheduledEventNamed('app:dvr-scheduler-tick');
-    $event->run(app());
-
-    expect($event->exitCode)->toBe(0)
-        ->and(collect(app(RustWorker::class)->pushed)->where('job', 'dvr.tick'))->toBeEmpty();
 });
 
 it('surfaces a failing check to schedule:run instead of swallowing it', function () {

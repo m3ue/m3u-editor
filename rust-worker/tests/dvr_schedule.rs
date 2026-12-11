@@ -776,3 +776,28 @@ async fn matches_once_rules_to_the_dummy_guide_slot(_app: Application) -> larave
     assert_eq!(fixture.rule_recordings(slot).await?, 1);
     Ok(())
 }
+
+#[laravel::test]
+async fn retention_runs_on_the_enabled_settings_local_disks_while_dvr_is_in_use(
+    _app: Application,
+) -> laravel::Result<()> {
+    use app::dvr::retention::{dvr_in_use, local_disks};
+
+    assert!(!dvr_in_use().await?);
+    let fixture = Fixture::new(9300, Values::new().set("storage_disk", "cache")).await?;
+    assert!(dvr_in_use().await?);
+    // A disk that isn't configured is skipped
+    db::table("dvr_settings")
+        .insert(
+            Values::new()
+                .set("user_id", fixture.user_id)
+                .set("playlist_id", fixture.playlist_id)
+                .set("enabled", true)
+                .set("storage_disk", "s3"),
+        )
+        .await?;
+    let mut names: Vec<_> = local_disks().await?.into_keys().collect();
+    names.sort();
+    assert_eq!(names, ["cache", "dvr"]);
+    Ok(())
+}

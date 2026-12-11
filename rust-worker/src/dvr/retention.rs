@@ -6,6 +6,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
+use laravel::config::filesystems::{DiskConfig, Filesystems};
 use laravel::model::update;
 use laravel::time::civil::DateTime;
 use laravel::time::tz::TimeZone;
@@ -79,6 +80,45 @@ struct Run<'a> {
     /// Every setting's disk name, for `fileIsSharedWithOtherRecordings()`.
     setting_disks: HashMap<i64, String>,
     missing: Vec<MissingFiles>,
+}
+
+/// `DvrRetentionService::localDisks()`: each local disk the enabled settings use (and the
+/// default), by name, with its root. Other disks are skipped with a warning.
+pub async fn local_disks() -> laravel::Result<HashMap<String, PathBuf>> {
+    let default_disk = super::files::default_disk();
+    let mut names: Vec<String> = DvrSetting::query()
+        .filter(DvrSetting::enabled.eq(true))
+        .pluck(DvrSetting::storage_disk)
+        .await?
+        .into_iter()
+        .map(|disk: String| if disk.is_empty() { default_disk.clone() } else { disk })
+        .collect();
+    names.push(default_disk);
+
+    let filesystems = laravel::config().section::<Filesystems>().clone();
+    let mut disks = HashMap::new();
+    for name in names {
+        if disks.contains_key(&name) {
+            continue;
+        }
+        match filesystems.disks.get(&name) {
+            Some(DiskConfig::Local(disk)) => {
+                let root = disk.root.to_string_lossy().trim_end_matches('/').to_string();
+                disks.insert(name, PathBuf::from(root));
+            }
+            _ => tracing::warn!("DVR retention: skipping the recordings on disk [{name}], which isn't a local disk"),
+        }
+    }
+    Ok(disks)
+}
+
+/// `OptionalQueueSupervisors::dvrInUse()`: an enabled DVR setting, or any recording.
+pub async fn dvr_in_use() -> laravel::Result<bool> {
+    Ok(DvrSetting::query()
+        .filter(DvrSetting::enabled.eq(true))
+        .exists()
+        .await?
+        || DvrRecording::query().exists().await?)
 }
 
 /// `runAll()`: the settings whose files newly went missing.

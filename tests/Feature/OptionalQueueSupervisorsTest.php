@@ -7,11 +7,8 @@ use App\Models\DvrRecording;
 use App\Models\DvrSetting;
 use App\Models\Epg;
 use App\Models\Plugin;
-use App\Models\User;
 use App\Services\OptionalQueueSupervisors;
 use Illuminate\Console\Events\CommandStarting;
-use Illuminate\Console\Scheduling\Event;
-use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
@@ -215,18 +212,4 @@ it('does nothing while Horizon is not running', function () {
     app()->instance(HorizonCommandQueue::class, Mockery::mock(HorizonCommandQueue::class)->shouldNotReceive('push')->getMock());
 
     expect(app(OptionalQueueSupervisors::class)->startNeededSupervisors())->toBe([]);
-});
-
-function optionalQueueRetentionEvent(): Event
-{
-    return collect(app(Schedule::class)->events())
-        ->first(fn (Event $event) => $event->description === 'dvr-retention-cleanup');
-}
-
-it('queues DVR retention cleanup only while DVR is in use', function () {
-    expect(optionalQueueRetentionEvent()->filtersPass(app()))->toBeFalse();
-
-    DvrSetting::factory()->enabled()->for(User::factory())->create();
-
-    expect(optionalQueueRetentionEvent()->filtersPass(app()))->toBeTrue();
 });
