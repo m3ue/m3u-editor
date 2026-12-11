@@ -5,3 +5,4 @@ mod make_resource;
 mod network_broadcast;
 mod playlist_import;
 mod playlist_rules;
+mod schedule;

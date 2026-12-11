@@ -30,9 +30,8 @@ Schedule::command('app:flush-jobs-table')
 Schedule::command('app:update-check')
     ->hourly();
 
-// Refresh playlists
-$inProcess('app:refresh-playlist')
-    ->everyMinute();
+// Refreshing playlists (app:refresh-playlist) runs in the Rust app's schedule
+// (rust-worker/src/console/schedule.rs)
 
 // Refresh TMDB dynamic groups (trending/popular/etc.) independent of playlist syncs
 Schedule::command('app:refresh-dynamic-groups')

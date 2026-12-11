@@ -41,7 +41,7 @@ pub fn next_sync(interval: &str, timezone: &TimeZone) -> Option<ZonedDateTime> {
     next_sync_after(interval, timezone, crate::support::app_time::instant())
 }
 
-fn next_sync_after(interval: &str, timezone: &TimeZone, from: Timestamp) -> Option<ZonedDateTime> {
+pub fn next_sync_after(interval: &str, timezone: &TimeZone, from: Timestamp) -> Option<ZonedDateTime> {
     let expression = match interval.trim() {
         "24hr" => "0 0 * * *",
         "" => return None,

@@ -1,6 +1,6 @@
 # M3U Editor (Laravel for Rust)
 
-This is the Laravel for Rust side of M3U Editor. It runs the queued jobs (under its own Horizon supervisors), the Reverb server, the public HTTP surface (playlists, EPGs, HDHomeRun), and the UI (Inertia, React and shadcn/ui) at the paths the Filament panel had. The PHP app one directory up owns the database migrations and settings; its old Filament panel (under `/prev`) is only a reference for porting, and the UI shows a "not available yet" page for the pages it doesn't have yet. Both apps share one database, one Redis, and the `storage/app/private` disk.
+This is the Laravel for Rust side of M3U Editor. It runs the queued jobs (under its own Horizon supervisors), the schedule (`src/console/schedule.rs`, as tasks move from PHP's `routes/console.php`), the Reverb server, the public HTTP surface (playlists, EPGs, HDHomeRun), and the UI (Inertia, React and shadcn/ui) at the paths the Filament panel had. The PHP app one directory up owns the database migrations and settings; its old Filament panel (under `/prev`) is only a reference for porting, and the UI shows a "not available yet" page for the pages it doesn't have yet. Both apps share one database, one Redis, and the `storage/app/private` disk.
 
 This app is becoming the main application, and PHP is going away. Until then, ports are faithful: a Rust port matches the PHP code's output byte for byte, and the parity suite proves it.
 

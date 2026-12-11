@@ -53,16 +53,17 @@ Run each process in its own terminal, from the editor's folder:
 | `tools/dev-rust.sh serve --host 127.0.0.1 --port 36402` | **Required.** The UI, the public routes and the panel API. The PHP app calls the panel API at `RUST_HTTP_URL` (default `http://127.0.0.1:36402`). |
 | `tools/dev-rust.sh horizon` | The Rust app's queued jobs (imports, EPGs, DVR and more). |
 | `tools/dev-rust.sh reverb:start --host=127.0.0.1 --port=6005` | Websockets (live notifications and progress). Use your `.env`'s `REVERB_PORT`. |
+| `tools/dev-rust.sh schedule:work` | The Rust app's scheduled tasks (playlist syncs). |
 | `tools/dev-rust.sh network:broadcast` | Optional. Network broadcasts (the daemon that starts, transitions and heals live network streams). Only needed when working on networks. |
 | `php artisan horizon` | The PHP app's queued jobs, including the callbacks the Rust app hands back. |
-| `php artisan schedule:work` | Scheduled tasks (syncs, cleanups). |
+| `php artisan schedule:work` | The PHP app's scheduled tasks (EPG syncs, cleanups and the rest not moved yet). |
 | `frankenphp run --config tools/Caddyfile.dev --adapter caddyfile` | Serves both apps on `http://127.0.0.1:8899` (see below). |
 
 Then open `http://127.0.0.1:8899`, or the local domain you proxy to it. Set `APP_URL` in `.env` to the address you use, because both apps build links from it.
 
 For frontend work on the UI, run `npm run dev` in `rust-worker/` instead of `npm run build`. It writes `rust-worker/public/hot`, and the UI loads its assets from Vite with hot reload. Delete `public/hot` (or stop Vite) to go back to the build.
 
-After a Rust change, rebuild (`cargo build --profile fastdev`) and restart `serve`. Restart `horizon` too if job code changed.
+After a Rust change, rebuild (`cargo build --profile fastdev`) and restart `serve`. Restart `horizon` too if job code changed, and `schedule:work` if the schedule did.
 
 ### Serving both apps (`tools/Caddyfile.dev`)
 
@@ -147,6 +148,7 @@ What runs where today. Update this section as work moves from PHP to Rust.
 - Network broadcasts: the `network:broadcast` daemon (with `network:broadcast:ensure` and `network:broadcast:heal`), the panel's start and stop, and m3u-proxy's broadcast callbacks.
 - The panel API (`/internal/panel/*`), which the Filament panel calls for its actions.
 - Reverb (websockets).
+- The scheduler (`schedule:work`, `rust-worker/src/console/schedule.rs`): playlist syncs (`app:refresh-playlist`).
 - Queued jobs:
   - imports: playlists (Xtream and M3U), series, and EPGs, including Schedules Direct
   - EPG cache, mapping and DVR programmes
@@ -164,7 +166,7 @@ What runs where today. Update this section as work moves from PHP to Rust.
 
 - The old Filament panel under `/prev`, as a reference for porting its pages. The UI doesn't link to it.
 - The database migrations and settings.
-- The scheduler (`schedule:run`) and Horizon for the jobs not yet ported.
+- The scheduler (`schedule:run`) for the tasks not yet in the Rust app's schedule, and Horizon for the jobs not yet ported.
 - The callbacks the Rust app still hands back: schedule notifications, and resuming (or failing) a PHP job chain that a Rust run took over. Chains come from panel actions and go away as those actions move to the UI.
 
 **Next:**

@@ -300,6 +300,11 @@ pub struct Editor {
     #[env("FAILED_RETRY_COOLDOWN_MINUTES")]
     pub failed_retry_cooldown_minutes: Option<String>,
 
+    /// `env('STUCK_PROCESSING_MINUTES', 240)`: minutes a processing playlist may go without an
+    /// update before the scheduled refresh resets it.
+    #[env("STUCK_PROCESSING_MINUTES")]
+    pub stuck_processing_minutes: Option<String>,
+
     /// `env('ALLOWED_PLAYLIST_DOMAINS')`: the URLs (wildcards allowed, comma separated) a
     /// source may use, over the `allowed_urls` setting.
     #[env("ALLOWED_PLAYLIST_DOMAINS")]
@@ -590,6 +595,11 @@ impl Editor {
         Self::env_value(self.failed_retry_cooldown_minutes.as_deref())
             .map(crate::support::numbers::int)
             .filter(|minutes| *minutes != 0)
+    }
+
+    /// `config('dev.stuck_processing_minutes')`.
+    pub fn stuck_processing_minutes(&self) -> i64 {
+        Self::int_or(self.stuck_processing_minutes.as_deref(), 240)
     }
 
     /// `config('dev.allowed_playlist_domains')`, split on commas: `None` when unset or empty.

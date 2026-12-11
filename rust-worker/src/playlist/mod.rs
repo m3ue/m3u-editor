@@ -14,6 +14,7 @@ pub mod probe_finish;
 pub mod profiles;
 pub mod provider_migration;
 pub mod rules;
+pub mod scheduled_refresh;
 pub mod series_merge;
 pub mod short_urls;
 pub mod stream_probe;
