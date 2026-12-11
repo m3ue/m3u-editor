@@ -94,6 +94,14 @@ export type Field = { name: string, label: string, help: string | null, required
  */
 visible_when: Array<Condition>, 
 /**
+ * Values that, all held at once, hide it (for Filament's `visible(! a || ! b)`).
+ */
+hidden_when: Array<Condition>, 
+/**
+ * Shown but not editable (Filament's `disabled()`).
+ */
+disabled: boolean, 
+/**
  * A warning beside the label (Filament's `hintIcon()` tooltip).
  */
 hint: string | null, 
@@ -119,7 +127,11 @@ export type FieldAction = { name: string, label: string, icon: Icon | null, tool
 /**
  * The form's fields it sends.
  */
-sends: Array<string>, };
+sends: Array<string>, 
+/**
+ * The values other fields must hold for it to show.
+ */
+visible_when: Array<Condition>, };
 
 /**
  * A record's form page (Filament's create and edit pages): tabs of sections of fields,
@@ -160,7 +172,7 @@ export type Icon = "archive-restore" | "ban" | "bell-ring" | "calendar-clock" | 
 /**
  * What a field takes.
  */
-export type Input = { "type": "text", default: string | null, } | { "type": "email", default: string | null, } | { "type": "textarea", default: string | null, } | { "type": "password", generate: boolean, url_safe: boolean, } | { "type": "toggle", default: boolean, } | { "type": "number", default: number | null, min: number | null, max: number | null, } | { "type": "cron", default: string | null, presets: Array<Choice>, } | { "type": "display", content: string, } | { "type": "select", options: Array<Choice>, default: string | null, } | { "type": "list", default: Array<string>, placeholder: string | null, max_items: number | null, add_label: string, item_action: FieldAction | null, } | { "type": "multi_select", options: Array<Choice>, default: Array<string>, } | { "type": "buttons", options: Array<Choice>, default: string | null, } | { "type": "file", accept: Array<string>, } | { "type": "checkboxes", options: Array<Choice>, default: Array<string>, bulk_toggleable: boolean, };
+export type Input = { "type": "text", default: string | null, } | { "type": "email", default: string | null, } | { "type": "textarea", default: string | null, } | { "type": "password", generate: boolean, url_safe: boolean, } | { "type": "toggle", default: boolean, } | { "type": "number", default: number | null, min: number | null, max: number | null, } | { "type": "cron", default: string | null, presets: Array<Choice>, } | { "type": "display", content: string, } | { "type": "select", options: Array<Choice>, default: string | null, } | { "type": "callout", title: string | null, description: string, tone: Tone, } | { "type": "actions", actions: Array<FieldAction>, } | { "type": "repeater", fields: Array<Field>, columns: number, add_label: string, item_label: Array<string>, new_item_label: string, item_defaults: { [key in string]: JsonValue }, item_action: FieldAction | null, } | { "type": "list", default: Array<string>, placeholder: string | null, max_items: number | null, add_label: string, item_action: FieldAction | null, } | { "type": "multi_select", options: Array<Choice>, default: Array<string>, } | { "type": "buttons", options: Array<Choice>, default: string | null, } | { "type": "file", accept: Array<string>, } | { "type": "checkboxes", options: Array<Choice>, default: Array<string>, bulk_toggleable: boolean, };
 
 export type JsonValue = number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
 

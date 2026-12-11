@@ -870,3 +870,170 @@ async fn connection_tests_tell_the_accounts_details(app: Application) -> laravel
         .assert_not_found();
     Ok(())
 }
+
+/// A profile of the playlist: `(name, username, password, max_streams, is_primary)`.
+async fn profiles_of(playlist_id: i64) -> laravel::Result<Vec<(Option<String>, String, String, i32, bool)>> {
+    db::table("playlist_profiles")
+        .select(["name", "username", "password", "max_streams", "is_primary"])
+        .filter(col("playlist_id").eq(playlist_id))
+        .order_by(col("id").asc())
+        .get()
+        .await
+}
+
+async fn profile(user: &User, playlist_id: i64, name: &str, password: &str) -> laravel::Result<i64> {
+    db::table("playlist_profiles")
+        .insert_get_id(
+            Values::new()
+                .set("playlist_id", playlist_id)
+                .set("user_id", user.id)
+                .set("name", name)
+                .set("username", name.to_lowercase())
+                .set("password", password)
+                .set("priority", 1),
+            "id",
+        )
+        .await
+}
+
+#[laravel::test]
+async fn m3u_provider_profiles_save_from_the_form(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let news = playlist(
+        &alice,
+        "News",
+        Values::new().set("url", "http://host.test/get.php?username=main&password=pw&type=m3u"),
+    )
+    .await?;
+    let kept = profile(&alice, news, "Kept", "stored").await?;
+    profile(&alice, news, "Dropped", "gone").await?;
+
+    app.get(format!("/playlists/{news}/edit"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        // Without proxy access, Redirect is the only mode
+        .equals("form.values.profiles_redirect", true)
+        .equals("form.values.additional_profiles.0.password", "stored")
+        .equals("form.tabs.2.sections.4.label", "Provider Profiles")
+        .equals("form.tabs.2.sections.5.label", "Redirect Mode")
+        .equals("form.tabs.2.sections.7.fields.0.input.type", "repeater")
+        .satisfies("form.tabs.2.sections.6.fields.1.input.description", |text: String| {
+            text.starts_with("Username: main (Profile will be created")
+        });
+
+    app.put(format!("/playlists/{news}"))
+        .acting_as(&alice)
+        .json(json!({
+            "profiles_enabled": true,
+            "profiles_redirect": false,
+            "profiles_redirect_hold_seconds": 600,
+            "primary_profile_max_streams": 3,
+            "additional_profiles": [
+                {"id": kept, "name": "Kept", "username": "kept", "password": "", "max_streams": 2, "priority": 1, "enabled": true},
+                {"name": "Pasted", "url": "http://other.test/backup/secret/playlist.m3u8", "username": "", "password": "", "max_streams": 1, "priority": 2, "enabled": false},
+            ],
+        }))
+        .await
+        .assert_redirect();
+
+    assert!(column::<bool>("profiles_enabled", news).await?);
+    // Forced on, and the proxy follows it
+    assert!(column::<bool>("profiles_redirect", news).await?);
+    assert!(!column::<bool>("enable_proxy", news).await?);
+    assert_eq!(column::<i32>("profiles_redirect_hold_seconds", news).await?, 600);
+    assert_eq!(
+        profiles_of(news).await?,
+        vec![
+            (Some("Kept".into()), "kept".into(), "stored".into(), 2, false),
+            (Some("Pasted".into()), "backup".into(), "secret".into(), 1, false),
+            (Some("Primary Account".into()), "main".into(), "pw".into(), 3, true),
+        ]
+    );
+    let pasted_url: String = db::table("playlist_profiles")
+        .filter(col("name").eq("Pasted"))
+        .value("url")
+        .await?
+        .or_abort(404)?;
+    assert_eq!(pasted_url, "http://other.test");
+
+    // An account needs its credentials unless its M3U URL carries them
+    app.put(format!("/playlists/{news}"))
+        .acting_as(&alice)
+        .json(json!({
+            "profiles_enabled": true,
+            "additional_profiles": [{"name": "Bare", "url": "http://other.test", "username": "", "password": ""}],
+        }))
+        .await
+        .assert_invalid(&["additional_profiles.0.username"]);
+    Ok(())
+}
+
+#[laravel::test]
+async fn profile_tests_report_and_fill_the_accounts_limit(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let news = playlist(
+        &alice,
+        "News",
+        Values::new().set("xtream", true).set(
+            "xtream_config",
+            json!({"url": "http://provider.example.test", "username": "main", "password": "pw"}),
+        ),
+    )
+    .await?;
+    let primary: i64 = db::table("playlist_profiles")
+        .insert_get_id(
+            Values::new()
+                .set("playlist_id", news)
+                .set("user_id", alice.id)
+                .set("name", "Primary Account")
+                .set("username", "main")
+                .set("password", "pw")
+                .set("is_primary", true),
+            "id",
+        )
+        .await?;
+    let saved = profile(&alice, news, "Backup", "stored").await?;
+    let _http = laravel::http::client::fake().with(
+        "player_api.php*",
+        json!({"user_info": {"status": "Active", "max_connections": "4", "active_cons": "1", "exp_date": null}}),
+    );
+
+    let response = app
+        .post(format!("/playlists/{news}/test-primary-profile"))
+        .acting_as(&alice)
+        .json(json!({}))
+        .await;
+    toast_after(&app, &alice, news, &response)
+        .await
+        .flash("toast.message", "Primary Account Valid ✓")
+        .flash("toast.description", "Status: Active | Max Connections: 4 | Active: 1");
+    let max: i32 = db::table("playlist_profiles")
+        .filter(col("id").eq(primary))
+        .value("max_streams")
+        .await?
+        .or_abort(404)?;
+    assert_eq!(max, 4);
+
+    // A saved card's blank password is its stored one, and its limit fills the card
+    let response = app
+        .post(format!("/playlists/{news}/test-profile"))
+        .acting_as(&alice)
+        .json(json!({"index": 0, "value": {"id": saved, "username": "backup", "password": "", "max_streams": 1}}))
+        .await;
+    toast_after(&app, &alice, news, &response)
+        .await
+        .flash("toast.message", "Profile Valid ✓")
+        .flash("form_state", json!({"additional_profiles.0.max_streams": 4}));
+
+    let response = app
+        .post(format!("/playlists/{news}/test-profile"))
+        .acting_as(&alice)
+        .json(json!({"index": 1, "value": {"username": "new", "password": ""}}))
+        .await;
+    toast_after(&app, &alice, news, &response)
+        .await
+        .flash("toast.message", "Missing Credentials");
+    Ok(())
+}

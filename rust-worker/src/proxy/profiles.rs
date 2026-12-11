@@ -94,6 +94,128 @@ impl PlaylistProfile {
     }
 }
 
+/// An account in an M3U URL: its provider's base URL, username and password.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct M3uCredentials {
+    pub url: String,
+    pub username: String,
+    pub password: String,
+}
+
+impl PlaylistProfile {
+    /// `parseM3uUrlCredentials()`: the account in a provider's M3U URL, from its `username` and
+    /// `password` query (`get.php?username=..`) or its path (`/playlist/USER/PASS/m3u_plus`,
+    /// `/USER/PASS/playlist.m3u8`).
+    pub fn parse_m3u_url_credentials(url: Option<&str>) -> Option<M3uCredentials> {
+        static URL: std::sync::LazyLock<regex::Regex> =
+            std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)^(https?://[^/?#]+)([^?#]*)(?:\?([^#]*))?").unwrap());
+        static PREFIXED: std::sync::LazyLock<regex::Regex> =
+            std::sync::LazyLock::new(|| regex::Regex::new(r"^/(?:playlist|live)/([^/]+)/([^/]+)/[^/]+$").unwrap());
+        static BARE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+            regex::Regex::new(r"(?i)^/([^/]+)/([^/]+)/(?:playlist\.)?m3u(?:8|_plus)?$").unwrap()
+        });
+        let url = url.unwrap_or_default().trim();
+        let captures = URL.captures(url)?;
+        let base = captures[1].to_owned();
+        let path = captures.get(2).map_or("", |path| path.as_str());
+        // `parse_str()`: the last of a repeated key wins
+        let query = captures.get(3).map_or("", |query| query.as_str());
+        let mut username = None;
+        let mut password = None;
+        if let Ok(parsed) = laravel::http::client::reqwest::Url::parse(&format!("http://query.invalid/?{query}")) {
+            for (key, value) in parsed.query_pairs() {
+                match key.as_ref() {
+                    "username" => username = Some(value.into_owned()),
+                    "password" => password = Some(value.into_owned()),
+                    _ => {}
+                }
+            }
+        }
+        let filled = |value: &Option<String>| value.as_ref().is_some_and(|value| !value.trim().is_empty());
+        if filled(&username) && filled(&password) {
+            return Some(M3uCredentials {
+                url: base,
+                username: username.unwrap_or_default(),
+                password: password.unwrap_or_default(),
+            });
+        }
+        // The bare shape's `(?!(?:playlist|live)/)`: those prefixes are the other shape's
+        let account = PREFIXED.captures(path).or_else(|| {
+            BARE.captures(path).filter(|matched| {
+                let first = matched[1].to_lowercase();
+                first != "playlist" && first != "live"
+            })
+        })?;
+        Some(M3uCredentials {
+            url: base,
+            username: account[1].to_owned(),
+            password: account[2].to_owned(),
+        })
+    }
+
+    /// `providerBaseUrl()`: the URL without its query or a trailing file segment (`get.php`,
+    /// `list.m3u8`), path prefixes kept.
+    pub fn provider_base_url(url: &str) -> String {
+        static QUERY: std::sync::LazyLock<regex::Regex> =
+            std::sync::LazyLock::new(|| regex::Regex::new(r"[?#].*$").unwrap());
+        static FILE: std::sync::LazyLock<regex::Regex> =
+            std::sync::LazyLock::new(|| regex::Regex::new(r"^(https?://[^/]+)(/.*?)?/[^/]*\.[^/]*$").unwrap());
+        let url = QUERY.replace(url.trim(), "");
+        FILE.replace(&url, "$1$2").trim_end_matches('/').to_owned()
+    }
+
+    /// `normalizeM3uProfileInput()`: an M3U profile's URL as its provider's base, with the
+    /// username and password a pasted M3U URL carries filling those left blank (or unchanged
+    /// from `existing`).
+    pub fn normalize_m3u_input(
+        url: Option<String>,
+        username: Option<String>,
+        password: Option<String>,
+        existing: Option<&PlaylistProfile>,
+    ) -> (Option<String>, Option<String>, Option<String>) {
+        let trimmed = url.as_deref().unwrap_or_default().trim().to_owned();
+        if trimmed.is_empty() {
+            return (url, username, password);
+        }
+        let Some(credentials) = Self::parse_m3u_url_credentials(Some(&trimmed)) else {
+            return (Some(Self::provider_base_url(&trimmed)), username, password);
+        };
+        let pick = |entered: Option<String>, stored: Option<&Option<String>>, parsed: String| {
+            let blank = entered.as_deref().is_none_or(|value| value.trim().is_empty());
+            let unchanged = stored.is_some_and(|stored| *stored == entered);
+            if blank || unchanged { Some(parsed) } else { entered }
+        };
+        (
+            Some(credentials.url),
+            pick(
+                username,
+                existing.map(|profile| &profile.username),
+                credentials.username,
+            ),
+            pick(
+                password,
+                existing.map(|profile| &profile.password),
+                credentials.password,
+            ),
+        )
+    }
+}
+
+/// `ProfileService::getPoolStatus()`'s counts: each profile's active streams, by id.
+pub async fn pool_counts(pool: &Pool, profiles: &[PlaylistProfile]) -> HashMap<String, i64> {
+    if pool.uses_profile_redirect() {
+        // Redirected streams never reach m3u-proxy; count them the way Redirect mode does
+        let base = fetch_base_counts(pool, profiles, false).await;
+        connection_counts(pool, profiles, &base, None).await
+    } else {
+        let ids: Vec<String> = profiles.iter().map(|profile| profile.id.to_string()).collect();
+        client::counts_by_metadata("provider_profile_id", &ids)
+            .await
+            .into_iter()
+            .collect()
+    }
+}
+
 /// A key on the editor's default Redis connection (`Redis::` facade): its prefix, then `name`.
 fn redis_key(name: &str) -> String {
     let prefix = crate::config::editor()
@@ -796,4 +918,80 @@ pub async fn assign_profile(pool: &Pool, client: Option<&str>) -> laravel::Resul
     }
     lock.release().await;
     Ok(profile)
+}
+
+#[cfg(test)]
+mod m3u_credential_tests {
+    use super::{M3uCredentials, PlaylistProfile};
+
+    fn account(url: &str, username: &str, password: &str) -> Option<M3uCredentials> {
+        Some(M3uCredentials {
+            url: url.to_owned(),
+            username: username.to_owned(),
+            password: password.to_owned(),
+        })
+    }
+
+    #[test]
+    fn reads_the_account_in_an_m3u_url() {
+        let parse = |url: &str| PlaylistProfile::parse_m3u_url_credentials(Some(url));
+        assert_eq!(
+            parse(" http://host.test:8080/get.php?username=a%40b&password=p&type=m3u_plus "),
+            account("http://host.test:8080", "a@b", "p")
+        );
+        assert_eq!(
+            parse("http://host.test/playlist/user/pass/m3u_plus"),
+            account("http://host.test", "user", "pass")
+        );
+        assert_eq!(
+            parse("https://host.test/user/pass/playlist.m3u8"),
+            account("https://host.test", "user", "pass")
+        );
+        assert_eq!(
+            parse("http://host.test/user/pass/M3U_PLUS"),
+            account("http://host.test", "user", "pass")
+        );
+        assert_eq!(parse("http://host.test/live/pass/m3u"), None);
+        assert_eq!(parse("http://host.test/get.php?username=a&password="), None);
+        assert_eq!(parse("ftp://host.test/user/pass/m3u"), None);
+        assert_eq!(PlaylistProfile::parse_m3u_url_credentials(None), None);
+    }
+
+    #[test]
+    fn reduces_a_provider_url_to_its_base() {
+        assert_eq!(
+            PlaylistProfile::provider_base_url("http://host.test/get.php?x=1"),
+            "http://host.test"
+        );
+        assert_eq!(
+            PlaylistProfile::provider_base_url("http://host.test/sub/list.m3u8"),
+            "http://host.test/sub"
+        );
+        assert_eq!(
+            PlaylistProfile::provider_base_url("http://host.test:80/sub/"),
+            "http://host.test:80/sub"
+        );
+    }
+
+    #[test]
+    fn fills_blank_credentials_from_a_pasted_url() {
+        let normalize = PlaylistProfile::normalize_m3u_input;
+        assert_eq!(
+            normalize(
+                Some("http://host.test/get.php?username=u&password=p".into()),
+                None,
+                Some("mine".into()),
+                None
+            ),
+            (Some("http://host.test".into()), Some("u".into()), Some("mine".into()))
+        );
+        assert_eq!(
+            normalize(Some("http://host.test/list.m3u".into()), Some("u".into()), None, None),
+            (Some("http://host.test".into()), Some("u".into()), None)
+        );
+        assert_eq!(
+            normalize(Some("  ".into()), None, None, None),
+            (Some("  ".into()), None, None)
+        );
+    }
 }

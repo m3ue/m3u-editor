@@ -79,6 +79,8 @@ pub fn routes(route: &mut Router) {
             route.put("/playlists/{record}", source_form::update);
             route.post("/playlists/{record}/test-xtream", source_form::test_xtream);
             route.post("/playlists/{record}/test-fallback-url", source_form::test_fallback_url);
+            route.post("/playlists/{record}/test-primary-profile", source_form::test_primary_profile);
+            route.post("/playlists/{record}/test-profile", source_form::test_profile);
             // make:resource adds routes above this line
         });
     });

@@ -19,6 +19,22 @@ export const testFallbackUrl = $action<{ record: $Value } | [record: $Value] | $
     segments: ['playlists', ['', { name: 'record' }], 'test-fallback-url'],
 });
 
+/** `POST /playlists/{record}/test-primary-profile`: `app::http::ui::source_form::test_primary_profile` */
+export const testPrimaryProfile = $action<{ record: $Value } | [record: $Value] | $Value, ['post']>({
+    handler: 'app::http::ui::source_form::test_primary_profile',
+    methods: ['post'],
+    uri: '/playlists/{record}/test-primary-profile',
+    segments: ['playlists', ['', { name: 'record' }], 'test-primary-profile'],
+});
+
+/** `POST /playlists/{record}/test-profile`: `app::http::ui::source_form::test_profile` */
+export const testProfile = $action<{ record: $Value } | [record: $Value] | $Value, ['post']>({
+    handler: 'app::http::ui::source_form::test_profile',
+    methods: ['post'],
+    uri: '/playlists/{record}/test-profile',
+    segments: ['playlists', ['', { name: 'record' }], 'test-profile'],
+});
+
 /** `POST /playlists/{record}/test-xtream`: `app::http::ui::source_form::test_xtream` */
 export const testXtream = $action<{ record: $Value } | [record: $Value] | $Value, ['post']>({
     handler: 'app::http::ui::source_form::test_xtream',
@@ -35,4 +51,4 @@ export const update = $action<{ record: $Value } | [record: $Value] | $Value, ['
     segments: ['playlists', ['', { name: 'record' }]],
 });
 
-export default { edit, testFallbackUrl, testXtream, update };
+export default { edit, testFallbackUrl, testPrimaryProfile, testProfile, testXtream, update };

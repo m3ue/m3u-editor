@@ -454,6 +454,145 @@ pub async fn queue_refresh(profile_id: i64) -> laravel::Result<()> {
     Ok(())
 }
 
+/// What `ProfileService::testCredentials()` learned of a working account.
+#[derive(Debug)]
+pub struct CredentialTest {
+    pub status: String,
+    pub max_connections: i64,
+    pub active_cons: i64,
+    /// `Y-m-d`, in the editor's timezone.
+    pub exp_date: Option<String>,
+}
+
+/// `ProfileService::testCredentials()`: the account's `userInfo()` (5 seconds, the given
+/// request settings and no failover), or why it failed.
+pub async fn test_credentials(
+    xtream: crate::media::vod_metadata::Xtream,
+) -> laravel::Result<Result<CredentialTest, String>> {
+    if [&xtream.server, &xtream.username, &xtream.password]
+        .iter()
+        .any(|field| field.is_empty())
+    {
+        return Ok(Err(
+            "Missing required credentials (url, username, or password)".to_owned()
+        ));
+    }
+    let limited = xtream_connection::is_rate_limited(&xtream).await;
+    let outcome = xtream_account::user_info(xtream.clone(), 5, limited).await;
+    if outcome.cooldown_started {
+        xtream_connection::start_rate_limit_cooldown(&xtream).await;
+    }
+    let user_info = outcome
+        .info
+        .as_ref()
+        .and_then(|info| info.get("user_info"))
+        .filter(|user_info| !user_info.is_null());
+    let Some(user_info) = user_info else {
+        return Ok(Err(outcome
+            .error
+            .unwrap_or_else(|| "Invalid credentials or provider unavailable".to_owned())));
+    };
+    let field = |key: &str| user_info.get(key).filter(|value| !value.is_null());
+    let exp_date = match field("exp_date") {
+        Some(expiry) => {
+            let timezone = timezone().await?;
+            Timestamp::from_second(json::int(expiry))
+                .ok()
+                .map(|at| crate::support::php_date_format::format(&at.to_zoned_datetime(timezone), "Y-m-d"))
+        }
+        None => None,
+    };
+    Ok(Ok(CredentialTest {
+        status: field("status").map_or_else(|| "Unknown".to_owned(), json::to_string),
+        max_connections: field("max_connections").map_or(1, json::int),
+        active_cons: field("active_cons").map_or(0, json::int),
+        exp_date,
+    }))
+}
+
+/// `ProfileService::ensureM3uPrimaryProfile()`: an M3U playlist with profiles on gets its
+/// primary profile (from its URL's account), which follows the URL's account when it carries
+/// one, and takes `max_streams` when given.
+pub async fn ensure_m3u_primary_profile(
+    playlist: &crate::models::Playlist,
+    max_streams: Option<i64>,
+) -> laravel::Result<()> {
+    if playlist.xtream || !playlist.profiles_enabled {
+        return Ok(());
+    }
+    let now = app_time::now(&timezone().await?);
+    let credentials = PlaylistProfile::parse_m3u_url_credentials(playlist.url.as_deref());
+    let primary = match PlaylistProfile::primary_for(playlist.id).await? {
+        Some(primary) => primary,
+        // `createM3uPrimaryProfile()`
+        None => {
+            let id: i64 = db::table("playlist_profiles")
+                .insert_get_id(
+                    Values::new()
+                        .set("playlist_id", playlist.id)
+                        .set("user_id", playlist.user_id)
+                        .set("name", "Primary Account")
+                        .set("url", credentials.as_ref().map(|account| account.url.clone()))
+                        .set(
+                            "username",
+                            credentials
+                                .as_ref()
+                                .map_or_else(String::new, |account| account.username.clone()),
+                        )
+                        .set(
+                            "password",
+                            credentials
+                                .as_ref()
+                                .map_or_else(String::new, |account| account.password.clone()),
+                        )
+                        .set("max_streams", 1)
+                        .set("priority", 0)
+                        .set("enabled", true)
+                        .set("is_primary", true)
+                        .set("created_at", now)
+                        .set("updated_at", now),
+                    "id",
+                )
+                .await?;
+            PlaylistProfile::query()
+                .find(id)
+                .await?
+                .ok_or_else(|| laravel::Error::msg("The primary profile was not saved"))?
+        }
+    };
+    let mut updates = Values::new();
+    let mut changed = false;
+    if let Some(account) = credentials
+        && (primary.url.as_deref() != Some(account.url.as_str())
+            || primary.username.as_deref() != Some(account.username.as_str())
+            || primary.password.as_deref() != Some(account.password.as_str()))
+    {
+        updates = updates
+            .set("url", account.url)
+            .set("username", account.username)
+            .set("password", account.password);
+        changed = true;
+    }
+    if let Some(max) = max_streams.filter(|max| *max >= 1)
+        && primary.max_streams.map(i64::from) != Some(max)
+    {
+        updates = updates.set("max_streams", max);
+        changed = true;
+    }
+    if changed {
+        db::table("playlist_profiles")
+            .filter(col("id").eq(primary.id))
+            .update(updates.set("updated_at", now))
+            .await?;
+        tracing::info!(
+            playlist_id = playlist.id,
+            profile_id = primary.id,
+            "Synced M3U primary profile from playlist form"
+        );
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

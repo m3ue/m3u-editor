@@ -48,6 +48,18 @@ pub struct Playlist {
     #[default]
     pub profiles_enabled: bool,
     #[default]
+    pub bypass_provider_limits: bool,
+    #[default]
+    pub enable_provider_affinity: bool,
+    #[default]
+    pub profiles_redirect: bool,
+    #[default]
+    pub profiles_redirect_poll_provider: bool,
+    #[default]
+    pub profiles_redirect_cache_seconds: i32,
+    #[default]
+    pub profiles_redirect_hold_seconds: i32,
+    #[default]
     pub is_network_playlist: bool,
     #[default]
     pub short_urls_enabled: bool,

@@ -431,7 +431,7 @@ fn playlist_actions() -> Action {
 }
 
 /// `User::canUseProxy()`.
-fn can_use_proxy(user: &User) -> bool {
+pub(super) fn can_use_proxy(user: &User) -> bool {
     crate::xtream::features::proxy_integration_enabled() && user.has_permission("use_proxy")
 }
 
@@ -572,17 +572,7 @@ async fn pool_status(playlist_id: i64) -> laravel::Result<(i64, i64, usize)> {
             let Some(pool) = Pool::query().find(playlist_id).await? else {
                 return Ok((0, 0, 0));
             };
-            let counts: std::collections::HashMap<String, i64> = if pool.uses_profile_redirect() {
-                // Redirected streams never reach m3u-proxy; count them the way Redirect mode does
-                let base = profiles::fetch_base_counts(&pool, &profiles, false).await;
-                profiles::connection_counts(&pool, &profiles, &base, None).await
-            } else {
-                let ids: Vec<String> = profiles.iter().map(|profile| profile.id.to_string()).collect();
-                crate::proxy::client::counts_by_metadata("provider_profile_id", &ids)
-                    .await
-                    .into_iter()
-                    .collect()
-            };
+            let counts = profiles::pool_counts(&pool, &profiles).await;
             let (mut capacity, mut active) = (0, 0);
             for profile in profiles.iter().filter(|profile| profile.enabled) {
                 capacity += profile.effective_max_streams().await;

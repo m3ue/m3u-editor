@@ -9,7 +9,7 @@ import { __ } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { type ColumnSpan, type FieldAction, type Form, type FormTab } from '@/wayfinder/pages';
 
-import { type FieldValue, FormField, initialValue, isVisible, payload } from './form-field';
+import { type FieldValue, FormField, initialValue, isVisible, payload, showsOnly } from './form-field';
 import { icons } from './icons';
 
 /** A section's grid on wider screens (`FormSection::columns`); one column on narrow ones. */
@@ -29,6 +29,21 @@ function columnSpan(span: ColumnSpan): string | undefined {
         return undefined;
     }
     return { 2: 'md:col-span-2', 3: 'md:col-span-3', 4: 'md:col-span-4' }[span.columns];
+}
+
+/** `value` with `written` at `path` inside it (`['2', 'max_streams']`), copied, not changed. */
+function writeAt(value: unknown, path: string[], written: unknown): FieldValue {
+    if (path.length === 0) {
+        return written as FieldValue;
+    }
+    const [key, ...rest] = path;
+    if (Array.isArray(value)) {
+        const copy = [...value];
+        copy[Number(key)] = writeAt(copy[Number(key)], rest, written);
+        return copy as FieldValue;
+    }
+    const record = (value ?? {}) as Record<string, unknown>;
+    return { ...record, [key]: writeAt(record[key], rest, written) } as unknown as FieldValue;
 }
 
 /** A tab's fields. */
@@ -54,7 +69,7 @@ export function ResourceForm({ form }: { form: Form }) {
     const state = useForm<Record<string, FieldValue>>(
         Object.fromEntries(
             fields
-                .filter((field) => field.input.type !== 'display')
+                .filter((field) => !showsOnly.has(field.input.type))
                 .map((field) => [field.name, initialValue(field, form.values)]),
         ),
     );
@@ -76,7 +91,7 @@ export function ResourceForm({ form }: { form: Form }) {
      * Posts the fields an action sends (and a list item's value) to its route, which answers
      * with a toast, leaving the form as it is.
      */
-    const runAction = (action: FieldAction, key: string, value?: string) => {
+    const runAction = (action: FieldAction, value?: unknown, index?: number) => {
         const sent = payload(fields, state.data);
         const data: Record<string, unknown> = Object.fromEntries(
             action.sends.map((name) => [name, sent[name] ?? null]),
@@ -84,10 +99,21 @@ export function ResourceForm({ form }: { form: Form }) {
         if (value !== undefined) {
             data.value = value;
         }
-        setRunning(key);
+        if (index !== undefined) {
+            data.index = index;
+        }
+        setRunning(index === undefined ? action.name : `${action.name}:${index}`);
         router.post(action.url, data as never, {
             preserveState: true,
             preserveScroll: true,
+            onSuccess: (page) => {
+                // Values the action wrote back (`resource::fill_form`), by path
+                const filled = (page.flash as { form_state?: Record<string, unknown> }).form_state;
+                for (const [path, written] of Object.entries(filled ?? {})) {
+                    const [name, ...rest] = path.split('.');
+                    state.setData((current) => ({ ...current, [name]: writeAt(current[name], rest, written) }));
+                }
+            },
             onFinish: () => setRunning(null),
         });
     };
@@ -161,15 +187,9 @@ export function ResourceForm({ form }: { form: Form }) {
                                                         value={state.data[field.name] ?? null}
                                                         error={errorFor(field.name)}
                                                         running={running}
-                                                        onAction={(action, value, index) =>
-                                                            runAction(
-                                                                action,
-                                                                index === undefined
-                                                                    ? action.name
-                                                                    : `${action.name}:${index}`,
-                                                                value,
-                                                            )
-                                                        }
+                                                        context={state.data}
+                                                        errors={errors}
+                                                        onAction={runAction}
                                                         onChange={(value) => state.setData(field.name, value)}
                                                     />
                                                 </div>

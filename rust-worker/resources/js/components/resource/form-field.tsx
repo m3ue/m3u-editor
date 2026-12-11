@@ -1,6 +1,7 @@
-import { Eye, EyeOff, TriangleAlert, WandSparkles } from 'lucide-react';
+import { Eye, EyeOff, Info, TriangleAlert, WandSparkles } from 'lucide-react';
 import { useState } from 'react';
 
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
@@ -21,6 +22,7 @@ import {
     InputGroupText,
 } from '@/components/ui/input-group';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Spinner } from '@/components/ui/spinner';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -33,9 +35,13 @@ import { FieldActionButton } from './field-action-button';
 import { icons } from './icons';
 import { ListInput } from './list-input';
 import { MultiSelect } from './multi-select';
+import { RepeaterInput, type RepeaterItem } from './repeater-input';
 
 /** What a form holds for a field. */
-export type FieldValue = string | boolean | string[] | File | null;
+export type FieldValue = string | boolean | string[] | RepeaterItem[] | File | null;
+
+/** Inputs that only show something, and send nothing. */
+export const showsOnly = new Set(['display', 'callout', 'actions']);
 
 /** A field's starting value: the row's, else the field's default. */
 export function initialValue(field: FieldDefinition, values?: Record<string, unknown>): FieldValue {
@@ -54,7 +60,11 @@ export function initialValue(field: FieldDefinition, values?: Record<string, unk
         case 'number':
             return field.input.default === null ? '' : String(field.input.default);
         case 'display':
+        case 'callout':
+        case 'actions':
             return null;
+        case 'repeater':
+            return [];
         case 'toggle':
             return field.input.default;
         case 'checkboxes':
@@ -68,9 +78,25 @@ export function initialValue(field: FieldDefinition, values?: Record<string, unk
     }
 }
 
-/** Whether a field (or section) shows: always, or while every field it follows holds its value. */
-export function isVisible(field: Pick<FieldDefinition, 'visible_when'>, data: Record<string, unknown>): boolean {
-    return field.visible_when.every((condition) => data[condition.field] === condition.value);
+/**
+ * Whether a field (or section, or action) shows: while every field it follows holds its value,
+ * unless every one of its `hidden_when` values is held.
+ */
+export function isVisible(
+    field: Pick<FieldDefinition, 'visible_when'> & { hidden_when?: FieldDefinition['hidden_when'] },
+    data: Record<string, unknown>,
+): boolean {
+    const holds = (condition: { field: string; value: unknown }) => data[condition.field] === condition.value;
+    const hidden = field.hidden_when !== undefined && field.hidden_when.length > 0 && field.hidden_when.every(holds);
+    return field.visible_when.every(holds) && !hidden;
+}
+
+/** A number field's text as a number (or null when empty). */
+function asNumber(value: unknown): unknown {
+    if (typeof value === 'number') {
+        return value;
+    }
+    return typeof value === 'string' && value.trim() !== '' ? Number(value) : null;
 }
 
 /**
@@ -82,7 +108,7 @@ export function payload(fields: FieldDefinition[], data: Record<string, unknown>
     const byName = new Map(fields.map((field) => [field.name, field]));
     for (const [name, value] of Object.entries(data)) {
         const field = byName.get(name);
-        if (field && (!isVisible(field, data) || field.input.type === 'display')) {
+        if (field && (!isVisible(field, data) || showsOnly.has(field.input.type))) {
             continue;
         }
         // No file picked: the stored one stays
@@ -90,7 +116,17 @@ export function payload(fields: FieldDefinition[], data: Record<string, unknown>
             continue;
         }
         if (field?.input.type === 'number') {
-            sent[name] = typeof value === 'string' && value.trim() !== '' ? Number(value) : null;
+            sent[name] = asNumber(value);
+        } else if (field?.input.type === 'repeater' && Array.isArray(value)) {
+            // Each card's numbers as numbers
+            const numbers = new Set(
+                field.input.fields.filter((item) => item.input.type === 'number').map((item) => item.name),
+            );
+            sent[name] = (value as RepeaterItem[]).map((item) =>
+                Object.fromEntries(
+                    Object.entries(item).map(([key, entry]) => [key, numbers.has(key) ? asNumber(entry) : entry]),
+                ),
+            );
         } else {
             sent[name] = value;
         }
@@ -147,6 +183,8 @@ export function FormField({
     field,
     value,
     error,
+    context,
+    errors,
     running,
     onAction,
     onChange,
@@ -154,10 +192,14 @@ export function FormField({
     field: FieldDefinition;
     value: FieldValue;
     error?: string;
+    /** The whole form's values, which a repeater's cards may follow. */
+    context?: Record<string, unknown>;
+    /** The form's errors by path, for a repeater's cards. */
+    errors?: Record<string, string | undefined>;
     /** The action running, `name` (or `name:index` for a list item's). */
     running?: string | null;
     /** Runs one of the field's actions, a list item's with the item. */
-    onAction?: (action: FieldAction, value?: string, index?: number) => void;
+    onAction?: (action: FieldAction, value?: unknown, index?: number) => void;
     onChange: (value: FieldValue) => void;
 }) {
     const [revealed, setRevealed] = useState(false);
@@ -198,7 +240,12 @@ export function FormField({
     if (field.input.type === 'toggle') {
         return (
             <Field orientation="horizontal" data-invalid={!!error}>
-                <Switch id={id} checked={value === true} onCheckedChange={(checked) => onChange(checked)} />
+                <Switch
+                    id={id}
+                    checked={value === true}
+                    disabled={field.disabled}
+                    onCheckedChange={(checked) => onChange(checked)}
+                />
                 <FieldContent>
                     <FieldLabel htmlFor={id}>{label}</FieldLabel>
                     {help}
@@ -209,7 +256,7 @@ export function FormField({
     }
 
     if (field.input.type === 'checkboxes') {
-        const checked = Array.isArray(value) ? value : [];
+        const checked = Array.isArray(value) ? (value as string[]) : [];
         const toggle = (option: string, on: boolean) =>
             onChange(on ? [...checked, option] : checked.filter((item) => item !== option));
         const values = field.input.options.map((option) => option.value);
@@ -298,7 +345,7 @@ export function FormField({
                 <MultiSelect
                     id={id}
                     options={field.input.options}
-                    value={Array.isArray(value) ? value : []}
+                    value={Array.isArray(value) ? (value as string[]) : []}
                     placeholder={placeholder}
                     onChange={onChange}
                 />
@@ -314,7 +361,7 @@ export function FormField({
                 {labelRow}
                 <ListInput
                     id={id}
-                    value={Array.isArray(value) ? value : []}
+                    value={Array.isArray(value) ? (value as string[]) : []}
                     placeholder={placeholder}
                     maxItems={field.input.max_items}
                     addLabel={field.input.add_label}
@@ -325,6 +372,70 @@ export function FormField({
                 />
                 {help}
                 {invalid}
+            </Field>
+        );
+    }
+
+    if (field.input.type === 'callout') {
+        const warning = field.input.tone === 'warning' || field.input.tone === 'danger';
+        const Icon = warning ? TriangleAlert : Info;
+        return (
+            <Alert className={cn(warning && 'border-amber-500/50 bg-amber-500/5 text-amber-700 dark:text-amber-400')}>
+                <Icon />
+                {field.input.title && <AlertTitle>{__(field.input.title)}</AlertTitle>}
+                <AlertDescription className="whitespace-pre-line">{__(field.input.description)}</AlertDescription>
+            </Alert>
+        );
+    }
+
+    if (field.input.type === 'actions') {
+        return (
+            <div className="flex h-full flex-wrap items-end gap-2">
+                {field.input.actions
+                    .filter((action) => isVisible(action, context ?? {}))
+                    .map((action) => {
+                        const Icon = action.icon ? icons[action.icon] : null;
+                        const busy = running === action.name;
+                        return (
+                            <Button
+                                key={action.name}
+                                type="button"
+                                variant="outline"
+                                title={action.tooltip ? __(action.tooltip) : undefined}
+                                disabled={busy || !onAction}
+                                onClick={() => onAction?.(action)}
+                            >
+                                {busy ? <Spinner /> : Icon && <Icon />}
+                                {__(action.label)}
+                            </Button>
+                        );
+                    })}
+            </div>
+        );
+    }
+
+    if (field.input.type === 'repeater') {
+        return (
+            <Field data-invalid={!!error}>
+                <FieldLabel>{label}</FieldLabel>
+                {help}
+                <RepeaterInput
+                    id={id}
+                    name={field.name}
+                    value={Array.isArray(value) ? (value as RepeaterItem[]) : []}
+                    fields={field.input.fields}
+                    columns={field.input.columns}
+                    addLabel={field.input.add_label}
+                    itemLabel={field.input.item_label}
+                    newItemLabel={field.input.new_item_label}
+                    itemDefaults={field.input.item_defaults}
+                    itemAction={field.input.item_action}
+                    context={context ?? {}}
+                    errors={errors ?? {}}
+                    running={running}
+                    onAction={onAction}
+                    onChange={onChange}
+                />
             </Field>
         );
     }

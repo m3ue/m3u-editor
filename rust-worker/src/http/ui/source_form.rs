@@ -5,9 +5,10 @@
 use std::collections::BTreeMap;
 
 use laravel::auth::Authenticated;
-use laravel::db::{self, col};
+use laravel::db::{self, Values, col};
 use laravel::http::UploadedFile;
 use laravel::prelude::*;
+use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
 use laravel::validation::{Field as InputField, RuleError, Sometimes, ValidationRule, invalid};
 use laravel_rust_wayfinder::Page;
@@ -15,13 +16,16 @@ use serde_json::{Value, json};
 
 use super::default_auth::{self, UrlSafeCredential};
 use super::resource::{
-    Action, Choice, Field, FieldAction, Form, FormSection, FormTab, Icon, Method, persistent_toast, toast,
+    Action, Choice, Field, FieldAction, Form, FormSection, FormTab, Icon, Method, Tone, fill_form, persistent_toast,
+    toast,
 };
 use super::sources::{find, fresh_timestamp};
 use super::url_rules::{UrlIsAllowed, UrlOrLocalPath};
 use crate::media::vod_metadata::Xtream;
 use crate::models::{MediaServerIntegration, Network, Playlist, PlaylistAuth, User};
 use crate::playlist::{actions, xtream_account, xtream_connection};
+use crate::proxy::playlist::Pool;
+use crate::proxy::profiles::PlaylistProfile;
 use crate::support::cron::{self, NextRun};
 use crate::support::settings::GeneralSettings;
 use crate::support::{json as php_json, lang, php_date_format};
@@ -61,14 +65,14 @@ pub async fn edit(user: Authenticated<User>, Params(id): Params<i64>) -> laravel
     Ok(Edit {
         title: playlist.name.clone(),
         actions: vec![Action::visit("view", "View Playlist", format!("/playlists/{}", playlist.id)).icon(Icon::Eye)],
-        form: form(&playlist, &settings).await?,
+        form: form(&playlist, &settings, &user).await?,
     }
     .render()
     .into_response())
 }
 
 /// The form, filled with the source's values.
-async fn form(playlist: &Playlist, settings: &GeneralSettings) -> laravel::Result<Form> {
+async fn form(playlist: &Playlist, settings: &GeneralSettings, user: &User) -> laravel::Result<Form> {
     let timezone = settings.timezone();
     let date_format = settings.string("date_format").unwrap_or_else(|| "Y-m-d H:i:s".into());
     // `DateFormatService::format()`: the columns hold the editor's wall clock, read as UTC
@@ -137,7 +141,7 @@ async fn form(playlist: &Playlist, settings: &GeneralSettings) -> laravel::Resul
     )
     .icon(Icon::KeyRound);
 
-    let types = type_tab(playlist);
+    let types = type_tab(playlist, user).await?;
 
     let scheduling = FormTab::new(
         "scheduling",
@@ -176,6 +180,30 @@ async fn form(playlist: &Playlist, settings: &GeneralSettings) -> laravel::Resul
     .icon(Icon::CalendarClock);
 
     let config = |key: &str| playlist.config(key).cloned().unwrap_or(Value::Null);
+    let primary_max_streams = PlaylistProfile::primary_for(playlist.id)
+        .await?
+        .and_then(|profile| profile.max_streams)
+        .unwrap_or(1);
+    // The repeater's cards, with each saved password so it can be revealed, as the panel did
+    let additional_profiles: Vec<Value> = PlaylistProfile::query()
+        .filter(PlaylistProfile::playlist_id.eq(playlist.id) & PlaylistProfile::is_primary.eq(false))
+        .order_by(PlaylistProfile::priority.asc())
+        .get()
+        .await?
+        .into_iter()
+        .map(|profile| {
+            json!({
+                "id": profile.id,
+                "name": profile.name,
+                "url": profile.url,
+                "username": profile.username,
+                "password": profile.password,
+                "max_streams": profile.max_streams,
+                "priority": profile.priority,
+                "enabled": profile.enabled,
+            })
+        })
+        .collect();
     let fallback_urls: Vec<String> = crate::playlist::output::items(playlist.xtream_fallback_urls.as_ref())
         .iter()
         .map(php_json::to_string)
@@ -198,6 +226,34 @@ async fn form(playlist: &Playlist, settings: &GeneralSettings) -> laravel::Resul
             "disable_ssl_verification".to_owned(),
             json!(playlist.disable_ssl_verification),
         ),
+        ("profiles_enabled".to_owned(), json!(playlist.profiles_enabled)),
+        (
+            "bypass_provider_limits".to_owned(),
+            json!(playlist.bypass_provider_limits),
+        ),
+        (
+            "enable_provider_affinity".to_owned(),
+            json!(playlist.enable_provider_affinity),
+        ),
+        // Without proxy access Redirect is the only mode, so it shows on
+        (
+            "profiles_redirect".to_owned(),
+            json!(playlist.profiles_redirect || !super::sources::can_use_proxy(user)),
+        ),
+        (
+            "profiles_redirect_poll_provider".to_owned(),
+            json!(playlist.profiles_redirect_poll_provider),
+        ),
+        (
+            "profiles_redirect_cache_seconds".to_owned(),
+            json!(playlist.profiles_redirect_cache_seconds),
+        ),
+        (
+            "profiles_redirect_hold_seconds".to_owned(),
+            json!(playlist.profiles_redirect_hold_seconds),
+        ),
+        ("primary_profile_max_streams".to_owned(), json!(primary_max_streams)),
+        ("additional_profiles".to_owned(), json!(additional_profiles)),
         ("name".to_owned(), json!(playlist.name)),
         ("short_urls_enabled".to_owned(), json!(playlist.short_urls_enabled)),
         ("edit_uuid".to_owned(), json!(false)),
@@ -229,7 +285,7 @@ async fn form(playlist: &Playlist, settings: &GeneralSettings) -> laravel::Resul
 
 /// The Type tab: an M3U URL or file, or an Xtream account (its URL and failover URLs, its
 /// credentials and what it imports), then the request settings.
-fn type_tab(playlist: &Playlist) -> FormTab {
+async fn type_tab(playlist: &Playlist, user: &User) -> laravel::Result<FormTab> {
     let xtream_only = |field: Field| field.visible_when_equals("xtream", "1");
     let m3u_only = |field: Field| field.visible_when_equals("xtream", "0");
 
@@ -285,7 +341,7 @@ fn type_tab(playlist: &Playlist) -> FormTab {
         ));
     }
 
-    FormTab::new(
+    Ok(FormTab::new(
         "type",
         "Type",
         vec![
@@ -353,9 +409,322 @@ fn type_tab(playlist: &Playlist) -> FormTab {
                 ],
             )
             .columns(3),
+        ]
+        .into_iter()
+        .chain(profiles_sections(playlist, user).await?)
+        .collect(),
+    )
+    .icon(Icon::FileText))
+}
+
+/// Type's Provider Profiles (`Section::make('Provider Profiles')`): the pool's switches,
+/// Redirect mode's settings, the primary account and the additional ones, and the pool's
+/// status. A network's playlist has none.
+async fn profiles_sections(playlist: &Playlist, user: &User) -> laravel::Result<Vec<FormSection>> {
+    if playlist.is_network_playlist {
+        return Ok(Vec::new());
+    }
+    let proxy = super::sources::can_use_proxy(user);
+    let xtream_only = |field: Field| field.visible_when_equals("xtream", "1");
+    let m3u_only = |field: Field| field.visible_when_equals("xtream", "0");
+    let description = if playlist.xtream {
+        "Pool multiple Xtream accounts from this provider to increase concurrent stream capacity."
+    } else {
+        "Pool multiple accounts from this provider under one M3U playlist. Channels and groups sync from the primary account; each additional profile's credentials are swapped into the stream URL when a stream starts."
+    };
+
+    let switches = FormSection::new(
+        Some("Provider Profiles"),
+        vec![
+            Field::toggle("profiles_enabled", "Enable Provider Profiles").column_span_full().help(if proxy {
+                "NOTE: When enabled, proxy mode is required for accurate connection tracking, unless Redirect mode is used."
+            } else {
+                "The proxy is not available to you, so Provider Profiles redirect players straight to the provider."
+            }),
+            Field::toggle("bypass_provider_limits", "Bypass Provider Connection Limits")
+                .visible_when("profiles_enabled")
+                .hint("Only the \"Available Streams\" setting (Output tab) will determine when 503 errors are returned. Enable this if you use stream pooling or if your provider allows more connections than reported.")
+                .help("When enabled, the proxy will attempt to start streams even if the provider's reported connection limit has been reached."),
+            Field::toggle("enable_provider_affinity", "Enable Provider Affinity")
+                .visible_when("profiles_enabled")
+                .hint("When enabled, the proxy will remember which provider profile a client was assigned to and prefer it on subsequent requests. This prevents unnecessary profile switches during channel changes.")
+                .help("Remember which provider profile a client was assigned to and prefer it on subsequent requests."),
+            // Without proxy access Redirect is the only mode that pools accounts
+            Field::toggle("profiles_redirect", "Redirect Players to Provider")
+                .visible_when("profiles_enabled")
+                .disabled(!proxy)
+                .hint("Instead of proxying, send each player straight to the provider using an account with a free slot. Streams do not pass through this server.")
+                .help("Players connect to the provider directly. Stream proxy features (transcoding, sharing one connection between viewers, stopping the oldest stream) are not available."),
+            Field::callout(
+                "provider_limits_warning",
+                Some("Provider Limits Warning"),
+                "Provider connection limits will not be enforced. If the provider strictly enforces its limit, streams may fail at the provider level rather than being blocked by the proxy.",
+                Tone::Warning,
+            )
+            .column_span_full()
+            .visible_when("profiles_enabled")
+            .visible_when("bypass_provider_limits"),
         ],
     )
-    .icon(Icon::FileText)
+    .description(description)
+    .columns(3);
+
+    let redirect = FormSection::new(
+        Some("Redirect Mode"),
+        vec![
+            xtream_only(Field::toggle("profiles_redirect_poll_provider", "Poll Provider for Active Connections"))
+                .on()
+                .hint("Ask each account how many streams it is using before picking one. When off, every redirect counts as a busy stream for the hold time instead.")
+                .help("Most accurate, but depends on the provider reporting active connections correctly."),
+            xtream_only(Field::number("profiles_redirect_cache_seconds", "Provider Count Cache (seconds)", Some(1), Some(300)))
+                .visible_when("profiles_redirect_poll_provider")
+                .required()
+                .default("10")
+                .placeholder("10")
+                .help("How long a provider's active connection count is reused before asking again."),
+            Field::number("profiles_redirect_hold_seconds", "Connection Hold (seconds)", Some(1), Some(86400))
+                .hidden_when_all(&[("xtream", json!("1")), ("profiles_redirect_poll_provider", json!(true))])
+                .required()
+                .default("3600")
+                .placeholder("3600")
+                .help("How long each redirect counts as a busy stream. A new stream from the same player replaces its previous one."),
+            Field::callout(
+                "redirect_mode_warning",
+                Some("Redirect Mode Warning"),
+                "Players receive the provider account's username and password in the stream URL, and the provider sees each account used from your viewers' own IP addresses. Some providers ban accounts that are shared this way.",
+                Tone::Warning,
+            )
+            .column_span_full(),
+        ],
+    )
+    .columns(3)
+    .visible_when_equals("profiles_enabled", true)
+    .visible_when_equals("profiles_redirect", true);
+
+    let primary_profile = PlaylistProfile::primary_for(playlist.id).await?;
+    let primary = FormSection::new(
+        Some("Primary Profile"),
+        vec![
+            xtream_only(Field::callout(
+                "primary_account_xtream",
+                Some("Primary Account"),
+                describe_xtream_primary(playlist, primary_profile.as_ref()),
+                Tone::Info,
+            ))
+            .column_span_full(),
+            m3u_only(Field::callout(
+                "primary_account_m3u",
+                Some("Primary Account"),
+                describe_m3u_primary(playlist, primary_profile.as_ref()),
+                Tone::Info,
+            ))
+            .column_span_full(),
+            m3u_only(Field::number(
+                "primary_profile_max_streams",
+                "Primary Max Streams",
+                Some(1),
+                None,
+            ))
+            .default("1")
+            .help(
+                "Concurrent streams this account allows. M3U providers cannot be queried for this, so set it manually.",
+            ),
+            xtream_only(Field::buttons_row(
+                "primary_profile_actions",
+                vec![
+                    FieldAction::new(
+                        "test_primary_profile",
+                        "Test Primary",
+                        format!("/playlists/{}/test-primary-profile", playlist.id),
+                    )
+                    .icon(Icon::Signal)
+                    .tooltip("Test primary account credentials and detect max connections")
+                    .sends(&[
+                        "xtream_url",
+                        "xtream_username",
+                        "xtream_password",
+                        "user_agent",
+                        "disable_ssl_verification",
+                    ]),
+                ],
+            )),
+        ],
+    )
+    .columns(2)
+    .visible_when_equals("profiles_enabled", true);
+
+    let next_priority = PlaylistProfile::query()
+        .filter(PlaylistProfile::playlist_id.eq(playlist.id))
+        .get()
+        .await?
+        .iter()
+        .filter_map(|profile| profile.priority)
+        .max()
+        .unwrap_or(0)
+        + 1;
+    let url_placeholder = playlist
+        .config("url")
+        .map(php_json::to_string)
+        .or_else(|| primary_profile.as_ref().and_then(|profile| profile.url.clone()))
+        .unwrap_or_else(|| "http://provider.com:port".to_owned());
+    let additional = FormSection::new(
+        Some("Additional Profiles"),
+        vec![
+            Field::repeater(
+                "additional_profiles",
+                "Additional Profiles",
+                vec![
+                    Field::text("name", "Profile Name").placeholder("Backup Account").column_span(2),
+                    xtream_only(Field::text("url", "Provider URL"))
+                        .placeholder(&url_placeholder)
+                        .column_span(2)
+                        .help("Leave blank to use the same provider as the primary account."),
+                    m3u_only(Field::text("url", "Provider URL or M3U URL"))
+                        .placeholder(&url_placeholder)
+                        .column_span(2)
+                        .help("Leave blank to use the same provider as the primary account. You can also paste this account's full M3U URL and its username and password will be filled in automatically."),
+                    Field::text("username", "Username"),
+                    Field::password("password", "Password"),
+                    xtream_only(Field::number("max_streams", "Max Streams", Some(1), None))
+                        .help("Use \"Test\" to auto-detect from provider."),
+                    m3u_only(Field::number("max_streams", "Max Streams", Some(1), None))
+                        .help("Concurrent streams this account allows."),
+                    Field::number("priority", "Priority", None, None).help("Lower = tried first"),
+                    Field::toggle("enabled", "Enabled").on(),
+                ],
+                4,
+            )
+            .column_span_full()
+            .repeater_items(
+                "Add Profile",
+                &["name", "username"],
+                "New Profile",
+                BTreeMap::from([
+                    ("max_streams".to_owned(), json!(1)),
+                    ("priority".to_owned(), json!(next_priority)),
+                    ("enabled".to_owned(), json!(true)),
+                ]),
+            )
+            .item_action(
+                // M3U providers expose no account API to test against
+                FieldAction::new("test_profile", "Test", format!("/playlists/{}/test-profile", playlist.id))
+                    .icon(Icon::Signal)
+                    .tooltip("Test credentials and auto-detect max connections")
+                    .sends(&["user_agent", "disable_ssl_verification"])
+                    .visible_when_equals("xtream", "1"),
+            ),
+            Field::callout("pool_status", Some("Pool Status"), pool_status(playlist).await?, Tone::Info).column_span_full(),
+        ],
+    )
+    .visible_when_equals("profiles_enabled", true);
+
+    Ok(vec![switches, redirect, primary, additional])
+}
+
+/// The Xtream primary account's callout.
+fn describe_xtream_primary(playlist: &Playlist, primary: Option<&PlaylistProfile>) -> String {
+    if !playlist.xtream_config.as_ref().is_some_and(php_json::truthy) {
+        return "Configure Xtream credentials above first.".to_owned();
+    }
+    let username = playlist
+        .config("username")
+        .filter(|username| !username.is_null())
+        .map_or_else(|| "Unknown".to_owned(), php_json::to_string);
+    match primary {
+        Some(profile) => format!(
+            "Username: {username} | Max Streams: {} (Provider: {})",
+            profile.max_streams.unwrap_or(1),
+            profile
+                .provider_info
+                .as_ref()
+                .and_then(|info| info.get("user_info"))
+                .and_then(|info| info.get("max_connections"))
+                .filter(|max| !max.is_null())
+                .map_or_else(|| "Unknown".to_owned(), php_json::to_string)
+        ),
+        None => format!("Username: {username} (Profile will be created when saved)"),
+    }
+}
+
+/// `describeM3uPrimaryProfile()`, from the saved M3U URL.
+fn describe_m3u_primary(playlist: &Playlist, primary: Option<&PlaylistProfile>) -> String {
+    if let Some(profile) = primary {
+        let credentials = match profile
+            .username
+            .as_deref()
+            .filter(|username| !username.trim().is_empty())
+        {
+            Some(username) => format!("Username: {username}"),
+            None => "Credentials: parsed from each stream URL (none found in the M3U URL)".to_owned(),
+        };
+        return format!("{credentials} | Max Streams: {}", profile.max_streams.unwrap_or(1));
+    }
+    match PlaylistProfile::parse_m3u_url_credentials(playlist.url.as_deref()) {
+        Some(account) => format!("Username: {} (Profile will be created when saved)", account.username),
+        None => "No credentials found in the M3U URL; they will be parsed from each stream URL instead (Profile will be created when saved)".to_owned(),
+    }
+}
+
+/// The Pool Status callout (`ProfileService::getPoolStatus()`): the totals, then each
+/// profile's streams. An Xtream primary not created yet counts from the playlist's status.
+async fn pool_status(playlist: &Playlist) -> laravel::Result<String> {
+    if !playlist.profiles_enabled {
+        return Ok("Enable profiles to see pool status.".to_owned());
+    }
+    let profiles = PlaylistProfile::query()
+        .filter(PlaylistProfile::playlist_id.eq(playlist.id))
+        .order_by(PlaylistProfile::id.asc())
+        .get()
+        .await?;
+    let counts = match Pool::query().find(playlist.id).await? {
+        Some(pool) => crate::proxy::profiles::pool_counts(&pool, &profiles).await,
+        None => Default::default(),
+    };
+    let (mut capacity, mut active) = (0, 0);
+    let mut lines = Vec::new();
+    if !profiles.iter().any(|profile| profile.is_primary) && playlist.xtream {
+        let user_info = playlist
+            .xtream_status
+            .as_ref()
+            .and_then(|status| status.get("user_info"));
+        let field = |key: &str, default: i64| {
+            user_info
+                .and_then(|info| info.get(key))
+                .filter(|value| !value.is_null())
+                .map_or(default, php_json::int)
+        };
+        let (max, streams) = (field("max_connections", 1), field("active_cons", 0));
+        capacity += max;
+        active += streams;
+        lines.push(format!("✓ ⭐ Primary: {streams}/{max} streams"));
+    }
+    for profile in &profiles {
+        let max = profile.effective_max_streams().await;
+        let streams = counts.get(&profile.id.to_string()).copied().unwrap_or(0);
+        if profile.enabled {
+            capacity += max;
+            active += streams;
+        }
+        let name = if profile.is_primary {
+            "⭐ Primary".to_owned()
+        } else {
+            profile
+                .name
+                .clone()
+                .unwrap_or_else(|| format!("Profile #{}", profile.id))
+        };
+        let icon = if profile.enabled { "✓" } else { "✗" };
+        lines.push(format!("{icon} {name}: {streams}/{max} streams"));
+    }
+    let mut text = format!(
+        "Total: {active}/{capacity} active | {} available",
+        (capacity - active).max(0)
+    );
+    for line in lines {
+        text.push('\n');
+        text.push_str(&line);
+    }
+    Ok(text)
 }
 
 /// The Playlist Auths the source may have: those assigned to it ("(currently assigned)"),
@@ -487,6 +856,18 @@ pub struct SourceForm {
     #[validate(required, label = "User Agent")]
     user_agent: Sometimes<String>,
     disable_ssl_verification: Sometimes<bool>,
+    profiles_enabled: Sometimes<bool>,
+    bypass_provider_limits: Sometimes<bool>,
+    enable_provider_affinity: Sometimes<bool>,
+    profiles_redirect: Sometimes<bool>,
+    profiles_redirect_poll_provider: Sometimes<bool>,
+    #[validate(required, min_value(1), max_value(300), label = "Provider Count Cache (seconds)")]
+    profiles_redirect_cache_seconds: Sometimes<i32>,
+    #[validate(required, min_value(1), max_value(86400), label = "Connection Hold (seconds)")]
+    profiles_redirect_hold_seconds: Sometimes<i32>,
+    #[validate(min_value(1), label = "Primary Max Streams")]
+    primary_profile_max_streams: Sometimes<Option<i64>>,
+    additional_profiles: Sometimes<Vec<ProfileItem>>,
 }
 
 /// Save the form (`$playlist->update($data)`).
@@ -596,6 +977,59 @@ pub async fn update(user: Authenticated<User>, Params(id): Params<i64>, request:
     if let Sometimes::Present(disabled) = input.disable_ssl_verification {
         after.disable_ssl_verification = disabled;
     }
+    // Provider Profiles' switches. Without proxy access Redirect is forced on (the panel's
+    // disabled toggle dehydrated as on), and switching profiles on (or Redirect) sets the
+    // proxy to the other mode, as the toggles' `afterStateUpdated` did
+    let proxy = super::sources::can_use_proxy(&user);
+    for (present, column) in [
+        (&input.profiles_enabled, &mut after.profiles_enabled),
+        (&input.bypass_provider_limits, &mut after.bypass_provider_limits),
+        (&input.enable_provider_affinity, &mut after.enable_provider_affinity),
+        (&input.profiles_redirect, &mut after.profiles_redirect),
+        (
+            &input.profiles_redirect_poll_provider,
+            &mut after.profiles_redirect_poll_provider,
+        ),
+    ] {
+        if let Sometimes::Present(value) = present {
+            *column = *value;
+        }
+    }
+    if !proxy && input.profiles_redirect.present().is_some() {
+        after.profiles_redirect = true;
+    }
+    if let Sometimes::Present(seconds) = input.profiles_redirect_cache_seconds {
+        after.profiles_redirect_cache_seconds = seconds;
+    }
+    if let Sometimes::Present(seconds) = input.profiles_redirect_hold_seconds {
+        after.profiles_redirect_hold_seconds = seconds;
+    }
+    if input.profiles_enabled.present() == Some(&true) {
+        let token = crate::config::editor().m3u_proxy_token.clone().unwrap_or_default();
+        if !after.profiles_redirect && token.trim().is_empty() {
+            invalid!(profiles_enabled => lang::trans(
+                "Provider Profiles require the m3u-proxy to be configured. Please ensure M3U_PROXY_TOKEN is set.",
+                &[],
+            ));
+        }
+        if !playlist.profiles_enabled || playlist.profiles_redirect != after.profiles_redirect {
+            after.enable_proxy = !after.profiles_redirect;
+        }
+    }
+    // The additional profiles' credentials: required unless an M3U URL carries them, and a
+    // saved profile's password stays when left blank
+    if let Sometimes::Present(items) = &input.additional_profiles {
+        for (index, item) in items.iter().enumerate() {
+            let needs_credentials =
+                after.xtream || PlaylistProfile::parse_m3u_url_credentials(item.url.as_deref()).is_none();
+            if needs_credentials && blank(&item.username) {
+                invalid!(format!("additional_profiles.{index}.username") => lang::trans("The :attribute field is required.", &[("attribute", &lang::trans("Username", &[]))]));
+            }
+            if needs_credentials && item.id.is_none() && blank(&item.password) {
+                invalid!(format!("additional_profiles.{index}.password") => lang::trans("The :attribute field is required.", &[("attribute", &lang::trans("Password", &[]))]));
+            }
+        }
+    }
     let now = fresh_timestamp().await?;
     // "Assigned Auths" (saved directly, not a column): only those the field offered
     if let Sometimes::Present(picked) = input.assigned_auth_ids {
@@ -610,6 +1044,15 @@ pub async fn update(user: Authenticated<User>, Params(id): Params<i64>, request:
 
     let root = crate::http::base_url::root_url(&request);
     actions::save(&playlist, &after, Some(&root), now).await?;
+    // The repeater's relationship, then `afterSave()`'s M3U primary profile
+    if let Sometimes::Present(items) = input.additional_profiles {
+        save_additional_profiles(&after, items, now).await?;
+    }
+    let primary_max = match input.primary_profile_max_streams {
+        Sometimes::Present(max) => max,
+        Sometimes::Missing => None,
+    };
+    crate::playlist::profiles::ensure_m3u_primary_profile(&after, primary_max).await?;
     toast("success", "Saved", None)?;
     Ok(Redirect::back())
 }
@@ -703,19 +1146,13 @@ async fn test_connection(
     input: &ConnectionTest,
     no_response: &str,
 ) -> laravel::Result<()> {
-    let xtream = Xtream {
-        server: url.clone(),
+    let xtream = form_connection(
+        url.clone(),
         username,
         password,
-        fallback_urls: Vec::new(),
-        user_agent: input
-            .user_agent
-            .clone()
-            .filter(|agent| !agent.is_empty())
-            .unwrap_or_else(|| xtream_connection::DEFAULT_USER_AGENT.to_owned()),
-        verify_tls: !input.disable_ssl_verification.unwrap_or(false),
-        retry_limit: 5,
-    };
+        input.user_agent.clone(),
+        input.disable_ssl_verification,
+    );
     let limited = xtream_connection::is_rate_limited(&xtream).await;
     let outcome = xtream_account::user_info(xtream.clone(), 10, limited).await;
     if outcome.cooldown_started {
@@ -773,4 +1210,311 @@ async fn test_connection(
 /// A value PHP's `empty()` passes.
 fn filled(value: Option<&Value>) -> Option<&Value> {
     value.filter(|value| php_json::truthy(value))
+}
+
+/// Whether an optional text is empty (Filament's `blank()`).
+fn blank(value: &Option<String>) -> bool {
+    value.as_deref().is_none_or(|value| value.trim().is_empty())
+}
+
+/// One of the Additional Profiles (a `playlist_profiles` row that isn't the primary).
+#[laravel::input]
+pub struct ProfileItem {
+    id: Option<i64>,
+    #[validate(max_length(255))]
+    name: Option<String>,
+    #[validate(max_length(255), UrlIsAllowed, label = "Provider URL")]
+    url: Option<String>,
+    #[validate(max_length(255), label = "Username")]
+    username: Option<String>,
+    #[validate(max_length(255), label = "Password")]
+    password: Option<String>,
+    #[validate(min_value(1), label = "Max Streams")]
+    max_streams: Option<i32>,
+    priority: Option<i32>,
+    enabled: Option<bool>,
+}
+
+/// The Additional Profiles repeater's relationship: the source's other profiles updated,
+/// added and removed as the list says. M3U profiles take a pasted URL's account; Xtream ones
+/// at one stream ask the provider for their limit (`mutateRelationshipDataBefore*Using()`).
+async fn save_additional_profiles(playlist: &Playlist, items: Vec<ProfileItem>, now: Timestamp) -> laravel::Result<()> {
+    let existing = PlaylistProfile::query()
+        .filter(PlaylistProfile::playlist_id.eq(playlist.id) & PlaylistProfile::is_primary.eq(false))
+        .get()
+        .await?;
+    let mut kept = Vec::new();
+    for item in items {
+        let stored = item.id.and_then(|id| existing.iter().find(|profile| profile.id == id));
+        let filled = |value: Option<String>| value.filter(|value| !value.trim().is_empty());
+        let mut url = filled(item.url).or_else(|| stored.and_then(|profile| profile.url.clone()));
+        let mut username = item.username;
+        let mut password = filled(item.password).or_else(|| stored.and_then(|profile| profile.password.clone()));
+        let mut max_streams = item.max_streams.unwrap_or(1);
+        if playlist.xtream {
+            if max_streams <= 1 && !blank(&username) && !blank(&password) {
+                let server = url
+                    .clone()
+                    .or_else(|| {
+                        playlist
+                            .config("url")
+                            .or_else(|| playlist.config("server"))
+                            .map(php_json::to_string)
+                    })
+                    .filter(|server| !server.is_empty());
+                if let Some(server) = server {
+                    let xtream = form_connection(
+                        server,
+                        username.clone().unwrap_or_default(),
+                        password.clone().unwrap_or_default(),
+                        playlist.user_agent.clone(),
+                        Some(playlist.disable_ssl_verification),
+                    );
+                    if let Ok(found) = crate::playlist::profiles::test_credentials(xtream).await?
+                        && found.max_connections > 1
+                    {
+                        max_streams = i32::try_from(found.max_connections).unwrap_or(i32::MAX);
+                    }
+                }
+            }
+        } else {
+            (url, username, password) = PlaylistProfile::normalize_m3u_input(url, username, password, stored);
+        }
+        let values = Values::new()
+            .set("name", item.name)
+            .set("url", url)
+            .set("username", username.unwrap_or_default())
+            .set("password", password.unwrap_or_default())
+            .set("max_streams", max_streams)
+            .set("priority", item.priority.unwrap_or(0))
+            .set("enabled", item.enabled.unwrap_or(true))
+            .set("updated_at", now);
+        match stored {
+            Some(profile) => {
+                db::table("playlist_profiles")
+                    .filter(col("id").eq(profile.id))
+                    .update(values)
+                    .await?;
+                kept.push(profile.id);
+            }
+            None => {
+                let id: i64 = db::table("playlist_profiles")
+                    .insert_get_id(
+                        values
+                            .set("playlist_id", playlist.id)
+                            .set("user_id", playlist.user_id)
+                            .set("is_primary", false)
+                            .set("created_at", now),
+                        "id",
+                    )
+                    .await?;
+                kept.push(id);
+            }
+        }
+    }
+    let removed: Vec<i64> = existing
+        .iter()
+        .map(|profile| profile.id)
+        .filter(|id| !kept.contains(id))
+        .collect();
+    if !removed.is_empty() {
+        db::table("playlist_profiles")
+            .filter(col("id").is_in(removed))
+            .delete()
+            .await?;
+    }
+    Ok(())
+}
+
+/// What a profile test sends: the profile's card (and its place in the list), and the form's
+/// request settings.
+#[laravel::input]
+#[validate(anyone)]
+pub struct ProfileTest {
+    xtream_url: Option<String>,
+    xtream_username: Option<String>,
+    xtream_password: Option<String>,
+    user_agent: Option<String>,
+    disable_ssl_verification: Option<bool>,
+    value: Option<ProfileItem>,
+    index: Option<usize>,
+}
+
+/// "Test Primary": the saved account (else the form's), whose limit the primary profile takes
+/// while it's still at one stream.
+pub async fn test_primary_profile(
+    user: Authenticated<User>,
+    Params(id): Params<i64>,
+    Valid(input): Valid<ProfileTest>,
+) -> laravel::Result<Redirect> {
+    let playlist = find(&user, id).await?;
+    let saved = |key: &str| {
+        playlist
+            .config(key)
+            .filter(|value| !value.is_null())
+            .map(php_json::to_string)
+    };
+    let (server, username, password) = if playlist.xtream_config.as_ref().is_some_and(php_json::truthy) {
+        (
+            saved("url").or_else(|| saved("server")).unwrap_or_default(),
+            saved("username").unwrap_or_default(),
+            saved("password").unwrap_or_default(),
+        )
+    } else {
+        let filled = |value: &Option<String>| value.clone().filter(|value| !value.is_empty());
+        let (Some(server), Some(username), Some(password)) = (
+            filled(&input.xtream_url),
+            filled(&input.xtream_username),
+            filled(&input.xtream_password),
+        ) else {
+            toast(
+                "error",
+                "Missing Credentials",
+                Some("Please configure Xtream credentials first."),
+            )?;
+            return Ok(Redirect::back());
+        };
+        (server, username, password)
+    };
+    let xtream = form_connection(
+        server,
+        username,
+        password,
+        input.user_agent,
+        input.disable_ssl_verification,
+    );
+    match crate::playlist::profiles::test_credentials(xtream).await? {
+        Ok(found) => {
+            if let Some(primary) = PlaylistProfile::primary_for(playlist.id).await?
+                && primary.max_streams.is_none_or(|max| max <= 1)
+                && found.max_connections > 0
+            {
+                db::table("playlist_profiles")
+                    .filter(col("id").eq(primary.id))
+                    .update(
+                        Values::new()
+                            .set("max_streams", found.max_connections)
+                            .set("updated_at", fresh_timestamp().await?),
+                    )
+                    .await?;
+            }
+            toast("success", "Primary Account Valid ✓", Some(&describe_test(&found)))?;
+        }
+        Err(error) => toast("error", "Primary Account Test Failed", Some(&error))?,
+    }
+    Ok(Redirect::back())
+}
+
+/// An additional profile's "Test": its account (its saved password when the card's is blank),
+/// whose limit fills the card's Max Streams while that's still at one.
+pub async fn test_profile(
+    user: Authenticated<User>,
+    Params(id): Params<i64>,
+    Valid(input): Valid<ProfileTest>,
+) -> laravel::Result<Redirect> {
+    let playlist = find(&user, id).await?;
+    let Some(item) = input.value else {
+        toast(
+            "error",
+            "Missing Credentials",
+            Some("Please enter username and password first."),
+        )?;
+        return Ok(Redirect::back());
+    };
+    let mut password = item.password.clone().filter(|password| !password.is_empty());
+    if password.is_none()
+        && let Some(profile_id) = item.id
+    {
+        password = PlaylistProfile::query()
+            .filter(PlaylistProfile::id.eq(profile_id) & PlaylistProfile::playlist_id.eq(playlist.id))
+            .first()
+            .await?
+            .and_then(|profile| profile.password);
+    }
+    let (Some(username), Some(password)) = (item.username.clone().filter(|username| !username.is_empty()), password)
+    else {
+        toast(
+            "error",
+            "Missing Credentials",
+            Some("Please enter username and password first."),
+        )?;
+        return Ok(Redirect::back());
+    };
+    let server = item
+        .url
+        .clone()
+        .filter(|url| !url.is_empty())
+        .or_else(|| {
+            playlist
+                .config("url")
+                .or_else(|| playlist.config("server"))
+                .map(php_json::to_string)
+        })
+        .filter(|url| !url.is_empty());
+    let Some(server) = server else {
+        toast(
+            "error",
+            "Missing URL",
+            Some("Please provide a provider URL or configure the playlist Xtream URL."),
+        )?;
+        return Ok(Redirect::back());
+    };
+    let xtream = form_connection(
+        server,
+        username,
+        password,
+        input.user_agent,
+        input.disable_ssl_verification,
+    );
+    match crate::playlist::profiles::test_credentials(xtream).await? {
+        Ok(found) => {
+            if let Some(index) = input.index
+                && item.max_streams.is_none_or(|max| max <= 1)
+                && found.max_connections > 0
+            {
+                fill_form(BTreeMap::from([(
+                    format!("additional_profiles.{index}.max_streams"),
+                    json!(found.max_connections),
+                )]))?;
+            }
+            toast("success", "Profile Valid ✓", Some(&describe_test(&found)))?;
+        }
+        Err(error) => toast("error", "Profile Test Failed", Some(&error))?,
+    }
+    Ok(Redirect::back())
+}
+
+/// A working account's toast: `Status: .. | Max Connections: .. | Active: ..[ | Expires: ..]`.
+fn describe_test(found: &crate::playlist::profiles::CredentialTest) -> String {
+    let expires = found
+        .exp_date
+        .as_ref()
+        .map(|date| format!(" | Expires: {date}"))
+        .unwrap_or_default();
+    format!(
+        "Status: {} | Max Connections: {} | Active: {}{expires}",
+        found.status, found.max_connections, found.active_cons
+    )
+}
+
+/// `XtreamService::make(xtream_config: ..)->withRequestSettings(..)`: an account alone (no
+/// failover), with the form's user agent and SSL setting.
+fn form_connection(
+    server: String,
+    username: String,
+    password: String,
+    user_agent: Option<String>,
+    disable_ssl_verification: Option<bool>,
+) -> Xtream {
+    Xtream {
+        server,
+        username,
+        password,
+        fallback_urls: Vec::new(),
+        user_agent: user_agent
+            .filter(|agent| !agent.is_empty())
+            .unwrap_or_else(|| xtream_connection::DEFAULT_USER_AGENT.to_owned()),
+        verify_tls: !disable_ssl_verification.unwrap_or(false),
+        retry_limit: 5,
+    }
 }

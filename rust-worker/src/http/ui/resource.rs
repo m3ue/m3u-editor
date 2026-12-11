@@ -622,6 +622,10 @@ pub struct Field {
     /// The values other fields must hold for this one to show: hidden (and not sent) while
     /// any doesn't.
     pub visible_when: Vec<Condition>,
+    /// Values that, all held at once, hide it (for Filament's `visible(! a || ! b)`).
+    pub hidden_when: Vec<Condition>,
+    /// Shown but not editable (Filament's `disabled()`).
+    pub disabled: bool,
     /// A warning beside the label (Filament's `hintIcon()` tooltip).
     pub hint: Option<String>,
     /// Text after the input (Filament's `suffix()`).
@@ -646,6 +650,8 @@ pub struct FieldAction {
     pub url: String,
     /// The form's fields it sends.
     pub sends: Vec<String>,
+    /// The values other fields must hold for it to show.
+    pub visible_when: Vec<Condition>,
 }
 
 impl FieldAction {
@@ -657,7 +663,17 @@ impl FieldAction {
             tooltip: None,
             url: url.into(),
             sends: Vec::new(),
+            visible_when: Vec::new(),
         }
+    }
+
+    /// Shown only while `field` holds `value`.
+    pub fn visible_when_equals(mut self, field: &str, value: impl Into<Value>) -> Self {
+        self.visible_when.push(Condition {
+            field: field.to_owned(),
+            value: value.into(),
+        });
+        self
     }
 
     pub fn icon(mut self, icon: Icon) -> Self {
@@ -744,6 +760,29 @@ pub enum Input {
         options: Vec<Choice>,
         default: Option<String>,
     },
+    /// A boxed message (Filament's `Callout`), its lines kept.
+    Callout {
+        title: Option<String>,
+        description: String,
+        tone: Tone,
+    },
+    /// A row of buttons (Filament's `Actions` component).
+    Actions {
+        actions: Vec<FieldAction>,
+    },
+    /// A list of records, each a card of `fields` in `columns` columns (Filament's relationship
+    /// repeater), posted as a list of objects. Each card is titled by the first of its
+    /// `item_label` fields that's filled, else `new_item_label`; new ones start as
+    /// `item_defaults`. Its fields' `visible_when` may name the form's fields.
+    Repeater {
+        fields: Vec<Field>,
+        columns: u8,
+        add_label: String,
+        item_label: Vec<String>,
+        new_item_label: String,
+        item_defaults: BTreeMap<String, Value>,
+        item_action: Option<FieldAction>,
+    },
     /// A list of text values the user adds, removes and reorders (Filament's `simple()`
     /// repeater), with an optional action on each item.
     List {
@@ -817,6 +856,8 @@ impl Field {
             required: false,
             input,
             visible_when: Vec::new(),
+            hidden_when: Vec::new(),
+            disabled: false,
             hint: None,
             suffix: None,
             placeholder: None,
@@ -989,11 +1030,89 @@ impl Field {
         )
     }
 
-    /// An action on each item of a list field.
+    /// An action on each item of a list or repeater field.
     pub fn item_action(mut self, action: FieldAction) -> Self {
-        if let Input::List { item_action, .. } = &mut self.input {
+        if let Input::List { item_action, .. } | Input::Repeater { item_action, .. } = &mut self.input {
             *item_action = Some(action);
         }
+        self
+    }
+
+    /// A boxed message (`tone` `Warning` or `Info`).
+    pub fn callout(name: &str, title: Option<&str>, description: impl Into<String>, tone: Tone) -> Self {
+        Self::new(
+            name,
+            title.unwrap_or_default(),
+            Input::Callout {
+                title: title.map(str::to_owned),
+                description: description.into(),
+                tone,
+            },
+        )
+    }
+
+    /// A row of buttons.
+    pub fn buttons_row(name: &str, actions: Vec<FieldAction>) -> Self {
+        Self::new(name, "", Input::Actions { actions })
+    }
+
+    /// A list of records, each a card of `fields`, at `columns` columns.
+    pub fn repeater(name: &str, label: &str, fields: Vec<Field>, columns: u8) -> Self {
+        Self::new(
+            name,
+            label,
+            Input::Repeater {
+                fields,
+                columns: columns.clamp(1, 4),
+                add_label: "Add".to_owned(),
+                item_label: Vec::new(),
+                new_item_label: "New".to_owned(),
+                item_defaults: BTreeMap::new(),
+                item_action: None,
+            },
+        )
+    }
+
+    /// A repeater's add button, the fields its cards are titled by (the first filled) and
+    /// the title of a card with none, and its new cards' values.
+    pub fn repeater_items(
+        mut self,
+        add: &str,
+        label_fields: &[&str],
+        new_label: &str,
+        defaults: BTreeMap<String, Value>,
+    ) -> Self {
+        if let Input::Repeater {
+            add_label,
+            item_label,
+            new_item_label,
+            item_defaults,
+            ..
+        } = &mut self.input
+        {
+            *add_label = add.to_owned();
+            *item_label = label_fields.iter().map(|field| (*field).to_owned()).collect();
+            *new_item_label = new_label.to_owned();
+            *item_defaults = defaults;
+        }
+        self
+    }
+
+    /// Hidden while every one of `conditions` holds.
+    pub fn hidden_when_all(mut self, conditions: &[(&str, Value)]) -> Self {
+        self.hidden_when = conditions
+            .iter()
+            .map(|(field, value)| Condition {
+                field: (*field).to_owned(),
+                value: value.clone(),
+            })
+            .collect();
+        self
+    }
+
+    /// Shown but not editable.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 
@@ -1034,6 +1153,9 @@ impl Field {
             | Input::File { .. }
             | Input::MultiSelect { .. }
             | Input::List { .. }
+            | Input::Callout { .. }
+            | Input::Actions { .. }
+            | Input::Repeater { .. }
             | Input::Checkboxes { .. } => {}
         }
         self
@@ -1205,6 +1327,13 @@ pub fn toast(kind: &str, message: &str, description: Option<&str>) -> laravel::R
             persistent: false,
         },
     )?;
+    Ok(())
+}
+
+/// Values a `FieldAction` writes back into the form, by path (`profiles.2.max_streams`), as
+/// Filament's `$set()` or `$component->state()` did.
+pub fn fill_form(values: BTreeMap<String, Value>) -> laravel::Result<()> {
+    inertia::flash("form_state", values)?;
     Ok(())
 }
 
