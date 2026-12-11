@@ -40,6 +40,28 @@ fn schedule(schedule: &mut Schedule) {
         .every_minute()
         .without_overlapping_for(15.minutes());
 
+    // `app:refresh-sports-aed-epg`: refresh the sports AED profiles' games, which clears
+    // their cached EPG files when those change
+    schedule
+        .call(refresh_sports_aed)
+        .name("app:refresh-sports-aed-epg")
+        .every_fifteen_minutes()
+        .without_overlapping_for(15.minutes());
+
+    // `app:epg-cache-health-check`: rebuild invalid EPG caches and mark valid ones cached
+    schedule
+        .call(check_epg_cache_health)
+        .name("app:epg-cache-health-check")
+        .every_fifteen_minutes()
+        .without_overlapping_for(15.minutes());
+
+    // `app:refresh-playlist-profiles`: refresh the provider info of every Xtream profile
+    schedule
+        .call(refresh_playlist_profiles)
+        .name("app:refresh-playlist-profiles")
+        .every_fifteen_minutes()
+        .without_overlapping_for(15.minutes());
+
     // `app:dvr-scheduler-tick`: start due recordings, stop ended ones, resume lost ones
     schedule
         .call(dvr_tick)
@@ -81,6 +103,23 @@ async fn run_scheduled_backups() -> laravel::Result<()> {
     if crate::backup::queue_scheduled().await? {
         tracing::info!("queued the scheduled backup");
     }
+    Ok(())
+}
+
+async fn refresh_sports_aed() -> laravel::Result<()> {
+    let profiles = crate::sports::refresh::queue_aed_refreshes().await?;
+    tracing::debug!(profiles, "refreshed games for sports AED profiles");
+    Ok(())
+}
+
+async fn check_epg_cache_health() -> laravel::Result<()> {
+    let rebuilt = crate::epg::scheduled_refresh::check_cache_health().await?;
+    tracing::debug!(rebuilt, "checked the EPG caches");
+    Ok(())
+}
+
+async fn refresh_playlist_profiles() -> laravel::Result<()> {
+    crate::playlist::profiles::queue_refresh_all().await?;
     Ok(())
 }
 

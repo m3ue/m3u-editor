@@ -432,3 +432,73 @@ async fn scheduled_backups_run_when_on_and_due(_app: Application) -> laravel::Re
     });
     Ok(())
 }
+
+#[laravel::test]
+async fn the_epg_cache_health_check_fixes_the_cached_flags(_app: Application) -> laravel::Result<()> {
+    let queue = queue::fake().only::<app::jobs::StartEpgCache>();
+    let alice = user().await?;
+    let cached = |status: &str| Values::new().set("is_cached", true).set("status", status.to_string());
+    let missing = epg(alice, cached("completed")).await?;
+    let processing = epg(alice, cached("processing")).await?;
+    let built = epg(alice, Values::new().set("is_cached", false).set("status", "completed")).await?;
+    let uuid = |id: i64| async move {
+        db::table("epgs")
+            .filter(col("id").eq(id))
+            .value::<laravel::str::Uuid>("uuid")
+            .await
+            .map(|uuid| uuid.expect("an EPG").to_string())
+    };
+    let built_uuid = uuid(built).await?;
+    let directory = app::support::storage::local_disk().join("epg-cache").join(&built_uuid);
+    std::fs::create_dir_all(directory.join("v2"))?;
+    std::fs::write(
+        directory.join("v2/metadata.json"),
+        serde_json::json!({"cache_created": laravel::now().timestamp().as_second()}).to_string(),
+    )?;
+
+    let rebuilt = app::epg::scheduled_refresh::check_cache_health().await;
+    std::fs::remove_dir_all(&directory)?;
+    assert_eq!(rebuilt?, 1);
+
+    let is_cached = |id: i64| db::table("epgs").filter(col("id").eq(id)).value::<bool>("is_cached");
+    assert_eq!(is_cached(missing).await?, Some(false));
+    assert_eq!(is_cached(processing).await?, Some(true));
+    assert_eq!(is_cached(built).await?, Some(true));
+    let missing_uuid = uuid(missing).await?;
+    queue.assert_pushed_times::<app::jobs::StartEpgCache>(1);
+    queue.assert_pushed_where::<app::jobs::StartEpgCache>(|job| job.uuid == missing_uuid && !job.notify);
+    Ok(())
+}
+
+#[laravel::test]
+async fn every_xtream_profile_is_refreshed_in_one_job(_app: Application) -> laravel::Result<()> {
+    let queue = queue::fake().only::<app::jobs::RefreshPlaylistProfiles>();
+    let alice = user().await?;
+    assert!(!app::playlist::profiles::queue_refresh_all().await?);
+
+    let xtream = playlist(alice, Values::new().set("profiles_enabled", true).set("xtream", true)).await?;
+    let m3u = playlist(alice, Values::new().set("profiles_enabled", true).set("xtream", false)).await?;
+    let mut profile_ids = Vec::new();
+    for playlist_id in [xtream, m3u] {
+        profile_ids.push(
+            db::table("playlist_profiles")
+                .insert_get_id(
+                    Values::new()
+                        .set("playlist_id", playlist_id)
+                        .set("user_id", alice)
+                        .set("name", "Account")
+                        .set("username", "user")
+                        .set("password", "pass"),
+                    "id",
+                )
+                .await?,
+        );
+    }
+
+    assert!(app::playlist::profiles::queue_refresh_all().await?);
+    let xtream_profile: i64 = profile_ids[0];
+    queue.assert_pushed_where::<app::jobs::RefreshPlaylistProfiles>(|job| {
+        job.pause && job.profiles.len() == 1 && job.profiles[0].profile_id == xtream_profile
+    });
+    Ok(())
+}

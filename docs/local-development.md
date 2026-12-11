@@ -148,7 +148,7 @@ What runs where today. Update this section as work moves from PHP to Rust.
 - Network broadcasts: the `network:broadcast` daemon (with `network:broadcast:ensure` and `network:broadcast:heal`), the panel's start and stop, and m3u-proxy's broadcast callbacks.
 - The panel API (`/internal/panel/*`), which the Filament panel calls for its actions.
 - Reverb (websockets).
-- The scheduler (`schedule:work`, `rust-worker/src/console/schedule.rs`): playlist, EPG and media server syncs (`app:refresh-playlist`, `app:refresh-epg`, `app:refresh-media-server-integrations`), scheduled backups (`app:run-scheduled-backups`), the DVR scheduler tick (`app:dvr-scheduler-tick`) and the hourly DVR retention cleanup.
+- The scheduler (`schedule:work`, `rust-worker/src/console/schedule.rs`): playlist, EPG and media server syncs (`app:refresh-playlist`, `app:refresh-epg`, `app:refresh-media-server-integrations`), scheduled backups (`app:run-scheduled-backups`), the sports AED refresh, EPG cache health check and provider profile refresh (every 15 minutes), the DVR scheduler tick (`app:dvr-scheduler-tick`) and the hourly DVR retention cleanup.
 - Queued jobs:
   - imports: playlists (Xtream and M3U), series, and EPGs, including Schedules Direct
   - EPG cache, mapping and DVR programmes

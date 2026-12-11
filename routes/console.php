@@ -30,7 +30,9 @@ Schedule::command('app:update-check')
 
 // Refreshing playlists (app:refresh-playlist), EPGs (app:refresh-epg) and media server
 // integrations (app:refresh-media-server-integrations), and the scheduled backups
-// (app:run-scheduled-backups), run in the Rust app's schedule
+// (app:run-scheduled-backups), the sports AED refresh (app:refresh-sports-aed-epg), the EPG
+// cache health check (app:epg-cache-health-check) and the provider profile refresh
+// (app:refresh-playlist-profiles) run in the Rust app's schedule
 // (rust-worker/src/console/schedule.rs)
 
 // Refresh TMDB dynamic groups (trending/popular/etc.) independent of playlist syncs
@@ -51,15 +53,6 @@ if (config('services.aiostreams.enabled', true)) {
         ->hourly()
         ->withoutOverlapping();
 }
-
-// Sports AED profiles: queue a refresh of their games, which clears cached EPG files
-// when those change. A no-op unless Settings > Integrations > Sports API is on and a profile matches games.
-$inProcess('app:refresh-sports-aed-epg')
-    ->everyFifteenMinutes();
-
-// EPG cache health
-$inProcess('app:epg-cache-health-check')
-    ->everyFifteenMinutes();
 
 // Cleanup logos
 Schedule::command('app:logo-cleanup --force')
@@ -104,10 +97,6 @@ $inProcess('m3u-proxy:register-webhook')
 // or a job is queued for it. See OptionalQueueSupervisors.
 $inProcess('app:start-optional-queue-supervisors')
     ->everyMinute();
-
-// Refresh provider profile info (every 15 minutes)
-$inProcess('app:refresh-playlist-profiles')
-    ->everyFifteenMinutes();
 
 // Notify playlist owners when Xtream subscriptions are nearing expiry
 $inProcess('app:check-subscription-expirations')

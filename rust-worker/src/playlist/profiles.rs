@@ -474,6 +474,49 @@ pub async fn queue_refresh(profile_id: i64) -> laravel::Result<()> {
     Ok(())
 }
 
+/// `app:refresh-playlist-profiles` without options (`RefreshPlaylistProfiles::dispatch()`):
+/// every profile of the Xtream playlists with profiles on, refreshed in one job that pauses
+/// after each. A profile without an account is sent too, as PHP sends it. Returns whether it
+/// queued the job.
+pub async fn queue_refresh_all() -> laravel::Result<bool> {
+    let playlist_ids: Vec<i64> = db::table("playlists")
+        .filter(col("profiles_enabled").eq(true) & col("xtream").eq(true))
+        .order_by(col("id").asc())
+        .pluck("id")
+        .await?;
+    let mut calls = Vec::new();
+    for playlist_id in playlist_ids {
+        let profiles = PlaylistProfile::query()
+            .filter(PlaylistProfile::playlist_id.eq(playlist_id))
+            .order_by(PlaylistProfile::id.asc())
+            .get()
+            .await?;
+        for profile in profiles {
+            let xtream = profile_connection(&profile).await?;
+            let rate_limited = match &xtream {
+                Some(xtream) => xtream_connection::is_rate_limited(xtream).await,
+                None => false,
+            };
+            calls.push(ProfileCall {
+                profile_id: profile.id,
+                xtream,
+                rate_limited,
+            });
+        }
+    }
+    if calls.is_empty() {
+        return Ok(false);
+    }
+    crate::jobs::RefreshPlaylistProfiles {
+        profiles: calls,
+        pause: true,
+        context: Value::Null,
+    }
+    .dispatch()
+    .await?;
+    Ok(true)
+}
+
 /// What `ProfileService::testCredentials()` learned of a working account.
 #[derive(Debug)]
 pub struct CredentialTest {

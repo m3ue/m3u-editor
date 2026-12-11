@@ -298,3 +298,28 @@ async fn waits_for_team_lists_by_releasing_never_by_sleeping(_app: Application) 
     assert!(started.elapsed().as_secs() < 30);
     Ok(())
 }
+
+#[laravel::test]
+async fn the_schedule_queues_each_sports_matching_profile_while_sports_is_on(_app: Application) -> laravel::Result<()> {
+    let queue = queue::fake().only::<RefreshSportsAedProfile>();
+    let fixture = Fixture::with_providers(false, false).await?;
+    let matching = fixture.profile(&[]).await?;
+    db::table("aed_profiles")
+        .insert(
+            Values::new()
+                .set("name", "Plain")
+                .set("user_id", fixture.user_id)
+                .set("sports_matching", false),
+        )
+        .await?;
+    assert_eq!(app::sports::refresh::queue_aed_refreshes().await?, 0);
+    queue.assert_nothing_pushed();
+
+    setting("sports_espn_enabled", json!(true)).await?;
+    assert_eq!(app::sports::refresh::queue_aed_refreshes().await?, 1);
+    // Already queued
+    assert_eq!(app::sports::refresh::queue_aed_refreshes().await?, 1);
+    queue.assert_pushed_times::<RefreshSportsAedProfile>(1);
+    queue.assert_pushed_where::<RefreshSportsAedProfile>(|job| job.profile_id == matching && !job.force);
+    Ok(())
+}

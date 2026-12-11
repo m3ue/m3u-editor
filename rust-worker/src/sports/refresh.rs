@@ -22,6 +22,25 @@ pub struct Refresher {
     now: Timestamp,
 }
 
+/// `app:refresh-sports-aed-epg`, every 15 minutes from the scheduler: while Sports is on, each
+/// sports-matching AED profile's refresh queued (unless one already is). Returns how many
+/// profiles it saw.
+pub async fn queue_aed_refreshes() -> laravel::Result<usize> {
+    let settings = GeneralSettings::load().await?;
+    if !Refresher::new(&settings, laravel::now().timestamp()).is_enabled() {
+        return Ok(0);
+    }
+    let profile_ids: Vec<i64> = laravel::db::table("aed_profiles")
+        .filter(laravel::db::col("sports_matching").eq(true))
+        .order_by(laravel::db::col("id").asc())
+        .pluck("id")
+        .await?;
+    for profile_id in &profile_ids {
+        crate::jobs::RefreshSportsAedProfile::queue(*profile_id).await?;
+    }
+    Ok(profile_ids.len())
+}
+
 impl Refresher {
     pub fn new(settings: &GeneralSettings, now: Timestamp) -> Self {
         Self {

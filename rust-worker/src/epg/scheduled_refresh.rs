@@ -1,6 +1,7 @@
 //! `app:refresh-epg` without an EPG, every minute from the scheduler: reset the EPGs whose
 //! import went quiet, then queue the import of each auto-synced EPG that's due (its sync
-//! interval passed since it last synced) or failed and past its cooldown.
+//! interval passed since it last synced) or failed and past its cooldown. Also
+//! `app:epg-cache-health-check`, every 15 minutes.
 
 use laravel::db::{self, Values, col};
 use laravel::time::{Timestamp, ToSpan};
@@ -151,4 +152,66 @@ async fn reset_stuck(now: Timestamp) -> laravel::Result<()> {
         .await?;
     }
     Ok(())
+}
+
+/// `app:epg-cache-health-check`: a completed EPG marked cached whose cache isn't valid is
+/// marked uncached and its cache rebuilt (without a notification), and an EPG marked
+/// uncached whose cache is valid is marked cached. Returns how many caches it queued.
+pub async fn check_cache_health() -> laravel::Result<usize> {
+    let disk = crate::support::storage::local_disk();
+    let timezone = GeneralSettings::load().await?.timezone();
+    let epgs: Vec<(i64, laravel::str::Uuid, bool, String, Option<String>)> = db::table("epgs")
+        .select(["id", "uuid", "is_cached", "status", "processing_phase"])
+        .filter(col("is_cached").is_not_null())
+        .order_by(col("id").asc())
+        .get()
+        .await?;
+    let mut rebuilt = 0;
+    for (id, uuid, is_cached, status, processing_phase) in epgs {
+        // Skip EPGs that are not completed (e.g., still processing)
+        if is_cached && status != "completed" {
+            continue;
+        }
+        let valid = crate::epg::store::is_valid(
+            &disk,
+            &crate::epg::store::CachedEpg {
+                uuid: Some(uuid.to_string()),
+                processing_phase,
+                status: Some(status),
+            },
+        );
+        if valid == is_cached {
+            continue;
+        }
+        db::table("epgs")
+            .filter(col("id").eq(id))
+            .update(
+                Values::new()
+                    .set("is_cached", valid)
+                    .set("updated_at", app_time::to_second(app_time::now(&timezone))),
+            )
+            .await?;
+        // `EpgListener::handleEpgUpdated()`
+        post_process::dispatch(
+            post_process::Target {
+                kind: post_process::Kind::Epg,
+                id,
+                attributes: None,
+            },
+            "updated",
+            None,
+        )
+        .await?;
+        if !valid {
+            tracing::warn!(epg = id, "the EPG's cache is invalid, regenerating");
+            crate::jobs::StartEpgCache {
+                uuid: uuid.to_string(),
+                notify: false,
+            }
+            .dispatch()
+            .await?;
+            rebuilt += 1;
+        }
+    }
+    Ok(rebuilt)
 }

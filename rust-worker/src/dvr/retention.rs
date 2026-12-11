@@ -6,7 +6,6 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
-use laravel::config::filesystems::{DiskConfig, Filesystems};
 use laravel::model::update;
 use laravel::time::civil::DateTime;
 use laravel::time::tz::TimeZone;
@@ -95,18 +94,17 @@ pub async fn local_disks() -> laravel::Result<HashMap<String, PathBuf>> {
         .collect();
     names.push(default_disk);
 
-    let filesystems = laravel::config().section::<Filesystems>().clone();
     let mut disks = HashMap::new();
     for name in names {
         if disks.contains_key(&name) {
             continue;
         }
-        match filesystems.disks.get(&name) {
-            Some(DiskConfig::Local(disk)) => {
-                let root = disk.root.to_string_lossy().trim_end_matches('/').to_string();
+        match crate::support::storage::disk_root(&name) {
+            Some(root) => {
+                let root = root.to_string_lossy().trim_end_matches('/').to_string();
                 disks.insert(name, PathBuf::from(root));
             }
-            _ => tracing::warn!("DVR retention: skipping the recordings on disk [{name}], which isn't a local disk"),
+            None => tracing::warn!("DVR retention: skipping the recordings on disk [{name}], which isn't a local disk"),
         }
     }
     Ok(disks)
