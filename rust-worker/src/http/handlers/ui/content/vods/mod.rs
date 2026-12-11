@@ -3,6 +3,7 @@
 //! merge, metadata, .strm sync, release date sort and Find & Replace actions.
 
 pub(super) mod actions;
+pub(super) mod form;
 
 use std::collections::HashMap;
 
@@ -21,7 +22,7 @@ use super::find_replace;
 use super::merge::{self, Content, MergeForm, UnmergePlaylistForm};
 use crate::http::handlers::ui::resource::list::since;
 use crate::http::handlers::ui::resource::{
-    self, Action, Choice, Column, Field, Icon, Row, Table, TableFilter, TableQuery, TableTab, Tone, toast,
+    self, Action, Choice, Column, Field, Icon, Row, Table, TableFilter, TableQuery, TableTab, Tone, Variant, toast,
 };
 use crate::jobs::{ProcessVodMetadata, RunFollowUps};
 use crate::media::logos::Logos;
@@ -768,7 +769,12 @@ async fn header_actions(user: &User, playlists: &[(String, String)]) -> laravel:
             ],
         ),
     ];
-    Ok(vec![Action::group("actions", "Actions", actions)])
+    Ok(vec![
+        Action::visit("create", "Create Custom Channel", format!("{PATH}/create"))
+            .icon(Icon::Plus)
+            .variant(Variant::Default),
+        Action::group("actions", "Actions", actions),
+    ])
 }
 
 /// "Merge Same ID" over a playlist's VOD (`getMergeAction(contentType: 'vod')`).

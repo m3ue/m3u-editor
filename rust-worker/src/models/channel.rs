@@ -48,6 +48,8 @@ pub struct Channel {
     pub is_aio_failover_clone: bool,
     /// Text in the table; the editor casts it to an integer.
     pub year: Option<String>,
+    pub rating: Option<String>,
+    pub rating_5based: Option<f64>,
     pub tmdb_id: Option<String>,
     pub imdb_id: Option<String>,
     pub info: Option<Value>,

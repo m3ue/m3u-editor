@@ -9,7 +9,7 @@ use super::PATH;
 use crate::http::handlers::ui::content::add_to::{self, Item};
 use crate::http::handlers::ui::content::channels::actions::ids;
 use crate::http::handlers::ui::content::find_replace;
-use crate::http::handlers::ui::resource::list::Selected;
+use crate::http::handlers::ui::resource::list::{AfterDelete, Selected};
 use crate::http::handlers::ui::resource::{Action, Field, Icon, Variant, toast};
 use crate::jobs::{ProcessVodMetadata, RunFollowUps};
 use crate::models::{Channel, Playlist, User};
@@ -374,11 +374,12 @@ pub async fn destroy_selected(user: Authenticated<User>, Valid(input): Valid<Sel
     Ok(Redirect::back())
 }
 
-/// The row actions (`getTableActions()`): the actions menu. Manual TMDB Search, Cache Now, the
-/// edit form, play and view come later.
+/// The row actions (`getTableActions()`): the actions menu and Edit. Manual TMDB Search, Cache
+/// Now, play and view come later.
 pub(super) fn row_actions() -> Vec<Action> {
     let url = |path: &str| format!("{PATH}/{{key}}/{path}");
-    vec![Action::group(
+    vec![
+        Action::group(
         "actions",
         "Actions",
         vec![
@@ -422,15 +423,19 @@ pub(super) fn row_actions() -> Vec<Action> {
                 "Yes, delete VOD",
             ),
         ],
-    )]
+        ),
+        Action::visit("edit", "Edit", format!("{PATH}/{{key}}/edit"))
+            .icon(Icon::Pencil)
+            .icon_only(),
+    ]
 }
 
 /// The row actions a VOD offers: Probe Stream only while probing is on.
 pub(super) fn offered(channel: &Channel) -> &'static [&'static str] {
     if channel.probe_enabled {
-        &["fetch_tmdb_ids", "process_vod", "sync", "probe", "delete"]
+        &["fetch_tmdb_ids", "process_vod", "sync", "probe", "delete", "edit"]
     } else {
-        &["fetch_tmdb_ids", "process_vod", "sync", "delete"]
+        &["fetch_tmdb_ids", "process_vod", "sync", "delete", "edit"]
     }
 }
 
@@ -529,10 +534,17 @@ pub async fn probe(user: Authenticated<User>, Params(id): Params<i64>) -> larave
     Ok(Redirect::back())
 }
 
-/// The delete (`DeleteAction`), through the model's delete.
-pub async fn destroy(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Redirect> {
+/// The delete (`DeleteAction`), through the model's delete; from the edit page, on to the list.
+pub async fn destroy(
+    user: Authenticated<User>,
+    Params(id): Params<i64>,
+    Query(after): Query<AfterDelete>,
+) -> laravel::Result<Redirect> {
     let channel = super::find(&user, id).await?;
     crate::playlist::channels::delete(&[channel.id]).await?;
     toast("success", "Deleted", None)?;
-    Ok(Redirect::back())
+    Ok(match after.to.as_deref() {
+        Some("index") => Redirect::to(PATH),
+        _ => Redirect::back(),
+    })
 }

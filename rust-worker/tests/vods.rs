@@ -351,11 +351,11 @@ async fn running_the_row_actions(app: Application) -> laravel::Result<()> {
         .equals("table.rows.0.key", caper.to_string())
         .equals(
             "table.rows.0.actions",
-            json!(["fetch_tmdb_ids", "process_vod", "sync", "delete"]),
+            json!(["fetch_tmdb_ids", "process_vod", "sync", "delete", "edit"]),
         )
         .equals(
             "table.rows.1.actions",
-            json!(["fetch_tmdb_ids", "process_vod", "sync", "probe", "delete"]),
+            json!(["fetch_tmdb_ids", "process_vod", "sync", "probe", "delete", "edit"]),
         );
 
     app.post(format!("/vods/{heist}/process-metadata"))
@@ -388,5 +388,113 @@ async fn running_the_row_actions(app: Application) -> laravel::Result<()> {
         .assert_redirect();
     let left: Vec<i64> = db::table("channels").pluck("id").await?;
     assert_eq!(left, vec![caper]);
+    Ok(())
+}
+
+#[laravel::test]
+async fn creating_and_editing_a_vod(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let provider = playlist(&alice, "Provider").await?;
+    let group = |name: &str, kind: &str| {
+        insert(
+            "groups",
+            Values::new()
+                .set("name", name)
+                .set("name_internal", name)
+                .set("type", kind)
+                .set("user_id", alice.id)
+                .set("playlist_id", provider),
+        )
+    };
+    let movies = group("Movies", "vod").await?;
+    let live = group("News", "live").await?;
+
+    app.get("/vods/create")
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("channels/Edit")
+        .equals("form.url", "/vods");
+    app.get(format!("/vods/create/groups?playlist_id={provider}"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_json_path("0.label", "Movies");
+
+    // A live group isn't a VOD's
+    app.post("/vods")
+        .acting_as(&alice)
+        .json(json!({"playlist_id": provider.to_string(), "title": "Heist", "group_id": live.to_string(), "logo_type": "channel"}))
+        .await
+        .assert_unprocessable();
+    app.post("/vods")
+        .acting_as(&alice)
+        .json(json!({
+            "playlist_id": provider.to_string(),
+            "title": "Heist",
+            "group_id": movies.to_string(),
+            "logo_type": "channel",
+            "channel": "7",
+            "year": 2021,
+            "rating": "8.7",
+            "info_plot": "A daring robbery.",
+            "info_tmdb_id": 42,
+            "info_backdrop_path": ["https://example.com/a.jpg", ""],
+        }))
+        .await
+        .assert_redirect();
+    let heist: i64 = db::table("channels").value("id").await?.or_abort(404)?;
+    assert_eq!(nullable::<bool>(heist, "is_vod").await?, Some(true));
+    assert_eq!(nullable::<bool>(heist, "is_custom").await?, Some(true));
+    assert_eq!(nullable::<String>(heist, "group").await?.as_deref(), Some("Movies"));
+    assert_eq!(nullable::<String>(heist, "year").await?.as_deref(), Some("2021"));
+    assert_eq!(nullable::<i32>(heist, "channel").await?, Some(7));
+    let info: serde_json::Value = nullable(heist, "info").await?.or_abort(404)?;
+    assert_eq!(info["plot"], "A daring robbery.");
+    assert_eq!(info["tmdb_id"], 42);
+    assert_eq!(info["backdrop_path"], json!(["https://example.com/a.jpg"]));
+
+    app.get(format!("/vods/{heist}/edit"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("form.values.info_plot", "A daring robbery.")
+        .equals("form.values.year", 2021)
+        .equals("form.values.rating", "8.7");
+
+    // The metadata merges into `info`, keeping keys the form doesn't edit
+    db::table("channels")
+        .filter(col("id").eq(heist))
+        .update(Values::new().set("info", json!({"plot": "Old", "cover": "keep.jpg"})))
+        .await?;
+    app.put(format!("/vods/{heist}"))
+        .acting_as(&alice)
+        .json(json!({"logo_type": "channel", "info_plot": "New plot.", "rating_5based": "4.5"}))
+        .await
+        .assert_redirect();
+    let info: serde_json::Value = nullable(heist, "info").await?.or_abort(404)?;
+    assert_eq!(info, json!({"plot": "New plot.", "cover": "keep.jpg"}));
+    assert_eq!(nullable::<f64>(heist, "rating_5based").await?, Some(4.5));
+    app.put(format!("/vods/{heist}"))
+        .acting_as(&alice)
+        .json(json!({"logo_type": "channel", "rating": "11"}))
+        .await
+        .assert_unprocessable();
+
+    // A live channel isn't edited as a VOD
+    let channel = insert(
+        "channels",
+        Values::new()
+            .set("title", "Live")
+            .set("user_id", alice.id)
+            .set("playlist_id", provider),
+    )
+    .await?;
+    app.get(format!("/vods/{channel}/edit"))
+        .acting_as(&alice)
+        .await
+        .assert_not_found();
     Ok(())
 }

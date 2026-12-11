@@ -91,6 +91,13 @@ pub(super) fn routes(route: &mut Router) {
     route.post("/vods/{record}/process-metadata", vods::actions::process);
     route.post("/vods/{record}/sync-strm", vods::actions::sync);
     route.post("/vods/{record}/probe", vods::actions::probe);
+    route.get("/vods/create", vods::form::create);
+    route.post("/vods", vods::form::store);
+    route.get("/vods/{record}/edit", vods::form::edit);
+    route.put("/vods/{record}", vods::form::update);
+    route.get("/vods/{record}/groups", vods::form::groups);
+    route.get("/vods/{record}/epg-channels", channels::form::epg_channels);
+    route.get("/vods/{record}/failover-channels", vods::form::failover_channels);
     route.put("/vods/{record}/cells", vods::cells);
     route.put("/vods/{record}/flags", vods::flags);
     route.put("/vods/{record}/logo-type", vods::logo_type);

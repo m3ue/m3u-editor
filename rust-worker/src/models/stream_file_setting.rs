@@ -6,6 +6,10 @@ use serde_json::{Map, Value, json};
 #[model]
 pub struct StreamFileSetting {
     pub id: i64,
+    pub user_id: i64,
+    pub name: String,
+    #[column("type")]
+    pub kind: String,
     pub enabled: Option<bool>,
     pub url_type: Option<String>,
     pub location: Option<String>,
@@ -34,6 +38,26 @@ pub struct StreamFileSetting {
 }
 
 impl StreamFileSetting {
+    /// The user's profiles of one kind (`forVod()`, `forSeries()`), as select options.
+    pub async fn choices(user_id: i64, kind: &str) -> laravel::Result<Vec<(String, String)>> {
+        Ok(Self::query()
+            .filter(Self::user_id.eq(user_id) & Self::kind.eq(kind))
+            .get()
+            .await?
+            .into_iter()
+            .map(|setting| (setting.id.to_string(), setting.name))
+            .collect())
+    }
+
+    /// Whether the profile is the user's, of that kind.
+    pub async fn owned_by(id: i64, user_id: i64, kind: &str) -> laravel::Result<bool> {
+        Ok(Self::query()
+            .filter(Self::id.eq(id) & Self::user_id.eq(user_id) & Self::kind.eq(kind))
+            .count()
+            .await?
+            > 0)
+    }
+
     /// `toSyncSettings()`.
     pub fn sync_settings(&self) -> Map<String, Value> {
         let list = |value: &Option<Value>| {

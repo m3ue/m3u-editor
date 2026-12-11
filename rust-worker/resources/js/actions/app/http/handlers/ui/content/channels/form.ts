@@ -35,14 +35,6 @@ export const edit = $action<{ record: $Value } | [record: $Value] | $Value, ['ge
     segments: ['channels', ['', { name: 'record' }], 'edit'],
 });
 
-/** `GET|HEAD /channels/{record}/epg-channels`: `app::http::handlers::ui::content::channels::form::epg_channels` */
-export const epgChannels = $action<{ record: $Value } | [record: $Value] | $Value, ['get', 'head']>({
-    handler: 'app::http::handlers::ui::content::channels::form::epg_channels',
-    methods: ['get', 'head'],
-    uri: '/channels/{record}/epg-channels',
-    segments: ['channels', ['', { name: 'record' }], 'epg-channels'],
-});
-
 /** `GET|HEAD /channels/{record}/failover-channels`: `app::http::handlers::ui::content::channels::form::failover_channels` */
 export const failoverChannels = $action<{ record: $Value } | [record: $Value] | $Value, ['get', 'head']>({
     handler: 'app::http::handlers::ui::content::channels::form::failover_channels',
@@ -75,4 +67,4 @@ export const update = $action<{ record: $Value } | [record: $Value] | $Value, ['
     segments: ['channels', ['', { name: 'record' }]],
 });
 
-export default { catchupChannels, create, destroy, edit, epgChannels, failoverChannels, groups, store, update };
+export default { catchupChannels, create, destroy, edit, failoverChannels, groups, store, update };
