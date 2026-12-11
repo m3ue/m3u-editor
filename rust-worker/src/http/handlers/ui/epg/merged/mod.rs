@@ -146,6 +146,8 @@ pub async fn index(
     ]);
 
     let table = Table {
+        tabs: Vec::new(),
+        active_tab: None,
         columns: vec![
             Column::text("id", "ID").sortable().toggleable(),
             Column::text("name", "Name").sortable(),

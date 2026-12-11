@@ -76,6 +76,8 @@ pub async fn index(
         .collect();
 
     let table = Table {
+        tabs: Vec::new(),
+        active_tab: None,
         columns: vec![
             Column::text("name", "Username"),
             Column::text("email", "Email address"),

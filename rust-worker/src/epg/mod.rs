@@ -6,6 +6,7 @@ pub mod artwork;
 pub mod cache;
 pub mod import;
 pub mod map_actions;
+pub mod map_review;
 pub mod mapping;
 pub mod merge;
 pub mod scheduled_refresh;

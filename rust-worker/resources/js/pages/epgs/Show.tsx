@@ -12,7 +12,7 @@ import { __ } from '@/lib/i18n';
 import { type PageProps } from '@/wayfinder/pages';
 
 /** A labeled progress bar (the editor's `ImportProgress`). */
-function ProgressBar({ label, value }: { label: string; value: number }) {
+export function ProgressBar({ label, value }: { label: string; value: number }) {
     const percent = Math.max(0, Math.min(100, value));
     return (
         <div className="grid gap-1.5">
@@ -27,10 +27,10 @@ function ProgressBar({ label, value }: { label: string; value: number }) {
     );
 }
 
-function Entry({ label, children }: { label: string; children: React.ReactNode }) {
+export function Entry({ label, children }: { label: React.ReactNode; children: React.ReactNode }) {
     return (
         <div className="grid gap-1">
-            <dt className="text-sm text-muted-foreground">{__(label)}</dt>
+            <dt className="text-sm text-muted-foreground">{typeof label === 'string' ? __(label) : label}</dt>
             <dd className="text-sm font-medium">{children}</dd>
         </div>
     );

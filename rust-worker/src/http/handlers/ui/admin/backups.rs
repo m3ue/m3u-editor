@@ -85,6 +85,8 @@ pub async fn index(
         .collect();
 
     let table = Table {
+        tabs: Vec::new(),
+        active_tab: None,
         columns: vec![
             Column::code("path", "Path").sortable(),
             Column::text("date", "Date").sortable(),

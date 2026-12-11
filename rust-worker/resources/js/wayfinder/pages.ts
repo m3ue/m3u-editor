@@ -254,7 +254,7 @@ name: string, label: string, icon: Icon | null, sections: Array<FormSection>, };
  * The icons actions may show (Lucide's, in `components/resource/icons.ts`). Add one in both
  * places.
  */
-export type Icon = "archive-restore" | "arrow-left-right" | "arrow-up-right" | "ban" | "bell-ring" | "calendar-clock" | "check" | "circle-play" | "clipboard-copy" | "clock" | "copy" | "database-backup" | "download" | "ellipsis" | "eraser" | "external-link" | "eye" | "file-text" | "film" | "fingerprint" | "globe" | "history" | "key-round" | "layers" | "link" | "list" | "lock-open" | "pencil" | "plus" | "refresh-cw" | "rocket" | "rotate-ccw" | "scroll-text" | "search" | "settings" | "shrink" | "signal" | "sparkles" | "square-plus" | "trash2" | "trophy" | "tv" | "undo2" | "upload" | "user-plus" | "venetian-mask" | "video" | "wifi" | "x" | "zap";
+export type Icon = "archive-restore" | "arrow-left-right" | "arrow-up-right" | "ban" | "bell-ring" | "calendar-clock" | "check" | "circle-check" | "circle-minus" | "circle-play" | "clipboard-copy" | "clock" | "copy" | "database-backup" | "download" | "ellipsis" | "eraser" | "external-link" | "eye" | "file-text" | "film" | "fingerprint" | "globe" | "history" | "key-round" | "layers" | "layout-grid" | "link" | "list" | "lock-open" | "pencil" | "plus" | "refresh-cw" | "rocket" | "rotate-ccw" | "scroll-text" | "search" | "settings" | "shrink" | "signal" | "sparkles" | "square-plus" | "trash2" | "triangle-alert" | "trophy" | "tv" | "undo2" | "upload" | "user-plus" | "venetian-mask" | "video" | "wifi" | "x" | "zap";
 
 /**
  * What a field takes.
@@ -305,6 +305,31 @@ export type JsonValue = number | string | boolean | Array<JsonValue> | { [key in
  * A label a field takes while other fields hold their values.
  */
 export type LabelVariant = { when: Array<Condition>, label: string, };
+
+/**
+ * The last mapping run (`infolist()`) and the candidate build.
+ */
+export type MapSummary = { id: number, name: string, status: string, 
+/**
+ * "In progress - 40%", or "Complete".
+ */
+progress: string, 
+/**
+ * "3 hours ago", or none before the first run.
+ */
+mapped_at: string | null, total_channel_count: number | null, current_mapped_count: number | null, channel_count: number, mapped_count: number, override: boolean, recurring: boolean, errors: string | null, 
+/**
+ * A candidate build's progress, while one runs.
+ */
+building: number | null, 
+/**
+ * `getSubheading()`.
+ */
+subheading: string | null, 
+/**
+ * A run or a build is going: the page polls every 3 seconds, else every 10.
+ */
+active: boolean, };
 
 /**
  * How many of a merged EPG's source EPGs there are, and how many are cached.
@@ -381,7 +406,12 @@ urls: { [key in string]: string },
 /**
  * The row has a checkbox for bulk actions (`checkIfRecordIsSelectableUsing()`).
  */
-selectable: boolean, };
+selectable: boolean, 
+/**
+ * Row actions drawn differently for this row (its own confirmation text or a field's own
+ * options, as Filament's closures over the record give), by name.
+ */
+overrides: { [key in string]: Action }, };
 
 /**
  * The table's order.
@@ -424,7 +454,16 @@ poll: number | null,
 /**
  * Selects above the rows that narrow them, each sent as `?{name}=value`.
  */
-filters: Array<TableFilter>, };
+filters: Array<TableFilter>, 
+/**
+ * Tabs above the rows that narrow them (Filament's list tabs, `getTabs()`), the picked one
+ * sent as `?activeTab=`.
+ */
+tabs: Array<TableTab>, 
+/**
+ * The picked tab.
+ */
+active_tab: string | null, };
 
 /**
  * A filter of a table's rows (Filament's `SelectFilter` and `TernaryFilter`): one of its
@@ -440,6 +479,11 @@ value: string | null, };
  * A table select's column: `name` keys the rows' cells.
  */
 export type TableSelectColumn = { name: string, label: string, sortable: boolean, };
+
+/**
+ * One of a table's tabs, with how many rows it holds.
+ */
+export type TableTab = { name: string, label: string, icon: Icon | null, badge: number | null, };
 
 /**
  * A badge's color.
@@ -507,6 +551,17 @@ export type EpgChannelsIndex = {
 
 /** The EPG maps. */
 export type EpgMapsIndex = {
+    table: Table;
+};
+
+/** The props of the page `epg-maps/Show`. */
+export type EpgMapsShow = {
+    map: MapSummary;
+    actions: Array<Action>;
+    /** Which table shows: `candidates` or `mapped`. */
+    relation: string;
+    candidate_count: number;
+    mapped_count: number;
     table: Table;
 };
 
@@ -605,6 +660,7 @@ export type PagePropsByComponent = {
     'backups/Index': BackupsIndex;
     'epg-channels/Index': EpgChannelsIndex;
     'epg-maps/Index': EpgMapsIndex;
+    'epg-maps/Show': EpgMapsShow;
     'epgs/Edit': EpgsEdit;
     'epgs/Index': EpgsIndex;
     'epgs/Show': EpgsShow;

@@ -155,6 +155,8 @@ pub async fn index(
     );
 
     let table = Table {
+        tabs: Vec::new(),
+        active_tab: None,
         columns: columns(can_use_proxy(&user)),
         rows,
         search: query.search().map(str::to_owned),

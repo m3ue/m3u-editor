@@ -132,6 +132,8 @@ pub async fn index(
 
     let epg_choices: Vec<(String, String)> = epgs.iter().map(|(id, name)| (id.to_string(), name.clone())).collect();
     let table = Table {
+        tabs: Vec::new(),
+        active_tab: None,
         columns: vec![
             Column::image("logo", "Logo").toggleable(),
             Column::text_input("display_name_custom", "Display Name", "/epg-channels/{key}/cells").toggleable(),

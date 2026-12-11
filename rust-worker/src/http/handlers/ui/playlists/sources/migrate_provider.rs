@@ -361,6 +361,8 @@ async fn table(playlist: &Playlist, review: Option<&Review>, query: &ReviewQuery
     };
 
     Ok(Table {
+        tabs: Vec::new(),
+        active_tab: None,
         columns: vec![
             Column::toggle("include", "Include", format!("{base}/rows/{{key}}")),
             Column::text("source_name", "Source channel").sortable(),

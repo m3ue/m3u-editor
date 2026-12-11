@@ -2,6 +2,8 @@
 //! runs and their progress, with Map EPG to Playlist, Undo EPG Map, the edit form, Run Now,
 //! Restart Now and delete.
 
+pub(super) mod view;
+
 use std::collections::BTreeMap;
 
 use laravel::auth::Authenticated;
@@ -122,6 +124,8 @@ pub async fn index(
     let playlists = playlist_choices(&user).await?;
     let trigram = trigram_available().await?;
     let table = Table {
+        tabs: Vec::new(),
+        active_tab: None,
         columns: columns(),
         rows,
         search: query.search().map(str::to_owned),

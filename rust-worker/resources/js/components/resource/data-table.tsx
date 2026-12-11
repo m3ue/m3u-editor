@@ -27,12 +27,14 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { Table as TableRoot, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { __ } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { type Action, type Column, type Row, type Table, type TableFilter, type Tone } from '@/wayfinder/pages';
 
 import { ActionButton, ActionDialog, ActionMenu, runAction } from './action-button';
+import { icons } from './icons';
 
 type TableState = {
     search?: string | null;
@@ -46,6 +48,7 @@ type TableState = {
 function visit(table: Table, changes: TableState) {
     const query: TableState = {
         ...Object.fromEntries(table.filters.map((filter) => [filter.name, filter.value])),
+        activeTab: table.active_tab,
         search: table.search,
         sort: table.sort?.column,
         direction: table.sort?.direction,
@@ -66,6 +69,11 @@ function visit(table: Table, changes: TableState) {
 /** Where a row action goes for the row: the row's own URL for it, else the action's with the row's key. */
 function actionUrl(action: Action, row: Row): string {
     return row.urls[action.name] ?? action.url.replace('{key}', row.key);
+}
+
+/** The action as this row draws it (`Row::action`), else the table's. */
+function forRow(row: Row, action: Action): Action {
+    return row.overrides[action.name] ?? action;
 }
 
 /** Whether the row offers the action (a group, when it offers any of its actions). */
@@ -116,6 +124,7 @@ function recordAction(table: Table, row: Row): Action | undefined {
     return names
         .filter((name) => row.actions.includes(name))
         .map((name) => table.row_actions.find((action) => action.name === name))
+        .map((action) => action && forRow(row, action))
         .find((action) => action !== undefined);
 }
 
@@ -155,6 +164,7 @@ export function DataTable({ table }: { table: Table }) {
 
     return (
         <div className="grid gap-3">
+            {table.tabs.length > 0 && <TableTabs table={table} />}
             <div className="flex flex-wrap items-center gap-2">
                 {table.searchable && <SearchBox table={table} />}
                 {table.filters.map((filter) => (
@@ -298,6 +308,35 @@ const STICKY_ACTIONS = 'sticky right-0 shadow-[inset_1px_0_0_var(--border)]';
 
 /** "All" in a filter's select, which Radix can't hold as an empty value. */
 const ALL = '__all';
+
+/** The table's tabs (Filament's list tabs), each with its row count; picking one starts from its first page. */
+function TableTabs({ table }: { table: Table }) {
+    return (
+        <Tabs
+            value={table.active_tab ?? table.tabs[0]?.name}
+            onValueChange={(name) => {
+                visit(table, { activeTab: name, page: null });
+            }}
+        >
+            <TabsList className="h-auto max-w-full flex-wrap justify-start">
+                {table.tabs.map((tab) => {
+                    const Icon = tab.icon ? icons[tab.icon] : null;
+                    return (
+                        <TabsTrigger key={tab.name} value={tab.name}>
+                            {Icon && <Icon />}
+                            {__(tab.label)}
+                            {tab.badge !== null && tab.badge !== undefined && (
+                                <Badge variant="secondary" className="h-5 min-w-5 px-1.5 tabular-nums">
+                                    {tab.badge.toLocaleString()}
+                                </Badge>
+                            )}
+                        </TabsTrigger>
+                    );
+                })}
+            </TabsList>
+        </Tabs>
+    );
+}
 
 function FilterSelect({ table, filter }: { table: Table; filter: TableFilter }) {
     return (
@@ -521,7 +560,9 @@ function RowActions({ table, row }: { table: Table; row: Row }) {
                     action.children.length > 0 ? (
                         <ActionMenu
                             key={action.name}
-                            actions={action.children.filter((child) => row.actions.includes(child.name))}
+                            actions={action.children
+                                .filter((child) => row.actions.includes(child.name))
+                                .map((child) => forRow(row, child))}
                             label={__(action.label)}
                             icon={action.icon}
                             rowKey={row.key}
@@ -532,7 +573,7 @@ function RowActions({ table, row }: { table: Table; row: Row }) {
                     ) : (
                         <ActionButton
                             key={action.name}
-                            action={action}
+                            action={forRow(row, action)}
                             url={actionUrl(action, row)}
                             values={row.values}
                             disabled={row.disabled.includes(action.name)}

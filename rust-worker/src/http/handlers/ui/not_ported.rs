@@ -14,7 +14,7 @@ use crate::models::User;
 const PORTED: &[&str] = &["epg-channels", "epg-maps", "epgs", "merged-epgs", "playlists", "users"];
 
 /// The ported paths whose record page (`/{path}/{record}`, Filament's view page) the UI serves too.
-const RECORD_PORTED: &[&str] = &["epgs", "merged-epgs"];
+const RECORD_PORTED: &[&str] = &["epg-maps", "epgs", "merged-epgs"];
 
 /// The first path segment of every page of the editor's Filament panel (`php artisan
 /// route:list`, `filament.admin.*`), less the ones the UI serves in full.

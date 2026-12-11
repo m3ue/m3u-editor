@@ -48,6 +48,32 @@ pub struct Table {
     pub poll: Option<u32>,
     /// Selects above the rows that narrow them, each sent as `?{name}=value`.
     pub filters: Vec<TableFilter>,
+    /// Tabs above the rows that narrow them (Filament's list tabs, `getTabs()`), the picked one
+    /// sent as `?activeTab=`.
+    pub tabs: Vec<TableTab>,
+    /// The picked tab.
+    pub active_tab: Option<String>,
+}
+
+/// One of a table's tabs, with how many rows it holds.
+#[typescript]
+#[derive(Clone, Debug, Serialize)]
+pub struct TableTab {
+    pub name: String,
+    pub label: String,
+    pub icon: Option<Icon>,
+    pub badge: Option<i64>,
+}
+
+impl TableTab {
+    pub fn new(name: &str, label: &str, icon: Option<Icon>, badge: Option<i64>) -> Self {
+        Self {
+            name: name.to_owned(),
+            label: label.to_owned(),
+            icon,
+            badge,
+        }
+    }
 }
 
 /// A filter of a table's rows (Filament's `SelectFilter` and `TernaryFilter`): one of its
@@ -235,6 +261,9 @@ pub struct Row {
     pub urls: BTreeMap<String, String>,
     /// The row has a checkbox for bulk actions (`checkIfRecordIsSelectableUsing()`).
     pub selectable: bool,
+    /// Row actions drawn differently for this row (its own confirmation text or a field's own
+    /// options, as Filament's closures over the record give), by name.
+    pub overrides: BTreeMap<String, Action>,
 }
 
 impl Row {
@@ -249,7 +278,14 @@ impl Row {
             disabled: Vec::new(),
             urls: BTreeMap::new(),
             selectable: true,
+            overrides: BTreeMap::new(),
         }
+    }
+
+    /// The table's row action of the same name, drawn as `action` for this row.
+    pub fn action(mut self, action: Action) -> Self {
+        self.overrides.insert(action.name.clone(), action);
+        self
     }
 
     /// A cell's second line.
@@ -562,6 +598,8 @@ pub enum Icon {
     BellRing,
     CalendarClock,
     Check,
+    CircleCheck,
+    CircleMinus,
     CirclePlay,
     ClipboardCopy,
     Clock,
@@ -579,6 +617,7 @@ pub enum Icon {
     History,
     KeyRound,
     Layers,
+    LayoutGrid,
     Link,
     List,
     LockOpen,
@@ -595,6 +634,7 @@ pub enum Icon {
     Sparkles,
     SquarePlus,
     Trash2,
+    TriangleAlert,
     Trophy,
     Tv,
     Undo2,
