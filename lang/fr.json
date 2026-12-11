@@ -4427,6 +4427,7 @@
     "Pending Review": "En attente d'examen",
     "Pending Trust": "En attente de confiance",
     "Per completed job": "Par job terminé",
+    "Per page": "Par page",
     "Per-playlist virtual groups computed from TMDB list endpoints (Trending, Popular, In Theatres, Coming Soon, Top <Genre>, by TV Network, by Streaming Service). Categories are prepended to the Xtream VOD/series category lists. Requires the TMDB API key in Settings → TMDB Integration.": "Groupes virtuels par liste de lecture calculés à partir des points de terminaison de listes TMDB (Trending, Popular, In Theatres, Coming Soon, Top <Genre>, par chaîne TV, par service de streaming). Les catégories sont ajoutées en tête des listes de catégories VOD/séries Xtream. Nécessite la clé API TMDB dans Paramètres → Intégration TMDB.",
     "Performance": "Performance",
     "Permanently removes the plugin files from the server and deletes its registry record, settings, and run history. This cannot be undone.": "Supprime définitivement les fichiers du plugin du serveur et supprime son enregistrement de registre, ses paramètres et son historique d'exécution. Cela ne peut pas être annulé.",

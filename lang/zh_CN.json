@@ -4427,6 +4427,7 @@
     "Pending Review": "待审核",
     "Pending Trust": "待信任",
     "Per completed job": "每个已完成任务",
+    "Per page": "每页",
     "Per-playlist virtual groups computed from TMDB list endpoints (Trending, Popular, In Theatres, Coming Soon, Top <Genre>, by TV Network, by Streaming Service). Categories are prepended to the Xtream VOD/series category lists. Requires the TMDB API key in Settings → TMDB Integration.": "按播放列表生成的虚拟分组，基于 TMDB 列表端点计算（Trending、Popular、In Theatres、Coming Soon、Top <类型>、按电视网、按流媒体服务）。这些分类会被置于 Xtream VOD/剧集分类列表的前面。需要在“设置 → TMDB 集成”中配置 TMDB API 密钥。",
     "Performance": "性能",
     "Permanently removes the plugin files from the server and deletes its registry record, settings, and run history. This cannot be undone.": "从服务器永久移除插件文件，并删除其注册记录、设置和运行历史。此操作无法撤销。",

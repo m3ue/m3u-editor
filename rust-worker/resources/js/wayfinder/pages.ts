@@ -259,7 +259,15 @@ single: boolean,
 /**
  * Searched with a POST, its fields in the body: for one that sends a secret.
  */
-post: boolean, } | { "type": "tags", default: Array<string>, suggestions: Array<string>, } | { "type": "buttons", options: Array<Choice>, default: string | null, } | { "type": "file", accept: Array<string>, } | { "type": "checkboxes", options: Array<Choice>, default: Array<string>, bulk_toggleable: boolean, };
+post: boolean, } | { "type": "table_select", url: string, columns: Array<TableSelectColumn>, labels: { [key in string]: string }, 
+/**
+ * The button that opens the dialog, and the dialog's heading.
+ */
+button: string, heading: string, 
+/**
+ * A "Clear all" beside the label, confirmed with this question.
+ */
+clearable: string | null, } | { "type": "tags", default: Array<string>, suggestions: Array<string>, } | { "type": "buttons", options: Array<Choice>, default: string | null, } | { "type": "file", accept: Array<string>, } | { "type": "checkboxes", options: Array<Choice>, default: Array<string>, bulk_toggleable: boolean, };
 
 export type JsonValue = number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
 
@@ -388,6 +396,11 @@ export type TableFilter = { name: string, label: string, options: Array<Choice>,
  * The picked option.
  */
 value: string | null, };
+
+/**
+ * A table select's column: `name` keys the rows' cells.
+ */
+export type TableSelectColumn = { name: string, label: string, sortable: boolean, };
 
 /**
  * A badge's color.

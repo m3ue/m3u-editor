@@ -12,7 +12,10 @@ use laravel::prelude::*;
 use laravel::validation::{Field as InputField, InputValue, Message, RuleError, ValidationRule};
 use serde_json::{Value, json};
 
-use super::resource::{Choice, Field, FormSection, FormTab, Icon, RegexTester};
+use super::resource::{
+    Choice, Field, FormSection, FormTab, Icon, Picked, RegexTester, TableSelectColumn, TableSelectPage,
+    TableSelectQuery, TableSelectRow,
+};
 use crate::models::{Category, Channel, Group, OutputCustomPlaylist, Playlist, SourceCategory, SourceGroup};
 use crate::support::pcre::Pattern;
 use crate::support::{json as php_json, lang};
@@ -81,12 +84,14 @@ pub(super) async fn tab(playlist: &Playlist) -> laravel::Result<FormTab> {
         FormSection::new(
             Some("Live channel processing"),
             vec![
-                Field::multi_select(
+                picker(
+                    playlist,
                     "selected_groups",
                     "Live groups to import",
-                    group_choices(playlist.id, "live").await?,
+                    "source-groups/live",
+                    &group_names(playlist.id, "live").await?,
+                    ("Select live groups", "Search live groups"),
                 )
-                .placeholder("Select live groups")
                 .clearable("Are you sure you want to clear all selected live groups?")
                 .help("NOTE: If the list is empty, sync the playlist and check again once complete."),
                 prefixes("included_group_prefixes", "Live group prefixes to import", "groups"),
@@ -97,12 +102,14 @@ pub(super) async fn tab(playlist: &Playlist) -> laravel::Result<FormTab> {
         FormSection::new(
             Some("VOD processing"),
             vec![
-                Field::multi_select(
+                picker(
+                    playlist,
                     "selected_vod_groups",
                     "VOD groups to import",
-                    group_choices(playlist.id, "vod").await?,
+                    "source-groups/vod",
+                    &group_names(playlist.id, "vod").await?,
+                    ("Select VOD groups", "Search VOD groups"),
                 )
-                .placeholder("Select VOD groups")
                 .clearable("Are you sure you want to clear all selected VOD groups?")
                 .help("NOTE: If the list is empty, sync the playlist and check again once complete."),
                 prefixes("included_vod_group_prefixes", "VOD group prefixes to import", "vod_groups"),
@@ -114,12 +121,14 @@ pub(super) async fn tab(playlist: &Playlist) -> laravel::Result<FormTab> {
         FormSection::new(
             Some("Series processing"),
             vec![
-                Field::multi_select(
+                picker(
+                    playlist,
                     "selected_categories",
                     "Categories to import",
-                    category_choices(playlist.id).await?,
+                    "source-categories",
+                    &category_names(playlist.id).await?,
+                    ("Select categories", "Search categories"),
                 )
-                .placeholder("Select categories")
                 .clearable("Are you sure you want to clear all selected categories?")
                 .help("NOTE: If the list is empty, sync the playlist and check again once complete."),
                 prefixes("included_category_prefixes", "Category prefixes to import", "categories"),
@@ -422,58 +431,188 @@ pub(super) fn values(playlist: &Playlist) -> Vec<(String, Value)> {
     values
 }
 
-/// A type's provider groups to pick from (`SourceGroupsTable`), by name as they're stored,
-/// labeled with their custom name too (`SourceGroup::displayLabelsForIds()`).
-async fn group_choices(playlist_id: i64, kind: &str) -> laravel::Result<Vec<Choice>> {
-    let names = SourceGroup::query()
-        .filter(SourceGroup::playlist_id.eq(playlist_id) & SourceGroup::kind.eq(kind))
-        .order_by(SourceGroup::name.asc())
-        .pluck(SourceGroup::name)
-        .await?;
-    let custom: BTreeMap<String, String> = Group::query()
+/// A provider's groups or categories to pick from, in a table (the `ModalTableSelect`s over
+/// `SourceGroupsTable` and `SourceCategoriesTable`), stored by name. `path` is the route that
+/// pages them, under the source's.
+fn picker(
+    playlist: &Playlist,
+    name: &str,
+    label: &str,
+    path: &str,
+    custom: &BTreeMap<String, String>,
+    (button, heading): (&str, &str),
+) -> Field {
+    let picked = playlist
+        .import_prefs
+        .as_ref()
+        .and_then(|prefs| prefs.get(name))
+        .and_then(Value::as_array)
+        .map(|names| {
+            names
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let labels = picked
+        .into_iter()
+        .map(|name| {
+            let label = label_for(&name, custom);
+            (name, label)
+        })
+        .collect();
+    Field::table_select(
+        name,
+        label,
+        format!("{}/{path}", super::sources::record_path(playlist)),
+        vec![
+            TableSelectColumn::new(
+                "name",
+                if path == "source-categories" {
+                    "Category Name"
+                } else {
+                    "Group Name"
+                },
+            )
+            .sortable(),
+        ],
+        labels,
+        button,
+        heading,
+    )
+}
+
+/// The custom names of the playlist's imported groups of `kind`, by their provider name.
+async fn group_names(playlist_id: i64, kind: &str) -> laravel::Result<BTreeMap<String, String>> {
+    Ok(Group::query()
         .filter(Group::playlist_id.eq(playlist_id) & Group::kind.eq(kind) & Group::deleted_at.is_null())
         .get()
         .await?
         .into_iter()
         .filter_map(|group| Some((group.name_internal?, group.name?)))
-        .collect();
-    Ok(choices(names, &custom))
+        .collect())
 }
 
-/// The provider's series categories to pick from (`SourceCategoriesTable`).
-async fn category_choices(playlist_id: i64) -> laravel::Result<Vec<Choice>> {
-    let names = SourceCategory::query()
-        .filter(SourceCategory::playlist_id.eq(playlist_id))
-        .order_by(SourceCategory::name.asc())
-        .pluck(SourceCategory::name)
-        .await?;
-    let custom: BTreeMap<String, String> = Category::query()
+/// The custom names of the playlist's imported categories, by their provider name.
+async fn category_names(playlist_id: i64) -> laravel::Result<BTreeMap<String, String>> {
+    Ok(Category::query()
         .filter(Category::playlist_id.eq(playlist_id))
         .get()
         .await?
         .into_iter()
         .filter_map(|category| Some((category.name_internal?, category.name?)))
-        .collect();
-    Ok(choices(names, &custom))
+        .collect())
 }
 
-/// Each name once, labeled `labelWithProviderName()`'s way.
-fn choices(names: Vec<String>, custom: &BTreeMap<String, String>) -> Vec<Choice> {
-    let mut seen = BTreeSet::new();
-    names
-        .into_iter()
-        .filter(|name| seen.insert(name.clone()))
-        .map(|name| {
-            let label = match custom.get(&name) {
-                Some(custom) if !custom.is_empty() && custom != &name => {
-                    let custom: &str = custom;
-                    lang::trans(":name (provider: :provider)", &[("name", &custom), ("provider", &name)])
-                }
-                _ => name.clone(),
-            };
-            Choice::new(&name, &label)
-        })
+/// `SourceGroup::labelWithProviderName()`: a renamed group's custom name, with the provider's.
+fn label_for(name: &str, custom: &BTreeMap<String, String>) -> String {
+    match custom.get(name) {
+        Some(custom) if !custom.is_empty() && custom != name => {
+            let custom: &str = custom;
+            lang::trans(":name (provider: :provider)", &[("name", &custom), ("provider", &name)])
+        }
+        _ => name.to_owned(),
+    }
+}
+
+/// The provider names a search matches by their custom name too (`SourceGroupsTable`'s
+/// `orWhereExists`).
+fn renamed_matches(custom: &BTreeMap<String, String>, search: &str) -> Vec<String> {
+    let search = search.to_lowercase();
+    custom
+        .iter()
+        .filter(|(_, name)| name.to_lowercase().contains(&search))
+        .map(|(internal, _)| internal.clone())
         .collect()
+}
+
+/// A page of the table, from the provider names it holds.
+fn rows(names: Vec<String>, custom: &BTreeMap<String, String>, total: u64) -> TableSelectPage {
+    TableSelectPage {
+        rows: names
+            .into_iter()
+            .map(|name| {
+                let label = label_for(&name, custom);
+                TableSelectRow {
+                    cells: BTreeMap::from([("name".to_owned(), label.clone())]),
+                    value: name,
+                    label,
+                }
+            })
+            .collect(),
+        total,
+    }
+}
+
+/// `SourceGroupsTable`: the provider's live or VOD groups, searched by their provider or custom
+/// name, sorted by name, and filtered by what's picked.
+pub async fn source_groups(
+    user: laravel::auth::Authenticated<crate::models::User>,
+    Params((record, kind)): Params<(String, String)>,
+    Valid(query): Valid<TableSelectQuery>,
+) -> laravel::Result<Json<TableSelectPage>> {
+    let playlist = super::sources::find_or_new(&user, &record).await?;
+    laravel::abort_unless(kind == "live" || kind == "vod", 404)?;
+    let custom = group_names(playlist.id, &kind).await?;
+    let mut builder =
+        SourceGroup::query().filter(SourceGroup::playlist_id.eq(playlist.id) & SourceGroup::kind.eq(kind.as_str()));
+    if let Some(search) = query.search() {
+        builder = builder
+            .filter(SourceGroup::name.contains(search) | SourceGroup::name.is_in(renamed_matches(&custom, search)));
+    }
+    builder = match query.picked() {
+        Picked::Only => builder.filter(SourceGroup::name.is_in(query.picked.clone())),
+        Picked::Not => builder.filter(SourceGroup::name.is_not_in(query.picked.clone())),
+        Picked::All => builder,
+    };
+    builder = if query.sort_by(&["name"]).is_some() && query.descending {
+        builder.order_by(SourceGroup::name.desc())
+    } else {
+        builder.order_by(SourceGroup::name.asc())
+    };
+    let page = builder
+        .order_by(SourceGroup::id.asc())
+        .paginate(query.per_page())
+        .page(Some(query.page))
+        .await?;
+    let total = page.total() as u64;
+    let names = page.into_items().into_iter().map(|group| group.name).collect();
+    Ok(Json(rows(names, &custom, total)))
+}
+
+/// `SourceCategoriesTable`: the provider's series categories, as `source_groups`.
+pub async fn source_categories(
+    user: laravel::auth::Authenticated<crate::models::User>,
+    Params(record): Params<String>,
+    Valid(query): Valid<TableSelectQuery>,
+) -> laravel::Result<Json<TableSelectPage>> {
+    let playlist = super::sources::find_or_new(&user, &record).await?;
+    let custom = category_names(playlist.id).await?;
+    let mut builder = SourceCategory::query().filter(SourceCategory::playlist_id.eq(playlist.id));
+    if let Some(search) = query.search() {
+        builder = builder.filter(
+            SourceCategory::name.contains(search) | SourceCategory::name.is_in(renamed_matches(&custom, search)),
+        );
+    }
+    builder = match query.picked() {
+        Picked::Only => builder.filter(SourceCategory::name.is_in(query.picked.clone())),
+        Picked::Not => builder.filter(SourceCategory::name.is_not_in(query.picked.clone())),
+        Picked::All => builder,
+    };
+    builder = if query.sort_by(&["name"]).is_some() && query.descending {
+        builder.order_by(SourceCategory::name.desc())
+    } else {
+        builder.order_by(SourceCategory::name.asc())
+    };
+    let page = builder
+        .order_by(SourceCategory::id.asc())
+        .paginate(query.per_page())
+        .page(Some(query.page))
+        .await?;
+    let total = page.total() as u64;
+    let names = page.into_items().into_iter().map(|category| category.name).collect();
+    Ok(Json(rows(names, &custom, total)))
 }
 
 /// Options from `(value, label)` pairs.

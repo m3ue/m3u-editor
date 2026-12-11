@@ -50,6 +50,7 @@ import { PreviewButton } from './preview-button';
 import { RegexTesterPanel } from './regex-tester';
 import { RepeaterInput, type RepeaterItem } from './repeater-input';
 import { SearchSelect } from './search-select';
+import { TableSelect } from './table-select';
 import { TagsInput } from './tags-input';
 import { useRemoteOptions } from './use-remote-options';
 
@@ -71,6 +72,7 @@ export function initialValue(field: FieldDefinition, values?: Record<string, unk
         case 'buttons':
             return field.input.default ?? '';
         case 'search_select':
+        case 'table_select':
             return [];
         case 'multi_select':
         case 'tags':
@@ -261,7 +263,7 @@ export function FormField({
             <TooltipContent className="max-w-xs">{__(field.info)}</TooltipContent>
         </Tooltip>
     );
-    const clear = field.input.type === 'multi_select' && field.input.clearable && (
+    const clear = (field.input.type === 'multi_select' || field.input.type === 'table_select') && field.input.clearable && (
         <AlertDialog>
             <AlertDialogTrigger asChild>
                 <Button type="button" variant="link" size="xs" className="h-auto px-0 text-destructive">
@@ -491,6 +493,26 @@ export function FormField({
                     post={field.input.post}
                     value={Array.isArray(value) ? (value as string[]) : []}
                     placeholder={placeholder}
+                    onChange={onChange}
+                />
+                {help}
+                {invalid}
+            </Field>
+        );
+    }
+
+    if (field.input.type === 'table_select') {
+        return (
+            <Field data-invalid={!!error}>
+                {labelRow}
+                <TableSelect
+                    id={id}
+                    url={field.input.url}
+                    columns={field.input.columns}
+                    labels={field.input.labels}
+                    button={field.input.button}
+                    heading={field.input.heading}
+                    value={Array.isArray(value) ? (value as string[]) : []}
                     onChange={onChange}
                 />
                 {help}

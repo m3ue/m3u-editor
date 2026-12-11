@@ -1076,8 +1076,8 @@ async fn the_processing_tab_saves_import_preferences_and_columns(app: Applicatio
         )
         .await?;
 
-    // The picker offers the provider's groups by name, with their custom name, and the default
-    // options for new channels show on while unset, as the importer reads them
+    // The picker pages the provider's groups from a table, names the picked ones with their custom
+    // name, and the default options for new channels show on while unset, as the importer reads them
     app.get(format!("/playlists/{news}/edit"))
         .acting_as(&alice)
         .await
@@ -1088,13 +1088,50 @@ async fn the_processing_tab_saves_import_preferences_and_columns(app: Applicatio
         .equals("form.values.selected_groups", json!(["Sports"]))
         .equals("form.values.channel_default_mapping_enabled", true)
         .equals("form.values.probe_timeout", 15)
+        .equals("form.tabs.4.sections.1.fields.0.input.type", "table_select")
         .equals(
-            "form.tabs.4.sections.1.fields.0.input.options",
-            json!([
-                {"value": "News", "label": "News", "description": null, "icon": null},
-                {"value": "Sports", "label": "Sport (provider: Sports)", "description": null, "icon": null},
-            ]),
+            "form.tabs.4.sections.1.fields.0.input.url",
+            format!("/playlists/{news}/source-groups/live"),
+        )
+        .equals(
+            "form.tabs.4.sections.1.fields.0.input.labels",
+            json!({"Sports": "Sport (provider: Sports)"}),
         );
+
+    // The table: searched by the provider's or the custom name, sorted, filtered by the picks
+    let page = |body: serde_json::Value| {
+        app.post(format!("/playlists/{news}/source-groups/live"))
+            .acting_as(&alice)
+            .json(body)
+    };
+    let all = page(json!({})).await;
+    all.assert_ok();
+    assert_eq!(all.json()["total"], 2);
+    assert_eq!(all.json()["rows"][0]["value"], "News");
+    assert_eq!(all.json()["rows"][1]["cells"]["name"], "Sport (provider: Sports)");
+    let renamed = page(json!({"search": "sport"})).await;
+    assert_eq!(renamed.json()["total"], 1);
+    let descending = page(json!({"sort": "name", "descending": true, "per_page": 15})).await;
+    assert_eq!(descending.json()["rows"][0]["value"], "Sports");
+    let picked = page(json!({"picked": ["Sports"], "show": "only"})).await;
+    assert_eq!(picked.json()["rows"].as_array().map(Vec::len), Some(1));
+    assert_eq!(picked.json()["rows"][0]["value"], "Sports");
+    let unpicked = page(json!({"picked": ["Sports"], "show": "not"})).await;
+    assert_eq!(unpicked.json()["rows"][0]["value"], "News");
+    let second = page(json!({"page": 2})).await;
+    assert_eq!(second.json()["rows"], json!([]));
+    app.post(format!("/playlists/{news}/source-groups/other"))
+        .acting_as(&alice)
+        .json(json!({}))
+        .await
+        .assert_not_found();
+    // Someone else's source has none to show
+    let bob = user("bob@example.com").await?;
+    app.post(format!("/playlists/{news}/source-groups/live"))
+        .acting_as(&bob)
+        .json(json!({}))
+        .await
+        .assert_not_found();
 
     app.put(format!("/playlists/{news}"))
         .acting_as(&alice)

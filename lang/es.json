@@ -4427,6 +4427,7 @@
     "Pending Review": "Revisión pendiente",
     "Pending Trust": "Confianza pendiente",
     "Per completed job": "Por trabajo completado",
+    "Per page": "Por página",
     "Per-playlist virtual groups computed from TMDB list endpoints (Trending, Popular, In Theatres, Coming Soon, Top <Genre>, by TV Network, by Streaming Service). Categories are prepended to the Xtream VOD/series category lists. Requires the TMDB API key in Settings → TMDB Integration.": "Grupos virtuales por lista de reproducción calculados a partir de los endpoints de listas de TMDB (Trending, Popular, In Theatres, Coming Soon, Top <Género>, por cadena de TV, por servicio de streaming). Las categorías se anteponen a las listas de categorías VOD/series de Xtream. Requiere la clave de API de TMDB en Ajustes → Integración de TMDB.",
     "Performance": "Rendimiento",
     "Permanently removes the plugin files from the server and deletes its registry record, settings, and run history. This cannot be undone.": "Elimina permanentemente los archivos del complemento del servidor y elimina su registro, configuración e historial de ejecución. Esto no se puede deshacer.",

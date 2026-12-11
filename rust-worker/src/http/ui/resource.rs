@@ -1035,6 +1035,20 @@ pub enum Input {
         /// Searched with a POST, its fields in the body: for one that sends a secret.
         post: bool,
     },
+    /// Values picked from a table in a dialog (Filament's `ModalTableSelect`), for lists too
+    /// long for a dropdown: `url` answers a POST of a [`TableSelectQuery`] with a
+    /// [`TableSelectPage`], searched, sorted, filtered by what's picked and paged on the server.
+    /// `labels` names the values already picked.
+    TableSelect {
+        url: String,
+        columns: Vec<TableSelectColumn>,
+        labels: BTreeMap<String, String>,
+        /// The button that opens the dialog, and the dialog's heading.
+        button: String,
+        heading: String,
+        /// A "Clear all" beside the label, confirmed with this question.
+        clearable: Option<String>,
+    },
     /// Free text values, added with Tab or Return (Filament's `TagsInput`), with suggestions.
     Tags {
         default: Vec<String>,
@@ -1057,6 +1071,118 @@ pub enum Input {
         default: Vec<String>,
         bulk_toggleable: bool,
     },
+}
+
+/// A table select's column: `name` keys the rows' cells.
+#[typescript]
+#[derive(Clone, Debug, Serialize)]
+pub struct TableSelectColumn {
+    pub name: String,
+    pub label: String,
+    pub sortable: bool,
+}
+
+impl TableSelectColumn {
+    pub fn new(name: &str, label: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            label: label.to_owned(),
+            sortable: false,
+        }
+    }
+
+    pub fn sortable(mut self) -> Self {
+        self.sortable = true;
+        self
+    }
+}
+
+/// Which rows a table select shows: all, or only the picked or unpicked ones (the
+/// `FiltersBySelection` ternary filter).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Picked {
+    All,
+    Only,
+    Not,
+}
+
+/// A table select's request for a page of rows, with the values picked so far.
+#[laravel::input]
+#[validate(anyone)]
+#[derive(Clone, Debug)]
+pub struct TableSelectQuery {
+    #[serde(default)]
+    pub search: Option<String>,
+    #[serde(default)]
+    pub sort: Option<String>,
+    #[serde(default)]
+    pub descending: bool,
+    #[serde(default = "first_page")]
+    pub page: u64,
+    #[serde(default = "table_select_per_page")]
+    pub per_page: u64,
+    #[serde(default)]
+    pub picked: Vec<String>,
+    /// `only` or `not` (the picked rows, or the others), else all.
+    #[serde(default)]
+    pub show: Option<String>,
+}
+
+fn first_page() -> u64 {
+    1
+}
+
+fn table_select_per_page() -> u64 {
+    15
+}
+
+impl TableSelectQuery {
+    /// The search term, trimmed, when there is one.
+    pub fn search(&self) -> Option<&str> {
+        self.search
+            .as_deref()
+            .map(str::trim)
+            .filter(|search| !search.is_empty())
+    }
+
+    /// The column to sort by, when `sortable` allows it.
+    pub fn sort_by<'a>(&self, sortable: &[&'a str]) -> Option<&'a str> {
+        let sort = self.sort.as_deref()?;
+        sortable.iter().copied().find(|column| *column == sort)
+    }
+
+    /// Which rows to show.
+    pub fn picked(&self) -> Picked {
+        match self.show.as_deref() {
+            Some("only") => Picked::Only,
+            Some("not") => Picked::Not,
+            _ => Picked::All,
+        }
+    }
+
+    /// The page size, one of the table's choices (Filament's `paginated([15, 25, 50, 100])`).
+    pub fn per_page(&self) -> u64 {
+        if [15, 25, 50, 100].contains(&self.per_page) {
+            self.per_page
+        } else {
+            15
+        }
+    }
+}
+
+/// A row of a table select: its value, the label it's picked as, and its cells by column.
+#[derive(Clone, Debug, Serialize)]
+pub struct TableSelectRow {
+    pub value: String,
+    pub label: String,
+    pub cells: BTreeMap<String, String>,
+}
+
+/// A page of a table select's rows.
+#[derive(Clone, Debug, Serialize)]
+pub struct TableSelectPage {
+    pub rows: Vec<TableSelectRow>,
+    pub total: u64,
 }
 
 /// A select's option.
@@ -1275,9 +1401,9 @@ impl Field {
         )
     }
 
-    /// Adds "Clear all" to a multi-select, confirmed with `question`.
+    /// Adds "Clear all" to a multi-select or table select, confirmed with `question`.
     pub fn clearable(mut self, question: &str) -> Self {
-        if let Input::MultiSelect { clearable, .. } = &mut self.input {
+        if let Input::MultiSelect { clearable, .. } | Input::TableSelect { clearable, .. } = &mut self.input {
             *clearable = Some(question.to_owned());
         }
         self
@@ -1320,6 +1446,32 @@ impl Field {
             *single = true;
         }
         self
+    }
+
+    /// Several values picked from a table in a dialog that `url` pages (a [`TableSelectQuery`]
+    /// answered with a [`TableSelectPage`]), opened with `button` under `heading`, with the
+    /// picked values' `labels`. The table's first column is the value's label.
+    pub fn table_select(
+        name: &str,
+        label: &str,
+        url: impl Into<String>,
+        columns: Vec<TableSelectColumn>,
+        labels: BTreeMap<String, String>,
+        button: &str,
+        heading: &str,
+    ) -> Self {
+        Self::new(
+            name,
+            label,
+            Input::TableSelect {
+                url: url.into(),
+                columns,
+                labels,
+                button: button.to_owned(),
+                heading: heading.to_owned(),
+                clearable: None,
+            },
+        )
     }
 
     /// Free text values, with `suggestions`.
@@ -1630,6 +1782,7 @@ impl Field {
             | Input::Repeater { .. }
             | Input::Tags { .. }
             | Input::SearchSelect { .. }
+            | Input::TableSelect { .. }
             | Input::Checkboxes { .. } => {}
         }
         self

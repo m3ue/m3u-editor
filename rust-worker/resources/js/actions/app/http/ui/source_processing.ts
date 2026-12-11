@@ -11,4 +11,20 @@ export const autoAddChannels = $action<{ record: $Value } | [record: $Value] | $
     segments: ['playlists', ['', { name: 'record' }], 'auto-add-channels'],
 });
 
-export default { autoAddChannels };
+/** `POST /playlists/{record}/source-categories`: `app::http::ui::source_processing::source_categories` */
+export const sourceCategories = $action<{ record: $Value } | [record: $Value] | $Value, ['post']>({
+    handler: 'app::http::ui::source_processing::source_categories',
+    methods: ['post'],
+    uri: '/playlists/{record}/source-categories',
+    segments: ['playlists', ['', { name: 'record' }], 'source-categories'],
+});
+
+/** `POST /playlists/{record}/source-groups/{kind}`: `app::http::ui::source_processing::source_groups` */
+export const sourceGroups = $action<{ record: $Value; kind: $Value } | [record: $Value, kind: $Value], ['post']>({
+    handler: 'app::http::ui::source_processing::source_groups',
+    methods: ['post'],
+    uri: '/playlists/{record}/source-groups/{kind}',
+    segments: ['playlists', ['', { name: 'record' }], 'source-groups', ['', { name: 'kind' }]],
+});
+
+export default { autoAddChannels, sourceCategories, sourceGroups };
