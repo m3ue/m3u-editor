@@ -254,7 +254,7 @@ name: string, label: string, icon: Icon | null, sections: Array<FormSection>, };
  * The icons actions may show (Lucide's, in `components/resource/icons.ts`). Add one in both
  * places.
  */
-export type Icon = "archive-restore" | "arrow-left-right" | "arrow-up-right" | "ban" | "bell-ring" | "calendar-clock" | "check" | "circle-check" | "circle-minus" | "circle-play" | "clipboard-copy" | "clock" | "copy" | "database-backup" | "download" | "ellipsis" | "eraser" | "external-link" | "eye" | "file-text" | "film" | "fingerprint" | "globe" | "history" | "key-round" | "layers" | "layout-grid" | "link" | "list" | "lock-open" | "pencil" | "plus" | "refresh-cw" | "rocket" | "rotate-ccw" | "scroll-text" | "search" | "settings" | "shrink" | "signal" | "sparkles" | "square-plus" | "trash2" | "triangle-alert" | "trophy" | "tv" | "undo2" | "upload" | "user-plus" | "venetian-mask" | "video" | "wifi" | "x" | "zap";
+export type Icon = "archive-restore" | "arrow-down-a-z" | "arrow-left-right" | "arrow-up-right" | "ban" | "bell-ring" | "calendar-clock" | "calendar-days" | "check" | "circle-check" | "circle-minus" | "circle-play" | "circle-x" | "clipboard-copy" | "clock" | "copy" | "database-backup" | "download" | "ellipsis" | "eraser" | "external-link" | "eye" | "file-text" | "film" | "fingerprint" | "globe" | "hash" | "history" | "key-round" | "layers" | "layout-grid" | "link" | "list" | "lock-open" | "pencil" | "plus" | "refresh-cw" | "rocket" | "rotate-ccw" | "scroll-text" | "search" | "settings" | "shrink" | "signal" | "sparkles" | "square-plus" | "trash2" | "triangle-alert" | "trophy" | "tv" | "undo2" | "upload" | "user-plus" | "venetian-mask" | "video" | "wifi" | "x" | "zap";
 
 /**
  * What a field takes.
@@ -584,6 +584,12 @@ export type EpgsShow = {
     viewer: Viewer;
 };
 
+/** The props of the page `groups/Index`. */
+export type GroupsIndex = {
+    subheading: string;
+    table: Table;
+};
+
 /** The merged EPGs. */
 export type MergedEpgsIndex = {
     table: Table;
@@ -634,6 +640,12 @@ export type UsersIndex = {
     table: Table;
 };
 
+/** The props of the page `vod-groups/Index`. */
+export type VodGroupsIndex = {
+    subheading: string;
+    table: Table;
+};
+
 /** The props every page gets. */
 export type SharedData = {
     /** The product's name. */
@@ -664,6 +676,7 @@ export type PagePropsByComponent = {
     'epgs/Edit': EpgsEdit;
     'epgs/Index': EpgsIndex;
     'epgs/Show': EpgsShow;
+    'groups/Index': GroupsIndex;
     'merged-epgs/Index': MergedEpgsIndex;
     'merged-epgs/Show': MergedEpgsShow;
     'profile/Edit': ProfileEdit;
@@ -671,6 +684,7 @@ export type PagePropsByComponent = {
     'sources/Index': SourcesIndex;
     'sources/MigrateProvider': SourcesMigrateProvider;
     'users/Index': UsersIndex;
+    'vod-groups/Index': VodGroupsIndex;
 };
 
 /** The props of the page `Component`, such as `PageProps<'users/Index'>`. */

@@ -11,7 +11,16 @@ use crate::models::User;
 
 /// The paths whose list page the UI serves (`make:resource` adds them). Their other pages
 /// (create, edit, view) and the editor's routes under them stay here.
-const PORTED: &[&str] = &["epg-channels", "epg-maps", "epgs", "merged-epgs", "playlists", "users"];
+const PORTED: &[&str] = &[
+    "epg-channels",
+    "epg-maps",
+    "epgs",
+    "groups",
+    "merged-epgs",
+    "playlists",
+    "users",
+    "vod-groups",
+];
 
 /// The ported paths whose record page (`/{path}/{record}`, Filament's view page) the UI serves too.
 const RECORD_PORTED: &[&str] = &["epg-maps", "epgs", "merged-epgs"];

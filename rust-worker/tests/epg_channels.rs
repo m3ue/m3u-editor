@@ -180,7 +180,7 @@ async fn find_and_replace_is_scoped_to_the_users_channels(app: Application) -> l
             && !job.options.reset
             && job.options.scope.user_id == Some(alice.id)
             && job.options.scope.epg_id.is_none()
-            && job.context["job"] == "EpgChannelFindAndReplace"
+            && job.context["job"] == "App\\Jobs\\EpgChannelFindAndReplace"
     });
 
     // Another user's EPG isn't the user's to change
@@ -212,7 +212,7 @@ async fn find_and_replace_is_scoped_to_the_users_channels(app: Application) -> l
     queue.assert_pushed_where::<FindAndReplace>(|job| {
         job.options.reset
             && job.options.scope.ids == Some(vec![news])
-            && job.context["job"] == "EpgChannelFindAndReplaceReset"
+            && job.context["job"] == "App\\Jobs\\EpgChannelFindAndReplaceReset"
     });
     queue.assert_pushed_times::<FindAndReplace>(2);
     Ok(())

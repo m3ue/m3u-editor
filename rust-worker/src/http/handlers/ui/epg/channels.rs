@@ -11,9 +11,9 @@ use laravel::validation::Sometimes;
 use laravel_rust_wayfinder::Page;
 use serde_json::json;
 
+use crate::http::handlers::ui::content::find_replace;
 use crate::http::handlers::ui::resource::list::fresh_timestamp;
 use crate::http::handlers::ui::resource::{self, Action, Choice, Column, Field, Icon, Row, Table, TableFilter, toast};
-use crate::jobs::FindAndReplace;
 use crate::models::{Epg, EpgChannelCustom, User};
 use crate::playlist::find_replace::{Options, Scope};
 use crate::support::settings::GeneralSettings;
@@ -327,19 +327,6 @@ impl FindReplaceForm {
     }
 }
 
-/// Queues the Rust run of `EpgChannelFindAndReplace` (or its reset), which notifies the user.
-async fn queue(user: &User, job: &str, options: Options) -> laravel::Result<()> {
-    let timezone = GeneralSettings::load().await?.timezone_name();
-    FindAndReplace {
-        options,
-        timezone: Some(timezone),
-        context: json!({ "job": job, "user_id": user.id, "notify": true, "chain": null }),
-    }
-    .dispatch()
-    .await?;
-    Ok(())
-}
-
 /// "Find & Replace".
 pub async fn find_replace(
     user: Authenticated<User>,
@@ -352,7 +339,7 @@ pub async fn find_replace(
         ));
     };
     let scope = input.scope(&user).await?;
-    queue(
+    find_replace::queue(
         &user,
         "EpgChannelFindAndReplace",
         Options {
@@ -382,7 +369,7 @@ pub async fn find_replace_reset(
     Valid(input): Valid<FindReplaceForm>,
 ) -> laravel::Result<Redirect> {
     let scope = input.scope(&user).await?;
-    queue(
+    find_replace::queue(
         &user,
         "EpgChannelFindAndReplaceReset",
         Options {

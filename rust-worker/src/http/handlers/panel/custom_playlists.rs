@@ -6,7 +6,7 @@ use laravel::validation::Sometimes;
 use serde_json::json;
 
 use super::Call;
-use super::groups::groups;
+use crate::playlist::groups::groups;
 use crate::custom_playlist::{items, processing};
 use crate::http::response::php_json;
 use crate::models::{Category, Channel, CustomPlaylistPolicy, Group, OutputCustomPlaylist, Series};

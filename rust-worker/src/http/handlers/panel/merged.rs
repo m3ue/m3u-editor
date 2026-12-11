@@ -5,7 +5,7 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde_json::json;
 
-use super::groups::groups;
+use crate::playlist::groups::groups;
 use super::{Boolean, Call};
 use crate::http::response::php_json;
 use crate::models::{Category, CategoryPolicy, Group, GroupPolicy};

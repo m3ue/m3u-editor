@@ -102,7 +102,7 @@ export const navigation: NavSection[] = [
                 icon: Tv,
                 tabs: [
                     { title: 'Channels', href: '/channels' },
-                    { title: 'Groups', href: '/groups' },
+                    { title: 'Groups', href: '/groups', ported: true },
                 ],
             },
             {
@@ -111,7 +111,7 @@ export const navigation: NavSection[] = [
                 icon: Film,
                 tabs: [
                     { title: 'Movies', href: '/vods' },
-                    { title: 'Groups', href: '/vod-groups' },
+                    { title: 'Groups', href: '/vod-groups', ported: true },
                     { title: 'Dynamic Groups', href: '/vod-dynamic-groups' },
                 ],
             },

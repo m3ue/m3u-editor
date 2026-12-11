@@ -40,18 +40,6 @@ fn xtream_format_locked() -> bool {
     crate::playlist::output::m3u::xtream_format_disabled_globally()
 }
 
-/// The user's stream profiles (`StreamProfile::where('user_id', ...)->pluck('name', 'id')`).
-async fn stream_profiles(user_id: i64) -> laravel::Result<Vec<(String, String)>> {
-    Ok(StreamProfile::query()
-        .filter(StreamProfile::user_id.eq(user_id))
-        .order_by(StreamProfile::id.asc())
-        .get()
-        .await?
-        .into_iter()
-        .map(|profile| (profile.id.to_string(), profile.name.unwrap_or_default()))
-        .collect())
-}
-
 pub(super) async fn tab(playlist: &Playlist, user: &User, settings: &GeneralSettings) -> laravel::Result<FormTab> {
     let toggle = |name: &str, label: &str| Field::toggle(name, label);
     let sync_logs_off = crate::config::editor().sync_logs_disabled();
@@ -179,7 +167,7 @@ pub(super) async fn tab(playlist: &Playlist, user: &User, settings: &GeneralSett
         .visible_when("enable_proxy")
         .columns(3),
     );
-    let profiles = stream_profiles(user.id).await?;
+    let profiles = StreamProfile::choices(user.id).await?;
     sections.push(
         FormSection::new(
             Some("Transcoding Settings (optional)"),

@@ -8,8 +8,8 @@ use laravel::prelude::*;
 use laravel::validation::Sometimes;
 use serde_json::{Value, json};
 
-use crate::http::response::php_json;
 use super::{Boolean, Call, Numeric, PhpArray, Size, hand_back};
+use crate::http::response::php_json;
 use crate::media::logo_cache;
 use crate::models::{Channel, ChannelPolicy, Epg, EpgChannel, EpgPolicy, Group, GroupPolicy};
 use crate::playlist::import::sql;
@@ -243,24 +243,8 @@ pub(super) async fn move_to_group(call: &Call<'_>) -> laravel::Result<Response> 
         return Err(hand_back());
     }
 
-    let now = call.fresh_timestamp();
-    let name = group.name.clone().unwrap_or_default();
-    let mut moved = 0;
-    for chunk in input.ids.chunks(100) {
-        moved += channels()
-            .filter(
-                Channel::id.is_in(chunk.iter().copied())
-                    & Channel::playlist_id.eq(input.playlist_id)
-                    & (Channel::group_id.is_distinct_from(group.id) | Channel::group.is_distinct_from(name.clone())),
-            )
-            .update_values(
-                Values::new()
-                    .set("group", group.name.clone())
-                    .set("group_id", group.id)
-                    .set("updated_at", now),
-            )
-            .await?;
-    }
+    let moved =
+        crate::playlist::groups::move_channels(&input.ids, input.playlist_id, &group, call.fresh_timestamp()).await?;
     Ok(php_json(200, &json!({ "moved": moved })))
 }
 

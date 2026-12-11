@@ -5,6 +5,7 @@
 pub(crate) mod account;
 mod admin;
 mod build;
+mod content;
 mod dashboard;
 mod epg;
 mod lang;
@@ -33,6 +34,7 @@ pub fn routes(route: &mut Router) {
             account::routes(route);
             admin::routes(route);
             resource::routes(route);
+            content::routes(route);
             epg::routes(route);
             playlists::routes(route);
             // make:resource adds domains above this line

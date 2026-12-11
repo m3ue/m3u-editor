@@ -1,41 +1,18 @@
 //! The Groups and VOD Groups actions (`App\Panel\Groups\...`).
 
-use std::cmp::Ordering;
-
-use laravel::db::{Builder, Values};
-use laravel::numeric::Decimal;
 use laravel::prelude::*;
 use laravel::validation::Sometimes;
 use serde_json::json;
 
 use super::{Boolean, Call, Size, hand_back};
 use crate::http::response::php_json;
-use crate::models::{Channel, Group, GroupPolicy};
-use crate::playlist::rules;
-
-/// `Group::query()`: the groups, without soft-deleted ones.
-pub(super) fn groups() -> Builder<Group> {
-    Group::query().filter(Group::deleted_at.is_null())
-}
-
-/// `Channel::query()`: the channels, without AIOStreams failover clones.
-fn channels() -> Builder<Channel> {
-    Channel::query().filter(Channel::is_aio_failover_clone.eq(false))
-}
+use crate::models::{Group, GroupPolicy};
+use crate::playlist::groups::{self as group_actions, groups};
 
 /// `PanelAction::authorized($user, $input, Group::class)`.
 async fn authorized(call: &Call<'_>, ids: &[i64]) -> laravel::Result<Vec<Group>> {
     call.authorized(groups(), ids, GroupPolicy::update, "Group not found.")
         .await
-}
-
-/// Whether any of the groups is a live one.
-async fn any_live(ids: &[i64]) -> laravel::Result<bool> {
-    Ok(groups()
-        .filter(Group::id.is_in(ids.iter().copied()) & Group::kind.eq("live"))
-        .count()
-        .await?
-        > 0)
 }
 
 /// `UpdateGroups`: a selection and the one column to set on it.
@@ -64,40 +41,11 @@ pub(super) async fn update(call: &Call<'_>) -> laravel::Result<Response> {
     call.owned(groups(), Group::id, Group::user_id, &input.ids, "Group not found.")
         .await?;
     let now = call.fresh_timestamp();
-    let mut updated = 0;
-    match (input.values.enabled, input.values.stream_profile_id) {
-        (Sometimes::Present(enabled), _) => {
-            for chunk in input.ids.chunks(100) {
-                updated += groups()
-                    .filter(Group::id.is_in(chunk.iter().copied()))
-                    .filter(Group::enabled.ne(enabled) | Group::enabled.is_null())
-                    .update_values(Values::new().set("enabled", enabled).set("updated_at", now))
-                    .await?;
-            }
-            if any_live(&input.ids).await? {
-                let trigger = if enabled {
-                    "group_bulk_enable_groups"
-                } else {
-                    "group_bulk_disable_groups"
-                };
-                crate::jobs::SyncPlexDvr::queue_if_configured(None, trigger).await?;
-            }
-        }
-        (_, Sometimes::Present(profile)) => {
-            for chunk in input.ids.chunks(100) {
-                let differs = match profile {
-                    Some(profile) => Group::stream_profile_id.ne(profile) | Group::stream_profile_id.is_null(),
-                    None => Group::stream_profile_id.is_not_null(),
-                };
-                updated += groups()
-                    .filter(Group::id.is_in(chunk.iter().copied()))
-                    .filter(differs)
-                    .update_values(Values::new().set("stream_profile_id", profile).set("updated_at", now))
-                    .await?;
-            }
-        }
+    let updated = match (input.values.enabled, input.values.stream_profile_id) {
+        (Sometimes::Present(enabled), _) => group_actions::set_enabled(&input.ids, enabled, now).await?,
+        (_, Sometimes::Present(profile)) => group_actions::set_stream_profile(&input.ids, profile, now).await?,
         _ => return Err(hand_back()),
-    }
+    };
     Ok(php_json(200, &json!({ "updated": updated })))
 }
 
@@ -118,38 +66,7 @@ struct ChannelsEnabled {
 pub(super) async fn channels_enabled(call: &Call<'_>) -> laravel::Result<Response> {
     let input: ChannelsEnabled = call.input().await?;
     let selected = authorized(call, &input.ids).await?;
-    let now = call.fresh_timestamp();
-    for group in &selected {
-        let members = if group.is_merged {
-            let children: Vec<i64> = groups().filter(Group::parent_id.eq(group.id)).pluck(Group::id).await?;
-            channels().filter(Channel::group_id.is_in(children))
-        } else {
-            channels().filter(Channel::group_id.eq(group.id))
-        };
-        members
-            .update_values(Values::new().set("enabled", input.enabled).set("updated_at", now))
-            .await?;
-        if !input.enabled || group.kind.as_deref() != Some("live") || group.is_merged {
-            continue;
-        }
-        let max = match group.playlist_id {
-            Some(playlist_id) => channels()
-                .filter(
-                    Channel::playlist_id.eq(playlist_id) & Channel::group_id.ne(group.id) & Channel::enabled.eq(true),
-                )
-                .max(Channel::channel)
-                .await?
-                .flatten()
-                .unwrap_or(0),
-            None => 0,
-        };
-        rules::recount_group_channels(group.id, i64::from(max) + 1, false).await?;
-    }
-    if selected.iter().any(|group| group.kind.as_deref() == Some("live")) {
-        let scope = if selected.len() == 1 { "group_" } else { "group_bulk_" };
-        let state = if input.enabled { "enable" } else { "disable" };
-        crate::jobs::SyncPlexDvr::queue_if_configured(None, &format!("{scope}{state}")).await?;
-    }
+    group_actions::set_channels_enabled(&selected, input.enabled, call.fresh_timestamp()).await?;
     Ok(php_json(200, &json!({ "groups": selected.len() })))
 }
 
@@ -171,45 +88,10 @@ struct Recount {
 /// after the previous group's.
 pub(super) async fn recount(call: &Call<'_>) -> laravel::Result<Response> {
     let input: Recount = call.input().await?;
-    let mut selected = authorized(call, &input.ids).await?;
-    let sort_order = |group: &Group| decimal(&group.sort_order);
-    selected.sort_by(|first, second| {
-        sort_order(first)
-            .partial_cmp(&sort_order(second))
-            .unwrap_or(Ordering::Equal)
-            .then_with(|| strcasecmp(first.name.as_deref(), second.name.as_deref()))
-            .then_with(|| first.id.cmp(&second.id))
-    });
-    let mut start = input.start.max(1);
-    for group in &selected {
-        let mut members = channels().filter(Channel::group_id.eq(group.id));
-        if input.active_only {
-            members = members.filter(Channel::enabled.eq(true));
-        }
-        let count = members.count().await? as i64;
-        if count == 0 {
-            continue;
-        }
-        rules::recount_group_channels(group.id, start, input.active_only).await?;
-        start += count;
-    }
-    Ok(php_json(200, &json!({ "groups": selected.len() })))
-}
-
-/// `(float) $decimal`
-fn decimal(value: &Decimal) -> f64 {
-    value.to_string().parse().unwrap_or(0.0)
-}
-
-/// PHP's `strcasecmp()`: bytes compared ASCII-lowercased (`null` as `""`).
-fn strcasecmp(first: Option<&str>, second: Option<&str>) -> Ordering {
-    let lower = |text: Option<&str>| {
-        text.unwrap_or("")
-            .bytes()
-            .map(|byte| byte.to_ascii_lowercase())
-            .collect::<Vec<_>>()
-    };
-    lower(first).cmp(&lower(second))
+    let selected = authorized(call, &input.ids).await?;
+    let count = selected.len();
+    group_actions::recount(selected, input.start, input.active_only).await?;
+    Ok(php_json(200, &json!({ "groups": count })))
 }
 
 /// `SortGroups`: the groups, the column and the direction.
@@ -228,11 +110,7 @@ struct Sort {
 pub(super) async fn sort(call: &Call<'_>) -> laravel::Result<Response> {
     let input: Sort = call.input().await?;
     let selected = authorized(call, &input.ids).await?;
-    let mut sorted = Vec::with_capacity(selected.len());
-    for group in selected {
-        rules::sort_group(group.id, &input.sort, &input.column).await?;
-        sorted.push(group.id);
-    }
+    let sorted = group_actions::sort(&selected, &input.sort, &input.column).await?;
     Ok(php_json(200, &json!({ "sorted": sorted })))
 }
 

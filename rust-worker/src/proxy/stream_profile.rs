@@ -38,6 +38,18 @@ impl StreamProfile {
         self.format.clone().unwrap_or_else(|| "ts".into())
     }
 
+    /// The user's profiles as select options (`StreamProfile::where('user_id', ...)->pluck('name', 'id')`).
+    pub async fn choices(user_id: i64) -> laravel::Result<Vec<(String, String)>> {
+        Ok(Self::query()
+            .filter(Self::user_id.eq(user_id))
+            .order_by(Self::id.asc())
+            .get()
+            .await?
+            .into_iter()
+            .map(|profile| (profile.id.to_string(), profile.name.unwrap_or_default()))
+            .collect())
+    }
+
     pub async fn find_some(id: Option<i64>) -> laravel::Result<Option<Self>> {
         match id {
             Some(id) => Self::query().find(id).await,

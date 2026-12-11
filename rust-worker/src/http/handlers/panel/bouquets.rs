@@ -4,7 +4,7 @@ use laravel::db::{self, col};
 use laravel::prelude::*;
 use serde_json::{Map, Value, json};
 
-use super::groups::groups;
+use crate::playlist::groups::groups;
 use super::{Call, clear_playlist_epg_cache, hand_back};
 use crate::http::response::php_json;
 use crate::models::{Bouquet, Category, Group};

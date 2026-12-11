@@ -1038,7 +1038,13 @@ async fn finish_completion(
             if !removed_category_ids.is_empty()
                 && let Some(fresh) = self::playlist(playlist_id).await?
             {
-                prune_auto_sync_group_ids(&fresh, &removed_category_ids, "series_categories").await?;
+                prune_auto_sync_group_ids(
+                    fresh.id,
+                    fresh.auto_sync_to_custom_config.as_ref(),
+                    &removed_category_ids,
+                    "series_categories",
+                )
+                .await?;
             }
             hand_off(playlist, sync_run_id).await
         }
@@ -1214,8 +1220,13 @@ async fn mark_completed(playlist: &Playlist, completion: &Completion, completed_
 
 /// `Playlist::pruneAutoSyncGroupIds()`: deleted groups dropped from the auto-sync rules of
 /// `kind`, saved quietly.
-async fn prune_auto_sync_group_ids(playlist: &Playlist, ids: &[i64], kind: &str) -> laravel::Result<()> {
-    let Some(Value::Array(rules)) = &playlist.auto_sync_to_custom_config else {
+pub(crate) async fn prune_auto_sync_group_ids(
+    playlist_id: i64,
+    config: Option<&Value>,
+    ids: &[i64],
+    kind: &str,
+) -> laravel::Result<()> {
+    let Some(Value::Array(rules)) = config else {
         return Ok(());
     };
     if rules.is_empty() || ids.is_empty() {
@@ -1244,7 +1255,7 @@ async fn prune_auto_sync_group_ids(playlist: &Playlist, ids: &[i64], kind: &str)
         .collect();
     if changed {
         db::table("playlists")
-            .filter(col("id").eq(playlist.id))
+            .filter(col("id").eq(playlist_id))
             .update(
                 Values::new()
                     .set("auto_sync_to_custom_config", Value::Array(rules))
