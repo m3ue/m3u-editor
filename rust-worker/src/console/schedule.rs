@@ -167,6 +167,13 @@ fn schedule(schedule: &mut Schedule) {
         .when(cached_content_enabled)
         .without_overlapping_for(15.minutes());
 
+    // `queue:prune-failed --hours=48`, for the worker's own failed jobs (`rust_failed_jobs`)
+    schedule
+        .command("queue:flush --hours=48")
+        .every_minute()
+        .when(|| in_app_timezone("0 0 * * *"))
+        .without_overlapping_for(15.minutes());
+
     // `app:dvr-scheduler-tick`: start due recordings, stop ended ones, resume lost ones
     schedule
         .call(dvr_tick)
