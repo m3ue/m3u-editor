@@ -1,4 +1,4 @@
-import { ChevronDown, Plus, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronDown, GripVertical, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -9,11 +9,11 @@ import { __ } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { type FieldAction, type Field as FieldDefinition } from '@/wayfinder/pages';
 
-import { type FieldValue, FormField, isVisible } from './form-field';
+import { effectsOf, type FieldValue, FormField, isVisible } from './form-field';
 import { icons } from './icons';
 
 /** A repeater's record: its fields' values (and its `id` once saved). */
-export type RepeaterItem = Record<string, string | number | boolean | null>;
+export type RepeaterItem = Record<string, string | number | boolean | string[] | null>;
 
 const gridColumns: Record<number, string> = {
     1: 'grid-cols-1',
@@ -40,9 +40,24 @@ function editable(value: unknown): FieldValue {
     return typeof value === 'number' ? String(value) : (value as FieldValue);
 }
 
+/** A card field's value as its title shows it: a select's by its option's label. */
+function shown(field: FieldDefinition | undefined, value: unknown): string | null {
+    const values = Array.isArray(value) ? value : [value];
+    const labels = values
+        .filter((item) => (typeof item === 'string' && item.trim() !== '') || typeof item === 'number')
+        .map((item) => {
+            const options =
+                field?.input.type === 'select' || field?.input.type === 'multi_select' ? field.input.options : [];
+            const option = options.find((choice) => choice.value === String(item));
+            return option ? __(option.label) : String(item);
+        });
+    return labels.length > 0 ? labels.join(', ') : null;
+}
+
 /**
- * A list of records (Filament's relationship repeater): each a collapsible card of fields,
- * titled by its first filled `item_label` field, with an optional action and a remove button.
+ * A list of records (Filament's repeater): each a collapsible card of fields, titled by its
+ * first filled `item_label` field (or all of them, joined), with an optional action, a remove
+ * button, and, when `reorderable`, a handle to drag it by and arrows to move it.
  * The cards' fields may follow the form's fields (`context`) as well as their own card's.
  */
 export function RepeaterInput({
@@ -56,6 +71,9 @@ export function RepeaterInput({
     newItemLabel,
     itemDefaults,
     itemAction,
+    reorderable,
+    itemLabelJoined,
+    disabledBy,
     context,
     errors,
     running,
@@ -73,6 +91,9 @@ export function RepeaterInput({
     newItemLabel: string;
     itemDefaults: Record<string, unknown>;
     itemAction: FieldAction | null;
+    reorderable: boolean;
+    itemLabelJoined: boolean;
+    disabledBy: string | null;
     context: Record<string, unknown>;
     /** The form's errors, by path (`profiles.2.username`). */
     errors: Record<string, string | undefined>;
@@ -81,15 +102,55 @@ export function RepeaterInput({
     onChange: (value: RepeaterItem[]) => void;
 }) {
     const [collapsed, setCollapsed] = useState<Record<number, boolean>>({});
-    const set = (index: number, name: string, field: FieldValue) =>
-        onChange(value.map((item, at) => (at === index ? { ...item, [name]: field as RepeaterItem[string] } : item)));
+    const set = (index: number, field: FieldDefinition, next: FieldValue) =>
+        onChange(
+            value.map((item, at) =>
+                at === index
+                    ? {
+                          ...item,
+                          [field.name]: next as RepeaterItem[string],
+                          ...(effectsOf(field, next) as RepeaterItem),
+                      }
+                    : item,
+            ),
+        );
+    const move = (from: number, to: number) => {
+        if (from === to) {
+            return;
+        }
+        const next = [...value];
+        const [moved] = next.splice(from, 1);
+        next.splice(to, 0, moved);
+        onChange(next);
+        setCollapsed({});
+    };
+    // Only a card whose handle is held drags, so its fields' text can still be selected
+    const [armed, setArmed] = useState<number | null>(null);
+    const [dragging, setDragging] = useState<number | null>(null);
+    const [over, setOver] = useState<number | null>(null);
+    const endDrag = () => {
+        setArmed(null);
+        setDragging(null);
+        setOver(null);
+    };
     const remove = (index: number) => {
         onChange(value.filter((_, at) => at !== index));
         setCollapsed({});
     };
     const title = (item: RepeaterItem) => {
-        const named = itemLabel.map((name) => item[name]).find((label) => typeof label === 'string' && label.trim());
-        return typeof named === 'string' ? named : __(newItemLabel);
+        const parts = itemLabel
+            .map((name) =>
+                shown(
+                    fields.find((field) => field.name === name),
+                    item[name],
+                ),
+            )
+            .filter((part): part is string => part !== null);
+        const named = itemLabelJoined ? parts.join(' - ') : parts[0];
+        if (!named) {
+            return __(newItemLabel);
+        }
+        return disabledBy && item[disabledBy] === false ? `${named} (${__('disabled')})` : named;
     };
 
     return (
@@ -105,8 +166,49 @@ export function RepeaterInput({
                         open={open}
                         onOpenChange={(next) => setCollapsed({ ...collapsed, [index]: !next })}
                     >
-                        <Card className="gap-0 py-0">
+                        <Card
+                            className={cn(
+                                'gap-0 py-0',
+                                dragging === index && 'opacity-50',
+                                over === index && dragging !== index && 'ring-2 ring-primary',
+                            )}
+                            draggable={reorderable && armed === index}
+                            onDragStart={(event) => {
+                                event.dataTransfer.effectAllowed = 'move';
+                                event.dataTransfer.setData('text/plain', String(index));
+                                setDragging(index);
+                            }}
+                            onDragOver={(event) => {
+                                if (dragging === null) {
+                                    return;
+                                }
+                                event.preventDefault();
+                                event.dataTransfer.dropEffect = 'move';
+                                setOver(index);
+                            }}
+                            onDrop={(event) => {
+                                event.preventDefault();
+                                if (dragging !== null) {
+                                    move(dragging, index);
+                                }
+                                endDrag();
+                            }}
+                            onDragEnd={endDrag}
+                        >
                             <CardHeader className="flex items-center gap-2 py-3">
+                                {reorderable && (
+                                    <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="icon-sm"
+                                        className="cursor-grab active:cursor-grabbing"
+                                        aria-label={__('Drag to reorder')}
+                                        onPointerDown={() => setArmed(index)}
+                                        onPointerUp={() => dragging === null && setArmed(null)}
+                                    >
+                                        <GripVertical />
+                                    </Button>
+                                )}
                                 <CollapsibleTrigger asChild>
                                     <Button
                                         type="button"
@@ -136,6 +238,30 @@ export function RepeaterInput({
                                             {__(itemAction.label)}
                                         </Button>
                                     )}
+                                    {reorderable && (
+                                        <>
+                                            <Button
+                                                type="button"
+                                                variant="ghost"
+                                                size="icon-sm"
+                                                aria-label={__('Move up')}
+                                                disabled={index === 0}
+                                                onClick={() => move(index, index - 1)}
+                                            >
+                                                <ArrowUp />
+                                            </Button>
+                                            <Button
+                                                type="button"
+                                                variant="ghost"
+                                                size="icon-sm"
+                                                aria-label={__('Move down')}
+                                                disabled={index === value.length - 1}
+                                                onClick={() => move(index, index + 1)}
+                                            >
+                                                <ArrowDown />
+                                            </Button>
+                                        </>
+                                    )}
                                     <Button
                                         type="button"
                                         variant="ghost"
@@ -158,7 +284,8 @@ export function RepeaterInput({
                                                         field={{ ...field, name: `${name}.${index}.${field.name}` }}
                                                         value={editable(item[field.name])}
                                                         error={errors[`${name}.${index}.${field.name}`]}
-                                                        onChange={(next) => set(index, field.name, next)}
+                                                        context={scope}
+                                                        onChange={(next) => set(index, field, next)}
                                                     />
                                                 </div>
                                             ))}

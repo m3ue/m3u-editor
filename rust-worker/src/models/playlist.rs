@@ -25,6 +25,10 @@ pub struct Playlist {
     pub preserve_vod_metadata: bool,
     pub prefer_media_server_sources: bool,
     pub import_prefs: Option<Value>,
+    pub url_find_replace_rules: Option<Value>,
+    pub find_replace_rules: Option<Value>,
+    pub channel_enable_rules: Option<Value>,
+    pub sort_alpha_config: Option<Value>,
     #[default]
     pub enable_channels: bool,
     #[default]

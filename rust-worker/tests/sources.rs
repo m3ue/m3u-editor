@@ -1147,3 +1147,78 @@ async fn the_processing_tab_saves_import_preferences_and_columns(app: Applicatio
         .assert_invalid(&["probe_timeout", "auto_probe_series_scope"]);
     Ok(())
 }
+
+#[laravel::test]
+async fn the_processing_tab_saves_its_rules_in_order(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    // The panel stored a repeater keyed by its items' UUIDs
+    let news = playlist(
+        &alice,
+        "News",
+        Values::new().set(
+            "find_replace_rules",
+            json!({"9f1c": {"enabled": true, "name": "Strip prefix", "target": "channels", "column": "title", "use_regex": true, "find_replace": "^US: ", "replace_with": null}}),
+        ),
+    )
+    .await?;
+
+    app.get(format!("/playlists/{news}/edit"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("form.values.find_replace_rules.0.name", "Strip prefix")
+        .equals("form.values.sort_alpha_config", json!([]));
+
+    app.put(format!("/playlists/{news}"))
+        .acting_as(&alice)
+        .json(json!({
+            "url_find_replace_rules": [
+                {"enabled": true, "name": "", "use_regex": true, "find": "(broken", "replace_with": ""},
+            ],
+            "channel_enable_rules": [
+                {"enabled": true, "name": "Idle", "target": "radio", "column": "title", "action": "disable", "pattern": "NO EVENT"},
+            ],
+        }))
+        .await
+        .assert_invalid(&[
+            "url_find_replace_rules.0.name",
+            "url_find_replace_rules.0.find",
+            "channel_enable_rules.0.target",
+        ]);
+
+    app.put(format!("/playlists/{news}"))
+        .acting_as(&alice)
+        .json(json!({
+            "url_find_replace_rules": [
+                {"enabled": false, "name": "Fix port", "use_regex": true, "find": "^https://(.*):80/", "replace_with": "http://$1/"},
+            ],
+            "find_replace_rules": [
+                {"enabled": true, "name": "Second", "target": "groups", "column": "name", "use_regex": false, "find_replace": "HD", "replace_with": ""},
+                {"enabled": true, "name": "Strip prefix", "target": "channels", "column": "title", "use_regex": true, "find_replace": "^US: ", "replace_with": null},
+            ],
+            "channel_enable_rules": [
+                {"enabled": true, "name": "Idle", "target": "channels", "column": "title", "action": "disable", "pattern": "NO EVENT"},
+            ],
+            "sort_alpha_config": [
+                {"enabled": true, "target": "series_categories", "group": ["all"], "column": "release_date", "sort": "DESC"},
+            ],
+        }))
+        .await
+        .assert_redirect();
+
+    let rules: serde_json::Value = column("find_replace_rules", news).await?;
+    // Saved as a list, in the form's order, an empty replacement as null
+    assert_eq!(rules[0]["name"], "Second");
+    assert_eq!(rules[0]["replace_with"], serde_json::Value::Null);
+    assert_eq!(rules[1]["name"], "Strip prefix");
+    let url_rules: serde_json::Value = column("url_find_replace_rules", news).await?;
+    assert_eq!(url_rules[0]["enabled"], false);
+    assert_eq!(url_rules[0]["replace_with"], "http://$1/");
+    let enable_rules: serde_json::Value = column("channel_enable_rules", news).await?;
+    assert_eq!(enable_rules[0]["pattern"], "NO EVENT");
+    let sorts: serde_json::Value = column("sort_alpha_config", news).await?;
+    assert_eq!(sorts[0]["group"], json!(["all"]));
+    assert_eq!(sorts[0]["sort"], "DESC");
+    Ok(())
+}

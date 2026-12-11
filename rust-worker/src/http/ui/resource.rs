@@ -633,6 +633,14 @@ pub struct Field {
     /// Labels it takes while another field holds a value (Filament's `label(fn (Get $get))`),
     /// the first that holds winning.
     pub label_variants: Vec<LabelVariant>,
+    /// Placeholders it takes the same way.
+    pub placeholder_variants: Vec<LabelVariant>,
+    /// A select's options while another field holds a value (Filament's `options(fn (Get $get))`),
+    /// the first that holds winning.
+    pub option_variants: Vec<OptionsVariant>,
+    /// Values it sets on other fields (of its own repeater item, in a repeater) when it
+    /// changes (Filament's `afterStateUpdated()` with `$set`), applied in order.
+    pub effects: Vec<Effect>,
     /// Text after the input (Filament's `suffix()`).
     pub suffix: Option<String>,
     pub placeholder: Option<String>,
@@ -704,6 +712,22 @@ impl FieldAction {
 pub struct LabelVariant {
     pub when: Condition,
     pub label: String,
+}
+
+/// A select's options while another field holds a value.
+#[typescript]
+#[derive(Clone, Debug, Serialize)]
+pub struct OptionsVariant {
+    pub when: Condition,
+    pub options: Vec<Choice>,
+}
+
+/// Values a field sets on others when it changes: to `when`, or to anything without one.
+#[typescript]
+#[derive(Clone, Debug, Serialize)]
+pub struct Effect {
+    pub when: Option<Value>,
+    pub set: BTreeMap<String, Value>,
 }
 
 /// Another field's value that shows a field.
@@ -795,6 +819,13 @@ pub enum Input {
         new_item_label: String,
         item_defaults: BTreeMap<String, Value>,
         item_action: Option<FieldAction>,
+        /// Whether its cards can be reordered (by dragging, or with their arrows).
+        reorderable: bool,
+        /// Whether a card's title joins every filled `item_label` field (a select's by its
+        /// option's label), rather than taking the first.
+        item_label_joined: bool,
+        /// A toggle that marks a card "(disabled)" in its title while off.
+        disabled_by: Option<String>,
     },
     /// A list of text values the user adds, removes and reorders (Filament's `simple()`
     /// repeater), with an optional action on each item.
@@ -881,6 +912,9 @@ impl Field {
             hint: None,
             info: None,
             label_variants: Vec::new(),
+            placeholder_variants: Vec::new(),
+            option_variants: Vec::new(),
+            effects: Vec::new(),
             suffix: None,
             placeholder: None,
             column_span: ColumnSpan::One,
@@ -1064,6 +1098,42 @@ impl Field {
         self
     }
 
+    /// Its placeholder is `placeholder` while `field` holds `value`.
+    pub fn placeholder_when(mut self, field: &str, value: impl Into<Value>, placeholder: &str) -> Self {
+        self.placeholder_variants.push(LabelVariant {
+            when: Condition {
+                field: field.to_owned(),
+                value: value.into(),
+            },
+            label: placeholder.to_owned(),
+        });
+        self
+    }
+
+    /// Offers `options` while `field` holds `value`.
+    pub fn options_when(mut self, field: &str, value: impl Into<Value>, options: Vec<Choice>) -> Self {
+        self.option_variants.push(OptionsVariant {
+            when: Condition {
+                field: field.to_owned(),
+                value: value.into(),
+            },
+            options,
+        });
+        self
+    }
+
+    /// Sets `values` on other fields when it changes to `when` (or to anything, without one).
+    pub fn sets_on_change(mut self, when: Option<Value>, values: &[(&str, Value)]) -> Self {
+        self.effects.push(Effect {
+            when,
+            set: values
+                .iter()
+                .map(|(field, value)| ((*field).to_owned(), value.clone()))
+                .collect(),
+        });
+        self
+    }
+
     /// Labeled `label` while `field` holds `value`.
     pub fn label_when(mut self, field: &str, value: impl Into<Value>, label: &str) -> Self {
         self.label_variants.push(LabelVariant {
@@ -1130,6 +1200,9 @@ impl Field {
                 new_item_label: "New".to_owned(),
                 item_defaults: BTreeMap::new(),
                 item_action: None,
+                reorderable: false,
+                item_label_joined: false,
+                disabled_by: None,
             },
         )
     }
@@ -1155,6 +1228,30 @@ impl Field {
             *item_label = label_fields.iter().map(|field| (*field).to_owned()).collect();
             *new_item_label = new_label.to_owned();
             *item_defaults = defaults;
+        }
+        self
+    }
+
+    /// Lets a repeater's cards be reordered.
+    pub fn reorderable(mut self) -> Self {
+        if let Input::Repeater { reorderable, .. } = &mut self.input {
+            *reorderable = true;
+        }
+        self
+    }
+
+    /// Titles a repeater's cards by every filled `item_label` field, joined.
+    pub fn item_label_joined(mut self) -> Self {
+        if let Input::Repeater { item_label_joined, .. } = &mut self.input {
+            *item_label_joined = true;
+        }
+        self
+    }
+
+    /// Marks a repeater's card "(disabled)" while its `toggle` is off.
+    pub fn disabled_by(mut self, toggle: &str) -> Self {
+        if let Input::Repeater { disabled_by, .. } = &mut self.input {
+            *disabled_by = Some(toggle.to_owned());
         }
         self
     }

@@ -39,7 +39,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { __ } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
-import { type FieldAction, type Field as FieldDefinition } from '@/wayfinder/pages';
+import { type Choice, type FieldAction, type Field as FieldDefinition } from '@/wayfinder/pages';
 
 import { CronHelper } from './cron-helper';
 import { FieldActionButton } from './field-action-button';
@@ -102,6 +102,30 @@ export function isVisible(
     const holds = (condition: { field: string; value: unknown }) => data[condition.field] === condition.value;
     const hidden = field.hidden_when !== undefined && field.hidden_when.length > 0 && field.hidden_when.every(holds);
     return field.visible_when.every(holds) && !hidden;
+}
+
+/** The first variant whose field holds its value. */
+function variantFor<T extends { when: { field: string; value: unknown } }>(
+    variants: T[],
+    data: Record<string, unknown>,
+): T | undefined {
+    return variants.find((variant) => data[variant.when.field] === variant.when.value);
+}
+
+/** A select's options: those of the first variant that holds, else its own. */
+function optionsFor(field: FieldDefinition, own: Choice[], data: Record<string, unknown>): Choice[] {
+    return variantFor(field.option_variants, data)?.options ?? own;
+}
+
+/** What a field's change sets on the other fields (its `effects` that hold, in order). */
+export function effectsOf(field: FieldDefinition, value: unknown): Record<string, unknown> {
+    const set: Record<string, unknown> = {};
+    for (const effect of field.effects) {
+        if (effect.when === null || effect.when === value) {
+            Object.assign(set, effect.set);
+        }
+    }
+    return set;
 }
 
 /** A number field's text as a number (or null when empty). */
@@ -217,11 +241,9 @@ export function FormField({
 }) {
     const [revealed, setRevealed] = useState(false);
     const id = `field-${field.name}`;
-    // The first label whose field holds its value, else the field's own
-    const variant = field.label_variants.find(
-        (candidate) => (context ?? {})[candidate.when.field] === candidate.when.value,
-    );
-    const label = __(variant?.label ?? field.label);
+    // The first label (and placeholder) whose field holds its value, else the field's own
+    const label = __(variantFor(field.label_variants, context ?? {})?.label ?? field.label);
+    const placeholderText = variantFor(field.placeholder_variants, context ?? {})?.label ?? field.placeholder;
     const info = field.info && (
         <Tooltip>
             <TooltipTrigger asChild>
@@ -281,7 +303,7 @@ export function FormField({
         ) : (
             <FieldLabel htmlFor={id}>{label}</FieldLabel>
         );
-    const placeholder = field.placeholder ? __(field.placeholder) : undefined;
+    const placeholder = placeholderText ? __(placeholderText) : undefined;
     const help = field.help && <FieldDescription>{__(field.help)}</FieldDescription>;
     const invalid = error && <FieldError>{error}</FieldError>;
     const text = typeof value === 'string' ? value : '';
@@ -401,7 +423,7 @@ export function FormField({
                 {labelRow}
                 <MultiSelect
                     id={id}
-                    options={field.input.options}
+                    options={optionsFor(field, field.input.options, context ?? {})}
                     value={Array.isArray(value) ? (value as string[]) : []}
                     placeholder={placeholder}
                     onChange={onChange}
@@ -491,7 +513,8 @@ export function FormField({
     if (field.input.type === 'repeater') {
         return (
             <Field data-invalid={!!error}>
-                <FieldLabel>{label}</FieldLabel>
+                {/* A repeater that's its section's only field may go unlabeled */}
+                {field.label && <FieldLabel>{label}</FieldLabel>}
                 {help}
                 <RepeaterInput
                     id={id}
@@ -504,6 +527,9 @@ export function FormField({
                     newItemLabel={field.input.new_item_label}
                     itemDefaults={field.input.item_defaults}
                     itemAction={field.input.item_action}
+                    reorderable={field.input.reorderable}
+                    itemLabelJoined={field.input.item_label_joined}
+                    disabledBy={field.input.disabled_by}
                     context={context ?? {}}
                     errors={errors ?? {}}
                     running={running}
@@ -533,7 +559,7 @@ export function FormField({
                         <SelectValue placeholder={__('Select an option')} />
                     </SelectTrigger>
                     <SelectContent>
-                        {field.input.options.map((option) => (
+                        {optionsFor(field, field.input.options, context ?? {}).map((option) => (
                             <SelectItem key={option.value} value={option.value}>
                                 {__(option.label)}
                             </SelectItem>

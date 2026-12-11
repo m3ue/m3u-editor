@@ -9,7 +9,7 @@ import { __ } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { type ColumnSpan, type FieldAction, type Form, type FormTab } from '@/wayfinder/pages';
 
-import { type FieldValue, FormField, initialValue, isVisible, payload, showsOnly } from './form-field';
+import { effectsOf, type FieldValue, FormField, initialValue, isVisible, payload, showsOnly } from './form-field';
 import { icons } from './icons';
 
 /** A section's grid on wider screens (`FormSection::columns`); one column on narrow ones. */
@@ -190,7 +190,13 @@ export function ResourceForm({ form }: { form: Form }) {
                                                         context={state.data}
                                                         errors={errors}
                                                         onAction={runAction}
-                                                        onChange={(value) => state.setData(field.name, value)}
+                                                        onChange={(value) =>
+                                                            state.setData((current) => ({
+                                                                ...current,
+                                                                [field.name]: value,
+                                                                ...(effectsOf(field, value) as typeof current),
+                                                            }))
+                                                        }
                                                     />
                                                 </div>
                                             ))}

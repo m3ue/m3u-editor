@@ -1,14 +1,17 @@
 //! The source form's Processing tab (`PlaylistResource::getForm()`'s `$processingFields`):
 //! what an import takes (its groups, prefixes and file types), stream probing, what new
-//! content starts enabled, and the series, VOD and media server options. The import
-//! preferences are flat fields here, merged back into `import_prefs` on save.
+//! content starts enabled, the series, VOD and media server options, and the rules (URL find
+//! & replace on import; find & replace, enable/disable and sorting after each sync). The
+//! import preferences are flat fields here, merged back into `import_prefs` on save.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use laravel::validation::{Field as InputField, InputValue, Message, RuleError, ValidationRule};
 use serde_json::{Value, json};
 
 use super::resource::{Choice, Field, FormSection, FormTab, Icon};
 use crate::models::{Category, Group, Playlist, SourceCategory, SourceGroup};
+use crate::support::pcre::Pattern;
 use crate::support::{json as php_json, lang};
 
 /// `MEDIA_SERVER_SOURCES`: a media server's own source (`isMediaServerPlaylist()`).
@@ -128,6 +131,7 @@ pub(super) async fn tab(playlist: &Playlist) -> laravel::Result<FormTab> {
                     .help("Press [tab] or [return] to add item. You can ignore certain file types from being imported (.e.g.: \".mkv\", \".mp4\", etc.) This is useful for ignoring VOD or other unwanted content."),
             ],
         ),
+        url_rules_section(),
         probing_section(),
         auto_enable_section(),
         FormSection::new(
@@ -187,6 +191,8 @@ pub(super) async fn tab(playlist: &Playlist) -> laravel::Result<FormTab> {
             .columns(3),
         );
     }
+
+    sections.extend(rules_sections(playlist).await?);
 
     Ok(FormTab::new("processing", "Processing", sections).icon(Icon::RefreshCw))
 }
@@ -458,4 +464,514 @@ fn choices(names: Vec<String>, custom: &BTreeMap<String, String>) -> Vec<Choice>
             Choice::new(&name, &label)
         })
         .collect()
+}
+
+/// Options from `(value, label)` pairs.
+fn options(pairs: &[(&str, &str)]) -> Vec<Choice> {
+    pairs.iter().map(|(value, label)| Choice::new(value, label)).collect()
+}
+
+/// The rule columns' items, as the form edits them.
+pub(super) fn rule_values(playlist: &Playlist) -> Vec<(String, Value)> {
+    [
+        ("url_find_replace_rules", &playlist.url_find_replace_rules),
+        ("find_replace_rules", &playlist.find_replace_rules),
+        ("channel_enable_rules", &playlist.channel_enable_rules),
+        ("sort_alpha_config", &playlist.sort_alpha_config),
+    ]
+    .into_iter()
+    .map(|(name, rules)| (name.to_owned(), json!(crate::playlist::output::items(rules.as_ref()))))
+    .collect()
+}
+
+/// A rule card's "Enabled" switch.
+fn enabled() -> Field {
+    Field::toggle("enabled", "Enabled").on()
+}
+
+/// URL Find & Replace Preprocessing: rules run on each stream URL as it's imported.
+fn url_rules_section() -> FormSection {
+    FormSection::new(
+        Some("URL Find & Replace Preprocessing"),
+        vec![
+            Field::repeater(
+                "url_find_replace_rules",
+                "URL Find & Replace Rule",
+                vec![
+                    Field::text("name", "Rule Name")
+                        .required()
+                        .placeholder("e.g. Fix https on port 80")
+                        .column_span_full(),
+                    Field::text("find", "String to find")
+                        .required()
+                        .label_when("use_regex", true, "Pattern to find")
+                        .placeholder("https://")
+                        .placeholder_when("use_regex", true, "^https://(.*):80/")
+                        .column_span(2),
+                    Field::text("replace_with", "Replace with")
+                        .placeholder("Leave empty to remove")
+                        .column_span(2),
+                    enabled(),
+                    Field::toggle("use_regex", "Use regex for URL find & replace"),
+                ],
+                4,
+            )
+            .repeater_items(
+                "Add URL find & replace rule",
+                &["name"],
+                "New rule",
+                BTreeMap::from([
+                    ("enabled".to_owned(), json!(true)),
+                    ("use_regex".to_owned(), json!(false)),
+                ]),
+            )
+            .reorderable()
+            .disabled_by("enabled")
+            .column_span_full(),
+        ],
+    )
+    .description("Define find & replace rules that run against each provider stream URL during import, before channels are saved. Useful for cleaning up malformed provider URLs (e.g. fixing a wrong scheme or port). Rules execute in order and only affect newly imported data - existing channel URLs are not modified until the next sync.")
+}
+
+/// Find & Replace Rules, Auto Enable/Disable Rules and Sort Alpha Configs, which run after
+/// each sync.
+pub(super) async fn rules_sections(playlist: &Playlist) -> laravel::Result<Vec<FormSection>> {
+    let channel_columns = [("title", "Channel Title"), ("name", "Channel Name (tvg-name)")];
+    let find_replace = Field::repeater(
+        "find_replace_rules",
+        "",
+        vec![
+            Field::text("name", "Rule Name")
+                .required()
+                .placeholder("e.g. Remove country prefix")
+                .column_span(2),
+            Field::select(
+                "target",
+                "Target",
+                [
+                    ("channels", "Live Channels"),
+                    ("vod_channels", "VOD Channels"),
+                    ("groups", "Live Groups"),
+                    ("vod_groups", "VOD Groups"),
+                    ("series", "Series"),
+                    ("categories", "Series Categories"),
+                ]
+                .map(|(value, label)| (value.to_owned(), label.to_owned())),
+            )
+            .required()
+            .sets_on_change(None, &[("column", json!("title"))])
+            .sets_on_change(Some(json!("groups")), &[("column", json!("name"))])
+            .sets_on_change(Some(json!("vod_groups")), &[("column", json!("name"))])
+            .sets_on_change(Some(json!("categories")), &[("column", json!("name"))])
+            .sets_on_change(Some(json!("series")), &[("column", json!("name"))]),
+            Field::select(
+                "column",
+                "Column to modify",
+                channel_columns.map(|(value, label)| (value.to_owned(), label.to_owned())),
+            )
+            .required()
+            .options_when(
+                "target",
+                "series",
+                options(&[("name", "Series Name"), ("genre", "Genre"), ("plot", "Plot")]),
+            )
+            .options_when("target", "groups", options(&[("name", "Group Name")]))
+            .options_when("target", "vod_groups", options(&[("name", "Group Name")]))
+            .options_when("target", "categories", options(&[("name", "Category Name")]))
+            .options_when(
+                "target",
+                "vod_channels",
+                options(&[
+                    ("title", "Channel Title"),
+                    ("name", "Channel Name (tvg-name)"),
+                    ("info->description", "Description (metadata)"),
+                    ("info->genre", "Genre (metadata)"),
+                ]),
+            ),
+            Field::text("find_replace", "Pattern to find")
+                .required()
+                .label_when("use_regex", false, "String to find")
+                .placeholder("^(US- |UK- |CA- )")
+                .placeholder_when("use_regex", false, "US -")
+                .column_span(2),
+            Field::text("replace_with", "Replace with")
+                .placeholder("Leave empty to remove")
+                .column_span(2),
+            enabled(),
+            Field::toggle("use_regex", "Use Regex").on(),
+        ],
+        4,
+    )
+    .repeater_items(
+        "Add find & replace rule",
+        &["name"],
+        "New rule",
+        BTreeMap::from([
+            ("enabled".to_owned(), json!(true)),
+            ("target".to_owned(), json!("channels")),
+            ("column".to_owned(), json!("title")),
+            ("use_regex".to_owned(), json!(true)),
+        ]),
+    )
+    .reorderable()
+    .disabled_by("enabled")
+    .column_span_full();
+
+    let enable_rules = Field::repeater(
+        "channel_enable_rules",
+        "Auto enable/disable rules",
+        vec![
+            Field::text("name", "Rule Name")
+                .required()
+                .placeholder("e.g. Disable idle event channels")
+                .column_span(2),
+            Field::select(
+                "target",
+                "Target",
+                [("channels", "Live Channels"), ("vod_channels", "VOD Channels")]
+                    .map(|(value, label)| (value.to_owned(), label.to_owned())),
+            )
+            .required(),
+            Field::select(
+                "column",
+                "Column to match",
+                channel_columns.map(|(value, label)| (value.to_owned(), label.to_owned())),
+            )
+            .required(),
+            Field::select(
+                "action",
+                "Action",
+                [
+                    ("enable", "Enable matching channels"),
+                    ("disable", "Disable matching channels"),
+                ]
+                .map(|(value, label)| (value.to_owned(), label.to_owned())),
+            )
+            .required(),
+            Field::text("pattern", "Pattern to match")
+                .required()
+                .placeholder("e.g. NO EVENT")
+                .column_span(3),
+            enabled(),
+        ],
+        4,
+    )
+    .repeater_items(
+        "Add enable/disable rule",
+        &["name"],
+        "New rule",
+        BTreeMap::from([
+            ("enabled".to_owned(), json!(true)),
+            ("target".to_owned(), json!("channels")),
+            ("column".to_owned(), json!("title")),
+            ("action".to_owned(), json!("disable")),
+        ]),
+    )
+    .reorderable()
+    .disabled_by("enabled")
+    .column_span_full();
+
+    // `pluck('name', 'name')`: each name once, sorted
+    let with_all = |all: &str, names: Vec<String>| {
+        let mut choices = vec![Choice::new("all", all)];
+        let mut seen = BTreeSet::new();
+        choices.extend(
+            names
+                .into_iter()
+                .filter(|name| seen.insert(name.clone()))
+                .map(|name| Choice::new(&name, &name)),
+        );
+        choices
+    };
+    let source_groups = |kind: &'static str| {
+        SourceGroup::query()
+            .filter(SourceGroup::playlist_id.eq(playlist.id) & SourceGroup::kind.eq(kind))
+            .order_by(SourceGroup::name.asc())
+            .pluck(SourceGroup::name)
+    };
+    let live_groups = with_all("All groups", source_groups("live").await?);
+    let vod_groups = with_all("All groups", source_groups("vod").await?);
+    let categories = with_all(
+        "All categories",
+        SourceCategory::query()
+            .filter(SourceCategory::playlist_id.eq(playlist.id))
+            .order_by(SourceCategory::name.asc())
+            .pluck(SourceCategory::name)
+            .await?,
+    );
+    let alpha = [
+        ("title", "Title (or override if set)"),
+        ("name", "Name (or override if set)"),
+        ("stream_id", "ID (or override if set)"),
+        ("channel", "Channel No."),
+    ];
+    let mut vod_columns = options(&alpha);
+    vod_columns.extend(options(&[("release_date", "Release Date"), ("rating", "Rating")]));
+    let mut column = Field::select(
+        "column",
+        "Sort By",
+        alpha.map(|(value, label)| (value.to_owned(), label.to_owned())),
+    )
+    .required()
+    .column_span(2)
+    .options_when(
+        "target",
+        "series_categories",
+        options(&[
+            ("release_date", "Release Date"),
+            ("recent_activity", "Most Recent Activity"),
+            ("rating", "Rating"),
+        ]),
+    )
+    .options_when("target", "vod_groups", vod_columns)
+    .sets_on_change(None, &[("sort", json!("ASC"))]);
+    // Newest or best rated first
+    for descending in ["release_date", "recent_activity", "rating"] {
+        column = column.sets_on_change(Some(json!(descending)), &[("sort", json!("DESC"))]);
+    }
+    let sort_alpha = Field::repeater(
+        "sort_alpha_config",
+        "",
+        vec![
+            Field::select(
+                "target",
+                "Target",
+                [
+                    ("live_groups", "Live Groups"),
+                    ("vod_groups", "VOD Groups"),
+                    ("series_categories", "Series Categories"),
+                ]
+                .map(|(value, label)| (value.to_owned(), label.to_owned())),
+            )
+            .required()
+            .sets_on_change(
+                None,
+                &[
+                    ("group", json!(["all"])),
+                    ("column", json!("title")),
+                    ("sort", json!("ASC")),
+                ],
+            )
+            .sets_on_change(
+                Some(json!("series_categories")),
+                &[("column", json!("release_date")), ("sort", json!("DESC"))],
+            ),
+            Field::multi_select("group", "Groups", live_groups)
+                .label_when("target", "series_categories", "Categories")
+                .options_when("target", "vod_groups", vod_groups)
+                .options_when("target", "series_categories", categories)
+                .column_span(3),
+            column,
+            Field::select(
+                "sort",
+                "Sort Order",
+                [("ASC", "A to Z or 0 to 9"), ("DESC", "Z to A or 9 to 0")]
+                    .map(|(value, label)| (value.to_owned(), label.to_owned())),
+            )
+            .required()
+            .column_span(2),
+            enabled(),
+        ],
+        4,
+    )
+    .repeater_items(
+        "Add sort config",
+        &["target", "group"],
+        "New rule",
+        BTreeMap::from([
+            ("enabled".to_owned(), json!(true)),
+            ("target".to_owned(), json!("live_groups")),
+            ("group".to_owned(), json!(["all"])),
+            ("column".to_owned(), json!("title")),
+            ("sort".to_owned(), json!("ASC")),
+        ]),
+    )
+    .item_label_joined()
+    .reorderable()
+    .disabled_by("enabled")
+    .column_span_full();
+
+    Ok(vec![
+        FormSection::new(Some("Find & Replace Rules"), vec![find_replace])
+            .description("Define find & replace rules that automatically run after each playlist sync. Rules execute in order."),
+        FormSection::new(Some("Auto Enable/Disable Rules"), vec![enable_rules])
+            .description(r#"Automatically enable or disable channels whose title or name matches a regex pattern, re-evaluated after each playlist sync. Rules run in order and the last matching rule wins; channels matching no rule keep their current state. Useful for event channels that providers rename between syncs (e.g. disable "NO EVENT" placeholders)."#),
+        FormSection::new(Some("Sort Alpha Configs"), vec![sort_alpha])
+            .description("Define sort configurations that automatically run after each playlist sync. Configurations execute in order."),
+    ])
+}
+
+/// A text input's value, empty as null (`ConvertEmptyStringsToNull`).
+fn filled(value: &Option<String>) -> Option<&str> {
+    value.as_deref().filter(|value| !value.is_empty())
+}
+
+/// `ValidRegexPattern` while the `use_regex` toggle beside the field is on: the pattern (or
+/// each of a list's) compiles as the import wraps it.
+pub(super) struct ValidRegexWhenToggled;
+
+impl ValidationRule for ValidRegexWhenToggled {
+    async fn validate(&self, field: &InputField<'_>) -> Result<(), RuleError> {
+        if !matches!(field.get("use_regex"), Some(InputValue::Bool(true))) {
+            return Ok(());
+        }
+        let patterns = match field.value {
+            Some(InputValue::Array(items)) => items.iter().filter_map(InputValue::as_str).collect(),
+            Some(value) => value.as_str().into_iter().collect::<Vec<_>>(),
+            None => Vec::new(),
+        };
+        for pattern in patterns.into_iter().filter(|pattern| !pattern.is_empty()) {
+            if Pattern::from_user_input(pattern, "u").is_err() {
+                return Err(field.reject(
+                    Message::new("The pattern \":pattern\" is not a valid regular expression.")
+                        .with("pattern", pattern),
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A URL find & replace rule.
+#[laravel::input]
+pub struct UrlRule {
+    enabled: Option<bool>,
+    #[validate(required, max_length(255), label = "Rule Name")]
+    name: Option<String>,
+    use_regex: Option<bool>,
+    #[validate(required, ValidRegexWhenToggled, label = "String to find")]
+    find: Option<String>,
+    replace_with: Option<String>,
+}
+
+/// The URL rules as stored.
+pub(super) fn url_rules(rules: &[UrlRule]) -> Value {
+    Value::Array(
+        rules
+            .iter()
+            .map(|rule| {
+                json!({
+                    "enabled": rule.enabled.unwrap_or(true),
+                    "name": filled(&rule.name),
+                    "use_regex": rule.use_regex.unwrap_or(false),
+                    "find": filled(&rule.find),
+                    "replace_with": filled(&rule.replace_with),
+                })
+            })
+            .collect(),
+    )
+}
+
+/// A find & replace rule.
+#[laravel::input]
+pub struct FindReplaceRule {
+    enabled: Option<bool>,
+    #[validate(required, max_length(255), label = "Rule Name")]
+    name: Option<String>,
+    #[validate(
+        required,
+        one_of("channels", "vod_channels", "groups", "vod_groups", "series", "categories"),
+        label = "Target"
+    )]
+    target: Option<String>,
+    #[validate(
+        required,
+        one_of("title", "name", "genre", "plot", "info->description", "info->genre"),
+        label = "Column to modify"
+    )]
+    column: Option<String>,
+    use_regex: Option<bool>,
+    #[validate(required, label = "Pattern to find")]
+    find_replace: Option<String>,
+    replace_with: Option<String>,
+}
+
+/// The find & replace rules as stored.
+pub(super) fn find_replace_rules(rules: &[FindReplaceRule]) -> Value {
+    Value::Array(
+        rules
+            .iter()
+            .map(|rule| {
+                json!({
+                    "enabled": rule.enabled.unwrap_or(true),
+                    "name": filled(&rule.name),
+                    "target": rule.target,
+                    "column": rule.column,
+                    "use_regex": rule.use_regex.unwrap_or(true),
+                    "find_replace": filled(&rule.find_replace),
+                    "replace_with": filled(&rule.replace_with),
+                })
+            })
+            .collect(),
+    )
+}
+
+/// An auto enable/disable rule.
+#[laravel::input]
+pub struct EnableRule {
+    enabled: Option<bool>,
+    #[validate(required, max_length(255), label = "Rule Name")]
+    name: Option<String>,
+    #[validate(required, one_of("channels", "vod_channels"), label = "Target")]
+    target: Option<String>,
+    #[validate(required, one_of("title", "name"), label = "Column to match")]
+    column: Option<String>,
+    #[validate(required, one_of("enable", "disable"), label = "Action")]
+    action: Option<String>,
+    #[validate(required, label = "Pattern to match")]
+    pattern: Option<String>,
+}
+
+/// The auto enable/disable rules as stored.
+pub(super) fn enable_rules(rules: &[EnableRule]) -> Value {
+    Value::Array(
+        rules
+            .iter()
+            .map(|rule| {
+                json!({
+                    "enabled": rule.enabled.unwrap_or(true),
+                    "name": filled(&rule.name),
+                    "target": rule.target,
+                    "column": rule.column,
+                    "action": rule.action,
+                    "pattern": filled(&rule.pattern),
+                })
+            })
+            .collect(),
+    )
+}
+
+/// A sort config.
+#[laravel::input]
+pub struct SortConfig {
+    enabled: Option<bool>,
+    #[validate(required, one_of("live_groups", "vod_groups", "series_categories"), label = "Target")]
+    target: Option<String>,
+    group: Option<Vec<String>>,
+    #[validate(
+        required,
+        one_of("title", "name", "stream_id", "channel", "release_date", "recent_activity", "rating"),
+        label = "Sort By"
+    )]
+    column: Option<String>,
+    #[validate(required, one_of("ASC", "DESC"), label = "Sort Order")]
+    sort: Option<String>,
+}
+
+/// The sort configs as stored.
+pub(super) fn sort_configs(configs: &[SortConfig]) -> Value {
+    Value::Array(
+        configs
+            .iter()
+            .map(|config| {
+                json!({
+                    "enabled": config.enabled.unwrap_or(true),
+                    "target": config.target,
+                    "group": config.group.clone().unwrap_or_default(),
+                    "column": config.column,
+                    "sort": config.sort,
+                })
+            })
+            .collect(),
+    )
 }

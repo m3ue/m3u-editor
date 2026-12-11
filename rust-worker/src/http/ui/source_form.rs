@@ -1,7 +1,8 @@
 //! A source's edit form (`EditPlaylist`, `PlaylistResource::getForm()`), tab by tab: General,
 //! Auth, Type (with its Provider Profiles), Scheduling and Processing (in
-//! `source_processing.rs`, without its rules yet) so far. A tab or field not ported yet isn't
-//! drawn, so its fields aren't sent and its columns keep their values.
+//! `source_processing.rs`, without its Auto-Merge, Dynamic Groups and Auto-Add yet) so far.
+//! A tab or field not ported yet isn't drawn, so its fields aren't sent and its columns keep
+//! their values.
 
 use std::collections::BTreeMap;
 
@@ -20,6 +21,7 @@ use super::resource::{
     Action, Choice, Field, FieldAction, Form, FormSection, FormTab, Icon, Method, Tone, fill_form, persistent_toast,
     toast,
 };
+use super::source_processing as processing;
 use super::sources::{find, fresh_timestamp};
 use super::url_rules::{UrlIsAllowed, UrlOrLocalPath};
 use crate::media::vod_metadata::Xtream;
@@ -28,7 +30,6 @@ use crate::playlist::{actions, xtream_account, xtream_connection};
 use crate::proxy::playlist::Pool;
 use crate::proxy::profiles::PlaylistProfile;
 use crate::support::cron::{self, NextRun};
-use crate::support::pcre::Pattern;
 use crate::support::settings::GeneralSettings;
 use crate::support::{json as php_json, lang, php_date_format};
 
@@ -144,7 +145,7 @@ async fn form(playlist: &Playlist, settings: &GeneralSettings, user: &User) -> l
     .icon(Icon::KeyRound);
 
     let types = type_tab(playlist, user).await?;
-    let processing = super::source_processing::tab(playlist).await?;
+    let processing_tab = processing::tab(playlist).await?;
 
     let scheduling = FormTab::new(
         "scheduling",
@@ -276,12 +277,13 @@ async fn form(playlist: &Playlist, settings: &GeneralSettings, user: &User) -> l
             json!(playlist.default_auth_password),
         ),
     ]);
-    values.extend(super::source_processing::values(playlist));
+    values.extend(processing::values(playlist));
+    values.extend(processing::rule_values(playlist));
 
     Ok(Form {
         url: format!("/playlists/{}", playlist.id),
         method: Method::Put,
-        tabs: vec![general, auth, types, scheduling, processing],
+        tabs: vec![general, auth, types, scheduling, processing_tab],
         values,
         submit_label: "Save changes".to_owned(),
     })
@@ -881,10 +883,13 @@ pub struct SourceForm {
     channel_default_probe_enabled: Sometimes<bool>,
     vod_channel_default_merge_enabled: Sometimes<bool>,
     selected_groups: Sometimes<Vec<String>>,
+    #[validate(processing::ValidRegexWhenToggled)]
     included_group_prefixes: Sometimes<Vec<String>>,
     selected_vod_groups: Sometimes<Vec<String>>,
+    #[validate(processing::ValidRegexWhenToggled)]
     included_vod_group_prefixes: Sometimes<Vec<String>>,
     selected_categories: Sometimes<Vec<String>>,
+    #[validate(processing::ValidRegexWhenToggled)]
     included_category_prefixes: Sometimes<Vec<String>>,
     ignored_file_types: Sometimes<Vec<String>>,
     // And its columns
@@ -920,35 +925,15 @@ pub struct SourceForm {
     include_vod_in_m3u: Sometimes<bool>,
     preserve_vod_metadata: Sometimes<bool>,
     prefer_media_server_sources: Sometimes<bool>,
+    url_find_replace_rules: Sometimes<Vec<processing::UrlRule>>,
+    find_replace_rules: Sometimes<Vec<processing::FindReplaceRule>>,
+    channel_enable_rules: Sometimes<Vec<processing::EnableRule>>,
+    sort_alpha_config: Sometimes<Vec<processing::SortConfig>>,
 }
 
 /// The Processing tab's fields onto the source: its import preferences merged into
-/// `import_prefs` (keeping the keys it doesn't edit), with each prefix a valid pattern while
-/// they're regexes (`ValidRegexPattern`), and its columns.
-fn apply_processing(input: &SourceForm, after: &mut Playlist) -> laravel::Result<()> {
-    let use_regex = input.use_regex.present().copied().unwrap_or_else(|| {
-        after
-            .import_prefs
-            .as_ref()
-            .is_some_and(|prefs| php_json::truthy(&prefs["use_regex"]))
-    });
-    if use_regex {
-        for (name, prefixes) in [
-            ("included_group_prefixes", &input.included_group_prefixes),
-            ("included_vod_group_prefixes", &input.included_vod_group_prefixes),
-            ("included_category_prefixes", &input.included_category_prefixes),
-        ] {
-            let Sometimes::Present(prefixes) = prefixes else {
-                continue;
-            };
-            for pattern in prefixes.iter().filter(|pattern| !pattern.is_empty()) {
-                if Pattern::from_user_input(pattern, "u").is_err() {
-                    invalid!(name.to_owned() => format!("The pattern \"{pattern}\" is not a valid regular expression."));
-                }
-            }
-        }
-    }
-
+/// `import_prefs` (keeping the keys it doesn't edit), its columns, and its rules in their order.
+fn apply_processing(input: &SourceForm, after: &mut Playlist) {
     let toggles = [
         ("import_via_category", &input.import_via_category),
         ("preprocess", &input.preprocess),
@@ -1069,7 +1054,19 @@ fn apply_processing(input: &SourceForm, after: &mut Playlist) -> laravel::Result
     if let Sometimes::Present(scope) = &input.auto_probe_series_scope {
         after.auto_probe_series_scope = scope.clone();
     }
-    Ok(())
+    // The rule repeaters, in their order
+    if let Sometimes::Present(rules) = &input.url_find_replace_rules {
+        after.url_find_replace_rules = Some(processing::url_rules(rules));
+    }
+    if let Sometimes::Present(rules) = &input.find_replace_rules {
+        after.find_replace_rules = Some(processing::find_replace_rules(rules));
+    }
+    if let Sometimes::Present(rules) = &input.channel_enable_rules {
+        after.channel_enable_rules = Some(processing::enable_rules(rules));
+    }
+    if let Sometimes::Present(configs) = &input.sort_alpha_config {
+        after.sort_alpha_config = Some(processing::sort_configs(configs));
+    }
 }
 
 /// Save the form (`$playlist->update($data)`).
@@ -1078,7 +1075,7 @@ pub async fn update(user: Authenticated<User>, Params(id): Params<i64>, request:
     let input: SourceForm = request.validate().await?;
 
     let mut after = playlist.clone();
-    apply_processing(&input, &mut after)?;
+    apply_processing(&input, &mut after);
     if let Sometimes::Present(name) = input.name {
         after.name = name;
     }

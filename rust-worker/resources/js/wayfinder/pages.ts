@@ -85,6 +85,11 @@ export type Confirm = { title: string, description: string | null, submit_label:
 export type Direction = "asc" | "desc";
 
 /**
+ * Values a field sets on others when it changes: to `when`, or to anything without one.
+ */
+export type Effect = { when: JsonValue | null, set: { [key in string]: JsonValue }, };
+
+/**
  * A form field, in an action's dialog or a form page.
  */
 export type Field = { name: string, label: string, help: string | null, required: boolean, input: Input, 
@@ -114,6 +119,20 @@ info: string | null,
  * the first that holds winning.
  */
 label_variants: Array<LabelVariant>, 
+/**
+ * Placeholders it takes the same way.
+ */
+placeholder_variants: Array<LabelVariant>, 
+/**
+ * A select's options while another field holds a value (Filament's `options(fn (Get $get))`),
+ * the first that holds winning.
+ */
+option_variants: Array<OptionsVariant>, 
+/**
+ * Values it sets on other fields (of its own repeater item, in a repeater) when it
+ * changes (Filament's `afterStateUpdated()` with `$set`), applied in order.
+ */
+effects: Array<Effect>, 
 /**
  * Text after the input (Filament's `suffix()`).
  */
@@ -181,7 +200,20 @@ export type Icon = "archive-restore" | "ban" | "bell-ring" | "calendar-clock" | 
 /**
  * What a field takes.
  */
-export type Input = { "type": "text", default: string | null, } | { "type": "email", default: string | null, } | { "type": "textarea", default: string | null, } | { "type": "password", generate: boolean, url_safe: boolean, } | { "type": "toggle", default: boolean, } | { "type": "number", default: number | null, min: number | null, max: number | null, } | { "type": "cron", default: string | null, presets: Array<Choice>, } | { "type": "display", content: string, } | { "type": "select", options: Array<Choice>, default: string | null, } | { "type": "callout", title: string | null, description: string, tone: Tone, } | { "type": "actions", actions: Array<FieldAction>, } | { "type": "repeater", fields: Array<Field>, columns: number, add_label: string, item_label: Array<string>, new_item_label: string, item_defaults: { [key in string]: JsonValue }, item_action: FieldAction | null, } | { "type": "list", default: Array<string>, placeholder: string | null, max_items: number | null, add_label: string, item_action: FieldAction | null, } | { "type": "multi_select", options: Array<Choice>, default: Array<string>, 
+export type Input = { "type": "text", default: string | null, } | { "type": "email", default: string | null, } | { "type": "textarea", default: string | null, } | { "type": "password", generate: boolean, url_safe: boolean, } | { "type": "toggle", default: boolean, } | { "type": "number", default: number | null, min: number | null, max: number | null, } | { "type": "cron", default: string | null, presets: Array<Choice>, } | { "type": "display", content: string, } | { "type": "select", options: Array<Choice>, default: string | null, } | { "type": "callout", title: string | null, description: string, tone: Tone, } | { "type": "actions", actions: Array<FieldAction>, } | { "type": "repeater", fields: Array<Field>, columns: number, add_label: string, item_label: Array<string>, new_item_label: string, item_defaults: { [key in string]: JsonValue }, item_action: FieldAction | null, 
+/**
+ * Whether its cards can be reordered (by dragging, or with their arrows).
+ */
+reorderable: boolean, 
+/**
+ * Whether a card's title joins every filled `item_label` field (a select's by its
+ * option's label), rather than taking the first.
+ */
+item_label_joined: boolean, 
+/**
+ * A toggle that marks a card "(disabled)" in its title while off.
+ */
+disabled_by: string | null, } | { "type": "list", default: Array<string>, placeholder: string | null, max_items: number | null, add_label: string, item_action: FieldAction | null, } | { "type": "multi_select", options: Array<Choice>, default: Array<string>, 
 /**
  * A "Clear all" beside the label, confirmed with this question.
  */
@@ -195,6 +227,11 @@ export type JsonValue = number | string | boolean | Array<JsonValue> | { [key in
 export type LabelVariant = { when: Condition, label: string, };
 
 export type Method = "get" | "post" | "put" | "patch" | "delete";
+
+/**
+ * A select's options while another field holds a value.
+ */
+export type OptionsVariant = { when: Condition, options: Array<Choice>, };
 
 /**
  * Which page of rows the table shows.
