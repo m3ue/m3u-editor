@@ -15,6 +15,9 @@ hex = "0.4.3"
 hmac = "0.13.0"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp"] }
 # Pinned exactly while Laravel for Rust is pre-1.0 (releases may break APIs); upgrade deliberately.
+# Community port of laravel/fortify (pinned exactly while pre-1.0): sign-in, two-factor
+# authentication, and the profile's password and information updates.
+laravel-fortify = { version = "=0.5.0", default-features = false, features = ["postgres"] }
 # Community port of laravel/horizon (pinned exactly; the official crate replaces it when it ships).
 laravel-horizon = "=0.3.0"
 # Community port of laravel/sanctum (pinned exactly; token model only, the guard is not registered).

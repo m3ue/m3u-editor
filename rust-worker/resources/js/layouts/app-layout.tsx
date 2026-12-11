@@ -4,6 +4,7 @@ import { type ReactNode, useEffect } from 'react';
 import { toast } from 'sonner';
 
 import { AppSidebar } from '@/components/app-sidebar';
+import { ForcePasswordChange } from '@/components/force-password-change';
 import { NavLink } from '@/components/nav-link';
 import { isActive, isCurrent, navigation } from '@/components/navigation';
 import { Button } from '@/components/ui/button';
@@ -36,6 +37,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
                 <ImpersonationBanner />
                 {children}
             </SidebarInset>
+            <ForcePasswordChange />
         </SidebarProvider>
     );
 }

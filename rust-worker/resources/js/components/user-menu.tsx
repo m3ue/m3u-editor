@@ -2,7 +2,6 @@ import { Link, usePage } from '@inertiajs/react';
 import { ChevronsUpDown, KeyRound, LogOut, Monitor, Moon, Sun, UserRound } from 'lucide-react';
 import { useState } from 'react';
 
-import { destroy } from '@/actions/app/http/ui/auth';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import {
     DropdownMenu,
@@ -67,10 +66,10 @@ export function UserMenu() {
                         </DropdownMenuLabel>
                         <DropdownMenuSeparator />
                         <DropdownMenuItem asChild>
-                            <a href="/profile">
+                            <Link href="/profile">
                                 <UserRound />
                                 {__('Profile')}
-                            </a>
+                            </Link>
                         </DropdownMenuItem>
                         <DropdownMenuItem asChild>
                             <a href="/personal-access-tokens">
@@ -101,7 +100,7 @@ export function UserMenu() {
                         </DropdownMenuRadioGroup>
                         <DropdownMenuSeparator />
                         <DropdownMenuItem asChild>
-                            <Link href={destroy()} as="button" className="w-full">
+                            <Link href="/logout" method="post" as="button" className="w-full">
                                 <LogOut />
                                 {__('Sign out')}
                             </Link>

@@ -1,14 +1,26 @@
+use std::sync::Arc;
+
 use laravel::auth::Auth;
 use laravel::db::col;
 use laravel::hash::{self, Password};
 use laravel::http::{Next, middleware};
-use laravel::inertia::Inertia;
+use laravel::inertia;
+use laravel::model::update;
 use laravel::prelude::*;
-use laravel::rate_limit::{self, Limit};
-use laravel::validation::{ValidRequest, Validate, invalid};
+use laravel::validation::{Field as InputField, InvalidInput, RuleError, Validate, ValidationRule};
+use laravel_fortify::actions::{
+    AttemptToAuthenticate, EnsureLoginIsNotThrottled, FAILED, PrepareAuthenticatedSession,
+    RedirectIfTwoFactorAuthenticatable,
+};
+use laravel_fortify::contracts::{BoxFuture, UpdatesUserPasswords, UpdatesUserProfileInformation};
+use laravel_fortify::{
+    Feature, Features, FortifyConfig, FortifyServiceProvider, LoginNext, LoginRequest, LoginStep, ResponseKind,
+    TwoFactorOptions,
+};
 use laravel_rust_wayfinder::Page;
 
 use super::dashboard;
+use super::resource::toast;
 use crate::models::User;
 
 /// The sign-in form.
@@ -19,10 +31,74 @@ pub struct Login {
     action: String,
 }
 
+/// The two-factor challenge, after a password for a user with two-factor authentication.
+#[derive(Page)]
+#[page("auth/TwoFactorChallenge")]
+pub struct TwoFactorChallenge {}
+
+/// Asks for the password again before a sensitive change (Fortify's `password.confirm`).
+#[derive(Page)]
+#[page("auth/ConfirmPassword")]
+pub struct ConfirmPassword {}
+
+/// `config/fortify.php`: what the panel offered (two-factor authentication, confirmed and behind
+/// the password, plus the profile's password and information updates), signing in at
+/// `LOGIN_PATH` by username or email. `AUTO_LOGIN` turns two-factor authentication off, as the
+/// panel left its multi-factor authentication out.
+pub fn configure(fortify: &mut FortifyConfig) {
+    fortify.username = "login".to_owned();
+    fortify.home = "/".to_owned();
+    fortify.paths.login = Some(format!("/{}", crate::config::login_path()));
+    fortify.features = vec![Feature::UpdateProfileInformation, Feature::UpdatePasswords];
+    if !crate::config::auto_login() {
+        fortify.features.push(Feature::TwoFactorAuthentication(
+            TwoFactorOptions::new().confirm(true).confirm_password(true),
+        ));
+    }
+}
+
+/// Fortify, with the UI's pages, the editor's sign-in rules and the profile's actions.
+pub fn fortify() -> FortifyServiceProvider<User> {
+    FortifyServiceProvider::<User>::new()
+        .ignore_migrations()
+        .login_view_using(|_| login_page())
+        .two_factor_challenge_view_using(|_| Ok(TwoFactorChallenge {}.render().into_response()))
+        .confirm_password_view_using(|_| Ok(ConfirmPassword {}.render().into_response()))
+        .authenticate_using(|request| {
+            let login = laravel_fortify::input::string(request, "login").unwrap_or_default();
+            let password = Password::from(laravel_fortify::input::string(request, "password").unwrap_or_default());
+            async move { credentials_user(&login, &password).await }
+        })
+        .authenticate_through(|_| login_steps())
+        .update_user_profile_information_using(UpdateProfile)
+        .update_user_passwords_using(UpdatePassword)
+        .respond_with(ResponseKind::Logout, |_, _| {
+            inertia::clear_history()?;
+            Ok(Redirect::to(format!("/{}", crate::config::login_path())).into_response())
+        })
+        .respond_with(ResponseKind::ProfileInformationUpdated, |_, _| back_with_toast("Saved"))
+        .respond_with(ResponseKind::PasswordUpdate, |_, _| {
+            back_with_toast("Password updated successfully")
+        })
+        .respond_with(ResponseKind::TwoFactorConfirmed, |_, _| {
+            back_with_toast("Two-factor authentication is on")
+        })
+        .respond_with(ResponseKind::TwoFactorDisabled, |_, _| {
+            back_with_toast("Two-factor authentication is off")
+        })
+        .respond_with(ResponseKind::RecoveryCodesGenerated, |_, _| {
+            back_with_toast("New recovery codes generated")
+        })
+}
+
+fn back_with_toast(message: &str) -> laravel::Result<Response> {
+    toast("success", message, None)?;
+    Ok(Redirect::back().into_response())
+}
+
 /// The sign-in page, at `LOGIN_PATH`. With OIDC on, the panel's page signs users in (with its
 /// SSO button, auto-redirect and hidden form), then hands them back here.
-#[laravel::auth::page(login)]
-pub async fn show() -> laravel::Result<Response> {
+fn login_page() -> laravel::Result<Response> {
     if crate::config::oidc_enabled() {
         return Ok(Redirect::to("/prev/to-ui").into_response());
     }
@@ -33,41 +109,43 @@ pub async fn show() -> laravel::Result<Response> {
     .into_response())
 }
 
-#[laravel::input]
-#[validate(anyone)]
-pub struct Credentials {
-    /// A username or an email address (the editor's `Login::getCredentialsFromFormData()`),
-    /// compared as stored (no lowercasing).
-    #[validate(required)]
-    login: String,
-    #[validate(required)]
-    password: Password,
-    #[serde(default)]
-    remember: bool,
+/// Fortify's login pipeline, with the editor's message for a wrong login or password.
+fn login_steps() -> Vec<Arc<dyn LoginStep<User>>> {
+    let mut steps: Vec<Arc<dyn LoginStep<User>>> =
+        vec![Arc::new(FailedLoginMessage), Arc::new(EnsureLoginIsNotThrottled)];
+    if Features::enabled(Features::TWO_FACTOR_AUTHENTICATION) {
+        steps.push(Arc::new(RedirectIfTwoFactorAuthenticatable));
+    }
+    steps.push(Arc::new(AttemptToAuthenticate));
+    steps.push(Arc::new(PrepareAuthenticatedSession));
+    steps
 }
 
-/// Signs the user in, five failed attempts a minute per login and address (Filament's login
-/// allows five a minute).
-pub async fn store(auth: Auth<User>, login: ValidRequest<Credentials>) -> laravel::Result<Redirect> {
-    let limit = Limit::per_minute(5);
-    let key = format!("ui-login:{}|{}", login.login.to_lowercase(), login.request().ip());
-    rate_limit::check(&key, limit).await??;
+/// Filament's "Invalid login or password" in place of Laravel's `auth.failed`
+/// (`Login::throwFailureValidationException()`).
+struct FailedLoginMessage;
 
-    let Some(user) = credentials_user(&auth, &login.login, &login.password).await? else {
-        rate_limit::hit(&key, limit).await?;
-        invalid!(login => crate::support::lang::get("Invalid login or password. Please try again."));
-    };
-    if user.app_authentication_secret.is_some() {
-        // Two-factor sign-in comes with the profile pages; until then the panel signs these
-        // users in
-        invalid!(login => crate::support::lang::get(
-            "Two-factor sign-in isn't available here yet. Sign in at /prev/login instead."
-        ));
+impl LoginStep<User> for FailedLoginMessage {
+    fn handle<'a>(
+        &'a self,
+        request: LoginRequest<User>,
+        next: LoginNext<'a, User>,
+    ) -> BoxFuture<'a, laravel::Result<Response>> {
+        Box::pin(async move {
+            next.run(request).await.map_err(|error| {
+                if error.downcast_ref::<InvalidInput>() == Some(&InvalidInput::new().with("login", FAILED)) {
+                    InvalidInput::new()
+                        .with(
+                            "login",
+                            crate::support::lang::get("Invalid login or password. Please try again."),
+                        )
+                        .into()
+                } else {
+                    error
+                }
+            })
+        })
     }
-    rate_limit::clear(&key).await?;
-    auth.login(&user).remember(login.remember).await?;
-
-    Ok(Redirect::intended(dashboard::show, ()))
 }
 
 /// An email address, as `FILTER_VALIDATE_EMAIL` decides which column a login names.
@@ -77,34 +155,98 @@ struct EmailLogin {
     login: String,
 }
 
-/// The user a login and password name: by email address when the login is one, else by
-/// username (`name`).
-async fn credentials_user(auth: &Auth<User>, login: &str, password: &Password) -> laravel::Result<Option<User>> {
-    if (EmailLogin {
+/// The user a login and password name (`Login::getCredentialsFromFormData()`): by email
+/// address when the login is one, else by username (`name`), compared as stored.
+async fn credentials_user(login: &str, password: &Password) -> laravel::Result<Option<User>> {
+    let by_email = (EmailLogin {
         login: login.to_owned(),
     })
     .validate()
     .await
-    .is_ok()
-    {
-        return auth.validate(login, password).await;
-    }
-    let user = User::query()
-        .filter(User::name.eq(login))
-        .order_by(col("id").asc())
-        .first()
-        .await?;
+    .is_ok();
+    let query = if by_email {
+        User::query().filter(User::email.eq(login))
+    } else {
+        User::query().filter(User::name.eq(login))
+    };
+    let user = query.order_by(col("id").asc()).first().await?;
     Ok(match user {
         Some(user) if hash::check(password, &user.password).await => Some(user),
         _ => None,
     })
 }
 
-/// Signs the user out, back to the sign-in page.
-pub async fn destroy(auth: Auth<User>, inertia: Inertia) -> laravel::Result<Redirect> {
-    auth.logout().await?;
-    inertia.clear_history();
-    Ok(Redirect::to(format!("/{}", crate::config::login_path())))
+#[laravel::input]
+#[validate(anyone)]
+struct ProfileInformation {
+    #[validate(required, max_length(255))]
+    name: String,
+    #[validate(required, email, not_regex(r"[<>]"), max_length(255), unique(User::email, ignore = user))]
+    email: String,
+}
+
+/// The profile's name and email (Filament's `EditProfile`).
+pub struct UpdateProfile;
+
+impl UpdatesUserProfileInformation<User> for UpdateProfile {
+    async fn update(&self, user: &User, request: &Request) -> laravel::Result<()> {
+        let input: ProfileInformation = request.validate().await?;
+        let mut user = user.clone();
+        update!(user {
+            name: input.name,
+            email: input.email,
+        })
+        .await?;
+        super::users::stamp(user.id, false).await
+    }
+}
+
+#[laravel::input]
+#[validate(anyone)]
+struct NewPassword {
+    #[validate(required, password, confirmed, CommonPassword)]
+    password: Password,
+}
+
+/// The passwords `EditProfile` and `ForcePasswordChange` turn down.
+struct CommonPassword;
+
+impl ValidationRule for CommonPassword {
+    async fn validate(&self, field: &InputField<'_>) -> Result<(), RuleError> {
+        let Some(password) = field.value.and_then(|value| value.as_str()) else {
+            return Ok(());
+        };
+        if ["admin", "password", "12345678", "123456789", "qwerty123"].contains(&password.to_lowercase().as_str()) {
+            return Err(field.reject("Please choose a more secure password."));
+        }
+        Ok(())
+    }
+}
+
+/// A new password, from the profile or the forced change after sign-in, which it satisfies
+/// (`EditProfile::afterSave()`, `ForcePasswordChange::save()`). OIDC and `AUTO_LOGIN` users sign
+/// in elsewhere, so the profile offers them no password.
+pub struct UpdatePassword;
+
+impl UpdatesUserPasswords<User> for UpdatePassword {
+    async fn update(&self, user: &User, request: &Request) -> laravel::Result<()> {
+        if !manages_password(user) {
+            return Err(laravel::abort(403));
+        }
+        let input: NewPassword = request.validate().await?;
+        let mut user = user.clone();
+        update!(user {
+            password: &input.password,
+            must_change_password: false,
+        })
+        .await?;
+        super::users::stamp(user.id, false).await
+    }
+}
+
+/// Whether the user's password is the editor's to change.
+pub fn manages_password(user: &User) -> bool {
+    user.oidc_id.is_none() && !crate::config::auto_login()
 }
 
 /// Signs in the user the panel handed over (`UiHandoffController::toUi()`), then goes on to the

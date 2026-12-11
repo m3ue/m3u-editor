@@ -3,14 +3,6 @@
 
 import { action as $action, type ParamValue as $Value } from '../../../../wayfinder';
 
-/** `POST /logout`: `app::http::ui::auth::destroy` */
-export const destroy = $action<void, ['post']>({
-    handler: 'app::http::ui::auth::destroy',
-    methods: ['post'],
-    uri: '/logout',
-    segments: ['logout'],
-});
-
 /** `GET|HEAD /handoff/{token}`: `app::http::ui::auth::from_panel` */
 export const fromPanel = $action<{ token: $Value } | [token: $Value] | $Value, ['get', 'head']>({
     handler: 'app::http::ui::auth::from_panel',
@@ -19,20 +11,4 @@ export const fromPanel = $action<{ token: $Value } | [token: $Value] | $Value, [
     segments: ['handoff', ['', { name: 'token' }]],
 });
 
-/** `GET|HEAD /login`: `app::http::ui::auth::show` */
-export const show = $action<void, ['get', 'head']>({
-    handler: 'app::http::ui::auth::show',
-    methods: ['get', 'head'],
-    uri: '/login',
-    segments: ['login'],
-});
-
-/** `POST /login`: `app::http::ui::auth::store` */
-export const store = $action<void, ['post']>({
-    handler: 'app::http::ui::auth::store',
-    methods: ['post'],
-    uri: '/login',
-    segments: ['login'],
-});
-
-export default { destroy, fromPanel, show, store };
+export default { fromPanel };

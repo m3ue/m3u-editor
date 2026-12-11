@@ -251,6 +251,10 @@ pub async fn store(Valid(input): Valid<NewUser>) -> laravel::Result<Redirect> {
         password: &input.password,
         remember_token: None,
         app_authentication_secret: None,
+        two_factor_secret: None,
+        two_factor_recovery_codes: None,
+        two_factor_confirmed_at: None,
+        oidc_id: None,
         permissions: Some(json!(permissions)),
         must_change_password: input.must_change_password,
         is_admin: false,
@@ -325,7 +329,7 @@ fn offered(picked: Vec<String>, current: &[String]) -> Vec<String> {
 
 /// Eloquent's timestamps, in the editor's timezone. The model leaves them out so the
 /// framework's auth writes (which stamp UTC) don't touch them.
-async fn stamp(id: i64, created: bool) -> laravel::Result<()> {
+pub(super) async fn stamp(id: i64, created: bool) -> laravel::Result<()> {
     let timezone = GeneralSettings::load().await?.timezone();
     let now = app_time::to_second(app_time::now(&timezone))
         .to_zoned_datetime(TimeZone::UTC)

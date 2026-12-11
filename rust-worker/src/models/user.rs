@@ -1,6 +1,7 @@
 use laravel::auth::{Authenticatable, RememberToken};
 use laravel::hash::PasswordHash;
 use laravel::model::model;
+use laravel::time::Timestamp;
 use serde_json::Value;
 
 /// A user who signs in to the UI (`App\Models\User`). Passwords are the editor's bcrypt hashes,
@@ -20,6 +21,14 @@ pub struct User {
     /// Filament's app (TOTP) authentication secret, encrypted with the app key.
     #[serde(skip)]
     pub app_authentication_secret: Option<String>,
+    /// Fortify's two-factor secret and recovery codes, encrypted (serialized) with the app key.
+    #[serde(skip)]
+    pub two_factor_secret: Option<String>,
+    #[serde(skip)]
+    pub two_factor_recovery_codes: Option<String>,
+    pub two_factor_confirmed_at: Option<Timestamp>,
+    /// Set for users who sign in with OIDC, whose password the editor doesn't manage.
+    pub oidc_id: Option<String>,
     pub permissions: Option<Value>,
     pub must_change_password: bool,
     pub is_admin: bool,
@@ -35,6 +44,16 @@ impl laravel_impersonate::Impersonate for User {
 
     fn can_be_impersonated(&self) -> bool {
         !self.is_admin
+    }
+}
+
+/// Fortify's `TwoFactorAuthenticatable` trait: the UI's two-factor sign-in and setup.
+impl laravel_fortify::TwoFactorAuthenticatable for User {}
+
+/// The user's address (`Notifiable`), which Fortify's user type needs.
+impl From<&User> for laravel::mail::Address {
+    fn from(user: &User) -> Self {
+        Self::new(&user.email).with_name(&user.name)
     }
 }
 

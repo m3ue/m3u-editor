@@ -394,6 +394,19 @@ value: string | null, };
  */
 export type Tone = "gray" | "info" | "success" | "warning" | "danger";
 
+/**
+ * Where the user's two-factor authentication stands.
+ */
+export type TwoFactor = { 
+/**
+ * Set up and confirmed: sign-in asks for a code.
+ */
+enabled: boolean, 
+/**
+ * Set up, but waiting for a code from the authenticator app to confirm it.
+ */
+pending: boolean, };
+
 export type Variant = "default" | "secondary" | "outline" | "ghost" | "destructive";
 
 /** The signed-in user's home: what they have, at a glance. */
@@ -407,10 +420,18 @@ export type Dashboard = {
 export type NotPorted = {
 };
 
+/** Asks for the password again before a sensitive change (Fortify's `password.confirm`). */
+export type AuthConfirmPassword = {
+};
+
 /** The sign-in form. */
 export type AuthLogin = {
     /** Where the form posts: its own path (`LOGIN_PATH`). */
     action: string;
+};
+
+/** The two-factor challenge, after a password for a user with two-factor authentication. */
+export type AuthTwoFactorChallenge = {
 };
 
 /** The backups. */
@@ -428,6 +449,19 @@ export type EpgsEdit = {
 /** The EPGs. */
 export type EpgsIndex = {
     table: Table;
+};
+
+/** The profile form. */
+export type ProfileEdit = {
+    name: string;
+    email: string;
+    /**
+     * Whether the editor manages the user's password: not for OIDC users, nor with
+     * `AUTO_LOGIN` (both sign in elsewhere).
+     */
+    manages_password: boolean;
+    /** Two-factor authentication, gone with `AUTO_LOGIN`. */
+    two_factor: TwoFactor | null;
 };
 
 /** A source's form page. */
@@ -467,16 +501,21 @@ export type SharedData = {
     impersonating: boolean;
     /** `AUTO_LOGIN`: everyone is signed in as one user, so there are no accounts to manage. */
     auto_login: boolean;
+    /** The user must choose a new password before going on (`ForcePasswordChange`). */
+    must_change_password: boolean;
 };
 
 /** Each page's props, by the page's component. */
 export type PagePropsByComponent = {
     'Dashboard': Dashboard;
     'NotPorted': NotPorted;
+    'auth/ConfirmPassword': AuthConfirmPassword;
     'auth/Login': AuthLogin;
+    'auth/TwoFactorChallenge': AuthTwoFactorChallenge;
     'backups/Index': BackupsIndex;
     'epgs/Edit': EpgsEdit;
     'epgs/Index': EpgsIndex;
+    'profile/Edit': ProfileEdit;
     'sources/Edit': SourcesEdit;
     'sources/Index': SourcesIndex;
     'sources/MigrateProvider': SourcesMigrateProvider;

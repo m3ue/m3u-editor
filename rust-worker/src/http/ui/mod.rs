@@ -17,6 +17,7 @@ mod playlist_tabs;
 mod regex_tester;
 pub mod resource;
 mod source_dynamic_groups;
+mod profile;
 mod source_form;
 mod source_output;
 mod source_processing;
@@ -24,7 +25,7 @@ mod sources;
 mod url_rules;
 mod users;
 
-use laravel::auth::{Authenticate, RedirectIfAuthenticated};
+use laravel::auth::Authenticate;
 use laravel::http::middleware::{LimitUploads, Timeout};
 use laravel::inertia::{self, Props, RootPage};
 use laravel::prelude::*;
@@ -36,18 +37,13 @@ use crate::models::User;
 
 /// The UI's routes, in the `web` group (session, CSRF, Inertia).
 pub fn routes(route: &mut Router) {
-    let login = format!("/{}", crate::config::login_path());
-    route.middleware(RedirectIfAuthenticated).group(|route| {
-        route.get(&login, auth::show);
-        route.post(&login, auth::store);
-    });
     route.get("/handoff/{token}", auth::from_panel);
     route.get("/build/{*path}", build::show);
     route.get("/lang/{file}", lang::show);
     route.middleware(auth::hide_sign_in).group(|route| {
         route.middleware(Authenticate).group(|route| {
-            route.post("/logout", auth::destroy);
             route.get("/", dashboard::show);
+            route.get("/profile", profile::show);
             route.get("/backups", backups::index);
             route.post("/backups", backups::store);
             route.delete("/backups", backups::destroy_selected);
@@ -172,6 +168,8 @@ pub struct Shared {
     impersonating: bool,
     /// `AUTO_LOGIN`: everyone is signed in as one user, so there are no accounts to manage.
     auto_login: bool,
+    /// The user must choose a new password before going on (`ForcePasswordChange`).
+    must_change_password: bool,
 }
 
 pub struct HandleInertiaRequests;
@@ -190,6 +188,9 @@ impl inertia::Middleware for HandleInertiaRequests {
             locale,
             impersonating: laravel_impersonate::ImpersonateManager::is_impersonating(request.session()?),
             auto_login: crate::config::auto_login(),
+            must_change_password: user
+                .as_ref()
+                .is_some_and(|user| user.must_change_password && auth::manages_password(user)),
         }
         .into_props())
     }

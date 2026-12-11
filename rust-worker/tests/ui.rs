@@ -15,7 +15,12 @@ async fn user(email: &str, two_factor: bool) -> laravel::Result<User> {
         .set("created_at", laravel::now())
         .set("updated_at", laravel::now());
     if two_factor {
-        values = values.set("app_authentication_secret", "encrypted-secret");
+        let secret = laravel_fortify::Fortify::encrypt("JBSWY3DPEHPK3PXP").await?;
+        let codes = laravel_fortify::Fortify::encrypt(r#"["first-code-1234","second-code-5678"]"#).await?;
+        values = values
+            .set("two_factor_secret", secret.as_str())
+            .set("two_factor_recovery_codes", codes.as_str())
+            .set("two_factor_confirmed_at", laravel::now());
     }
     let id: i64 = db::table("users").insert_get_id(values, "id").await?;
     User::query().filter(col("id").eq(id)).first().await?.or_abort(404)
@@ -67,15 +72,57 @@ async fn users_sign_in_with_their_username_too(app: Application) -> laravel::Res
 }
 
 #[laravel::test]
-async fn two_factor_users_are_pointed_to_the_panel(app: Application) -> laravel::Result<()> {
-    user("mfa@example.com", true).await?;
+async fn a_wrong_password_gets_the_editor_s_message(app: Application) -> laravel::Result<()> {
+    user("taylor@example.com", false).await?;
 
     app.post("/login")
         .from("/login")
-        .form([("login", "mfa@example.com"), ("password", "secret-password")])
+        .form([("login", "taylor@example.com"), ("password", "wrong")])
         .await
         .assert_redirect_back_with_errors(&["login"])
+        .assert_invalid_messages(&[("login", "Invalid login or password. Please try again.")]);
+    Ok(())
+}
+
+#[laravel::test]
+async fn two_factor_users_answer_the_challenge(app: Application) -> laravel::Result<()> {
+    let user = user("mfa@example.com", true).await?;
+
+    let challenged = app
+        .post("/login")
+        .form([("login", "mfa@example.com"), ("password", "secret-password")])
+        .await;
+    challenged.assert_redirect_to("/two-factor-challenge").assert_guest();
+    app.get("/two-factor-challenge")
+        .with_cookies_from(&challenged)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("auth/TwoFactorChallenge");
+    app.post("/two-factor-challenge")
+        .with_cookies_from(&challenged)
+        .form([("code", "000000")])
+        .await
+        .assert_redirect_to("/two-factor-challenge")
         .assert_guest();
+    app.post("/two-factor-challenge")
+        .with_cookies_from(&challenged)
+        .form([("recovery_code", "second-code-5678")])
+        .await
+        .assert_redirect_to("/")
+        .assert_authenticated_as(&user);
+
+    // The recovery code is spent
+    let user = User::query().find(user.id).await?.or_abort(404)?;
+    let codes = laravel_fortify::TwoFactorAuthenticatable::recovery_codes(&user).await?;
+    assert_eq!(codes.len(), 2);
+    assert!(!codes.contains(&"second-code-5678".to_owned()));
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_challenge_sends_guests_without_a_password_to_sign_in(app: Application) -> laravel::Result<()> {
+    app.get("/two-factor-challenge").await.assert_redirect_to("/login");
     Ok(())
 }
 
@@ -127,11 +174,11 @@ async fn signing_out_goes_back_to_the_sign_in_page(app: Application) -> laravel:
 #[laravel::test]
 async fn pages_not_ported_yet_say_so(app: Application) -> laravel::Result<()> {
     let user = user("taylor@example.com", false).await?;
-    app.get("/epgs").await.assert_redirect_to("/login");
+    app.get("/merged-epgs").await.assert_redirect_to("/login");
 
     // Three segments too, which the Xtream stream route would otherwise take
     for page in [
-        "/epgs",
+        "/merged-epgs",
         "/custom-playlists/12/edit?tab=output",
         "/series/4/edit",
         "/networks/create",

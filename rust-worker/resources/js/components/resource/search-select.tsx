@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Spinner } from '@/components/ui/spinner';
+import { xsrfToken } from '@/lib/http';
 import { __ } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { type Choice } from '@/wayfinder/pages';
@@ -32,12 +33,6 @@ async function search(url: string, term: string, params: Record<string, unknown>
     }
     const response = await fetch(`${url}?${query}`, { headers: { Accept: 'application/json' } });
     return response.ok ? ((await response.json()) as Choice[]) : [];
-}
-
-/** The `XSRF-TOKEN` cookie's value, which the CSRF check takes back in a header. */
-function xsrfToken(): string {
-    const cookie = document.cookie.split('; ').find((item) => item.startsWith('XSRF-TOKEN='));
-    return cookie ? decodeURIComponent(cookie.slice('XSRF-TOKEN='.length)) : '';
 }
 
 /**

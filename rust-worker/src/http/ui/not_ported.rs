@@ -51,7 +51,6 @@ const PANEL_PATHS: &[&str] = &[
     "plugins",
     "plugins-dashboard",
     "post-processes",
-    "profile",
     "queue-monitor",
     "release-logs",
     "series",

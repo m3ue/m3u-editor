@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict lnweUXVfXNobbNS8tQ7XvfU5T19SZ8a3BriEI8BeTd4TUX4MMZlrccL8brjU2a0
+\restrict eMWkuhAb5BfcwPrmMdU0IOMCRfcgIODncwoT4dNRgjVbnEl5mJW9u5SHyatRqud
 
 -- Dumped from database version 18.6
 -- Dumped by pg_dump version 18.6
@@ -4727,7 +4727,10 @@ CREATE TABLE public.users (
     must_change_password boolean DEFAULT false NOT NULL,
     oidc_id character varying(255),
     is_admin boolean DEFAULT false NOT NULL,
-    locale character varying(10)
+    locale character varying(10),
+    two_factor_secret text,
+    two_factor_recovery_codes text,
+    two_factor_confirmed_at timestamp(0) without time zone
 );
 
 
@@ -10209,13 +10212,13 @@ ALTER TABLE ONLY public.watch_history_sync_states
 -- PostgreSQL database dump complete
 --
 
-\unrestrict lnweUXVfXNobbNS8tQ7XvfU5T19SZ8a3BriEI8BeTd4TUX4MMZlrccL8brjU2a0
+\unrestrict eMWkuhAb5BfcwPrmMdU0IOMCRfcgIODncwoT4dNRgjVbnEl5mJW9u5SHyatRqud
 
 --
 -- PostgreSQL database dump
 --
 
-\restrict WVqo2cTEtoIwAybEJq6j1WmeciRGW4uNYbHtSmItng834UqSzijwVtGqYWBeYzb
+\restrict 9r5rSIttPo6l7THfNV1BeIAMQMezfjCWSQYetjnLsbNv3uN25OLvAjjB5GWr69D
 
 -- Dumped from database version 18.6
 -- Dumped by pg_dump version 18.6
@@ -10864,6 +10867,7 @@ COPY public.migrations (id, migration, batch) FROM stdin;
 736	2026_12_01_082628_add_cache_prefetch_to_playlists_table	107
 737	2026_12_02_115018_create_rust_failed_jobs_table	107
 738	2026_12_07_203032_widen_post_process_logs_message	107
+739	2026_12_11_090000_add_two_factor_columns_to_users_table	107
 \.
 
 
@@ -10871,12 +10875,12 @@ COPY public.migrations (id, migration, batch) FROM stdin;
 -- Name: migrations_id_seq; Type: SEQUENCE SET; Schema: public; Owner: -
 --
 
-SELECT pg_catalog.setval('public.migrations_id_seq', 738, true);
+SELECT pg_catalog.setval('public.migrations_id_seq', 739, true);
 
 
 --
 -- PostgreSQL database dump complete
 --
 
-\unrestrict WVqo2cTEtoIwAybEJq6j1WmeciRGW4uNYbHtSmItng834UqSzijwVtGqYWBeYzb
+\unrestrict 9r5rSIttPo6l7THfNV1BeIAMQMezfjCWSQYetjnLsbNv3uN25OLvAjjB5GWr69D
 
