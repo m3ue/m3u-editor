@@ -1401,6 +1401,8 @@ pub struct FormSection {
     /// The values other fields must hold for the section to show. Its fields carry them too,
     /// so a hidden section's fields aren't sent.
     pub visible_when: Vec<Condition>,
+    /// The values that hide it while every one is held, as its fields' do.
+    pub hidden_when: Vec<Condition>,
     pub description: Option<String>,
     /// Its grid's columns on wider screens (Filament's `columns()`); one on narrow ones.
     pub columns: u8,
@@ -1428,6 +1430,7 @@ impl FormSection {
         Self {
             label: label.map(str::to_owned),
             visible_when: Vec::new(),
+            hidden_when: Vec::new(),
             description: None,
             columns: 1,
             fields,
@@ -1436,6 +1439,24 @@ impl FormSection {
 
     pub fn description(mut self, description: &str) -> Self {
         self.description = Some(description.to_owned());
+        self
+    }
+
+    /// Hidden while every one of `conditions` holds (Filament's `hidden(! a && ! b)`), as are
+    /// its fields, which mustn't have conditions of their own.
+    pub fn hidden_when_all(mut self, conditions: &[(&str, Value)]) -> Self {
+        let conditions: Vec<Condition> = conditions
+            .iter()
+            .map(|(field, value)| Condition {
+                field: (*field).to_owned(),
+                value: value.clone(),
+            })
+            .collect();
+        for field in &mut self.fields {
+            debug_assert!(field.hidden_when.is_empty(), "{} has its own hidden_when", field.name);
+            field.hidden_when.clone_from(&conditions);
+        }
+        self.hidden_when = conditions;
         self
     }
 

@@ -1,6 +1,6 @@
 //! A source's edit form (`EditPlaylist`, `PlaylistResource::getForm()`), tab by tab: General,
 //! Auth, Type (with its Provider Profiles), Scheduling and Processing (in
-//! `source_processing.rs`, without its Auto-Merge, Dynamic Groups and Auto-Add yet) so far.
+//! `source_processing.rs`, without its Dynamic Groups and Auto-Add yet) so far.
 //! A tab or field not ported yet isn't drawn, so its fields aren't sent and its columns keep
 //! their values.
 
@@ -279,6 +279,7 @@ async fn form(playlist: &Playlist, settings: &GeneralSettings, user: &User) -> l
     ]);
     values.extend(processing::values(playlist));
     values.extend(processing::rule_values(playlist));
+    values.extend(processing::auto_merge_values(playlist));
 
     Ok(Form {
         url: format!("/playlists/{}", playlist.id),
@@ -929,6 +930,95 @@ pub struct SourceForm {
     find_replace_rules: Sometimes<Vec<processing::FindReplaceRule>>,
     channel_enable_rules: Sometimes<Vec<processing::EnableRule>>,
     sort_alpha_config: Sometimes<Vec<processing::SortConfig>>,
+    // Auto-Merge: its columns, and `auto_merge_config`'s keys
+    auto_merge_channels_enabled: Sometimes<bool>,
+    auto_merge_deactivate_failover: Sometimes<bool>,
+    merge_vod: Sometimes<bool>,
+    merge_series: Sometimes<bool>,
+    check_resolution: Sometimes<bool>,
+    force_complete_remerge: Sometimes<bool>,
+    new_channels_only: Sometimes<bool>,
+    prefer_catchup_as_primary: Sometimes<bool>,
+    exclude_disabled_groups: Sometimes<bool>,
+    scrubber_aware_master_selection: Sometimes<bool>,
+    fallback_name_matching_enabled: Sometimes<bool>,
+    preferred_playlist_id: Sometimes<Option<String>>,
+    failover_playlists: Sometimes<Vec<processing::FailoverPlaylist>>,
+    #[validate(required, one_of("stream_id", "tmdb_id"), label = "VOD Merge key")]
+    merge_key: Sometimes<String>,
+    regex_patterns: Sometimes<Vec<String>>,
+    #[validate(
+        required,
+        one_of("normalized_name", "alias_rules", "normalized_name_and_alias_rules"),
+        label = "Fallback match mode"
+    )]
+    fallback_name_matching_mode: Sometimes<String>,
+    fallback_alias_rules: Sometimes<Vec<processing::AliasGroup>>,
+    #[validate(one_of("hevc", "h264"), label = "Preferred Codec")]
+    prefer_codec: Sometimes<Option<String>>,
+    priority_keywords: Sometimes<Vec<String>>,
+    group_priorities: Sometimes<Vec<processing::GroupPriority>>,
+    priority_attributes: Sometimes<Vec<processing::PriorityAttribute>>,
+}
+
+/// Auto-Merge's playlists and groups are the user's own (the selects offered only those), and
+/// a failover playlist or priority attribute is listed once (`distinct()`).
+async fn check_auto_merge(input: &SourceForm, user_id: i64) -> laravel::Result<()> {
+    let playlists: Vec<String> = processing::merge_playlist_choices(Some(user_id))
+        .await?
+        .into_iter()
+        .map(|choice| choice.value)
+        .collect();
+    if let Sometimes::Present(Some(id)) = &input.preferred_playlist_id
+        && !id.is_empty()
+        && !playlists.contains(id)
+    {
+        invalid!(preferred_playlist_id => lang::trans("The selected :attribute is invalid.", &[("attribute", &lang::trans("Preferred Playlist (optional)", &[]))]));
+    }
+    if let Sometimes::Present(items) = &input.failover_playlists {
+        let mut seen = Vec::new();
+        for (index, item) in items.iter().enumerate() {
+            let Some(id) = item.playlist_failover_id.as_ref() else {
+                continue;
+            };
+            let attribute = lang::trans("Failover Playlist", &[]);
+            if !playlists.contains(id) {
+                invalid!(format!("failover_playlists.{index}.playlist_failover_id") => lang::trans("The selected :attribute is invalid.", &[("attribute", &attribute)]));
+            }
+            if seen.contains(&id) {
+                invalid!(format!("failover_playlists.{index}.playlist_failover_id") => lang::trans("The :attribute field has a duplicate value.", &[("attribute", &attribute)]));
+            }
+            seen.push(id);
+        }
+    }
+    if let Sometimes::Present(items) = &input.group_priorities {
+        for (index, item) in items.iter().enumerate() {
+            let Some(id) = item.group_id.as_deref() else {
+                continue;
+            };
+            let owned = match id.parse::<i64>() {
+                Ok(id) => {
+                    db::table("groups")
+                        .filter(col("id").eq(id) & col("user_id").eq(user_id))
+                        .exists()
+                        .await?
+                }
+                Err(_) => false,
+            };
+            if !owned {
+                invalid!(format!("group_priorities.{index}.group_id") => lang::trans("The selected :attribute is invalid.", &[("attribute", &lang::trans("Group", &[]))]));
+            }
+        }
+    }
+    if let Sometimes::Present(items) = &input.priority_attributes {
+        let attributes: Vec<_> = items.iter().map(processing::PriorityAttribute::value).collect();
+        for (index, attribute) in attributes.iter().enumerate() {
+            if attribute.is_some() && attributes[..index].contains(attribute) {
+                invalid!(format!("priority_attributes.{index}.attribute") => lang::trans("The :attribute field has a duplicate value.", &[("attribute", &lang::trans("Attribute", &[]))]));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The Processing tab's fields onto the source: its import preferences merged into
@@ -1054,6 +1144,98 @@ fn apply_processing(input: &SourceForm, after: &mut Playlist) {
     if let Sometimes::Present(scope) = &input.auto_probe_series_scope {
         after.auto_probe_series_scope = scope.clone();
     }
+    // Auto-Merge's columns, and its settings merged into `auto_merge_config` (keeping the rest)
+    if let Sometimes::Present(enabled) = input.auto_merge_channels_enabled {
+        after.auto_merge_channels_enabled = enabled;
+    }
+    if let Sometimes::Present(deactivate) = input.auto_merge_deactivate_failover {
+        after.auto_merge_deactivate_failover = deactivate;
+    }
+    let mut config = after
+        .auto_merge_config
+        .clone()
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({}));
+    let mut config_changed = false;
+    let mut set = |key: &str, value: Option<Value>| {
+        if let Some(value) = value {
+            config[key] = value;
+            config_changed = true;
+        }
+    };
+    for (key, toggle) in [
+        ("merge_vod", &input.merge_vod),
+        ("merge_series", &input.merge_series),
+        ("check_resolution", &input.check_resolution),
+        ("force_complete_remerge", &input.force_complete_remerge),
+        ("new_channels_only", &input.new_channels_only),
+        ("prefer_catchup_as_primary", &input.prefer_catchup_as_primary),
+        ("exclude_disabled_groups", &input.exclude_disabled_groups),
+        (
+            "scrubber_aware_master_selection",
+            &input.scrubber_aware_master_selection,
+        ),
+        ("fallback_name_matching_enabled", &input.fallback_name_matching_enabled),
+    ] {
+        set(key, toggle.present().map(|value| json!(value)));
+    }
+    // An optional select left empty is null
+    let chosen = |value: &Option<String>| value.as_deref().filter(|value| !value.is_empty()).map(str::to_owned);
+    set(
+        "preferred_playlist_id",
+        input
+            .preferred_playlist_id
+            .present()
+            .map(|id| json!(chosen(id).and_then(|id| id.parse::<i64>().ok()))),
+    );
+    set(
+        "prefer_codec",
+        input.prefer_codec.present().map(|codec| json!(chosen(codec))),
+    );
+    set("merge_key", input.merge_key.present().map(|key| json!(key)));
+    set(
+        "fallback_name_matching_mode",
+        input.fallback_name_matching_mode.present().map(|mode| json!(mode)),
+    );
+    set(
+        "regex_patterns",
+        input.regex_patterns.present().map(|patterns| json!(patterns)),
+    );
+    set(
+        "priority_keywords",
+        input.priority_keywords.present().map(|keywords| json!(keywords)),
+    );
+    set(
+        "failover_playlists",
+        input
+            .failover_playlists
+            .present()
+            .map(|items| processing::failover_playlists(items)),
+    );
+    set(
+        "fallback_alias_rules",
+        input
+            .fallback_alias_rules
+            .present()
+            .map(|items| processing::alias_groups(items)),
+    );
+    set(
+        "group_priorities",
+        input
+            .group_priorities
+            .present()
+            .map(|items| processing::group_priorities(items)),
+    );
+    set(
+        "priority_attributes",
+        input
+            .priority_attributes
+            .present()
+            .map(|items| processing::priority_attributes(items)),
+    );
+    if config_changed {
+        after.auto_merge_config = Some(config);
+    }
     // The rule repeaters, in their order
     if let Sometimes::Present(rules) = &input.url_find_replace_rules {
         after.url_find_replace_rules = Some(processing::url_rules(rules));
@@ -1074,6 +1256,7 @@ pub async fn update(user: Authenticated<User>, Params(id): Params<i64>, request:
     let playlist = find(&user, id).await?;
     let input: SourceForm = request.validate().await?;
 
+    check_auto_merge(&input, user.id).await?;
     let mut after = playlist.clone();
     apply_processing(&input, &mut after);
     if let Sometimes::Present(name) = input.name {

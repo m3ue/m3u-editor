@@ -176,7 +176,11 @@ export type FormSection = { label: string | null,
  * The values other fields must hold for the section to show. Its fields carry them too,
  * so a hidden section's fields aren't sent.
  */
-visible_when: Array<Condition>, description: string | null, 
+visible_when: Array<Condition>, 
+/**
+ * The values that hide it while every one is held, as its fields' do.
+ */
+hidden_when: Array<Condition>, description: string | null, 
 /**
  * Its grid's columns on wider screens (Filament's `columns()`); one on narrow ones.
  */

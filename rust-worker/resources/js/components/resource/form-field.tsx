@@ -554,18 +554,32 @@ export function FormField({
         <Field data-invalid={!!error}>
             {labelRow}
             {field.input.type === 'select' && (
-                <Select value={text} onValueChange={onChange} required={field.required}>
-                    <SelectTrigger id={id} className="w-full">
-                        <SelectValue placeholder={__('Select an option')} />
-                    </SelectTrigger>
-                    <SelectContent>
-                        {optionsFor(field, field.input.options, context ?? {}).map((option) => (
-                            <SelectItem key={option.value} value={option.value}>
-                                {__(option.label)}
-                            </SelectItem>
-                        ))}
-                    </SelectContent>
-                </Select>
+                <div className="flex items-center gap-1">
+                    <Select value={text} onValueChange={onChange} required={field.required}>
+                        <SelectTrigger id={id} className="w-full">
+                            <SelectValue placeholder={placeholder ?? __('Select an option')} />
+                        </SelectTrigger>
+                        <SelectContent>
+                            {optionsFor(field, field.input.options, context ?? {}).map((option) => (
+                                <SelectItem key={option.value} value={option.value}>
+                                    {__(option.label)}
+                                </SelectItem>
+                            ))}
+                        </SelectContent>
+                    </Select>
+                    {/* An optional select can go back to none (its placeholder) */}
+                    {!field.required && text !== '' && (
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label={__('Clear')}
+                            onClick={() => onChange('')}
+                        >
+                            <X />
+                        </Button>
+                    )}
+                </div>
             )}
             {field.input.type === 'file' && (
                 <Input

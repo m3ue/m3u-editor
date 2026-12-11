@@ -1222,3 +1222,97 @@ async fn the_processing_tab_saves_its_rules_in_order(app: Application) -> larave
     assert_eq!(sorts[0]["sort"], "DESC");
     Ok(())
 }
+
+#[laravel::test]
+async fn auto_merge_settings_save_into_their_config(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let bob = user("bob@example.com").await?;
+    let news = playlist(
+        &alice,
+        "News",
+        Values::new().set(
+            "auto_merge_config",
+            json!({"failover_playlists": [{"playlist_failover_id": "7"}], "priority_attributes": [{"attribute": "codec"}], "legacy": "kept"}),
+        ),
+    )
+    .await?;
+    let backup = playlist(&alice, "Backup", Values::new()).await?;
+    let other = playlist(&bob, "Other", Values::new()).await?;
+    let sports: i64 = db::table("groups")
+        .insert_get_id(
+            Values::new()
+                .set("name", "Sports")
+                .set("type", "live")
+                .set("user_id", alice.id)
+                .set("playlist_id", backup),
+            "id",
+        )
+        .await?;
+
+    // The simple repeaters' items show as cards, and unset settings at their defaults
+    app.get(format!("/playlists/{news}/edit"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("form.values.failover_playlists", json!([{"playlist_failover_id": "7"}]))
+        .equals("form.values.priority_attributes", json!([{"attribute": "codec"}]))
+        .equals("form.values.new_channels_only", true)
+        .equals("form.values.merge_key", "stream_id")
+        .equals("form.values.preferred_playlist_id", "");
+
+    // Only the user's own playlists, each once
+    app.put(format!("/playlists/{news}"))
+        .acting_as(&alice)
+        .json(json!({
+            "preferred_playlist_id": other.to_string(),
+            "failover_playlists": [
+                {"playlist_failover_id": backup.to_string()},
+                {"playlist_failover_id": backup.to_string()},
+            ],
+        }))
+        .await
+        .assert_invalid(&["preferred_playlist_id"]);
+    app.put(format!("/playlists/{news}"))
+        .acting_as(&alice)
+        .json(json!({
+            "failover_playlists": [
+                {"playlist_failover_id": backup.to_string()},
+                {"playlist_failover_id": backup.to_string()},
+            ],
+        }))
+        .await
+        .assert_invalid(&["failover_playlists.1.playlist_failover_id"]);
+
+    app.put(format!("/playlists/{news}"))
+        .acting_as(&alice)
+        .json(json!({
+            "auto_merge_channels_enabled": true,
+            "auto_merge_deactivate_failover": true,
+            "merge_vod": true,
+            "merge_key": "tmdb_id",
+            "preferred_playlist_id": backup.to_string(),
+            "failover_playlists": [{"playlist_failover_id": backup.to_string()}],
+            "prefer_codec": "",
+            "regex_patterns": ["/^BBC One$/i"],
+            "group_priorities": [{"group_id": sports.to_string(), "weight": 250}],
+            "priority_attributes": [{"attribute": "group_priority"}, {"attribute": "codec"}],
+            "fallback_alias_rules": [{"label": "BBC", "aliases": ["BBC One", "BBC1"]}],
+        }))
+        .await
+        .assert_redirect();
+
+    let config: serde_json::Value = column("auto_merge_config", news).await?;
+    assert_eq!(config["legacy"], "kept");
+    assert_eq!(config["merge_vod"], true);
+    assert_eq!(config["merge_key"], "tmdb_id");
+    assert_eq!(config["preferred_playlist_id"], backup);
+    assert_eq!(config["failover_playlists"], json!([backup]));
+    assert_eq!(config["prefer_codec"], serde_json::Value::Null);
+    assert_eq!(config["group_priorities"], json!([{"group_id": sports, "weight": 250}]));
+    assert_eq!(config["priority_attributes"], json!(["group_priority", "codec"]));
+    assert_eq!(config["fallback_alias_rules"][0]["aliases"], json!(["BBC One", "BBC1"]));
+    assert!(column::<bool>("auto_merge_channels_enabled", news).await?);
+    assert!(column::<bool>("auto_merge_deactivate_failover", news).await?);
+    Ok(())
+}

@@ -1,7 +1,7 @@
 //! The source form's Processing tab (`PlaylistResource::getForm()`'s `$processingFields`):
 //! what an import takes (its groups, prefixes and file types), stream probing, what new
-//! content starts enabled, the series, VOD and media server options, and the rules (URL find
-//! & replace on import; find & replace, enable/disable and sorting after each sync). The
+//! content starts enabled, the series, VOD and media server options, Auto-Merge, and the rules
+//! (URL find & replace on import; find & replace, enable/disable and sorting after each sync). The
 //! import preferences are flat fields here, merged back into `import_prefs` on save.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -192,6 +192,7 @@ pub(super) async fn tab(playlist: &Playlist) -> laravel::Result<FormTab> {
         );
     }
 
+    sections.extend(auto_merge_sections(playlist).await?);
     sections.extend(rules_sections(playlist).await?);
 
     Ok(FormTab::new("processing", "Processing", sections).icon(Icon::RefreshCw))
@@ -974,4 +975,438 @@ pub(super) fn sort_configs(configs: &[SortConfig]) -> Value {
             })
             .collect(),
     )
+}
+
+/// `auto_merge_config`'s switches the form edits, flat, and their values when unset.
+pub(super) const AUTO_MERGE_TOGGLES: [(&str, bool); 9] = [
+    ("merge_vod", false),
+    ("merge_series", false),
+    ("check_resolution", false),
+    ("force_complete_remerge", false),
+    ("new_channels_only", true),
+    ("prefer_catchup_as_primary", false),
+    ("exclude_disabled_groups", false),
+    ("scrubber_aware_master_selection", false),
+    ("fallback_name_matching_enabled", false),
+];
+
+/// `PRIORITY_ATTRIBUTES`: what the merge may rank a master by.
+const PRIORITY_ATTRIBUTES: [(&str, &str); 6] = [
+    ("playlist_priority", "📋 Playlist Priority (from failover list order)"),
+    ("group_priority", "📁 Group Priority (from weights above)"),
+    ("catchup_support", "⏪ Catch-up/Replay Support"),
+    ("resolution", "📺 Resolution (requires stream analysis)"),
+    ("codec", "🎬 Codec Preference (HEVC/H264)"),
+    ("keyword_match", "🏷️ Keyword Match"),
+];
+
+/// The user's playlists to merge from, by name (`Playlist::where('user_id')->pluck('name', 'id')`).
+pub(super) async fn merge_playlist_choices(user_id: Option<i64>) -> laravel::Result<Vec<Choice>> {
+    Ok(Playlist::query()
+        .filter(Playlist::user_id.eq(user_id))
+        .order_by(Playlist::id.asc())
+        .get()
+        .await?
+        .into_iter()
+        .map(|playlist| Choice::new(&playlist.id.to_string(), &playlist.name))
+        .collect())
+}
+
+/// The user's Live groups to weigh, as "group (playlist)".
+async fn merge_group_choices(user_id: Option<i64>) -> laravel::Result<Vec<Choice>> {
+    let playlists: BTreeMap<i64, String> = Playlist::query()
+        .filter(Playlist::user_id.eq(user_id))
+        .get()
+        .await?
+        .into_iter()
+        .map(|playlist| (playlist.id, playlist.name))
+        .collect();
+    Ok(Group::query()
+        .filter(Group::user_id.eq(user_id.unwrap_or_default()) & Group::kind.eq("live"))
+        .order_by(Group::id.asc())
+        .get()
+        .await?
+        .into_iter()
+        .map(|group| {
+            let playlist = group
+                .playlist_id
+                .and_then(|id| playlists.get(&id))
+                .map_or("", String::as_str);
+            let label = format!("{} ({playlist})", group.name.unwrap_or_default());
+            Choice::new(&group.id.to_string(), &label)
+        })
+        .collect())
+}
+
+/// Auto-Merge Processing: what merges after each sync, from which playlists, and how a master
+/// is picked. Its groups show once something merges.
+async fn auto_merge_sections(playlist: &Playlist) -> laravel::Result<Vec<FormSection>> {
+    let merges_nothing = [
+        ("auto_merge_channels_enabled", json!(false)),
+        ("merge_vod", json!(false)),
+        ("merge_series", json!(false)),
+    ];
+    let merges_no_channels = [
+        ("auto_merge_channels_enabled", json!(false)),
+        ("merge_vod", json!(false)),
+    ];
+    let playlists = merge_playlist_choices(playlist.user_id).await?;
+    let pairs = |choices: &[Choice]| -> Vec<(String, String)> {
+        choices
+            .iter()
+            .map(|choice| (choice.value.clone(), choice.label.clone()))
+            .collect()
+    };
+
+    Ok(vec![
+        FormSection::new(
+            Some("Auto-Merge Processing"),
+            vec![
+                Field::toggle("auto_merge_channels_enabled", "Live channels").help("Match Live channels by stream ID."),
+                Field::toggle("merge_vod", "VOD channels").help("Match movies by the VOD Merge key below."),
+                Field::toggle("merge_series", "Series")
+                    .info("Series without a TMDB or TVDB ID never match. Disabled series only get IDs when Auto-lookup scope (under TMDB Auto-lookup Settings) is All new or Both, or after Fetch TMDB Metadata, so check that for backup playlists. You can also link series by hand on the Series edit page. Disabled series used as failovers still have their episodes fetched.")
+                    .help("Match series by TMDB or TVDB ID, then link their episodes."),
+            ],
+        )
+        .description("After each sync, link duplicates across your playlists as failovers. Turn on each type of content you want merged.")
+        .columns(3),
+        FormSection::new(
+            Some("Merge sources"),
+            vec![
+                Field::select("preferred_playlist_id", "Preferred Playlist (optional)", pairs(&playlists))
+                    .placeholder("Use this playlist only")
+                    .column_span_full()
+                    .help("If set, channels, movies, and series from this playlist are preferred as master during merge. Leave empty to prefer this playlist."),
+                Field::repeater(
+                    "failover_playlists",
+                    "Additional Failover Playlists (optional)",
+                    vec![
+                        Field::select("playlist_failover_id", "Failover Playlist", pairs(&playlists))
+                            .required(),
+                    ],
+                    1,
+                )
+                .repeater_items("Add failover playlist", &["playlist_failover_id"], "Failover Playlist", BTreeMap::new())
+                .reorderable()
+                .column_span_full()
+                .help("Playlists to take failovers from, in order. Leave empty to only merge duplicates within this playlist."),
+            ],
+        )
+        .hidden_when_all(&merges_nothing),
+        FormSection::new(
+            Some("VOD matching"),
+            vec![
+                Field::select(
+                    "merge_key",
+                    "VOD Merge key",
+                    [("stream_id", "Stream ID (default)"), ("tmdb_id", "TMDB ID")]
+                        .map(|(value, label)| (value.to_owned(), label.to_owned())),
+                )
+                .required()
+                .help("Use TMDB ID to merge the same movie across providers when stream IDs differ. VOD channels without a TMDB ID are skipped."),
+            ],
+        )
+        .visible_when("merge_vod"),
+        FormSection::new(
+            Some("Live and VOD merge behavior"),
+            vec![
+                Field::tags("regex_patterns", "Regex merge patterns", &[])
+                    .placeholder(r"/^BBC\s*One$/i")
+                    .info("Each pattern matches channels by title or name, grouping them as master + failovers. The highest-scoring match becomes the master. Use PHP regex syntax, e.g. /^CCTV[-]?1$/i")
+                    .help("Regex patterns for failover grouping. Useful when the same channel has different names within and across providers."),
+                Field::toggle("check_resolution", "Prioritize by resolution")
+                    .hint("⚠️ IPTV WARNING: This will analyze each stream to determine resolution, which may cause rate limiting or blocking with IPTV providers.")
+                    .help("When enabled, channels with higher resolution will be prioritized as master."),
+                Field::toggle("force_complete_remerge", "Force complete re-merge")
+                    .hint("This will re-evaluate ALL existing failover relationships on each sync.")
+                    .help("When enabled, all channels will be re-evaluated during merge, including existing failover relationships."),
+                Field::toggle("new_channels_only", "Merge only new channels")
+                    .on()
+                    .hint("When enabled, only newly synced channels will be merged. Disable to re-process all channels on each sync."),
+                Field::toggle("auto_merge_deactivate_failover", "Deactivate failover channels")
+                    .hint("When enabled, channels that become failovers will be automatically disabled."),
+                Field::toggle("prefer_catchup_as_primary", "Prefer catch-up as primary")
+                    .hint("When enabled, channels with catch-up enabled will be selected as the master when available."),
+                Field::toggle("exclude_disabled_groups", "Exclude disabled groups from master selection")
+                    .hint("Channels from disabled groups will never be selected as master, only as failovers."),
+                Field::toggle("scrubber_aware_master_selection", "Scrubber-aware master selection")
+                    .hint("When enabled, channels confirmed dead by the scrubber are excluded from master selection. Leave disabled to allow all channels to be eligible as master (default behavior).")
+                    .help("When enabled, channels confirmed dead by the scrubber are excluded from master selection."),
+            ],
+        )
+        .hidden_when_all(&merges_no_channels)
+        .columns(2),
+        FormSection::new(
+            Some("Fallback matching for channels without IDs"),
+            vec![
+                Field::toggle("fallback_name_matching_enabled", "Enable name or alias fallback")
+                    .help("Only channels without a usable stream ID are matched by name or alias. Quality labels such as HD, FHD, UHD and 4K are not removed automatically to avoid merging SD and HD variants by accident."),
+                Field::select(
+                    "fallback_name_matching_mode",
+                    "Fallback match mode",
+                    [
+                        ("normalized_name", "Exact normalized name only"),
+                        ("alias_rules", "Alias rules only"),
+                        ("normalized_name_and_alias_rules", "Normalized name and alias rules"),
+                    ]
+                    .map(|(value, label)| (value.to_owned(), label.to_owned())),
+                )
+                .required()
+                .visible_when("fallback_name_matching_enabled"),
+                Field::repeater(
+                    "fallback_alias_rules",
+                    "Fallback alias groups",
+                    vec![
+                        Field::text("label", "Group label")
+                            .required()
+                            .placeholder(r#"e.g. "BBC One variants"#),
+                        Field::tags("aliases", "Aliases", &[])
+                            .placeholder(r#"e.g. "BBC One, BBC 1, BBC1, BBC One HD"#),
+                    ],
+                    2,
+                )
+                .repeater_items("Add", &["label"], "New", BTreeMap::new())
+                .column_span_full()
+                .visible_when("fallback_name_matching_enabled")
+                .help("Add aliases that should deliberately merge together. Duplicate aliases across groups are ignored to avoid bridging groups."),
+            ],
+        )
+        .hidden_when_all(&merges_no_channels)
+        .columns(2),
+        FormSection::new(
+            Some("Advanced Priority Scoring (optional)"),
+            vec![
+                Field::select(
+                    "prefer_codec",
+                    "Preferred Codec",
+                    [
+                        ("hevc", "HEVC / H.265 (smaller file size)"),
+                        ("h264", "H.264 / AVC (better compatibility)"),
+                    ]
+                    .map(|(value, label)| (value.to_owned(), label.to_owned())),
+                )
+                .placeholder("No preference")
+                .help("Prioritize channels with a specific video codec."),
+                Field::tags("priority_keywords", "Priority Keywords", &[])
+                    .placeholder("Add keyword...")
+                    .help(r#"Channels with these keywords in their name will be prioritized (e.g., "RAW", "LOCAL", "HD")."#),
+                Field::repeater(
+                    "group_priorities",
+                    "Group Priority Weights",
+                    vec![
+                        Field::select("group_id", "Group", pairs(&merge_group_choices(playlist.user_id).await?))
+                            .required(),
+                        Field::number("weight", "Weight", Some(1), Some(1000))
+                            .required()
+                            .help("1-1000, higher = more preferred"),
+                    ],
+                    2,
+                )
+                .repeater_items(
+                    "Add group priority",
+                    &["group_id"],
+                    "New",
+                    BTreeMap::from([("weight".to_owned(), json!(100))]),
+                )
+                .reorderable()
+                .column_span_full()
+                .help("Assign priority weights to specific groups. Higher weight = more preferred as master. Leave empty for default behavior."),
+                Field::repeater(
+                    "priority_attributes",
+                    "Priority Order",
+                    vec![
+                        Field::select(
+                            "attribute",
+                            "Attribute",
+                            PRIORITY_ATTRIBUTES.map(|(value, label)| (value.to_owned(), label.to_owned())),
+                        )
+                        .required(),
+                    ],
+                    1,
+                )
+                .repeater_items("Add priority attribute", &["attribute"], "New", BTreeMap::new())
+                .reorderable()
+                .column_span_full()
+                .help("Drag to reorder priority attributes. First attribute has highest priority. Leave empty for default order."),
+            ],
+        )
+        .hidden_when_all(&merges_no_channels)
+        .columns(2),
+    ])
+}
+
+/// The Auto-Merge fields' values, from `auto_merge_config` (each unset one at its default)
+/// and the columns beside it.
+pub(super) fn auto_merge_values(playlist: &Playlist) -> Vec<(String, Value)> {
+    let config = playlist.auto_merge_config.as_ref().filter(|config| config.is_object());
+    let setting = |key: &str| {
+        config
+            .and_then(|config| config.get(key))
+            .filter(|value| !value.is_null())
+    };
+    let text = |key: &str| setting(key).map_or_else(String::new, php_json::to_string);
+    let list = |key: &str| crate::playlist::output::items(setting(key));
+    let mut values = vec![
+        (
+            "auto_merge_channels_enabled".to_owned(),
+            json!(playlist.auto_merge_channels_enabled),
+        ),
+        (
+            "auto_merge_deactivate_failover".to_owned(),
+            json!(playlist.auto_merge_deactivate_failover),
+        ),
+    ];
+    for (key, default) in AUTO_MERGE_TOGGLES {
+        values.push((key.to_owned(), json!(setting(key).map_or(default, php_json::truthy))));
+    }
+    let preferred = setting("preferred_playlist_id").filter(|id| php_json::truthy(id));
+    values.push((
+        "preferred_playlist_id".to_owned(),
+        json!(preferred.map_or_else(String::new, php_json::to_string)),
+    ));
+    let merge_key = text("merge_key");
+    values.push((
+        "merge_key".to_owned(),
+        json!(if merge_key.is_empty() {
+            "stream_id".to_owned()
+        } else {
+            merge_key
+        }),
+    ));
+    let mode = text("fallback_name_matching_mode");
+    values.push((
+        "fallback_name_matching_mode".to_owned(),
+        json!(if mode.is_empty() {
+            "normalized_name".to_owned()
+        } else {
+            mode
+        }),
+    ));
+    values.push(("prefer_codec".to_owned(), json!(text("prefer_codec"))));
+    for key in ["regex_patterns", "priority_keywords"] {
+        let items: Vec<String> = list(key).iter().map(php_json::to_string).collect();
+        values.push((key.to_owned(), json!(items)));
+    }
+    // The simple repeaters' values, stored bare or as `{key: value}`, as cards
+    let cards = |key: &str, field: &str| -> Value {
+        list(key)
+            .iter()
+            .map(|item| {
+                let value = item.get(field).unwrap_or(item);
+                json!({ (field): php_json::to_string(value) })
+            })
+            .collect()
+    };
+    values.push((
+        "failover_playlists".to_owned(),
+        cards("failover_playlists", "playlist_failover_id"),
+    ));
+    values.push((
+        "priority_attributes".to_owned(),
+        cards("priority_attributes", "attribute"),
+    ));
+    let priorities: Vec<Value> = list("group_priorities")
+        .iter()
+        .map(|item| json!({"group_id": php_json::to_string(&item["group_id"]), "weight": item["weight"]}))
+        .collect();
+    values.push(("group_priorities".to_owned(), json!(priorities)));
+    let aliases: Vec<Value> = list("fallback_alias_rules")
+        .iter()
+        .map(|item| {
+            let aliases: Vec<String> = crate::playlist::output::items(item.get("aliases"))
+                .iter()
+                .map(php_json::to_string)
+                .collect();
+            json!({"label": item.get("label").map(php_json::to_string), "aliases": aliases})
+        })
+        .collect();
+    values.push(("fallback_alias_rules".to_owned(), json!(aliases)));
+    values
+}
+
+/// A failover playlist (Filament's simple repeater's item).
+#[laravel::input]
+pub struct FailoverPlaylist {
+    #[validate(required, label = "Failover Playlist")]
+    pub(super) playlist_failover_id: Option<String>,
+}
+
+/// A fallback alias group.
+#[laravel::input]
+pub struct AliasGroup {
+    #[validate(required, label = "Group label")]
+    label: Option<String>,
+    aliases: Option<Vec<String>>,
+}
+
+/// A group's priority weight.
+#[laravel::input]
+pub struct GroupPriority {
+    #[validate(required, label = "Group")]
+    pub(super) group_id: Option<String>,
+    #[validate(required, min_value(1), max_value(1000), label = "Weight")]
+    weight: Option<i64>,
+}
+
+/// A priority attribute.
+#[laravel::input]
+pub struct PriorityAttribute {
+    #[validate(
+        required,
+        one_of(
+            "playlist_priority",
+            "group_priority",
+            "catchup_support",
+            "resolution",
+            "codec",
+            "keyword_match"
+        ),
+        label = "Attribute"
+    )]
+    attribute: Option<String>,
+}
+
+/// The failover playlists as stored: their ids, in order (the simple repeater's flat list).
+pub(super) fn failover_playlists(items: &[FailoverPlaylist]) -> Value {
+    items
+        .iter()
+        .filter_map(|item| item.playlist_failover_id.as_deref()?.parse::<i64>().ok())
+        .map(Value::from)
+        .collect()
+}
+
+/// The alias groups as stored.
+pub(super) fn alias_groups(items: &[AliasGroup]) -> Value {
+    items
+        .iter()
+        .map(|item| json!({"label": item.label, "aliases": item.aliases.clone().unwrap_or_default()}))
+        .collect()
+}
+
+/// The group weights as stored (`dehydrateStateUsing()`): those with a group, as numbers.
+pub(super) fn group_priorities(items: &[GroupPriority]) -> Value {
+    items
+        .iter()
+        .filter_map(|item| {
+            let group_id = item.group_id.as_deref()?.parse::<i64>().ok()?;
+            Some(json!({"group_id": group_id, "weight": item.weight.unwrap_or_default()}))
+        })
+        .collect()
+}
+
+impl PriorityAttribute {
+    /// The attribute picked.
+    pub(super) fn value(&self) -> Option<&str> {
+        self.attribute.as_deref()
+    }
+}
+
+/// The priority attributes as stored, in order (the simple repeater's flat list).
+pub(super) fn priority_attributes(items: &[PriorityAttribute]) -> Value {
+    items
+        .iter()
+        .filter_map(|item| item.attribute.clone())
+        .map(Value::from)
+        .collect()
 }
