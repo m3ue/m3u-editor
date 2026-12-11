@@ -165,7 +165,7 @@ export function DataTable({ table }: { table: Table }) {
     };
 
     return (
-        <div className="grid gap-3">
+        <div className="grid min-w-0 gap-3">
             {table.tabs.length > 0 && <TableTabs table={table} />}
             <div className="flex flex-wrap items-center gap-2">
                 {table.searchable && <SearchBox table={table} />}
@@ -312,6 +312,15 @@ function TableTabs({ table }: { table: Table }) {
     const pick = (name: string) => visit(table, { activeTab: name, page: null });
     const count = (badge: number | null | undefined) =>
         badge !== null && badge !== undefined ? ` (${badge.toLocaleString()})` : '';
+    // Many tabs (a playlist each) scroll sideways in one row; the picked one is kept in view
+    const scroller = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+        const list = scroller.current;
+        const tab = list?.querySelector<HTMLElement>('[data-state="active"]');
+        if (list && tab) {
+            list.scrollLeft = tab.offsetLeft - (list.clientWidth - tab.offsetWidth) / 2;
+        }
+    }, [active]);
     return (
         <>
             <Select value={active} onValueChange={pick}>
@@ -327,23 +336,25 @@ function TableTabs({ table }: { table: Table }) {
                     ))}
                 </SelectContent>
             </Select>
-            <Tabs value={active} onValueChange={pick} className="hidden sm:flex">
-                <TabsList className="h-auto max-w-full flex-wrap justify-start">
-                    {table.tabs.map((tab) => {
-                        const Icon = tab.icon ? icons[tab.icon] : null;
-                        return (
-                            <TabsTrigger key={tab.name} value={tab.name} className="h-8 flex-none">
-                                {Icon && <Icon />}
-                                {__(tab.label)}
-                                {tab.badge !== null && tab.badge !== undefined && (
-                                    <Badge variant="secondary" className="h-5 min-w-5 px-1.5 tabular-nums">
-                                        {tab.badge.toLocaleString()}
-                                    </Badge>
-                                )}
-                            </TabsTrigger>
-                        );
-                    })}
-                </TabsList>
+            <Tabs value={active} onValueChange={pick} className="hidden min-w-0 sm:flex">
+                <div ref={scroller} className="relative max-w-full overflow-x-auto pb-1 [scrollbar-width:thin]">
+                    <TabsList className="w-max justify-start">
+                        {table.tabs.map((tab) => {
+                            const Icon = tab.icon ? icons[tab.icon] : null;
+                            return (
+                                <TabsTrigger key={tab.name} value={tab.name} className="h-8 flex-none">
+                                    {Icon && <Icon />}
+                                    {__(tab.label)}
+                                    {tab.badge !== null && tab.badge !== undefined && (
+                                        <Badge variant="secondary" className="h-5 min-w-5 px-1.5 tabular-nums">
+                                            {tab.badge.toLocaleString()}
+                                        </Badge>
+                                    )}
+                                </TabsTrigger>
+                            );
+                        })}
+                    </TabsList>
+                </div>
             </Tabs>
         </>
     );
