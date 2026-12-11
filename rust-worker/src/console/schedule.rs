@@ -71,6 +71,33 @@ fn schedule(schedule: &mut Schedule) {
         .without_overlapping_for(15.minutes())
         .when(proxy_integration_enabled);
 
+    // `app:close-abandoned-stream-history`: end the watch history sessions the proxy never
+    // reported closed (a single indexed query; nothing to do while tracking is off)
+    schedule
+        .call(close_abandoned_stream_history)
+        .name("app:close-abandoned-stream-history")
+        .hourly()
+        .without_overlapping_for(15.minutes())
+        .when(proxy_integration_enabled);
+
+    // `networks:regenerate-schedules`: regenerate the network schedules that are running out
+    schedule
+        .call(regenerate_network_schedules)
+        .name("networks:regenerate-schedules")
+        .hourly()
+        .without_overlapping_for(15.minutes())
+        .when(proxy_integration_enabled);
+
+    // `app:resolve-pending-aiostreams-candidates`: resolve a capped batch of the AIOStreams
+    // movies and episodes that never resolved a stream (never the resolved ones: link rot is
+    // handled at playback instead)
+    schedule
+        .call(resolve_pending_aiostreams)
+        .name("app:resolve-pending-aiostreams-candidates")
+        .hourly()
+        .without_overlapping_for(15.minutes())
+        .when(aiostreams_enabled);
+
     // `app:dvr-scheduler-tick`: start due recordings, stop ended ones, resume lost ones
     schedule
         .call(dvr_tick)
@@ -135,6 +162,33 @@ async fn refresh_playlist_profiles() -> laravel::Result<()> {
 /// `config('proxy.proxy_integration_enabled')`.
 async fn proxy_integration_enabled() -> bool {
     crate::xtream::features::proxy_integration_enabled()
+}
+
+async fn close_abandoned_stream_history() -> laravel::Result<()> {
+    let timezone = GeneralSettings::load().await?.timezone();
+    let closed = crate::proxy::history::close_abandoned(&timezone).await?;
+    if closed > 0 {
+        tracing::info!("Closed {closed} abandoned watch history sessions.");
+    }
+    Ok(())
+}
+
+async fn regenerate_network_schedules() -> laravel::Result<()> {
+    let queued = crate::network::scheduled::regenerate_due_schedules().await?;
+    tracing::debug!(queued, "queued network schedule regenerations");
+    Ok(())
+}
+
+/// `config('services.aiostreams.enabled')`.
+async fn aiostreams_enabled() -> bool {
+    crate::xtream::features::aiostreams_config_enabled()
+}
+
+async fn resolve_pending_aiostreams() -> laravel::Result<()> {
+    let (channels, episodes) =
+        crate::media::aiostreams_pending::resolve_pending(crate::media::aiostreams_pending::LIMIT).await?;
+    tracing::debug!(channels, episodes, "resolving pending AIOStreams entries");
+    Ok(())
 }
 
 /// Nothing to do without a failover resolver URL to call back on.

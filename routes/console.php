@@ -28,32 +28,19 @@ Schedule::command('app:flush-jobs-table')
 Schedule::command('app:update-check')
     ->hourly();
 
-// Refreshing playlists (app:refresh-playlist), EPGs (app:refresh-epg) and media server
-// integrations (app:refresh-media-server-integrations), and the scheduled backups
-// (app:run-scheduled-backups), the sports AED refresh (app:refresh-sports-aed-epg), the EPG
-// cache health check (app:epg-cache-health-check) and the provider profile refresh
-// (app:refresh-playlist-profiles) and the m3u-proxy webhook registration
-// (m3u-proxy:register-webhook) run in the Rust app's schedule
-// (rust-worker/src/console/schedule.rs)
+// These run in the Rust app's schedule (rust-worker/src/console/schedule.rs):
+// - app:refresh-playlist, app:refresh-epg, app:refresh-media-server-integrations
+// - app:run-scheduled-backups
+// - app:refresh-sports-aed-epg, app:epg-cache-health-check, app:refresh-playlist-profiles
+// - m3u-proxy:register-webhook
+// - app:resolve-pending-aiostreams-candidates, app:close-abandoned-stream-history
+// - networks:regenerate-schedules
+// - app:dvr-scheduler-tick and the DVR retention cleanup
 
 // Refresh TMDB dynamic groups (trending/popular/etc.) independent of playlist syncs
 Schedule::command('app:refresh-dynamic-groups')
     ->dailyAt('04:15')
     ->withoutOverlapping();
-
-// AIOStreams-backed VOD/episodes that have never resolved a stream yet
-// (unaired-at-add-time episodes now past their air date, or entries whose
-// initial resolution attempts all came up empty): resolve a small capped
-// batch. Deliberately never touches already-'resolved' entries — re-checking
-// a working link is exactly the "poking" pattern some debrid backends
-// (TorBox) ban accounts for. Ordinary link rot on resolved content is
-// handled on-demand instead, via M3uProxyService::resolveFailoverUrl's
-// exhaustion hook at actual playback-failure time.
-if (config('services.aiostreams.enabled', true)) {
-    Schedule::command('app:resolve-pending-aiostreams-candidates')
-        ->hourly()
-        ->withoutOverlapping();
-}
 
 // Cleanup logos
 Schedule::command('app:logo-cleanup --force')
@@ -128,20 +115,4 @@ if (config('plugins.enabled', true)) {
             ->cron("0 */{$updateFrequencyHours} * * *")
             ->withoutOverlapping();
     }
-}
-
-// Note: HLS broadcast files are managed by m3u-proxy service
-if (config('proxy.proxy_integration_enabled', true)) {
-    // Proxy > Watch History: end sessions the proxy never reported closed (e.g. after
-    // a proxy restart). A single indexed query; nothing to do while tracking is off.
-    $inProcess('app:close-abandoned-stream-history')
-        ->hourly();
-
-    // Regenerate network schedules (hourly check, regenerates when needed)
-    Schedule::command('networks:regenerate-schedules')
-        ->hourly()
-        ->withoutOverlapping();
-
-    // The DVR scheduler tick (app:dvr-scheduler-tick) and the hourly DVR retention cleanup
-    // run in the Rust app's schedule (rust-worker/src/console/schedule.rs)
 }

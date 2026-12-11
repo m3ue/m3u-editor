@@ -39,6 +39,25 @@ impl GenerateNetworkSchedule {
             }),
         }
     }
+
+    /// `RegenerateNetworkSchedule::dispatch($id, requested: true)` (the hourly regeneration):
+    /// no reset, notification or broadcast restart.
+    pub fn requested_quietly(network_id: i64) -> Self {
+        Self {
+            options: Options {
+                network_id,
+                force_reset: false,
+                now: None,
+            },
+            timezone: app_time::timezone(None).iana_name().map(str::to_owned),
+            context: json!({
+                "network_id": network_id,
+                "force_reset": false,
+                "notify": false,
+                "restart_broadcast": false,
+            }),
+        }
+    }
 }
 
 #[job(name = "network.schedule", timeout = 10.minutes(), retry_for = 1.hours(), max_errors = 1)]

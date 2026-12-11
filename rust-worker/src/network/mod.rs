@@ -3,3 +3,4 @@
 pub mod broadcast;
 pub mod epg;
 pub mod schedule;
+pub mod scheduled;

@@ -415,6 +415,29 @@ struct Content {
 
 /// `recordProgramme()`: what was on a live channel when the session started, from the
 /// channel's cached guide.
+/// `closeAbandoned()` (`app:close-abandoned-stream-history`, hourly): sessions still open a
+/// day after they started, whose disconnect the proxy never reported (a proxy restart), ended
+/// now without a length. Returns how many it closed.
+pub async fn close_abandoned(timezone: &TimeZone) -> laravel::Result<u64> {
+    let now = app_time::to_second(app_time::now(timezone));
+    let closed = StreamWatchSession::query()
+        .filter(
+            StreamWatchSession::ended_at.is_null()
+                & StreamWatchSession::started_at.lt(now - laravel::time::ToSpan::hours(ABANDONED_AFTER_HOURS)),
+        )
+        .update_values(values! {
+            ended_at: now,
+            duration_seconds: None::<i32>,
+            end_reason: "no_disconnect",
+            updated_at: now,
+        })
+        .await?;
+    Ok(closed)
+}
+
+/// `ABANDONED_AFTER_HOURS`.
+const ABANDONED_AFTER_HOURS: i64 = 24;
+
 async fn record_programme(session_id: i64, timezone: &TimeZone) -> laravel::Result<()> {
     let Some(session) = StreamWatchSession::query().find(session_id).await? else {
         return Ok(());
