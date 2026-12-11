@@ -65,6 +65,7 @@ mod media_source_match;
 mod network;
 mod output;
 mod playlist;
+mod playlist_request_setting;
 mod playlist_sync_status;
 mod post_process;
 mod provider_migration_plan_row;
@@ -88,7 +89,7 @@ pub use category::{Category, CategoryPolicy};
 pub use channel::{Channel, ChannelPolicy};
 pub use channel_failover::ChannelFailover;
 pub use channel_scrubber::{ChannelScrubber, ChannelScrubberLog, ChannelScrubberLogChannel};
-pub use dvr_recording::{DvrRecording, DvrRecordingRule, DvrSetting};
+pub use dvr_recording::{DVR_SERIES_MODES, DvrRecording, DvrRecordingRule, DvrSetting};
 pub use emby_library_mapping::{EmbyLibraryMapping, PublishingIntegration};
 pub use epg::{Epg, EpgPolicy};
 pub use epg_channel::{EpgChannel, EpgChannelCustom, EpgMap, EpgMapCandidate, EpgMapPolicy};
@@ -105,6 +106,7 @@ pub use output::{
     OutputUser, PlaylistAuth, Tag,
 };
 pub use playlist::{Playlist, PlaylistPolicy};
+pub use playlist_request_setting::PlaylistRequestSetting;
 pub use playlist_sync_status::{PlaylistSyncStatus, PlaylistSyncStatusLog};
 pub use post_process::{PostProcess, PostProcessLog};
 pub use provider_migration_plan_row::ProviderMigrationPlanRow;

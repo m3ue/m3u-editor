@@ -10,6 +10,7 @@ mod dashboard;
 mod default_auth;
 mod lang;
 mod not_ported;
+mod playlist_tabs;
 pub mod resource;
 mod source_dynamic_groups;
 mod source_form;

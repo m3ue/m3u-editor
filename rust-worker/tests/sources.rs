@@ -1579,3 +1579,110 @@ async fn the_output_tab_saves_its_options(app: Application) -> laravel::Result<(
         .equals("form.values.dummy_epg_length", 60);
     Ok(())
 }
+
+#[laravel::test]
+async fn the_dvr_requests_and_aiostreams_tabs_save_their_settings(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    db::table("users")
+        .filter(col("id").eq(alice.id))
+        .update(Values::new().set("permissions", json!(["use_dvr", "use_proxy", "use_integrations"])))
+        .await?;
+    let alice = User::query()
+        .filter(col("id").eq(alice.id))
+        .first()
+        .await?
+        .or_abort(404)?;
+    let bob = user("bob@example.com").await?;
+    let news = playlist(&alice, "News", Values::new()).await?;
+    let integration = |owner: &User, name: &str, enabled: bool| {
+        db::table("media_server_integrations").insert_get_id(
+            Values::new()
+                .set("name", name)
+                .set("type", "aiostreams")
+                .set("enabled", enabled)
+                .set("user_id", owner.id),
+            "id",
+        )
+    };
+    let catalog: i64 = integration(&alice, "Catalog", true).await?;
+    let off: i64 = integration(&alice, "Off", false).await?;
+    let theirs: i64 = integration(&bob, "Theirs", true).await?;
+
+    app.get(format!("/playlists/{news}/edit"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("form.tabs.6.label", "DVR")
+        .equals("form.tabs.7.label", "Requests")
+        .equals("form.tabs.8.label", "AIOStreams")
+        .equals("form.values.dvr_default_end_late_seconds_amount", 1)
+        .equals("form.values.dvr_default_end_late_seconds_unit", "min");
+
+    // A padding over 10 minutes, and an integration not offered, are refused
+    for (picked, field) in [
+        (off, "aiostreams_integration_id"),
+        (theirs, "aiostreams_integration_id"),
+    ] {
+        app.put(format!("/playlists/{news}"))
+            .acting_as(&alice)
+            .json(json!({"aiostreams_integration_id": picked.to_string(), "dvr_default_start_early_seconds_amount": 11, "dvr_default_start_early_seconds_unit": "min"}))
+            .await
+            .assert_invalid(&[field, "dvr_default_start_early_seconds_amount"]);
+    }
+
+    app.put(format!("/playlists/{news}"))
+        .acting_as(&alice)
+        .json(json!({
+            "dvr_enabled": true,
+            "dvr_output_format": "mkv",
+            "dvr_default_start_early_seconds_amount": 2,
+            "dvr_default_start_early_seconds_unit": "min",
+            "dvr_default_end_late_seconds_amount": null,
+            "dvr_default_end_late_seconds_unit": "sec",
+            "dvr_default_series_keep_last": null,
+            "dvr_sports_dedup_days": 3,
+            "request_enabled": true,
+            "aiostreams_integration_id": catalog.to_string(),
+        }))
+        .await
+        .assert_redirect();
+    let dvr = db::table("dvr_settings")
+        .select([
+            "enabled",
+            "dvr_output_format",
+            "default_start_early_seconds",
+            "default_end_late_seconds",
+            "max_concurrent_recordings",
+            "sports_dedup_days",
+            "use_proxy",
+        ])
+        .filter(col("playlist_id").eq(news))
+        .first::<(bool, String, i16, i16, i16, Option<i16>, bool)>()
+        .await?;
+    assert_eq!(dvr, Some((true, "mkv".to_owned(), 120, 60, 2, Some(3), true)));
+    let requests = db::table("playlist_request_settings")
+        .filter(col("playlist_id").eq(news))
+        .value::<bool>("enabled")
+        .await?;
+    assert_eq!(requests, Some(true));
+    assert_eq!(
+        column::<Option<i64>>("aiostreams_integration_id", news).await?,
+        Some(catalog)
+    );
+
+    // Turning DVR off keeps the rest (its fields aren't sent while hidden)
+    app.put(format!("/playlists/{news}"))
+        .acting_as(&alice)
+        .json(json!({"dvr_enabled": false}))
+        .await
+        .assert_redirect();
+    let kept = db::table("dvr_settings")
+        .select(["enabled", "dvr_output_format", "default_start_early_seconds"])
+        .filter(col("playlist_id").eq(news))
+        .first::<(bool, String, i16)>()
+        .await?;
+    assert_eq!(kept, Some((false, "mkv".to_owned(), 120)));
+    assert_eq!(db::table("dvr_settings").count().await?, 1);
+    Ok(())
+}

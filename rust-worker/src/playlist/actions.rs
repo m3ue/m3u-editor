@@ -328,6 +328,7 @@ pub async fn save(before: &Playlist, after: &Playlist, root: Option<&str>, now: 
                 reclassify_vod_groups_to_tmdb_genres,
                 reclassify_series_categories_to_tmdb_genres,
                 dynamic_groups_config,
+                aiostreams_integration_id,
                 hdhr_enabled,
                 m3u_enabled,
                 xapi_enabled,

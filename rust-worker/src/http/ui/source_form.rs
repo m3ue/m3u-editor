@@ -17,6 +17,7 @@ use laravel_rust_wayfinder::Page;
 use serde_json::{Value, json};
 
 use super::default_auth::{self, UrlSafeCredential};
+use super::playlist_tabs::{self, Owner};
 use super::resource::{
     Action, Choice, Field, FieldAction, Form, FormSection, FormTab, Icon, Method, Tone, fill_form, persistent_toast,
     toast,
@@ -286,11 +287,16 @@ async fn form(playlist: &Playlist, settings: &GeneralSettings, user: &User) -> l
     values.extend(processing::auto_add_values(playlist));
     values.extend(dynamic_groups::values(playlist));
     values.extend(output::values(playlist));
+    values.extend(playlist_tabs::values(Owner::Playlist(playlist.id), playlist.aiostreams_integration_id).await?);
 
     Ok(Form {
         url: format!("/playlists/{}", playlist.id),
         method: Method::Put,
-        tabs: vec![general, auth, types, scheduling, processing_tab, output_tab],
+        tabs: [
+            vec![general, auth, types, scheduling, processing_tab, output_tab],
+            playlist_tabs::tabs(user, settings).await?,
+        ]
+        .concat(),
         values,
         submit_label: "Save changes".to_owned(),
     })
@@ -1355,6 +1361,7 @@ pub async fn update(user: Authenticated<User>, Params(id): Params<i64>, request:
     let playlist = find(&user, id).await?;
     let input: SourceForm = request.validate().await?;
     let output_input: output::OutputForm = request.validate().await?;
+    let tabs_input: playlist_tabs::PlaylistTabsForm = request.validate().await?;
 
     check_auto_merge(&input, user.id).await?;
     check_auto_add(&input, &playlist).await?;
@@ -1365,6 +1372,9 @@ pub async fn update(user: Authenticated<User>, Params(id): Params<i64>, request:
         after.dynamic_groups_config = Some(dynamic_groups::stored(rules).await?);
     }
     output::apply(output_input, &user, &mut after).await?;
+    if let Some(integration) = tabs_input.check(&user).await? {
+        after.aiostreams_integration_id = integration;
+    }
     for (present, column) in [
         (
             &input.reclassify_vod_groups_to_tmdb_genres,
@@ -1556,6 +1566,15 @@ pub async fn update(user: Authenticated<User>, Params(id): Params<i64>, request:
         Sometimes::Missing => None,
     };
     crate::playlist::profiles::ensure_m3u_primary_profile(&after, primary_max).await?;
+    // `afterSave()`'s DVR and request settings
+    tabs_input
+        .save(
+            Owner::Playlist(playlist.id),
+            playlist.user_id.unwrap_or(user.id),
+            &user,
+            now,
+        )
+        .await?;
     if after.dynamic_groups_config != playlist.dynamic_groups_config {
         crate::media::dynamic_groups::rules_saved(playlist.id).await?;
     }

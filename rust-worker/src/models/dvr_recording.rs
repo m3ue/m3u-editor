@@ -49,7 +49,26 @@ pub struct DvrSetting {
     pub default_series_mode: Option<String>,
     pub default_series_keep_last: Option<i16>,
     pub sports_dedup_days: Option<i16>,
+    #[default]
+    pub dvr_output_format: String,
+    #[default]
+    pub transcode_recordings: bool,
+    #[default]
+    pub enable_metadata_enrichment: bool,
+    #[default]
+    pub generate_nfo_files: bool,
+    #[default]
+    pub enable_comskip: bool,
+    #[default]
+    pub include_disabled_channels: bool,
 }
+
+/// `DvrSeriesMode`: how a series rule picks episodes, with its label.
+pub const DVR_SERIES_MODES: [(&str, &str); 3] = [
+    ("all", "All Episodes"),
+    ("new_flag", "New Episodes Only"),
+    ("unique_se", "Unique Episodes (S/E)"),
+];
 
 /// The editor's `dvr_recording_rules` table. `created_at` and `updated_at` are plain
 /// `timestamp` columns holding the app timezone's wall clock (read here as UTC);

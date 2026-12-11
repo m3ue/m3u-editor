@@ -509,6 +509,7 @@ pub enum Icon {
     ExternalLink,
     Eye,
     FileText,
+    Film,
     Fingerprint,
     Globe,
     History,
@@ -522,12 +523,14 @@ pub enum Icon {
     Settings,
     Signal,
     Sparkles,
+    SquarePlus,
     Trash2,
     Trophy,
     Tv,
     Upload,
     UserPlus,
     VenetianMask,
+    Video,
     Zap,
 }
 
