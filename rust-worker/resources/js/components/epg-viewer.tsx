@@ -522,7 +522,14 @@ export function EpgViewer({ viewer }: { viewer: Viewer }) {
                                                 alt=""
                                                 className={cn('shrink-0 rounded object-contain', isMobile ? 'size-6' : 'size-8')}
                                                 onError={(event) => {
-                                                    event.currentTarget.src = '/placeholder.png';
+                                                    // Fall back once: a missing placeholder mustn't retry forever
+                                                    const image = event.currentTarget;
+                                                    if (image.dataset.fallback) {
+                                                        image.style.visibility = 'hidden';
+                                                    } else {
+                                                        image.dataset.fallback = '1';
+                                                        image.src = '/placeholder.png';
+                                                    }
                                                 }}
                                             />
                                             <div className="min-w-0 flex-1">
