@@ -11,7 +11,7 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
 
 /**
  * Runs the panel's actions on the Rust app: a signed POST to its `/internal/panel/{PATH}`
- * (rust-worker/src/http/panel.rs), as the signed-in user. A request the Rust app hands back
+ * (rust-worker/src/http/handlers/panel.rs), as the signed-in user. A request the Rust app hands back
  * (its `X-Accel-Redirect: /@php`, which nginx would otherwise act on) runs the PHP action
  * here instead, as do the SQLite tests, where the worker isn't enabled.
  *

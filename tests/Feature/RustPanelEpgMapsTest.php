@@ -2,7 +2,7 @@
 
 /**
  * The EPG map panel actions (App\Panel\EpgMaps\...), run in-process as the SQLite tests do:
- * the Rust app serves the same contract (rust-worker/src/http/panel/epg_maps.rs), held to it
+ * the Rust app serves the same contract (rust-worker/src/http/handlers/panel/epg_maps.rs), held to it
  * by the http parity suite.
  */
 

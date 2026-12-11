@@ -3,7 +3,7 @@
 /**
  * The bouquet clean-up and default stream profile panel actions (App\Panel\Bouquets\...,
  * App\Panel\StreamProfiles\...), run in-process as the SQLite tests do: the Rust app serves the
- * same contract (rust-worker/src/http/panel/bouquets.rs, stream_profiles.rs), held to it by the
+ * same contract (rust-worker/src/http/handlers/panel/bouquets.rs, stream_profiles.rs), held to it by the
  * http parity suite.
  */
 

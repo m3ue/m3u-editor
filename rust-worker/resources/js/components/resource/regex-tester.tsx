@@ -1,7 +1,7 @@
 import { Download, FlaskConical, Play } from 'lucide-react';
 import { useState } from 'react';
 
-import { samples as samplesRoute, test as testRoute } from '@/actions/app/http/ui/regex_tester';
+import { samples as samplesRoute, test as testRoute } from '@/actions/app/http/handlers/ui/resource/regex_tester';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';

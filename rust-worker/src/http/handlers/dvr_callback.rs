@@ -1,0 +1,172 @@
+//! `DvrCallbackController`: m3u-proxy reports a DVR broadcast ended (cleanly, stopped, or
+//! failed), so the recording moves on to post-processing or fails.
+
+use laravel::db::{self, Values, col};
+use laravel::prelude::*;
+use laravel::time::tz::TimeZone;
+use serde_json::{Map, Value, json};
+
+use super::proxy_callback::{Callback, guard};
+use crate::http::response::{editor, php_json};
+use crate::jobs::PostProcessDvrRecording;
+use crate::models::{DvrRecording, DvrRecordingRule};
+use crate::support::app_time;
+use crate::support::json as php;
+use crate::support::settings::GeneralSettings;
+
+pub(super) fn routes(router: &mut Router) {
+    router.post("/api/dvr/callback", handle);
+}
+
+async fn handle(request: Request) -> laravel::Result<Response> {
+    if let Some(response) = guard(&request, Callback::Dvr).await {
+        return Ok(response);
+    }
+    let input = super::xtream::input(&request);
+    let network_id = input
+        .get("network_id")
+        .filter(|value| php::truthy(value))
+        .map(php::to_string);
+    let event = input
+        .get("event")
+        .filter(|value| php::truthy(value))
+        .map(php::to_string);
+    let data = match input.get("data") {
+        Some(Value::Object(data)) => data.clone(),
+        _ => Map::new(),
+    };
+    let (Some(network_id), Some(event)) = (network_id, event) else {
+        return Ok(php_json(422, &json!({ "error": "Missing network_id or event" })));
+    };
+
+    // `recording_db_id` from the stream's metadata, else the proxy network id or uuid
+    let mut recording = None;
+    if let Some(id) = data.get("recording_db_id").filter(|value| php::truthy(value)) {
+        let Some(id) = id.as_i64().or_else(|| id.as_str().and_then(|text| text.parse().ok())) else {
+            // Not an id the bigint column takes: the editor's query fails
+            return Ok(editor(&request));
+        };
+        recording = DvrRecording::query().find(id).await?;
+    }
+    if recording.is_none() {
+        // `uuid` is a Postgres uuid, so a network id that isn't one fails the query, as in PHP
+        let network = network_id.clone();
+        let found = DvrRecording::query()
+            .filter(
+                col("proxy_network_id").eq(network_id.as_str()) | col("uuid").eq(db::raw!("cast({network} as uuid)")),
+            )
+            .first()
+            .await;
+        match found {
+            Ok(found) => recording = found,
+            Err(_) => return Ok(editor(&request)),
+        }
+    }
+    let Some(recording) = recording else {
+        tracing::warn!(network_id, event, "DVR callback: recording not found");
+        // Acknowledged so the proxy doesn't retry
+        return Ok(php_json(
+            200,
+            &json!({ "status": "ignored", "reason": "recording not found" }),
+        ));
+    };
+    tracing::info!(recording_id = recording.id, event, "DVR callback received");
+
+    let timezone = GeneralSettings::load().await?.timezone();
+    match event.as_str() {
+        "programme_ended" | "recording_stopped" => recording_stopped(&recording, &timezone).await,
+        "broadcast_failed" => broadcast_failed(&recording, &data, &timezone).await,
+        _ => Ok(php_json(
+            200,
+            &json!({ "status": "ignored", "reason": format!("unhandled event: {event}") }),
+        )),
+    }
+}
+
+/// `now()` for the `actual_end` (`timestamptz`) and `updated_at` (wall clock) columns.
+fn timestamps(timezone: &TimeZone) -> (laravel::time::Timestamp, laravel::time::civil::DateTime) {
+    let utc = app_time::to_second(app_time::instant());
+    let wall = app_time::to_second(app_time::now(timezone))
+        .to_zoned_datetime(TimeZone::UTC)
+        .datetime();
+    (utc, wall)
+}
+
+/// `handleRecordingStopped()`: into post-processing (stamping the end unless something
+/// already did), and post-processing queued.
+async fn recording_stopped(recording: &DvrRecording, timezone: &TimeZone) -> laravel::Result<Response> {
+    if !matches!(recording.status.as_str(), "recording" | "scheduled" | "post_processing") {
+        return Ok(php_json(
+            200,
+            &json!({ "status": "ignored", "reason": "not in recording state" }),
+        ));
+    }
+    let status_changed = recording.status != "post_processing";
+    let stamp_end = recording.actual_end.is_none();
+    // Eloquent's `update()` saves only a changed row
+    if status_changed || stamp_end {
+        let (utc, wall) = timestamps(timezone);
+        let mut changes = Values::new().set("status", "post_processing");
+        if stamp_end {
+            changes = changes.set("actual_end", utc);
+        }
+        DvrRecording::query()
+            .filter(DvrRecording::id.eq(recording.id))
+            .update_values(changes.set("updated_at", wall))
+            .await?;
+        if status_changed {
+            crate::dvr::events::broadcast_status(recording.id, None, timezone).await;
+        }
+    }
+    PostProcessDvrRecording::queue(recording.id, 0).await?;
+    tracing::info!(recording_id = recording.id, "DVR callback: dispatched post-processing");
+    Ok(php_json(200, &json!({ "status": "ok" })))
+}
+
+/// `handleBroadcastFailed()`: the recording fails (unless it already finished), its spent
+/// one-shot rule goes, and the TV app hears about it.
+async fn broadcast_failed(
+    recording: &DvrRecording,
+    data: &Map<String, Value>,
+    timezone: &TimeZone,
+) -> laravel::Result<Response> {
+    if matches!(recording.status.as_str(), "completed" | "cancelled") {
+        return Ok(php_json(
+            200,
+            &json!({ "status": "ignored", "reason": "already in terminal state" }),
+        ));
+    }
+    let error = data
+        .get("error")
+        .filter(|value| !value.is_null())
+        .map_or_else(|| "Proxy broadcast failed".to_owned(), php::to_string);
+    let (utc, wall) = timestamps(timezone);
+    DvrRecording::query()
+        .filter(DvrRecording::id.eq(recording.id))
+        .update_values(
+            Values::new()
+                .set("status", "failed")
+                .set("actual_end", utc)
+                .set("proxy_network_id", None::<String>)
+                .set("error_message", error.as_str())
+                .set("updated_at", wall),
+        )
+        .await?;
+    if recording.status != "failed" {
+        crate::dvr::events::broadcast_status(recording.id, None, timezone).await;
+        // The `updated` hook: a failed recording's spent one-shot rule goes
+        if let Some(rule) = match recording.dvr_recording_rule_id {
+            Some(id) => DvrRecordingRule::query().find(id).await?,
+            None => None,
+        } && matches!(rule.r#type.as_str(), "once" | "manual")
+        {
+            DvrRecordingRule::query()
+                .filter(DvrRecordingRule::id.eq(rule.id))
+                .delete()
+                .await?;
+        }
+    }
+    crate::dvr::recording::notify_tv(recording.id, "Recording Failed", "danger", timezone).await?;
+    tracing::error!(recording_id = recording.id, error, "DVR callback: broadcast failed");
+    Ok(php_json(200, &json!({ "status": "ok" })))
+}

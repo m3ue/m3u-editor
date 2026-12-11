@@ -2,7 +2,7 @@
 
 /**
  * The DVR recording panel actions (App\Panel\DvrRecordings\...), run in-process as the SQLite
- * tests do: the Rust app serves the same contract (rust-worker/src/http/panel/dvr_recordings.rs),
+ * tests do: the Rust app serves the same contract (rust-worker/src/http/handlers/panel/dvr_recordings.rs),
  * held to it by the http parity suite.
  */
 

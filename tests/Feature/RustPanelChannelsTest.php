@@ -3,7 +3,7 @@
 /**
  * The Channels and VOD tables' panel actions (App\Panel\Channels\..., and the shared custom
  * playlist and merge actions), run in-process as the SQLite tests do: the Rust app serves the
- * same contract (rust-worker/src/http/panel/channels.rs), held to it by the http parity suite.
+ * same contract (rust-worker/src/http/handlers/panel/channels.rs), held to it by the http parity suite.
  */
 
 use App\Jobs\ChannelFindAndReplace;

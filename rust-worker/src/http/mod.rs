@@ -2,37 +2,14 @@
 //! app. nginx sends each moved route here (`docker/8.4/nginx/laravel.conf`); every other
 //! request still goes to PHP-FPM.
 
-mod aiostreams_proxy;
-pub mod api_docs;
 mod base_url;
-mod cache_control;
-mod client_api;
-mod dispatcharr;
-mod dvr_api;
-mod dvr_callback;
-mod dvr_stream;
-mod epg;
-mod epg_api;
-pub(crate) mod files;
-mod hdhr;
-mod images;
+pub mod handlers;
 pub mod input;
-mod media_proxy;
-mod network;
-mod network_hls;
-pub(crate) mod panel;
-mod playlist;
-mod proxy_callback;
+mod middleware;
 mod query;
 mod response;
 mod sanctum;
-mod sanctum_api;
 mod signature;
-mod stream;
-mod throttle;
-mod tv_api;
-pub mod ui;
-mod xtream;
 
 pub(crate) use base_url::{root_url, scheme_and_host};
 
@@ -40,30 +17,9 @@ use laravel::http::MiddlewareConfig;
 use laravel::http::middleware::{ConvertEmptyStringsToNull, HandleCors, SecurityHeaders, TrimStrings};
 use laravel::prelude::*;
 
-/// The moved routes. They run without the `web` group: the editor's session and CSRF cookies
-/// mean nothing to the players and devices that call them.
+/// The moved routes (`handlers::routes`).
 pub fn routes(router: &mut Router) {
-    aiostreams_proxy::routes(router);
-    client_api::routes(router);
-    dispatcharr::routes(router);
-    dvr_api::routes(router);
-    dvr_callback::routes(router);
-    dvr_stream::routes(router);
-    epg::routes(router);
-    epg_api::routes(router);
-    files::routes(router);
-    hdhr::routes(router);
-    images::routes(router);
-    media_proxy::routes(router);
-    network::routes(router);
-    network_hls::routes(router);
-    panel::routes(router);
-    playlist::routes(router);
-    proxy_callback::routes(router);
-    sanctum_api::routes(router);
-    xtream::routes(router);
-    stream::routes(router);
-    tv_api::routes(router);
+    handlers::routes(router);
 }
 
 /// The editor's global middleware. Its `bootstrap/app.php` replaces Laravel's default global
@@ -78,5 +34,5 @@ pub fn middleware(middleware: &mut MiddlewareConfig) {
     middleware.remove::<ConvertEmptyStringsToNull>();
     middleware.trust_hosts(["*"]);
     middleware.trust_proxies(["127.0.0.1", "::1"]);
-    middleware.append(cache_control::SymfonyCacheControl);
+    middleware.append(self::middleware::cache_control::SymfonyCacheControl);
 }

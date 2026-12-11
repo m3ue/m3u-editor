@@ -63,6 +63,6 @@ pub struct RequestEditorJob {
 #[job(name = "editor.request-job", tries = 3)]
 impl RequestEditorJob {
     async fn handle(self) -> laravel::Result<()> {
-        crate::http::panel::request_job(&self.job, self.data).await
+        crate::http::handlers::panel::request_job(&self.job, self.data).await
     }
 }

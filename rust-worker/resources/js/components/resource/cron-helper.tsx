@@ -1,7 +1,7 @@
 import { CalendarDays, Clock, ExternalLink } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
-import { show as cronHelper } from '@/actions/app/http/ui/cron_helper';
+import { show as cronHelper } from '@/actions/app/http/handlers/ui/resource/cron_helper';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field';

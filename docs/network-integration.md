@@ -220,7 +220,7 @@ This section summarizes what has already been implemented for the Network → HL
 ## Where to look in the codebase 🔎
 
 - Service & logic:
-  - `rust-worker/src/network/broadcast.rs` (broadcasts), `rust-worker/src/http/network_hls.rs` (the HLS routes)
+  - `rust-worker/src/network/broadcast.rs` (broadcasts), `rust-worker/src/http/handlers/network_hls.rs` (the HLS routes)
   - `app/Services/NetworkScheduleService.php`
   - `app/Models/Network.php` (helpers like `getCurrentProgramme()`, persisted reference logic)
 - Commands:

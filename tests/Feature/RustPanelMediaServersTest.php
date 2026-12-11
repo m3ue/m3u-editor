@@ -2,7 +2,7 @@
 
 /**
  * The media server panel actions (App\Panel\MediaServers\...), run in-process as the SQLite
- * tests do: the Rust app serves the same contract (rust-worker/src/http/panel/media_servers.rs),
+ * tests do: the Rust app serves the same contract (rust-worker/src/http/handlers/panel/media_servers.rs),
  * held to it by the http parity suite.
  */
 

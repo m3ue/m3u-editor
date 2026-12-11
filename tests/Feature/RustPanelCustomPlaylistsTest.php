@@ -3,7 +3,7 @@
 /**
  * The custom playlist panel actions (App\Panel\CustomPlaylists\...), run in-process as the
  * SQLite tests do: the Rust app serves the same contract
- * (rust-worker/src/http/panel/custom_playlists.rs), held to it by the http parity suite.
+ * (rust-worker/src/http/handlers/panel/custom_playlists.rs), held to it by the http parity suite.
  */
 
 use App\Models\Channel;

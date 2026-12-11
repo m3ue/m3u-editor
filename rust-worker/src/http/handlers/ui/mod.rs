@@ -1,0 +1,115 @@
+//! The UI: Inertia pages (React, shadcn/ui) taking over from the editor's Filament panel at the
+//! same paths, resource by resource. Until a page is ported, its path shows that it isn't
+//! available yet.
+
+pub(crate) mod account;
+mod admin;
+mod build;
+mod dashboard;
+mod epg;
+mod lang;
+mod not_ported;
+mod playlists;
+pub mod resource;
+
+use laravel::auth::Authenticate;
+use laravel::inertia::{self, Props, RootPage};
+use laravel::prelude::*;
+use laravel::view::Html;
+use laravel_rust_wayfinder::{SharedProps, typescript};
+use serde::Serialize;
+
+use crate::models::User;
+
+/// The UI's routes, in the `web` group (session, CSRF, Inertia). Each domain module registers its
+/// own pages' routes.
+pub fn routes(route: &mut Router) {
+    route.get("/handoff/{token}", account::auth::from_panel);
+    route.get("/build/{*path}", build::show);
+    route.get("/lang/{file}", lang::show);
+    route.middleware(account::auth::hide_sign_in).group(|route| {
+        route.middleware(Authenticate).group(|route| {
+            route.get("/", dashboard::show);
+            account::routes(route);
+            admin::routes(route);
+            resource::routes(route);
+            epg::routes(route);
+            playlists::routes(route);
+            // make:resource adds domains above this line
+        });
+    });
+    not_ported::routes(route);
+}
+
+/// The signed-in user, as every page sees them.
+#[typescript]
+#[derive(Serialize)]
+pub struct AuthUser {
+    id: i64,
+    name: String,
+    email: String,
+    avatar_url: Option<String>,
+    is_admin: bool,
+}
+
+impl From<&User> for AuthUser {
+    fn from(user: &User) -> Self {
+        Self {
+            id: user.id,
+            name: user.name.clone(),
+            email: user.email.clone(),
+            avatar_url: user.avatar_url.clone(),
+            is_admin: user.is_admin,
+        }
+    }
+}
+
+/// The props every page gets.
+#[derive(SharedProps)]
+pub struct Shared {
+    /// The product's name.
+    name: String,
+    /// The signed-in user, `null` for guests.
+    user: Option<AuthUser>,
+    /// The user's language (`SeedLocaleFromUser`): theirs, else the app's.
+    locale: String,
+    /// An admin is signed in as `user` (Users' "Impersonate"), and may leave.
+    impersonating: bool,
+    /// `AUTO_LOGIN`: everyone is signed in as one user, so there are no accounts to manage.
+    auto_login: bool,
+    /// The user must choose a new password before going on (`ForcePasswordChange`).
+    must_change_password: bool,
+}
+
+pub struct HandleInertiaRequests;
+
+impl inertia::Middleware for HandleInertiaRequests {
+    async fn share(&self, request: &Request) -> laravel::Result<Props> {
+        let user: Option<User> = request.user().await?;
+        let locale = user
+            .as_ref()
+            .and_then(|user| user.locale.clone())
+            .filter(|locale| !locale.is_empty())
+            .unwrap_or_else(crate::support::lang::locale);
+        Ok(Shared {
+            name: "M3U Editor".to_owned(),
+            user: user.as_ref().map(AuthUser::from),
+            locale,
+            impersonating: laravel_impersonate::ImpersonateManager::is_impersonating(request.session()?),
+            auto_login: crate::config::auto_login(),
+            must_change_password: user
+                .as_ref()
+                .is_some_and(|user| user.must_change_password && account::auth::manages_password(user)),
+        }
+        .into_props())
+    }
+
+    fn root_view(&self, page: &RootPage<'_>) -> laravel::Result<Html> {
+        // The worker runs without its source tree, so the root view is embedded
+        page.view("editor::app").render()
+    }
+
+    fn error_page(&self) -> Option<&str> {
+        Some("Error")
+    }
+}

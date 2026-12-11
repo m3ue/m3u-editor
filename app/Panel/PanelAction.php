@@ -15,7 +15,7 @@ use ReflectionClass;
 
 /**
  * One action of the panel API: what a Filament action does, as the Rust app serves it at
- * `/internal/panel/{PATH}` (rust-worker/src/http/panel.rs). This class is the PHP side of
+ * `/internal/panel/{PATH}` (rust-worker/src/http/handlers/panel.rs). This class is the PHP side of
  * the same contract, which the SQLite tests run in-process and the Rust app hands back to.
  * It returns data, never UI: the Filament action builds its own notification from it.
  *

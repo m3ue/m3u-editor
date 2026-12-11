@@ -4,7 +4,7 @@ use laravel::{Application, inertia, model};
 use laravel_horizon::{Balance, HorizonServiceProvider, SupervisorConfig};
 use laravel_rust_wayfinder::WayfinderServiceProvider;
 
-use crate::http::ui::HandleInertiaRequests;
+use crate::http::handlers::ui::HandleInertiaRequests;
 use crate::models::User;
 
 /// The key Laravel Echo connects with: fixed, since the editor's compiled `echo.js` carries it
@@ -26,8 +26,8 @@ pub fn configure() -> ApplicationBuilder {
             config.mail.from = crate::mail::SmtpSettings::default().from();
             // The editor's session cookie has the name `APP_NAME` gives this one too
             config.session.cookie = "m3u_editor_ui_session".into();
-            crate::http::ui::auth::configure(config.section_mut::<laravel_fortify::FortifyConfig>());
-            crate::http::api_docs::configure(config);
+            crate::http::handlers::ui::account::auth::configure(config.section_mut::<laravel_fortify::FortifyConfig>());
+            crate::http::handlers::api_docs::configure(config);
         })
         .with_auth(|auth, config| {
             auth.session::<model::Users<User>>();
@@ -46,33 +46,33 @@ pub fn configure() -> ApplicationBuilder {
         .with_providers(|providers| {
             providers.add(HorizonServiceProvider::new().configure(supervisors));
             providers.add(laravel_impersonate::ImpersonateServiceProvider);
-            providers.add(crate::http::ui::auth::fortify());
-            providers.add(crate::http::api_docs::provider());
+            providers.add(crate::http::handlers::ui::account::auth::fortify());
+            providers.add(crate::http::handlers::api_docs::provider());
             // Typed routes for the UI's handlers only: the public routes aren't linked from pages
             providers.add(WayfinderServiceProvider::new().except([
-                "app::http::aiostreams_proxy",
-                "app::http::api_docs",
-                "app::http::client_api",
-                "app::http::dispatcharr",
-                "app::http::dvr_api",
-                "app::http::dvr_callback",
-                "app::http::dvr_stream",
-                "app::http::epg",
-                "app::http::epg_api",
-                "app::http::files",
-                "app::http::hdhr",
-                "app::http::images",
-                "app::http::media_proxy",
-                "app::http::network",
-                "app::http::panel",
-                "app::http::playlist",
-                "app::http::proxy_callback",
-                "app::http::sanctum_api",
-                "app::http::stream",
-                "app::http::tv_api",
-                "app::http::xtream",
-                "app::http::ui::build",
-                "app::http::ui::not_ported",
+                "app::http::handlers::aiostreams_proxy",
+                "app::http::handlers::api_docs",
+                "app::http::handlers::client_api",
+                "app::http::handlers::dispatcharr",
+                "app::http::handlers::dvr_api",
+                "app::http::handlers::dvr_callback",
+                "app::http::handlers::dvr_stream",
+                "app::http::handlers::epg",
+                "app::http::handlers::epg_api",
+                "app::http::handlers::files",
+                "app::http::handlers::hdhr",
+                "app::http::handlers::images",
+                "app::http::handlers::media_proxy",
+                "app::http::handlers::network",
+                "app::http::handlers::panel",
+                "app::http::handlers::playlist",
+                "app::http::handlers::proxy_callback",
+                "app::http::handlers::sanctum_api",
+                "app::http::handlers::stream",
+                "app::http::handlers::tv_api",
+                "app::http::handlers::xtream",
+                "app::http::handlers::ui::build",
+                "app::http::handlers::ui::not_ported",
                 "laravel_fortify",
                 "laravel_openapi",
                 "laravel_horizon",
@@ -81,12 +81,12 @@ pub fn configure() -> ApplicationBuilder {
         .with_middleware(|middleware, _| {
             crate::http::middleware(middleware);
             middleware.web(|web| {
-                web.append(crate::http::ui::auth::auto_login);
+                web.append(crate::http::handlers::ui::account::auth::auto_login);
                 web.append(inertia::middleware(HandleInertiaRequests));
             });
         })
         .with_routing(|routing, _| {
-            routing.routes(crate::http::routes).web(crate::http::ui::routes);
+            routing.routes(crate::http::routes).web(crate::http::handlers::ui::routes);
         })
 }
 

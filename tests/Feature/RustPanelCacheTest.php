@@ -2,7 +2,7 @@
 
 /**
  * The cache panel actions (App\Panel\Cache\...), run in-process as the SQLite tests do: the
- * Rust app serves the same contract (rust-worker/src/http/panel/cache.rs), held to it by the
+ * Rust app serves the same contract (rust-worker/src/http/handlers/panel/cache.rs), held to it by the
  * http parity suite.
  */
 

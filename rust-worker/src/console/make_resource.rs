@@ -1,7 +1,7 @@
 //! `make:resource`, in place of `make:filament-resource`: a UI page on the resource kit
-//! (`http::ui::resource`) listing a model, with its policy, search, sort, pages and delete actions,
-//! from the stubs in `stubs/`. It registers the page's module and routes, and marks its sidebar
-//! entry as ported.
+//! (`http::handlers::ui::resource`) listing a model, with its policy, search, sort, pages and delete actions,
+//! from the stubs in `stubs/`, in a domain's module (`http::handlers::ui::<domain>`, made if it's new). It
+//! registers the page's module and routes in the domain, and marks its sidebar entry as ported.
 
 use std::fs;
 use std::path::Path;
@@ -11,14 +11,23 @@ use laravel::console::{Console, command};
 const HANDLER_STUB: &str = include_str!("../../stubs/resource.rs.stub");
 const PAGE_STUB: &str = include_str!("../../stubs/resource-page.tsx.stub");
 
-/// Where `make:resource` adds routes in `src/http/ui/mod.rs`.
+/// Where `make:resource` adds routes in a domain's `mod.rs`.
 pub const ROUTES_MARKER: &str = "// make:resource adds routes above this line";
+
+/// Where `make:resource` adds a new domain's routes in `src/http/handlers/ui/mod.rs`.
+pub const DOMAINS_MARKER: &str = "// make:resource adds domains above this line";
+
+/// A new domain's `mod.rs`, before its first page is registered.
+const DOMAIN_MODULE: &str = "//! TODO say what this domain's pages cover.\n\nuse laravel::prelude::*;\n\n/// The domain's pages.\npub(super) fn routes(route: &mut Router) {\n    // make:resource adds routes above this line\n}\n";
 
 /// Create a UI page listing a model, on the resource kit.
 #[command("make:resource")]
 pub async fn make_resource(
     /// The model, as named in `crate::models` (e.g. Network).
     model: String,
+    /// The UI domain the page belongs to, its module under `src/http/handlers/ui` (e.g. `epg`, `playlists`).
+    #[arg(long)]
+    domain: String,
     /// The page's path. Defaults to the model's plural in kebab case (/networks).
     #[arg(long)]
     path: Option<String>,
@@ -34,7 +43,7 @@ pub async fn make_resource(
     console: &mut Console,
 ) -> laravel::Result<()> {
     let root = std::env::current_dir()?;
-    if !root.join("src/http/ui/resource.rs").is_file() {
+    if !root.join("src/http/handlers/ui/resource/mod.rs").is_file() {
         console.error("Run make:resource from the worker's directory (rust-worker).");
         return Ok(());
     }
@@ -56,6 +65,14 @@ pub async fn make_resource(
     else {
         return Ok(());
     };
+    if domain.is_empty()
+        || !domain
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+    {
+        console.error("The domain is a module name in snake case (e.g. `epg`).");
+        return Ok(());
+    }
     let owned = !admin;
     if owned && !fields.iter().any(|(name, _)| name == "user_id") {
         console.error(format!(
@@ -65,7 +82,8 @@ pub async fn make_resource(
     }
 
     let spec = Spec::new(&model, path, title, columns, owned);
-    let handler = root.join(format!("src/http/ui/{}.rs", spec.module));
+    let domain_dir = root.join(format!("src/http/handlers/ui/{domain}"));
+    let handler = domain_dir.join(format!("{}.rs", spec.module));
     let page = root.join(format!("resources/js/pages/{}/Index.tsx", spec.page_dir));
     for file in [&handler, &page] {
         if file.exists() {
@@ -74,30 +92,48 @@ pub async fn make_resource(
         }
     }
 
+    let domain_module = domain_dir.join("mod.rs");
+    if !domain_module.exists() {
+        let routes = root.join("src/http/handlers/ui/mod.rs");
+        let Some(source) = register_domain(&fs::read_to_string(&routes)?, &domain) else {
+            console.error(format!(
+                "Couldn't find `{DOMAINS_MARKER}` in src/http/handlers/ui/mod.rs: add the `{domain}` domain yourself."
+            ));
+            return Ok(());
+        };
+        fs::create_dir_all(&domain_dir)?;
+        fs::write(&domain_module, DOMAIN_MODULE)?;
+        fs::write(&routes, source)?;
+        console.success(format!(
+            "Created the {domain} domain in {}",
+            relative(&root, &domain_module)
+        ));
+    }
+
     fs::write(&handler, spec.render(HANDLER_STUB))?;
     fs::create_dir_all(page.parent().expect("a page has a directory"))?;
     fs::write(&page, spec.render(PAGE_STUB))?;
     console.success(format!("Created {}", relative(&root, &handler)));
     console.success(format!("Created {}", relative(&root, &page)));
 
-    let routes = root.join("src/http/ui/mod.rs");
-    match register(&fs::read_to_string(&routes)?, &spec) {
+    let shown = relative(&root, &domain_module);
+    match register(&fs::read_to_string(&domain_module)?, &spec) {
         Some(source) => {
-            fs::write(&routes, source)?;
-            console.success("Registered its module and routes in src/http/ui/mod.rs");
+            fs::write(&domain_module, source)?;
+            console.success(format!("Registered its module and routes in {shown}"));
         }
         None => console.error(format!(
-            "Couldn't find `{ROUTES_MARKER}` in src/http/ui/mod.rs: add the module and routes yourself."
+            "Couldn't find `{ROUTES_MARKER}` in {shown}: add the module and routes yourself."
         )),
     }
 
-    let panel = root.join("src/http/ui/not_ported.rs");
+    let panel = root.join("src/http/handlers/ui/not_ported.rs");
     if let Some(source) = fs::read_to_string(&panel)
         .ok()
         .and_then(|source| port_index(&source, &spec.path))
     {
         fs::write(&panel, source)?;
-        console.success(format!("Took {} over in src/http/ui/not_ported.rs", spec.path));
+        console.success(format!("Took {} over in src/http/handlers/ui/not_ported.rs", spec.path));
     }
 
     let navigation = root.join("resources/js/components/navigation.ts");
@@ -282,15 +318,65 @@ pub fn register(source: &str, spec: &Spec) -> Option<String> {
             .trim_end_matches(';')
             .to_owned()
     };
+    let first_use = lines.iter().position(|line| line.starts_with("use "));
+    let mut lines: Vec<String> = lines.iter().map(|line| (*line).to_owned()).collect();
+    match modules
+        .iter()
+        .find(|index| name_of(lines[**index].as_str()) > *module)
+        .copied()
+        .or_else(|| modules.last().map(|last| last + 1))
+    {
+        Some(at) => lines.insert(at, declaration),
+        // A new domain's first module goes above its imports
+        None => {
+            let at = first_use?;
+            lines.insert(at, String::new());
+            lines.insert(at, declaration);
+        }
+    }
+    source = lines.join("\n") + "\n";
+    Some(source)
+}
+
+/// `src/http/handlers/ui/mod.rs` with a new domain's module and routes added, `None` without the marker.
+pub fn register_domain(source: &str, domain: &str) -> Option<String> {
+    let marker = source.find(DOMAINS_MARKER)?;
+    let indent: String = source[..marker]
+        .rsplit('\n')
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .take_while(|c| c.is_whitespace())
+        .collect();
+    let source = format!(
+        "{}{domain}::routes(route);\n{indent}{}",
+        &source[..marker],
+        &source[marker..]
+    );
+    let lines: Vec<&str> = source.lines().collect();
+    let name_of = |line: &str| {
+        line.rsplit(' ')
+            .next()
+            .unwrap_or_default()
+            .trim_end_matches(';')
+            .to_owned()
+    };
+    let modules: Vec<usize> = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| {
+            line.starts_with("mod ") || line.starts_with("pub mod ") || line.starts_with("pub(crate) mod ")
+        })
+        .map(|(index, _)| index)
+        .collect();
     let at = modules
         .iter()
-        .find(|index| name_of(lines[**index]) > *module)
+        .find(|index| name_of(lines[**index]).as_str() > domain)
         .copied()
         .or_else(|| modules.last().map(|last| last + 1))?;
     let mut lines: Vec<String> = lines.into_iter().map(str::to_owned).collect();
-    lines.insert(at, declaration);
-    source = lines.join("\n") + "\n";
-    Some(source)
+    lines.insert(at, format!("mod {domain};"));
+    Some(lines.join("\n") + "\n")
 }
 
 /// `not_ported.rs` with the path's list page added to `PORTED`, `None` when it isn't an old
@@ -469,6 +555,25 @@ mod tests {
             "mod auth;\nmod backups;\nmod playlist_aliases;\npub mod resource;\n\nfn routes() {\n        route.get(\"/backups\", backups::index);\n        route.get(\"/playlist-aliases\", playlist_aliases::index);\n        route.delete(\"/playlist-aliases\", playlist_aliases::destroy_selected);\n        route.delete(\"/playlist-aliases/{record}\", playlist_aliases::destroy);\n        // make:resource adds routes above this line\n}\n"
         );
         assert_eq!(register("mod auth;\n", &spec()), None);
+    }
+
+    #[test]
+    fn registers_a_new_domains_first_page() {
+        let registered = register(DOMAIN_MODULE, &spec()).unwrap();
+        assert_eq!(
+            registered,
+            "//! TODO say what this domain's pages cover.\n\nmod playlist_aliases;\n\nuse laravel::prelude::*;\n\n/// The domain's pages.\npub(super) fn routes(route: &mut Router) {\n    route.get(\"/playlist-aliases\", playlist_aliases::index);\n    route.delete(\"/playlist-aliases\", playlist_aliases::destroy_selected);\n    route.delete(\"/playlist-aliases/{record}\", playlist_aliases::destroy);\n    // make:resource adds routes above this line\n}\n"
+        );
+    }
+
+    #[test]
+    fn registers_a_new_domain() {
+        let source = "mod admin;\nmod epg;\npub mod resource;\n\nfn routes() {\n            epg::routes(route);\n            // make:resource adds domains above this line\n}\n";
+        assert_eq!(
+            register_domain(source, "networks").unwrap(),
+            "mod admin;\nmod epg;\nmod networks;\npub mod resource;\n\nfn routes() {\n            epg::routes(route);\n            networks::routes(route);\n            // make:resource adds domains above this line\n}\n"
+        );
+        assert_eq!(register_domain("mod epg;\n", "networks"), None);
     }
 
     #[test]

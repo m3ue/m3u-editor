@@ -2,7 +2,7 @@
 
 /**
  * The TV device panel actions (App\Panel\TvDevices\...), run in-process as the SQLite tests do:
- * the Rust app serves the same contract (rust-worker/src/http/panel/tv_devices.rs), held to it
+ * the Rust app serves the same contract (rust-worker/src/http/handlers/panel/tv_devices.rs), held to it
  * by the http parity suite.
  */
 

@@ -57,7 +57,7 @@ pub async fn dispatch(hook: &str, user_id: i64, payload: Value, options: Value) 
     let body = body.to_string();
     let timestamp = Timestamp::now().as_second().to_string();
     let signature = hex::encode(
-        crate::http::panel::signing_mac(&timestamp, user_id, "POST", PATH, body.as_bytes())
+        crate::http::handlers::panel::signing_mac(&timestamp, user_id, "POST", PATH, body.as_bytes())
             .finalize()
             .into_bytes(),
     );

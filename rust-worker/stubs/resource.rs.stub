@@ -4,7 +4,7 @@ use laravel::auth::{Authenticated, policy};
 use laravel::prelude::*;
 use laravel_rust_wayfinder::Page;
 
-use super::resource::{self, Action, Column, Row, Table, TableQuery, toast};
+use crate::http::handlers::ui::resource::{self, Action, Column, Row, Table, TableQuery, toast};
 use crate::models::{User, {{ model }}};
 
 /// Who may see and change {{ words }}.

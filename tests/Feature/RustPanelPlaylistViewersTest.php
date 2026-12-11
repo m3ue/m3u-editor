@@ -2,7 +2,7 @@
 
 /**
  * The Playlist Viewers panel actions (App\Panel\PlaylistViewers\...), run in-process as the
- * SQLite tests do: the Rust app serves the same contract (rust-worker/src/http/panel/viewers.rs),
+ * SQLite tests do: the Rust app serves the same contract (rust-worker/src/http/handlers/panel/viewers.rs),
  * held to it by the http parity suite.
  */
 
