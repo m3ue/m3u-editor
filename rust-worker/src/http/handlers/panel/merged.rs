@@ -5,10 +5,10 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde_json::json;
 
-use crate::playlist::groups::groups;
 use super::{Boolean, Call};
 use crate::http::response::php_json;
-use crate::models::{Category, CategoryPolicy, Group, GroupPolicy};
+use crate::models::{Category, CategoryPolicy, GroupPolicy};
+use crate::playlist::groups::groups;
 
 /// `SyncMergedChildren`: the merged group or category, and the records to merge into it.
 #[laravel::input]
@@ -46,42 +46,8 @@ async fn group_children(call: &Call<'_>, input: &Children, now: Timestamp) -> la
         .authorized(groups(), &[input.merged_id], GroupPolicy::update, "Group not found.")
         .await?
         .remove(0);
-    if !merged.is_merged {
-        return Ok((0, merged.name));
-    }
-
-    // PHP's `where(column, null)` matches nothing, so a record without an owner, playlist or
-    // type has no eligible children
-    let eligible: Vec<i64> = match (merged.user_id, merged.playlist_id, &merged.kind) {
-        (Some(user_id), Some(playlist_id), Some(kind)) => {
-            groups()
-                .filter(Group::is_merged.eq(false))
-                .filter(Group::user_id.eq(user_id) & Group::playlist_id.eq(playlist_id))
-                .filter(Group::kind.eq(kind.as_str()))
-                .filter(Group::id.is_in(input.children.iter().copied()))
-                .pluck(Group::id)
-                .await?
-        }
-        _ => Vec::new(),
-    };
-
-    let released = Values::new().set("parent_id", None::<i64>).set("updated_at", now);
-    if input.detach_missing {
-        let mut current = groups().filter(Group::parent_id.eq(merged.id));
-        if !eligible.is_empty() {
-            current = current.filter(Group::id.is_not_in(eligible.iter().copied()));
-        }
-        current.update_values(released).await?;
-    }
-    if !eligible.is_empty() {
-        groups()
-            .filter(Group::id.is_in(eligible.iter().copied()))
-            .update_values(Values::new().set("parent_id", merged.id).set("updated_at", now))
-            .await?;
-    }
-
-    let count = groups().filter(Group::parent_id.eq(merged.id)).count().await?;
-    Ok((count as i64, merged.name))
+    let count = crate::playlist::groups::merge_children(&merged, &input.children, input.detach_missing, now).await?;
+    Ok((count, merged.name))
 }
 
 async fn category_children(

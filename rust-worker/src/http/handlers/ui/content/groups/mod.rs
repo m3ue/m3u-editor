@@ -3,7 +3,9 @@
 //! and the actions on their channels (move, stream profile, renumber, sort, enable and
 //! disable), Find & Replace, and new custom and merged groups.
 
-use std::collections::BTreeMap;
+pub(super) mod actions;
+
+use std::collections::{BTreeMap, HashMap};
 
 use laravel::auth::Authenticated;
 use laravel::db::{self, col};
@@ -270,6 +272,21 @@ async fn table(kind: Kind, user: &User, query: &GroupQuery) -> laravel::Result<T
     let (records, plain_sort, pagination) = resource::paginate(records, &page_query, &[], SORTABLE, "id").await?;
     let sort = sort.or(plain_sort);
 
+    // The row menu: the "Add to" actions, then the channel actions; a merged row draws its own
+    // Manage Groups (its children picked)
+    let profiles = StreamProfile::choices(user.id).await?;
+    let mut menu = actions::row_actions(kind, user).await?;
+    menu.extend(row_menu(kind, &profiles));
+    let menu_names: Vec<String> = menu
+        .iter()
+        .map(|action| action.name.clone())
+        .filter(|name| name != "manage_children")
+        .collect();
+    let mut manage_children = HashMap::new();
+    for group in records.iter().filter(|group| group.is_merged) {
+        manage_children.insert(group.id, actions::manage_children_action(kind, group).await?);
+    }
+
     let settings = GeneralSettings::load().await?;
     let date_format = settings.string("date_format").unwrap_or_else(|| "Y-m-d H:i:s".into());
     // The columns hold the editor's wall clock, which reads back as UTC
@@ -302,9 +319,14 @@ async fn table(kind: Kind, user: &User, query: &GroupQuery) -> laravel::Result<T
                     ),
                 }
             };
-            let mut offered = vec!["actions", "edit"];
+            let mut offered: Vec<&str> = menu_names.iter().map(String::as_str).collect();
+            offered.push("edit");
             if group.custom {
                 offered.push("delete");
+            }
+            let managed = manage_children.get(&group.id);
+            if managed.is_some() {
+                offered.push("manage_children");
             }
             let mut row = Row::new(group.id.to_string())
                 .cell("name", group.name.clone())
@@ -324,6 +346,9 @@ async fn table(kind: Kind, user: &User, query: &GroupQuery) -> laravel::Result<T
                 .url("edit", format!("{path}/{}/edit", group.id))
                 .actions(&offered)
                 .action(move_action(kind, group));
+            if let Some((action, picked)) = managed {
+                row = row.action(action.clone()).value("children", picked.clone());
+            }
             if locked {
                 row = row.disable("sort_order");
             }
@@ -334,7 +359,6 @@ async fn table(kind: Kind, user: &User, query: &GroupQuery) -> laravel::Result<T
         })
         .collect();
 
-    let profiles = StreamProfile::choices(user.id).await?;
     let playlist_choices = playlist_choices(&playlists);
     let columns = vec![
         Column::text_input("name", "Name", format!("{path}/{{key}}/cells"))
@@ -379,7 +403,7 @@ async fn table(kind: Kind, user: &User, query: &GroupQuery) -> laravel::Result<T
         pagination,
         header_actions: header_actions(kind, user, &playlist_choices).await?,
         row_actions: vec![
-            Action::group("actions", "Actions", row_menu(kind, &profiles)).icon_only(),
+            Action::group("actions", "Actions", menu).icon_only(),
             Action::visit("edit", "Edit", format!("{path}/{{key}}/edit"))
                 .icon(Icon::Pencil)
                 .icon_only(),
@@ -642,7 +666,8 @@ fn move_action(kind: Kind, group: &Group) -> Action {
 async fn bulk_actions(kind: Kind, user: &User, profiles: &[(String, String)]) -> laravel::Result<Vec<Action>> {
     let path = kind.path();
     let channels = kind.channels();
-    let mut actions = vec![
+    let (mut actions, add_to_merged) = actions::bulk_actions(kind, user).await?;
+    actions.extend([
         Action::post("move", "Move Channels to Group", format!("{path}/move"))
             .icon(Icon::ArrowLeftRight)
             .confirm("Move Channels to Group", Some("Move the group channels to the another group."), "Move now")
@@ -652,6 +677,7 @@ async fn bulk_actions(kind: Kind, user: &User, profiles: &[(String, String)]) ->
                     .required()
                     .help("Select the group you would like to move the channels to."),
             ),
+        add_to_merged,
         stream_profile_fields(
             Action::post("stream_profile", "Set Stream Profile", format!("{path}/stream-profile"))
                 .icon(Icon::Settings)
@@ -684,7 +710,7 @@ async fn bulk_actions(kind: Kind, user: &User, profiles: &[(String, String)]) ->
                     "Confirm",
                 ),
         ),
-    ];
+    ]);
     if kind == Kind::Vod {
         actions.push(release_date_sort(format!("{path}/sort-release-date")).confirm(
             "Sort by Release Date",

@@ -183,7 +183,7 @@ async fn create_copy(source: &Source, name: &str) -> laravel::Result<Links> {
 
 /// `$playlist->groups()` / `categories()` ordered by `order_column`: each tag's id, its name in
 /// the app locale (the `name` attribute HasTranslations reads) and its order.
-async fn tags_of(custom_playlist_id: i64, tag_type: &str) -> laravel::Result<Vec<(i64, Option<String>, Option<i64>)>> {
+pub(crate) async fn tags_of(custom_playlist_id: i64, tag_type: &str) -> laravel::Result<Vec<(i64, Option<String>, Option<i64>)>> {
     let locale = lang::locale();
     db::table("tags")
         .join("taggables", col("tags.id").eq(col("taggables.tag_id")))

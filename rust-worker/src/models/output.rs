@@ -196,6 +196,7 @@ pub struct Bouquet {
     pub playlist_id: Option<i64>,
     pub custom_playlist_id: Option<i64>,
     pub merged_playlist_id: Option<i64>,
+    pub name: String,
     pub kind: Option<String>,
     pub group_selections: Option<Value>,
     pub created_at: Option<Timestamp>,

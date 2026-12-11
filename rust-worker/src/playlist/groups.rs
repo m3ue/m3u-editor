@@ -231,3 +231,49 @@ pub async fn assign_stream_profile(
     }
     Ok(updated)
 }
+
+/// `SyncMergedChildren` for a merged group: its eligible children (non-merged, of its user,
+/// playlist and type) merged in, releasing the rest with `detach_missing`. How many it merges.
+pub async fn merge_children(
+    merged: &Group,
+    children: &[i64],
+    detach_missing: bool,
+    now: Timestamp,
+) -> laravel::Result<i64> {
+    if !merged.is_merged {
+        return Ok(0);
+    }
+
+    // PHP's `where(column, null)` matches nothing, so a record without an owner, playlist or
+    // type has no eligible children
+    let eligible: Vec<i64> = match (merged.user_id, merged.playlist_id, &merged.kind) {
+        (Some(user_id), Some(playlist_id), Some(kind)) => {
+            groups()
+                .filter(Group::is_merged.eq(false))
+                .filter(Group::user_id.eq(user_id) & Group::playlist_id.eq(playlist_id))
+                .filter(Group::kind.eq(kind.as_str()))
+                .filter(Group::id.is_in(children.iter().copied()))
+                .pluck(Group::id)
+                .await?
+        }
+        _ => Vec::new(),
+    };
+
+    if detach_missing {
+        let mut current = groups().filter(Group::parent_id.eq(merged.id));
+        if !eligible.is_empty() {
+            current = current.filter(Group::id.is_not_in(eligible.iter().copied()));
+        }
+        current
+            .update_values(Values::new().set("parent_id", None::<i64>).set("updated_at", now))
+            .await?;
+    }
+    if !eligible.is_empty() {
+        groups()
+            .filter(Group::id.is_in(eligible.iter().copied()))
+            .update_values(Values::new().set("parent_id", merged.id).set("updated_at", now))
+            .await?;
+    }
+
+    Ok(groups().filter(Group::parent_id.eq(merged.id)).count().await? as i64)
+}

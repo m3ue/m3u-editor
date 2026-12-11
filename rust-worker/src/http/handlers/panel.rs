@@ -271,12 +271,6 @@ impl std::fmt::Display for HandBack {
 
 impl std::error::Error for HandBack {}
 
-/// `EpgCacheService::clearPlaylistEpgCacheFile()`: the playlist's cached EPG files (`table` is
-/// its `getTable()`), whichever exist.
-async fn clear_playlist_epg_cache(table: &str, id: i64) -> laravel::Result<()> {
-    crate::playlist::output::epg::bulk_delete_cache_files(&[(table, &[id])]).await
-}
-
 /// The error that sends the request back to the editor.
 fn hand_back() -> laravel::Error {
     laravel::Error::new(422, HandBack)

@@ -4,13 +4,13 @@ use laravel::db::{self, col};
 use laravel::prelude::*;
 use serde_json::{Map, Value, json};
 
-use crate::playlist::groups::groups;
-use super::{Call, clear_playlist_epg_cache, hand_back};
+use super::{Call, hand_back};
 use crate::http::response::php_json;
 use crate::models::{Bouquet, Category, Group};
+use crate::playlist::bouquets::{self, Added, Named, clear_alias_epg_caches};
+use crate::playlist::groups::groups;
 use crate::playlist::output::alias::{names_by_playlist, selection_names, selection_pairs};
 use crate::playlist::output::channels::{CHANNEL_MORPH, SERIES_MORPH};
-use crate::support::strings;
 
 /// `AddGroupsToBouquet`: the bouquet, and the groups or categories whose names join it.
 #[laravel::input]
@@ -62,84 +62,23 @@ pub(super) async fn add_groups(call: &Call<'_>) -> laravel::Result<Response> {
     };
     let mut records = records;
     records.sort_by_key(|(id, ..)| input.ids.iter().position(|selected| selected == id));
+    let records = records
+        .into_iter()
+        .map(|(_, playlist_id, name)| Named { playlist_id, name })
+        .collect();
 
-    let bouquet = Bouquet::query()
-        .filter(Bouquet::user_id.eq(call.user.id))
-        .find(input.bouquet)
-        .await?;
-    let Some(mut bouquet) = bouquet.filter(|bouquet| bouquet.playlist_id.is_some()) else {
-        return Ok(php_json(200, &json!({ "status": "not_found" })));
-    };
-
-    let mut playlists: Vec<Option<i64>> = Vec::new();
-    for (_, playlist_id, _) in &records {
-        if !playlists.contains(playlist_id) {
-            playlists.push(*playlist_id);
-        }
-    }
-    if playlists.len() != 1 || playlists[0].unwrap_or(0) != bouquet.playlist_id.unwrap_or(0) {
-        return Ok(php_json(200, &json!({ "status": "mismatch" })));
-    }
-
-    let key = match input.r#type.as_str() {
-        "vod" => "selected_vod_groups",
-        "category" => "selected_categories",
-        _ => "selected_groups",
-    };
-
-    // `->filter()->unique()`: drops PHP-falsy names, keeps each name's first occurrence
-    let mut names: Vec<String> = Vec::new();
-    for (.., name) in records {
-        if let Some(name) = name.filter(|name| !strings::falsy(name))
-            && !names.contains(&name)
-        {
-            names.push(name);
-        }
-    }
-
-    // `$bouquet->group_selections ?? []`; anything but an object (or an empty list) is
-    // left to the editor
-    let mut selections = match &bouquet.group_selections {
-        None | Some(Value::Null) => Map::new(),
-        Some(Value::Array(list)) if list.is_empty() => Map::new(),
-        Some(Value::Object(map)) => map.clone(),
-        Some(_) => return Err(hand_back()),
-    };
-    let current: Vec<String> = match selections.get(key) {
-        None | Some(Value::Null) => Vec::new(),
-        Some(Value::Array(list)) => list
-            .iter()
-            .map(|entry| entry.as_str().map(str::to_owned))
-            .collect::<Option<_>>()
-            .ok_or_else(hand_back)?,
-        Some(_) => return Err(hand_back()),
-    };
-
-    // `array_values(array_unique(array_merge($current, $names)))`
-    let mut updated: Vec<String> = Vec::new();
-    for name in current.iter().chain(&names) {
-        if !updated.contains(name) {
-            updated.push(name.clone());
-        }
-    }
-    let added = updated.len() as i64 - current.len() as i64;
-    selections.insert(key.into(), json!(updated));
-
-    let selections = Value::Object(selections);
-    if bouquet.group_selections.as_ref() != Some(&selections) {
-        let now = call.fresh_timestamp();
-        bouquet
-            .update()
-            .group_selections(Some(selections))
-            .updated_at(Some(now))
-            .await?;
-        clear_alias_epg_caches(bouquet.id).await?;
-    }
-
-    Ok(php_json(
-        200,
-        &json!({ "status": "added", "added": added, "existing": names.len() as i64 - added }),
-    ))
+    let now = call.fresh_timestamp();
+    Ok(
+        match bouquets::add(call.user.id, input.bouquet, &input.r#type, records, now).await? {
+            Added::NotFound => php_json(200, &json!({ "status": "not_found" })),
+            Added::Mismatch => php_json(200, &json!({ "status": "mismatch" })),
+            // anything but the shape the editor writes is left to it
+            Added::Malformed => return Err(hand_back()),
+            Added::Added { added, existing } => {
+                php_json(200, &json!({ "status": "added", "added": added, "existing": existing }))
+            }
+        },
+    )
 }
 
 /// `CleanUpBouquets`: `ids`, `['required', 'array', 'min:1']` of
@@ -449,17 +388,4 @@ async fn custom_names(
     };
     resolvable.extend(fallback);
     Ok(resolvable)
-}
-
-/// The `Bouquet::updated` hook: attached aliases' cached EPG files were generated against the
-/// old selection (`EpgCacheService::clearPlaylistEpgCacheFile()`).
-async fn clear_alias_epg_caches(bouquet_id: i64) -> laravel::Result<()> {
-    let aliases: Vec<i64> = db::table("bouquet_playlist_alias")
-        .filter(col("bouquet_id").eq(bouquet_id))
-        .pluck("playlist_alias_id")
-        .await?;
-    for alias in aliases {
-        clear_playlist_epg_cache("playlist_aliases", alias).await?;
-    }
-    Ok(())
 }

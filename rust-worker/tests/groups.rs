@@ -1,7 +1,7 @@
 //! Groups and VOD Groups: the playlist tabs, the counts, the inline cells and switch, new and
 //! merged groups, and the actions on a group's channels.
 
-use app::jobs::FindAndReplace;
+use app::jobs::{AddGroupsToCustomPlaylist, FindAndReplace};
 use app::models::User;
 use laravel::db::{self, Values, col};
 use laravel::queue;
@@ -73,6 +73,24 @@ async fn column<T: laravel::db::Decode + Send + 'static>(table: &str, id: i64, n
         .or_abort(404)
 }
 
+/// A live group row's menu actions, then `rest`.
+fn live_menu(rest: &[&str]) -> Vec<String> {
+    [
+        "add_to_custom_playlist",
+        "add_to_bouquet",
+        "move",
+        "stream_profile",
+        "recount",
+        "sort",
+        "enable",
+        "disable",
+    ]
+    .iter()
+    .chain(rest)
+    .map(|name| (*name).to_owned())
+    .collect()
+}
+
 #[laravel::test]
 async fn lists_a_playlists_groups_with_their_counts(app: Application) -> laravel::Result<()> {
     let alice = user("alice@example.com").await?;
@@ -131,10 +149,14 @@ async fn lists_a_playlists_groups_with_their_counts(app: Application) -> laravel
         .equals("table.rows.0.descriptions.live_channels_count", "Enabled: 1")
         // Group Auto Sort keeps a provider group's order; a custom one stays editable
         .equals("table.rows.0.disabled", json!(["sort_order"]))
-        .equals("table.rows.0.actions", json!(["actions", "edit"]))
+        .equals("table.rows.0.actions", json!(live_menu(&["edit"])))
         .equals("table.rows.1.cells.live_channels_count", 1)
         .equals("table.rows.1.cells.children_count", 1)
-        .equals("table.rows.1.actions", json!(["actions", "edit", "delete"]))
+        .equals(
+            "table.rows.1.actions",
+            json!(live_menu(&["edit", "delete", "manage_children"])),
+        )
+        .equals("table.rows.1.values.children", json!([local.to_string()]))
         .equals("table.rows.2.cells.parent", "All News");
 
     // "Enable new Live channels" locks the switch on
@@ -337,5 +359,154 @@ async fn acting_on_a_groups_channels(app: Application) -> laravel::Result<()> {
             && job.options.scope.playlist_id == Some(other)
             && job.options.scope.group_type.as_deref() == Some("vod")
     });
+    Ok(())
+}
+
+#[laravel::test]
+async fn adding_groups_to_custom_playlists_bouquets_and_merged_groups(app: Application) -> laravel::Result<()> {
+    let queue = queue::fake().only::<AddGroupsToCustomPlaylist>();
+    let alice = user("alice@example.com").await?;
+    let bob = user("bob@example.com").await?;
+    let provider = playlist(&alice, "Provider", Values::new()).await?;
+    let other = playlist(&alice, "Other", Values::new()).await?;
+    let news = group(&alice, provider, "News", Values::new().set("type", "live")).await?;
+    let sports = group(&alice, provider, "Sports", Values::new().set("type", "live")).await?;
+    let elsewhere = group(&alice, other, "Elsewhere", Values::new().set("type", "live")).await?;
+    let merged = group(
+        &alice,
+        provider,
+        "All",
+        Values::new()
+            .set("type", "live")
+            .set("is_merged", true)
+            .set("custom", true),
+    )
+    .await?;
+    channel(&alice, provider, news, true, false).await?;
+    let favorites = insert(
+        "custom_playlists",
+        Values::new()
+            .set("name", "Favorites")
+            .set("uuid", laravel::str::uuid())
+            .set("user_id", alice.id),
+    )
+    .await?;
+    let theirs = insert(
+        "custom_playlists",
+        Values::new()
+            .set("name", "Theirs")
+            .set("uuid", laravel::str::uuid())
+            .set("user_id", bob.id),
+    )
+    .await?;
+
+    // Add to Custom Playlist: the mode's group name is required, another user's playlist isn't found
+    app.post(format!("/groups/{news}/custom-playlist"))
+        .acting_as(&alice)
+        .from("/groups")
+        .json(json!({"playlist": favorites.to_string(), "mode": "create"}))
+        .await
+        .assert_invalid(&["new_category"]);
+    app.post(format!("/groups/{news}/custom-playlist"))
+        .acting_as(&alice)
+        .json(json!({"playlist": theirs.to_string(), "mode": "original"}))
+        .await
+        .assert_not_found();
+    app.post("/groups/custom-playlist")
+        .acting_as(&alice)
+        .from("/groups")
+        .json(json!({"keys": [sports.to_string(), news.to_string()], "playlist": favorites.to_string(), "mode": "create", "new_category": "Picks"}))
+        .await
+        .assert_redirect_to("/groups");
+    queue.assert_pushed_where::<AddGroupsToCustomPlaylist>(|job| {
+        job.request.custom_playlist_id == favorites
+            && job.request.ids == vec![sports, news]
+            && job.request.r#type == "channel"
+            && job.request.data == json!({"playlist": favorites, "mode": "create", "new_category": "Picks"})
+    });
+    let categories = app
+        .get(format!("/groups/custom-playlist-categories?playlist={theirs}"))
+        .acting_as(&alice)
+        .await;
+    assert_eq!(categories.json(), json!([]));
+
+    // Add to Bouquet: groups of the bouquet's playlist only
+    let bouquet = insert(
+        "bouquets",
+        Values::new()
+            .set("name", "Evening")
+            .set("user_id", alice.id)
+            .set("playlist_id", provider),
+    )
+    .await?;
+    app.post("/groups/bouquet")
+        .acting_as(&alice)
+        .from("/groups")
+        .json(json!({"keys": [news.to_string(), elsewhere.to_string()], "bouquet": bouquet.to_string()}))
+        .await
+        .assert_redirect_to("/groups");
+    assert_eq!(
+        db::table("bouquets")
+            .filter(col("id").eq(bouquet))
+            .value::<Option<serde_json::Value>>("group_selections")
+            .await?
+            .flatten(),
+        None
+    );
+    app.post(format!("/groups/{news}/bouquet"))
+        .acting_as(&alice)
+        .from("/groups")
+        .json(json!({"bouquet": bouquet.to_string()}))
+        .await
+        .assert_redirect_to("/groups");
+    assert_eq!(
+        column::<serde_json::Value>("bouquets", bouquet, "group_selections").await?,
+        json!({"selected_groups": ["News"]})
+    );
+
+    // Add to Merged Group skips a group of another playlist; Manage Groups sets the children
+    app.post("/groups/merged-group")
+        .acting_as(&alice)
+        .from("/groups")
+        .json(json!({"keys": [news.to_string(), elsewhere.to_string()], "merged_group_id": merged.to_string()}))
+        .await
+        .assert_redirect_to("/groups");
+    assert_eq!(column::<i64>("groups", news, "parent_id").await?, merged);
+    assert_eq!(
+        db::table("groups")
+            .filter(col("id").eq(elsewhere))
+            .value::<Option<i64>>("parent_id")
+            .await?
+            .flatten(),
+        None
+    );
+    let candidates = app
+        .post(format!("/groups/{merged}/children-table"))
+        .acting_as(&alice)
+        .json(json!({"search": "s", "sort": "name"}))
+        .await;
+    assert_eq!(candidates.json()["total"], json!(2));
+    assert_eq!(candidates.json()["rows"][0]["cells"]["parent"], json!("All"));
+    assert_eq!(candidates.json()["rows"][0]["cells"]["channels_count"], json!("1"));
+    app.post(format!("/groups/{merged}/children"))
+        .acting_as(&alice)
+        .from("/groups")
+        .json(json!({"children": [sports.to_string()]}))
+        .await
+        .assert_redirect_to("/groups");
+    assert_eq!(column::<i64>("groups", sports, "parent_id").await?, merged);
+    assert_eq!(
+        db::table("groups")
+            .filter(col("id").eq(news))
+            .value::<Option<i64>>("parent_id")
+            .await?
+            .flatten(),
+        None
+    );
+    app.post(format!("/groups/{news}/children"))
+        .acting_as(&alice)
+        .json(json!({"children": []}))
+        .await
+        .assert_not_found();
     Ok(())
 }

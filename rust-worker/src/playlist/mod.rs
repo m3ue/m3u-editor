@@ -2,6 +2,7 @@
 //! and unmerging failovers, scrubbing, probing, STRM files, duplicating and copying.
 
 pub mod actions;
+pub mod bouquets;
 pub mod channel_merge;
 pub mod channel_scrubber;
 pub mod copy_attributes;
