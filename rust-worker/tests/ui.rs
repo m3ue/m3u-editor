@@ -160,3 +160,23 @@ async fn unknown_locales_have_no_translations(app: Application) -> laravel::Resu
     app.get("/lang/xx.json").await.assert_not_found();
     Ok(())
 }
+
+#[laravel::test]
+async fn the_cron_helper_describes_and_previews_a_schedule(app: Application) -> laravel::Result<()> {
+    let user = user("taylor@example.com", false).await?;
+    app.get("/cron-helper?expression=0%20*/6%20*%20*%20*")
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_json_path("valid", true)
+        .assert_json_path("description", "Every 6 hours")
+        .assert_json_count_at("runs", 5)
+        .assert_json_path_where("runs.0", |run: String| run.contains(" at ") && run.ends_with(":00"));
+    app.get("/cron-helper?expression=nope")
+        .acting_as(&user)
+        .await
+        .assert_json_path("valid", false)
+        .assert_json_path("description", "Format: minute  hour  day  month  weekday")
+        .assert_json_count_at("runs", 0);
+    Ok(())
+}

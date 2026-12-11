@@ -6,10 +6,30 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { FieldGroup } from '@/components/ui/field';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { __ } from '@/lib/i18n';
-import { type Form, type FormTab } from '@/wayfinder/pages';
+import { cn } from '@/lib/utils';
+import { type ColumnSpan, type Form, type FormTab } from '@/wayfinder/pages';
 
 import { type FieldValue, FormField, initialValue, isVisible, payload } from './form-field';
 import { icons } from './icons';
+
+/** A section's grid on wider screens (`FormSection::columns`); one column on narrow ones. */
+const gridColumns: Record<number, string> = {
+    1: 'grid-cols-1',
+    2: 'grid-cols-1 md:grid-cols-2',
+    3: 'grid-cols-1 md:grid-cols-3',
+    4: 'grid-cols-1 md:grid-cols-4',
+};
+
+/** A field's width in its section's grid (`Field::column_span`). */
+function columnSpan(span: ColumnSpan): string | undefined {
+    if (span === 'full') {
+        return 'col-span-full';
+    }
+    if (span === 'one') {
+        return undefined;
+    }
+    return { 2: 'md:col-span-2', 3: 'md:col-span-3', 4: 'md:col-span-4' }[span.columns];
+}
 
 /** A tab's fields. */
 function tabFields(tab: FormTab) {
@@ -99,15 +119,16 @@ export function ResourceForm({ form }: { form: Form }) {
                                         </CardHeader>
                                     )}
                                     <CardContent>
-                                        <FieldGroup>
+                                        <FieldGroup className={cn('grid items-start', gridColumns[section.columns])}>
                                             {visible.map((field) => (
-                                                <FormField
-                                                    key={field.name}
-                                                    field={field}
-                                                    value={state.data[field.name] ?? null}
-                                                    error={errors[field.name]}
-                                                    onChange={(value) => state.setData(field.name, value)}
-                                                />
+                                                <div key={field.name} className={columnSpan(field.column_span)}>
+                                                    <FormField
+                                                        field={field}
+                                                        value={state.data[field.name] ?? null}
+                                                        error={errors[field.name]}
+                                                        onChange={(value) => state.setData(field.name, value)}
+                                                    />
+                                                </div>
                                             ))}
                                         </FieldGroup>
                                     </CardContent>

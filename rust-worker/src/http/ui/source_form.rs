@@ -90,20 +90,25 @@ fn form(playlist: &Playlist, settings: &GeneralSettings) -> Form {
             vec![
                 Field::text("name", "Name")
                     .required()
+                    .column_span_full()
                     .help("Enter the name of the playlist. Internal use only."),
-                Field::toggle("short_urls_enabled", "Use Short URLs").help(
-                    "When enabled, short URLs will be used for the playlist links. Save changes to generate the short URLs (or remove them).",
-                ),
-                Field::toggle("edit_uuid", "View/Update Unique Identifier"),
+                Field::toggle("short_urls_enabled", "Use Short URLs")
+                    .column_span(2)
+                    .help(
+                        "When enabled, short URLs will be used for the playlist links. Save changes to generate the short URLs (or remove them).",
+                    ),
+                Field::toggle("edit_uuid", "View/Update Unique Identifier").column_span_full(),
                 Field::text("uuid", "Unique Identifier")
                     .required()
+                    .column_span_full()
                     .visible_when("edit_uuid")
                     .help("3-36 characters. Only letters, numbers, hyphens, and underscores are allowed.")
                     .hint(
                         "Be careful changing this value as this will change the URLs for the Playlist, its EPG, and HDHR.",
                     ),
             ],
-        )],
+        )
+        .columns(3)],
     )
     .icon(Icon::Settings);
 
@@ -118,7 +123,8 @@ fn form(playlist: &Playlist, settings: &GeneralSettings) -> Form {
                     .help("When enabled, the playlist will be automatically re-synced at the specified interval."),
                 Field::toggle("backup_before_sync", "Backup Before Sync")
                     .help("When enabled, a backup will be created before syncing."),
-                Field::text("sync_interval", "Sync Schedule")
+                Field::cron("sync_interval", "Sync Schedule")
+                    .column_span_full()
                     .visible_when("auto_sync")
                     .suffix(settings.timezone_name())
                     .placeholder("0 0 * * *")
@@ -135,9 +141,10 @@ fn form(playlist: &Playlist, settings: &GeneralSettings) -> Form {
                         "Number of retry attempts before waiting for the next scheduled sync. Each retry waits :minutes minutes (Settings > Sync Options).",
                         &[("minutes", &cooldown)],
                     )),
-                Field::display("last_synced", "Last Synced", last_synced),
+                Field::display("last_synced", "Last Synced", last_synced).column_span_full(),
             ],
-        )],
+        )
+        .columns(2)],
     )
     .icon(Icon::CalendarClock);
 

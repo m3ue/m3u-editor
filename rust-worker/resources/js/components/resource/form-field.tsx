@@ -27,6 +27,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { __ } from '@/lib/i18n';
 import { type Field as FieldDefinition } from '@/wayfinder/pages';
 
+import { CronHelper } from './cron-helper';
+
 /** What a form holds for a field. */
 export type FieldValue = string | boolean | string[] | File | null;
 
@@ -38,6 +40,8 @@ export function initialValue(field: FieldDefinition, values?: Record<string, unk
         return typeof value === 'number' ? String(value) : (value as FieldValue);
     }
     switch (field.input.type) {
+        case 'cron':
+            return field.input.default ?? '';
         case 'number':
             return field.input.default === null ? '' : String(field.input.default);
         case 'display':
@@ -126,14 +130,25 @@ export function FormField({
             <TooltipContent className="max-w-xs">{__(field.hint)}</TooltipContent>
         </Tooltip>
     );
-    const labelRow = hint ? (
-        <div className="flex items-center justify-between gap-2">
-            <FieldLabel htmlFor={id}>{label}</FieldLabel>
-            {hint}
-        </div>
-    ) : (
-        <FieldLabel htmlFor={id}>{label}</FieldLabel>
+    const helper = field.input.type === 'cron' && (
+        <CronHelper
+            value={typeof value === 'string' ? value : ''}
+            presets={field.input.presets}
+            onApply={(expression) => onChange(expression)}
+        />
     );
+    const labelRow =
+        hint || helper ? (
+            <div className="flex items-center justify-between gap-2">
+                <FieldLabel htmlFor={id}>{label}</FieldLabel>
+                <div className="flex items-center gap-1">
+                    {hint}
+                    {helper}
+                </div>
+            </div>
+        ) : (
+            <FieldLabel htmlFor={id}>{label}</FieldLabel>
+        );
     const placeholder = field.placeholder ? __(field.placeholder) : undefined;
     const help = field.help && <FieldDescription>{__(field.help)}</FieldDescription>;
     const invalid = error && <FieldError>{error}</FieldError>;
@@ -234,12 +249,12 @@ export function FormField({
                     onChange={(event) => onChange(event.target.files?.[0] ?? null)}
                 />
             )}
-            {(field.input.type === 'text' || field.input.type === 'email') &&
+            {(field.input.type === 'text' || field.input.type === 'email' || field.input.type === 'cron') &&
                 (field.suffix ? (
                     <InputGroup>
                         <InputGroupInput
                             id={id}
-                            type={field.input.type}
+                            type={field.input.type === 'email' ? 'email' : 'text'}
                             value={text}
                             placeholder={placeholder}
                             required={field.required}
@@ -252,7 +267,7 @@ export function FormField({
                 ) : (
                     <Input
                         id={id}
-                        type={field.input.type}
+                        type={field.input.type === 'email' ? 'email' : 'text'}
                         value={text}
                         placeholder={placeholder}
                         required={field.required}

@@ -68,6 +68,11 @@ url: string | null, };
 export type ColumnKind = "text" | "code" | "badge" | "boolean" | "progress" | "toggle";
 
 /**
+ * A field's width in its section's grid.
+ */
+export type ColumnSpan = "one" | { "columns": number } | "full";
+
+/**
  * What an action's dialog says.
  */
 export type Confirm = { title: string, description: string | null, submit_label: string, };
@@ -89,7 +94,11 @@ hint: string | null,
 /**
  * Text after the input (Filament's `suffix()`).
  */
-suffix: string | null, placeholder: string | null, };
+suffix: string | null, placeholder: string | null, 
+/**
+ * How many of its section's columns it takes (Filament's `columnSpan()`).
+ */
+column_span: ColumnSpan, };
 
 /**
  * A record's form page (Filament's create and edit pages): tabs of sections of fields,
@@ -101,7 +110,11 @@ export type Form = { url: string, method: Method, tabs: Array<FormTab>, values: 
 /**
  * A titled group of a tab's fields.
  */
-export type FormSection = { label: string | null, description: string | null, fields: Array<Field>, };
+export type FormSection = { label: string | null, description: string | null, 
+/**
+ * Its grid's columns on wider screens (Filament's `columns()`); one on narrow ones.
+ */
+columns: number, fields: Array<Field>, };
 
 /**
  * A form page's tab.
@@ -121,7 +134,7 @@ export type Icon = "archive-restore" | "bell-ring" | "calendar-clock" | "copy" |
 /**
  * What a field takes.
  */
-export type Input = { "type": "text", default: string | null, } | { "type": "email", default: string | null, } | { "type": "textarea", default: string | null, } | { "type": "password", generate: boolean, } | { "type": "toggle", default: boolean, } | { "type": "number", default: number | null, min: number | null, max: number | null, } | { "type": "display", content: string, } | { "type": "select", options: Array<Choice>, default: string | null, } | { "type": "file", accept: Array<string>, } | { "type": "checkboxes", options: Array<Choice>, default: Array<string>, bulk_toggleable: boolean, };
+export type Input = { "type": "text", default: string | null, } | { "type": "email", default: string | null, } | { "type": "textarea", default: string | null, } | { "type": "password", generate: boolean, } | { "type": "toggle", default: boolean, } | { "type": "number", default: number | null, min: number | null, max: number | null, } | { "type": "cron", default: string | null, presets: Array<Choice>, } | { "type": "display", content: string, } | { "type": "select", options: Array<Choice>, default: string | null, } | { "type": "file", accept: Array<string>, } | { "type": "checkboxes", options: Array<Choice>, default: Array<string>, bulk_toggleable: boolean, };
 
 export type JsonValue = number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
 

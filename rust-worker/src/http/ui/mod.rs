@@ -5,6 +5,7 @@
 pub(crate) mod auth;
 mod backups;
 mod build;
+mod cron_helper;
 mod dashboard;
 mod lang;
 mod not_ported;
@@ -57,6 +58,7 @@ pub fn routes(route: &mut Router) {
             route.post("/users/{record}/notify", users::notify);
             route.post("/users/{record}/impersonate", users::impersonate);
             route.post("/impersonate/leave", users::leave);
+            route.get("/cron-helper", cron_helper::show);
             route.get("/playlists", sources::index);
             route.post("/playlists/process", sources::process_selected);
             route.post("/playlists/reset", sources::reset_selected);

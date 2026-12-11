@@ -621,6 +621,22 @@ pub struct Field {
     /// Text after the input (Filament's `suffix()`).
     pub suffix: Option<String>,
     pub placeholder: Option<String>,
+    /// How many of its section's columns it takes (Filament's `columnSpan()`).
+    pub column_span: ColumnSpan,
+}
+
+/// A field's width in its section's grid.
+#[typescript]
+#[derive(Clone, Copy, Debug, Default, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ColumnSpan {
+    /// One column.
+    #[default]
+    One,
+    /// Some columns (at most the section's).
+    Columns(u8),
+    /// The whole row (`columnSpanFull()`).
+    Full,
 }
 
 /// What a field takes.
@@ -650,6 +666,12 @@ pub enum Input {
         default: Option<i64>,
         min: Option<i64>,
         max: Option<i64>,
+    },
+    /// A cron expression, with the cron helper (`CronHelperAction`): its presets, and the
+    /// description and next runs it fetches from `/cron-helper`.
+    Cron {
+        default: Option<String>,
+        presets: Vec<Choice>,
     },
     /// Text to read, not a value (Filament's `Callout` and `Placeholder`).
     Display {
@@ -693,7 +715,20 @@ impl Field {
             hint: None,
             suffix: None,
             placeholder: None,
+            column_span: ColumnSpan::One,
         }
+    }
+
+    /// Takes `columns` of its section's columns.
+    pub fn column_span(mut self, columns: u8) -> Self {
+        self.column_span = ColumnSpan::Columns(columns);
+        self
+    }
+
+    /// Takes its section's whole row.
+    pub fn column_span_full(mut self) -> Self {
+        self.column_span = ColumnSpan::Full;
+        self
     }
 
     /// A whole number between `min` and `max`.
@@ -707,6 +742,19 @@ impl Field {
                 max,
             },
         )
+    }
+
+    /// A cron expression, with the cron helper beside its label.
+    pub fn cron(name: &str, label: &str) -> Self {
+        let presets = crate::support::cron::PRESETS
+            .iter()
+            .map(|(value, label)| Choice {
+                value: (*value).to_owned(),
+                label: (*label).to_owned(),
+                description: None,
+            })
+            .collect();
+        Self::new(name, label, Input::Cron { default: None, presets })
     }
 
     /// Text to read.
@@ -813,7 +861,8 @@ impl Field {
             Input::Text { default }
             | Input::Email { default }
             | Input::Textarea { default }
-            | Input::Select { default, .. } => *default = Some(value.to_owned()),
+            | Input::Select { default, .. }
+            | Input::Cron { default, .. } => *default = Some(value.to_owned()),
             Input::Number { default, .. } if let Ok(number) = value.parse() => *default = Some(number),
             Input::Password { .. }
             | Input::Toggle { .. }
@@ -886,6 +935,8 @@ pub struct FormTab {
 pub struct FormSection {
     pub label: Option<String>,
     pub description: Option<String>,
+    /// Its grid's columns on wider screens (Filament's `columns()`); one on narrow ones.
+    pub columns: u8,
     pub fields: Vec<Field>,
 }
 
@@ -910,12 +961,19 @@ impl FormSection {
         Self {
             label: label.map(str::to_owned),
             description: None,
+            columns: 1,
             fields,
         }
     }
 
     pub fn description(mut self, description: &str) -> Self {
         self.description = Some(description.to_owned());
+        self
+    }
+
+    /// Lays its fields out in `columns` columns (at most four).
+    pub fn columns(mut self, columns: u8) -> Self {
+        self.columns = columns.clamp(1, 4);
         self
     }
 }

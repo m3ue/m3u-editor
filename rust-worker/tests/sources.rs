@@ -369,7 +369,13 @@ async fn editing_a_source_shows_its_form(app: Application) -> laravel::Result<()
         .satisfies("form.tabs.1.sections.0.fields.2.help", |help: String| {
             help.starts_with("Next scheduled sync: ") && help.ends_with("03:00:00")
         })
-        .equals("form.tabs.1.sections.0.fields.5.input.content", "Never");
+        .equals("form.tabs.1.sections.0.fields.5.input.content", "Never")
+        // Laid out as the panel's grids, with the cron helper on the schedule
+        .equals("form.tabs.0.sections.0.columns", 3)
+        .equals("form.tabs.0.sections.0.fields.1.column_span", json!({"columns": 2}))
+        .equals("form.tabs.1.sections.0.columns", 2)
+        .equals("form.tabs.1.sections.0.fields.2.column_span", "full")
+        .equals("form.tabs.1.sections.0.fields.2.input.type", "cron");
 
     app.get(format!("/playlists/{news}/edit"))
         .acting_as(&bob)
