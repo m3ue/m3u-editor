@@ -4,6 +4,7 @@
 //! disable), Find & Replace, and new custom and merged groups.
 
 pub(super) mod actions;
+pub(super) mod form;
 pub(super) mod vod;
 
 use std::collections::{BTreeMap, HashMap};
@@ -17,7 +18,7 @@ use laravel::validation::Sometimes;
 use laravel_rust_wayfinder::Page;
 
 use super::find_replace::{self, FindReplaceForm};
-use crate::http::handlers::ui::resource::list::{Selected, fresh_timestamp};
+use crate::http::handlers::ui::resource::list::{AfterDelete, Selected, fresh_timestamp};
 use crate::http::handlers::ui::resource::{
     self, Action, Choice, Column, Field, Icon, Row, Table, TableFilter, TableQuery, TableTab, Variant, toast,
 };
@@ -1470,7 +1471,7 @@ pub async fn vod_disable_selected(
 
 /// "Delete" (custom groups only): removed for good (`forceDelete()`), and dropped from its
 /// playlist's auto-sync rules.
-async fn destroy_kind(kind: Kind, user: &User, id: i64) -> laravel::Result<Redirect> {
+async fn destroy_kind(kind: Kind, user: &User, id: i64, after: AfterDelete) -> laravel::Result<Redirect> {
     let group = find(user, kind, id).await?;
     laravel::abort_unless(group.custom, 403)?;
     Group::query().filter(Group::id.eq(group.id)).delete().await?;
@@ -1490,15 +1491,26 @@ async fn destroy_kind(kind: Kind, user: &User, id: i64) -> laravel::Result<Redir
         .await?;
     }
     toast("success", "Deleted", None)?;
-    Ok(Redirect::back())
+    Ok(match after.to.as_deref() {
+        Some("index") => Redirect::to(kind.path()),
+        _ => Redirect::back(),
+    })
 }
 
-pub async fn destroy(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Redirect> {
-    destroy_kind(Kind::Live, &user, id).await
+pub async fn destroy(
+    user: Authenticated<User>,
+    Params(id): Params<i64>,
+    Query(after): Query<AfterDelete>,
+) -> laravel::Result<Redirect> {
+    destroy_kind(Kind::Live, &user, id, after).await
 }
 
-pub async fn vod_destroy(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Redirect> {
-    destroy_kind(Kind::Vod, &user, id).await
+pub async fn vod_destroy(
+    user: Authenticated<User>,
+    Params(id): Params<i64>,
+    Query(after): Query<AfterDelete>,
+) -> laravel::Result<Redirect> {
+    destroy_kind(Kind::Vod, &user, id, after).await
 }
 
 /// "Find & Replace" on group names: the selected groups, or a playlist's (or every) group of

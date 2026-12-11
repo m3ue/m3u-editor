@@ -276,7 +276,7 @@ name: string, label: string, icon: Icon | null, sections: Array<FormSection>, };
  * The icons actions may show (Lucide's, in `components/resource/icons.ts`). Add one in both
  * places.
  */
-export type Icon = "archive-restore" | "arrow-down-a-z" | "arrow-left-right" | "arrow-up-right" | "ban" | "bell-ring" | "calendar-clock" | "calendar-days" | "check" | "circle-check" | "circle-help" | "circle-minus" | "circle-play" | "circle-x" | "clipboard-copy" | "clock" | "copy" | "cpu" | "database-backup" | "download" | "ellipsis" | "eraser" | "external-link" | "eye" | "file-down" | "file-text" | "film" | "fingerprint" | "globe" | "id-card" | "image" | "hash" | "history" | "key-round" | "layers" | "layout-grid" | "link" | "list" | "lock-open" | "pencil" | "plus" | "refresh-cw" | "repeat" | "rocket" | "rotate-ccw" | "scroll-text" | "search" | "settings" | "shield-alert" | "shield-check" | "shrink" | "signal" | "sparkles" | "square-plus" | "tag" | "trash2" | "triangle-alert" | "trophy" | "tv" | "undo2" | "upload" | "user-plus" | "venetian-mask" | "video" | "wifi" | "x" | "zap";
+export type Icon = "archive-restore" | "arrow-down-a-z" | "arrow-left-right" | "arrow-up-right" | "ban" | "bell-ring" | "calendar-clock" | "calendar-days" | "check" | "circle-check" | "circle-help" | "circle-minus" | "circle-play" | "circle-x" | "clipboard-copy" | "clock" | "copy" | "cpu" | "database-backup" | "download" | "ellipsis" | "eraser" | "external-link" | "eye" | "file-down" | "file-text" | "film" | "fingerprint" | "globe" | "id-card" | "image" | "hash" | "history" | "key-round" | "layers" | "layout-grid" | "link" | "list" | "lock-open" | "pencil" | "plus" | "refresh-cw" | "repeat" | "rocket" | "rotate-ccw" | "scroll-text" | "search" | "settings" | "shield-alert" | "shield-check" | "shrink" | "signal" | "sparkles" | "square-plus" | "tag" | "trash2" | "triangle-alert" | "trophy" | "tv" | "undo2" | "unlink" | "upload" | "user-plus" | "venetian-mask" | "video" | "wifi" | "x" | "zap";
 
 /**
  * What a field takes.
@@ -638,6 +638,22 @@ export type EpgsShow = {
     viewer: Viewer;
 };
 
+/** A group's edit page. */
+export type GroupsEdit = {
+    title: string;
+    actions: Array<Action>;
+    /**
+     * The header actions' starting values (the merge form's first failover card, the merged
+     * group's picked children).
+     */
+    values: { [key in string]: JsonValue };
+    form: Form;
+    /** What the table below lists: the group's channels, or a merged group's children. */
+    table_title: string;
+    /** Named `table` as the table reloads it. */
+    table: Table;
+};
+
 /** The props of the page `groups/Index`. */
 export type GroupsIndex = {
     subheading: string;
@@ -754,6 +770,7 @@ export type PagePropsByComponent = {
     'epgs/Edit': EpgsEdit;
     'epgs/Index': EpgsIndex;
     'epgs/Show': EpgsShow;
+    'groups/Edit': GroupsEdit;
     'groups/Index': GroupsIndex;
     'merged-epgs/Index': MergedEpgsIndex;
     'merged-epgs/Show': MergedEpgsShow;

@@ -1,5 +1,5 @@
 //! Groups and VOD Groups: the playlist tabs, the counts, the inline cells and switch, new and
-//! merged groups, and the actions on a group's channels.
+//! merged groups, the actions on a group's channels, and the edit page.
 
 use app::jobs::{
     AddGroupsToCustomPlaylist, FindAndReplace, MergePlaylistChannels, ProcessVodMetadata, ReclassifyTmdbGenres,
@@ -735,5 +735,118 @@ async fn reclassifying_without_a_tmdb_key_moves_nothing_and_tells_the_user(_app:
         .await?;
     titles.sort();
     assert_eq!(titles, vec!["Categories Reclassified", "Groups Reclassified"]);
+    Ok(())
+}
+
+#[laravel::test]
+async fn editing_a_group(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let bob = user("bob@example.com").await?;
+    let provider = playlist(&alice, "Provider", Values::new()).await?;
+    let news = group(&alice, provider, "News", Values::new().set("type", "live")).await?;
+    let sports = group(&alice, provider, "Sports", Values::new().set("type", "live")).await?;
+    let on = channel(&alice, provider, news, true, false).await?;
+    channel(&alice, provider, news, false, false).await?;
+    channel(&alice, provider, sports, true, false).await?;
+
+    // The group's channels, on the status tabs, without the group or playlist columns
+    app.get(format!("/groups/{news}/edit"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("groups/Edit")
+        .equals("title", "News")
+        .equals("table_title", "Live Channels")
+        .equals("form.values.name", "News")
+        .equals("table.tabs.0.label", "All Live Channels")
+        .equals("table.tabs.0.badge", 2)
+        .equals("table.tabs.1.badge", 1)
+        .equals("table.pagination.total", 2)
+        .equals("table.header_actions", json!([]))
+        .satisfies("table.columns", |columns: Vec<serde_json::Value>| {
+            !columns
+                .iter()
+                .any(|column| column["name"] == "group" || column["name"] == "playlist")
+        })
+        .satisfies("actions.0.children", |children: Vec<serde_json::Value>| {
+            let names: Vec<&str> = children.iter().filter_map(|child| child["name"].as_str()).collect();
+            names.contains(&"move")
+                && names.contains(&"merge")
+                && !names.contains(&"stream_profile")
+                && !names.contains(&"delete")
+        });
+    app.get(format!("/groups/{news}/edit?activeTab=enabled"))
+        .acting_as(&alice)
+        .await
+        .assert_inertia()
+        .equals("table.pagination.total", 1)
+        .equals("table.rows.0.key", on.to_string());
+    app.get(format!("/groups/{news}/edit"))
+        .acting_as(&bob)
+        .await
+        .assert_not_found();
+    app.get(format!("/vod-groups/{news}/edit"))
+        .acting_as(&alice)
+        .await
+        .assert_not_found();
+
+    app.put(format!("/groups/{news}"))
+        .acting_as(&alice)
+        .json(json!({"name": "", "sort_order": 3}))
+        .await
+        .assert_unprocessable();
+    app.put(format!("/groups/{news}"))
+        .acting_as(&alice)
+        .json(json!({"name": "Headlines", "sort_order": 3, "enabled": true, "aed_profile_id": null}))
+        .await
+        .assert_redirect();
+    assert_eq!(column::<String>("groups", news, "name").await?, "Headlines");
+    assert!(column::<bool>("groups", news, "enabled").await?);
+
+    // A merged group lists its children, which detach back out
+    let merged = group(
+        &alice,
+        provider,
+        "All Sports",
+        Values::new()
+            .set("type", "live")
+            .set("is_merged", true)
+            .set("custom", true),
+    )
+    .await?;
+    db::table("groups")
+        .filter(col("id").eq(sports))
+        .update(Values::new().set("parent_id", merged))
+        .await?;
+    app.get(format!("/groups/{merged}/edit"))
+        .acting_as(&alice)
+        .await
+        .assert_inertia()
+        .equals("table_title", "Merged Groups")
+        .equals("table.rows.0.key", sports.to_string())
+        .equals("table.rows.0.cells.channels_count", 1)
+        .equals("values.children", json!([sports.to_string()]))
+        .equals("actions.0.name", "manage_children")
+        .satisfies("form.tabs.0.sections.0.fields", |fields: Vec<serde_json::Value>| {
+            !fields.iter().any(|field| field["name"] == "enabled")
+        });
+    app.post(format!("/groups/{sports}/detach"))
+        .acting_as(&alice)
+        .json(json!({}))
+        .await
+        .assert_redirect();
+    let parent = db::table("groups")
+        .filter(col("id").eq(sports))
+        .value::<Option<i64>>("parent_id")
+        .await?
+        .flatten();
+    assert_eq!(parent, None);
+
+    // A custom group's page deletes back to the list
+    app.delete(format!("/groups/{merged}?to=index"))
+        .acting_as(&alice)
+        .await
+        .assert_redirect_to("/groups");
     Ok(())
 }

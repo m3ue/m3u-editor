@@ -111,7 +111,7 @@ pub struct ChannelQuery {
 }
 
 impl ChannelQuery {
-    fn table(&self) -> TableQuery {
+    pub(in crate::http::handlers::ui::content) fn table(&self) -> TableQuery {
         TableQuery {
             search: self.search.clone(),
             sort: self.sort.clone(),
@@ -198,34 +198,106 @@ pub(super) fn stats_empty(stats: &Option<Value>) -> bool {
     }
 }
 
+/// `ListChannels::setupTabs($groupId)` (and `ListVod`'s, with its DVR tab): a group's channels
+/// by status, with the picked tab.
+pub(super) async fn status_tabs(
+    base: impl Fn() -> db::Builder<Channel>,
+    vod: bool,
+    active: Option<&str>,
+) -> laravel::Result<(Vec<TableTab>, String)> {
+    let all = if vod { "All VOD Channels" } else { "All Live Channels" };
+    let mut names = vec![
+        ("all", all),
+        ("enabled", "Enabled"),
+        ("disabled", "Disabled"),
+        ("failover", "Failover"),
+        ("custom", "Custom"),
+    ];
+    if vod {
+        names.push(("dvr", "DVR"));
+    }
+    let mut tabs = Vec::with_capacity(names.len());
+    for (name, label) in names {
+        let count = status_filtered(base(), name).count().await? as i64;
+        tabs.push(TableTab::new(name, &lang::get(label), None, Some(count)));
+    }
+    let active = active
+        .filter(|tab| tabs.iter().any(|offered| offered.name == *tab))
+        .unwrap_or("all")
+        .to_owned();
+    Ok((tabs, active))
+}
+
+/// A status tab's channels.
+pub(super) fn status_filtered(records: db::Builder<Channel>, tab: &str) -> db::Builder<Channel> {
+    match tab {
+        "enabled" => records.filter(Channel::enabled.eq(true)),
+        "disabled" => records.filter(Channel::enabled.eq(false)),
+        "failover" => records.has(Channel::failovers),
+        "custom" => records.filter(Channel::is_custom.eq(true)),
+        "dvr" => records.filter(Channel::dvr_recording_id.is_not_null()),
+        _ => records,
+    }
+}
+
 /// The table (`setupTable()`), on its playlist's tab (`getTabs()`).
 async fn table(user: &User, query: &ChannelQuery, root_url: &str) -> laravel::Result<Table> {
+    table_in(user, query, root_url, None).await
+}
+
+/// A group's channels (`ChannelsRelationManager`): the status tabs instead of the playlists',
+/// without the group and playlist columns or the page's header actions.
+pub(in crate::http::handlers::ui::content) async fn group_table(
+    user: &User,
+    group_id: i64,
+    query: &ChannelQuery,
+    root_url: &str,
+) -> laravel::Result<Table> {
+    table_in(user, query, root_url, Some(group_id)).await
+}
+
+async fn table_in(user: &User, query: &ChannelQuery, root_url: &str, group: Option<i64>) -> laravel::Result<Table> {
     let playlists = playlists(user).await?;
-    let mut tabs = Vec::with_capacity(playlists.len() + 1);
-    let mut total = 0;
-    for playlist in &playlists {
-        let count = owned(user).filter(Channel::playlist_id.eq(playlist.id)).count().await? as i64;
-        total += count;
-        tabs.push(TableTab::new(
-            &format!("playlist_{}", playlist.id),
-            &playlist.name,
-            None,
-            Some(count),
-        ));
-    }
-    tabs.insert(0, TableTab::new("all", &lang::get("All Playlists"), None, Some(total)));
-    let active_tab = query
-        .active_tab
-        .clone()
-        .filter(|tab| tabs.iter().any(|offered| &offered.name == tab))
-        .unwrap_or_else(|| "all".to_owned());
+    let (tabs, active_tab) = match group {
+        Some(group_id) => {
+            status_tabs(
+                || owned(user).filter(Channel::group_id.eq(group_id)),
+                false,
+                query.active_tab.as_deref(),
+            )
+            .await?
+        }
+        None => {
+            let mut tabs = Vec::with_capacity(playlists.len() + 1);
+            let mut total = 0;
+            for playlist in &playlists {
+                let count = owned(user).filter(Channel::playlist_id.eq(playlist.id)).count().await? as i64;
+                total += count;
+                tabs.push(TableTab::new(
+                    &format!("playlist_{}", playlist.id),
+                    &playlist.name,
+                    None,
+                    Some(count),
+                ));
+            }
+            tabs.insert(0, TableTab::new("all", &lang::get("All Playlists"), None, Some(total)));
+            let active_tab = query
+                .active_tab
+                .clone()
+                .filter(|tab| tabs.iter().any(|offered| &offered.name == tab))
+                .unwrap_or_else(|| "all".to_owned());
+            (tabs, active_tab)
+        }
+    };
 
     let filters = filters(query);
     let mut records = owned(user)
         .with(Channel::playlist)
         .with_count(Channel::failovers)
         .order_by(Channel::sort.asc());
-    if let Some(playlist_id) = active_tab
+    if let Some(group_id) = group {
+        records = status_filtered(records.filter(Channel::group_id.eq(group_id)), &active_tab);
+    } else if let Some(playlist_id) = active_tab
         .strip_prefix("playlist_")
         .and_then(|id| id.parse::<i64>().ok())
     {
@@ -457,13 +529,17 @@ async fn table(user: &User, query: &ChannelQuery, root_url: &str) -> laravel::Re
     Ok(Table {
         tabs,
         active_tab: Some(active_tab),
-        columns: columns(proxy_column),
+        columns: scoped_columns(columns(proxy_column), group.is_some()),
         rows,
         search: query.search.clone().filter(|search| !search.trim().is_empty()),
         searchable: true,
         sort,
         pagination,
-        header_actions: header_actions(user, &playlist_choices).await?,
+        header_actions: if group.is_some() {
+            Vec::new()
+        } else {
+            header_actions(user, &playlist_choices).await?
+        },
         row_actions: vec![
             Action::visit("edit", "Edit", format!("{PATH}/{{key}}/edit"))
                 .icon(Icon::Pencil)
@@ -481,6 +557,17 @@ async fn table(user: &User, query: &ChannelQuery, root_url: &str) -> laravel::Re
 }
 
 /// `getTableColumns()`.
+/// A group's table leaves out the group and playlist columns (`showGroup`, `showPlaylist`).
+pub(super) fn scoped_columns(columns: Vec<Column>, scoped: bool) -> Vec<Column> {
+    if !scoped {
+        return columns;
+    }
+    columns
+        .into_iter()
+        .filter(|column| column.name != "group" && column.name != "playlist")
+        .collect()
+}
+
 fn columns(proxy_column: bool) -> Vec<Column> {
     let cells = format!("{PATH}/{{key}}/cells");
     let flags = format!("{PATH}/{{key}}/flags");

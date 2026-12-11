@@ -217,7 +217,14 @@ export function ActionDialog({
 }
 
 /** A page's header actions, for `PageHeader`'s `actions`: buttons, or a menu on small screens. */
-export function HeaderActions({ actions }: { actions: Action[] }) {
+export function HeaderActions({
+    actions,
+    values,
+}: {
+    actions: Action[];
+    /** The actions' forms' starting values (a record's). */
+    values?: Record<string, unknown>;
+}) {
     // A `modal()` group keeps its own button on small screens; the rest fold into one menu
     const modals = actions.filter((action) => action.modal && action.children.length > 0);
     const rest = actions.filter((action) => !modals.includes(action));
@@ -227,16 +234,17 @@ export function HeaderActions({ actions }: { actions: Action[] }) {
             <div className="hidden items-center gap-2 md:flex">
                 {actions.map((action) =>
                     action.modal && action.children.length > 0 ? (
-                        <GroupModal key={action.name} group={action} labeled />
+                        <GroupModal key={action.name} group={action} values={values} labeled />
                     ) : action.children.length > 0 ? (
                         <ActionMenu
                             key={action.name}
                             actions={action.children}
                             label={action.label}
                             icon={action.icon}
+                            values={values}
                         />
                     ) : (
-                        <ActionButton key={action.name} action={action} disabled={action.disabled} />
+                        <ActionButton key={action.name} action={action} values={values} disabled={action.disabled} />
                     ),
                 )}
             </div>
@@ -245,12 +253,13 @@ export function HeaderActions({ actions }: { actions: Action[] }) {
                     actions={rest.flatMap((action) => (action.children.length > 0 ? action.children : [action]))}
                     label={__('Actions')}
                     icon={null}
+                    values={values}
                     triggerClassName="md:hidden"
                 />
             )}
             {modals.map((action) => (
                 <div key={action.name} className="md:hidden">
-                    <GroupModal group={action} />
+                    <GroupModal group={action} values={values} />
                 </div>
             ))}
         </>

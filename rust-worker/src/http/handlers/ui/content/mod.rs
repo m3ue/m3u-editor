@@ -190,6 +190,10 @@ pub(super) fn routes(route: &mut Router) {
     route.post("/groups/bouquet", groups::actions::bouquet_selected_live);
     route.post("/groups/merged-group", groups::actions::add_to_merged_group_live);
     route.delete("/groups/{record}", groups::destroy);
+    route.get("/groups/{record}/edit", groups::form::edit);
+    route.put("/groups/{record}", groups::form::update);
+    route.post("/groups/detach", groups::form::detach_selected_live);
+    route.post("/groups/{record}/detach", groups::form::detach_live);
     route.put("/groups/{record}/cells", groups::cells);
     route.put("/groups/{record}/flags", groups::flags);
     route.get("/groups/{record}/move-targets", groups::group_move_targets);
@@ -233,6 +237,10 @@ pub(super) fn routes(route: &mut Router) {
     route.post("/vod-groups/bouquet", groups::actions::bouquet_selected_vod);
     route.post("/vod-groups/merged-group", groups::actions::add_to_merged_group_vod);
     route.delete("/vod-groups/{record}", groups::vod_destroy);
+    route.get("/vod-groups/{record}/edit", groups::form::vod_edit);
+    route.put("/vod-groups/{record}", groups::form::vod_update);
+    route.post("/vod-groups/detach", groups::form::vod_detach_selected);
+    route.post("/vod-groups/{record}/detach", groups::form::vod_detach);
     route.put("/vod-groups/{record}/cells", groups::vod_cells);
     route.put("/vod-groups/{record}/flags", groups::vod_flags);
     route.get("/vod-groups/{record}/move-targets", groups::vod_group_move_targets);

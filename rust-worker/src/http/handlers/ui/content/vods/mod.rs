@@ -16,7 +16,8 @@ use laravel_rust_wayfinder::Page;
 use serde_json::Value;
 
 use super::channels::{
-    Cells, Flags, LogoType, channel_number_label, limit, stats_empty, update_cells, update_flags, update_logo_type,
+    Cells, Flags, LogoType, channel_number_label, limit, scoped_columns, stats_empty, status_filtered, status_tabs,
+    update_cells, update_flags, update_logo_type,
 };
 use super::find_replace;
 use super::merge::{self, Content, MergeForm, UnmergePlaylistForm};
@@ -109,7 +110,7 @@ pub struct VodQuery {
 }
 
 impl VodQuery {
-    fn table(&self) -> TableQuery {
+    pub(in crate::http::handlers::ui::content) fn table(&self) -> TableQuery {
         TableQuery {
             search: self.search.clone(),
             sort: self.sort.clone(),
@@ -180,35 +181,65 @@ fn release_date(channel: &Channel) -> String {
 
 /// The table (`setupTable()`), on its playlist's tab (`getTabs()`).
 async fn table(user: &User, query: &VodQuery, root_url: &str) -> laravel::Result<Table> {
+    table_in(user, query, root_url, None).await
+}
+
+/// A VOD group's channels (`VodRelationManager`): the status tabs instead of the playlists',
+/// without the group and playlist columns or the page's header actions.
+pub(in crate::http::handlers::ui::content) async fn group_table(
+    user: &User,
+    group_id: i64,
+    query: &VodQuery,
+    root_url: &str,
+) -> laravel::Result<Table> {
+    table_in(user, query, root_url, Some(group_id)).await
+}
+
+async fn table_in(user: &User, query: &VodQuery, root_url: &str, group: Option<i64>) -> laravel::Result<Table> {
     let playlists = Playlist::query()
         .filter(Playlist::user_id.eq(user.id))
         .order_by(Playlist::name.asc())
         .get()
         .await?;
-    let mut tabs = Vec::with_capacity(playlists.len() + 1);
-    let mut total = 0;
-    for playlist in &playlists {
-        let count = owned(user).filter(Channel::playlist_id.eq(playlist.id)).count().await? as i64;
-        total += count;
-        tabs.push(TableTab::new(
-            &format!("playlist_{}", playlist.id),
-            &playlist.name,
-            None,
-            Some(count),
-        ));
-    }
-    tabs.insert(0, TableTab::new("all", &lang::get("All Playlists"), None, Some(total)));
-    let active_tab = query
-        .active_tab
-        .clone()
-        .filter(|tab| tabs.iter().any(|offered| &offered.name == tab))
-        .unwrap_or_else(|| "all".to_owned());
+    let (tabs, active_tab) = match group {
+        Some(group_id) => {
+            status_tabs(
+                || owned(user).filter(Channel::group_id.eq(group_id)),
+                true,
+                query.active_tab.as_deref(),
+            )
+            .await?
+        }
+        None => {
+            let mut tabs = Vec::with_capacity(playlists.len() + 1);
+            let mut total = 0;
+            for playlist in &playlists {
+                let count = owned(user).filter(Channel::playlist_id.eq(playlist.id)).count().await? as i64;
+                total += count;
+                tabs.push(TableTab::new(
+                    &format!("playlist_{}", playlist.id),
+                    &playlist.name,
+                    None,
+                    Some(count),
+                ));
+            }
+            tabs.insert(0, TableTab::new("all", &lang::get("All Playlists"), None, Some(total)));
+            let active_tab = query
+                .active_tab
+                .clone()
+                .filter(|tab| tabs.iter().any(|offered| &offered.name == tab))
+                .unwrap_or_else(|| "all".to_owned());
+            (tabs, active_tab)
+        }
+    };
 
     let mut records = owned(user)
         .with(Channel::playlist)
         .with_count(Channel::failovers)
         .order_by(Channel::sort.asc());
-    if let Some(playlist_id) = active_tab
+    if let Some(group_id) = group {
+        records = status_filtered(records.filter(Channel::group_id.eq(group_id)), &active_tab);
+    } else if let Some(playlist_id) = active_tab
         .strip_prefix("playlist_")
         .and_then(|id| id.parse::<i64>().ok())
     {
@@ -395,13 +426,17 @@ async fn table(user: &User, query: &VodQuery, root_url: &str) -> laravel::Result
     Ok(Table {
         tabs,
         active_tab: Some(active_tab),
-        columns: columns(proxy_column),
+        columns: scoped_columns(columns(proxy_column), group.is_some()),
         rows,
         search: query.search.clone().filter(|search| !search.trim().is_empty()),
         searchable: true,
         sort,
         pagination,
-        header_actions: header_actions(user, &playlist_choices).await?,
+        header_actions: if group.is_some() {
+            Vec::new()
+        } else {
+            header_actions(user, &playlist_choices).await?
+        },
         row_actions: actions::row_actions(),
         bulk_actions: actions::bulk_actions(user).await?,
         empty: "No VOD channels".to_owned(),

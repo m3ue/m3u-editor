@@ -711,6 +711,7 @@ pub enum Icon {
     Trophy,
     Tv,
     Undo2,
+    Unlink,
     Upload,
     UserPlus,
     VenetianMask,
