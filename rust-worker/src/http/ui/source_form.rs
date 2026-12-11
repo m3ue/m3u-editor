@@ -1,25 +1,30 @@
 //! A source's edit form (`EditPlaylist`, `PlaylistResource::getForm()`), tab by tab: General,
-//! Auth and Scheduling so far. A tab not ported yet isn't drawn, so its fields aren't sent and its
+//! Auth, Type (without its Provider Profiles yet) and Scheduling so far. A tab not ported yet isn't drawn, so its fields aren't sent and its
 //! columns keep their values.
 
 use std::collections::BTreeMap;
 
 use laravel::auth::Authenticated;
 use laravel::db::{self, col};
+use laravel::http::UploadedFile;
 use laravel::prelude::*;
 use laravel::time::tz::TimeZone;
 use laravel::validation::{Field as InputField, RuleError, Sometimes, ValidationRule, invalid};
 use laravel_rust_wayfinder::Page;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::default_auth::{self, UrlSafeCredential};
-use super::resource::{Action, Choice, Field, Form, FormSection, FormTab, Icon, Method, toast};
+use super::resource::{
+    Action, Choice, Field, FieldAction, Form, FormSection, FormTab, Icon, Method, persistent_toast, toast,
+};
 use super::sources::{find, fresh_timestamp};
+use super::url_rules::{UrlIsAllowed, UrlOrLocalPath};
+use crate::media::vod_metadata::Xtream;
 use crate::models::{MediaServerIntegration, Network, Playlist, PlaylistAuth, User};
-use crate::playlist::actions;
+use crate::playlist::{actions, xtream_account, xtream_connection};
 use crate::support::cron::{self, NextRun};
 use crate::support::settings::GeneralSettings;
-use crate::support::{lang, php_date_format};
+use crate::support::{json as php_json, lang, php_date_format};
 
 /// A source's form page.
 #[derive(Page)]
@@ -132,6 +137,8 @@ async fn form(playlist: &Playlist, settings: &GeneralSettings) -> laravel::Resul
     )
     .icon(Icon::KeyRound);
 
+    let types = type_tab(playlist);
+
     let scheduling = FormTab::new(
         "scheduling",
         "Scheduling",
@@ -168,7 +175,29 @@ async fn form(playlist: &Playlist, settings: &GeneralSettings) -> laravel::Resul
     )
     .icon(Icon::CalendarClock);
 
+    let config = |key: &str| playlist.config(key).cloned().unwrap_or(Value::Null);
+    let fallback_urls: Vec<String> = crate::playlist::output::items(playlist.xtream_fallback_urls.as_ref())
+        .iter()
+        .map(php_json::to_string)
+        .collect();
     let values = BTreeMap::from([
+        ("xtream".to_owned(), json!(if playlist.xtream { "1" } else { "0" })),
+        ("xtream_url".to_owned(), config("url")),
+        ("xtream_fallback_urls".to_owned(), json!(fallback_urls)),
+        ("xtream_username".to_owned(), config("username")),
+        ("xtream_password".to_owned(), config("password")),
+        ("xtream_output".to_owned(), config("output")),
+        ("xtream_import_options".to_owned(), config("import_options")),
+        (
+            "xtream_import_epg".to_owned(),
+            json!(php_json::truthy(&config("import_epg"))),
+        ),
+        ("url".to_owned(), json!(playlist.url)),
+        ("user_agent".to_owned(), json!(playlist.user_agent)),
+        (
+            "disable_ssl_verification".to_owned(),
+            json!(playlist.disable_ssl_verification),
+        ),
         ("name".to_owned(), json!(playlist.name)),
         ("short_urls_enabled".to_owned(), json!(playlist.short_urls_enabled)),
         ("edit_uuid".to_owned(), json!(false)),
@@ -192,10 +221,141 @@ async fn form(playlist: &Playlist, settings: &GeneralSettings) -> laravel::Resul
     Ok(Form {
         url: format!("/playlists/{}", playlist.id),
         method: Method::Put,
-        tabs: vec![general, auth, scheduling],
+        tabs: vec![general, auth, types, scheduling],
         values,
         submit_label: "Save changes".to_owned(),
     })
+}
+
+/// The Type tab: an M3U URL or file, or an Xtream account (its URL and failover URLs, its
+/// credentials and what it imports), then the request settings.
+fn type_tab(playlist: &Playlist) -> FormTab {
+    let xtream_only = |field: Field| field.visible_when_equals("xtream", "1");
+    let m3u_only = |field: Field| field.visible_when_equals("xtream", "0");
+
+    let mut source = vec![
+        Field::buttons(
+            "xtream",
+            "Playlist type",
+            vec![
+                Choice::new("0", "m3u8 url or local file").icon(Icon::Link),
+                Choice::new("1", "Xtream API").icon(Icon::Zap),
+            ],
+        )
+        .default("0")
+        .column_span_full(),
+        xtream_only(
+            Field::text("xtream_url", "Xtream API URL")
+                .required()
+                .column_span_full()
+                .help("Enter the full url, using <url>:<port> format - without trailing slash (/).")
+                .action(
+                    FieldAction::new(
+                        "test_xtream_connection",
+                        "Test connection",
+                        format!("/playlists/{}/test-xtream", playlist.id),
+                    )
+                    .icon(Icon::Signal)
+                    .tooltip("Test Xtream API connection using the credentials below")
+                    .sends(&[
+                        "xtream_url",
+                        "xtream_username",
+                        "xtream_password",
+                        "user_agent",
+                        "disable_ssl_verification",
+                    ]),
+                ),
+        ),
+        m3u_only(
+            Field::text("url", "URL or Local file path")
+                .column_span_full()
+                .help("Enter the URL of the playlist file. If this is a local file, you can enter a full or relative path. If changing URL, the playlist will be re-imported. Use with caution as this could lead to data loss if the new playlist differs from the old one."),
+        ),
+        m3u_only(
+            Field::file("uploads", "File", &[])
+                .column_span_full()
+                .help("Upload the playlist file. This will be used to import groups and channels."),
+        ),
+    ];
+    // Filament's upload field shows the stored file; this one can't, so it's named beside it
+    if let Some(upload) = playlist.upload_path() {
+        let name = upload.rsplit('/').next().unwrap_or(&upload).to_owned();
+        source.push(m3u_only(
+            Field::display("current_upload", "Current file", name).column_span_full(),
+        ));
+    }
+
+    FormTab::new(
+        "type",
+        "Type",
+        vec![
+            FormSection::new(Some("Type"), source).columns(2),
+            FormSection::new(
+                Some("DNS failover URLs"),
+                vec![
+                    Field::list("xtream_fallback_urls", "Alternative URLs", "Add URL", Some(10))
+                        .column_span_full()
+                        .help("Alternative Xtream API URLs. If the primary URL fails during a sync, these will be tried in order (same credentials are used for all URLs).")
+                        .hint("Alternative Xtream API URLs to try if the primary URL fails during a sync operation. Stream URLs will be automatically updated to the resolved URL.")
+                        .item_action(
+                            FieldAction::new(
+                                "test_dns_url",
+                                "Test",
+                                format!("/playlists/{}/test-fallback-url", playlist.id),
+                            )
+                            .icon(Icon::Signal)
+                            .tooltip("Test connection to this fallback URL")
+                            .sends(&["user_agent", "disable_ssl_verification"]),
+                        ),
+                ],
+            )
+            .visible_when_equals("xtream", "1"),
+            FormSection::new(
+                Some("Config"),
+                vec![
+                    Field::text("xtream_username", "Xtream API Username").required(),
+                    Field::password("xtream_password", "Xtream API Password").required(),
+                    Field::select(
+                        "xtream_output",
+                        "Input Stream Format",
+                        [
+                            ("ts".to_owned(), "MPEG-TS (.ts)".to_owned()),
+                            ("m3u8".to_owned(), "HLS (.m3u8)".to_owned()),
+                        ],
+                    )
+                    .required()
+                    .default("ts")
+                    .hint("This is the format that will be used for the imported streams. If you change this later, the playlist will need to be synced for the changes to be applied."),
+                    Field::checkboxes(
+                        "xtream_import_options",
+                        "Groups and Streams to Import",
+                        [("live", "Live"), ("vod", "VOD"), ("series", "Series")]
+                            .map(|(value, label)| (value.to_owned(), label.to_owned(), None)),
+                    )
+                    .column_span(2)
+                    .help("NOTE: Playlist series can be managed in the Series section. You will need to enabled the VOD channels and Series you wish to import metadata for as it will only be imported for enabled channels and series."),
+                    Field::toggle("xtream_import_epg", "Import EPG")
+                        .on()
+                        .help("If your provider supports EPG, you can import it automatically."),
+                ],
+            )
+            .columns(3)
+            .visible_when_equals("xtream", "1"),
+            FormSection::new(
+                None,
+                vec![
+                    Field::text("user_agent", "User Agent")
+                        .required()
+                        .column_span(2)
+                        .help("User agent string to use for fetching the playlist."),
+                    Field::toggle("disable_ssl_verification", "Disable SSL verification")
+                        .help("Only disable this if you are having issues."),
+                ],
+            )
+            .columns(3),
+        ],
+    )
+    .icon(Icon::FileText)
 }
 
 /// The Playlist Auths the source may have: those assigned to it ("(currently assigned)"),
@@ -301,6 +461,32 @@ pub struct SourceForm {
     default_auth_mode: Sometimes<String>,
     #[validate(required, UrlSafeCredential, label = "Custom Password")]
     default_auth_password: Sometimes<String>,
+    #[validate(one_of("0", "1"), label = "Playlist type")]
+    xtream: Sometimes<String>,
+    #[validate(required, max_length(4000), url, UrlIsAllowed, label = "Xtream API URL")]
+    xtream_url: Sometimes<String>,
+    #[validate(
+        max_items(10),
+        each(required, max_length(4000), url, UrlIsAllowed),
+        label = "Alternative URLs"
+    )]
+    xtream_fallback_urls: Sometimes<Vec<String>>,
+    #[validate(required, label = "Xtream API Username")]
+    xtream_username: Sometimes<String>,
+    #[validate(required, label = "Xtream API Password")]
+    xtream_password: Sometimes<String>,
+    #[validate(required, one_of("ts", "m3u8"), label = "Input Stream Format")]
+    xtream_output: Sometimes<String>,
+    #[validate(each(one_of("live", "vod", "series")), label = "Groups and Streams to Import")]
+    xtream_import_options: Sometimes<Vec<String>>,
+    xtream_import_epg: Sometimes<bool>,
+    #[validate(max_length(255), UrlOrLocalPath, UrlIsAllowed, label = "URL or Local file path")]
+    url: Sometimes<Option<String>>,
+    #[validate(file, label = "File")]
+    uploads: Option<UploadedFile>,
+    #[validate(required, label = "User Agent")]
+    user_agent: Sometimes<String>,
+    disable_ssl_verification: Sometimes<bool>,
 }
 
 /// Save the form (`$playlist->update($data)`).
@@ -342,6 +528,74 @@ pub async fn update(user: Authenticated<User>, Params(id): Params<i64>, request:
         }
         after.default_auth_password = Some(password);
     }
+    if let Sometimes::Present(xtream) = &input.xtream {
+        after.xtream = xtream == "1";
+    }
+    // The `xtream_config.*` fields fill the config's keys, keeping the rest
+    let mut config = after
+        .xtream_config
+        .clone()
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({}));
+    let mut config_changed = false;
+    for (key, value) in [
+        ("url", input.xtream_url.present().map(|url| json!(url))),
+        (
+            "username",
+            input.xtream_username.present().map(|username| json!(username)),
+        ),
+        (
+            "password",
+            input.xtream_password.present().map(|password| json!(password)),
+        ),
+        ("output", input.xtream_output.present().map(|output| json!(output))),
+        (
+            "import_options",
+            input.xtream_import_options.present().map(|options| json!(options)),
+        ),
+        ("import_epg", input.xtream_import_epg.present().map(|epg| json!(epg))),
+    ] {
+        if let Some(value) = value {
+            config[key] = value;
+            config_changed = true;
+        }
+    }
+    if config_changed {
+        after.xtream_config = Some(config);
+    }
+    if let Sometimes::Present(urls) = input.xtream_fallback_urls {
+        after.xtream_fallback_urls = Some(json!(urls));
+    }
+    if let Sometimes::Present(url) = input.url {
+        after.url = url.filter(|url| !url.is_empty());
+    }
+    // `requiredWithout('uploads')` (and the file's `requiredWithout('url')`): an M3U source
+    // needs one, and a file already uploaded counts
+    if input.xtream.present().is_some()
+        && !after.xtream
+        && after.url.is_none()
+        && input.uploads.is_none()
+        && playlist.upload_path().is_none()
+    {
+        invalid!(url => lang::trans(
+            "The :attribute field is required when :values is not present.",
+            &[
+                ("attribute", &lang::trans("URL or Local file path", &[])),
+                ("values", &lang::trans("File", &[])),
+            ],
+        ));
+    }
+    if let Some(file) = input.uploads {
+        // `FileUpload::make('uploads')->disk('local')->directory('playlist')`, its path cast to JSON
+        let path = file.store("playlist").disk("local").await?;
+        after.uploads = Some(json!(path).to_string());
+    }
+    if let Sometimes::Present(agent) = input.user_agent {
+        after.user_agent = Some(agent);
+    }
+    if let Sometimes::Present(disabled) = input.disable_ssl_verification {
+        after.disable_ssl_verification = disabled;
+    }
     let now = fresh_timestamp().await?;
     // "Assigned Auths" (saved directly, not a column): only those the field offered
     if let Sometimes::Present(picked) = input.assigned_auth_ids {
@@ -358,4 +612,165 @@ pub async fn update(user: Authenticated<User>, Params(id): Params<i64>, request:
     actions::save(&playlist, &after, Some(&root), now).await?;
     toast("success", "Saved", None)?;
     Ok(Redirect::back())
+}
+
+/// What a connection test sends: the form's credentials and request settings, and a failover
+/// URL's `value`.
+#[laravel::input]
+#[validate(anyone)]
+pub struct ConnectionTest {
+    xtream_url: Option<String>,
+    xtream_username: Option<String>,
+    xtream_password: Option<String>,
+    user_agent: Option<String>,
+    disable_ssl_verification: Option<bool>,
+    value: Option<String>,
+}
+
+/// "Test connection" beside the Xtream API URL: the form's (unsaved) account.
+pub async fn test_xtream(
+    user: Authenticated<User>,
+    Params(id): Params<i64>,
+    Valid(input): Valid<ConnectionTest>,
+) -> laravel::Result<Redirect> {
+    find(&user, id).await?;
+    let filled = |value: &Option<String>| value.clone().filter(|value| !value.is_empty());
+    let (Some(url), Some(username), Some(password)) = (
+        filled(&input.xtream_url),
+        filled(&input.xtream_username),
+        filled(&input.xtream_password),
+    ) else {
+        toast(
+            "warning",
+            "Missing Credentials",
+            Some("Please fill in the Xtream API URL, username, and password before testing."),
+        )?;
+        return Ok(Redirect::back());
+    };
+    test_connection(
+        url,
+        username,
+        password,
+        &input,
+        "No valid response from the Xtream API. Check your URL, username, and password.",
+    )
+    .await?;
+    Ok(Redirect::back())
+}
+
+/// A failover URL's "Test": the URL with the source's saved credentials.
+pub async fn test_fallback_url(
+    user: Authenticated<User>,
+    Params(id): Params<i64>,
+    Valid(input): Valid<ConnectionTest>,
+) -> laravel::Result<Redirect> {
+    let playlist = find(&user, id).await?;
+    let Some(url) = input.value.clone().filter(|url| !url.is_empty()) else {
+        toast("warning", "Missing URL", Some("Please enter a URL first."))?;
+        return Ok(Redirect::back());
+    };
+    let saved = |key: &str| {
+        playlist
+            .config(key)
+            .filter(|value| php_json::truthy(value))
+            .map(php_json::to_string)
+    };
+    let (Some(username), Some(password)) = (saved("username"), saved("password")) else {
+        toast(
+            "warning",
+            "Missing Credentials",
+            Some("Save the playlist with Xtream credentials before testing a fallback URL."),
+        )?;
+        return Ok(Redirect::back());
+    };
+    test_connection(
+        url,
+        username,
+        password,
+        &input,
+        "No valid response from the Xtream API. Check the URL and credentials.",
+    )
+    .await?;
+    Ok(Redirect::back())
+}
+
+/// `XtreamService::make(xtream_config: ..)->withRequestSettings(..)->userInfo(timeout: 10)`,
+/// told in a toast: the account's details (kept until closed), or why it failed.
+async fn test_connection(
+    url: String,
+    username: String,
+    password: String,
+    input: &ConnectionTest,
+    no_response: &str,
+) -> laravel::Result<()> {
+    let xtream = Xtream {
+        server: url.clone(),
+        username,
+        password,
+        fallback_urls: Vec::new(),
+        user_agent: input
+            .user_agent
+            .clone()
+            .filter(|agent| !agent.is_empty())
+            .unwrap_or_else(|| xtream_connection::DEFAULT_USER_AGENT.to_owned()),
+        verify_tls: !input.disable_ssl_verification.unwrap_or(false),
+        retry_limit: 5,
+    };
+    let limited = xtream_connection::is_rate_limited(&xtream).await;
+    let outcome = xtream_account::user_info(xtream.clone(), 10, limited).await;
+    if outcome.cooldown_started {
+        xtream_connection::start_rate_limit_cooldown(&xtream).await;
+    }
+    let info = outcome.info.unwrap_or(Value::Null);
+    let user_info = info.get("user_info").filter(|user_info| !user_info.is_null());
+    let Some(user_info) = user_info else {
+        // A call that threw (rate limited, every URL down) says why, as the `catch` did
+        let message = outcome.error.unwrap_or_else(|| lang::trans(no_response, &[]));
+        toast("error", "Connection Failed", Some(&message))?;
+        return Ok(());
+    };
+    let server_info = info.get("server_info");
+    let text = |value: Option<&Value>, default: &str| {
+        value
+            .filter(|value| !value.is_null())
+            .map_or_else(|| default.to_owned(), php_json::to_string)
+    };
+    let status = text(user_info.get("status"), "Unknown");
+    let expires = match filled(user_info.get("exp_date")) {
+        // `date('Y-m-d', (int) $exp_date)`, in the editor's timezone
+        Some(expiry) => {
+            let timezone = GeneralSettings::load().await?.timezone();
+            laravel::time::Timestamp::from_second(php_json::int(expiry))
+                .map(|at| php_date_format::format(&at.to_zoned_datetime(timezone), "Y-m-d"))
+                .unwrap_or_default()
+        }
+        None => "Never".to_owned(),
+    };
+    let details = [
+        format!("Status: {status}"),
+        format!("Max Connections: {}", text(user_info.get("max_connections"), "?")),
+        format!("Active Connections: {}", text(user_info.get("active_cons"), "0")),
+        format!("Expires: {expires}"),
+        format!(
+            "Server: {}",
+            text(server_info.and_then(|server| server.get("url")), &url)
+        ),
+        format!(
+            "Server Time: {}",
+            filled(server_info.and_then(|server| server.get("time_now")))
+                .map_or_else(|| "Unknown".to_owned(), php_json::to_string)
+        ),
+    ]
+    .join("\n");
+    persistent_toast(
+        if status == "Active" { "success" } else { "warning" },
+        "Connection Successful",
+        Some(&details),
+    )?;
+    Ok(())
+}
+
+/// A value PHP's `empty()` passes.
+fn filled(value: Option<&Value>) -> Option<&Value> {
+    value.filter(|value| php_json::truthy(value))
 }

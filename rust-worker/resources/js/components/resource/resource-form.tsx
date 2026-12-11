@@ -1,4 +1,4 @@
-import { useForm, usePage } from '@inertiajs/react';
+import { router, useForm, usePage } from '@inertiajs/react';
 import { type FormEvent, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -7,7 +7,7 @@ import { FieldGroup } from '@/components/ui/field';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { __ } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
-import { type ColumnSpan, type Form, type FormTab } from '@/wayfinder/pages';
+import { type ColumnSpan, type FieldAction, type Form, type FormTab } from '@/wayfinder/pages';
 
 import { type FieldValue, FormField, initialValue, isVisible, payload } from './form-field';
 import { icons } from './icons';
@@ -59,7 +59,11 @@ export function ResourceForm({ form }: { form: Form }) {
         ),
     );
     const errors = state.errors as Record<string, string | undefined>;
-    const hasErrors = (candidate: FormTab) => tabFields(candidate).some((field) => errors[field.name]);
+    const [running, setRunning] = useState<string | null>(null);
+    /** A field's error, or the first of its items' (`urls.2`). */
+    const errorFor = (name: string) =>
+        errors[name] ?? Object.entries(errors).find(([key, message]) => key.startsWith(`${name}.`) && message)?.[1];
+    const hasErrors = (candidate: FormTab) => tabFields(candidate).some((field) => errorFor(field.name));
 
     const selectTab = (name: string) => {
         setTab(name);
@@ -68,14 +72,41 @@ export function ResourceForm({ form }: { form: Form }) {
         window.history.replaceState(window.history.state, '', next);
     };
 
+    /**
+     * Posts the fields an action sends (and a list item's value) to its route, which answers
+     * with a toast, leaving the form as it is.
+     */
+    const runAction = (action: FieldAction, key: string, value?: string) => {
+        const sent = payload(fields, state.data);
+        const data: Record<string, unknown> = Object.fromEntries(
+            action.sends.map((name) => [name, sent[name] ?? null]),
+        );
+        if (value !== undefined) {
+            data.value = value;
+        }
+        setRunning(key);
+        router.post(action.url, data as never, {
+            preserveState: true,
+            preserveScroll: true,
+            onFinish: () => setRunning(null),
+        });
+    };
+
     const submit = (event: FormEvent) => {
         event.preventDefault();
-        state.transform((data) => payload(fields, data));
-        state.submit(form.method, form.url, {
+        // A file goes as multipart, which browsers only POST: the method rides along as `_method`
+        const uploading = Object.values(state.data).some((value) => value instanceof File);
+        state.transform((data) => ({
+            ...payload(fields, data),
+            ...(uploading && form.method !== 'post' ? { _method: form.method } : {}),
+        }));
+        state.submit(uploading ? 'post' : form.method, form.url, {
             preserveScroll: true,
             onError: (failed) => {
                 const errored = form.tabs.filter((candidate) =>
-                    tabFields(candidate).some((field) => field.name in failed),
+                    tabFields(candidate).some((field) =>
+                        Object.keys(failed).some((key) => key === field.name || key.startsWith(`${field.name}.`)),
+                    ),
                 );
                 if (errored.length > 0 && !errored.some((candidate) => candidate.name === tab)) {
                     selectTab(errored[0].name);
@@ -107,6 +138,9 @@ export function ResourceForm({ form }: { form: Form }) {
                 {form.tabs.map((candidate) => (
                     <TabsContent key={candidate.name} value={candidate.name} className="grid gap-4">
                         {candidate.sections.map((section, index) => {
+                            if (!isVisible(section, state.data)) {
+                                return null;
+                            }
                             const visible = section.fields.filter((field) => isVisible(field, state.data));
                             return (
                                 <Card key={section.label ?? index}>
@@ -125,7 +159,17 @@ export function ResourceForm({ form }: { form: Form }) {
                                                     <FormField
                                                         field={field}
                                                         value={state.data[field.name] ?? null}
-                                                        error={errors[field.name]}
+                                                        error={errorFor(field.name)}
+                                                        running={running}
+                                                        onAction={(action, value, index) =>
+                                                            runAction(
+                                                                action,
+                                                                index === undefined
+                                                                    ? action.name
+                                                                    : `${action.name}:${index}`,
+                                                                value,
+                                                            )
+                                                        }
                                                         onChange={(value) => state.setData(field.name, value)}
                                                     />
                                                 </div>

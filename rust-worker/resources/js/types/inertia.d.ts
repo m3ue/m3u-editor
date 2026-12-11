@@ -4,7 +4,12 @@ declare module '@inertiajs/core' {
     export interface InertiaConfig {
         sharedPageProps: SharedData;
         flashDataType: {
-            toast?: { type: 'success' | 'error' | 'info' | 'warning'; message: string; description?: string };
+            toast?: {
+                type: 'success' | 'error' | 'info' | 'warning';
+                message: string;
+                description?: string;
+                persistent?: boolean;
+            };
         };
     }
 }

@@ -15,6 +15,7 @@ import {
     Globe,
     History,
     KeyRound,
+    Link,
     type LucideIcon,
     Pencil,
     Plus,
@@ -22,6 +23,7 @@ import {
     RotateCcw,
     ScrollText,
     Settings,
+    Signal,
     Sparkles,
     Trash2,
     Trophy,
@@ -29,6 +31,7 @@ import {
     Upload,
     UserPlus,
     VenetianMask,
+    Zap,
 } from 'lucide-react';
 
 import { type Icon } from '@/wayfinder/pages';
@@ -51,12 +54,14 @@ export const icons: Record<Icon, LucideIcon> = {
     globe: Globe,
     history: History,
     'key-round': KeyRound,
+    link: Link,
     pencil: Pencil,
     plus: Plus,
     'refresh-cw': RefreshCw,
     'rotate-ccw': RotateCcw,
     'scroll-text': ScrollText,
     settings: Settings,
+    signal: Signal,
     sparkles: Sparkles,
     trash2: Trash2,
     trophy: Trophy,
@@ -64,4 +69,5 @@ export const icons: Record<Icon, LucideIcon> = {
     upload: Upload,
     'user-plus': UserPlus,
     'venetian-mask': VenetianMask,
+    zap: Zap,
 };

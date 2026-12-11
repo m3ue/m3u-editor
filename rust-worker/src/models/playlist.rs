@@ -34,6 +34,7 @@ pub struct Playlist {
     #[default]
     pub xtream: bool,
     pub xtream_config: Option<Value>,
+    pub xtream_fallback_urls: Option<Value>,
     pub xtream_status: Option<Value>,
     #[default]
     pub enable_proxy: bool,
@@ -41,6 +42,9 @@ pub struct Playlist {
     pub available_streams: i32,
     pub source_type: Option<String>,
     pub uploads: Option<String>,
+    pub user_agent: Option<String>,
+    #[default]
+    pub disable_ssl_verification: bool,
     #[default]
     pub profiles_enabled: bool,
     #[default]
@@ -78,6 +82,11 @@ pub struct Playlist {
 }
 
 impl Playlist {
+    /// A key of `xtream_config`.
+    pub fn config(&self, key: &str) -> Option<&Value> {
+        self.xtream_config.as_ref()?.get(key)
+    }
+
     /// The upload (`uploads`, cast to an array): its stored path.
     pub fn upload_path(&self) -> Option<String> {
         Self::decode_upload(self.uploads.as_deref())

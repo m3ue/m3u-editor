@@ -11,6 +11,22 @@ export const edit = $action<{ record: $Value } | [record: $Value] | $Value, ['ge
     segments: ['playlists', ['', { name: 'record' }], 'edit'],
 });
 
+/** `POST /playlists/{record}/test-fallback-url`: `app::http::ui::source_form::test_fallback_url` */
+export const testFallbackUrl = $action<{ record: $Value } | [record: $Value] | $Value, ['post']>({
+    handler: 'app::http::ui::source_form::test_fallback_url',
+    methods: ['post'],
+    uri: '/playlists/{record}/test-fallback-url',
+    segments: ['playlists', ['', { name: 'record' }], 'test-fallback-url'],
+});
+
+/** `POST /playlists/{record}/test-xtream`: `app::http::ui::source_form::test_xtream` */
+export const testXtream = $action<{ record: $Value } | [record: $Value] | $Value, ['post']>({
+    handler: 'app::http::ui::source_form::test_xtream',
+    methods: ['post'],
+    uri: '/playlists/{record}/test-xtream',
+    segments: ['playlists', ['', { name: 'record' }], 'test-xtream'],
+});
+
 /** `PUT /playlists/{record}`: `app::http::ui::source_form::update` */
 export const update = $action<{ record: $Value } | [record: $Value] | $Value, ['put']>({
     handler: 'app::http::ui::source_form::update',
@@ -19,4 +35,4 @@ export const update = $action<{ record: $Value } | [record: $Value] | $Value, ['
     segments: ['playlists', ['', { name: 'record' }]],
 });
 
-export default { edit, update };
+export default { edit, testFallbackUrl, testXtream, update };

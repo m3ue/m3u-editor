@@ -26,10 +26,12 @@ import { Textarea } from '@/components/ui/textarea';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { __ } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
-import { type Field as FieldDefinition } from '@/wayfinder/pages';
+import { type FieldAction, type Field as FieldDefinition } from '@/wayfinder/pages';
 
 import { CronHelper } from './cron-helper';
+import { FieldActionButton } from './field-action-button';
 import { icons } from './icons';
+import { ListInput } from './list-input';
 import { MultiSelect } from './multi-select';
 
 /** What a form holds for a field. */
@@ -47,6 +49,7 @@ export function initialValue(field: FieldDefinition, values?: Record<string, unk
         case 'buttons':
             return field.input.default ?? '';
         case 'multi_select':
+        case 'list':
             return field.input.default;
         case 'number':
             return field.input.default === null ? '' : String(field.input.default);
@@ -65,14 +68,14 @@ export function initialValue(field: FieldDefinition, values?: Record<string, unk
     }
 }
 
-/** Whether a field shows: always, or while every toggle it follows is on. */
-export function isVisible(field: FieldDefinition, data: Record<string, unknown>): boolean {
+/** Whether a field (or section) shows: always, or while every field it follows holds its value. */
+export function isVisible(field: Pick<FieldDefinition, 'visible_when'>, data: Record<string, unknown>): boolean {
     return field.visible_when.every((condition) => data[condition.field] === condition.value);
 }
 
 /**
  * What a form sends: its fields that show (Filament leaves hidden fields out of its data),
- * numbers as numbers, and no display text.
+ * numbers as numbers, a file only when one is picked, and no display text.
  */
 export function payload(fields: FieldDefinition[], data: Record<string, unknown>): Record<string, unknown> {
     const sent: Record<string, unknown> = {};
@@ -80,6 +83,10 @@ export function payload(fields: FieldDefinition[], data: Record<string, unknown>
     for (const [name, value] of Object.entries(data)) {
         const field = byName.get(name);
         if (field && (!isVisible(field, data) || field.input.type === 'display')) {
+            continue;
+        }
+        // No file picked: the stored one stays
+        if (field?.input.type === 'file' && !(value instanceof File)) {
             continue;
         }
         if (field?.input.type === 'number') {
@@ -140,11 +147,17 @@ export function FormField({
     field,
     value,
     error,
+    running,
+    onAction,
     onChange,
 }: {
     field: FieldDefinition;
     value: FieldValue;
     error?: string;
+    /** The action running, `name` (or `name:index` for a list item's). */
+    running?: string | null;
+    /** Runs one of the field's actions, a list item's with the item. */
+    onAction?: (action: FieldAction, value?: string, index?: number) => void;
     onChange: (value: FieldValue) => void;
 }) {
     const [revealed, setRevealed] = useState(false);
@@ -295,6 +308,27 @@ export function FormField({
         );
     }
 
+    if (field.input.type === 'list') {
+        return (
+            <Field data-invalid={!!error}>
+                {labelRow}
+                <ListInput
+                    id={id}
+                    value={Array.isArray(value) ? value : []}
+                    placeholder={placeholder}
+                    maxItems={field.input.max_items}
+                    addLabel={field.input.add_label}
+                    itemAction={field.input.item_action}
+                    running={running}
+                    onAction={onAction}
+                    onChange={onChange}
+                />
+                {help}
+                {invalid}
+            </Field>
+        );
+    }
+
     if (field.input.type === 'display') {
         return (
             <Field>
@@ -332,7 +366,7 @@ export function FormField({
                 />
             )}
             {(field.input.type === 'text' || field.input.type === 'email' || field.input.type === 'cron') &&
-                (field.suffix ? (
+                (field.suffix || (onAction && field.actions.length > 0) ? (
                     <InputGroup>
                         <InputGroupInput
                             id={id}
@@ -343,7 +377,16 @@ export function FormField({
                             onChange={(event) => onChange(event.target.value)}
                         />
                         <InputGroupAddon align="inline-end">
-                            <InputGroupText>{field.suffix}</InputGroupText>
+                            {field.suffix && <InputGroupText>{field.suffix}</InputGroupText>}
+                            {onAction &&
+                                field.actions.map((action) => (
+                                    <FieldActionButton
+                                        key={action.name}
+                                        action={action}
+                                        running={running === action.name}
+                                        onRun={() => onAction(action)}
+                                    />
+                                ))}
                         </InputGroupAddon>
                     </InputGroup>
                 ) : (

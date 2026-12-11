@@ -13,6 +13,7 @@ mod not_ported;
 pub mod resource;
 mod source_form;
 mod sources;
+mod url_rules;
 mod users;
 
 use laravel::auth::{Authenticate, RedirectIfAuthenticated};
@@ -76,6 +77,8 @@ pub fn routes(route: &mut Router) {
             route.get("/playlists/{record}/links/{kind}", sources::link);
             route.get("/playlists/{record}/edit", source_form::edit);
             route.put("/playlists/{record}", source_form::update);
+            route.post("/playlists/{record}/test-xtream", source_form::test_xtream);
+            route.post("/playlists/{record}/test-fallback-url", source_form::test_fallback_url);
             // make:resource adds routes above this line
         });
     });

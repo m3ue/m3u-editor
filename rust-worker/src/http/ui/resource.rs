@@ -511,12 +511,14 @@ pub enum Icon {
     Globe,
     History,
     KeyRound,
+    Link,
     Pencil,
     Plus,
     RefreshCw,
     RotateCcw,
     ScrollText,
     Settings,
+    Signal,
     Sparkles,
     Trash2,
     Trophy,
@@ -524,6 +526,7 @@ pub enum Icon {
     Upload,
     UserPlus,
     VenetianMask,
+    Zap,
 }
 
 impl Action {
@@ -626,6 +629,52 @@ pub struct Field {
     pub placeholder: Option<String>,
     /// How many of its section's columns it takes (Filament's `columnSpan()`).
     pub column_span: ColumnSpan,
+    /// Buttons beside the input (Filament's `suffixAction()`).
+    pub actions: Vec<FieldAction>,
+}
+
+/// A button beside a field (or on each item of a list) that posts some of the form's values
+/// to `url`, which answers with a toast: a connection test, for instance. A list item's action
+/// sends the item as `value` too.
+#[typescript]
+#[derive(Clone, Debug, Serialize)]
+pub struct FieldAction {
+    pub name: String,
+    pub label: String,
+    pub icon: Option<Icon>,
+    pub tooltip: Option<String>,
+    pub url: String,
+    /// The form's fields it sends.
+    pub sends: Vec<String>,
+}
+
+impl FieldAction {
+    pub fn new(name: &str, label: &str, url: impl Into<String>) -> Self {
+        Self {
+            name: name.to_owned(),
+            label: label.to_owned(),
+            icon: None,
+            tooltip: None,
+            url: url.into(),
+            sends: Vec::new(),
+        }
+    }
+
+    pub fn icon(mut self, icon: Icon) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    pub fn tooltip(mut self, tooltip: &str) -> Self {
+        self.tooltip = Some(tooltip.to_owned());
+        self
+    }
+
+    /// Sends these fields of the form.
+    pub fn sends(mut self, fields: &[&str]) -> Self {
+        self.sends = fields.iter().map(|field| (*field).to_owned()).collect();
+        self
+    }
 }
 
 /// Another field's value that shows a field.
@@ -695,6 +744,15 @@ pub enum Input {
         options: Vec<Choice>,
         default: Option<String>,
     },
+    /// A list of text values the user adds, removes and reorders (Filament's `simple()`
+    /// repeater), with an optional action on each item.
+    List {
+        default: Vec<String>,
+        placeholder: Option<String>,
+        max_items: Option<u8>,
+        add_label: String,
+        item_action: Option<FieldAction>,
+    },
     /// Several of the options, searchable, posted as a list (Filament's `multiple()` select).
     MultiSelect {
         options: Vec<Choice>,
@@ -763,7 +821,14 @@ impl Field {
             suffix: None,
             placeholder: None,
             column_span: ColumnSpan::One,
+            actions: Vec::new(),
         }
+    }
+
+    /// A button beside the input.
+    pub fn action(mut self, action: FieldAction) -> Self {
+        self.actions.push(action);
+        self
     }
 
     /// Takes `columns` of its section's columns.
@@ -909,6 +974,29 @@ impl Field {
         )
     }
 
+    /// A list of text values, at most `max_items`.
+    pub fn list(name: &str, label: &str, add_label: &str, max_items: Option<u8>) -> Self {
+        Self::new(
+            name,
+            label,
+            Input::List {
+                default: Vec::new(),
+                placeholder: None,
+                max_items,
+                add_label: add_label.to_owned(),
+                item_action: None,
+            },
+        )
+    }
+
+    /// An action on each item of a list field.
+    pub fn item_action(mut self, action: FieldAction) -> Self {
+        if let Input::List { item_action, .. } = &mut self.input {
+            *item_action = Some(action);
+        }
+        self
+    }
+
     /// One of `options`, as a row of buttons.
     pub fn buttons(name: &str, label: &str, options: Vec<Choice>) -> Self {
         Self::new(name, label, Input::Buttons { options, default: None })
@@ -945,6 +1033,7 @@ impl Field {
             | Input::Display { .. }
             | Input::File { .. }
             | Input::MultiSelect { .. }
+            | Input::List { .. }
             | Input::Checkboxes { .. } => {}
         }
         self
@@ -1028,6 +1117,9 @@ pub struct FormTab {
 #[derive(Clone, Debug, Serialize)]
 pub struct FormSection {
     pub label: Option<String>,
+    /// The values other fields must hold for the section to show. Its fields carry them too,
+    /// so a hidden section's fields aren't sent.
+    pub visible_when: Vec<Condition>,
     pub description: Option<String>,
     /// Its grid's columns on wider screens (Filament's `columns()`); one on narrow ones.
     pub columns: u8,
@@ -1054,6 +1146,7 @@ impl FormSection {
     pub fn new(label: Option<&str>, fields: Vec<Field>) -> Self {
         Self {
             label: label.map(str::to_owned),
+            visible_when: Vec::new(),
             description: None,
             columns: 1,
             fields,
@@ -1062,6 +1155,22 @@ impl FormSection {
 
     pub fn description(mut self, description: &str) -> Self {
         self.description = Some(description.to_owned());
+        self
+    }
+
+    /// Shown only while `field` holds `value`, as are its fields.
+    pub fn visible_when_equals(mut self, field: &str, value: impl Into<Value>) -> Self {
+        let value = value.into();
+        for item in &mut self.fields {
+            item.visible_when.push(Condition {
+                field: field.to_owned(),
+                value: value.clone(),
+            });
+        }
+        self.visible_when.push(Condition {
+            field: field.to_owned(),
+            value,
+        });
         self
     }
 
@@ -1080,6 +1189,9 @@ pub struct Toast<'a> {
     pub message: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<&'a str>,
+    /// Stays until it's dismissed (Filament's `persistent()`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub persistent: bool,
 }
 
 /// Flash a toast for the page the action redirects back to.
@@ -1090,6 +1202,21 @@ pub fn toast(kind: &str, message: &str, description: Option<&str>) -> laravel::R
             kind,
             message,
             description,
+            persistent: false,
+        },
+    )?;
+    Ok(())
+}
+
+/// A toast that stays until it's dismissed, its description's lines kept.
+pub fn persistent_toast(kind: &str, message: &str, description: Option<&str>) -> laravel::Result<()> {
+    inertia::flash(
+        "toast",
+        Toast {
+            kind,
+            message,
+            description,
+            persistent: true,
         },
     )?;
     Ok(())

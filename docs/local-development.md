@@ -142,7 +142,7 @@ What runs where today. Update this section as work moves from PHP to Rust.
 
 **Rust** (`rust-worker/`):
 
-- The UI: the dashboard, sign-in, Backup & Restore, Users (with impersonation), and Sources (the list, with its actions, delete and switches, and the edit form's General, Auth and Scheduling tabs; the other tabs and the create form aren't ported yet). Pages not ported yet say that they aren't available yet. New list pages start from `m3ue-worker make:resource` (see `rust-worker/AGENTS.md`).
+- The UI: the dashboard, sign-in, Backup & Restore, Users (with impersonation), and Sources (the list, with its actions, delete and switches, and the edit form's General, Auth, Type and Scheduling tabs, with the Xtream connection tests; the Type tab's Provider Profiles, the other tabs and the create form aren't ported yet). Pages not ported yet say that they aren't available yet. New list pages start from `m3ue-worker make:resource` (see `rust-worker/AGENTS.md`).
 - The public routes: playlists (M3U), EPGs, the Xtream API, HDHomeRun, streams and media proxies, artwork, short URLs, a network's live HLS broadcast, and the M3U TV web app.
 - Network broadcasts: the `network:broadcast` daemon (with `network:broadcast:ensure` and `network:broadcast:heal`), the panel's start and stop, and m3u-proxy's broadcast callbacks.
 - The panel API (`/internal/panel/*`), which the Filament panel calls for its actions.
@@ -170,5 +170,5 @@ What runs where today. Update this section as work moves from PHP to Rust.
 **Next:**
 
 1. The remaining PHP callbacks and jobs, so every background job runs in Rust.
-2. The UI pages: the rest of Sources' edit form (Type, Processing, Output, DVR, Requests and AIOStreams), then its create form.
+2. The UI pages: the rest of Sources' edit form (the Type tab's Provider Profiles, then Processing, Output, DVR, Requests and AIOStreams), then its create form.
 3. Removing PHP, nginx's PHP routes, and PHP's Horizon.

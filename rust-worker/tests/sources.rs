@@ -363,21 +363,22 @@ async fn editing_a_source_shows_its_form(app: Application) -> laravel::Result<()
         .equals("form.url", format!("/playlists/{news}"))
         .equals("form.tabs.0.name", "general")
         .equals("form.tabs.1.name", "auth")
-        .equals("form.tabs.2.name", "scheduling")
+        .equals("form.tabs.2.name", "type")
+        .equals("form.tabs.3.name", "scheduling")
         .equals("form.values.default_auth_mode", "uuid")
         .equals("form.values.name", "News")
         .equals("form.values.edit_uuid", false)
         .equals("form.values.auto_resync_retries", 3)
-        .satisfies("form.tabs.2.sections.0.fields.2.help", |help: String| {
+        .satisfies("form.tabs.3.sections.0.fields.2.help", |help: String| {
             help.starts_with("Next scheduled sync: ") && help.ends_with("03:00:00")
         })
-        .equals("form.tabs.2.sections.0.fields.5.input.content", "Never")
+        .equals("form.tabs.3.sections.0.fields.5.input.content", "Never")
         // Laid out as the panel's grids, with the cron helper on the schedule
         .equals("form.tabs.0.sections.0.columns", 3)
         .equals("form.tabs.0.sections.0.fields.1.column_span", json!({"columns": 2}))
-        .equals("form.tabs.2.sections.0.columns", 2)
-        .equals("form.tabs.2.sections.0.fields.2.column_span", "full")
-        .equals("form.tabs.2.sections.0.fields.2.input.type", "cron");
+        .equals("form.tabs.3.sections.0.columns", 2)
+        .equals("form.tabs.3.sections.0.fields.2.column_span", "full")
+        .equals("form.tabs.3.sections.0.fields.2.input.type", "cron");
 
     app.get(format!("/playlists/{news}/edit"))
         .acting_as(&bob)
@@ -645,5 +646,227 @@ async fn a_custom_default_password_is_url_safe_and_the_owners_only(app: Applicat
         .assert_redirect();
     let (secret,): (Option<String>,) = column("internal_auth_secret", news).await?;
     assert_ne!(secret.as_deref(), Some(first.as_str()));
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_type_tab_saves_an_xtream_account(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let news = playlist(
+        &alice,
+        "News",
+        Values::new().set(
+            "xtream_config",
+            json!({"url": "http://old.example.test", "server": "kept"}),
+        ),
+    )
+    .await?;
+
+    app.get(format!("/playlists/{news}/edit"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("form.values.xtream", "0")
+        .equals("form.values.xtream_url", "http://old.example.test")
+        .equals("form.tabs.2.sections.1.visible_when.0.value", "1")
+        .equals(
+            "form.tabs.2.sections.0.fields.1.actions.0.url",
+            format!("/playlists/{news}/test-xtream"),
+        );
+
+    app.put(format!("/playlists/{news}"))
+        .acting_as(&alice)
+        .json(json!({
+            "xtream": "1",
+            "xtream_url": "http://provider.example.test/",
+            "xtream_fallback_urls": ["http://backup.example.test"],
+            "xtream_username": "viewer",
+            "xtream_password": "secret",
+            "xtream_output": "m3u8",
+            "xtream_import_options": ["live", "vod"],
+            "xtream_import_epg": false,
+            "user_agent": "Agent/1.0",
+            "disable_ssl_verification": true,
+        }))
+        .await
+        .assert_redirect();
+
+    let config: serde_json::Value = column("xtream_config", news).await?;
+    // The config's other keys stay, and the URL loses its trailing slash
+    assert_eq!(config["server"], "kept");
+    assert_eq!(config["url"], "http://provider.example.test");
+    assert_eq!(config["username"], "viewer");
+    assert_eq!(config["output"], "m3u8");
+    assert_eq!(config["import_options"], json!(["live", "vod"]));
+    assert_eq!(config["import_epg"], false);
+    assert!(column::<bool>("xtream", news).await?);
+    assert!(column::<bool>("disable_ssl_verification", news).await?);
+    assert_eq!(column::<String>("user_agent", news).await?, "Agent/1.0");
+    let fallbacks: serde_json::Value = column("xtream_fallback_urls", news).await?;
+    assert_eq!(fallbacks, json!(["http://backup.example.test"]));
+
+    app.put(format!("/playlists/{news}"))
+        .acting_as(&alice)
+        .json(json!({
+            "xtream": "1",
+            "xtream_url": "not a url",
+            "xtream_fallback_urls": ["http://ok.example.test", "nope"],
+            "xtream_output": "flv",
+        }))
+        .await
+        .assert_invalid(&["xtream_url", "xtream_fallback_urls.1", "xtream_output"]);
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_m3u_source_needs_an_allowed_url_or_a_file(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let news = playlist(
+        &alice,
+        "News",
+        Values::new().set("url", "http://lists.example.test/a.m3u"),
+    )
+    .await?;
+
+    // Neither a URL nor a file
+    app.put(format!("/playlists/{news}"))
+        .acting_as(&alice)
+        .json(json!({"xtream": "0", "url": null}))
+        .await
+        .assert_invalid(&["url"]);
+    // A local path that isn't there
+    app.put(format!("/playlists/{news}"))
+        .acting_as(&alice)
+        .json(json!({"xtream": "0", "url": "/nowhere/list.m3u"}))
+        .await
+        .assert_invalid(&["url"]);
+
+    // Only the allowed URLs, when Settings lists them
+    db::table("settings")
+        .filter(col("group").eq("general") & col("name").eq("allowed_urls"))
+        .delete()
+        .await?;
+    db::table("settings")
+        .insert(
+            Values::new()
+                .set("group", "general")
+                .set("name", "allowed_urls")
+                .set("payload", db::raw!(r#"'["http://lists.example.test/*"]'::json"#)),
+        )
+        .await?;
+    app.put(format!("/playlists/{news}"))
+        .acting_as(&alice)
+        .json(json!({"xtream": "0", "url": "http://elsewhere.example.test/b.m3u"}))
+        .await
+        .assert_invalid(&["url"]);
+    app.put(format!("/playlists/{news}"))
+        .acting_as(&alice)
+        .json(json!({"xtream": "0", "url": "http://LISTS.example.test/b.m3u"}))
+        .await
+        .assert_redirect();
+    assert_eq!(column::<String>("url", news).await?, "http://LISTS.example.test/b.m3u");
+
+    // A file in place of the URL, stored as Filament stores it
+    app.post(format!("/playlists/{news}"))
+        .acting_as(&alice)
+        .attach(
+            "uploads",
+            laravel::http::client::Attachment::from_data(b"#EXTM3U\n".to_vec(), "list.m3u"),
+        )
+        .form([("_method", "PUT"), ("xtream", "0"), ("url", "")])
+        .await
+        .assert_redirect();
+    let uploads: String = column("uploads", news).await?;
+    let path: String = serde_json::from_str(&uploads)?;
+    assert!(path.starts_with("playlist/"), "{path}");
+    assert!(laravel::storage::disk("local")?.exists(&path).await?);
+    laravel::storage::disk("local")?.delete(&path).await?;
+    Ok(())
+}
+
+/// The edit page a test's redirect goes back to, with the toast it flashed.
+async fn toast_after(
+    app: &Application,
+    user: &User,
+    playlist_id: i64,
+    response: &laravel::testing::TestResponse,
+) -> laravel::inertia::AssertablePage {
+    response.assert_redirect();
+    app.get(format!("/playlists/{playlist_id}/edit"))
+        .acting_as(user)
+        .with_cookies_from(response)
+        .await
+        .assert_ok()
+        .assert_inertia()
+}
+
+#[laravel::test]
+async fn connection_tests_tell_the_accounts_details(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let bob = user("bob@example.com").await?;
+    let news = playlist(
+        &alice,
+        "News",
+        Values::new().set("xtream_config", json!({"username": "viewer", "password": "secret"})),
+    )
+    .await?;
+    let http = laravel::http::client::fake().with(
+        "player_api.php*",
+        json!({
+            "user_info": {"status": "Active", "max_connections": "2", "active_cons": 1, "exp_date": null},
+            "server_info": {"url": "provider.example.test", "time_now": "2026-12-10 08:00:00"},
+        }),
+    );
+
+    let response = app
+        .post(format!("/playlists/{news}/test-xtream"))
+        .acting_as(&alice)
+        .from(&format!("/playlists/{news}/edit"))
+        .json(json!({"xtream_url": "http://provider.example.test"}))
+        .await;
+    toast_after(&app, &alice, news, &response)
+        .await
+        .flash("toast.type", "warning")
+        .flash("toast.message", "Missing Credentials");
+    http.assert_sent_count(0);
+
+    let response = app
+        .post(format!("/playlists/{news}/test-xtream"))
+        .acting_as(&alice)
+        .from(&format!("/playlists/{news}/edit"))
+        .json(json!({
+            "xtream_url": "http://provider.example.test",
+            "xtream_username": "viewer",
+            "xtream_password": "secret",
+        }))
+        .await;
+    toast_after(&app, &alice, news, &response)
+        .await
+        .flash("toast.type", "success")
+        .flash("toast.message", "Connection Successful")
+        .flash("toast.persistent", true)
+        .flash(
+            "toast.description",
+            "Status: Active\nMax Connections: 2\nActive Connections: 1\nExpires: Never\nServer: provider.example.test\nServer Time: 2026-12-10 08:00:00",
+        );
+
+    // A failover URL uses the saved credentials
+    let response = app
+        .post(format!("/playlists/{news}/test-fallback-url"))
+        .acting_as(&alice)
+        .from(&format!("/playlists/{news}/edit"))
+        .json(json!({"value": "http://backup.example.test"}))
+        .await;
+    toast_after(&app, &alice, news, &response)
+        .await
+        .flash("toast.message", "Connection Successful");
+    http.assert_sent_count(2);
+
+    app.post(format!("/playlists/{news}/test-fallback-url"))
+        .acting_as(&bob)
+        .json(json!({"value": "http://backup.example.test"}))
+        .await
+        .assert_not_found();
     Ok(())
 }

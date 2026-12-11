@@ -59,6 +59,20 @@ impl GeneralSettings {
             })
     }
 
+    /// `UrlIsAllowed`'s list: `ALLOWED_PLAYLIST_DOMAINS`, else the `allowed_urls` setting, else
+    /// none (any URL is allowed).
+    pub fn allowed_urls(&self) -> Option<Vec<String>> {
+        crate::config::editor().allowed_playlist_domains().or_else(|| {
+            let urls: Vec<String> = self
+                .value("allowed_urls")
+                .and_then(Value::as_array)?
+                .iter()
+                .map(super::json::to_string)
+                .collect();
+            (!urls.is_empty()).then_some(urls)
+        })
+    }
+
     /// The editor's timezone for a request (`AppServiceProvider::applyTimezoneFromSettings()`):
     /// `TZ` when set, else the `app_timezone` setting when it names a zone, else
     /// `config('app.timezone')` (`APP_TIMEZONE`, else UTC).

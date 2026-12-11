@@ -296,6 +296,11 @@ pub struct Editor {
     #[env("FAILED_RETRY_COOLDOWN_MINUTES")]
     pub failed_retry_cooldown_minutes: Option<String>,
 
+    /// `env('ALLOWED_PLAYLIST_DOMAINS')`: the URLs (wildcards allowed, comma separated) a
+    /// source may use, over the `allowed_urls` setting.
+    #[env("ALLOWED_PLAYLIST_DOMAINS")]
+    pub allowed_playlist_domains: Option<String>,
+
     /// `env('AUTO_RETRY_503_ENABLED', true)`: a sync the provider answered 5xx retries later.
     #[env("AUTO_RETRY_503_ENABLED")]
     pub auto_retry_503_enabled: Option<String>,
@@ -574,6 +579,13 @@ impl Editor {
         Self::env_value(self.failed_retry_cooldown_minutes.as_deref())
             .map(crate::support::numbers::int)
             .filter(|minutes| *minutes != 0)
+    }
+
+    /// `config('dev.allowed_playlist_domains')`, split on commas: `None` when unset or empty.
+    pub fn allowed_playlist_domains(&self) -> Option<Vec<String>> {
+        Self::env_value(self.allowed_playlist_domains.as_deref())
+            .filter(|domains| !domains.is_empty())
+            .map(|domains| domains.split(',').map(|domain| domain.trim().to_owned()).collect())
     }
 
     /// An `env()` value, `None` when unset or `null`.

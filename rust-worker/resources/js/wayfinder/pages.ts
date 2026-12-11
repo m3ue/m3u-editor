@@ -104,7 +104,22 @@ suffix: string | null, placeholder: string | null,
 /**
  * How many of its section's columns it takes (Filament's `columnSpan()`).
  */
-column_span: ColumnSpan, };
+column_span: ColumnSpan, 
+/**
+ * Buttons beside the input (Filament's `suffixAction()`).
+ */
+actions: Array<FieldAction>, };
+
+/**
+ * A button beside a field (or on each item of a list) that posts some of the form's values
+ * to `url`, which answers with a toast: a connection test, for instance. A list item's action
+ * sends the item as `value` too.
+ */
+export type FieldAction = { name: string, label: string, icon: Icon | null, tooltip: string | null, url: string, 
+/**
+ * The form's fields it sends.
+ */
+sends: Array<string>, };
 
 /**
  * A record's form page (Filament's create and edit pages): tabs of sections of fields,
@@ -116,7 +131,12 @@ export type Form = { url: string, method: Method, tabs: Array<FormTab>, values: 
 /**
  * A titled group of a tab's fields.
  */
-export type FormSection = { label: string | null, description: string | null, 
+export type FormSection = { label: string | null, 
+/**
+ * The values other fields must hold for the section to show. Its fields carry them too,
+ * so a hidden section's fields aren't sent.
+ */
+visible_when: Array<Condition>, description: string | null, 
 /**
  * Its grid's columns on wider screens (Filament's `columns()`); one on narrow ones.
  */
@@ -135,12 +155,12 @@ name: string, label: string, icon: Icon | null, sections: Array<FormSection>, };
  * The icons actions may show (Lucide's, in `components/resource/icons.ts`). Add one in both
  * places.
  */
-export type Icon = "archive-restore" | "ban" | "bell-ring" | "calendar-clock" | "copy" | "database-backup" | "download" | "ellipsis" | "eraser" | "external-link" | "eye" | "file-text" | "fingerprint" | "globe" | "history" | "key-round" | "pencil" | "plus" | "refresh-cw" | "rotate-ccw" | "scroll-text" | "settings" | "sparkles" | "trash2" | "trophy" | "tv" | "upload" | "user-plus" | "venetian-mask";
+export type Icon = "archive-restore" | "ban" | "bell-ring" | "calendar-clock" | "copy" | "database-backup" | "download" | "ellipsis" | "eraser" | "external-link" | "eye" | "file-text" | "fingerprint" | "globe" | "history" | "key-round" | "link" | "pencil" | "plus" | "refresh-cw" | "rotate-ccw" | "scroll-text" | "settings" | "signal" | "sparkles" | "trash2" | "trophy" | "tv" | "upload" | "user-plus" | "venetian-mask" | "zap";
 
 /**
  * What a field takes.
  */
-export type Input = { "type": "text", default: string | null, } | { "type": "email", default: string | null, } | { "type": "textarea", default: string | null, } | { "type": "password", generate: boolean, url_safe: boolean, } | { "type": "toggle", default: boolean, } | { "type": "number", default: number | null, min: number | null, max: number | null, } | { "type": "cron", default: string | null, presets: Array<Choice>, } | { "type": "display", content: string, } | { "type": "select", options: Array<Choice>, default: string | null, } | { "type": "multi_select", options: Array<Choice>, default: Array<string>, } | { "type": "buttons", options: Array<Choice>, default: string | null, } | { "type": "file", accept: Array<string>, } | { "type": "checkboxes", options: Array<Choice>, default: Array<string>, bulk_toggleable: boolean, };
+export type Input = { "type": "text", default: string | null, } | { "type": "email", default: string | null, } | { "type": "textarea", default: string | null, } | { "type": "password", generate: boolean, url_safe: boolean, } | { "type": "toggle", default: boolean, } | { "type": "number", default: number | null, min: number | null, max: number | null, } | { "type": "cron", default: string | null, presets: Array<Choice>, } | { "type": "display", content: string, } | { "type": "select", options: Array<Choice>, default: string | null, } | { "type": "list", default: Array<string>, placeholder: string | null, max_items: number | null, add_label: string, item_action: FieldAction | null, } | { "type": "multi_select", options: Array<Choice>, default: Array<string>, } | { "type": "buttons", options: Array<Choice>, default: string | null, } | { "type": "file", accept: Array<string>, } | { "type": "checkboxes", options: Array<Choice>, default: Array<string>, bulk_toggleable: boolean, };
 
 export type JsonValue = number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
 

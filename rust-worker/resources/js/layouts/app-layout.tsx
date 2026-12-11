@@ -20,6 +20,10 @@ export default function AppLayout({ children }: { children: ReactNode }) {
         if (flash.toast) {
             toast[flash.toast.type](__(flash.toast.message), {
                 description: flash.toast.description ? __(flash.toast.description) : undefined,
+                // A persistent toast (a connection test's details) stays until it's closed, its lines kept
+                ...(flash.toast.persistent
+                    ? { duration: Infinity, closeButton: true, classNames: { description: 'whitespace-pre-line' } }
+                    : {}),
             });
         }
     }, [flash]);
