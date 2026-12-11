@@ -1877,7 +1877,10 @@ async fn the_edit_page_has_the_sources_actions(app: Application) -> laravel::Res
         .await
         .assert_inertia()
         .equals("actions.1.name", "actions")
+        // A dialog of sections, as Filament's `ModalActionGroup`
+        .equals("actions.1.modal", true)
         .equals("actions.1.children.0.name", "process")
+        .equals("actions.1.children.0.section", "Processing")
         .equals("actions.1.children.0.url", format!("/playlists/{news}/process"))
         .equals("actions.1.children.0.disabled", false)
         // Only while processing, and the sync logs and runs stay on the list

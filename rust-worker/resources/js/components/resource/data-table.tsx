@@ -34,6 +34,7 @@ import { cn } from '@/lib/utils';
 import { type Action, type Column, type Row, type Table, type TableFilter, type Tone } from '@/wayfinder/pages';
 
 import { ActionButton, ActionDialog, ActionMenu, runAction } from './action-button';
+import { GroupModal } from './action-modal';
 import { BulkActions } from './bulk-actions';
 import { icons } from './icons';
 
@@ -642,7 +643,18 @@ function RowActions({ table, row }: { table: Table; row: Row }) {
             {table.row_actions
                 .filter((action) => offers(row, action))
                 .map((action) =>
-                    action.children.length > 0 ? (
+                    action.children.length > 0 && action.modal ? (
+                        <GroupModal
+                            key={action.name}
+                            group={action}
+                            actions={action.children
+                                .filter((child) => row.actions.includes(child.name))
+                                .map((child) => forRow(row, child))}
+                            urlOf={(child) => actionUrl(child, row)}
+                            values={row.values}
+                            disabled={row.disabled}
+                        />
+                    ) : action.children.length > 0 ? (
                         <ActionMenu
                             key={action.name}
                             actions={action.children

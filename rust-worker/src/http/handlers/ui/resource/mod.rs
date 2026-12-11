@@ -605,6 +605,11 @@ pub struct Action {
     pub fields: Vec<Field>,
     /// A menu of these actions instead of a button of its own. A row shows those it offers.
     pub children: Vec<Action>,
+    /// A group opens a dialog of its actions, in sections, instead of a menu (Filament's
+    /// `ModalActionGroup`, for a menu too long to drop down).
+    pub modal: bool,
+    /// The heading of the section it sits under in a `modal()` group's dialog.
+    pub section: Option<String>,
     /// Shown but not usable (a page header's own; a row's are `Row::disable`).
     pub disabled: bool,
 }
@@ -729,6 +734,8 @@ impl Action {
             confirm: None,
             fields: Vec::new(),
             children: Vec::new(),
+            modal: false,
+            section: None,
             disabled: false,
         }
     }
@@ -743,6 +750,23 @@ impl Action {
         let mut group = Self::new(name, label, String::new(), Method::Get);
         group.children = actions;
         group
+    }
+
+    /// A group's actions in a dialog, under their `section()` headings, instead of a menu.
+    pub fn modal(mut self) -> Self {
+        self.modal = true;
+        self
+    }
+
+    /// Puts each action under a heading in a `modal()` group's dialog.
+    pub fn section(heading: &str, actions: Vec<Action>) -> Vec<Action> {
+        actions
+            .into_iter()
+            .map(|mut action| {
+                action.section = Some(heading.to_owned());
+                action
+            })
+            .collect()
     }
 
     pub fn post(name: &str, label: &str, url: impl Into<String>) -> Self {

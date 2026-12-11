@@ -431,9 +431,9 @@ fn playlist_actions(copy_targets: Vec<(String, String)>) -> Action {
             .confirm(label, Some(description), "Yes, fetch metadata now")
             .field(Field::toggle("overwrite_existing", "Overwrite Existing Metadata").help(help))
     };
-    Action::group(
-        "actions",
-        "Playlist Actions",
+    // Its sections (`ModalActionGroup::section()`)
+    let processing = Action::section(
+        "Processing",
         vec![
             Action::post("process", "Sync and Process", "/playlists/{key}/process")
                 .icon(Icon::RefreshCw)
@@ -495,6 +495,11 @@ fn playlist_actions(copy_targets: Vec<(String, String)>) -> Action {
                 ),
                 "Create",
             ),
+        ],
+    );
+    let downloads = Action::section(
+        "Downloads & Links",
+        vec![
             Action::link("download_m3u", "Download M3U", "/playlists/{key}/links/m3u").icon(Icon::Download),
             Action::link("download_epg", "Download EPG", "/playlists/{key}/links/epg").icon(Icon::Download),
             Action::link(
@@ -505,6 +510,11 @@ fn playlist_actions(copy_targets: Vec<(String, String)>) -> Action {
             .icon(Icon::Download),
             Action::link("hdhr", "HDHomeRun URL", "/playlists/{key}/links/hdhr").icon(Icon::ExternalLink),
             Action::link("public_url", "Public URL", "/playlist/v/{key}").icon(Icon::Globe),
+        ],
+    );
+    let management = Action::section(
+        "Playlist Management",
+        vec![
             Action::post("duplicate", "Duplicate", "/playlists/{key}/duplicate")
                 .icon(Icon::Copy)
                 .confirm("Duplicate", Some("Duplicate playlist now?"), "Yes, duplicate now")
@@ -514,11 +524,20 @@ fn playlist_actions(copy_targets: Vec<(String, String)>) -> Action {
                         .help("This will be the name of the duplicated playlist."),
                 ),
             copy_changes_action(copy_targets),
-            Action::visit("migrate_provider", "Migrate Provider", "/playlists/{key}/migrate-provider")
-                .icon(Icon::ArrowLeftRight),
+            Action::visit(
+                "migrate_provider",
+                "Migrate Provider",
+                "/playlists/{key}/migrate-provider",
+            )
+            .icon(Icon::ArrowLeftRight),
             Action::visit("sync_logs", "View Sync Logs", "/playlists/{key}/playlist-sync-statuses")
                 .icon(Icon::ScrollText),
             Action::visit("sync_runs", "View Sync Runs", "/playlists/{key}/sync-runs").icon(Icon::History),
+        ],
+    );
+    let reset = Action::section(
+        "Reset & Delete",
+        vec![
             Action::post("reset", "Reset status", "/playlists/{key}/reset")
                 .icon(Icon::RotateCcw)
                 .confirm(
@@ -542,8 +561,14 @@ fn playlist_actions(copy_targets: Vec<(String, String)>) -> Action {
                 "Delete",
             ),
         ],
+    );
+    Action::group(
+        "actions",
+        "Playlist Actions",
+        [processing, downloads, management, reset].concat(),
     )
     .icon(Icon::Ellipsis)
+    .modal()
 }
 
 /// "Copy Changes": the target, how channels match, and what's copied.

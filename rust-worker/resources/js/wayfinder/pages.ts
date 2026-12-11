@@ -23,6 +23,15 @@ link: boolean, confirm: Confirm | null, fields: Array<Field>,
  */
 children: Array<Action>, 
 /**
+ * A group opens a dialog of its actions, in sections, instead of a menu (Filament's
+ * `ModalActionGroup`, for a menu too long to drop down).
+ */
+modal: boolean, 
+/**
+ * The heading of the section it sits under in a `modal()` group's dialog.
+ */
+section: string | null, 
+/**
  * Shown but not usable (a page header's own; a row's are `Row::disable`).
  */
 disabled: boolean, };
