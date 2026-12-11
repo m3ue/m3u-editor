@@ -156,7 +156,7 @@ async fn playlists(user: &User) -> laravel::Result<Vec<Playlist>> {
 }
 
 /// `ChannelNumber::format()`: a whole number, or `major.minor` for a sub-channel.
-fn channel_number_label(channel: &Channel) -> Option<String> {
+pub(super) fn channel_number_label(channel: &Channel) -> Option<String> {
     let major = channel.channel?;
     Some(match channel.channel_minor.filter(|minor| *minor > 0) {
         Some(minor) => format!("{major}.{minor}"),
@@ -178,18 +178,18 @@ fn info_description(channel: &Channel) -> Option<String> {
 }
 
 /// `Str::limit($value, $limit)`: cut to fit, ending in "...".
-fn limit(value: &str, limit: usize) -> String {
+pub(super) fn limit(value: &str, limit: usize) -> String {
     let cut = strings::str_limit(value, limit);
     if cut == value { cut } else { format!("{cut}...") }
 }
 
 /// `->limit(40)`, for the relationship name columns.
-fn limited(value: Option<&String>) -> Option<String> {
+pub(super) fn limited(value: Option<&String>) -> Option<String> {
     value.map(|value| limit(value, 40))
 }
 
 /// `empty($record->stream_stats)`: no stats, or an empty list or object.
-fn stats_empty(stats: &Option<Value>) -> bool {
+pub(super) fn stats_empty(stats: &Option<Value>) -> bool {
     match stats {
         None | Some(Value::Null) => true,
         Some(Value::Array(items)) => items.is_empty(),
@@ -831,6 +831,13 @@ pub async fn cells(
     Valid(input): Valid<Cells>,
 ) -> laravel::Result<Redirect> {
     let channel = find(&user, id).await?;
+    update_cells(&channel, input, false).await?;
+    Ok(Redirect::back())
+}
+
+/// The editable cells' save, which a VOD's channel number (a whole number, `integer|min:0`)
+/// differs in.
+pub(super) async fn update_cells(channel: &Channel, input: Cells, vod: bool) -> laravel::Result<()> {
     let blank = |value: Option<String>| value.filter(|value| !value.is_empty());
     let mut values = db::Values::new();
     let mut dirty = false;
@@ -859,7 +866,26 @@ pub async fn cells(
             }
         }
     }
-    if let Sometimes::Present(number) = input.channel {
+    if vod && let Sometimes::Present(number) = input.channel {
+        let number = match blank(number) {
+            None => None,
+            Some(number) => match number.trim().parse::<i64>() {
+                Ok(number) if number >= 0 => Some(number),
+                Ok(_) => laravel::validation::invalid!(channel => lang::trans(
+                    "The :attribute field must be at least :min.",
+                    &[("attribute", &"channel"), ("min", &0)],
+                )),
+                Err(_) => laravel::validation::invalid!(channel => lang::trans(
+                    "The :attribute field must be an integer.",
+                    &[("attribute", &"channel")],
+                )),
+            },
+        };
+        if number != channel.channel.map(i64::from) {
+            values = values.set("channel", number);
+            dirty = true;
+        }
+    } else if let Sometimes::Present(number) = input.channel {
         // `ChannelNumber::PATTERN`, then `ChannelNumber::toAttributes()`
         let number = blank(number);
         if let Some(number) = number.as_deref()
@@ -900,9 +926,9 @@ pub async fn cells(
     }
     // Saved only when something changed (`Model::save()` on a clean model)
     if dirty {
-        save(&channel, values).await?;
+        save(channel, values).await?;
     }
-    Ok(Redirect::back())
+    Ok(())
 }
 
 /// `ChannelNumber::PATTERN`: `^\d{1,9}(\.\d{1,4})?$`.
@@ -931,6 +957,14 @@ pub async fn flags(
     Valid(input): Valid<Flags>,
 ) -> laravel::Result<Redirect> {
     let channel = find(&user, id).await?;
+    update_flags(&channel, input, false).await?;
+    Ok(Redirect::back())
+}
+
+/// The switches' save. A VOD's toggle doesn't resync the Plex DVR lineup, and an AIOStreams
+/// VOD's merge and probe switches are locked.
+pub(super) async fn update_flags(channel: &Channel, input: Flags, vod: bool) -> laravel::Result<()> {
+    let locked = vod && channel.aio_integration_id.is_some();
     let mut values = db::Values::new();
     let mut dirty = false;
     for (column, value, current) in [
@@ -939,19 +973,22 @@ pub async fn flags(
         ("probe_enabled", input.probe_enabled, channel.probe_enabled),
         ("epg_map_enabled", input.epg_map_enabled, channel.epg_map_enabled),
     ] {
+        if locked && matches!(column, "can_merge" | "probe_enabled") {
+            continue;
+        }
         if let Some(value) = value.filter(|value| *value != current) {
             values = values.set(column, value);
             dirty = true;
         }
     }
     if dirty {
-        save(&channel, values).await?;
+        save(channel, values).await?;
     }
-    if input.enabled.is_some() {
+    if !vod && input.enabled.is_some() {
         // `afterStateUpdated()`: the Plex DVR lineup follows the enabled channels
         SyncPlexDvr::queue_if_configured(None, "channel_toggle").await?;
     }
-    Ok(Redirect::back())
+    Ok(())
 }
 
 /// The Preferred Icon select (`SelectColumn`).
@@ -968,10 +1005,15 @@ pub async fn logo_type(
     Valid(input): Valid<LogoType>,
 ) -> laravel::Result<Redirect> {
     let channel = find(&user, id).await?;
-    if input.logo_type != channel.logo_type {
-        save(&channel, db::Values::new().set("logo_type", input.logo_type)).await?;
-    }
+    update_logo_type(&channel, input).await?;
     Ok(Redirect::back())
+}
+
+pub(super) async fn update_logo_type(channel: &Channel, input: LogoType) -> laravel::Result<()> {
+    if input.logo_type != channel.logo_type {
+        save(channel, db::Values::new().set("logo_type", input.logo_type)).await?;
+    }
+    Ok(())
 }
 
 /// "Find & Replace" on channels: the selected channels, or a playlist's (or every) channel.

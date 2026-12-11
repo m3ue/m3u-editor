@@ -22,6 +22,7 @@ const PORTED: &[&str] = &[
     "playlists",
     "users",
     "vod-groups",
+    "vods",
 ];
 
 /// The ported paths whose record page (`/{path}/{record}`, Filament's view page) the UI serves too.

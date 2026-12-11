@@ -4124,6 +4124,8 @@
     "No Sonarr or Radarr integrations": "Sin integraciones con Sonarr o Radarr",
     "No Sonarr or Radarr integrations configured": "No hay integraciones de Sonarr o Radarr configuradas",
     "No TMDB API key found. Configure it in Settings > TMDB to enable TMDB metadata lookups. TVMaze will be used as a fallback.": "No se encontró ninguna clave de API de TMDB. Configúrala en Ajustes > TMDB para activar las búsquedas de metadatos en TMDB. Se usará TVMaze como alternativa.",
+    "No TMDB/IMDB ID available": "No hay ID de TMDB/IMDB disponible",
+    "No VOD channels": "No hay canales VOD",
     "No VOD channels found": "No se encontraron canales VOD",
     "No VODs queued": "Ningún VOD en cola",
     "No Webhook URL": "Sin URL de webhook",

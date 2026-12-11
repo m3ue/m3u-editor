@@ -691,6 +691,12 @@ export type VodGroupsIndex = {
     table: Table;
 };
 
+/** The props of the page `vods/Index`. */
+export type VodsIndex = {
+    subheading: string;
+    table: Table;
+};
+
 /** The props every page gets. */
 export type SharedData = {
     /** The product's name. */
@@ -733,6 +739,7 @@ export type PagePropsByComponent = {
     'sources/MigrateProvider': SourcesMigrateProvider;
     'users/Index': UsersIndex;
     'vod-groups/Index': VodGroupsIndex;
+    'vods/Index': VodsIndex;
 };
 
 /** The props of the page `Component`, such as `PageProps<'users/Index'>`. */

@@ -1,0 +1,229 @@
+//! VOD: the playlist tabs, the filters and search, the inline cells and switches, and the
+//! header's metadata, .strm sync and release date sort actions.
+
+use app::jobs::{ProcessVodMetadata, RunFollowUps};
+use app::models::User;
+use laravel::db::{self, Values, col};
+use laravel::queue;
+use laravel::testing::prelude::*;
+use serde_json::json;
+
+async fn user(email: &str) -> laravel::Result<User> {
+    let id: i64 = db::table("users")
+        .insert_get_id(
+            Values::new()
+                .set("name", email)
+                .set("email", email)
+                .set("password", "unused")
+                .set("created_at", laravel::now())
+                .set("updated_at", laravel::now()),
+            "id",
+        )
+        .await?;
+    User::query().filter(col("id").eq(id)).first().await?.or_abort(404)
+}
+
+async fn insert(table: &str, values: Values) -> laravel::Result<i64> {
+    db::table(table).insert_get_id(values, "id").await
+}
+
+async fn playlist(user: &User, name: &str) -> laravel::Result<i64> {
+    insert(
+        "playlists",
+        Values::new()
+            .set("name", name)
+            .set("uuid", laravel::str::uuid())
+            .set("user_id", user.id),
+    )
+    .await
+}
+
+async fn vod(user: &User, playlist: i64, title: &str, values: Values) -> laravel::Result<i64> {
+    insert(
+        "channels",
+        values
+            .set("title", title)
+            .set("name", title)
+            .set("url", format!("http://provider.test/{title}.mkv"))
+            .set("is_vod", true)
+            .set("user_id", user.id)
+            .set("playlist_id", playlist),
+    )
+    .await
+}
+
+async fn nullable<T: laravel::db::Decode + Send + 'static>(id: i64, name: &str) -> laravel::Result<Option<T>> {
+    Ok(db::table("channels")
+        .filter(col("id").eq(id))
+        .value::<Option<T>>(name)
+        .await?
+        .flatten())
+}
+
+#[laravel::test]
+async fn lists_the_vod_with_its_filters(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let bob = user("bob@example.com").await?;
+    let first = playlist(&alice, "A Provider").await?;
+    let second = playlist(&alice, "B Provider").await?;
+    let heist = vod(
+        &alice,
+        first,
+        "Heist",
+        Values::new()
+            .set("sort", 1)
+            .set("enabled", true)
+            .set(
+                "info",
+                json!({"plot": "A daring robbery.", "release_date": "2021-05-01", "tmdb_id": "42"}),
+            )
+            .set("movie_data", json!({"name": "Heist"})),
+    )
+    .await?;
+    let recorded = vod(
+        &alice,
+        first,
+        "Recorded",
+        Values::new().set("sort", 2).set("is_custom", true).set("year", "1999"),
+    )
+    .await?;
+    let other = vod(&alice, second, "Other", Values::new().set("sort", 3)).await?;
+    // A live channel stays out, as do another user's
+    insert(
+        "channels",
+        Values::new()
+            .set("title", "Live")
+            .set("user_id", alice.id)
+            .set("playlist_id", first),
+    )
+    .await?;
+    let theirs = playlist(&bob, "Bob's").await?;
+    vod(&bob, theirs, "Theirs", Values::new()).await?;
+
+    app.get("/vods")
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("vods/Index")
+        .equals("table.tabs.0.badge", 3)
+        .equals("table.tabs.1.label", "A Provider")
+        .equals("table.tabs.1.badge", 2)
+        .equals("table.pagination.total", 3)
+        .equals("table.rows.0.key", heist.to_string())
+        .equals("table.rows.0.descriptions.info", "A daring robbery.")
+        .equals("table.rows.0.cells.has_metadata", "yes")
+        .equals("table.rows.0.cells.has_tmdb_id", "yes")
+        .equals("table.rows.0.tooltips.has_tmdb_id", "TMDB: 42")
+        .equals("table.rows.0.cells.release_date", "2021-05-01")
+        .equals("table.rows.1.cells.release_date", "1999")
+        .equals("table.rows.1.cells.has_tmdb_id", "no");
+
+    for (filter, expected) in [
+        ("metadata=has_metadata".to_owned(), heist),
+        (format!("tmdb=missing_tmdb_id&activeTab=playlist_{first}"), recorded),
+        ("status=custom".to_owned(), recorded),
+        (format!("activeTab=playlist_{second}"), other),
+        ("search=heist".to_owned(), heist),
+    ] {
+        app.get(format!("/vods?{filter}"))
+            .acting_as(&alice)
+            .await
+            .assert_inertia()
+            .equals("table.pagination.total", 1)
+            .equals("table.rows.0.key", expected.to_string());
+    }
+    app.get("/vods?sort=release_date&direction=desc")
+        .acting_as(&alice)
+        .await
+        .assert_inertia()
+        .equals("table.rows.0.key", heist.to_string());
+
+    // A VOD's channel number is a whole number
+    app.put(format!("/vods/{heist}/cells"))
+        .acting_as(&alice)
+        .json(json!({"channel": "12", "title_custom": "Heist HD"}))
+        .await
+        .assert_redirect();
+    assert_eq!(nullable::<i32>(heist, "channel").await?, Some(12));
+    assert_eq!(
+        nullable::<String>(heist, "title_custom").await?.as_deref(),
+        Some("Heist HD")
+    );
+    for invalid in [json!({"channel": "5.1"}), json!({"channel": "-1"})] {
+        app.put(format!("/vods/{heist}/cells"))
+            .acting_as(&alice)
+            .json(invalid)
+            .await
+            .assert_unprocessable();
+    }
+    app.put(format!("/vods/{heist}/flags"))
+        .acting_as(&alice)
+        .json(json!({"enabled": false}))
+        .await
+        .assert_redirect();
+    assert_eq!(nullable::<bool>(heist, "enabled").await?, Some(false));
+    app.put(format!("/vods/{heist}/flags"))
+        .acting_as(&bob)
+        .json(json!({"enabled": true}))
+        .await
+        .assert_not_found();
+    Ok(())
+}
+
+#[laravel::test]
+async fn running_the_header_actions(app: Application) -> laravel::Result<()> {
+    let queue = queue::fake().only::<ProcessVodMetadata>().only::<RunFollowUps>();
+    let alice = user("alice@example.com").await?;
+    let provider = playlist(&alice, "Provider").await?;
+    let older = vod(
+        &alice,
+        provider,
+        "Older",
+        Values::new().set("year", "1990").set("sort", 1),
+    )
+    .await?;
+    let newer = vod(
+        &alice,
+        provider,
+        "Newer",
+        Values::new().set("year", "2020").set("sort", 2),
+    )
+    .await?;
+
+    app.post("/vods/process-metadata")
+        .acting_as(&alice)
+        .json(json!({"playlist": provider.to_string(), "overwrite_existing": true}))
+        .await
+        .assert_redirect();
+    queue.assert_pushed::<ProcessVodMetadata>();
+    app.post("/vods/sync-strm")
+        .acting_as(&alice)
+        .json(json!({"playlist": provider.to_string()}))
+        .await
+        .assert_redirect();
+    queue.assert_pushed::<RunFollowUps>();
+
+    app.post("/vods/sort-release-date")
+        .acting_as(&alice)
+        .json(json!({"playlist": provider.to_string(), "sort": "DESC"}))
+        .await
+        .assert_redirect();
+    let first: i64 = db::table("channels")
+        .filter(col("playlist_id").eq(provider))
+        .order_by(col("sort").asc())
+        .value("id")
+        .await?
+        .or_abort(404)?;
+    assert_eq!(first, newer);
+    let _ = older;
+
+    // Another user's playlist isn't found
+    let bob = user("bob@example.com").await?;
+    app.post("/vods/sync-strm")
+        .acting_as(&bob)
+        .json(json!({"playlist": provider.to_string()}))
+        .await
+        .assert_not_found();
+    Ok(())
+}

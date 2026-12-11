@@ -1,5 +1,5 @@
-//! The playlists' content: Groups and VOD Groups (`groups/`), Categories (`categories/`) and Live
-//! Channels (`channels/`), with the Find & Replace forms, the
+//! The playlists' content: Groups and VOD Groups (`groups/`), Categories (`categories/`), Live
+//! Channels (`channels/`) and VOD (`vods/`), with the Find & Replace forms, the
 //! "Add to" actions (custom playlist, bouquet), Merge Same ID and the TMDB actions the content
 //! tables share (`find_replace`, `add_to`, `merge`, `tmdb`).
 
@@ -10,6 +10,7 @@ pub(super) mod find_replace;
 mod groups;
 pub(super) mod merge;
 mod tmdb;
+mod vods;
 
 use laravel::prelude::*;
 
@@ -51,6 +52,16 @@ pub(super) fn routes(route: &mut Router) {
     route.post("/channels/probe", channels::actions::probe);
     route.post("/channels/enable", channels::actions::enable);
     route.post("/channels/disable", channels::actions::disable);
+    route.get("/vods", vods::index);
+    route.post("/vods/merge", vods::merge);
+    route.post("/vods/unmerge", vods::unmerge);
+    route.post("/vods/process-metadata", vods::process_metadata);
+    route.post("/vods/fetch-tmdb", vods::fetch_tmdb);
+    route.post("/vods/sync-strm", vods::sync_strm);
+    route.post("/vods/sort-release-date", vods::sort_release_date);
+    route.put("/vods/{record}/cells", vods::cells);
+    route.put("/vods/{record}/flags", vods::flags);
+    route.put("/vods/{record}/logo-type", vods::logo_type);
     route.get("/channels/create", channels::form::create);
     route.post("/channels", channels::form::store);
     route.get("/channels/{record}/edit", channels::form::edit);

@@ -4124,6 +4124,8 @@
     "No Sonarr or Radarr integrations": "没有声纳或雷达集成",
     "No Sonarr or Radarr integrations configured": "未配置 Sonarr 或 Radarr 集成",
     "No TMDB API key found. Configure it in Settings > TMDB to enable TMDB metadata lookups. TVMaze will be used as a fallback.": "未找到 TMDB API 密钥。请在设置 > TMDB 中配置以启用 TMDB 元数据查询。将使用 TVMaze 作为备用。",
+    "No TMDB/IMDB ID available": "没有可用的 TMDB/IMDB ID",
+    "No VOD channels": "没有 VOD 频道",
     "No VOD channels found": "未找到 VOD 频道",
     "No VODs queued": "没有 VOD 加入队列",
     "No Webhook URL": "无 Webhook URL",
