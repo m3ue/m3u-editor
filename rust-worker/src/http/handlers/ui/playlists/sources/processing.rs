@@ -12,6 +12,11 @@ use laravel::prelude::*;
 use laravel::validation::{Field as InputField, InputValue, Message, RuleError, ValidationRule};
 use serde_json::{Value, json};
 
+pub(super) use crate::http::handlers::ui::content::merge::{
+    AliasGroup, FailoverPlaylist, GroupPriority, PriorityAttribute, alias_groups, failover_playlists, group_priorities,
+    merge_playlist_choices, priority_attributes,
+};
+use crate::http::handlers::ui::content::merge::{PRIORITY_ATTRIBUTES, merge_group_choices};
 use crate::http::handlers::ui::resource::{
     Choice, Field, FormSection, FormTab, Icon, Picked, RegexTester, TableSelectColumn, TableSelectPage,
     TableSelectQuery, TableSelectRow,
@@ -1167,54 +1172,6 @@ pub(super) const AUTO_MERGE_TOGGLES: [(&str, bool); 9] = [
     ("fallback_name_matching_enabled", false),
 ];
 
-/// `PRIORITY_ATTRIBUTES`: what the merge may rank a master by.
-const PRIORITY_ATTRIBUTES: [(&str, &str); 6] = [
-    ("playlist_priority", "📋 Playlist Priority (from failover list order)"),
-    ("group_priority", "📁 Group Priority (from weights above)"),
-    ("catchup_support", "⏪ Catch-up/Replay Support"),
-    ("resolution", "📺 Resolution (requires stream analysis)"),
-    ("codec", "🎬 Codec Preference (HEVC/H264)"),
-    ("keyword_match", "🏷️ Keyword Match"),
-];
-
-/// The user's playlists to merge from, by name (`Playlist::where('user_id')->pluck('name', 'id')`).
-pub(super) async fn merge_playlist_choices(user_id: Option<i64>) -> laravel::Result<Vec<Choice>> {
-    Ok(Playlist::query()
-        .filter(Playlist::user_id.eq(user_id))
-        .order_by(Playlist::id.asc())
-        .get()
-        .await?
-        .into_iter()
-        .map(|playlist| Choice::new(&playlist.id.to_string(), &playlist.name))
-        .collect())
-}
-
-/// The user's Live groups to weigh, as "group (playlist)".
-async fn merge_group_choices(user_id: Option<i64>) -> laravel::Result<Vec<Choice>> {
-    let playlists: BTreeMap<i64, String> = Playlist::query()
-        .filter(Playlist::user_id.eq(user_id))
-        .get()
-        .await?
-        .into_iter()
-        .map(|playlist| (playlist.id, playlist.name))
-        .collect();
-    Ok(Group::query()
-        .filter(Group::user_id.eq(user_id.unwrap_or_default()) & Group::kind.eq("live"))
-        .order_by(Group::id.asc())
-        .get()
-        .await?
-        .into_iter()
-        .map(|group| {
-            let playlist = group
-                .playlist_id
-                .and_then(|id| playlists.get(&id))
-                .map_or("", String::as_str);
-            let label = format!("{} ({playlist})", group.name.unwrap_or_default());
-            Choice::new(&group.id.to_string(), &label)
-        })
-        .collect())
-}
-
 /// Auto-Merge Processing: what merges after each sync, from which playlists, and how a master
 /// is picked. Its groups show once something merges.
 async fn auto_merge_sections(playlist: &Playlist) -> laravel::Result<Vec<FormSection>> {
@@ -1500,92 +1457,6 @@ pub(super) fn auto_merge_values(playlist: &Playlist) -> Vec<(String, Value)> {
         .collect();
     values.push(("fallback_alias_rules".to_owned(), json!(aliases)));
     values
-}
-
-/// A failover playlist (Filament's simple repeater's item).
-#[laravel::input]
-pub struct FailoverPlaylist {
-    #[validate(required, label = "Failover Playlist")]
-    pub(super) playlist_failover_id: Option<String>,
-}
-
-/// A fallback alias group.
-#[laravel::input]
-pub struct AliasGroup {
-    #[validate(required, label = "Group label")]
-    label: Option<String>,
-    aliases: Option<Vec<String>>,
-}
-
-/// A group's priority weight.
-#[laravel::input]
-pub struct GroupPriority {
-    #[validate(required, label = "Group")]
-    pub(super) group_id: Option<String>,
-    #[validate(required, min_value(1), max_value(1000), label = "Weight")]
-    weight: Option<i64>,
-}
-
-/// A priority attribute.
-#[laravel::input]
-pub struct PriorityAttribute {
-    #[validate(
-        required,
-        one_of(
-            "playlist_priority",
-            "group_priority",
-            "catchup_support",
-            "resolution",
-            "codec",
-            "keyword_match"
-        ),
-        label = "Attribute"
-    )]
-    attribute: Option<String>,
-}
-
-/// The failover playlists as stored: their ids, in order (the simple repeater's flat list).
-pub(super) fn failover_playlists(items: &[FailoverPlaylist]) -> Value {
-    items
-        .iter()
-        .filter_map(|item| item.playlist_failover_id.as_deref()?.parse::<i64>().ok())
-        .map(Value::from)
-        .collect()
-}
-
-/// The alias groups as stored.
-pub(super) fn alias_groups(items: &[AliasGroup]) -> Value {
-    items
-        .iter()
-        .map(|item| json!({"label": item.label, "aliases": item.aliases.clone().unwrap_or_default()}))
-        .collect()
-}
-
-/// The group weights as stored (`dehydrateStateUsing()`): those with a group, as numbers.
-pub(super) fn group_priorities(items: &[GroupPriority]) -> Value {
-    items
-        .iter()
-        .filter_map(|item| {
-            let group_id = item.group_id.as_deref()?.parse::<i64>().ok()?;
-            Some(json!({"group_id": group_id, "weight": item.weight.unwrap_or_default()}))
-        })
-        .collect()
-}
-
-impl PriorityAttribute {
-    /// The attribute picked.
-    pub(super) fn value(&self) -> Option<&str> {
-        self.attribute.as_deref()
-    }
-}
-
-/// The priority attributes as stored, in order (the simple repeater's flat list).
-pub(super) fn priority_attributes(items: &[PriorityAttribute]) -> Value {
-    items
-        .iter()
-        .filter_map(|item| item.attribute.clone())
-        .map(Value::from)
-        .collect()
 }
 
 /// The morph name of a custom playlist's tags (`Relation::morphMap()`).

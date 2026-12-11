@@ -276,7 +276,7 @@ async fn table(kind: Kind, user: &User, query: &GroupQuery) -> laravel::Result<T
     // Manage Groups (its children picked)
     let profiles = StreamProfile::choices(user.id).await?;
     let mut menu = actions::row_actions(kind, user).await?;
-    menu.extend(row_menu(kind, &profiles));
+    menu.extend(row_menu(kind, &profiles, actions::merge_actions(kind, user).await?));
     let menu_names: Vec<String> = menu
         .iter()
         .map(|action| action.name.clone())
@@ -346,6 +346,9 @@ async fn table(kind: Kind, user: &User, query: &GroupQuery) -> laravel::Result<T
                 .url("edit", format!("{path}/{}/edit", group.id))
                 .actions(&offered)
                 .action(move_action(kind, group));
+            if kind == Kind::Live {
+                row = row.value("failover_playlists", super::merge::failover_default());
+            }
             if let Some((action, picked)) = managed {
                 row = row.action(action.clone()).value("children", picked.clone());
             }
@@ -528,7 +531,7 @@ fn recount_fields(action: Action) -> Action {
 }
 
 /// The row's menu (`recordActions()`'s `ActionGroup`).
-fn row_menu(kind: Kind, profiles: &[(String, String)]) -> Vec<Action> {
+fn row_menu(kind: Kind, profiles: &[(String, String)], merge: Vec<Action>) -> Vec<Action> {
     let path = kind.path();
     let channels = kind.channels();
     let sort_options = [
@@ -586,6 +589,7 @@ fn row_menu(kind: Kind, profiles: &[(String, String)]) -> Vec<Action> {
             "Confirm",
         ));
     }
+    menu.extend(merge);
     menu.extend([
         Action::post(
             "enable",

@@ -1,10 +1,11 @@
-//! The playlists' content: Groups and VOD Groups (`groups/`), with the Find & Replace forms and
-//! the "Add to" actions (custom playlist, bouquet) the content tables share (`find_replace`,
-//! `add_to`).
+//! The playlists' content: Groups and VOD Groups (`groups/`), with the Find & Replace forms, the
+//! "Add to" actions (custom playlist, bouquet) and Merge Same ID the content tables share
+//! (`find_replace`, `add_to`, `merge`).
 
 mod add_to;
 pub(super) mod find_replace;
 mod groups;
+pub(super) mod merge;
 
 use laravel::prelude::*;
 
@@ -50,6 +51,8 @@ pub(super) fn routes(route: &mut Router) {
     route.post("/groups/{record}/bouquet", groups::actions::bouquet_live);
     route.post("/groups/{record}/children", groups::actions::manage_children_live);
     route.post("/groups/{record}/children-table", groups::actions::children_table_live);
+    route.post("/groups/{record}/merge", groups::actions::merge_group);
+    route.post("/groups/{record}/unmerge", groups::actions::unmerge_group);
     route.get("/vod-groups", groups::vod_index);
     route.post("/vod-groups", groups::vod_store);
     route.post("/vod-groups/merged", groups::vod_store_merged);

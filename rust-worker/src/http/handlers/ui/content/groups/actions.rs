@@ -10,6 +10,7 @@ use laravel::prelude::*;
 
 use super::{Kind, find, owned, selected};
 use crate::http::handlers::ui::content::add_to::{self, BouquetForm, CategoriesQuery, CustomPlaylistForm, Item};
+use crate::http::handlers::ui::content::merge::{self, Content, MergeForm, UnmergeForm};
 use crate::http::handlers::ui::resource::list::fresh_timestamp;
 use crate::http::handlers::ui::resource::{
     Action, Choice, Field, Icon, Picked, TableSelectColumn, TableSelectPage, TableSelectQuery, TableSelectRow, toast,
@@ -425,4 +426,44 @@ pub async fn bouquet_selected_vod(
     Valid(input): Valid<BouquetForm>,
 ) -> laravel::Result<Redirect> {
     bouquet(Kind::Vod, &user, None, &input).await
+}
+
+/// Merge Same ID and Unmerge Same ID, for a live group only (`getMergeAction(groupScoped: true)`).
+pub(super) async fn merge_actions(kind: Kind, user: &User) -> laravel::Result<Vec<Action>> {
+    if kind != Kind::Live {
+        return Ok(Vec::new());
+    }
+    let path = kind.path();
+    Ok(vec![
+        merge::merge_action(
+            user,
+            format!("{path}/{{key}}/merge"),
+            Content::Live,
+            "Merge all channels with the same ID in this group into a single channel with failover.",
+        )
+        .await?,
+        merge::unmerge_group_action(format!("{path}/{{key}}/unmerge")),
+    ])
+}
+
+pub async fn merge_group(
+    user: Authenticated<User>,
+    Params(id): Params<i64>,
+    Valid(input): Valid<MergeForm>,
+) -> laravel::Result<Redirect> {
+    let group = find(&user, Kind::Live, id).await?;
+    merge::merge(&user, &input, Content::Live, Some(&group)).await?;
+    merge::group_started(false)?;
+    Ok(Redirect::back())
+}
+
+pub async fn unmerge_group(
+    user: Authenticated<User>,
+    Params(id): Params<i64>,
+    Valid(input): Valid<UnmergeForm>,
+) -> laravel::Result<Redirect> {
+    let group = find(&user, Kind::Live, id).await?;
+    merge::unmerge_group(&user, &input, &group).await?;
+    merge::group_started(true)?;
+    Ok(Redirect::back())
 }

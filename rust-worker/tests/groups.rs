@@ -1,7 +1,7 @@
 //! Groups and VOD Groups: the playlist tabs, the counts, the inline cells and switch, new and
 //! merged groups, and the actions on a group's channels.
 
-use app::jobs::{AddGroupsToCustomPlaylist, FindAndReplace};
+use app::jobs::{AddGroupsToCustomPlaylist, FindAndReplace, MergePlaylistChannels, Unmerge};
 use app::models::User;
 use laravel::db::{self, Values, col};
 use laravel::queue;
@@ -82,6 +82,8 @@ fn live_menu(rest: &[&str]) -> Vec<String> {
         "stream_profile",
         "recount",
         "sort",
+        "merge",
+        "unmerge",
         "enable",
         "disable",
     ]
@@ -508,5 +510,110 @@ async fn adding_groups_to_custom_playlists_bouquets_and_merged_groups(app: Appli
         .json(json!({"children": []}))
         .await
         .assert_not_found();
+    Ok(())
+}
+
+#[laravel::test]
+async fn merging_and_unmerging_a_groups_channels(app: Application) -> laravel::Result<()> {
+    let queue = queue::fake().only::<MergePlaylistChannels>().only::<Unmerge>();
+    let alice = user("alice@example.com").await?;
+    let bob = user("bob@example.com").await?;
+    let provider = playlist(&alice, "Provider", Values::new()).await?;
+    let backup = playlist(&alice, "Backup", Values::new()).await?;
+    let theirs = playlist(&bob, "Theirs", Values::new()).await?;
+    let news = group(&alice, provider, "News", Values::new().set("type", "live")).await?;
+    let movies = group(&alice, provider, "Movies", Values::new().set("type", "vod")).await?;
+
+    // VOD groups don't merge
+    app.get(format!("/vod-groups?activeTab={provider}"))
+        .acting_as(&alice)
+        .await
+        .assert_inertia()
+        .equals("table.rows.0.key", movies.to_string())
+        .equals("table.rows.0.values", json!({}));
+    app.get(format!("/groups?activeTab={provider}"))
+        .acting_as(&alice)
+        .await
+        .assert_inertia()
+        .equals(
+            "table.rows.0.values.failover_playlists",
+            json!([{"playlist_failover_id": null}]),
+        );
+
+    app.post(format!("/groups/{news}/merge"))
+        .acting_as(&alice)
+        .from("/groups")
+        .json(json!({"playlist_id": provider.to_string(), "failover_playlists": []}))
+        .await
+        .assert_invalid(&["failover_playlists"]);
+    app.post(format!("/groups/{news}/merge"))
+        .acting_as(&alice)
+        .from("/groups")
+        .json(json!({"playlist_id": provider.to_string(), "failover_playlists": [{"playlist_failover_id": backup.to_string()}, {"playlist_failover_id": backup.to_string()}]}))
+        .await
+        .assert_invalid(&["failover_playlists.1.playlist_failover_id"]);
+    app.post(format!("/groups/{news}/merge"))
+        .acting_as(&alice)
+        .json(json!({"playlist_id": theirs.to_string(), "failover_playlists": [{"playlist_failover_id": backup.to_string()}]}))
+        .await
+        .assert_not_found();
+    app.post(format!("/groups/{news}/merge"))
+        .acting_as(&alice)
+        .from("/groups")
+        .json(json!({
+            "playlist_id": provider.to_string(),
+            "failover_playlists": [{"playlist_failover_id": backup.to_string()}],
+            "by_resolution": true,
+            "exclude_disabled_groups": true,
+            "fallback_name_matching_enabled": true,
+            "fallback_name_matching_mode": "alias_rules",
+            "fallback_alias_rules": [{"label": "BBC", "aliases": ["BBC One", "BBC1"]}],
+            "priority_attributes": [{"attribute": "codec"}],
+        }))
+        .await
+        .assert_redirect_to("/groups");
+    queue.assert_pushed_where::<MergePlaylistChannels>(|job| {
+        let merge = &job.merges[0];
+        job.playlist_id == provider
+            && merge.group_id == Some(news)
+            && merge.check_resolution
+            && merge.content_type == "live"
+            && merge.merge_key == "stream_id"
+            && merge.playlists == vec![json!({"playlist_failover_id": backup.to_string()})]
+            && merge.weighted_config
+                == Some(json!({
+                    "priority_keywords": [],
+                    "prefer_codec": null,
+                    "exclude_disabled_groups": true,
+                    "group_priorities": [],
+                    "priority_attributes": ["codec"],
+                }))
+            && merge.fallback_merge_config
+                == Some(json!({
+                    "enabled": true,
+                    "mode": "alias_rules",
+                    "alias_rules": [{"label": "BBC", "aliases": ["BBC One", "BBC1"]}],
+                }))
+            && job.context["user_id"] == json!(alice.id)
+    });
+
+    app.post(format!("/groups/{news}/unmerge"))
+        .acting_as(&alice)
+        .from("/groups")
+        .json(json!({"reactivate_channels": true}))
+        .await
+        .assert_redirect_to("/groups");
+    queue.assert_pushed_where::<Unmerge>(|job| {
+        job.options.kind == "channels"
+            && job.options.group_id == Some(news)
+            && job.options.playlist_id.is_none()
+            && job.options.reactivate
+            && job.context["job"] == "App\\Jobs\\UnmergeChannels"
+    });
+    app.post(format!("/vod-groups/{movies}/merge"))
+        .acting_as(&alice)
+        .json(json!({}))
+        .await
+        .assert_status(405);
     Ok(())
 }
