@@ -21,6 +21,30 @@ const CHUNK_SIZE: usize = 1000;
 /// `EMPTY_RUN_MARKER_ITEM_ID`: the snapshot row of a run that matched nothing.
 const EMPTY_RUN_MARKER_ITEM_ID: i64 = 0;
 
+/// `app:refresh-dynamic-groups` (daily at 04:15): a refresh queued for each playlist with an
+/// enabled Dynamic Groups rule (`DynamicGroup::configHasEnabledRule()`). Returns how many.
+pub async fn queue_daily_refreshes() -> laravel::Result<usize> {
+    let configs: Vec<(i64, Value)> = db::table("playlists")
+        .select(["id", "dynamic_groups_config"])
+        .filter(col("dynamic_groups_config").is_not_null())
+        .order_by(col("id").asc())
+        .get()
+        .await?;
+    let mut count = 0;
+    for (playlist_id, config) in configs {
+        let enabled = config.as_array().is_some_and(|rules| {
+            rules
+                .iter()
+                .any(|rule| rule.get("enabled").is_some_and(php_json::truthy))
+        });
+        if enabled {
+            crate::jobs::RefreshDynamicGroups { playlist_id }.dispatch().await?;
+            count += 1;
+        }
+    }
+    Ok(count)
+}
+
 /// `SyncPipelineService::dispatchDynamicGroups()` for a sync run, and `SyncDynamicGroups::handle()`
 /// for a refresh outside one (`run_id` none): the rules' TMDB ids collected (then `collected()`
 /// runs the sync), or, with TMDB unconfigured or no rule to fetch, the sync run now (its cleanup

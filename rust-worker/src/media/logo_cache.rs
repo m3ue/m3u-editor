@@ -153,6 +153,66 @@ fn quality(settings: &GeneralSettings) -> Option<u8> {
     (quality > 0).then(|| quality.min(100) as u8)
 }
 
+/// `LogoProxyController::clearExpiredCache()` (the daily `app:logo-cleanup --force`): unless
+/// the cache is permanent, the logos last written more than `LOGO_CACHE_EXPIRY_DAYS` ago
+/// deleted, then each metadata file none of an original's copies are left for. Returns how
+/// many files it deleted.
+pub fn clear_expired(settings: &GeneralSettings) -> usize {
+    if settings.bool("logo_cache_permanent", false) {
+        return 0;
+    }
+    let expiry_days = crate::config::editor().logo_cache_expiry_days();
+    let directory = disk().join(CACHE_DIRECTORY);
+    let Ok(entries) = std::fs::read_dir(&directory) else {
+        return 0;
+    };
+    let now = std::time::SystemTime::now();
+    let mut cleared = 0;
+    let mut remaining = std::collections::HashSet::new();
+    let mut metadata_files = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.ends_with(".meta.json") {
+            metadata_files.push((path, name));
+            continue;
+        }
+        // `diffInDays()`: whole days since it was last written
+        let age_days = entry
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .ok()
+            .and_then(|modified| now.duration_since(modified).ok())
+            .map_or(0, |age| (age.as_secs() / 86_400) as i64);
+        if age_days > expiry_days {
+            if std::fs::remove_file(&path).is_ok() {
+                cleared += 1;
+            }
+            continue;
+        }
+        remaining.insert(cache_base_name_of(&name));
+    }
+    // An original and its size variants share one metadata file
+    for (path, name) in metadata_files {
+        if !remaining.contains(name.trim_end_matches(".meta.json")) && std::fs::remove_file(&path).is_ok() {
+            cleared += 1;
+        }
+    }
+    cleared
+}
+
+/// `LogoCacheService::cacheBaseNameOf()`: the file name without its extension or size suffix.
+fn cache_base_name_of(file: &str) -> String {
+    static SIZE_SUFFIX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"@w\d+(h\d+)?$").expect("a valid pattern"));
+    let stem = Path::new(file)
+        .file_stem()
+        .map_or_else(String::new, |stem| stem.to_string_lossy().into_owned());
+    SIZE_SUFFIX.replace(&stem, "").into_owned()
+}
+
 fn disk() -> PathBuf {
     storage::local_disk()
 }

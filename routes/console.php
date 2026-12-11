@@ -36,16 +36,8 @@ Schedule::command('app:update-check')
 // - app:resolve-pending-aiostreams-candidates, app:close-abandoned-stream-history
 // - networks:regenerate-schedules
 // - app:dvr-scheduler-tick and the DVR retention cleanup
-
-// Refresh TMDB dynamic groups (trending/popular/etc.) independent of playlist syncs
-Schedule::command('app:refresh-dynamic-groups')
-    ->dailyAt('04:15')
-    ->withoutOverlapping();
-
-// Cleanup logos
-Schedule::command('app:logo-cleanup --force')
-    ->daily()
-    ->withoutOverlapping();
+// - app:refresh-dynamic-groups, app:logo-cleanup, app:prune-old-notifications and
+//   app:check-subscription-expirations (daily, at their times in the app timezone)
 
 // Prune failed jobs
 Schedule::command('queue:prune-failed --hours=48')
@@ -69,10 +61,6 @@ if (config('cached_content.enabled', true)) {
         ->withoutOverlapping();
 }
 
-// Prune old notifications
-Schedule::command('app:prune-old-notifications --days=7')
-    ->daily();
-
 // Prune old model history (also handles DeviceAuthorization via its Prunable trait)
 Schedule::command('model:prune')->daily();
 
@@ -81,10 +69,6 @@ Schedule::command('model:prune')->daily();
 // or a job is queued for it. See OptionalQueueSupervisors.
 $inProcess('app:start-optional-queue-supervisors')
     ->everyMinute();
-
-// Notify playlist owners when Xtream subscriptions are nearing expiry
-$inProcess('app:check-subscription-expirations')
-    ->dailyAt('09:00');
 
 if (config('plugins.enabled', true)) {
     // Run scheduled plugin invocations. Kept as its own process: it loads plugin code to

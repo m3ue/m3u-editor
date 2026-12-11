@@ -12,17 +12,55 @@ pub const CONNECTION: &str = "editor_cache";
 /// The full Redis key for a cache key: the Redis prefix (`REDIS_PREFIX`), then the cache
 /// prefix (`CACHE_PREFIX`, else the app name's slug and `_cache_`).
 fn key(name: &str) -> String {
-    let editor = crate::config::editor();
-    let redis_prefix = editor.redis_prefix.unwrap_or_else(|| "m3u_editor_database_".into());
-    let cache_prefix = match editor.cache_prefix {
+    let redis_prefix = crate::config::editor()
+        .redis_prefix
+        .unwrap_or_else(|| "m3u_editor_database_".into());
+    format!("{redis_prefix}{}{name}", cache_prefix())
+}
+
+/// `config('cache.prefix')`: `CACHE_PREFIX`, else the app name's slug and `_cache_`.
+fn cache_prefix() -> String {
+    match crate::config::editor().cache_prefix {
         Some(prefix) if prefix == "(empty)" => String::new(),
         Some(prefix) => prefix,
         None => format!(
             "{}_cache_",
             crate::support::strings::slug(&laravel::config().app.name).replace('-', "_")
         ),
-    };
-    format!("{redis_prefix}{cache_prefix}{name}")
+    }
+}
+
+/// The editor's `database` cache store (the `cache` table), which survives restarts where its
+/// Redis may not.
+pub mod database {
+    use laravel::db::{self, Values, col};
+
+    /// `Cache::store('database')->has($key)`: an entry that hasn't expired.
+    pub async fn has(name: &str) -> laravel::Result<bool> {
+        db::table("cache")
+            .filter(col("key").eq(format!("{}{name}", super::cache_prefix())) & col("expiration").gt(now()))
+            .exists()
+            .await
+    }
+
+    /// `Cache::store('database')->put($key, $value, $seconds)`.
+    pub async fn put(name: &str, value: &serde_json::Value, seconds: i64) -> laravel::Result<()> {
+        db::table("cache")
+            .upsert(
+                Values::new()
+                    .set("key", format!("{}{name}", super::cache_prefix()))
+                    .set("value", crate::support::php_serialize::serialize(value))
+                    .set("expiration", now() + seconds),
+                ["key"],
+                ["value", "expiration"],
+            )
+            .await?;
+        Ok(())
+    }
+
+    fn now() -> i64 {
+        laravel::now().timestamp().as_second()
+    }
 }
 
 /// A cached Carbon instant (`Cache::get($key)` holding a `CarbonImmutable`), or `None`.

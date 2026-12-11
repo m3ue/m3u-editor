@@ -164,6 +164,17 @@ impl Notification {
     }
 }
 
+/// `app:prune-old-notifications --days=7` (daily): notifications older than `days` deleted.
+/// Returns how many.
+pub async fn prune_older_than(days: i64) -> laravel::Result<u64> {
+    let timezone = GeneralSettings::load().await?.timezone();
+    let cutoff = app_time::now(&timezone) - laravel::time::ToSpan::hours(days * 24);
+    db::table("notifications")
+        .filter(laravel::db::col("created_at").lt(cutoff))
+        .delete()
+        .await
+}
+
 /// `User::find($id)`: the user, when the account still exists (a job notifies nobody
 /// otherwise).
 pub async fn existing_user(user_id: Option<i64>) -> laravel::Result<Option<i64>> {

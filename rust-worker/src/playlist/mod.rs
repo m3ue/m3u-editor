@@ -18,6 +18,7 @@ pub mod scheduled_refresh;
 pub mod series_merge;
 pub mod short_urls;
 pub mod stream_probe;
+pub mod subscription_expiry;
 pub mod strm_finish;
 pub mod strm_sync;
 pub mod sync_listener;

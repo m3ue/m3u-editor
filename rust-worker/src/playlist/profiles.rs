@@ -213,7 +213,7 @@ struct Expiry<'a> {
 
 /// `SubscriptionExpiryService::expiresAt()`: a Unix time, or a date the app's timezone reads;
 /// none for a blank, zero or unreadable `exp_date`.
-fn expires_at(provider_info: Option<&Value>, timezone: &TimeZone) -> Option<Timestamp> {
+pub(crate) fn expires_at(provider_info: Option<&Value>, timezone: &TimeZone) -> Option<Timestamp> {
     let value = provider_info?.pointer("/user_info/exp_date")?;
     if json::blank(Some(value)) {
         return None;

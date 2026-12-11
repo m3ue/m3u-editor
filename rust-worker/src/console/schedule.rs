@@ -98,6 +98,39 @@ fn schedule(schedule: &mut Schedule) {
         .without_overlapping_for(15.minutes())
         .when(aiostreams_enabled);
 
+    // `app:refresh-dynamic-groups`: refresh the TMDB Dynamic Groups (trending, popular and
+    // so on) apart from playlist syncs
+    schedule
+        .call(refresh_dynamic_groups)
+        .name("app:refresh-dynamic-groups")
+        .every_minute()
+        .when(|| in_app_timezone("15 4 * * *"))
+        .without_overlapping_for(15.minutes());
+
+    // `app:logo-cleanup --force`: delete expired cached logos
+    schedule
+        .call(clean_up_logos)
+        .name("app:logo-cleanup")
+        .every_minute()
+        .when(|| in_app_timezone("0 0 * * *"))
+        .without_overlapping_for(15.minutes());
+
+    // `app:prune-old-notifications --days=7`
+    schedule
+        .call(prune_old_notifications)
+        .name("app:prune-old-notifications")
+        .every_minute()
+        .when(|| in_app_timezone("0 0 * * *"))
+        .without_overlapping_for(15.minutes());
+
+    // `app:check-subscription-expirations`: tell owners of Xtream subscriptions nearing expiry
+    schedule
+        .call(check_subscription_expirations)
+        .name("app:check-subscription-expirations")
+        .every_minute()
+        .when(|| in_app_timezone("0 9 * * *"))
+        .without_overlapping_for(15.minutes());
+
     // `app:dvr-scheduler-tick`: start due recordings, stop ended ones, resume lost ones
     schedule
         .call(dvr_tick)
@@ -157,6 +190,41 @@ async fn check_epg_cache_health() -> laravel::Result<()> {
 async fn refresh_playlist_profiles() -> laravel::Result<()> {
     crate::playlist::profiles::queue_refresh_all().await?;
     Ok(())
+}
+
+/// Whether `expression` names this minute in the editor's timezone. PHP's schedule reads its
+/// times in `config('app.timezone')` (which the settings set), where this one reads UTC, so
+/// the daily tasks run every minute behind this check.
+async fn in_app_timezone(expression: &'static str) -> bool {
+    match GeneralSettings::load().await {
+        Ok(settings) => crate::support::cron::is_due(expression, &settings.timezone(), laravel::now().timestamp()),
+        Err(error) => {
+            tracing::warn!("schedule: the settings couldn't be read: {error}");
+            false
+        }
+    }
+}
+
+async fn refresh_dynamic_groups() -> laravel::Result<()> {
+    let queued = crate::media::dynamic_groups::queue_daily_refreshes().await?;
+    tracing::info!("Queued a Dynamic Groups refresh for {queued} playlist(s).");
+    Ok(())
+}
+
+async fn clean_up_logos() -> laravel::Result<()> {
+    let settings = GeneralSettings::load().await?;
+    let cleared = laravel::task::spawn_blocking(move || crate::media::logo_cache::clear_expired(&settings)).await?;
+    tracing::info!("Cleared {cleared} logo cache files.");
+    Ok(())
+}
+
+async fn prune_old_notifications() -> laravel::Result<()> {
+    crate::notifications::prune_older_than(7).await?;
+    Ok(())
+}
+
+async fn check_subscription_expirations() -> laravel::Result<()> {
+    crate::playlist::subscription_expiry::check_all().await
 }
 
 /// `config('proxy.proxy_integration_enabled')`.

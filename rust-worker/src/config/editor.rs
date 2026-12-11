@@ -305,6 +305,10 @@ pub struct Editor {
     #[env("STUCK_PROCESSING_MINUTES")]
     pub stuck_processing_minutes: Option<String>,
 
+    /// `env('LOGO_CACHE_EXPIRY_DAYS', 30)`: days a cached logo is kept by the daily cleanup.
+    #[env("LOGO_CACHE_EXPIRY_DAYS")]
+    pub logo_cache_expiry_days: Option<String>,
+
     /// `env('ALLOWED_PLAYLIST_DOMAINS')`: the URLs (wildcards allowed, comma separated) a
     /// source may use, over the `allowed_urls` setting.
     #[env("ALLOWED_PLAYLIST_DOMAINS")]
@@ -600,6 +604,11 @@ impl Editor {
     /// `config('dev.stuck_processing_minutes')`.
     pub fn stuck_processing_minutes(&self) -> i64 {
         Self::int_or(self.stuck_processing_minutes.as_deref(), 240)
+    }
+
+    /// `config('app.logo_cache_expiry_days')`.
+    pub fn logo_cache_expiry_days(&self) -> i64 {
+        Self::int_or(self.logo_cache_expiry_days.as_deref(), 30)
     }
 
     /// `config('dev.allowed_playlist_domains')`, split on commas: `None` when unset or empty.
