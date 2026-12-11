@@ -23,10 +23,6 @@ $inProcess = fn (string $command): CallbackEvent => Schedule::call(fn (): bool =
 Schedule::command('app:flush-jobs-table')
     ->twiceDaily();
 
-// Check for updates
-Schedule::command('app:update-check')
-    ->hourly();
-
 // These run in the Rust app's schedule (rust-worker/src/console/schedule.rs):
 // - app:refresh-playlist, app:refresh-epg, app:refresh-media-server-integrations
 // - app:run-scheduled-backups
@@ -39,6 +35,7 @@ Schedule::command('app:update-check')
 //   app:check-subscription-expirations, and model:prune (daily, at their times in the app
 //   timezone)
 // - cache:cleanup, cache:cleanup-orphans and the Arr cache failback sweep
+// - app:update-check
 
 // Prune failed jobs
 Schedule::command('queue:prune-failed --hours=48')

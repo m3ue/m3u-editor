@@ -98,6 +98,14 @@ fn schedule(schedule: &mut Schedule) {
         .without_overlapping_for(15.minutes())
         .when(aiostreams_enabled);
 
+    // `app:update-check`: the latest published version, and the recent releases saved for
+    // the release logs page
+    schedule
+        .call(check_for_updates)
+        .name("app:update-check")
+        .hourly()
+        .without_overlapping_for(15.minutes());
+
     // `app:refresh-dynamic-groups`: refresh the TMDB Dynamic Groups (trending, popular and
     // so on) apart from playlist syncs
     schedule
@@ -322,6 +330,19 @@ async fn register_proxy_webhook() -> laravel::Result<()> {
 
 /// `config('proxy.proxy_integration_enabled') && config('dvr.dvr_enabled')`, which gate the
 /// DVR tasks.
+async fn check_for_updates() -> laravel::Result<()> {
+    let check = crate::support::update_check::run().await;
+    if check.update_available() {
+        tracing::info!(
+            "Update available! Latest version: {}, installed version: {}",
+            check.remote,
+            check.installed
+        );
+    }
+    tracing::debug!(releases = check.releases, "fetched the recent releases");
+    Ok(())
+}
+
 async fn cached_content_enabled() -> bool {
     crate::config::cached_content_enabled()
 }

@@ -45,7 +45,7 @@ pub fn base_path() -> PathBuf {
 
 /// `GitInfoService::getBranch()`: the `.git-info` file, else `GIT_BRANCH`, else the checkout's
 /// branch, else `master`.
-fn branch(base: &Path) -> Option<String> {
+pub(crate) fn branch(base: &Path) -> Option<String> {
     if let Ok(info) = std::fs::read_to_string(base.join(".git-info")) {
         return info.trim().lines().find_map(|line| {
             let (key, value) = line.split_once('=')?;
@@ -64,7 +64,7 @@ fn branch(base: &Path) -> Option<String> {
 }
 
 /// A `'key' => 'value'` string from a PHP config array.
-fn config_string(config: &str, key: &str) -> Option<String> {
+pub(crate) fn config_string(config: &str, key: &str) -> Option<String> {
     let needle = format!("'{key}'");
     let start = config.find(&needle)? + needle.len();
     let rest = config[start..].trim_start().strip_prefix("=>")?.trim_start();
