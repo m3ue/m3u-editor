@@ -91,6 +91,7 @@ pub async fn create(epg: &Epg, now: Timestamp) -> laravel::Result<i64> {
 fn form_values(values: Values, epg: &Epg) -> Values {
     values
         .set("name", epg.name.as_str())
+        .set("is_merged", epg.is_merged)
         .set("source_type", epg.source_type.clone())
         .set("sd_username", epg.sd_username.clone())
         .set("sd_password", epg.sd_password.clone())

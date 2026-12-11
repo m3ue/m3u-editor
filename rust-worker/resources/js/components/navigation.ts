@@ -86,7 +86,7 @@ export const navigation: NavSection[] = [
                 icon: CalendarRange,
                 tabs: [
                     { title: 'EPGs', href: '/epgs', ported: true },
-                    { title: 'Merged EPGs', href: '/merged-epgs' },
+                    { title: 'Merged EPGs', href: '/merged-epgs', ported: true },
                 ],
             },
             { title: 'Media Servers', href: '/media-server-integrations', icon: Server },

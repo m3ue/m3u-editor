@@ -11,7 +11,7 @@ use crate::models::User;
 
 /// The paths whose list page the UI serves (`make:resource` adds them). Their other pages
 /// (create, edit, view) and the editor's routes under them stay here.
-const PORTED: &[&str] = &["epgs", "playlists", "users"];
+const PORTED: &[&str] = &["epgs", "merged-epgs", "playlists", "users"];
 
 /// The first path segment of every page of the editor's Filament panel (`php artisan
 /// route:list`, `filament.admin.*`), less the ones the UI serves in full.

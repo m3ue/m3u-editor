@@ -1022,6 +1022,9 @@ pub enum Input {
         default: Vec<String>,
         /// A "Clear all" beside the label, confirmed with this question.
         clearable: Option<String>,
+        /// Whether the picked options keep an order the user sets (Filament's `reorderable()`),
+        /// posted in it.
+        reorderable: bool,
     },
     /// Several options found by searching the server (Filament's `getSearchResultsUsing()`):
     /// `url` answers `?search=` (with the `sends` fields as lists) with `[{value, label}]`.
@@ -1397,6 +1400,7 @@ impl Field {
                 options,
                 default: Vec::new(),
                 clearable: None,
+                reorderable: false,
             },
         )
     }
@@ -1697,9 +1701,9 @@ impl Field {
         self
     }
 
-    /// Lets a repeater's cards be reordered.
+    /// Lets a repeater's cards, or a multi-select's picks, be reordered.
     pub fn reorderable(mut self) -> Self {
-        if let Input::Repeater { reorderable, .. } = &mut self.input {
+        if let Input::Repeater { reorderable, .. } | Input::MultiSelect { reorderable, .. } = &mut self.input {
             *reorderable = true;
         }
         self

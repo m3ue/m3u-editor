@@ -69,7 +69,7 @@ fn record_path(epg: &Epg) -> String {
 }
 
 /// An unsaved EPG with the create form's defaults over the table's own.
-fn new_epg(user: &User) -> Epg {
+pub(super) fn new_epg(user: &User) -> Epg {
     let uuid = crate::support::strings::ordered_uuid(app_time::instant());
     Epg {
         id: 0,

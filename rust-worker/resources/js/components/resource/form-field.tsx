@@ -471,6 +471,7 @@ export function FormField({
                     options={optionsFor(field, field.input.options, context ?? {})}
                     value={Array.isArray(value) ? (value as string[]) : []}
                     placeholder={placeholder}
+                    reorderable={field.input.reorderable}
                     onChange={onChange}
                 />
                 {help}

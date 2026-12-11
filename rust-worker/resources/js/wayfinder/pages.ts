@@ -251,7 +251,12 @@ disabled_by: string | null, } | { "type": "list", default: Array<string>, placeh
 /**
  * A "Clear all" beside the label, confirmed with this question.
  */
-clearable: string | null, } | { "type": "search_select", url: string, sends: Array<string>, labels: { [key in string]: string }, 
+clearable: string | null, 
+/**
+ * Whether the picked options keep an order the user sets (Filament's `reorderable()`),
+ * posted in it.
+ */
+reorderable: boolean, } | { "type": "search_select", url: string, sends: Array<string>, labels: { [key in string]: string }, 
 /**
  * One value at most (Filament's searchable select without `multiple()`).
  */
@@ -464,6 +469,11 @@ export type EpgsIndex = {
     table: Table;
 };
 
+/** The merged EPGs. */
+export type MergedEpgsIndex = {
+    table: Table;
+};
+
 /** The profile form. */
 export type ProfileEdit = {
     name: string;
@@ -528,6 +538,7 @@ export type PagePropsByComponent = {
     'backups/Index': BackupsIndex;
     'epgs/Edit': EpgsEdit;
     'epgs/Index': EpgsIndex;
+    'merged-epgs/Index': MergedEpgsIndex;
     'profile/Edit': ProfileEdit;
     'sources/Edit': SourcesEdit;
     'sources/Index': SourcesIndex;

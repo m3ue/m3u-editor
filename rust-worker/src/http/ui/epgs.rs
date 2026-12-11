@@ -291,7 +291,7 @@ async fn row(
 
 /// `PlaylistFacade::mediaFlowProxyEnabled()`: the MediaFlow proxy (`getMediaFlowProxyServerUrl()`)
 /// and its password, when one is set.
-fn media_flow_proxy(settings: &GeneralSettings) -> Option<(String, String)> {
+pub(super) fn media_flow_proxy(settings: &GeneralSettings) -> Option<(String, String)> {
     let url = settings.string("mediaflow_proxy_url")?;
     let mut proxy = url.trim_end_matches('/').to_owned();
     if let Some(port) = settings
