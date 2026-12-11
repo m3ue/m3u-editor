@@ -1,8 +1,12 @@
 //! Groups and VOD Groups: the playlist tabs, the counts, the inline cells and switch, new and
 //! merged groups, and the actions on a group's channels.
 
-use app::jobs::{AddGroupsToCustomPlaylist, FindAndReplace, MergePlaylistChannels, Unmerge};
+use app::jobs::{
+    AddGroupsToCustomPlaylist, FindAndReplace, MergePlaylistChannels, ProcessVodMetadata, ReclassifyTmdbGenres,
+    RunFollowUps, Unmerge,
+};
 use app::models::User;
+use app::playlist::follow_ups::FollowUp;
 use laravel::db::{self, Values, col};
 use laravel::queue;
 use laravel::testing::prelude::*;
@@ -615,5 +619,121 @@ async fn merging_and_unmerging_a_groups_channels(app: Application) -> laravel::R
         .json(json!({}))
         .await
         .assert_status(405);
+    Ok(())
+}
+
+#[laravel::test]
+async fn fetching_a_vod_groups_metadata(app: Application) -> laravel::Result<()> {
+    let queue = queue::fake()
+        .only::<ProcessVodMetadata>()
+        .only::<RunFollowUps>()
+        .only::<ReclassifyTmdbGenres>();
+    let alice = user("alice@example.com").await?;
+    let provider = playlist(&alice, "Provider", Values::new()).await?;
+    let movies = group(&alice, provider, "Movies", Values::new().set("type", "vod")).await?;
+    let first = channel(&alice, provider, movies, true, true).await?;
+    channel(&alice, provider, movies, false, true).await?;
+    let second = channel(&alice, provider, movies, true, true).await?;
+
+    app.get(format!("/vod-groups?activeTab={provider}"))
+        .acting_as(&alice)
+        .await
+        .assert_inertia()
+        .equals(
+            "table.rows.0.actions",
+            json!([
+                "add_to_custom_playlist",
+                "add_to_bouquet",
+                "move",
+                "stream_profile",
+                "recount",
+                "sort",
+                "sort_release_date",
+                "process_vod",
+                "fetch_tmdb_ids",
+                "reclassify_tmdb_genres",
+                "sync_vod",
+                "enable",
+                "disable",
+                "edit",
+            ]),
+        );
+
+    app.post(format!("/vod-groups/{movies}/process-metadata"))
+        .acting_as(&alice)
+        .from("/vod-groups")
+        .json(json!({"overwrite_existing": true}))
+        .await
+        .assert_redirect_to("/vod-groups");
+    queue.assert_pushed_where::<ProcessVodMetadata>(|job| job.channel_ids == Some(vec![first, second]) && job.force);
+
+    app.post("/vod-groups/sync-strm")
+        .acting_as(&alice)
+        .from("/vod-groups")
+        .json(json!({"keys": [movies.to_string()]}))
+        .await
+        .assert_redirect_to("/vod-groups");
+    queue.assert_pushed_where::<RunFollowUps>(|job| {
+        matches!(&job.steps[..], [FollowUp::VodStrm(scope)] if scope.ids == Some(vec![first, second]) && scope.notify)
+    });
+
+    // Without a TMDB key nothing is queued
+    app.post(format!("/vod-groups/{movies}/reclassify"))
+        .acting_as(&alice)
+        .from("/vod-groups")
+        .await
+        .assert_redirect_to("/vod-groups");
+    queue.assert_not_pushed::<ReclassifyTmdbGenres>();
+    db::table("settings")
+        .insert(
+            Values::new()
+                .set("group", "general")
+                .set("name", "tmdb_api_key")
+                .set("payload", db::raw!("'\"key\"'::json")),
+        )
+        .await?;
+    app.post("/vod-groups/reclassify")
+        .acting_as(&alice)
+        .from("/vod-groups")
+        .json(json!({"keys": [movies.to_string()]}))
+        .await
+        .assert_redirect_to("/vod-groups");
+    queue.assert_pushed_where::<ReclassifyTmdbGenres>(|job| {
+        job.kind == "vod" && job.playlist_id == provider && job.user_id == alice.id
+    });
+    app.post(format!("/vod-groups/{movies}/fetch-tmdb"))
+        .acting_as(&alice)
+        .from("/vod-groups")
+        .await
+        .assert_redirect_to("/vod-groups");
+    queue.assert_pushed_where::<RunFollowUps>(|job| {
+        matches!(&job.steps[..], [FollowUp::TmdbLookup(lookup)]
+            if lookup.scope.vod_group_ids == Some(vec![json!(movies)]) && lookup.user_id == Some(alice.id))
+    });
+    Ok(())
+}
+
+#[laravel::test]
+async fn reclassifying_without_a_tmdb_key_moves_nothing_and_tells_the_user(_app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let provider = playlist(&alice, "Provider", Values::new()).await?;
+    let movies = group(&alice, provider, "Movies", Values::new().set("type", "vod")).await?;
+    let movie = channel(&alice, provider, movies, true, true).await?;
+    for kind in ["vod", "series"] {
+        ReclassifyTmdbGenres {
+            kind: kind.to_owned(),
+            playlist_id: provider,
+            user_id: alice.id,
+        }
+        .dispatch_sync()
+        .await?;
+    }
+    assert_eq!(column::<i64>("channels", movie, "group_id").await?, movies);
+    let mut titles: Vec<String> = db::table("notifications")
+        .filter(col("notifiable_id").eq(alice.id))
+        .pluck(db::raw!("data::json->>'title'"))
+        .await?;
+    titles.sort();
+    assert_eq!(titles, vec!["Categories Reclassified", "Groups Reclassified"]);
     Ok(())
 }

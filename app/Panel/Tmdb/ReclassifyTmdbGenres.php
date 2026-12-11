@@ -5,8 +5,7 @@ namespace App\Panel\Tmdb;
 use App\Models\Playlist;
 use App\Models\User;
 use App\Panel\QueuedPanelAction;
-use App\Services\GenreGroupReclassifyService;
-use Filament\Notifications\Notification;
+use App\Services\RustWorker;
 use Illuminate\Support\Facades\Validator;
 
 /**
@@ -31,21 +30,11 @@ class ReclassifyTmdbGenres extends QueuedPanelAction
 
     public function queue(User $user, array $input): void
     {
-        $playlist = Playlist::find($input['playlist_id']);
-        if (! $playlist) {
-            return;
-        }
-
-        $vod = $input['type'] === 'vod';
-        $vod ? GenreGroupReclassifyService::reclassifyVodGroups($playlist) : GenreGroupReclassifyService::reclassifyCategories($playlist);
-
-        Notification::make()
-            ->success()
-            ->title($vod ? __('Groups Reclassified') : __('Categories Reclassified'))
-            ->body($vod
-                ? __('Channels in non-genre-matching groups have been moved to Uncategorized.')
-                : __('Series in non-genre-matching categories have been moved to Uncategorized.'))
-            ->broadcast($user)
-            ->sendToDatabase($user);
+        // The Rust worker reclassifies and notifies (`tmdb.reclassify`)
+        app(RustWorker::class)->push('tmdb.reclassify', [
+            'kind' => $input['type'],
+            'playlist_id' => (int) $input['playlist_id'],
+            'user_id' => $user->id,
+        ]);
     }
 }

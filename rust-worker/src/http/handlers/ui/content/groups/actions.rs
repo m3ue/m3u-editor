@@ -429,11 +429,8 @@ pub async fn bouquet_selected_vod(
 }
 
 /// Merge Same ID and Unmerge Same ID, for a live group only (`getMergeAction(groupScoped: true)`).
-pub(super) async fn merge_actions(kind: Kind, user: &User) -> laravel::Result<Vec<Action>> {
-    if kind != Kind::Live {
-        return Ok(Vec::new());
-    }
-    let path = kind.path();
+pub(super) async fn merge_actions(user: &User) -> laravel::Result<Vec<Action>> {
+    let path = Kind::Live.path();
     Ok(vec![
         merge::merge_action(
             user,

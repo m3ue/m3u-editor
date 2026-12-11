@@ -1,10 +1,9 @@
 <?php
 
 /**
- * The Groups, Categories and TMDB reclassify panel actions (App\Panel\Groups\...,
- * App\Panel\Categories\..., App\Panel\Tmdb\ReclassifyTmdbGenres), run in-process as the SQLite
- * tests do: the Rust app serves the same contract (rust-worker/src/http/panel/{groups,
- * categories,tmdb}.rs), held to it by the http parity suite.
+ * The Groups and Categories panel actions (App\Panel\Groups\..., App\Panel\Categories\...),
+ * run in-process as the SQLite tests do: the Rust app serves the same contract
+ * (rust-worker/src/http/panel/{groups,categories}.rs), held to it by the http parity suite.
  */
 
 use App\Filament\Resources\Categories\CategoryResource;
@@ -34,14 +33,11 @@ use App\Panel\Groups\SetGroupChannelsEnabled;
 use App\Panel\Groups\SortGroups;
 use App\Panel\Groups\UpdateGroups;
 use App\Panel\Merged\SyncMergedChildren;
-use App\Panel\Tmdb\ReclassifyTmdbGenres;
 use App\Services\RustWorker;
-use Filament\Notifications\DatabaseNotification;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Notification;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
@@ -123,20 +119,6 @@ it('enables or disables the selected categories and queues their find and replac
 
     expect(fn () => UpdateCategories::run(['ids' => [Category::factory()->createQuietly()->id], 'enabled' => true], $this->user))
         ->toThrow(HttpException::class, 'This action is unauthorized.');
-});
-
-it('reclassifies a playlist\'s groups or categories in the background and tells its user', function () {
-    Notification::fake();
-
-    ReclassifyTmdbGenres::run(['type' => 'vod', 'playlist_id' => $this->playlist->id], $this->user);
-    ReclassifyTmdbGenres::run(['type' => 'series', 'playlist_id' => $this->playlist->id], $this->user);
-
-    expect(Notification::sent($this->user, DatabaseNotification::class)->map(fn (DatabaseNotification $sent): mixed => $sent->data['title'])->all())
-        ->toBe(['Groups Reclassified', 'Categories Reclassified'])
-        ->and(fn () => ReclassifyTmdbGenres::run(['type' => 'vod', 'playlist_id' => Playlist::factory()->createQuietly()->id], $this->user))
-        ->toThrow(AuthorizationException::class)
-        ->and(fn () => ReclassifyTmdbGenres::run(['type' => 'live', 'playlist_id' => $this->playlist->id], $this->user))
-        ->toThrow(ValidationException::class);
 });
 
 it('moves group channels and sets their stream profile through the channel actions, skipping other playlists', function () {

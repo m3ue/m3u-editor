@@ -1,11 +1,12 @@
 //! The playlists' content: Groups and VOD Groups (`groups/`), with the Find & Replace forms, the
-//! "Add to" actions (custom playlist, bouquet) and Merge Same ID the content tables share
-//! (`find_replace`, `add_to`, `merge`).
+//! "Add to" actions (custom playlist, bouquet), Merge Same ID and the TMDB actions the content
+//! tables share (`find_replace`, `add_to`, `merge`, `tmdb`).
 
 mod add_to;
 pub(super) mod find_replace;
 mod groups;
 pub(super) mod merge;
+mod tmdb;
 
 use laravel::prelude::*;
 
@@ -98,5 +99,13 @@ pub(super) fn routes(route: &mut Router) {
         "/vod-groups/{record}/children-table",
         groups::actions::children_table_vod,
     );
+    route.post("/vod-groups/process-metadata", groups::vod::process_selected);
+    route.post("/vod-groups/fetch-tmdb", groups::vod::fetch_tmdb_selected);
+    route.post("/vod-groups/reclassify", groups::vod::reclassify_selected);
+    route.post("/vod-groups/sync-strm", groups::vod::sync_strm_selected);
+    route.post("/vod-groups/{record}/process-metadata", groups::vod::process_one);
+    route.post("/vod-groups/{record}/fetch-tmdb", groups::vod::fetch_tmdb_one);
+    route.post("/vod-groups/{record}/reclassify", groups::vod::reclassify_one);
+    route.post("/vod-groups/{record}/sync-strm", groups::vod::sync_strm_one);
     // make:resource adds routes above this line
 }

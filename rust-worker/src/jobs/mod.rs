@@ -35,6 +35,7 @@ mod post_process;
 mod probe_streams;
 mod process_epg_import;
 mod process_metadata;
+mod reclassify_genres;
 pub(crate) mod run_playlist_rules;
 mod series_metadata;
 mod sports_refresh;
@@ -90,6 +91,7 @@ pub use post_process::RunPostProcess;
 pub use probe_streams::{ProbeLiveStreams, ProbeVodStreams};
 pub use process_epg_import::ProcessEpgImport;
 pub use process_metadata::{ProcessSeriesMetadata, ProcessVodMetadata};
+pub use reclassify_genres::ReclassifyTmdbGenres;
 pub use run_playlist_rules::{
     MatchPlaylistMediaSources, MergePlaylistChannels, MergePlaylistSeries, RunChannelEnableRules, RunFindReplaceRules,
     SyncCustomPlaylist,

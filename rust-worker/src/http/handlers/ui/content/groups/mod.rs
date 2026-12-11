@@ -4,6 +4,7 @@
 //! disable), Find & Replace, and new custom and merged groups.
 
 pub(super) mod actions;
+pub(super) mod vod;
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -276,7 +277,11 @@ async fn table(kind: Kind, user: &User, query: &GroupQuery) -> laravel::Result<T
     // Manage Groups (its children picked)
     let profiles = StreamProfile::choices(user.id).await?;
     let mut menu = actions::row_actions(kind, user).await?;
-    menu.extend(row_menu(kind, &profiles, actions::merge_actions(kind, user).await?));
+    let extra = match kind {
+        Kind::Live => actions::merge_actions(user).await?,
+        Kind::Vod => vod::row_actions(),
+    };
+    menu.extend(row_menu(kind, &profiles, extra));
     let menu_names: Vec<String> = menu
         .iter()
         .map(|action| action.name.clone())
@@ -531,7 +536,8 @@ fn recount_fields(action: Action) -> Action {
 }
 
 /// The row's menu (`recordActions()`'s `ActionGroup`).
-fn row_menu(kind: Kind, profiles: &[(String, String)], merge: Vec<Action>) -> Vec<Action> {
+/// `extra` follows the sorts: a live group's merge actions, a VOD group's metadata actions.
+fn row_menu(kind: Kind, profiles: &[(String, String)], extra: Vec<Action>) -> Vec<Action> {
     let path = kind.path();
     let channels = kind.channels();
     let sort_options = [
@@ -589,7 +595,7 @@ fn row_menu(kind: Kind, profiles: &[(String, String)], merge: Vec<Action>) -> Ve
             "Confirm",
         ));
     }
-    menu.extend(merge);
+    menu.extend(extra);
     menu.extend([
         Action::post(
             "enable",
@@ -699,6 +705,17 @@ async fn bulk_actions(kind: Kind, user: &User, profiles: &[(String, String)]) ->
         Action::post("disable_channels", "Disable Group Channels", format!("{path}/disable-channels"))
             .icon(Icon::CircleX)
             .confirm("Disable Group Channels", Some("Disable the selected group(s) channels now?"), "Yes, disable now"),
+    ]);
+    // A VOD group's sort and metadata actions follow its channel switches
+    if kind == Kind::Vod {
+        actions.push(release_date_sort(format!("{path}/sort-release-date")).confirm(
+            "Sort by Release Date",
+            Some("Sort all channels in the selected groups by release date? This will update the sort order."),
+            "Confirm",
+        ));
+        actions.extend(vod::bulk_actions());
+    }
+    actions.extend([
         Action::post("enable_groups", "Enable Groups", format!("{path}/enable"))
             .icon(Icon::CircleCheck)
             .confirm("Enable Groups", Some("Enable the selected group(s) now?"), "Yes, enable now"),
@@ -715,13 +732,6 @@ async fn bulk_actions(kind: Kind, user: &User, profiles: &[(String, String)]) ->
                 ),
         ),
     ]);
-    if kind == Kind::Vod {
-        actions.push(release_date_sort(format!("{path}/sort-release-date")).confirm(
-            "Sort by Release Date",
-            Some("Sort all channels in the selected groups by release date? This will update the sort order."),
-            "Confirm",
-        ));
-    }
     actions.push(
         find_replace::bulk_action(
             user,

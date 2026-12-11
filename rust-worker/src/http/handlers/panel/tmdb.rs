@@ -7,7 +7,7 @@ use serde_json::json;
 
 use super::{Boolean, Call, hand_back};
 use crate::http::response::php_json;
-use crate::jobs::RunFollowUps;
+use crate::jobs::{ReclassifyTmdbGenres, RunFollowUps};
 use crate::media::on_demand;
 use crate::media::tmdb::matching::Tmdb;
 use crate::media::tmdb::selection;
@@ -185,5 +185,12 @@ pub(super) async fn reclassify(call: &Call<'_>) -> laravel::Result<Response> {
         "Playlist not found.",
     )
     .await?;
-    call.queue().await
+    ReclassifyTmdbGenres {
+        kind: input.r#type,
+        playlist_id: input.playlist_id,
+        user_id: call.user.id,
+    }
+    .dispatch()
+    .await?;
+    Ok(php_json(200, &json!({ "queued": true })))
 }
