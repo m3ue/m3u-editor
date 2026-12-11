@@ -13,6 +13,9 @@ use crate::models::User;
 /// (create, edit, view) and the editor's routes under them stay here.
 const PORTED: &[&str] = &["epg-channels", "epg-maps", "epgs", "merged-epgs", "playlists", "users"];
 
+/// The ported paths whose record page (`/{path}/{record}`, Filament's view page) the UI serves too.
+const RECORD_PORTED: &[&str] = &["epgs"];
+
 /// The first path segment of every page of the editor's Filament panel (`php artisan
 /// route:list`, `filament.admin.*`), less the ones the UI serves in full.
 const PANEL_PATHS: &[&str] = &[
@@ -76,7 +79,9 @@ pub fn routes(route: &mut Router) {
         if !PORTED.contains(path) {
             route.get(&format!("/{path}"), show);
         }
-        route.get(&format!("/{path}/{{record}}"), show);
+        if !RECORD_PORTED.contains(path) {
+            route.get(&format!("/{path}/{{record}}"), show);
+        }
         if *path == "series" {
             // `/series/{username}/{password}/{stream}` is the Xtream series stream: the panel's
             // series pages are at most two segments deeper

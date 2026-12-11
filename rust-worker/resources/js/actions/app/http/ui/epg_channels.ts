@@ -43,4 +43,12 @@ export const update = $action<{ record: $Value } | [record: $Value] | $Value, ['
     segments: ['epg-channels', ['', { name: 'record' }]],
 });
 
-export default { cells, findReplace, findReplaceReset, index, update };
+/** `GET|HEAD /epg-channels/{record}/values`: `app::http::ui::epg_channels::values` */
+export const values = $action<{ record: $Value } | [record: $Value] | $Value, ['get', 'head']>({
+    handler: 'app::http::ui::epg_channels::values',
+    methods: ['get', 'head'],
+    uri: '/epg-channels/{record}/values',
+    segments: ['epg-channels', ['', { name: 'record' }], 'values'],
+});
+
+export default { cells, findReplace, findReplaceReset, index, update, values };

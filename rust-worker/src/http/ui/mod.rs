@@ -11,6 +11,7 @@ mod default_auth;
 mod epg_form;
 mod epg_channels;
 mod epg_maps;
+mod epg_view;
 mod epgs;
 mod merged_epgs;
 mod lang;
@@ -83,6 +84,7 @@ pub fn routes(route: &mut Router) {
             route.get("/epgs/create", epg_form::create);
             route.post("/epgs", epg_form::store);
             route.get("/epgs/{record}/edit", epg_form::edit);
+            route.get("/epgs/{record}", epg_view::show);
             route.put("/epgs/{record}", epg_form::update);
             route.post("/epgs/{record}/test-sd", epg_form::test_sd);
             route.post("/epgs/{record}/browse-sd-lineups", epg_form::browse_sd_lineups);
@@ -93,6 +95,7 @@ pub fn routes(route: &mut Router) {
             route.get("/epg-channels", epg_channels::index);
             route.post("/epg-channels/find-replace", epg_channels::find_replace);
             route.post("/epg-channels/find-replace-reset", epg_channels::find_replace_reset);
+            route.get("/epg-channels/{record}/values", epg_channels::values);
             route.put("/epg-channels/{record}", epg_channels::update);
             route.put("/epg-channels/{record}/cells", epg_channels::cells);
             route.get("/epg-maps", epg_maps::index);

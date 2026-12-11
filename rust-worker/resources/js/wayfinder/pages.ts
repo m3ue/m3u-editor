@@ -94,6 +94,27 @@ export type Direction = "asc" | "desc";
 export type Effect = { when: JsonValue | null, set: { [key in string]: JsonValue }, };
 
 /**
+ * The EPG's information and progress.
+ */
+export type EpgSummary = { id: number, name: string, status: string, 
+/**
+ * "3 hours ago", or none before its first sync.
+ */
+synced: string | null, is_cached: boolean, channel_count: number, programme_count: number, 
+/**
+ * `cached_epg_meta`: the cached programmes' date range and the cache's version.
+ */
+cache_meta: Array<[string, string | null]>, 
+/**
+ * Pending or processing.
+ */
+processing: boolean, progress: number, 
+/**
+ * A SchedulesDirect EPG's import progress.
+ */
+sd_progress: number | null, cache_progress: number, };
+
+/**
  * A form field, in an action's dialog or a form page.
  */
 export type Field = { name: string, label: string, help: string | null, required: boolean, input: Input, 
@@ -431,6 +452,15 @@ pending: boolean, };
 
 export type Variant = "default" | "secondary" | "outline" | "ghost" | "destructive";
 
+/**
+ * What the guide viewer reads, and whether it edits.
+ */
+export type Viewer = { api_url: string, groups_api_url: string | null, 
+/**
+ * Where an EPG channel's overrides are read (`{id}` filled in) and saved.
+ */
+channel_url: string | null, };
+
 /** The signed-in user's home: what they have, at a glance. */
 export type Dashboard = {
     playlists: number;
@@ -481,6 +511,13 @@ export type EpgsEdit = {
 /** The EPGs. */
 export type EpgsIndex = {
     table: Table;
+};
+
+/** The props of the page `epgs/Show`. */
+export type EpgsShow = {
+    epg: EpgSummary;
+    actions: Array<Action>;
+    viewer: Viewer;
 };
 
 /** The merged EPGs. */
@@ -554,6 +591,7 @@ export type PagePropsByComponent = {
     'epg-maps/Index': EpgMapsIndex;
     'epgs/Edit': EpgsEdit;
     'epgs/Index': EpgsIndex;
+    'epgs/Show': EpgsShow;
     'merged-epgs/Index': MergedEpgsIndex;
     'profile/Edit': ProfileEdit;
     'sources/Edit': SourcesEdit;

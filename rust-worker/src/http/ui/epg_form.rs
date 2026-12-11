@@ -81,6 +81,7 @@ pub(super) fn new_epg(user: &User) -> Epg {
         is_cached: Some(false),
         is_merged: Some(false),
         programme_count: 0,
+        cache_meta: None,
         cache_progress: 100.0,
         status: "pending".to_owned(),
         processing: false,
@@ -157,9 +158,17 @@ pub async fn create(user: Authenticated<User>) -> laravel::Result<Response> {
 /// `EditEpg::getHeaderActions()`: View, then Retry SchedulesDirect Login, Manage SD Lineups
 /// and Delete (which, for an EPG with lineups, offers to take them off the account too).
 fn header_actions(epg: &Epg) -> Vec<Action> {
+    let mut actions = vec![Action::visit("view", "View EPG", record_path(epg)).icon(Icon::Eye)];
+    actions.extend(sd_actions(epg));
+    actions.push(delete_action(epg));
+    actions
+}
+
+/// Retry SchedulesDirect Login and Manage SD Lineups, which the view page shows too.
+pub(super) fn sd_actions(epg: &Epg) -> Vec<Action> {
     let path = record_path(epg);
     let schedules_direct = is_schedules_direct(epg) && !epg.is_schedules_direct_disabled();
-    let mut actions = vec![Action::visit("view", "View EPG", path.clone()).icon(Icon::Eye)];
+    let mut actions = Vec::new();
     if schedules_direct && epg.sd_auth_blocked_code.is_some() {
         actions.push(
             Action::post(
@@ -196,6 +205,12 @@ fn header_actions(epg: &Epg) -> Vec<Action> {
             ),
         );
     }
+    actions
+}
+
+/// Delete (which, for an EPG with lineups, offers to take them off the account too).
+fn delete_action(epg: &Epg) -> Action {
+    let path = record_path(epg);
     let mut delete = Action::delete("delete", "Delete", format!("{path}?to=index"));
     if is_schedules_direct(epg) && !epg.lineup_ids().is_empty() {
         delete = delete
@@ -214,8 +229,7 @@ fn header_actions(epg: &Epg) -> Vec<Action> {
     } else {
         delete = delete.confirm("Delete", Some("Are you sure you would like to do this?"), "Delete");
     }
-    actions.push(delete);
-    actions
+    delete
 }
 
 /// The form, filled with the EPG's values.

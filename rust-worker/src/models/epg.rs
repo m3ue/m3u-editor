@@ -16,6 +16,7 @@ pub struct Epg {
     pub is_cached: Option<bool>,
     pub is_merged: Option<bool>,
     pub programme_count: i32,
+    pub cache_meta: Option<serde_json::Value>,
     pub cache_progress: f64,
     pub status: String,
     pub processing: bool,

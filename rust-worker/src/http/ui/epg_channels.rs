@@ -499,6 +499,30 @@ async fn save(channel: &EpgChannelCustom, columns: &[(&str, Option<String>, Opti
     Ok(())
 }
 
+/// A channel's overrides and the provider values behind them, for the guide viewer's edit
+/// dialog (`ChannelValues` in `components/epg-viewer.tsx`).
+#[derive(serde::Serialize)]
+pub struct ChannelValues {
+    icon_custom: Option<String>,
+    display_name_custom: Option<String>,
+    name_custom: Option<String>,
+    icon: Option<String>,
+    display_name: Option<String>,
+    name: String,
+}
+
+pub async fn values(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Json<ChannelValues>> {
+    let channel = find(&user, id).await?;
+    Ok(Json(ChannelValues {
+        icon_custom: channel.icon_custom,
+        display_name_custom: channel.display_name_custom,
+        name_custom: channel.name_custom,
+        icon: channel.icon,
+        display_name: channel.display_name,
+        name: channel.name,
+    }))
+}
+
 async fn find(user: &User, id: i64) -> laravel::Result<EpgChannelCustom> {
     owned(user)
         .filter(EpgChannelCustom::id.eq(id))
