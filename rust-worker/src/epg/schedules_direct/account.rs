@@ -48,6 +48,7 @@ impl Client {
             && let Some(expires) = cached.get("expires").map(int)
             && expires > (now + 60.seconds()).as_second()
         {
+            self.epg.sd_token = Some(token.clone());
             return Ok(Token {
                 token,
                 expires: Timestamp::from_second(expires).unwrap_or(now),

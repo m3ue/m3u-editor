@@ -257,6 +257,11 @@ impl Account {
             } else {
                 json!({"code": 0, "token": "form-token", "tokenExpires": 4_102_444_800_i64})
             }
+        } else if request.header("token") != Some("form-token") {
+            return client::response()
+                .status(403)
+                .json(json!({"response": "TOKEN_MISSING", "code": 1004, "message": "Token required"}))
+                .into();
         } else if endpoint.starts_with("/headends?") {
             json!([
                 {"transport": "Cable", "lineups": [{"lineup": "USA-A", "name": "Comcast"}, {"lineup": "USA-B", "name": "Spectrum"}]},
@@ -405,5 +410,60 @@ async fn lineups_come_off_the_account_unless_another_epg_uses_them(app: Applicat
         .assert_redirect_to("/epgs");
     assert_eq!(account.lock().unwrap().removed, ["USA-B", "USA-A"]);
     assert_eq!(db::table("epgs").filter(col("id").eq(guide)).count().await?, 0);
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_edit_page_draws_its_types_sections(app: Application) -> laravel::Result<()> {
+    let account = Arc::new(Mutex::new(Account::default()));
+    let answering = account.clone();
+    let _http = client::fake()
+        .with("json.schedulesdirect.org/*", move |request: &Request| {
+            answering.lock().unwrap().respond(request)
+        })
+        .prevent_stray_requests();
+    let alice = user("alice@example.com").await?;
+    let username = format!("{}@example.test", laravel::str::uuid());
+    let listings = epg(
+        &alice,
+        "Listings",
+        Values::new()
+            .set("source_type", "schedules_direct")
+            .set("sd_username", username.as_str())
+            .set("sd_password", "secret")
+            .set("sd_country", "USA")
+            .set("sd_postal_code", "10001")
+            .set("sd_lineup_ids", json!(["USA-A"])),
+    )
+    .await?;
+    let guide = epg(
+        &alice,
+        "Guide",
+        Values::new().set("url", "http://guide.example.test/epg.xml"),
+    )
+    .await?;
+
+    // The second visit reuses the cached login, still sending its token
+    for _ in 0..2 {
+        app.get(format!("/epgs/{listings}/edit"))
+            .acting_as(&alice)
+            .await
+            .assert_ok()
+            .assert_inertia()
+            .equals("form.tabs.0.sections.1.label", "SchedulesDirect Configuration")
+            .equals("form.tabs.0.sections.2.label", "Scheduling")
+            .equals(
+                "form.tabs.0.sections.1.fields.4.input.labels.USA-A",
+                "Comcast - USA-A (Cable)",
+            );
+    }
+    app.get(format!("/epgs/{guide}/edit"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("form.tabs.0.sections.1.label", "XMLTV File, URL or Path")
+        .equals("form.tabs.0.sections.2.label", "Provider")
+        .equals("form.tabs.0.sections.3.label", "Scheduling");
     Ok(())
 }

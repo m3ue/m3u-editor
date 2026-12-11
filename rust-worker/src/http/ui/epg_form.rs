@@ -373,19 +373,23 @@ async fn form(epg: &Epg, user: &User, settings: &GeneralSettings) -> laravel::Re
         || lang::trans("Never", &[]),
         |at| php_date_format::format(&at.to_zoned_datetime(TimeZone::UTC), &date_format),
     );
+    let sd_help = format!("{next_sync} {sd_limit}");
+    let sync_schedule = Field::cron("sync_interval", "Sync Schedule")
+        .visible_when("auto_sync")
+        .suffix(settings.timezone_name())
+        .placeholder("0 */6 * * *");
+    let sync_schedule = match (creating, is_schedules_direct(epg)) {
+        (true, _) => sync_schedule
+            .help(&next_sync)
+            .help_when_all(&[("source_type", json!("schedules_direct"))], &sd_help),
+        (false, true) => sync_schedule.help(&sd_help),
+        (false, false) => sync_schedule.help(&next_sync),
+    };
     let scheduling = vec![
         Field::toggle("auto_sync", "Automatically sync EPG")
             .on()
             .help("When enabled, the EPG will be automatically re-synced at the specified interval."),
-        Field::cron("sync_interval", "Sync Schedule")
-            .visible_when("auto_sync")
-            .suffix(settings.timezone_name())
-            .placeholder("0 */6 * * *")
-            .help(&next_sync)
-            .help_when_all(
-                &[("source_type", json!("schedules_direct"))],
-                &format!("{next_sync} {sd_limit}"),
-            ),
+        sync_schedule,
         Field::toggle("auto_resync_on_failure", "Auto resync on failure")
             .visible_when("auto_sync")
             .help("When enabled, automatically re-syncs if the EPG fails or returns 0 channels after sync."),
@@ -397,23 +401,41 @@ async fn form(epg: &Epg, user: &User, settings: &GeneralSettings) -> laravel::Re
         Field::display("last_synced", "Last Synced", last_synced).column_span_full(),
     ];
 
-    let sections = vec![
-        FormSection::new(None, general).columns(2),
-        FormSection::new(Some("SchedulesDirect Configuration"), schedules_direct)
-            .description("Configure your SchedulesDirect account settings")
-            .columns(2)
-            .visible_when_equals("source_type", "schedules_direct"),
-        FormSection::new(Some("XMLTV File, URL or Path"), xmltv)
-            .description("You can either upload an XMLTV file or provide a URL to an XMLTV file. File should conform to the XMLTV format.")
-            .columns(3)
-            .visible_when_equals("source_type", "url"),
-        FormSection::new(Some("Provider"), provider)
-            .description("Optionally tie this EPG to a playlist from the same provider.")
-            .visible_when_equals("source_type", "url"),
-        FormSection::new(Some("Scheduling"), scheduling)
-            .description("Auto sync and scheduling options")
-            .columns(2),
-        FormSection::new(
+    // The type is picked only while creating (`hiddenOn('edit')`), so an edit page draws its
+    // type's sections; a field's conditions can only follow fields the form draws
+    let saved_type = epg.source_type.as_deref().unwrap_or("url");
+    let for_type = |section: FormSection, source_type: &str| {
+        if creating {
+            Some(section.visible_when_equals("source_type", source_type))
+        } else {
+            (saved_type == source_type).then_some(section)
+        }
+    };
+    let sections: Vec<FormSection> = [
+        Some(FormSection::new(None, general).columns(2)),
+        for_type(
+            FormSection::new(Some("SchedulesDirect Configuration"), schedules_direct)
+                .description("Configure your SchedulesDirect account settings")
+                .columns(2),
+            "schedules_direct",
+        ),
+        for_type(
+            FormSection::new(Some("XMLTV File, URL or Path"), xmltv)
+                .description("You can either upload an XMLTV file or provide a URL to an XMLTV file. File should conform to the XMLTV format.")
+                .columns(3),
+            "url",
+        ),
+        for_type(
+            FormSection::new(Some("Provider"), provider)
+                .description("Optionally tie this EPG to a playlist from the same provider."),
+            "url",
+        ),
+        Some(
+            FormSection::new(Some("Scheduling"), scheduling)
+                .description("Auto sync and scheduling options")
+                .columns(2),
+        ),
+        Some(FormSection::new(
             Some("Mapping"),
             vec![
                 Field::text("preferred_local", "Preferred Locale")
@@ -421,8 +443,11 @@ async fn form(epg: &Epg, user: &User, settings: &GeneralSettings) -> laravel::Re
                     .help("Enter your desired locale - if you're not sure what to put here, look at your EPG source. If you see entries like \"CHANNEL.en\", then \"en\" would be a good choice if you prefer English. This is used when mapping the EPG to a playlist. If the EPG has multiple locales, this will be used as the preferred locale when a direct match is not found."),
             ],
         )
-        .description("Settings used when mapping EPG to a Playlist."),
-    ];
+        .description("Settings used when mapping EPG to a Playlist.")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
 
     let metadata_enabled = epg
         .sd_metadata
