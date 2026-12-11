@@ -131,6 +131,14 @@ fn schedule(schedule: &mut Schedule) {
         .when(|| in_app_timezone("0 9 * * *"))
         .without_overlapping_for(15.minutes());
 
+    // `model:prune`: delete each prunable model's expired rows
+    schedule
+        .call(prune_models)
+        .name("model:prune")
+        .every_minute()
+        .when(|| in_app_timezone("0 0 * * *"))
+        .without_overlapping_for(15.minutes());
+
     // `app:dvr-scheduler-tick`: start due recordings, stop ended ones, resume lost ones
     schedule
         .call(dvr_tick)
@@ -220,6 +228,15 @@ async fn clean_up_logos() -> laravel::Result<()> {
 
 async fn prune_old_notifications() -> laravel::Result<()> {
     crate::notifications::prune_older_than(7).await?;
+    Ok(())
+}
+
+async fn prune_models() -> laravel::Result<()> {
+    for (table, pruned) in crate::support::prune::prune_models().await? {
+        if pruned > 0 {
+            tracing::info!("{pruned} {table} records have been pruned.");
+        }
+    }
     Ok(())
 }
 

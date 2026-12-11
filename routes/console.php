@@ -37,7 +37,8 @@ Schedule::command('app:update-check')
 // - networks:regenerate-schedules
 // - app:dvr-scheduler-tick and the DVR retention cleanup
 // - app:refresh-dynamic-groups, app:logo-cleanup, app:prune-old-notifications and
-//   app:check-subscription-expirations (daily, at their times in the app timezone)
+//   app:check-subscription-expirations, and model:prune (daily, at their times in the app
+//   timezone)
 
 // Prune failed jobs
 Schedule::command('queue:prune-failed --hours=48')
@@ -60,9 +61,6 @@ if (config('cached_content.enabled', true)) {
         ->everyTenMinutes()
         ->withoutOverlapping();
 }
-
-// Prune old model history (also handles DeviceAuthorization via its Prunable trait)
-Schedule::command('model:prune')->daily();
 
 // Start the Horizon supervisors of optional features (DVR, SchedulesDirect, AIOStreams,
 // plugins, cached content) that Horizon left out at startup, once the feature is used

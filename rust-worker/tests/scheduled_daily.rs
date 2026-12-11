@@ -174,3 +174,46 @@ async fn expiring_subscriptions_are_announced_once_per_state(_app: Application) 
     assert!(sent.iter().any(|data| data["title"] == "Subscription expired"));
     Ok(())
 }
+
+#[laravel::test]
+async fn model_prune_deletes_each_models_expired_rows(_app: Application) -> laravel::Result<()> {
+    let alice = user().await?;
+    let playlist_id = playlist(alice, Values::new()).await?;
+    let days_ago = |days: i64| laravel::now().timestamp() - laravel::time::ToSpan::hours(days * 24);
+    let run = |status: &'static str, days: i64| {
+        db::table("sync_runs").insert_get_id(
+            Values::new()
+                .set("playlist_id", playlist_id)
+                .set("status", status)
+                .set("phases", Json(json!([])))
+                .set("phase_statuses", Json(json!({})))
+                .set("context", Json(json!({})))
+                .set("created_at", days_ago(days)),
+            "id",
+        )
+    };
+    let old: i64 = run("completed", 31).await?;
+    let running: i64 = run("running", 31).await?;
+    let recent: i64 = run("completed", 2).await?;
+    for (code, expires_in_days) in [("OLD", -1), ("NEW", 1)] {
+        db::table("device_authorizations")
+            .insert(
+                Values::new()
+                    .set("device_code", code)
+                    .set("user_code", code)
+                    .set("expires_at", days_ago(-expires_in_days)),
+            )
+            .await?;
+    }
+
+    let pruned = app::support::prune::prune_models().await?;
+    let count = |table: &str| pruned.iter().find(|(name, _)| *name == table).map(|(_, count)| *count);
+    assert_eq!(count("sync_runs"), Some(1));
+    assert_eq!(count("device_authorizations"), Some(1));
+    let runs: Vec<i64> = db::table("sync_runs").order_by(col("id").asc()).pluck("id").await?;
+    assert_eq!(runs, [running, recent]);
+    assert!(!runs.contains(&old));
+    let codes: Vec<String> = db::table("device_authorizations").pluck("device_code").await?;
+    assert_eq!(codes, ["NEW"]);
+    Ok(())
+}

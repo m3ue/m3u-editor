@@ -309,6 +309,15 @@ pub struct Editor {
     #[env("LOGO_CACHE_EXPIRY_DAYS")]
     pub logo_cache_expiry_days: Option<String>,
 
+    /// `env('PUSH_RELAY_STALE_DAYS', 60)`: days a TV device or push token may go unseen before
+    /// the daily prune removes it.
+    #[env("PUSH_RELAY_STALE_DAYS")]
+    pub push_relay_stale_days: Option<String>,
+
+    /// `env('PLUGIN_RUN_RETENTION_DAYS', 7)`: days a finished plugin run is kept.
+    #[env("PLUGIN_RUN_RETENTION_DAYS")]
+    pub plugin_run_retention_days: Option<String>,
+
     /// `env('ALLOWED_PLAYLIST_DOMAINS')`: the URLs (wildcards allowed, comma separated) a
     /// source may use, over the `allowed_urls` setting.
     #[env("ALLOWED_PLAYLIST_DOMAINS")]
@@ -604,6 +613,16 @@ impl Editor {
     /// `config('dev.stuck_processing_minutes')`.
     pub fn stuck_processing_minutes(&self) -> i64 {
         Self::int_or(self.stuck_processing_minutes.as_deref(), 240)
+    }
+
+    /// `config('services.push_relay.stale_days')`.
+    pub fn push_relay_stale_days(&self) -> i64 {
+        Self::int_or(self.push_relay_stale_days.as_deref(), 60)
+    }
+
+    /// `config('plugins.run_retention_days')`.
+    pub fn plugin_run_retention_days(&self) -> i64 {
+        Self::int_or(self.plugin_run_retention_days.as_deref(), 7)
     }
 
     /// `config('app.logo_cache_expiry_days')`.
