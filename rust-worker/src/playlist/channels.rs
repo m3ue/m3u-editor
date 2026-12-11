@@ -9,7 +9,7 @@ use laravel::time::Timestamp;
 use serde_json::Value;
 
 use crate::media::logo_cache;
-use crate::models::{Channel, EpgChannel};
+use crate::models::{Channel, ChannelFailover, EpgChannel};
 use crate::playlist::import::sql;
 use crate::playlist::output::epg;
 
@@ -231,4 +231,48 @@ pub async fn add_failovers(ids: &[i64], master: &Channel, now: Timestamp) -> lar
         added += 1;
     }
     Ok(added)
+}
+
+/// Channels deleted one by one through the model's `deleting` hook (`ChannelObserver`): an
+/// AIOStreams custom channel's failover clones go with it, and a DVR-made VOD channel's
+/// recording (unlinked first, so the recording's own hook doesn't come back for it).
+pub async fn delete(ids: &[i64]) -> laravel::Result<()> {
+    let channels = query().filter(Channel::id.is_in(ids.to_vec())).get().await?;
+    if channels.is_empty() {
+        return Ok(());
+    }
+    let settings = crate::support::settings::GeneralSettings::load().await?;
+    let clock = crate::dvr::actions::Clock {
+        now: crate::support::app_time::instant(),
+        timezone: settings.timezone(),
+        settings: &settings,
+    };
+    for channel in channels {
+        if channel.is_custom.unwrap_or(false) && channel.aio_integration_id.is_some() {
+            let clones = ChannelFailover::query()
+                .filter(ChannelFailover::channel_id.eq(channel.id))
+                .pluck(ChannelFailover::channel_failover_id)
+                .await?;
+            if !clones.is_empty() {
+                Channel::query()
+                    .filter(Channel::id.is_in(clones))
+                    .filter(Channel::is_aio_failover_clone.eq(true))
+                    .delete()
+                    .await?;
+            }
+        }
+        if let Some(recording_id) = channel.dvr_recording_id {
+            Channel::query()
+                .filter(Channel::id.eq(channel.id))
+                .update_values(Values::new().set("dvr_recording_id", None::<i64>))
+                .await?;
+            if let Some(mut recording) = crate::dvr::actions::Target::find(recording_id).await? {
+                // The model's delete releases nothing on the proxy
+                recording.proxy_network_id = None;
+                crate::dvr::actions::delete(&clock, &recording).await?;
+            }
+        }
+        Channel::query().filter(Channel::id.eq(channel.id)).delete().await?;
+    }
+    Ok(())
 }

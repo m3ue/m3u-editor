@@ -1026,8 +1026,7 @@ async fn run_find_replace(user: &User, input: &FindReplaceForm, reset: bool) -> 
     if input.keys.is_empty() {
         scope.playlist_id = input.playlist_id(user).await?;
     } else {
-        let ids: Vec<i64> = input.keys.iter().filter_map(|key| key.parse().ok()).collect();
-        scope.ids = Some(owned(user).filter(Channel::id.is_in(ids)).pluck(Channel::id).await?);
+        scope.ids = Some(actions::ids(user, &input.keys).await?);
     }
     let job = if reset {
         "ChannelFindAndReplaceReset"

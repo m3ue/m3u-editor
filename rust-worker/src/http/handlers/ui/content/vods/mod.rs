@@ -2,6 +2,8 @@
 //! cells and switches, the status, metadata, TMDB, EPG and probe filters, and the header's
 //! merge, metadata, .strm sync, release date sort and Find & Replace actions.
 
+pub(super) mod actions;
+
 use std::collections::HashMap;
 
 use laravel::auth::Authenticated;
@@ -400,7 +402,7 @@ async fn table(user: &User, query: &VodQuery, root_url: &str) -> laravel::Result
         pagination,
         header_actions: header_actions(user, &playlist_choices).await?,
         row_actions: Vec::new(),
-        bulk_actions: Vec::new(),
+        bulk_actions: actions::bulk_actions(user).await?,
         empty: "No VOD channels".to_owned(),
         record_action: None,
         poll: None,

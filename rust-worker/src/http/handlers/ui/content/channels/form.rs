@@ -1132,23 +1132,7 @@ pub async fn store(user: Authenticated<User>, Valid(input): Valid<ChannelForm>) 
 pub async fn destroy(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Redirect> {
     let channel = find(&user, id).await?;
     laravel::abort_unless(channel.is_custom.unwrap_or(false), 403)?;
-    if channel.aio_integration_id.is_some() {
-        let clones: Vec<i64> = ChannelFailover::query()
-            .filter(ChannelFailover::channel_id.eq(channel.id))
-            .get()
-            .await?
-            .into_iter()
-            .map(|failover| failover.channel_failover_id)
-            .collect();
-        if !clones.is_empty() {
-            Channel::query()
-                .filter(Channel::id.is_in(clones))
-                .filter(Channel::is_aio_failover_clone.eq(true))
-                .delete()
-                .await?;
-        }
-    }
-    Channel::query().filter(Channel::id.eq(channel.id)).delete().await?;
+    crate::playlist::channels::delete(&[channel.id]).await?;
     toast("success", "Deleted", None)?;
     Ok(Redirect::to(PATH))
 }

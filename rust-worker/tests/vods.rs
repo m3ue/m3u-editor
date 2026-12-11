@@ -1,7 +1,7 @@
 //! VOD: the playlist tabs, the filters and search, the inline cells and switches, and the
-//! header's metadata, .strm sync and release date sort actions.
+//! header's metadata, .strm sync and release date sort actions, and the bulk actions.
 
-use app::jobs::{ProcessVodMetadata, RunFollowUps};
+use app::jobs::{ProbeVodStreams, ProcessVodMetadata, RunFollowUps};
 use app::models::User;
 use laravel::db::{self, Values, col};
 use laravel::queue;
@@ -225,5 +225,108 @@ async fn running_the_header_actions(app: Application) -> laravel::Result<()> {
         .json(json!({"playlist": provider.to_string()}))
         .await
         .assert_not_found();
+    Ok(())
+}
+
+#[laravel::test]
+async fn running_the_bulk_actions(app: Application) -> laravel::Result<()> {
+    let queue = queue::fake()
+        .only::<ProbeVodStreams>()
+        .only::<ProcessVodMetadata>()
+        .only::<RunFollowUps>();
+    let alice = user("alice@example.com").await?;
+    let bob = user("bob@example.com").await?;
+    let provider = playlist(&alice, "Provider").await?;
+    let heist = vod(&alice, provider, "Heist", Values::new().set("sort", 2)).await?;
+    let caper = vod(&alice, provider, "Caper", Values::new().set("sort", 1)).await?;
+    let theirs = vod(&bob, playlist(&bob, "Bob's").await?, "Theirs", Values::new()).await?;
+    let keys = json!([heist.to_string(), caper.to_string(), theirs.to_string()]);
+    let post = |path: &str, body: serde_json::Value| {
+        app.post(format!("/vods/{path}"))
+            .acting_as(&alice)
+            .from("/vods")
+            .json(body)
+    };
+
+    app.get("/vods")
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("table.bulk_actions.2.label", "VOD Metadata");
+
+    // Only the user's VOD change
+    post("enable", json!({"keys": keys})).await.assert_redirect_to("/vods");
+    assert_eq!(nullable::<bool>(heist, "enabled").await?, Some(true));
+    assert_eq!(nullable::<bool>(theirs, "enabled").await?, Some(false));
+
+    // Renumbered in sort order, from zero up for VOD
+    post("recount", json!({"keys": keys, "start": 5}))
+        .await
+        .assert_redirect();
+    assert_eq!(nullable::<i32>(caper, "channel").await?, Some(5));
+    assert_eq!(nullable::<i32>(heist, "channel").await?, Some(6));
+
+    // Only VOD groups are offered
+    insert(
+        "groups",
+        Values::new()
+            .set("name", "Live Group")
+            .set("name_internal", "Live Group")
+            .set("type", "live")
+            .set("user_id", alice.id)
+            .set("playlist_id", provider),
+    )
+    .await?;
+    let group = insert(
+        "groups",
+        Values::new()
+            .set("name", "Movies")
+            .set("name_internal", "Movies")
+            .set("type", "vod")
+            .set("user_id", alice.id)
+            .set("playlist_id", provider),
+    )
+    .await?;
+    app.get(format!("/vods/move-groups?playlist={provider}"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_json_path("0.label", "Movies");
+    post(
+        "move",
+        json!({"keys": keys, "playlist": provider.to_string(), "group": group.to_string()}),
+    )
+    .await
+    .assert_redirect();
+    assert_eq!(nullable::<i64>(heist, "group_id").await?, Some(group));
+
+    post("probe", json!({"keys": keys})).await.assert_redirect();
+    queue.assert_pushed_where::<ProbeVodStreams>(|job| {
+        job.options.channel_ids.as_deref() == Some(&[heist, caper][..]) && !job.options.only_unprobed
+    });
+    post(
+        "process-metadata-selected",
+        json!({"keys": keys, "overwrite_existing": true}),
+    )
+    .await
+    .assert_redirect();
+    queue.assert_pushed_where::<ProcessVodMetadata>(|job| {
+        job.channel_ids.as_deref() == Some(&[heist, caper][..]) && job.force
+    });
+    post("sync-strm-selected", json!({"keys": keys}))
+        .await
+        .assert_redirect();
+    queue.assert_pushed::<RunFollowUps>();
+
+    // Deleted, but not another user's
+    app.delete("/vods")
+        .acting_as(&alice)
+        .from("/vods")
+        .json(json!({"keys": keys}))
+        .await
+        .assert_redirect();
+    let left: Vec<i64> = db::table("channels").order_by(col("id").asc()).pluck("id").await?;
+    assert_eq!(left, vec![theirs]);
     Ok(())
 }

@@ -11,22 +11,6 @@ export const cells = $action<{ record: $Value } | [record: $Value] | $Value, ['p
     segments: ['channels', ['', { name: 'record' }], 'cells'],
 });
 
-/** `POST /channels/find-replace`: `app::http::handlers::ui::content::channels::find_replace` */
-export const findReplace = $action<void, ['post']>({
-    handler: 'app::http::handlers::ui::content::channels::find_replace',
-    methods: ['post'],
-    uri: '/channels/find-replace',
-    segments: ['channels', 'find-replace'],
-});
-
-/** `POST /channels/find-replace-reset`: `app::http::handlers::ui::content::channels::find_replace_reset` */
-export const findReplaceReset = $action<void, ['post']>({
-    handler: 'app::http::handlers::ui::content::channels::find_replace_reset',
-    methods: ['post'],
-    uri: '/channels/find-replace-reset',
-    segments: ['channels', 'find-replace-reset'],
-});
-
 /** `PUT /channels/{record}/flags`: `app::http::handlers::ui::content::channels::flags` */
 export const flags = $action<{ record: $Value } | [record: $Value] | $Value, ['put']>({
     handler: 'app::http::handlers::ui::content::channels::flags',
@@ -67,4 +51,4 @@ export const unmerge = $action<void, ['post']>({
     segments: ['channels', 'unmerge'],
 });
 
-export default { cells, findReplace, findReplaceReset, flags, index, logoType, merge, unmerge };
+export default { cells, flags, index, logoType, merge, unmerge };

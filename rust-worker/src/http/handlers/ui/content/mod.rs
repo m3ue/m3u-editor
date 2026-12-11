@@ -59,6 +59,33 @@ pub(super) fn routes(route: &mut Router) {
     route.post("/vods/fetch-tmdb", vods::fetch_tmdb);
     route.post("/vods/sync-strm", vods::sync_strm);
     route.post("/vods/sort-release-date", vods::sort_release_date);
+    route.post("/vods/custom-playlist", channels::actions::custom_playlist);
+    route.get(
+        "/vods/custom-playlist-categories",
+        channels::actions::vod_custom_playlist_categories,
+    );
+    route.get("/vods/move-groups", channels::actions::vod_move_groups);
+    route.post("/vods/move", channels::actions::move_selected);
+    route.post("/vods/recount", channels::actions::recount);
+    route.post("/vods/preferred-logo", channels::actions::preferred_logo);
+    route.post("/vods/logo-override", channels::actions::logo_override);
+    route.post("/vods/refresh-logo-cache", channels::actions::refresh_logo_cache);
+    route.post("/vods/stream-profile", channels::actions::stream_profile);
+    route.post("/vods/enable-merge", channels::actions::enable_merge);
+    route.post("/vods/disable-merge", channels::actions::disable_merge);
+    route.get("/vods/failover-masters", channels::actions::failover_masters);
+    route.post("/vods/failover", channels::actions::failover);
+    route.post("/vods/enable-probing", channels::actions::enable_probing);
+    route.post("/vods/disable-probing", channels::actions::disable_probing);
+    route.post("/vods/probe", channels::actions::probe);
+    route.post("/vods/enable", channels::actions::enable);
+    route.post("/vods/disable", channels::actions::disable);
+    route.post("/vods/find-replace", channels::find_replace);
+    route.post("/vods/find-replace-reset", channels::find_replace_reset);
+    route.post("/vods/process-metadata-selected", vods::actions::process_selected);
+    route.post("/vods/fetch-tmdb-selected", vods::actions::fetch_tmdb_selected);
+    route.post("/vods/sync-strm-selected", vods::actions::sync_selected);
+    route.delete("/vods", vods::actions::destroy_selected);
     route.put("/vods/{record}/cells", vods::cells);
     route.put("/vods/{record}/flags", vods::flags);
     route.put("/vods/{record}/logo-type", vods::logo_type);

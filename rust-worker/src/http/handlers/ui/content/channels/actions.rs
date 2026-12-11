@@ -5,16 +5,16 @@ use laravel::auth::Authenticated;
 use laravel::prelude::*;
 use serde_json::json;
 
-use super::{PATH, owned};
+use super::PATH;
 use crate::http::handlers::ui::content::add_to::{self, CategoriesQuery, CustomPlaylistForm, Item};
 use crate::http::handlers::ui::content::find_replace;
 use crate::http::handlers::ui::epg::maps::{self as epg_maps, MapSettings};
 use crate::http::handlers::ui::resource::list::{Selected, fresh_timestamp};
 use crate::http::handlers::ui::resource::{Action, Choice, Field, Icon, Variant, toast};
-use crate::jobs::ProbeLiveStreams;
+use crate::jobs::{ProbeLiveStreams, ProbeVodStreams};
 use crate::models::{AedProfile, Channel, Group, Playlist, User};
 use crate::playlist::channels::{self as bulk, Update};
-use crate::playlist::stream_probe::LiveOptions;
+use crate::playlist::stream_probe::{LiveOptions, VodOptions};
 use crate::proxy::stream_profile::StreamProfile;
 use crate::support::{lang, settings::GeneralSettings};
 
@@ -329,20 +329,34 @@ pub(super) async fn bulk_actions(user: &User) -> laravel::Result<Vec<Action>> {
     ])
 }
 
-/// The user's selected live channels, by id (`PlaylistService::selectedRecordIds()`).
-async fn ids(user: &User, keys: &[String]) -> laravel::Result<Vec<i64>> {
+/// The user's selected channels, by id (`PlaylistService::selectedRecordIds()`). The Live
+/// Channels and VOD lists share these actions, each selecting from its own kind.
+pub(in crate::http::handlers::ui::content) async fn ids(user: &User, keys: &[String]) -> laravel::Result<Vec<i64>> {
     let keys: Vec<i64> = keys.iter().filter_map(|key| key.parse().ok()).collect();
-    owned(user)
+    bulk::query()
+        .filter(Channel::user_id.eq(user.id))
         .filter(Channel::id.is_in(keys))
         .order_by(Channel::id.asc())
         .pluck(Channel::id)
         .await
 }
 
+/// Whether the selection is the VOD list's.
+async fn vod(ids: &[i64]) -> laravel::Result<bool> {
+    Ok(!ids.is_empty()
+        && Channel::query()
+            .filter(Channel::id.is_in(ids.to_vec()))
+            .filter(Channel::is_vod.eq(true))
+            .count()
+            .await?
+            > 0)
+}
+
 /// `updateSelected()`: one column set on the selection, then the action's toast.
 async fn update(user: &User, keys: &[String], update: Update) -> laravel::Result<u64> {
     let ids = ids(user, keys).await?;
-    bulk::update(&ids, update, false, fresh_timestamp().await?).await
+    let vod = vod(&ids).await?;
+    bulk::update(&ids, update, vod, fresh_timestamp().await?).await
 }
 
 fn done(title: &str, body: &str) -> laravel::Result<Redirect> {
@@ -366,7 +380,8 @@ pub async fn custom_playlist(
     Valid(input): Valid<CustomPlaylistForm>,
 ) -> laravel::Result<Redirect> {
     let ids = ids(&user, &input.keys).await?;
-    add_to::add_items_to_custom_playlist(&user, &input, ids, Item::Channel).await
+    let item = if vod(&ids).await? { Item::Vod } else { Item::Channel };
+    add_to::add_items_to_custom_playlist(&user, &input, ids, item).await
 }
 
 pub async fn custom_playlist_categories(
@@ -374,6 +389,13 @@ pub async fn custom_playlist_categories(
     Query(query): Query<CategoriesQuery>,
 ) -> laravel::Result<Json<Vec<Choice>>> {
     Ok(Json(add_to::categories(&user, &query, Item::Channel).await?))
+}
+
+pub async fn vod_custom_playlist_categories(
+    user: Authenticated<User>,
+    Query(query): Query<CategoriesQuery>,
+) -> laravel::Result<Json<Vec<Choice>>> {
+    Ok(Json(add_to::categories(&user, &query, Item::Vod).await?))
 }
 
 #[laravel::query]
@@ -386,13 +408,25 @@ pub async fn move_groups(
     user: Authenticated<User>,
     Query(query): Query<MoveGroupsQuery>,
 ) -> laravel::Result<Json<Vec<Choice>>> {
+    groups_of_kind(&user, &query, "live").await
+}
+
+/// The playlist's VOD groups a VOD can move to.
+pub async fn vod_move_groups(
+    user: Authenticated<User>,
+    Query(query): Query<MoveGroupsQuery>,
+) -> laravel::Result<Json<Vec<Choice>>> {
+    groups_of_kind(&user, &query, "vod").await
+}
+
+async fn groups_of_kind(user: &User, query: &MoveGroupsQuery, kind: &str) -> laravel::Result<Json<Vec<Choice>>> {
     let Some(playlist_id) = query.playlist.as_deref().and_then(|id| id.parse::<i64>().ok()) else {
         return Ok(Json(Vec::new()));
     };
     let groups = Group::query()
         .filter(Group::user_id.eq(user.id))
         .filter(Group::playlist_id.eq(playlist_id))
-        .filter(Group::kind.eq("live"))
+        .filter(Group::kind.eq(kind))
         .filter(Group::is_merged.eq(false))
         .filter(Group::deleted_at.is_null())
         .filter(Group::name.is_not_null())
@@ -431,6 +465,12 @@ pub async fn move_selected(user: Authenticated<User>, Valid(input): Valid<MoveFo
         .or_abort(404)?;
     let ids = ids(&user, &input.keys).await?;
     crate::playlist::groups::move_channels(&ids, playlist_id, &group, fresh_timestamp().await?).await?;
+    if vod(&ids).await? {
+        return done(
+            "VODs moved to group",
+            "The selected VODs have been moved to the chosen group.",
+        );
+    }
     done(
         "Channels moved to group",
         "The selected channels have been moved to the chosen group.",
@@ -449,7 +489,7 @@ pub struct RecountForm {
 /// "Renumber Channels" (`RecountChannels`).
 pub async fn recount(user: Authenticated<User>, Valid(input): Valid<RecountForm>) -> laravel::Result<Redirect> {
     let ids = ids(&user, &input.keys).await?;
-    bulk::recount(&ids, input.start.unwrap_or(1), false).await?;
+    bulk::recount(&ids, input.start.unwrap_or(1), vod(&ids).await?).await?;
     done("Channels Renumbered", "The selected channels have been renumbered.")
 }
 
@@ -482,15 +522,29 @@ pub struct LogoForm {
 }
 
 pub async fn logo_override(user: Authenticated<User>, Valid(input): Valid<LogoForm>) -> laravel::Result<Redirect> {
+    let vod = vod(&ids(&user, &input.keys).await?).await?;
     update(&user, &input.keys, Update::Logo(input.logo)).await?;
     done(
         "Logo override updated",
-        "The logo override URL has been updated for the selected channels.",
+        if vod {
+            "The logo override URL has been updated for the selected VOD channels."
+        } else {
+            "The logo override URL has been updated for the selected channels."
+        },
     )
 }
 
 pub async fn refresh_logo_cache(user: Authenticated<User>, Valid(input): Valid<Selected>) -> laravel::Result<Redirect> {
     let ids = ids(&user, &input.keys).await?;
+    if vod(&ids).await? {
+        let cleared = bulk::refresh_logo_cache(&ids, true).await?;
+        toast(
+            "success",
+            "Selected VOD cache refreshed",
+            Some(&format!("Removed {cleared} cache file(s) for selected VOD resources.")),
+        )?;
+        return Ok(Redirect::back());
+    }
     let cleared = bulk::refresh_logo_cache(&ids, false).await?;
     // Not translated in the editor
     toast(
@@ -774,18 +828,28 @@ pub async fn failover(user: Authenticated<User>, Valid(input): Valid<FailoverFor
 }
 
 pub async fn enable_probing(user: Authenticated<User>, Valid(input): Valid<Selected>) -> laravel::Result<Redirect> {
+    let vod = vod(&ids(&user, &input.keys).await?).await?;
     update(&user, &input.keys, Update::ProbeEnabled(true)).await?;
     done(
         "Stream probing enabled",
-        "Stream probing has been enabled for the selected channels.",
+        if vod {
+            "Stream probing has been enabled for the selected VOD streams."
+        } else {
+            "Stream probing has been enabled for the selected channels."
+        },
     )
 }
 
 pub async fn disable_probing(user: Authenticated<User>, Valid(input): Valid<Selected>) -> laravel::Result<Redirect> {
+    let vod = vod(&ids(&user, &input.keys).await?).await?;
     update(&user, &input.keys, Update::ProbeEnabled(false)).await?;
     done(
         "Stream probing disabled",
-        "Stream probing has been disabled for the selected channels.",
+        if vod {
+            "Stream probing has been disabled for the selected VOD streams."
+        } else {
+            "Stream probing has been disabled for the selected channels."
+        },
     )
 }
 
@@ -793,6 +857,39 @@ pub async fn disable_probing(user: Authenticated<User>, Valid(input): Valid<Sele
 pub async fn probe(user: Authenticated<User>, Valid(input): Valid<Selected>) -> laravel::Result<Redirect> {
     let ids = ids(&user, &input.keys).await?;
     let settings = GeneralSettings::load().await?;
+    if vod(&ids).await? {
+        // `RustWorker::probeItems()`: the named VOD, probed again even when probed before
+        ProbeVodStreams {
+            options: VodOptions {
+                playlist_id: 0,
+                is_series_probe: false,
+                only_unprobed: false,
+                include_disabled: true,
+                retry_failed_after_days: 7,
+                failure_threshold: 0,
+                series_group_column: None,
+                probe_timeout: 15,
+                use_batching: false,
+                batch_concurrency: crate::config::editor().queue_max_processes(),
+                throttle: crate::playlist::xtream_connection::provider_throttle(&settings),
+                channel_ids: Some(ids.clone()),
+                episode_ids: Some(Vec::new()),
+            },
+            timezone: Some(settings.timezone_name()),
+            context: json!({
+                "sync_run_id": null,
+                "channel_ids": ids,
+                "episode_ids": [],
+                "notify_user_id": user.id,
+            }),
+        }
+        .dispatch()
+        .await?;
+        return done(
+            "Stream probing started",
+            "Stream probing is running in the background. You will be notified once the process is complete.",
+        );
+    }
     let channel_ids = (!ids.is_empty()).then_some(ids);
     // `rustOptions(null)`: no playlist, so its defaults
     ProbeLiveStreams {

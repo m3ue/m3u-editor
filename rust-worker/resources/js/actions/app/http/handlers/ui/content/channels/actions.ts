@@ -11,28 +11,12 @@ export const aedProfile = $action<void, ['post']>({
     segments: ['channels', 'aed-profile'],
 });
 
-/** `POST /channels/custom-playlist`: `app::http::handlers::ui::content::channels::actions::custom_playlist` */
-export const customPlaylist = $action<void, ['post']>({
-    handler: 'app::http::handlers::ui::content::channels::actions::custom_playlist',
-    methods: ['post'],
-    uri: '/channels/custom-playlist',
-    segments: ['channels', 'custom-playlist'],
-});
-
 /** `GET|HEAD /channels/custom-playlist-categories`: `app::http::handlers::ui::content::channels::actions::custom_playlist_categories` */
 export const customPlaylistCategories = $action<void, ['get', 'head']>({
     handler: 'app::http::handlers::ui::content::channels::actions::custom_playlist_categories',
     methods: ['get', 'head'],
     uri: '/channels/custom-playlist-categories',
     segments: ['channels', 'custom-playlist-categories'],
-});
-
-/** `POST /channels/disable`: `app::http::handlers::ui::content::channels::actions::disable` */
-export const disable = $action<void, ['post']>({
-    handler: 'app::http::handlers::ui::content::channels::actions::disable',
-    methods: ['post'],
-    uri: '/channels/disable',
-    segments: ['channels', 'disable'],
 });
 
 /** `POST /channels/disable-epg-mapping`: `app::http::handlers::ui::content::channels::actions::disable_epg_mapping` */
@@ -43,30 +27,6 @@ export const disableEpgMapping = $action<void, ['post']>({
     segments: ['channels', 'disable-epg-mapping'],
 });
 
-/** `POST /channels/disable-merge`: `app::http::handlers::ui::content::channels::actions::disable_merge` */
-export const disableMerge = $action<void, ['post']>({
-    handler: 'app::http::handlers::ui::content::channels::actions::disable_merge',
-    methods: ['post'],
-    uri: '/channels/disable-merge',
-    segments: ['channels', 'disable-merge'],
-});
-
-/** `POST /channels/disable-probing`: `app::http::handlers::ui::content::channels::actions::disable_probing` */
-export const disableProbing = $action<void, ['post']>({
-    handler: 'app::http::handlers::ui::content::channels::actions::disable_probing',
-    methods: ['post'],
-    uri: '/channels/disable-probing',
-    segments: ['channels', 'disable-probing'],
-});
-
-/** `POST /channels/enable`: `app::http::handlers::ui::content::channels::actions::enable` */
-export const enable = $action<void, ['post']>({
-    handler: 'app::http::handlers::ui::content::channels::actions::enable',
-    methods: ['post'],
-    uri: '/channels/enable',
-    segments: ['channels', 'enable'],
-});
-
 /** `POST /channels/enable-epg-mapping`: `app::http::handlers::ui::content::channels::actions::enable_epg_mapping` */
 export const enableEpgMapping = $action<void, ['post']>({
     handler: 'app::http::handlers::ui::content::channels::actions::enable_epg_mapping',
@@ -75,52 +35,12 @@ export const enableEpgMapping = $action<void, ['post']>({
     segments: ['channels', 'enable-epg-mapping'],
 });
 
-/** `POST /channels/enable-merge`: `app::http::handlers::ui::content::channels::actions::enable_merge` */
-export const enableMerge = $action<void, ['post']>({
-    handler: 'app::http::handlers::ui::content::channels::actions::enable_merge',
-    methods: ['post'],
-    uri: '/channels/enable-merge',
-    segments: ['channels', 'enable-merge'],
-});
-
-/** `POST /channels/enable-probing`: `app::http::handlers::ui::content::channels::actions::enable_probing` */
-export const enableProbing = $action<void, ['post']>({
-    handler: 'app::http::handlers::ui::content::channels::actions::enable_probing',
-    methods: ['post'],
-    uri: '/channels/enable-probing',
-    segments: ['channels', 'enable-probing'],
-});
-
 /** `POST /channels/epg-shift`: `app::http::handlers::ui::content::channels::actions::epg_shift` */
 export const epgShift = $action<void, ['post']>({
     handler: 'app::http::handlers::ui::content::channels::actions::epg_shift',
     methods: ['post'],
     uri: '/channels/epg-shift',
     segments: ['channels', 'epg-shift'],
-});
-
-/** `POST /channels/failover`: `app::http::handlers::ui::content::channels::actions::failover` */
-export const failover = $action<void, ['post']>({
-    handler: 'app::http::handlers::ui::content::channels::actions::failover',
-    methods: ['post'],
-    uri: '/channels/failover',
-    segments: ['channels', 'failover'],
-});
-
-/** `GET|HEAD /channels/failover-masters`: `app::http::handlers::ui::content::channels::actions::failover_masters` */
-export const failoverMasters = $action<void, ['get', 'head']>({
-    handler: 'app::http::handlers::ui::content::channels::actions::failover_masters',
-    methods: ['get', 'head'],
-    uri: '/channels/failover-masters',
-    segments: ['channels', 'failover-masters'],
-});
-
-/** `POST /channels/logo-override`: `app::http::handlers::ui::content::channels::actions::logo_override` */
-export const logoOverride = $action<void, ['post']>({
-    handler: 'app::http::handlers::ui::content::channels::actions::logo_override',
-    methods: ['post'],
-    uri: '/channels/logo-override',
-    segments: ['channels', 'logo-override'],
 });
 
 /** `POST /channels/map`: `app::http::handlers::ui::content::channels::actions::map` */
@@ -139,60 +59,12 @@ export const moveGroups = $action<void, ['get', 'head']>({
     segments: ['channels', 'move-groups'],
 });
 
-/** `POST /channels/move`: `app::http::handlers::ui::content::channels::actions::move_selected` */
-export const moveSelected = $action<void, ['post']>({
-    handler: 'app::http::handlers::ui::content::channels::actions::move_selected',
-    methods: ['post'],
-    uri: '/channels/move',
-    segments: ['channels', 'move'],
-});
-
-/** `POST /channels/preferred-logo`: `app::http::handlers::ui::content::channels::actions::preferred_logo` */
-export const preferredLogo = $action<void, ['post']>({
-    handler: 'app::http::handlers::ui::content::channels::actions::preferred_logo',
-    methods: ['post'],
-    uri: '/channels/preferred-logo',
-    segments: ['channels', 'preferred-logo'],
-});
-
-/** `POST /channels/probe`: `app::http::handlers::ui::content::channels::actions::probe` */
-export const probe = $action<void, ['post']>({
-    handler: 'app::http::handlers::ui::content::channels::actions::probe',
-    methods: ['post'],
-    uri: '/channels/probe',
-    segments: ['channels', 'probe'],
-});
-
-/** `POST /channels/recount`: `app::http::handlers::ui::content::channels::actions::recount` */
-export const recount = $action<void, ['post']>({
-    handler: 'app::http::handlers::ui::content::channels::actions::recount',
-    methods: ['post'],
-    uri: '/channels/recount',
-    segments: ['channels', 'recount'],
-});
-
-/** `POST /channels/refresh-logo-cache`: `app::http::handlers::ui::content::channels::actions::refresh_logo_cache` */
-export const refreshLogoCache = $action<void, ['post']>({
-    handler: 'app::http::handlers::ui::content::channels::actions::refresh_logo_cache',
-    methods: ['post'],
-    uri: '/channels/refresh-logo-cache',
-    segments: ['channels', 'refresh-logo-cache'],
-});
-
 /** `POST /channels/remove-aed-profile`: `app::http::handlers::ui::content::channels::actions::remove_aed_profile` */
 export const removeAedProfile = $action<void, ['post']>({
     handler: 'app::http::handlers::ui::content::channels::actions::remove_aed_profile',
     methods: ['post'],
     uri: '/channels/remove-aed-profile',
     segments: ['channels', 'remove-aed-profile'],
-});
-
-/** `POST /channels/stream-profile`: `app::http::handlers::ui::content::channels::actions::stream_profile` */
-export const streamProfile = $action<void, ['post']>({
-    handler: 'app::http::handlers::ui::content::channels::actions::stream_profile',
-    methods: ['post'],
-    uri: '/channels/stream-profile',
-    segments: ['channels', 'stream-profile'],
 });
 
 /** `POST /channels/timeshift`: `app::http::handlers::ui::content::channels::actions::timeshift` */
@@ -227,4 +99,20 @@ export const unmap = $action<void, ['post']>({
     segments: ['channels', 'unmap'],
 });
 
-export default { aedProfile, customPlaylist, customPlaylistCategories, disable, disableEpgMapping, disableMerge, disableProbing, enable, enableEpgMapping, enableMerge, enableProbing, epgShift, failover, failoverMasters, logoOverride, map, moveGroups, moveSelected, preferredLogo, probe, recount, refreshLogoCache, removeAedProfile, streamProfile, timeshift, tvgId, tvgType, unmap };
+/** `GET|HEAD /vods/custom-playlist-categories`: `app::http::handlers::ui::content::channels::actions::vod_custom_playlist_categories` */
+export const vodCustomPlaylistCategories = $action<void, ['get', 'head']>({
+    handler: 'app::http::handlers::ui::content::channels::actions::vod_custom_playlist_categories',
+    methods: ['get', 'head'],
+    uri: '/vods/custom-playlist-categories',
+    segments: ['vods', 'custom-playlist-categories'],
+});
+
+/** `GET|HEAD /vods/move-groups`: `app::http::handlers::ui::content::channels::actions::vod_move_groups` */
+export const vodMoveGroups = $action<void, ['get', 'head']>({
+    handler: 'app::http::handlers::ui::content::channels::actions::vod_move_groups',
+    methods: ['get', 'head'],
+    uri: '/vods/move-groups',
+    segments: ['vods', 'move-groups'],
+});
+
+export default { aedProfile, customPlaylistCategories, disableEpgMapping, enableEpgMapping, epgShift, map, moveGroups, removeAedProfile, timeshift, tvgId, tvgType, unmap, vodCustomPlaylistCategories, vodMoveGroups };
