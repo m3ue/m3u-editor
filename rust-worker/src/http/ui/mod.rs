@@ -13,6 +13,7 @@ mod not_ported;
 pub mod resource;
 mod source_dynamic_groups;
 mod source_form;
+mod source_output;
 mod source_processing;
 mod sources;
 mod url_rules;
@@ -84,6 +85,7 @@ pub fn routes(route: &mut Router) {
             route.post("/playlists/{record}/test-primary-profile", source_form::test_primary_profile);
             route.post("/playlists/{record}/test-profile", source_form::test_profile);
             route.get("/playlists/{record}/auto-add-channels", source_processing::auto_add_channels);
+            route.post("/playlists/{record}/provider-timezone", source_output::provider_timezone);
             route.get("/playlists/{record}/dynamic-groups/genres", source_dynamic_groups::genres);
             route.get("/playlists/{record}/dynamic-groups/providers", source_dynamic_groups::providers);
             // make:resource adds routes above this line

@@ -89,6 +89,63 @@ pub struct Playlist {
     pub enable_proxy: bool,
     #[default]
     pub available_streams: i32,
+    #[default]
+    pub hdhr_enabled: bool,
+    #[default]
+    pub m3u_enabled: bool,
+    #[default]
+    pub xapi_enabled: bool,
+    #[default]
+    pub xmltv_enabled: bool,
+    #[default]
+    pub sync_logs_enabled: bool,
+    #[default]
+    pub auto_sort: bool,
+    #[default]
+    pub auto_sort_groups: bool,
+    #[default]
+    pub auto_sort_categories: bool,
+    #[default]
+    pub disable_catchup: bool,
+    #[default]
+    pub disable_m3u_xtream_format: bool,
+    #[default]
+    pub output_tvg_type: bool,
+    #[default]
+    pub auto_channel_increment: bool,
+    #[default]
+    pub force_channel_numbering: bool,
+    #[default]
+    pub channel_start: i32,
+    #[default]
+    pub sort_by_channel_number: bool,
+    #[default]
+    pub enable_logo_proxy: bool,
+    #[default]
+    pub streams: i32,
+    pub server_timezone: Option<String>,
+    pub strict_live_ts: Option<bool>,
+    pub use_sticky_session: Option<bool>,
+    pub stream_profile_id: Option<i64>,
+    pub vod_stream_profile_id: Option<i64>,
+    pub custom_headers: Option<Value>,
+    #[default]
+    pub share_cache_across_playlists: bool,
+    pub cache_retention_mode: Option<String>,
+    #[default]
+    pub cache_prefetch_episodes: i16,
+    #[default]
+    pub cache_prefetch_keep_days: i16,
+    #[default]
+    pub dummy_epg: bool,
+    #[default]
+    pub id_channel_by: String,
+    #[default]
+    pub dummy_epg_category: bool,
+    pub dummy_epg_length: Option<String>,
+    #[default]
+    pub dummy_epg_days: i16,
+    pub dummy_epg_fallback_order: Option<Value>,
     pub source_type: Option<String>,
     pub uploads: Option<String>,
     pub user_agent: Option<String>,

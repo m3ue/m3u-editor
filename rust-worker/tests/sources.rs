@@ -1488,3 +1488,94 @@ async fn dynamic_group_rules_save_with_their_tmdb_params(app: Application) -> la
     assert_eq!(genres, json!([]));
     Ok(())
 }
+
+#[laravel::test]
+async fn the_output_tab_saves_its_options(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let bob = user("bob@example.com").await?;
+    let news = playlist(
+        &alice,
+        "News",
+        Values::new().set("xtream_status", json!({"server_info": {"timezone": "Europe/Berlin"}})),
+    )
+    .await?;
+    let profile = |owner: &User, name: &str| {
+        db::table("stream_profiles").insert_get_id(Values::new().set("name", name).set("user_id", owner.id), "id")
+    };
+    let mine: i64 = profile(&alice, "Mine").await?;
+    let theirs: i64 = profile(&bob, "Theirs").await?;
+
+    // Another user's profile, and no start while numbering is on, are refused
+    app.put(format!("/playlists/{news}"))
+        .acting_as(&alice)
+        .json(json!({
+            "stream_profile_id": theirs.to_string(),
+            "auto_channel_increment": true,
+            "channel_start": null,
+        }))
+        .await
+        .assert_invalid(&["stream_profile_id", "channel_start"]);
+
+    app.put(format!("/playlists/{news}"))
+        .acting_as(&alice)
+        .json(json!({
+            "hdhr_enabled": false,
+            "auto_channel_increment": true,
+            "channel_start": 100,
+            "streams": 4,
+            "server_timezone": "",
+            "stream_profile_id": mine.to_string(),
+            "vod_stream_profile_id": "",
+            "custom_headers": [{"header": "Authorization", "value": "Bearer abc"}],
+            "cache_retention_mode": "",
+            "dummy_epg": true,
+            "id_channel_by": "channel_id",
+            "dummy_epg_length": 60,
+            "dummy_epg_days": 7,
+            "dummy_epg_fallback_order": [{"method": "name"}, {"method": "number"}],
+            // Not drawn without proxy access, so not saved
+            "enable_proxy": true,
+        }))
+        .await
+        .assert_redirect();
+    assert!(!column::<bool>("hdhr_enabled", news).await?);
+    assert_eq!(column::<i32>("channel_start", news).await?, 100);
+    assert_eq!(column::<i32>("streams", news).await?, 4);
+    assert_eq!(column::<Option<i64>>("stream_profile_id", news).await?, Some(mine));
+    assert_eq!(column::<Option<String>>("server_timezone", news).await?, None);
+    assert_eq!(
+        column::<serde_json::Value>("custom_headers", news).await?,
+        json!([{"header": "Authorization", "value": "Bearer abc"}])
+    );
+    assert_eq!(column::<String>("id_channel_by", news).await?, "channel_id");
+    assert_eq!(
+        column::<Option<String>>("dummy_epg_length", news).await?.as_deref(),
+        Some("60")
+    );
+    assert_eq!(
+        column::<serde_json::Value>("dummy_epg_fallback_order", news).await?,
+        json!([{"method": "name"}, {"method": "number"}])
+    );
+    assert!(!column::<bool>("enable_proxy", news).await?);
+
+    // The provider's timezone fills the field
+    let response = app
+        .post(format!("/playlists/{news}/provider-timezone"))
+        .acting_as(&alice)
+        .from(&format!("/playlists/{news}/edit"))
+        .await;
+    toast_after(&app, &alice, news, &response)
+        .await
+        .flash("toast.message", "Current Provider Timezone")
+        .flash("form_state.server_timezone", "Europe/Berlin");
+
+    app.get(format!("/playlists/{news}/edit"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("form.tabs.5.label", "Output")
+        .equals("form.values.stream_profile_id", mine.to_string())
+        .equals("form.values.dummy_epg_length", 60);
+    Ok(())
+}

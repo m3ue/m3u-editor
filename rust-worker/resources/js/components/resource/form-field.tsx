@@ -1,4 +1,4 @@
-import { CircleHelp, Eye, EyeOff, Info, TriangleAlert, WandSparkles, X } from 'lucide-react';
+import { CircleHelp, ExternalLink, Eye, EyeOff, Info, TriangleAlert, WandSparkles, X } from 'lucide-react';
 import { useState } from 'react';
 
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
@@ -294,13 +294,25 @@ export function FormField({
             onApply={(expression) => onChange(expression)}
         />
     );
+    const link = field.link && (
+        <a
+            href={field.link.url}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+        >
+            {__(field.link.label)}
+            <ExternalLink className="size-3" />
+        </a>
+    );
     const labelRow =
-        hint || info || helper || clear ? (
+        hint || info || helper || clear || link ? (
             <div className="flex items-center justify-between gap-2">
                 <FieldLabel htmlFor={id}>{label}</FieldLabel>
                 <div className="flex items-center gap-1">
                     {info}
                     {hint}
+                    {link}
                     {clear}
                     {helper}
                 </div>
@@ -309,7 +321,12 @@ export function FormField({
             <FieldLabel htmlFor={id}>{label}</FieldLabel>
         );
     const placeholder = placeholderText ? __(placeholderText) : undefined;
-    const help = field.help && <FieldDescription>{__(field.help)}</FieldDescription>;
+    const helpText = variantFor(field.help_variants, context ?? {})?.label ?? field.help;
+    const help = helpText && <FieldDescription>{__(helpText)}</FieldDescription>;
+    const locked =
+        field.disabled ||
+        (field.disabled_when.length > 0 &&
+            field.disabled_when.every((condition) => (context ?? {})[condition.field] === condition.value));
     const invalid = error && <FieldError>{error}</FieldError>;
     const text = typeof value === 'string' ? value : '';
 
@@ -319,15 +336,16 @@ export function FormField({
                 <Switch
                     id={id}
                     checked={value === true}
-                    disabled={field.disabled}
+                    disabled={locked}
                     onCheckedChange={(checked) => onChange(checked)}
                 />
                 <FieldContent>
-                    {info || hint ? (
+                    {info || hint || link ? (
                         <div className="flex items-center gap-1.5">
                             <FieldLabel htmlFor={id}>{label}</FieldLabel>
                             {info}
                             {hint}
+                            {link}
                         </div>
                     ) : (
                         <FieldLabel htmlFor={id}>{label}</FieldLabel>

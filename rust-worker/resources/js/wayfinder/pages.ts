@@ -124,6 +124,18 @@ label_variants: Array<LabelVariant>,
  */
 placeholder_variants: Array<LabelVariant>, 
 /**
+ * Help texts it takes the same way (Filament's `helperText(fn (Get $get))`).
+ */
+help_variants: Array<LabelVariant>, 
+/**
+ * Values that, all held at once, keep it from changing (Filament's `disabled(fn (Get $get))`).
+ */
+disabled_when: Array<Condition>, 
+/**
+ * A link beside the label (a "Learn More" `hintAction()` with a `url()`).
+ */
+link: FieldLink | null, 
+/**
  * A select's options while another field holds a value (Filament's `options(fn (Get $get))`),
  * the first that holds winning.
  */
@@ -133,6 +145,11 @@ option_variants: Array<OptionsVariant>,
  * changes (Filament's `afterStateUpdated()` with `$set`), applied in order.
  */
 effects: Array<Effect>, 
+/**
+ * Where a select's options come from instead (Filament's `options(fn (Get $get))` with a
+ * lookup): fetched again whenever a field it follows changes.
+ */
+options_from: OptionsSource | null, 
 /**
  * Text after the input (Filament's `suffix()`).
  */
@@ -160,6 +177,11 @@ sends: Array<string>,
  * The values other fields must hold for it to show.
  */
 visible_when: Array<Condition>, };
+
+/**
+ * A link beside a field's label, opened in a new tab.
+ */
+export type FieldLink = { label: string, url: string, };
 
 /**
  * A record's form page (Filament's create and edit pages): tabs of sections of fields,
@@ -199,7 +221,7 @@ name: string, label: string, icon: Icon | null, sections: Array<FormSection>, };
  * The icons actions may show (Lucide's, in `components/resource/icons.ts`). Add one in both
  * places.
  */
-export type Icon = "archive-restore" | "ban" | "bell-ring" | "calendar-clock" | "copy" | "database-backup" | "download" | "ellipsis" | "eraser" | "external-link" | "eye" | "file-text" | "fingerprint" | "globe" | "history" | "key-round" | "link" | "pencil" | "plus" | "refresh-cw" | "rotate-ccw" | "scroll-text" | "settings" | "signal" | "sparkles" | "trash2" | "trophy" | "tv" | "upload" | "user-plus" | "venetian-mask" | "zap";
+export type Icon = "archive-restore" | "arrow-up-right" | "ban" | "bell-ring" | "calendar-clock" | "clock" | "copy" | "database-backup" | "download" | "ellipsis" | "eraser" | "external-link" | "eye" | "file-text" | "fingerprint" | "globe" | "history" | "key-round" | "link" | "pencil" | "plus" | "refresh-cw" | "rotate-ccw" | "scroll-text" | "settings" | "signal" | "sparkles" | "trash2" | "trophy" | "tv" | "upload" | "user-plus" | "venetian-mask" | "zap";
 
 /**
  * What a field takes.
@@ -231,6 +253,12 @@ export type JsonValue = number | string | boolean | Array<JsonValue> | { [key in
 export type LabelVariant = { when: Array<Condition>, label: string, };
 
 export type Method = "get" | "post" | "put" | "patch" | "delete";
+
+/**
+ * A route that answers a select's options (a list of `Choice`s), sent the values of the fields
+ * it follows as query parameters.
+ */
+export type OptionsSource = { url: string, sends: Array<string>, };
 
 /**
  * A select's options while other fields hold their values.

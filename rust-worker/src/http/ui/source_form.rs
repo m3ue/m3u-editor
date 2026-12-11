@@ -22,6 +22,7 @@ use super::resource::{
     toast,
 };
 use super::source_dynamic_groups as dynamic_groups;
+use super::source_output as output;
 use super::source_processing as processing;
 use super::sources::{find, fresh_timestamp};
 use super::url_rules::{UrlIsAllowed, UrlOrLocalPath};
@@ -147,6 +148,7 @@ async fn form(playlist: &Playlist, settings: &GeneralSettings, user: &User) -> l
 
     let types = type_tab(playlist, user).await?;
     let processing_tab = processing::tab(playlist).await?;
+    let output_tab = output::tab(playlist, user, settings).await?;
 
     let scheduling = FormTab::new(
         "scheduling",
@@ -283,11 +285,12 @@ async fn form(playlist: &Playlist, settings: &GeneralSettings, user: &User) -> l
     values.extend(processing::auto_merge_values(playlist));
     values.extend(processing::auto_add_values(playlist));
     values.extend(dynamic_groups::values(playlist));
+    values.extend(output::values(playlist));
 
     Ok(Form {
         url: format!("/playlists/{}", playlist.id),
         method: Method::Put,
-        tabs: vec![general, auth, types, scheduling, processing_tab],
+        tabs: vec![general, auth, types, scheduling, processing_tab, output_tab],
         values,
         submit_label: "Save changes".to_owned(),
     })
@@ -1351,6 +1354,7 @@ fn apply_processing(input: &SourceForm, after: &mut Playlist) {
 pub async fn update(user: Authenticated<User>, Params(id): Params<i64>, request: Request) -> laravel::Result<Redirect> {
     let playlist = find(&user, id).await?;
     let input: SourceForm = request.validate().await?;
+    let output_input: output::OutputForm = request.validate().await?;
 
     check_auto_merge(&input, user.id).await?;
     check_auto_add(&input, &playlist).await?;
@@ -1360,6 +1364,7 @@ pub async fn update(user: Authenticated<User>, Params(id): Params<i64>, request:
         dynamic_groups::check(rules)?;
         after.dynamic_groups_config = Some(dynamic_groups::stored(rules).await?);
     }
+    output::apply(output_input, &user, &mut after).await?;
     for (present, column) in [
         (
             &input.reclassify_vod_groups_to_tmdb_genres,

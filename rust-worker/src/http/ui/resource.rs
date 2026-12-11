@@ -496,9 +496,11 @@ pub enum Method {
 #[serde(rename_all = "kebab-case")]
 pub enum Icon {
     ArchiveRestore,
+    ArrowUpRight,
     Ban,
     BellRing,
     CalendarClock,
+    Clock,
     Copy,
     DatabaseBackup,
     Download,
@@ -635,6 +637,12 @@ pub struct Field {
     pub label_variants: Vec<LabelVariant>,
     /// Placeholders it takes the same way.
     pub placeholder_variants: Vec<LabelVariant>,
+    /// Help texts it takes the same way (Filament's `helperText(fn (Get $get))`).
+    pub help_variants: Vec<LabelVariant>,
+    /// Values that, all held at once, keep it from changing (Filament's `disabled(fn (Get $get))`).
+    pub disabled_when: Vec<Condition>,
+    /// A link beside the label (a "Learn More" `hintAction()` with a `url()`).
+    pub link: Option<FieldLink>,
     /// A select's options while another field holds a value (Filament's `options(fn (Get $get))`),
     /// the first that holds winning.
     pub option_variants: Vec<OptionsVariant>,
@@ -723,6 +731,14 @@ pub struct LabelVariant {
 pub struct OptionsVariant {
     pub when: Vec<Condition>,
     pub options: Vec<Choice>,
+}
+
+/// A link beside a field's label, opened in a new tab.
+#[typescript]
+#[derive(Clone, Debug, Serialize)]
+pub struct FieldLink {
+    pub label: String,
+    pub url: String,
 }
 
 /// A route that answers a select's options (a list of `Choice`s), sent the values of the fields
@@ -936,6 +952,9 @@ impl Field {
             option_variants: Vec::new(),
             effects: Vec::new(),
             options_from: None,
+            help_variants: Vec::new(),
+            disabled_when: Vec::new(),
+            link: None,
             suffix: None,
             placeholder: None,
             column_span: ColumnSpan::One,
@@ -1196,6 +1215,39 @@ impl Field {
                 .iter()
                 .map(|(field, value)| ((*field).to_owned(), value.clone()))
                 .collect(),
+        });
+        self
+    }
+
+    /// Helped by `help` while every one of `conditions` holds (the first that holds winning).
+    pub fn help_when_all(mut self, conditions: &[(&str, Value)], help: &str) -> Self {
+        self.help_variants.push(LabelVariant {
+            when: conditions
+                .iter()
+                .map(|(field, value)| Condition {
+                    field: (*field).to_owned(),
+                    value: value.clone(),
+                })
+                .collect(),
+            label: help.to_owned(),
+        });
+        self
+    }
+
+    /// Can't be changed while `field` holds `value`.
+    pub fn disabled_when(mut self, field: &str, value: impl Into<Value>) -> Self {
+        self.disabled_when.push(Condition {
+            field: field.to_owned(),
+            value: value.into(),
+        });
+        self
+    }
+
+    /// A link labeled `label` beside the label, to `url`.
+    pub fn link(mut self, label: &str, url: &str) -> Self {
+        self.link = Some(FieldLink {
+            label: label.to_owned(),
+            url: url.to_owned(),
         });
         self
     }
