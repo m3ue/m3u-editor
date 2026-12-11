@@ -2567,6 +2567,7 @@
     "Drag the groups into the order you want them delivered to the client.": "Faites glisser les groupes dans l'ordre dans lequel vous souhaitez qu'ils soient transmis au client.",
     "Drag the groups into the order you want them delivered to the client. Includes groups from assigned bouquets.": "Faites glisser les groupes dans l'ordre dans lequel vous souhaitez qu'ils soient livrés au client. Inclut les groupes des bouquets assignés.",
     "Drag to re-order the assigned EPG sources. The first will be given the highest priority.": "Faites glisser pour réorganiser les sources EPG attribuées. Le premier recevra la plus haute priorité.",
+    "Drag to reorder": "Faire glisser pour réorganiser",
     "Drag to reorder groups and items, and toggle to hide or show them. Refresh the page to see changes.": "Faites glisser pour réordonner les groupes et les éléments, et utilisez les interrupteurs pour les afficher ou les masquer. Actualisez la page pour voir les changements.",
     "Drag to reorder priority attributes. First attribute has highest priority. Leave empty for default order.": "Faites glisser pour réorganiser les attributs de priorité. Le premier attribut a la priorité la plus élevée. Laissez vide pour la commande par défaut.",
     "Drag to reorder. Home, Search, Continue Watching, Notifications and Settings always stay where they are in the app.": "Faites glisser pour réorganiser. Accueil, Recherche, Reprendre la lecture, Notifications et Réglages restent toujours à leur place dans l'app.",

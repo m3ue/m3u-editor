@@ -2567,6 +2567,7 @@
     "Drag the groups into the order you want them delivered to the client.": "将分组拖动到您希望传递给客户端的顺序。",
     "Drag the groups into the order you want them delivered to the client. Includes groups from assigned bouquets.": "将分组拖动到您希望交付给客户端的顺序。包括已分配节目包中的分组。",
     "Drag to re-order the assigned EPG sources. The first will be given the highest priority.": "拖动以重新排序分配的 EPG 源。排在首位的将获得最高优先级。",
+    "Drag to reorder": "拖动以重新排序",
     "Drag to reorder groups and items, and toggle to hide or show them. Refresh the page to see changes.": "拖动以重新排序分组和项目，使用开关显示或隐藏它们。刷新页面以查看更改。",
     "Drag to reorder priority attributes. First attribute has highest priority. Leave empty for default order.": "拖动以重新排序优先级属性。第一个属性具有最高优先级。留空则按默认顺序。",
     "Drag to reorder. Home, Search, Continue Watching, Notifications and Settings always stay where they are in the app.": "拖动以重新排序。首页、搜索、继续观看、通知和设置在应用中始终保持原位。",
