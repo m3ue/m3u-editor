@@ -12,7 +12,7 @@ use laravel::prelude::*;
 use laravel::validation::{Field as InputField, InputValue, Message, RuleError, ValidationRule};
 use serde_json::{Value, json};
 
-use super::resource::{Choice, Field, FormSection, FormTab, Icon};
+use super::resource::{Choice, Field, FormSection, FormTab, Icon, RegexTester};
 use crate::models::{Category, Channel, Group, OutputCustomPlaylist, Playlist, SourceCategory, SourceGroup};
 use crate::support::pcre::Pattern;
 use crate::support::{json as php_json, lang};
@@ -52,10 +52,11 @@ pub(super) const IMPORT_PREF_LISTS: [&str; 7] = [
 /// The tab.
 pub(super) async fn tab(playlist: &Playlist) -> laravel::Result<FormTab> {
     let xtream_only = |field: Field| field.visible_when_equals("xtream", "1");
-    let prefixes = |name: &str, label: &str| {
+    let prefixes = |name: &str, label: &str, samples: &str| {
         Field::tags(name, label, &PREFIX_SUGGESTIONS)
             .label_when("use_regex", true, "Regex patterns to import")
             .help("Press [tab] or [return] to add item.")
+            .regex_tester(RegexTester::new("u", samples).visible_when_equals("use_regex", true))
     };
 
     let mut sections = vec![
@@ -88,7 +89,7 @@ pub(super) async fn tab(playlist: &Playlist) -> laravel::Result<FormTab> {
                 .placeholder("Select live groups")
                 .clearable("Are you sure you want to clear all selected live groups?")
                 .help("NOTE: If the list is empty, sync the playlist and check again once complete."),
-                prefixes("included_group_prefixes", "Live group prefixes to import"),
+                prefixes("included_group_prefixes", "Live group prefixes to import", "groups"),
             ],
         )
         .visible_when("preprocess")
@@ -104,7 +105,7 @@ pub(super) async fn tab(playlist: &Playlist) -> laravel::Result<FormTab> {
                 .placeholder("Select VOD groups")
                 .clearable("Are you sure you want to clear all selected VOD groups?")
                 .help("NOTE: If the list is empty, sync the playlist and check again once complete."),
-                prefixes("included_vod_group_prefixes", "VOD group prefixes to import"),
+                prefixes("included_vod_group_prefixes", "VOD group prefixes to import", "vod_groups"),
             ],
         )
         .visible_when("preprocess")
@@ -121,7 +122,7 @@ pub(super) async fn tab(playlist: &Playlist) -> laravel::Result<FormTab> {
                 .placeholder("Select categories")
                 .clearable("Are you sure you want to clear all selected categories?")
                 .help("NOTE: If the list is empty, sync the playlist and check again once complete."),
-                prefixes("included_category_prefixes", "Category prefixes to import"),
+                prefixes("included_category_prefixes", "Category prefixes to import", "categories"),
             ],
         )
         .visible_when("preprocess")
@@ -516,7 +517,12 @@ fn url_rules_section() -> FormSection {
                         .label_when("use_regex", true, "Pattern to find")
                         .placeholder("https://")
                         .placeholder_when("use_regex", true, "^https://(.*):80/")
-                        .column_span(2),
+                        .column_span(2)
+                        .regex_tester(
+                            RegexTester::new("ui", "urls")
+                                .applies(Some("replace_with"))
+                                .visible_when_equals("use_regex", true),
+                        ),
                     Field::text("replace_with", "Replace with")
                         .placeholder("Leave empty to remove")
                         .column_span(2),
@@ -602,7 +608,13 @@ pub(super) async fn rules_sections(playlist: &Playlist) -> laravel::Result<Vec<F
                 .label_when("use_regex", false, "String to find")
                 .placeholder("^(US- |UK- |CA- )")
                 .placeholder_when("use_regex", false, "US -")
-                .column_span(2),
+                .column_span(2)
+                .regex_tester(
+                    RegexTester::new("ui", "")
+                        .samples_from("target", "channels")
+                        .applies(Some("replace_with"))
+                        .visible_when_equals("use_regex", true),
+                ),
             Field::text("replace_with", "Replace with")
                 .placeholder("Leave empty to remove")
                 .column_span(2),
@@ -660,7 +672,12 @@ pub(super) async fn rules_sections(playlist: &Playlist) -> laravel::Result<Vec<F
             Field::text("pattern", "Pattern to match")
                 .required()
                 .placeholder("e.g. NO EVENT")
-                .column_span(3),
+                .column_span(3)
+                .regex_tester(
+                    RegexTester::new("ui", "")
+                        .samples_from("target", "channels")
+                        .applies(None),
+                ),
             enabled(),
         ],
         4,
@@ -1640,6 +1657,7 @@ async fn auto_add_section(playlist: &Playlist) -> laravel::Result<FormSection> {
             .help("Leave empty to include all channels in the selected groups."),
             Field::tags("channel_name_patterns", "Channel Name Patterns", &[])
                 .placeholder("Regex, e.g. ^ESPN")
+                .regex_tester(RegexTester::new("u", "channels"))
                 .column_span(2)
                 .visible_when_equals("group_filter", "selected")
                 .hidden_when_all(&series)

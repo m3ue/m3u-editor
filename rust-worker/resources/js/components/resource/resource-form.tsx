@@ -190,11 +190,12 @@ export function ResourceForm({ form }: { form: Form }) {
                                                         context={state.data}
                                                         errors={errors}
                                                         onAction={runAction}
-                                                        onChange={(value) =>
+                                                        onChange={(value, others) =>
                                                             state.setData((current) => ({
                                                                 ...current,
                                                                 [field.name]: value,
                                                                 ...(effectsOf(field, value) as typeof current),
+                                                                ...(others as typeof current),
                                                             }))
                                                         }
                                                     />

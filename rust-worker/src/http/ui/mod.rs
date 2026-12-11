@@ -12,6 +12,7 @@ mod lang;
 mod migrate_provider;
 mod not_ported;
 mod playlist_tabs;
+mod regex_tester;
 pub mod resource;
 mod source_dynamic_groups;
 mod source_form;
@@ -66,6 +67,8 @@ pub fn routes(route: &mut Router) {
             route.post("/users/{record}/impersonate", users::impersonate);
             route.post("/impersonate/leave", users::leave);
             route.get("/cron-helper", cron_helper::show);
+            route.get("/regex-tester", regex_tester::test);
+            route.get("/regex-tester/samples", regex_tester::samples);
             route.get("/playlists", sources::index);
             route.post("/playlists/process", sources::process_selected);
             route.post("/playlists/reset", sources::reset_selected);

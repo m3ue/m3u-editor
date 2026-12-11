@@ -165,7 +165,11 @@ column_span: ColumnSpan,
 /**
  * Buttons beside the input (Filament's `suffixAction()`).
  */
-actions: Array<FieldAction>, };
+actions: Array<FieldAction>, 
+/**
+ * The regex tester beside it (`RegexTesterAction`).
+ */
+regex_tester: RegexTester | null, };
 
 /**
  * A button beside a field (or on each item of a list) that posts some of the form's values
@@ -277,6 +281,34 @@ export type OptionsVariant = { when: Array<Condition>, options: Array<Choice>, }
  * Which page of rows the table shows.
  */
 export type Pagination = { page: number, per_page: number, total: number, last_page: number, };
+
+/**
+ * The regex tester (`RegexTesterAction`): a panel that tries a pattern on sample values from
+ * `/regex-tester`, beside a text field (whose pattern it starts from, and may write back with
+ * the replacement) or a list's label.
+ */
+export type RegexTester = { 
+/**
+ * The pattern's PHP flags.
+ */
+flags: string, 
+/**
+ * Where "Load samples" reads from (`RegexTesterService::fetchSamplesForContext()`).
+ */
+samples: string | null, 
+/**
+ * Or the field whose value names it, with `samples` as the fallback.
+ */
+samples_from: string | null, 
+/**
+ * "Apply & Close" writes the pattern into the field (and the replacement into
+ * `replacement_field`), else it only closes.
+ */
+applies: boolean, replacement_field: string | null, 
+/**
+ * The values other fields must hold for it to show.
+ */
+visible_when: Array<Condition>, };
 
 /**
  * A row: its key (what row and bulk actions receive), its cells, already formatted, the row

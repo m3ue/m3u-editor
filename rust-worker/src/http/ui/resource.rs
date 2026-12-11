@@ -713,6 +713,66 @@ pub struct Field {
     pub column_span: ColumnSpan,
     /// Buttons beside the input (Filament's `suffixAction()`).
     pub actions: Vec<FieldAction>,
+    /// The regex tester beside it (`RegexTesterAction`).
+    pub regex_tester: Option<RegexTester>,
+}
+
+/// The regex tester (`RegexTesterAction`): a panel that tries a pattern on sample values from
+/// `/regex-tester`, beside a text field (whose pattern it starts from, and may write back with
+/// the replacement) or a list's label.
+#[typescript]
+#[derive(Clone, Debug, Serialize)]
+pub struct RegexTester {
+    /// The pattern's PHP flags.
+    pub flags: String,
+    /// Where "Load samples" reads from (`RegexTesterService::fetchSamplesForContext()`).
+    pub samples: Option<String>,
+    /// Or the field whose value names it, with `samples` as the fallback.
+    pub samples_from: Option<String>,
+    /// "Apply & Close" writes the pattern into the field (and the replacement into
+    /// `replacement_field`), else it only closes.
+    pub applies: bool,
+    pub replacement_field: Option<String>,
+    /// The values other fields must hold for it to show.
+    pub visible_when: Vec<Condition>,
+}
+
+impl RegexTester {
+    /// A tester whose samples come from a fixed context (empty for none).
+    pub fn new(flags: &str, samples: &str) -> Self {
+        Self {
+            flags: flags.to_owned(),
+            samples: (!samples.is_empty()).then(|| samples.to_owned()),
+            samples_from: None,
+            applies: false,
+            replacement_field: None,
+            visible_when: Vec::new(),
+        }
+    }
+
+    /// Samples from the context `field` names, else `fallback`.
+    pub fn samples_from(mut self, field: &str, fallback: &str) -> Self {
+        self.samples_from = Some(field.to_owned());
+        self.samples = Some(fallback.to_owned());
+        self
+    }
+
+    /// "Apply & Close" sets the field's pattern, and `replacement` (when named) its
+    /// replacement.
+    pub fn applies(mut self, replacement: Option<&str>) -> Self {
+        self.applies = true;
+        self.replacement_field = replacement.map(str::to_owned);
+        self
+    }
+
+    /// Shown only while `field` holds `value`.
+    pub fn visible_when_equals(mut self, field: &str, value: impl Into<Value>) -> Self {
+        self.visible_when.push(Condition {
+            field: field.to_owned(),
+            value: value.into(),
+        });
+        self
+    }
 }
 
 /// A button beside a field (or on each item of a list) that posts some of the form's values
@@ -1015,7 +1075,14 @@ impl Field {
             placeholder: None,
             column_span: ColumnSpan::One,
             actions: Vec::new(),
+            regex_tester: None,
         }
+    }
+
+    /// The regex tester beside it.
+    pub fn regex_tester(mut self, tester: RegexTester) -> Self {
+        self.regex_tester = Some(tester);
+        self
     }
 
     /// A button beside the input.

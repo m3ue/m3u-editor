@@ -180,3 +180,100 @@ async fn the_cron_helper_describes_and_previews_a_schedule(app: Application) -> 
         .assert_json_count_at("runs", 0);
     Ok(())
 }
+
+#[laravel::test]
+async fn the_regex_tester_tries_a_pattern_on_samples_as_php_does(app: Application) -> laravel::Result<()> {
+    let user = user("taylor@example.com", false).await?;
+    let test = |query: &str| app.get(format!("/regex-tester?{query}")).acting_as(&user);
+
+    test("pattern=%20%20&samples=a")
+        .await
+        .assert_ok()
+        .assert_json_count_at("results", 0);
+    // A "0" line is a sample, blank lines aren't
+    test("pattern=%5E0%24&flags=u&replacement=zero&samples=0%0A%20%20%0A00%0A1")
+        .await
+        .assert_json_count_at("results", 3)
+        .assert_json_path("results.0.matches", true)
+        .assert_json_path("results.0.output", "zero")
+        .assert_json_path("results.1.matches", false);
+    test("pattern=%5E(US%7CUK)%3A%5Cs*&flags=ui&samples=us%3A%20BBC%20One%0APlain%20Channel")
+        .await
+        .assert_json_path("results.0.matches", true)
+        .assert_json_path("results.0.output", "BBC One")
+        .assert_json_path("results.1.output", "Plain Channel");
+    test("pattern=%5Bunclosed&flags=ui&samples=test")
+        .await
+        .assert_json_path("error", "Invalid regex: Internal error")
+        .assert_json_count_at("results", 0);
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_regex_tester_loads_the_users_own_samples(app: Application) -> laravel::Result<()> {
+    let user = user("taylor@example.com", false).await?;
+    let other = user_named("other@example.com").await?;
+    let playlist: i64 = db::table("playlists")
+        .insert_get_id(
+            Values::new()
+                .set("name", "News")
+                .set("uuid", laravel::str::uuid().to_string())
+                .set("user_id", user.id),
+            "id",
+        )
+        .await?;
+    for (owner, title, is_vod) in [
+        (user.id, "Live Channel", false),
+        (user.id, "Vod Channel", true),
+        (other, "Someone Else", false),
+    ] {
+        db::table("channels")
+            .insert(
+                Values::new()
+                    .set("name", title)
+                    .set("title", title)
+                    .set("is_vod", is_vod)
+                    .set("user_id", owner)
+                    .set("playlist_id", playlist),
+            )
+            .await?;
+    }
+    db::table("groups")
+        .insert(
+            Values::new()
+                .set("name", "Live Group")
+                .set("name_internal", "Live Group")
+                .set("type", "live")
+                .set("user_id", user.id)
+                .set("playlist_id", playlist),
+        )
+        .await?;
+
+    let samples = |context: &str| {
+        app.get(format!("/regex-tester/samples?context={context}"))
+            .acting_as(&user)
+    };
+    samples("channels")
+        .await
+        .assert_ok()
+        .assert_json(serde_json::json!(["Live Channel"]));
+    samples("vod_channels")
+        .await
+        .assert_json(serde_json::json!(["Vod Channel"]));
+    samples("groups").await.assert_json(serde_json::json!(["Live Group"]));
+    samples("vod_groups").await.assert_json(serde_json::json!([]));
+    samples("nope").await.assert_json(serde_json::json!([]));
+    Ok(())
+}
+
+async fn user_named(email: &str) -> laravel::Result<i64> {
+    db::table("users")
+        .insert_get_id(
+            Values::new()
+                .set("name", email)
+                .set("email", email)
+                .set("password", "unused"),
+            "id",
+        )
+        .await
+}

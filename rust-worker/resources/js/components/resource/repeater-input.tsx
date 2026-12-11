@@ -104,7 +104,7 @@ export function RepeaterInput({
     onChange: (value: RepeaterItem[]) => void;
 }) {
     const [collapsed, setCollapsed] = useState<Record<number, boolean>>({});
-    const set = (index: number, field: FieldDefinition, next: FieldValue) =>
+    const set = (index: number, field: FieldDefinition, next: FieldValue, others: Record<string, unknown> = {}) =>
         onChange(
             value.map((item, at) =>
                 at === index
@@ -112,6 +112,7 @@ export function RepeaterInput({
                           ...item,
                           [field.name]: next as RepeaterItem[string],
                           ...(effectsOf(field, next) as RepeaterItem),
+                          ...(others as RepeaterItem),
                       }
                     : item,
             ),
@@ -288,7 +289,7 @@ export function RepeaterInput({
                                                         value={editable(item[field.name])}
                                                         error={errors[`${name}.${index}.${field.name}`]}
                                                         context={scope}
-                                                        onChange={(next) => set(index, field, next)}
+                                                        onChange={(next, others) => set(index, field, next, others)}
                                                     />
                                                 </div>
                                             ))}

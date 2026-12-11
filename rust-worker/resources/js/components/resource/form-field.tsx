@@ -46,6 +46,7 @@ import { FieldActionButton } from './field-action-button';
 import { icons } from './icons';
 import { ListInput } from './list-input';
 import { MultiSelect } from './multi-select';
+import { RegexTesterPanel } from './regex-tester';
 import { RepeaterInput, type RepeaterItem } from './repeater-input';
 import { SearchSelect } from './search-select';
 import { TagsInput } from './tags-input';
@@ -241,7 +242,8 @@ export function FormField({
     running?: string | null;
     /** Runs one of the field's actions, a list item's with the item. */
     onAction?: (action: FieldAction, value?: unknown, index?: number) => void;
-    onChange: (value: FieldValue) => void;
+    /** Its new value, and any other fields (of its own repeater card, in a repeater) set with it. */
+    onChange: (value: FieldValue, others?: Record<string, unknown>) => void;
 }) {
     const [revealed, setRevealed] = useState(false);
     const id = `field-${field.name}`;
@@ -305,8 +307,23 @@ export function FormField({
             <ExternalLink className="size-3" />
         </a>
     );
+    const tester = field.regex_tester && isVisible(field.regex_tester, context ?? {}) ? field.regex_tester : null;
+    const testerPanel = (inline: boolean) =>
+        tester && (
+            <RegexTesterPanel
+                tester={tester}
+                pattern={typeof value === 'string' ? value : ''}
+                context={context ?? {}}
+                inline={inline}
+                onApply={(pattern, replacement) =>
+                    onChange(pattern, tester.replacement_field ? { [tester.replacement_field]: replacement } : {})
+                }
+            />
+        );
+    const inlineTester = field.input.type === 'text' && testerPanel(true);
+    const labelTester = field.input.type !== 'text' && testerPanel(false);
     const labelRow =
-        hint || info || helper || clear || link ? (
+        hint || info || helper || clear || link || labelTester ? (
             <div className="flex items-center justify-between gap-2">
                 <FieldLabel htmlFor={id}>{label}</FieldLabel>
                 <div className="flex items-center gap-1">
@@ -315,6 +332,7 @@ export function FormField({
                     {link}
                     {clear}
                     {helper}
+                    {labelTester}
                 </div>
             </div>
         ) : (
@@ -635,7 +653,7 @@ export function FormField({
                 />
             )}
             {(field.input.type === 'text' || field.input.type === 'email' || field.input.type === 'cron') &&
-                (field.suffix || (onAction && field.actions.length > 0) ? (
+                (field.suffix || (onAction && field.actions.length > 0) || inlineTester ? (
                     <InputGroup>
                         <InputGroupInput
                             id={id}
@@ -656,6 +674,7 @@ export function FormField({
                                         onRun={() => onAction(action)}
                                     />
                                 ))}
+                            {inlineTester}
                         </InputGroupAddon>
                     </InputGroup>
                 ) : (
