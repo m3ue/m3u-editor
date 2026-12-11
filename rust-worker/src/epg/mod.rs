@@ -6,6 +6,7 @@ pub mod cache;
 pub mod import;
 pub mod mapping;
 pub mod merge;
+pub mod scheduled_refresh;
 pub mod schedules_direct;
 pub mod store;
 pub mod xmltv;

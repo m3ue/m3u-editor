@@ -31,7 +31,6 @@ it('runs the frequent checks in the scheduler process with a short overlap lock'
         ->and($event->expiresAt)->toBe(15);
 })->with([
     ['app:refresh-media-server-integrations', '* * * * *'],
-    ['app:refresh-epg', '* * * * *'],
     ['app:epg-cache-health-check', '*/15 * * * *'],
     ['app:run-scheduled-backups', '* * * * *'],
     ['plugins:recover-stale-runs', '* * * * *'],

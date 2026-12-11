@@ -1,4 +1,4 @@
-//! The scheduler's `app:refresh-playlist`: stuck syncs reset, failed syncs retried after their
+//! The scheduler's `app:refresh-playlist` and `app:refresh-epg`: stuck syncs reset, failed syncs retried after their
 //! cooldown, and due playlists queued.
 
 use app::jobs::ProcessPlaylistImport;
@@ -231,5 +231,123 @@ async fn a_sync_gone_quiet_is_reset_and_its_runs_failed(_app: Application) -> la
     assert_eq!(status(stuck).await?.as_deref(), Some("failed"));
     assert_eq!(status(busy).await?.as_deref(), Some("running"));
     queue.assert_nothing_pushed();
+    Ok(())
+}
+
+async fn epg(user_id: i64, values: Values) -> laravel::Result<i64> {
+    db::table("epgs")
+        .insert_get_id(
+            values
+                .set("name", "Guide")
+                .set("uuid", laravel::str::uuid().to_string())
+                .set("user_id", user_id),
+            "id",
+        )
+        .await
+}
+
+#[laravel::test]
+async fn due_epgs_sync_with_schedules_directs_gates(_app: Application) -> laravel::Result<()> {
+    let queue = queue::fake().only::<app::jobs::ProcessEpgImport>();
+    let alice = user().await?;
+    let due = epg(
+        alice,
+        Values::new()
+            .set("auto_sync", true)
+            .set("status", "completed")
+            .set("sync_interval", "* * * * *")
+            .set("synced", minutes_ago(10)),
+    )
+    .await?;
+    // Schedules Direct waits an hour after a good sync, whatever the cron says
+    let sd = |values: Values| {
+        epg(
+            alice,
+            values
+                .set("auto_sync", true)
+                .set("source_type", "schedules_direct")
+                .set("sync_interval", "* * * * *"),
+        )
+    };
+    let sd_recent = sd(Values::new().set("status", "completed").set("synced", minutes_ago(10))).await?;
+    let sd_due = sd(Values::new().set("status", "completed").set("synced", minutes_ago(61))).await?;
+    // A failed one retries without the hour's wait, once past the cooldown
+    let sd_failed = sd(Values::new()
+        .set("status", "failed")
+        .set("synced", minutes_ago(10))
+        .set("updated_at", minutes_ago(24 * 60)))
+    .await?;
+    let sd_blocked = sd(Values::new()
+        .set("status", "failed")
+        .set("sd_auth_blocked_code", 4001)
+        .set("updated_at", minutes_ago(24 * 60)))
+    .await?;
+    let sd_cooling = sd(Values::new()
+        .set("status", "completed")
+        .set("sd_login_cooldown_until", laravel::now().timestamp() + 30.minutes()))
+    .await?;
+    let failed_recently = epg(
+        alice,
+        Values::new()
+            .set("auto_sync", true)
+            .set("status", "failed")
+            .set("sync_interval", "* * * * *")
+            .set("updated_at", minutes_ago(5)),
+    )
+    .await?;
+
+    assert_eq!(app::epg::scheduled_refresh::refresh_due_epgs().await?, 3);
+    queue.assert_pushed_where::<app::jobs::ProcessEpgImport>(|job| job.epg_id == due && !job.force);
+    queue.assert_pushed_where::<app::jobs::ProcessEpgImport>(|job| job.epg_id == sd_due && !job.force);
+    queue.assert_pushed_where::<app::jobs::ProcessEpgImport>(|job| job.epg_id == sd_failed && job.force);
+    for skipped in [sd_recent, sd_blocked, sd_cooling, failed_recently] {
+        queue.assert_not_pushed_where::<app::jobs::ProcessEpgImport>(|job| job.epg_id == skipped);
+    }
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_epg_import_gone_quiet_is_reset(_app: Application) -> laravel::Result<()> {
+    let alice = user().await?;
+    let stuck = epg(
+        alice,
+        Values::new()
+            .set("status", "processing")
+            .set("processing", true)
+            .set("synced", minutes_ago(300))
+            .set("processing_started_at", minutes_ago(241))
+            .set("updated_at", minutes_ago(1)),
+    )
+    .await?;
+    // Legacy runs without a start count from their last update
+    let legacy = epg(
+        alice,
+        Values::new()
+            .set("status", "processing")
+            .set("processing", true)
+            .set("updated_at", minutes_ago(241)),
+    )
+    .await?;
+    let busy = epg(
+        alice,
+        Values::new()
+            .set("status", "processing")
+            .set("processing", true)
+            .set("processing_started_at", minutes_ago(30)),
+    )
+    .await?;
+
+    app::epg::scheduled_refresh::refresh_due_epgs().await?;
+    let status = |id: i64| db::table("epgs").filter(col("id").eq(id)).value::<String>("status");
+    assert_eq!(status(stuck).await?.as_deref(), Some("pending"));
+    assert_eq!(status(legacy).await?.as_deref(), Some("pending"));
+    assert_eq!(status(busy).await?.as_deref(), Some("processing"));
+    let (processing, started, synced): (bool, Option<Timestamp>, Option<Timestamp>) = db::table("epgs")
+        .select(["processing", "processing_started_at", "synced"])
+        .filter(col("id").eq(stuck))
+        .first()
+        .await?
+        .or_abort(404)?;
+    assert_eq!((processing, started, synced), (false, None, None));
     Ok(())
 }

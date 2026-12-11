@@ -30,7 +30,7 @@ Schedule::command('app:flush-jobs-table')
 Schedule::command('app:update-check')
     ->hourly();
 
-// Refreshing playlists (app:refresh-playlist) runs in the Rust app's schedule
+// Refreshing playlists (app:refresh-playlist) and EPGs (app:refresh-epg) runs in the Rust app's schedule
 // (rust-worker/src/console/schedule.rs)
 
 // Refresh TMDB dynamic groups (trending/popular/etc.) independent of playlist syncs
@@ -55,10 +55,6 @@ if (config('services.aiostreams.enabled', true)) {
         ->hourly()
         ->withoutOverlapping();
 }
-
-// Refresh EPG
-$inProcess('app:refresh-epg')
-    ->everyMinute();
 
 // Sports AED profiles: queue a refresh of their games, which clears cached EPG files
 // when those change. A no-op unless Settings > Integrations > Sports API is on and a profile matches games.
