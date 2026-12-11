@@ -21,6 +21,7 @@ use super::resource::{
     Action, Choice, Field, FieldAction, Form, FormSection, FormTab, Icon, Method, Tone, fill_form, persistent_toast,
     toast,
 };
+use super::source_dynamic_groups as dynamic_groups;
 use super::source_processing as processing;
 use super::sources::{find, fresh_timestamp};
 use super::url_rules::{UrlIsAllowed, UrlOrLocalPath};
@@ -281,6 +282,7 @@ async fn form(playlist: &Playlist, settings: &GeneralSettings, user: &User) -> l
     values.extend(processing::rule_values(playlist));
     values.extend(processing::auto_merge_values(playlist));
     values.extend(processing::auto_add_values(playlist));
+    values.extend(dynamic_groups::values(playlist));
 
     Ok(Form {
         url: format!("/playlists/{}", playlist.id),
@@ -961,6 +963,9 @@ pub struct SourceForm {
     group_priorities: Sometimes<Vec<processing::GroupPriority>>,
     priority_attributes: Sometimes<Vec<processing::PriorityAttribute>>,
     auto_sync_to_custom_config: Sometimes<Vec<processing::AutoAddRule>>,
+    reclassify_vod_groups_to_tmdb_genres: Sometimes<bool>,
+    reclassify_series_categories_to_tmdb_genres: Sometimes<bool>,
+    dynamic_groups_config: Sometimes<Vec<dynamic_groups::DynamicGroupRule>>,
 }
 
 /// The Auto-Add rules: groups picked unless a rule takes the new ones, a group named for the
@@ -1351,6 +1356,24 @@ pub async fn update(user: Authenticated<User>, Params(id): Params<i64>, request:
     check_auto_add(&input, &playlist).await?;
     let mut after = playlist.clone();
     apply_processing(&input, &mut after);
+    if let Sometimes::Present(rules) = &input.dynamic_groups_config {
+        dynamic_groups::check(rules)?;
+        after.dynamic_groups_config = Some(dynamic_groups::stored(rules).await?);
+    }
+    for (present, column) in [
+        (
+            &input.reclassify_vod_groups_to_tmdb_genres,
+            &mut after.reclassify_vod_groups_to_tmdb_genres,
+        ),
+        (
+            &input.reclassify_series_categories_to_tmdb_genres,
+            &mut after.reclassify_series_categories_to_tmdb_genres,
+        ),
+    ] {
+        if let Sometimes::Present(value) = present {
+            *column = *value;
+        }
+    }
     if let Sometimes::Present(name) = input.name {
         after.name = name;
     }
@@ -1528,6 +1551,9 @@ pub async fn update(user: Authenticated<User>, Params(id): Params<i64>, request:
         Sometimes::Missing => None,
     };
     crate::playlist::profiles::ensure_m3u_primary_profile(&after, primary_max).await?;
+    if after.dynamic_groups_config != playlist.dynamic_groups_config {
+        crate::media::dynamic_groups::rules_saved(playlist.id).await?;
+    }
     toast("success", "Saved", None)?;
     Ok(Redirect::back())
 }

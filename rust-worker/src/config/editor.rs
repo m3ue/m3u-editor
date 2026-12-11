@@ -278,6 +278,10 @@ pub struct Editor {
     #[env("DISABLE_SYNC_LOGS")]
     pub disable_sync_logs: Option<String>,
 
+    /// `env('PLAYLIST_TMDB_DYNAMIC_GROUPS', true)`: the sources' Dynamic Groups (TMDB).
+    #[env("PLAYLIST_TMDB_DYNAMIC_GROUPS")]
+    pub playlist_tmdb_dynamic_groups: Option<String>,
+
     /// `env('INVALIDATE_IMPORT')`: over the sync invalidation settings when set.
     #[env("INVALIDATE_IMPORT")]
     pub invalidate_import: Option<String>,
@@ -545,6 +549,13 @@ impl Editor {
         self.disable_sync_logs
             .as_deref()
             .is_some_and(crate::xtream::features::php_env_truthy)
+    }
+
+    /// `config('feature.playlist_tmdb_dynamic_groups')`.
+    pub fn tmdb_dynamic_groups_enabled(&self) -> bool {
+        self.playlist_tmdb_dynamic_groups
+            .as_deref()
+            .is_none_or(crate::xtream::features::php_env_truthy)
     }
 
     /// `config('dev.invalidate_import')` and its thresholds, or `None` when the switch isn't

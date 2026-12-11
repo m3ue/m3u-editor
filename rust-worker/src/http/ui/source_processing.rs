@@ -195,6 +195,10 @@ pub(super) async fn tab(playlist: &Playlist) -> laravel::Result<FormTab> {
         );
     }
 
+    // Beside the file types, as the panel nested it in Playlist Processing
+    if super::source_dynamic_groups::enabled() {
+        sections.insert(5, super::source_dynamic_groups::section(playlist).await?);
+    }
     sections.extend(auto_merge_sections(playlist).await?);
     sections.extend(rules_sections(playlist).await?);
     sections.push(auto_add_section(playlist).await?);

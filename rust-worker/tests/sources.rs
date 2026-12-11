@@ -1,8 +1,8 @@
 //! Sources: the user's provider playlists, with their counts, and the actions on them.
 
-use app::jobs::{DuplicatePlaylist, RunFollowUps, RunPostProcess};
-use app::playlist::follow_ups::FollowUp;
+use app::jobs::{DuplicatePlaylist, RefreshDynamicGroups, RunFollowUps, RunPostProcess};
 use app::models::User;
+use app::playlist::follow_ups::FollowUp;
 use laravel::db::{self, Values, col};
 use laravel::queue;
 use laravel::testing::prelude::*;
@@ -1131,14 +1131,17 @@ async fn the_processing_tab_saves_import_preferences_and_columns(app: Applicatio
     assert_eq!(prefs["ignored_file_types"], json!([".mkv"]));
     assert_eq!(prefs["channel_default_probe_enabled"], false);
     assert!(column::<bool>("auto_probe_vod_streams", news).await?);
-    assert_eq!(column::<i16>("auto_probe_vod_streams_failure_threshold", news).await?, 50);
+    assert_eq!(
+        column::<i16>("auto_probe_vod_streams_failure_threshold", news).await?,
+        50
+    );
     assert_eq!(column::<String>("auto_probe_series_scope", news).await?, "season");
     assert_eq!(column::<i16>("probe_timeout", news).await?, 30);
     assert_eq!(column::<Option<bool>>("include_series_in_m3u", news).await?, Some(true));
     // Turning media server sources on matches the source's content
-    queue.assert_pushed_where::<RunFollowUps>(|job| {
-        matches!(job.steps.as_slice(), [FollowUp::MatchSources { playlist_id }] if *playlist_id == news)
-    });
+    queue.assert_pushed_where::<RunFollowUps>(
+        |job| matches!(job.steps.as_slice(), [FollowUp::MatchSources { playlist_id }] if *playlist_id == news),
+    );
 
     app.put(format!("/playlists/{news}"))
         .acting_as(&alice)
@@ -1360,7 +1363,9 @@ async fn auto_add_rules_save_and_search_the_sources_channels(app: Application) -
 
     // The channel picker finds the rule's groups' channels only
     let found = app
-        .get(format!("/playlists/{news}/auto-add-channels?search=espn&groups[]={sports}"))
+        .get(format!(
+            "/playlists/{news}/auto-add-channels?search=espn&groups[]={sports}"
+        ))
         .acting_as(&alice)
         .await
         .assert_ok()
@@ -1407,11 +1412,79 @@ async fn auto_add_rules_save_and_search_the_sources_channels(app: Application) -
         .await
         .assert_ok()
         .assert_inertia()
-        .equals("form.values.auto_sync_to_custom_config.0.groups", json!([sports.to_string()]))
-        .equals("form.tabs.4.sections.20.label", "Auto-Add to Custom Playlist")
         .equals(
-            "form.tabs.4.sections.20.fields.0.input.fields.4.input.labels",
+            "form.values.auto_sync_to_custom_config.0.groups",
+            json!([sports.to_string()]),
+        )
+        .equals("form.tabs.4.sections.21.label", "Auto-Add to Custom Playlist")
+        .equals(
+            "form.tabs.4.sections.21.fields.0.input.fields.4.input.labels",
             json!({ (espn.clone()): "ESPN" }),
         );
+    Ok(())
+}
+
+#[laravel::test]
+async fn dynamic_group_rules_save_with_their_tmdb_params(app: Application) -> laravel::Result<()> {
+    let _queue = queue::fake().only::<RefreshDynamicGroups>();
+    let alice = user("alice@example.com").await?;
+    let news = playlist(&alice, "News", Values::new()).await?;
+    let rule = |kind: &str, source: &str, name: &str| {
+        json!({
+            "enabled": true, "type": kind, "source": source, "name": name,
+            "genre_id": "", "network_id": "213", "provider_id": "", "region": "",
+            "time_window": "day", "pages": "5",
+            "cache_enabled": true, "cache_never_expire": false, "cache_keep_days": 7, "cache_max_items": 10,
+        })
+    };
+
+    // A source of the other content type, a missing genre and a repeated name are refused
+    app.put(format!("/playlists/{news}"))
+        .acting_as(&alice)
+        .json(json!({"dynamic_groups_config": [
+            rule("vod", "tmdb_network", "Networks"),
+            rule("series", "top_genre", "Top"),
+            rule("vod", "trending", "Trending Now"),
+            rule("vod", "trending", " Trending Now "),
+        ]}))
+        .await
+        .assert_invalid(&[
+            "dynamic_groups_config.0.source",
+            "dynamic_groups_config.1.genre_id",
+            "dynamic_groups_config.2.name",
+            "dynamic_groups_config.3.name",
+        ]);
+
+    app.put(format!("/playlists/{news}"))
+        .acting_as(&alice)
+        .json(json!({
+            "reclassify_vod_groups_to_tmdb_genres": true,
+            "dynamic_groups_config": [rule("series", "tmdb_network", "Netflix"), rule("vod", "trending", "Trending Now")],
+        }))
+        .await
+        .assert_redirect();
+    let rules: serde_json::Value = column("dynamic_groups_config", news).await?;
+    // Only the params its source shows
+    assert_eq!(rules[0]["tmdb_params"], json!({"network_id": 213, "pages": 5}));
+    assert_eq!(rules[1]["tmdb_params"], json!({"time_window": "day", "pages": 5}));
+    assert_eq!(rules[1]["name"], "Trending Now");
+    assert!(column::<bool>("reclassify_vod_groups_to_tmdb_genres", news).await?);
+
+    // The card edits the params as its own fields; without a TMDB key there are no genres
+    app.get(format!("/playlists/{news}/edit"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("form.tabs.4.sections.5.label", "Dynamic Groups (TMDB)")
+        .equals("form.values.dynamic_groups_config.0.network_id", "213")
+        .equals("form.values.dynamic_groups_config.1.time_window", "day");
+    let genres = app
+        .get(format!("/playlists/{news}/dynamic-groups/genres?type=series"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(genres, json!([]));
     Ok(())
 }

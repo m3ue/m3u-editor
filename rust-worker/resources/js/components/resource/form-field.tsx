@@ -49,6 +49,7 @@ import { MultiSelect } from './multi-select';
 import { RepeaterInput, type RepeaterItem } from './repeater-input';
 import { SearchSelect } from './search-select';
 import { TagsInput } from './tags-input';
+import { useRemoteOptions } from './use-remote-options';
 
 /** What a form holds for a field. */
 export type FieldValue = string | boolean | string[] | RepeaterItem[] | File | null;
@@ -244,6 +245,7 @@ export function FormField({
 }) {
     const [revealed, setRevealed] = useState(false);
     const id = `field-${field.name}`;
+    const remoteOptions = useRemoteOptions(field, context ?? {});
     // The first label (and placeholder) whose field holds its value, else the field's own
     const label = __(variantFor(field.label_variants, context ?? {})?.label ?? field.label);
     const placeholderText = variantFor(field.placeholder_variants, context ?? {})?.label ?? field.placeholder;
@@ -583,7 +585,7 @@ export function FormField({
                             <SelectValue placeholder={placeholder ?? __('Select an option')} />
                         </SelectTrigger>
                         <SelectContent>
-                            {optionsFor(field, field.input.options, context ?? {}).map((option) => (
+                            {(remoteOptions ?? optionsFor(field, field.input.options, context ?? {})).map((option) => (
                                 <SelectItem key={option.value} value={option.value}>
                                     {__(option.label)}
                                 </SelectItem>

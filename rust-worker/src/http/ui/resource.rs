@@ -641,6 +641,9 @@ pub struct Field {
     /// Values it sets on other fields (of its own repeater item, in a repeater) when it
     /// changes (Filament's `afterStateUpdated()` with `$set`), applied in order.
     pub effects: Vec<Effect>,
+    /// Where a select's options come from instead (Filament's `options(fn (Get $get))` with a
+    /// lookup): fetched again whenever a field it follows changes.
+    pub options_from: Option<OptionsSource>,
     /// Text after the input (Filament's `suffix()`).
     pub suffix: Option<String>,
     pub placeholder: Option<String>,
@@ -720,6 +723,15 @@ pub struct LabelVariant {
 pub struct OptionsVariant {
     pub when: Vec<Condition>,
     pub options: Vec<Choice>,
+}
+
+/// A route that answers a select's options (a list of `Choice`s), sent the values of the fields
+/// it follows as query parameters.
+#[typescript]
+#[derive(Clone, Debug, Serialize)]
+pub struct OptionsSource {
+    pub url: String,
+    pub sends: Vec<String>,
 }
 
 /// Values a field sets on others when it changes: to `when`, or to anything without one.
@@ -923,6 +935,7 @@ impl Field {
             placeholder_variants: Vec::new(),
             option_variants: Vec::new(),
             effects: Vec::new(),
+            options_from: None,
             suffix: None,
             placeholder: None,
             column_span: ColumnSpan::One,
@@ -1161,6 +1174,16 @@ impl Field {
                 })
                 .collect(),
             options,
+        });
+        self
+    }
+
+    /// Takes a select's options from `url`, sent the `sends` fields (of its own repeater item, in
+    /// a repeater), fetched again when one of them changes.
+    pub fn options_from(mut self, url: impl Into<String>, sends: &[&str]) -> Self {
+        self.options_from = Some(OptionsSource {
+            url: url.into(),
+            sends: sends.iter().map(|name| (*name).to_owned()).collect(),
         });
         self
     }

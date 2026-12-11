@@ -74,6 +74,7 @@ pub struct Playlist {
     pub include_vod_in_m3u: Option<bool>,
     pub reclassify_vod_groups_to_tmdb_genres: bool,
     pub reclassify_series_categories_to_tmdb_genres: bool,
+    pub dynamic_groups_config: Option<Value>,
     pub processing: Option<Value>,
     #[default]
     pub auto_sync: bool,

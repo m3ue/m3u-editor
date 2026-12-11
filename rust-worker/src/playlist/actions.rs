@@ -325,6 +325,9 @@ pub async fn save(before: &Playlist, after: &Playlist, root: Option<&str>, now: 
                 include_vod_in_m3u,
                 preserve_vod_metadata,
                 prefer_media_server_sources,
+                reclassify_vod_groups_to_tmdb_genres,
+                reclassify_series_categories_to_tmdb_genres,
+                dynamic_groups_config,
             )
         };
     }

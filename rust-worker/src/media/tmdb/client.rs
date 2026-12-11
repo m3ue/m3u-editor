@@ -28,7 +28,31 @@ pub const RATE_LIMIT_SCRIPT: &str = "local now = redis.call('TIME') \
      return 1000 - math.floor(tonumber(now[2]) / 1000)";
 
 /// `MAX_DYNAMIC_GROUP_PAGES`
-const MAX_PAGES: i64 = 10;
+pub const MAX_PAGES: i64 = 10;
+
+/// `TmdbService::TV_NETWORKS`: the networks a series rule may follow, by TMDB id.
+pub const TV_NETWORKS: [(i64, &str); 20] = [
+    (49, "HBO"),
+    (213, "Netflix"),
+    (1024, "Amazon Prime Video"),
+    (2739, "Disney+"),
+    (2552, "Apple TV+"),
+    (453, "Hulu"),
+    (3186, "HBO Max"),
+    (4330, "Paramount+"),
+    (3353, "Peacock"),
+    (174, "AMC"),
+    (88, "FX"),
+    (67, "Showtime"),
+    (2, "ABC"),
+    (6, "NBC"),
+    (16, "CBS"),
+    (19, "FOX"),
+    (4, "BBC One"),
+    (56, "Cartoon Network"),
+    (13, "Nickelodeon"),
+    (54, "Disney Channel"),
+];
 
 /// The General Settings' TMDB configuration, read by the editor at hand-off.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -152,6 +176,66 @@ impl Client {
             crate::support::php_cache::put(&key, &Value::Array(cached), 24 * 3600).await;
         }
         genres
+    }
+
+    /// `TmdbService::getWatchProviders()` (`kind` is `movie` or `tv`): the region's streaming
+    /// services by TMDB's display priority, cached for a day in the editor's cache. A failed
+    /// lookup is empty and never cached (PHP's cached it for the day).
+    pub async fn watch_providers(&self, kind: &str, region: &str) -> Vec<(i64, String)> {
+        let key = format!("tmdb_watch_providers_{kind}_{region}");
+        let decode = |list: &Value| -> Vec<(i64, String)> {
+            list.as_array()
+                .map(|providers| {
+                    providers
+                        .iter()
+                        .map(|provider| {
+                            let id = provider.get("id").map(int_cast).unwrap_or(0);
+                            (id, provider.get("name").map(json::to_string).unwrap_or_default())
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        if let Some(cached) = crate::support::php_cache::get(&key).await
+            && cached.as_array().is_some_and(|providers| !providers.is_empty())
+        {
+            return decode(&cached);
+        }
+        let Some(body) = self
+            .get(
+                &format!("/watch/providers/{kind}"),
+                &[("watch_region", region.to_owned())],
+            )
+            .await
+        else {
+            return Vec::new();
+        };
+        let mut results: Vec<&Value> = body
+            .get("results")
+            .and_then(Value::as_array)
+            .map(|results| results.iter().collect())
+            .unwrap_or_default();
+        // sortBy('display_priority'), which keeps the order of ties
+        results.sort_by_key(|provider| provider.get("display_priority").map(int_cast).unwrap_or(0));
+        let providers: Vec<Value> = results
+            .iter()
+            .map(|provider| {
+                let logo = provider
+                    .get("logo_path")
+                    .map(json::to_string)
+                    .filter(|path| !path.is_empty())
+                    .map(|path| format!("https://image.tmdb.org/t/p/w45{path}"));
+                serde_json::json!({
+                    "id": provider.get("provider_id").map(int_cast).unwrap_or(0),
+                    "name": provider.get("provider_name").map(json::to_string).unwrap_or_default(),
+                    "logo": logo,
+                })
+            })
+            .collect();
+        if !providers.is_empty() {
+            crate::support::php_cache::put(&key, &Value::Array(providers.clone()), 24 * 3600).await;
+        }
+        decode(&Value::Array(providers))
     }
 
     /// A results page's TMDB ids (`normalizeDiscoverResult()` then `tmdb_id > 0`), with the

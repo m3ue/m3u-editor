@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 
 use laravel::db::{self, Values, col};
-use laravel::time::Timestamp;
+use laravel::time::{Timestamp, ToSpan};
 use serde_json::{Map, Value, json};
 
 use crate::jobs::{CollectDynamicGroupIds, CompleteSyncPhase, DynamicGroupRule};
@@ -42,6 +42,24 @@ pub async fn start(playlist_id: i64, run_id: Option<i64>) -> laravel::Result<()>
         return Ok(());
     }
     refresh(playlist_id, run_id, &HashMap::new()).await
+}
+
+/// `SyncDynamicGroups::REFRESH_DELAY_SECONDS`.
+const REFRESH_DELAY_SECONDS: i64 = 30;
+
+/// The source form's `afterSave()` with changed rules: `SyncDynamicGroups::handle()` now (each
+/// rule's row named and ordered, its members kept, and removed rules' rows dropped), then
+/// `queueRefresh()`, which fetches the members once per delay however many saves come in.
+pub async fn rules_saved(playlist_id: i64) -> laravel::Result<()> {
+    refresh(playlist_id, None, &HashMap::new()).await?;
+    let key = format!("dynamic-groups:refresh:{playlist_id}");
+    if crate::support::php_cache::add_number(&key, 1, REFRESH_DELAY_SECONDS).await {
+        crate::jobs::RefreshDynamicGroups { playlist_id }
+            .dispatch()
+            .delay(REFRESH_DELAY_SECONDS.seconds())
+            .await?;
+    }
+    Ok(())
 }
 
 /// `DynamicGroupIdsCollected`: the sync with the collected ids (none when the collection failed,
