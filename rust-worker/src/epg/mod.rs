@@ -5,6 +5,7 @@ pub mod aed;
 pub mod artwork;
 pub mod cache;
 pub mod import;
+pub mod map_actions;
 pub mod mapping;
 pub mod merge;
 pub mod scheduled_refresh;

@@ -2,15 +2,14 @@
 
 use laravel::db::{self, Values, col};
 use laravel::prelude::*;
-use laravel::time::Timestamp;
 use serde_json::{Value, json};
 
 use super::{Boolean, Call, Changes, hand_back};
+use crate::epg::map_actions;
 use crate::epg::mapping::CandidateOptions;
 use crate::http::response::php_json;
-use crate::jobs::{BuildEpgMapCandidates, StartEpgMap};
+use crate::jobs::BuildEpgMapCandidates;
 use crate::models::{Channel, Epg, EpgChannel, EpgMap, EpgMapCandidate, EpgMapPolicy};
-use crate::playlist::sync_reset;
 use crate::support::app_time;
 use crate::support::strings::falsy;
 
@@ -61,29 +60,9 @@ pub(super) async fn run(call: &Call<'_>) -> laravel::Result<Response> {
         .await?;
     let mut started = Vec::with_capacity(maps.len());
     for map in maps {
-        if !restart && matches!(map.status.as_str(), "processing" | "pending") {
-            continue;
+        if map_actions::run(&map, restart, call.fresh_timestamp()).await? {
+            started.push(map.id);
         }
-        if restart {
-            // The old run's queued jobs are skipped, so they don't keep mapping beside this one
-            sync_reset::record_reset("EpgMap", map.id).await?;
-        }
-        Changes::default()
-            .status(&map.status, "processing")
-            .zero("progress", map.progress)
-            .set_if(map.processing, "processing", false)
-            .save(call, EpgMap::query().filter(EpgMap::id.eq(map.id)))
-            .await?;
-        StartEpgMap {
-            epg_id: map.epg_id,
-            playlist_id: map.playlist_id,
-            epg_map_id: map.id,
-            // `microtime(true)`, after the restart's reset, for the run's reset guard
-            queued_at: Timestamp::now().as_microsecond() as f64 / 1_000_000.0,
-        }
-        .dispatch()
-        .await?;
-        started.push(map.id);
     }
     Ok(php_json(200, &json!({ "started": started })))
 }

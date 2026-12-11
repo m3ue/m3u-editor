@@ -229,7 +229,7 @@ name: string, label: string, icon: Icon | null, sections: Array<FormSection>, };
  * The icons actions may show (Lucide's, in `components/resource/icons.ts`). Add one in both
  * places.
  */
-export type Icon = "archive-restore" | "arrow-left-right" | "arrow-up-right" | "ban" | "bell-ring" | "calendar-clock" | "check" | "clipboard-copy" | "clock" | "copy" | "database-backup" | "download" | "ellipsis" | "eraser" | "external-link" | "eye" | "file-text" | "film" | "fingerprint" | "globe" | "history" | "key-round" | "layers" | "link" | "list" | "lock-open" | "pencil" | "plus" | "refresh-cw" | "rocket" | "rotate-ccw" | "scroll-text" | "search" | "settings" | "shrink" | "signal" | "sparkles" | "square-plus" | "trash2" | "trophy" | "tv" | "upload" | "user-plus" | "venetian-mask" | "video" | "wifi" | "x" | "zap";
+export type Icon = "archive-restore" | "arrow-left-right" | "arrow-up-right" | "ban" | "bell-ring" | "calendar-clock" | "check" | "circle-play" | "clipboard-copy" | "clock" | "copy" | "database-backup" | "download" | "ellipsis" | "eraser" | "external-link" | "eye" | "file-text" | "film" | "fingerprint" | "globe" | "history" | "key-round" | "layers" | "link" | "list" | "lock-open" | "pencil" | "plus" | "refresh-cw" | "rocket" | "rotate-ccw" | "scroll-text" | "search" | "settings" | "shrink" | "signal" | "sparkles" | "square-plus" | "trash2" | "trophy" | "tv" | "undo2" | "upload" | "user-plus" | "venetian-mask" | "video" | "wifi" | "x" | "zap";
 
 /**
  * What a field takes.
@@ -457,6 +457,11 @@ export type BackupsIndex = {
     table: Table;
 };
 
+/** The EPG maps. */
+export type EpgMapsIndex = {
+    table: Table;
+};
+
 /** An EPG's form page. */
 export type EpgsEdit = {
     title: string;
@@ -536,6 +541,7 @@ export type PagePropsByComponent = {
     'auth/Login': AuthLogin;
     'auth/TwoFactorChallenge': AuthTwoFactorChallenge;
     'backups/Index': BackupsIndex;
+    'epg-maps/Index': EpgMapsIndex;
     'epgs/Edit': EpgsEdit;
     'epgs/Index': EpgsIndex;
     'merged-epgs/Index': MergedEpgsIndex;

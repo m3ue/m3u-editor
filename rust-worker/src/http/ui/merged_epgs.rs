@@ -281,11 +281,11 @@ async fn source_ids(merged: &[i64]) -> laravel::Result<BTreeMap<i64, Vec<i64>>> 
 pub struct MergedEpgForm {
     #[validate(required, max_length(255))]
     name: String,
-    #[validate(required, SourceEpgs)]
+    #[validate(required, SourceEpgs, label = "Source EPGs")]
     source_epgs: Vec<String>,
     #[serde(default)]
     auto_sync: bool,
-    #[validate(Cron)]
+    #[validate(Cron, label = "Sync Schedule")]
     sync_interval: Option<String>,
 }
 

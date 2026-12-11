@@ -38,7 +38,8 @@ pub struct EpgChannelCustom {
     pub updated_at: Option<Timestamp>,
 }
 
-/// The editor's `epg_maps` table, limited to the columns the panel's actions read or write.
+/// The editor's `epg_maps` table, limited to the columns the UI and the panel's actions read or
+/// write.
 #[model(table = "epg_maps")]
 pub struct EpgMap {
     pub id: i64,
@@ -49,11 +50,19 @@ pub struct EpgMap {
     pub status: String,
     pub processing: bool,
     pub progress: f64,
+    pub sync_time: Option<f64>,
+    pub channel_count: i32,
+    pub mapped_count: i32,
+    pub total_channel_count: Option<i64>,
+    pub current_mapped_count: Option<i64>,
     pub candidates_building: bool,
+    pub r#override: bool,
     pub recurring: bool,
     pub settings: Option<serde_json::Value>,
     pub channels: Option<serde_json::Value>,
     pub group_ids: Option<serde_json::Value>,
+    pub mapped_at: Option<Timestamp>,
+    pub created_at: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,
 }
 

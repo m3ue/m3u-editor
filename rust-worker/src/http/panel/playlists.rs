@@ -1,14 +1,13 @@
 //! The Playlists resource's actions (`App\Panel\Playlists\...`).
 
-use laravel::db::Values;
 use laravel::prelude::*;
 use laravel::str::Uuid;
 use serde::Serialize;
 use serde_json::json;
 
-use super::{Boolean, Call, clear_playlist_epg_cache};
+use super::{Boolean, Call};
 use crate::http::response::php_json;
-use crate::models::{Channel, Playlist, PlaylistPolicy};
+use crate::models::{Playlist, PlaylistPolicy};
 use crate::playlist::actions;
 use crate::playlist::provider_migration::{self, Applied, MigrationOptions};
 
@@ -319,16 +318,7 @@ pub(super) async fn unmap_epg(call: &Call<'_>) -> laravel::Result<Response> {
     let now = call.fresh_timestamp();
     let mut unmapped = 0;
     for playlist in playlists(call, &input.ids).await? {
-        // `$playlist->live_channels()`
-        unmapped += Channel::query()
-            .filter(
-                Channel::is_aio_failover_clone.eq(false)
-                    & Channel::playlist_id.eq(playlist.id)
-                    & Channel::is_vod.eq(false),
-            )
-            .update_values(Values::new().set("epg_channel_id", None::<i64>).set("updated_at", now))
-            .await?;
-        clear_playlist_epg_cache("playlists", playlist.id).await?;
+        unmapped += crate::epg::map_actions::unmap_playlist(playlist.id, now).await?;
     }
     Ok(php_json(200, &json!({ "unmapped": unmapped })))
 }

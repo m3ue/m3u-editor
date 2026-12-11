@@ -174,11 +174,11 @@ async fn signing_out_goes_back_to_the_sign_in_page(app: Application) -> laravel:
 #[laravel::test]
 async fn pages_not_ported_yet_say_so(app: Application) -> laravel::Result<()> {
     let user = user("taylor@example.com", false).await?;
-    app.get("/epg-maps").await.assert_redirect_to("/login");
+    app.get("/epg-channels").await.assert_redirect_to("/login");
 
     // Three segments too, which the Xtream stream route would otherwise take
     for page in [
-        "/epg-maps",
+        "/epg-channels",
         "/custom-playlists/12/edit?tab=output",
         "/series/4/edit",
         "/networks/create",
