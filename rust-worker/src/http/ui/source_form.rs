@@ -70,7 +70,10 @@ pub async fn edit(user: Authenticated<User>, Params(id): Params<i64>) -> laravel
     let settings = GeneralSettings::load().await?;
     Ok(Edit {
         title: playlist.name.clone(),
-        actions: vec![Action::visit("view", "View Playlist", format!("/playlists/{}", playlist.id)).icon(Icon::Eye)],
+        actions: vec![
+            Action::visit("view", "View Playlist", format!("/playlists/{}", playlist.id)).icon(Icon::Eye),
+            super::sources::header_actions(&playlist),
+        ],
         form: form(&playlist, &settings, &user).await?,
     }
     .render()

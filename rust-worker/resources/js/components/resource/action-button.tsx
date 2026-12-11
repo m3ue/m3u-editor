@@ -220,11 +220,25 @@ export function HeaderActions({ actions }: { actions: Action[] }) {
     return (
         <>
             <div className="hidden items-center gap-2 md:flex">
-                {actions.map((action) => (
-                    <ActionButton key={action.name} action={action} />
-                ))}
+                {actions.map((action) =>
+                    action.children.length > 0 ? (
+                        <ActionMenu
+                            key={action.name}
+                            actions={action.children}
+                            label={action.label}
+                            icon={action.icon}
+                        />
+                    ) : (
+                        <ActionButton key={action.name} action={action} disabled={action.disabled} />
+                    ),
+                )}
             </div>
-            <ActionMenu actions={actions} label={__('Actions')} icon={null} triggerClassName="md:hidden" />
+            <ActionMenu
+                actions={actions.flatMap((action) => (action.children.length > 0 ? action.children : [action]))}
+                label={__('Actions')}
+                icon={null}
+                triggerClassName="md:hidden"
+            />
         </>
     );
 }
@@ -282,7 +296,11 @@ export function ActionMenu({
                         );
 
                         return action.link ? (
-                            <DropdownMenuItem key={action.name} disabled={disabled.includes(action.name)} asChild>
+                            <DropdownMenuItem
+                                key={action.name}
+                                disabled={action.disabled || disabled.includes(action.name)}
+                                asChild
+                            >
                                 <a href={url} target="_blank" rel="noopener">
                                     {content}
                                 </a>
@@ -290,7 +308,7 @@ export function ActionMenu({
                         ) : (
                             <DropdownMenuItem
                                 key={action.name}
-                                disabled={disabled.includes(action.name)}
+                                disabled={action.disabled || disabled.includes(action.name)}
                                 variant={action.variant === 'destructive' ? 'destructive' : 'default'}
                                 onSelect={() => runAction(action, url, () => setDialog(action))}
                             >

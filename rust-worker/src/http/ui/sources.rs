@@ -233,9 +233,7 @@ async fn row(
     timezone: &TimeZone,
 ) -> laravel::Result<Row> {
     let source = playlist.source_type.as_deref().unwrap_or_default();
-    let network = playlist.is_network_playlist;
     let media_server = MEDIA_SERVER_SOURCES.contains(&source);
-    let aiostreams = source == "aiostreams";
     let (provider_streams, provider_active) = provider_streams(playlist).await?;
 
     let mut row = Row::new(playlist.id.to_string())
@@ -288,7 +286,23 @@ async fn row(
         row = row.unselectable();
     }
 
-    // The "Playlist Actions" menu, as each action's `hidden()` and `visible()` leave it
+    row = row.actions(&offered_actions(playlist));
+    for name in disabled_actions(processing) {
+        row = row.disable(name);
+    }
+    // Proxy is required with provider profiles on
+    if playlist.profiles_enabled {
+        row = row.disable("enable_proxy");
+    }
+    Ok(row)
+}
+
+/// The "Playlist Actions" a source offers, as each action's `hidden()` and `visible()` leave it.
+fn offered_actions(playlist: &Playlist) -> Vec<&'static str> {
+    let source = playlist.source_type.as_deref().unwrap_or_default();
+    let network = playlist.is_network_playlist;
+    let media_server = MEDIA_SERVER_SOURCES.contains(&source);
+    let aiostreams = source == "aiostreams";
     let standard = !network && !media_server;
     let xtream = playlist.xtream && !network;
     let offered = [
@@ -313,28 +327,55 @@ async fn row(
         ("sports", true),
         ("view", true),
     ];
-    let names: Vec<&str> = offered
+    offered
         .iter()
         .filter(|(_, shown)| *shown)
         .map(|(name, _)| *name)
+        .collect()
+}
+
+/// The offered actions shown but not usable: syncs and deletes wait while it processes.
+fn disabled_actions(processing: bool) -> Vec<&'static str> {
+    let mut disabled = Vec::new();
+    if processing {
+        disabled.extend(["process", "sync_media", "process_series", "process_vod", "delete"]);
+    } else {
+        disabled.push("reset_processing");
+    }
+    disabled
+}
+
+/// The edit page's "Playlist Actions" (`getHeaderActions()`): the list's menu for the source,
+/// less its own links (the public URL, sync logs and runs, purge), and a delete that goes back
+/// to the list.
+pub(super) fn header_actions(playlist: &Playlist) -> Action {
+    const HEADER: [&str; 12] = [
+        "process",
+        "sync_media",
+        "process_series",
+        "process_vod",
+        "reset_processing",
+        "download_m3u",
+        "download_epg",
+        "download_epg_gzip",
+        "hdhr",
+        "duplicate",
+        "reset",
+        "delete",
+    ];
+    let processing = is_processing(playlist);
+    // Its Reset Processing State shows only while processing (`visible()`)
+    let offered: Vec<&str> = offered_actions(playlist)
+        .into_iter()
+        .filter(|name| HEADER.contains(name) && (processing || *name != "reset_processing"))
         .collect();
-    row = row.actions(&names);
-    for name in ["process", "sync_media", "process_series", "process_vod"] {
-        if processing {
-            row = row.disable(name);
+    let mut group = playlist_actions().for_record(&playlist.id.to_string(), &offered, &disabled_actions(processing));
+    for action in &mut group.children {
+        if action.name == "delete" {
+            action.url.push_str("?to=index");
         }
     }
-    if !processing {
-        row = row.disable("reset_processing");
-    }
-    if processing {
-        row = row.disable("delete");
-    }
-    // Proxy is required with provider profiles on
-    if playlist.profiles_enabled {
-        row = row.disable("enable_proxy");
-    }
-    Ok(row)
+    group
 }
 
 /// The "Playlist Actions" menu (`getPlaylistActionSchema()`), less what isn't ported yet.
@@ -975,13 +1016,26 @@ pub async fn flags(
     Ok(Redirect::back())
 }
 
+/// Where a delete goes after: back, or (from the source's own page) to the list.
+#[laravel::query]
+pub struct AfterDelete {
+    to: Option<String>,
+}
+
 /// "Delete", which waits while the source processes.
-pub async fn destroy(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Redirect> {
+pub async fn destroy(
+    user: Authenticated<User>,
+    Params(id): Params<i64>,
+    Query(after): Query<AfterDelete>,
+) -> laravel::Result<Redirect> {
     let playlist = find(&user, id).await?;
     laravel::abort_if(is_processing(&playlist), 403)?;
     actions::delete(&playlist).await?;
     toast("success", "Deleted", None)?;
-    Ok(Redirect::back())
+    Ok(match after.to.as_deref() {
+        Some("index") => Redirect::to("/playlists"),
+        _ => Redirect::back(),
+    })
 }
 
 /// "Delete selected": the selected sources that can be selected (not processing, not a

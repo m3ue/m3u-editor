@@ -456,6 +456,8 @@ pub struct Action {
     pub fields: Vec<Field>,
     /// A menu of these actions instead of a button of its own. A row shows those it offers.
     pub children: Vec<Action>,
+    /// Shown but not usable (a page header's own; a row's are `Row::disable`).
+    pub disabled: bool,
 }
 
 /// What an action's dialog says.
@@ -549,6 +551,7 @@ impl Action {
             confirm: None,
             fields: Vec::new(),
             children: Vec::new(),
+            disabled: false,
         }
     }
 
@@ -612,6 +615,19 @@ impl Action {
 
     pub fn field(mut self, field: Field) -> Self {
         self.fields.push(field);
+        self
+    }
+
+    /// A row action for one record, for a page header: `{key}` filled in, a menu keeping only
+    /// the actions `offered` names, and those `disabled` names shown but not usable.
+    pub fn for_record(mut self, key: &str, offered: &[&str], disabled: &[&str]) -> Self {
+        self.url = self.url.replace("{key}", key);
+        self.disabled = disabled.contains(&self.name.as_str());
+        self.children = std::mem::take(&mut self.children)
+            .into_iter()
+            .filter(|child| offered.contains(&child.name.as_str()))
+            .map(|child| child.for_record(key, offered, disabled))
+            .collect();
         self
     }
 }

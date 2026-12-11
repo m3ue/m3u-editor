@@ -21,7 +21,11 @@ link: boolean, confirm: Confirm | null, fields: Array<Field>,
 /**
  * A menu of these actions instead of a button of its own. A row shows those it offers.
  */
-children: Array<Action>, };
+children: Array<Action>, 
+/**
+ * Shown but not usable (a page header's own; a row's are `Row::disable`).
+ */
+disabled: boolean, };
 
 /**
  * The signed-in user, as every page sees them.

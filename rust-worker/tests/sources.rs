@@ -1803,3 +1803,47 @@ async fn creating_a_source_saves_it_and_queues_its_first_import(app: Application
     );
     Ok(())
 }
+
+#[laravel::test]
+async fn the_edit_page_has_the_sources_actions(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let news = playlist(&alice, "News", Values::new().set("status", "completed")).await?;
+    let busy = playlist(
+        &alice,
+        "Busy",
+        Values::new().set("processing", json!({"live_processing": true})),
+    )
+    .await?;
+
+    app.get(format!("/playlists/{news}/edit"))
+        .acting_as(&alice)
+        .await
+        .assert_inertia()
+        .equals("actions.1.name", "actions")
+        .equals("actions.1.children.0.name", "process")
+        .equals("actions.1.children.0.url", format!("/playlists/{news}/process"))
+        .equals("actions.1.children.0.disabled", false)
+        // Only while processing, and the sync logs and runs stay on the list
+        .satisfies("actions.1.children", |children: Vec<serde_json::Value>| {
+            let names: Vec<&str> = children.iter().filter_map(|child| child["name"].as_str()).collect();
+            !names.contains(&"reset_processing") && !names.contains(&"sync_runs") && names.contains(&"delete")
+        });
+    app.get(format!("/playlists/{busy}/edit"))
+        .acting_as(&alice)
+        .await
+        .assert_inertia()
+        .equals("actions.1.children.0.disabled", true)
+        .satisfies("actions.1.children", |children: Vec<serde_json::Value>| {
+            children
+                .iter()
+                .any(|child| child["name"] == "reset_processing" && child["disabled"] == false)
+        });
+
+    // Deleting from its own page goes back to the list
+    app.delete(format!("/playlists/{news}?to=index"))
+        .acting_as(&alice)
+        .from(&format!("/playlists/{news}/edit"))
+        .await
+        .assert_redirect_to("/playlists");
+    Ok(())
+}
