@@ -1,8 +1,9 @@
 //! Categories (`CategoryResource`): a playlist's series categories, one tab per playlist, with
 //! their editable names and sort orders, the Auto Enable switch, and the actions on their
-//! series (`actions`), Find & Replace, and new merged categories.
+//! series (`actions`), Find & Replace, and new merged categories; the edit page is in `form`.
 
 pub(super) mod actions;
+pub(super) mod form;
 
 use std::collections::HashMap;
 

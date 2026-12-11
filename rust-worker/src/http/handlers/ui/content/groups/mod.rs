@@ -4,7 +4,7 @@
 //! disable), Find & Replace, and new custom and merged groups.
 
 pub(super) mod actions;
-pub(super) mod form;
+pub(in crate::http::handlers::ui::content) mod form;
 pub(super) mod vod;
 
 use std::collections::{BTreeMap, HashMap};

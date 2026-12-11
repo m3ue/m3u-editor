@@ -638,7 +638,7 @@ export type EpgsShow = {
     viewer: Viewer;
 };
 
-/** A group's edit page. */
+/** A group's edit page, which a category's draws too. */
 export type GroupsEdit = {
     title: string;
     actions: Array<Action>;

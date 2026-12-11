@@ -291,6 +291,10 @@ pub(super) fn routes(route: &mut Router) {
     );
     route.post("/categories/custom-playlist", categories::actions::custom_playlist_selected);
     route.post("/categories/bouquet", categories::actions::bouquet_selected);
+    route.post("/categories/detach", categories::form::detach_selected);
+    route.get("/categories/{record}/edit", categories::form::edit);
+    route.put("/categories/{record}", categories::form::update);
+    route.post("/categories/{record}/detach", categories::form::detach_one);
     route.put("/categories/{record}/cells", categories::cells);
     route.put("/categories/{record}/flags", categories::flags);
     route.get(

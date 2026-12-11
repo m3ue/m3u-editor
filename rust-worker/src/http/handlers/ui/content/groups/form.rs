@@ -26,20 +26,20 @@ use crate::playlist::groups::{self as group_actions, groups};
 use crate::proxy::stream_profile::StreamProfile;
 use crate::support::lang;
 
-/// A group's edit page.
+/// A group's edit page, which a category's draws too.
 #[derive(Page)]
 #[page("groups/Edit")]
 pub struct Edit {
-    title: String,
-    actions: Vec<Action>,
+    pub(in crate::http::handlers::ui::content) title: String,
+    pub(in crate::http::handlers::ui::content) actions: Vec<Action>,
     /// The header actions' starting values (the merge form's first failover card, the merged
     /// group's picked children).
-    values: BTreeMap<String, Value>,
-    form: Form,
+    pub(in crate::http::handlers::ui::content) values: BTreeMap<String, Value>,
+    pub(in crate::http::handlers::ui::content) form: Form,
     /// What the table below lists: the group's channels, or a merged group's children.
-    table_title: String,
+    pub(in crate::http::handlers::ui::content) table_title: String,
     /// Named `table` as the table reloads it.
-    table: Table,
+    pub(in crate::http::handlers::ui::content) table: Table,
 }
 
 /// The header (`getHeaderActions()`): the row menu's actions on this group, less Set Stream

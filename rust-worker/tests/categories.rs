@@ -1,5 +1,5 @@
 //! Categories: the playlist tabs, the counts, the inline cells and switch, merged categories,
-//! and the actions on a category's series.
+//! the actions on a category's series, and the edit page.
 
 use app::jobs::{FindAndReplace, ProcessSeriesMetadata, ReclassifyTmdbGenres, RunFollowUps};
 use app::models::User;
@@ -400,5 +400,92 @@ async fn fetching_a_categorys_metadata(app: Application) -> laravel::Result<()> 
         matches!(&job.steps[..], [FollowUp::TmdbLookup(lookup)]
             if lookup.scope.series_category_ids == Some(vec![json!(drama)]) && lookup.overwrite_existing)
     });
+    Ok(())
+}
+
+#[laravel::test]
+async fn editing_a_category(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let bob = user("bob@example.com").await?;
+    let provider = playlist(&alice, "Provider", Values::new()).await?;
+    let drama = category(&alice, provider, "Drama", Values::new()).await?;
+    let comedy = category(&alice, provider, "Comedy", Values::new()).await?;
+    let first = series(&alice, provider, drama, "First", Values::new().set("enabled", true)).await?;
+    series(&alice, provider, drama, "Second", Values::new()).await?;
+    series(&alice, provider, comedy, "Third", Values::new()).await?;
+
+    // The category's series, without tabs, header actions or the category and playlist columns
+    app.get(format!("/categories/{drama}/edit"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("groups/Edit")
+        .equals("title", "Drama")
+        .equals("table_title", "Series")
+        .equals("form.values.name", "Drama")
+        .equals("table.tabs", json!([]))
+        .equals("table.pagination.total", 2)
+        .equals("table.header_actions", json!([]))
+        .satisfies("table.columns", |columns: Vec<serde_json::Value>| {
+            !columns
+                .iter()
+                .any(|column| column["name"] == "category" || column["name"] == "playlist")
+        })
+        .satisfies("actions.0.children", |children: Vec<serde_json::Value>| {
+            let names: Vec<String> = children
+                .iter()
+                .filter_map(|child| child["name"].as_str().map(str::to_owned))
+                .collect();
+            names == menu(&[])
+        });
+    app.get(format!("/categories/{drama}/edit?status=enabled"))
+        .acting_as(&alice)
+        .await
+        .assert_inertia()
+        .equals("table.pagination.total", 1)
+        .equals("table.rows.0.key", first.to_string());
+    app.get(format!("/categories/{drama}/edit"))
+        .acting_as(&bob)
+        .await
+        .assert_not_found();
+
+    app.put(format!("/categories/{drama}"))
+        .acting_as(&alice)
+        .json(json!({"name": "Drama", "sort_order": null}))
+        .await
+        .assert_unprocessable();
+    app.put(format!("/categories/{drama}"))
+        .acting_as(&alice)
+        .json(json!({"name": "Dramas", "sort_order": 4, "enabled": true, "stream_file_setting_id": null}))
+        .await
+        .assert_redirect();
+    assert_eq!(column::<String>("categories", drama, "name").await?, "Dramas");
+    assert!(column::<bool>("categories", drama, "enabled").await?);
+
+    // A merged category lists its children, which detach back out
+    let merged = category(&alice, provider, "Everything", Values::new().set("is_merged", true)).await?;
+    db::table("categories")
+        .filter(col("id").eq(comedy))
+        .update(Values::new().set("parent_id", merged))
+        .await?;
+    app.get(format!("/categories/{merged}/edit"))
+        .acting_as(&alice)
+        .await
+        .assert_inertia()
+        .equals("table_title", "Merged Categories")
+        .equals("table.rows.0.key", comedy.to_string())
+        .equals("table.rows.0.cells.series_count", 1)
+        .equals("values.children", json!([comedy.to_string()]))
+        .equals("actions.0.name", "manage_children")
+        .satisfies("form.tabs.0.sections.0.fields", |fields: Vec<serde_json::Value>| {
+            !fields.iter().any(|field| field["name"] == "enabled")
+        });
+    app.post("/categories/detach")
+        .acting_as(&alice)
+        .json(json!({"keys": [comedy.to_string()]}))
+        .await
+        .assert_redirect();
+    assert_eq!(parent(comedy).await?, None);
     Ok(())
 }

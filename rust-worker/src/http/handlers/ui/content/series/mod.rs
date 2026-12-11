@@ -83,7 +83,7 @@ pub struct SeriesQuery {
 }
 
 impl SeriesQuery {
-    fn table(&self) -> TableQuery {
+    pub(in crate::http::handlers::ui::content) fn table(&self) -> TableQuery {
         TableQuery {
             search: self.search.clone(),
             sort: self.sort.clone(),
@@ -110,7 +110,7 @@ pub async fn index(
     request: Request,
 ) -> laravel::Result<laravel::inertia::Page> {
     let root_url = crate::http::base_url::root_url(&request);
-    let table = table(&user, &query, &root_url).await?;
+    let table = table_in(&user, &query, &root_url, None).await?;
     Ok(Index {
         subheading: lang::get(
             "Only enabled series will be automatically updated on Playlist sync, this includes fetching episodes and metadata. You can also manually sync series to update episodes and metadata.",
@@ -147,7 +147,19 @@ fn ids_tooltip(series: &Series) -> Option<String> {
 }
 
 /// The table (`ListSeries::getTabs()` and `SeriesResource::table()`).
-async fn table(user: &User, query: &SeriesQuery, root_url: &str) -> laravel::Result<Table> {
+/// A category's series (`SeriesRelationManager`, `setupTable($table, $categoryId)`): no tabs
+/// or header actions, and no category or playlist column.
+pub(in crate::http::handlers::ui::content) async fn category_table(
+    user: &User,
+    category: i64,
+    query: &SeriesQuery,
+    root_url: &str,
+) -> laravel::Result<Table> {
+    table_in(user, query, root_url, Some(category)).await
+}
+
+/// The table, on its playlist's tab, or one category's.
+async fn table_in(user: &User, query: &SeriesQuery, root_url: &str, category: Option<i64>) -> laravel::Result<Table> {
     let playlists = Playlist::query()
         .filter(Playlist::user_id.eq(user.id))
         .order_by(Playlist::name.asc())
@@ -155,7 +167,8 @@ async fn table(user: &User, query: &SeriesQuery, root_url: &str) -> laravel::Res
         .await?;
     let mut tabs = Vec::with_capacity(playlists.len() + 1);
     let mut total = 0;
-    for playlist in &playlists {
+    // A category's series draw no tabs
+    for playlist in playlists.iter().filter(|_| category.is_none()) {
         let count = owned(user).filter(Series::playlist_id.eq(playlist.id)).count().await? as i64;
         total += count;
         tabs.push(TableTab::new(
@@ -166,11 +179,17 @@ async fn table(user: &User, query: &SeriesQuery, root_url: &str) -> laravel::Res
         ));
     }
     tabs.insert(0, TableTab::new("all", &lang::get("All Playlists"), None, Some(total)));
-    let active_tab = query
-        .active_tab
-        .clone()
-        .filter(|tab| tabs.iter().any(|offered| &offered.name == tab))
-        .unwrap_or_else(|| "all".to_owned());
+    if category.is_some() {
+        tabs.clear();
+    }
+    let active_tab = match category {
+        Some(_) => "all".to_owned(),
+        None => query
+            .active_tab
+            .clone()
+            .filter(|tab| tabs.iter().any(|offered| &offered.name == tab))
+            .unwrap_or_else(|| "all".to_owned()),
+    };
 
     let mut records = owned(user)
         .with(Series::playlist)
@@ -189,6 +208,9 @@ async fn table(user: &User, query: &SeriesQuery, root_url: &str) -> laravel::Res
         .and_then(|id| id.parse::<i64>().ok())
     {
         records = records.filter(Series::playlist_id.eq(playlist_id));
+    }
+    if let Some(category) = category {
+        records = records.filter(Series::category_id.eq(category));
     }
     records = filtered(records, query);
 
@@ -287,16 +309,25 @@ async fn table(user: &User, query: &SeriesQuery, root_url: &str) -> laravel::Res
         .iter()
         .map(|playlist| (playlist.id.to_string(), playlist.name.clone()))
         .collect();
+    let scoped = category.is_some();
+    let mut columns = columns();
+    if scoped {
+        columns.retain(|column| column.name != "category" && column.name != "playlist");
+    }
     Ok(Table {
+        active_tab: (!scoped).then_some(active_tab),
         tabs,
-        active_tab: Some(active_tab),
-        columns: columns(),
+        columns,
         rows,
         search: query.search.clone().filter(|search| !search.trim().is_empty()),
         searchable: true,
         sort,
         pagination,
-        header_actions: header_actions(user, &playlist_choices).await?,
+        header_actions: if scoped {
+            Vec::new()
+        } else {
+            header_actions(user, &playlist_choices).await?
+        },
         row_actions: actions::row_actions(),
         bulk_actions: actions::bulk_actions(user).await?,
         empty: "No series".to_owned(),
