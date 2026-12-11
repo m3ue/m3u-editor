@@ -16,6 +16,7 @@ pub mod logos;
 pub mod on_demand;
 pub mod plex_dvr;
 pub mod series_metadata;
+pub mod scheduled_refresh;
 pub mod series_sync;
 pub mod server_sync;
 pub mod source_match;

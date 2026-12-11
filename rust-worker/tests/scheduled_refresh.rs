@@ -1,5 +1,6 @@
-//! The scheduler's `app:refresh-playlist` and `app:refresh-epg`: stuck syncs reset, failed syncs retried after their
-//! cooldown, and due playlists queued.
+//! The scheduler's refreshes (`app:refresh-playlist`, `app:refresh-epg` and the media server
+//! integrations) and backups: stuck syncs reset, failed syncs retried after their cooldown,
+//! and due ones queued.
 
 use app::jobs::ProcessPlaylistImport;
 use app::playlist::scheduled_refresh::refresh_due_playlists;
@@ -349,5 +350,85 @@ async fn an_epg_import_gone_quiet_is_reset(_app: Application) -> laravel::Result
         .await?
         .or_abort(404)?;
     assert_eq!((processing, started, synced), (false, None, None));
+    Ok(())
+}
+
+async fn integration(user_id: i64, values: Values) -> laravel::Result<i64> {
+    db::table("media_server_integrations")
+        .insert_get_id(
+            values
+                .set("name", "Jellyfin")
+                .set("type", "jellyfin")
+                .set("user_id", user_id)
+                .set("playlist_id", playlist(user_id, Values::new()).await?),
+            "id",
+        )
+        .await
+}
+
+#[laravel::test]
+async fn due_media_servers_sync_on_their_schedule(_app: Application) -> laravel::Result<()> {
+    let queue = queue::fake().only::<app::jobs::StartMediaServerSync>();
+    let alice = user().await?;
+    let on = || Values::new().set("enabled", true).set("auto_sync", true);
+    let never_synced = integration(alice, on()).await?;
+    let due = integration(
+        alice,
+        on().set("sync_interval", "0 * * * *")
+            .set("last_synced_at", minutes_ago(61)),
+    )
+    .await?;
+    let recent = integration(
+        alice,
+        on().set("sync_interval", "0 0 1 1 *")
+            .set("last_synced_at", minutes_ago(5)),
+    )
+    .await?;
+    let off = integration(alice, on().set("auto_sync", false)).await?;
+    let disabled = integration(alice, on().set("enabled", false)).await?;
+
+    assert_eq!(app::media::scheduled_refresh::refresh_due_integrations().await?, 2);
+    for queued in [never_synced, due] {
+        queue.assert_pushed_where::<app::jobs::StartMediaServerSync>(|job| job.integration_id == queued);
+    }
+    for skipped in [recent, off, disabled] {
+        queue.assert_not_pushed_where::<app::jobs::StartMediaServerSync>(|job| job.integration_id == skipped);
+    }
+    Ok(())
+}
+
+async fn general_setting(name: &str, payload: serde_json::Value) -> laravel::Result<()> {
+    db::table("settings")
+        .filter(col("group").eq("general") & col("name").eq(name))
+        .delete()
+        .await?;
+    db::table("settings")
+        .insert(
+            Values::new()
+                .set("group", "general")
+                .set("name", name)
+                .set("payload", payload),
+        )
+        .await?;
+    Ok(())
+}
+
+#[laravel::test]
+async fn scheduled_backups_run_when_on_and_due(_app: Application) -> laravel::Result<()> {
+    let queue = queue::fake().only::<app::jobs::CreateBackup>();
+    general_setting("auto_backup_database_schedule", serde_json::json!("* * * * *")).await?;
+    general_setting("auto_backup_database", serde_json::json!(false)).await?;
+    assert!(!app::backup::queue_scheduled().await?);
+
+    general_setting("auto_backup_database", serde_json::json!(true)).await?;
+    general_setting("auto_backup_database_max_backups", serde_json::json!(3)).await?;
+    assert!(app::backup::queue_scheduled().await?);
+    queue.assert_pushed_where::<app::jobs::CreateBackup>(|job| {
+        !job.include_files
+            && job
+                .prune
+                .as_ref()
+                .is_some_and(|prune| prune.max_backups == 3 && prune.delete_after_days == 0)
+    });
     Ok(())
 }

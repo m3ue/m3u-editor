@@ -26,9 +26,7 @@ it('runs the frequent checks in the scheduler process with a short overlap lock'
         ->and($event->withoutOverlapping)->toBeTrue()
         ->and($event->expiresAt)->toBe(15);
 })->with([
-    ['app:refresh-media-server-integrations', '* * * * *'],
     ['app:epg-cache-health-check', '*/15 * * * *'],
-    ['app:run-scheduled-backups', '* * * * *'],
     ['plugins:recover-stale-runs', '* * * * *'],
     ['m3u-proxy:register-webhook', '*/5 * * * *'],
     ['app:refresh-playlist-profiles', '*/15 * * * *'],

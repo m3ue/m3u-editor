@@ -22,6 +22,31 @@ use crate::support::settings::GeneralSettings;
 pub use create::create;
 pub use prune::prune;
 
+/// `app:run-scheduled-backups`, every minute from the scheduler: when automatic backups are on
+/// and their schedule is due this minute (in the editor's timezone), a database backup is
+/// queued, which prunes to the limits once it exists. Returns whether it queued one.
+pub async fn queue_scheduled() -> laravel::Result<bool> {
+    let settings = GeneralSettings::load().await?;
+    if !settings.bool("auto_backup_database", false) {
+        return Ok(false);
+    }
+    let schedule = settings.string("auto_backup_database_schedule").unwrap_or_default();
+    if !crate::support::cron::is_due(&schedule, &settings.timezone(), laravel::now().timestamp()) {
+        return Ok(false);
+    }
+    let limit = |name: &str, default: i64| settings.value(name).map_or(default, crate::support::json::int);
+    crate::jobs::CreateBackup {
+        include_files: false,
+        prune: Some(crate::jobs::BackupPrune {
+            max_backups: limit("auto_backup_database_max_backups", 5),
+            delete_after_days: limit("auto_backup_database_delete_after_days", 0),
+        }),
+    }
+    .dispatch()
+    .await?;
+    Ok(true)
+}
+
 /// `backup.backup.name`: the archives' directory on each disk.
 pub const NAME: &str = "m3u-editor-backups";
 

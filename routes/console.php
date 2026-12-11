@@ -28,17 +28,15 @@ Schedule::command('app:flush-jobs-table')
 Schedule::command('app:update-check')
     ->hourly();
 
-// Refreshing playlists (app:refresh-playlist) and EPGs (app:refresh-epg) runs in the Rust app's schedule
+// Refreshing playlists (app:refresh-playlist), EPGs (app:refresh-epg) and media server
+// integrations (app:refresh-media-server-integrations), and the scheduled backups
+// (app:run-scheduled-backups), run in the Rust app's schedule
 // (rust-worker/src/console/schedule.rs)
 
 // Refresh TMDB dynamic groups (trending/popular/etc.) independent of playlist syncs
 Schedule::command('app:refresh-dynamic-groups')
     ->dailyAt('04:15')
     ->withoutOverlapping();
-
-// Refresh media server integrations
-$inProcess('app:refresh-media-server-integrations')
-    ->everyMinute();
 
 // AIOStreams-backed VOD/episodes that have never resolved a stream yet
 // (unaired-at-add-time episodes now past their air date, or entries whose
@@ -62,10 +60,6 @@ $inProcess('app:refresh-sports-aed-epg')
 // EPG cache health
 $inProcess('app:epg-cache-health-check')
     ->everyFifteenMinutes();
-
-// Check backup
-$inProcess('app:run-scheduled-backups')
-    ->everyMinute();
 
 // Cleanup logos
 Schedule::command('app:logo-cleanup --force')

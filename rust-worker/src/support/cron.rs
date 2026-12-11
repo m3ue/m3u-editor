@@ -53,6 +53,17 @@ pub fn next_sync_after(interval: &str, timezone: &TimeZone, from: Timestamp) -> 
     }
 }
 
+/// `(new CronExpression($expression))->isDue()` at `at`: the expression runs in `at`'s minute.
+/// An invalid expression is never due.
+pub fn is_due(expression: &str, timezone: &TimeZone, at: Timestamp) -> bool {
+    let minute = Timestamp::from_second(at.as_second() - at.as_second().rem_euclid(60)).unwrap_or(at);
+    let before = Timestamp::from_second(minute.as_second() - 1).unwrap_or(minute);
+    match next_run_after(expression, timezone, before) {
+        NextRun::At(next) => next.timestamp() == minute,
+        NextRun::Invalid | NextRun::Never => false,
+    }
+}
+
 /// `CronService::presets()`: an expression and what it means.
 pub const PRESETS: [(&str, &str); 15] = [
     ("* * * * *", "Every minute"),
@@ -203,6 +214,18 @@ mod tests {
         assert_eq!(at("0 0 31 2 *"), NextRun::Never);
         assert!(next_sync_after("24hr", &utc, from).is_some());
         assert!(next_sync_after("", &utc, from).is_none());
+    }
+
+    #[test]
+    fn is_due_within_its_minute_in_the_timezone() {
+        let new_york = TimeZone::get("America/New_York").unwrap();
+        // 03:00:42 in New York
+        let at: Timestamp = "2026-12-10T08:00:42Z".parse().unwrap();
+        assert!(is_due("0 3 * * *", &new_york, at));
+        assert!(!is_due("0 3 * * *", &TimeZone::UTC, at));
+        assert!(is_due("* * * * *", &TimeZone::UTC, at));
+        assert!(!is_due("1 3 * * *", &new_york, at));
+        assert!(!is_due("", &new_york, at));
     }
 
     #[test]

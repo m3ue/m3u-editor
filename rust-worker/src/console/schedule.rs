@@ -26,6 +26,20 @@ fn schedule(schedule: &mut Schedule) {
         .every_minute()
         .without_overlapping_for(15.minutes());
 
+    // `app:refresh-media-server-integrations`: sync the media server integrations that are due
+    schedule
+        .call(refresh_media_servers)
+        .name("app:refresh-media-server-integrations")
+        .every_minute()
+        .without_overlapping_for(15.minutes());
+
+    // `app:run-scheduled-backups`: back the database up on the Backups schedule
+    schedule
+        .call(run_scheduled_backups)
+        .name("app:run-scheduled-backups")
+        .every_minute()
+        .without_overlapping_for(15.minutes());
+
     // `app:dvr-scheduler-tick`: start due recordings, stop ended ones, resume lost ones
     schedule
         .call(dvr_tick)
@@ -54,6 +68,19 @@ async fn refresh_playlists() -> laravel::Result<()> {
 async fn refresh_epgs() -> laravel::Result<()> {
     let queued = crate::epg::scheduled_refresh::refresh_due_epgs().await?;
     tracing::debug!(queued, "dispatched EPGs for refresh");
+    Ok(())
+}
+
+async fn refresh_media_servers() -> laravel::Result<()> {
+    let queued = crate::media::scheduled_refresh::refresh_due_integrations().await?;
+    tracing::debug!(queued, "dispatched media server integrations for refresh");
+    Ok(())
+}
+
+async fn run_scheduled_backups() -> laravel::Result<()> {
+    if crate::backup::queue_scheduled().await? {
+        tracing::info!("queued the scheduled backup");
+    }
     Ok(())
 }
 
