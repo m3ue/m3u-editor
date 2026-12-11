@@ -622,7 +622,7 @@ fn is_processing(playlist: &Playlist) -> bool {
 }
 
 /// `Status::getLabel()`.
-fn status_label(status: &str) -> String {
+pub(super) fn status_label(status: &str) -> String {
     match status {
         "pending" => "Pending",
         "processing" => "Processing",
@@ -647,7 +647,7 @@ fn next_sync(playlist: &Playlist, timezone: &TimeZone) -> Option<ZonedDateTime> 
 }
 
 /// `gmdate('H:i:s', (int) $state)`.
-fn sync_time(seconds: f64) -> String {
+pub(super) fn sync_time(seconds: f64) -> String {
     let seconds = (seconds as i64).rem_euclid(86_400);
     format!("{:02}:{:02}:{:02}", seconds / 3600, seconds % 3600 / 60, seconds % 60)
 }
@@ -937,7 +937,7 @@ pub(super) async fn fresh_timestamp() -> laravel::Result<Timestamp> {
 #[validate(anyone)]
 pub struct Selected {
     #[validate(required)]
-    keys: Vec<String>,
+    pub(super) keys: Vec<String>,
 }
 
 /// "Sync and Process".

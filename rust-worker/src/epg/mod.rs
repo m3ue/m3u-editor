@@ -1,5 +1,6 @@
 //! EPGs: the XMLTV import, the guide cache and mapping channels to EPG channels.
 
+pub mod actions;
 pub mod aed;
 pub mod artwork;
 pub mod cache;

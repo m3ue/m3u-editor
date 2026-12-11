@@ -82,9 +82,10 @@ export const navigation: NavSection[] = [
             {
                 title: 'EPGs',
                 href: '/epgs',
+                ported: true,
                 icon: CalendarRange,
                 tabs: [
-                    { title: 'EPGs', href: '/epgs' },
+                    { title: 'EPGs', href: '/epgs', ported: true },
                     { title: 'Merged EPGs', href: '/merged-epgs' },
                 ],
             },

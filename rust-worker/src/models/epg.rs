@@ -1,10 +1,10 @@
 use laravel::db::{self, Condition, col};
-use laravel::model::model;
+use laravel::model::{HasMany, model};
 use laravel::str::Uuid;
 use laravel::time::Timestamp;
 use laravel::time::civil::DateTime;
 
-/// The editor's existing `epgs` table, limited to the columns the import and the panel's actions read or write.
+/// The editor's existing `epgs` table, limited to the columns the worker reads or writes.
 #[model]
 pub struct Epg {
     pub id: i64,
@@ -46,7 +46,13 @@ pub struct Epg {
     pub auto_sync: bool,
     pub user_agent: Option<String>,
     pub disable_ssl_verification: bool,
+    pub sync_interval: Option<String>,
+    pub cache_time: Option<f64>,
+    pub playlist_id: Option<i64>,
+    pub created_at: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,
+    #[has_many]
+    pub channels: HasMany<crate::models::EpgChannel>,
 }
 
 impl Epg {

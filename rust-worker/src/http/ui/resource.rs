@@ -557,6 +557,7 @@ pub enum Icon {
     ScrollText,
     Search,
     Settings,
+    Shrink,
     Signal,
     Sparkles,
     SquarePlus,

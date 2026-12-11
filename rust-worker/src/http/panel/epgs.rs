@@ -1,15 +1,12 @@
 //! The EPGs resource's actions (`App\Panel\Epgs\...`).
 
-use laravel::db::{Values, col};
 use laravel::prelude::*;
-use laravel::time::Timestamp;
 use serde_json::json;
 
-use super::{Call, Changes};
+use super::Call;
+use crate::epg::actions;
 use crate::http::response::php_json;
-use crate::jobs::StartEpgCache;
 use crate::models::{Epg, EpgPolicy};
-use crate::playlist::sync_reset;
 
 /// `LoadsEpgs`: `ids`, `['required', 'array', 'min:1']` of `['required', 'integer', 'distinct']`.
 #[laravel::input]
@@ -33,21 +30,6 @@ async fn epgs(call: &Call<'_>, ids: &[i64]) -> laravel::Result<Vec<Epg>> {
         .await
 }
 
-/// The process actions' update and job: status processing, its progress columns and
-/// `resync_attempt` back to 0, then a forced `ProcessEpgImport`.
-async fn start_import(call: &Call<'_>, epg: &Epg) -> laravel::Result<()> {
-    Changes::default()
-        .status(&epg.status, "processing")
-        .zero("progress", epg.progress)
-        .zero("sd_progress", epg.sd_progress)
-        .zero("cache_progress", epg.cache_progress)
-        .set_if(epg.resync_attempt != 0, "resync_attempt", 0)
-        .save(call, Epg::query().filter(Epg::id.eq(epg.id)))
-        .await?;
-    crate::jobs::ProcessEpgImport::new(epg.id, true).dispatch().await?;
-    Ok(())
-}
-
 /// `POST /internal/panel/epgs/process` (`ProcessEpgs`): a SchedulesDirect EPG is skipped
 /// while SchedulesDirect is turned off.
 pub(super) async fn process(call: &Call<'_>) -> laravel::Result<Response> {
@@ -57,7 +39,7 @@ pub(super) async fn process(call: &Call<'_>) -> laravel::Result<Response> {
         if epg.is_schedules_direct_disabled() {
             continue;
         }
-        start_import(call, &epg).await?;
+        actions::process(&epg, call.fresh_timestamp()).await?;
         processing.push(epg.id);
     }
     Ok(php_json(200, &json!({ "processing": processing })))
@@ -68,17 +50,7 @@ pub(super) async fn cache(call: &Call<'_>) -> laravel::Result<Response> {
     let Selection { ids } = call.input().await?;
     let mut caching = Vec::with_capacity(ids.len());
     for epg in epgs(call, &ids).await? {
-        Changes::default()
-            .status(&epg.status, "processing")
-            .zero("cache_progress", epg.cache_progress)
-            .save(call, Epg::query().filter(Epg::id.eq(epg.id)))
-            .await?;
-        StartEpgCache {
-            uuid: epg.uuid.to_string(),
-            notify: true,
-        }
-        .dispatch()
-        .await?;
+        actions::cache(&epg, call.fresh_timestamp()).await?;
         caching.push(epg.id);
     }
     Ok(php_json(200, &json!({ "caching": caching })))
@@ -90,18 +62,7 @@ pub(super) async fn reset(call: &Call<'_>) -> laravel::Result<Response> {
     let Selection { ids } = call.input().await?;
     let mut reset = Vec::with_capacity(ids.len());
     for epg in epgs(call, &ids).await? {
-        sync_reset::record_reset("Epg", epg.id).await?;
-        Changes::default()
-            .status(&epg.status, "pending")
-            .set_if(epg.processing, "processing", false)
-            .zero("progress", epg.progress)
-            .zero("sd_progress", epg.sd_progress)
-            .zero("cache_progress", epg.cache_progress)
-            .set_if(epg.synced.is_some(), "synced", None::<Timestamp>)
-            .set_if(epg.errors.is_some(), "errors", None::<String>)
-            .set_if(epg.resync_attempt != 0, "resync_attempt", 0)
-            .save(call, Epg::query().filter(Epg::id.eq(epg.id)))
-            .await?;
+        actions::reset(&epg, call.fresh_timestamp()).await?;
         reset.push(epg.id);
     }
     Ok(php_json(200, &json!({ "reset": reset })))
@@ -115,20 +76,6 @@ pub(super) async fn retry_sd_login(call: &Call<'_>) -> laravel::Result<Response>
         return Err(laravel::Error::msg("Epg not found."));
     };
 
-    // `SchedulesDirectService::clearAuthBlock()`
-    Epg::query()
-        .filter(
-            Epg::schedules_direct_account(epg.sd_username.as_deref().unwrap_or_default(), epg.user_id)
-                & col("sd_auth_blocked_code").is_not_null(),
-        )
-        .update_values(
-            Values::new()
-                .set("sd_auth_blocked_code", None::<i16>)
-                .set("sd_auth_blocked_message", None::<String>)
-                .set("updated_at", call.fresh_timestamp()),
-        )
-        .await?;
-
-    start_import(call, &epg).await?;
+    actions::retry_sd_login(&epg, call.fresh_timestamp()).await?;
     Ok(php_json(200, &json!({ "processing": vec![epg.id] })))
 }
