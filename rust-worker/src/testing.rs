@@ -7,7 +7,10 @@ use laravel::Application;
 use laravel::foundation::ApplicationBuilder;
 
 pub fn create() -> Application {
-    configure().create()
+    let app = configure().create();
+    // As `main` does, for the API docs
+    laravel_openapi::remember_routes(&app);
+    app
 }
 
 pub fn configure() -> ApplicationBuilder {

@@ -27,6 +27,7 @@ pub fn configure() -> ApplicationBuilder {
             // The editor's session cookie has the name `APP_NAME` gives this one too
             config.session.cookie = "m3u_editor_ui_session".into();
             crate::http::ui::auth::configure(config.section_mut::<laravel_fortify::FortifyConfig>());
+            crate::http::api_docs::configure(config);
         })
         .with_auth(|auth, config| {
             auth.session::<model::Users<User>>();
@@ -46,9 +47,11 @@ pub fn configure() -> ApplicationBuilder {
             providers.add(HorizonServiceProvider::new().configure(supervisors));
             providers.add(laravel_impersonate::ImpersonateServiceProvider);
             providers.add(crate::http::ui::auth::fortify());
+            providers.add(crate::http::api_docs::provider());
             // Typed routes for the UI's handlers only: the public routes aren't linked from pages
             providers.add(WayfinderServiceProvider::new().except([
                 "app::http::aiostreams_proxy",
+                "app::http::api_docs",
                 "app::http::client_api",
                 "app::http::dispatcharr",
                 "app::http::dvr_api",
@@ -71,6 +74,7 @@ pub fn configure() -> ApplicationBuilder {
                 "app::http::ui::build",
                 "app::http::ui::not_ported",
                 "laravel_fortify",
+                "laravel_openapi",
                 "laravel_horizon",
             ]));
         })

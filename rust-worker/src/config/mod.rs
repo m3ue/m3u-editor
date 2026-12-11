@@ -110,6 +110,11 @@ pub(crate) fn auto_login_email() -> String {
 }
 
 /// A whole-number setting from the environment, or `default` when unset or invalid.
+/// `API_VERSION` (`config('scramble.info.version')`): the API docs' version, when set.
+pub(crate) fn api_version() -> Option<String> {
+    std::env::var("API_VERSION").ok().filter(|version| !version.trim().is_empty())
+}
+
 pub(crate) fn env_number<T: std::str::FromStr>(name: &str, default: T) -> T {
     std::env::var(name)
         .ok()

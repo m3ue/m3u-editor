@@ -14,6 +14,7 @@ This app is becoming the main application, and PHP is going away. Until then, po
 - `src/models/`: database models (the tables are the PHP app's).
 - `src/config/`: configuration sections. Read environment variables here, not in handlers or jobs.
 - Domain modules (`src/playlist/`, `src/epg/`, `src/custom_playlist/`, `src/dvr/`, `src/media/`, `src/network/`): the ported services.
+- `src/http/api_docs.rs`: the API docs at `/docs/api` (`laravel-openapi`, Scramble's port): which routes they show, and the place to declare an operation's request and response types (`OpenApiServiceProvider::operation`).
 - `src/mail/`: the editor's emails and the `smtp` mailer (Settings > SMTP over `lettre`). Their views are in `resources/views/mail`, embedded in the binary as the `editor::` namespace.
 - `src/support/`: shared value objects and helpers that mirror PHP behavior (string, URL, JSON and time quirks).
 - `tests/`: integration tests (`#[laravel::test]`, built by `src/testing.rs`). `parity/`: the PHP against Rust parity suite (see `parity/README.md`).

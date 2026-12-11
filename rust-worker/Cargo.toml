@@ -22,6 +22,8 @@ laravel-fortify = { version = "=0.5.0", default-features = false, features = ["p
 laravel-horizon = "=0.3.0"
 # Community port of laravel/sanctum (pinned exactly; token model only, the guard is not registered).
 laravel-sanctum = { version = "=0.3.0", default-features = false, features = ["postgres"] }
+# Community port of dedoc/scramble (pinned exactly while pre-1.0): the API docs at `/docs/api`.
+laravel-openapi = "=0.3.0"
 # Community port of lab404/laravel-impersonate (pinned exactly while pre-1.0): Users' "Impersonate".
 laravel-impersonate = "=0.3.0"
 laravel-rust = { version = "=0.3.0", default-features = false, features = ["database-postgres", "inertia", "minijinja", "redis", "reverb"] }

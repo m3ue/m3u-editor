@@ -3,6 +3,7 @@
 //! request still goes to PHP-FPM.
 
 mod aiostreams_proxy;
+pub mod api_docs;
 mod base_url;
 mod cache_control;
 mod client_api;
