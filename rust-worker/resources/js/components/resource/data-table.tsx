@@ -312,7 +312,8 @@ function TableTabs({ table }: { table: Table }) {
     const pick = (name: string) => visit(table, { activeTab: name, page: null });
     const count = (badge: number | null | undefined) =>
         badge !== null && badge !== undefined ? ` (${badge.toLocaleString()})` : '';
-    // Many tabs (a playlist each) scroll sideways in one row; the picked one is kept in view
+    // Many tabs (a playlist each) scroll sideways inside the rounded bar; the picked one is kept
+    // in view, and a mouse wheel scrolls them too
     const scroller = useRef<HTMLDivElement>(null);
     useEffect(() => {
         const list = scroller.current;
@@ -321,6 +322,20 @@ function TableTabs({ table }: { table: Table }) {
             list.scrollLeft = tab.offsetLeft - (list.clientWidth - tab.offsetWidth) / 2;
         }
     }, [active]);
+    useEffect(() => {
+        const list = scroller.current;
+        if (!list) {
+            return;
+        }
+        const onWheel = (event: WheelEvent) => {
+            if (list.scrollWidth > list.clientWidth && Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
+                event.preventDefault();
+                list.scrollLeft += event.deltaY;
+            }
+        };
+        list.addEventListener('wheel', onWheel, { passive: false });
+        return () => list.removeEventListener('wheel', onWheel);
+    }, []);
     return (
         <>
             <Select value={active} onValueChange={pick}>
@@ -337,8 +352,11 @@ function TableTabs({ table }: { table: Table }) {
                 </SelectContent>
             </Select>
             <Tabs value={active} onValueChange={pick} className="hidden min-w-0 sm:flex">
-                <div ref={scroller} className="relative max-w-full overflow-x-auto pb-1 [scrollbar-width:thin]">
-                    <TabsList className="w-max justify-start">
+                <div
+                    ref={scroller}
+                    className="relative w-fit max-w-full min-w-0 overflow-x-auto rounded-4xl bg-muted p-[3px] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                >
+                    <TabsList className="w-max justify-start rounded-none bg-transparent p-0">
                         {table.tabs.map((tab) => {
                             const Icon = tab.icon ? icons[tab.icon] : null;
                             return (
