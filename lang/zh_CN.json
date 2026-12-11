@@ -4161,6 +4161,7 @@
     "No enabled VOD channels found in the selected playlist.": "在选定的播放列表中未找到已启用的 VOD 频道。",
     "No enabled series found matching the criteria.": "未找到符合条件的已启用剧集。",
     "No episode details available.": "没有可用的剧集详细信息。",
+    "No episodes": "没有剧集",
     "No episodes queued": "没有剧集加入队列",
     "No episodes to cache yet. Run Fetch Provider Metadata first.": "暂无可缓存的分集。请先运行\"获取提供商元数据\"。",
     "No error message recorded.": "未记录错误信息。",

@@ -4161,6 +4161,7 @@
     "No enabled VOD channels found in the selected playlist.": "In der ausgewählten Playlist wurden keine aktivierten VOD-Kanäle gefunden.",
     "No enabled series found matching the criteria.": "Es wurden keine aktivierten Serien gefunden, die den Kriterien entsprechen.",
     "No episode details available.": "Keine Episodendetails verfügbar.",
+    "No episodes": "Keine Episoden",
     "No episodes queued": "Keine Episoden eingereiht",
     "No episodes to cache yet. Run Fetch Provider Metadata first.": "Noch keine Episoden zum Zwischenspeichern. Führe zuerst \"Anbieter-Metadaten abrufen\" aus.",
     "No error message recorded.": "Keine Fehlermeldung aufgezeichnet.",

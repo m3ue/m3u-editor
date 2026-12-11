@@ -3,6 +3,7 @@
 //! .strm sync, date sort and Find & Replace actions.
 
 pub(super) mod actions;
+pub(super) mod episodes;
 pub(super) mod form;
 
 use laravel::auth::Authenticated;

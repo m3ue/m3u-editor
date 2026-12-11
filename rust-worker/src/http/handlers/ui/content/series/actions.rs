@@ -663,7 +663,7 @@ async fn probe_series(user: &User, ids: &[i64]) -> laravel::Result<()> {
     Ok(())
 }
 
-fn probing_started() -> laravel::Result<()> {
+pub(super) fn probing_started() -> laravel::Result<()> {
     toast(
         "success",
         "Stream probing started",

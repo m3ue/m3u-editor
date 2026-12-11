@@ -674,6 +674,8 @@ export type SeriesEdit = {
     title: string;
     actions: Array<Action>;
     form: Form;
+    /** The episodes (`EpisodesRelationManager`), named `table` as the table reloads it. */
+    table: Table;
 };
 
 /** The props of the page `series/Index`. */

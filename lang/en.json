@@ -5177,6 +5177,7 @@
     "No enabled VOD channels found in the selected playlist.": "No enabled VOD channels found in the selected playlist.",
     "No enabled series found matching the criteria.": "No enabled series found matching the criteria.",
     "No episode details available.": "No episode details available.",
+    "No episodes": "No episodes",
     "No episodes queued": "No episodes queued",
     "No episodes to cache yet. Run Fetch Provider Metadata first.": "No episodes to cache yet. Run Fetch Provider Metadata first.",
     "No error message recorded.": "No error message recorded.",

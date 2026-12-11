@@ -15,7 +15,9 @@ use serde_json::{Value, json};
 use super::actions::process_series;
 use super::{PATH, find};
 use crate::http::handlers::ui::resource::list::fresh_timestamp;
-use crate::http::handlers::ui::resource::{Action, Choice, Field, Form, FormSection, FormTab, Icon, Method, toast};
+use crate::http::handlers::ui::resource::{
+    Action, Choice, Field, Form, FormSection, FormTab, Icon, Method, Table, TableQuery, toast,
+};
 use crate::models::{Category, Episode, Playlist, Series, SeriesFailover, StreamFileSetting, User};
 use crate::playlist::series_merge::{link_episodes_for_series, unlink_episodes};
 use crate::support::lang;
@@ -28,6 +30,8 @@ pub struct Edit {
     title: String,
     actions: Vec<Action>,
     form: Form,
+    /// The episodes (`EpisodesRelationManager`), named `table` as the table reloads it.
+    table: Table,
 }
 
 /// The header's menu (`EditSeries::getHeaderActions()`). View Series and Cache seasons come
@@ -78,13 +82,20 @@ fn header_actions(series: &Series) -> Vec<Action> {
     ]
 }
 
-/// The edit page.
-pub async fn edit(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Response> {
+/// The edit page, with the series' episodes below the form.
+pub async fn edit(
+    user: Authenticated<User>,
+    Params(id): Params<i64>,
+    Query(query): Query<TableQuery>,
+    request: Request,
+) -> laravel::Result<Response> {
     let series = find(&user, id).await?;
+    let root_url = crate::http::base_url::root_url(&request);
     Ok(Edit {
         title: series.name.clone().unwrap_or_default(),
         actions: header_actions(&series),
         form: form(&user, &series).await?,
+        table: super::episodes::table(&user, &series, &query, &root_url).await?,
     }
     .render()
     .into_response())

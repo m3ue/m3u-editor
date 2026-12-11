@@ -1,6 +1,6 @@
 //! Series: the playlist tabs, the filters, search and counts, the sort cell and switch, and
 //! the header's merge, metadata, TMDB, .strm sync, date sort and Find & Replace actions, the
-//! bulk and row actions, and the edit page.
+//! bulk and row actions, and the edit page with its episodes.
 
 use app::jobs::{FindAndReplace, MergePlaylistSeries, ProbeVodStreams, ProcessSeriesMetadata, RunFollowUps, Unmerge};
 use app::models::User;
@@ -611,5 +611,107 @@ async fn editing_a_series(app: Application) -> laravel::Result<()> {
         .json(json!({}))
         .await
         .assert_not_found();
+    Ok(())
+}
+
+#[laravel::test]
+async fn listing_a_series_episodes(app: Application) -> laravel::Result<()> {
+    let queue = queue::fake().only::<ProbeVodStreams>();
+    let alice = user("alice@example.com").await?;
+    let bob = user("bob@example.com").await?;
+    let provider = playlist(&alice, "Provider").await?;
+    let drama = series(&alice, provider, "Drama", Values::new()).await?;
+    let second = episode(
+        &alice,
+        provider,
+        drama,
+        Values::new()
+            .set("season", 1)
+            .set("episode_num", 2)
+            .set("enabled", false)
+            .set(
+                "info",
+                json!({"plot": "Then more.", "release_date": "2019-05-03", "duration": "00:45:00"}),
+            ),
+    )
+    .await?;
+    let first = episode(
+        &alice,
+        provider,
+        drama,
+        Values::new()
+            .set("season", 1)
+            .set("episode_num", 1)
+            .set("aio_item_id", "aio-1")
+            .set("probe_enabled", false),
+    )
+    .await?;
+    let later = episode(
+        &alice,
+        provider,
+        drama,
+        Values::new().set("season", 2).set("episode_num", 1),
+    )
+    .await?;
+
+    // By season, then number
+    app.get(format!("/series/{drama}/edit"))
+        .acting_as(&alice)
+        .await
+        .assert_inertia()
+        .equals("table.pagination.total", 3)
+        .equals("table.rows.0.key", first.to_string())
+        .equals("table.rows.0.disabled", json!(["probe_enabled"]))
+        .equals("table.rows.1.key", second.to_string())
+        .equals("table.rows.1.cells.plot", "Then more.")
+        .equals("table.rows.1.cells.release_date", "Released: May 3, 2019")
+        .equals("table.rows.1.cells.duration", "00:45:00")
+        .equals("table.rows.2.key", later.to_string());
+    app.get(format!("/series/{drama}/edit?search=2"))
+        .acting_as(&alice)
+        .await
+        .assert_inertia()
+        .equals("table.pagination.total", 2);
+
+    let keys = json!([first.to_string(), second.to_string(), later.to_string()]);
+    app.post("/episodes/enable")
+        .acting_as(&alice)
+        .json(json!({"keys": keys}))
+        .await
+        .assert_redirect();
+    assert_eq!(column::<bool>("episodes", second, "enabled").await?, Some(true));
+    // Probing never turns on for an AIOStreams episode
+    app.post("/episodes/enable-probing")
+        .acting_as(&alice)
+        .json(json!({"keys": keys}))
+        .await
+        .assert_redirect();
+    assert_eq!(column::<bool>("episodes", first, "probe_enabled").await?, Some(false));
+    app.put(format!("/episodes/{first}/flags"))
+        .acting_as(&alice)
+        .json(json!({"probe_enabled": true, "enabled": false}))
+        .await
+        .assert_redirect();
+    assert_eq!(column::<bool>("episodes", first, "probe_enabled").await?, Some(false));
+    assert_eq!(column::<bool>("episodes", first, "enabled").await?, Some(false));
+    app.post("/episodes/probe")
+        .acting_as(&alice)
+        .json(json!({"keys": keys}))
+        .await
+        .assert_redirect();
+    queue.assert_pushed::<ProbeVodStreams>();
+
+    // Not someone else's
+    app.put(format!("/episodes/{second}/flags"))
+        .acting_as(&bob)
+        .json(json!({"enabled": false}))
+        .await
+        .assert_not_found();
+    app.post("/episodes/disable")
+        .acting_as(&bob)
+        .json(json!({"keys": keys}))
+        .await
+        .assert_redirect();
+    assert_eq!(column::<bool>("episodes", second, "enabled").await?, Some(true));
     Ok(())
 }
