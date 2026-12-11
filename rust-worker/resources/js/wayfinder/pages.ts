@@ -225,7 +225,7 @@ name: string, label: string, icon: Icon | null, sections: Array<FormSection>, };
  * The icons actions may show (Lucide's, in `components/resource/icons.ts`). Add one in both
  * places.
  */
-export type Icon = "archive-restore" | "arrow-up-right" | "ban" | "bell-ring" | "calendar-clock" | "clipboard-copy" | "clock" | "copy" | "database-backup" | "download" | "ellipsis" | "eraser" | "external-link" | "eye" | "file-text" | "film" | "fingerprint" | "globe" | "history" | "key-round" | "link" | "lock-open" | "pencil" | "plus" | "refresh-cw" | "rotate-ccw" | "scroll-text" | "settings" | "signal" | "sparkles" | "square-plus" | "trash2" | "trophy" | "tv" | "upload" | "user-plus" | "venetian-mask" | "video" | "zap";
+export type Icon = "archive-restore" | "arrow-left-right" | "arrow-up-right" | "ban" | "bell-ring" | "calendar-clock" | "check" | "clipboard-copy" | "clock" | "copy" | "database-backup" | "download" | "ellipsis" | "eraser" | "external-link" | "eye" | "file-text" | "film" | "fingerprint" | "globe" | "history" | "key-round" | "link" | "lock-open" | "pencil" | "plus" | "refresh-cw" | "rocket" | "rotate-ccw" | "scroll-text" | "settings" | "signal" | "sparkles" | "square-plus" | "trash2" | "trophy" | "tv" | "upload" | "user-plus" | "venetian-mask" | "video" | "x" | "zap";
 
 /**
  * What a field takes.
@@ -247,7 +247,11 @@ disabled_by: string | null, } | { "type": "list", default: Array<string>, placeh
 /**
  * A "Clear all" beside the label, confirmed with this question.
  */
-clearable: string | null, } | { "type": "search_select", url: string, sends: Array<string>, labels: { [key in string]: string }, } | { "type": "tags", default: Array<string>, suggestions: Array<string>, } | { "type": "buttons", options: Array<Choice>, default: string | null, } | { "type": "file", accept: Array<string>, } | { "type": "checkboxes", options: Array<Choice>, default: Array<string>, bulk_toggleable: boolean, };
+clearable: string | null, } | { "type": "search_select", url: string, sends: Array<string>, labels: { [key in string]: string }, 
+/**
+ * One value at most (Filament's searchable select without `multiple()`).
+ */
+single: boolean, } | { "type": "tags", default: Array<string>, suggestions: Array<string>, } | { "type": "buttons", options: Array<Choice>, default: string | null, } | { "type": "file", accept: Array<string>, } | { "type": "checkboxes", options: Array<Choice>, default: Array<string>, bulk_toggleable: boolean, };
 
 export type JsonValue = number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
 
@@ -333,7 +337,21 @@ record_action: string | null,
 /**
  * Reload the rows every this many seconds (Filament's `poll()`), while the page is open.
  */
-poll: number | null, };
+poll: number | null, 
+/**
+ * Selects above the rows that narrow them, each sent as `?{name}=value`.
+ */
+filters: Array<TableFilter>, };
+
+/**
+ * A filter of a table's rows (Filament's `SelectFilter` and `TernaryFilter`): one of its
+ * options, or all rows while none is picked. The page's query reads it back.
+ */
+export type TableFilter = { name: string, label: string, options: Array<Choice>, 
+/**
+ * The picked option.
+ */
+value: string | null, };
 
 /**
  * A badge's color.
@@ -376,6 +394,14 @@ export type SourcesIndex = {
     table: Table;
 };
 
+/** The page. */
+export type SourcesMigrateProvider = {
+    title: string;
+    subheading: string;
+    form: Form;
+    table: Table;
+};
+
 /** The users. */
 export type UsersIndex = {
     table: Table;
@@ -403,6 +429,7 @@ export type PagePropsByComponent = {
     'backups/Index': BackupsIndex;
     'sources/Edit': SourcesEdit;
     'sources/Index': SourcesIndex;
+    'sources/MigrateProvider': SourcesMigrateProvider;
     'users/Index': UsersIndex;
 };
 

@@ -3,18 +3,14 @@
 use laravel::db::Values;
 use laravel::prelude::*;
 use laravel::str::Uuid;
-use laravel::time::civil::DateTime;
 use serde::Serialize;
 use serde_json::json;
-use sha2::{Digest, Sha256};
 
 use super::{Boolean, Call, clear_playlist_epg_cache};
 use crate::http::response::php_json;
-use crate::jobs::CopyAttributesToPlaylist;
-use crate::models::{Channel, Playlist, PlaylistPolicy, ProviderMigrationPlanRow};
+use crate::models::{Channel, Playlist, PlaylistPolicy};
 use crate::playlist::actions;
-use crate::playlist::copy_attributes::{Migration, Options as CopyOptions, Pair, attribute_mapping};
-use crate::support::settings::GeneralSettings;
+use crate::playlist::provider_migration::{self, Applied, MigrationOptions};
 
 /// `LoadsPlaylists`: `ids`, `['required', 'array', 'min:1']` of
 /// `['required', 'integer', 'distinct']`.
@@ -271,71 +267,26 @@ pub(super) async fn migrate_provider(call: &Call<'_>) -> laravel::Result<Respons
     let Some(target) = playlists(call, &[input.target_playlist_id]).await?.into_iter().next() else {
         return Err(super::hand_back());
     };
-    let Some(target_user_id) = target.user_id else {
-        return Err(super::hand_back());
+    let options = MigrationOptions {
+        fields: input.fields,
+        overwrite: input.overwrite,
+        preserve_epg: input.preserve_epg,
+        disable_target_only: input.disable_target_only,
+        migrate_custom_playlists: input.migrate_custom_playlists,
     };
-
-    // `resolvedMap()`: the cursor has no ORDER BY, and neither has this read
-    let rows = ProviderMigrationPlanRow::query()
-        .filter(ProviderMigrationPlanRow::session_key.eq(input.session_key))
-        .filter(ProviderMigrationPlanRow::include.eq(true))
-        .filter(ProviderMigrationPlanRow::matched_target_channel_id.is_not_null())
-        .get()
-        .await?;
-    let pairs: Vec<Pair> = rows
-        .into_iter()
-        .filter_map(|row| {
-            Some(Pair {
-                source_id: row.source_channel_id,
-                target_id: row.matched_target_channel_id?,
-                epg_channel_id: row
-                    .epg_channel_id
-                    .filter(|epg_channel_id| input.preserve_epg && *epg_channel_id != 0),
-                epg_confirmed: row.epg_confirmed,
-            })
-        })
-        .collect();
-    if pairs.is_empty() {
-        return Ok(php_json(
-            200,
-            &Migrating {
-                migrating: 0,
-                target: target.id,
-            },
-        ));
-    }
-    if let Some(fingerprint) = &input.plan_fingerprint
-        && *fingerprint != plan_fingerprint(source.id, target.id).await?
+    let migrating = match provider_migration::apply(
+        &source,
+        &target,
+        input.session_key,
+        input.plan_fingerprint.as_deref(),
+        &options,
+    )
+    .await?
     {
-        return Err(super::hand_back());
-    }
-
-    let migrating = pairs.len();
-    CopyAttributesToPlaylist {
-        options: CopyOptions {
-            source_id: source.id,
-            target_id: target.id,
-            target_user_id,
-            mapping: attribute_mapping(&input.fields),
-            match_attributes: Vec::new(),
-            create_if_missing: false,
-            overwrite: input.overwrite,
-            migration: Some(Migration {
-                pairs,
-                preserve_epg: input.preserve_epg,
-                disable_target_only: input.disable_target_only,
-                migrate_custom_playlists: input.migrate_custom_playlists,
-            }),
-        },
-        timezone: Some(GeneralSettings::load().await?.timezone_name()),
-        context: json!({ "source_id": source.id, "target_id": target.id, "migration_mode": true }),
-    }
-    .dispatch()
-    .await?;
-    ProviderMigrationPlanRow::query()
-        .filter(ProviderMigrationPlanRow::session_key.eq(input.session_key))
-        .delete()
-        .await?;
+        Applied::Migrating(migrating) => migrating,
+        // The editor's job refuses it and notifies
+        Applied::Stale => return Err(super::hand_back()),
+    };
     Ok(php_json(
         200,
         &Migrating {
@@ -343,33 +294,6 @@ pub(super) async fn migrate_provider(call: &Call<'_>) -> laravel::Result<Respons
             target: target.id,
         },
     ))
-}
-
-/// `ProviderMigrationPlanner::fingerprint()`: both playlists' live channels summarized (count,
-/// newest `updated_at`, lowest and highest id), hashed.
-async fn plan_fingerprint(source_id: i64, target_id: i64) -> laravel::Result<String> {
-    async fn summarize(playlist_id: i64) -> laravel::Result<String> {
-        let channels = Channel::query()
-            .filter(Channel::is_aio_failover_clone.eq(false))
-            .filter(Channel::playlist_id.eq(playlist_id))
-            .filter(Channel::is_vod.eq(false));
-        let newest = channels.max::<DateTime>("updated_at").await?;
-        Ok(format!(
-            "{}:{}:{}:{}",
-            channels.count().await?,
-            newest
-                .map(|at| at.strftime("%Y-%m-%d %H:%M:%S").to_string())
-                .unwrap_or_default(),
-            channels.min::<i64>("id").await?.unwrap_or(0),
-            channels.max::<i64>("id").await?.unwrap_or(0),
-        ))
-    }
-    let text = format!(
-        "{source_id}|{}||{target_id}|{}",
-        summarize(source_id).await?,
-        summarize(target_id).await?
-    );
-    Ok(hex::encode(Sha256::digest(text.as_bytes())))
 }
 
 #[derive(Serialize)]

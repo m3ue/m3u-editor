@@ -40,6 +40,33 @@ pub struct Table {
     pub record_action: Option<String>,
     /// Reload the rows every this many seconds (Filament's `poll()`), while the page is open.
     pub poll: Option<u32>,
+    /// Selects above the rows that narrow them, each sent as `?{name}=value`.
+    pub filters: Vec<TableFilter>,
+}
+
+/// A filter of a table's rows (Filament's `SelectFilter` and `TernaryFilter`): one of its
+/// options, or all rows while none is picked. The page's query reads it back.
+#[typescript]
+#[derive(Clone, Debug, Serialize)]
+pub struct TableFilter {
+    pub name: String,
+    pub label: String,
+    pub options: Vec<Choice>,
+    /// The picked option.
+    pub value: Option<String>,
+}
+
+impl TableFilter {
+    pub fn new(name: &str, label: &str, options: Vec<Choice>, value: Option<String>) -> Self {
+        // Only a value it offers
+        let value = value.filter(|value| options.iter().any(|option| &option.value == value));
+        Self {
+            name: name.to_owned(),
+            label: label.to_owned(),
+            options,
+            value,
+        }
+    }
 }
 
 /// A column.
@@ -498,10 +525,12 @@ pub enum Method {
 #[serde(rename_all = "kebab-case")]
 pub enum Icon {
     ArchiveRestore,
+    ArrowLeftRight,
     ArrowUpRight,
     Ban,
     BellRing,
     CalendarClock,
+    Check,
     ClipboardCopy,
     Clock,
     Copy,
@@ -522,6 +551,7 @@ pub enum Icon {
     Pencil,
     Plus,
     RefreshCw,
+    Rocket,
     RotateCcw,
     ScrollText,
     Settings,
@@ -535,6 +565,7 @@ pub enum Icon {
     UserPlus,
     VenetianMask,
     Video,
+    X,
     Zap,
 }
 
@@ -899,6 +930,8 @@ pub enum Input {
         url: String,
         sends: Vec<String>,
         labels: BTreeMap<String, String>,
+        /// One value at most (Filament's searchable select without `multiple()`).
+        single: bool,
     },
     /// Free text values, added with Tab or Return (Filament's `TagsInput`), with suggestions.
     Tags {
@@ -1157,8 +1190,17 @@ impl Field {
                 url: url.into(),
                 sends: sends.iter().map(|field| (*field).to_owned()).collect(),
                 labels,
+                single: false,
             },
         )
+    }
+
+    /// A search select that holds one value at most, still posted as a list.
+    pub fn single(mut self) -> Self {
+        if let Input::SearchSelect { single, .. } = &mut self.input {
+            *single = true;
+        }
+        self
     }
 
     /// Free text values, with `suggestions`.

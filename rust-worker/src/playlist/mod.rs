@@ -12,6 +12,7 @@ pub mod import;
 pub mod output;
 pub mod probe_finish;
 pub mod profiles;
+pub mod provider_migration;
 pub mod rules;
 pub mod series_merge;
 pub mod short_urls;

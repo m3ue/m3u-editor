@@ -467,6 +467,7 @@ export function FormField({
                     url={field.input.url}
                     params={Object.fromEntries(field.input.sends.map((name) => [name, scope[name]]))}
                     labels={field.input.labels}
+                    single={field.input.single}
                     value={Array.isArray(value) ? (value as string[]) : []}
                     placeholder={placeholder}
                     onChange={onChange}

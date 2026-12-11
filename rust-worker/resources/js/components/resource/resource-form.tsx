@@ -144,7 +144,7 @@ export function ResourceForm({ form }: { form: Form }) {
     return (
         <form onSubmit={submit} className="grid gap-4">
             <Tabs value={tab} onValueChange={selectTab}>
-                <TabsList className="h-auto max-w-full flex-wrap justify-start">
+                <TabsList className={cn('h-auto max-w-full flex-wrap justify-start', form.tabs.length < 2 && 'hidden')}>
                     {form.tabs.map((candidate) => {
                         const Icon = candidate.icon ? icons[candidate.icon] : null;
                         return (

@@ -179,6 +179,7 @@ pub async fn index(
         record_action: None,
         // `ListPlaylists`: quicker while a sync runs
         poll: Some(if syncing { 3 } else { 10 }),
+        filters: Vec::new(),
         empty: "No sources".to_owned(),
     };
     Ok(Index { table }.render())
@@ -327,6 +328,7 @@ fn offered_actions(playlist: &Playlist) -> Vec<&'static str> {
         ("public_url", !aiostreams),
         ("duplicate", standard),
         ("copy_changes", standard),
+        ("migrate_provider", standard),
         ("sync_logs", standard),
         ("sync_runs", standard),
         ("reset", standard),
@@ -453,6 +455,8 @@ fn playlist_actions(copy_targets: Vec<(String, String)>) -> Action {
                         .help("This will be the name of the duplicated playlist."),
                 ),
             copy_changes_action(copy_targets),
+            Action::visit("migrate_provider", "Migrate Provider", "/playlists/{key}/migrate-provider")
+                .icon(Icon::ArrowLeftRight),
             Action::visit("sync_logs", "View Sync Logs", "/playlists/{key}/playlist-sync-statuses")
                 .icon(Icon::ScrollText),
             Action::visit("sync_runs", "View Sync Runs", "/playlists/{key}/sync-runs").icon(Icon::History),
@@ -549,6 +553,11 @@ fn copy_changes_action(targets: Vec<(String, String)>) -> Action {
                 .on()
                 .info("If enabled, existing custom attributes in the target playlist will be overwritten. If disabled, only empty custom attributes will be updated."),
         )
+}
+
+/// `Playlist::isMediaServerPlaylist()`.
+pub(super) fn is_media_server(playlist: &Playlist) -> bool {
+    MEDIA_SERVER_SOURCES.contains(&playlist.source_type.as_deref().unwrap_or_default())
 }
 
 /// `User::canUseProxy()`.

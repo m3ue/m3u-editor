@@ -145,6 +145,7 @@ pub async fn index(
         ],
         record_action: None,
         poll: None,
+        filters: Vec::new(),
         empty: "No users".to_owned(),
     };
     Ok(Index { table }.render())

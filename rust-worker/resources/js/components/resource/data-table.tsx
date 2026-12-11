@@ -24,20 +24,28 @@ import {
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { Table as TableRoot, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { __ } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
-import { type Action, type Column, type Row, type Table, type Tone } from '@/wayfinder/pages';
+import { type Action, type Column, type Row, type Table, type TableFilter, type Tone } from '@/wayfinder/pages';
 
 import { ActionButton, ActionDialog, ActionMenu, runAction } from './action-button';
 
-type TableState = { search?: string | null; sort?: string | null; direction?: string | null; page?: number | null };
+type TableState = {
+    search?: string | null;
+    sort?: string | null;
+    direction?: string | null;
+    page?: number | null;
+    [filter: string]: string | number | null | undefined;
+};
 
-/** Reload the table's prop with a changed query (search, order, page), keeping the rest. */
+/** Reload the table's prop with a changed query (search, order, page, filters), keeping the rest. */
 function visit(table: Table, changes: TableState) {
     const query: TableState = {
+        ...Object.fromEntries(table.filters.map((filter) => [filter.name, filter.value])),
         search: table.search,
         sort: table.sort?.column,
         direction: table.sort?.direction,
@@ -149,6 +157,9 @@ export function DataTable({ table }: { table: Table }) {
         <div className="grid gap-3">
             <div className="flex flex-wrap items-center gap-2">
                 {table.searchable && <SearchBox table={table} />}
+                {table.filters.map((filter) => (
+                    <FilterSelect key={filter.name} table={table} filter={filter} />
+                ))}
                 <div className="ml-auto flex items-center gap-2">
                     {selected.length > 0 && (
                         <>
@@ -272,6 +283,32 @@ export function DataTable({ table }: { table: Table }) {
                 />
             )}
         </div>
+    );
+}
+
+/** "All" in a filter's select, which Radix can't hold as an empty value. */
+const ALL = '__all';
+
+function FilterSelect({ table, filter }: { table: Table; filter: TableFilter }) {
+    return (
+        <Select
+            value={filter.value ?? ALL}
+            onValueChange={(value) => visit(table, { [filter.name]: value === ALL ? null : value, page: null })}
+        >
+            <SelectTrigger size="sm" className="w-auto min-w-36" aria-label={__(filter.label)}>
+                <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+                <SelectItem value={ALL}>
+                    {__(filter.label)}: {__('All')}
+                </SelectItem>
+                {filter.options.map((option) => (
+                    <SelectItem key={option.value} value={option.value}>
+                        {__(option.label)}
+                    </SelectItem>
+                ))}
+            </SelectContent>
+        </Select>
     );
 }
 

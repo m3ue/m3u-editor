@@ -1,9 +1,11 @@
 import {
     ArchiveRestore,
+    ArrowLeftRight,
     ArrowUpRight,
     Ban,
     BellRing,
     CalendarClock,
+    Check,
     ClipboardCopy,
     Clock,
     Copy,
@@ -25,6 +27,7 @@ import {
     Pencil,
     Plus,
     RefreshCw,
+    Rocket,
     RotateCcw,
     ScrollText,
     Settings,
@@ -38,6 +41,7 @@ import {
     UserPlus,
     VenetianMask,
     Video,
+    X,
     Zap,
 } from 'lucide-react';
 
@@ -46,10 +50,12 @@ import { type Icon } from '@/wayfinder/pages';
 /** The Lucide icons an action may name (`resource::Icon` in Rust). Add one in both places. */
 export const icons: Record<Icon, LucideIcon> = {
     'archive-restore': ArchiveRestore,
+    'arrow-left-right': ArrowLeftRight,
     'arrow-up-right': ArrowUpRight,
     ban: Ban,
     'bell-ring': BellRing,
     'calendar-clock': CalendarClock,
+    check: Check,
     'clipboard-copy': ClipboardCopy,
     clock: Clock,
     copy: Copy,
@@ -70,6 +76,7 @@ export const icons: Record<Icon, LucideIcon> = {
     pencil: Pencil,
     plus: Plus,
     'refresh-cw': RefreshCw,
+    rocket: Rocket,
     'rotate-ccw': RotateCcw,
     'scroll-text': ScrollText,
     settings: Settings,
@@ -83,5 +90,6 @@ export const icons: Record<Icon, LucideIcon> = {
     'user-plus': UserPlus,
     'venetian-mask': VenetianMask,
     video: Video,
+    x: X,
     zap: Zap,
 };

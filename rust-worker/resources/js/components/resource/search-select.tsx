@@ -23,7 +23,7 @@ async function search(url: string, term: string, params: Record<string, unknown>
 }
 
 /**
- * Several options found by searching the server as the user types (Filament's searchable
+ * Several options (or one, `single`) found by searching the server as the user types (Filament's searchable
  * `multiple()` select with `getSearchResultsUsing()`): the picked ones as badges, named by
  * `labels` (or by the results they were picked from).
  */
@@ -32,6 +32,7 @@ export function SearchSelect({
     url,
     params,
     labels,
+    single = false,
     value,
     placeholder,
     onChange,
@@ -40,6 +41,8 @@ export function SearchSelect({
     url: string;
     params: Record<string, unknown>;
     labels: Record<string, string>;
+    /** One value at most: picking another replaces it. */
+    single?: boolean;
     value: string[];
     placeholder?: string;
     onChange: (value: string[]) => void;
@@ -77,7 +80,10 @@ export function SearchSelect({
             onChange(value.filter((item) => item !== choice.value));
         } else {
             setPicked({ ...picked, [choice.value]: choice.label });
-            onChange([...value, choice.value]);
+            onChange(single ? [choice.value] : [...value, choice.value]);
+            if (single) {
+                setOpen(false);
+            }
         }
     };
 
