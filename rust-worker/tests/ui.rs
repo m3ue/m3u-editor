@@ -132,7 +132,7 @@ async fn pages_not_ported_yet_say_so(app: Application) -> laravel::Result<()> {
     // Three segments too, which the Xtream stream route would otherwise take
     for page in [
         "/epgs",
-        "/playlists/12/edit?tab=output",
+        "/custom-playlists/12/edit?tab=output",
         "/series/4/edit",
         "/networks/create",
     ] {

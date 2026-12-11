@@ -5,14 +5,16 @@
 use laravel::db::{self, Values, col};
 use laravel::model::update;
 use laravel::time::Timestamp;
+use laravel::time::tz::TimeZone;
 use serde_json::json;
 
 use crate::jobs::{DuplicatePlaylist, ProcessSeriesMetadata, ProcessVodMetadata, StartMediaServerSync};
-use crate::models::{MediaServerIntegration, Playlist, Series, SyncRun};
+use crate::models::{EpgMap, MediaServerIntegration, Playlist, Series, SyncRun};
 use crate::playlist::duplicate::Options as DuplicateOptions;
 use crate::playlist::sync_pipeline::{self, Started};
-use crate::playlist::sync_reset;
+use crate::playlist::{short_urls, sync_reset};
 use crate::post_process;
+use crate::support::app_time;
 use crate::support::settings::GeneralSettings;
 
 /// `ProcessPlaylists::MEDIA_SERVER_SOURCES`.
@@ -229,40 +231,117 @@ pub enum Flag {
     AutoSync,
 }
 
-/// A switch flipped: `$playlist->update([$column => $value])`, with the model's `updating`
-/// fixes, then (when it changed) `PlaylistListener::handlePlaylistUpdated()`. The other
-/// `updated` hooks watch columns a switch doesn't touch.
+/// A switch flipped: `$playlist->update([$column => $value])`, as [`save`] saves it.
 pub async fn set_flag(playlist: &Playlist, flag: Flag, value: bool, now: Timestamp) -> laravel::Result<()> {
-    let current = match flag {
-        Flag::EnableProxy => playlist.enable_proxy,
-        Flag::AutoSync => playlist.auto_sync,
-    };
-    if current == value {
+    let mut after = playlist.clone();
+    match flag {
+        Flag::EnableProxy => after.enable_proxy = value,
+        Flag::AutoSync => after.auto_sync = value,
+    }
+    save(playlist, &after, None, now).await
+}
+
+/// `$playlist->update(...)`: the columns `after` changes, saved with the model's `updating`
+/// fixes (an empty interval becomes midnight, the Xtream URL loses a trailing slash, and the
+/// short URLs are made or removed as their switch or the UUID changes), then its `updated`
+/// hooks (generated EPG map names follow a rename, then
+/// `PlaylistListener::handlePlaylistUpdated()`). Nothing happens when nothing changed. New
+/// short URLs point at `root` (the request's, as `route()` builds them), else `APP_URL`.
+pub async fn save(before: &Playlist, after: &Playlist, root: Option<&str>, now: Timestamp) -> laravel::Result<()> {
+    macro_rules! changed {
+        ($after:expr, $($column:ident),* $(,)?) => {{
+            let mut values = Values::new();
+            let mut changed = Vec::new();
+            $(
+                if before.$column != $after.$column {
+                    values = values.set(stringify!($column), $after.$column.clone());
+                    changed.push(stringify!($column));
+                }
+            )*
+            (values, changed)
+        }};
+    }
+    macro_rules! columns {
+        ($after:expr) => {
+            changed!(
+                $after,
+                name,
+                uuid,
+                enable_proxy,
+                auto_sync,
+                sync_interval,
+                xtream_config,
+                short_urls_enabled,
+                short_urls,
+                backup_before_sync,
+                auto_resync_on_failure,
+                auto_resync_retries,
+            )
+        };
+    }
+    if columns!(after).1.is_empty() {
         return Ok(());
     }
-    let column = match flag {
-        Flag::EnableProxy => "enable_proxy",
-        Flag::AutoSync => "auto_sync",
-    };
-    let mut values = Values::new().set(column, value).set("updated_at", now);
-    // `Playlist::updating`: an empty interval becomes midnight, and the Xtream URL loses a
-    // trailing slash
-    if playlist.sync_interval.is_empty() {
-        values = values.set("sync_interval", "0 0 * * *");
+
+    // `Playlist::updating`
+    let mut after = after.clone();
+    if after.sync_interval.is_empty() {
+        after.sync_interval = "0 0 * * *".to_owned();
     }
-    if let Some(mut config) = playlist.xtream_config.clone()
+    if let Some(config) = after.xtream_config.as_mut()
         && let Some(url) = config.get("url").and_then(serde_json::Value::as_str)
         && url.ends_with('/')
     {
         let trimmed = url.trim_end_matches('/').to_owned();
         config["url"] = json!(trimmed);
-        values = values.set("xtream_config", config);
     }
+    let uuid_changed = before.uuid != after.uuid;
+    if before.short_urls_enabled != after.short_urls_enabled || (uuid_changed && after.short_urls_enabled) {
+        // `generateShortUrl()`. The hook removed the new UUID's short URLs on a new UUID,
+        // which left the old UUID's behind; those are the ones to remove.
+        if uuid_changed || !after.short_urls_enabled {
+            short_urls::remove(&before.uuid).await?;
+        }
+        after.short_urls = if after.short_urls_enabled {
+            let root = root.map_or_else(short_urls::app_url, str::to_owned);
+            Some(short_urls::generate(&after.uuid, &root, app_time::column(now, &TimeZone::UTC)).await?)
+        } else {
+            None
+        };
+    }
+
+    let (values, changed) = columns!(after);
     db::table("playlists")
-        .filter(col("id").eq(playlist.id))
-        .update(values)
+        .filter(col("id").eq(before.id))
+        .update(values.set("updated_at", now))
         .await?;
-    crate::playlist::profiles::playlist_updated(playlist.id).await
+
+    // `Playlist::updated`: auto-generated EPG map names follow a rename
+    if changed.contains(&"name") {
+        let maps = EpgMap::query().filter(EpgMap::playlist_id.eq(before.id)).get().await?;
+        for map in maps {
+            // Only the EPG's name (`with('epg:id,name')`): an old EPG may have no UUID
+            let Some(epg) = db::table("epgs")
+                .filter(col("id").eq(map.epg_id))
+                .value::<String>("name")
+                .await?
+            else {
+                continue;
+            };
+            // `EpgMap::syncGeneratedName()`: only a name it generated itself (or none)
+            let previous = format!("{epg} -> {} mapping", before.name);
+            let renamed = format!("{epg} -> {} mapping", after.name);
+            if (map.name.is_empty() || map.name == previous) && map.name != renamed {
+                let mut map = map;
+                update!(map {
+                    name: renamed,
+                    updated_at: Some(now)
+                })
+                .await?;
+            }
+        }
+    }
+    crate::playlist::profiles::playlist_updated(before.id).await
 }
 
 /// "Delete" (`$playlist->delete()`): the `deleting` hook (its folder and upload, its DVR
@@ -305,11 +384,7 @@ pub async fn delete(playlist: &Playlist) -> laravel::Result<()> {
         .filter(col("viewerable_type").eq("playlist") & col("viewerable_id").eq(playlist.id))
         .delete()
         .await?;
-    // `removeShortUrls()`
-    db::table("short_urls")
-        .filter(col("destination_url").contains(&playlist.uuid))
-        .delete()
-        .await?;
+    short_urls::remove(&playlist.uuid).await?;
     crate::playlist::output::epg::bulk_delete_cache_files(&[("playlists", &[playlist.id])]).await?;
 
     post_process::dispatch(

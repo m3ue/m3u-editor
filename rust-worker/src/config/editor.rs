@@ -291,6 +291,11 @@ pub struct Editor {
     #[env("INVALIDATE_IMPORT_GROUP_THRESHOLD")]
     pub invalidate_import_group_threshold: Option<String>,
 
+    /// `env('FAILED_RETRY_COOLDOWN_MINUTES')`: minutes before a failed sync retries, over the
+    /// `failed_retry_cooldown_minutes` setting.
+    #[env("FAILED_RETRY_COOLDOWN_MINUTES")]
+    pub failed_retry_cooldown_minutes: Option<String>,
+
     /// `env('AUTO_RETRY_503_ENABLED', true)`: a sync the provider answered 5xx retries later.
     #[env("AUTO_RETRY_503_ENABLED")]
     pub auto_retry_503_enabled: Option<String>,
@@ -562,6 +567,13 @@ impl Editor {
             Self::int_or(self.auto_retry_503_delay_min_seconds.as_deref(), 300),
             Self::int_or(self.auto_retry_503_delay_max_seconds.as_deref(), 900),
         )
+    }
+
+    /// `config('dev.failed_retry_cooldown_minutes')`: `None` when unset, or `0` (PHP's `?:`).
+    pub fn failed_retry_cooldown_minutes(&self) -> Option<i64> {
+        Self::env_value(self.failed_retry_cooldown_minutes.as_deref())
+            .map(crate::support::numbers::int)
+            .filter(|minutes| *minutes != 0)
     }
 
     /// An `env()` value, `None` when unset or `null`.

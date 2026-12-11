@@ -12,6 +12,7 @@ pub struct Network {
     pub id: i64,
     pub user_id: i64,
     pub name: String,
+    pub network_playlist_id: Option<i64>,
     pub schedule_type: String,
     pub loop_content: bool,
     pub schedule_window_days: i16,

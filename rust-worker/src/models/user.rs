@@ -59,4 +59,9 @@ impl User {
             .map(|names| names.iter().filter_map(Value::as_str).map(str::to_owned).collect())
             .unwrap_or_default()
     }
+
+    /// `User::hasPermission()`: admins hold every permission.
+    pub fn has_permission(&self, name: &str) -> bool {
+        self.is_admin || self.permission_names().iter().any(|held| held == name)
+    }
 }

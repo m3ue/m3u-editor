@@ -9,6 +9,7 @@ mod dashboard;
 mod lang;
 mod not_ported;
 pub mod resource;
+mod source_form;
 mod sources;
 mod users;
 
@@ -70,6 +71,8 @@ pub fn routes(route: &mut Router) {
             route.post("/playlists/{record}/duplicate", sources::duplicate);
             route.post("/playlists/{record}/purge-series", sources::purge_series);
             route.get("/playlists/{record}/links/{kind}", sources::link);
+            route.get("/playlists/{record}/edit", source_form::edit);
+            route.put("/playlists/{record}", source_form::update);
             // make:resource adds routes above this line
         });
     });

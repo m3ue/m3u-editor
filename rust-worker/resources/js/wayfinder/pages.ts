@@ -75,24 +75,53 @@ export type Confirm = { title: string, description: string | null, submit_label:
 export type Direction = "asc" | "desc";
 
 /**
- * A form field in an action's dialog.
+ * A form field, in an action's dialog or a form page.
  */
 export type Field = { name: string, label: string, help: string | null, required: boolean, input: Input, 
 /**
- * The toggle field that shows this one: hidden (and not required) while it's off.
+ * The toggle fields that show this one: hidden (and not sent) while any is off.
  */
-visible_when: string | null, };
+visible_when: Array<string>, 
+/**
+ * A warning beside the label (Filament's `hintIcon()` tooltip).
+ */
+hint: string | null, 
+/**
+ * Text after the input (Filament's `suffix()`).
+ */
+suffix: string | null, placeholder: string | null, };
+
+/**
+ * A record's form page (Filament's create and edit pages): tabs of sections of fields,
+ * filled with the record's `values`, sent to `url`. A field hidden by `visible_when` isn't
+ * sent, so the handler leaves its column as it was.
+ */
+export type Form = { url: string, method: Method, tabs: Array<FormTab>, values: { [key in string]: JsonValue }, submit_label: string, };
+
+/**
+ * A titled group of a tab's fields.
+ */
+export type FormSection = { label: string | null, description: string | null, fields: Array<Field>, };
+
+/**
+ * A form page's tab.
+ */
+export type FormTab = { 
+/**
+ * Its `?tab=` in the URL.
+ */
+name: string, label: string, icon: Icon | null, sections: Array<FormSection>, };
 
 /**
  * The icons actions may show (Lucide's, in `components/resource/icons.ts`). Add one in both
  * places.
  */
-export type Icon = "archive-restore" | "bell-ring" | "copy" | "database-backup" | "download" | "ellipsis" | "eraser" | "external-link" | "eye" | "globe" | "history" | "pencil" | "plus" | "refresh-cw" | "rotate-ccw" | "scroll-text" | "sparkles" | "trash2" | "trophy" | "tv" | "upload" | "user-plus" | "venetian-mask";
+export type Icon = "archive-restore" | "bell-ring" | "calendar-clock" | "copy" | "database-backup" | "download" | "ellipsis" | "eraser" | "external-link" | "eye" | "file-text" | "globe" | "history" | "key-round" | "pencil" | "plus" | "refresh-cw" | "rotate-ccw" | "scroll-text" | "settings" | "sparkles" | "trash2" | "trophy" | "tv" | "upload" | "user-plus" | "venetian-mask";
 
 /**
  * What a field takes.
  */
-export type Input = { "type": "text", default: string | null, } | { "type": "email", default: string | null, } | { "type": "textarea", default: string | null, } | { "type": "password", generate: boolean, } | { "type": "toggle", default: boolean, } | { "type": "select", options: Array<Choice>, default: string | null, } | { "type": "file", accept: Array<string>, } | { "type": "checkboxes", options: Array<Choice>, default: Array<string>, bulk_toggleable: boolean, };
+export type Input = { "type": "text", default: string | null, } | { "type": "email", default: string | null, } | { "type": "textarea", default: string | null, } | { "type": "password", generate: boolean, } | { "type": "toggle", default: boolean, } | { "type": "number", default: number | null, min: number | null, max: number | null, } | { "type": "display", content: string, } | { "type": "select", options: Array<Choice>, default: string | null, } | { "type": "file", accept: Array<string>, } | { "type": "checkboxes", options: Array<Choice>, default: Array<string>, bulk_toggleable: boolean, };
 
 export type JsonValue = number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
 
@@ -193,6 +222,13 @@ export type BackupsIndex = {
     table: Table;
 };
 
+/** A source's form page. */
+export type SourcesEdit = {
+    title: string;
+    actions: Array<Action>;
+    form: Form;
+};
+
 /** The sources. */
 export type SourcesIndex = {
     table: Table;
@@ -223,6 +259,7 @@ export type PagePropsByComponent = {
     'NotPorted': NotPorted;
     'auth/Login': AuthLogin;
     'backups/Index': BackupsIndex;
+    'sources/Edit': SourcesEdit;
     'sources/Index': SourcesIndex;
     'users/Index': UsersIndex;
 };

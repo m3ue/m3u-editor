@@ -497,6 +497,7 @@ pub enum Method {
 pub enum Icon {
     ArchiveRestore,
     BellRing,
+    CalendarClock,
     Copy,
     DatabaseBackup,
     Download,
@@ -504,13 +505,16 @@ pub enum Icon {
     Eraser,
     ExternalLink,
     Eye,
+    FileText,
     Globe,
     History,
+    KeyRound,
     Pencil,
     Plus,
     RefreshCw,
     RotateCcw,
     ScrollText,
+    Settings,
     Sparkles,
     Trash2,
     Trophy,
@@ -601,7 +605,7 @@ impl Action {
     }
 }
 
-/// A form field in an action's dialog.
+/// A form field, in an action's dialog or a form page.
 #[typescript]
 #[derive(Clone, Debug, Serialize)]
 pub struct Field {
@@ -610,8 +614,13 @@ pub struct Field {
     pub help: Option<String>,
     pub required: bool,
     pub input: Input,
-    /// The toggle field that shows this one: hidden (and not required) while it's off.
-    pub visible_when: Option<String>,
+    /// The toggle fields that show this one: hidden (and not sent) while any is off.
+    pub visible_when: Vec<String>,
+    /// A warning beside the label (Filament's `hintIcon()` tooltip).
+    pub hint: Option<String>,
+    /// Text after the input (Filament's `suffix()`).
+    pub suffix: Option<String>,
+    pub placeholder: Option<String>,
 }
 
 /// What a field takes.
@@ -635,6 +644,16 @@ pub enum Input {
     },
     Toggle {
         default: bool,
+    },
+    /// A whole number, between `min` and `max` when they're set.
+    Number {
+        default: Option<i64>,
+        min: Option<i64>,
+        max: Option<i64>,
+    },
+    /// Text to read, not a value (Filament's `Callout` and `Placeholder`).
+    Display {
+        content: String,
     },
     Select {
         options: Vec<Choice>,
@@ -670,8 +689,50 @@ impl Field {
             help: None,
             required: false,
             input,
-            visible_when: None,
+            visible_when: Vec::new(),
+            hint: None,
+            suffix: None,
+            placeholder: None,
         }
+    }
+
+    /// A whole number between `min` and `max`.
+    pub fn number(name: &str, label: &str, min: Option<i64>, max: Option<i64>) -> Self {
+        Self::new(
+            name,
+            label,
+            Input::Number {
+                default: None,
+                min,
+                max,
+            },
+        )
+    }
+
+    /// Text to read.
+    pub fn display(name: &str, label: &str, content: impl Into<String>) -> Self {
+        Self::new(
+            name,
+            label,
+            Input::Display {
+                content: content.into(),
+            },
+        )
+    }
+
+    pub fn hint(mut self, hint: &str) -> Self {
+        self.hint = Some(hint.to_owned());
+        self
+    }
+
+    pub fn suffix(mut self, suffix: impl Into<String>) -> Self {
+        self.suffix = Some(suffix.into());
+        self
+    }
+
+    pub fn placeholder(mut self, placeholder: &str) -> Self {
+        self.placeholder = Some(placeholder.to_owned());
+        self
     }
 
     pub fn text(name: &str, label: &str) -> Self {
@@ -753,7 +814,13 @@ impl Field {
             | Input::Email { default }
             | Input::Textarea { default }
             | Input::Select { default, .. } => *default = Some(value.to_owned()),
-            Input::Password { .. } | Input::Toggle { .. } | Input::File { .. } | Input::Checkboxes { .. } => {}
+            Input::Number { default, .. } if let Ok(number) = value.parse() => *default = Some(number),
+            Input::Password { .. }
+            | Input::Toggle { .. }
+            | Input::Number { .. }
+            | Input::Display { .. }
+            | Input::File { .. }
+            | Input::Checkboxes { .. } => {}
         }
         self
     }
@@ -774,9 +841,81 @@ impl Field {
         self
     }
 
-    /// Shown only while the `toggle` field is on.
+    /// Shown only while the `toggle` field is on (and any others it names).
     pub fn visible_when(mut self, toggle: &str) -> Self {
-        self.visible_when = Some(toggle.to_owned());
+        self.visible_when.push(toggle.to_owned());
+        self
+    }
+
+    /// A toggle field's starting value.
+    pub fn on(mut self) -> Self {
+        if let Input::Toggle { default } = &mut self.input {
+            *default = true;
+        }
+        self
+    }
+}
+
+/// A record's form page (Filament's create and edit pages): tabs of sections of fields,
+/// filled with the record's `values`, sent to `url`. A field hidden by `visible_when` isn't
+/// sent, so the handler leaves its column as it was.
+#[typescript]
+#[derive(Clone, Debug, Serialize)]
+pub struct Form {
+    pub url: String,
+    pub method: Method,
+    pub tabs: Vec<FormTab>,
+    pub values: BTreeMap<String, Value>,
+    pub submit_label: String,
+}
+
+/// A form page's tab.
+#[typescript]
+#[derive(Clone, Debug, Serialize)]
+pub struct FormTab {
+    /// Its `?tab=` in the URL.
+    pub name: String,
+    pub label: String,
+    pub icon: Option<Icon>,
+    pub sections: Vec<FormSection>,
+}
+
+/// A titled group of a tab's fields.
+#[typescript]
+#[derive(Clone, Debug, Serialize)]
+pub struct FormSection {
+    pub label: Option<String>,
+    pub description: Option<String>,
+    pub fields: Vec<Field>,
+}
+
+impl FormTab {
+    pub fn new(name: &str, label: &str, sections: Vec<FormSection>) -> Self {
+        Self {
+            name: name.to_owned(),
+            label: label.to_owned(),
+            icon: None,
+            sections,
+        }
+    }
+
+    pub fn icon(mut self, icon: Icon) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+}
+
+impl FormSection {
+    pub fn new(label: Option<&str>, fields: Vec<Field>) -> Self {
+        Self {
+            label: label.map(str::to_owned),
+            description: None,
+            fields,
+        }
+    }
+
+    pub fn description(mut self, description: &str) -> Self {
+        self.description = Some(description.to_owned());
         self
     }
 }

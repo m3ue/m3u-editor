@@ -46,6 +46,19 @@ impl GeneralSettings {
         self.value(name).map_or(default, super::json::truthy)
     }
 
+    /// `failedRetryCooldownMinutes()`: `FAILED_RETRY_COOLDOWN_MINUTES`, else the setting, else
+    /// 15 (a zero falls through, as PHP's `?:` does).
+    pub fn failed_retry_cooldown_minutes(&self) -> i64 {
+        crate::config::editor()
+            .failed_retry_cooldown_minutes()
+            .unwrap_or_else(|| {
+                self.value("failed_retry_cooldown_minutes")
+                    .map(super::json::int)
+                    .filter(|minutes| *minutes != 0)
+                    .unwrap_or(15)
+            })
+    }
+
     /// The editor's timezone for a request (`AppServiceProvider::applyTimezoneFromSettings()`):
     /// `TZ` when set, else the `app_timezone` setting when it names a zone, else
     /// `config('app.timezone')` (`APP_TIMEZONE`, else UTC).

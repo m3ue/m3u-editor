@@ -45,6 +45,15 @@ pub struct Playlist {
     pub profiles_enabled: bool,
     #[default]
     pub is_network_playlist: bool,
+    #[default]
+    pub short_urls_enabled: bool,
+    pub short_urls: Option<Value>,
+    #[default]
+    pub backup_before_sync: bool,
+    #[default]
+    pub auto_resync_on_failure: bool,
+    #[default]
+    pub auto_resync_retries: i16,
     pub created_at: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,
 

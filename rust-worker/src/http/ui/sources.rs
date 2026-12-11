@@ -1,7 +1,7 @@
 //! Sources (`App\Filament\Resources\Playlists\PlaylistResource`): the user's provider
 //! playlists, with their counts and sync progress, and the actions that sync, reset, fetch
 //! metadata for, duplicate, purge and delete them, and their Proxy and Auto Sync switches.
-//! The forms (create, edit) aren't here yet.
+//! The edit form is `source_form`'s; the create form isn't here yet.
 
 use laravel::auth::Authenticated;
 use laravel::cache;
@@ -432,8 +432,7 @@ fn playlist_actions() -> Action {
 
 /// `User::canUseProxy()`.
 fn can_use_proxy(user: &User) -> bool {
-    crate::xtream::features::proxy_integration_enabled()
-        && (user.is_admin || user.permission_names().iter().any(|name| name == "use_proxy"))
+    crate::xtream::features::proxy_integration_enabled() && user.has_permission("use_proxy")
 }
 
 /// `Playlist::isProcessing()`: any of its processing flags on.
@@ -462,26 +461,12 @@ fn enabled(count: u64) -> String {
     lang::trans("Enabled: :count", &[("count", &count)])
 }
 
-/// `Playlist::nextScheduledSyncAfter(now())`, while auto sync is on: the sync interval's next
-/// run, or `None` when it isn't a valid cron expression ("24hr" is midnight).
+/// `Playlist::nextScheduledSyncAfter(now())`, while auto sync is on.
 fn next_sync(playlist: &Playlist, timezone: &TimeZone) -> Option<ZonedDateTime> {
-    if !playlist.auto_sync {
-        return None;
-    }
-    let expression = match playlist.sync_interval.trim() {
-        "24hr" => "0 0 * * *",
-        "" => return None,
-        expression => expression,
-    };
-    let zone = timezone.iana_name().unwrap_or("UTC");
-    let crontab = cronexpr::parse_crontab(&format!("{expression} {zone}")).ok()?;
-    let now = app_time::instant().to_string();
-    let next = crontab.find_next(now.as_str()).ok()?;
-    Some(
-        Timestamp::from_second(next.timestamp().as_second())
-            .ok()?
-            .to_zoned_datetime(timezone.clone()),
-    )
+    playlist
+        .auto_sync
+        .then(|| crate::support::cron::next_sync(&playlist.sync_interval, timezone))
+        .flatten()
 }
 
 /// `gmdate('H:i:s', (int) $state)`.
@@ -610,7 +595,7 @@ async fn pool_status(playlist_id: i64) -> laravel::Result<(i64, i64, usize)> {
 }
 
 /// One of the user's sources.
-async fn find(user: &User, id: i64) -> laravel::Result<Playlist> {
+pub(super) async fn find(user: &User, id: i64) -> laravel::Result<Playlist> {
     Playlist::query()
         .filter(Playlist::user_id.eq(user.id))
         .find(id)
@@ -628,7 +613,7 @@ async fn selected(user: &User, keys: &[String]) -> laravel::Result<Vec<Playlist>
 }
 
 /// Now, as the editor writes it (Eloquent's `freshTimestamp()`).
-async fn fresh_timestamp() -> laravel::Result<Timestamp> {
+pub(super) async fn fresh_timestamp() -> laravel::Result<Timestamp> {
     let timezone = GeneralSettings::load().await?.timezone();
     Ok(app_time::to_second(app_time::now(&timezone)))
 }

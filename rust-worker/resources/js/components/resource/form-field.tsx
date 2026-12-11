@@ -1,4 +1,4 @@
-import { Eye, EyeOff, WandSparkles } from 'lucide-react';
+import { Eye, EyeOff, TriangleAlert, WandSparkles } from 'lucide-react';
 import { useState } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -13,10 +13,17 @@ import {
     FieldSet,
 } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
-import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '@/components/ui/input-group';
+import {
+    InputGroup,
+    InputGroupAddon,
+    InputGroupButton,
+    InputGroupInput,
+    InputGroupText,
+} from '@/components/ui/input-group';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { __ } from '@/lib/i18n';
 import { type Field as FieldDefinition } from '@/wayfinder/pages';
 
@@ -27,9 +34,14 @@ export type FieldValue = string | boolean | string[] | File | null;
 export function initialValue(field: FieldDefinition, values?: Record<string, unknown>): FieldValue {
     const value = values?.[field.name];
     if (value !== undefined && value !== null) {
-        return value as FieldValue;
+        // A number edits as text
+        return typeof value === 'number' ? String(value) : (value as FieldValue);
     }
     switch (field.input.type) {
+        case 'number':
+            return field.input.default === null ? '' : String(field.input.default);
+        case 'display':
+            return null;
         case 'toggle':
             return field.input.default;
         case 'checkboxes':
@@ -43,9 +55,30 @@ export function initialValue(field: FieldDefinition, values?: Record<string, unk
     }
 }
 
-/** Whether a field shows: always, or while the toggle it follows is on. */
+/** Whether a field shows: always, or while every toggle it follows is on. */
 export function isVisible(field: FieldDefinition, data: Record<string, unknown>): boolean {
-    return field.visible_when === null || data[field.visible_when] === true;
+    return field.visible_when.every((toggle) => data[toggle] === true);
+}
+
+/**
+ * What a form sends: its fields that show (Filament leaves hidden fields out of its data),
+ * numbers as numbers, and no display text.
+ */
+export function payload(fields: FieldDefinition[], data: Record<string, unknown>): Record<string, unknown> {
+    const sent: Record<string, unknown> = {};
+    const byName = new Map(fields.map((field) => [field.name, field]));
+    for (const [name, value] of Object.entries(data)) {
+        const field = byName.get(name);
+        if (field && (!isVisible(field, data) || field.input.type === 'display')) {
+            continue;
+        }
+        if (field?.input.type === 'number') {
+            sent[name] = typeof value === 'string' && value.trim() !== '' ? Number(value) : null;
+        } else {
+            sent[name] = value;
+        }
+    }
+    return sent;
 }
 
 /** `Str::password(16)`: letters, numbers and symbols, from the browser's secure random source. */
@@ -85,6 +118,23 @@ export function FormField({
     const [revealed, setRevealed] = useState(false);
     const id = `field-${field.name}`;
     const label = __(field.label);
+    const hint = field.hint && (
+        <Tooltip>
+            <TooltipTrigger asChild>
+                <TriangleAlert className="size-4 text-amber-500" aria-label={__(field.hint)} />
+            </TooltipTrigger>
+            <TooltipContent className="max-w-xs">{__(field.hint)}</TooltipContent>
+        </Tooltip>
+    );
+    const labelRow = hint ? (
+        <div className="flex items-center justify-between gap-2">
+            <FieldLabel htmlFor={id}>{label}</FieldLabel>
+            {hint}
+        </div>
+    ) : (
+        <FieldLabel htmlFor={id}>{label}</FieldLabel>
+    );
+    const placeholder = field.placeholder ? __(field.placeholder) : undefined;
     const help = field.help && <FieldDescription>{__(field.help)}</FieldDescription>;
     const invalid = error && <FieldError>{error}</FieldError>;
     const text = typeof value === 'string' ? value : '';
@@ -148,9 +198,19 @@ export function FormField({
         );
     }
 
+    if (field.input.type === 'display') {
+        return (
+            <Field>
+                <FieldLabel>{label}</FieldLabel>
+                <p className="text-sm text-muted-foreground">{field.input.content}</p>
+                {help}
+            </Field>
+        );
+    }
+
     return (
         <Field data-invalid={!!error}>
-            <FieldLabel htmlFor={id}>{label}</FieldLabel>
+            {labelRow}
             {field.input.type === 'select' && (
                 <Select value={text} onValueChange={onChange} required={field.required}>
                     <SelectTrigger id={id} className="w-full">
@@ -174,11 +234,41 @@ export function FormField({
                     onChange={(event) => onChange(event.target.files?.[0] ?? null)}
                 />
             )}
-            {(field.input.type === 'text' || field.input.type === 'email') && (
+            {(field.input.type === 'text' || field.input.type === 'email') &&
+                (field.suffix ? (
+                    <InputGroup>
+                        <InputGroupInput
+                            id={id}
+                            type={field.input.type}
+                            value={text}
+                            placeholder={placeholder}
+                            required={field.required}
+                            onChange={(event) => onChange(event.target.value)}
+                        />
+                        <InputGroupAddon align="inline-end">
+                            <InputGroupText>{field.suffix}</InputGroupText>
+                        </InputGroupAddon>
+                    </InputGroup>
+                ) : (
+                    <Input
+                        id={id}
+                        type={field.input.type}
+                        value={text}
+                        placeholder={placeholder}
+                        required={field.required}
+                        onChange={(event) => onChange(event.target.value)}
+                    />
+                ))}
+            {field.input.type === 'number' && (
                 <Input
                     id={id}
-                    type={field.input.type}
+                    type="number"
+                    inputMode="numeric"
+                    step={1}
+                    min={field.input.min ?? undefined}
+                    max={field.input.max ?? undefined}
                     value={text}
+                    placeholder={placeholder}
                     required={field.required}
                     onChange={(event) => onChange(event.target.value)}
                 />

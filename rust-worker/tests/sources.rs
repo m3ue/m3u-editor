@@ -201,7 +201,7 @@ async fn links_go_to_the_sources_urls(app: Application) -> laravel::Result<()> {
         .await
         .assert_not_found();
     // A source's other pages aren't here yet
-    app.get(format!("/playlists/{news}/edit"))
+    app.get(format!("/playlists/{news}"))
         .acting_as(&alice)
         .await
         .assert_inertia()
@@ -329,5 +329,182 @@ async fn deleting_a_source_cleans_up_after_it(app: Application) -> laravel::Resu
         .await
         .assert_redirect_to("/playlists");
     assert!(exists("playlists", "id", busy).await?);
+    Ok(())
+}
+
+/// A playlist column, read as `T`.
+async fn column<T: db::FromRow>(name: &str, playlist_id: i64) -> laravel::Result<T> {
+    db::table("playlists")
+        .select([name])
+        .filter(col("id").eq(playlist_id))
+        .first::<T>()
+        .await?
+        .or_abort(404)
+}
+
+#[laravel::test]
+async fn editing_a_source_shows_its_form(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let bob = user("bob@example.com").await?;
+    let news = playlist(
+        &alice,
+        "News",
+        Values::new().set("auto_sync", true).set("sync_interval", "0 3 * * *"),
+    )
+    .await?;
+
+    app.get(format!("/playlists/{news}/edit"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("sources/Edit")
+        .equals("title", "News")
+        .equals("form.url", format!("/playlists/{news}"))
+        .equals("form.tabs.0.name", "general")
+        .equals("form.tabs.1.name", "scheduling")
+        .equals("form.values.name", "News")
+        .equals("form.values.edit_uuid", false)
+        .equals("form.values.auto_resync_retries", 3)
+        .satisfies("form.tabs.1.sections.0.fields.2.help", |help: String| {
+            help.starts_with("Next scheduled sync: ") && help.ends_with("03:00:00")
+        })
+        .equals("form.tabs.1.sections.0.fields.5.input.content", "Never");
+
+    app.get(format!("/playlists/{news}/edit"))
+        .acting_as(&bob)
+        .await
+        .assert_not_found();
+    Ok(())
+}
+
+#[laravel::test]
+async fn saving_a_source_updates_what_the_form_sent(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let news = playlist(
+        &alice,
+        "News",
+        Values::new().set("auto_sync", true).set("sync_interval", "0 3 * * *"),
+    )
+    .await?;
+    let epg: i64 = db::table("epgs")
+        .insert_get_id(Values::new().set("name", "Guide").set("user_id", alice.id), "id")
+        .await?;
+    for name in ["Guide -> News mapping", "My own name"] {
+        db::table("epg_maps")
+            .insert(
+                Values::new()
+                    .set("name", name)
+                    .set("uuid", laravel::str::uuid().to_string())
+                    .set("user_id", alice.id)
+                    .set("epg_id", epg)
+                    .set("playlist_id", news),
+            )
+            .await?;
+    }
+
+    // A rename, with the schedule hidden (so not sent) and kept
+    app.put(format!("/playlists/{news}"))
+        .acting_as(&alice)
+        .from(&format!("/playlists/{news}/edit"))
+        .json(json!({"name": "World", "auto_sync": false, "auto_resync_retries": 5}))
+        .await
+        .assert_redirect_to(format!("/playlists/{news}/edit"));
+    let (name, auto_sync, interval, retries): (String, bool, String, i16) = db::table("playlists")
+        .select(["name", "auto_sync", "sync_interval", "auto_resync_retries"])
+        .filter(col("id").eq(news))
+        .first()
+        .await?
+        .or_abort(404)?;
+    assert_eq!(
+        (name.as_str(), auto_sync, interval.as_str(), retries),
+        ("World", false, "0 3 * * *", 5)
+    );
+    let mut names: Vec<String> = db::table("epg_maps")
+        .filter(col("playlist_id").eq(news))
+        .pluck("name")
+        .await?;
+    names.sort();
+    assert_eq!(names, ["Guide -> World mapping", "My own name"]);
+
+    // An empty schedule is midnight; one that never runs is refused
+    app.put(format!("/playlists/{news}"))
+        .acting_as(&alice)
+        .json(json!({"auto_sync": true, "sync_interval": null}))
+        .await;
+    let (interval,): (String,) = column("sync_interval", news).await?;
+    assert_eq!(interval, "0 0 * * *");
+    app.put(format!("/playlists/{news}"))
+        .acting_as(&alice)
+        .json(json!({"sync_interval": "0 0 31 2 *", "auto_resync_retries": 11}))
+        .await
+        .assert_invalid(&["sync_interval", "auto_resync_retries"]);
+    Ok(())
+}
+
+#[laravel::test]
+async fn short_urls_follow_their_switch_and_the_uuid(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let news = playlist(&alice, "News", Values::new()).await?;
+    let other = playlist(&alice, "Other", Values::new()).await?;
+    let (taken,): (String,) = column("uuid", other).await?;
+    let short_urls = |uuid: String| async move {
+        db::table("short_urls")
+            .filter(col("destination_url").contains(uuid.as_str()))
+            .count()
+            .await
+    };
+
+    app.put(format!("/playlists/{news}"))
+        .acting_as(&alice)
+        .json(json!({"short_urls_enabled": true}))
+        .await
+        .assert_redirect();
+    let (uuid, stored): (String, Option<serde_json::Value>) = db::table("playlists")
+        .select(["uuid", "short_urls"])
+        .filter(col("id").eq(news))
+        .first()
+        .await?
+        .or_abort(404)?;
+    assert_eq!(short_urls(uuid.clone()).await?, 4);
+    let stored = stored.unwrap_or_default();
+    let kinds: Vec<&str> = stored
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|url| url["type"].as_str())
+        .collect();
+    assert_eq!(kinds, ["m3u", "hdhr", "epg", "epg_zip"]);
+
+    // A new UUID moves them
+    app.put(format!("/playlists/{news}"))
+        .acting_as(&alice)
+        .json(json!({"uuid": "my-news"}))
+        .await
+        .assert_redirect();
+    assert_eq!(short_urls(uuid).await?, 0);
+    assert_eq!(short_urls("my-news".to_owned()).await?, 4);
+
+    // A UUID must be free and well formed
+    app.put(format!("/playlists/{news}"))
+        .acting_as(&alice)
+        .json(json!({"uuid": taken}))
+        .await
+        .assert_invalid(&["uuid"]);
+    app.put(format!("/playlists/{news}"))
+        .acting_as(&alice)
+        .json(json!({"uuid": "no spaces!"}))
+        .await
+        .assert_invalid(&["uuid"]);
+
+    // Off removes them
+    app.put(format!("/playlists/{news}"))
+        .acting_as(&alice)
+        .json(json!({"short_urls_enabled": false}))
+        .await
+        .assert_redirect();
+    assert_eq!(short_urls("my-news".to_owned()).await?, 0);
+    let (stored,): (Option<serde_json::Value>,) = column("short_urls", news).await?;
+    assert!(stored.is_none());
     Ok(())
 }

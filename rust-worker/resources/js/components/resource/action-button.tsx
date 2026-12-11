@@ -23,7 +23,7 @@ import { __ } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { type Action } from '@/wayfinder/pages';
 
-import { type FieldValue, FormField, initialValue, isVisible } from './form-field';
+import { type FieldValue, FormField, initialValue, isVisible, payload } from './form-field';
 import { icons } from './icons';
 
 type Target = {
@@ -167,9 +167,7 @@ export function ActionDialog({
 
     const submit = (event: FormEvent) => {
         event.preventDefault();
-        // Hidden fields aren't sent, as Filament leaves hidden fields out of its data
-        const hidden = action.fields.filter((field) => !isVisible(field, form.data)).map((field) => field.name);
-        form.transform((data) => Object.fromEntries(Object.entries(data).filter(([name]) => !hidden.includes(name))));
+        form.transform((data) => payload(action.fields, data));
         form.submit(action.method, url, { preserveScroll: true, forceFormData: uploads, onSuccess });
     };
 
