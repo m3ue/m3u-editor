@@ -430,7 +430,7 @@ fn compare(a: Option<SortKey>, b: Option<SortKey>) -> Ordering {
 }
 
 /// `SORT_NATURAL`: digit runs compare as numbers.
-fn natural(a: &str, b: &str) -> Ordering {
+pub fn natural(a: &str, b: &str) -> Ordering {
     let (mut a, mut b) = (a.chars().peekable(), b.chars().peekable());
     loop {
         match (a.peek().copied(), b.peek().copied()) {
@@ -717,6 +717,34 @@ pub struct Field {
     pub regex_tester: Option<RegexTester>,
 }
 
+/// What a `Field::preview` opens: its heading, then whichever it has of a badged summary, a
+/// notice, and lists of items.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct PreviewPanel {
+    pub heading: String,
+    pub notice: Option<String>,
+    pub badge: Option<PreviewBadge>,
+    pub summary: Option<String>,
+    pub lists: Vec<PreviewList>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct PreviewBadge {
+    pub label: String,
+    pub tone: Tone,
+}
+
+/// A titled list of a preview's items, `count` beside its title, `more` under it when the
+/// list was cut short, its items ticked when `checked`.
+#[derive(Clone, Debug, Serialize)]
+pub struct PreviewList {
+    pub title: String,
+    pub count: Option<usize>,
+    pub items: Vec<String>,
+    pub checked: bool,
+    pub more: Option<String>,
+}
+
 /// The regex tester (`RegexTesterAction`): a panel that tries a pattern on sample values from
 /// `/regex-tester`, beside a text field (whose pattern it starts from, and may write back with
 /// the replacement) or a list's label.
@@ -948,6 +976,13 @@ pub enum Input {
     /// A row of buttons (Filament's `Actions` component).
     Actions {
         actions: Vec<FieldAction>,
+    },
+    /// A button that opens what `url` answers (a `PreviewPanel`), sent the fields it names
+    /// (its own repeater card's, in a repeater) as query values.
+    Preview {
+        url: String,
+        sends: Vec<String>,
+        tooltip: Option<String>,
     },
     /// A list of records, each a card of `fields` in `columns` columns (Filament's relationship
     /// repeater), posted as a list of objects. Each card is titled by the first of its
@@ -1437,6 +1472,19 @@ impl Field {
         Self::new(name, "", Input::Actions { actions })
     }
 
+    /// A button that opens the `PreviewPanel` at `url`, sent the `sends` fields.
+    pub fn preview(name: &str, label: &str, url: impl Into<String>, sends: &[&str], tooltip: &str) -> Self {
+        Self::new(
+            name,
+            label,
+            Input::Preview {
+                url: url.into(),
+                sends: sends.iter().map(|field| (*field).to_owned()).collect(),
+                tooltip: (!tooltip.is_empty()).then(|| tooltip.to_owned()),
+            },
+        )
+    }
+
     /// A list of records, each a card of `fields`, at `columns` columns.
     pub fn repeater(name: &str, label: &str, fields: Vec<Field>, columns: u8) -> Self {
         Self::new(
@@ -1563,6 +1611,7 @@ impl Field {
             | Input::List { .. }
             | Input::Callout { .. }
             | Input::Actions { .. }
+            | Input::Preview { .. }
             | Input::Repeater { .. }
             | Input::Tags { .. }
             | Input::SearchSelect { .. }

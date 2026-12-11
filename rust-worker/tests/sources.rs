@@ -2053,3 +2053,82 @@ async fn a_source_merges_with_the_users_local_media_once(app: Application) -> la
     assert_eq!(db::table("merged_playlists").count().await?, 1);
     Ok(())
 }
+
+#[laravel::test]
+async fn a_dynamic_group_rule_previews_what_it_matches(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let news = playlist(&alice, "News", Values::new()).await?;
+    let preview = |query: &str| {
+        app.get(format!("/playlists/{news}/dynamic-groups/preview?{query}"))
+            .acting_as(&alice)
+    };
+
+    preview("name=Hot&source=popular")
+        .await
+        .assert_ok()
+        .assert_json_path("heading", "Preview: Hot")
+        .assert_json_path("notice", "Select a content type and source first.");
+    preview("type=vod&source=popular")
+        .await
+        .assert_json_path("heading", "Preview dynamic group")
+        .assert_json_path(
+            "notice",
+            "TMDB is not configured. Add your TMDB API key in Settings → TMDB Integration.",
+        );
+
+    db::table("settings")
+        .filter(col("group").eq("general") & col("name").eq("tmdb_api_key"))
+        .delete()
+        .await?;
+    db::table("settings")
+        .insert(
+            Values::new()
+                .set("group", "general")
+                .set("name", "tmdb_api_key")
+                .set("payload", db::raw!("'\"a-key\"'::json")),
+        )
+        .await?;
+    for (title, tmdb_id, custom) in [
+        ("Zulu", "11", None),
+        ("alpha 10", "12", Some("Alpha 10")),
+        ("alpha 9", "13", None),
+    ] {
+        db::table("channels")
+            .insert(
+                Values::new()
+                    .set("name", title)
+                    .set("name_custom", custom)
+                    .set("tmdb_id", tmdb_id)
+                    .set("is_vod", true)
+                    .set("user_id", alice.id)
+                    .set("playlist_id", news),
+            )
+            .await?;
+    }
+    let _http = laravel::http::client::fake().with(
+        "*/movie/popular*",
+        json!({"results": [
+            {"id": 11, "title": "Zulu"},
+            {"id": 12, "title": "Alpha 10"},
+            {"id": 13, "title": "Alpha 9"},
+            {"id": 14, "title": "Missing", "release_date": "2024-05-01"},
+            {"id": 11, "title": "Zulu again"},
+        ], "total_pages": 1}),
+    );
+    preview("name=Popular&type=vod&source=popular&pages=1")
+        .await
+        .assert_json_path("badge.label", "3 entries matched")
+        .assert_json_path("badge.tone", "success")
+        .assert_json_path("summary", "4 titles returned by TMDB for this rule.")
+        .assert_json(json!({
+            "heading": "Preview: Popular",
+            "notice": null,
+            "badge": {"label": "3 entries matched", "tone": "success"},
+            "summary": "4 titles returned by TMDB for this rule.",
+            "lists": [
+                {"title": "In this playlist", "count": null, "items": ["alpha 9", "Alpha 10", "Zulu"], "checked": true, "more": null},
+                {"title": "Not in this playlist", "count": 1, "items": ["Missing (2024)"], "checked": false, "more": null},
+            ],
+        }));
+    Ok(())
+}

@@ -238,9 +238,9 @@ impl Client {
         decode(&Value::Array(providers))
     }
 
-    /// A results page's TMDB ids (`normalizeDiscoverResult()` then `tmdb_id > 0`), with the
+    /// A results page's titles (`normalizeDiscoverResult()` then `tmdb_id > 0`), with each
     /// item's media type (trending lists mix movies and shows).
-    async fn page(&self, path: &str, query: &[(&str, String)], media_type: &str) -> (Vec<(i64, String)>, Option<i64>) {
+    async fn page(&self, path: &str, query: &[(&str, String)], media_type: &str) -> (Vec<Found>, Option<i64>) {
         let Some(json) = self.get(path, query).await else {
             return (Vec::new(), Some(0));
         };
@@ -251,15 +251,14 @@ impl Client {
                 results
                     .iter()
                     .map(|item| {
-                        let id = item.get("id").map(int_cast).unwrap_or(0);
                         let kind = item
                             .get("media_type")
                             .filter(|kind| !kind.is_null())
                             .map(json::to_string)
                             .unwrap_or_else(|| media_type.into());
-                        (id, kind)
+                        Found::new(item, kind, media_type)
                     })
-                    .filter(|(id, _)| *id > 0)
+                    .filter(|found| found.id > 0)
                     .collect()
             })
             .unwrap_or_default();
@@ -268,22 +267,21 @@ impl Client {
     }
 
     /// Pages 1..=`pages` of a list endpoint; trending keeps only movies and shows.
-    async fn pages(&self, path: &str, media_type: &str, pages: i64, movies_and_shows_only: bool) -> Vec<i64> {
+    async fn pages(&self, path: &str, media_type: &str, pages: i64, movies_and_shows_only: bool) -> Vec<Found> {
         let mut ids = Vec::new();
         for page in 1..=pages {
             let (items, _) = self.page(path, &[("page", page.to_string())], media_type).await;
             ids.extend(
                 items
                     .into_iter()
-                    .filter(|(_, kind)| !movies_and_shows_only || kind == "movie" || kind == "tv")
-                    .map(|(id, _)| id),
+                    .filter(|found| !movies_and_shows_only || found.kind == "movie" || found.kind == "tv"),
             );
         }
         ids
     }
 
     /// `collectDiscoverPages()`: stop once TMDB reports no more pages.
-    async fn discover(&self, path: &str, params: &[(&str, String)], media_type: &str, max_pages: i64) -> Vec<i64> {
+    async fn discover(&self, path: &str, params: &[(&str, String)], media_type: &str, max_pages: i64) -> Vec<Found> {
         let mut all = Vec::new();
         let mut total_pages = i64::MAX;
         let mut page = 1;
@@ -296,7 +294,7 @@ impl Client {
             }
             query.push(("page", page.to_string()));
             let (items, total) = self.page(path, &query, media_type).await;
-            all.extend(items.into_iter().map(|(id, _)| id));
+            all.extend(items);
             total_pages = total.unwrap_or(1);
             page += 1;
         }
@@ -305,10 +303,20 @@ impl Client {
 
     /// `TmdbService::collectDynamicGroupResults()`' TMDB ids, unique in first-seen order.
     pub async fn dynamic_group_ids(&self, kind: &str, source: &str, params: &Value) -> Vec<String> {
+        self.dynamic_group_results(kind, source, params)
+            .await
+            .into_iter()
+            .map(|found| found.id.to_string())
+            .collect()
+    }
+
+    /// `TmdbService::collectDynamicGroupResults()`: the rule's titles, unique by TMDB id in
+    /// first-seen order.
+    pub async fn dynamic_group_results(&self, kind: &str, source: &str, params: &Value) -> Vec<Found> {
         let param = |name: &str| params.get(name).filter(|value| !value.is_null());
         let pages = param("pages").map(int_cast).unwrap_or(3).clamp(1, MAX_PAGES);
         let series = kind == "series";
-        let mut ids: Vec<i64> = Vec::new();
+        let mut ids: Vec<Found> = Vec::new();
 
         match source {
             "trending" => {
@@ -360,10 +368,39 @@ impl Client {
         }
 
         let mut seen = HashSet::new();
-        ids.into_iter()
-            .filter(|id| seen.insert(*id))
-            .map(|id| id.to_string())
-            .collect()
+        ids.into_iter().filter(|found| seen.insert(found.id)).collect()
+    }
+}
+
+/// A title TMDB listed (`normalizeDiscoverResult()`'s id, title and year).
+#[derive(Debug, Clone)]
+pub struct Found {
+    pub id: i64,
+    pub kind: String,
+    pub title: String,
+    pub year: Option<String>,
+}
+
+impl Found {
+    /// Normalized as the list's media type reads it (a show's name and first air date).
+    fn new(item: &Value, kind: String, media_type: &str) -> Self {
+        let text = |name: &str| item.get(name).filter(|value| !value.is_null()).map(json::to_string);
+        let tv = media_type == "tv";
+        let (first, second, date) = if tv {
+            ("name", "title", "first_air_date")
+        } else {
+            ("title", "name", "release_date")
+        };
+        Self {
+            id: item.get("id").map(int_cast).unwrap_or(0),
+            kind,
+            title: text(first)
+                .or_else(|| text(second))
+                .unwrap_or_else(|| "Unknown".to_owned()),
+            year: text(date)
+                .filter(|date| !date.is_empty())
+                .map(|date| date.chars().take(4).collect()),
+        }
     }
 }
 

@@ -378,7 +378,7 @@ function ColumnHeader({ table, column }: { table: Table; column: Column }) {
 }
 
 /** A badge's classes for its color. */
-const tones: Record<Tone, string> = {
+export const tones: Record<Tone, string> = {
     gray: '',
     info: 'bg-sky-500/10 text-sky-700 dark:text-sky-400',
     success: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400',

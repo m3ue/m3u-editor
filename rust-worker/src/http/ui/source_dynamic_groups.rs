@@ -4,11 +4,12 @@
 
 use std::collections::BTreeMap;
 
+use laravel::db::{self, col};
 use laravel::prelude::*;
 use laravel::validation::InvalidInput;
 use serde_json::{Map, Value, json};
 
-use super::resource::{Choice, Field, FormSection};
+use super::resource::{Choice, Field, FormSection, PreviewBadge, PreviewList, PreviewPanel, Tone, natural};
 use crate::media::tmdb::client::{MAX_PAGES, TV_NETWORKS};
 use crate::models::Playlist;
 use crate::support::settings::GeneralSettings;
@@ -161,6 +162,31 @@ pub(super) async fn section(playlist: &Playlist) -> laravel::Result<FormSection>
                 .help("Caching is currently disabled in Settings.")
                 .disabled(true)
                 .column_span(3),
+        );
+    }
+
+    // Matching runs against the playlist's synced rows, so there's nothing to preview before
+    // it's saved
+    if playlist.id != 0 {
+        fields.push(
+            Field::preview(
+                "dynamic_group_preview",
+                "Preview",
+                lookup("preview"),
+                &[
+                    "name",
+                    "type",
+                    "source",
+                    "genre_id",
+                    "network_id",
+                    "provider_id",
+                    "region",
+                    "time_window",
+                    "pages",
+                ],
+                "Preview the entries this rule currently matches",
+            )
+            .column_span_full(),
         );
     }
 
@@ -374,31 +400,10 @@ pub(super) fn check(rules: &[DynamicGroupRule]) -> laravel::Result<()> {
 /// card kept them).
 pub(super) async fn stored(rules: &[DynamicGroupRule]) -> laravel::Result<Value> {
     let caching = caching_enabled().await?;
-    let id = |value: &Option<String>| filled(value).and_then(|id| id.parse::<i64>().ok());
     Ok(rules
         .iter()
         .map(|rule| {
-            let mut params = Map::new();
-            match rule.source() {
-                "top_genre" => {
-                    params.insert("genre_id".into(), json!(id(&rule.genre_id)));
-                }
-                "tmdb_network" => {
-                    params.insert("network_id".into(), json!(id(&rule.network_id)));
-                }
-                "provider" => {
-                    params.insert("provider_id".into(), json!(id(&rule.provider_id)));
-                    params.insert("region".into(), json!(filled(&rule.region)));
-                }
-                "trending" => {
-                    params.insert("time_window".into(), json!(filled(&rule.time_window)));
-                }
-                _ => {}
-            }
-            params.insert(
-                "pages".into(),
-                json!(filled(&rule.pages).and_then(|pages| pages.parse::<i64>().ok())),
-            );
+            let params = tmdb_params(rule);
             let mut stored = json!({
                 "enabled": rule.enabled.unwrap_or(true),
                 "type": rule.r#type,
@@ -418,6 +423,33 @@ pub(super) async fn stored(rules: &[DynamicGroupRule]) -> laravel::Result<Value>
             stored
         })
         .collect())
+}
+
+/// A rule's `tmdb_params`: its source's own options and the pages to fetch.
+fn tmdb_params(rule: &DynamicGroupRule) -> Map<String, Value> {
+    let id = |value: &Option<String>| filled(value).and_then(|id| id.parse::<i64>().ok());
+    let mut params = Map::new();
+    match rule.source() {
+        "top_genre" => {
+            params.insert("genre_id".into(), json!(id(&rule.genre_id)));
+        }
+        "tmdb_network" => {
+            params.insert("network_id".into(), json!(id(&rule.network_id)));
+        }
+        "provider" => {
+            params.insert("provider_id".into(), json!(id(&rule.provider_id)));
+            params.insert("region".into(), json!(filled(&rule.region)));
+        }
+        "trending" => {
+            params.insert("time_window".into(), json!(filled(&rule.time_window)));
+        }
+        _ => {}
+    }
+    params.insert(
+        "pages".into(),
+        json!(filled(&rule.pages).and_then(|pages| pages.parse::<i64>().ok())),
+    );
+    params
 }
 
 /// What the genre and streaming service lookups are sent: the rule's content type, and the
@@ -484,4 +516,165 @@ pub async fn providers(
             .map(|(id, name)| Choice::new(&id.to_string(), &name))
             .collect(),
     ))
+}
+
+/// The rule a card's Preview is sent: the card as it's edited, before anything is saved.
+#[laravel::query]
+pub struct RulePreview {
+    name: Option<String>,
+    r#type: Option<String>,
+    source: Option<String>,
+    genre_id: Option<String>,
+    network_id: Option<String>,
+    provider_id: Option<String>,
+    region: Option<String>,
+    time_window: Option<String>,
+    pages: Option<String>,
+}
+
+/// A rule card's "Preview" (`getDynamicGroupPreviewData()`): the playlist's entries the rule
+/// matches now, and TMDB's titles it doesn't have, as a sync would attach them (the same
+/// TMDB collection and `itemsMatchingTmdbIds()`).
+pub async fn preview(
+    user: laravel::auth::Authenticated<crate::models::User>,
+    Params(record): Params<String>,
+    Query(query): Query<RulePreview>,
+) -> laravel::Result<Json<PreviewPanel>> {
+    let playlist = super::sources::find_or_new(&user, &record).await?;
+    let name = query.name.as_deref().map(str::trim).unwrap_or_default();
+    let heading = if name.is_empty() {
+        lang::trans("Preview dynamic group", &[])
+    } else {
+        lang::trans("Preview: :name", &[("name", &name)])
+    };
+    let notice = |message: &str| {
+        Ok(Json(PreviewPanel {
+            heading: heading.clone(),
+            notice: Some(lang::trans(message, &[])),
+            ..PreviewPanel::default()
+        }))
+    };
+    if playlist.id == 0 {
+        return notice("Save the playlist before previewing dynamic groups.");
+    }
+    let rule = DynamicGroupRule {
+        enabled: None,
+        r#type: query.r#type,
+        source: query.source,
+        genre_id: query.genre_id,
+        network_id: query.network_id,
+        provider_id: query.provider_id,
+        region: query.region,
+        time_window: query.time_window,
+        pages: query.pages,
+        name: None,
+        cache_enabled: None,
+        cache_never_expire: None,
+        cache_keep_days: None,
+        cache_max_items: None,
+    };
+    let kind = rule.kind().to_owned();
+    if !["vod", "series"].contains(&kind.as_str()) || rule.source().is_empty() {
+        return notice("Select a content type and source first.");
+    }
+    let settings = GeneralSettings::load().await?;
+    let Some(tmdb) = crate::media::on_demand::tmdb_config(&settings) else {
+        return notice("TMDB is not configured. Add your TMDB API key in Settings → TMDB Integration.");
+    };
+    let results = crate::media::tmdb::client::Client::new(tmdb)
+        .dynamic_group_results(&kind, rule.source(), &Value::Object(tmdb_params(&rule)))
+        .await;
+    if results.is_empty() {
+        return notice("TMDB returned no titles for this rule. Check the rule parameters, or try again later.");
+    }
+    let tmdb_ids: Vec<String> = results.iter().map(|found| found.id.to_string()).collect();
+
+    // `itemsMatchingTmdbIds()`: bounded by the TMDB ids (a few hundred at most), each with the
+    // name shown (a VOD channel's custom one first)
+    let items: Vec<(Option<String>, Option<String>)> = if kind == "vod" {
+        db::table("channels")
+            .select(["tmdb_id", "name", "name_custom"])
+            .filter(col("playlist_id").eq(playlist.id) & col("is_vod").eq(true))
+            .filter(col("tmdb_id").is_in(tmdb_ids))
+            .get::<(Option<String>, Option<String>, Option<String>)>()
+            .await?
+            .into_iter()
+            .map(|(tmdb_id, name, name_custom)| (tmdb_id, name_custom.or(name)))
+            .collect()
+    } else {
+        db::table("series")
+            .select(["tmdb_id", "name"])
+            .filter(col("playlist_id").eq(playlist.id))
+            .filter(col("tmdb_id").is_in(tmdb_ids))
+            .get()
+            .await?
+    };
+    let matched_ids: std::collections::HashSet<String> =
+        items.iter().filter_map(|(tmdb_id, _)| tmdb_id.clone()).collect();
+    let mut matched: Vec<String> = items.into_iter().map(|(_, name)| name.unwrap_or_default()).collect();
+    // SORT_NATURAL | SORT_FLAG_CASE
+    matched.sort_by(|a, b| natural(&a.to_lowercase(), &b.to_lowercase()));
+    let unmatched: Vec<String> = results
+        .iter()
+        .filter(|found| !matched_ids.contains(&found.id.to_string()))
+        .map(|found| match &found.year {
+            Some(year) => format!("{} ({year})", found.title),
+            None => found.title.clone(),
+        })
+        .collect();
+
+    let shown = 50;
+    let more = |total: usize| {
+        (total > shown).then(|| lang::trans("and :count more…", &[("count", &(total - shown).to_string())]))
+    };
+    let mut lists = Vec::new();
+    let mut notice = None;
+    if matched.is_empty() {
+        notice = Some(lang::trans(
+            if kind == "series" {
+                "Entries match by TMDB ID. If your series are missing TMDB IDs, run a playlist sync with TMDB matching enabled first."
+            } else {
+                "Entries match by TMDB ID. If your VOD channels are missing TMDB IDs, run a playlist sync with TMDB matching enabled first."
+            },
+            &[],
+        ));
+    } else {
+        lists.push(PreviewList {
+            title: lang::trans("In this playlist", &[]),
+            count: None,
+            more: more(matched.len()),
+            items: matched.iter().take(shown).cloned().collect(),
+            checked: true,
+        });
+    }
+    if !unmatched.is_empty() {
+        lists.push(PreviewList {
+            title: lang::trans("Not in this playlist", &[]),
+            count: Some(unmatched.len()),
+            more: more(unmatched.len()),
+            items: unmatched.into_iter().take(shown).collect(),
+            checked: false,
+        });
+    }
+    Ok(Json(PreviewPanel {
+        heading,
+        notice,
+        badge: Some(PreviewBadge {
+            label: lang::choice(
+                ":count entry matched|:count entries matched",
+                matched.len() as i64,
+                &[("count", &matched.len().to_string())],
+            ),
+            tone: if matched.is_empty() {
+                Tone::Warning
+            } else {
+                Tone::Success
+            },
+        }),
+        summary: Some(lang::trans(
+            ":total titles returned by TMDB for this rule.",
+            &[("total", &results.len().to_string())],
+        )),
+        lists,
+    }))
 }

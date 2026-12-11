@@ -106,6 +106,7 @@ pub fn routes(route: &mut Router) {
             route.get("/playlists/{record}/auto-add-channels", source_processing::auto_add_channels);
             route.post("/playlists/{record}/provider-timezone", source_output::provider_timezone);
             route.get("/playlists/{record}/dynamic-groups/genres", source_dynamic_groups::genres);
+            route.get("/playlists/{record}/dynamic-groups/preview", source_dynamic_groups::preview);
             route.get("/playlists/{record}/dynamic-groups/providers", source_dynamic_groups::providers);
             // make:resource adds routes above this line
         });

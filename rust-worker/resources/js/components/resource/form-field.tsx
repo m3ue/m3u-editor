@@ -46,6 +46,7 @@ import { FieldActionButton } from './field-action-button';
 import { icons } from './icons';
 import { ListInput } from './list-input';
 import { MultiSelect } from './multi-select';
+import { PreviewButton } from './preview-button';
 import { RegexTesterPanel } from './regex-tester';
 import { RepeaterInput, type RepeaterItem } from './repeater-input';
 import { SearchSelect } from './search-select';
@@ -56,7 +57,7 @@ import { useRemoteOptions } from './use-remote-options';
 export type FieldValue = string | boolean | string[] | RepeaterItem[] | File | null;
 
 /** Inputs that only show something, and send nothing. */
-export const showsOnly = new Set(['display', 'callout', 'actions']);
+export const showsOnly = new Set(['display', 'callout', 'actions', 'preview']);
 
 /** A field's starting value: the row's, else the field's default. */
 export function initialValue(field: FieldDefinition, values?: Record<string, unknown>): FieldValue {
@@ -80,6 +81,7 @@ export function initialValue(field: FieldDefinition, values?: Record<string, unk
         case 'display':
         case 'callout':
         case 'actions':
+        case 'preview':
             return null;
         case 'repeater':
             return [];
@@ -546,6 +548,17 @@ export function FormField({
         );
     }
 
+    if (field.input.type === 'preview') {
+        return (
+            <PreviewButton
+                label={field.label}
+                tooltip={field.input.tooltip}
+                url={field.input.url}
+                sends={field.input.sends}
+                context={context ?? {}}
+            />
+        );
+    }
     if (field.input.type === 'actions') {
         return (
             <div className="flex h-full flex-wrap items-end gap-2">

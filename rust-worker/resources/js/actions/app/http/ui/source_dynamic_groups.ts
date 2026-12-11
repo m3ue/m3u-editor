@@ -11,6 +11,14 @@ export const genres = $action<{ record: $Value } | [record: $Value] | $Value, ['
     segments: ['playlists', ['', { name: 'record' }], 'dynamic-groups', 'genres'],
 });
 
+/** `GET|HEAD /playlists/{record}/dynamic-groups/preview`: `app::http::ui::source_dynamic_groups::preview` */
+export const preview = $action<{ record: $Value } | [record: $Value] | $Value, ['get', 'head']>({
+    handler: 'app::http::ui::source_dynamic_groups::preview',
+    methods: ['get', 'head'],
+    uri: '/playlists/{record}/dynamic-groups/preview',
+    segments: ['playlists', ['', { name: 'record' }], 'dynamic-groups', 'preview'],
+});
+
 /** `GET|HEAD /playlists/{record}/dynamic-groups/providers`: `app::http::ui::source_dynamic_groups::providers` */
 export const providers = $action<{ record: $Value } | [record: $Value] | $Value, ['get', 'head']>({
     handler: 'app::http::ui::source_dynamic_groups::providers',
@@ -19,4 +27,4 @@ export const providers = $action<{ record: $Value } | [record: $Value] | $Value,
     segments: ['playlists', ['', { name: 'record' }], 'dynamic-groups', 'providers'],
 });
 
-export default { genres, providers };
+export default { genres, preview, providers };
