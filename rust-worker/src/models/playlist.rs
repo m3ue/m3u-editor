@@ -77,4 +77,45 @@ pub struct Playlist {
     pub enabled_vod_channels: HasMany<Channel>,
 }
 
+impl Playlist {
+    /// The upload (`uploads`, cast to an array): its stored path.
+    pub fn upload_path(&self) -> Option<String> {
+        Self::decode_upload(self.uploads.as_deref())
+    }
+
+    /// An `uploads` column: cast to an array, so the path as JSON (or the first of a list),
+    /// else a path written as is.
+    pub fn decode_upload(uploads: Option<&str>) -> Option<String> {
+        let uploads = uploads.filter(|uploads| !uploads.is_empty())?;
+        match serde_json::from_str::<Value>(uploads) {
+            Ok(Value::String(path)) => Some(path).filter(|path| !path.is_empty()),
+            Ok(Value::Array(paths)) => paths.first().and_then(Value::as_str).map(str::to_owned),
+            Ok(_) => None,
+            Err(_) => Some(uploads.to_owned()),
+        }
+    }
+}
+
 owner_policy!(PlaylistPolicy for Playlist);
+
+#[cfg(test)]
+mod tests {
+    use super::Playlist;
+
+    #[test]
+    fn decodes_an_upload_as_php_casts_it() {
+        let decode = |uploads: Option<&str>| Playlist::decode_upload(uploads);
+        assert_eq!(
+            decode(Some(r#""playlist\/list.m3u""#)).as_deref(),
+            Some("playlist/list.m3u")
+        );
+        assert_eq!(
+            decode(Some(r#"["playlist/a.m3u","b.m3u"]"#)).as_deref(),
+            Some("playlist/a.m3u")
+        );
+        assert_eq!(decode(Some("uploads/list.m3u")).as_deref(), Some("uploads/list.m3u"));
+        assert_eq!(decode(Some("null")), None);
+        assert_eq!(decode(Some("")), None);
+        assert_eq!(decode(None), None);
+    }
+}

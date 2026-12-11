@@ -584,8 +584,9 @@ async fn m3u_options(playlist: &Playlist) -> laravel::Result<m3u::Options> {
 
 /// `localPlaylistFile()`: the upload, else a local `url`.
 async fn local_playlist_file(playlist: &Playlist) -> laravel::Result<Option<String>> {
-    if let Some(upload) = playlist.uploads.as_deref().filter(|upload| !strings::falsy(upload))
-        && laravel::storage::disk("local")?.exists(upload).await?
+    // `uploads` is cast to an array, so the path is stored as JSON
+    if let Some(upload) = crate::models::Playlist::decode_upload(playlist.uploads.as_deref())
+        && laravel::storage::disk("local")?.exists(&upload).await?
     {
         return Ok(Some(storage::local_disk().join(upload).to_string_lossy().into_owned()));
     }

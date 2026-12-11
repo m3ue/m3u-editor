@@ -398,8 +398,8 @@ pub async fn delete(playlist: &Playlist) -> laravel::Result<()> {
     let disk = laravel::storage::disk("local")?;
     // Storage returns false rather than failing, as the hook expects
     let _ = disk.delete_directory(&format!("playlist/{}", playlist.uuid)).await;
-    if let Some(uploads) = playlist.uploads.as_deref().filter(|uploads| !uploads.is_empty()) {
-        let _ = disk.delete(uploads).await;
+    if let Some(uploads) = playlist.upload_path() {
+        let _ = disk.delete(&uploads).await;
     }
 
     // Each recording through its own delete, so its files go too (not just the cascade)
