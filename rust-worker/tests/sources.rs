@@ -1,6 +1,6 @@
 //! Sources: the user's provider playlists, with their counts, and the actions on them.
 
-use app::jobs::{DuplicatePlaylist, RefreshDynamicGroups, RunFollowUps, RunPostProcess};
+use app::jobs::{DuplicatePlaylist, ProcessPlaylistImport, RefreshDynamicGroups, RunFollowUps, RunPostProcess};
 use app::models::User;
 use app::playlist::follow_ups::FollowUp;
 use laravel::db::{self, Values, col};
@@ -1684,5 +1684,122 @@ async fn the_dvr_requests_and_aiostreams_tabs_save_their_settings(app: Applicati
         .await?;
     assert_eq!(kept, Some((false, "mkv".to_owned(), 120)));
     assert_eq!(db::table("dvr_settings").count().await?, 1);
+    Ok(())
+}
+
+#[laravel::test]
+async fn creating_a_source_saves_it_and_queues_its_first_import(app: Application) -> laravel::Result<()> {
+    let queue = queue::fake().only::<ProcessPlaylistImport>();
+    let alice = user("alice@example.com").await?;
+    let spare: i64 = db::table("playlist_auths")
+        .insert_get_id(
+            Values::new()
+                .set("user_id", alice.id)
+                .set("name", "Spare")
+                .set("username", "spare")
+                .set("password", "spare-pass"),
+            "id",
+        )
+        .await?;
+
+    // The form starts from the create defaults, with the Auth step after Type
+    app.get("/playlists/create")
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("sources/Edit")
+        .equals("form.url", "/playlists")
+        .equals("form.tabs.2.name", "auth")
+        .equals("form.values.auth_option", "none")
+        .equals("form.values.auto_sort", true)
+        .equals("form.values.xtream_output", "ts");
+
+    // A name and a new auth's fields are needed, and its credentials must be URL safe
+    app.post("/playlists")
+        .acting_as(&alice)
+        .json(json!({"auth_option": "create", "auth_username": "has space"}))
+        .await
+        .assert_invalid(&["auth_username"]);
+    app.post("/playlists")
+        .acting_as(&alice)
+        .json(json!({"name": "", "auth_option": "create", "auth_name": "", "auth_username": ""}))
+        .await
+        .assert_invalid(&["name", "auth_name", "auth_username", "auth_password"]);
+
+    app.post("/playlists")
+        .acting_as(&alice)
+        .json(json!({
+            "name": "News",
+            "xtream": "1",
+            "xtream_url": "http://provider.test/",
+            "xtream_username": "user",
+            "xtream_password": "pass",
+            "xtream_output": "ts",
+            "auth_option": "create",
+            "auth_name": "Viewer",
+            "auth_username": "viewer",
+            "auth_password": "viewer-pass",
+        }))
+        .await
+        .assert_redirect_to("/playlists");
+    let (news,): (i64,) = db::table("playlists")
+        .select(["id"])
+        .filter(col("name").eq("News") & col("user_id").eq(alice.id))
+        .first()
+        .await?
+        .or_abort(404)?;
+    assert_eq!(column::<String>("status", news).await?, "pending");
+    assert_eq!(column::<String>("sync_interval", news).await?, "0 0 * * *");
+    assert!(column::<bool>("auto_sort", news).await?);
+    assert_eq!(column::<i32>("streams", news).await?, 0);
+    let config = column::<serde_json::Value>("xtream_config", news).await?;
+    assert_eq!(config["url"], "http://provider.test");
+    let (auth,): (i64,) = db::table("playlist_auths")
+        .select(["id"])
+        .filter(col("name").eq("Viewer") & col("username").eq("viewer"))
+        .first()
+        .await?
+        .or_abort(404)?;
+    assert!(
+        db::table("authenticatables")
+            .filter(col("playlist_auth_id").eq(auth) & col("authenticatable_id").eq(news))
+            .exists()
+            .await?
+    );
+    assert!(
+        db::table("sync_runs")
+            .filter(col("playlist_id").eq(news))
+            .exists()
+            .await?
+    );
+    queue.assert_pushed_where::<ProcessPlaylistImport>(|job| {
+        job.playlist_id == news && job.is_new && !job.force && job.sync_run_id.is_some()
+    });
+
+    // An M3U source takes an existing unassigned auth
+    app.post("/playlists")
+        .acting_as(&alice)
+        .json(json!({
+            "name": "Movies",
+            "xtream": "0",
+            "url": "http://provider.test/list.m3u",
+            "auth_option": "existing",
+            "existing_auth_id": spare.to_string(),
+        }))
+        .await
+        .assert_redirect_to("/playlists");
+    let (movies,): (i64,) = db::table("playlists")
+        .select(["id"])
+        .filter(col("name").eq("Movies"))
+        .first()
+        .await?
+        .or_abort(404)?;
+    assert!(
+        db::table("authenticatables")
+            .filter(col("playlist_auth_id").eq(spare) & col("authenticatable_id").eq(movies))
+            .exists()
+            .await?
+    );
     Ok(())
 }

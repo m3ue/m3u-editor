@@ -515,6 +515,7 @@ pub enum Icon {
     History,
     KeyRound,
     Link,
+    LockOpen,
     Pencil,
     Plus,
     RefreshCw,

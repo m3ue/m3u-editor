@@ -221,7 +221,7 @@ name: string, label: string, icon: Icon | null, sections: Array<FormSection>, };
  * The icons actions may show (Lucide's, in `components/resource/icons.ts`). Add one in both
  * places.
  */
-export type Icon = "archive-restore" | "arrow-up-right" | "ban" | "bell-ring" | "calendar-clock" | "clock" | "copy" | "database-backup" | "download" | "ellipsis" | "eraser" | "external-link" | "eye" | "file-text" | "film" | "fingerprint" | "globe" | "history" | "key-round" | "link" | "pencil" | "plus" | "refresh-cw" | "rotate-ccw" | "scroll-text" | "settings" | "signal" | "sparkles" | "square-plus" | "trash2" | "trophy" | "tv" | "upload" | "user-plus" | "venetian-mask" | "video" | "zap";
+export type Icon = "archive-restore" | "arrow-up-right" | "ban" | "bell-ring" | "calendar-clock" | "clock" | "copy" | "database-backup" | "download" | "ellipsis" | "eraser" | "external-link" | "eye" | "file-text" | "film" | "fingerprint" | "globe" | "history" | "key-round" | "link" | "lock-open" | "pencil" | "plus" | "refresh-cw" | "rotate-ccw" | "scroll-text" | "settings" | "signal" | "sparkles" | "square-plus" | "trash2" | "trophy" | "tv" | "upload" | "user-plus" | "venetian-mask" | "video" | "zap";
 
 /**
  * What a field takes.

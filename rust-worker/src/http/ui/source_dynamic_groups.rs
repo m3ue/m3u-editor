@@ -66,7 +66,7 @@ pub(super) async fn section(playlist: &Playlist) -> laravel::Result<FormSection>
             )
         })
         .collect();
-    let lookup = |list: &str| format!("/playlists/{}/dynamic-groups/{list}", playlist.id);
+    let lookup = |list: &str| format!("{}/dynamic-groups/{list}", super::sources::record_path(playlist));
 
     let mut fields = vec![
         Field::toggle("enabled", "Enabled").on().column_span(1),
@@ -439,10 +439,10 @@ fn tmdb_kind(lookup: &TmdbLookup) -> &'static str {
 /// The Genre select's options: TMDB's movie or TV genres (none without a TMDB key).
 pub async fn genres(
     user: laravel::auth::Authenticated<crate::models::User>,
-    Params(id): Params<i64>,
+    Params(record): Params<String>,
     Query(lookup): Query<TmdbLookup>,
 ) -> laravel::Result<Json<Vec<Choice>>> {
-    super::sources::find(&user, id).await?;
+    super::sources::find_or_new(&user, &record).await?;
     let settings = GeneralSettings::load().await?;
     let Some(tmdb) = crate::media::on_demand::tmdb_config(&settings) else {
         return Ok(Json(Vec::new()));
@@ -461,10 +461,10 @@ pub async fn genres(
 /// The Streaming Service select's options: the region's services (US without one).
 pub async fn providers(
     user: laravel::auth::Authenticated<crate::models::User>,
-    Params(id): Params<i64>,
+    Params(record): Params<String>,
     Query(lookup): Query<TmdbLookup>,
 ) -> laravel::Result<Json<Vec<Choice>>> {
-    super::sources::find(&user, id).await?;
+    super::sources::find_or_new(&user, &record).await?;
     let settings = GeneralSettings::load().await?;
     let Some(tmdb) = crate::media::on_demand::tmdb_config(&settings) else {
         return Ok(Json(Vec::new()));

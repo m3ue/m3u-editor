@@ -593,6 +593,154 @@ pub(super) async fn find(user: &User, id: i64) -> laravel::Result<Playlist> {
         .or_abort(404)
 }
 
+/// A record route's source, or for `create` the unsaved one the create form starts from (so
+/// the form's lookups and connection tests work before it's saved).
+pub(super) async fn find_or_new(user: &User, record: &str) -> laravel::Result<Playlist> {
+    if record == "create" {
+        return new_source(user).await;
+    }
+    let id = record.parse().ok().or_abort(404)?;
+    find(user, id).await
+}
+
+/// A source's record path, `/playlists/create` while it's still unsaved.
+pub(super) fn record_path(playlist: &Playlist) -> String {
+    if playlist.id == 0 {
+        "/playlists/create".to_owned()
+    } else {
+        format!("/playlists/{}", playlist.id)
+    }
+}
+
+/// An unsaved source with the create form's defaults (`PlaylistResource::getFormSteps()`'s
+/// `default()`s over the table's own).
+pub(super) async fn new_source(user: &User) -> laravel::Result<Playlist> {
+    let settings = GeneralSettings::load().await?;
+    Ok(Playlist {
+        id: 0,
+        uuid: crate::support::strings::ordered_uuid(app_time::instant()),
+        user_id: Some(user.id),
+        name: String::new(),
+        url: None,
+        status: "pending".to_owned(),
+        sync_time: None,
+        channels: 0,
+        synced: None,
+        errors: None,
+        auto_merge_config: None,
+        auto_sync_to_custom_config: None,
+        progress: 100.0,
+        vod_progress: 100.0,
+        series_progress: 100.0,
+        preserve_vod_metadata: false,
+        prefer_media_server_sources: false,
+        import_prefs: None,
+        auto_merge_channels_enabled: false,
+        auto_merge_deactivate_failover: false,
+        url_find_replace_rules: None,
+        find_replace_rules: None,
+        channel_enable_rules: None,
+        sort_alpha_config: None,
+        enable_channels: false,
+        enable_vod_channels: false,
+        enable_series: false,
+        auto_probe_streams: false,
+        auto_probe_streams_only_unprobed: true,
+        auto_probe_streams_include_disabled: false,
+        auto_probe_vod_streams: false,
+        auto_probe_vod_streams_only_unprobed: true,
+        auto_probe_vod_streams_include_disabled: false,
+        auto_probe_vod_streams_retry_failed_days: 7,
+        auto_probe_vod_streams_failure_threshold: 80,
+        auto_probe_series_scope: "all".to_owned(),
+        probe_use_batching: false,
+        probe_timeout: 15,
+        auto_fetch_series_metadata: Some(false),
+        auto_sync_series_stream_files: false,
+        include_series_in_m3u: Some(false),
+        preserve_series_metadata: false,
+        auto_fetch_vod_metadata: false,
+        auto_sync_vod_stream_files: false,
+        include_vod_in_m3u: Some(false),
+        reclassify_vod_groups_to_tmdb_genres: false,
+        reclassify_series_categories_to_tmdb_genres: false,
+        dynamic_groups_config: None,
+        aiostreams_integration_id: None,
+        processing: None,
+        auto_sync: true,
+        sync_interval: String::new(),
+        xtream: false,
+        xtream_config: Some(serde_json::json!({"output": "ts", "import_epg": true})),
+        xtream_fallback_urls: None,
+        xtream_status: None,
+        enable_proxy: false,
+        available_streams: 0,
+        hdhr_enabled: true,
+        m3u_enabled: true,
+        xapi_enabled: true,
+        xmltv_enabled: true,
+        sync_logs_enabled: true,
+        auto_sort: true,
+        auto_sort_groups: true,
+        auto_sort_categories: false,
+        disable_catchup: false,
+        disable_m3u_xtream_format: false,
+        output_tvg_type: false,
+        auto_channel_increment: false,
+        force_channel_numbering: false,
+        channel_start: 1,
+        sort_by_channel_number: false,
+        enable_logo_proxy: false,
+        streams: 0,
+        server_timezone: None,
+        strict_live_ts: None,
+        use_sticky_session: None,
+        stream_profile_id: None,
+        vod_stream_profile_id: None,
+        custom_headers: None,
+        share_cache_across_playlists: settings.bool("default_share_cache_across_playlists", false),
+        cache_retention_mode: None,
+        cache_prefetch_episodes: 0,
+        cache_prefetch_keep_days: 3,
+        dummy_epg: false,
+        id_channel_by: "stream_id".to_owned(),
+        dummy_epg_category: false,
+        dummy_epg_length: Some("120".to_owned()),
+        dummy_epg_days: 5,
+        dummy_epg_fallback_order: None,
+        source_type: None,
+        uploads: None,
+        user_agent: Some("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/115.0.0.0 Safari/537.36".to_owned()),
+        disable_ssl_verification: false,
+        profiles_enabled: false,
+        bypass_provider_limits: false,
+        enable_provider_affinity: false,
+        profiles_redirect: !can_use_proxy(user),
+        profiles_redirect_poll_provider: true,
+        profiles_redirect_cache_seconds: 10,
+        profiles_redirect_hold_seconds: 3600,
+        is_network_playlist: false,
+        short_urls_enabled: false,
+        short_urls: None,
+        backup_before_sync: false,
+        auto_resync_on_failure: true,
+        auto_resync_retries: 3,
+        default_auth_mode: "uuid".to_owned(),
+        default_auth_password: None,
+        internal_auth_secret: None,
+        created_at: None,
+        updated_at: None,
+        groups: Default::default(),
+        series: Default::default(),
+        enabled_series: Default::default(),
+        live_channels: Default::default(),
+        enabled_live_channels: Default::default(),
+        vod_channels: Default::default(),
+        enabled_vod_channels: Default::default(),
+        __connection: Default::default(),
+    })
+}
+
 /// The user's sources the keys name.
 async fn selected(user: &User, keys: &[String]) -> laravel::Result<Vec<Playlist>> {
     let ids: Vec<i64> = keys.iter().filter_map(|key| key.parse().ok()).collect();

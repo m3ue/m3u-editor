@@ -241,6 +241,112 @@ pub async fn set_flag(playlist: &Playlist, flag: Flag, value: bool, now: Timesta
     save(playlist, &after, None, now).await
 }
 
+/// The columns the source form saves, passed to `$macro!($playlist, ...)`.
+macro_rules! saved_columns {
+    ($macro:ident, $playlist:expr) => {
+        $macro!(
+            $playlist,
+            name,
+            uuid,
+            enable_proxy,
+            url,
+            uploads,
+            xtream,
+            xtream_fallback_urls,
+            user_agent,
+            disable_ssl_verification,
+            profiles_enabled,
+            bypass_provider_limits,
+            enable_provider_affinity,
+            profiles_redirect,
+            profiles_redirect_poll_provider,
+            profiles_redirect_cache_seconds,
+            profiles_redirect_hold_seconds,
+            auto_sync,
+            sync_interval,
+            xtream_config,
+            short_urls_enabled,
+            short_urls,
+            backup_before_sync,
+            auto_resync_on_failure,
+            auto_resync_retries,
+            default_auth_mode,
+            default_auth_password,
+            internal_auth_secret,
+            import_prefs,
+            auto_merge_config,
+            auto_sync_to_custom_config,
+            auto_merge_channels_enabled,
+            auto_merge_deactivate_failover,
+            url_find_replace_rules,
+            find_replace_rules,
+            channel_enable_rules,
+            sort_alpha_config,
+            enable_channels,
+            enable_vod_channels,
+            enable_series,
+            auto_probe_streams,
+            auto_probe_streams_only_unprobed,
+            auto_probe_streams_include_disabled,
+            auto_probe_vod_streams,
+            auto_probe_vod_streams_only_unprobed,
+            auto_probe_vod_streams_include_disabled,
+            auto_probe_vod_streams_retry_failed_days,
+            auto_probe_vod_streams_failure_threshold,
+            auto_probe_series_scope,
+            probe_use_batching,
+            probe_timeout,
+            auto_fetch_series_metadata,
+            auto_sync_series_stream_files,
+            include_series_in_m3u,
+            preserve_series_metadata,
+            auto_fetch_vod_metadata,
+            auto_sync_vod_stream_files,
+            include_vod_in_m3u,
+            preserve_vod_metadata,
+            prefer_media_server_sources,
+            reclassify_vod_groups_to_tmdb_genres,
+            reclassify_series_categories_to_tmdb_genres,
+            dynamic_groups_config,
+            aiostreams_integration_id,
+            hdhr_enabled,
+            m3u_enabled,
+            xapi_enabled,
+            xmltv_enabled,
+            sync_logs_enabled,
+            auto_sort,
+            auto_sort_groups,
+            auto_sort_categories,
+            disable_catchup,
+            disable_m3u_xtream_format,
+            output_tvg_type,
+            auto_channel_increment,
+            force_channel_numbering,
+            channel_start,
+            sort_by_channel_number,
+            enable_logo_proxy,
+            streams,
+            server_timezone,
+            strict_live_ts,
+            use_sticky_session,
+            stream_profile_id,
+            vod_stream_profile_id,
+            custom_headers,
+            share_cache_across_playlists,
+            cache_retention_mode,
+            cache_prefetch_episodes,
+            cache_prefetch_keep_days,
+            dummy_epg,
+            id_channel_by,
+            dummy_epg_category,
+            dummy_epg_length,
+            dummy_epg_days,
+            dummy_epg_fallback_order,
+            available_streams,
+        )
+    };
+}
+
 /// `$playlist->update(...)`: the columns `after` changes, saved with the model's `updating`
 /// fixes (an empty interval becomes midnight, the Xtream URL loses a trailing slash, and the
 /// short URLs are made or removed as their switch or the UUID changes, and a new default login
@@ -264,106 +370,7 @@ pub async fn save(before: &Playlist, after: &Playlist, root: Option<&str>, now: 
     }
     macro_rules! columns {
         ($after:expr) => {
-            changed!(
-                $after,
-                name,
-                uuid,
-                enable_proxy,
-                url,
-                uploads,
-                xtream,
-                xtream_fallback_urls,
-                user_agent,
-                disable_ssl_verification,
-                profiles_enabled,
-                bypass_provider_limits,
-                enable_provider_affinity,
-                profiles_redirect,
-                profiles_redirect_poll_provider,
-                profiles_redirect_cache_seconds,
-                profiles_redirect_hold_seconds,
-                auto_sync,
-                sync_interval,
-                xtream_config,
-                short_urls_enabled,
-                short_urls,
-                backup_before_sync,
-                auto_resync_on_failure,
-                auto_resync_retries,
-                default_auth_mode,
-                default_auth_password,
-                internal_auth_secret,
-                import_prefs,
-                auto_merge_config,
-                auto_sync_to_custom_config,
-                auto_merge_channels_enabled,
-                auto_merge_deactivate_failover,
-                url_find_replace_rules,
-                find_replace_rules,
-                channel_enable_rules,
-                sort_alpha_config,
-                enable_channels,
-                enable_vod_channels,
-                enable_series,
-                auto_probe_streams,
-                auto_probe_streams_only_unprobed,
-                auto_probe_streams_include_disabled,
-                auto_probe_vod_streams,
-                auto_probe_vod_streams_only_unprobed,
-                auto_probe_vod_streams_include_disabled,
-                auto_probe_vod_streams_retry_failed_days,
-                auto_probe_vod_streams_failure_threshold,
-                auto_probe_series_scope,
-                probe_use_batching,
-                probe_timeout,
-                auto_fetch_series_metadata,
-                auto_sync_series_stream_files,
-                include_series_in_m3u,
-                preserve_series_metadata,
-                auto_fetch_vod_metadata,
-                auto_sync_vod_stream_files,
-                include_vod_in_m3u,
-                preserve_vod_metadata,
-                prefer_media_server_sources,
-                reclassify_vod_groups_to_tmdb_genres,
-                reclassify_series_categories_to_tmdb_genres,
-                dynamic_groups_config,
-                aiostreams_integration_id,
-                hdhr_enabled,
-                m3u_enabled,
-                xapi_enabled,
-                xmltv_enabled,
-                sync_logs_enabled,
-                auto_sort,
-                auto_sort_groups,
-                auto_sort_categories,
-                disable_catchup,
-                disable_m3u_xtream_format,
-                output_tvg_type,
-                auto_channel_increment,
-                force_channel_numbering,
-                channel_start,
-                sort_by_channel_number,
-                enable_logo_proxy,
-                streams,
-                server_timezone,
-                strict_live_ts,
-                use_sticky_session,
-                stream_profile_id,
-                vod_stream_profile_id,
-                custom_headers,
-                share_cache_across_playlists,
-                cache_retention_mode,
-                cache_prefetch_episodes,
-                cache_prefetch_keep_days,
-                dummy_epg,
-                id_channel_by,
-                dummy_epg_category,
-                dummy_epg_length,
-                dummy_epg_days,
-                dummy_epg_fallback_order,
-                available_streams,
-            )
+            saved_columns!(changed, $after)
         };
     }
     if columns!(after).1.is_empty() {
@@ -450,6 +457,81 @@ pub async fn save(before: &Playlist, after: &Playlist, root: Option<&str>, now: 
         crate::playlist::follow_ups::strm_refresh(before.id).await?;
     }
     crate::playlist::profiles::playlist_updated(before.id).await
+}
+
+/// `Playlist::create(...)` from the source form: every saved column inserted, with the
+/// model's `creating` fixes (an empty interval becomes midnight, the Xtream URL loses a
+/// trailing slash). The `created` hooks are the caller's. Returns the new id.
+pub async fn create(playlist: &Playlist, now: Timestamp) -> laravel::Result<i64> {
+    let mut playlist = playlist.clone();
+    if playlist.sync_interval.is_empty() {
+        playlist.sync_interval = "0 0 * * *".to_owned();
+    }
+    if let Some(config) = playlist.xtream_config.as_mut()
+        && let Some(url) = config.get("url").and_then(serde_json::Value::as_str)
+        && url.ends_with('/')
+    {
+        let trimmed = url.trim_end_matches('/').to_owned();
+        config["url"] = json!(trimmed);
+    }
+    macro_rules! every {
+        ($playlist:expr, $($column:ident),* $(,)?) => {{
+            let mut values = Values::new();
+            $(values = values.set(stringify!($column), $playlist.$column.clone());)*
+            values
+        }};
+    }
+    let values = saved_columns!(every, playlist)
+        .set("user_id", playlist.user_id)
+        .set("status", playlist.status.as_str())
+        .set("created_at", now)
+        .set("updated_at", now);
+    db::table("playlists").insert_get_id(values, "id").await
+}
+
+/// `PlaylistListener::handlePlaylistCreated()`: a network's source is done (its content comes
+/// from its networks); any other gets its primary profile when profiles are on, the first
+/// import, then the `created` post processes.
+pub async fn created(playlist_id: i64, now: Timestamp) -> laravel::Result<()> {
+    let Some(playlist) = Playlist::query().find(playlist_id).await? else {
+        return Ok(());
+    };
+    if playlist.is_network_playlist {
+        db::table("playlists")
+            .filter(col("id").eq(playlist_id))
+            .update(Values::new().set("status", "completed").set("updated_at", now))
+            .await?;
+        return Ok(());
+    }
+    if playlist.profiles_enabled {
+        crate::playlist::profiles::ensure_primary_profile(playlist_id).await?;
+    }
+    let started = Started {
+        playlist_id,
+        user_id: playlist.user_id,
+        updated_at: playlist.updated_at,
+        trigger: "playlist_created",
+    };
+    let sync_run_id = sync_pipeline::start_import(&started, now).await?;
+    crate::jobs::ProcessPlaylistImport {
+        playlist_id,
+        force: false,
+        is_new: true,
+        sync_run_id: Some(sync_run_id),
+        queued_at: app_time::instant().as_microsecond() as f64 / 1_000_000.0,
+    }
+    .dispatch()
+    .await?;
+    post_process::dispatch(
+        post_process::Target {
+            kind: post_process::Kind::Playlist,
+            id: playlist_id,
+            attributes: None,
+        },
+        "created",
+        None,
+    )
+    .await
 }
 
 /// "Assigned Auths" saved (`afterStateUpdated()`): the auths no longer picked are unassigned

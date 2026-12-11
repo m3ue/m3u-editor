@@ -150,7 +150,7 @@ pub(super) async fn tab(playlist: &Playlist, user: &User, settings: &GeneralSett
                 FieldAction::new(
                     "get_provider_value",
                     "Get from playlist status",
-                    format!("/playlists/{}/provider-timezone", playlist.id),
+                    format!("{}/provider-timezone", super::sources::record_path(playlist)),
                 )
                 .icon(Icon::Clock),
             ),
@@ -624,9 +624,9 @@ pub(super) async fn apply(input: OutputForm, user: &User, after: &mut Playlist) 
 /// reported, filled into the form (saved with it).
 pub async fn provider_timezone(
     user: laravel::auth::Authenticated<User>,
-    Params(id): Params<i64>,
+    Params(record): Params<String>,
 ) -> laravel::Result<Redirect> {
-    let playlist = super::sources::find(&user, id).await?;
+    let playlist = super::sources::find_or_new(&user, &record).await?;
     let timezone = playlist
         .xtream_status
         .as_ref()

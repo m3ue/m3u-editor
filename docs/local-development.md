@@ -142,7 +142,7 @@ What runs where today. Update this section as work moves from PHP to Rust.
 
 **Rust** (`rust-worker/`):
 
-- The UI: the dashboard, sign-in, Backup & Restore, Users (with impersonation), and Sources (the list, with its actions, delete and switches, and the edit form's General, Auth, Type (with Provider Profiles and the connection tests) and Scheduling tabs, and Processing (import preferences, stream probing, auto-enable, series, VOD and media server options, Dynamic Groups (TMDB), the find & replace, enable/disable and sort rules, Auto-Merge and Auto-Add to Custom Playlist; not yet its regex tester or Dynamic Groups preview), Output, and the DVR, Requests and AIOStreams tabs the playlist forms share); the create form isn't ported yet). Pages not ported yet say that they aren't available yet. New list pages start from `m3ue-worker make:resource` (see `rust-worker/AGENTS.md`).
+- The UI: the dashboard, sign-in, Backup & Restore, Users (with impersonation), and Sources (the list, with its actions, delete and switches, and the edit form's General, Auth, Type (with Provider Profiles and the connection tests) and Scheduling tabs, and Processing (import preferences, stream probing, auto-enable, series, VOD and media server options, Dynamic Groups (TMDB), the find & replace, enable/disable and sort rules, Auto-Merge and Auto-Add to Custom Playlist; not yet its regex tester or Dynamic Groups preview), Output, and the DVR, Requests and AIOStreams tabs the playlist forms share), and the create form, which queues the new source's first import; not yet the edit page's other actions (Copy Changes, Migrate Provider, the TMDB fetches))). Pages not ported yet say that they aren't available yet. New list pages start from `m3ue-worker make:resource` (see `rust-worker/AGENTS.md`).
 - The public routes: playlists (M3U), EPGs, the Xtream API, HDHomeRun, streams and media proxies, artwork, short URLs, a network's live HLS broadcast, and the M3U TV web app.
 - Network broadcasts: the `network:broadcast` daemon (with `network:broadcast:ensure` and `network:broadcast:heal`), the panel's start and stop, and m3u-proxy's broadcast callbacks.
 - The panel API (`/internal/panel/*`), which the Filament panel calls for its actions.
@@ -170,5 +170,5 @@ What runs where today. Update this section as work moves from PHP to Rust.
 **Next:**
 
 1. The remaining PHP callbacks and jobs, so every background job runs in Rust.
-2. The UI pages: Sources' create form.
+2. The UI pages: Sources' remaining actions (the regex tester, Dynamic Groups preview, Copy Changes, Migrate Provider, the TMDB fetches).
 3. Removing PHP, nginx's PHP routes, and PHP's Horizon.

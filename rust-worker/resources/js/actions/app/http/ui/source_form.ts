@@ -3,12 +3,28 @@
 
 import { action as $action, type ParamValue as $Value } from '../../../../wayfinder';
 
+/** `GET|HEAD /playlists/create`: `app::http::ui::source_form::create` */
+export const create = $action<void, ['get', 'head']>({
+    handler: 'app::http::ui::source_form::create',
+    methods: ['get', 'head'],
+    uri: '/playlists/create',
+    segments: ['playlists', 'create'],
+});
+
 /** `GET|HEAD /playlists/{record}/edit`: `app::http::ui::source_form::edit` */
 export const edit = $action<{ record: $Value } | [record: $Value] | $Value, ['get', 'head']>({
     handler: 'app::http::ui::source_form::edit',
     methods: ['get', 'head'],
     uri: '/playlists/{record}/edit',
     segments: ['playlists', ['', { name: 'record' }], 'edit'],
+});
+
+/** `POST /playlists`: `app::http::ui::source_form::store` */
+export const store = $action<void, ['post']>({
+    handler: 'app::http::ui::source_form::store',
+    methods: ['post'],
+    uri: '/playlists',
+    segments: ['playlists'],
 });
 
 /** `POST /playlists/{record}/test-fallback-url`: `app::http::ui::source_form::test_fallback_url` */
@@ -51,4 +67,4 @@ export const update = $action<{ record: $Value } | [record: $Value] | $Value, ['
     segments: ['playlists', ['', { name: 'record' }]],
 });
 
-export default { edit, testFallbackUrl, testPrimaryProfile, testProfile, testXtream, update };
+export default { create, edit, store, testFallbackUrl, testPrimaryProfile, testProfile, testXtream, update };

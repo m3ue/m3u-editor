@@ -273,6 +273,26 @@ pub async fn playlist_updated(playlist_id: i64) -> laravel::Result<()> {
     .await
 }
 
+/// `PlaylistListener::ensurePrimaryProfileExists()`, for a source just created with profiles on:
+/// its Xtream account's primary profile, unless it has one.
+pub async fn ensure_primary_profile(playlist_id: i64) -> laravel::Result<()> {
+    let Some(row) = playlist(playlist_id).await? else {
+        return Ok(());
+    };
+    if !row.profiles_enabled.unwrap_or(false) || PlaylistProfile::primary_for(playlist_id).await?.is_some() {
+        return Ok(());
+    }
+    // `createPrimaryProfile()` needs an Xtream source with a config
+    let Some(config) = row.xtream_config.as_ref().filter(|config| json::truthy(config)) else {
+        return Ok(());
+    };
+    if !row.xtream.unwrap_or(false) {
+        return Ok(());
+    }
+    let account = config_account(config);
+    create_primary_profile(playlist_id, &row, account).await
+}
+
 /// The account in a playlist's `xtream_config`: `url ?? server`, `username`, `password`.
 fn config_account(config: &Value) -> Account {
     let field = |key: &str| config.get(key).filter(|value| !value.is_null()).map(json::to_string);

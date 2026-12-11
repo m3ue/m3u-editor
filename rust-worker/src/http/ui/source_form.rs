@@ -98,16 +98,17 @@ async fn form(playlist: &Playlist, settings: &GeneralSettings, user: &User) -> l
     };
     let cooldown = settings.failed_retry_cooldown_minutes().to_string();
 
-    let general = FormTab::new(
-        "general",
-        "General",
-        vec![FormSection::new(
-            Some("General"),
-            vec![
-                Field::text("name", "Name")
-                    .required()
-                    .column_span_full()
-                    .help("Enter the name of the playlist. Internal use only."),
+    let creating = playlist.id == 0;
+    let name = Field::text("name", "Name")
+        .required()
+        .column_span_full()
+        .help("Enter the name of the playlist. Internal use only.");
+    // The short URL and identifier are `hiddenOn('create')`
+    let general_fields = if creating {
+        vec![name]
+    } else {
+        vec![
+            name,
                 Field::toggle("short_urls_enabled", "Use Short URLs")
                     .column_span(2)
                     .help(
@@ -122,16 +123,19 @@ async fn form(playlist: &Playlist, settings: &GeneralSettings, user: &User) -> l
                     .hint(
                         "Be careful changing this value as this will change the URLs for the Playlist, its EPG, and HDHR.",
                     ),
-            ],
-        )
-        .columns(3)],
+        ]
+    };
+    let general = FormTab::new(
+        "general",
+        "General",
+        vec![FormSection::new(Some("General"), general_fields).columns(3)],
     )
     .icon(Icon::Settings);
 
     let (auths, assigned) = auth_choices(playlist).await?;
-    let auth = FormTab::new(
-        "auth",
-        "Auth",
+    let auth_sections = if creating {
+        vec![create_auth_section(&auths)]
+    } else {
         vec![
             FormSection::new(
                 Some("Auth"),
@@ -143,9 +147,9 @@ async fn form(playlist: &Playlist, settings: &GeneralSettings, user: &User) -> l
                 ],
             ),
             default_auth::section(),
-        ],
-    )
-    .icon(Icon::KeyRound);
+        ]
+    };
+    let auth = FormTab::new("auth", "Auth", auth_sections).icon(Icon::KeyRound);
 
     let types = type_tab(playlist, user).await?;
     let processing_tab = processing::tab(playlist).await?;
@@ -287,6 +291,23 @@ async fn form(playlist: &Playlist, settings: &GeneralSettings, user: &User) -> l
     values.extend(processing::auto_add_values(playlist));
     values.extend(dynamic_groups::values(playlist));
     values.extend(output::values(playlist));
+    if creating {
+        // The wizard's steps: Auth comes after Type, and there's no DVR, Requests or AIOStreams
+        values.extend([
+            ("auth_option".to_owned(), json!("none")),
+            ("existing_auth_id".to_owned(), Value::Null),
+            ("auth_name".to_owned(), json!("")),
+            ("auth_username".to_owned(), json!("")),
+            ("auth_password".to_owned(), json!("")),
+        ]);
+        return Ok(Form {
+            url: "/playlists".to_owned(),
+            method: Method::Post,
+            tabs: vec![general, types, auth, scheduling, processing_tab, output_tab],
+            values,
+            submit_label: "Create".to_owned(),
+        });
+    }
     values.extend(playlist_tabs::values(Owner::Playlist(playlist.id), playlist.aiostreams_integration_id).await?);
 
     Ok(Form {
@@ -300,6 +321,55 @@ async fn form(playlist: &Playlist, settings: &GeneralSettings, user: &User) -> l
         values,
         submit_label: "Save changes".to_owned(),
     })
+}
+
+/// The create wizard's Auth step: no auth, one of the owner's unassigned auths, or a new one.
+fn create_auth_section(unassigned: &[Choice]) -> FormSection {
+    let pairs: Vec<(String, String)> = unassigned
+        .iter()
+        .map(|choice| (choice.value.clone(), choice.label.clone()))
+        .collect();
+    let creating_auth = |field: Field| field.visible_when_equals("auth_option", "create");
+    FormSection::new(
+        Some("Auth"),
+        vec![
+            Field::buttons(
+                "auth_option",
+                "Authentication Option",
+                vec![
+                    Choice::new("none", "No Authentication").icon(Icon::LockOpen),
+                    Choice::new("existing", "Use Existing Auth").icon(Icon::KeyRound),
+                    Choice::new("create", "Create New Auth").icon(Icon::Plus),
+                ],
+            )
+            .default("none")
+            .column_span_full(),
+            Field::select("existing_auth_id", "Select Existing Auth", pairs)
+                .placeholder("Select an auth to assign")
+                .help("Only unassigned auths are available. Each auth can only be assigned to one playlist at a time.")
+                .column_span_full()
+                .visible_when_equals("auth_option", "existing"),
+            creating_auth(
+                Field::text("auth_name", "Auth Name")
+                    .required()
+                    .placeholder("Auth for My Playlist")
+                    .help("Internal name for this authentication.")
+                    .column_span_full(),
+            ),
+            creating_auth(
+                Field::text("auth_username", "Username")
+                    .required()
+                    .help("Username for playlist access."),
+            ),
+            creating_auth(
+                Field::password("auth_password", "Password")
+                    .required()
+                    .help("Password for playlist access."),
+            ),
+        ],
+    )
+    .description("Add or create additional authentication methods for this playlist.")
+    .columns(2)
 }
 
 /// The Type tab: an M3U URL or file, or an Xtream account (its URL and failover URLs, its
@@ -328,7 +398,7 @@ async fn type_tab(playlist: &Playlist, user: &User) -> laravel::Result<FormTab> 
                     FieldAction::new(
                         "test_xtream_connection",
                         "Test connection",
-                        format!("/playlists/{}/test-xtream", playlist.id),
+                        format!("{}/test-xtream", super::sources::record_path(playlist)),
                     )
                     .icon(Icon::Signal)
                     .tooltip("Test Xtream API connection using the credentials below")
@@ -376,7 +446,7 @@ async fn type_tab(playlist: &Playlist, user: &User) -> laravel::Result<FormTab> 
                             FieldAction::new(
                                 "test_dns_url",
                                 "Test",
-                                format!("/playlists/{}/test-fallback-url", playlist.id),
+                                format!("{}/test-fallback-url", super::sources::record_path(playlist)),
                             )
                             .icon(Icon::Signal)
                             .tooltip("Test connection to this fallback URL")
@@ -554,7 +624,7 @@ async fn profiles_sections(playlist: &Playlist, user: &User) -> laravel::Result<
                     FieldAction::new(
                         "test_primary_profile",
                         "Test Primary",
-                        format!("/playlists/{}/test-primary-profile", playlist.id),
+                        format!("{}/test-primary-profile", super::sources::record_path(playlist)),
                     )
                     .icon(Icon::Signal)
                     .tooltip("Test primary account credentials and detect max connections")
@@ -626,7 +696,7 @@ async fn profiles_sections(playlist: &Playlist, user: &User) -> laravel::Result<
             )
             .item_action(
                 // M3U providers expose no account API to test against
-                FieldAction::new("test_profile", "Test", format!("/playlists/{}/test-profile", playlist.id))
+                FieldAction::new("test_profile", "Test", format!("{}/test-profile", super::sources::record_path(playlist)))
                     .icon(Icon::Signal)
                     .tooltip("Test credentials and auto-detect max connections")
                     .sends(&["user_agent", "disable_ssl_verification"])
@@ -824,7 +894,7 @@ impl ValidationRule for NotAnAlias {
 #[laravel::input]
 #[validate(anyone)]
 pub struct SourceForm {
-    #[validate(required)]
+    #[validate(required, label = "Name")]
     name: Sometimes<String>,
     short_urls_enabled: Sometimes<bool>,
     #[validate(
@@ -1357,22 +1427,23 @@ fn apply_processing(input: &SourceForm, after: &mut Playlist) {
 }
 
 /// Save the form (`$playlist->update($data)`).
-pub async fn update(user: Authenticated<User>, Params(id): Params<i64>, request: Request) -> laravel::Result<Redirect> {
-    let playlist = find(&user, id).await?;
+/// The form's values onto a copy of the playlist (a blank one, creating), once every check
+/// passes: nothing is saved yet.
+async fn prepare(user: &User, playlist: &Playlist, request: &Request) -> laravel::Result<Prepared> {
     let input: SourceForm = request.validate().await?;
     let output_input: output::OutputForm = request.validate().await?;
     let tabs_input: playlist_tabs::PlaylistTabsForm = request.validate().await?;
 
     check_auto_merge(&input, user.id).await?;
-    check_auto_add(&input, &playlist).await?;
+    check_auto_add(&input, playlist).await?;
     let mut after = playlist.clone();
     apply_processing(&input, &mut after);
     if let Sometimes::Present(rules) = &input.dynamic_groups_config {
         dynamic_groups::check(rules)?;
         after.dynamic_groups_config = Some(dynamic_groups::stored(rules).await?);
     }
-    output::apply(output_input, &user, &mut after).await?;
-    if let Some(integration) = tabs_input.check(&user).await? {
+    output::apply(output_input, user, &mut after).await?;
+    if let Some(integration) = tabs_input.check(user).await? {
         after.aiostreams_integration_id = integration;
     }
     for (present, column) in [
@@ -1493,7 +1564,7 @@ pub async fn update(user: Authenticated<User>, Params(id): Params<i64>, request:
     // Provider Profiles' switches. Without proxy access Redirect is forced on (the panel's
     // disabled toggle dehydrated as on), and switching profiles on (or Redirect) sets the
     // proxy to the other mode, as the toggles' `afterStateUpdated` did
-    let proxy = super::sources::can_use_proxy(&user);
+    let proxy = super::sources::can_use_proxy(user);
     for (present, column) in [
         (&input.profiles_enabled, &mut after.profiles_enabled),
         (&input.bypass_provider_limits, &mut after.bypass_provider_limits),
@@ -1543,9 +1614,36 @@ pub async fn update(user: Authenticated<User>, Params(id): Params<i64>, request:
             }
         }
     }
+    Ok(Prepared {
+        after,
+        assigned_auth_ids: input.assigned_auth_ids,
+        additional_profiles: input.additional_profiles,
+        primary_profile_max_streams: input.primary_profile_max_streams,
+        tabs: tabs_input,
+    })
+}
+
+/// A prepared save: the playlist as it will be saved, and what's saved beside it.
+struct Prepared {
+    after: Playlist,
+    assigned_auth_ids: Sometimes<Vec<String>>,
+    additional_profiles: Sometimes<Vec<ProfileItem>>,
+    primary_profile_max_streams: Sometimes<Option<i64>>,
+    tabs: playlist_tabs::PlaylistTabsForm,
+}
+
+pub async fn update(user: Authenticated<User>, Params(id): Params<i64>, request: Request) -> laravel::Result<Redirect> {
+    let playlist = find(&user, id).await?;
+    let Prepared {
+        after,
+        assigned_auth_ids: picked_auths,
+        additional_profiles,
+        primary_profile_max_streams,
+        tabs: tabs_input,
+    } = prepare(&user, &playlist, &request).await?;
     let now = fresh_timestamp().await?;
     // "Assigned Auths" (saved directly, not a column): only those the field offered
-    if let Sometimes::Present(picked) = input.assigned_auth_ids {
+    if let Sometimes::Present(picked) = picked_auths {
         let (offered, _) = auth_choices(&playlist).await?;
         let picked: Vec<i64> = picked
             .iter()
@@ -1558,10 +1656,10 @@ pub async fn update(user: Authenticated<User>, Params(id): Params<i64>, request:
     let root = crate::http::base_url::root_url(&request);
     actions::save(&playlist, &after, Some(&root), now).await?;
     // The repeater's relationship, then `afterSave()`'s M3U primary profile
-    if let Sometimes::Present(items) = input.additional_profiles {
+    if let Sometimes::Present(items) = additional_profiles {
         save_additional_profiles(&after, items, now).await?;
     }
-    let primary_max = match input.primary_profile_max_streams {
+    let primary_max = match primary_profile_max_streams {
         Sometimes::Present(max) => max,
         Sometimes::Missing => None,
     };
@@ -1582,6 +1680,126 @@ pub async fn update(user: Authenticated<User>, Params(id): Params<i64>, request:
     Ok(Redirect::back())
 }
 
+/// The create page (`CreatePlaylist`): the form's steps over an unsaved source.
+pub async fn create(user: Authenticated<User>) -> laravel::Result<Response> {
+    let playlist = super::sources::new_source(&user).await?;
+    let settings = GeneralSettings::load().await?;
+    Ok(Edit {
+        title: lang::trans("New source", &[]),
+        actions: Vec::new(),
+        form: form(&playlist, &settings, &user).await?,
+    }
+    .render()
+    .into_response())
+}
+
+/// The create wizard's Auth step.
+#[laravel::input]
+#[validate(anyone)]
+pub struct CreateAuth {
+    /// The source's name, checked here too so its error comes with the auth's
+    name: Option<String>,
+    auth_option: Option<String>,
+    existing_auth_id: Option<String>,
+    auth_name: Option<String>,
+    #[validate(UrlSafeCredential, label = "Username")]
+    auth_username: Option<String>,
+    #[validate(UrlSafeCredential, label = "Password")]
+    auth_password: Option<String>,
+}
+
+/// Create the source (`CreatePlaylist::create()`), then its `afterCreate()`: the profiles, the
+/// picked or new auth, and the `created` hooks (its first import). Back to the list.
+pub async fn store(user: Authenticated<User>, request: Request) -> laravel::Result<Redirect> {
+    let blank = super::sources::new_source(&user).await?;
+    let auth: CreateAuth = request.validate().await?;
+    // `required()`: the name, and a new auth's fields (only sent while it's picked)
+    let creating_auth = auth.auth_option.as_deref() == Some("create");
+    let mut errors = InvalidInput::new();
+    for (field, label, value) in [
+        ("name", "Name", auth.name.as_ref(), true),
+        ("auth_name", "Auth Name", auth.auth_name.as_ref(), creating_auth),
+        ("auth_username", "Username", auth.auth_username.as_ref(), creating_auth),
+        ("auth_password", "Password", auth.auth_password.as_ref(), creating_auth),
+    ]
+    .into_iter()
+    .filter(|(_, _, _, required)| *required)
+    .map(|(field, label, value, _)| (field, label, value))
+    {
+        if value.is_none_or(|value| value.trim().is_empty()) {
+            errors.add(
+                field.to_owned(),
+                lang::trans(
+                    "The :attribute field is required.",
+                    &[("attribute", &lang::trans(label, &[]))],
+                ),
+            );
+        }
+    }
+    if !errors.is_empty() {
+        return Err(errors.into());
+    }
+    let Prepared {
+        mut after,
+        additional_profiles,
+        primary_profile_max_streams,
+        ..
+    } = prepare(&user, &blank, &request).await?;
+    let now = fresh_timestamp().await?;
+    after.id = actions::create(&after, now).await?;
+
+    if let Sometimes::Present(items) = additional_profiles {
+        save_additional_profiles(&after, items, now).await?;
+    }
+    let primary_max = match primary_profile_max_streams {
+        Sometimes::Present(max) => max,
+        Sometimes::Missing => None,
+    };
+    crate::playlist::profiles::ensure_m3u_primary_profile(&after, primary_max).await?;
+    match auth.auth_option.as_deref() {
+        // Only an auth no playlist has (`! $auth->isAssigned()`)
+        Some("existing") => {
+            let (offered, _) = auth_choices(&blank).await?;
+            if let Some(id) = auth
+                .existing_auth_id
+                .filter(|id| offered.iter().any(|choice| &choice.value == id))
+                .and_then(|id| id.parse::<i64>().ok())
+            {
+                actions::assign_auths(after.id, &[], &[id], now).await?;
+            }
+        }
+        Some("create") => {
+            let name = auth
+                .auth_name
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| format!("Auth for {}", after.name));
+            let username = auth.auth_username.unwrap_or_default();
+            let password = auth.auth_password.unwrap_or_default();
+            let id: i64 = db::table("playlist_auths")
+                .insert_get_id(
+                    Values::new()
+                        .set("user_id", user.id)
+                        .set("name", name)
+                        .set("username", username)
+                        .set("password", password)
+                        .set("enabled", true)
+                        .set("created_at", now)
+                        .set("updated_at", now),
+                    "id",
+                )
+                .await?;
+            actions::assign_auths(after.id, &[], &[id], now).await?;
+        }
+        _ => {}
+    }
+    actions::created(after.id, now).await?;
+    if after.dynamic_groups_config.as_ref().is_some_and(php_json::truthy) {
+        crate::media::dynamic_groups::rules_saved(after.id).await?;
+    }
+    toast("success", "Created", None)?;
+    Ok(Redirect::to("/playlists"))
+}
+
 /// What a connection test sends: the form's credentials and request settings, and a failover
 /// URL's `value`.
 #[laravel::input]
@@ -1598,10 +1816,10 @@ pub struct ConnectionTest {
 /// "Test connection" beside the Xtream API URL: the form's (unsaved) account.
 pub async fn test_xtream(
     user: Authenticated<User>,
-    Params(id): Params<i64>,
+    Params(record): Params<String>,
     Valid(input): Valid<ConnectionTest>,
 ) -> laravel::Result<Redirect> {
-    find(&user, id).await?;
+    super::sources::find_or_new(&user, &record).await?;
     let filled = |value: &Option<String>| value.clone().filter(|value| !value.is_empty());
     let (Some(url), Some(username), Some(password)) = (
         filled(&input.xtream_url),
@@ -1629,10 +1847,10 @@ pub async fn test_xtream(
 /// A failover URL's "Test": the URL with the source's saved credentials.
 pub async fn test_fallback_url(
     user: Authenticated<User>,
-    Params(id): Params<i64>,
+    Params(record): Params<String>,
     Valid(input): Valid<ConnectionTest>,
 ) -> laravel::Result<Redirect> {
-    let playlist = find(&user, id).await?;
+    let playlist = super::sources::find_or_new(&user, &record).await?;
     let Some(url) = input.value.clone().filter(|url| !url.is_empty()) else {
         toast("warning", "Missing URL", Some("Please enter a URL first."))?;
         return Ok(Redirect::back());
@@ -1869,10 +2087,10 @@ pub struct ProfileTest {
 /// while it's still at one stream.
 pub async fn test_primary_profile(
     user: Authenticated<User>,
-    Params(id): Params<i64>,
+    Params(record): Params<String>,
     Valid(input): Valid<ProfileTest>,
 ) -> laravel::Result<Redirect> {
-    let playlist = find(&user, id).await?;
+    let playlist = super::sources::find_or_new(&user, &record).await?;
     let saved = |key: &str| {
         playlist
             .config(key)
@@ -1934,10 +2152,10 @@ pub async fn test_primary_profile(
 /// whose limit fills the card's Max Streams while that's still at one.
 pub async fn test_profile(
     user: Authenticated<User>,
-    Params(id): Params<i64>,
+    Params(record): Params<String>,
     Valid(input): Valid<ProfileTest>,
 ) -> laravel::Result<Redirect> {
-    let playlist = find(&user, id).await?;
+    let playlist = super::sources::find_or_new(&user, &record).await?;
     let Some(item) = input.value else {
         toast(
             "error",

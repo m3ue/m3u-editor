@@ -1630,7 +1630,7 @@ async fn auto_add_section(playlist: &Playlist) -> laravel::Result<FormSection> {
             Field::search_select(
                 "channels",
                 "Limit to Channels",
-                format!("/playlists/{}/auto-add-channels", playlist.id),
+                format!("{}/auto-add-channels", super::sources::record_path(playlist)),
                 &["groups"],
                 labels,
             )
@@ -1816,10 +1816,10 @@ pub struct FoundChannel {
 /// groups whose title or name holds the search, at most 50.
 pub async fn auto_add_channels(
     user: laravel::auth::Authenticated<crate::models::User>,
-    Params(id): Params<i64>,
+    Params(record): Params<String>,
     Query(query): Query<ChannelSearch>,
 ) -> laravel::Result<Json<Vec<FoundChannel>>> {
-    let playlist = super::sources::find(&user, id).await?;
+    let playlist = super::sources::find_or_new(&user, &record).await?;
     let groups = ids(query.groups.as_ref());
     let search = query.search.unwrap_or_default();
     if groups.is_empty() {
