@@ -112,7 +112,11 @@ processing: boolean, progress: number,
 /**
  * A SchedulesDirect EPG's import progress.
  */
-sd_progress: number | null, cache_progress: number, };
+sd_progress: number | null, cache_progress: number, 
+/**
+ * A merged EPG's sources.
+ */
+sources: MergedSources | null, };
 
 /**
  * A form field, in an action's dialog or a form page.
@@ -301,6 +305,11 @@ export type JsonValue = number | string | boolean | Array<JsonValue> | { [key in
  * A label a field takes while other fields hold their values.
  */
 export type LabelVariant = { when: Array<Condition>, label: string, };
+
+/**
+ * How many of a merged EPG's source EPGs there are, and how many are cached.
+ */
+export type MergedSources = { total: number, cached: number, };
 
 export type Method = "get" | "post" | "put" | "patch" | "delete";
 
@@ -525,6 +534,13 @@ export type MergedEpgsIndex = {
     table: Table;
 };
 
+/** The page draws as an EPG's does (`epgs/Show`), with the merged EPG's information. */
+export type MergedEpgsShow = {
+    epg: EpgSummary;
+    actions: Array<Action>;
+    viewer: Viewer;
+};
+
 /** The profile form. */
 export type ProfileEdit = {
     name: string;
@@ -593,6 +609,7 @@ export type PagePropsByComponent = {
     'epgs/Index': EpgsIndex;
     'epgs/Show': EpgsShow;
     'merged-epgs/Index': MergedEpgsIndex;
+    'merged-epgs/Show': MergedEpgsShow;
     'profile/Edit': ProfileEdit;
     'sources/Edit': SourcesEdit;
     'sources/Index': SourcesIndex;

@@ -57,5 +57,6 @@ pub(super) fn routes(route: &mut Router) {
     route.put("/merged-epgs/{record}/flags", merged::flags);
     route.post("/merged-epgs/{record}/process", merged::process);
     route.post("/merged-epgs/{record}/reset", merged::reset);
+    route.get("/merged-epgs/{record}", merged::view::show);
     // make:resource adds routes above this line
 }

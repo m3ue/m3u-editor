@@ -1,8 +1,10 @@
-//! An EPG's view page: its information, its header actions and the guide viewer's channel
-//! values, for the EPG's owner only.
+//! An EPG's view page and a merged EPG's: their information, their header actions (Process
+//! toasting for the page it stays on) and the guide viewer's channel values, for the owner only.
 
+use app::jobs::ProcessEpgImport;
 use app::models::User;
 use laravel::db::{self, Values, col};
+use laravel::queue;
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
 
@@ -172,5 +174,100 @@ async fn only_the_owner_views_an_epg_or_reads_its_channels(app: Application) -> 
         .acting_as(&bob)
         .await
         .assert_not_found();
+    Ok(())
+}
+
+#[laravel::test]
+async fn shows_a_merged_epg_with_its_cached_sources(app: Application) -> laravel::Result<()> {
+    let queue = queue::fake().only::<ProcessEpgImport>();
+    let alice = user("alice@example.com").await?;
+    let bob = user("bob@example.com").await?;
+    let cached = epg(&alice, "Cached", Values::new().set("is_cached", true)).await?;
+    let fresh = epg(&alice, "Fresh", Values::new()).await?;
+    let merged = epg(
+        &alice,
+        "Combined",
+        Values::new()
+            .set("is_merged", true)
+            .set("status", "completed")
+            .set("channel_count", 12)
+            .set("programme_count", 340),
+    )
+    .await?;
+    for (sort_order, source) in [cached, fresh].into_iter().enumerate() {
+        db::table("merged_epg_epg")
+            .insert(
+                Values::new()
+                    .set("merged_epg_id", merged)
+                    .set("epg_id", source)
+                    .set("sort_order", sort_order as i64),
+            )
+            .await?;
+    }
+
+    app.get(format!("/merged-epgs/{merged}"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("merged-epgs/Show")
+        .equals("epg.name", "Combined")
+        .equals("epg.sources", json!({"total": 2, "cached": 1}))
+        .equals("epg.channel_count", 12)
+        .equals("epg.programme_count", 340)
+        .equals("actions.0.name", "process")
+        .equals("actions.0.url", format!("/merged-epgs/{merged}/process?from=view"))
+        .equals("actions.1.children.0.name", "download");
+    // Only merged EPGs, and only the owner's
+    app.get(format!("/merged-epgs/{cached}"))
+        .acting_as(&alice)
+        .await
+        .assert_not_found();
+    app.get(format!("/merged-epgs/{merged}"))
+        .acting_as(&bob)
+        .await
+        .assert_not_found();
+
+    let response = app
+        .post(format!("/merged-epgs/{merged}/process?from=view"))
+        .acting_as(&alice)
+        .from(&format!("/merged-epgs/{merged}"))
+        .await;
+    response.assert_redirect_to(format!("/merged-epgs/{merged}"));
+    app.get(format!("/merged-epgs/{merged}"))
+        .acting_as(&alice)
+        .with_cookies_from(&response)
+        .await
+        .assert_inertia()
+        .flash(
+            "toast.description",
+            "Merged EPG is being processed in the background. The view will update when complete.",
+        );
+    queue.assert_pushed::<ProcessEpgImport>();
+    Ok(())
+}
+
+#[laravel::test]
+async fn processing_from_the_view_page_says_the_view_updates(app: Application) -> laravel::Result<()> {
+    let _queue = queue::fake().only::<ProcessEpgImport>();
+    let alice = user("alice@example.com").await?;
+    let guide = epg(&alice, "Guide", Values::new().set("status", "completed")).await?;
+
+    let response = app
+        .post(format!("/epgs/{guide}/process?from=view"))
+        .acting_as(&alice)
+        .from(&format!("/epgs/{guide}"))
+        .await;
+    response.assert_redirect_to(format!("/epgs/{guide}"));
+    app.get(format!("/epgs/{guide}"))
+        .acting_as(&alice)
+        .with_cookies_from(&response)
+        .await
+        .assert_inertia()
+        .flash("toast.message", "EPG is processing")
+        .flash(
+            "toast.description",
+            "EPG is being processed in the background. The view will update when complete.",
+        );
     Ok(())
 }

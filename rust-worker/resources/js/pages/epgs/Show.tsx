@@ -4,6 +4,7 @@ import { useEffect } from 'react';
 
 import { EpgViewer } from '@/components/epg-viewer';
 import { HeaderActions } from '@/components/resource/action-button';
+import { tones } from '@/components/resource/data-table';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { PageHeader } from '@/layouts/app-layout';
@@ -35,6 +36,7 @@ function Entry({ label, children }: { label: string; children: React.ReactNode }
     );
 }
 
+/** An EPG's view page, and a merged EPG's (`merged-epgs/Show`), which adds its sources. */
 export default function Show({ epg, actions, viewer }: PageProps<'epgs/Show'>) {
     // While it syncs, the progress (and the header's actions) follow along
     useEffect(() => {
@@ -67,7 +69,7 @@ export default function Show({ epg, actions, viewer }: PageProps<'epgs/Show'>) {
                 )}
                 <Card>
                     <CardHeader>
-                        <CardTitle>{__('EPG Information')}</CardTitle>
+                        <CardTitle>{epg.sources ? __('Merged EPG Information') : __('EPG Information')}</CardTitle>
                     </CardHeader>
                     <CardContent>
                         <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -76,16 +78,36 @@ export default function Show({ epg, actions, viewer }: PageProps<'epgs/Show'>) {
                                 <Badge variant="secondary">{__(epg.status)}</Badge>
                             </Entry>
                             <Entry label="Last Synced">{epg.synced ?? __('Never')}</Entry>
-                            <Entry label="Cached">
-                                {epg.is_cached ? (
-                                    <CircleCheck className="size-5 text-primary" aria-label={__('Yes')} />
-                                ) : (
-                                    <CircleX className="size-5 text-destructive" aria-label={__('No')} />
-                                )}
-                            </Entry>
+                            {epg.sources ? (
+                                <>
+                                    <Entry label="Sources Cached">
+                                        <Badge
+                                            variant="secondary"
+                                            className={
+                                                epg.sources.cached === 0
+                                                    ? tones.danger
+                                                    : epg.sources.cached === epg.sources.total
+                                                      ? tones.success
+                                                      : tones.warning
+                                            }
+                                        >
+                                            {epg.sources.cached}/{epg.sources.total}
+                                        </Badge>
+                                    </Entry>
+                                    <Entry label="Source EPGs">{epg.sources.total.toLocaleString()}</Entry>
+                                </>
+                            ) : (
+                                <Entry label="Cached">
+                                    {epg.is_cached ? (
+                                        <CircleCheck className="size-5 text-primary" aria-label={__('Yes')} />
+                                    ) : (
+                                        <CircleX className="size-5 text-destructive" aria-label={__('No')} />
+                                    )}
+                                </Entry>
+                            )}
                             <Entry label="Total Channels">{epg.channel_count.toLocaleString()}</Entry>
                             <Entry label="Total Programmes">{epg.programme_count.toLocaleString()}</Entry>
-                            {epg.cache_meta.length > 0 && (
+                            {!epg.sources && epg.cache_meta.length > 0 && (
                                 <Entry label="Cache Metadata">
                                     <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 font-normal">
                                         {epg.cache_meta.map(([key, value]) => (

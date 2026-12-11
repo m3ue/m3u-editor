@@ -64,7 +64,7 @@ List pages (Filament's resources) are built on the resource kit, `src/http/handl
 
 - `resource/`: the kit (`mod.rs`), its field helpers' routes (`cron_helper`, `regex_tester`), the shared rules (`rules`) and list helpers (`list`).
 - `account/`: sign-in (`auth`) and the profile. `admin/`: Users and Backup & Restore.
-- `epg/`: EPGs (`epgs/`, with the form and the view page), Merged EPGs, EPG Maps and EPG Channels.
+- `epg/`: EPGs (`epgs/`, with the form and the view page), Merged EPGs (`merged/`, with the view page, which draws as an EPG's), EPG Maps and EPG Channels.
 - `playlists/`: Sources (`sources/`, with the form, its tabs and Migrate Provider), and what the playlist forms share.
 - Top level: the dashboard, the build and lang files, and the pages not ported yet.
 

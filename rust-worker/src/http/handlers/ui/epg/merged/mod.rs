@@ -1,6 +1,9 @@
 //! Merged EPGs (`App\Filament\Resources\MergedEpgs\MergedEpgResource`): EPGs whose guide joins
 //! several of the user's EPGs (`merged_epg_epg`, in priority order), with the list's process,
-//! download, reset and delete actions, the Auto Sync switch, and the create and edit form.
+//! download, reset and delete actions, the Auto Sync switch, and the create and edit form. Its
+//! view page is `view`'s.
+
+pub(super) mod view;
 
 use std::collections::BTreeMap;
 
@@ -15,7 +18,7 @@ use serde_json::json;
 
 use super::epgs::media_flow_proxy;
 use crate::epg::actions;
-use crate::http::handlers::ui::resource::list::{Selected, fresh_timestamp, status_label};
+use crate::http::handlers::ui::resource::list::{ActionFrom, Selected, fresh_timestamp, status_label};
 use crate::http::handlers::ui::resource::rules::Cron;
 use crate::http::handlers::ui::resource::{
     self, Action, Choice, Column, Field, Icon, Row, Table, TableQuery, Tone, Variant, toast,
@@ -402,17 +405,21 @@ async fn selected(user: &User, keys: &[String]) -> laravel::Result<Vec<Epg>> {
 }
 
 /// "Process".
-pub async fn process(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Redirect> {
+pub async fn process(
+    user: Authenticated<User>,
+    Params(id): Params<i64>,
+    Query(from): Query<ActionFrom>,
+) -> laravel::Result<Redirect> {
     let epg = find(&user, id).await?;
     laravel::abort_if(epg.status == "processing", 403)?;
     actions::process(&epg, fresh_timestamp().await?).await?;
-    toast(
-        "success",
-        "Merged EPG is processing",
-        Some(&lang::get(
-            "Merged EPG is being processed in the background. You will be notified on completion.",
-        )),
-    )?;
+    // `ViewMergedEpg` says the page it stays on updates
+    let body = if from.view() {
+        "Merged EPG is being processed in the background. The view will update when complete."
+    } else {
+        "Merged EPG is being processed in the background. You will be notified on completion."
+    };
+    toast("success", "Merged EPG is processing", Some(&lang::get(body)))?;
     Ok(Redirect::back())
 }
 

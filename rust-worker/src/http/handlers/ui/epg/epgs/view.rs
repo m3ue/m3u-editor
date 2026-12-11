@@ -44,6 +44,16 @@ pub struct EpgSummary {
     /// A SchedulesDirect EPG's import progress.
     sd_progress: Option<f64>,
     cache_progress: f64,
+    /// A merged EPG's sources.
+    sources: Option<MergedSources>,
+}
+
+/// How many of a merged EPG's source EPGs there are, and how many are cached.
+#[typescript]
+#[derive(Serialize)]
+pub struct MergedSources {
+    pub(in crate::http::handlers::ui::epg) total: i64,
+    pub(in crate::http::handlers::ui::epg) cached: i64,
 }
 
 /// What the guide viewer reads, and whether it edits.
@@ -72,18 +82,30 @@ pub async fn show(
         .count()
         .await? as i64;
     Ok(Show {
-        epg: summary(&epg, channel_count, &settings),
+        epg: summary(&epg, channel_count, None, &settings),
         actions: header_actions(&epg, &settings, &crate::http::base_url::root_url(&request)),
-        viewer: Viewer {
-            api_url: format!("/api/epg/{}/data", epg.uuid),
-            groups_api_url: None,
-            channel_url: Some("/epg-channels/{id}".to_owned()),
-        },
+        viewer: viewer(&epg),
     }
     .render())
 }
 
-fn summary(epg: &Epg, channel_count: i64, settings: &GeneralSettings) -> EpgSummary {
+/// The guide viewer over the EPG's guide, editing its channels.
+pub(in crate::http::handlers::ui::epg) fn viewer(epg: &Epg) -> Viewer {
+    Viewer {
+        api_url: format!("/api/epg/{}/data", epg.uuid),
+        groups_api_url: None,
+        channel_url: Some("/epg-channels/{id}".to_owned()),
+    }
+}
+
+/// The EPG's information (`ViewEpg::infolist()`, and `ViewMergedEpg`'s with its `sources`) and
+/// progress (`ImportProgress`).
+pub(in crate::http::handlers::ui::epg) fn summary(
+    epg: &Epg,
+    channel_count: i64,
+    sources: Option<MergedSources>,
+    settings: &GeneralSettings,
+) -> EpgSummary {
     let meta = epg.cache_meta.clone().unwrap_or(Value::Null);
     let is_cached = epg.is_cached.unwrap_or(false);
     let text = |value: Option<&Value>| match value {
@@ -136,6 +158,7 @@ fn summary(epg: &Epg, channel_count: i64, settings: &GeneralSettings) -> EpgSumm
         progress: round(epg.progress),
         sd_progress: (epg.source_type.as_deref() == Some("schedules_direct")).then(|| round(epg.sd_progress)),
         cache_progress: round(epg.cache_progress),
+        sources,
     }
 }
 
@@ -146,7 +169,7 @@ fn header_actions(epg: &Epg, settings: &GeneralSettings, root: &str) -> Vec<Acti
     let processing = epg.status == "processing";
     let mut actions = super::form::sd_actions(epg);
     if !epg.is_schedules_direct_disabled() {
-        let mut process = Action::post("process", "Process", format!("{path}/process"))
+        let mut process = Action::post("process", "Process", format!("{path}/process?from=view"))
             .icon(Icon::RefreshCw)
             .confirm(
                 "Process",

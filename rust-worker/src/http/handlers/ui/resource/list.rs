@@ -20,6 +20,19 @@ pub struct AfterDelete {
     pub(crate) to: Option<String>,
 }
 
+/// Which page an action was run from: a record's view page (`?from=view`) words its toast for
+/// the page it stays on.
+#[laravel::query]
+pub struct ActionFrom {
+    pub(crate) from: Option<String>,
+}
+
+impl ActionFrom {
+    pub(crate) fn view(&self) -> bool {
+        self.from.as_deref() == Some("view")
+    }
+}
+
 /// `Status::getLabel()`.
 pub(crate) fn status_label(status: &str) -> String {
     match status {

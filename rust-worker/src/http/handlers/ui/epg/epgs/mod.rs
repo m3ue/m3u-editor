@@ -3,7 +3,7 @@
 //! process, cache, reset, download and delete them, and their Auto Sync switch.
 
 pub(super) mod form;
-pub(super) mod view;
+pub(in crate::http::handlers::ui::epg) mod view;
 
 use laravel::auth::Authenticated;
 use laravel::prelude::*;
@@ -12,7 +12,7 @@ use laravel::time::{Timestamp, ZonedDateTime};
 use laravel_rust_wayfinder::Page;
 
 use crate::epg::actions;
-use crate::http::handlers::ui::resource::list::{AfterDelete, Selected, fresh_timestamp, status_label, sync_time};
+use crate::http::handlers::ui::resource::list::{ActionFrom, AfterDelete, Selected, fresh_timestamp, status_label, sync_time};
 use crate::http::handlers::ui::resource::{self, Action, Column, Icon, Row, Table, TableQuery, Tone, Variant, toast};
 use crate::models::{Epg, User};
 use crate::support::settings::GeneralSettings;
@@ -294,7 +294,7 @@ async fn row(
 
 /// `PlaylistFacade::mediaFlowProxyEnabled()`: the MediaFlow proxy (`getMediaFlowProxyServerUrl()`)
 /// and its password, when one is set.
-pub(super) fn media_flow_proxy(settings: &GeneralSettings) -> Option<(String, String)> {
+pub(in crate::http::handlers::ui::epg) fn media_flow_proxy(settings: &GeneralSettings) -> Option<(String, String)> {
     let url = settings.string("mediaflow_proxy_url")?;
     let mut proxy = url.trim_end_matches('/').to_owned();
     if let Some(port) = settings
@@ -317,11 +317,26 @@ async fn selected(user: &User, keys: &[String]) -> laravel::Result<Vec<Epg>> {
 }
 
 /// "Process".
-pub async fn process(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Redirect> {
+pub async fn process(
+    user: Authenticated<User>,
+    Params(id): Params<i64>,
+    Query(from): Query<ActionFrom>,
+) -> laravel::Result<Redirect> {
     let epg = find(&user, id).await?;
     laravel::abort_if(epg.status == "processing" || epg.is_schedules_direct_disabled(), 403)?;
     actions::process(&epg, fresh_timestamp().await?).await?;
-    processing_toast()?;
+    if from.view() {
+        // `ViewEpg`'s
+        toast(
+            "success",
+            "EPG is processing",
+            Some(&lang::get(
+                "EPG is being processed in the background. The view will update when complete.",
+            )),
+        )?;
+    } else {
+        processing_toast()?;
+    }
     Ok(Redirect::back())
 }
 
