@@ -15,8 +15,6 @@ use crate::support::settings::GeneralSettings;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Vod,
-    // The series categories' actions aren't ported yet
-    #[allow(dead_code)]
     Series,
 }
 

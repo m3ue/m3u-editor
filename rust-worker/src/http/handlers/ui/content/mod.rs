@@ -1,8 +1,9 @@
-//! The playlists' content: Groups and VOD Groups (`groups/`), with the Find & Replace forms, the
+//! The playlists' content: Groups and VOD Groups (`groups/`) and Categories (`categories/`), with the Find & Replace forms, the
 //! "Add to" actions (custom playlist, bouquet), Merge Same ID and the TMDB actions the content
 //! tables share (`find_replace`, `add_to`, `merge`, `tmdb`).
 
 mod add_to;
+mod categories;
 pub(super) mod find_replace;
 mod groups;
 pub(super) mod merge;
@@ -107,5 +108,45 @@ pub(super) fn routes(route: &mut Router) {
     route.post("/vod-groups/{record}/fetch-tmdb", groups::vod::fetch_tmdb_one);
     route.post("/vod-groups/{record}/reclassify", groups::vod::reclassify_one);
     route.post("/vod-groups/{record}/sync-strm", groups::vod::sync_strm_one);
+    route.get("/categories", categories::index);
+    route.post("/categories/merged", categories::store_merged);
+    route.get("/categories/move-targets", categories::actions::move_targets);
+    route.post("/categories/move", categories::actions::move_selected);
+    route.post("/categories/merged-category", categories::actions::add_to_merged_category);
+    route.post("/categories/sort-date", categories::actions::sort_date_selected);
+    route.post("/categories/reclassify", categories::actions::reclassify_selected);
+    route.post("/categories/process", categories::actions::process_selected);
+    route.post("/categories/fetch-tmdb", categories::actions::fetch_tmdb_selected);
+    route.post("/categories/sync-strm", categories::actions::sync_strm_selected);
+    route.post("/categories/enable-series", categories::actions::enable_series_selected);
+    route.post("/categories/disable-series", categories::actions::disable_series_selected);
+    route.post("/categories/enable", categories::enable_selected);
+    route.post("/categories/disable", categories::disable_selected);
+    route.post("/categories/find-replace", categories::find_replace);
+    route.post("/categories/find-replace-reset", categories::find_replace_reset);
+    route.get(
+        "/categories/custom-playlist-categories",
+        categories::actions::custom_playlist_categories,
+    );
+    route.post("/categories/custom-playlist", categories::actions::custom_playlist_selected);
+    route.post("/categories/bouquet", categories::actions::bouquet_selected);
+    route.put("/categories/{record}/cells", categories::cells);
+    route.put("/categories/{record}/flags", categories::flags);
+    route.get(
+        "/categories/{record}/move-targets",
+        categories::actions::category_move_targets,
+    );
+    route.post("/categories/{record}/move", categories::actions::move_one);
+    route.post("/categories/{record}/sort-date", categories::actions::sort_date_one);
+    route.post("/categories/{record}/reclassify", categories::actions::reclassify_one);
+    route.post("/categories/{record}/process", categories::actions::process_one);
+    route.post("/categories/{record}/fetch-tmdb", categories::actions::fetch_tmdb_one);
+    route.post("/categories/{record}/sync-strm", categories::actions::sync_strm_one);
+    route.post("/categories/{record}/enable-series", categories::actions::enable_series_one);
+    route.post("/categories/{record}/disable-series", categories::actions::disable_series_one);
+    route.post("/categories/{record}/custom-playlist", categories::actions::custom_playlist_one);
+    route.post("/categories/{record}/bouquet", categories::actions::bouquet_one);
+    route.post("/categories/{record}/children", categories::actions::manage_children);
+    route.post("/categories/{record}/children-table", categories::actions::children_table);
     // make:resource adds routes above this line
 }

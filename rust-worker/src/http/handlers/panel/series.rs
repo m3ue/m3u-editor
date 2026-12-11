@@ -52,25 +52,8 @@ pub(super) async fn move_to_category(call: &Call<'_>) -> laravel::Result<Respons
         return Err(hand_back());
     }
 
-    let now = call.fresh_timestamp();
-    let mut moved = 0;
-    let mut skipped: Vec<String> = Vec::new();
-    for chunk in input.ids.chunks(100) {
-        let selected = || Series::query().filter(Series::id.is_in(chunk.iter().copied()));
-        skipped.extend(
-            selected()
-                .filter(Series::playlist_id.is_distinct_from(category.playlist_id))
-                .order_by(Series::id)
-                .pluck(Series::name)
-                .await?
-                .into_iter()
-                .map(Option::unwrap_or_default),
-        );
-        moved += selected()
-            .filter(Series::playlist_id.eq(category.playlist_id) & Series::category_id.is_distinct_from(category.id))
-            .update_values(Values::new().set("category_id", category.id).set("updated_at", now))
-            .await?;
-    }
+    let (moved, skipped) =
+        crate::playlist::categories::move_series(&input.ids, &category, call.fresh_timestamp()).await?;
     Ok(php_json(
         200,
         &json!({ "category": category.name, "moved": moved, "skipped": skipped }),

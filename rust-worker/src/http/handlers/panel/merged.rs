@@ -1,6 +1,5 @@
 //! The merged group and category actions (`App\Panel\Merged\...`).
 
-use laravel::db::Values;
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde_json::json;
@@ -64,41 +63,7 @@ async fn category_children(
         )
         .await?
         .remove(0);
-    if !merged.is_merged {
-        return Ok((0, merged.name));
-    }
-
-    let eligible: Vec<i64> = match (merged.user_id, merged.playlist_id) {
-        (Some(user_id), Some(playlist_id)) => {
-            Category::query()
-                .filter(Category::is_merged.eq(false))
-                .filter(Category::user_id.eq(user_id) & Category::playlist_id.eq(playlist_id))
-                .filter(Category::id.is_in(input.children.iter().copied()))
-                .pluck(Category::id)
-                .await?
-        }
-        _ => Vec::new(),
-    };
-
-    if input.detach_missing {
-        let mut current = Category::query().filter(Category::parent_id.eq(merged.id));
-        if !eligible.is_empty() {
-            current = current.filter(Category::id.is_not_in(eligible.iter().copied()));
-        }
-        current
-            .update_values(Values::new().set("parent_id", None::<i64>).set("updated_at", now))
-            .await?;
-    }
-    if !eligible.is_empty() {
-        Category::query()
-            .filter(Category::id.is_in(eligible.iter().copied()))
-            .update_values(Values::new().set("parent_id", merged.id).set("updated_at", now))
-            .await?;
-    }
-
-    let count = Category::query()
-        .filter(Category::parent_id.eq(merged.id))
-        .count()
-        .await?;
-    Ok((count as i64, merged.name))
+    let count =
+        crate::playlist::categories::merge_children(&merged, &input.children, input.detach_missing, now).await?;
+    Ok((count, merged.name))
 }

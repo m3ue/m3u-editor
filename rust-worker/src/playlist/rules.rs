@@ -504,6 +504,23 @@ async fn sort_channels_by(column: &str, scope: ChannelScope, id: i64, direction:
     Ok(())
 }
 
+/// `SortService::bulkSortCategorySeriesByReleaseDate()` (`release_date`) or
+/// `bulkSortCategorySeriesByRecentActivity()` (`recent_activity`): one category's series
+/// numbered by date, `DESC` or else `ASC`, today in the app's time zone.
+pub async fn sort_category_series(category_id: i64, direction: &str, column: &str) -> laravel::Result<()> {
+    let direction = if direction.eq_ignore_ascii_case("DESC") {
+        "DESC"
+    } else {
+        "ASC"
+    };
+    let column = if column == "recent_activity" {
+        "recent_activity"
+    } else {
+        "release_date"
+    };
+    sort_series_by(column, "category_id", category_id, direction, &app_time::timezone(None)).await
+}
+
 /// The series sorts by release date, rating or most recent activity, for a category or the
 /// whole playlist (`scope_column` = `category_id` or `playlist_id`).
 async fn sort_series_by(

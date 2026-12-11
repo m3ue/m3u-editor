@@ -544,6 +544,12 @@ export type BackupsIndex = {
     table: Table;
 };
 
+/** The props of the page `categories/Index`. */
+export type CategoriesIndex = {
+    subheading: string;
+    table: Table;
+};
+
 /** The EPG channels. */
 export type EpgChannelsIndex = {
     table: Table;
@@ -670,6 +676,7 @@ export type PagePropsByComponent = {
     'auth/Login': AuthLogin;
     'auth/TwoFactorChallenge': AuthTwoFactorChallenge;
     'backups/Index': BackupsIndex;
+    'categories/Index': CategoriesIndex;
     'epg-channels/Index': EpgChannelsIndex;
     'epg-maps/Index': EpgMapsIndex;
     'epg-maps/Show': EpgMapsShow;

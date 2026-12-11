@@ -1,6 +1,5 @@
 //! The Categories actions (`App\Panel\Categories\...`).
 
-use laravel::db::Values;
 use laravel::prelude::*;
 use serde_json::json;
 
@@ -30,15 +29,7 @@ pub(super) async fn update(call: &Call<'_>) -> laravel::Result<Response> {
         "Category not found.",
     )
     .await?;
-    let now = call.fresh_timestamp();
-    let mut updated = 0;
-    for chunk in input.ids.chunks(100) {
-        updated += Category::query()
-            .filter(Category::id.is_in(chunk.iter().copied()))
-            .filter(Category::enabled.ne(input.enabled) | Category::enabled.is_null())
-            .update_values(Values::new().set("enabled", input.enabled).set("updated_at", now))
-            .await?;
-    }
+    let updated = crate::playlist::categories::set_enabled(&input.ids, input.enabled, call.fresh_timestamp()).await?;
     Ok(php_json(200, &json!({ "updated": updated })))
 }
 
