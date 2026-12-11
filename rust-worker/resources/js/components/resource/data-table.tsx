@@ -202,9 +202,11 @@ export function DataTable({ table }: { table: Table }) {
                 </div>
             </div>
             <div className="overflow-hidden rounded-lg border">
-                <TableRoot>
-                    <TableHeader>
-                        <TableRow>
+                {/* The table scrolls in its own box, so its header stays at the top and its
+                    actions at the right while the rows scroll */}
+                <TableRoot containerClassName="max-h-[calc(100svh-12rem)] overflow-auto">
+                    <TableHeader className="sticky top-0 z-20 bg-background shadow-[inset_0_-1px_0_var(--border)] [&_tr]:border-b-0">
+                        <TableRow className="hover:bg-transparent">
                             {selectable && (
                                 <TableHead className="w-10">
                                     <Checkbox
@@ -219,7 +221,7 @@ export function DataTable({ table }: { table: Table }) {
                                     <ColumnHeader table={table} column={column} />
                                 </TableHead>
                             ))}
-                            {hasRowActions && <TableHead className="w-0" />}
+                            {hasRowActions && <TableHead className={cn('w-0', STICKY_ACTIONS, 'bg-background')} />}
                         </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -237,7 +239,7 @@ export function DataTable({ table }: { table: Table }) {
                                 <TableRow
                                     key={row.key}
                                     data-state={selected.includes(row.key) ? 'selected' : undefined}
-                                    className={cn(action && 'cursor-pointer')}
+                                    className={cn('group', action && 'cursor-pointer')}
                                     onClick={action && ((event) => clickRow(event, row, action))}
                                 >
                                     {selectable && (
@@ -262,7 +264,12 @@ export function DataTable({ table }: { table: Table }) {
                                         </TableCell>
                                     ))}
                                     {hasRowActions && (
-                                        <TableCell>
+                                        <TableCell
+                                            className={cn(
+                                                STICKY_ACTIONS,
+                                                'z-10 bg-background group-hover:bg-[color-mix(in_oklab,var(--muted)_50%,var(--background))] group-data-[state=selected]:bg-muted',
+                                            )}
+                                        >
                                             <RowActions table={table} row={row} />
                                         </TableCell>
                                     )}
@@ -285,6 +292,9 @@ export function DataTable({ table }: { table: Table }) {
         </div>
     );
 }
+
+/** The actions column, kept at the right edge as the columns scroll, with a line on its left. */
+const STICKY_ACTIONS = 'sticky right-0 shadow-[inset_1px_0_0_var(--border)]';
 
 /** "All" in a filter's select, which Radix can't hold as an empty value. */
 const ALL = '__all';
