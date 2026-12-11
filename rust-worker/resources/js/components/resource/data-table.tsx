@@ -34,6 +34,7 @@ import { cn } from '@/lib/utils';
 import { type Action, type Column, type Row, type Table, type TableFilter, type Tone } from '@/wayfinder/pages';
 
 import { ActionButton, ActionDialog, ActionMenu, runAction } from './action-button';
+import { BulkActions } from './bulk-actions';
 import { icons } from './icons';
 
 type TableState = {
@@ -170,32 +171,14 @@ export function DataTable({ table }: { table: Table }) {
                 {table.filters.map((filter) => (
                     <FilterSelect key={filter.name} table={table} filter={filter} />
                 ))}
-                <div className="ml-auto flex items-center gap-2">
+                <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
                     {selected.length > 0 && (
                         <>
-                            <span className="text-sm text-muted-foreground">
-                                {__(':count selected', { count: selected.length })}
-                            </span>
-                            {table.bulk_actions.map((action) =>
-                                action.children.length > 0 ? (
-                                    <ActionMenu
-                                        key={action.name}
-                                        actions={action.children}
-                                        label={__(action.label)}
-                                        icon={action.icon}
-                                        keys={selected}
-                                        onSuccess={() => setSelected([])}
-                                        labeled
-                                    />
-                                ) : (
-                                    <ActionButton
-                                        key={action.name}
-                                        action={action}
-                                        keys={selected}
-                                        onSuccess={() => setSelected([])}
-                                    />
-                                ),
-                            )}
+                            <BulkActions
+                                actions={table.bulk_actions}
+                                keys={selected}
+                                onSuccess={() => setSelected([])}
+                            />
                         </>
                     )}
                     {toggleable.length > 0 && (
@@ -321,32 +304,47 @@ const STICKY_ACTIONS = 'sticky right-0 shadow-[inset_1px_0_0_var(--border)]';
 /** "All" in a filter's select, which Radix can't hold as an empty value. */
 const ALL = '__all';
 
-/** The table's tabs (Filament's list tabs), each with its row count; picking one starts from its first page. */
+/** The table's tabs (Filament's list tabs), each with its row count; picking one starts from its first page. On
+    small screens they're a select, as Filament's are. */
 function TableTabs({ table }: { table: Table }) {
+    const active = table.active_tab ?? table.tabs[0]?.name;
+    const pick = (name: string) => visit(table, { activeTab: name, page: null });
+    const count = (badge: number | null | undefined) =>
+        badge !== null && badge !== undefined ? ` (${badge.toLocaleString()})` : '';
     return (
-        <Tabs
-            value={table.active_tab ?? table.tabs[0]?.name}
-            onValueChange={(name) => {
-                visit(table, { activeTab: name, page: null });
-            }}
-        >
-            <TabsList className="h-auto max-w-full flex-wrap justify-start">
-                {table.tabs.map((tab) => {
-                    const Icon = tab.icon ? icons[tab.icon] : null;
-                    return (
-                        <TabsTrigger key={tab.name} value={tab.name}>
-                            {Icon && <Icon />}
+        <>
+            <Select value={active} onValueChange={pick}>
+                <SelectTrigger className="w-full sm:hidden" aria-label={__('Tabs')}>
+                    <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                    {table.tabs.map((tab) => (
+                        <SelectItem key={tab.name} value={tab.name}>
                             {__(tab.label)}
-                            {tab.badge !== null && tab.badge !== undefined && (
-                                <Badge variant="secondary" className="h-5 min-w-5 px-1.5 tabular-nums">
-                                    {tab.badge.toLocaleString()}
-                                </Badge>
-                            )}
-                        </TabsTrigger>
-                    );
-                })}
-            </TabsList>
-        </Tabs>
+                            {count(tab.badge)}
+                        </SelectItem>
+                    ))}
+                </SelectContent>
+            </Select>
+            <Tabs value={active} onValueChange={pick} className="hidden sm:flex">
+                <TabsList className="h-auto max-w-full flex-wrap justify-start">
+                    {table.tabs.map((tab) => {
+                        const Icon = tab.icon ? icons[tab.icon] : null;
+                        return (
+                            <TabsTrigger key={tab.name} value={tab.name} className="h-8 flex-none">
+                                {Icon && <Icon />}
+                                {__(tab.label)}
+                                {tab.badge !== null && tab.badge !== undefined && (
+                                    <Badge variant="secondary" className="h-5 min-w-5 px-1.5 tabular-nums">
+                                        {tab.badge.toLocaleString()}
+                                    </Badge>
+                                )}
+                            </TabsTrigger>
+                        );
+                    })}
+                </TabsList>
+            </Tabs>
+        </>
     );
 }
 
