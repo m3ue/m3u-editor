@@ -689,7 +689,7 @@ async fn header_actions(user: &User, playlists: &[(String, String)]) -> laravel:
             "Merge all channels with the same ID into a single channel with failover.",
         )
         .await?,
-        merge::unmerge_action(user, format!("{PATH}/unmerge")).await?,
+        merge::unmerge_action(user, format!("{PATH}/unmerge"), Content::Vod).await?,
         Action::post("process_vod", "Fetch Provider Metadata", format!("{PATH}/process-metadata"))
             .icon(Icon::Download)
             .confirm(
@@ -749,11 +749,11 @@ async fn header_actions(user: &User, playlists: &[(String, String)]) -> laravel:
             "/channels/find-replace",
             "Select what you would like to find and replace in your channels list.",
             playlists,
-            &[
+&[
                 ("title", "Channel Title"),
                 ("name", "Channel Name (tvg-name)"),
-                ("info->description", "Description (metadata)"),
-                ("info->genre", "Genre (metadata)"),
+                ("logo", "Channel Logo (tvg-logo)"),
+                ("url", "Custom URL (tvg-url)"),
             ],
         )
         .await?,
@@ -791,7 +791,7 @@ pub async fn merge(user: Authenticated<User>, Valid(input): Valid<MergeForm>) ->
 }
 
 pub async fn unmerge(user: Authenticated<User>, Valid(input): Valid<UnmergePlaylistForm>) -> laravel::Result<Redirect> {
-    merge::unmerge(&user, &input).await?;
+    merge::unmerge(&user, &input, Content::Vod).await?;
     toast(
         "success",
         "Channel unmerge started",

@@ -8,7 +8,7 @@ use laravel::prelude::*;
 use serde_json::{Value, json};
 
 use crate::http::handlers::ui::resource::{Action, Choice, Field, Icon, toast};
-use crate::jobs::{MergePlaylistChannels, Unmerge};
+use crate::jobs::{MergePlaylistChannels, MergePlaylistSeries, Unmerge};
 use crate::models::{Group, Playlist, User};
 use crate::playlist::channel_merge::Options;
 use crate::support::lang;
@@ -153,6 +153,7 @@ pub(crate) fn priority_attributes(items: &[PriorityAttribute]) -> Value {
 pub enum Content {
     Live,
     Vod,
+    Series,
 }
 
 impl Content {
@@ -160,6 +161,7 @@ impl Content {
         match self {
             Self::Live => "live",
             Self::Vod => "vod",
+            Self::Series => "series",
         }
     }
 }
@@ -187,9 +189,11 @@ pub async fn merge_action(
     description: &str,
 ) -> laravel::Result<Action> {
     let playlists = pairs(&merge_playlist_choices(Some(user.id)).await?);
-    let mut action = Action::post("merge", "Merge Same ID", url)
+    let series = content == Content::Series;
+    let label = if series { "Merge Series" } else { "Merge Same ID" };
+    let mut action = Action::post("merge", label, url)
         .icon(Icon::Shrink)
-        .confirm("Merge Same ID", Some(description), "Merge now")
+        .confirm(label, Some(description), "Merge now")
         .field(
             Field::select("playlist_id", "Preferred Playlist", playlists.clone())
                 .required()
@@ -232,14 +236,21 @@ pub async fn merge_action(
         );
     }
     action = action
-        .field(
+        .field(if series {
+            Field::toggle("deactivate_failover_channels", "Deactivate Failover Episodes")
+                .help("When enabled, episodes that become failovers will be automatically disabled.")
+        } else {
             Field::toggle("deactivate_failover_channels", "Deactivate Failover Channels")
-                .help("When enabled, channels that become failovers will be automatically disabled."),
-        )
+                .help("When enabled, channels that become failovers will be automatically disabled.")
+        })
         .field(
             Field::toggle("force_complete_remerge", "Force complete re-merge")
                 .help("Re-evaluate ALL existing failover relationships, not just unmerged channels."),
         );
+    // A series merge has no priority scoring
+    if series {
+        return Ok(action);
+    }
     if content == Content::Live {
         action = action
             .field(
@@ -453,6 +464,35 @@ pub async fn merge(user: &User, form: &MergeForm, content: Content, group: Optio
             ));
         }
     }
+    if content == Content::Series {
+        // `MergeEpisodes::resolveMergePlaylistIds()`: the preferred playlist first, then the
+        // failovers, each once
+        let mut playlist_ids = vec![preferred.id];
+        for item in &form.failover_playlists {
+            if let Some(id) = item
+                .playlist_failover_id
+                .as_deref()
+                .and_then(|id| id.parse::<i64>().ok())
+                && !playlist_ids.contains(&id)
+            {
+                playlist_ids.push(id);
+            }
+        }
+        MergePlaylistSeries {
+            playlist_id: preferred.id,
+            merge: crate::playlist::series_merge::Options {
+                user_id: user.id,
+                playlist_ids,
+                deactivate_failover_episodes: form.deactivate_failover_channels,
+                force_complete_remerge: form.force_complete_remerge,
+            },
+            timezone: Some(GeneralSettings::load().await?.timezone_name()),
+            context: json!({ "sync_run_id": null, "user_id": user.id, "chain": null }),
+        }
+        .dispatch()
+        .await?;
+        return Ok(());
+    }
     // `MergeChannels`' constructor: a TMDB ID key merges VOD only
     let merge_key = match (content, form.merge_key.as_deref()) {
         (Content::Vod, Some("tmdb_id")) => "tmdb_id",
@@ -541,8 +581,9 @@ pub async fn unmerge_group(user: &User, form: &UnmergeForm, group: &Group) -> la
     Ok(())
 }
 
-/// "Unmerge Same ID" for a playlist, or every one (`getUnmergeAction()`), posting to `url`.
-pub async fn unmerge_action(user: &User, url: impl Into<String>) -> laravel::Result<Action> {
+/// "Unmerge Same ID" (or "Unmerge Series") for a playlist, or every one (`getUnmergeAction()`),
+/// posting to `url`.
+pub async fn unmerge_action(user: &User, url: impl Into<String>, content: Content) -> laravel::Result<Action> {
     let playlists: Vec<(String, String)> = Playlist::query()
         .filter(Playlist::user_id.eq(user.id))
         .get()
@@ -550,6 +591,25 @@ pub async fn unmerge_action(user: &User, url: impl Into<String>) -> laravel::Res
         .into_iter()
         .map(|playlist| (playlist.id.to_string(), playlist.name))
         .collect();
+    if content == Content::Series {
+        return Ok(Action::post("unmerge", "Unmerge Series", url)
+            .icon(Icon::Undo2)
+            .confirm(
+                "Unmerge Series",
+                Some(&lang::get(
+                    "Unmerge all series and episodes, removing all failover relationships.",
+                )),
+                "Unmerge now",
+            )
+            .field(
+                Field::select("playlist_id", "Unmerge Playlist Episodes", playlists)
+                    .help("Playlist to unmerge episodes from (or leave empty to unmerge all)."),
+            )
+            .field(
+                Field::toggle("reactivate_channels", "Reactivate disabled episodes")
+                    .help("Enable episodes that were previously disabled during merge."),
+            ));
+    }
     Ok(Action::post("unmerge", "Unmerge Same ID", url)
         .icon(Icon::Undo2)
         .confirm(
@@ -577,27 +637,33 @@ pub struct UnmergePlaylistForm {
 }
 
 /// "Unmerge Same ID" for a playlist, or every one of the user's (`UnmergeItems` with
-/// `UnmergeChannels`): queues the Rust run.
-pub async fn unmerge(user: &User, form: &UnmergePlaylistForm) -> laravel::Result<()> {
+/// `UnmergeChannels`, or `UnmergeEpisodes` for series): queues the Rust run.
+pub async fn unmerge(user: &User, form: &UnmergePlaylistForm, content: Content) -> laravel::Result<()> {
+    let series = content == Content::Series;
     let playlist_id = match form.playlist_id.as_deref().filter(|id| !id.is_empty()) {
         Some(id) => Some(playlist(user, id).await?.id),
         None => None,
     };
+    let context = if series {
+        json!({ "job": "App\\Jobs\\UnmergeEpisodes", "user_id": user.id, "playlist_id": playlist_id })
+    } else {
+        json!({
+            "job": "App\\Jobs\\UnmergeChannels",
+            "user_id": user.id,
+            "playlist_id": playlist_id,
+            "group_id": null,
+        })
+    };
     Unmerge {
         options: crate::playlist::unmerge::Options {
-            kind: "channels".to_owned(),
+            kind: if series { "episodes" } else { "channels" }.to_owned(),
             user_id: user.id,
             playlist_id,
             group_id: None,
             reactivate: form.reactivate_channels,
         },
         timezone: Some(GeneralSettings::load().await?.timezone_name()),
-        context: json!({
-            "job": "App\\Jobs\\UnmergeChannels",
-            "user_id": user.id,
-            "playlist_id": playlist_id,
-            "group_id": null,
-        }),
+        context,
     }
     .dispatch()
     .await?;

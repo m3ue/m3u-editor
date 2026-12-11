@@ -660,6 +660,12 @@ export type ProfileEdit = {
     two_factor: TwoFactor | null;
 };
 
+/** The props of the page `series/Index`. */
+export type SeriesIndex = {
+    subheading: string;
+    table: Table;
+};
+
 /** A source's form page. */
 export type SourcesEdit = {
     title: string;
@@ -734,6 +740,7 @@ export type PagePropsByComponent = {
     'merged-epgs/Index': MergedEpgsIndex;
     'merged-epgs/Show': MergedEpgsShow;
     'profile/Edit': ProfileEdit;
+    'series/Index': SeriesIndex;
     'sources/Edit': SourcesEdit;
     'sources/Index': SourcesIndex;
     'sources/MigrateProvider': SourcesMigrateProvider;

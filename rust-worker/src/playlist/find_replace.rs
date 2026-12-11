@@ -266,6 +266,7 @@ fn channel_columns(channel: &Channel, column: &str) -> (Option<String>, Option<S
         "title" => (channel.title.clone(), channel.title_custom.clone()),
         "name" => (channel.name.clone(), channel.name_custom.clone()),
         "logo" => (channel.logo_internal.clone(), channel.logo.clone()),
+        "url" => (channel.url.clone(), channel.url_custom.clone()),
         _ => (None, None),
     }
 }

@@ -717,7 +717,7 @@ async fn header_actions(user: &User, playlists: &[(String, String)]) -> laravel:
             "Merge all channels with the same ID into a single channel with failover.",
         )
         .await?,
-        merge::unmerge_action(user, format!("{PATH}/unmerge")).await?,
+        merge::unmerge_action(user, format!("{PATH}/unmerge"), Content::Live).await?,
     ];
     actions.extend(crate::http::handlers::ui::epg::maps::map_actions(user).await?);
     actions.push(
@@ -727,7 +727,12 @@ async fn header_actions(user: &User, playlists: &[(String, String)]) -> laravel:
             &format!("{PATH}/find-replace"),
             "Select what you would like to find and replace in your channels list.",
             playlists,
-            &[("title", "Channel Title"), ("name", "Channel Name (tvg-name)")],
+            &[
+                ("title", "Channel Title"),
+                ("name", "Channel Name (tvg-name)"),
+                ("logo", "Channel Logo (tvg-logo)"),
+                ("url", "Custom URL (tvg-url)"),
+            ],
         )
         .await?,
     );
@@ -778,7 +783,7 @@ pub async fn merge(user: Authenticated<User>, Valid(input): Valid<MergeForm>) ->
 
 /// "Unmerge Same ID" over a playlist's channels, or every one (`getUnmergeAction()`).
 pub async fn unmerge(user: Authenticated<User>, Valid(input): Valid<UnmergePlaylistForm>) -> laravel::Result<Redirect> {
-    merge::unmerge(&user, &input).await?;
+    merge::unmerge(&user, &input, Content::Live).await?;
     toast(
         "success",
         "Channel unmerge started",
@@ -808,7 +813,7 @@ pub struct Cells {
 }
 
 /// `numeric` (and `min:0` when `at_least_zero`): the value as a number, else the message.
-fn numeric(value: &str, label: &str, at_least_zero: bool) -> Result<f64, String> {
+pub(super) fn numeric(value: &str, label: &str, at_least_zero: bool) -> Result<f64, String> {
     let attribute = lang::get(label);
     let number = value
         .trim()

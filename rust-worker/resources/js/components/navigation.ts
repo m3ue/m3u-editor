@@ -121,8 +121,9 @@ export const navigation: NavSection[] = [
                 title: 'Series',
                 href: '/series',
                 icon: Clapperboard,
+                ported: true,
                 tabs: [
-                    { title: 'Series', href: '/series' },
+                    { title: 'Series', href: '/series', ported: true },
                     { title: 'Categories', href: '/categories', ported: true },
                     { title: 'Dynamic Groups', href: '/series-dynamic-groups' },
                 ],

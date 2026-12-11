@@ -1,5 +1,5 @@
 //! The playlists' content: Groups and VOD Groups (`groups/`), Categories (`categories/`), Live
-//! Channels (`channels/`) and VOD (`vods/`), with the Find & Replace forms, the
+//! Channels (`channels/`), VOD (`vods/`) and Series (`series/`), with the Find & Replace forms, the
 //! "Add to" actions (custom playlist, bouquet), Merge Same ID and the TMDB actions the content
 //! tables share (`find_replace`, `add_to`, `merge`, `tmdb`).
 
@@ -9,6 +9,7 @@ mod channels;
 pub(super) mod find_replace;
 mod groups;
 pub(super) mod merge;
+mod series;
 mod tmdb;
 mod vods;
 
@@ -52,6 +53,17 @@ pub(super) fn routes(route: &mut Router) {
     route.post("/channels/probe", channels::actions::probe);
     route.post("/channels/enable", channels::actions::enable);
     route.post("/channels/disable", channels::actions::disable);
+    route.get("/series", series::index);
+    route.post("/series/merge", series::merge);
+    route.post("/series/unmerge", series::unmerge);
+    route.post("/series/process-metadata", series::process_metadata);
+    route.post("/series/fetch-tmdb", series::fetch_tmdb);
+    route.post("/series/sync-strm", series::sync_strm);
+    route.post("/series/sort-date", series::sort_date);
+    route.post("/series/find-replace", series::find_replace);
+    route.get("/series/search", series::search);
+    route.put("/series/{record}/cells", series::cells);
+    route.put("/series/{record}/flags", series::flags);
     route.get("/vods", vods::index);
     route.post("/vods/merge", vods::merge);
     route.post("/vods/unmerge", vods::unmerge);

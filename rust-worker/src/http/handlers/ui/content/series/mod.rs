@@ -1,0 +1,905 @@
+//! Series (`SeriesResource`): the user's series, one tab per playlist, with their sort order
+//! and switch, the status, ID and probe filters, and the header's merge, metadata, TMDB,
+//! .strm sync, date sort and Find & Replace actions.
+
+use laravel::auth::Authenticated;
+use laravel::db::{self, col};
+use laravel::prelude::*;
+use laravel::time::Timestamp;
+use laravel::time::tz::TimeZone;
+use laravel::validation::Sometimes;
+use laravel_rust_wayfinder::Page;
+
+use super::find_replace;
+use super::merge::{self, Content, MergeForm, UnmergePlaylistForm};
+use crate::http::handlers::ui::resource::list::fresh_timestamp;
+use crate::http::handlers::ui::resource::{
+    self, Action, Choice, Column, Field, Icon, Row, Table, TableFilter, TableQuery, TableTab, Tone, toast,
+};
+use crate::jobs::{ProcessSeriesMetadata, RunFollowUps};
+use crate::media::logos::Logos;
+use crate::models::{Playlist, Series, User};
+use crate::playlist::find_replace::{Options, Scope};
+use crate::playlist::follow_ups::{FollowUp, StrmScope, TmdbLookup};
+use crate::playlist::groups::decimal;
+use crate::playlist::output::m3u::Environment;
+use crate::playlist::rules;
+use crate::support::settings::GeneralSettings;
+use crate::support::{lang, php_date_format};
+
+pub(super) const PATH: &str = "/series";
+
+/// The columns sorted as they are.
+const SORTABLE: &[&str] = &[
+    "name",
+    "sort",
+    "enabled",
+    "release_date",
+    "rating_5based",
+    "created_at",
+    "updated_at",
+];
+
+/// The columns sorted by an expression of their own (counts, and another table's name).
+const SORTED_BY_QUERY: &[&str] = &[
+    "seasons_count",
+    "episodes_count",
+    "failovers_count",
+    "probe_enabled_episodes_count",
+    "probed_episodes_count",
+    "probe_failed_episodes_count",
+    "category",
+    "playlist",
+];
+
+/// The columns searched as they are.
+const SEARCHABLE: &[&str] = &["name", "genre", "release_date", "rating"];
+
+#[derive(Page)]
+#[page("series/Index")]
+pub struct Index {
+    subheading: String,
+    table: Table,
+}
+
+#[laravel::query]
+#[derive(Clone, Debug, Default)]
+pub struct SeriesQuery {
+    search: Option<String>,
+    sort: Option<String>,
+    direction: Option<resource::Direction>,
+    #[default = 1]
+    #[validate(min_value(1))]
+    page: usize,
+    #[serde(rename = "activeTab")]
+    active_tab: Option<String>,
+    status: Option<String>,
+    ids: Option<String>,
+    probe: Option<String>,
+}
+
+impl SeriesQuery {
+    fn table(&self) -> TableQuery {
+        TableQuery {
+            search: self.search.clone(),
+            sort: self.sort.clone(),
+            direction: self.direction,
+            page: self.page,
+        }
+    }
+}
+
+/// The user's series.
+pub(super) fn owned(user: &User) -> db::Builder<Series> {
+    Series::query().filter(Series::user_id.eq(user.id))
+}
+
+/// The user's series.
+pub(super) async fn find(user: &User, id: i64) -> laravel::Result<Series> {
+    owned(user).filter(Series::id.eq(id)).first().await?.or_abort(404)
+}
+
+/// The series.
+pub async fn index(
+    user: Authenticated<User>,
+    Query(query): Query<SeriesQuery>,
+    request: Request,
+) -> laravel::Result<laravel::inertia::Page> {
+    let root_url = crate::http::base_url::root_url(&request);
+    let table = table(&user, &query, &root_url).await?;
+    Ok(Index {
+        subheading: lang::get(
+            "Only enabled series will be automatically updated on Playlist sync, this includes fetching episodes and metadata. You can also manually sync series to update episodes and metadata.",
+        ),
+        table,
+    }
+    .render())
+}
+
+/// `Str::limit($plot, 200)`.
+fn plot(series: &Series) -> Option<String> {
+    let plot = super::channels::limit(series.plot.as_deref().unwrap_or_default(), 200);
+    (!plot.is_empty()).then_some(plot)
+}
+
+/// The TMDB/TVDB column's tooltip: the IDs there are, or that there are none.
+fn ids_tooltip(series: &Series) -> Option<String> {
+    let (tmdb, tvdb, imdb) = series.movie_db_ids();
+    let text = |id: Option<serde_json::Value>| {
+        id.map(|id| crate::support::json::to_string(&id))
+            .filter(|id| !id.is_empty() && id != "0")
+    };
+    let mut parts = Vec::new();
+    if let Some(tmdb) = tmdb.filter(|id| *id != 0) {
+        parts.push(format!("TMDB: {tmdb}"));
+    }
+    if let Some(tvdb) = text(tvdb) {
+        parts.push(format!("TVDB: {tvdb}"));
+    }
+    if let Some(imdb) = text(imdb) {
+        parts.push(format!("IMDB: {imdb}"));
+    }
+    (!parts.is_empty()).then(|| parts.join(" | "))
+}
+
+/// The table (`ListSeries::getTabs()` and `SeriesResource::table()`).
+async fn table(user: &User, query: &SeriesQuery, root_url: &str) -> laravel::Result<Table> {
+    let playlists = Playlist::query()
+        .filter(Playlist::user_id.eq(user.id))
+        .order_by(Playlist::name.asc())
+        .get()
+        .await?;
+    let mut tabs = Vec::with_capacity(playlists.len() + 1);
+    let mut total = 0;
+    for playlist in &playlists {
+        let count = owned(user).filter(Series::playlist_id.eq(playlist.id)).count().await? as i64;
+        total += count;
+        tabs.push(TableTab::new(
+            &format!("playlist_{}", playlist.id),
+            &playlist.name,
+            None,
+            Some(count),
+        ));
+    }
+    tabs.insert(0, TableTab::new("all", &lang::get("All Playlists"), None, Some(total)));
+    let active_tab = query
+        .active_tab
+        .clone()
+        .filter(|tab| tabs.iter().any(|offered| &offered.name == tab))
+        .unwrap_or_else(|| "all".to_owned());
+
+    let mut records = owned(user)
+        .with(Series::playlist)
+        .with(Series::category)
+        .with_count((
+            Series::seasons,
+            Series::episodes,
+            Series::failovers,
+            Series::probe_enabled_episodes,
+            Series::probed_episodes,
+            Series::probe_failed_episodes,
+        ))
+        .order_by(Series::sort.asc());
+    if let Some(playlist_id) = active_tab
+        .strip_prefix("playlist_")
+        .and_then(|id| id.parse::<i64>().ok())
+    {
+        records = records.filter(Series::playlist_id.eq(playlist_id));
+    }
+    records = filtered(records, query);
+
+    let mut page_query = query.table();
+    if let Some(search) = page_query.search() {
+        records = records.filter(db::any(SEARCHABLE.iter().map(|column| col(*column).contains(search))));
+        page_query.search = None;
+    }
+    let sortable = [SORTABLE, SORTED_BY_QUERY].concat();
+    let sort = page_query.sort(&sortable);
+    if let Some(sort) = sort
+        .as_ref()
+        .filter(|sort| SORTED_BY_QUERY.contains(&sort.column.as_str()))
+    {
+        records = sorted(records.unordered(), &sort.column, sort.direction);
+        page_query.sort = None;
+    }
+    let (records, plain_sort, pagination) = resource::paginate(records, &page_query, &[], SORTABLE, "id").await?;
+    let sort = sort.or(plain_sort);
+
+    let settings = GeneralSettings::load().await?;
+    let date_format = settings.string("date_format").unwrap_or_else(|| "Y-m-d H:i:s".into());
+    // The columns hold the editor's wall clock, which reads back as UTC
+    let formatted = |at: Option<Timestamp>| {
+        at.map(|at| php_date_format::format(&at.to_zoned_datetime(TimeZone::UTC), &date_format))
+    };
+    let environment = Environment::new(root_url.to_owned(), settings.clone());
+    let logos = Logos {
+        environment: &environment,
+    };
+
+    let mut rows = Vec::with_capacity(records.len());
+    for series in &records {
+        let playlist = series.playlist.as_ref();
+        let auto_sorted = !series.is_custom.unwrap_or(false) && playlist.is_some_and(|playlist| playlist.auto_sort);
+        let ids = ids_tooltip(series);
+        let probe_enabled = series.probe_enabled_episodes.count() as i64;
+        let probed = series.probed_episodes.count() as i64;
+        let failed = series.probe_failed_episodes.count() as i64;
+        let mut row = Row::new(series.id.to_string())
+            .cell("cover", logos.series_logo_url(series).await?)
+            .cell("name", series.name.clone())
+            .cell(
+                "dvr_source",
+                (series.import_batch_no.as_deref() == Some("dvr")).then(|| lang::get("DVR")),
+            )
+            .cell("sort", series.sort.as_ref().map(|sort| decimal(sort).to_string()))
+            .placeholder("sort", lang::get("Sort Order"))
+            .tooltip(
+                "sort",
+                if auto_sorted {
+                    "Playlist auto-sort enabled; any changes will be overwritten on next sync"
+                } else {
+                    "Channel sort order"
+                },
+            )
+            .cell("enabled", series.enabled.unwrap_or(false))
+            .cell("has_metadata", if ids.is_some() { "yes" } else { "no" })
+            .tooltip(
+                "has_metadata",
+                ids.unwrap_or_else(|| "No TMDB/TVDB/IMDB IDs available".to_owned()),
+            )
+            .cell("seasons_count", series.seasons.count() as i64)
+            .cell("episodes_count", series.episodes.count() as i64)
+            .cell("failovers_count", series.failovers.count() as i64)
+            .cell("probe_enabled_episodes_count", probe_enabled)
+            .cell("probed_episodes_count", probed)
+            .cell("probe_failed_episodes_count", failed)
+            .cell(
+                "category",
+                series.category.as_ref().and_then(|category| category.name.clone()),
+            )
+            .cell("genre", series.genre.clone())
+            .cell("youtube_trailer", series.youtube_trailer.clone())
+            .placeholder("youtube_trailer", lang::get("No trailer ID set."))
+            .cell("release_date", series.release_date.clone())
+            .cell("rating", series.rating.clone())
+            .cell(
+                "rating_5based",
+                series.rating_5based.map(crate::support::numbers::float_to_string),
+            )
+            .cell("playlist", playlist.map(|playlist| playlist.name.clone()))
+            .cell("created_at", formatted(series.created_at))
+            .cell("updated_at", formatted(series.updated_at));
+        if let Some(plot) = plot(series) {
+            row = row.description("name", plot);
+        }
+        if series.import_batch_no.as_deref() == Some("dvr") {
+            row = row.tooltip("dvr_source", lang::get("Added to the library from a DVR recording"));
+        }
+        rows.push(row);
+    }
+
+    let playlist_choices: Vec<(String, String)> = playlists
+        .iter()
+        .map(|playlist| (playlist.id.to_string(), playlist.name.clone()))
+        .collect();
+    Ok(Table {
+        tabs,
+        active_tab: Some(active_tab),
+        columns: columns(),
+        rows,
+        search: query.search.clone().filter(|search| !search.trim().is_empty()),
+        searchable: true,
+        sort,
+        pagination,
+        header_actions: header_actions(user, &playlist_choices).await?,
+        row_actions: Vec::new(),
+        bulk_actions: Vec::new(),
+        empty: "No series".to_owned(),
+        record_action: None,
+        poll: None,
+        filters: filters(query),
+    })
+}
+
+fn columns() -> Vec<Column> {
+    let cells = format!("{PATH}/{{key}}/cells");
+    let flags = format!("{PATH}/{{key}}/flags");
+    vec![
+        Column::image("cover", "Cover"),
+        Column::text("name", "Name").sortable(),
+        Column::badge("dvr_source", "Source").colors(&[("DVR", Tone::Danger)]),
+        Column::text_input("sort", "Sort Order", &cells).sortable().toggleable(),
+        Column::toggle("enabled", "Enabled", &flags).sortable().toggleable(),
+        Column::icon(
+            "has_metadata",
+            "TMDB/TVDB",
+            &[
+                ("yes", Icon::CircleCheck, Tone::Success),
+                ("no", Icon::CircleMinus, Tone::Gray),
+            ],
+        )
+        .toggleable(),
+        Column::badge("seasons_count", "Seasons").sortable().toggleable(),
+        Column::badge("episodes_count", "Episodes").sortable().toggleable(),
+        Column::badge("failovers_count", "Failovers")
+            .tooltip("Linked failover series")
+            .sortable()
+            .hidden(),
+        Column::badge("probe_enabled_episodes_count", "Probe Enabled")
+            .tooltip("Episodes with probing enabled")
+            .sortable()
+            .toggleable(),
+        Column::badge("probed_episodes_count", "Probed")
+            .tooltip("Episodes successfully probed (with stream info)")
+            .sortable()
+            .toggleable(),
+        Column::badge("probe_failed_episodes_count", "Probe Failed")
+            .tooltip("Episodes where probe ran but returned no stream info")
+            .sortable()
+            .toggleable(),
+        Column::badge("category", "Category").sortable(),
+        Column::text("genre", "Genre"),
+        Column::text("youtube_trailer", "YouTube Trailer"),
+        Column::text("release_date", "Release date").sortable(),
+        Column::badge("rating", "Rating"),
+        Column::badge("rating_5based", "Rating 5based").sortable(),
+        Column::text("playlist", "Playlist").sortable(),
+        Column::text("created_at", "Created at").sortable().hidden(),
+        Column::text("updated_at", "Updated at").sortable().hidden(),
+    ]
+}
+
+/// The status tabs (`status-tabs`) and `getTableFilters()`'s toggles, as selects.
+fn filters(query: &SeriesQuery) -> Vec<TableFilter> {
+    vec![
+        TableFilter::new(
+            "status",
+            "Status",
+            vec![Choice::new("enabled", "Enabled"), Choice::new("disabled", "Disabled")],
+            query.status.clone(),
+        ),
+        TableFilter::new(
+            "ids",
+            "TMDB/TVDB",
+            vec![
+                Choice::new("has_metadata", "Has TMDB/TVDB/IMDB ID"),
+                Choice::new("missing_metadata", "Missing TMDB/TVDB/IMDB ID"),
+            ],
+            query.ids.clone(),
+        ),
+        TableFilter::new(
+            "probe",
+            "Probe",
+            vec![
+                Choice::new("probe_enabled", "Probe enabled"),
+                Choice::new("probed", "Probed"),
+                Choice::new("probe_failed", "Probe failed"),
+                Choice::new("not_probed", "Not probed"),
+            ],
+            query.probe.clone(),
+        ),
+    ]
+}
+
+/// The filters' queries. Raw where a JSON column's key is compared, which the builder doesn't
+/// express.
+fn filtered(mut records: db::Builder<Series>, query: &SeriesQuery) -> db::Builder<Series> {
+    match query.status.as_deref() {
+        Some("enabled") => records = records.filter(Series::enabled.eq(true)),
+        Some("disabled") => records = records.filter(Series::enabled.eq(false)),
+        _ => {}
+    }
+    match query.ids.as_deref() {
+        // `scopeHasSeriesId()`: a key's value, not its presence (#1645)
+        Some("has_metadata") => {
+            records = records.filter(db::raw!(
+                "(tmdb_id IS NOT NULL OR tvdb_id IS NOT NULL OR imdb_id IS NOT NULL \
+                 OR (metadata::jsonb->>'tmdb_id' IS NOT NULL AND metadata::jsonb->>'tmdb_id' != '') \
+                 OR (metadata::jsonb->>'tmdb' IS NOT NULL AND metadata::jsonb->>'tmdb' != '') \
+                 OR (metadata::jsonb->>'tvdb_id' IS NOT NULL AND metadata::jsonb->>'tvdb_id' != '') \
+                 OR (metadata::jsonb->>'tvdb' IS NOT NULL AND metadata::jsonb->>'tvdb' != '') \
+                 OR (metadata::jsonb->>'imdb_id' IS NOT NULL AND metadata::jsonb->>'imdb_id' != '') \
+                 OR (metadata::jsonb->>'imdb' IS NOT NULL AND metadata::jsonb->>'imdb' != ''))"
+            ));
+        }
+        // `scopeMissingSeriesId()`, its exact negation
+        Some("missing_metadata") => {
+            records = records
+                .filter(Series::tmdb_id.is_null())
+                .filter(Series::tvdb_id.is_null())
+                .filter(Series::imdb_id.is_null())
+                .filter(db::raw!(
+                    "(metadata IS NULL OR ((metadata::jsonb->>'tmdb_id' IS NULL OR metadata::jsonb->>'tmdb_id' = '') \
+                     AND (metadata::jsonb->>'tmdb' IS NULL OR metadata::jsonb->>'tmdb' = '') \
+                     AND (metadata::jsonb->>'tvdb_id' IS NULL OR metadata::jsonb->>'tvdb_id' = '') \
+                     AND (metadata::jsonb->>'tvdb' IS NULL OR metadata::jsonb->>'tvdb' = '') \
+                     AND (metadata::jsonb->>'imdb_id' IS NULL OR metadata::jsonb->>'imdb_id' = '') \
+                     AND (metadata::jsonb->>'imdb' IS NULL OR metadata::jsonb->>'imdb' = '')))"
+                ));
+        }
+        _ => {}
+    }
+    match query.probe.as_deref() {
+        Some("probe_enabled") => records = records.has(Series::probe_enabled_episodes),
+        Some("probed") => records = records.has(Series::probed_episodes),
+        Some("probe_failed") => records = records.has(Series::probe_failed_episodes),
+        Some("not_probed") => {
+            records = records.doesnt_have_where(
+                Series::episodes,
+                crate::models::Episode::stream_stats_probed_at.is_not_null(),
+            );
+        }
+        _ => {}
+    }
+    records
+}
+
+/// The count columns' and the category's and playlist's order. Raw where the order is
+/// another table's column.
+fn sorted(records: db::Builder<Series>, column: &str, direction: resource::Direction) -> db::Builder<Series> {
+    let asc = direction == resource::Direction::Asc;
+    let count = match column {
+        "seasons_count" => Some(Series::seasons.count()),
+        "episodes_count" => Some(Series::episodes.count()),
+        "failovers_count" => Some(Series::failovers.count()),
+        "probe_enabled_episodes_count" => Some(Series::probe_enabled_episodes.count()),
+        "probed_episodes_count" => Some(Series::probed_episodes.count()),
+        "probe_failed_episodes_count" => Some(Series::probe_failed_episodes.count()),
+        _ => None,
+    };
+    if let Some(count) = count {
+        return records.order_by(if asc { count.asc() } else { count.desc() });
+    }
+    let expression = if column == "category" {
+        db::raw!("(SELECT categories.name FROM categories WHERE categories.id = series.category_id)")
+    } else {
+        db::raw!("(SELECT playlists.name FROM playlists WHERE playlists.id = series.playlist_id)")
+    };
+    records.order_by(if asc { expression.asc() } else { expression.desc() })
+}
+
+/// "All Playlists" (on), else one playlist.
+fn scope_fields(action: Action, help: &str, playlist_help: &str, playlists: &[(String, String)]) -> Action {
+    action
+        .field(Field::toggle("all_playlists", "All Playlists").on().help(help))
+        .field(
+            Field::select("playlist", "Playlist", playlists.to_vec())
+                .required()
+                .visible_when_equals("all_playlists", false)
+                .help(playlist_help),
+        )
+}
+
+/// `getHeaderActions()`'s menu: Merge and Unmerge Series, Fetch Provider Metadata, Fetch TMDB
+/// Metadata, Sync Series .strm files, Sort by Date, and Find & Replace. "Add Series" comes
+/// with the form.
+async fn header_actions(user: &User, playlists: &[(String, String)]) -> laravel::Result<Vec<Action>> {
+    const ALL_HELP: &str = "Fetch metadata for all enabled Playlist Series? If disabled, it will only be fetched for Series of the selected Playlist.";
+    let actions = vec![
+        merge::merge_action(
+            user,
+            format!("{PATH}/merge"),
+            Content::Series,
+            &lang::get(
+                "Link the same series across playlists, then link their episodes as failovers. Series are matched by TMDB ID (or TVDB ID when TMDB is missing), and episodes by TMDB ID or season and episode number.",
+            ),
+        )
+        .await?,
+        merge::unmerge_action(user, format!("{PATH}/unmerge"), Content::Series).await?,
+        scope_fields(
+            Action::post("process", "Fetch Provider Metadata", format!("{PATH}/process-metadata"))
+                .icon(Icon::Download)
+                .confirm(
+                    "Fetch Provider Metadata",
+                    Some("Process now? This will fetch all episodes and seasons for the enabled series."),
+                    "Yes, process now",
+                )
+                .field(Field::toggle("overwrite_existing", "Overwrite Existing Metadata").help(
+                    "Overwrite existing metadata? Episodes and seasons will always be fetched/updated.",
+                )),
+            ALL_HELP,
+            "Select the Playlist you would like to fetch Series metadata for.",
+            playlists,
+        ),
+        scope_fields(
+            Action::post("fetch_tmdb_ids", "Fetch TMDB Metadata", format!("{PATH}/fetch-tmdb"))
+                .icon(Icon::Search)
+                .confirm(
+                    "Fetch TMDB Metadata",
+                    Some("Search TMDB for matching TV series and fetch full metadata (plot, artwork, cast, genres, seasons and episodes) plus TMDB, TVDB and IMDB IDs? This also enables Trash Guides compatibility for Sonarr."),
+                    "Yes, fetch metadata now",
+                )
+                .field(Field::toggle("overwrite_existing", "Overwrite Existing Metadata").help(
+                    "Overwrite existing TMDB metadata? If disabled, only series missing metadata are fetched.",
+                )),
+            ALL_HELP,
+            "Select the Playlist you would like to fetch TMDB IDs for.",
+            playlists,
+        ),
+        scope_fields(
+            Action::post("sync", "Sync Series .strm files", format!("{PATH}/sync-strm"))
+                .icon(Icon::FileDown)
+                .confirm(
+                    "Sync Series .strm files",
+                    Some("Sync .strm files now? This will generate .strm files for enabled series."),
+                    "Yes, sync now",
+                ),
+            "Sync stream files for all enabled Playlist Series? If disabled, it will only sync for Series of the selected Playlist.",
+            "Select the Playlist you would like to sync Series stream files for.",
+            playlists,
+        ),
+        // `SortSeriesByDateAction::forPlaylist()`
+        Action::post("sort_release_date", "Sort by Date", format!("{PATH}/sort-date"))
+            .icon(Icon::CalendarDays)
+            .confirm(
+                "Sort by Date",
+                Some("Sort all Series in the selected playlist by date? This will update the sort order within each category."),
+                "Yes, sort now",
+            )
+            .field(
+                Field::select("playlist", "Playlist", playlists.to_vec())
+                    .required()
+                    .help("Select the Playlist you would like to sort Series by date for."),
+            )
+            .field(
+                Field::select(
+                    "column",
+                    "Sort By",
+                    [
+                        ("release_date".to_owned(), "Release Date".to_owned()),
+                        ("recent_activity".to_owned(), "Most Recent Activity".to_owned()),
+                    ],
+                )
+                .required()
+                .default("release_date")
+                .help("Most Recent Activity orders series by their latest released episode, falling back to the series release date."),
+            )
+            .field(
+                Field::select(
+                    "sort",
+                    "Sort Order",
+                    [
+                        ("DESC".to_owned(), "Newest first (2026 to 1950)".to_owned()),
+                        ("ASC".to_owned(), "Oldest first (1950 to 2026)".to_owned()),
+                    ],
+                )
+                .required()
+                .default("DESC"),
+            ),
+        find_replace::series_header_action(user, &format!("{PATH}/find-replace"), &format!("{PATH}/search")).await?,
+    ];
+    Ok(vec![Action::group("actions", "Actions", actions)])
+}
+
+/// "Merge Series" (`MergeItems` with `MergeEpisodes`).
+pub async fn merge(user: Authenticated<User>, Valid(input): Valid<MergeForm>) -> laravel::Result<Redirect> {
+    merge::merge(&user, &input, Content::Series, None).await?;
+    toast(
+        "success",
+        "Episode merge started",
+        Some(&lang::get(
+            "Merging series episodes in the background. You will be notified once the process is complete.",
+        )),
+    )?;
+    Ok(Redirect::back())
+}
+
+/// "Unmerge Series" (`UnmergeItems` with `UnmergeEpisodes`).
+pub async fn unmerge(user: Authenticated<User>, Valid(input): Valid<UnmergePlaylistForm>) -> laravel::Result<Redirect> {
+    merge::unmerge(&user, &input, Content::Series).await?;
+    toast(
+        "success",
+        "Episode unmerge started",
+        Some(&lang::get(
+            "Unmerging episodes in the background. You will be notified once the process is complete.",
+        )),
+    )?;
+    Ok(Redirect::back())
+}
+
+/// What the header's playlist actions post.
+#[laravel::input]
+#[validate(anyone)]
+pub struct PlaylistForm {
+    #[serde(default)]
+    all_playlists: bool,
+    playlist: Option<String>,
+    #[serde(default)]
+    overwrite_existing: bool,
+    #[validate(one_of("release_date", "recent_activity"), label = "Sort By")]
+    column: Option<String>,
+    #[validate(one_of("ASC", "DESC"), label = "Sort Order")]
+    sort: Option<String>,
+}
+
+impl PlaylistForm {
+    /// The picked playlist, the user's own (required).
+    async fn playlist(&self, user: &User) -> laravel::Result<Playlist> {
+        let Some(id) = self.playlist.as_deref().and_then(|id| id.parse::<i64>().ok()) else {
+            laravel::validation::invalid!(playlist => lang::trans(
+                "The :attribute field is required.",
+                &[("attribute", &lang::get("Playlist"))],
+            ));
+        };
+        Playlist::query()
+            .filter(Playlist::user_id.eq(user.id))
+            .filter(Playlist::id.eq(id))
+            .first()
+            .await?
+            .or_abort(404)
+    }
+
+    /// None for "All Playlists", else the picked playlist's id.
+    async fn scope(&self, user: &User) -> laravel::Result<Option<i64>> {
+        if self.all_playlists {
+            return Ok(None);
+        }
+        Ok(Some(self.playlist(user).await?.id))
+    }
+}
+
+/// "Fetch Provider Metadata" (`ProcessSeries`).
+pub async fn process_metadata(
+    user: Authenticated<User>,
+    Valid(input): Valid<PlaylistForm>,
+) -> laravel::Result<Redirect> {
+    let playlist_id = input.scope(&user).await?;
+    ProcessSeriesMetadata {
+        series_ids: None,
+        playlist_id,
+        all_playlists: input.all_playlists,
+        user_id: Some(user.id),
+        notify: true,
+        overwrite_existing: input.overwrite_existing,
+        sync_stream_files: Some(true),
+        import: false,
+    }
+    .dispatch()
+    .await?;
+    toast(
+        "success",
+        "Series are being processed",
+        Some(&lang::get("You will be notified once complete.")),
+    )?;
+    Ok(Redirect::back())
+}
+
+/// "Fetch TMDB Metadata" (`FetchTmdbMetadata`, scope `all` or `playlist`).
+pub async fn fetch_tmdb(user: Authenticated<User>, Valid(input): Valid<PlaylistForm>) -> laravel::Result<Redirect> {
+    if !super::tmdb::has_api_key().await? {
+        return Ok(Redirect::back());
+    }
+    let playlist_id = input.scope(&user).await?;
+    let mut series = owned(&user).filter(Series::enabled.eq(true));
+    if let Some(playlist_id) = playlist_id {
+        series = series.filter(Series::playlist_id.eq(playlist_id));
+    }
+    let count = series.count().await?;
+    if count == 0 {
+        toast(
+            "warning",
+            "No series found",
+            Some(&lang::get("No enabled series found matching the criteria.")),
+        )?;
+        return Ok(Redirect::back());
+    }
+    RunFollowUps {
+        steps: vec![FollowUp::TmdbLookup(TmdbLookup {
+            scope: crate::media::tmdb::scope::Scope {
+                series_playlist_id: playlist_id,
+                all_series_playlists: playlist_id.is_none(),
+                ..Default::default()
+            },
+            overwrite_existing: input.overwrite_existing,
+            user_id: Some(user.id),
+            ..TmdbLookup::default()
+        })],
+    }
+    .dispatch()
+    .await?;
+    toast(
+        "success",
+        &format!("Fetching TMDB/TVDB IDs for {count} series"),
+        Some(&lang::get(
+            "The TMDB metadata fetch has been started. You will be notified when it is complete.",
+        )),
+    )?;
+    Ok(Redirect::back())
+}
+
+/// "Sync Series .strm files" (`SyncSeriesStrm`).
+pub async fn sync_strm(user: Authenticated<User>, Valid(input): Valid<PlaylistForm>) -> laravel::Result<Redirect> {
+    let playlist_id = input.scope(&user).await?;
+    RunFollowUps {
+        steps: vec![FollowUp::SeriesStrm(StrmScope {
+            playlist_id,
+            all_playlists: input.all_playlists,
+            user_id: Some(user.id),
+            ..StrmScope::default()
+        })],
+    }
+    .dispatch()
+    .await?;
+    toast(
+        "success",
+        "Series .strm files are being synced",
+        Some(&lang::get("You will be notified once complete.")),
+    )?;
+    Ok(Redirect::back())
+}
+
+/// "Sort by Date" over a playlist (`SortSeriesByDateAction::forPlaylist()`).
+pub async fn sort_date(user: Authenticated<User>, Valid(input): Valid<PlaylistForm>) -> laravel::Result<Redirect> {
+    let playlist = input.playlist(&user).await?;
+    let column = input.column.clone().unwrap_or_else(|| "release_date".to_owned());
+    let direction = input.sort.clone().unwrap_or_else(|| "DESC".to_owned());
+    rules::sort_playlist_series(playlist.id, &direction, &column).await?;
+    let recent = column == "recent_activity";
+    toast(
+        "success",
+        if recent {
+            "Series Sorted by Most Recent Activity"
+        } else {
+            "Series Sorted by Release Date"
+        },
+        Some(&lang::get(if recent {
+            "Series have been sorted by most recent activity across the playlist."
+        } else {
+            "Series have been sorted by release date across the playlist."
+        })),
+    )?;
+    Ok(Redirect::back())
+}
+
+/// What the series Find & Replace posts.
+#[laravel::input]
+#[validate(anyone)]
+pub struct FindReplaceForm {
+    #[serde(default)]
+    all_series: bool,
+    #[serde(default)]
+    series: Vec<String>,
+    #[serde(default)]
+    use_regex: bool,
+    #[validate(required, one_of("name", "genre", "plot"), label = "Column to modify")]
+    column: Option<String>,
+    find_replace: Option<String>,
+    replace_with: Option<String>,
+}
+
+/// "Find & Replace" (`FindReplaceSeries` with `SeriesFindAndReplace`).
+pub async fn find_replace(
+    user: Authenticated<User>,
+    Valid(input): Valid<FindReplaceForm>,
+) -> laravel::Result<Redirect> {
+    let Some(pattern) = input.find_replace.clone().filter(|find| !find.is_empty()) else {
+        laravel::validation::invalid!(find_replace => lang::trans(
+            "The :attribute field is required.",
+            &[("attribute", &lang::get(if input.use_regex { "Pattern to replace" } else { "String to replace" }))],
+        ));
+    };
+    let series_id = if input.all_series {
+        None
+    } else {
+        let Some(id) = input.series.first().and_then(|id| id.parse::<i64>().ok()) else {
+            laravel::validation::invalid!(series => lang::trans(
+                "The :attribute field is required.",
+                &[("attribute", &lang::get("Series"))],
+            ));
+        };
+        Some(find(&user, id).await?.id)
+    };
+    find_replace::queue(
+        &user,
+        "SeriesFindAndReplace",
+        Options {
+            target: "series".to_owned(),
+            reset: false,
+            column: input.column.clone(),
+            use_regex: input.use_regex,
+            find_replace: pattern,
+            replace_with: input.replace_with.clone().unwrap_or_default(),
+            scope: Scope {
+                user_id: Some(user.id),
+                series_id,
+                ..Scope::default()
+            },
+        },
+    )
+    .await?;
+    find_replace::started()?;
+    Ok(Redirect::back())
+}
+
+#[laravel::query]
+#[derive(Clone, Debug, Default)]
+pub struct SeriesSearch {
+    search: Option<String>,
+}
+
+/// The series the Find & Replace may pick, found by name.
+pub async fn search(
+    user: Authenticated<User>,
+    Query(query): Query<SeriesSearch>,
+) -> laravel::Result<Json<Vec<Choice>>> {
+    let mut series = owned(&user).order_by(Series::name.asc()).limit(50);
+    if let Some(search) = query
+        .search
+        .as_deref()
+        .map(str::trim)
+        .filter(|search| !search.is_empty())
+    {
+        series = series.filter(col("name").contains(search));
+    }
+    Ok(Json(
+        series
+            .get()
+            .await?
+            .into_iter()
+            .map(|series| Choice::new(&series.id.to_string(), series.name.as_deref().unwrap_or_default()))
+            .collect(),
+    ))
+}
+
+/// The sort order cell (`TextInputColumn` with `min:0`); an emptied one saves null.
+#[laravel::input]
+#[validate(anyone)]
+pub struct Cells {
+    sort: Sometimes<Option<String>>,
+}
+
+pub async fn cells(
+    user: Authenticated<User>,
+    Params(id): Params<i64>,
+    Valid(input): Valid<Cells>,
+) -> laravel::Result<Redirect> {
+    let series = find(&user, id).await?;
+    if let Sometimes::Present(sort) = input.sort {
+        let sort = match sort.filter(|sort| !sort.is_empty()) {
+            None => None,
+            Some(sort) => match super::channels::numeric(&sort, "Sort Order", true) {
+                Ok(sort) => Some(sort),
+                Err(message) => laravel::validation::invalid!(sort => message),
+            },
+        };
+        if sort != series.sort.as_ref().map(decimal) {
+            Series::query()
+                .filter(Series::id.eq(series.id))
+                .update_values(
+                    db::Values::new()
+                        .set("sort", sort)
+                        .set("updated_at", fresh_timestamp().await?),
+                )
+                .await?;
+        }
+    }
+    Ok(Redirect::back())
+}
+
+/// The enabled switch (`ToggleColumn`).
+#[laravel::input]
+#[validate(anyone)]
+pub struct Flags {
+    enabled: Option<bool>,
+}
+
+pub async fn flags(
+    user: Authenticated<User>,
+    Params(id): Params<i64>,
+    Valid(input): Valid<Flags>,
+) -> laravel::Result<Redirect> {
+    let series = find(&user, id).await?;
+    if let Some(enabled) = input.enabled
+        && series.enabled != Some(enabled)
+    {
+        Series::query()
+            .filter(Series::id.eq(series.id))
+            .update_values(
+                db::Values::new()
+                    .set("enabled", enabled)
+                    .set("updated_at", fresh_timestamp().await?),
+            )
+            .await?;
+    }
+    Ok(Redirect::back())
+}

@@ -1,6 +1,9 @@
-use laravel::model::model;
+use laravel::model::{BelongsTo, HasMany, model};
+use laravel::numeric::Decimal;
 use laravel::time::Timestamp;
 use serde_json::Value;
+
+use crate::models::{Category, Episode, Playlist, Season, SeriesFailover};
 
 /// The editor's `series` table, limited to the columns the worker reads or writes.
 #[model(table = "series")]
@@ -12,6 +15,7 @@ pub struct Series {
     pub source_category_id: Option<i32>,
     pub name: Option<String>,
     pub enabled: Option<bool>,
+    pub sort: Option<Decimal>,
     pub is_custom: Option<bool>,
     pub aio_integration_id: Option<i64>,
     pub aio_match_profile_id: Option<i64>,
@@ -42,6 +46,29 @@ pub struct Series {
     pub last_modified: Option<Timestamp>,
     pub created_at: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,
+
+    #[belongs_to]
+    pub playlist: BelongsTo<Option<Playlist>>,
+    #[belongs_to]
+    pub category: BelongsTo<Option<Category>>,
+    #[has_many]
+    pub seasons: HasMany<Season>,
+    #[has_many]
+    pub episodes: HasMany<Episode>,
+    #[has_many]
+    pub failovers: HasMany<SeriesFailover>,
+    /// The episodes probing is on for (`probe_enabled_episodes_count`).
+    #[has_many(filter = Episode::probe_enabled.eq(true))]
+    pub probe_enabled_episodes: HasMany<Episode>,
+    /// The episodes a probe found stream info for (`probed_episodes_count`).
+    #[has_many(filter = Episode::stream_stats_probed_at.is_not_null()
+        & Episode::stream_stats.is_not_null()
+        & laravel::db::raw!("CAST(episodes.stream_stats AS TEXT) != '[]'"))]
+    pub probed_episodes: HasMany<Episode>,
+    /// The episodes a probe ran on but found nothing (`probe_failed_episodes_count`).
+    #[has_many(filter = Episode::stream_stats_probed_at.is_not_null()
+        & laravel::db::any([Episode::stream_stats.is_null(), laravel::db::raw!("CAST(episodes.stream_stats AS TEXT) = '[]'").into()]))]
+    pub probe_failed_episodes: HasMany<Episode>,
 }
 
 owner_policy!(SeriesPolicy for Series);

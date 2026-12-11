@@ -184,6 +184,39 @@ pub async fn header_action(
     Ok(pattern_fields(action, target))
 }
 
+/// The Series list's header action (`ListSeries`' `find-replace`): over all the user's series,
+/// else one, found as the user types at `series_url`.
+pub async fn series_header_action(user: &User, url: &str, series_url: &str) -> laravel::Result<Action> {
+    const COLUMNS: &[(&str, &str)] = &[("name", "Series Name"), ("genre", "Genre"), ("plot", "Plot")];
+    let patterns = saved_patterns(user, "series").await?;
+    let mut action = Action::post("find-replace", "Find & Replace", url)
+        .icon(Icon::Search)
+        .confirm(
+            "Find & Replace",
+            Some("Select what you would like to find and replace in your channels list."),
+            "Replace now",
+        );
+    if let Some(field) = saved_pattern_field(&patterns, COLUMNS) {
+        action = action.field(field);
+    }
+    action = action
+        .field(
+            Field::toggle("all_series", "All Series")
+                .on()
+                .help("Apply find and replace to all Series? If disabled, it will only apply to the selected Series."),
+        )
+        .field(
+            Field::search_select("series", "Series", series_url, &[], std::collections::BTreeMap::new())
+                .single()
+                .required()
+                .visible_when_equals("all_series", false)
+                .help("Select the Series you would like to apply changes to."),
+        )
+        .field(use_regex_field())
+        .field(column_field("Column to modify", COLUMNS));
+    Ok(pattern_fields(action, "series"))
+}
+
 /// `getHeaderResetSchema()`: the header's "Undo Find & Replace".
 pub fn header_reset_action(
     url: &str,
