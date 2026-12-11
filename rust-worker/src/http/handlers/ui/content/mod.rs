@@ -86,6 +86,11 @@ pub(super) fn routes(route: &mut Router) {
     route.post("/vods/fetch-tmdb-selected", vods::actions::fetch_tmdb_selected);
     route.post("/vods/sync-strm-selected", vods::actions::sync_selected);
     route.delete("/vods", vods::actions::destroy_selected);
+    route.delete("/vods/{record}", vods::actions::destroy);
+    route.post("/vods/{record}/fetch-tmdb", vods::actions::fetch_tmdb);
+    route.post("/vods/{record}/process-metadata", vods::actions::process);
+    route.post("/vods/{record}/sync-strm", vods::actions::sync);
+    route.post("/vods/{record}/probe", vods::actions::probe);
     route.put("/vods/{record}/cells", vods::cells);
     route.put("/vods/{record}/flags", vods::flags);
     route.put("/vods/{record}/logo-type", vods::logo_type);

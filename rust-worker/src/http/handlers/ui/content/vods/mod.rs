@@ -313,7 +313,7 @@ async fn table(user: &User, query: &VodQuery, root_url: &str) -> laravel::Result
             .cell("release_date", release_date(channel))
             .cell("created_at", formatted(channel.created_at))
             .cell("updated_at", formatted(channel.updated_at))
-            .actions(&[]);
+            .actions(actions::offered(channel));
         if let Some(description) = info_description(channel) {
             row = row.description("info", description);
         }
@@ -401,7 +401,7 @@ async fn table(user: &User, query: &VodQuery, root_url: &str) -> laravel::Result
         sort,
         pagination,
         header_actions: header_actions(user, &playlist_choices).await?,
-        row_actions: Vec::new(),
+        row_actions: actions::row_actions(),
         bulk_actions: actions::bulk_actions(user).await?,
         empty: "No VOD channels".to_owned(),
         record_action: None,

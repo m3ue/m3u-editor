@@ -858,33 +858,7 @@ pub async fn probe(user: Authenticated<User>, Valid(input): Valid<Selected>) -> 
     let ids = ids(&user, &input.keys).await?;
     let settings = GeneralSettings::load().await?;
     if vod(&ids).await? {
-        // `RustWorker::probeItems()`: the named VOD, probed again even when probed before
-        ProbeVodStreams {
-            options: VodOptions {
-                playlist_id: 0,
-                is_series_probe: false,
-                only_unprobed: false,
-                include_disabled: true,
-                retry_failed_after_days: 7,
-                failure_threshold: 0,
-                series_group_column: None,
-                probe_timeout: 15,
-                use_batching: false,
-                batch_concurrency: crate::config::editor().queue_max_processes(),
-                throttle: crate::playlist::xtream_connection::provider_throttle(&settings),
-                channel_ids: Some(ids.clone()),
-                episode_ids: Some(Vec::new()),
-            },
-            timezone: Some(settings.timezone_name()),
-            context: json!({
-                "sync_run_id": null,
-                "channel_ids": ids,
-                "episode_ids": [],
-                "notify_user_id": user.id,
-            }),
-        }
-        .dispatch()
-        .await?;
+        probe_vod(&user, ids).await?;
         return done(
             "Stream probing started",
             "Stream probing is running in the background. You will be notified once the process is complete.",
@@ -925,4 +899,36 @@ pub async fn disable(user: Authenticated<User>, Valid(input): Valid<Selected>) -
         "Selected channels disabled",
         "The selected channels have been disabled.",
     )
+}
+
+/// `RustWorker::probeItems()`: the named VOD, probed again even when probed before.
+pub(in crate::http::handlers::ui::content) async fn probe_vod(user: &User, ids: Vec<i64>) -> laravel::Result<()> {
+    let settings = GeneralSettings::load().await?;
+    ProbeVodStreams {
+        options: VodOptions {
+            playlist_id: 0,
+            is_series_probe: false,
+            only_unprobed: false,
+            include_disabled: true,
+            retry_failed_after_days: 7,
+            failure_threshold: 0,
+            series_group_column: None,
+            probe_timeout: 15,
+            use_batching: false,
+            batch_concurrency: crate::config::editor().queue_max_processes(),
+            throttle: crate::playlist::xtream_connection::provider_throttle(&settings),
+            channel_ids: Some(ids.clone()),
+            episode_ids: Some(Vec::new()),
+        },
+        timezone: Some(settings.timezone_name()),
+        context: json!({
+            "sync_run_id": null,
+            "channel_ids": ids,
+            "episode_ids": [],
+            "notify_user_id": user.id,
+        }),
+    }
+    .dispatch()
+    .await?;
+    Ok(())
 }

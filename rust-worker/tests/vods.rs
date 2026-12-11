@@ -330,3 +330,63 @@ async fn running_the_bulk_actions(app: Application) -> laravel::Result<()> {
     assert_eq!(left, vec![theirs]);
     Ok(())
 }
+
+#[laravel::test]
+async fn running_the_row_actions(app: Application) -> laravel::Result<()> {
+    let queue = queue::fake()
+        .only::<ProbeVodStreams>()
+        .only::<ProcessVodMetadata>()
+        .only::<RunFollowUps>();
+    let alice = user("alice@example.com").await?;
+    let provider = playlist(&alice, "Provider").await?;
+    let heist = vod(&alice, provider, "Heist", Values::new().set("probe_enabled", true)).await?;
+    let caper = vod(&alice, provider, "Caper", Values::new().set("probe_enabled", false)).await?;
+
+    // Probe Stream only while probing is on
+    app.get("/vods?sort=title&direction=asc")
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("table.rows.0.key", caper.to_string())
+        .equals(
+            "table.rows.0.actions",
+            json!(["fetch_tmdb_ids", "process_vod", "sync", "delete"]),
+        )
+        .equals(
+            "table.rows.1.actions",
+            json!(["fetch_tmdb_ids", "process_vod", "sync", "probe", "delete"]),
+        );
+
+    app.post(format!("/vods/{heist}/process-metadata"))
+        .acting_as(&alice)
+        .json(json!({"overwrite_existing": true}))
+        .await
+        .assert_redirect();
+    queue
+        .assert_pushed_where::<ProcessVodMetadata>(|job| job.channel_ids.as_deref() == Some(&[heist][..]) && job.force);
+    app.post(format!("/vods/{heist}/probe"))
+        .acting_as(&alice)
+        .await
+        .assert_redirect();
+    queue.assert_pushed_where::<ProbeVodStreams>(|job| job.options.channel_ids.as_deref() == Some(&[heist][..]));
+    app.post(format!("/vods/{heist}/sync-strm"))
+        .acting_as(&alice)
+        .await
+        .assert_redirect();
+    queue.assert_pushed::<RunFollowUps>();
+
+    // Another user's VOD isn't found
+    let bob = user("bob@example.com").await?;
+    app.delete(format!("/vods/{heist}"))
+        .acting_as(&bob)
+        .await
+        .assert_not_found();
+    app.delete(format!("/vods/{heist}"))
+        .acting_as(&alice)
+        .await
+        .assert_redirect();
+    let left: Vec<i64> = db::table("channels").pluck("id").await?;
+    assert_eq!(left, vec![caper]);
+    Ok(())
+}

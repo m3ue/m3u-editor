@@ -373,3 +373,166 @@ pub async fn destroy_selected(user: Authenticated<User>, Valid(input): Valid<Sel
     toast("success", "Deleted", None)?;
     Ok(Redirect::back())
 }
+
+/// The row actions (`getTableActions()`): the actions menu. Manual TMDB Search, Cache Now, the
+/// edit form, play and view come later.
+pub(super) fn row_actions() -> Vec<Action> {
+    let url = |path: &str| format!("{PATH}/{{key}}/{path}");
+    vec![Action::group(
+        "actions",
+        "Actions",
+        vec![
+            Action::post("fetch_tmdb_ids", "Fetch TMDB Metadata", url("fetch-tmdb"))
+                .icon(Icon::Film)
+                .confirm(
+                    "Fetch TMDB Metadata",
+                    Some("Fetch full metadata (plot, artwork, cast, genres, episodes) plus TMDB, TVDB and IMDB IDs for this title from The Movie Database."),
+                    "Fetch metadata now",
+                )
+                .field(Field::toggle("overwrite_existing", "Overwrite Existing Metadata").help(
+                    "Overwrite existing TMDB metadata? If disabled, only items missing metadata are fetched.",
+                )),
+            Action::post("process_vod", "Fetch Provider Metadata", url("process-metadata"))
+                .icon(Icon::Download)
+                .confirm(
+                    "Fetch Provider Metadata",
+                    Some("Fetch and process VOD metadata for the selected channel."),
+                    "Yes, process now",
+                )
+                .field(Field::toggle("overwrite_existing", "Overwrite Existing Metadata").help(
+                    "Overwrite existing metadata? If disabled, it will only fetch and process metadata if it does not already exist.",
+                )),
+            Action::post("sync", "Sync VOD .strm file", url("sync-strm"))
+                .icon(Icon::FileDown)
+                .confirm(
+                    "Sync VOD .strm file",
+                    Some("Sync VOD .strm files now? This will generate .strm files for this VOD channel at the path set for this channel."),
+                    "Yes, sync now",
+                ),
+            Action::post("probe", "Probe Stream", url("probe"))
+                .icon(Icon::Signal)
+                .confirm(
+                    "Probe Stream",
+                    Some("Probe this VOD with ffprobe to collect stream metadata (codec, resolution, bitrate, HDR). This data enables Trash Guide naming with stream-stat-based detection."),
+                    "Start probing",
+                ),
+            Action::delete("delete", "Delete", format!("{PATH}/{{key}}")).confirm(
+                "Delete",
+                Some("Are you sure you want to delete this VOD channel? This action cannot be undone."),
+                "Yes, delete VOD",
+            ),
+        ],
+    )]
+}
+
+/// The row actions a VOD offers: Probe Stream only while probing is on.
+pub(super) fn offered(channel: &Channel) -> &'static [&'static str] {
+    if channel.probe_enabled {
+        &["fetch_tmdb_ids", "process_vod", "sync", "probe", "delete"]
+    } else {
+        &["fetch_tmdb_ids", "process_vod", "sync", "delete"]
+    }
+}
+
+#[laravel::input]
+#[validate(anyone)]
+pub struct OverwriteForm {
+    #[serde(default)]
+    overwrite_existing: bool,
+}
+
+/// "Fetch TMDB Metadata" on one VOD (`FetchTmdbMetadata`, scope `items`).
+pub async fn fetch_tmdb(
+    user: Authenticated<User>,
+    Params(id): Params<i64>,
+    Valid(input): Valid<OverwriteForm>,
+) -> laravel::Result<Redirect> {
+    if !crate::http::handlers::ui::content::tmdb::has_api_key().await? {
+        return Ok(Redirect::back());
+    }
+    let channel = super::find(&user, id).await?;
+    RunFollowUps {
+        steps: vec![FollowUp::TmdbLookup(TmdbLookup {
+            scope: crate::media::tmdb::scope::Scope {
+                vod_channel_ids: Some(vec![channel.id.into()]),
+                ..Default::default()
+            },
+            overwrite_existing: input.overwrite_existing,
+            user_id: Some(user.id),
+            ..TmdbLookup::default()
+        })],
+    }
+    .dispatch()
+    .await?;
+    toast(
+        "success",
+        "TMDB Search Started",
+        Some(&lang::get(
+            "Fetching metadata from TMDB. Check the logs or refresh the page in a few seconds.",
+        )),
+    )?;
+    Ok(Redirect::back())
+}
+
+/// "Fetch Provider Metadata" on one VOD (`ProcessVod`).
+pub async fn process(
+    user: Authenticated<User>,
+    Params(id): Params<i64>,
+    Valid(input): Valid<OverwriteForm>,
+) -> laravel::Result<Redirect> {
+    let channel = super::find(&user, id).await?;
+    ProcessVodMetadata {
+        channel_ids: Some(vec![channel.id]),
+        playlist_id: None,
+        force: input.overwrite_existing,
+    }
+    .dispatch()
+    .await?;
+    toast(
+        "success",
+        "Fetching VOD metadata for channel",
+        Some(&lang::get(
+            "The VOD metadata fetching and processing has been started. You will be notified when it is complete.",
+        )),
+    )?;
+    Ok(Redirect::back())
+}
+
+/// "Sync VOD .strm file" on one VOD (`SyncVodStrm`).
+pub async fn sync(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Redirect> {
+    let channel = super::find(&user, id).await?;
+    RunFollowUps {
+        steps: vec![FollowUp::VodStrm(StrmScope {
+            ids: Some(vec![channel.id]),
+            ..StrmScope::default()
+        })],
+    }
+    .dispatch()
+    .await?;
+    toast(
+        "success",
+        "VOD .strm file is being synced now",
+        Some(&lang::get("You will be notified once complete.")),
+    )?;
+    Ok(Redirect::back())
+}
+
+/// "Probe Stream" on one VOD (`ProbeChannels`, `vod`).
+pub async fn probe(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Redirect> {
+    let channel = super::find(&user, id).await?;
+    crate::http::handlers::ui::content::channels::actions::probe_vod(&user, vec![channel.id]).await?;
+    toast(
+        "success",
+        "Stream probing started",
+        Some(&lang::get("You will be notified once complete.")),
+    )?;
+    Ok(Redirect::back())
+}
+
+/// The delete (`DeleteAction`), through the model's delete.
+pub async fn destroy(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Redirect> {
+    let channel = super::find(&user, id).await?;
+    crate::playlist::channels::delete(&[channel.id]).await?;
+    toast("success", "Deleted", None)?;
+    Ok(Redirect::back())
+}
