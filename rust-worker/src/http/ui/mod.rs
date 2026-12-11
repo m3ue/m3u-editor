@@ -77,6 +77,7 @@ pub fn routes(route: &mut Router) {
             route.post("/playlists/{record}/process-series", sources::process_series);
             route.post("/playlists/{record}/process-vod", sources::process_vod);
             route.post("/playlists/{record}/duplicate", sources::duplicate);
+            route.post("/playlists/{record}/copy-changes", sources::copy_changes);
             route.post("/playlists/{record}/purge-series", sources::purge_series);
             route.get("/playlists/{record}/links/{kind}", sources::link);
             route.get("/playlists/create", source_form::create);

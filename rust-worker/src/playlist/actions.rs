@@ -12,7 +12,7 @@ use crate::jobs::{DuplicatePlaylist, ProcessSeriesMetadata, ProcessVodMetadata, 
 use crate::models::{EpgMap, MediaServerIntegration, Playlist, Series, SyncRun};
 use crate::playlist::duplicate::Options as DuplicateOptions;
 use crate::playlist::sync_pipeline::{self, Started};
-use crate::playlist::{short_urls, sync_reset};
+use crate::playlist::{copy_attributes, short_urls, sync_reset};
 use crate::post_process;
 use crate::support::app_time;
 use crate::support::settings::GeneralSettings;
@@ -532,6 +532,46 @@ pub async fn created(playlist_id: i64, now: Timestamp) -> laravel::Result<()> {
         None,
     )
     .await
+}
+
+/// "Copy Changes"' choices.
+pub struct CopyChoices {
+    pub attributes: Vec<String>,
+    pub all_attributes: bool,
+    pub match_attributes: Vec<String>,
+    pub create_missing_channels: bool,
+    pub overwrite: bool,
+}
+
+/// "Copy Changes" (`CopyPlaylistChanges`): the source's channel attributes copied onto the
+/// target's matching channels, queued as the editor's `CopyAttributesToPlaylist` job queued
+/// it. False for a target without an owner.
+pub async fn copy_changes(source: &Playlist, target: &Playlist, choices: &CopyChoices) -> laravel::Result<bool> {
+    let Some(target_user_id) = target.user_id else {
+        return Ok(false);
+    };
+    let mapping = if choices.all_attributes {
+        copy_attributes::attribute_mapping(copy_attributes::ALL_ATTRIBUTES)
+    } else {
+        copy_attributes::attribute_mapping(&choices.attributes)
+    };
+    crate::jobs::CopyAttributesToPlaylist {
+        options: copy_attributes::Options {
+            source_id: source.id,
+            target_id: target.id,
+            target_user_id,
+            mapping,
+            match_attributes: choices.match_attributes.clone(),
+            create_if_missing: choices.create_missing_channels,
+            overwrite: choices.overwrite,
+            migration: None,
+        },
+        timezone: Some(GeneralSettings::load().await?.timezone_name()),
+        context: json!({ "source_id": source.id, "target_id": target.id, "migration_mode": false }),
+    }
+    .dispatch()
+    .await?;
+    Ok(true)
 }
 
 /// "Assigned Auths" saved (`afterStateUpdated()`): the auths no longer picked are unassigned

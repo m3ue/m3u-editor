@@ -1,6 +1,9 @@
 //! Sources: the user's provider playlists, with their counts, and the actions on them.
 
-use app::jobs::{DuplicatePlaylist, ProcessPlaylistImport, RefreshDynamicGroups, RunFollowUps, RunPostProcess};
+use app::jobs::{
+    CopyAttributesToPlaylist, DuplicatePlaylist, ProcessPlaylistImport, RefreshDynamicGroups, RunFollowUps,
+    RunPostProcess,
+};
 use app::models::User;
 use app::playlist::follow_ups::FollowUp;
 use laravel::db::{self, Values, col};
@@ -1845,5 +1848,58 @@ async fn the_edit_page_has_the_sources_actions(app: Application) -> laravel::Res
         .from(&format!("/playlists/{news}/edit"))
         .await
         .assert_redirect_to("/playlists");
+    Ok(())
+}
+
+#[laravel::test]
+async fn copy_changes_queues_the_copy_onto_another_of_the_users_playlists(app: Application) -> laravel::Result<()> {
+    let queue = queue::fake().only::<CopyAttributesToPlaylist>();
+    let alice = user("alice@example.com").await?;
+    let bob = user("bob@example.com").await?;
+    let news = playlist(&alice, "News", Values::new()).await?;
+    let backup = playlist(&alice, "Backup", Values::new()).await?;
+    let theirs = playlist(&bob, "Theirs", Values::new()).await?;
+
+    // Not itself, nor another user's; and the attributes to copy unless it's all of them
+    for target in [news, theirs] {
+        app.post(format!("/playlists/{news}/copy-changes"))
+            .acting_as(&alice)
+            .json(json!({"target_playlist_id": target.to_string(), "channel_match_attributes": ["url"], "all_attributes": true}))
+            .await
+            .assert_invalid(&["target_playlist_id"]);
+    }
+    app.post(format!("/playlists/{news}/copy-changes"))
+        .acting_as(&alice)
+        .json(
+            json!({"target_playlist_id": backup.to_string(), "channel_match_attributes": [], "all_attributes": false}),
+        )
+        .await
+        .assert_invalid(&["channel_match_attributes", "channel_attributes"]);
+
+    app.post(format!("/playlists/{news}/copy-changes"))
+        .acting_as(&alice)
+        .json(json!({
+            "target_playlist_id": backup.to_string(),
+            "channel_match_attributes": ["name", "url"],
+            "all_attributes": false,
+            "channel_attributes": ["name", "enabled"],
+            "create_missing_channels": true,
+            "overwrite": true,
+        }))
+        .await
+        .assert_redirect();
+    queue.assert_pushed_where::<CopyAttributesToPlaylist>(|job| {
+        job.options.source_id == news
+            && job.options.target_id == backup
+            && job.options.create_if_missing
+            && job.options.match_attributes == ["name", "url"]
+            && job
+                .options
+                .mapping
+                .iter()
+                .map(|entry| entry.source.as_str())
+                .collect::<Vec<_>>()
+                == ["name", "enabled"]
+    });
     Ok(())
 }

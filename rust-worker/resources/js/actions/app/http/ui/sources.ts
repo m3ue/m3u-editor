@@ -3,6 +3,14 @@
 
 import { action as $action, type ParamValue as $Value } from '../../../../wayfinder';
 
+/** `POST /playlists/{record}/copy-changes`: `app::http::ui::sources::copy_changes` */
+export const copyChanges = $action<{ record: $Value } | [record: $Value] | $Value, ['post']>({
+    handler: 'app::http::ui::sources::copy_changes',
+    methods: ['post'],
+    uri: '/playlists/{record}/copy-changes',
+    segments: ['playlists', ['', { name: 'record' }], 'copy-changes'],
+});
+
 /** `DELETE /playlists/{record}`: `app::http::ui::sources::destroy` */
 export const destroy = $action<{ record: $Value } | [record: $Value] | $Value, ['delete']>({
     handler: 'app::http::ui::sources::destroy',
@@ -115,4 +123,4 @@ export const resetSelected = $action<void, ['post']>({
     segments: ['playlists', 'reset'],
 });
 
-export default { destroy, destroySelected, duplicate, flags, index, link, process, processSelected, processSeries, processVod, purgeSeries, reset, resetProcessing, resetSelected };
+export default { copyChanges, destroy, destroySelected, duplicate, flags, index, link, process, processSelected, processSeries, processVod, purgeSeries, reset, resetProcessing, resetSelected };

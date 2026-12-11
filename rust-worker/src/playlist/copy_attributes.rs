@@ -953,3 +953,47 @@ async fn create_channel(data: &[(String, Option<String>)], now: DateTime) -> Res
     db::table("channels").insert(values).await.map_err(failure)?;
     Ok(())
 }
+/// What "All Attributes" copies, in `getAttributeMapping()`'s order.
+pub const ALL_ATTRIBUTES: &[&str] = &[
+    "logo_internal",
+    "name",
+    "title",
+    "stream_id",
+    "station_id",
+    "enabled",
+    "group",
+    "shift",
+    "channel",
+    "sort",
+];
+
+/// `CopyAttributesToPlaylist::getAttributeMapping()` for the selected attributes, as its
+/// `rustOptions()` sends it: each source field once, where it was first selected, and
+/// unknown ones skipped.
+pub fn attribute_mapping(attributes: &[impl AsRef<str>]) -> Vec<Mapping> {
+    let mut mapping: Vec<Mapping> = Vec::new();
+    for attribute in attributes {
+        let (source, targets): (&str, &[&str]) = match attribute.as_ref() {
+            "logo" | "logo_internal" => ("logo_internal", &["logo"]),
+            "name" => ("name", &["name_custom", "name"]),
+            "title" => ("title", &["title_custom", "title"]),
+            "stream_id" => ("stream_id", &["stream_id_custom", "stream_id"]),
+            direct @ ("enabled" | "station_id" | "group" | "shift" | "channel" | "sort") => (direct, &[]),
+            _ => continue,
+        };
+        let entry = Mapping {
+            source: source.to_owned(),
+            targets: if targets.is_empty() {
+                vec![source.to_owned()]
+            } else {
+                targets.iter().map(|target| (*target).to_owned()).collect()
+            },
+            fallback: targets.len() > 1,
+        };
+        match mapping.iter_mut().find(|existing| existing.source == source) {
+            Some(existing) => *existing = entry,
+            None => mapping.push(entry),
+        }
+    }
+    mapping
+}

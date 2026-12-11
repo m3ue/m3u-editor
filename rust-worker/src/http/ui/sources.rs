@@ -11,7 +11,7 @@ use laravel::time::{Timestamp, ZonedDateTime};
 use laravel_rust_wayfinder::Page;
 use serde_json::{Value, json};
 
-use super::resource::{self, Action, Column, Field, Icon, Row, Table, TableQuery, Tone, Variant, toast};
+use super::resource::{self, Action, Choice, Column, Field, Icon, Row, Table, TableQuery, Tone, Variant, toast};
 use crate::models::{MediaServerIntegration, Playlist, User};
 use crate::playlist::actions;
 use crate::playlist::output::{self, Kind};
@@ -109,8 +109,17 @@ pub async fn index(
     }
 
     let sports = crate::sports::Sports::new(&settings, app_time::instant(), timezone.clone()).is_enabled();
+    // Copy Changes' targets: the user's playlists (the source itself is refused)
+    let targets: Vec<(String, String)> = Playlist::query()
+        .filter(Playlist::user_id.eq(user.id))
+        .order_by(Playlist::name.asc())
+        .get()
+        .await?
+        .into_iter()
+        .map(|playlist| (playlist.id.to_string(), playlist.name))
+        .collect();
     let mut row_actions = vec![
-        playlist_actions(),
+        playlist_actions(targets),
         Action::visit("edit", "Edit", "/playlists/{key}/edit")
             .icon(Icon::Pencil)
             .icon_only(),
@@ -317,6 +326,7 @@ fn offered_actions(playlist: &Playlist) -> Vec<&'static str> {
         ("hdhr", !network && !aiostreams),
         ("public_url", !aiostreams),
         ("duplicate", standard),
+        ("copy_changes", standard),
         ("sync_logs", standard),
         ("sync_runs", standard),
         ("reset", standard),
@@ -369,7 +379,8 @@ pub(super) fn header_actions(playlist: &Playlist) -> Action {
         .into_iter()
         .filter(|name| HEADER.contains(name) && (processing || *name != "reset_processing"))
         .collect();
-    let mut group = playlist_actions().for_record(&playlist.id.to_string(), &offered, &disabled_actions(processing));
+    let mut group =
+        playlist_actions(Vec::new()).for_record(&playlist.id.to_string(), &offered, &disabled_actions(processing));
     for action in &mut group.children {
         if action.name == "delete" {
             action.url.push_str("?to=index");
@@ -379,7 +390,7 @@ pub(super) fn header_actions(playlist: &Playlist) -> Action {
 }
 
 /// The "Playlist Actions" menu (`getPlaylistActionSchema()`), less what isn't ported yet.
-fn playlist_actions() -> Action {
+fn playlist_actions(copy_targets: Vec<(String, String)>) -> Action {
     let metadata = |name: &str, label: &str, url: &str, help: &str, description: &str| {
         Action::post(name, label, url)
             .icon(Icon::Download)
@@ -441,6 +452,7 @@ fn playlist_actions() -> Action {
                         .required()
                         .help("This will be the name of the duplicated playlist."),
                 ),
+            copy_changes_action(copy_targets),
             Action::visit("sync_logs", "View Sync Logs", "/playlists/{key}/playlist-sync-statuses")
                 .icon(Icon::ScrollText),
             Action::visit("sync_runs", "View Sync Runs", "/playlists/{key}/sync-runs").icon(Icon::History),
@@ -469,6 +481,74 @@ fn playlist_actions() -> Action {
         ],
     )
     .icon(Icon::Ellipsis)
+}
+
+/// "Copy Changes": the target, how channels match, and what's copied.
+fn copy_changes_action(targets: Vec<(String, String)>) -> Action {
+    let choices = |options: &[(&str, &str)]| -> Vec<Choice> {
+        options.iter().map(|(value, label)| Choice::new(value, label)).collect()
+    };
+    Action::post("copy_changes", "Copy Changes", "/playlists/{key}/copy-changes")
+        .icon(Icon::ClipboardCopy)
+        .confirm(
+            "Copy Changes",
+            Some("Select the target playlist and channel attributes to copy"),
+            "Copy now",
+        )
+        .field(Field::select("target_playlist_id", "Target Playlist", targets).required())
+        .field(
+            Field::multi_select(
+                "channel_match_attributes",
+                "Channel Match Attributes",
+                choices(&[
+                    ("name", "Name"),
+                    ("title", "Title"),
+                    ("url", "URL"),
+                    ("stream_id", "TVG-ID/Stream ID"),
+                    ("station_id", "Station ID (tvc-guide-stationid)"),
+                    ("logo_internal", "Logo (tvg-logo)"),
+                    ("channel", "Channel Number (tvg-chno/num)"),
+                ]),
+            )
+            .required()
+            .default("url")
+            .info("Select the channel attributes to match channels between the source and target playlists. Channels will be matched based on these attributes. If multiple attributes are selected, all must match for a channel to be considered the same."),
+        )
+        .field(
+            Field::toggle("create_missing_channels", "Create Missing Channels")
+                .info("If enabled, missing channels will be created in the target playlist. If disabled, only existing matched channels will be updated."),
+        )
+        .field(
+            Field::toggle("all_attributes", "All Attributes")
+                .on()
+                .info("If enabled, all channel attributes will be copied to the target playlist. If disabled, only the selected attributes below will be copied."),
+        )
+        .field(
+            Field::multi_select(
+                "channel_attributes",
+                "Channel Attributes to Copy",
+                choices(&[
+                    ("enabled", "Enabled Status"),
+                    ("name", "Name"),
+                    ("title", "Title"),
+                    ("logo_internal", "Logo (tvg-logo)"),
+                    ("stream_id", "TVG-ID/Stream ID"),
+                    ("station_id", "Station ID (tvc-guide-stationid)"),
+                    ("group", "Group (group-title)"),
+                    ("shift", "Shift (tvg-shift)"),
+                    ("channel", "Channel Number (tvg-chno/num)"),
+                    ("sort", "Sort Order"),
+                ]),
+            )
+            .required()
+            .help("Select the channel attributes you want to copy to the target playlist.")
+            .visible_when_equals("all_attributes", false),
+        )
+        .field(
+            Field::toggle("overwrite", "Overwrite Existing Attributes")
+                .on()
+                .info("If enabled, existing custom attributes in the target playlist will be overwritten. If disabled, only empty custom attributes will be updated."),
+        )
 }
 
 /// `User::canUseProxy()`.
@@ -954,6 +1034,76 @@ pub async fn duplicate(
         "Playlist is being duplicated",
         Some(&lang::trans(
             "Playlist is being duplicated in the background. You will be notified on completion.",
+            &[],
+        )),
+    )?;
+    Ok(Redirect::back())
+}
+
+/// "Copy Changes" (`CopyPlaylistChanges`).
+#[laravel::input]
+#[validate(anyone)]
+pub struct CopyChanges {
+    #[validate(required, label = "Target Playlist")]
+    target_playlist_id: Option<String>,
+    #[serde(default)]
+    #[validate(required, label = "Channel Match Attributes")]
+    channel_match_attributes: Vec<String>,
+    #[serde(default)]
+    create_missing_channels: bool,
+    #[serde(default)]
+    all_attributes: bool,
+    #[serde(default)]
+    #[validate(required_if(all_attributes, false), label = "Channel Attributes to Copy")]
+    channel_attributes: Vec<String>,
+    #[serde(default)]
+    overwrite: bool,
+}
+
+/// "Copy Changes": onto another of the user's playlists.
+pub async fn copy_changes(
+    user: Authenticated<User>,
+    Params(id): Params<i64>,
+    Valid(input): Valid<CopyChanges>,
+) -> laravel::Result<Redirect> {
+    let source = find(&user, id).await?;
+    let target_id = input
+        .target_playlist_id
+        .as_deref()
+        .and_then(|id| id.parse::<i64>().ok())
+        .filter(|target| *target != source.id);
+    let target = match target_id {
+        Some(target_id) => {
+            Playlist::query()
+                .filter(Playlist::user_id.eq(user.id))
+                .find(target_id)
+                .await?
+        }
+        None => None,
+    };
+    let Some(target) = target else {
+        laravel::validation::invalid!(target_playlist_id => lang::trans(
+            "The selected :attribute is invalid.",
+            &[("attribute", &lang::trans("Target Playlist", &[]))],
+        ));
+    };
+    actions::copy_changes(
+        &source,
+        &target,
+        &actions::CopyChoices {
+            attributes: input.channel_attributes,
+            all_attributes: input.all_attributes,
+            match_attributes: input.channel_match_attributes,
+            create_missing_channels: input.create_missing_channels,
+            overwrite: input.overwrite,
+        },
+    )
+    .await?;
+    toast(
+        "success",
+        "Playlist settings are being copied",
+        Some(&lang::trans(
+            "Playlist settings are being copied in the background. You will be notified on completion.",
             &[],
         )),
     )?;

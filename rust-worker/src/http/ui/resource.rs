@@ -502,6 +502,7 @@ pub enum Icon {
     Ban,
     BellRing,
     CalendarClock,
+    ClipboardCopy,
     Clock,
     Copy,
     DatabaseBackup,
@@ -1442,12 +1443,12 @@ impl Field {
             | Input::Buttons { default, .. }
             | Input::Cron { default, .. } => *default = Some(value.to_owned()),
             Input::Number { default, .. } if let Ok(number) = value.parse() => *default = Some(number),
+            Input::MultiSelect { default, .. } => *default = vec![value.to_owned()],
             Input::Password { .. }
             | Input::Toggle { .. }
             | Input::Number { .. }
             | Input::Display { .. }
             | Input::File { .. }
-            | Input::MultiSelect { .. }
             | Input::List { .. }
             | Input::Callout { .. }
             | Input::Actions { .. }

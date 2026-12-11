@@ -13,7 +13,7 @@ use crate::http::response::php_json;
 use crate::jobs::CopyAttributesToPlaylist;
 use crate::models::{Channel, Playlist, PlaylistPolicy, ProviderMigrationPlanRow};
 use crate::playlist::actions;
-use crate::playlist::copy_attributes::{Mapping, Migration, Options as CopyOptions, Pair};
+use crate::playlist::copy_attributes::{Migration, Options as CopyOptions, Pair, attribute_mapping};
 use crate::support::settings::GeneralSettings;
 
 /// `LoadsPlaylists`: `ids`, `['required', 'array', 'min:1']` of
@@ -199,30 +199,21 @@ pub(super) async fn copy_changes(call: &Call<'_>) -> laravel::Result<Response> {
     let Some(target) = playlists(call, &[input.target_playlist_id]).await?.into_iter().next() else {
         return Err(super::hand_back());
     };
-    let Some(target_user_id) = target.user_id else {
-        return Err(super::hand_back());
-    };
-    let mapping = if input.all_attributes {
-        attribute_mapping(ALL_ATTRIBUTES)
-    } else {
-        attribute_mapping(&input.channel_attributes)
-    };
-    CopyAttributesToPlaylist {
-        options: CopyOptions {
-            source_id: source.id,
-            target_id: target.id,
-            target_user_id,
-            mapping,
+    let queued = actions::copy_changes(
+        &source,
+        &target,
+        &actions::CopyChoices {
+            attributes: input.channel_attributes,
+            all_attributes: input.all_attributes,
             match_attributes: input.channel_match_attributes,
-            create_if_missing: input.create_missing_channels,
+            create_missing_channels: input.create_missing_channels,
             overwrite: input.overwrite,
-            migration: None,
         },
-        timezone: Some(GeneralSettings::load().await?.timezone_name()),
-        context: json!({ "source_id": source.id, "target_id": target.id, "migration_mode": false }),
-    }
-    .dispatch()
+    )
     .await?;
+    if !queued {
+        return Err(super::hand_back());
+    }
     Ok(php_json(
         200,
         &Copying {
@@ -397,51 +388,6 @@ pub(super) async fn purge_series(call: &Call<'_>) -> laravel::Result<Response> {
     Ok(php_json(200, &Purged { purged }))
 }
 
-/// What "All Attributes" copies, in `getAttributeMapping()`'s order.
-const ALL_ATTRIBUTES: &[&str] = &[
-    "logo_internal",
-    "name",
-    "title",
-    "stream_id",
-    "station_id",
-    "enabled",
-    "group",
-    "shift",
-    "channel",
-    "sort",
-];
-
-/// `CopyAttributesToPlaylist::getAttributeMapping()` for the selected attributes, as its
-/// `rustOptions()` sends it: each source field once, where it was first selected, and
-/// unknown ones skipped.
-fn attribute_mapping(attributes: &[impl AsRef<str>]) -> Vec<Mapping> {
-    let mut mapping: Vec<Mapping> = Vec::new();
-    for attribute in attributes {
-        let (source, targets): (&str, &[&str]) = match attribute.as_ref() {
-            "logo" | "logo_internal" => ("logo_internal", &["logo"]),
-            "name" => ("name", &["name_custom", "name"]),
-            "title" => ("title", &["title_custom", "title"]),
-            "stream_id" => ("stream_id", &["stream_id_custom", "stream_id"]),
-            direct @ ("enabled" | "station_id" | "group" | "shift" | "channel" | "sort") => (direct, &[]),
-            _ => continue,
-        };
-        let entry = Mapping {
-            source: source.to_owned(),
-            targets: if targets.is_empty() {
-                vec![source.to_owned()]
-            } else {
-                targets.iter().map(|target| (*target).to_owned()).collect()
-            },
-            fallback: targets.len() > 1,
-        };
-        match mapping.iter_mut().find(|existing| existing.source == source) {
-            Some(existing) => *existing = entry,
-            None => mapping.push(entry),
-        }
-    }
-    mapping
-}
-
 /// `playlists/unmap-epg` (`UnmapPlaylistEpg`): every live channel of each playlist loses its EPG
 /// channel, and the playlist's cached EPG file is removed.
 pub(super) async fn unmap_epg(call: &Call<'_>) -> laravel::Result<Response> {
@@ -465,7 +411,7 @@ pub(super) async fn unmap_epg(call: &Call<'_>) -> laravel::Result<Response> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ALL_ATTRIBUTES, attribute_mapping};
+    use crate::playlist::copy_attributes::{ALL_ATTRIBUTES, attribute_mapping};
 
     fn summary(attributes: &[&str]) -> Vec<String> {
         attribute_mapping(attributes)
