@@ -148,7 +148,7 @@ export default function Show({ map, actions, relation, candidate_count, mapped_c
                             <TabsTrigger key={name} value={name}>
                                 <Icon />
                                 {__(label)}
-                                <Badge variant="secondary" className="h-5 min-w-5 px-1.5 tabular-nums">
+                                <Badge className="h-4 min-w-4 px-1 py-0 tabular-nums">
                                     {count.toLocaleString()}
                                 </Badge>
                             </TabsTrigger>

@@ -354,7 +354,7 @@ function TableTabs({ table }: { table: Table }) {
             <Tabs value={active} onValueChange={pick} className="hidden min-w-0 sm:flex">
                 <div
                     ref={scroller}
-                    className="relative w-fit max-w-full min-w-0 overflow-x-auto rounded-4xl bg-muted p-[3px] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                    className="relative w-fit max-w-full min-w-0 overflow-x-auto rounded-lg bg-muted p-[3px] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
                 >
                     <TabsList className="w-max justify-start rounded-none bg-transparent p-0">
                         {table.tabs.map((tab) => {
@@ -364,7 +364,7 @@ function TableTabs({ table }: { table: Table }) {
                                     {Icon && <Icon />}
                                     {__(tab.label)}
                                     {tab.badge !== null && tab.badge !== undefined && (
-                                        <Badge variant="secondary" className="h-5 min-w-5 px-1.5 tabular-nums">
+                                        <Badge className="h-4 min-w-4 px-1 py-0 tabular-nums">
                                             {tab.badge.toLocaleString()}
                                         </Badge>
                                     )}
