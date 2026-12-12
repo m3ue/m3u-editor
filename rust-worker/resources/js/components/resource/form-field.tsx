@@ -589,7 +589,14 @@ export function FormField({
             <Alert className={cn(warning && 'border-amber-500/50 bg-amber-500/5 text-amber-700 dark:text-amber-400')}>
                 <Icon />
                 {field.input.title && <AlertTitle>{__(field.input.title)}</AlertTitle>}
-                <AlertDescription className="whitespace-pre-line">{__(field.input.description)}</AlertDescription>
+                <AlertDescription className="whitespace-pre-line">
+                    {__(field.input.description)}
+                    {field.input.code && (
+                        <pre className="mt-2 w-full overflow-x-auto rounded-md bg-muted p-3 font-mono text-xs whitespace-pre text-foreground">
+                            <code>{field.input.code}</code>
+                        </pre>
+                    )}
+                </AlertDescription>
             </Alert>
         );
     }

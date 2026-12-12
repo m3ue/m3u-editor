@@ -17,7 +17,7 @@ use crate::support::settings::GeneralSettings;
 
 pub const API_V1_URL: &str = "https://www.thesportsdb.com/api/v1/json";
 pub const API_V2_URL: &str = "https://www.thesportsdb.com/api/v2/json";
-const FREE_KEY: &str = "123";
+pub const FREE_KEY: &str = "123";
 const CONCURRENCY: usize = 4;
 const REQUESTS_PER_MINUTE: i64 = 45;
 const TEAM_REQUESTS_PER_MINUTE: i64 = 35;
@@ -103,6 +103,44 @@ impl TheSportsDb {
             api_key,
             now,
             timezone,
+        }
+    }
+
+    /// `testConnection()`: the NHL's teams, listed with `api_key` when one is given, else the
+    /// configured one. The v2 API only answers paid keys, so this also tells a free one apart.
+    pub async fn test_connection(&self, api_key: Option<&str>) -> Result<usize, String> {
+        let api_key = match api_key.map(crate::support::strings::trim).filter(|key| !key.is_empty()) {
+            Some(key) => key.to_owned(),
+            None => self.api_key.clone(),
+        };
+        if !is_usable_key(&api_key) {
+            return Err(crate::support::lang::trans(
+                "A paid TheSportsDB API key is required.",
+                &[],
+            ));
+        }
+        let answer = fetch_with(
+            format!("{API_V2_URL}/list/teams/4380"),
+            Vec::new(),
+            vec![("X-API-KEY".to_owned(), api_key)],
+        )
+        .await;
+        if matches!(answer.status(), Some(400 | 401 | 403)) {
+            return Err(crate::support::lang::trans(
+                "TheSportsDB refused this API key. A paid key is required.",
+                &[],
+            ));
+        }
+        if !answer.successful() {
+            return Err(super::espn::test_failure(&answer));
+        }
+        match answer.json().get("list") {
+            Some(Value::Array(teams)) => Ok(teams.len()),
+            Some(Value::Object(teams)) => Ok(teams.len()),
+            _ => Err(crate::support::lang::trans(
+                "The API answered, but not with a list of teams.",
+                &[],
+            )),
         }
     }
 

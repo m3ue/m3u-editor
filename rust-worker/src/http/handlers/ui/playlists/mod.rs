@@ -2,7 +2,7 @@
 //! what the playlist forms share (`default_auth`, `tabs`).
 
 mod default_auth;
-mod sources;
+pub(super) mod sources;
 mod tabs;
 
 use laravel::prelude::*;

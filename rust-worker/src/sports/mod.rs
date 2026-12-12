@@ -70,6 +70,50 @@ impl Sports {
         leagues
     }
 
+    /// `leagueScopeOptions()`: the leagues Sports may be limited to, by sport name, for the
+    /// providers turned on (`espn`, `the_sports_db`), plus the `selected` ones they no longer
+    /// offer.
+    pub fn league_scope_options(
+        espn: bool,
+        the_sports_db: bool,
+        selected: &[String],
+    ) -> Vec<(String, Vec<(String, String)>)> {
+        let mut options: Vec<(String, Vec<(String, String)>)> = Vec::new();
+        let mut add = |league: &League, id: String, keep_existing: bool| {
+            let sport = catalog::sport_name(&league.sport);
+            let position = options.iter().position(|(name, _)| *name == sport).unwrap_or_else(|| {
+                options.push((sport, Vec::new()));
+                options.len() - 1
+            });
+            let leagues = &mut options[position].1;
+            match leagues.iter_mut().find(|(existing, _)| *existing == id) {
+                Some(_) if keep_existing => {}
+                Some(entry) => entry.1 = league.name.clone(),
+                None => leagues.push((id, league.name.clone())),
+            }
+        };
+        // `offeredLeagues()`: ESPN's, then TheSportsDB's that ESPN (while on) doesn't serve
+        if espn {
+            for league in catalog::ESPN.iter() {
+                add(league, league.id(), false);
+            }
+        }
+        if the_sports_db {
+            for league in catalog::THE_SPORTS_DB
+                .iter()
+                .filter(|league| !espn || league.espn.is_none())
+            {
+                add(league, league.id(), false);
+            }
+        }
+        for id in selected {
+            if let Some(league) = catalog::espn_league(id).or_else(|| catalog::tsdb_league(id)) {
+                add(league, id.clone(), true);
+            }
+        }
+        options
+    }
+
     /// `leagueScope()`: the served ids Sports is limited to, or `None` when it isn't.
     fn league_scope(&self) -> Option<Vec<String>> {
         if self.league_ids.is_empty() {
@@ -375,4 +419,37 @@ fn present_details(mut details: Value, environment: &Environment) -> Value {
         }
     }
     details
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn league_scope_options_follow_the_providers() {
+        let ids = |options: &[(String, Vec<(String, String)>)]| -> Vec<String> {
+            options
+                .iter()
+                .flat_map(|(_, leagues)| leagues.iter().map(|(id, _)| id.clone()))
+                .collect()
+        };
+        assert!(Sports::league_scope_options(false, false, &[]).is_empty());
+
+        let espn = Sports::league_scope_options(true, false, &[]);
+        assert_eq!(ids(&espn).len(), catalog::ESPN.len());
+        assert_eq!(espn[0].1[0].0, catalog::ESPN[0].id());
+
+        // A league ESPN carries comes from ESPN while it's on
+        let both = ids(&Sports::league_scope_options(true, true, &[]));
+        let shared = catalog::THE_SPORTS_DB
+            .iter()
+            .find(|league| league.espn.is_some())
+            .expect("a shared league");
+        assert!(!both.contains(&shared.id()));
+        assert!(ids(&Sports::league_scope_options(false, true, &[])).contains(&shared.id()));
+
+        // A picked league stays offered after its provider is turned off
+        let kept = Sports::league_scope_options(false, false, &[catalog::ESPN[0].id()]);
+        assert_eq!(ids(&kept), vec![catalog::ESPN[0].id()]);
+    }
 }

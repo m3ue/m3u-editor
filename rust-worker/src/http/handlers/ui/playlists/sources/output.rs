@@ -14,7 +14,7 @@ use crate::support::settings::GeneralSettings;
 use crate::support::{json as php_json, lang};
 
 /// `ManageCacheSettings::cacheRetentionOptions()`.
-const RETENTION_MODES: [(&str, &str); 3] = [
+pub(crate) const RETENTION_MODES: [(&str, &str); 3] = [
     ("automatic", "Automatic (remove when content leaves the playlist)"),
     ("never-expire", "Never expire"),
     ("manual", "Manual"),

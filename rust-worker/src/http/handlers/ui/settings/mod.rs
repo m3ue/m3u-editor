@@ -4,7 +4,9 @@
 mod api;
 mod assets;
 mod backups;
+mod cache;
 mod general;
+mod integrations;
 mod proxy;
 mod smtp;
 mod sync;
@@ -27,6 +29,14 @@ pub(super) fn routes(route: &mut Router) {
     route.get("/settings/general", general::show);
     route.put("/settings/general", general::update);
     route.post("/settings/general/test-websocket", general::test_websocket);
+    route.get("/settings/cache", cache::show);
+    route.put("/settings/cache", cache::update);
+    route.get("/settings/integrations", integrations::show);
+    route.put("/settings/integrations", integrations::update);
+    route.post("/settings/integrations/test-tmdb", integrations::test_tmdb);
+    route.post("/settings/integrations/test-mediaflow", integrations::test_mediaflow);
+    route.post("/settings/integrations/test-espn", integrations::test_espn);
+    route.post("/settings/integrations/test-tsdb", integrations::test_tsdb);
     route.get("/settings/proxy", proxy::show);
     route.put("/settings/proxy", proxy::update);
     route.post("/settings/proxy/test-connection", proxy::test_connection);
@@ -76,11 +86,15 @@ pub struct SettingsPage {
 /// The hint on a field the environment sets (and locks).
 const ENV_HINT: &str = "Already set by environment variable!";
 
-/// The pages the cluster's navigation leaves out: Proxy while the proxy integration is off.
+/// The pages the cluster's navigation leaves out: Proxy while the proxy integration is off,
+/// and Cache while cached content is turned off (`CACHED_CONTENT_ENABLED`).
 fn hidden_pages() -> Vec<String> {
     let mut hidden = Vec::new();
     if !crate::xtream::features::proxy_integration_enabled() {
         hidden.push("proxy".to_owned());
+    }
+    if !crate::config::cached_content_enabled() {
+        hidden.push("cache".to_owned());
     }
     hidden
 }

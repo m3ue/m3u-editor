@@ -626,3 +626,131 @@ async fn admins_edit_the_backup_smtp_and_api_settings(app: Application) -> larav
     assert_eq!(stored("show_api_docs").await?, Some(json!(true)));
     Ok(())
 }
+
+#[laravel::test]
+async fn admins_edit_the_cache_settings(app: Application) -> laravel::Result<()> {
+    let admin = user("admin@example.com", true).await?;
+    setting("enable_cache", json!(true), false).await?;
+
+    app.get("/settings/cache")
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("settings/Edit")
+        .equals("form.values.enable_cache", true)
+        .equals("form.values.cache_retention_mode", "automatic")
+        .equals("header_actions.0.url", "/cached-downloads");
+    app.put("/settings/cache")
+        .acting_as(&admin)
+        .json(json!({"cache_retention_mode": "forever"}))
+        .await
+        .assert_invalid(&["cache_retention_mode"]);
+    app.put("/settings/cache")
+        .acting_as(&admin)
+        .json(json!({"enable_cache": false, "cache_retention_mode": "manual", "default_share_cache_across_playlists": true}))
+        .await
+        .assert_redirect();
+    assert_eq!(stored("enable_cache").await?, Some(json!(false)));
+    assert_eq!(stored("cache_retention_mode").await?, Some(json!("manual")));
+    assert_eq!(stored("default_share_cache_across_playlists").await?, Some(json!(true)));
+    Ok(())
+}
+
+#[laravel::test]
+async fn admins_edit_the_integration_settings(app: Application) -> laravel::Result<()> {
+    let admin = user("admin@example.com", true).await?;
+    setting("tmdb_language", json!("de-DE"), false).await?;
+    setting("sports_espn_enabled", json!(true), false).await?;
+    setting("sports_league_ids", Value::Null, false).await?;
+    let _http = laravel::http::client::fake()
+        .with("https://api.themoviedb.org/3/configuration*", json!({"images": {}}))
+        .with(
+            "https://espn.example.test/*",
+            json!({"events": [{"id": "1"}, {"id": "2"}]}),
+        )
+        .prevent_stray_requests();
+
+    app.get("/settings/integrations")
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("settings/Edit")
+        .equals("form.values.tmdb_language", "de-DE")
+        .equals("form.values.tmdb_rate_limit", 40)
+        .equals("form.values.sports_league_ids", json!([]))
+        .equals("form.tabs.3.name", "sports");
+
+    app.put("/settings/integrations")
+        .acting_as(&admin)
+        .json(json!({"tmdb_confidence_threshold": 20, "sports_tsdb_enabled": true, "sports_tsdb_api_key": null}))
+        .await
+        .assert_invalid(&["tmdb_confidence_threshold", "sports_tsdb_api_key"]);
+    app.put("/settings/integrations")
+        .acting_as(&admin)
+        .json(json!({"sports_tsdb_enabled": true, "sports_tsdb_api_key": "123"}))
+        .await
+        .assert_invalid(&["sports_tsdb_api_key"]);
+    app.put("/settings/integrations")
+        .acting_as(&admin)
+        .json(json!({
+            "tmdb_rate_limit": 20,
+            "stream_file_sync_name_filter_patterns": ["EN - "],
+            "mediaflow_proxy_port": 8888,
+            "sports_league_ids": ["football:nfl"],
+        }))
+        .await
+        .assert_redirect();
+    assert_eq!(stored("tmdb_rate_limit").await?, Some(json!(20)));
+    assert_eq!(
+        stored("stream_file_sync_name_filter_patterns").await?,
+        Some(json!(["EN - "]))
+    );
+    assert_eq!(stored("mediaflow_proxy_port").await?, Some(json!("8888")));
+    assert_eq!(stored("sports_league_ids").await?, Some(json!(["football:nfl"])));
+
+    let response = app
+        .post("/settings/integrations/test-tmdb")
+        .acting_as(&admin)
+        .from("/settings/integrations")
+        .json(json!({"tmdb_api_key": "key"}))
+        .await;
+    response.assert_redirect();
+    app.get("/settings/integrations")
+        .acting_as(&admin)
+        .with_cookies_from(&response)
+        .await
+        .assert_inertia()
+        .flash("toast.message", "Connection Successful");
+    let response = app
+        .post("/settings/integrations/test-espn")
+        .acting_as(&admin)
+        .from("/settings/integrations")
+        .json(json!({"sports_espn_api_url": "https://espn.example.test/"}))
+        .await;
+    response.assert_redirect();
+    app.get("/settings/integrations")
+        .acting_as(&admin)
+        .with_cookies_from(&response)
+        .await
+        .assert_inertia()
+        .flash(
+            "toast.description",
+            "The sports API answered with 2 NFL games for today.",
+        );
+    // The free key never reaches TheSportsDB
+    let response = app
+        .post("/settings/integrations/test-tsdb")
+        .acting_as(&admin)
+        .from("/settings/integrations")
+        .json(json!({"sports_tsdb_api_key": "123"}))
+        .await;
+    app.get("/settings/integrations")
+        .acting_as(&admin)
+        .with_cookies_from(&response)
+        .await
+        .assert_inertia()
+        .flash("toast.message", "Connection Failed");
+    Ok(())
+}

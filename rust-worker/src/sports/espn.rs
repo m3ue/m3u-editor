@@ -92,6 +92,18 @@ pub async fn fetch_with(url: String, query: Vec<(String, String)>, headers: Vec<
     }
 }
 
+/// A connection test's failure: the status a request answered with, or why it failed (an
+/// exception's message).
+pub fn test_failure(answer: &Answer) -> String {
+    match answer {
+        Answer::Response { status, .. } => crate::support::lang::trans(
+            "The API answered with HTTP :status.",
+            &[("status", &status.to_string())],
+        ),
+        Answer::Failed(message) => message.clone(),
+    }
+}
+
 /// Requests sent at once (`Http::pool()`), answered in order.
 pub async fn pool(requests: Vec<(String, Vec<(String, String)>)>) -> Vec<Answer> {
     stream::iter(requests)
@@ -432,6 +444,29 @@ impl Espn {
             }
         }
         (results, soccer_days)
+    }
+
+    /// `testConnection()`: today's games in the catalog's first league (the NFL), from `api_url`
+    /// when one is given, else the configured one.
+    pub async fn test_connection(&self, api_url: Option<&str>) -> Result<usize, String> {
+        let league = &catalog::ESPN[0];
+        let base = match api_url.map(crate::support::strings::trim).filter(|url| !url.is_empty()) {
+            Some(url) => url.trim_end_matches('/').to_owned(),
+            None => self.api_url.clone(),
+        };
+        let url = format!("{base}/{}/{}/scoreboard", league.sport, league.slug);
+        let answer = fetch(url, scoreboard_query(league, self.now)).await;
+        if !answer.successful() {
+            return Err(test_failure(&answer));
+        }
+        match answer.json().get("events") {
+            Some(Value::Array(events)) => Ok(events.len()),
+            Some(Value::Object(events)) => Ok(events.len()),
+            _ => Err(crate::support::lang::trans(
+                "The API answered, but not with a scoreboard.",
+                &[],
+            )),
+        }
     }
 
     fn scoreboard_url(&self, league: &League) -> String {

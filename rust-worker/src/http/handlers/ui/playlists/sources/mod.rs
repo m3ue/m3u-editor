@@ -7,7 +7,7 @@
 pub(super) mod dynamic_groups;
 pub(super) mod form;
 pub(super) mod migrate_provider;
-pub(super) mod output;
+pub(crate) mod output;
 pub(super) mod processing;
 
 use laravel::auth::Authenticated;

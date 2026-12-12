@@ -296,7 +296,11 @@ export type Icon = "archive-restore" | "arrow-down-a-z" | "arrow-left-right" | "
 /**
  * What a field takes.
  */
-export type Input = { "type": "text", default: string | null, } | { "type": "email", default: string | null, } | { "type": "date", default: string | null, } | { "type": "textarea", default: string | null, } | { "type": "password", generate: boolean, url_safe: boolean, } | { "type": "toggle", default: boolean, } | { "type": "number", default: number | null, min: number | null, max: number | null, step: number | null, } | { "type": "cron", default: string | null, presets: Array<Choice>, } | { "type": "display", content: string, } | { "type": "select", options: Array<Choice>, default: string | null, } | { "type": "callout", title: string | null, description: string, tone: Tone, } | { "type": "actions", actions: Array<FieldAction>, } | { "type": "preview", url: string, sends: Array<string>, tooltip: string | null, } | { "type": "repeater", fields: Array<Field>, columns: number, add_label: string, item_label: Array<string>, new_item_label: string, item_defaults: { [key in string]: JsonValue }, item_action: FieldAction | null, 
+export type Input = { "type": "text", default: string | null, } | { "type": "email", default: string | null, } | { "type": "date", default: string | null, } | { "type": "textarea", default: string | null, } | { "type": "password", generate: boolean, url_safe: boolean, } | { "type": "toggle", default: boolean, } | { "type": "number", default: number | null, min: number | null, max: number | null, step: number | null, } | { "type": "cron", default: string | null, presets: Array<Choice>, } | { "type": "display", content: string, } | { "type": "select", options: Array<Choice>, default: string | null, } | { "type": "callout", title: string | null, description: string, tone: Tone, 
+/**
+ * A snippet drawn as code below the description (`callout_code()`).
+ */
+code: string | null, } | { "type": "actions", actions: Array<FieldAction>, } | { "type": "preview", url: string, sends: Array<string>, tooltip: string | null, } | { "type": "repeater", fields: Array<Field>, columns: number, add_label: string, item_label: Array<string>, new_item_label: string, item_defaults: { [key in string]: JsonValue }, item_action: FieldAction | null, 
 /**
  * Whether its cards can be reordered (by dragging, or with their arrows).
  */

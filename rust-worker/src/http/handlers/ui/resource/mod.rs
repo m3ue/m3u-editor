@@ -1178,6 +1178,8 @@ pub enum Input {
         title: Option<String>,
         description: String,
         tone: Tone,
+        /// A snippet drawn as code below the description (`callout_code()`).
+        code: Option<String>,
     },
     /// A row of buttons (Filament's `Actions` component).
     Actions {
@@ -1877,8 +1879,17 @@ impl Field {
                 title: title.map(str::to_owned),
                 description: description.into(),
                 tone,
+                code: None,
             },
         )
+    }
+
+    /// Adds a snippet of code (a config file's lines) below a callout's description.
+    pub fn callout_code(mut self, snippet: impl Into<String>) -> Self {
+        if let Input::Callout { code, .. } = &mut self.input {
+            *code = Some(snippet.into());
+        }
+        self
     }
 
     /// A row of buttons.
