@@ -27,6 +27,7 @@ const PORTED: &[&str] = &[
     "dvr-recording-rules",
     "dvr-recordings",
     "dynamic-groups",
+    "easy-editor",
     "epg-channels",
     "epg-maps",
     "epgs",

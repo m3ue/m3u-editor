@@ -341,7 +341,7 @@ export type HealthSection = { title: string, description: string | null, icon: I
  * The icons actions may show (Lucide's, in `components/resource/icons.ts`). Add one in both
  * places.
  */
-export type Icon = "archive-restore" | "arrow-down-a-z" | "arrow-left" | "arrow-left-right" | "arrow-up-right" | "ban" | "bookmark" | "bell-ring" | "calendar-clock" | "calendar-days" | "check" | "circle-check" | "circle-help" | "circle-minus" | "circle-play" | "circle-stop" | "circle-x" | "clipboard-copy" | "clock" | "copy" | "cpu" | "database-backup" | "download" | "ellipsis" | "eraser" | "external-link" | "eye" | "eye-off" | "file-down" | "file-text" | "film" | "fingerprint" | "funnel" | "globe" | "id-card" | "image" | "hard-drive" | "hash" | "history" | "key-round" | "layers" | "languages" | "layout-grid" | "link" | "list" | "lock-open" | "mail" | "message-square" | "pencil" | "plus" | "qr-code" | "refresh-cw" | "repeat" | "rocket" | "rotate-ccw" | "scissors" | "scroll-text" | "search" | "send" | "server" | "settings" | "shield-alert" | "shield-check" | "shrink" | "signal" | "smartphone" | "sparkles" | "square-plus" | "tag" | "trash2" | "triangle-alert" | "trophy" | "tv" | "undo2" | "unlink" | "upload" | "user" | "user-plus" | "venetian-mask" | "video" | "wifi" | "x" | "zap";
+export type Icon = "archive-restore" | "arrow-down-a-z" | "arrow-left" | "arrow-left-right" | "arrow-up-right" | "ban" | "bookmark" | "bell-ring" | "calendar-clock" | "calendar-days" | "check" | "circle-check" | "circle-help" | "circle-minus" | "circle-play" | "circle-stop" | "circle-x" | "clipboard-copy" | "clock" | "copy" | "cpu" | "database-backup" | "download" | "ellipsis" | "eraser" | "external-link" | "eye" | "eye-off" | "file-down" | "file-text" | "film" | "fingerprint" | "funnel" | "globe" | "id-card" | "image" | "hard-drive" | "hash" | "history" | "key-round" | "layers" | "languages" | "layout-grid" | "link" | "list" | "lock-open" | "mail" | "message-square" | "minus" | "pencil" | "plus" | "qr-code" | "refresh-cw" | "repeat" | "rocket" | "rotate-ccw" | "scissors" | "scroll-text" | "search" | "send" | "server" | "settings" | "shield-alert" | "shield-check" | "shrink" | "signal" | "smartphone" | "sparkles" | "square-plus" | "tag" | "trash2" | "triangle-alert" | "trophy" | "tv" | "undo2" | "unlink" | "upload" | "user" | "user-plus" | "venetian-mask" | "video" | "wifi" | "x" | "zap";
 
 /**
  * What a field takes.
@@ -1016,6 +1016,19 @@ export type DynamicGroupsShow = {
     table: Table;
 };
 
+/** The props of the page `easy-editor/Index`. */
+export type EasyEditorIndex = {
+    title: string;
+    subheading: string;
+    playlists: Array<Choice>;
+    playlist_id: number | null;
+    content_type: string;
+    selected_group: number | null;
+    group_name: string | null;
+    groups: Table | null;
+    channels: Table | null;
+};
+
 /** The EPG channels. */
 export type EpgChannelsIndex = {
     table: Table;
@@ -1420,6 +1433,7 @@ export type PagePropsByComponent = {
     'dynamic-groups/Edit': DynamicGroupsEdit;
     'dynamic-groups/Index': DynamicGroupsIndex;
     'dynamic-groups/Show': DynamicGroupsShow;
+    'easy-editor/Index': EasyEditorIndex;
     'epg-channels/Index': EpgChannelsIndex;
     'epg-maps/Index': EpgMapsIndex;
     'epg-maps/Show': EpgMapsShow;

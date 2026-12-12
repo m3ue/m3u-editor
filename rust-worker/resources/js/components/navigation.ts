@@ -31,6 +31,7 @@ import {
     ShieldCheck,
     SlidersHorizontal,
     Sparkles,
+    SquarePen,
     Trophy,
     Tv,
     Users,
@@ -101,6 +102,7 @@ export const navigation: NavSection[] = [
         title: 'Library',
         icon: Library,
         items: [
+            { title: 'Easy Editor', href: '/easy-editor', icon: SquarePen, ported: true },
             {
                 title: 'Live TV',
                 href: '/channels',

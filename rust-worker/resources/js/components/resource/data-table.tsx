@@ -7,11 +7,12 @@ import {
     ChevronLeft,
     ChevronRight,
     Columns3,
+    GripVertical,
     Info,
     Search,
     X,
 } from 'lucide-react';
-import { type MouseEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { type DragEvent, type MouseEvent, useEffect, useMemo, useRef, useState } from 'react';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -46,8 +47,20 @@ type TableState = {
     [filter: string]: string | number | null | undefined;
 };
 
+/**
+ * A table among others on its page: its prop's name, which also prefixes its query values
+ * (`{name}_page`), so each keeps its own search, order and page.
+ */
+type NamedTable = Table & { name?: string };
+
+/** The prop the table is, which a reload asks for. */
+function propName(table: Table): string {
+    return (table as NamedTable).name ?? 'table';
+}
+
 /** Reload the table's prop with a changed query (search, order, page, filters), keeping the rest. */
 function visit(table: Table, changes: TableState) {
+    const name = (table as NamedTable).name;
     const query: TableState = {
         ...Object.fromEntries(table.filters.map((filter) => [filter.name, filter.value])),
         activeTab: table.active_tab,
@@ -57,14 +70,19 @@ function visit(table: Table, changes: TableState) {
         page: table.pagination.page > 1 ? table.pagination.page : null,
         ...changes,
     };
-    const data = Object.fromEntries(
-        Object.entries(query).filter(([, value]) => value !== null && value !== undefined && value !== ''),
-    );
+    const kept = Object.entries(query).filter(([, value]) => value !== null && value !== undefined && value !== '');
+    let data: Record<string, string | number | null | undefined> = Object.fromEntries(kept);
+    if (name) {
+        // The page's other values (its other tables' included) stay; this table's are replaced
+        const prefix = `${name}_`;
+        const others = [...new URLSearchParams(window.location.search).entries()].filter(([key]) => !key.startsWith(prefix));
+        data = { ...Object.fromEntries(others), ...Object.fromEntries(kept.map(([key, value]) => [prefix + key, value])) };
+    }
     router.get(window.location.pathname, data, {
         preserveState: true,
         preserveScroll: true,
         replace: true,
-        only: ['table'],
+        only: [propName(table)],
     });
 }
 
@@ -113,7 +131,7 @@ function usePolling(table: Table) {
         }
         const timer = setInterval(() => {
             if (document.visibilityState === 'visible') {
-                router.reload({ only: ['table'] });
+                router.reload({ only: [propName(table)] });
             }
         }, table.poll * 1000);
         return () => clearInterval(timer);
@@ -130,16 +148,94 @@ function recordAction(table: Table, row: Row): Action | undefined {
         .find((action) => action !== undefined);
 }
 
+/** What a row dragged out of a table carries: its key. */
+const ROW_TYPE = 'application/x-m3ue-row';
+/** What a row dragged to a new place in its own table carries (not a drop on another table). */
+const SORT_TYPE = 'application/x-m3ue-sort';
+
+type DataTableProps = {
+    table: Table;
+    /** The table's prop, when the page has several tables; it prefixes the table's query values. */
+    name?: string;
+    /**
+     * Where a drag reorder posts (Filament's `reorderable()`): a Sort button turns on the rows'
+     * handles, and a drop posts the page's keys as `order`, in their new order.
+     */
+    reorder?: string;
+    /** The rows can be dragged out to another table's `drop`, by their handles. */
+    dragOut?: boolean;
+    /** The rows take another table's dragged row: its key posted as `key` to this URL, with `{key}` the row's. */
+    drop?: string;
+};
+
 /** A table, as `resource::Table` describes it: search, sortable columns, row and bulk actions, and pages. */
-export function DataTable({ table }: { table: Table }) {
+export function DataTable({ table: given, name, reorder, dragOut = false, drop }: DataTableProps) {
+    const table = useMemo<Table>(() => (name ? ({ ...given, name } as NamedTable) : given), [given, name]);
     const [selected, setSelected] = useState<string[]>([]);
+    const [sorting, setSorting] = useState(false);
+    const [order, setOrder] = useState<string[] | null>(null);
+    const [dragging, setDragging] = useState<string | null>(null);
+    const [target, setTarget] = useState<string | null>(null);
+    const handles = (reorder !== undefined && sorting) || dragOut;
+    const shownRows = useMemo(() => {
+        if (!order) {
+            return table.rows;
+        }
+        const byKey = new Map(table.rows.map((row) => [row.key, row]));
+        return order.map((key) => byKey.get(key)).filter((row): row is Row => row !== undefined);
+    }, [order, table.rows]);
     const [opened, setOpened] = useState<{ action: Action; row: Row } | null>(null);
     const keys = useMemo(() => table.rows.filter((row) => row.selectable).map((row) => row.key), [table.rows]);
     const { visible: columns, setVisible } = useVisibleColumns(table);
     const toggleable = table.columns.filter((column) => column.toggleable);
     const selectable = table.bulk_actions.length > 0;
     const hasRowActions = table.row_actions.length > 0;
-    const span = columns.length + (selectable ? 1 : 0) + (hasRowActions ? 1 : 0);
+    const span = columns.length + (selectable ? 1 : 0) + (hasRowActions ? 1 : 0) + (handles ? 1 : 0);
+
+    const startDrag = (event: DragEvent, row: Row) => {
+        if (reorder !== undefined && sorting) {
+            event.dataTransfer.setData(SORT_TYPE, row.key);
+            event.dataTransfer.effectAllowed = 'move';
+            setDragging(row.key);
+            setOrder(table.rows.map((each) => each.key));
+        } else {
+            event.dataTransfer.setData(ROW_TYPE, row.key);
+            event.dataTransfer.setData('text/plain', row.key);
+            event.dataTransfer.effectAllowed = 'move';
+        }
+    };
+    const dragOver = (event: DragEvent, row: Row) => {
+        if (dragging && order) {
+            event.preventDefault();
+            if (dragging !== row.key) {
+                const next = order.filter((key) => key !== dragging);
+                const at = next.indexOf(row.key) + (order.indexOf(dragging) < order.indexOf(row.key) ? 1 : 0);
+                next.splice(at, 0, dragging);
+                setOrder(next);
+            }
+        } else if (drop && event.dataTransfer.types.includes(ROW_TYPE)) {
+            event.preventDefault();
+            event.dataTransfer.dropEffect = 'move';
+            setTarget(row.key);
+        }
+    };
+    const endDrag = () => {
+        const moved = order && order.some((key, index) => key !== table.rows[index]?.key);
+        setDragging(null);
+        if (reorder !== undefined && order && moved) {
+            router.post(reorder, { order }, { preserveScroll: true, preserveState: true, onFinish: () => setOrder(null) });
+        } else {
+            setOrder(null);
+        }
+    };
+    const dropOn = (event: DragEvent, row: Row) => {
+        setTarget(null);
+        const key = event.dataTransfer.getData(ROW_TYPE);
+        if (drop && key) {
+            event.preventDefault();
+            router.post(drop.replace('{key}', row.key), { key }, { preserveScroll: true });
+        }
+    };
     usePolling(table);
 
     // Rows that left the page leave the selection
@@ -173,6 +269,12 @@ export function DataTable({ table }: { table: Table }) {
                     <FilterSelect key={filter.name} table={table} filter={filter} />
                 ))}
                 <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+                    {reorder !== undefined && (
+                        <Button variant={sorting ? 'default' : 'outline'} size="sm" onClick={() => setSorting(!sorting)}>
+                            {sorting ? <Check /> : <ArrowUpDown />}
+                            {sorting ? __('Done') : __('Sort')}
+                        </Button>
+                    )}
                     {selected.length > 0 && (
                         <>
                             <BulkActions
@@ -213,6 +315,7 @@ export function DataTable({ table }: { table: Table }) {
                 <TableRoot containerClassName="max-h-[calc(100svh-18rem)] overflow-auto">
                     <TableHeader className="sticky top-0 z-20 bg-background shadow-[inset_0_-1px_0_var(--border)] [&_tr]:border-b-0">
                         <TableRow className="hover:bg-transparent">
+                            {handles && <TableHead className="w-8" />}
                             {selectable && (
                                 <TableHead className="w-10">
                                     <Checkbox
@@ -238,16 +341,37 @@ export function DataTable({ table }: { table: Table }) {
                                 </TableCell>
                             </TableRow>
                         )}
-                        {table.rows.map((row) => {
-                            const action = recordAction(table, row);
+                        {shownRows.map((row) => {
+                            const action = sorting ? undefined : recordAction(table, row);
 
                             return (
                                 <TableRow
                                     key={row.key}
                                     data-state={selected.includes(row.key) ? 'selected' : undefined}
-                                    className={cn('group', action && 'cursor-pointer')}
+                                    className={cn(
+                                        'group',
+                                        action && 'cursor-pointer',
+                                        dragging === row.key && 'opacity-50',
+                                        target === row.key && 'bg-primary/10 outline-2 -outline-offset-2 outline-primary',
+                                    )}
                                     onClick={action && ((event) => clickRow(event, row, action))}
+                                    onDragOver={(event) => dragOver(event, row)}
+                                    onDragLeave={() => setTarget((current) => (current === row.key ? null : current))}
+                                    onDrop={(event) => dropOn(event, row)}
                                 >
+                                    {handles && (
+                                        <TableCell className="w-8 pr-0">
+                                            <span
+                                                draggable
+                                                onDragStart={(event) => startDrag(event, row)}
+                                                onDragEnd={endDrag}
+                                                className="inline-flex cursor-grab text-muted-foreground active:cursor-grabbing"
+                                                aria-label={sorting ? __('Drag to reorder') : __('Drag to move')}
+                                            >
+                                                <GripVertical className="size-4" />
+                                            </span>
+                                        </TableCell>
+                                    )}
                                     {selectable && (
                                         <TableCell>
                                             {row.selectable && (

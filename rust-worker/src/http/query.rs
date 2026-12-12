@@ -44,6 +44,27 @@ impl Query {
         self.0.get(key).and_then(|value| value.as_deref())
     }
 
+    /// The values under a prefix (a table's, when a page has several), without it, as an
+    /// object a query struct reads (`page` as a number).
+    pub fn prefixed(&self, prefix: &str) -> serde_json::Value {
+        let mut values = serde_json::Map::new();
+        for (key, value) in &self.0 {
+            let (Some(name), Some(value)) = (key.strip_prefix(prefix), value) else {
+                continue;
+            };
+            let value = match name {
+                "page" => value
+                    .parse::<u64>()
+                    .map_or(serde_json::Value::Null, serde_json::Value::from),
+                _ => serde_json::Value::String(value.clone()),
+            };
+            if !value.is_null() {
+                values.insert(name.to_owned(), value);
+            }
+        }
+        serde_json::Value::Object(values)
+    }
+
     /// `$request->has($key)`.
     pub fn has(&self, key: &str) -> bool {
         self.0.contains_key(key)

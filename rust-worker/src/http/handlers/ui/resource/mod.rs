@@ -703,6 +703,7 @@ pub enum Icon {
     LockOpen,
     Mail,
     MessageSquare,
+    Minus,
     Pencil,
     Plus,
     QrCode,

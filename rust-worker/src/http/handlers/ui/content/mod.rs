@@ -11,6 +11,7 @@ mod categories;
 pub(super) mod channels;
 pub(super) mod custom_playlist;
 mod dynamic_groups;
+mod easy_editor;
 pub(super) mod find_replace;
 mod groups;
 pub(super) mod merge;
@@ -25,6 +26,7 @@ pub(super) fn routes(route: &mut Router) {
     actor_filmography::routes(route);
     cached_downloads::routes(route);
     dynamic_groups::routes(route);
+    easy_editor::routes(route);
     route.get("/channels", channels::index);
     route.post("/channels/merge", channels::merge);
     route.post("/channels/unmerge", channels::unmerge);

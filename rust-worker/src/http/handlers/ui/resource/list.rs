@@ -65,3 +65,51 @@ pub(crate) fn since(at: Timestamp, now: Timestamp, timezone: &TimeZone) -> Strin
     let at = app_time::from_wall_clock(at, timezone);
     format!("{} ago", carbon::diff_for_humans(at, now))
 }
+
+/// `ReordersVisiblePage::reorderTable()`'s splice: the dragged page's keys put back into the
+/// places they held in the whole list (every page, in its current order), in their new order.
+pub(crate) fn splice_order(all: &mut [i64], dragged: &[i64]) {
+    let moved: std::collections::HashSet<i64> = dragged.iter().copied().collect();
+    let mut next = dragged.iter();
+    for key in all.iter_mut() {
+        if moved.contains(key)
+            && let Some(replacement) = next.next()
+        {
+            *key = *replacement;
+        }
+    }
+}
+
+/// A drag reorder (`reorderable()` with `paginatedWhileReordering()`, the Easy Editor's
+/// `ReordersVisiblePage`): the dragged page spliced into the whole list's order, then `1..N`
+/// written over every row, so rows that shared a sort value get a sequence of their own.
+/// One `unnest() with ordinality` update, which the query builder can't express.
+pub(crate) async fn reorder(table: &str, column: &str, mut all: Vec<i64>, dragged: &[i64]) -> laravel::Result<()> {
+    if all.is_empty() || dragged.is_empty() {
+        return Ok(());
+    }
+    splice_order(&mut all, dragged);
+    crate::playlist::import::sql::connection()?
+        .query(laravel::db::AssertSqlSafe(format!(
+            "update \"{table}\" set \"{column}\" = \"ordered\".\"ord\" \
+             from unnest($1::bigint[]) with ordinality as \"ordered\"(\"id\", \"ord\") \
+             where \"{table}\".\"id\" = \"ordered\".\"id\""
+        )))
+        .bind(crate::playlist::import::sql::int_array(&all))
+        .update()
+        .await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::splice_order;
+
+    #[test]
+    fn a_dragged_page_keeps_its_slots() {
+        // Page two (30, 40, 50) dragged to 50, 30, 40
+        let mut all = vec![10, 20, 30, 40, 50, 60];
+        splice_order(&mut all, &[50, 30, 40]);
+        assert_eq!(all, vec![10, 20, 50, 30, 40, 60]);
+    }
+}
