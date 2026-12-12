@@ -9,6 +9,7 @@ pub(super) mod form;
 pub(super) mod migrate_provider;
 pub(crate) mod output;
 pub(super) mod processing;
+pub(super) mod syncs;
 
 use laravel::auth::Authenticated;
 use laravel::cache;

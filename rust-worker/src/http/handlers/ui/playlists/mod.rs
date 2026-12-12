@@ -71,6 +71,7 @@ pub(super) fn routes(route: &mut Router) {
     );
     route.get("/playlists/create", sources::form::create);
     route.post("/playlists", sources::form::store);
+    sources::syncs::routes(route);
     route.get("/playlists/{record}", sources::show);
     route.get("/playlists/{record}/edit", sources::form::edit);
     route.put("/playlists/{record}", sources::form::update);

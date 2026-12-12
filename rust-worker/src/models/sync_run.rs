@@ -9,6 +9,7 @@ pub struct SyncRun {
     pub id: i64,
     pub playlist_id: i64,
     pub user_id: Option<i64>,
+    pub trigger: String,
     pub status: String,
     pub phases: Value,
     pub phase_statuses: Value,
@@ -17,6 +18,7 @@ pub struct SyncRun {
     pub progress_message: Option<String>,
     pub started_at: Option<Timestamp>,
     pub finished_at: Option<Timestamp>,
+    pub created_at: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,
 }
 
@@ -51,6 +53,32 @@ impl Phase {
         serde_json::from_value(Value::String(value.to_owned())).ok()
     }
 
+    /// `getLabel()`.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Import => "Import",
+            Self::VodMetadata => "VOD Metadata",
+            Self::VodTmdb => "VOD TMDB IDs",
+            Self::VodStrm => "VOD STRM Files",
+            Self::VodProbe => "VOD Stream Probe",
+            Self::VodStrmPostProbe => "VOD STRM Files (Post-Probe)",
+            Self::SeriesMetadata => "Series Metadata",
+            Self::SeriesTmdb => "Series TMDB IDs",
+            Self::SeriesStrm => "Series STRM Files",
+            Self::SeriesProbe => "Series Stream Probe",
+            Self::SeriesStrmPostProbe => "Series STRM Files (Post-Probe)",
+            Self::SeriesMerge => "Series Merge",
+            Self::FindReplace => "Find & Replace / Sort",
+            Self::ChannelEnableRules => "Channel Enable/Disable Rules",
+            Self::ChannelMerge => "Channel Merge",
+            Self::LiveProbe => "Live Stream Probe",
+            Self::CustomPlaylistSync => "Custom Playlist Sync",
+            Self::DynamicGroups => "Dynamic Groups",
+            Self::MediaSourceMatch => "Media Server Source Matching",
+            Self::SyncCompleted => "Sync Completed",
+        }
+    }
+
     pub fn value(self) -> String {
         match serde_json::to_value(self) {
             Ok(Value::String(value)) => value,
@@ -82,6 +110,20 @@ impl SyncRun {
     /// `isPhaseComplete()`.
     pub fn is_phase_complete(&self, phase: Phase) -> bool {
         is_complete(&self.phase_statuses, phase)
+    }
+
+    /// `getStatusForPhase()`.
+    pub fn status_for_phase(&self, phase: Phase) -> &str {
+        status_for(&self.phase_statuses, phase)
+    }
+
+    /// `getPhaseCompletedAt()`: when the phase was marked, as its ISO 8601 text.
+    pub fn phase_marked_at(&self, phase: Phase) -> Option<&str> {
+        self.phase_statuses
+            .get(phase.value())
+            .and_then(|entry| entry.get("at"))
+            .and_then(Value::as_str)
+            .filter(|at| !at.is_empty())
     }
 
     /// `getNextPendingPhase()`.

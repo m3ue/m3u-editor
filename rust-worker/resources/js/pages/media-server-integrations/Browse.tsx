@@ -1,18 +1,17 @@
 import { Head, router } from '@inertiajs/react';
-import { ArrowLeft, ChevronDown, Clock, Film, Layers, LoaderCircle, PlusCircle, Search, Star, TriangleAlert, Tv, X } from 'lucide-react';
+import { ArrowLeft, ChevronDown, Clock, Film, Layers, LoaderCircle, PlusCircle, Search, TriangleAlert, Tv, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
+import { TitleCard, TitleDetailSheet, TitleGrid, TitleSection } from '@/components/media/title-browser';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet';
 import { Switch } from '@/components/ui/switch';
 import { PageHeader } from '@/layouts/app-layout';
 import { fetchJson } from '@/lib/http';
@@ -109,7 +108,8 @@ interface Selection {
     toggle: (item: Picked) => void;
 }
 
-function TitleCard({ item, selection, onOpen }: { item: Meta; selection: Selection; onOpen: (item: Picked) => void }) {
+/** A catalog title as the shared card, with its selection checkbox. */
+function CatalogTitle({ item, selection, onOpen }: { item: Meta; selection: Selection; onOpen: (item: Picked) => void }) {
     const type = String(item.type ?? 'movie');
     const isSeries = type === 'series';
     // Only movies and series can be added to the library
@@ -119,83 +119,37 @@ function TitleCard({ item, selection, onOpen }: { item: Meta; selection: Selecti
     const selected = selectable && selection.has(key);
 
     return (
-        <div
-            role="button"
-            tabIndex={0}
-            onClick={() => (selectable && selection.any ? selection.toggle(picked) : onOpen(picked))}
-            onKeyDown={(event) => event.key === 'Enter' && onOpen(picked)}
-            className={cn(
-                'group relative cursor-pointer overflow-hidden rounded-lg bg-muted shadow-sm transition-shadow hover:shadow-xl',
-                selected && 'ring-4 ring-primary',
-            )}
-        >
-            <div className="relative aspect-[2/3]">
-                {selectable && (
+        <TitleCard
+            title={item.name ?? ''}
+            year={item.releaseInfo}
+            poster={item.poster}
+            series={isSeries}
+            rating={item.imdbRating}
+            description={item.description}
+            selected={selected}
+            corner={
+                selectable ? (
                     <label
                         onClick={(event) => event.stopPropagation()}
-                        className="absolute top-1 right-1 z-10 flex cursor-pointer items-center justify-center rounded-md bg-black/60 p-2.5 hover:bg-black/80"
+                        className="flex cursor-pointer items-center justify-center rounded-md bg-black/60 p-2.5 hover:bg-black/80"
                         title={__('Select')}
                     >
                         <Checkbox className="size-5" checked={selected} onCheckedChange={() => selection.toggle(picked)} />
                     </label>
-                )}
-                {item.poster ? (
-                    <img src={item.poster} alt={item.name ?? ''} className="size-full object-cover" loading="lazy" />
-                ) : (
-                    <div className="flex size-full items-center justify-center">
-                        {isSeries ? <Tv className="size-10 text-muted-foreground" /> : <Film className="size-10 text-muted-foreground" />}
-                    </div>
-                )}
-                <span className="absolute top-2 left-2 rounded bg-black/60 px-1.5 py-0.5 text-xs font-semibold text-white">
-                    {isSeries ? __('Series') : __('Movie')}
-                </span>
-                {item.imdbRating ? (
-                    <span className="absolute right-2 bottom-2 flex items-center gap-0.5 rounded bg-black/70 px-1.5 py-0.5 text-xs font-semibold text-yellow-400">
-                        <Star className="size-3 fill-current" />
-                        {item.imdbRating}
-                    </span>
-                ) : null}
-                <div className="absolute inset-0 flex flex-col justify-end gap-1 bg-gradient-to-t from-black/95 via-black/65 to-black/20 p-3 opacity-0 transition-opacity group-hover:opacity-100">
-                    <h3 className="line-clamp-2 text-sm leading-tight font-semibold text-white">
-                        {item.name ?? ''}
-                        {item.releaseInfo ? <span className="font-normal text-white/60"> ({item.releaseInfo})</span> : null}
-                    </h3>
-                    {item.description && <p className="line-clamp-2 text-xs text-white/55">{item.description}</p>}
-                </div>
-            </div>
-        </div>
+                ) : null
+            }
+            onOpen={() => (selectable && selection.any ? selection.toggle(picked) : onOpen(picked))}
+        />
     );
 }
 
-function TitleGrid({ items, selection, onOpen }: { items: Meta[]; selection: Selection; onOpen: (item: Picked) => void }) {
+function CatalogGrid({ items, selection, onOpen }: { items: Meta[]; selection: Selection; onOpen: (item: Picked) => void }) {
     return (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+        <TitleGrid>
             {items.map((item) => (
-                <TitleCard key={`${item.id}-${item.type ?? ''}`} item={item} selection={selection} onOpen={onOpen} />
+                <CatalogTitle key={`${item.id}-${item.type ?? ''}`} item={item} selection={selection} onOpen={onOpen} />
             ))}
-        </div>
-    );
-}
-
-/** A section that collapses, with a count beside its heading (Filament's collapsible section). */
-function Section({ title, icon, count, children }: { title: string; icon: React.ReactNode; count?: number; children: React.ReactNode }) {
-    const [open, setOpen] = useState(true);
-    return (
-        <Collapsible open={open} onOpenChange={setOpen} asChild>
-            <Card className="gap-3 py-3">
-                <CardHeader className="px-4">
-                    <CollapsibleTrigger className="flex w-full items-center gap-2 text-left">
-                        <span className="text-muted-foreground [&_svg]:size-5">{icon}</span>
-                        <CardTitle className="text-base">{title}</CardTitle>
-                        {count !== undefined && count > 0 && <Badge variant="secondary">{count}</Badge>}
-                        <ChevronDown className={cn('ml-auto size-4 transition-transform', !open && '-rotate-90')} />
-                    </CollapsibleTrigger>
-                </CardHeader>
-                <CollapsibleContent>
-                    <CardContent className="px-4">{children}</CardContent>
-                </CollapsibleContent>
-            </Card>
-        </Collapsible>
+        </TitleGrid>
     );
 }
 
@@ -287,7 +241,7 @@ function CatalogRow({
 
     return (
         <div ref={ref}>
-            <Section title={catalog.name} icon={catalog.kind === 'movie' ? <Film /> : <Tv />} count={pending ? undefined : items.length}>
+            <TitleSection title={catalog.name} icon={catalog.kind === 'movie' ? <Film /> : <Tv />} count={pending ? undefined : items.length}>
                 {pending ? (
                     <div className="flex items-center justify-center py-10">
                         <LoaderCircle className="size-5 animate-spin text-primary" />
@@ -301,7 +255,7 @@ function CatalogRow({
                     <p className="py-4 text-center text-xs text-muted-foreground">{__('No items in this catalog')}</p>
                 ) : (
                     <>
-                        <TitleGrid items={items} selection={selection} onOpen={onOpen} />
+                        <CatalogGrid items={items} selection={selection} onOpen={onOpen} />
                         {hasMore && (
                             <div className="mt-4 flex justify-center border-t pt-3">
                                 <Button variant="outline" size="sm" onClick={loadMore} disabled={loadingMore}>
@@ -312,7 +266,7 @@ function CatalogRow({
                         )}
                     </>
                 )}
-            </Section>
+            </TitleSection>
         </div>
     );
 }
@@ -392,200 +346,143 @@ function DetailSheet({
     const cast = Array.isArray(meta?.cast) ? meta.cast : [];
 
     return (
-        <Sheet open={picked !== null} onOpenChange={(open) => !open && onClose()}>
-            <SheetContent className="w-full gap-0 overflow-hidden p-0 sm:max-w-lg">
-                <SheetTitle className="sr-only">{meta?.name ?? __('Details')}</SheetTitle>
-                <SheetDescription className="sr-only">{meta?.description ?? ''}</SheetDescription>
-                {loading || !meta ? (
-                    <div className="flex flex-1 items-center justify-center">
-                        <LoaderCircle className="size-5 animate-spin text-primary" />
-                    </div>
-                ) : (
-                    <>
-                        {meta.background ? (
-                            <div className="relative h-44 shrink-0 overflow-hidden">
-                                <img src={meta.background} alt="" className="size-full object-cover" />
-                                <div className="absolute inset-0 bg-gradient-to-t from-gray-900 via-gray-900/60 to-gray-900/10" />
-                                <div className="absolute inset-x-0 bottom-0 px-4 pr-12 pb-3">
-                                    <h2 className="line-clamp-2 text-base leading-snug font-bold text-white">{meta.name}</h2>
-                                    {meta.releaseInfo ? <span className="text-xs text-white/60">{meta.releaseInfo}</span> : null}
-                                </div>
-                            </div>
-                        ) : (
-                            <div className="shrink-0 border-b px-4 py-3 pr-12">
-                                <h2 className="truncate text-base font-semibold">{meta.name}</h2>
-                            </div>
-                        )}
+        <TitleDetailSheet
+            open={picked !== null}
+            onClose={onClose}
+            loading={loading || !meta}
+            detail={
+                meta
+                    ? {
+                          title: meta.name ?? '',
+                          year: meta.releaseInfo,
+                          description: meta.description,
+                          poster: meta.poster,
+                          backdrop: meta.background,
+                          series: isSeries,
+                          rating: meta.imdbRating ? { value: meta.imdbRating, source: 'IMDB' } : null,
+                          facts: (
+                              <>
+                                  {meta.genres && meta.genres.length > 0 && (
+                                      <p className="text-xs text-muted-foreground">{meta.genres.slice(0, 4).join(' · ')}</p>
+                                  )}
+                                  {meta.runtime && (
+                                      <p className="flex items-center gap-1 text-xs text-muted-foreground">
+                                          <Clock className="size-3.5 shrink-0" />
+                                          {meta.runtime}
+                                      </p>
+                                  )}
+                                  {directors.length > 0 && (
+                                      <p className="text-xs text-muted-foreground">
+                                          {__('Director')}: {directors.join(', ')}
+                                      </p>
+                                  )}
+                              </>
+                          ),
+                      }
+                    : null
+            }
+            footer={
+                canAdd && addable ? (
+                    <Button variant="outline" className="w-full" onClick={onAdd}>
+                        <PlusCircle />
+                        {isSeries ? __('Add Series to Library') : __('Add to Library')}
+                    </Button>
+                ) : null
+            }
+        >
+            {cast.length > 0 && (
+                <Collapsible className="rounded-lg border">
+                    <CollapsibleTrigger className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm font-semibold">
+                        {__('Cast')}
+                        <Badge variant="secondary">{cast.length}</Badge>
+                        <ChevronDown className="ml-auto size-4" />
+                    </CollapsibleTrigger>
+                    <CollapsibleContent className="flex flex-wrap gap-1.5 px-3 pb-3">
+                        {cast.map((member, index) => (
+                            <Badge key={index} variant="secondary">
+                                {typeof member === 'string' ? member : (member.name ?? '')}
+                            </Badge>
+                        ))}
+                    </CollapsibleContent>
+                </Collapsible>
+            )}
 
-                        <div className="flex-1 overflow-y-auto">
-                            <div className="flex gap-3 p-4">
-                                {meta.poster ? (
-                                    <img
-                                        src={meta.poster}
-                                        alt={meta.name ?? ''}
-                                        className="w-24 shrink-0 self-start rounded-md object-cover shadow-lg"
-                                    />
-                                ) : (
-                                    <div className="flex aspect-[2/3] w-24 shrink-0 items-center justify-center self-start rounded-md bg-muted">
-                                        {isSeries ? (
-                                            <Tv className="size-8 text-muted-foreground" />
-                                        ) : (
-                                            <Film className="size-8 text-muted-foreground" />
-                                        )}
-                                    </div>
-                                )}
-                                <div className="min-w-0 flex-1 space-y-1.5 pt-0.5">
-                                    {meta.imdbRating ? (
-                                        <div className="flex items-center gap-1.5">
-                                            <Star className="size-4 shrink-0 fill-yellow-400 text-yellow-400" />
-                                            <span className="text-sm font-bold">{meta.imdbRating}</span>
-                                            <span className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">IMDB</span>
-                                        </div>
-                                    ) : null}
-                                    {meta.genres && meta.genres.length > 0 && (
-                                        <p className="text-xs text-muted-foreground">{meta.genres.slice(0, 4).join(' · ')}</p>
-                                    )}
-                                    {meta.runtime && (
-                                        <p className="flex items-center gap-1 text-xs text-muted-foreground">
-                                            <Clock className="size-3.5 shrink-0" />
-                                            {meta.runtime}
-                                        </p>
-                                    )}
-                                    {directors.length > 0 && (
-                                        <p className="text-xs text-muted-foreground">
-                                            {__('Director')}: {directors.join(', ')}
-                                        </p>
-                                    )}
-                                </div>
-                            </div>
-
-                            {meta.description && <p className="-mt-1 px-4 pb-4 text-sm leading-relaxed text-muted-foreground">{meta.description}</p>}
-
-                            <div className="space-y-4 px-4 pb-4">
-                                {cast.length > 0 && (
-                                    <Collapsible className="rounded-lg border">
-                                        <CollapsibleTrigger className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm font-semibold">
-                                            {__('Cast')}
-                                            <Badge variant="secondary">{cast.length}</Badge>
-                                            <ChevronDown className="ml-auto size-4" />
-                                        </CollapsibleTrigger>
-                                        <CollapsibleContent className="flex flex-wrap gap-1.5 px-3 pb-3">
-                                            {cast.map((member, index) => (
-                                                <Badge key={index} variant="secondary">
-                                                    {typeof member === 'string' ? member : (member.name ?? '')}
-                                                </Badge>
-                                            ))}
-                                        </CollapsibleContent>
-                                    </Collapsible>
-                                )}
-
-                                {isSeries && detail && detail.seasons.length > 0 && (
-                                    <div>
-                                        <div className="mb-2 flex items-center justify-between gap-2">
-                                            <h3 className="text-sm font-semibold">{__('Episodes')}</h3>
-                                            <div className="flex flex-wrap justify-end gap-1.5">
-                                                {detail.seasons.map((number) => (
-                                                    <Button
-                                                        key={number}
-                                                        size="xs"
-                                                        variant={number === season ? 'default' : 'outline'}
-                                                        disabled={seasonLoading}
-                                                        onClick={() => number !== season && onSeason(number)}
-                                                    >
-                                                        {number === 0 ? __('Specials') : __('S:n', { n: number })}
-                                                    </Button>
-                                                ))}
-                                            </div>
-                                        </div>
-
-                                        {canAdd && (
-                                            <div className="mb-2 flex items-center justify-between px-0.5">
-                                                <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
-                                                    <Checkbox checked={allSelected} onCheckedChange={toggleSeason} />
-                                                    {__('Select all in this season')}
-                                                </label>
-                                                <Button size="xs" disabled={selected.size === 0 || adding} onClick={addSelected}>
-                                                    {adding ? <LoaderCircle className="animate-spin" /> : <PlusCircle />}
-                                                    {__('Add Selected (:count)', { count: selected.size })}
-                                                </Button>
-                                            </div>
-                                        )}
-
-                                        <div className={cn('divide-y overflow-hidden rounded-lg border', seasonLoading && 'opacity-50')}>
-                                            {episodes.map((episode) => {
-                                                const key = `${season}:${episode.episode}`;
-                                                return (
-                                                    <div key={key} className="flex items-center gap-3 p-3 hover:bg-muted/50">
-                                                        {canAdd && (
-                                                            <Checkbox
-                                                                className="shrink-0"
-                                                                checked={selected.has(key)}
-                                                                onCheckedChange={() => toggle(key)}
-                                                            />
-                                                        )}
-                                                        <div className={cn('flex min-w-0 flex-1 items-start gap-3', !episode.aired && 'opacity-40')}>
-                                                            <div className="relative aspect-video w-28 shrink-0 overflow-hidden rounded-md bg-muted">
-                                                                {episode.thumbnail ? (
-                                                                    <img
-                                                                        src={episode.thumbnail}
-                                                                        alt=""
-                                                                        className="size-full object-cover"
-                                                                        loading="lazy"
-                                                                    />
-                                                                ) : (
-                                                                    <div className="flex size-full items-center justify-center">
-                                                                        <Tv className="size-6 text-muted-foreground" />
-                                                                    </div>
-                                                                )}
-                                                            </div>
-                                                            <div className="min-w-0 flex-1 pt-0.5">
-                                                                <p className="text-xs leading-snug font-semibold">
-                                                                    {__('E:n', { n: episode.episode })}
-                                                                    {episode.title ? ` · ${episode.title}` : ''}
-                                                                </p>
-                                                                {episode.released && (
-                                                                    <p
-                                                                        className={cn(
-                                                                            'mt-0.5 text-[11px]',
-                                                                            episode.aired
-                                                                                ? 'text-muted-foreground'
-                                                                                : 'font-medium text-amber-600 dark:text-amber-400',
-                                                                        )}
-                                                                    >
-                                                                        {episode.aired
-                                                                            ? episode.released
-                                                                            : __('Airs :date', { date: episode.released })}
-                                                                    </p>
-                                                                )}
-                                                                {episode.overview && (
-                                                                    <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">
-                                                                        {episode.overview}
-                                                                    </p>
-                                                                )}
-                                                            </div>
-                                                            {!episode.aired && <Clock className="mt-0.5 size-5 shrink-0 text-muted-foreground" />}
-                                                        </div>
-                                                    </div>
-                                                );
-                                            })}
-                                        </div>
-                                    </div>
-                                )}
-                            </div>
-                        </div>
-
-                        {canAdd && addable && (
-                            <div className="shrink-0 border-t bg-muted/40 px-4 py-3">
-                                <Button variant="outline" className="w-full" onClick={onAdd}>
-                                    <PlusCircle />
-                                    {isSeries ? __('Add Series to Library') : __('Add to Library')}
+            {isSeries && detail && detail.seasons.length > 0 && (
+                <div>
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                        <h3 className="text-sm font-semibold">{__('Episodes')}</h3>
+                        <div className="flex flex-wrap justify-end gap-1.5">
+                            {detail.seasons.map((number) => (
+                                <Button
+                                    key={number}
+                                    size="xs"
+                                    variant={number === season ? 'default' : 'outline'}
+                                    disabled={seasonLoading}
+                                    onClick={() => number !== season && onSeason(number)}
+                                >
+                                    {number === 0 ? __('Specials') : __('S:n', { n: number })}
                                 </Button>
-                            </div>
-                        )}
-                    </>
-                )}
-            </SheetContent>
-        </Sheet>
+                            ))}
+                        </div>
+                    </div>
+
+                    {canAdd && (
+                        <div className="mb-2 flex items-center justify-between px-0.5">
+                            <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
+                                <Checkbox checked={allSelected} onCheckedChange={toggleSeason} />
+                                {__('Select all in this season')}
+                            </label>
+                            <Button size="xs" disabled={selected.size === 0 || adding} onClick={addSelected}>
+                                {adding ? <LoaderCircle className="animate-spin" /> : <PlusCircle />}
+                                {__('Add Selected (:count)', { count: selected.size })}
+                            </Button>
+                        </div>
+                    )}
+
+                    <div className={cn('divide-y overflow-hidden rounded-lg border', seasonLoading && 'opacity-50')}>
+                        {episodes.map((episode) => {
+                            const key = `${season}:${episode.episode}`;
+                            return (
+                                <div key={key} className="flex items-center gap-3 p-3 hover:bg-muted/50">
+                                    {canAdd && <Checkbox className="shrink-0" checked={selected.has(key)} onCheckedChange={() => toggle(key)} />}
+                                    <div className={cn('flex min-w-0 flex-1 items-start gap-3', !episode.aired && 'opacity-40')}>
+                                        <div className="relative aspect-video w-28 shrink-0 overflow-hidden rounded-md bg-muted">
+                                            {episode.thumbnail ? (
+                                                <img src={episode.thumbnail} alt="" className="size-full object-cover" loading="lazy" />
+                                            ) : (
+                                                <div className="flex size-full items-center justify-center">
+                                                    <Tv className="size-6 text-muted-foreground" />
+                                                </div>
+                                            )}
+                                        </div>
+                                        <div className="min-w-0 flex-1 pt-0.5">
+                                            <p className="text-xs leading-snug font-semibold">
+                                                {__('E:n', { n: episode.episode })}
+                                                {episode.title ? ` · ${episode.title}` : ''}
+                                            </p>
+                                            {episode.released && (
+                                                <p
+                                                    className={cn(
+                                                        'mt-0.5 text-[11px]',
+                                                        episode.aired ? 'text-muted-foreground' : 'font-medium text-amber-600 dark:text-amber-400',
+                                                    )}
+                                                >
+                                                    {episode.aired ? episode.released : __('Airs :date', { date: episode.released })}
+                                                </p>
+                                            )}
+                                            {episode.overview && (
+                                                <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{episode.overview}</p>
+                                            )}
+                                        </div>
+                                        {!episode.aired && <Clock className="mt-0.5 size-5 shrink-0 text-muted-foreground" />}
+                                    </div>
+                                </div>
+                            );
+                        })}
+                    </div>
+                </div>
+            )}
+        </TitleDetailSheet>
     );
 }
 
@@ -819,21 +716,21 @@ export default function Browse({
                 </div>
 
                 {searched !== null ? (
-                    <Section title={__('Search Results')} icon={<Search />} count={searching ? undefined : results.length}>
+                    <TitleSection title={__('Search Results')} icon={<Search />} count={searching ? undefined : results.length}>
                         {searching ? (
                             <div className="flex items-center justify-center gap-3 py-10">
                                 <LoaderCircle className="size-5 animate-spin text-primary" />
                                 <span className="text-sm text-muted-foreground">{__('Searching...')}</span>
                             </div>
                         ) : results.length > 0 ? (
-                            <TitleGrid items={results} selection={selection} onOpen={open} />
+                            <CatalogGrid items={results} selection={selection} onOpen={open} />
                         ) : (
                             <div className="flex flex-col items-center justify-center py-10 text-center">
                                 <Search className="size-10 text-muted-foreground/50" />
                                 <h4 className="mt-2 text-sm font-medium">{__('No results found')}</h4>
                             </div>
                         )}
-                    </Section>
+                    </TitleSection>
                 ) : visible.length === 0 ? (
                     <div className="flex flex-col items-center justify-center py-12 text-center">
                         <Film className="size-10 text-muted-foreground/50" />

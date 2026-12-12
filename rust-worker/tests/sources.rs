@@ -204,12 +204,12 @@ async fn links_go_to_the_sources_urls(app: Application) -> laravel::Result<()> {
         .acting_as(&alice)
         .await
         .assert_not_found();
-    // Its sync logs aren't here yet
+    // Its sync runs are listed
     app.get(format!("/playlists/{news}/sync-runs"))
         .acting_as(&alice)
         .await
         .assert_inertia()
-        .component("NotPorted");
+        .component("playlists/SyncList");
     Ok(())
 }
 

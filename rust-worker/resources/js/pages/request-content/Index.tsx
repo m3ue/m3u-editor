@@ -1,13 +1,13 @@
 import { Head, Link } from '@inertiajs/react';
-import { Film, Search, Star, Tv, X } from 'lucide-react';
+import { Film, Search, Send, TrendingUp, Tv, X } from 'lucide-react';
 import { type FormEvent, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
+import { type TitleDetail, TitleCard, TitleCardBadge, TitleDetailSheet, TitleGrid, TitleSection } from '@/components/media/title-browser';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Spinner } from '@/components/ui/spinner';
@@ -43,6 +43,7 @@ interface DiscoverItem {
     year: string | null;
     overview: string | null;
     poster_url: string | null;
+    backdrop_url?: string | null;
     vote_average: number | null;
     existsInLibrary: boolean;
     isDownloaded: boolean;
@@ -54,6 +55,29 @@ interface DiscoverRow {
     items: DiscoverItem[];
 }
 
+/** The title a detail sheet shows, and the servers' matches for it (null while they load). */
+interface Opened {
+    detail: TitleDetail;
+    candidates: Result[] | null;
+}
+
+/** A server's match, kept apart from the same title on another server. */
+function resultKey(result: Result): string {
+    return `${result.integrationId}-${String(result.tvdbId ?? result.tmdbId ?? result.title)}`;
+}
+
+function resultDetail(result: Result): TitleDetail {
+    return {
+        title: result.title,
+        year: result.year,
+        description: result.overview,
+        poster: result.poster,
+        series: result.integrationType === 'sonarr',
+        rating: result.rating ? { value: result.rating.value, source: result.rating.source.toUpperCase() } : null,
+        facts: result.genres?.length ? <p className="text-xs text-muted-foreground">{result.genres.slice(0, 4).join(' · ')}</p> : null,
+    };
+}
+
 interface Outcome {
     success: boolean;
     message: string;
@@ -63,11 +87,11 @@ export default function Index({ title, servers, servers_url, tmdb }: PageProps<'
     const [term, setTerm] = useState('');
     const [results, setResults] = useState<Result[] | null>(null);
     const [searching, setSearching] = useState(false);
-    const [requesting, setRequesting] = useState<number | null>(null);
-    const [requested, setRequested] = useState<Set<number>>(new Set());
-    const [seasonPick, setSeasonPick] = useState<{ index: number; seasons: Set<number> } | null>(null);
+    const [requesting, setRequesting] = useState<string | null>(null);
+    const [requested, setRequested] = useState<Set<string>>(new Set());
+    const [seasonPicks, setSeasonPicks] = useState<Record<string, Set<number>>>({});
     const [discover, setDiscover] = useState<DiscoverRow[] | null>(null);
-    const [resolving, setResolving] = useState<number | null>(null);
+    const [opened, setOpened] = useState<Opened | null>(null);
 
     // TMDB's titles to browse before a search
     useEffect(() => {
@@ -79,25 +103,32 @@ export default function Index({ title, servers, servers_url, tmdb }: PageProps<'
             .catch(() => setDiscover([]));
     }, [tmdb, servers]);
 
-    /** A browsed title, as the servers' own lookups find it, shown as a search's results. */
-    async function pick(item: DiscoverItem) {
-        setResolving(item.tmdb_id);
-        try {
-            const query = new URLSearchParams({ tmdb_id: String(item.tmdb_id), media_type: item.media_type, title: item.title });
-            const response = await fetchJson(`${base}/resolve?${query}`);
-            const found = response.ok ? ((await response.json()) as Result[]) : [];
-            if (found.length === 0) {
-                toast.warning(__('Not Found'), {
-                    description: __('Could not find this title on your Sonarr/Radarr servers. Try searching for it directly.'),
-                });
-                return;
-            }
-            setTerm(item.title);
-            setResults(found);
-            setRequested(new Set());
-        } finally {
-            setResolving(null);
+    function open(detail: TitleDetail, candidates: Result[] | null) {
+        setOpened({ detail, candidates });
+        const picks: Record<string, Set<number>> = {};
+        for (const candidate of candidates ?? []) {
+            picks[resultKey(candidate)] = allSeasons(candidate);
         }
+        setSeasonPicks(picks);
+    }
+
+    /** A browsed title's sheet, with the servers' own lookups of it. */
+    async function pick(item: DiscoverItem) {
+        const detail: TitleDetail = {
+            title: item.title,
+            year: item.year,
+            description: item.overview,
+            poster: item.poster_url,
+            backdrop: item.backdrop_url,
+            series: item.media_type === 'tv',
+            rating: item.vote_average ? { value: item.vote_average.toFixed(1), source: 'TMDB' } : null,
+        };
+        open(detail, null);
+        const query = new URLSearchParams({ tmdb_id: String(item.tmdb_id), media_type: item.media_type, title: item.title });
+        const response = await fetchJson(`${base}/resolve?${query}`).catch(() => null);
+        const found = response?.ok ? ((await response.json()) as Result[]) : [];
+        setOpened((current) => (current?.detail === detail ? { detail, candidates: found } : current));
+        setSeasonPicks(Object.fromEntries(found.map((candidate) => [resultKey(candidate), allSeasons(candidate)])));
     }
 
     function clearSearch() {
@@ -115,18 +146,15 @@ export default function Index({ title, servers, servers_url, tmdb }: PageProps<'
         try {
             const response = await fetchJson(`${base}/search?${new URLSearchParams({ q: term.trim() })}`);
             setResults(response.ok ? ((await response.json()) as Result[]) : []);
-            setRequested(new Set());
         } finally {
             setSearching(false);
         }
     }
 
-    async function request(index: number, seasons?: number[]) {
-        const item = results?.[index];
-        if (!item) {
-            return;
-        }
-        setRequesting(index);
+    async function request(item: Result) {
+        const key = resultKey(item);
+        const seasons = item.integrationType === 'sonarr' ? [...(seasonPicks[key] ?? [])] : undefined;
+        setRequesting(key);
         try {
             const response = await fetchJson(`${base}/request`, {
                 method: 'POST',
@@ -135,8 +163,7 @@ export default function Index({ title, servers, servers_url, tmdb }: PageProps<'
             const outcome = (await response.json().catch(() => null)) as Outcome | null;
             if (response.ok && outcome?.success) {
                 toast.success(__('Request Submitted'), { description: outcome.message });
-                setRequested((current) => new Set(current).add(index));
-                setSeasonPick(null);
+                setRequested((current) => new Set(current).add(key));
             } else {
                 toast.error(__('Request Failed'), { description: outcome?.message });
             }
@@ -145,12 +172,19 @@ export default function Index({ title, servers, servers_url, tmdb }: PageProps<'
         }
     }
 
-    function openSeasons(index: number) {
-        const seasons = (results?.[index]?.seasons ?? []).map((season) => season.seasonNumber).filter((number) => number > 0);
-        setSeasonPick({ index, seasons: new Set(seasons) });
+    function toggleSeason(key: string, season: number, checked: boolean) {
+        setSeasonPicks((current) => {
+            const seasons = new Set(current[key] ?? []);
+            if (checked) {
+                seasons.add(season);
+            } else {
+                seasons.delete(season);
+            }
+            return { ...current, [key]: seasons };
+        });
     }
 
-    const picked = seasonPick ? results?.[seasonPick.index] : undefined;
+    const candidates = opened?.candidates;
 
     return (
         <>
@@ -196,158 +230,124 @@ export default function Index({ title, servers, servers_url, tmdb }: PageProps<'
                                 </div>
                             ) : (
                                 discover.map((row) => (
-                                    <section key={row.key} className="grid gap-2">
-                                        <h2 className="text-sm font-semibold">{row.label}</h2>
-                                        <div className="flex gap-3 overflow-x-auto pb-2">
+                                    <TitleSection
+                                        key={row.key}
+                                        title={row.label}
+                                        icon={row.key === 'popular_tv' ? <Tv /> : row.key === 'trending' ? <TrendingUp /> : <Film />}
+                                        count={row.items.length}
+                                    >
+                                        <TitleGrid>
                                             {row.items.map((item) => (
-                                                <button
+                                                <TitleCard
                                                     key={`${row.key}-${item.media_type}-${item.tmdb_id}`}
-                                                    type="button"
-                                                    title={item.overview ?? undefined}
-                                                    disabled={resolving !== null}
-                                                    onClick={() => pick(item)}
-                                                    className="group relative w-32 shrink-0 text-left focus-visible:outline-none disabled:cursor-wait"
-                                                >
-                                                    <div className="relative aspect-[2/3] overflow-hidden rounded-md bg-muted ring-offset-background transition group-hover:ring-2 group-hover:ring-ring group-focus-visible:ring-2 group-focus-visible:ring-ring">
-                                                        {item.poster_url ? (
-                                                            <img src={item.poster_url} alt="" loading="lazy" className="size-full object-cover" />
-                                                        ) : (
-                                                            <div className="flex size-full items-center justify-center text-muted-foreground">
-                                                                {item.media_type === 'tv' ? <Tv /> : <Film />}
-                                                            </div>
-                                                        )}
-                                                        {resolving === item.tmdb_id ? (
-                                                            <div className="absolute inset-0 flex items-center justify-center bg-background/60">
-                                                                <Spinner className="size-5" />
-                                                            </div>
-                                                        ) : null}
-                                                        <div className="absolute top-1 left-1 flex flex-col items-start gap-1">
-                                                            <Badge variant="secondary">{item.media_type === 'tv' ? __('TV') : __('Movie')}</Badge>
-                                                            {item.isDownloaded ? (
-                                                                <Badge>{__('Downloaded')}</Badge>
-                                                            ) : item.existsInLibrary ? (
-                                                                <Badge>{__('In library')}</Badge>
-                                                            ) : null}
-                                                        </div>
-                                                    </div>
-                                                    <p className="mt-1 truncate text-xs font-medium">{item.title}</p>
-                                                    <p className="flex items-center gap-1 text-xs text-muted-foreground">
-                                                        {item.year}
-                                                        {item.vote_average ? (
-                                                            <>
-                                                                <Star className="size-3" />
-                                                                {item.vote_average}
-                                                            </>
-                                                        ) : null}
-                                                    </p>
-                                                </button>
+                                                    title={item.title}
+                                                    year={item.year}
+                                                    poster={item.poster_url}
+                                                    series={item.media_type === 'tv'}
+                                                    rating={item.vote_average}
+                                                    description={item.overview}
+                                                    badges={
+                                                        item.isDownloaded ? (
+                                                            <TitleCardBadge>{__('Downloaded')}</TitleCardBadge>
+                                                        ) : item.existsInLibrary ? (
+                                                            <TitleCardBadge>{__('In library')}</TitleCardBadge>
+                                                        ) : null
+                                                    }
+                                                    onOpen={() => pick(item)}
+                                                />
                                             ))}
-                                        </div>
-                                    </section>
+                                        </TitleGrid>
+                                    </TitleSection>
                                 ))
                             )
                         ) : null}
                         {results !== null && results.length === 0 && !searching && (
                             <p className="text-sm text-muted-foreground">{__('No results found')}</p>
                         )}
-                        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-                            {results?.map((result, index) => {
-                                const sonarr = result.integrationType === 'sonarr';
-                                const inLibrary = result.existsInLibrary || requested.has(index);
-                                return (
-                                    <Card key={`${result.integrationId}-${index}`} className="py-0">
-                                        <CardContent className="flex gap-4 p-4">
-                                            {result.poster ? (
-                                                <img
-                                                    src={result.poster}
-                                                    alt=""
-                                                    loading="lazy"
-                                                    className="h-36 w-24 shrink-0 rounded-md object-cover"
-                                                />
-                                            ) : (
-                                                <div className="flex h-36 w-24 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
-                                                    {sonarr ? <Tv /> : <Film />}
-                                                </div>
-                                            )}
-                                            <div className="flex min-w-0 flex-1 flex-col gap-2">
-                                                <div>
-                                                    <p className="font-medium">
-                                                        {result.title}
-                                                        {result.year ? <span className="text-muted-foreground"> ({result.year})</span> : null}
-                                                    </p>
-                                                    <div className="mt-1 flex flex-wrap gap-1">
-                                                        <Badge variant="secondary">{result.integrationName}</Badge>
-                                                        {result.rating ? (
-                                                            <Badge variant="outline">
-                                                                {result.rating.value} {result.rating.source.toUpperCase()}
-                                                            </Badge>
-                                                        ) : null}
-                                                        {inLibrary ? <Badge>{__('In library')}</Badge> : null}
-                                                    </div>
-                                                </div>
-                                                {result.overview ? (
-                                                    <p className="line-clamp-3 text-xs text-muted-foreground">{result.overview}</p>
+                        {results !== null && results.length > 0 ? (
+                            <TitleGrid>
+                                {results.map((result) => (
+                                    <TitleCard
+                                        key={resultKey(result)}
+                                        title={result.title}
+                                        year={result.year}
+                                        poster={result.poster}
+                                        series={result.integrationType === 'sonarr'}
+                                        rating={result.rating?.value}
+                                        description={result.overview}
+                                        badges={
+                                            <>
+                                                <TitleCardBadge>{result.integrationName}</TitleCardBadge>
+                                                {result.existsInLibrary || requested.has(resultKey(result)) ? (
+                                                    <TitleCardBadge>{__('In library')}</TitleCardBadge>
                                                 ) : null}
-                                                <div className="mt-auto">
-                                                    <Button
-                                                        size="sm"
-                                                        disabled={inLibrary || requesting === index}
-                                                        onClick={() => (sonarr ? openSeasons(index) : request(index))}
-                                                    >
-                                                        {requesting === index ? <Spinner /> : null}
-                                                        {__('Request')}
-                                                    </Button>
-                                                </div>
-                                            </div>
-                                        </CardContent>
-                                    </Card>
-                                );
-                            })}
-                        </div>
+                                            </>
+                                        }
+                                        onOpen={() => open(resultDetail(result), [result])}
+                                    />
+                                ))}
+                            </TitleGrid>
+                        ) : null}
                     </>
                 )}
             </div>
-            <Dialog open={seasonPick !== null} onOpenChange={(open) => !open && setSeasonPick(null)}>
-                <DialogContent>
-                    <DialogHeader>
-                        <DialogTitle>{picked?.title}</DialogTitle>
-                        <DialogDescription>{__('Pick the seasons to request.')}</DialogDescription>
-                    </DialogHeader>
-                    {seasonPick && picked ? (
-                        <div className="grid max-h-80 gap-2 overflow-y-auto sm:grid-cols-2">
-                            {(picked.seasons ?? []).map(({ seasonNumber }) => (
-                                <Label key={seasonNumber} className="flex items-center gap-2 font-normal">
-                                    <Checkbox
-                                        checked={seasonPick.seasons.has(seasonNumber)}
-                                        onCheckedChange={(checked) => {
-                                            const seasons = new Set(seasonPick.seasons);
-                                            if (checked) {
-                                                seasons.add(seasonNumber);
-                                            } else {
-                                                seasons.delete(seasonNumber);
-                                            }
-                                            setSeasonPick({ ...seasonPick, seasons });
-                                        }}
-                                    />
-                                    {seasonNumber === 0 ? __('Specials') : __('Season :n', { n: seasonNumber })}
-                                </Label>
-                            ))}
-                        </div>
-                    ) : null}
-                    <DialogFooter>
-                        <Button variant="outline" onClick={() => setSeasonPick(null)}>
-                            {__('Cancel')}
-                        </Button>
-                        <Button
-                            disabled={!seasonPick || seasonPick.seasons.size === 0 || requesting !== null}
-                            onClick={() => seasonPick && request(seasonPick.index, [...seasonPick.seasons])}
-                        >
-                            {requesting !== null ? <Spinner /> : null}
-                            {__('Request')}
-                        </Button>
-                    </DialogFooter>
-                </DialogContent>
-            </Dialog>
+            <TitleDetailSheet open={opened !== null} onClose={() => setOpened(null)} detail={opened?.detail ?? null}>
+                {candidates === null || candidates === undefined ? (
+                    <div className="flex justify-center py-4">
+                        <Spinner className="size-5" />
+                    </div>
+                ) : candidates.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">
+                        {__('Could not find this title on your Sonarr/Radarr servers. Try searching for it directly.')}
+                    </p>
+                ) : (
+                    candidates.map((candidate) => {
+                        const key = resultKey(candidate);
+                        const sonarr = candidate.integrationType === 'sonarr';
+                        const inLibrary = candidate.existsInLibrary || requested.has(key);
+                        const picks = seasonPicks[key] ?? new Set<number>();
+                        return (
+                            <div key={key} className="space-y-3 rounded-lg border p-3">
+                                <div className="flex items-center justify-between gap-2">
+                                    <div className="flex min-w-0 items-center gap-2">
+                                        <Badge variant="secondary">{candidate.integrationName}</Badge>
+                                        {inLibrary ? <Badge>{__('In library')}</Badge> : null}
+                                    </div>
+                                    <Button
+                                        size="sm"
+                                        disabled={inLibrary || requesting !== null || (sonarr && picks.size === 0)}
+                                        onClick={() => request(candidate)}
+                                    >
+                                        {requesting === key ? <Spinner /> : <Send />}
+                                        {__('Request')}
+                                    </Button>
+                                </div>
+                                {sonarr && !inLibrary && (candidate.seasons ?? []).length > 0 ? (
+                                    <div className="space-y-2">
+                                        <p className="text-xs text-muted-foreground">{__('Pick the seasons to request.')}</p>
+                                        <div className="grid max-h-56 grid-cols-2 gap-2 overflow-y-auto">
+                                            {(candidate.seasons ?? []).map(({ seasonNumber }) => (
+                                                <Label key={seasonNumber} className="flex items-center gap-2 font-normal">
+                                                    <Checkbox
+                                                        checked={picks.has(seasonNumber)}
+                                                        onCheckedChange={(checked) => toggleSeason(key, seasonNumber, checked === true)}
+                                                    />
+                                                    {seasonNumber === 0 ? __('Specials') : __('Season :n', { n: seasonNumber })}
+                                                </Label>
+                                            ))}
+                                        </div>
+                                    </div>
+                                ) : null}
+                            </div>
+                        );
+                    })
+                )}
+            </TitleDetailSheet>
         </>
     );
+}
+
+/** A series' seasons, without the specials, picked by default. */
+function allSeasons(result: Result): Set<number> {
+    return new Set((result.seasons ?? []).map((season) => season.seasonNumber).filter((number) => number > 0));
 }

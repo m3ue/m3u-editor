@@ -779,6 +779,15 @@ export type TableSelectColumn = { name: string, label: string, sortable: boolean
 export type TableTab = { name: string, label: string, icon: Icon | null, badge: number | null, };
 
 /**
+ * A phase of a run's timeline (`getPhaseTimelineAttribute()`).
+ */
+export type TimelinePhase = { phase: string, label: string, 
+/**
+ * `completed`, `running`, `failed`, `skipped` or `pending`.
+ */
+status: string, duration: string | null, };
+
+/**
  * A badge's color.
  */
 export type Tone = "gray" | "primary" | "info" | "success" | "warning" | "danger";
@@ -1318,6 +1327,31 @@ export type PlaylistsShow = {
     viewer: PlaylistViewer;
 };
 
+/** A list of a source's runs or logs. */
+export type PlaylistsSyncList = {
+    title: string;
+    actions: Array<Action>;
+    table: Table;
+};
+
+/** A run's page: its summary and phase timeline. */
+export type PlaylistsSyncRun = {
+    title: string;
+    actions: Array<Action>;
+    details: Array<Detail>;
+    timeline: Array<TimelinePhase>;
+    /** Still running, so the page reloads itself. */
+    running: boolean;
+};
+
+/** A sync log's page: its summary and the items it added and removed. */
+export type PlaylistsSyncStatus = {
+    title: string;
+    actions: Array<Action>;
+    details: Array<Detail>;
+    table: Table;
+};
+
 /** A post process's form page. */
 export type PostProcessesEdit = {
     title: string;
@@ -1604,6 +1638,9 @@ export type PagePropsByComponent = {
     'playlist-viewers/Index': PlaylistViewersIndex;
     'playlist-viewers/Show': PlaylistViewersShow;
     'playlists/Show': PlaylistsShow;
+    'playlists/SyncList': PlaylistsSyncList;
+    'playlists/SyncRun': PlaylistsSyncRun;
+    'playlists/SyncStatus': PlaylistsSyncStatus;
     'post-processes/Edit': PostProcessesEdit;
     'post-processes/Index': PostProcessesIndex;
     'profile/Edit': ProfileEdit;
