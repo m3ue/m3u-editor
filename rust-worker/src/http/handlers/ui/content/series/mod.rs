@@ -377,7 +377,7 @@ async fn table_in(
             .cell("playlist", playlist.map(|playlist| playlist.name.clone()))
             .cell("created_at", formatted(series.created_at))
             .cell("updated_at", formatted(series.updated_at))
-            .actions(&["move", "fetch_tmdb_ids", "process", "sync", "probe", "delete", "edit"]);
+            .actions(&["move", "fetch_tmdb_ids", "process", "sync", "probe", "delete", "edit", "view"]);
         if let Some(plot) = plot(series) {
             row = row.description("name", plot);
         }

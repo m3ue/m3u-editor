@@ -187,6 +187,12 @@ sd_progress: number | null, cache_progress: number,
  */
 sources: MergedSources | null, };
 
+export type EpisodeView = { id: number, number: number | null, title: string, plot: string | null, image: string | null, 
+/**
+ * The air date, duration and rating, in order.
+ */
+badges: Array<string>, enabled: boolean, };
+
 /**
  * A form field, in an action's dialog or a form page.
  */
@@ -676,6 +682,8 @@ selectable: boolean,
  * options, as Filament's closures over the record give), by name.
  */
 overrides: { [key in string]: Action }, };
+
+export type SeasonView = { number: number, name: string, episodes: Array<EpisodeView>, };
 
 /**
  * A show's card.
@@ -1215,8 +1223,8 @@ export type MediaShow = {
     title: string;
     actions: Array<Action>;
     media: MediaDetail;
-    /** A series' episodes (named `table`, as the episodes table reloads it). */
-    table: Table | null;
+    /** A series' seasons and their episodes, to read (the edit page edits them). */
+    seasons: Array<SeasonView>;
 };
 
 /** The merged EPGs. */

@@ -58,12 +58,7 @@ fn released(value: Option<String>) -> Option<String> {
 }
 
 /// The table: the series' episodes by season, then number (`defaultGroup('season')`).
-pub(in crate::http::handlers::ui::content) async fn table(
-    user: &User,
-    series: &Series,
-    query: &TableQuery,
-    root_url: &str,
-) -> laravel::Result<Table> {
+pub(super) async fn table(user: &User, series: &Series, query: &TableQuery, root_url: &str) -> laravel::Result<Table> {
     let mut records = owned(user)
         .filter(Episode::series_id.eq(series.id))
         .order_by(Episode::season.asc())

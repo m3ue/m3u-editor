@@ -130,7 +130,32 @@ async fn series_and_vod_have_view_pages(app: Application) -> laravel::Result<()>
             .set("enabled", true)
             .set("genre", "Drama")
             .set("tmdb_id", "1399")
-            .set("backdrop_path", json!(["https://image.test/backdrop.jpg"])),
+            .set("backdrop_path", json!("[\"https:\\/\\/image.test\\/backdrop.jpg\"]")),
+    )
+    .await?;
+    let season = insert(
+        "seasons",
+        Values::new()
+            .set("name", "")
+            .set("season_number", 1)
+            .set("series_id", series)
+            .set("playlist_id", source)
+            .set("user_id", alice.id)
+            .set("import_batch_no", "batch"),
+    )
+    .await?;
+    insert(
+        "episodes",
+        Values::new()
+            .set("title", "Pilot")
+            .set("season", 1)
+            .set("episode_num", 1)
+            .set("season_id", season)
+            .set("series_id", series)
+            .set("playlist_id", source)
+            .set("user_id", alice.id)
+            .set("import_batch_no", "batch")
+            .set("info", json!({"air_date": "2020-01-01", "duration_secs": 2700})),
     )
     .await?;
     let vod = channel(&alice, source, "Heat", true, false).await?;
@@ -152,7 +177,10 @@ async fn series_and_vod_have_view_pages(app: Application) -> laravel::Result<()>
         .equals("media.backdrop", "https://image.test/backdrop.jpg")
         .equals("media.badges.0", "Drama")
         .equals("media.links.0", json!(["TMDB", "https://www.themoviedb.org/tv/1399"]))
-        .has_count("table.rows", 0);
+        .has_count("seasons", 1)
+        .equals("seasons.0.name", "Season 1")
+        .equals("seasons.0.episodes.0.title", "Pilot")
+        .equals("seasons.0.episodes.0.badges", json!(["2020-01-01", "45m"]));
     app.get(format!("/series/{series}"))
         .acting_as(&bob)
         .await
@@ -178,7 +206,7 @@ async fn series_and_vod_have_view_pages(app: Application) -> laravel::Result<()>
         .equals("media.plot", "A heist.")
         .equals("media.badges", json!(["1995", "2h 50m"]))
         .equals("media.enabled", false)
-        .equals("table", json!(null));
+        .has_count("seasons", 0);
     app.post(format!("/vods/{vod}/toggle-enabled"))
         .acting_as(&bob)
         .await

@@ -252,7 +252,7 @@ pub async fn index(
                 "Delete",
             ),
         ],
-        record_action: Some("edit".to_owned()),
+        record_action: None,
         // `RefreshesOnSyncActivity`: quicker while one runs
         poll: Some(if processing { 3 } else { 10 }),
         filters: Vec::new(),

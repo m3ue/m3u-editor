@@ -138,9 +138,9 @@ function usePolling(table: Table) {
     }, [table.poll]);
 }
 
-/** The row action a click on the row runs: the table's, else the row's edit, else its view. */
+/** The row action a click on the row runs: the table's, else the row's view page, else its edit. */
 function recordAction(table: Table, row: Row): Action | undefined {
-    const names = table.record_action ? [table.record_action] : ['edit', 'view'];
+    const names = table.record_action ? [table.record_action] : ['view', 'edit'];
     return names
         .filter((name) => row.actions.includes(name))
         .map((name) => table.row_actions.find((action) => action.name === name))

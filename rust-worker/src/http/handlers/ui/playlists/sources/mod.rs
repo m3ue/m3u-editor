@@ -137,9 +137,6 @@ pub async fn index(
         Action::visit("edit", "Edit", "/playlists/{key}/edit")
             .icon(Icon::Pencil)
             .icon_only(),
-        Action::visit("view", "View", "/playlists/{key}")
-            .icon(Icon::Eye)
-            .icon_only(),
         Action::visit("manage", "Manage", "/easy-editor?playlistId={key}")
             .icon(Icon::Sparkles)
             .icon_only(),

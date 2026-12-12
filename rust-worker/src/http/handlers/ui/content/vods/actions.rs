@@ -436,9 +436,9 @@ pub(super) fn row_actions() -> Vec<Action> {
 /// The row actions a VOD offers: Probe Stream only while probing is on.
 pub(super) fn offered(channel: &Channel) -> &'static [&'static str] {
     if channel.probe_enabled {
-        &["fetch_tmdb_ids", "process_vod", "sync", "probe", "delete", "edit"]
+        &["fetch_tmdb_ids", "process_vod", "sync", "probe", "delete", "edit", "view"]
     } else {
-        &["fetch_tmdb_ids", "process_vod", "sync", "delete", "edit"]
+        &["fetch_tmdb_ids", "process_vod", "sync", "delete", "edit", "view"]
     }
 }
 

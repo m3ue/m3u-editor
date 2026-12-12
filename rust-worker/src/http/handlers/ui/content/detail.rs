@@ -11,9 +11,9 @@ use serde_json::Value;
 
 use super::{series, vods};
 use crate::http::handlers::ui::resource::list::fresh_timestamp;
-use crate::http::handlers::ui::resource::{Action, Icon, Table, TableQuery, Variant, toast};
+use crate::http::handlers::ui::resource::{Action, Icon, Variant, toast};
 use crate::media::logos::Logos;
-use crate::models::User;
+use crate::models::{Episode, Season, User};
 use crate::playlist::output::m3u::Environment;
 use crate::support::lang;
 use crate::support::settings::GeneralSettings;
@@ -31,8 +31,29 @@ pub struct Show {
     title: String,
     actions: Vec<Action>,
     media: MediaDetail,
-    /// A series' episodes (named `table`, as the episodes table reloads it).
-    table: Option<Table>,
+    /// A series' seasons and their episodes, to read (the edit page edits them).
+    seasons: Vec<SeasonView>,
+}
+
+#[typescript]
+#[derive(Serialize)]
+pub struct SeasonView {
+    number: i64,
+    name: String,
+    episodes: Vec<EpisodeView>,
+}
+
+#[typescript]
+#[derive(Serialize)]
+pub struct EpisodeView {
+    id: i64,
+    number: Option<i64>,
+    title: String,
+    plot: Option<String>,
+    image: Option<String>,
+    /// The air date, duration and rating, in order.
+    badges: Vec<String>,
+    enabled: bool,
 }
 
 /// What the hero shows.
@@ -79,9 +100,13 @@ fn first(objects: &[&Value], keys: &[&str]) -> Option<String> {
         .find_map(|key| objects.iter().find_map(|object| text(object.get(key))))
 }
 
-/// A backdrop column: a URL, a list of URLs, or a list of `{url}` objects (Emby).
+/// A backdrop column: a URL, a list of URLs, or a list of `{url}` objects (Emby), any of them
+/// possibly held as JSON text (the view's `json_decode()` of a string column).
 fn backdrop(value: Option<&Value>) -> Option<String> {
     match value? {
+        Value::String(text) if text.trim_start().starts_with(['[', '{', '"']) => {
+            backdrop(serde_json::from_str::<Value>(text).ok().as_ref())
+        }
         Value::String(url) if !url.is_empty() => Some(url.clone()),
         Value::Array(items) => match items.first()? {
             Value::String(url) if !url.is_empty() => Some(url.clone()),
@@ -175,7 +200,6 @@ async fn logos_environment(request: &Request) -> laravel::Result<Environment> {
 pub async fn show_series(
     user: Authenticated<User>,
     Params(id): Params<i64>,
-    Query(query): Query<TableQuery>,
     request: Request,
 ) -> laravel::Result<laravel::inertia::Page> {
     let record = series::find(&user, id).await?;
@@ -232,12 +256,12 @@ pub async fn show_series(
         ),
         cast_list: cast_list(metadata.get("cast_list")),
     };
-    let root_url = crate::http::base_url::root_url(&request);
+    let seasons = season_views(&record, &environment).await?;
     Ok(Show {
         title: name,
         actions: header("series", record.id, enabled),
         media,
-        table: Some(series::episodes::table(&user, &record, &query, &root_url).await?),
+        seasons,
     }
     .render())
 }
@@ -322,7 +346,7 @@ pub async fn show_vod(
         title: name,
         actions: header("vod", channel.id, enabled),
         media,
-        table: None,
+        seasons: Vec::new(),
     }
     .render())
 }
@@ -354,4 +378,83 @@ pub async fn toggle_vod(user: Authenticated<User>, Params(id): Params<i64>) -> l
         .await?;
     toast("success", "Saved", None)?;
     Ok(Redirect::back())
+}
+
+/// A duration in seconds as "1h 5m", or the text a provider gave.
+fn duration(info: &Value) -> Option<String> {
+    if let Some(text) = text(info.get("duration")).filter(|text| text.contains(':') || text.parse::<i64>().is_err()) {
+        return Some(text);
+    }
+    let seconds = text(info.get("duration_secs"))
+        .or_else(|| text(info.get("duration")))
+        .and_then(|seconds| seconds.parse::<i64>().ok())
+        .filter(|seconds| *seconds > 0)?;
+    let (hours, minutes) = (seconds / 3600, seconds % 3600 / 60);
+    Some(if hours > 0 {
+        format!("{hours}h {minutes}m")
+    } else {
+        format!("{minutes}m")
+    })
+}
+
+/// The series' seasons in order, each with its episodes in order (failover clones left out).
+async fn season_views(record: &crate::models::Series, environment: &Environment) -> laravel::Result<Vec<SeasonView>> {
+    let seasons: Vec<Season> = Season::query()
+        .filter(Season::series_id.eq(record.id))
+        .order_by(Season::season_number.asc())
+        .get()
+        .await?;
+    let episodes: Vec<Episode> = Episode::query()
+        .filter(Episode::series_id.eq(record.id) & Episode::is_aio_failover_clone.eq(false))
+        .order_by(Episode::season.asc())
+        .order_by(Episode::episode_num.asc())
+        .get()
+        .await?;
+    let logos = Logos { environment };
+    let placeholder = environment.placeholder("episode");
+    let mut views = Vec::with_capacity(seasons.len());
+    for season in &seasons {
+        let mut list = Vec::new();
+        for episode in episodes.iter().filter(|episode| episode.season_id == season.id) {
+            let info = episode.info.clone().unwrap_or(Value::Null);
+            let image = logos.episode_logo_url(episode).await?;
+            let mut badges = Vec::new();
+            badges.extend(text(info.get("air_date")).or_else(|| text(info.get("release_date"))));
+            badges.extend(duration(&info));
+            if let Some(rating) = text(info.get("rating")).filter(|rating| rating != "0") {
+                badges.push(format!("★ {rating}"));
+            }
+            list.push(EpisodeView {
+                id: episode.id,
+                number: episode.episode_num.map(i64::from),
+                title: episode
+                    .title
+                    .clone()
+                    .filter(|title| !title.trim().is_empty())
+                    .unwrap_or_else(|| {
+                        lang::trans(
+                            "Episode :episode",
+                            &[("episode", &episode.episode_num.unwrap_or_default())],
+                        )
+                    }),
+                plot: episode
+                    .plot
+                    .clone()
+                    .or_else(|| text(info.get("plot")))
+                    .filter(|plot| !plot.trim().is_empty()),
+                image: Some(image).filter(|image| !image.is_empty() && *image != placeholder),
+                badges,
+                enabled: episode.enabled,
+            });
+        }
+        let number = season.season_number.map_or(0, i64::from);
+        views.push(SeasonView {
+            number,
+            name: Some(season.name.clone())
+                .filter(|name| !name.trim().is_empty())
+                .unwrap_or_else(|| lang::trans("Season :n", &[("n", &number)])),
+            episodes: list,
+        });
+    }
+    Ok(views)
 }

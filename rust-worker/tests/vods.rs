@@ -351,11 +351,19 @@ async fn running_the_row_actions(app: Application) -> laravel::Result<()> {
         .equals("table.rows.0.key", caper.to_string())
         .equals(
             "table.rows.0.actions",
-            json!(["fetch_tmdb_ids", "process_vod", "sync", "delete", "edit"]),
+            json!(["fetch_tmdb_ids", "process_vod", "sync", "delete", "edit", "view"]),
         )
         .equals(
             "table.rows.1.actions",
-            json!(["fetch_tmdb_ids", "process_vod", "sync", "probe", "delete", "edit"]),
+            json!([
+                "fetch_tmdb_ids",
+                "process_vod",
+                "sync",
+                "probe",
+                "delete",
+                "edit",
+                "view"
+            ]),
         );
 
     app.post(format!("/vods/{heist}/process-metadata"))
