@@ -181,7 +181,7 @@ export const navigation: NavSection[] = [
         title: 'Streaming',
         icon: Radio,
         items: [
-            { title: 'Stream Monitor', href: '/m3u-proxy-stream-monitor', icon: Activity },
+            { title: 'Stream Monitor', href: '/m3u-proxy-stream-monitor', ported: true, icon: Activity },
             {
                 title: 'Stream Profiles',
                 href: '/stream-profiles',

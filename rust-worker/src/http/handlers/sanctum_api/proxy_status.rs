@@ -10,9 +10,9 @@ use laravel::prelude::*;
 use laravel::time::{Timestamp, ZonedDateTime};
 use serde_json::{Map, Value, json};
 
-use crate::http::response::php_json;
 use super::writes::{answer, refuse};
 use super::{Call, Refused};
+use crate::http::response::php_json;
 use crate::media::logos::Logos;
 use crate::models::{Channel, Episode};
 use crate::playlist::output::m3u::Environment;
@@ -20,6 +20,7 @@ use crate::proxy::client::{self, Listing};
 use crate::proxy::stream_profile::StreamProfile;
 use crate::support::carbon;
 use crate::support::json as php;
+use crate::support::numbers::format_bytes;
 use crate::support::{numbers, strings};
 
 /// `ProxyController::status()`.
@@ -487,18 +488,6 @@ fn truncate_url(value: &Value) -> Result<String, Refused> {
         return refuse();
     }
     Ok(format!("{}...", &url[..47]))
-}
-
-/// `formatBytes()`.
-fn format_bytes(bytes: i64) -> String {
-    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
-    let mut value = bytes as f64;
-    let mut unit = 0;
-    while value > 1024.0 && unit < UNITS.len() - 1 {
-        value /= 1024.0;
-        unit += 1;
-    }
-    format!("{} {}", numbers::float_to_string(numbers::round(value, 2)), UNITS[unit])
 }
 
 #[cfg(test)]

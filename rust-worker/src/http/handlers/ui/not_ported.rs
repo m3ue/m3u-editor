@@ -18,6 +18,7 @@ const PORTED: &[&str] = &[
     "epg-maps",
     "epgs",
     "groups",
+    "m3u-proxy-stream-monitor",
     "media-server-integrations",
     "merged-epgs",
     "playlists",

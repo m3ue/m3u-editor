@@ -376,6 +376,59 @@ export type MergedSources = { total: number, cached: number, };
 
 export type Method = "get" | "post" | "put" | "patch" | "delete";
 
+export type MonitorClient = { ip: string, username: string | null, user_agent: string | null, connected_at: string, duration: string, bytes_received: string, is_active: boolean, };
+
+/**
+ * What the page polls for.
+ */
+export type MonitorData = { streams: Array<MonitorStream>, active_streams: number, total_clients: number, total_bandwidth_kbps: number, avg_clients_per_stream: string, 
+/**
+ * Why the proxy couldn't be asked.
+ */
+connection_error: string | null, 
+/**
+ * The proxy's configured URL, for the connection error.
+ */
+proxy_url: string, 
+/**
+ * ISO 8601.
+ */
+updated_at: string, };
+
+/**
+ * One stream (or broadcast) of `getActiveStreams()`.
+ */
+export type MonitorStream = { stream_id: string, source_url: string, current_url: string, format: string, 
+/**
+ * "active" or "idle".
+ */
+status: string, client_count: number, bandwidth_kbps: number, bytes_transferred: string, uptime: string, started_at: string | null, process_running: boolean, title: string | null, logo: string | null, 
+/**
+ * The input's resolution, codecs, rates (`is_live` when ffmpeg reported them).
+ */
+media_info: JsonValue | null, 
+/**
+ * What ffmpeg is producing, while it transcodes.
+ */
+output_media_info: JsonValue | null, clients: Array<MonitorClient>, has_failover: boolean, error_count: number, segments_served: number, transcoding: boolean, transcoding_format: string | null, transcoding_backend: string | null, playlist_name: string | null, profiles_enabled: boolean, provider_profile: string | null, alias_name: string | null, failover_urls: Array<string>, failover_resolver_url: string | null, current_failover_index: number, failover_attempts: number, last_failover_time: string | null, using_failover: boolean, 
+/**
+ * The failover channel playing instead.
+ */
+failover_channel: string | null, epg: NowNext | null, broadcast: boolean, is_dvr: boolean, };
+
+/**
+ * The programme on now and the one after it.
+ */
+export type NowNext = { title: string, description: string | null, 
+/**
+ * "7:30 PM" in the app's timezone.
+ */
+start: string, stop: string, 
+/**
+ * 0 to 1.
+ */
+progress: number, next_title: string | null, next_start: string | null, };
+
 /**
  * A route that answers a select's options (a list of `Choice`s), sent the values of the fields
  * it follows as query parameters.
@@ -724,6 +777,13 @@ export type ProfileEdit = {
     two_factor: TwoFactor | null;
 };
 
+/** The props of the page `proxy/Monitor`. */
+export type ProxyMonitor = {
+    monitor: MonitorData;
+    /** Settings > Privacy mode: the URLs stay hidden. */
+    privacy_mode: boolean;
+};
+
 /** A series' edit page. */
 export type SeriesEdit = {
     title: string;
@@ -817,6 +877,7 @@ export type PagePropsByComponent = {
     'merged-epgs/Index': MergedEpgsIndex;
     'merged-epgs/Show': MergedEpgsShow;
     'profile/Edit': ProfileEdit;
+    'proxy/Monitor': ProxyMonitor;
     'series/Edit': SeriesEdit;
     'series/Index': SeriesIndex;
     'sources/Edit': SourcesEdit;

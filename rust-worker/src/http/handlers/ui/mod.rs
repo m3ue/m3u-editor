@@ -12,6 +12,7 @@ mod lang;
 mod media;
 mod not_ported;
 mod playlists;
+mod proxy;
 pub mod resource;
 
 use laravel::auth::Authenticate;
@@ -39,6 +40,7 @@ pub fn routes(route: &mut Router) {
             epg::routes(route);
             playlists::routes(route);
             media::routes(route);
+            proxy::routes(route);
             // make:resource adds domains above this line
         });
     });

@@ -216,6 +216,18 @@ pub fn float(value: &str) -> f64 {
     0.0
 }
 
+/// The stream monitor's `formatBytes()`: 1024-based units to two decimals ("1.5 KB").
+pub fn format_bytes(bytes: i64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value > 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    format!("{} {}", float_to_string(round(value, 2)), UNITS[unit])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
