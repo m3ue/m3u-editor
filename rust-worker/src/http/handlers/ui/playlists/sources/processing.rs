@@ -995,7 +995,7 @@ impl ValidationRule for ValidRegexWhenToggled {
 }
 
 /// `ValidRegexPattern`: the pattern (or each of a list's) compiles as the import wraps it.
-pub(super) struct ValidRegexPattern;
+pub(in crate::http::handlers::ui::playlists) struct ValidRegexPattern;
 
 impl ValidationRule for ValidRegexPattern {
     async fn validate(&self, field: &InputField<'_>) -> Result<(), RuleError> {

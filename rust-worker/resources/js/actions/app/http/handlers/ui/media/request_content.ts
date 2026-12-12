@@ -3,12 +3,28 @@
 
 import { action as $action } from '../../../../../../wayfinder';
 
+/** `GET|HEAD /media-server-integrations/request-content/discover`: `app::http::handlers::ui::media::request_content::discover` */
+export const discover = $action<void, ['get', 'head']>({
+    handler: 'app::http::handlers::ui::media::request_content::discover',
+    methods: ['get', 'head'],
+    uri: '/media-server-integrations/request-content/discover',
+    segments: ['media-server-integrations', 'request-content', 'discover'],
+});
+
 /** `POST /media-server-integrations/request-content/request`: `app::http::handlers::ui::media::request_content::request` */
 export const request = $action<void, ['post']>({
     handler: 'app::http::handlers::ui::media::request_content::request',
     methods: ['post'],
     uri: '/media-server-integrations/request-content/request',
     segments: ['media-server-integrations', 'request-content', 'request'],
+});
+
+/** `GET|HEAD /media-server-integrations/request-content/resolve`: `app::http::handlers::ui::media::request_content::resolve` */
+export const resolve = $action<void, ['get', 'head']>({
+    handler: 'app::http::handlers::ui::media::request_content::resolve',
+    methods: ['get', 'head'],
+    uri: '/media-server-integrations/request-content/resolve',
+    segments: ['media-server-integrations', 'request-content', 'resolve'],
 });
 
 /** `GET|HEAD /media-server-integrations/request-content/search`: `app::http::handlers::ui::media::request_content::search` */
@@ -27,4 +43,4 @@ export const show = $action<void, ['get', 'head']>({
     segments: ['media-server-integrations', 'request-content'],
 });
 
-export default { request, search, show };
+export default { discover, request, resolve, search, show };

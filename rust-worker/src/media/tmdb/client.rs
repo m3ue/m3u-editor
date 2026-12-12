@@ -178,6 +178,56 @@ impl Client {
         genres
     }
 
+    /// `TmdbService::getTrending()` (all media, this week), `getPopularMovies()`,
+    /// `getPopularTv()` and `getUpcomingMovies()` (`list` is `trending`, `popular_movies`,
+    /// `popular_tv` or `upcoming_movies`): the first page, each title as
+    /// `normalizeDiscoverResult()` shapes it, cached in the editor's cache (an hour for the
+    /// upcoming movies, else 30 minutes). A failed lookup is empty and never cached.
+    pub async fn discover_list(&self, list: &str) -> Vec<Value> {
+        let (key, path, media_type, seconds) = match list {
+            "trending" => ("tmdb_trending_all_week_1", "/trending/all/week", None, 1800),
+            "popular_movies" => ("tmdb_popular_movies_1", "/movie/popular", Some("movie"), 1800),
+            "popular_tv" => ("tmdb_popular_tv_1", "/tv/popular", Some("tv"), 1800),
+            "upcoming_movies" => ("tmdb_upcoming_movies_1", "/movie/upcoming", Some("movie"), 3600),
+            _ => return Vec::new(),
+        };
+        let key = format!("{key}_{}", self.config.language);
+        if let Some(Value::Array(cached)) = crate::support::php_cache::get(&key).await {
+            return cached;
+        }
+        let Some(body) = self.get(path, &[("page", "1".to_owned())]).await else {
+            return Vec::new();
+        };
+        let items: Vec<Value> = body
+            .get("results")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .map(|item| {
+                let kind = media_type
+                    .map(str::to_owned)
+                    .or_else(|| item.get("media_type").map(json::to_string))
+                    .unwrap_or_else(|| "all".to_owned());
+                discover_result(item, &kind)
+            })
+            .filter(|item| {
+                item["tmdb_id"].as_i64().unwrap_or(0) > 0
+                    && (media_type.is_some() || matches!(item["media_type"].as_str(), Some("movie" | "tv")))
+            })
+            .collect();
+        crate::support::php_cache::put(&key, &Value::Array(items.clone()), seconds).await;
+        items
+    }
+
+    /// `TmdbService::getTvExternalIds()`: the show's TVDB id, when TMDB knows it.
+    pub async fn tv_tvdb_id(&self, tmdb_id: i64) -> Option<i64> {
+        self.get(&format!("/tv/{tmdb_id}/external_ids"), &[])
+            .await?
+            .get("tvdb_id")
+            .map(int_cast)
+            .filter(|id| *id > 0)
+    }
+
     /// `TmdbService::getWatchProviders()` (`kind` is `movie` or `tv`): the region's streaming
     /// services by TMDB's display priority, cached for a day in the editor's cache. A failed
     /// lookup is empty and never cached (PHP's cached it for the day).
@@ -423,6 +473,38 @@ fn int_cast(value: &Value) -> i64 {
         Value::Null => 0,
     }
 }
+
+/// `TmdbService::normalizeDiscoverResult()`.
+fn discover_result(item: &Value, media_type: &str) -> Value {
+    let text = |key: &str| item.get(key).filter(|value| !value.is_null()).map(json::to_string);
+    let (title, date) = if media_type == "tv" {
+        (text("name").or_else(|| text("title")), text("first_air_date"))
+    } else {
+        (text("title").or_else(|| text("name")), text("release_date"))
+    };
+    let image = |key: &str, size: &str| {
+        text(key)
+            .filter(|path| !path.is_empty())
+            .map(|path| format!("https://image.tmdb.org/t/p/{size}{path}"))
+    };
+    let vote = item
+        .get("vote_average")
+        .and_then(Value::as_f64)
+        .filter(|vote| *vote > 0.0)
+        .map(|vote| (vote * 10.0).round() / 10.0);
+    serde_json::json!({
+        "tmdb_id": item.get("id").map(int_cast).unwrap_or(0),
+        "title": title.unwrap_or_else(|| "Unknown".to_owned()),
+        "media_type": media_type,
+        "year": date.filter(|date| !date.is_empty()).map(|date| date.chars().take(4).collect::<String>()),
+        "overview": text("overview"),
+        "poster_url": image("poster_path", "w500"),
+        "backdrop_url": image("backdrop_path", "original"),
+        "vote_average": vote,
+        "genre_ids": item.get("genre_ids").cloned().unwrap_or(serde_json::json!([])),
+    })
+}
+
 
 #[cfg(test)]
 mod tests {

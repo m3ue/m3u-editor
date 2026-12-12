@@ -1,8 +1,10 @@
 //! Playlist Aliases (`PlaylistAliasResource`): the list, with each alias's target, bouquets,
 //! streams and content counts and its Proxy switch, its links, Duplicate and deletes; the
 //! create and edit form in `form`, and its Channel Filter tab (the group and category pickers,
-//! the bouquets and the live group order) in `filter`.
+//! the bouquets and the live group order) in `filter`. Bouquets, the reusable group selections
+//! the aliases allow or block, are in `bouquets`.
 
+mod bouquets;
 mod filter;
 mod form;
 
@@ -30,6 +32,7 @@ const MORPH: &str = "alias";
 
 /// The page's routes.
 pub(super) fn routes(route: &mut Router) {
+    bouquets::routes(route);
     route.get("/aliases", index);
     route.delete("/aliases", destroy_selected);
     route.get("/aliases/create", form::create);

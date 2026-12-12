@@ -131,6 +131,33 @@ impl<'a> Arr<'a> {
             .collect())
     }
 
+    /// `fetchLibraryTmdbIds()`: the library's titles by TMDB id, each with whether it's
+    /// downloaded (a movie's file, or any of a series' episode files). Empty when the server
+    /// can't be read.
+    pub async fn library_tmdb_ids(&self) -> BTreeMap<i64, bool> {
+        let endpoint = match self.kind {
+            Kind::Radarr => "/movie",
+            Kind::Sonarr => "/series",
+        };
+        let Ok(request) = self.client() else {
+            return BTreeMap::new();
+        };
+        let Ok(body) = Self::json(request.get(endpoint)).await else {
+            return BTreeMap::new();
+        };
+        items(&body)
+            .iter()
+            .filter_map(|item| {
+                let tmdb_id = item.get("tmdbId").map(php::int).filter(|id| *id != 0)?;
+                let downloaded = match self.kind {
+                    Kind::Radarr => item.get("hasFile") == Some(&Value::Bool(true)),
+                    Kind::Sonarr => item.pointer("/statistics/episodeFileCount").map(php::int).unwrap_or(0) > 0,
+                };
+                Some((tmdb_id, downloaded))
+            })
+            .collect()
+    }
+
     /// `checkExists()`: the library title with this TMDB (Radarr) or TVDB (Sonarr) id.
     pub async fn check_exists(&self, external_id: i64) -> laravel::Result<Option<Exists>> {
         let request = match self.kind {

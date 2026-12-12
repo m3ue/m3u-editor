@@ -6,6 +6,8 @@ use laravel::time::Timestamp;
 use serde_json::{Map, Value, json};
 
 use crate::models::Bouquet;
+use crate::playlist::output::alias::{names_by_playlist, selection_names, selection_pairs};
+use crate::playlist::output::channels::{CHANNEL_MORPH, SERIES_MORPH};
 use crate::support::strings;
 
 /// A group or category to add: its playlist and its stable name (`name_internal ?? name`).
@@ -157,4 +159,313 @@ pub async fn choices(user_id: i64) -> laravel::Result<Vec<(String, String)>> {
             (bouquet.id.to_string(), format!("{} ({playlist})", bouquet.name))
         })
         .collect())
+}
+
+/// `Bouquet::staleSelectionNames()`: the saved names that no longer resolve to a selectable
+/// group or category on the bouquet's target. `None` when the saved selections aren't lists.
+pub async fn stale_names(bouquet: &Bouquet) -> laravel::Result<Option<Vec<String>>> {
+    let Some(selections) = selections_of(bouquet) else {
+        return Ok(None);
+    };
+    let merged = bouquet.merged_playlist_id.is_some_and(|id| id != 0);
+    let Some(stale) = stale_selections(bouquet, &selections, merged).await? else {
+        return Ok(None);
+    };
+    let flattened: Vec<Value> = stale.iter().flat_map(|(_, entries)| entries.iter().cloned()).collect();
+    Ok(Some(selection_names(&flattened)))
+}
+
+/// `Bouquet::removeStaleSelectionNames()`: the selections that no longer resolve on the
+/// bouquet's target are removed, and the names removed returned. `None` when the saved
+/// selections aren't lists (left to the editor).
+pub async fn remove_stale(mut bouquet: Bouquet, now: Timestamp) -> laravel::Result<Option<Vec<String>>> {
+    let Some(mut selections) = selections_of(&bouquet) else {
+        return Ok(None);
+    };
+    let merged = bouquet.merged_playlist_id.is_some_and(|id| id != 0);
+    let Some(stale) = stale_selections(&bouquet, &selections, merged).await? else {
+        return Ok(None);
+    };
+    if stale.is_empty() {
+        return Ok(Some(Vec::new()));
+    }
+    let flattened: Vec<Value> = stale.iter().flat_map(|(_, entries)| entries.iter().cloned()).collect();
+    let removed = selection_names(&flattened);
+
+    for (key, entries) in &stale {
+        let Some(current) = list_at(&selections, key) else {
+            return Ok(None);
+        };
+        let updated: Vec<Value> = if merged {
+            let tokens: Vec<(i64, String)> = selection_pairs(entries);
+            selection_pairs(&current)
+                .into_iter()
+                .filter(|pair| !tokens.contains(pair))
+                .map(|(playlist_id, name)| json!({ "playlist_id": playlist_id, "name": name }))
+                .collect()
+        } else {
+            current.into_iter().filter(|name| !entries.contains(name)).collect()
+        };
+        selections.insert((*key).into(), Value::Array(updated));
+    }
+
+    let selections = Value::Object(selections);
+    if bouquet.group_selections.as_ref() != Some(&selections) {
+        bouquet
+            .update()
+            .group_selections(Some(selections))
+            .updated_at(Some(now))
+            .await?;
+        clear_alias_epg_caches(bouquet.id).await?;
+    }
+    Ok(Some(removed))
+}
+
+/// The selection keys, and the group type (or `category`) each selects.
+const KEYS: [(&str, &str); 3] = [
+    ("selected_groups", "live"),
+    ("selected_vod_groups", "vod"),
+    ("selected_categories", "category"),
+];
+
+/// `$bouquet->group_selections ?? []` as an object; anything else is left to the editor.
+fn selections_of(bouquet: &Bouquet) -> Option<Map<String, Value>> {
+    match &bouquet.group_selections {
+        None | Some(Value::Null) => Some(Map::new()),
+        Some(Value::Array(list)) if list.is_empty() => Some(Map::new()),
+        Some(Value::Object(map)) => Some(map.clone()),
+        Some(_) => None,
+    }
+}
+
+/// `$selections[$key] ?? []`: a list, of bare names unless `pairs`; anything else is left to
+/// the editor (PHP compares the entries as strings).
+fn list_at(selections: &Map<String, Value>, key: &str) -> Option<Vec<Value>> {
+    match selections.get(key) {
+        None | Some(Value::Null) => Some(Vec::new()),
+        Some(Value::Array(list)) => Some(list.clone()),
+        Some(_) => None,
+    }
+}
+
+/// `Bouquet::staleSelectionsByKey()`: per key, the entries that no longer resolve to a
+/// selectable group or category on the bouquet's target, in their stored shape.
+async fn stale_selections(
+    bouquet: &Bouquet,
+    selections: &Map<String, Value>,
+    merged: bool,
+) -> laravel::Result<Option<Vec<(&'static str, Vec<Value>)>>> {
+    let mut stale = Vec::new();
+    if merged {
+        // `collectStaleMergedPairs()`
+        for (key, kind) in KEYS {
+            let Some(entries) = list_at(selections, key) else {
+                return Ok(None);
+            };
+            let pairs = selection_pairs(&entries);
+            if pairs.is_empty() {
+                continue;
+            }
+            let table = if kind == "category" {
+                "source_categories"
+            } else {
+                "source_groups"
+            };
+            let matches = names_by_playlist(&pairs)
+                .into_iter()
+                .map(|(playlist_id, names)| col("playlist_id").eq(playlist_id) & col("name").is_in(names));
+            let mut query = db::table(table).filter(db::any(matches.collect::<Vec<_>>()));
+            if kind != "category" {
+                query = query.filter(col("type").eq(kind));
+            }
+            let resolvable: Vec<(i64, String)> = query.select(["playlist_id", "name"]).get::<(i64, String)>().await?;
+            let missing: Vec<Value> = pairs
+                .into_iter()
+                .filter(|pair| !resolvable.contains(pair))
+                .map(|(playlist_id, name)| json!({ "playlist_id": playlist_id, "name": name }))
+                .collect();
+            if !missing.is_empty() {
+                stale.push((key, missing));
+            }
+        }
+        return Ok(Some(stale));
+    }
+
+    let playlist_id = bouquet.playlist_id.filter(|id| *id != 0);
+    let custom_uuid = match bouquet.custom_playlist_id.filter(|id| *id != 0) {
+        Some(id) if playlist_id.is_none() => {
+            db::table("custom_playlists")
+                .filter(col("id").eq(id))
+                .value::<String>("uuid")
+                .await?
+        }
+        _ => None,
+    };
+    if playlist_id.is_none() && custom_uuid.is_none() {
+        return Ok(Some(stale));
+    }
+    for (key, kind) in KEYS {
+        let Some(entries) = list_at(selections, key) else {
+            return Ok(None);
+        };
+        if entries.is_empty() {
+            continue;
+        }
+        let Some(names) = entries
+            .iter()
+            .map(|entry| entry.as_str().map(str::to_owned))
+            .collect::<Option<Vec<String>>>()
+        else {
+            return Ok(None);
+        };
+        let resolvable = match (playlist_id, &custom_uuid) {
+            (Some(playlist_id), _) => playlist_names(playlist_id, kind, &names).await?,
+            (None, Some(uuid)) => custom_names(bouquet.custom_playlist_id.unwrap_or(0), uuid, kind, &names).await?,
+            (None, None) => unreachable!(),
+        };
+        let missing: Vec<Value> = names
+            .into_iter()
+            .filter(|name| !resolvable.contains(name))
+            .map(Value::String)
+            .collect();
+        if !missing.is_empty() {
+            stale.push((key, missing));
+        }
+    }
+    Ok(Some(stale))
+}
+
+/// A standard playlist's selectable names among `names`: its provider groups (categories) of
+/// the kind, and its own custom groups (categories) that aren't a provider's.
+async fn playlist_names(playlist_id: i64, kind: &str, names: &[String]) -> laravel::Result<Vec<String>> {
+    let mut resolvable: Vec<String>;
+    if kind == "category" {
+        resolvable = db::table("source_categories")
+            .filter(col("playlist_id").eq(playlist_id) & col("name").is_in(names.to_vec()))
+            .pluck("name")
+            .await?;
+        // `Category::nonProvider()`
+        resolvable.extend(
+            db::table("categories")
+                .filter(
+                    col("playlist_id").eq(playlist_id)
+                        & !db::exists(db::table("source_categories").filter(
+                            col("source_categories.playlist_id").eq(col("categories.playlist_id"))
+                                & col("source_categories.name").eq(col("categories.name_internal")),
+                        ))
+                        & col("name_internal").is_in(names.to_vec()),
+                )
+                .pluck::<String>("name_internal")
+                .await?,
+        );
+    } else {
+        resolvable = db::table("source_groups")
+            .filter(col("playlist_id").eq(playlist_id) & col("type").eq(kind) & col("name").is_in(names.to_vec()))
+            .pluck("name")
+            .await?;
+        // `Group::nonProvider()`, soft-deleted groups left out
+        resolvable.extend(
+            db::table("groups")
+                .filter(
+                    col("playlist_id").eq(playlist_id)
+                        & col("type").eq(kind)
+                        & col("custom").eq(true)
+                        & !db::exists(db::table("source_groups").filter(
+                            col("source_groups.playlist_id").eq(col("groups.playlist_id"))
+                                & col("source_groups.type").eq(col("groups.type"))
+                                & col("source_groups.name").eq(col("groups.name_internal")),
+                        ))
+                        & col("name_internal").is_in(names.to_vec())
+                        & col("groups.deleted_at").is_null(),
+                )
+                .pluck::<String>("name_internal")
+                .await?,
+        );
+    }
+    Ok(resolvable)
+}
+
+/// A custom playlist's selectable names among `names` (`filterableGroupsQuery()`,
+/// `filterableCategoriesQuery()`): the playlist's tags on its enabled channels (series), and
+/// the provider group (category) of those carrying none of its tags.
+async fn custom_names(
+    custom_playlist_id: i64,
+    uuid: &str,
+    kind: &str,
+    names: &[String],
+) -> laravel::Result<Vec<String>> {
+    let (tag_type, morph, members) = if kind == "category" {
+        (
+            format!("{uuid}-category"),
+            SERIES_MORPH,
+            db::table("series_custom_playlist")
+                .join("series", col("series.id").eq(col("series_custom_playlist.series_id")))
+                .filter(
+                    col("series_custom_playlist.custom_playlist_id").eq(custom_playlist_id)
+                        & col("series.enabled").eq(true),
+                )
+                .select(["series.id"]),
+        )
+    } else {
+        (
+            uuid.to_owned(),
+            CHANNEL_MORPH,
+            db::table("channel_custom_playlist")
+                .join(
+                    "channels",
+                    col("channels.id").eq(col("channel_custom_playlist.channel_id")),
+                )
+                .filter(
+                    col("channel_custom_playlist.custom_playlist_id").eq(custom_playlist_id)
+                        & col("channels.enabled").eq(true)
+                        & col("channels.is_vod").eq(kind == "vod"),
+                )
+                .select(["channels.id"]),
+        )
+    };
+
+    let tags: Vec<Value> = db::table("tags")
+        .join("taggables", col("tags.id").eq(col("taggables.tag_id")))
+        .filter(
+            col("tags.type").eq(tag_type.as_str())
+                & col("taggables.taggable_type").eq(morph)
+                & col("taggables.taggable_id").is_in(members.clone()),
+        )
+        .pluck("tags.name")
+        .await?;
+    // `tags.name->en`: only a string translation is a name
+    let mut resolvable: Vec<String> = tags
+        .iter()
+        .filter_map(|name| name.get("en").and_then(Value::as_str).map(str::to_owned))
+        .filter(|name| names.contains(name))
+        .collect();
+
+    let (id_column, table) = if kind == "category" {
+        ("series.id", "series")
+    } else {
+        ("channels.id", "channels")
+    };
+    let untagged = !db::exists(
+        db::table("taggables")
+            .join("tags", col("tags.id").eq(col("taggables.tag_id")))
+            .filter(
+                col("taggables.taggable_id").eq(col(id_column))
+                    & col("taggables.taggable_type").eq(morph)
+                    & col("tags.type").eq(tag_type.as_str()),
+            ),
+    );
+    let fallback: Vec<String> = if kind == "category" {
+        db::table("categories")
+            .join("series", col("series.category_id").eq(col("categories.id")))
+            .filter(col("series.id").is_in(members) & untagged & col("categories.name").is_in(names.to_vec()))
+            .pluck("categories.name")
+            .await?
+    } else {
+        db::table(table)
+            .filter(col("channels.id").is_in(members) & untagged & col("channels.group").is_in(names.to_vec()))
+            .pluck("channels.group")
+            .await?
+    };
+    resolvable.extend(fallback);
+    Ok(resolvable)
 }

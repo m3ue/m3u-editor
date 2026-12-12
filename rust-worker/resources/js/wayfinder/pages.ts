@@ -914,6 +914,18 @@ export type BackupsIndex = {
     table: Table;
 };
 
+/** The create and edit page. */
+export type BouquetsEdit = {
+    title: string;
+    actions: Array<Action>;
+    form: Form;
+};
+
+/** The page. */
+export type BouquetsIndex = {
+    table: Table;
+};
+
 /** The props of the page `browse-shows/Index`. */
 export type BrowseShowsIndex = {
     /** The user's enabled DVR settings, by their playlist's name. */
@@ -1362,6 +1374,8 @@ export type RequestContentIndex = {
     servers: number;
     /** The Sonarr & Radarr page, to add one when there are none. */
     servers_url: string;
+    /** Whether TMDB is set up, so the page browses its titles before a search. */
+    tmdb: boolean;
 };
 
 /** A series' edit page. */
@@ -1536,6 +1550,8 @@ export type PagePropsByComponent = {
     'auth/Login': AuthLogin;
     'auth/TwoFactorChallenge': AuthTwoFactorChallenge;
     'backups/Index': BackupsIndex;
+    'bouquets/Edit': BouquetsEdit;
+    'bouquets/Index': BouquetsIndex;
     'browse-shows/Index': BrowseShowsIndex;
     'cached-downloads/Index': CachedDownloadsIndex;
     'categories/Index': CategoriesIndex;

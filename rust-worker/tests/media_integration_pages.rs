@@ -341,3 +341,89 @@ async fn content_is_searched_and_requested_across_servers(app: Application) -> l
         .assert_not_found();
     Ok(())
 }
+
+#[laravel::test]
+async fn request_content_browses_tmdb_and_resolves_titles_to_servers(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com", json!(["use_integrations"])).await?;
+    let radarr = arr(&alice, "radarr").await?;
+    let sonarr = arr(&alice, "sonarr").await?;
+    db::table("settings")
+        .insert(
+            Values::new()
+                .set("group", "general")
+                .set("name", "tmdb_api_key")
+                .set("payload", db::raw!("'\"key\"'::json")),
+        )
+        .await?;
+    let http = client::fake()
+        .with(
+            "*/trending/all/week*",
+            json!({"results": [
+                {"id": 949, "media_type": "movie", "title": "Heat", "release_date": "1995-12-15", "poster_path": "/heat.jpg", "vote_average": 7.94},
+                {"id": 1396, "media_type": "tv", "name": "Breaking Bad", "first_air_date": "2008-01-20"},
+                {"id": 31, "media_type": "person", "name": "Tom Hanks"},
+            ]}),
+        )
+        .with("*/movie/popular*", json!({"results": []}))
+        .with("*/tv/popular*", json!({"results": []}))
+        .with("*/movie/upcoming*", json!({"results": []}))
+        .with("*/tv/1396/external_ids*", json!({"tvdb_id": 81189}))
+        .with(
+            "radarr.test/api/v3/movie/lookup*",
+            json!([{"tmdbId": 949, "title": "Heat", "titleSlug": "heat-949", "year": 1995}]),
+        )
+        .with(
+            "sonarr.test/api/v3/series/lookup*",
+            json!([{"tvdbId": 81189, "title": "Breaking Bad", "titleSlug": "breaking-bad", "seasons": [{"seasonNumber": 1}]}]),
+        )
+        .with("radarr.test/api/v3/movie", json!([{"tmdbId": 949, "hasFile": true}]))
+        .with("sonarr.test/api/v3/series", json!([]));
+
+    app.get("/media-server-integrations/request-content")
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("tmdb", true);
+
+    // Only the trending row has titles; a person isn't one, and Heat is on Radarr with its file
+    let rows = app
+        .get("/media-server-integrations/request-content/discover")
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .json();
+    let rows = rows.as_array().cloned().unwrap_or_default();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["key"], json!("trending"));
+    let items = rows[0]["items"].as_array().cloned().unwrap_or_default();
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0]["title"], json!("Heat"));
+    assert_eq!(items[0]["year"], json!("1995"));
+    assert_eq!(items[0]["vote_average"], json!(7.9));
+    assert_eq!(items[0]["poster_url"], json!("https://image.tmdb.org/t/p/w500/heat.jpg"));
+    assert_eq!(items[0]["isDownloaded"], json!(true));
+    assert_eq!(items[1]["media_type"], json!("tv"));
+    assert_eq!(items[1]["existsInLibrary"], json!(false));
+
+    // A movie resolves on Radarr by its TMDB id, a show on Sonarr by its TVDB id
+    let movie = app
+        .get("/media-server-integrations/request-content/resolve?tmdb_id=949&media_type=movie&title=Heat")
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(movie[0]["integrationId"], json!(radarr));
+    assert_eq!(movie[0]["title"], json!("Heat"));
+    http.assert_sent(|request| request.url().contains("/movie/lookup") && request.url().contains("tmdb%3A949"));
+    let show = app
+        .get("/media-server-integrations/request-content/resolve?tmdb_id=1396&media_type=tv&title=Breaking%20Bad")
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(show[0]["integrationId"], json!(sonarr));
+    assert_eq!(show[0]["resolvedTmdbId"], json!(1396));
+    http.assert_sent(|request| request.url().contains("/series/lookup") && request.url().contains("tvdb%3A81189"));
+    Ok(())
+}

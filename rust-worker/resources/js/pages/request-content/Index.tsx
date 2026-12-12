@@ -1,6 +1,6 @@
 import { Head, Link } from '@inertiajs/react';
-import { Film, Search, Tv } from 'lucide-react';
-import { type FormEvent, useState } from 'react';
+import { Film, Search, Star, Tv, X } from 'lucide-react';
+import { type FormEvent, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
 import { Badge } from '@/components/ui/badge';
@@ -35,18 +35,75 @@ interface Result {
     [key: string]: unknown;
 }
 
+/** A TMDB title in a browse row. */
+interface DiscoverItem {
+    tmdb_id: number;
+    title: string;
+    media_type: 'movie' | 'tv';
+    year: string | null;
+    overview: string | null;
+    poster_url: string | null;
+    vote_average: number | null;
+    existsInLibrary: boolean;
+    isDownloaded: boolean;
+}
+
+interface DiscoverRow {
+    key: string;
+    label: string;
+    items: DiscoverItem[];
+}
+
 interface Outcome {
     success: boolean;
     message: string;
 }
 
-export default function Index({ title, servers, servers_url }: PageProps<'request-content/Index'>) {
+export default function Index({ title, servers, servers_url, tmdb }: PageProps<'request-content/Index'>) {
     const [term, setTerm] = useState('');
     const [results, setResults] = useState<Result[] | null>(null);
     const [searching, setSearching] = useState(false);
     const [requesting, setRequesting] = useState<number | null>(null);
     const [requested, setRequested] = useState<Set<number>>(new Set());
     const [seasonPick, setSeasonPick] = useState<{ index: number; seasons: Set<number> } | null>(null);
+    const [discover, setDiscover] = useState<DiscoverRow[] | null>(null);
+    const [resolving, setResolving] = useState<number | null>(null);
+
+    // TMDB's titles to browse before a search
+    useEffect(() => {
+        if (!tmdb || servers === 0) {
+            return;
+        }
+        fetchJson(`${base}/discover`)
+            .then(async (response) => setDiscover(response.ok ? ((await response.json()) as DiscoverRow[]) : []))
+            .catch(() => setDiscover([]));
+    }, [tmdb, servers]);
+
+    /** A browsed title, as the servers' own lookups find it, shown as a search's results. */
+    async function pick(item: DiscoverItem) {
+        setResolving(item.tmdb_id);
+        try {
+            const query = new URLSearchParams({ tmdb_id: String(item.tmdb_id), media_type: item.media_type, title: item.title });
+            const response = await fetchJson(`${base}/resolve?${query}`);
+            const found = response.ok ? ((await response.json()) as Result[]) : [];
+            if (found.length === 0) {
+                toast.warning(__('Not Found'), {
+                    description: __('Could not find this title on your Sonarr/Radarr servers. Try searching for it directly.'),
+                });
+                return;
+            }
+            setTerm(item.title);
+            setResults(found);
+            setRequested(new Set());
+        } finally {
+            setResolving(null);
+        }
+    }
+
+    function clearSearch() {
+        setTerm('');
+        setResults(null);
+    }
 
     async function search(event: FormEvent) {
         event.preventDefault();
@@ -125,7 +182,71 @@ export default function Index({ title, servers, servers_url }: PageProps<'reques
                                 {searching ? <Spinner /> : <Search />}
                                 {__('Search')}
                             </Button>
+                            {results !== null ? (
+                                <Button type="button" variant="ghost" onClick={clearSearch}>
+                                    <X />
+                                    {__('Clear')}
+                                </Button>
+                            ) : null}
                         </form>
+                        {results === null && tmdb ? (
+                            discover === null ? (
+                                <div className="flex justify-center py-8">
+                                    <Spinner className="size-5" />
+                                </div>
+                            ) : (
+                                discover.map((row) => (
+                                    <section key={row.key} className="grid gap-2">
+                                        <h2 className="text-sm font-semibold">{row.label}</h2>
+                                        <div className="flex gap-3 overflow-x-auto pb-2">
+                                            {row.items.map((item) => (
+                                                <button
+                                                    key={`${row.key}-${item.media_type}-${item.tmdb_id}`}
+                                                    type="button"
+                                                    title={item.overview ?? undefined}
+                                                    disabled={resolving !== null}
+                                                    onClick={() => pick(item)}
+                                                    className="group relative w-32 shrink-0 text-left focus-visible:outline-none disabled:cursor-wait"
+                                                >
+                                                    <div className="relative aspect-[2/3] overflow-hidden rounded-md bg-muted ring-offset-background transition group-hover:ring-2 group-hover:ring-ring group-focus-visible:ring-2 group-focus-visible:ring-ring">
+                                                        {item.poster_url ? (
+                                                            <img src={item.poster_url} alt="" loading="lazy" className="size-full object-cover" />
+                                                        ) : (
+                                                            <div className="flex size-full items-center justify-center text-muted-foreground">
+                                                                {item.media_type === 'tv' ? <Tv /> : <Film />}
+                                                            </div>
+                                                        )}
+                                                        {resolving === item.tmdb_id ? (
+                                                            <div className="absolute inset-0 flex items-center justify-center bg-background/60">
+                                                                <Spinner className="size-5" />
+                                                            </div>
+                                                        ) : null}
+                                                        <div className="absolute top-1 left-1 flex flex-col items-start gap-1">
+                                                            <Badge variant="secondary">{item.media_type === 'tv' ? __('TV') : __('Movie')}</Badge>
+                                                            {item.isDownloaded ? (
+                                                                <Badge>{__('Downloaded')}</Badge>
+                                                            ) : item.existsInLibrary ? (
+                                                                <Badge>{__('In library')}</Badge>
+                                                            ) : null}
+                                                        </div>
+                                                    </div>
+                                                    <p className="mt-1 truncate text-xs font-medium">{item.title}</p>
+                                                    <p className="flex items-center gap-1 text-xs text-muted-foreground">
+                                                        {item.year}
+                                                        {item.vote_average ? (
+                                                            <>
+                                                                <Star className="size-3" />
+                                                                {item.vote_average}
+                                                            </>
+                                                        ) : null}
+                                                    </p>
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </section>
+                                ))
+                            )
+                        ) : null}
                         {results !== null && results.length === 0 && !searching && (
                             <p className="text-sm text-muted-foreground">{__('No results found')}</p>
                         )}

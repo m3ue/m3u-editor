@@ -35,29 +35,45 @@ pub(super) enum Source {
 impl Source {
     /// The alias's target, when it's the user's.
     pub(super) async fn of(alias: &AliasRow, user_id: i64) -> laravel::Result<Option<Self>> {
+        Self::of_target(
+            user_id,
+            alias.playlist_id,
+            alias.custom_playlist_id,
+            alias.merged_playlist_id,
+        )
+        .await
+    }
+
+    /// The playlist, custom playlist or merged playlist the columns name, when it's the user's.
+    pub(super) async fn of_target(
+        user_id: i64,
+        playlist_id: Option<i64>,
+        custom_playlist_id: Option<i64>,
+        merged_playlist_id: Option<i64>,
+    ) -> laravel::Result<Option<Self>> {
         let owned = |table: &'static str, id: i64| {
             db::table(table)
                 .filter(col("id").eq(id) & col("user_id").eq(user_id))
                 .exists()
         };
-        if let Some(id) = alias.playlist_id {
+        if let Some(id) = playlist_id {
             return Ok(owned("playlists", id).await?.then_some(Self::Standard(id)));
         }
-        if let Some(id) = alias.custom_playlist_id {
+        if let Some(id) = custom_playlist_id {
             let uuid: Option<String> = db::table("custom_playlists")
                 .filter(col("id").eq(id) & col("user_id").eq(user_id))
                 .value("uuid")
                 .await?;
             return Ok(uuid.map(|uuid| Self::Custom { id, uuid }));
         }
-        if let Some(id) = alias.merged_playlist_id {
+        if let Some(id) = merged_playlist_id {
             return Ok(owned("merged_playlists", id).await?.then_some(Self::Merged(id)));
         }
         Ok(None)
     }
 
     /// The bouquets' target column (`scopeBouquetsToTarget()`).
-    fn bouquet_target(&self) -> (&'static str, i64) {
+    pub(super) fn bouquet_target(&self) -> (&'static str, i64) {
         match self {
             Self::Standard(id) => ("playlist_id", *id),
             Self::Custom { id, .. } => ("custom_playlist_id", *id),
@@ -85,13 +101,13 @@ pub(super) enum Kind {
 }
 
 impl Kind {
-    const ALL: [Self; 3] = [Self::Live, Self::Vod, Self::Categories];
+    pub(super) const ALL: [Self; 3] = [Self::Live, Self::Vod, Self::Categories];
 
-    fn parse(slug: &str) -> Option<Self> {
+    pub(super) fn parse(slug: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|kind| kind.slug() == slug)
     }
 
-    fn slug(self) -> &'static str {
+    pub(super) fn slug(self) -> &'static str {
         match self {
             Self::Live => "live",
             Self::Vod => "vod",
@@ -100,7 +116,7 @@ impl Kind {
     }
 
     /// The `group_filter` key (`CONTENT_FILTER_KEYS`).
-    fn key(self) -> &'static str {
+    pub(super) fn key(self) -> &'static str {
         match self {
             Self::Live => "selected_groups",
             Self::Vod => "selected_vod_groups",
@@ -109,7 +125,7 @@ impl Kind {
     }
 
     /// The custom picker's field (`SourceGroupModalSelect::customPicksPath()`).
-    fn custom_picks(self) -> String {
+    pub(super) fn custom_picks(self) -> String {
         format!("custom_group_picks_{}", self.key())
     }
 
@@ -133,9 +149,9 @@ async fn merged_sources(id: i64, kind: Kind) -> laravel::Result<Vec<i64>> {
 }
 
 /// A picker's row.
-struct Candidate {
-    value: String,
-    label: String,
+pub(super) struct Candidate {
+    pub value: String,
+    pub label: String,
 }
 
 /// A standard playlist's provider groups (categories) of `kind`, by name.
@@ -171,7 +187,7 @@ async fn custom_labels(playlist_id: i64, kind: Kind) -> laravel::Result<BTreeMap
 
 /// `SourceGroupModalSelect::customGroupOptions()`: the playlist's own groups (categories the
 /// provider didn't supply), by internal name, marked "(custom)".
-async fn custom_group_options(playlist_id: i64, kind: Kind) -> laravel::Result<Vec<Choice>> {
+pub(super) async fn custom_group_options(playlist_id: i64, kind: Kind) -> laravel::Result<Vec<Choice>> {
     #[derive(db::FromRow)]
     struct Named {
         name: Option<String>,
@@ -299,7 +315,7 @@ async fn custom_playlist_names(id: i64, uuid: &str, kind: Kind) -> laravel::Resu
 }
 
 /// Every row a picker offers.
-async fn candidates(source: &Source, kind: Kind) -> laravel::Result<Vec<Candidate>> {
+pub(super) async fn candidates(source: &Source, kind: Kind) -> laravel::Result<Vec<Candidate>> {
     match source {
         Source::Standard(id) => {
             let custom = custom_labels(*id, kind).await?;
@@ -354,7 +370,11 @@ pub async fn picker_rows(
     let alias = super::find(&user, id).await?;
     let kind = Kind::parse(&kind).or_abort(404)?;
     let source = Source::of(&alias, user.id).await?.or_abort(404)?;
-    let mut rows = candidates(&source, kind).await?;
+    Ok(Json(picker_page(candidates(&source, kind).await?, &query)))
+}
+
+/// A picker's page of `rows`: searched, sorted by name, filtered by what's picked, and paged.
+pub(super) fn picker_page(mut rows: Vec<Candidate>, query: &TableSelectQuery) -> TableSelectPage {
     if let Some(search) = query.search() {
         let search = search.to_lowercase();
         rows.retain(|row| row.label.to_lowercase().contains(&search) || row.value.to_lowercase().contains(&search));
@@ -371,7 +391,7 @@ pub async fn picker_rows(
     let total = rows.len() as u64;
     let per_page = query.per_page() as usize;
     let skip = (query.page.max(1) as usize - 1) * per_page;
-    Ok(Json(TableSelectPage {
+    TableSelectPage {
         rows: rows
             .into_iter()
             .skip(skip)
@@ -383,11 +403,11 @@ pub async fn picker_rows(
             })
             .collect(),
         total,
-    }))
+    }
 }
 
 /// A selection's names (`selectionNames()`): bare names, or the pairs' names.
-fn selection_names(selection: Option<&Value>) -> Vec<String> {
+pub(super) fn selection_names(selection: Option<&Value>) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     for item in selection.and_then(Value::as_array).into_iter().flatten() {
         let name = match item {
@@ -404,7 +424,7 @@ fn selection_names(selection: Option<&Value>) -> Vec<String> {
 }
 
 /// A merged selection's pairs as tokens (`selectionPairs()`, `selectionToken()`).
-fn selection_tokens(selection: Option<&Value>) -> Vec<String> {
+pub(super) fn selection_tokens(selection: Option<&Value>) -> Vec<String> {
     let mut tokens: Vec<String> = Vec::new();
     for item in selection.and_then(Value::as_array).into_iter().flatten() {
         let Value::Object(pair) = item else { continue };
@@ -425,7 +445,7 @@ fn selection_tokens(selection: Option<&Value>) -> Vec<String> {
 }
 
 /// A token's pair.
-fn token_pair(token: &str) -> Option<Value> {
+pub(super) fn token_pair(token: &str) -> Option<Value> {
     let (playlist_id, name) = token.split_once(':')?;
     let playlist_id: i64 = playlist_id.parse().ok()?;
     (!name.is_empty()).then(|| json!({"playlist_id": playlist_id, "name": name}))

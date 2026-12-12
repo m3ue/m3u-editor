@@ -1,7 +1,12 @@
 //! Request Content (`RequestContent`, in the Media Servers cluster at
 //! `/media-server-integrations/request-content`): the `ArrSearch` component's search across the
 //! user's enabled Sonarr and Radarr servers and its requests (a movie, or a series' picked
-//! seasons), as JSON routes the page calls. The servers' requests are `crate::media::arr::Arr`'s.
+//! seasons), as JSON routes the page calls, and the `ArrDiscover` rows TMDB fills before a
+//! search (trending, popular and upcoming titles, marked when a server has them), whose titles
+//! resolve to the servers' own lookups (`resolveDiscoverToArrResults()`). The servers' requests
+//! are `crate::media::arr::Arr`'s.
+
+use std::collections::BTreeMap;
 
 use laravel::auth::Authenticated;
 use laravel::prelude::*;
@@ -10,8 +15,10 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 use crate::media::arr::Arr;
+use crate::media::tmdb::client::Client as TmdbClient;
 use crate::models::{ArrIntegration, User};
 use crate::support::lang;
+use crate::support::settings::GeneralSettings;
 
 const PATH: &str = "/media-server-integrations/request-content";
 
@@ -19,6 +26,8 @@ pub(super) fn routes(route: &mut Router) {
     route.get(PATH, show);
     route.get(&format!("{PATH}/search"), search);
     route.post(&format!("{PATH}/request"), request);
+    route.get(&format!("{PATH}/discover"), discover);
+    route.get(&format!("{PATH}/resolve"), resolve);
 }
 
 /// `canAccess()`.
@@ -43,6 +52,8 @@ pub struct Index {
     servers: usize,
     /// The Sonarr & Radarr page, to add one when there are none.
     servers_url: String,
+    /// Whether TMDB is set up, so the page browses its titles before a search.
+    tmdb: bool,
 }
 
 pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<laravel::inertia::Page> {
@@ -51,6 +62,7 @@ pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<l
         title: lang::get("Search & Request Movies / TV Shows"),
         servers: integrations(&user).await?.len(),
         servers_url: "/media-server-integrations/arr".to_owned(),
+        tmdb: tmdb().await?.is_some(),
     }
     .render())
 }
@@ -218,4 +230,181 @@ pub async fn request(
             message: lang::get("Request Failed"),
         },
     }))
+}
+
+/// The TMDB client, when TMDB is set up (`TmdbService::isConfigured()`).
+async fn tmdb() -> laravel::Result<Option<TmdbClient>> {
+    let settings = GeneralSettings::load().await?;
+    Ok(crate::media::on_demand::tmdb_config(&settings).map(TmdbClient::new))
+}
+
+/// A row of titles.
+#[derive(Serialize)]
+pub struct DiscoverRow {
+    key: String,
+    label: String,
+    items: Vec<Value>,
+}
+
+/// `ArrDiscover::fetchDiscover()`: TMDB's trending, popular and upcoming titles, each marked
+/// with whether a server has it (`existsInLibrary`) and has its files (`isDownloaded`).
+pub async fn discover(Authenticated(user): Authenticated<User>) -> laravel::Result<Json<Vec<DiscoverRow>>> {
+    access(&user)?;
+    let Some(client) = tmdb().await? else {
+        return Ok(Json(Vec::new()));
+    };
+    let library = library_tmdb_ids(&integrations(&user).await?).await;
+    let mut rows = Vec::new();
+    for (key, label) in [
+        ("trending", "Trending This Week"),
+        ("popular_movies", "Popular Movies"),
+        ("popular_tv", "Popular TV"),
+        ("upcoming_movies", "Upcoming Movies"),
+    ] {
+        let items: Vec<Value> = client
+            .discover_list(key)
+            .await
+            .into_iter()
+            .map(|mut item| {
+                let tmdb_id = item["tmdb_id"].as_i64().unwrap_or(0);
+                item["existsInLibrary"] = json!(library.contains_key(&tmdb_id));
+                item["isDownloaded"] = json!(library.get(&tmdb_id).copied().unwrap_or(false));
+                item
+            })
+            .collect();
+        if !items.is_empty() {
+            rows.push(DiscoverRow {
+                key: key.to_owned(),
+                label: lang::get(label),
+                items,
+            });
+        }
+    }
+    Ok(Json(rows))
+}
+
+/// `loadLibraryTmdbIds()`: every server's library by TMDB id, each cached for 5 minutes
+/// (`arr_library_tmdb_ids_{id}`); a title any server has downloaded counts as downloaded.
+async fn library_tmdb_ids(servers: &[ArrIntegration]) -> BTreeMap<i64, bool> {
+    let mut map: BTreeMap<i64, bool> = BTreeMap::new();
+    for integration in servers {
+        let key = format!("arr_library_tmdb_ids_{}", integration.id);
+        let ids: BTreeMap<i64, bool> = match crate::support::php_cache::get(&key).await {
+            Some(Value::Object(cached)) => cached
+                .iter()
+                .filter_map(|(id, downloaded)| Some((id.parse().ok()?, downloaded == &Value::Bool(true))))
+                .collect(),
+            _ => {
+                let ids = match Arr::make(integration) {
+                    Ok(arr) => arr.library_tmdb_ids().await,
+                    Err(_) => BTreeMap::new(),
+                };
+                let cached: Map<String, Value> = ids
+                    .iter()
+                    .map(|(id, downloaded)| (id.to_string(), json!(downloaded)))
+                    .collect();
+                crate::support::php_cache::put(&key, &Value::Object(cached), 300).await;
+                ids
+            }
+        };
+        for (id, downloaded) in ids {
+            let entry = map.entry(id).or_insert(false);
+            *entry = *entry || downloaded;
+        }
+    }
+    map
+}
+
+#[laravel::query]
+#[derive(Debug, Default)]
+pub struct ResolveQuery {
+    tmdb_id: i64,
+    media_type: String,
+    #[serde(default)]
+    title: Option<String>,
+}
+
+/// `resolveDiscoverToArrResults()`: a TMDB title as each matching server's lookup finds it. A
+/// movie by `tmdb:` lookup on each Radarr, a series by its TVDB id (`tvdb:`) on each Sonarr,
+/// either falling back to a title search checked by id (or exact title).
+pub async fn resolve(
+    Authenticated(user): Authenticated<User>,
+    Query(query): Query<ResolveQuery>,
+) -> laravel::Result<Json<Vec<SearchResult>>> {
+    access(&user)?;
+    let movie = query.media_type == "movie";
+    let wanted = if movie { "radarr" } else { "sonarr" };
+    let servers: Vec<ArrIntegration> = integrations(&user)
+        .await?
+        .into_iter()
+        .filter(|integration| integration.r#type.as_deref() == Some(wanted))
+        .collect();
+    if servers.is_empty() {
+        return Ok(Json(Vec::new()));
+    }
+    let title = query.title.as_deref().filter(|title| !title.is_empty());
+    let tvdb_id = if movie {
+        None
+    } else {
+        match tmdb().await? {
+            Some(client) => client.tv_tvdb_id(query.tmdb_id).await,
+            None => None,
+        }
+    };
+    let id_of = |item: &Value, key: &str| item.get(key).map(crate::support::json::int).unwrap_or(0);
+    let same_title = |item: &Value| {
+        title.is_some_and(|title| {
+            item.get("title")
+                .and_then(Value::as_str)
+                .is_some_and(|found| found.to_lowercase() == title.to_lowercase())
+        })
+    };
+
+    let mut candidates = Vec::new();
+    for integration in &servers {
+        let Ok(arr) = Arr::make(integration) else { continue };
+        let exact = if movie {
+            Some(format!("tmdb:{}", query.tmdb_id))
+        } else {
+            tvdb_id.map(|id| format!("tvdb:{id}"))
+        };
+        let mut found = None;
+        if let Some(term) = exact {
+            found = arr.search(&term).await.unwrap_or_default().into_iter().next();
+        }
+        if found.is_none()
+            && let Some(title) = title
+        {
+            let items = arr.search(title).await.unwrap_or_default();
+            found = if movie {
+                let single = (items.len() == 1).then(|| items[0].clone());
+                items
+                    .iter()
+                    .find(|item| id_of(item, "tmdbId") == query.tmdb_id)
+                    .or_else(|| items.iter().find(|item| same_title(item)))
+                    .cloned()
+                    .or(single)
+            } else if let Some(tvdb_id) = tvdb_id {
+                items
+                    .iter()
+                    .find(|item| id_of(item, "tvdbId") == tvdb_id)
+                    .or_else(|| items.iter().find(|item| same_title(item)))
+                    .cloned()
+            } else {
+                (items.len() == 1).then(|| items[0].clone())
+            };
+        }
+        if let Some(mut item) = found {
+            if !movie && let Value::Object(map) = &mut item {
+                map.insert("resolvedTmdbId".into(), json!(query.tmdb_id));
+            }
+            candidates.push(SearchResult {
+                item,
+                integration_id: integration.id,
+                integration_name: integration.name.clone().unwrap_or_default(),
+                integration_type: wanted.to_owned(),
+            });
+        }
+    }
+    Ok(Json(candidates))
 }
