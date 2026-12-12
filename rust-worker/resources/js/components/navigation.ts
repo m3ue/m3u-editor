@@ -89,7 +89,7 @@ export const navigation: NavSection[] = [
                     { title: 'Merged EPGs', href: '/merged-epgs', ported: true },
                 ],
             },
-            { title: 'Media Servers', href: '/media-server-integrations', icon: Server },
+            { title: 'Media Servers', href: '/media-server-integrations', ported: true, icon: Server },
         ],
     },
     {

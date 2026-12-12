@@ -9,6 +9,7 @@ mod content;
 mod dashboard;
 mod epg;
 mod lang;
+mod media;
 mod not_ported;
 mod playlists;
 pub mod resource;
@@ -37,6 +38,7 @@ pub fn routes(route: &mut Router) {
             content::routes(route);
             epg::routes(route);
             playlists::routes(route);
+            media::routes(route);
             // make:resource adds domains above this line
         });
     });

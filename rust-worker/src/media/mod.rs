@@ -21,6 +21,7 @@ pub mod plex_dvr;
 pub mod series_metadata;
 pub mod scheduled_refresh;
 pub mod series_sync;
+pub mod server_actions;
 pub mod server_sync;
 pub mod source_match;
 pub mod tmdb;

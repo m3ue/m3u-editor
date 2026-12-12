@@ -660,6 +660,12 @@ export type GroupsIndex = {
     table: Table;
 };
 
+/** The media servers. */
+export type MediaServerIntegrationsIndex = {
+    subheading: string;
+    table: Table;
+};
+
 /** The merged EPGs. */
 export type MergedEpgsIndex = {
     table: Table;
@@ -772,6 +778,7 @@ export type PagePropsByComponent = {
     'epgs/Show': EpgsShow;
     'groups/Edit': GroupsEdit;
     'groups/Index': GroupsIndex;
+    'media-server-integrations/Index': MediaServerIntegrationsIndex;
     'merged-epgs/Index': MergedEpgsIndex;
     'merged-epgs/Show': MergedEpgsShow;
     'profile/Edit': ProfileEdit;

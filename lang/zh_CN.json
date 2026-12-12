@@ -4187,6 +4187,7 @@
     "No matching channel found for \":title\". The recording may not start - check your channel EPG mapping.": "找不到“:title”的匹配频道。录制可能无法开始 - 检查您的频道 EPG 映射。",
     "No matching channel found for \":title\". The recording may not start, check your channel EPG mapping.": "未找到与“:title”匹配的频道。录制可能无法开始，请检查频道的 EPG 映射。",
     "No media server integrations available": "没有可用的媒体服务器集成",
+    "No media servers": "没有媒体服务器",
     "No merged EPGs": "没有合并的 EPG",
     "No missing entries found - nothing will be removed.": "未发现缺失的条目 - 不会移除任何内容。",
     "No more details are available for this game yet.": "这场比赛暂无更多详情。",

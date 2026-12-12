@@ -5203,6 +5203,7 @@
     "No matching channel found for \":title\". The recording may not start - check your channel EPG mapping.": "No matching channel found for \":title\". The recording may not start - check your channel EPG mapping.",
     "No matching channel found for \":title\". The recording may not start, check your channel EPG mapping.": "No matching channel found for \":title\". The recording may not start, check your channel EPG mapping.",
     "No media server integrations available": "No media server integrations available",
+    "No media servers": "No media servers",
     "No merged EPGs": "No merged EPGs",
     "No missing entries found - nothing will be removed.": "No missing entries found - nothing will be removed.",
     "No more details are available for this game yet.": "No more details are available for this game yet.",

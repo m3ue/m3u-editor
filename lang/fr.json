@@ -4187,6 +4187,7 @@
     "No matching channel found for \":title\". The recording may not start - check your channel EPG mapping.": "Aucune chaîne correspondante trouvée pour \":title\". L’enregistrement peut ne pas démarrer - vérifiez le mappage EPG de votre chaîne.",
     "No matching channel found for \":title\". The recording may not start, check your channel EPG mapping.": "Aucune chaîne correspondante trouvée pour « :title ». L'enregistrement risque de ne pas démarrer, vérifiez la correspondance EPG de vos chaînes.",
     "No media server integrations available": "Aucune intégration de serveur multimédia disponible",
+    "No media servers": "Aucun serveur multimédia",
     "No merged EPGs": "Aucun EPG fusionné",
     "No missing entries found - nothing will be removed.": "Aucune entrée manquante trouvée - rien ne sera supprimé.",
     "No more details are available for this game yet.": "Aucun autre détail n'est encore disponible pour ce match.",

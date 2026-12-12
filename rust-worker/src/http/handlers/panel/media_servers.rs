@@ -1,13 +1,12 @@
 //! The media servers resource's actions (`App\Panel\MediaServers\...`).
 
-use laravel::db::Values;
 use laravel::prelude::*;
 use serde_json::json;
 
-use super::{Call, Changes};
+use super::Call;
 use crate::http::response::php_json;
-use crate::jobs::StartMediaServerSync;
-use crate::models::{Category, Channel, Episode, Group, MediaServerIntegration, Season, Series};
+use crate::media::server_actions;
+use crate::models::MediaServerIntegration;
 
 /// `PanelAction::owned()`: `ids`, `['required', 'array', 'min:1']` of
 /// `['required', 'integer', 'distinct']`.
@@ -30,33 +29,11 @@ async fn integrations(call: &Call<'_>, ids: &[i64]) -> laravel::Result<Vec<Media
     .await
 }
 
-/// `ResetMediaServers::IDLE`: status idle, the progress and totals back to 0.
-fn idle(integration: &MediaServerIntegration) -> Changes {
-    Changes::default()
-        .status(&integration.status, "idle")
-        .set_if(integration.progress != 0, "progress", 0)
-        .set_if(integration.movie_progress != 0, "movie_progress", 0)
-        .set_if(integration.series_progress != 0, "series_progress", 0)
-        .set_if(integration.total_movies != 0, "total_movies", 0)
-        .set_if(integration.total_series != 0, "total_series", 0)
-}
-
 /// `POST /internal/panel/media-servers/sync` (`SyncMediaServers`).
 pub(super) async fn sync(call: &Call<'_>) -> laravel::Result<Response> {
     let Selection { ids } = call.input().await?;
     for integration in integrations(call, &ids).await? {
-        Changes::default()
-            .status(&integration.status, "processing")
-            .set_if(integration.progress != 0, "progress", 0)
-            .set_if(integration.movie_progress != 0, "movie_progress", 0)
-            .set_if(integration.series_progress != 0, "series_progress", 0)
-            .save(call, by_id(integration.id))
-            .await?;
-        StartMediaServerSync {
-            integration_id: integration.id,
-        }
-        .dispatch()
-        .await?;
+        server_actions::sync(&integration, call.fresh_timestamp()).await?;
     }
     Ok(php_json(200, &json!({ "syncing": ids })))
 }
@@ -65,7 +42,7 @@ pub(super) async fn sync(call: &Call<'_>) -> laravel::Result<Response> {
 pub(super) async fn reset(call: &Call<'_>) -> laravel::Result<Response> {
     let Selection { ids } = call.input().await?;
     for integration in integrations(call, &ids).await? {
-        idle(&integration).save(call, by_id(integration.id)).await?;
+        server_actions::reset(&integration, call.fresh_timestamp()).await?;
     }
     Ok(php_json(200, &json!({ "reset": ids })))
 }
@@ -75,53 +52,7 @@ pub(super) async fn reset(call: &Call<'_>) -> laravel::Result<Response> {
 pub(super) async fn flush(call: &Call<'_>) -> laravel::Result<Response> {
     let Selection { ids } = call.input().await?;
     for integration in integrations(call, &ids).await? {
-        if let Some(playlist) = integration.playlist_id {
-            Episode::query()
-                .filter(Episode::playlist_id.eq(playlist))
-                .delete()
-                .await?;
-            Season::query()
-                .filter(Season::playlist_id.eq(playlist))
-                .delete()
-                .await?;
-            Series::query()
-                .filter(Series::playlist_id.eq(playlist))
-                .delete()
-                .await?;
-            Category::query()
-                .filter(Category::playlist_id.eq(playlist))
-                .delete()
-                .await?;
-            Channel::query()
-                .filter(Channel::playlist_id.eq(playlist) & Channel::is_custom.eq(false))
-                .delete()
-                .await?;
-            // `Group` soft-deletes: Eloquent's query `delete()` stamps `deleted_at` (and
-            // `updated_at`) on the rows not already trashed
-            let now = call.fresh_timestamp();
-            Group::query()
-                .filter(Group::playlist_id.eq(playlist) & Group::custom.eq(false) & Group::deleted_at.is_null())
-                .update_values(Values::default().set("deleted_at", now).set("updated_at", now))
-                .await?;
-        }
-        idle(&integration)
-            .set_if(
-                integration.sync_stats.is_some(),
-                "sync_stats",
-                laravel::db::raw!("null"),
-            )
-            .save(call, by_id(integration.id))
-            .await?;
-        // `SyncMediaServer::dispatch()`: the sync job skips it while one of the integration runs
-        StartMediaServerSync {
-            integration_id: integration.id,
-        }
-        .dispatch()
-        .await?;
+        server_actions::flush(&integration, call.fresh_timestamp()).await?;
     }
     Ok(php_json(200, &json!({ "flushed": ids })))
-}
-
-fn by_id(id: i64) -> laravel::db::Builder<MediaServerIntegration> {
-    MediaServerIntegration::query().filter(MediaServerIntegration::id.eq(id))
 }

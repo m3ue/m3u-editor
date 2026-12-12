@@ -4187,6 +4187,7 @@
     "No matching channel found for \":title\". The recording may not start - check your channel EPG mapping.": "Für „:title“ wurde kein passender Kanal gefunden. Die Aufnahme startet möglicherweise nicht - überprüfen Sie die EPG-Zuordnung Ihres Kanals.",
     "No matching channel found for \":title\". The recording may not start, check your channel EPG mapping.": "Für „:title“ wurde kein passender Kanal gefunden. Die Aufnahme startet möglicherweise nicht, prüfe deine EPG-Zuordnung der Kanäle.",
     "No media server integrations available": "Keine Medienserver-Integrationen verfügbar",
+    "No media servers": "Keine Medienserver",
     "No merged EPGs": "Keine zusammengeführten EPGs",
     "No missing entries found - nothing will be removed.": "Keine fehlenden Einträge gefunden - es wird nichts entfernt.",
     "No more details are available for this game yet.": "Für dieses Spiel sind noch keine weiteren Details verfügbar.",
