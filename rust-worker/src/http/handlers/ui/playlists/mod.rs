@@ -3,6 +3,7 @@
 //! `tabs`).
 
 mod combined;
+mod custom;
 mod default_auth;
 mod merged;
 pub(in crate::http::handlers::ui) mod sources;
@@ -105,6 +106,7 @@ pub(super) fn routes(route: &mut Router) {
         "/playlists/{record}/dynamic-groups/providers",
         sources::dynamic_groups::providers,
     );
+    custom::routes(route);
     merged::routes(route);
     stream_file_settings::routes(route);
     // make:resource adds routes above this line

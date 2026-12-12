@@ -16,6 +16,7 @@ const PORTED: &[&str] = &[
     "cached-downloads",
     "categories",
     "channels",
+    "custom-playlists",
     "dynamic-groups",
     "epg-channels",
     "epg-maps",

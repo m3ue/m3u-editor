@@ -723,6 +723,20 @@ export type ChannelsIndex = {
     table: Table;
 };
 
+/** The create and edit page. */
+export type CustomPlaylistsEdit = {
+    title: string;
+    actions: Array<Action>;
+    form: Form;
+    /** The groups and categories (none while creating). */
+    table: Table | null;
+};
+
+/** The custom playlists. */
+export type CustomPlaylistsIndex = {
+    table: Table;
+};
+
 /** A group's form page. */
 export type DynamicGroupsEdit = {
     title: string;
@@ -1001,6 +1015,8 @@ export type PagePropsByComponent = {
     'categories/Index': CategoriesIndex;
     'channels/Edit': ChannelsEdit;
     'channels/Index': ChannelsIndex;
+    'custom-playlists/Edit': CustomPlaylistsEdit;
+    'custom-playlists/Index': CustomPlaylistsIndex;
     'dynamic-groups/Edit': DynamicGroupsEdit;
     'dynamic-groups/Index': DynamicGroupsIndex;
     'dynamic-groups/Show': DynamicGroupsShow;

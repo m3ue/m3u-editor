@@ -17,7 +17,6 @@ use crate::support::settings::GeneralSettings;
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Owner {
     Playlist(i64),
-    #[allow(dead_code)]
     CustomPlaylist(i64),
     MergedPlaylist(i64),
 }

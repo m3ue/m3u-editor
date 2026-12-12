@@ -255,7 +255,8 @@ fn general_fields(creating: bool) -> Vec<Field> {
 }
 
 /// The output sections (`$outputScheme`).
-async fn output_sections(user: &User) -> laravel::Result<Vec<FormSection>> {
+/// `pooled`: a custom playlist with pooled sources, whose proxy is required.
+async fn output_sections(user: &User, pooled: bool) -> laravel::Result<Vec<FormSection>> {
     let toggle = |name: &str, label: &str| Field::toggle(name, label);
     let locked = xtream_format_locked();
     let mut sections = vec![
@@ -359,7 +360,13 @@ async fn output_sections(user: &User) -> laravel::Result<Vec<FormSection>> {
     let mut streaming = Vec::new();
     if can_use_proxy(user) {
         streaming.extend([
-            toggle("enable_proxy", "Enable Stream Proxy").help("When enabled, all streams will be proxied through the application. This allows for better compatibility with various clients and enables features such as stream limiting and output format selection."),
+            if pooled {
+                toggle("enable_proxy", "Enable Stream Proxy")
+                    .help("Proxy mode is required because this playlist contains channels from source playlists with Provider Profiles enabled.")
+                    .disabled(true)
+            } else {
+                toggle("enable_proxy", "Enable Stream Proxy").help("When enabled, all streams will be proxied through the application. This allows for better compatibility with various clients and enables features such as stream limiting and output format selection.")
+            },
             toggle("enable_logo_proxy", "Enable Logo Proxy").help("When enabled, channel logos will be proxied through the application. Logos will be cached for up to 30 days to reduce bandwidth and speed up loading times."),
         ]);
     }
@@ -445,7 +452,16 @@ async fn output_sections(user: &User) -> laravel::Result<Vec<FormSection>> {
 
 /// The form: on create, the settings and output sections in one; on edit, the General, Auth
 /// and Output tabs, then the DVR, Requests and AIOStreams tabs the user may see.
-/// `extra` adds a kind's own tabs after Output (a custom playlist's Processing tab).
+/// `extra` adds a kind's own tabs, with their values, before Output (a custom playlist's
+/// Processing tab).
+/// `hasPooledSourcePlaylists()` for a saved custom playlist: its proxy is required.
+async fn pooled(kind: Kind, playlist: &CombinedPlaylist) -> laravel::Result<bool> {
+    if kind != Kind::Custom || playlist.id == 0 {
+        return Ok(false);
+    }
+    super::custom::has_pooled_sources(playlist.id).await
+}
+
 pub(super) async fn form(
     kind: Kind,
     playlist: &CombinedPlaylist,
@@ -454,7 +470,11 @@ pub(super) async fn form(
 ) -> laravel::Result<Form> {
     let creating = playlist.id == 0;
     let mut values = values(playlist);
-    let output = output_sections(user).await?;
+    let pooled = pooled(kind, playlist).await?;
+    if pooled {
+        values.insert("enable_proxy".to_owned(), json!(true));
+    }
+    let output = output_sections(user, pooled).await?;
     if creating {
         let mut sections = vec![FormSection::new(None, general_fields(true)).columns(2)];
         sections.extend(output);
@@ -493,11 +513,12 @@ pub(super) async fn form(
             ],
         )
         .icon(Icon::KeyRound),
-        FormTab::new("output", "Output", output).icon(Icon::ArrowUpRight),
     ];
+    // A kind's own tabs (a custom playlist's Processing) come before Output
     let (extra_tabs, extra_values) = extra;
     tabs.extend(extra_tabs);
     values.extend(extra_values);
+    tabs.push(FormTab::new("output", "Output", output).icon(Icon::ArrowUpRight));
     let settings = GeneralSettings::load().await?;
     tabs.extend(playlist_tabs::tabs(user, &settings).await?);
     values.extend(playlist_tabs::values(kind.owner(playlist.id), playlist.aiostreams_integration_id).await?);
@@ -742,6 +763,10 @@ pub(super) async fn prepare(
     // Without proxy access the proxy switches aren't drawn, and keep their columns
     if can_use_proxy(user) {
         set!(enable_proxy, enable_logo_proxy);
+    }
+    // `dehydrateStateUsing()`: held on while a custom playlist has pooled sources
+    if pooled(kind, playlist).await? {
+        after.enable_proxy = true;
     }
     // The locked toggle keeps its column (the panel's disabled toggle didn't save)
     if let Sometimes::Present(disabled) = input.disable_m3u_xtream_format

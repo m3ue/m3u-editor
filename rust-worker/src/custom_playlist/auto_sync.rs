@@ -356,7 +356,13 @@ pub async fn find_or_create_tag(name: &str, tag_type: &str) -> laravel::Result<i
     if let Some(id) = existing {
         return Ok(id);
     }
+    create_tag(name, tag_type).await
+}
 
+/// `Tag::create(['name' => [$locale => $name], 'type' => $type])`: a new tag, its slug
+/// `Str::slug()` of the name and its order after every other tag's (`SortableTrait`).
+pub async fn create_tag(name: &str, tag_type: &str) -> laravel::Result<i64> {
+    let locale = lang::locale();
     let highest: Option<i64> = db::table("tags").max("order_column").await?;
     let now = app_time::to_second(app_time::now(&GeneralSettings::load().await?.timezone()));
     // `name` and `slug` are plain `json` columns, which keep the text as written, so they're
@@ -378,6 +384,37 @@ pub async fn find_or_create_tag(name: &str, tag_type: &str) -> laravel::Result<i
             "id",
         )
         .await
+}
+
+/// A tag renamed in the app locale (HasTranslations' `setTranslation()`, keeping its other
+/// locales), its slug following (HasSlug's `saving`).
+pub async fn rename_tag(tag_id: i64, name: &str) -> laravel::Result<()> {
+    let locale = lang::locale();
+    let Some((names, slugs)) = db::table("tags")
+        .select(["name", "slug"])
+        .filter(col("id").eq(tag_id))
+        .first::<(Value, Value)>()
+        .await?
+    else {
+        return Ok(());
+    };
+    let mut names = names.as_object().cloned().unwrap_or_default();
+    let mut slugs = slugs.as_object().cloned().unwrap_or_default();
+    names.insert(locale.clone(), json!(name));
+    slugs.insert(locale, json!(strings::slug(name)));
+    let encoded_name = php_json::json_encode_ascii(&Value::Object(names));
+    let encoded_slug = php_json::json_encode_unescaped(&Value::Object(slugs));
+    let now = app_time::to_second(app_time::now(&GeneralSettings::load().await?.timezone()));
+    db::table("tags")
+        .filter(col("id").eq(tag_id))
+        .update(
+            Values::new()
+                .set("name", db::raw!("{encoded_name}::json"))
+                .set("slug", db::raw!("{encoded_slug}::json"))
+                .set("updated_at", now),
+        )
+        .await?;
+    Ok(())
 }
 
 /// `$customPlaylist->attachTag($tag)` (`syncWithoutDetaching()`): linked unless it already is.
