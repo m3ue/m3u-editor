@@ -168,3 +168,116 @@ async fn viewers_are_listed_cleared_relinked_and_deleted(app: Application) -> la
     );
     Ok(())
 }
+
+#[laravel::test]
+async fn a_viewers_watch_progress_is_listed_edited_and_marked(app: Application) -> laravel::Result<()> {
+    let bob = user("bob@example.com").await?;
+    let eve = user("eve@example.com").await?;
+    let playlist = playlist(&bob, "Provider").await?;
+    let viewer = viewer(playlist, "Kids", false).await?;
+    let movie: i64 = db::table("channels")
+        .insert_get_id(
+            Values::new()
+                .set("name", "Movie")
+                .set("title", "The Movie")
+                .set("user_id", bob.id)
+                .set("playlist_id", playlist)
+                .set("is_vod", true)
+                .set("year", "1999"),
+            "id",
+        )
+        .await?;
+    let watched = progress(viewer, Some(movie), None).await?;
+    let unlinked = progress(viewer, None, Some(603)).await?;
+    db::table("viewer_watch_progress")
+        .filter(col("id").eq(watched))
+        .update(
+            Values::new()
+                .set("position_seconds", 600)
+                .set("duration_seconds", 1200)
+                .set("watch_count", 2),
+        )
+        .await?;
+    db::table("viewer_watch_progress")
+        .filter(col("id").eq(unlinked))
+        .update(Values::new().set("title", "Lost Film"))
+        .await?;
+
+    app.get(format!("/playlist-viewers/{viewer}"))
+        .acting_as(&eve)
+        .await
+        .assert_not_found();
+    let response = app
+        .get(format!("/playlist-viewers/{viewer}?activeTab=vod"))
+        .acting_as(&bob)
+        .await;
+    let page = response.assert_ok().assert_inertia();
+    page.component("playlist-viewers/Show").equals("title", "Kids");
+    let rows = page.page().props["table"]["rows"].clone();
+    let row = |id: i64| {
+        rows.as_array()
+            .and_then(|rows| {
+                rows.iter()
+                    .find(|row| row["key"].as_str().and_then(|key| key.parse::<i64>().ok()) == Some(id))
+            })
+            .cloned()
+            .unwrap_or_default()
+    };
+    assert_eq!(row(watched)["cells"]["title"], "The Movie");
+    assert_eq!(row(watched)["descriptions"]["title"], "Movie · 1999");
+    assert_eq!(row(watched)["cells"]["progress"], 50);
+    assert_eq!(row(watched)["cells"]["completed"], "10:00 / 20:00 (50%)");
+    assert_eq!(row(watched)["cells"]["watch_count"], "2 plays");
+    assert_eq!(row(unlinked)["cells"]["title"], "Lost Film");
+    assert_eq!(row(unlinked)["cells"]["link_status"], "Not in playlist");
+
+    // Edit: the position clamped to the duration
+    app.put(format!("/watch-progress/{watched}"))
+        .acting_as(&bob)
+        .json(json!({"position": "1:30:00", "duration": "45:00", "completed": false}))
+        .await
+        .assert_redirect();
+    let (position, duration): (i32, Option<i32>) = db::table("viewer_watch_progress")
+        .select(["position_seconds", "duration_seconds"])
+        .filter(col("id").eq(watched))
+        .first()
+        .await?
+        .or_abort(404)?;
+    assert_eq!((position, duration), (2700, Some(2700)));
+    app.put(format!("/watch-progress/{watched}"))
+        .acting_as(&bob)
+        .json(json!({"position": "1:75"}))
+        .await
+        .assert_invalid(&["position"]);
+
+    // Unwatched restarts; watched completes at the duration
+    app.post("/watch-progress/mark-unwatched")
+        .acting_as(&bob)
+        .json(json!({"keys": [watched.to_string()]}))
+        .await
+        .assert_redirect();
+    app.post("/watch-progress/mark-watched")
+        .acting_as(&bob)
+        .json(json!({"keys": [watched.to_string(), unlinked.to_string()]}))
+        .await
+        .assert_redirect();
+    let (position, completed): (i32, bool) = db::table("viewer_watch_progress")
+        .select(["position_seconds", "completed"])
+        .filter(col("id").eq(watched))
+        .first()
+        .await?
+        .or_abort(404)?;
+    assert_eq!((position, completed), (2700, true));
+
+    // Someone else can't delete it
+    app.delete(format!("/watch-progress/{unlinked}"))
+        .acting_as(&eve)
+        .await
+        .assert_not_found();
+    app.delete(format!("/watch-progress/{unlinked}"))
+        .acting_as(&bob)
+        .await
+        .assert_redirect();
+    assert_eq!(stream_of(unlinked).await?, None);
+    Ok(())
+}

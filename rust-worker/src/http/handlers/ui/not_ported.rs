@@ -68,6 +68,7 @@ const RECORD_PORTED: &[&str] = &[
     "epg-maps",
     "epgs",
     "merged-epgs",
+    "playlist-viewers",
     "watch-history",
 ];
 

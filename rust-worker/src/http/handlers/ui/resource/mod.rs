@@ -676,6 +676,7 @@ pub enum Icon {
     Clock,
     Copy,
     Cpu,
+    Database,
     DatabaseBackup,
     Download,
     Ellipsis,

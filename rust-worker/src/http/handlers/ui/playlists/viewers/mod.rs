@@ -2,6 +2,8 @@
 //! as a playlist's username plays or opens it), with their watch record counts, Clear Watch
 //! Progress, the deletes (admin viewers stay), and the watch progress relink and its preview.
 
+mod view;
+
 use std::collections::HashMap;
 
 use laravel::auth::Authenticated;
@@ -27,6 +29,7 @@ pub(super) fn routes(route: &mut Router) {
     route.post("/playlist-viewers/relink", relink);
     route.delete("/playlist-viewers/{record}", destroy);
     route.post("/playlist-viewers/{record}/clear-progress", clear);
+    view::routes(route);
 }
 
 /// The columns the search box reads.
@@ -189,7 +192,7 @@ pub async fn index(
                 .cell("playlist", playlist)
                 .cell("watch_progress_count", count)
                 .cell("ulid", viewer.ulid.clone())
-                .actions(&["delete", "clear_watch_progress"]);
+                .actions(&["view", "delete", "clear_watch_progress"]);
             if viewer.is_admin {
                 row = row
                     .disable("delete")
@@ -246,6 +249,7 @@ pub async fn index(
                 .field(scope_field(&playlists)),
         ],
         row_actions: vec![
+            Action::visit("view", "View", "/playlist-viewers/{key}").icon(Icon::Eye).icon_only(),
             Action::delete("delete", "Delete", "/playlist-viewers/{key}").icon_only().confirm(
                 "Delete Playlist Viewer",
                 Some("Are you sure you would like to do this?"),

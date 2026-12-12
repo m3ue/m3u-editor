@@ -341,7 +341,7 @@ export type HealthSection = { title: string, description: string | null, icon: I
  * The icons actions may show (Lucide's, in `components/resource/icons.ts`). Add one in both
  * places.
  */
-export type Icon = "archive-restore" | "arrow-down-a-z" | "arrow-left" | "arrow-left-right" | "arrow-up-right" | "ban" | "bookmark" | "bell-ring" | "calendar-clock" | "calendar-days" | "check" | "circle-check" | "circle-help" | "circle-minus" | "circle-play" | "circle-stop" | "circle-x" | "clipboard-copy" | "clock" | "copy" | "cpu" | "database-backup" | "download" | "ellipsis" | "eraser" | "external-link" | "eye" | "eye-off" | "file-down" | "file-text" | "film" | "fingerprint" | "funnel" | "globe" | "id-card" | "image" | "hard-drive" | "hash" | "history" | "key-round" | "layers" | "languages" | "layout-grid" | "link" | "list" | "lock-open" | "mail" | "message-square" | "minus" | "pencil" | "plus" | "qr-code" | "refresh-cw" | "repeat" | "rocket" | "rotate-ccw" | "scissors" | "scroll-text" | "search" | "send" | "server" | "settings" | "shield-alert" | "shield-check" | "shrink" | "signal" | "smartphone" | "sparkles" | "square-plus" | "tag" | "trash2" | "triangle-alert" | "trophy" | "tv" | "undo2" | "unlink" | "upload" | "user" | "user-plus" | "venetian-mask" | "video" | "wifi" | "x" | "zap";
+export type Icon = "archive-restore" | "arrow-down-a-z" | "arrow-left" | "arrow-left-right" | "arrow-up-right" | "ban" | "bookmark" | "bell-ring" | "calendar-clock" | "calendar-days" | "check" | "circle-check" | "circle-help" | "circle-minus" | "circle-play" | "circle-stop" | "circle-x" | "clipboard-copy" | "clock" | "copy" | "cpu" | "database" | "database-backup" | "download" | "ellipsis" | "eraser" | "external-link" | "eye" | "eye-off" | "file-down" | "file-text" | "film" | "fingerprint" | "funnel" | "globe" | "id-card" | "image" | "hard-drive" | "hash" | "history" | "key-round" | "layers" | "languages" | "layout-grid" | "link" | "list" | "lock-open" | "mail" | "message-square" | "minus" | "pencil" | "plus" | "qr-code" | "refresh-cw" | "repeat" | "rocket" | "rotate-ccw" | "scissors" | "scroll-text" | "search" | "send" | "server" | "settings" | "shield-alert" | "shield-check" | "shrink" | "signal" | "smartphone" | "sparkles" | "square-plus" | "tag" | "trash2" | "triangle-alert" | "trophy" | "tv" | "undo2" | "unlink" | "upload" | "user" | "user-plus" | "venetian-mask" | "video" | "wifi" | "x" | "zap";
 
 /**
  * What a field takes.
@@ -1190,6 +1190,12 @@ export type PlaylistViewersIndex = {
     table: Table;
 };
 
+/** The props of the page `playlist-viewers/Show`. */
+export type PlaylistViewersShow = {
+    title: string;
+    table: Table;
+};
+
 /** A post process's form page. */
 export type PostProcessesEdit = {
     title: string;
@@ -1455,6 +1461,7 @@ export type PagePropsByComponent = {
     'playlist-auths/Edit': PlaylistAuthsEdit;
     'playlist-auths/Index': PlaylistAuthsIndex;
     'playlist-viewers/Index': PlaylistViewersIndex;
+    'playlist-viewers/Show': PlaylistViewersShow;
     'post-processes/Edit': PostProcessesEdit;
     'post-processes/Index': PostProcessesIndex;
     'profile/Edit': ProfileEdit;
