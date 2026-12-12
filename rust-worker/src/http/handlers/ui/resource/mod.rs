@@ -2032,6 +2032,14 @@ impl Field {
     }
 
     /// The text a text, email, textarea or select field starts with.
+    /// The options a multi-select or checkbox list starts with picked.
+    pub fn defaults(mut self, values: &[&str]) -> Self {
+        if let Input::MultiSelect { default, .. } | Input::Checkboxes { default, .. } = &mut self.input {
+            *default = values.iter().map(|value| (*value).to_owned()).collect();
+        }
+        self
+    }
+
     pub fn default(mut self, value: &str) -> Self {
         match &mut self.input {
             Input::Text { default }

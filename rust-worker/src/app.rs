@@ -16,7 +16,7 @@ pub const REVERB_APP_KEY: &str = "5e2a227aacd3bc04713e595428195896617947b8f5ec11
 /// SMTP settings.
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
-        .with_config(|config, _| {
+        .with_config(|config, env| {
             for app in &mut config.reverb.apps {
                 app.key = REVERB_APP_KEY.into();
             }
@@ -28,6 +28,9 @@ pub fn configure() -> ApplicationBuilder {
             config.session.cookie = "m3u_editor_ui_session".into();
             crate::http::handlers::ui::account::auth::configure(config.section_mut::<laravel_fortify::FortifyConfig>());
             crate::http::handlers::api_docs::configure(config);
+            // Sanctum's settings (`config/sanctum.php`), which the API Tokens page creates tokens
+            // with; its provider isn't registered, since the editor doesn't use its guard or routes
+            config.discover("laravel_sanctum", env);
         })
         .with_auth(|auth, config| {
             auth.session::<model::Users<User>>();

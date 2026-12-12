@@ -21,6 +21,7 @@ const PORTED: &[&str] = &[
     "m3u-proxy-stream-monitor",
     "media-server-integrations",
     "merged-epgs",
+    "personal-access-tokens",
     "playlists",
     "series",
     "settings",

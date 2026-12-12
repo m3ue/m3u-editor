@@ -637,6 +637,11 @@ export type Dashboard = {
 export type NotPorted = {
 };
 
+/** The user's tokens. */
+export type ApiTokensIndex = {
+    table: Table;
+};
+
 /** Asks for the password again before a sensitive change (Fortify's `password.confirm`). */
 export type AuthConfirmPassword = {
 };
@@ -881,6 +886,7 @@ export type SharedData = {
 export type PagePropsByComponent = {
     'Dashboard': Dashboard;
     'NotPorted': NotPorted;
+    'api-tokens/Index': ApiTokensIndex;
     'auth/ConfirmPassword': AuthConfirmPassword;
     'auth/Login': AuthLogin;
     'auth/TwoFactorChallenge': AuthTwoFactorChallenge;
