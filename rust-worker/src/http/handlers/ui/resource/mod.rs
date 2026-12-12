@@ -1111,6 +1111,9 @@ pub struct OptionsSource {
 pub struct Effect {
     pub when: Option<Value>,
     pub set: BTreeMap<String, Value>,
+    /// Only replaces a value that's empty or one this field's effects set (a default the
+    /// user hasn't edited), keeping what the user typed.
+    pub keeps_edits: bool,
 }
 
 /// Another field's value that shows a field.
@@ -1828,7 +1831,18 @@ impl Field {
                 .iter()
                 .map(|(field, value)| ((*field).to_owned(), value.clone()))
                 .collect(),
+            keeps_edits: false,
         });
+        self
+    }
+
+    /// `sets_on_change`, replacing only a value that's empty or one of this field's effects'
+    /// own (an untouched default), so what the user typed stays.
+    pub fn sets_defaults_on_change(mut self, when: Option<Value>, values: &[(&str, Value)]) -> Self {
+        self = self.sets_on_change(when, values);
+        if let Some(effect) = self.effects.last_mut() {
+            effect.keeps_edits = true;
+        }
         self
     }
 

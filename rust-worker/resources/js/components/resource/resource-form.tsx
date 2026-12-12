@@ -218,7 +218,7 @@ export function ResourceForm({ form }: { form: Form }) {
                                                             state.setData((current) => ({
                                                                 ...current,
                                                                 [field.name]: value,
-                                                                ...(effectsOf(field, value) as typeof current),
+                                                                ...(effectsOf(field, value, current) as typeof current),
                                                                 ...(others as typeof current),
                                                             }))
                                                         }

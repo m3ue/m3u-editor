@@ -641,6 +641,26 @@ pub async fn test_resolver(url: &str) -> ResolverTest {
     }
 }
 
+/// `validateCookiesFilePath($path)`: whether the proxy can read the cookies file at `path`
+/// (`GET /validate-cookies-file`), and its message.
+pub async fn validate_cookies_file(path: &str) -> (bool, String) {
+    let Some(endpoint) = endpoint("/validate-cookies-file") else {
+        return (false, "M3U Proxy base URL is not configured.".into());
+    };
+    let response = request(client::get(endpoint), 10).query([("path", path)]).await;
+    match answered(response) {
+        Ok(response) => {
+            let data = response.json::<Value>().unwrap_or(Value::Null);
+            (
+                data.get("valid").is_some_and(json::truthy),
+                data.get("message").map(json::to_string).unwrap_or_default(),
+            )
+        }
+        Err(Failure::Status(_)) => (false, "Proxy returned an unexpected response.".into()),
+        Err(Failure::Connection(error)) => (false, format!("Unable to reach proxy: {error}")),
+    }
+}
+
 /// What `checkWebhook()` found: whether the proxy's webhooks reach the editor, and why not.
 pub struct WebhookCheck {
     pub ok: bool,

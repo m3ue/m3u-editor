@@ -120,7 +120,12 @@ export type Direction = "asc" | "desc";
 /**
  * Values a field sets on others when it changes: to `when`, or to anything without one.
  */
-export type Effect = { when: JsonValue | null, set: { [key in string]: JsonValue }, };
+export type Effect = { when: JsonValue | null, set: { [key in string]: JsonValue }, 
+/**
+ * Only replaces a value that's empty or one this field's effects set (a default the
+ * user hasn't edited), keeping what the user typed.
+ */
+keeps_edits: boolean, };
 
 /**
  * The EPG's information and progress.
@@ -864,6 +869,18 @@ export type SourcesMigrateProvider = {
     table: Table;
 };
 
+/** A profile's form page. */
+export type StreamProfilesEdit = {
+    title: string;
+    actions: Array<Action>;
+    form: Form;
+};
+
+/** The profiles. */
+export type StreamProfilesIndex = {
+    table: Table;
+};
+
 /** The users. */
 export type UsersIndex = {
     table: Table;
@@ -931,6 +948,8 @@ export type PagePropsByComponent = {
     'sources/Edit': SourcesEdit;
     'sources/Index': SourcesIndex;
     'sources/MigrateProvider': SourcesMigrateProvider;
+    'stream-profiles/Edit': StreamProfilesEdit;
+    'stream-profiles/Index': StreamProfilesIndex;
     'users/Index': UsersIndex;
     'vod-groups/Index': VodGroupsIndex;
     'vods/Index': VodsIndex;

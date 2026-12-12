@@ -134,11 +134,27 @@ export function optionsFor(field: FieldDefinition, own: Choice[], data: Record<s
 }
 
 /** What a field's change sets on the other fields (its `effects` that hold, in order). */
-export function effectsOf(field: FieldDefinition, value: unknown): Record<string, unknown> {
+export function effectsOf(
+    field: FieldDefinition,
+    value: unknown,
+    current: Record<string, unknown> = {},
+): Record<string, unknown> {
     const set: Record<string, unknown> = {};
     for (const effect of field.effects) {
-        if (effect.when === null || effect.when === value) {
-            Object.assign(set, effect.set);
+        if (effect.when !== null && effect.when !== value) {
+            continue;
+        }
+        for (const [name, next] of Object.entries(effect.set)) {
+            // A default the user edited stays
+            const now = current[name];
+            const untouched =
+                now === undefined ||
+                now === null ||
+                (typeof now === 'string' && now.trim() === '') ||
+                field.effects.some((other) => other.set[name] === now);
+            if (!effect.keeps_edits || untouched) {
+                set[name] = next;
+            }
         }
     }
     return set;

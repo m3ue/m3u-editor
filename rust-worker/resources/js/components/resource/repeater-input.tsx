@@ -111,7 +111,7 @@ export function RepeaterInput({
                     ? {
                           ...item,
                           [field.name]: next as RepeaterItem[string],
-                          ...(effectsOf(field, next) as RepeaterItem),
+                          ...(effectsOf(field, next, item) as RepeaterItem),
                           ...(others as RepeaterItem),
                       }
                     : item,
@@ -288,6 +288,7 @@ export function RepeaterInput({
                                                         field={{ ...field, name: `${name}.${index}.${field.name}` }}
                                                         value={editable(item[field.name])}
                                                         error={errors[`${name}.${index}.${field.name}`]}
+                                                        errors={errors}
                                                         context={scope}
                                                         onChange={(next, others) => set(index, field, next, others)}
                                                     />

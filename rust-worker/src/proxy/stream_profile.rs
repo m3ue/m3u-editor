@@ -13,6 +13,7 @@ pub struct StreamProfile {
     pub id: i64,
     pub user_id: i64,
     pub name: Option<String>,
+    pub description: Option<String>,
     pub args: Option<String>,
     pub format: Option<String>,
     pub backend: Option<String>,

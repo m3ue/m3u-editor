@@ -185,9 +185,10 @@ export const navigation: NavSection[] = [
             {
                 title: 'Stream Profiles',
                 href: '/stream-profiles',
+                ported: true,
                 icon: SlidersHorizontal,
                 tabs: [
-                    { title: 'Stream Profiles', href: '/stream-profiles' },
+                    { title: 'Stream Profiles', href: '/stream-profiles', ported: true },
                     { title: 'Stream File Settings', href: '/stream-file-settings' },
                 ],
             },
