@@ -5,6 +5,7 @@
 
 mod content;
 mod form;
+mod schedule_builder;
 
 use std::collections::HashMap;
 
@@ -50,6 +51,7 @@ pub(super) fn routes(route: &mut Router) {
     route.post("/networks/{record}/start", start);
     route.post("/networks/{record}/stop", stop);
     content::routes(route);
+    schedule_builder::routes(route);
 }
 
 /// `canAccess()`: the proxy integration is on and the user may use integrations.

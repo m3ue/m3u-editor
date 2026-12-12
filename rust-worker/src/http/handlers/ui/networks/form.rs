@@ -639,6 +639,14 @@ async fn header_actions(network: &NetworkRow) -> laravel::Result<Vec<Action>> {
         }
         menu.push(generate);
     }
+    menu.push(
+        Action::visit(
+            "schedule_builder",
+            "Schedule Builder",
+            format!("{PATH}/{id}/schedule-builder"),
+        )
+        .icon(Icon::CalendarDays),
+    );
     if let Some(playlist) = network.network_playlist_id {
         menu.push(Action::visit("playlist", "View Playlist", format!("/playlists/{playlist}/edit")).icon(Icon::Eye));
     }

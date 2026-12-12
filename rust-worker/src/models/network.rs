@@ -64,6 +64,7 @@ pub struct NetworkProgramme {
     pub duration_seconds: i32,
     pub contentable_type: String,
     pub contentable_id: i64,
+    pub sort_order: i32,
     pub pinned_start_time: Option<DateTime>,
     pub created_at: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,

@@ -52,6 +52,16 @@ export type BrowseCatalog = { id: string, kind: string, name: string, searchable
 
 export type BrowseServer = { id: number, name: string, edit_url: string, };
 
+export type BuilderNetwork = { id: number, name: string, schedule_type: string, schedule_window_days: number, 
+/**
+ * `per_day` or `weekly`.
+ */
+recurrence_mode: string, gap_seconds: number, edit_url: string, 
+/**
+ * The edit page's Schedule Settings tab, where the schedule type is picked.
+ */
+settings_url: string, };
+
 /**
  * A select's option.
  */
@@ -1173,6 +1183,12 @@ export type NetworksIndex = {
     table: Table;
 };
 
+/** The props of the page `networks/ScheduleBuilder`. */
+export type NetworksScheduleBuilder = {
+    title: string;
+    network: BuilderNetwork;
+};
+
 /** An auth's form page. */
 export type PlaylistAuthsEdit = {
     title: string;
@@ -1458,6 +1474,7 @@ export type PagePropsByComponent = {
     'merged-playlists/Index': MergedPlaylistsIndex;
     'networks/Edit': NetworksEdit;
     'networks/Index': NetworksIndex;
+    'networks/ScheduleBuilder': NetworksScheduleBuilder;
     'playlist-auths/Edit': PlaylistAuthsEdit;
     'playlist-auths/Index': PlaylistAuthsIndex;
     'playlist-viewers/Index': PlaylistViewersIndex;

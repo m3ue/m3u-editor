@@ -594,6 +594,7 @@ async fn create_programme(
         duration_seconds: duration as i32,
         contentable_type: content.class().to_string(),
         contentable_id: content.id(),
+        sort_order: 0,
         pinned_start_time: pinned_start_time,
         created_at: Some(model_stamp(stamp)),
         updated_at: Some(model_stamp(stamp)),
