@@ -52,6 +52,7 @@ pub async fn edit(
     Ok(Edit {
         title: playlist.name.clone(),
         actions: vec![
+            Action::visit("view", "View Playlist", format!("{}/{id}", KIND.path())).icon(Icon::Eye),
             Action::delete("delete", "Delete", format!("{}/{id}?to=index", KIND.path()))
                 .icon(Icon::Trash2)
                 .confirm("Delete", Some("Are you sure you would like to do this?"), "Delete"),

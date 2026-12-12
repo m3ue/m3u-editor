@@ -214,6 +214,9 @@ pub async fn index(
             Action::visit("edit", "Edit", "/merged-playlists/{key}/edit")
                 .icon(Icon::Pencil)
                 .icon_only(),
+            Action::visit("view", "View", "/merged-playlists/{key}")
+                .icon(Icon::Eye)
+                .icon_only(),
         ],
         bulk_actions: vec![
             Action::delete("delete", "Delete selected", "/merged-playlists").confirm(

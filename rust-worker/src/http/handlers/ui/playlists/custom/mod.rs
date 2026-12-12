@@ -266,6 +266,9 @@ pub async fn index(
             Action::visit("edit", "Edit", "/custom-playlists/{key}/edit")
                 .icon(Icon::Pencil)
                 .icon_only(),
+            Action::visit("view", "View", "/custom-playlists/{key}")
+                .icon(Icon::Eye)
+                .icon_only(),
         ],
         bulk_actions: vec![
             Action::delete("delete", "Delete selected", "/custom-playlists").confirm(

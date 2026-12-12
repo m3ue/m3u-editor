@@ -427,6 +427,9 @@ pub(super) fn row_actions() -> Vec<Action> {
         Action::visit("edit", "Edit", format!("{PATH}/{{key}}/edit"))
             .icon(Icon::Pencil)
             .icon_only(),
+        Action::visit("view", "View", format!("{PATH}/{{key}}"))
+            .icon(Icon::Eye)
+            .icon_only(),
     ]
 }
 
