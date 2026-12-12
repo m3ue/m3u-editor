@@ -323,7 +323,12 @@ button: string, heading: string,
 /**
  * A "Clear all" beside the label, confirmed with this question.
  */
-clearable: string | null, } | { "type": "tags", default: Array<string>, suggestions: Array<string>, } | { "type": "buttons", options: Array<Choice>, default: string | null, } | { "type": "file", accept: Array<string>, } | { "type": "checkboxes", options: Array<Choice>, default: Array<string>, bulk_toggleable: boolean, };
+clearable: string | null, } | { "type": "tags", default: Array<string>, suggestions: Array<string>, } | { "type": "buttons", options: Array<Choice>, default: string | null, } | { "type": "file", accept: Array<string>, } | { "type": "checkboxes", options: Array<Choice>, default: Array<string>, bulk_toggleable: boolean, 
+/**
+ * A field of the form whose value is the options (a list of [`Choice`]), in place of
+ * `options`: for options an action finds (a server's libraries).
+ */
+options_field: string | null, } | { "type": "hidden", default: JsonValue, };
 
 export type JsonValue = number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
 
@@ -660,6 +665,13 @@ export type GroupsIndex = {
     table: Table;
 };
 
+/** A media server's form page. */
+export type MediaServerIntegrationsEdit = {
+    title: string;
+    actions: Array<Action>;
+    form: Form;
+};
+
 /** The media servers. */
 export type MediaServerIntegrationsIndex = {
     subheading: string;
@@ -778,6 +790,7 @@ export type PagePropsByComponent = {
     'epgs/Show': EpgsShow;
     'groups/Edit': GroupsEdit;
     'groups/Index': GroupsIndex;
+    'media-server-integrations/Edit': MediaServerIntegrationsEdit;
     'media-server-integrations/Index': MediaServerIntegrationsIndex;
     'merged-epgs/Index': MergedEpgsIndex;
     'merged-epgs/Show': MergedEpgsShow;

@@ -226,7 +226,11 @@ pub async fn fetch_libraries(integration_id: i64, timezone: &TimeZone) -> larave
             return Ok(Vec::new());
         }
     };
-    let mut client = Sync::client(&options, timezone);
+    libraries_of(&options, timezone, integration_id).await
+}
+
+async fn libraries_of(options: &Options, timezone: &TimeZone, integration_id: i64) -> laravel::Result<Vec<Value>> {
+    let mut client = Sync::client(options, timezone);
     Ok(match options.kind.as_str() {
         "aiostreams" => {
             let catalogs = MediaServerIntegration::query()
@@ -383,5 +387,227 @@ impl Sync<'_> {
             libraries.push(entry);
         }
         libraries
+    }
+}
+
+/// The connection fields of a media server form (`(new MediaServerIntegration)->forceFill()`
+/// from the form's state).
+#[derive(Debug, Clone, Default)]
+pub struct FormConnection {
+    /// The record being edited (`$record?->id`).
+    pub id: Option<i64>,
+    pub user_id: i64,
+    pub kind: String,
+    pub host: Option<String>,
+    pub port: Option<i32>,
+    pub ssl: bool,
+    pub api_key: Option<String>,
+    pub auth_method: Option<String>,
+    pub server_username: Option<String>,
+    pub server_user_id: Option<String>,
+    pub webdav_username: Option<String>,
+    pub webdav_password: Option<String>,
+    pub webdav_base_path: Option<String>,
+    pub skip_ssl_verify: bool,
+    pub local_media_paths: Option<Value>,
+    pub scan_recursive: bool,
+    pub video_extensions: Option<Value>,
+    pub manifest_url: Option<String>,
+}
+
+impl FormConnection {
+    fn settings(&self) -> crate::models::MediaServerSyncSettings {
+        crate::models::MediaServerSyncSettings {
+            id: self.id.unwrap_or_default(),
+            name: String::new(),
+            kind: self.kind.clone(),
+            host: self.host.clone(),
+            port: self.port,
+            api_key: self.api_key.clone(),
+            ssl: self.ssl,
+            enabled: true,
+            genre_handling: "primary".to_owned(),
+            import_movies: true,
+            import_series: true,
+            user_id: self.user_id,
+            playlist_id: None,
+            status: "idle".to_owned(),
+            progress: 0,
+            movie_progress: 0,
+            series_progress: 0,
+            available_libraries: None,
+            selected_library_ids: None,
+            local_media_paths: self.local_media_paths.clone(),
+            scan_recursive: self.scan_recursive,
+            video_extensions: self.video_extensions.clone(),
+            auto_fetch_metadata: true,
+            webdav_username: self.webdav_username.clone(),
+            webdav_password: self.webdav_password.clone(),
+            webdav_base_path: self.webdav_base_path.clone(),
+            skip_ssl_verify: self.skip_ssl_verify,
+            use_torrent_parser: false,
+            manifest_url: self.manifest_url.clone(),
+            aiostreams_enable_all_catalogs: true,
+            aiostreams_selected_catalog_ids: None,
+            __connection: Default::default(),
+        }
+    }
+
+    pub(crate) fn connection(&self) -> crate::proxy::media_server::Integration {
+        crate::proxy::media_server::Integration {
+            id: self.id.unwrap_or_default(),
+            user_id: self.user_id,
+            name: String::new(),
+            kind: self.kind.clone(),
+            enabled: true,
+            host: self.host.clone(),
+            port: self.port,
+            ssl: self.ssl,
+            api_key: self.api_key.clone(),
+            auth_method: self.auth_method.clone(),
+            server_user_id: self.server_user_id.clone(),
+            server_username: self.server_username.clone(),
+            webdav_username: self.webdav_username.clone(),
+            webdav_password: self.webdav_password.clone(),
+            playlist_id: None,
+            plex_management_enabled: false,
+            plex_dvr_id: None,
+            plex_dvr_tuners: None,
+            updated_at: None,
+            __connection: Default::default(),
+        }
+    }
+
+    async fn options(&self) -> Result<Options, String> {
+        lifecycle::form_options(&self.settings(), self.connection()).await
+    }
+}
+
+/// `testConnection()` on the form's connection.
+pub async fn test_form_connection(form: &FormConnection, timezone: &TimeZone) -> laravel::Result<ConnectionTest> {
+    let options = match form.options().await {
+        Ok(options) => options,
+        Err(message) => return Ok(ConnectionTest::failed(message)),
+    };
+    let client = Sync::client(&options, timezone);
+    Ok(match options.kind.as_str() {
+        "plex" => match client.probe("/").await {
+            Ok(data) => ConnectionTest::connected(
+                "Connection successful",
+                or_unknown(data.pointer("/MediaContainer/friendlyName")),
+                or_unknown(data.pointer("/MediaContainer/version")),
+            ),
+            Err(message) => ConnectionTest::failed(message),
+        },
+        "local" => local_test(&options),
+        "webdav" => client.webdav_test().await,
+        _ => match client.probe("/System/Info/Public").await {
+            Ok(data) => ConnectionTest::connected(
+                "Connection successful",
+                or_unknown(data.get("ServerName")),
+                or_unknown(data.get("Version")),
+            ),
+            Err(message) => ConnectionTest::failed(message),
+        },
+    })
+}
+
+/// `fetchLibraries()` on the form's connection.
+pub async fn fetch_form_libraries(form: &FormConnection, timezone: &TimeZone) -> laravel::Result<Vec<Value>> {
+    let Ok(options) = form.options().await else {
+        return Ok(Vec::new());
+    };
+    libraries_of(&options, timezone, form.id.unwrap_or_default()).await
+}
+
+/// AIOStreams' `testConnection()` on a manifest URL: its catalogs and message, or why not.
+pub async fn fetch_manifest(
+    manifest_url: &str,
+    timezone: &TimeZone,
+) -> laravel::Result<Result<(Vec<Value>, String), String>> {
+    let form = FormConnection {
+        kind: "aiostreams".to_owned(),
+        manifest_url: Some(manifest_url.to_owned()),
+        ..FormConnection::default()
+    };
+    let mut options = match form.options().await {
+        Ok(options) => options,
+        Err(message) => return Ok(Err(message)),
+    };
+    // A form's manifest has no selection to prune
+    if let Some(aiostreams) = options.aiostreams.as_mut() {
+        aiostreams.enable_all_catalogs = true;
+    }
+    let client = Sync::client(&options, timezone);
+    Ok(match client.aiostreams_manifest().await {
+        Ok(manifest) => Ok((manifest.catalogs, manifest.message)),
+        Err(error) => Err(error.to_string()),
+    })
+}
+
+/// What `EmbyJellyfinService::authenticateByName()` answers.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Login {
+    SignedIn { access_token: String, user_id: String },
+    Failed(String),
+}
+
+/// `authenticateByName()`: a server user's session token, for a password that is never stored.
+pub async fn authenticate_by_name(form: &FormConnection, username: &str, password: &str) -> Login {
+    let connection = form.connection();
+    let base_url = connection.base_url();
+    let key = laravel::config().app.key.clone().unwrap_or_default();
+    let device = hash::sha1(&format!(
+        "m3u-editor:user:{key}|{}|{}",
+        base_url.trim_end_matches('/'),
+        username.to_lowercase()
+    ))[..32]
+        .to_owned();
+    let version = crate::support::version::dev_config("version").unwrap_or_else(|| "1.0.0".into());
+    let authorization = format!(
+        "MediaBrowser Client=\"m3u editor\", Device=\"m3u editor\", DeviceId=\"{device}\", Version=\"{version}\""
+    );
+    // Jellyfin 12 only reads the standard Authorization header; Emby reads X-Emby-Authorization
+    let header = if form.kind == "jellyfin" {
+        "Authorization"
+    } else {
+        "X-Emby-Authorization"
+    };
+    let response = laravel::http::client::post(format!("{}/Users/AuthenticateByName", base_url.trim_end_matches('/')))
+        .timeout(laravel::time::ToSpan::seconds(30))
+        .configure_transport(|transport| transport.redirect(laravel::http::client::reqwest::redirect::Policy::none()))
+        .header(header, authorization)
+        .header("Accept", "application/json")
+        .json(json!({"Username": username, "Pw": password}))
+        .send()
+        .await;
+    let response = match response {
+        Ok(response) => response,
+        Err(laravel::http::client::Error::Status(response)) => *response,
+        Err(error) => {
+            tracing::warn!(integration_id = form.id, %error, "EmbyJellyfinService: User login failed");
+            return Login::Failed(crate::support::lang::trans(
+                "Login failed: :error",
+                &[("error", &error.to_string())],
+            ));
+        }
+    };
+    let status = response.status().as_u16();
+    if status == 401 || status == 403 {
+        return Login::Failed(crate::support::lang::get("Invalid username or password."));
+    }
+    let body: Value = serde_json::from_slice(response.bytes()).unwrap_or(Value::Null);
+    let text = |pointer: &str| {
+        body.pointer(pointer)
+            .and_then(Value::as_str)
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned)
+    };
+    match (response.successful(), text("/AccessToken"), text("/User/Id")) {
+        (true, Some(access_token), Some(user_id)) => Login::SignedIn { access_token, user_id },
+        _ => Login::Failed(crate::support::lang::trans(
+            "Login failed. Server returned status: :status",
+            &[("status", &status.to_string())],
+        )),
     }
 }

@@ -167,7 +167,9 @@ export function ResourceForm({ form }: { form: Form }) {
                             if (!isVisible(section, state.data)) {
                                 return null;
                             }
-                            const visible = section.fields.filter((field) => isVisible(field, state.data));
+                            const visible = section.fields.filter(
+                                (field) => isVisible(field, state.data) && field.input.type !== 'hidden',
+                            );
                             return (
                                 <Card key={section.label ?? index}>
                                     {(section.label || section.description) && (

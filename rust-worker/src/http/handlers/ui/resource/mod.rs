@@ -1247,6 +1247,13 @@ pub enum Input {
         options: Vec<Choice>,
         default: Vec<String>,
         bulk_toggleable: bool,
+        /// A field of the form whose value is the options (a list of [`Choice`]), in place of
+        /// `options`: for options an action finds (a server's libraries).
+        options_field: Option<String>,
+    },
+    /// A value the form keeps and posts without drawing it (Filament's `Hidden`).
+    Hidden {
+        default: Value,
     },
 }
 
@@ -1550,6 +1557,11 @@ impl Field {
         Self::new(name, label, Input::Select { options, default: None })
     }
 
+    /// A value kept and posted, not drawn (Filament's `Hidden`).
+    pub fn hidden(name: &str, default: Value) -> Self {
+        Self::new(name, "", Input::Hidden { default })
+    }
+
     /// Checkboxes over `(value, label, description)` options.
     pub fn checkboxes(
         name: &str,
@@ -1572,6 +1584,7 @@ impl Field {
                 options,
                 default: Vec::new(),
                 bulk_toggleable: false,
+                options_field: None,
             },
         )
     }
@@ -1977,7 +1990,16 @@ impl Field {
             | Input::Tags { .. }
             | Input::SearchSelect { .. }
             | Input::TableSelect { .. }
-            | Input::Checkboxes { .. } => {}
+            | Input::Checkboxes { .. }
+            | Input::Hidden { .. } => {}
+        }
+        self
+    }
+
+    /// A checkbox field's options, read from another field's value (a list of [`Choice`]).
+    pub fn options_from_field(mut self, field: &str) -> Self {
+        if let Input::Checkboxes { options_field, .. } = &mut self.input {
+            *options_field = Some(field.to_owned());
         }
         self
     }
@@ -2013,7 +2035,8 @@ impl Field {
         self.visible_when_equals(toggle, true)
     }
 
-    /// Shown only while `field` holds `value` (and any other conditions hold).
+    /// Shown only while `field` holds `value` (and any other conditions hold); a list of
+    /// values holds while the field holds any of them.
     pub fn visible_when_equals(mut self, field: &str, value: impl Into<Value>) -> Self {
         self.visible_when.push(Condition {
             field: field.to_owned(),

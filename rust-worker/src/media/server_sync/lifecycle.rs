@@ -38,7 +38,16 @@ pub(super) async fn client_options(integration_id: i64) -> laravel::Result<Optio
     let Some(integration) = find(integration_id).await? else {
         return Ok(None);
     };
-    Ok(Some(options(&integration, None, String::new()).await))
+    Ok(Some(options(&integration, None, None, String::new()).await))
+}
+
+/// The options for an integration the form describes (not saved yet, or being edited), with
+/// its connection.
+pub(super) async fn form_options(
+    integration: &MediaServerSyncSettings,
+    connection: ServerConnection,
+) -> Result<Options, String> {
+    options(integration, Some(connection), None, String::new()).await
 }
 
 fn stamp(now: Option<Timestamp>, timezone: &TimeZone) -> Timestamp {
@@ -95,7 +104,7 @@ pub async fn start(integration_id: i64, batch_no: String, timezone: &TimeZone) -
             return Ok(None);
         }
     };
-    match options(&integration, Some(&playlist), batch_no).await {
+    match options(&integration, None, Some(&playlist), batch_no).await {
         Ok(options) => Ok(Some(options)),
         Err(message) => {
             fail_start(&integration, Some(&playlist), message, timezone).await?;
@@ -340,6 +349,7 @@ fn filled(value: Option<&str>) -> Option<String> {
 /// `MediaServerService::make()` throws for a type it doesn't sync.
 async fn options(
     integration: &MediaServerSyncSettings,
+    connection: Option<ServerConnection>,
     playlist: Option<&Playlist>,
     batch_no: String,
 ) -> Result<Options, String> {
@@ -400,12 +410,15 @@ async fn options(
                     "Cannot assign null to property App\\Services\\{service}::$apiKey of type string"
                 ));
             }
-            let connection = ServerConnection::query()
-                .filter(ServerConnection::id.eq(integration.id))
-                .first()
-                .await
-                .map_err(|error| error.to_string())?
-                .ok_or_else(|| "the media server integration is gone".to_owned())?;
+            let connection = match connection {
+                Some(connection) => connection,
+                None => ServerConnection::query()
+                    .filter(ServerConnection::id.eq(integration.id))
+                    .first()
+                    .await
+                    .map_err(|error| error.to_string())?
+                    .ok_or_else(|| "the media server integration is gone".to_owned())?,
+            };
             options.base_url = connection.base_url();
             options.request_timeout = ServerConnection::request_timeout();
             if kind == "plex" {

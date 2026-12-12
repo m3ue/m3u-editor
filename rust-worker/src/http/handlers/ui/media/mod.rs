@@ -7,6 +7,26 @@ use laravel::prelude::*;
 /// The domain's pages.
 pub(super) fn routes(route: &mut Router) {
     route.get("/media-server-integrations", servers::index);
+    route.post("/media-server-integrations", servers::form::store);
+    route.get("/media-server-integrations/create", servers::form::create);
+    route.get("/media-server-integrations/{record}/edit", servers::form::edit);
+    route.put("/media-server-integrations/{record}", servers::form::update);
+    route.post(
+        "/media-server-integrations/{record}/test-discover",
+        servers::form::test_discover,
+    );
+    route.post(
+        "/media-server-integrations/{record}/test-webdav",
+        servers::form::test_webdav,
+    );
+    route.post(
+        "/media-server-integrations/{record}/scan-local",
+        servers::form::scan_local,
+    );
+    route.post(
+        "/media-server-integrations/{record}/test-aiostreams",
+        servers::form::test_aiostreams,
+    );
     route.post("/media-server-integrations/sync", servers::sync_selected);
     route.post("/media-server-integrations/reset", servers::reset_selected);
     route.delete("/media-server-integrations", servers::destroy_selected);

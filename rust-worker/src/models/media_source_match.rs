@@ -47,6 +47,36 @@ pub struct MediaServerIntegration {
     pub total_movies: i32,
     pub total_series: i32,
     pub sync_stats: Option<Json<serde_json::Value>>,
+    pub api_key: Option<String>,
+    pub ssl: bool,
+    pub genre_handling: String,
+    pub import_movies: bool,
+    pub import_series: bool,
+    pub auto_sync: bool,
+    pub sync_interval: String,
+    pub local_media_paths: Option<Json<serde_json::Value>>,
+    pub metadata_source: String,
+    pub scan_recursive: bool,
+    pub video_extensions: Option<Json<serde_json::Value>>,
+    pub auto_fetch_metadata: bool,
+    pub webdav_username: Option<String>,
+    pub webdav_password: Option<String>,
+    pub webdav_base_path: Option<String>,
+    pub skip_ssl_verify: bool,
+    pub use_torrent_parser: bool,
+    pub aiostreams_tmdb_enrich: bool,
+    pub auth_method: String,
+    pub server_username: Option<String>,
+    pub server_user_id: Option<String>,
+    pub aiostreams_movie_profile_id: Option<i64>,
+    pub aiostreams_series_profile_id: Option<i64>,
+}
+
+impl MediaServerIntegration {
+    /// `usesUserLogin()`: an Emby or Jellyfin server signed in as a server user.
+    pub fn uses_user_login(&self) -> bool {
+        matches!(self.kind.as_str(), "emby" | "jellyfin") && self.auth_method == "user"
+    }
 }
 
 impl crate::models::Keyed for MediaServerIntegration {

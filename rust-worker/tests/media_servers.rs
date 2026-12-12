@@ -357,3 +357,206 @@ async fn testing_a_connection_and_refreshing_libraries(app: Application) -> lara
     let _ = std::fs::remove_dir_all(&folder);
     Ok(())
 }
+
+/// The edit page a test's redirect goes back to, with what it flashed.
+async fn page_after(
+    app: &Application,
+    user: &User,
+    id: i64,
+    response: &laravel::testing::TestResponse,
+) -> laravel::inertia::AssertablePage {
+    response.assert_redirect();
+    app.get(format!("/media-server-integrations/{id}/edit"))
+        .acting_as(user)
+        .with_cookies_from(response)
+        .await
+        .assert_ok()
+        .assert_inertia()
+}
+
+#[laravel::test]
+async fn editing_a_media_server(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    // The Requests tab is for users who may use integrations
+    db::table("users")
+        .filter(col("id").eq(alice.id))
+        .update(Values::new().set("permissions", json!(["use_integrations"])))
+        .await?;
+    let alice = User::query()
+        .filter(col("id").eq(alice.id))
+        .first()
+        .await?
+        .or_abort(404)?;
+    let bob = user("bob@example.com").await?;
+    let library = playlist(&alice, "Library").await?;
+    let den = server(
+        &alice,
+        "Den",
+        "emby",
+        Values::new()
+            .set("playlist_id", library)
+            .set("host", "10.0.0.2")
+            .set("api_key", "stored-key")
+            .set(
+                "available_libraries",
+                json!([{"id": "7", "name": "Films", "type": "movies", "item_count": 3}]),
+            )
+            .set("selected_library_ids", json!(["7"])),
+    )
+    .await?;
+
+    app.get(format!("/media-server-integrations/{den}/edit"))
+        .acting_as(&bob)
+        .await
+        .assert_status(404);
+    app.get(format!("/media-server-integrations/{den}/edit"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("media-server-integrations/Edit")
+        .equals("form.url", format!("/media-server-integrations/{den}"))
+        .equals("form.values.port", "8096")
+        .equals("form.values.selected_library_ids", json!(["7"]))
+        .equals("form.values.library_choices.0.label", "Films [Movies] (3 items)");
+
+    // A server that imports needs a library picked
+    app.put(format!("/media-server-integrations/{den}"))
+        .acting_as(&alice)
+        .json(json!({
+            "name": "Den", "host": "10.0.0.2", "port": 8096, "ssl": false, "api_key": "",
+            "auth_method": "api_key", "enabled": true, "import_movies": true, "import_series": false,
+            "available_libraries": [{"id": "7"}], "selected_library_ids": [],
+        }))
+        .await
+        .assert_invalid(&["selected_library_ids"]);
+
+    // A blank API key keeps the stored one
+    app.put(format!("/media-server-integrations/{den}"))
+        .acting_as(&alice)
+        .json(json!({
+            "name": "Den Server", "host": "10.0.0.3", "port": 8920, "ssl": true, "api_key": "",
+            "auth_method": "api_key", "enabled": true, "import_movies": true, "import_series": true,
+            "genre_handling": "all", "available_libraries": [{"id": "7"}], "selected_library_ids": ["7"],
+            "auto_sync": false, "sync_interval": "0 0 * * *", "request_enabled": true,
+        }))
+        .await
+        .assert_redirect();
+    assert_eq!(
+        value::<String>("media_server_integrations", den, "name").await?,
+        "Den Server"
+    );
+    assert_eq!(value::<i32>("media_server_integrations", den, "port").await?, 8920);
+    assert_eq!(
+        value::<String>("media_server_integrations", den, "api_key").await?,
+        "stored-key"
+    );
+    assert_eq!(
+        value::<String>("media_server_integrations", den, "genre_handling").await?,
+        "all"
+    );
+    assert_eq!(
+        value::<String>("media_server_integrations", den, "sync_interval").await?,
+        "0 0 * * *"
+    );
+    assert_eq!(
+        db::table("playlist_request_settings")
+            .filter(col("playlist_id").eq(library))
+            .value::<bool>("enabled")
+            .await?,
+        Some(true)
+    );
+
+    // A user sign-in needs a password the first time, and saves nothing without one
+    let response = app
+        .put(format!("/media-server-integrations/{den}"))
+        .acting_as(&alice)
+        .from(&format!("/media-server-integrations/{den}/edit"))
+        .json(json!({
+            "name": "Den Server", "host": "10.0.0.3", "port": 8920, "auth_method": "user",
+            "server_username": "viewer", "server_password": "", "enabled": false,
+        }))
+        .await;
+    page_after(&app, &alice, den, &response)
+        .await
+        .flash("toast.message", "Sign In Failed")
+        .flash("toast.description", "Enter the password to sign in.");
+    assert_eq!(
+        value::<String>("media_server_integrations", den, "auth_method").await?,
+        "api_key"
+    );
+    assert!(value::<bool>("media_server_integrations", den, "enabled").await?);
+    Ok(())
+}
+
+#[laravel::test]
+async fn creating_a_media_server_starts_its_sync(app: Application) -> laravel::Result<()> {
+    let queue = queue::fake().only::<StartMediaServerSync>();
+    let alice = user("alice@example.com").await?;
+    let folder = std::env::temp_dir().join(format!("m3ue-media-{}", laravel::str::uuid()));
+    std::fs::create_dir_all(&folder).map_err(|error| laravel::Error::msg(error.to_string()))?;
+    std::fs::write(folder.join("One (2001).mkv"), b"").map_err(|error| laravel::Error::msg(error.to_string()))?;
+    let path = folder.to_string_lossy().to_string();
+
+    app.get("/media-server-integrations/create")
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("media-server-integrations/Edit")
+        .equals("form.url", "/media-server-integrations")
+        .equals("form.values.type", "emby");
+
+    // Scan & Discover picks every path it finds
+    let response = app
+        .post("/media-server-integrations/create/scan-local")
+        .acting_as(&alice)
+        .from("/media-server-integrations/create")
+        .json(json!({"type": "local", "local_media_paths": [{"name": "Films", "path": path, "type": "movies"}]}))
+        .await;
+    response.assert_redirect();
+    let page = app
+        .get("/media-server-integrations/create")
+        .acting_as(&alice)
+        .with_cookies_from(&response)
+        .await
+        .assert_inertia();
+    page.flash("toast.message", "Scan Complete").flash(
+        "form_state.selected_library_ids",
+        json!([app::support::hash::md5(&path)]),
+    );
+
+    // An emby server needs its API key
+    app.post("/media-server-integrations")
+        .acting_as(&alice)
+        .json(json!({"name": "Den", "type": "emby", "host": "10.0.0.2", "port": 8096, "enabled": true, "import_movies": false, "import_series": false}))
+        .await
+        .assert_invalid(&["api_key"]);
+
+    app.post("/media-server-integrations")
+        .acting_as(&alice)
+        .json(json!({
+            "name": "Films", "type": "local", "enabled": true, "import_movies": true, "import_series": true,
+            "local_media_paths": [{"name": "Films", "path": path, "type": "movies"}],
+            "scan_recursive": true, "video_extensions": ["mkv"],
+        }))
+        .await
+        .assert_redirect();
+    let created: i64 = db::table("media_server_integrations")
+        .filter(col("name").eq("Films"))
+        .value::<i64>("id")
+        .await?
+        .or_abort(404)?;
+    assert_eq!(
+        value::<String>("media_server_integrations", created, "status").await?,
+        "processing"
+    );
+    assert_eq!(value::<i32>("media_server_integrations", created, "port").await?, 0);
+    assert_eq!(
+        value::<i64>("media_server_integrations", created, "user_id").await?,
+        alice.id
+    );
+    queue.assert_pushed_where::<StartMediaServerSync>(|job| job.integration_id == created);
+    let _ = std::fs::remove_dir_all(&folder);
+    Ok(())
+}

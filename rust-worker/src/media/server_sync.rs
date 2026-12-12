@@ -32,7 +32,10 @@ mod preflight;
 pub mod torrent;
 mod webdav;
 
-pub use client::{ConnectionTest, fetch_libraries, test_connection};
+pub use client::{
+    ConnectionTest, FormConnection, Login, authenticate_by_name, fetch_form_libraries, fetch_libraries, fetch_manifest,
+    test_connection, test_form_connection,
+};
 pub use library::LibraryOptions;
 pub use lifecycle::{finish, job_failed, start};
 pub use plex::PlexLibraries;

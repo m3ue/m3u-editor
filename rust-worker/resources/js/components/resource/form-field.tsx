@@ -91,6 +91,8 @@ export function initialValue(field: FieldDefinition, values?: Record<string, unk
             return field.input.default;
         case 'checkboxes':
             return field.input.default;
+        case 'hidden':
+            return field.input.default as FieldValue;
         case 'file':
             return null;
         case 'password':
@@ -108,7 +110,11 @@ export function isVisible(
     field: Pick<FieldDefinition, 'visible_when'> & { hidden_when?: FieldDefinition['hidden_when'] },
     data: Record<string, unknown>,
 ): boolean {
-    const holds = (condition: { field: string; value: unknown }) => data[condition.field] === condition.value;
+    // A list of values holds while the field holds any of them (Filament's `in_array()`)
+    const holds = (condition: { field: string; value: unknown }) =>
+        Array.isArray(condition.value)
+            ? condition.value.includes(data[condition.field])
+            : data[condition.field] === condition.value;
     const hidden = field.hidden_when !== undefined && field.hidden_when.length > 0 && field.hidden_when.every(holds);
     return field.visible_when.every(holds) && !hidden;
 }
@@ -381,11 +387,17 @@ export function FormField({
         );
     }
 
+    if (field.input.type === 'hidden') {
+        return null;
+    }
+
     if (field.input.type === 'checkboxes') {
         const checked = Array.isArray(value) ? (value as string[]) : [];
         const toggle = (option: string, on: boolean) =>
             onChange(on ? [...checked, option] : checked.filter((item) => item !== option));
-        const values = field.input.options.map((option) => option.value);
+        const source = field.input.options_field ? (context ?? {})[field.input.options_field] : undefined;
+        const options = field.input.options_field ? (Array.isArray(source) ? (source as Choice[]) : []) : field.input.options;
+        const values = options.map((option) => option.value);
         const allChecked = values.every((option) => checked.includes(option));
 
         return (
@@ -408,7 +420,7 @@ export function FormField({
                 </div>
                 {help}
                 <div className="grid gap-3 sm:grid-cols-2">
-                    {field.input.options.map((option) => (
+                    {options.map((option) => (
                         <Field key={option.value} orientation="horizontal">
                             <Checkbox
                                 id={`${id}-${option.value}`}

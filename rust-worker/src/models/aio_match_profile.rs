@@ -7,5 +7,6 @@ use serde_json::Value;
 pub struct AioStreamsMatchProfile {
     pub id: i64,
     pub user_id: i64,
+    pub name: String,
     pub rules: Option<Value>,
 }

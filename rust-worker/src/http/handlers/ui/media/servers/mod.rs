@@ -1,6 +1,9 @@
 //! Media Servers (`MediaServerIntegrationResource`): the user's Emby, Jellyfin and Plex servers,
 //! local media and WebDAV libraries and AIOStreams addons, with their sync progress and
 //! counts, the Enabled switch, and the actions that sync, reset, flush, clean up and delete them.
+//! The create and edit form is in `form`.
+
+pub(super) mod form;
 
 use laravel::auth::Authenticated;
 use laravel::db::{self, Values};
@@ -9,7 +12,7 @@ use laravel::time::Timestamp;
 use laravel_rust_wayfinder::Page;
 use serde_json::Value;
 
-use crate::http::handlers::ui::resource::list::{Selected, fresh_timestamp, since};
+use crate::http::handlers::ui::resource::list::{AfterDelete, Selected, fresh_timestamp, since};
 use crate::http::handlers::ui::resource::{
     self, Action, Choice, Column, Icon, Row, Table, TableFilter, TableQuery, Tone, Variant, toast,
 };
@@ -299,7 +302,7 @@ fn libraries(server: &MediaServerIntegration) -> String {
 }
 
 /// A JSON scalar as PHP's string cast.
-fn scalar(value: &Value) -> String {
+pub(super) fn scalar(value: &Value) -> String {
     match value {
         Value::String(text) => text.clone(),
         Value::Number(number) => number.to_string(),
@@ -369,18 +372,7 @@ async fn row(
     }
 
     let aiostreams = server.kind == "aiostreams";
-    let mut offered = vec!["sync", "test", "refresh_libraries"];
-    if server.playlist_id.is_some() {
-        offered.push("view_playlist");
-    }
-    if aiostreams && server.enabled {
-        offered.push("browse");
-    }
-    if server.playlist_id.is_some() {
-        offered.extend(["cleanup_duplicates", "flush"]);
-    }
-    offered.extend(["reset", "delete", "edit"]);
-    row = row.actions(&offered);
+    row = row.actions(&header_offered(server));
     if let Some(playlist) = server.playlist_id {
         row = row.url("view_playlist", format!("/playlists/{playlist}"));
     }
@@ -395,6 +387,22 @@ async fn row(
     Ok(row)
 }
 
+/// The row actions a server offers.
+pub(super) fn header_offered(server: &MediaServerIntegration) -> Vec<&'static str> {
+    let mut offered = vec!["sync", "test", "refresh_libraries"];
+    if server.playlist_id.is_some() {
+        offered.push("view_playlist");
+    }
+    if server.kind == "aiostreams" && server.enabled {
+        offered.push("browse");
+    }
+    if server.playlist_id.is_some() {
+        offered.extend(["cleanup_duplicates", "flush"]);
+    }
+    offered.extend(["reset", "delete", "edit"]);
+    offered
+}
+
 /// "Sync Now".
 fn sync_action(description: &str) -> Action {
     Action::post("sync", "Sync Now", format!("{PATH}/{{key}}/sync"))
@@ -403,7 +411,7 @@ fn sync_action(description: &str) -> Action {
 }
 
 /// The row's menu (`recordActions()`'s `ActionGroup`).
-fn row_menu() -> Vec<Action> {
+pub(super) fn row_menu() -> Vec<Action> {
     let one = format!("{PATH}/{{key}}");
     vec![
         sync_action("This will sync all content from the media server. For large libraries, this may take several minutes."),
@@ -537,7 +545,7 @@ pub async fn reset_selected(user: Authenticated<User>, Valid(input): Valid<Selec
 }
 
 /// The editor's timezone, which the sync's client stamps with.
-async fn timezone() -> laravel::Result<laravel::time::tz::TimeZone> {
+pub(super) async fn timezone() -> laravel::Result<laravel::time::tz::TimeZone> {
     Ok(app_time::timezone(Some(
         &crate::support::settings::GeneralSettings::load().await?.timezone_name(),
     )))
@@ -687,11 +695,18 @@ async fn delete(server: &MediaServerIntegration) -> laravel::Result<()> {
     Ok(())
 }
 
-pub async fn destroy(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Redirect> {
+pub async fn destroy(
+    user: Authenticated<User>,
+    Params(id): Params<i64>,
+    Query(after): Query<AfterDelete>,
+) -> laravel::Result<Redirect> {
     let server = find(&user, id).await?;
     delete(&server).await?;
     toast("success", "Deleted", None)?;
-    Ok(Redirect::back())
+    Ok(match after.to.as_deref() {
+        Some("index") => Redirect::to(PATH),
+        _ => Redirect::back(),
+    })
 }
 
 pub async fn destroy_selected(user: Authenticated<User>, Valid(input): Valid<Selected>) -> laravel::Result<Redirect> {
