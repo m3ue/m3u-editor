@@ -293,3 +293,67 @@ async fn cleaning_up_duplicate_series(app: Application) -> laravel::Result<()> {
     assert_eq!(value::<i64>("episodes", second, "season_id").await?, old_two);
     Ok(())
 }
+
+#[laravel::test]
+async fn testing_a_connection_and_refreshing_libraries(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let folder = std::env::temp_dir().join(format!("m3ue-media-{}", laravel::str::uuid()));
+    std::fs::create_dir_all(&folder).map_err(|error| laravel::Error::msg(error.to_string()))?;
+    for file in ["One (2001).mkv", "Two (2002).mp4", "notes.txt"] {
+        std::fs::write(folder.join(file), b"").map_err(|error| laravel::Error::msg(error.to_string()))?;
+    }
+    let path = folder.to_string_lossy().to_string();
+    let missing = format!("{path}-missing");
+    let den = server(
+        &alice,
+        "Den",
+        "local",
+        Values::new()
+            .set(
+                "local_media_paths",
+                json!([
+                    {"path": path, "name": "Films", "type": "movies"},
+                    {"path": missing, "type": "tvshows"},
+                ]),
+            )
+            .set("selected_library_ids", json!(["gone", app::support::hash::md5(&path)])),
+    )
+    .await?;
+
+    app.post(format!("/media-server-integrations/{den}/test"))
+        .acting_as(&alice)
+        .json(json!({}))
+        .await
+        .assert_redirect();
+    let libraries: serde_json::Value = value("media_server_integrations", den, "available_libraries").await?;
+    assert_eq!(
+        libraries,
+        json!([{"id": app::support::hash::md5(&path), "name": "Films", "type": "movies", "item_count": 2, "path": path}])
+    );
+
+    app.post(format!("/media-server-integrations/{den}/refresh-libraries"))
+        .acting_as(&alice)
+        .json(json!({}))
+        .await
+        .assert_redirect();
+    let selected: serde_json::Value = value("media_server_integrations", den, "selected_library_ids").await?;
+    assert_eq!(selected, json!([app::support::hash::md5(&path)]));
+
+    // A server with nothing configured fails its test, and keeps its libraries
+    let empty = server(&alice, "Empty", "local", Values::new()).await?;
+    app.post(format!("/media-server-integrations/{empty}/test"))
+        .acting_as(&alice)
+        .json(json!({}))
+        .await
+        .assert_redirect();
+    assert!(
+        db::table("media_server_integrations")
+            .filter(col("id").eq(empty))
+            .value::<Option<serde_json::Value>>("available_libraries")
+            .await?
+            .flatten()
+            .is_none()
+    );
+    let _ = std::fs::remove_dir_all(&folder);
+    Ok(())
+}

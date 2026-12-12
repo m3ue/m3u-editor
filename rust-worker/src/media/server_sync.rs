@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use sha2::Sha256;
 
+mod client;
 mod library;
 mod lifecycle;
 pub(crate) use lifecycle::{integration_playlist_id, proxy_base_url};
@@ -31,6 +32,7 @@ mod preflight;
 pub mod torrent;
 mod webdav;
 
+pub use client::{ConnectionTest, fetch_libraries, test_connection};
 pub use library::LibraryOptions;
 pub use lifecycle::{finish, job_failed, start};
 pub use plex::PlexLibraries;
@@ -165,6 +167,27 @@ struct Sync<'a> {
     progress: HashMap<&'static str, i32>,
     /// WebDAV's torrent-grouped series, from the series listing (`$torrentSeriesCache`).
     torrent_series: HashMap<String, webdav::TorrentSeries>,
+}
+
+impl<'a> Sync<'a> {
+    /// A run that only talks to the server (the UI's connection test and library listing).
+    fn client(options: &'a Options, timezone: &'a TimeZone) -> Self {
+        Sync {
+            options,
+            timezone,
+            fixed_now: None,
+            app_key: laravel::config().app.key.clone().unwrap_or_default(),
+            stats: Stats::default(),
+            failed_movies: 0,
+            failed_series: 0,
+            target_deleted: false,
+            enabled_changed: false,
+            connected: false,
+            user_id: None,
+            progress: HashMap::new(),
+            torrent_series: HashMap::new(),
+        }
+    }
 }
 
 /// The sync from the movies on.

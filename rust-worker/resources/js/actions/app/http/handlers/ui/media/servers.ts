@@ -51,6 +51,14 @@ export const index = $action<void, ['get', 'head']>({
     segments: ['media-server-integrations'],
 });
 
+/** `POST /media-server-integrations/{record}/refresh-libraries`: `app::http::handlers::ui::media::servers::refresh_libraries` */
+export const refreshLibraries = $action<{ record: $Value } | [record: $Value] | $Value, ['post']>({
+    handler: 'app::http::handlers::ui::media::servers::refresh_libraries',
+    methods: ['post'],
+    uri: '/media-server-integrations/{record}/refresh-libraries',
+    segments: ['media-server-integrations', ['', { name: 'record' }], 'refresh-libraries'],
+});
+
 /** `POST /media-server-integrations/{record}/reset`: `app::http::handlers::ui::media::servers::reset` */
 export const reset = $action<{ record: $Value } | [record: $Value] | $Value, ['post']>({
     handler: 'app::http::handlers::ui::media::servers::reset',
@@ -83,4 +91,12 @@ export const syncSelected = $action<void, ['post']>({
     segments: ['media-server-integrations', 'sync'],
 });
 
-export default { cleanupDuplicates, destroy, destroySelected, flags, flush, index, reset, resetSelected, sync, syncSelected };
+/** `POST /media-server-integrations/{record}/test`: `app::http::handlers::ui::media::servers::test` */
+export const test = $action<{ record: $Value } | [record: $Value] | $Value, ['post']>({
+    handler: 'app::http::handlers::ui::media::servers::test',
+    methods: ['post'],
+    uri: '/media-server-integrations/{record}/test',
+    segments: ['media-server-integrations', ['', { name: 'record' }], 'test'],
+});
+
+export default { cleanupDuplicates, destroy, destroySelected, flags, flush, index, refreshLibraries, reset, resetSelected, sync, syncSelected, test };

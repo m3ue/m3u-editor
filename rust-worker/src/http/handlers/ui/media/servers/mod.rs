@@ -13,7 +13,7 @@ use crate::http::handlers::ui::resource::list::{Selected, fresh_timestamp, since
 use crate::http::handlers::ui::resource::{
     self, Action, Choice, Column, Icon, Row, Table, TableFilter, TableQuery, Tone, Variant, toast,
 };
-use crate::media::server_actions;
+use crate::media::{self, server_actions};
 use crate::models::{Channel, MediaServerIntegration, Playlist, Series, User};
 use crate::support::{app_time, lang, php_url};
 
@@ -369,7 +369,7 @@ async fn row(
     }
 
     let aiostreams = server.kind == "aiostreams";
-    let mut offered = vec!["sync"];
+    let mut offered = vec!["sync", "test", "refresh_libraries"];
     if server.playlist_id.is_some() {
         offered.push("view_playlist");
     }
@@ -407,6 +407,9 @@ fn row_menu() -> Vec<Action> {
     let one = format!("{PATH}/{{key}}");
     vec![
         sync_action("This will sync all content from the media server. For large libraries, this may take several minutes."),
+        Action::post("test", "Test Connection", format!("{one}/test")).icon(Icon::Signal),
+        Action::post("refresh_libraries", "Refresh Libraries", format!("{one}/refresh-libraries"))
+            .icon(Icon::RefreshCw),
         Action::visit("view_playlist", "View Playlist", "/playlists/{key}").icon(Icon::Eye),
         Action::visit("browse", "Browse Catalog", format!("{one}/browse")).icon(Icon::CirclePlay),
         Action::post("cleanup_duplicates", "Cleanup Duplicates", format!("{one}/cleanup-duplicates"))
@@ -530,6 +533,107 @@ pub async fn reset_selected(user: Authenticated<User>, Valid(input): Valid<Selec
         "Media server status reset",
         Some("Status has been reset for the selected media servers."),
     )?;
+    Ok(Redirect::back())
+}
+
+/// The editor's timezone, which the sync's client stamps with.
+async fn timezone() -> laravel::Result<laravel::time::tz::TimeZone> {
+    Ok(app_time::timezone(Some(
+        &crate::support::settings::GeneralSettings::load().await?.timezone_name(),
+    )))
+}
+
+/// Writes the libraries (and the selection), touching `updated_at` when they change.
+async fn save_libraries(
+    server: &MediaServerIntegration,
+    libraries: &[Value],
+    selected: Option<Vec<Value>>,
+) -> laravel::Result<()> {
+    let libraries = Value::Array(libraries.to_vec());
+    let mut values = Values::new();
+    let mut dirty = false;
+    if server.available_libraries.as_ref().map(|json| &json.0) != Some(&libraries) {
+        values = values.set("available_libraries", libraries);
+        dirty = true;
+    }
+    if let Some(selected) = selected.map(Value::Array)
+        && server.selected_library_ids.as_ref().map(|json| &json.0) != Some(&selected)
+    {
+        values = values.set("selected_library_ids", selected);
+        dirty = true;
+    }
+    if dirty {
+        MediaServerIntegration::query()
+            .filter(MediaServerIntegration::id.eq(server.id))
+            .update_values(values.set("updated_at", fresh_timestamp().await?))
+            .await?;
+    }
+    Ok(())
+}
+
+/// "Test Connection": a connected server's libraries are stored too.
+pub async fn test(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Redirect> {
+    let server = find(&user, id).await?;
+    let timezone = timezone().await?;
+    let result = media::server_sync::test_connection(server.id, &timezone).await?;
+    if !result.success {
+        toast("danger", "Connection Failed", Some(&result.message))?;
+        return Ok(Redirect::back());
+    }
+    // The connection test may have stored AIOStreams' catalogs, which its libraries are
+    let server = find(&user, id).await?;
+    let libraries = media::server_sync::fetch_libraries(server.id, &timezone).await?;
+    // AIOStreams names no server; its message names the addon (PHP's action fails on it)
+    let connected = match (&result.server_name, &result.version) {
+        (Some(name), Some(version)) => format!("Connected to {name} (v{version})."),
+        _ => result.message.clone(),
+    };
+    let body = if libraries.is_empty() {
+        format!("{connected} No movie or TV show libraries found.")
+    } else {
+        save_libraries(&server, &libraries, None).await?;
+        format!(
+            "{connected} Found {} libraries. Edit the integration to select which libraries to import.",
+            libraries.len()
+        )
+    };
+    toast("success", "Connection Successful", Some(&body))?;
+    Ok(Redirect::back())
+}
+
+/// "Refresh Libraries": the server's libraries, keeping the selected ones it still has.
+pub async fn refresh_libraries(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Redirect> {
+    let server = find(&user, id).await?;
+    let libraries = media::server_sync::fetch_libraries(server.id, &timezone().await?).await?;
+    if libraries.is_empty() {
+        toast(
+            "warning",
+            "No Libraries Found",
+            Some("No movie or TV show libraries were found on the server."),
+        )?;
+        return Ok(Redirect::back());
+    }
+    // `array_intersect()`, which compares as strings
+    let ids: Vec<String> = libraries
+        .iter()
+        .map(|library| library.get("id").map(scalar).unwrap_or_default())
+        .collect();
+    let existing: Vec<Value> = match server.selected_library_ids.as_ref().map(|json| &json.0) {
+        Some(Value::Array(selected)) => selected.clone(),
+        _ => Vec::new(),
+    };
+    let valid: Vec<Value> = existing
+        .iter()
+        .filter(|id| ids.contains(&scalar(id)))
+        .cloned()
+        .collect();
+    let removed = existing.len() - valid.len();
+    save_libraries(&server, &libraries, Some(valid)).await?;
+    let mut message = format!("Found {} libraries.", libraries.len());
+    if removed > 0 {
+        message.push_str(&format!(" {removed} previously selected libraries no longer exist."));
+    }
+    toast("success", "Libraries Refreshed", Some(&message))?;
     Ok(Redirect::back())
 }
 

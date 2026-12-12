@@ -214,7 +214,7 @@ impl Sync<'_> {
     }
 
     /// `listWebDavDirectory()`: a folder's entries, or none when the server refuses.
-    async fn webdav_list(&self, path: &str) -> Vec<FileEntry> {
+    pub(super) async fn webdav_list(&self, path: &str) -> Vec<FileEntry> {
         let mut url = self.webdav_url(path);
         if !url.ends_with('/') {
             url.push('/');

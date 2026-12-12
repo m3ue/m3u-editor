@@ -131,7 +131,7 @@ fn file_size(path: &str) -> Option<i64> {
 }
 
 /// `scanDirectoryForVideoFiles()`.
-fn video_files(options: &LibraryOptions, path: &str, recursive: bool) -> Vec<String> {
+pub(super) fn video_files(options: &LibraryOptions, path: &str, recursive: bool) -> Vec<String> {
     if !exists(path) || !is_directory(path) {
         return Vec::new();
     }

@@ -31,6 +31,16 @@ pub struct AioStreamsOptions {
     pub rate_limit: i64,
 }
 
+/// An AIOStreams manifest, as `testConnection()` reads it.
+pub(super) struct AioManifest {
+    pub catalogs: Vec<Value>,
+    pub logo: Option<String>,
+    pub prefixes: Vec<String>,
+    /// The selected catalogs it still has, unless every catalog is on.
+    pub selected: Option<Vec<Value>>,
+    pub message: String,
+}
+
 /// Whether the library sync goes on after the checks (an AIOStreams sync ends with them).
 pub(super) enum Checked {
     Sync,
@@ -54,10 +64,10 @@ impl Sync<'_> {
     /// `testConnection()`: the failure's message, as each service words it.
     async fn test_connection(&mut self) -> Result<(), String> {
         let result = match self.options.kind.as_str() {
-            "plex" => self.probe("/").await,
+            "plex" => self.probe("/").await.map(drop),
             "local" => self.test_local_paths(),
             "webdav" => self.test_webdav().await,
-            _ => self.probe("/System/Info/Public").await,
+            _ => self.probe("/System/Info/Public").await.map(drop),
         };
         if let Err(error) = &result {
             tracing::warn!(integration_id = self.options.integration_id, %error, "MediaServerService: Connection test failed");
@@ -67,7 +77,7 @@ impl Sync<'_> {
 
     /// The Emby/Jellyfin and Plex `testConnection()`: `client()->get()`, retried once a second
     /// later, where a response that neither succeeds nor fails (a 1xx or 3xx) isn't retried.
-    async fn probe(&self, path: &str) -> Result<(), String> {
+    pub(super) async fn probe(&self, path: &str) -> Result<Value, String> {
         let url = format!(
             "{}/{}",
             self.options.base_url.trim_end_matches('/'),
@@ -81,7 +91,9 @@ impl Sync<'_> {
             }
             request = request.header("Accept", "application/json");
             let failure = match answered(request.send().await) {
-                Ok(response) if response.successful() => return Ok(()),
+                Ok(response) if response.successful() => {
+                    return Ok(serde_json::from_slice(response.bytes()).unwrap_or(Value::Null));
+                }
                 Ok(response) if response.status().as_u16() < 400 => {
                     return Err(format!("Server returned status: {}", response.status().as_u16()));
                 }
@@ -158,7 +170,7 @@ impl Sync<'_> {
     }
 
     /// `propfindUrl()`.
-    async fn webdav_propfind(&self, url: String) -> Result<(), String> {
+    pub(super) async fn webdav_propfind(&self, url: String) -> Result<(), String> {
         let propfind = Method::from_bytes(b"PROPFIND").expect("PROPFIND is a valid method");
         let request = self
             .webdav_request(propfind, url)
@@ -304,9 +316,61 @@ impl Sync<'_> {
         ids.iter().map(json::to_string).collect()
     }
 
-    /// `AIOStreamsService::testConnection()` and the job's AIOStreams branch: the manifest's
-    /// catalogs stored, the integration and its playlist completed, the owner notified.
+    /// The job's AIOStreams branch: the manifest's catalogs stored, the integration and its
+    /// playlist completed, the owner notified.
     async fn connect_aiostreams(&mut self) -> laravel::Result<()> {
+        let AioManifest {
+            catalogs,
+            logo,
+            prefixes,
+            selected,
+            message,
+        } = self.aiostreams_manifest().await?;
+
+        let stamp = self.stamp();
+        let integration =
+            MediaServerConnection::query().filter(MediaServerConnection::id.eq(self.options.integration_id));
+        update!(integration {
+            status: Some("completed".to_owned()),
+            progress: Some(100),
+            movie_progress: Some(100),
+            series_progress: Some(100),
+            last_synced_at: Some(stamp),
+            aiostreams_catalogs: Some(Value::Array(catalogs)),
+            aiostreams_logo: logo,
+            aiostreams_meta_id_prefixes: Some(json!(prefixes)),
+            updated_at: Some(stamp),
+        })
+        .await?;
+        if let Some(selected) = selected {
+            let integration =
+                MediaServerConnection::query().filter(MediaServerConnection::id.eq(self.options.integration_id));
+            update!(integration {
+                aiostreams_selected_catalog_ids: Some(Value::Array(selected)),
+            })
+            .await?;
+        }
+        update!(Playlist::query().filter(Playlist::id.eq(self.options.playlist_id)) {
+            status: "completed".to_owned(),
+            processing: Some(json!([])),
+            synced: Some(stamp),
+            updated_at: Some(stamp),
+        })
+        .await?;
+
+        if let Some(user_id) = notifications::existing_user(self.options.user_id).await? {
+            Notification::success()
+                .title(lang::trans("AIOStreams Connected", &[]))
+                .body(message)
+                .send_to(user_id)
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// `AIOStreamsService::testConnection()`: the manifest, its catalogs, and the selected
+    /// catalogs it still has (unless every catalog is on). `Err` is its `MediaServerException`.
+    pub(super) async fn aiostreams_manifest(&self) -> laravel::Result<AioManifest> {
         let settings = self.options.aiostreams.clone().unwrap_or_default();
         let Some(manifest_url) = settings.manifest_url.filter(|url| !strings::falsy(url)) else {
             return Err(laravel::Error::msg("No manifest URL configured."));
@@ -375,45 +439,13 @@ impl Sync<'_> {
             catalogs.len()
         );
 
-        let stamp = self.stamp();
-        let integration =
-            MediaServerConnection::query().filter(MediaServerConnection::id.eq(self.options.integration_id));
-        update!(integration {
-            status: Some("completed".to_owned()),
-            progress: Some(100),
-            movie_progress: Some(100),
-            series_progress: Some(100),
-            last_synced_at: Some(stamp),
-            aiostreams_catalogs: Some(Value::Array(catalogs)),
-            aiostreams_logo: manifest.get("logo").filter(|logo| !logo.is_null()).map(json::to_string),
-            aiostreams_meta_id_prefixes: Some(json!(prefixes)),
-            updated_at: Some(stamp),
+        Ok(AioManifest {
+            catalogs,
+            logo: manifest.get("logo").filter(|logo| !logo.is_null()).map(json::to_string),
+            prefixes,
+            selected,
+            message,
         })
-        .await?;
-        if let Some(selected) = selected {
-            let integration =
-                MediaServerConnection::query().filter(MediaServerConnection::id.eq(self.options.integration_id));
-            update!(integration {
-                aiostreams_selected_catalog_ids: Some(Value::Array(selected)),
-            })
-            .await?;
-        }
-        update!(Playlist::query().filter(Playlist::id.eq(self.options.playlist_id)) {
-            status: "completed".to_owned(),
-            processing: Some(json!([])),
-            synced: Some(stamp),
-            updated_at: Some(stamp),
-        })
-        .await?;
-
-        if let Some(user_id) = notifications::existing_user(self.options.user_id).await? {
-            Notification::success()
-                .title(lang::trans("AIOStreams Connected", &[]))
-                .body(message)
-                .send_to(user_id)
-                .await?;
-        }
-        Ok(())
     }
 }
 

@@ -15,6 +15,11 @@ pub(super) fn routes(route: &mut Router) {
     route.post("/media-server-integrations/{record}/sync", servers::sync);
     route.post("/media-server-integrations/{record}/reset", servers::reset);
     route.post("/media-server-integrations/{record}/flush", servers::flush);
+    route.post("/media-server-integrations/{record}/test", servers::test);
+    route.post(
+        "/media-server-integrations/{record}/refresh-libraries",
+        servers::refresh_libraries,
+    );
     route.post(
         "/media-server-integrations/{record}/cleanup-duplicates",
         servers::cleanup_duplicates,

@@ -32,6 +32,15 @@ async fn find(integration_id: i64) -> laravel::Result<Option<MediaServerSyncSett
         .await
 }
 
+/// The options `MediaServerService::make()` builds its client from, for the UI's connection
+/// test and library listing (no playlist). `Ok(Err)` is the message `make()` throws.
+pub(super) async fn client_options(integration_id: i64) -> laravel::Result<Option<Result<Options, String>>> {
+    let Some(integration) = find(integration_id).await? else {
+        return Ok(None);
+    };
+    Ok(Some(options(&integration, None, String::new()).await))
+}
+
 fn stamp(now: Option<Timestamp>, timezone: &TimeZone) -> Timestamp {
     app_time::to_second(app_time::wall_clock(now.unwrap_or_else(app_time::instant), timezone))
 }
@@ -86,7 +95,7 @@ pub async fn start(integration_id: i64, batch_no: String, timezone: &TimeZone) -
             return Ok(None);
         }
     };
-    match options(&integration, &playlist, batch_no).await {
+    match options(&integration, Some(&playlist), batch_no).await {
         Ok(options) => Ok(Some(options)),
         Err(message) => {
             fail_start(&integration, Some(&playlist), message, timezone).await?;
@@ -331,7 +340,7 @@ fn filled(value: Option<&str>) -> Option<String> {
 /// `MediaServerService::make()` throws for a type it doesn't sync.
 async fn options(
     integration: &MediaServerSyncSettings,
-    playlist: &Playlist,
+    playlist: Option<&Playlist>,
     batch_no: String,
 ) -> Result<Options, String> {
     let settings = GeneralSettings::load().await.map_err(|error| error.to_string())?;
@@ -339,8 +348,8 @@ async fn options(
     let mut options = Options {
         integration_id: integration.id,
         kind: integration.kind.clone(),
-        playlist_id: playlist.id,
-        playlist_user_id: playlist.user_id.unwrap_or_default(),
+        playlist_id: playlist.map_or(0, |playlist| playlist.id),
+        playlist_user_id: playlist.and_then(|playlist| playlist.user_id).unwrap_or_default(),
         user_id: Some(integration.user_id),
         name: integration.name.clone(),
         uses_user_login: false,
