@@ -3,6 +3,7 @@
 
 mod general;
 mod proxy;
+mod tv_app;
 
 use laravel::auth::Authenticated;
 use laravel::prelude::*;
@@ -28,6 +29,14 @@ pub(super) fn routes(route: &mut Router) {
     route.post("/settings/proxy/test-resolver", proxy::test_resolver);
     route.post("/settings/proxy/clear-failed-playlists", proxy::clear_failed_playlists);
     route.post("/settings/proxy/test-webhooks", proxy::test_webhooks);
+    route.get("/settings/tv-app", tv_app::show);
+    route.put("/settings/tv-app", tv_app::update);
+    route.post("/settings/tv-app/notify", tv_app::notify);
+    route.post("/settings/tv-app/test-push", tv_app::test_push);
+    route.post("/settings/tv-app/web-app/install", tv_app::install_web_app);
+    route.post("/settings/tv-app/web-app/check", tv_app::check_web_app);
+    route.post("/settings/tv-app/web-app/rollback", tv_app::rollback_web_app);
+    route.post("/settings/tv-app/web-app/remove", tv_app::remove_web_app);
 }
 
 /// A Settings page: its form, and the actions in its header. `page` is its slug, which the

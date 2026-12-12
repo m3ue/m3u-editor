@@ -242,7 +242,11 @@ visible_when: Array<Condition>,
 /**
  * The dialog that asks before it posts (Filament's `requiresConfirmation()`).
  */
-confirm: Confirm | null, };
+confirm: Confirm | null, 
+/**
+ * Opens `url` instead of posting to it (Filament's `url()`), in a new tab when `new_tab`.
+ */
+link: boolean, new_tab: boolean, };
 
 /**
  * A link beside a field's label, opened in a new tab.
@@ -287,7 +291,7 @@ name: string, label: string, icon: Icon | null, sections: Array<FormSection>, };
  * The icons actions may show (Lucide's, in `components/resource/icons.ts`). Add one in both
  * places.
  */
-export type Icon = "archive-restore" | "arrow-down-a-z" | "arrow-left-right" | "arrow-up-right" | "ban" | "bell-ring" | "calendar-clock" | "calendar-days" | "check" | "circle-check" | "circle-help" | "circle-minus" | "circle-play" | "circle-x" | "clipboard-copy" | "clock" | "copy" | "cpu" | "database-backup" | "download" | "ellipsis" | "eraser" | "external-link" | "eye" | "file-down" | "file-text" | "film" | "fingerprint" | "globe" | "id-card" | "image" | "hash" | "history" | "key-round" | "layers" | "layout-grid" | "link" | "list" | "lock-open" | "pencil" | "plus" | "refresh-cw" | "repeat" | "rocket" | "rotate-ccw" | "scroll-text" | "search" | "settings" | "shield-alert" | "shield-check" | "shrink" | "signal" | "sparkles" | "square-plus" | "tag" | "trash2" | "triangle-alert" | "trophy" | "tv" | "undo2" | "unlink" | "upload" | "user-plus" | "venetian-mask" | "video" | "wifi" | "x" | "zap";
+export type Icon = "archive-restore" | "arrow-down-a-z" | "arrow-left-right" | "arrow-up-right" | "ban" | "bell-ring" | "calendar-clock" | "calendar-days" | "check" | "circle-check" | "circle-help" | "circle-minus" | "circle-play" | "circle-x" | "clipboard-copy" | "clock" | "copy" | "cpu" | "database-backup" | "download" | "ellipsis" | "eraser" | "external-link" | "eye" | "file-down" | "file-text" | "film" | "fingerprint" | "globe" | "id-card" | "image" | "hash" | "history" | "key-round" | "layers" | "layout-grid" | "link" | "list" | "lock-open" | "pencil" | "plus" | "qr-code" | "refresh-cw" | "repeat" | "rocket" | "rotate-ccw" | "scroll-text" | "search" | "send" | "settings" | "shield-alert" | "shield-check" | "shrink" | "signal" | "smartphone" | "sparkles" | "square-plus" | "tag" | "trash2" | "triangle-alert" | "trophy" | "tv" | "undo2" | "unlink" | "upload" | "user-plus" | "venetian-mask" | "video" | "wifi" | "x" | "zap";
 
 /**
  * What a field takes.

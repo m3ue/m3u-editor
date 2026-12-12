@@ -610,6 +610,20 @@ export function FormField({
                     .map((action) => {
                         const Icon = action.icon ? icons[action.icon] : null;
                         const busy = running === action.name;
+                        if (action.link) {
+                            return (
+                                <Button key={action.name} type="button" variant="outline" asChild>
+                                    <a
+                                        href={action.url}
+                                        target={action.new_tab ? '_blank' : undefined}
+                                        rel={action.new_tab ? 'noreferrer' : undefined}
+                                    >
+                                        {Icon && <Icon />}
+                                        {__(action.label)}
+                                    </a>
+                                </Button>
+                            );
+                        }
                         return (
                             <Button
                                 key={action.name}

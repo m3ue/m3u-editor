@@ -265,3 +265,131 @@ async fn admins_edit_the_proxy_settings(app: Application) -> laravel::Result<()>
     assert_eq!(stored("proxy_watch_history_retention_days").await?, Some(json!(14)));
     Ok(())
 }
+
+#[laravel::test]
+async fn admins_manage_the_tv_app_settings(app: Application) -> laravel::Result<()> {
+    let admin = user("admin@example.com", true).await?;
+    let member = user("member@example.com", false).await?;
+    let mine: i64 = db::table("playlists")
+        .insert_get_id(
+            Values::new()
+                .set("name", "Living Room")
+                .set("uuid", "mine")
+                .set("user_id", admin.id),
+            "id",
+        )
+        .await?;
+    let theirs: i64 = db::table("playlists")
+        .insert_get_id(
+            Values::new()
+                .set("name", "Theirs")
+                .set("uuid", "theirs")
+                .set("user_id", member.id),
+            "id",
+        )
+        .await?;
+    setting(
+        "tv_notification_channels",
+        json!([{"name": "general", "label": "General"}]),
+        false,
+    )
+    .await?;
+    app::support::php_cache::forget_many(&[app::tv_web_app::LATEST_CACHE_KEY.to_owned()]).await;
+    let _http = laravel::http::client::fake()
+        .with(
+            "https://api.github.com/repos/*/releases/latest",
+            json!({
+                "html_url": "https://github.com/m3ue/m3u-tv/releases/tag/v1.2.0",
+                "assets": [
+                    {"name": "m3u-tv-v1.2.0-web.json", "browser_download_url": "https://github.com/m3ue/m3u-tv/releases/download/v1.2.0/m3u-tv-v1.2.0-web.json"},
+                    {"name": "m3u-tv-v1.2.0-web.zip", "browser_download_url": "https://github.com/m3ue/m3u-tv/releases/download/v1.2.0/m3u-tv-v1.2.0-web.zip"},
+                ],
+            }),
+        )
+        .with(
+            "https://github.com/m3ue/m3u-tv/releases/download/v1.2.0/m3u-tv-v1.2.0-web.json",
+            json!({
+                "version": "1.2.0",
+                "build_number": "34",
+                "archive": "m3u-tv-v1.2.0-web.zip",
+                "archive_sha256": "a".repeat(64),
+                // The tests have no editor version (`config/dev.php`), which is as old as ""
+                "min_editor_version": "",
+            }),
+        )
+        .prevent_stray_requests();
+
+    app.get("/settings/tv-app").acting_as(&member).await.assert_forbidden();
+    app.get("/settings/tv-app")
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("settings/Edit")
+        .equals("form.values.tv_notification_channels.0.name", "general")
+        .equals("form.tabs.0.sections.0.fields.1.input.content", "1.2.0 (build 34)")
+        .equals(
+            "form.tabs.0.sections.0.fields.2.input.actions.0.name",
+            "install_web_app",
+        )
+        .equals(
+            "header_actions.0.fields.1.input.options.0.value",
+            mine.to_string().as_str(),
+        );
+
+    app.put("/settings/tv-app")
+        .acting_as(&admin)
+        .json(json!({"tv_notification_channels": [{"name": "Bad Slug", "label": ""}]}))
+        .await
+        .assert_invalid(&["tv_notification_channels.0.name"]);
+    app.put("/settings/tv-app")
+        .acting_as(&admin)
+        .json(json!({
+            "push_relay_enabled": false,
+            "tv_notification_channels": [{"name": "dvr_done", "label": "DVR done"}, {"name": "general", "label": null}],
+        }))
+        .await
+        .assert_redirect();
+    assert_eq!(stored("push_relay_enabled").await?, Some(json!(false)));
+    assert_eq!(
+        stored("tv_notification_channels").await?,
+        Some(json!([{"name": "dvr_done", "label": "DVR done"}, {"name": "general", "label": null}]))
+    );
+
+    // A test notification reaches only the admin's own playlists
+    let notification = |id: i64| {
+        json!({
+            "notifiable_type": "playlist",
+            "notifiable_id": id.to_string(),
+            "status": "success",
+            "title": "Hello",
+            "body": "",
+            "channel": "general",
+            "admin_only": true,
+        })
+    };
+    app.post("/settings/tv-app/notify")
+        .acting_as(&admin)
+        .json(notification(theirs))
+        .await
+        .assert_redirect();
+    app.post("/settings/tv-app/notify")
+        .acting_as(&admin)
+        .json(notification(mine))
+        .await
+        .assert_redirect();
+    let sent: Vec<(i64, bool, String)> = db::table("tv_notifications")
+        .select(["notifiable_id", "admin_only", "title"])
+        .get()
+        .await?;
+    assert_eq!(sent, vec![(mine, true, "Hello".to_owned())]);
+
+    // Installing runs in the background
+    let queue = laravel::queue::fake().only::<app::jobs::InstallM3uTvWebApp>();
+    app.post("/settings/tv-app/web-app/install")
+        .acting_as(&admin)
+        .await
+        .assert_redirect();
+    queue.assert_pushed_where::<app::jobs::InstallM3uTvWebApp>(|job| job.user_id == admin.id);
+    Ok(())
+}

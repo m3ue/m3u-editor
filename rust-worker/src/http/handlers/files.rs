@@ -2,7 +2,6 @@
 //! controller and the editor's `{path?}` suffix), the M3U TV web app (`M3uTvWebAppController`)
 //! and cached VOD files (`CachedContentStreamController`).
 
-use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use laravel::db::{self, col, values};
@@ -16,7 +15,7 @@ use super::media_proxy::serve_local_file;
 use crate::http::response::{editor, redirect};
 use crate::playlist::output::Kind;
 use crate::support::settings::GeneralSettings;
-use crate::support::{app_time, php_url, storage};
+use crate::support::{app_time, php_url};
 
 pub(super) fn routes(router: &mut Router) {
     router.get("/s/{key}", |Params(key): Params<String>, request: Request| {
@@ -201,35 +200,10 @@ pub(crate) fn web_content_type(extension: &str) -> Option<&'static str> {
     })
 }
 
-/// `M3uTvWebAppService::servingRoot()`: the installed release, else a build copied into
-/// `public/m3u-tv`.
-fn web_app_root() -> Option<PathBuf> {
-    let root = storage::local_disk()
-        .parent()
-        .map_or_else(|| PathBuf::from("storage/app"), Path::to_path_buf)
-        .join("m3u-tv-web");
-    let state = std::fs::read_to_string(root.join("state.json"))
-        .ok()
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok());
-    if let Some(directory) = state
-        .as_ref()
-        .and_then(|state| state.get("current"))
-        .and_then(|current| current.get("directory"))
-        .filter(|directory| !directory.is_null())
-    {
-        let path = root.join("releases").join(crate::support::json::to_string(directory));
-        if path.is_dir() && path.join("index.html").is_file() {
-            return Some(path);
-        }
-    }
-    let manual = crate::support::version::base_path().join("public").join("m3u-tv");
-    manual.join("index.html").is_file().then_some(manual)
-}
-
 /// `M3uTvWebAppController`: a file of the web app, with its caching and cross-origin
 /// isolation headers.
 async fn web_app(request: Request, path: String) -> laravel::Result<Response> {
-    let Some(root) = web_app_root() else {
+    let Some(root) = crate::tv_web_app::serving_root() else {
         let mut response =
             Response::new("The M3U TV web app is not installed. An admin can install it from Settings > TV App.")
                 .with_status(StatusCode::NOT_FOUND);

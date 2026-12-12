@@ -176,6 +176,10 @@ pub struct Editor {
     #[env("PUSH_RELAY_URL")]
     pub push_relay_url: Option<String>,
 
+    /// `env('PUSH_RELAY_STATUS_MONITOR_URL')`: the relay's public status page.
+    #[env("PUSH_RELAY_STATUS_MONITOR_URL")]
+    pub push_relay_status_monitor_url: Option<String>,
+
     /// `env('APP_NAME', 'm3u editor')`.
     #[env("APP_NAME")]
     pub app_name: Option<String>,

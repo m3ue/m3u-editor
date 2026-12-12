@@ -41,6 +41,7 @@ mod series_metadata;
 mod sports_refresh;
 mod sync_pipeline;
 mod sync_strm;
+mod tv_web_app;
 mod unmerge;
 mod watch_history;
 mod xtream_account;
@@ -101,6 +102,7 @@ pub use series_metadata::FetchSeriesMetadata;
 pub use sports_refresh::RefreshSportsAedProfile;
 pub use sync_pipeline::{CompleteSyncPhase, RequestEditorJob, StartSyncRun, SyncCompleted};
 pub use sync_strm::{SyncSeriesStrm, SyncVodStrm};
+pub use tv_web_app::InstallM3uTvWebApp;
 pub use unmerge::Unmerge;
 pub use watch_history::{
     PushWatchHistoryProgress, SyncWatchHistoryIntegration, queue_pushes as queue_watch_history_pushes,

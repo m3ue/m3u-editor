@@ -298,8 +298,25 @@ fn relay_url() -> String {
 }
 
 /// `PushRelayService::isEnabled()`: the setting on (it is by default) and a relay URL set.
-fn relay_enabled(settings: &GeneralSettings) -> bool {
+pub fn relay_enabled(settings: &GeneralSettings) -> bool {
     settings.bool("push_relay_enabled", true) && !relay_url().is_empty()
+}
+
+/// `PushRelayService::send()`: one push through the relay, failing when the relay refuses it.
+pub async fn send_push(token: &str, platform: &str, title: &str, body: Option<&str>) -> laravel::Result<()> {
+    let url = format!("{}/push", relay_url().trim_end_matches('/'));
+    let mut payload = json!({"token": token, "platform": platform, "title": title});
+    if let Some(body) = body {
+        payload["body"] = json!(body);
+    }
+    let response = client::post(url).timeout(10.seconds()).json(&payload).await?;
+    if !response.successful() {
+        return Err(laravel::Error::msg(format!(
+            "HTTP request returned status code {}",
+            response.status().as_u16()
+        )));
+    }
+    Ok(())
 }
 
 #[derive(db::FromRow)]

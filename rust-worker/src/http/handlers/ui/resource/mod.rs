@@ -692,17 +692,20 @@ pub enum Icon {
     LockOpen,
     Pencil,
     Plus,
+    QrCode,
     RefreshCw,
     Repeat,
     Rocket,
     RotateCcw,
     ScrollText,
     Search,
+    Send,
     Settings,
     ShieldAlert,
     ShieldCheck,
     Shrink,
     Signal,
+    Smartphone,
     Sparkles,
     SquarePlus,
     Tag,
@@ -991,6 +994,9 @@ pub struct FieldAction {
     pub visible_when: Vec<Condition>,
     /// The dialog that asks before it posts (Filament's `requiresConfirmation()`).
     pub confirm: Option<Confirm>,
+    /// Opens `url` instead of posting to it (Filament's `url()`), in a new tab when `new_tab`.
+    pub link: bool,
+    pub new_tab: bool,
 }
 
 impl FieldAction {
@@ -1004,7 +1010,17 @@ impl FieldAction {
             sends: Vec::new(),
             visible_when: Vec::new(),
             confirm: None,
+            link: false,
+            new_tab: false,
         }
+    }
+
+    /// A button that opens `url` (in a row of buttons), in a new tab when `new_tab`.
+    pub fn link(name: &str, label: &str, url: impl Into<String>, new_tab: bool) -> Self {
+        let mut action = Self::new(name, label, url);
+        action.link = true;
+        action.new_tab = new_tab;
+        action
     }
 
     /// Asks first, in a dialog.
