@@ -526,6 +526,15 @@ applies: boolean, replacement_field: string | null,
 visible_when: Array<Condition>, };
 
 /**
+ * A release, as the page lists it.
+ */
+export type Release = { tag: string | null, name: string, url: string | null, body: string, 
+/**
+ * `M j, Y`, and how long ago.
+ */
+published: string | null, published_ago: string | null, kind: string, is_current: boolean, };
+
+/**
  * A row: its key (what row and bulk actions receive), its cells, already formatted, the row
  * actions it offers, and what their forms start with (an edit form's current values).
  */
@@ -1031,6 +1040,15 @@ export type ProxyMonitor = {
     privacy_mode: boolean;
 };
 
+/** The page. */
+export type ReleaseLogsIndex = {
+    actions: Array<Action>;
+    releases: Array<Release>;
+    filter: string;
+    /** Each filter's release count: `all`, then the kinds. */
+    counts: Array<[string, number]>;
+};
+
 /** A series' edit page. */
 export type SeriesEdit = {
     title: string;
@@ -1191,6 +1209,7 @@ export type PagePropsByComponent = {
     'post-processes/Index': PostProcessesIndex;
     'profile/Edit': ProfileEdit;
     'proxy/Monitor': ProxyMonitor;
+    'release-logs/Index': ReleaseLogsIndex;
     'series/Edit': SeriesEdit;
     'series/Index': SeriesIndex;
     'settings/Edit': SettingsEdit;

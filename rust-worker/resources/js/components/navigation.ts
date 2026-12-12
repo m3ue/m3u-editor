@@ -239,7 +239,7 @@ export const navigation: NavSection[] = [
                 tabs: [
                     { title: 'Debug Logs', href: '/log-viewer' },
                     { title: 'Job Monitor', href: '/queue-monitor/queue-monitors' },
-                    { title: 'Release Logs', href: '/release-logs' },
+                    { title: 'Release Logs', href: '/release-logs', ported: true },
                 ],
             },
             { title: 'System Health', href: '/system-health', icon: HeartPulse },

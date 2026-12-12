@@ -37,6 +37,7 @@ const PORTED: &[&str] = &[
     "playlist-viewers",
     "playlists",
     "post-processes",
+    "release-logs",
     "series",
     "series-dynamic-groups",
     "settings",
