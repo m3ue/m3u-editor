@@ -690,6 +690,8 @@ pub enum Icon {
     Link,
     List,
     LockOpen,
+    Mail,
+    MessageSquare,
     Pencil,
     Plus,
     QrCode,

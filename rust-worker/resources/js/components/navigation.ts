@@ -266,8 +266,8 @@ export const settingsPages: (NavPage & { slug: string })[] = [
     { slug: 'api', title: 'API', href: '/settings/api', ported: true },
     { slug: 'cache', title: 'Cache', href: '/settings/cache', ported: true },
     { slug: 'integrations', title: 'Integrations', href: '/settings/integrations', ported: true },
-    { slug: 'ai-copilot', title: 'AI Copilot', href: '/settings/ai-copilot' },
-    { slug: 'alerts', title: 'Alerts', href: '/settings/alerts' },
+    { slug: 'ai-copilot', title: 'AI Copilot', href: '/settings/ai-copilot', ported: true },
+    { slug: 'alerts', title: 'Alerts', href: '/settings/alerts', ported: true },
 ];
 
 /** Pages that belong in the user menu rather than the sidebar. */

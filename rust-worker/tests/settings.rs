@@ -754,3 +754,123 @@ async fn admins_edit_the_integration_settings(app: Application) -> laravel::Resu
         .flash("toast.message", "Connection Failed");
     Ok(())
 }
+
+#[laravel::test]
+async fn admins_edit_the_copilot_settings(app: Application) -> laravel::Result<()> {
+    let admin = user("admin@example.com", true).await?;
+    setting("copilot_api_key", json!("sk-saved"), false).await?;
+    // A built-in tool an older version saved isn't offered
+    setting(
+        "copilot_global_tools",
+        json!([
+            "App\\Filament\\CopilotTools\\SearchDocsTool",
+            "App\\Filament\\CopilotTools\\NavigateTool"
+        ]),
+        false,
+    )
+    .await?;
+
+    app.get("/settings/ai-copilot")
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals(
+            "form.values.copilot_global_tools",
+            json!(["App\\Filament\\CopilotTools\\SearchDocsTool"]),
+        )
+        .equals("form.values.copilot_quick_actions", json!([]));
+    app.put("/settings/ai-copilot")
+        .acting_as(&admin)
+        .json(json!({"copilot_enabled": true, "copilot_provider": null}))
+        .await
+        .assert_invalid(&["copilot_provider"]);
+    app.put("/settings/ai-copilot")
+        .acting_as(&admin)
+        .json(json!({"copilot_enabled": true, "copilot_provider": "openai", "copilot_quick_actions": [{"label": "Find"}]}))
+        .await
+        .assert_invalid(&["copilot_quick_actions.0.prompt"]);
+    // A blank key keeps the saved one
+    app.put("/settings/ai-copilot")
+        .acting_as(&admin)
+        .json(json!({
+            "copilot_enabled": true,
+            "copilot_provider": "anthropic",
+            "copilot_api_key": "",
+            "copilot_quick_actions": [{"label": "Find", "prompt": "Find a channel."}],
+        }))
+        .await
+        .assert_redirect();
+    assert_eq!(stored("copilot_provider").await?, Some(json!("anthropic")));
+    assert_eq!(stored("copilot_api_key").await?, Some(json!("sk-saved")));
+    assert_eq!(
+        stored("copilot_quick_actions").await?,
+        Some(json!([{"label": "Find", "prompt": "Find a channel."}]))
+    );
+    Ok(())
+}
+
+#[laravel::test]
+async fn admins_edit_the_alert_settings(app: Application) -> laravel::Result<()> {
+    let admin = user("admin@example.com", true).await?;
+    let _http = laravel::http::client::fake()
+        .with("https://hooks.slack.example.test/*", json!({}))
+        .prevent_stray_requests();
+
+    app.get("/settings/alerts")
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("form.values.subscription_expiry_warning_days", 7)
+        .equals("form.tabs.4.name", "additional");
+    app.put("/settings/alerts")
+        .acting_as(&admin)
+        .json(json!({"email_alerts_enabled": true, "email_alerts_recipients": ["not-an-email"], "subscription_expiry_warning_days": 400}))
+        .await
+        .assert_invalid(&["email_alerts_recipients.0", "subscription_expiry_warning_days"]);
+    app.put("/settings/alerts")
+        .acting_as(&admin)
+        .json(json!({
+            "slack_alerts_enabled": true,
+            "slack_webhook_url": "https://hooks.slack.example.test/services/a",
+            "email_alerts_enabled": true,
+            "email_alerts_recipients": ["ops@example.test"],
+            "subscription_expiry_warning_days": 14,
+        }))
+        .await
+        .assert_redirect();
+    assert_eq!(
+        stored("email_alerts_recipients").await?,
+        Some(json!(["ops@example.test"]))
+    );
+    assert_eq!(stored("subscription_expiry_warning_days").await?, Some(json!(14)));
+
+    let response = app
+        .post("/settings/alerts/test-slack")
+        .acting_as(&admin)
+        .from("/settings/alerts")
+        .json(json!({"slack_webhook_url": "https://hooks.slack.example.test/services/a"}))
+        .await;
+    response.assert_redirect();
+    app.get("/settings/alerts")
+        .acting_as(&admin)
+        .with_cookies_from(&response)
+        .await
+        .assert_inertia()
+        .flash("toast.message", "Test Alert Sent");
+    // No SMTP server set up yet
+    let response = app
+        .post("/settings/alerts/test-email")
+        .acting_as(&admin)
+        .from("/settings/alerts")
+        .json(json!({"email_alerts_recipients": ["ops@example.test"]}))
+        .await;
+    app.get("/settings/alerts")
+        .acting_as(&admin)
+        .with_cookies_from(&response)
+        .await
+        .assert_inertia()
+        .flash("toast.message", "SMTP Not Configured");
+    Ok(())
+}

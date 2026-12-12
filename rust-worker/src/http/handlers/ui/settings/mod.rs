@@ -1,10 +1,12 @@
 //! Settings (the old panel's Settings cluster, for admins): each page a form over the
 //! `general` settings (`GeneralSettings`), saved with Filament's `SettingsPage` notification.
 
+mod alerts;
 mod api;
 mod assets;
 mod backups;
 mod cache;
+mod copilot;
 mod general;
 mod integrations;
 mod proxy;
@@ -51,6 +53,14 @@ pub(super) fn routes(route: &mut Router) {
     route.post("/settings/smtp/test-email", smtp::test_email);
     route.get("/settings/sync", sync::show);
     route.put("/settings/sync", sync::update);
+    route.get("/settings/ai-copilot", copilot::show);
+    route.put("/settings/ai-copilot", copilot::update);
+    route.get("/settings/alerts", alerts::show);
+    route.put("/settings/alerts", alerts::update);
+    route.post("/settings/alerts/test-discord", alerts::test_discord);
+    route.post("/settings/alerts/test-slack", alerts::test_slack);
+    route.post("/settings/alerts/test-telegram", alerts::test_telegram);
+    route.post("/settings/alerts/test-email", alerts::test_email);
     route.get("/settings/api", api::show);
     route.put("/settings/api", api::update);
     route.get("/settings/assets", assets::show);
