@@ -27,6 +27,30 @@ pub(super) fn routes(route: &mut Router) {
         "/media-server-integrations/{record}/test-aiostreams",
         servers::form::test_aiostreams,
     );
+    route.post(
+        "/media-server-integrations/{record}/plex/add-tuner",
+        servers::plex::add_tuner,
+    );
+    route.post(
+        "/media-server-integrations/{record}/plex/remove-tuner",
+        servers::plex::remove_tuner,
+    );
+    route.post(
+        "/media-server-integrations/{record}/plex/remove-dvr",
+        servers::plex::remove_dvr,
+    );
+    route.post(
+        "/media-server-integrations/{record}/plex/refresh-guide",
+        servers::plex::refresh_guide,
+    );
+    route.post(
+        "/media-server-integrations/{record}/plex/force-sync",
+        servers::plex::force_sync,
+    );
+    route.post(
+        "/media-server-integrations/{record}/plex/scan-libraries",
+        servers::plex::scan_libraries,
+    );
     route.post("/media-server-integrations/sync", servers::sync_selected);
     route.post("/media-server-integrations/reset", servers::reset_selected);
     route.delete("/media-server-integrations", servers::destroy_selected);

@@ -1,6 +1,7 @@
-//! `PlexManagementService::syncDvrChannels()`: a Plex DVR's channel map brought in line with
-//! the HDHR lineup of each playlist registered as one of its tuners. The panel's own Plex
-//! management (registering tuners, Force Sync) stays in the editor.
+//! `PlexManagementService`: a Plex DVR's channel map brought in line with the HDHR lineup of
+//! each playlist registered as one of its tuners (`syncDvrChannels()`), and the Plex
+//! Management tab's server info, DVR check, tuner registration and removal, guide refresh,
+//! libraries and recordings.
 
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
@@ -140,6 +141,7 @@ impl Plex<'_> {
         let request = match method {
             "POST" => client::post(url).body("", "application/json"),
             "PUT" => client::put(url).body("", "application/json"),
+            "DELETE" => client::delete(url),
             _ => client::get(url),
         };
         request
@@ -674,4 +676,633 @@ fn php_string(value: Option<&Value>) -> String {
 /// A string's PHP truthiness (`""` and `"0"` are false).
 fn truthy(value: &str) -> bool {
     !value.is_empty() && value != "0"
+}
+
+/// `getServerInfo()`'s server: its name, version and platform.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ServerInfo {
+    pub name: String,
+    pub version: String,
+    pub platform: String,
+}
+
+/// `getServerInfo()`.
+pub async fn server_info(integration: &Integration) -> Result<ServerInfo, String> {
+    let plex = Plex { integration };
+    let response = plex.get("/").await.map_err(|error| error.to_string())?;
+    if !response.successful() {
+        return Err(format!("Server returned status: {}", response.status().as_u16()));
+    }
+    let body = body(&response);
+    let field = |key: &str| {
+        body.pointer(&format!("/MediaContainer/{key}"))
+            .filter(|value| !value.is_null())
+            .map_or_else(|| "Unknown".to_owned(), json::to_string)
+    };
+    Ok(ServerInfo {
+        name: field("friendlyName"),
+        version: field("version"),
+        platform: field("platform"),
+    })
+}
+
+/// `verifyDvrSync()`'s report: its status (`not_configured`, `error`, `ok` or `warning`),
+/// summary and totals.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SyncReport {
+    pub status: String,
+    pub summary: String,
+    pub tuners: usize,
+    pub total_channels: usize,
+    pub total_in_plex: usize,
+    pub total_epg_mapped: usize,
+}
+
+/// `verifyDvrSync()`: whether every tuner's HDHR channels are in Plex and mapped to its guide.
+pub async fn verify_sync(integration: &Integration) -> laravel::Result<SyncReport> {
+    let tuners = integration
+        .plex_dvr_tuners
+        .as_ref()
+        .map(|tuners| tuners.0.clone())
+        .unwrap_or(Value::Null);
+    let dvr_id = integration.plex_dvr_id.clone().unwrap_or_default();
+    if !truthy(&dvr_id) || !json::truthy(&tuners) {
+        return Ok(SyncReport {
+            status: "not_configured".into(),
+            summary: "No DVR tuner registered yet.".into(),
+            ..SyncReport::default()
+        });
+    }
+    let plex = Plex { integration };
+    if !plex.dvr_exists(&dvr_id).await {
+        return Ok(SyncReport {
+            status: "error".into(),
+            summary: "DVR no longer exists in Plex. Please re-register the tuner.".into(),
+            ..SyncReport::default()
+        });
+    }
+    let lineup = plex.dvr_lineup_id().await;
+
+    // The DVR's enabled channels (`getDvrChannels()`)
+    let mut plex_numbers = Vec::new();
+    if let Ok(response) = plex.get(&format!("/livetv/dvrs/{dvr_id}")).await
+        && response.successful()
+    {
+        let body = body(&response);
+        let dvr = body
+            .pointer("/MediaContainer/Dvr/0")
+            .or_else(|| body.pointer("/MediaContainer/Dvr"));
+        for device in dvr
+            .map(|dvr| wrapped(dvr.get("Device").unwrap_or(&Value::Null)))
+            .unwrap_or_default()
+        {
+            for mapping in wrapped(device.get("ChannelMapping").unwrap_or(&Value::Null)) {
+                let enabled = php_string(mapping.get("enabled"));
+                let enabled = if mapping.get("enabled").is_none() {
+                    "1".to_owned()
+                } else {
+                    enabled
+                };
+                let number = php_string(mapping.get("channelKey"));
+                if !matches!(enabled.trim(), "0" | "false") && truthy(&number) {
+                    plex_numbers.push(number);
+                }
+            }
+        }
+    }
+
+    // The guide's channel numbers
+    let mut lineup_numbers = Vec::new();
+    if let Some(lineup) = lineup {
+        let path = format!("/livetv/epg/lineupchannels?lineup={}", urlencode(&lineup));
+        if let Ok(response) = plex.get(&path).await
+            && response.successful()
+        {
+            let container = body(&response).get("MediaContainer").cloned().unwrap_or(Value::Null);
+            for channel in lineup_channel_entries(&container) {
+                let number = first_string(channel, &["channelVcn", "Number", "number"]);
+                if !number.is_empty() {
+                    lineup_numbers.push(number);
+                }
+            }
+        }
+    }
+
+    let mut resolved;
+    let mut all_in_sync = true;
+    let mut report = SyncReport::default();
+    let mut total_missing = 0;
+    for tuner in items(&tuners) {
+        let Some(playlist_uuid) = tuner.get("playlist_uuid").filter(|uuid| json::truthy(uuid)) else {
+            continue;
+        };
+        let playlist_uuid = json::to_string(playlist_uuid);
+        let device_key = tuner
+            .get("device_key")
+            .filter(|key| !key.is_null())
+            .map(json::to_string);
+        report.tuners += 1;
+        resolved = None;
+        let hdhr = match device_key
+            .as_deref()
+            .and_then(|key| stored_hdhr_base_url(&tuners, key, &playlist_uuid))
+        {
+            Some(url) => Some(url),
+            None => playlist_urls(&mut resolved, &playlist_uuid)
+                .await?
+                .and_then(|urls| urls.hdhr),
+        };
+        let Some(hdhr) = hdhr.filter(|url| truthy(url)) else {
+            all_in_sync = false;
+            continue;
+        };
+        let mut hdhr_count = 0;
+        let mut hdhr_numbers = Vec::new();
+        if let Ok(response) = client::get(format!("{}/lineup.json", hdhr.trim_end_matches('/')))
+            .timeout(10.seconds())
+            .send()
+            .await
+            && response.successful()
+            && let Value::Array(channels) = body(&response)
+        {
+            hdhr_count = channels.len();
+            for channel in &channels {
+                let number = first_string(channel, &["GuideNumber", "channel_number"]);
+                if !number.is_empty() {
+                    hdhr_numbers.push(number);
+                }
+            }
+        }
+        // `array_intersect()` counts the first list's matches, duplicates included
+        let in_plex = hdhr_numbers
+            .iter()
+            .filter(|number| plex_numbers.contains(number))
+            .count();
+        let mapped = hdhr_numbers
+            .iter()
+            .filter(|number| lineup_numbers.contains(number))
+            .count();
+        let missing = hdhr_numbers.len() - mapped;
+        if !(in_plex == hdhr_count && missing == 0 && hdhr_count > 0) {
+            all_in_sync = false;
+        }
+        report.total_channels += hdhr_count;
+        report.total_in_plex += in_plex;
+        report.total_epg_mapped += mapped;
+        total_missing += missing;
+    }
+
+    let total = report.total_channels;
+    (report.status, report.summary) = if total == 0 {
+        (
+            "warning".into(),
+            "No channels found in HDHR lineup. Check your playlist configuration.".into(),
+        )
+    } else if all_in_sync {
+        (
+            "ok".into(),
+            format!("All {total} channels synchronized and EPG mapped correctly."),
+        )
+    } else {
+        let mut parts = Vec::new();
+        if report.total_in_plex < total {
+            parts.push(format!("{} channel(s) not yet in Plex", total - report.total_in_plex));
+        }
+        if total_missing > 0 {
+            parts.push(format!("{total_missing} channel(s) missing EPG mapping"));
+        }
+        (
+            "warning".into(),
+            format!("{}. Try \"Force Sync Channels\" to fix.", parts.join("; ")),
+        )
+    };
+    Ok(report)
+}
+
+/// Writes the DVR and its tuners on the integration.
+async fn save_dvr(integration: &Integration, dvr_id: Option<String>, tuners: Option<Value>) -> laravel::Result<()> {
+    let stamp = app_time::to_second(app_time::now(&GeneralSettings::load().await?.timezone()));
+    update!(Integration::query().filter(Integration::id.eq(integration.id)) {
+        plex_dvr_id: dvr_id,
+        plex_dvr_tuners: tuners.map(laravel::db::Json),
+        updated_at: Some(stamp)
+    })
+    .await?;
+    Ok(())
+}
+
+/// The integration's tuners, as a list.
+fn tuner_list(integration: &Integration) -> Vec<Value> {
+    match integration.plex_dvr_tuners.as_ref().map(|tuners| &tuners.0) {
+        Some(Value::Array(tuners)) => tuners.clone(),
+        Some(Value::Object(tuners)) => tuners.values().cloned().collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// `addDvrDevice()`: the HDHR endpoint created as a Plex device, attached to the
+/// integration's DVR (or a new one on the editor's XMLTV guide), stored as a tuner and its
+/// channels synced.
+pub async fn add_device(
+    integration: &Integration,
+    hdhr_base_url: &str,
+    epg_url: &str,
+    country: &str,
+    language: &str,
+    playlist_uuid: &str,
+    waits: Waits,
+) -> Result<String, String> {
+    let plex = Plex { integration };
+    // The HDHR URL must answer for Plex to take it
+    let discover_url = format!("{}/discover.json", hdhr_base_url.trim_end_matches('/'));
+    let discover = match client::get(discover_url.clone()).timeout(10.seconds()).send().await {
+        Ok(response) if response.successful() => body(&response),
+        Ok(response) => {
+            return Err(format!(
+                "Could not reach HDHR discover.json (HTTP {}) at {discover_url}.",
+                response.status().as_u16()
+            ));
+        }
+        Err(client::Error::Status(response)) => {
+            return Err(format!(
+                "Could not reach HDHR discover.json (HTTP {}) at {discover_url}.",
+                response.status().as_u16()
+            ));
+        }
+        Err(error) => return Err(format!("Could not reach HDHR discover.json: {error}")),
+    };
+
+    // `tryCreateDevice()`: Plex versions take different requests
+    let uri = urlencode(hdhr_base_url);
+    let candidates = [
+        ("POST", format!("/media/grabbers/devices?uri={uri}")),
+        ("PUT", format!("/media/grabbers/devices?uri={uri}")),
+        ("POST", format!("/media/grabbers/devices?url={uri}")),
+        (
+            "POST",
+            format!(
+                "/media/grabbers/devices?uri={uri}&deviceId={}&deviceAuth={}",
+                urlencode(&php_string(discover.get("DeviceID"))),
+                urlencode(&php_string(discover.get("DeviceAuth")))
+            ),
+        ),
+    ];
+    let mut created = false;
+    for (method, path) in candidates {
+        if matches!(plex.send(plex.request(method, &path)).await, Ok(response) if response.successful()) {
+            created = true;
+            break;
+        }
+    }
+    if !created {
+        tracing::warn!(
+            integration_id = integration.id,
+            "PlexManagementService: All device creation attempts failed"
+        );
+        return Err("Plex rejected the device creation. Ensure the HDHR URL is reachable from Plex and returns valid discover.json/lineup.json.".into());
+    }
+
+    let grabbers = match plex.get("/media/grabbers/devices").await {
+        Ok(response) if response.successful() => body(&response)
+            .pointer("/MediaContainer/Device")
+            .cloned()
+            .unwrap_or(Value::Null),
+        _ => Value::Null,
+    };
+    let raw_dvrs = plex.dvrs().await.ok().flatten().unwrap_or(Value::Null);
+    let devices = flatten_devices(&grabbers, &raw_dvrs);
+    let Some(target) = devices
+        .iter()
+        .find(|device| php_string(device.get("uri")).trim() == hdhr_base_url)
+    else {
+        return Err("Device was created but could not be found in Plex. Try again or check Plex logs.".into());
+    };
+    let device_key = php_string(target.get("key"));
+    let device_uuid = php_string(target.get("uuid"));
+    if !truthy(&device_key) || !truthy(&device_uuid) {
+        return Err("Device found but missing key/uuid. Plex may need a restart.".into());
+    }
+    let parent = php_string(target.get("parentID"));
+    let mut dvr_key = Some(parent.clone()).filter(|key| truthy(key));
+
+    if dvr_key.is_none()
+        && let Some(stored) = integration.plex_dvr_id.clone().filter(|id| truthy(id))
+        && plex.dvr_exists(&stored).await
+    {
+        dvr_key = Some(stored);
+    }
+    let owning_dvr = |dvrs: &Value| {
+        items(dvrs).into_iter().find_map(|dvr| {
+            wrapped(dvr.get("Device").unwrap_or(&Value::Null))
+                .into_iter()
+                .any(|device| {
+                    php_string(device.get("key")) == device_key || php_string(device.get("uuid")) == device_uuid
+                })
+                .then(|| php_string(dvr.get("key")))
+                .filter(|key| truthy(key))
+        })
+    };
+    if dvr_key.is_none() {
+        dvr_key = plex.dvrs().await.ok().flatten().and_then(|dvrs| owning_dvr(&dvrs));
+    }
+    if dvr_key.is_none() {
+        let path = format!(
+            "/livetv/dvrs?device={}&lineup={}&lineupTitle={}&country={}&language={}",
+            urlencode(&device_uuid),
+            urlencode(&lineup_id(epg_url)),
+            urlencode("m3u-editor XMLTV Guide"),
+            urlencode(country),
+            urlencode(language)
+        );
+        let response = plex
+            .send(plex.request("POST", &path))
+            .await
+            .map_err(|error| error.to_string())?;
+        if !response.successful() {
+            tracing::warn!(
+                integration_id = integration.id,
+                status = response.status().as_u16(),
+                "PlexManagementService: DVR creation failed"
+            );
+            return Err(format!(
+                "Device registered but DVR creation failed (HTTP {}).",
+                response.status().as_u16()
+            ));
+        }
+        let fresh = plex.dvrs().await.ok().flatten().unwrap_or(Value::Null);
+        dvr_key = owning_dvr(&fresh).or_else(|| {
+            items(&fresh)
+                .first()
+                .map(|dvr| php_string(dvr.get("key")))
+                .filter(|key| truthy(key))
+        });
+    }
+
+    if let Some(dvr_key) = &dvr_key
+        && !truthy(&parent)
+    {
+        let _ = plex
+            .send(plex.request("PUT", &format!("/livetv/dvrs/{dvr_key}/devices/{device_key}")))
+            .await;
+    }
+
+    let mut tuners = tuner_list(integration);
+    if let Some(dvr_key) = &dvr_key {
+        tuners.push(serde_json::json!({
+            "device_key": device_key,
+            "playlist_uuid": playlist_uuid,
+            "hdhr_base_url": hdhr_base_url,
+        }));
+        save_dvr(integration, Some(dvr_key.clone()), Some(Value::Array(tuners.clone())))
+            .await
+            .map_err(|error| error.to_string())?;
+    }
+
+    // Plex needs time to fetch and parse the guide before its lineup has channels
+    laravel::task::sleep(waits.guide_refresh).await;
+    let synced = plex
+        .sync_tuner(&device_key, playlist_uuid, &Value::Array(tuners), waits)
+        .await;
+    let channels = if synced.success {
+        format!(" ({} channels mapped)", synced.mapped_channels)
+    } else {
+        String::new()
+    };
+    let dvr = dvr_key.map(|key| format!(" (DVR ID: {key})")).unwrap_or_default();
+    Ok(format!(
+        "HDHR device registered and DVR configured in Plex{dvr}{channels}"
+    ))
+}
+
+/// `removeDvr()`: the DVR gone from Plex (already gone counts), and forgotten locally.
+pub async fn remove_dvr(integration: &Integration, dvr_id: &str) -> Result<String, String> {
+    let plex = Plex { integration };
+    let response = plex
+        .send(plex.request("DELETE", &format!("/livetv/dvrs/{dvr_id}")))
+        .await;
+    let status = match response {
+        Ok(response) => response.status().as_u16(),
+        Err(client::Error::Status(response)) => response.status().as_u16(),
+        Err(error) => return Err(error.to_string()),
+    };
+    let deleted = (200..300).contains(&status) || status == 404;
+    if deleted && integration.plex_dvr_id.as_deref() == Some(dvr_id) {
+        save_dvr(integration, None, None)
+            .await
+            .map_err(|error| error.to_string())?;
+    }
+    if deleted {
+        Ok("DVR removed from Plex".into())
+    } else {
+        Err(format!("Failed: {status}"))
+    }
+}
+
+/// `removeTuner()`: one device off the DVR, the whole DVR with its last one.
+pub async fn remove_tuner(integration: &Integration, device_key: &str) -> Result<String, String> {
+    let remaining: Vec<Value> = tuner_list(integration)
+        .into_iter()
+        .filter(|tuner| php_string(tuner.get("device_key")) != device_key)
+        .collect();
+    let Some(dvr_id) = integration.plex_dvr_id.clone().filter(|id| truthy(id)) else {
+        let tuners = (!remaining.is_empty()).then(|| Value::Array(remaining));
+        save_dvr(integration, integration.plex_dvr_id.clone(), tuners)
+            .await
+            .map_err(|error| error.to_string())?;
+        return Ok("Tuner reference removed (no DVR registered in Plex).".into());
+    };
+    if remaining.is_empty() {
+        return remove_dvr(integration, &dvr_id).await;
+    }
+    let plex = Plex { integration };
+    let path = format!("/livetv/dvrs/{dvr_id}/devices/{device_key}");
+    if let Err(client::Error::Status(response)) = plex.send(plex.request("DELETE", &path)).await
+        && response.status().as_u16() != 404
+    {
+        tracing::warn!(
+            integration_id = integration.id,
+            device_key,
+            status = response.status().as_u16(),
+            "PlexManagementService: Device removal returned unexpected status"
+        );
+    }
+    let count = remaining.len();
+    save_dvr(integration, Some(dvr_id), Some(Value::Array(remaining)))
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(format!("Tuner removed. {count} tuner(s) remaining."))
+}
+
+/// `defaultDvrSettings()`: Plex's own defaults.
+const DEFAULT_DVR_SETTINGS: [(&str, &str); 14] = [
+    ("minVideoQuality", "0"),
+    ("replaceLowerQuality", "false"),
+    ("recordPartials", "true"),
+    ("startOffsetMinutes", "0"),
+    ("endOffsetMinutes", "0"),
+    ("useUmp", "false"),
+    ("postprocessingScript", ""),
+    ("comskipMethod", "0"),
+    ("ButlerTaskRefreshEpgGuides", "true"),
+    ("mediaProviderEpgXmltvGuideRefreshStartTime", "10"),
+    ("xmltvCustomRefreshInHours", "24"),
+    ("kidsCategories", "kids"),
+    ("newsCategories", "news"),
+    ("sportsCategories", "sports"),
+];
+
+/// `refreshGuides()`: the guide's automatic refresh turned on (Plex takes every setting in
+/// one request), and a refresh started now.
+pub async fn refresh_guides(integration: &Integration) -> Result<String, String> {
+    let Some(dvr_id) = integration.plex_dvr_id.clone().filter(|id| truthy(id)) else {
+        return Err("No DVR registered. Register a tuner first.".into());
+    };
+    let plex = Plex { integration };
+    // `fetchCurrentDvrSettings()`, in Plex's order
+    let mut settings: Vec<(String, String)> = Vec::new();
+    if let Ok(response) = plex.get(&format!("/livetv/dvrs/{dvr_id}")).await
+        && response.successful()
+    {
+        let body = body(&response);
+        for setting in items(body.pointer("/MediaContainer/Dvr/0/Setting").unwrap_or(&Value::Null)) {
+            let value = setting
+                .get("value")
+                .filter(|value| !value.is_null())
+                .or_else(|| setting.get("default").filter(|value| !value.is_null()));
+            let id = php_string(setting.get("id"));
+            let value = value.map(json::to_string).unwrap_or_default();
+            match settings.iter_mut().find(|(key, _)| *key == id) {
+                Some(existing) => existing.1 = value,
+                None => settings.push((id, value)),
+            }
+        }
+    }
+    if settings.is_empty() {
+        settings = DEFAULT_DVR_SETTINGS
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+            .collect();
+    }
+    for (key, value) in [
+        ("ButlerTaskRefreshEpgGuides", "true"),
+        ("xmltvCustomRefreshInHours", "12"),
+    ] {
+        match settings.iter_mut().find(|(id, _)| id == key) {
+            Some(existing) => existing.1 = value.to_owned(),
+            None => settings.push((key.to_owned(), value.to_owned())),
+        }
+    }
+    let query = settings
+        .iter()
+        .map(|(key, value)| format!("{}={}", urlencode(key), urlencode(value)))
+        .collect::<Vec<_>>()
+        .join("&");
+    let status = match plex
+        .send(plex.request("PUT", &format!("/livetv/dvrs/{dvr_id}/prefs?{query}")))
+        .await
+    {
+        Ok(response) => response.status().as_u16(),
+        Err(client::Error::Status(response)) => response.status().as_u16(),
+        Err(error) => return Err(error.to_string()),
+    };
+    if !(200..300).contains(&status) {
+        return Err(format!("Failed to update DVR preferences: HTTP {status}"));
+    }
+    let _ = plex.send(plex.request("POST", "/butler/RefreshEPGGuides")).await;
+    Ok("EPG guide refresh triggered. Plex will re-fetch the guide data shortly.".into())
+}
+
+/// A Plex library (`getAllLibraries()`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Library {
+    pub key: String,
+    pub title: String,
+    pub kind: String,
+    pub refreshing: bool,
+}
+
+/// `getAllLibraries()`: every library, not just movies and shows.
+pub async fn libraries(integration: &Integration) -> Result<Vec<Library>, String> {
+    let plex = Plex { integration };
+    let response = plex.get("/library/sections").await.map_err(|error| error.to_string())?;
+    if !response.successful() {
+        return Err(format!("Failed to fetch libraries: {}", response.status().as_u16()));
+    }
+    let body = body(&response);
+    Ok(items(body.pointer("/MediaContainer/Directory").unwrap_or(&Value::Null))
+        .into_iter()
+        .map(|library| Library {
+            key: php_string(library.get("key")),
+            title: library
+                .get("title")
+                .filter(|title| !title.is_null())
+                .map_or_else(|| "Unknown".to_owned(), json::to_string),
+            kind: library
+                .get("type")
+                .filter(|kind| !kind.is_null())
+                .map_or_else(|| "unknown".to_owned(), json::to_string),
+            refreshing: library.get("refreshing").is_some_and(json::truthy),
+        })
+        .collect())
+}
+
+/// `scanAllLibraries()`: a scan started on each library.
+pub async fn scan_all_libraries(integration: &Integration) -> Result<String, String> {
+    let plex = Plex { integration };
+    let mut scanned = 0;
+    let mut failed = Vec::new();
+    for library in libraries(integration).await? {
+        let started = matches!(
+            plex.get(&format!("/library/sections/{}/refresh", library.key)).await,
+            Ok(response) if response.successful()
+        );
+        if started {
+            scanned += 1;
+        } else {
+            failed.push(library.title);
+        }
+    }
+    let mut message = format!("Scan started for {scanned} libraries");
+    if !failed.is_empty() {
+        message.push_str(&format!(". Failed: {}", failed.join(", ")));
+    }
+    if scanned > 0 { Ok(message) } else { Err(message) }
+}
+
+/// A DVR recording subscription (`getRecordings()`), created at a Unix time.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Recording {
+    pub title: String,
+    pub kind: String,
+    pub created_at: Option<i64>,
+}
+
+/// `getRecordings()`.
+pub async fn recordings(integration: &Integration) -> Result<Vec<Recording>, String> {
+    let plex = Plex { integration };
+    let response = plex
+        .get("/media/subscriptions")
+        .await
+        .map_err(|error| error.to_string())?;
+    if !response.successful() {
+        return Err(format!("Failed to fetch recordings: {}", response.status().as_u16()));
+    }
+    let body = body(&response);
+    Ok(items(
+        body.pointer("/MediaContainer/MediaSubscription")
+            .unwrap_or(&Value::Null),
+    )
+    .into_iter()
+    .map(|recording| Recording {
+        title: recording
+            .get("title")
+            .filter(|title| !title.is_null())
+            .map_or_else(|| "Unknown".to_owned(), json::to_string),
+        kind: recording
+            .get("type")
+            .filter(|kind| !kind.is_null())
+            .map_or_else(|| "unknown".to_owned(), json::to_string),
+        created_at: recording.get("createdAt").and_then(Value::as_i64),
+    })
+    .collect())
 }

@@ -214,3 +214,83 @@ async fn queues_one_debounced_sync_until_it_ran(_app: Application) -> laravel::R
     assert_eq!(queue.pushed::<SyncPlexDvr>().len(), 2);
     Ok(())
 }
+
+#[laravel::test]
+async fn verifies_a_dvrs_sync(_app: Application) -> laravel::Result<()> {
+    let _http = client::fake()
+        .with("editor.test/hdhr/lineup.json", hdhr_lineup())
+        .with("/livetv/epg/lineupchannels*", lineup_channels())
+        .with(
+            "/livetv/dvrs/7",
+            dvrs(json!([{"channelKey": "5"}, {"channelKey": "6", "enabled": "0"}])),
+        )
+        .with("/livetv/dvrs", dvrs(json!([])));
+    let integration = integration(Values::new()).await?;
+
+    let report = plex_dvr::verify_sync(&integration).await?;
+    assert_eq!(report.status, "warning");
+    assert_eq!(
+        report.summary,
+        "1 channel(s) not yet in Plex; 1 channel(s) missing EPG mapping. Try \"Force Sync Channels\" to fix."
+    );
+    assert_eq!(
+        (report.total_channels, report.total_in_plex, report.total_epg_mapped),
+        (3, 2, 2)
+    );
+
+    // Nothing registered
+    db::table("media_server_integrations")
+        .filter(db::col("id").eq(integration.id))
+        .update(Values::new().set("plex_dvr_id", None::<String>))
+        .await?;
+    let bare = Integration::query()
+        .filter(Integration::id.eq(integration.id))
+        .first()
+        .await?
+        .expect("it");
+    assert_eq!(plex_dvr::verify_sync(&bare).await?.status, "not_configured");
+    Ok(())
+}
+
+#[laravel::test]
+async fn removing_the_last_tuner_removes_the_dvr(_app: Application) -> laravel::Result<()> {
+    let http = client::fake().with("/livetv/dvrs/7", 200);
+    let integration = integration(Values::new()).await?;
+
+    assert_eq!(
+        plex_dvr::remove_tuner(&integration, "dev-1").await,
+        Ok("DVR removed from Plex".to_owned())
+    );
+    assert!(http.sent().iter().any(|request| *request.method() == "DELETE"));
+    let stored = Integration::query()
+        .filter(Integration::id.eq(integration.id))
+        .first()
+        .await?
+        .expect("it");
+    assert!(stored.plex_dvr_id.is_none() && stored.plex_dvr_tuners.is_none());
+    Ok(())
+}
+
+#[laravel::test]
+async fn scans_every_library(_app: Application) -> laravel::Result<()> {
+    let _http = client::fake()
+        .with(
+            "/library/sections",
+            json!({"MediaContainer": {"Directory": [
+                {"key": "1", "title": "Films", "type": "movie"},
+                {"key": "2", "title": "TV", "type": "show", "refreshing": true},
+            ]}}),
+        )
+        .with("/library/sections/1/refresh", 200)
+        .with("/library/sections/2/refresh", 500);
+    let integration = integration(Values::new()).await?;
+
+    let libraries = plex_dvr::libraries(&integration).await.expect("libraries");
+    assert_eq!(libraries.len(), 2);
+    assert!(libraries[1].refreshing);
+    assert_eq!(
+        plex_dvr::scan_all_libraries(&integration).await,
+        Ok("Scan started for 1 libraries. Failed: TV".to_owned())
+    );
+    Ok(())
+}

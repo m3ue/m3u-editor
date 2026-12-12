@@ -13,7 +13,7 @@ use laravel::validation::{Sometimes, invalid};
 use laravel_rust_wayfinder::Page;
 use serde_json::{Value, json};
 
-use super::{PATH, find, header_offered, row_menu, scalar, timezone, type_options};
+use super::{PATH, find, header_offered, plex, row_menu, scalar, timezone, type_options};
 use crate::http::handlers::ui::resource::list::{fresh_timestamp, since};
 use crate::http::handlers::ui::resource::{
     Action, Choice, Field, FieldAction, Form, FormSection, FormTab, Icon, Method, Tone, fill_form, toast,
@@ -52,12 +52,37 @@ async fn find_or_new(user: &User, record: &str) -> laravel::Result<Option<MediaS
 }
 
 /// The edit page.
-pub async fn edit(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Response> {
+pub async fn edit(user: Authenticated<User>, Params(id): Params<i64>, request: Request) -> laravel::Result<Response> {
     let server = find(&user, id).await?;
+    let root = crate::http::base_url::root_url(&request);
+    let mut actions = header_actions(&server);
+    let mut form = form(&user, Some(&server)).await?;
+    // The Plex Management and Networks tabs go before Requests
+    let mut extra = Vec::new();
+    let plex = plex::integration(&server).await?;
+    if let Some(plex) = &plex {
+        if plex.plex_management_enabled {
+            actions.insert(0, plex::actions(&user, plex, &root).await?);
+        }
+        extra.push(plex::tab(plex).await?);
+    }
+    if server.kind != "aiostreams" {
+        extra.push(plex::networks_tab(&server, &root).await?);
+    }
+    let at = form
+        .tabs
+        .iter()
+        .position(|tab| tab.name == "requests")
+        .unwrap_or(form.tabs.len());
+    form.tabs.splice(at..at, extra);
+    form.values.insert(
+        "plex_management_enabled".to_owned(),
+        json!(plex.is_some_and(|plex| plex.plex_management_enabled)),
+    );
     Ok(Edit {
         title: server.name.clone(),
-        actions: header_actions(&server),
-        form: form(&user, Some(&server)).await?,
+        actions,
+        form,
     }
     .render()
     .into_response())
@@ -866,6 +891,7 @@ pub struct ServerForm {
     )]
     sync_interval: Sometimes<String>,
     request_enabled: Sometimes<bool>,
+    plex_management_enabled: Sometimes<bool>,
 }
 
 /// A local or WebDAV library path (a repeater card).
@@ -1053,8 +1079,8 @@ async fn save(user: &User, server: Option<&MediaServerIntegration>, input: Serve
         }
         if matches!(kind.as_str(), "emby" | "jellyfin") {
             values = values.set("auth_method", "api_key");
-            values = values.set("server_username", Value::Null);
-            values = values.set("server_user_id", Value::Null);
+            values = values.set("server_username", None::<String>);
+            values = values.set("server_user_id", None::<String>);
         }
     }
 
@@ -1122,7 +1148,7 @@ async fn save(user: &User, server: Option<&MediaServerIntegration>, input: Serve
         values = values.set("aiostreams_enable_all_catalogs", all);
         // `afterStateUpdated()` clears the selection while every catalog is on
         if all {
-            values = values.set("aiostreams_selected_catalog_ids", Value::Null);
+            values = values.set("aiostreams_selected_catalog_ids", None::<laravel::db::Json<Value>>);
         }
     }
     if let Some(selected) = present(input.aiostreams_selected_catalog_ids) {
@@ -1141,6 +1167,11 @@ async fn save(user: &User, server: Option<&MediaServerIntegration>, input: Serve
     }
     if let Some(auto_sync) = present(input.auto_sync) {
         values = values.set("auto_sync", auto_sync);
+    }
+    if let Some(enabled) = present(input.plex_management_enabled)
+        && kind == "plex"
+    {
+        values = values.set("plex_management_enabled", enabled);
     }
     if let Some(interval) = present(input.sync_interval) {
         values = values.set("sync_interval", interval);

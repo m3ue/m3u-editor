@@ -1,9 +1,10 @@
 //! Media Servers (`MediaServerIntegrationResource`): the user's Emby, Jellyfin and Plex servers,
 //! local media and WebDAV libraries and AIOStreams addons, with their sync progress and
 //! counts, the Enabled switch, and the actions that sync, reset, flush, clean up and delete them.
-//! The create and edit form is in `form`.
+//! The create and edit form is in `form`, its Plex Management and Networks tabs in `plex`.
 
 pub(super) mod form;
+pub(super) mod plex;
 
 use laravel::auth::Authenticated;
 use laravel::db::{self, Values};

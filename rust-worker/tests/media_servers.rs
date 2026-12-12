@@ -459,6 +459,13 @@ async fn editing_a_media_server(app: Application) -> laravel::Result<()> {
         value::<String>("media_server_integrations", den, "sync_interval").await?,
         "0 0 * * *"
     );
+    // An API key login has no server user
+    assert!(
+        db::table("media_server_integrations")
+            .filter(col("id").eq(den) & col("server_username").is_null())
+            .exists()
+            .await?
+    );
     assert_eq!(
         db::table("playlist_request_settings")
             .filter(col("playlist_id").eq(library))
@@ -558,5 +565,60 @@ async fn creating_a_media_server_starts_its_sync(app: Application) -> laravel::R
     );
     queue.assert_pushed_where::<StartMediaServerSync>(|job| job.integration_id == created);
     let _ = std::fs::remove_dir_all(&folder);
+    Ok(())
+}
+
+#[laravel::test]
+async fn managing_a_plex_server(app: Application) -> laravel::Result<()> {
+    let _http = laravel::http::client::fake()
+        .with("/livetv/dvrs/7", 200)
+        .with("/livetv/dvrs", json!({"MediaContainer": {"Dvr": [{"key": "7"}]}}))
+        .with("/library/sections", json!({"MediaContainer": {"Directory": []}}))
+        .with("/media/subscriptions", json!({"MediaContainer": {}}))
+        .with(
+            "plex.test:32400/",
+            json!({"MediaContainer": {"friendlyName": "Den Plex", "version": "1.40"}}),
+        );
+    let alice = user("alice@example.com").await?;
+    let den = server(
+        &alice,
+        "Den",
+        "plex",
+        Values::new()
+            .set("host", "plex.test")
+            .set("port", 32400)
+            .set("api_key", "token")
+            .set("plex_management_enabled", true)
+            .set("plex_dvr_id", "7")
+            .set(
+                "plex_dvr_tuners",
+                json!([{"device_key": "dev-1", "playlist_uuid": "gone"}]),
+            ),
+    )
+    .await?;
+
+    app.get(format!("/media-server-integrations/{den}/edit"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("form.values.plex_management_enabled", true)
+        .equals("form.tabs.3.name", "status")
+        .equals("form.tabs.4.name", "plex")
+        .equals("form.tabs.5.name", "networks")
+        .equals("actions.0.name", "plex");
+
+    // Removing the DVR forgets it and its tuners
+    app.post(format!("/media-server-integrations/{den}/plex/remove-dvr"))
+        .acting_as(&alice)
+        .json(json!({}))
+        .await
+        .assert_redirect();
+    assert!(
+        db::table("media_server_integrations")
+            .filter(col("id").eq(den) & col("plex_dvr_id").is_null())
+            .exists()
+            .await?
+    );
     Ok(())
 }
