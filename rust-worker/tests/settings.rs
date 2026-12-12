@@ -545,3 +545,84 @@ async fn admins_edit_the_asset_settings(app: Application) -> laravel::Result<()>
         .assert_redirect();
     Ok(())
 }
+
+#[laravel::test]
+async fn admins_edit_the_backup_smtp_and_api_settings(app: Application) -> laravel::Result<()> {
+    let admin = user("admin@example.com", true).await?;
+    let member = user("member@example.com", false).await?;
+    setting("auto_backup_database", json!(true), false).await?;
+    setting("auto_backup_database_schedule", json!("0 3 * * *"), false).await?;
+    setting("smtp_host", json!("smtp.example.test"), false).await?;
+    setting("smtp_port", json!(587), false).await?;
+
+    for page in ["/settings/backups", "/settings/smtp", "/settings/api"] {
+        app.get(page).acting_as(&member).await.assert_forbidden();
+    }
+    app.get("/settings/backups")
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("settings/Edit")
+        .equals("form.values.auto_backup_database_schedule", "0 3 * * *")
+        .equals("form.values.auto_backup_database_max_backups", 5);
+    app.put("/settings/backups")
+        .acting_as(&admin)
+        .json(json!({"auto_backup_database_schedule": "0 0 31 2 *", "auto_backup_database_max_backups": -1}))
+        .await
+        .assert_invalid(&["auto_backup_database_schedule", "auto_backup_database_max_backups"]);
+    app.put("/settings/backups")
+        .acting_as(&admin)
+        .json(json!({"auto_backup_database": true, "auto_backup_database_schedule": "30 2 * * *", "auto_backup_database_max_backups": 10}))
+        .await
+        .assert_redirect();
+    assert_eq!(
+        stored("auto_backup_database_schedule").await?,
+        Some(json!("30 2 * * *"))
+    );
+    assert_eq!(stored("auto_backup_database_max_backups").await?, Some(json!(10)));
+
+    app.get("/settings/smtp")
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("form.values.smtp_host", "smtp.example.test")
+        .equals("form.values.smtp_port", 587);
+    // A username needs its password, and the port its host
+    app.put("/settings/smtp")
+        .acting_as(&admin)
+        .json(json!({"smtp_host": null, "smtp_port": 25, "smtp_username": "mailer", "smtp_password": null, "smtp_from_address": "nope"}))
+        .await
+        .assert_invalid(&["smtp_host", "smtp_password", "smtp_from_address"]);
+    app.put("/settings/smtp")
+        .acting_as(&admin)
+        .json(json!({"smtp_host": "mail.example.test", "smtp_port": 465, "smtp_encryption": "ssl", "smtp_from_address": "editor@example.test"}))
+        .await
+        .assert_redirect();
+    assert_eq!(stored("smtp_host").await?, Some(json!("mail.example.test")));
+    assert_eq!(stored("smtp_port").await?, Some(json!(465)));
+    assert_eq!(stored("smtp_encryption").await?, Some(json!("ssl")));
+    // The test email checks the entered values, not the saved ones
+    let response = app
+        .post("/settings/smtp/test-email")
+        .acting_as(&admin)
+        .from("/settings/smtp")
+        .json(json!({"smtp_host": "", "smtp_port": 465, "to_email": "me@example.test"}))
+        .await;
+    response.assert_redirect();
+    app.get("/settings/smtp")
+        .acting_as(&admin)
+        .with_cookies_from(&response)
+        .await
+        .assert_inertia()
+        .flash("toast.message", "Missing SMTP Fields");
+
+    app.put("/settings/api")
+        .acting_as(&admin)
+        .json(json!({"show_api_docs": true}))
+        .await
+        .assert_redirect();
+    assert_eq!(stored("show_api_docs").await?, Some(json!(true)));
+    Ok(())
+}

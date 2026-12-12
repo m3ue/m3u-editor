@@ -73,6 +73,25 @@ impl Mailable for PostProcessMail {
     }
 }
 
+/// `SmtpTestMail`: Settings > SMTP's test email, to `to`.
+pub struct SmtpTestMail {
+    pub to: String,
+}
+
+impl SmtpTestMail {
+    /// `SmtpTestMail::SUBJECT`.
+    pub const SUBJECT: &str = "Test Email from m3u editor";
+}
+
+impl Mailable for SmtpTestMail {
+    fn build(&self) -> laravel::Result<Message> {
+        Ok(Message::new()
+            .to(self.to.as_str())
+            .subject(Self::SUBJECT)
+            .view(mail_view("smtp_test", serde_json::Map::new())))
+    }
+}
+
 #[derive(Serialize)]
 struct AlertData<'a> {
     body: &'a str,
@@ -108,6 +127,17 @@ mod tests {
             assert!(html.contains("<span class=\"brand-name\""));
             assert_eq!(alert.text(), Some("line_one\n<b>two</b> & _three_"));
             assert_eq!(alert.subject(), "Alert");
+
+            let test = laravel::mail::render(SmtpTestMail {
+                to: "me@example.test".into(),
+            })
+            .unwrap();
+            assert_eq!(test.subject(), "Test Email from m3u editor");
+            assert!(
+                test.html()
+                    .unwrap()
+                    .contains("This is a test email to verify your SMTP settings.")
+            );
 
             let post_process = laravel::mail::render(PostProcessMail {
                 subject: "Synced".into(),

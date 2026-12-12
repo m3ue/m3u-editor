@@ -1,9 +1,12 @@
 //! Settings (the old panel's Settings cluster, for admins): each page a form over the
 //! `general` settings (`GeneralSettings`), saved with Filament's `SettingsPage` notification.
 
+mod api;
 mod assets;
+mod backups;
 mod general;
 mod proxy;
+mod smtp;
 mod sync;
 mod tv_app;
 
@@ -31,8 +34,15 @@ pub(super) fn routes(route: &mut Router) {
     route.post("/settings/proxy/test-resolver", proxy::test_resolver);
     route.post("/settings/proxy/clear-failed-playlists", proxy::clear_failed_playlists);
     route.post("/settings/proxy/test-webhooks", proxy::test_webhooks);
+    route.get("/settings/backups", backups::show);
+    route.put("/settings/backups", backups::update);
+    route.get("/settings/smtp", smtp::show);
+    route.put("/settings/smtp", smtp::update);
+    route.post("/settings/smtp/test-email", smtp::test_email);
     route.get("/settings/sync", sync::show);
     route.put("/settings/sync", sync::update);
+    route.get("/settings/api", api::show);
+    route.put("/settings/api", api::update);
     route.get("/settings/assets", assets::show);
     route.put("/settings/assets", assets::update);
     route.post(

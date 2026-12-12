@@ -1,0 +1,11 @@
+{#-
+    SmtpTestMail (the editor's mail/smtp_test view): Settings > SMTP's test email.
+-#}
+{% extends "editor::mail.layout" %}
+{% import "editor::mail.styles" as css %}
+
+{% block content %}
+{{ css.h1(__("SMTP test")) }}
+<p {{ css.s("font-size: 16px; line-height: 1.5em; margin-top: 0; text-align: left;") }}>{{ __("This is a test email to verify your SMTP settings.") }}</p>
+<p {{ css.s("font-size: 16px; line-height: 1.5em; margin-top: 0; text-align: left;") }}>{{ __("If you can read this, M3U Editor can send email alerts and post-process notifications.") }}</p>
+{% endblock %}
