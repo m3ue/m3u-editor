@@ -111,13 +111,20 @@ export function isVisible(
     field: Pick<FieldDefinition, 'visible_when'> & { hidden_when?: FieldDefinition['hidden_when'] },
     data: Record<string, unknown>,
 ): boolean {
-    // A list of values holds while the field holds any of them (Filament's `in_array()`)
-    const holds = (condition: { field: string; value: unknown }) =>
-        Array.isArray(condition.value)
-            ? condition.value.includes(data[condition.field])
-            : data[condition.field] === condition.value;
+    const holds = (condition: { field: string; value: unknown }) => conditionHolds(condition, data);
     const hidden = field.hidden_when !== undefined && field.hidden_when.length > 0 && field.hidden_when.every(holds);
     return field.visible_when.every(holds) && !hidden;
+}
+
+/**
+ * Whether a field holds a condition's value. A list of values holds while the field holds any
+ * of them, and a field holding a list (a multiple pick) holds a value it includes (Filament's
+ * `in_array()` either way).
+ */
+function conditionHolds(condition: { field: string; value: unknown }, data: Record<string, unknown>): boolean {
+    const current = data[condition.field];
+    const wanted = Array.isArray(condition.value) ? condition.value : [condition.value];
+    return Array.isArray(current) ? wanted.some((value) => current.includes(value)) : wanted.includes(current);
 }
 
 /** The first variant whose fields all hold their values. */
@@ -125,7 +132,7 @@ function variantFor<T extends { when: { field: string; value: unknown }[] }>(
     variants: T[],
     data: Record<string, unknown>,
 ): T | undefined {
-    return variants.find((variant) => variant.when.every((condition) => data[condition.field] === condition.value));
+    return variants.find((variant) => variant.when.every((condition) => conditionHolds(condition, data)));
 }
 
 /** A select's options: those of the first variant that holds, else its own. */

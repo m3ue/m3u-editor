@@ -81,6 +81,31 @@ impl ValidationRule for UrlOrLocalPath {
     }
 }
 
+/// `CheckIfUrlOrLocalPath(localOnly: true, isDirectory: true)`: a directory that exists, not a
+/// URL.
+pub struct LocalDirectory;
+
+impl ValidationRule for LocalDirectory {
+    async fn validate(&self, field: &InputField<'_>) -> Result<(), RuleError> {
+        let Some(value) = field
+            .value
+            .and_then(|value| value.as_str())
+            .filter(|value| !value.is_empty())
+        else {
+            return Ok(());
+        };
+        if value.starts_with("http") {
+            return Err(field.reject("Must be a valid local file path"));
+        }
+        if !std::path::Path::new(value).is_dir() {
+            return Err(field.reject(
+                "Must be a valid directory path, unable to locate directory at the provided path.",
+            ));
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::matches_pattern;

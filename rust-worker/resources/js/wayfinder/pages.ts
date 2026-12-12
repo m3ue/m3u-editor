@@ -869,6 +869,18 @@ export type SourcesMigrateProvider = {
     table: Table;
 };
 
+/** A setting's form page. */
+export type StreamFileSettingsEdit = {
+    title: string;
+    actions: Array<Action>;
+    form: Form;
+};
+
+/** The settings. */
+export type StreamFileSettingsIndex = {
+    table: Table;
+};
+
 /** A profile's form page. */
 export type StreamProfilesEdit = {
     title: string;
@@ -948,6 +960,8 @@ export type PagePropsByComponent = {
     'sources/Edit': SourcesEdit;
     'sources/Index': SourcesIndex;
     'sources/MigrateProvider': SourcesMigrateProvider;
+    'stream-file-settings/Edit': StreamFileSettingsEdit;
+    'stream-file-settings/Index': StreamFileSettingsIndex;
     'stream-profiles/Edit': StreamProfilesEdit;
     'stream-profiles/Index': StreamProfilesIndex;
     'users/Index': UsersIndex;

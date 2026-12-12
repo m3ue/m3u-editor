@@ -26,6 +26,7 @@ const PORTED: &[&str] = &[
     "playlists",
     "series",
     "settings",
+    "stream-file-settings",
     "stream-profiles",
     "users",
     "vod-groups",

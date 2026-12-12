@@ -1,8 +1,10 @@
-//! The playlists' pages: Sources (`sources`, with their form, its tabs and Migrate Provider), and
-//! what the playlist forms share (`default_auth`, `tabs`).
+//! The playlists' pages: Sources (`sources`, with their form, its tabs and Migrate Provider), Stream
+//! File Settings (`stream_file_settings`), and what the playlist forms share (`default_auth`,
+//! `tabs`).
 
 mod default_auth;
 pub(super) mod sources;
+mod stream_file_settings;
 mod tabs;
 
 use laravel::prelude::*;
@@ -101,5 +103,6 @@ pub(super) fn routes(route: &mut Router) {
         "/playlists/{record}/dynamic-groups/providers",
         sources::dynamic_groups::providers,
     );
+    stream_file_settings::routes(route);
     // make:resource adds routes above this line
 }

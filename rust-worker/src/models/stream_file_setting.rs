@@ -8,6 +8,7 @@ pub struct StreamFileSetting {
     pub id: i64,
     pub user_id: i64,
     pub name: String,
+    pub description: Option<String>,
     #[column("type")]
     pub kind: String,
     pub enabled: Option<bool>,
