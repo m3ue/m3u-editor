@@ -34,7 +34,11 @@ section: string | null,
 /**
  * Shown but not usable (a page header's own; a row's are `Row::disable`).
  */
-disabled: boolean, };
+disabled: boolean, 
+/**
+ * A dialog to read, closed rather than submitted (Filament's `modalSubmitAction(false)`).
+ */
+view_only: boolean, };
 
 /**
  * The signed-in user, as every page sees them.
@@ -291,12 +295,12 @@ name: string, label: string, icon: Icon | null, sections: Array<FormSection>, };
  * The icons actions may show (Lucide's, in `components/resource/icons.ts`). Add one in both
  * places.
  */
-export type Icon = "archive-restore" | "arrow-down-a-z" | "arrow-left-right" | "arrow-up-right" | "ban" | "bell-ring" | "calendar-clock" | "calendar-days" | "check" | "circle-check" | "circle-help" | "circle-minus" | "circle-play" | "circle-x" | "clipboard-copy" | "clock" | "copy" | "cpu" | "database-backup" | "download" | "ellipsis" | "eraser" | "external-link" | "eye" | "file-down" | "file-text" | "film" | "fingerprint" | "globe" | "id-card" | "image" | "hash" | "history" | "key-round" | "layers" | "layout-grid" | "link" | "list" | "lock-open" | "mail" | "message-square" | "pencil" | "plus" | "qr-code" | "refresh-cw" | "repeat" | "rocket" | "rotate-ccw" | "scroll-text" | "search" | "send" | "settings" | "shield-alert" | "shield-check" | "shrink" | "signal" | "smartphone" | "sparkles" | "square-plus" | "tag" | "trash2" | "triangle-alert" | "trophy" | "tv" | "undo2" | "unlink" | "upload" | "user-plus" | "venetian-mask" | "video" | "wifi" | "x" | "zap";
+export type Icon = "archive-restore" | "arrow-down-a-z" | "arrow-left-right" | "arrow-up-right" | "ban" | "bookmark" | "bell-ring" | "calendar-clock" | "calendar-days" | "check" | "circle-check" | "circle-help" | "circle-minus" | "circle-play" | "circle-x" | "clipboard-copy" | "clock" | "copy" | "cpu" | "database-backup" | "download" | "ellipsis" | "eraser" | "external-link" | "eye" | "file-down" | "file-text" | "film" | "fingerprint" | "globe" | "id-card" | "image" | "hard-drive" | "hash" | "history" | "key-round" | "layers" | "layout-grid" | "link" | "list" | "lock-open" | "mail" | "message-square" | "pencil" | "plus" | "qr-code" | "refresh-cw" | "repeat" | "rocket" | "rotate-ccw" | "scroll-text" | "search" | "send" | "settings" | "shield-alert" | "shield-check" | "shrink" | "signal" | "smartphone" | "sparkles" | "square-plus" | "tag" | "trash2" | "triangle-alert" | "trophy" | "tv" | "undo2" | "unlink" | "upload" | "user-plus" | "venetian-mask" | "video" | "wifi" | "x" | "zap";
 
 /**
  * What a field takes.
  */
-export type Input = { "type": "text", default: string | null, } | { "type": "email", default: string | null, } | { "type": "date", default: string | null, } | { "type": "textarea", default: string | null, } | { "type": "password", generate: boolean, url_safe: boolean, } | { "type": "toggle", default: boolean, } | { "type": "number", default: number | null, min: number | null, max: number | null, step: number | null, } | { "type": "cron", default: string | null, presets: Array<Choice>, } | { "type": "display", content: string, } | { "type": "select", options: Array<Choice>, default: string | null, } | { "type": "callout", title: string | null, description: string, tone: Tone, 
+export type Input = { "type": "text", default: string | null, } | { "type": "email", default: string | null, } | { "type": "date", default: string | null, } | { "type": "textarea", default: string | null, } | { "type": "password", generate: boolean, url_safe: boolean, } | { "type": "toggle", default: boolean, } | { "type": "number", default: number | null, min: number | null, max: number | null, step: number | null, } | { "type": "cron", default: string | null, presets: Array<Choice>, } | { "type": "display", content: string, } | { "type": "image", url: string | null, empty: string, } | { "type": "select", options: Array<Choice>, default: string | null, } | { "type": "callout", title: string | null, description: string, tone: Tone, 
 /**
  * A snippet drawn as code below the description (`callout_code()`).
  */
@@ -526,6 +530,11 @@ overrides: { [key in string]: Action }, };
 export type Sort = { column: string, direction: Direction, };
 
 /**
+ * One of `AssetStatsOverview`'s cards.
+ */
+export type Stat = { label: string, value: string, description: string, icon: Icon, };
+
+/**
  * An icon cell's look for one value.
  */
 export type StateIcon = { icon: Icon, tone: Tone, };
@@ -639,6 +648,12 @@ export type NotPorted = {
 
 /** The user's tokens. */
 export type ApiTokensIndex = {
+    table: Table;
+};
+
+/** The assets. */
+export type AssetsIndex = {
+    stats: Array<Stat>;
     table: Table;
 };
 
@@ -887,6 +902,7 @@ export type PagePropsByComponent = {
     'Dashboard': Dashboard;
     'NotPorted': NotPorted;
     'api-tokens/Index': ApiTokensIndex;
+    'assets/Index': AssetsIndex;
     'auth/ConfirmPassword': AuthConfirmPassword;
     'auth/Login': AuthLogin;
     'auth/TwoFactorChallenge': AuthTwoFactorChallenge;

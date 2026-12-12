@@ -12,7 +12,7 @@ mod epg;
 mod epg_api;
 pub(crate) mod files;
 mod hdhr;
-mod images;
+pub(crate) mod images;
 mod media_proxy;
 mod network;
 mod network_hls;

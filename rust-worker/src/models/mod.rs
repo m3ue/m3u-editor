@@ -47,6 +47,7 @@ pub trait Keyed {
 mod aed_profile;
 mod aio_match_profile;
 mod arr_integration;
+mod asset;
 mod cached_content_file;
 mod category;
 mod channel;
@@ -86,6 +87,7 @@ mod watch_history;
 pub use aed_profile::AedProfile;
 pub use aio_match_profile::AioStreamsMatchProfile;
 pub use arr_integration::ArrIntegration;
+pub use asset::Asset;
 pub use cached_content_file::CachedContentFile;
 pub use category::{Category, CategoryPolicy};
 pub use channel::{Channel, ChannelPolicy};

@@ -200,15 +200,17 @@ export function ActionDialog({
                     {errors.keys && <p className="text-sm text-destructive">{errors.keys}</p>}
                     <DialogFooter>
                         <Button type="button" variant="outline" onClick={onClose}>
-                            {__('Cancel')}
+                            {__(action.view_only ? 'Close' : 'Cancel')}
                         </Button>
-                        <Button
-                            type="submit"
-                            variant={action.variant === 'destructive' ? 'destructive' : 'default'}
-                            disabled={form.processing}
-                        >
-                            {__(action.confirm?.submit_label ?? action.label)}
-                        </Button>
+                        {!action.view_only && (
+                            <Button
+                                type="submit"
+                                variant={action.variant === 'destructive' ? 'destructive' : 'default'}
+                                disabled={form.processing}
+                            >
+                                {__(action.confirm?.submit_label ?? action.label)}
+                            </Button>
+                        )}
                     </DialogFooter>
                 </form>
             </DialogContent>

@@ -538,6 +538,19 @@ async fn build_index(root_url: &str, settings: &GeneralSettings) -> laravel::Res
     Ok(index)
 }
 
+/// "Refresh Logo Repository" (`clearCache()`, then `getIndex()`): the cached index dropped
+/// (with the old version's key) and built again. Returns how many entries it holds.
+pub async fn refresh_logo_repository(root_url: &str) -> laravel::Result<usize> {
+    let environment = crate::config::editor().app_env.unwrap_or_else(|| "production".into());
+    crate::support::php_cache::forget_many(&[
+        "logo_repository.index.v1".to_owned(),
+        format!("logo_repository.index.v2.{environment}"),
+    ])
+    .await;
+    let settings = GeneralSettings::load().await?;
+    Ok(build_index(root_url, &settings).await?.len())
+}
+
 /// `buildIndex()`.
 async fn fresh_index(root_url: &str, settings: &GeneralSettings) -> laravel::Result<Vec<Value>> {
     let environment = Environment::new(root_url.to_owned(), settings.clone());

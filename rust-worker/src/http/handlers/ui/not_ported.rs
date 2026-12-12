@@ -12,6 +12,7 @@ use crate::models::User;
 /// The paths whose list page the UI serves (`make:resource` adds them). Their other pages
 /// (create, edit, view) and the editor's routes under them stay here.
 const PORTED: &[&str] = &[
+    "assets",
     "categories",
     "channels",
     "epg-channels",
@@ -122,7 +123,7 @@ async fn show(auth: Auth<User>, request: Request) -> laravel::Result<Response> {
     let segments: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     let editor_route = matches!(
         segments.as_slice(),
-        ["assets", _, "preview"] | ["epgs", _, "epg.xml"] | ["networks", _, "epg.xml" | "playlist.m3u"]
+        ["epgs", _, "epg.xml"] | ["networks", _, "epg.xml" | "playlist.m3u"]
     );
     if editor_route {
         return Ok(response::editor(&request));

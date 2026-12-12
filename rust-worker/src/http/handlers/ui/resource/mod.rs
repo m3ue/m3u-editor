@@ -612,6 +612,8 @@ pub struct Action {
     pub section: Option<String>,
     /// Shown but not usable (a page header's own; a row's are `Row::disable`).
     pub disabled: bool,
+    /// A dialog to read, closed rather than submitted (Filament's `modalSubmitAction(false)`).
+    pub view_only: bool,
 }
 
 /// What an action's dialog says.
@@ -656,6 +658,7 @@ pub enum Icon {
     ArrowLeftRight,
     ArrowUpRight,
     Ban,
+    Bookmark,
     BellRing,
     CalendarClock,
     CalendarDays,
@@ -682,6 +685,7 @@ pub enum Icon {
     Globe,
     IdCard,
     Image,
+    HardDrive,
     Hash,
     History,
     KeyRound,
@@ -743,7 +747,14 @@ impl Action {
             modal: false,
             section: None,
             disabled: false,
+            view_only: false,
         }
+    }
+
+    /// A dialog that only shows its fields, with a Close button and nothing to submit.
+    pub fn view_only(mut self) -> Self {
+        self.view_only = true;
+        self
     }
 
     /// A page of the app, opened in place.
@@ -1171,6 +1182,11 @@ pub enum Input {
     Display {
         content: String,
     },
+    /// An image to look at (`url`), else `empty` in its place.
+    Image {
+        url: Option<String>,
+        empty: String,
+    },
     Select {
         options: Vec<Choice>,
         default: Option<String>,
@@ -1530,6 +1546,18 @@ impl Field {
     }
 
     /// Text to read.
+    /// An image shown in a dialog (`url`), or `empty` when there's none.
+    pub fn image(name: &str, label: &str, url: Option<String>, empty: &str) -> Self {
+        Self::new(
+            name,
+            label,
+            Input::Image {
+                url,
+                empty: empty.to_owned(),
+            },
+        )
+    }
+
     pub fn display(name: &str, label: &str, content: impl Into<String>) -> Self {
         Self::new(
             name,
@@ -2055,6 +2083,7 @@ impl Field {
             | Input::Toggle { .. }
             | Input::Number { .. }
             | Input::Display { .. }
+            | Input::Image { .. }
             | Input::File { .. }
             | Input::List { .. }
             | Input::Callout { .. }

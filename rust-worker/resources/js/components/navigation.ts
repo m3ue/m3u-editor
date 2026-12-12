@@ -215,7 +215,7 @@ export const navigation: NavSection[] = [
                     { title: 'Channel Scrubbers', href: '/channel-scrubbers' },
                 ],
             },
-            { title: 'Assets', href: '/assets', icon: Image },
+            { title: 'Assets', href: '/assets', ported: true, icon: Image },
             {
                 title: 'Plugins',
                 href: '/plugins-dashboard',

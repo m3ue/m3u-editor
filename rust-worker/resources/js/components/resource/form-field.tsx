@@ -58,7 +58,7 @@ import { useRemoteOptions } from './use-remote-options';
 export type FieldValue = string | boolean | string[] | RepeaterItem[] | File | null;
 
 /** Inputs that only show something, and send nothing. */
-export const showsOnly = new Set(['display', 'callout', 'actions', 'preview']);
+export const showsOnly = new Set(['display', 'image', 'callout', 'actions', 'preview']);
 
 /** A field's starting value: the row's, else the field's default. */
 export function initialValue(field: FieldDefinition, values?: Record<string, unknown>): FieldValue {
@@ -81,6 +81,7 @@ export function initialValue(field: FieldDefinition, values?: Record<string, unk
         case 'number':
             return field.input.default === null ? '' : String(field.input.default);
         case 'display':
+        case 'image':
         case 'callout':
         case 'actions':
         case 'preview':
@@ -678,6 +679,26 @@ export function FormField({
                     onAction={onAction}
                     onChange={onChange}
                 />
+            </Field>
+        );
+    }
+
+    if (field.input.type === 'image') {
+        return (
+            <Field>
+                <FieldLabel>{label}</FieldLabel>
+                {field.input.url ? (
+                    <img
+                        src={field.input.url}
+                        alt={label}
+                        className="max-h-80 w-auto self-start rounded-lg border bg-background object-contain"
+                    />
+                ) : (
+                    <p className="rounded-lg border border-dashed p-6 text-sm text-muted-foreground">
+                        {__(field.input.empty)}
+                    </p>
+                )}
+                {help}
             </Field>
         );
     }

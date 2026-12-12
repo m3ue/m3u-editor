@@ -242,7 +242,7 @@ pub fn clear_expired(settings: &GeneralSettings) -> usize {
 }
 
 /// `LogoCacheService::cacheBaseNameOf()`: the file name without its extension or size suffix.
-fn cache_base_name_of(file: &str) -> String {
+pub fn cache_base_name_of(file: &str) -> String {
     static SIZE_SUFFIX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"@w\d+(h\d+)?$").expect("a valid pattern"));
     let stem = Path::new(file)
         .file_stem()

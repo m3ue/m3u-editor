@@ -15,6 +15,7 @@ mod playlists;
 mod proxy;
 pub mod resource;
 mod settings;
+mod tools;
 
 use laravel::auth::Authenticate;
 use laravel::inertia::{self, Props, RootPage};
@@ -38,6 +39,7 @@ pub fn routes(route: &mut Router) {
             admin::routes(route);
             resource::routes(route);
             content::routes(route);
+            tools::routes(route);
             epg::routes(route);
             playlists::routes(route);
             media::routes(route);
