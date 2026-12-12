@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
 import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { __ } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 
@@ -170,22 +171,30 @@ function PageTabs() {
                     const Icon = tab.icon;
                     const title = __(tab.title);
                     return (
-                        <TabsTrigger key={tab.href} value={tab.href} asChild className="flex-none gap-0 px-2 sm:px-2">
-                            <NavLink href={tab.href} aria-label={title} title={open ? undefined : title}>
-                                {Icon ? <Icon /> : title}
-                                {Icon && (
-                                    // The picked tab's label opens out beside its icon (icons alone on mobile)
-                                    <span
-                                        className={cn(
-                                            'grid transition-[grid-template-columns,opacity] duration-300 ease-out max-md:hidden',
-                                            open ? 'grid-cols-[1fr] opacity-100' : 'grid-cols-[0fr] opacity-0',
-                                        )}
-                                    >
-                                        <span className="overflow-hidden pl-1.5">{title}</span>
-                                    </span>
-                                )}
-                            </NavLink>
-                        </TabsTrigger>
+                        // The tooltip sits on a wrapper, as its trigger's `data-state` would replace the tab's
+                        <Tooltip key={tab.href}>
+                            <TooltipTrigger asChild>
+                                <span className="inline-flex h-full">
+                                    <TabsTrigger value={tab.href} asChild className="flex-none gap-0 px-2 sm:px-2">
+                                        <NavLink href={tab.href} aria-label={title}>
+                                            {Icon ? <Icon /> : title}
+                                            {Icon && (
+                                                // The picked tab's label opens out beside its icon (icons alone on mobile)
+                                                <span
+                                                    className={cn(
+                                                        'grid transition-[grid-template-columns,opacity] duration-300 ease-out max-md:hidden',
+                                                        open ? 'grid-cols-[1fr] opacity-100' : 'grid-cols-[0fr] opacity-0',
+                                                    )}
+                                                >
+                                                    <span className="overflow-hidden pl-1.5">{title}</span>
+                                                </span>
+                                            )}
+                                        </NavLink>
+                                    </TabsTrigger>
+                                </span>
+                            </TooltipTrigger>
+                            <TooltipContent className={cn(open && 'md:hidden')}>{title}</TooltipContent>
+                        </Tooltip>
                     );
                 })}
             </TabsList>
