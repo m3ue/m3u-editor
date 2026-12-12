@@ -143,9 +143,10 @@ export const navigation: NavSection[] = [
                 title: 'Access',
                 href: '/playlist-auths',
                 icon: KeyRound,
+                ported: true,
                 tabs: [
-                    { title: 'Playlist Auths', href: '/playlist-auths' },
-                    { title: 'Playlist Viewers', href: '/playlist-viewers' },
+                    { title: 'Playlist Auths', href: '/playlist-auths', ported: true },
+                    { title: 'Playlist Viewers', href: '/playlist-viewers', ported: true },
                 ],
             },
         ],

@@ -195,6 +195,8 @@ pub struct PlaylistAuth {
     pub proxy_stream_profile_ids: Option<Value>,
     pub library_publishing_enabled: Option<bool>,
     pub tv_client_profile_id: Option<i64>,
+    pub created_at: Option<Timestamp>,
+    pub updated_at: Option<Timestamp>,
 }
 
 /// A bouquet: an alias attached to it allows or blocks its group selections.

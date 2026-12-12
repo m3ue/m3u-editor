@@ -497,3 +497,41 @@ mod tests {
         );
     }
 }
+
+#[derive(db::FromRow)]
+struct SignedInDevice {
+    notifiable_type: Option<String>,
+    notifiable_id: Option<i64>,
+}
+
+/// `TvClientConfigService::notifyPlaylistAuthChanged()`: tells the devices signed in with the
+/// auth to refetch their client config (`TvClientConfigUpdatedEvent`, on each device's
+/// `tv.{type}.{uuid}.{auth}` channel). A failed broadcast is only logged.
+pub async fn notify_playlist_auth_changed(playlist_auth_id: i64) -> laravel::Result<()> {
+    let devices: Vec<SignedInDevice> = db::table("tv_devices")
+        .select(["notifiable_type", "notifiable_id"])
+        .filter(col("revoked_at").is_null() & col("playlist_auth_id").eq(playlist_auth_id))
+        .get()
+        .await?;
+    let mut channels = Vec::new();
+    for device in devices {
+        let (Some(morph), Some(id)) = (device.notifiable_type, device.notifiable_id) else {
+            continue;
+        };
+        if let Some(recipient) = Recipient::find(&morph, id).await? {
+            let channel = format!("tv.{}.{}.{playlist_auth_id}", recipient.kind.morph(), recipient.uuid);
+            if !channels.contains(&channel) {
+                channels.push(channel);
+            }
+        }
+    }
+    for channel in channels {
+        if let Err(error) = broadcast::private(channel)
+            .send_now("client_config.updated", json!({}))
+            .await
+        {
+            tracing::warn!("Failed to broadcast a TV client config update: {error}");
+        }
+    }
+    Ok(())
+}

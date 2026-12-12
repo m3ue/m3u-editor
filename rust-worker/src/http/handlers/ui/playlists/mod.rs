@@ -3,6 +3,7 @@
 //! `tabs`).
 
 mod aliases;
+mod auths;
 mod combined;
 mod custom;
 mod default_auth;
@@ -10,6 +11,7 @@ mod merged;
 pub(in crate::http::handlers::ui) mod sources;
 mod stream_file_settings;
 mod tabs;
+mod viewers;
 
 use laravel::prelude::*;
 
@@ -108,8 +110,10 @@ pub(super) fn routes(route: &mut Router) {
         sources::dynamic_groups::providers,
     );
     aliases::routes(route);
+    auths::routes(route);
     custom::routes(route);
     merged::routes(route);
     stream_file_settings::routes(route);
+    viewers::routes(route);
     // make:resource adds routes above this line
 }

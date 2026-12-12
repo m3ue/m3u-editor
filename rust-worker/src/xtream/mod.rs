@@ -5,7 +5,7 @@ pub mod aiostreams;
 mod categories;
 mod client_config;
 mod dvr;
-pub use dvr::{SavingFields, normalize_series_title, saving_rule};
+pub use dvr::{SavingFields, normalize_series_title, saving_rule, used_bytes};
 pub use library::{ProxyUrls, channel_proxy_url, get_base_url};
 pub(crate) use streams::series_relation as streams_series_relation;
 mod dvr_fields;
@@ -23,6 +23,7 @@ mod stream_stats;
 pub(crate) mod streams;
 pub(crate) mod validation;
 mod viewers;
+pub use viewers::{RelinkCounts, relink_watch_progress};
 
 use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;

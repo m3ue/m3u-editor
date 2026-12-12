@@ -352,7 +352,7 @@ fn counted_for_storage() -> Condition {
 }
 
 /// The bytes the recordings `scope` selects use on disk (`sum('file_size_bytes')`).
-async fn used_bytes(scope: Condition) -> laravel::Result<i64> {
+pub async fn used_bytes(scope: Condition) -> laravel::Result<i64> {
     let used = db::table("dvr_recordings as r")
         .filter(scope & counted_for_storage())
         .sum::<laravel::numeric::Decimal>("r.file_size_bytes")

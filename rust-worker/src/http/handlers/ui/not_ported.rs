@@ -29,6 +29,8 @@ const PORTED: &[&str] = &[
     "merged-playlists",
     "networks",
     "personal-access-tokens",
+    "playlist-auths",
+    "playlist-viewers",
     "playlists",
     "series",
     "series-dynamic-groups",

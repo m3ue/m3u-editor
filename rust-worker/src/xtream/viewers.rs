@@ -733,14 +733,28 @@ impl Watched {
     }
 }
 
-/// `WatchProgressLinker::ensureLinked()`: a movie or episode row whose item is gone points at
-/// the item that replaced it (by TMDB id, or for an episode its series and numbers).
-async fn ensure_linked(watched: &mut Watched, user_id: i64, now: Timestamp) -> laravel::Result<()> {
-    let progress = &mut watched.progress;
+/// The item a stale row's TMDB id (or, for an episode, its series and numbers) points at now
+/// (`findChannel()` and `findEpisode()`).
+enum Replacement {
+    Channel(i64),
+    Episode(Box<Episode>),
+}
+
+impl Replacement {
+    fn id(&self) -> i64 {
+        match self {
+            Replacement::Channel(id) => *id,
+            Replacement::Episode(episode) => episode.id,
+        }
+    }
+}
+
+async fn find_replacement(progress: &ViewerWatchProgress, user_id: i64) -> laravel::Result<Option<Replacement>> {
+    let tmdb_id = progress.tmdb_id.filter(|id| *id != 0);
     match progress.content_type.as_str() {
-        "vod" if watched.channel.is_none() => {
-            let Some(tmdb_id) = progress.tmdb_id.filter(|id| *id != 0) else {
-                return Ok(());
+        "vod" => {
+            let Some(tmdb_id) = tmdb_id else {
+                return Ok(None);
             };
             #[derive(laravel::db::FromRow)]
             struct Found {
@@ -756,40 +770,10 @@ async fn ensure_linked(watched: &mut Watched, user_id: i64, now: Timestamp) -> l
                 .select(["id"])
                 .first()
                 .await?;
-            let Some(found) = found else {
-                return Ok(());
-            };
-            if conflicts(progress, found.id).await? {
-                return Ok(());
-            }
-            update!(ViewerWatchProgress::query().filter(ViewerWatchProgress::id.eq(progress.id)) {
-                stream_id: Some(found.id),
-                updated_at: Some(now),
-            })
-            .await?;
-            progress.stream_id = Some(found.id);
-            progress.updated_at = Some(now);
-            watched.load_items().await?;
-        }
-        "episode" if watched.episode.is_some() => {
-            // `repairSeriesId()`
-            let series_id = watched
-                .episode
-                .as_ref()
-                .and_then(|episode| episode.series_id)
-                .unwrap_or(0);
-            if series_id != 0 && progress.series_id != Some(series_id) {
-                update!(ViewerWatchProgress::query().filter(ViewerWatchProgress::id.eq(progress.id)) {
-                    series_id: Some(series_id),
-                    updated_at: Some(now),
-                })
-                .await?;
-                progress.series_id = Some(series_id);
-                progress.updated_at = Some(now);
-            }
+            Ok(found.map(|found| Replacement::Channel(found.id)))
         }
         "episode" => {
-            let mut found = match progress.tmdb_id.filter(|id| *id != 0) {
+            let mut found = match tmdb_id {
                 Some(tmdb_id) => {
                     Episode::query()
                         .filter(
@@ -820,7 +804,52 @@ async fn ensure_linked(watched: &mut Watched, user_id: i64, now: Timestamp) -> l
                     .first()
                     .await?;
             }
-            let Some(found) = found else {
+            Ok(found.map(|episode| Replacement::Episode(Box::new(episode))))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// `WatchProgressLinker::ensureLinked()`: a movie or episode row whose item is gone points at
+/// the item that replaced it (by TMDB id, or for an episode its series and numbers).
+async fn ensure_linked(watched: &mut Watched, user_id: i64, now: Timestamp) -> laravel::Result<()> {
+    let progress = &mut watched.progress;
+    match progress.content_type.as_str() {
+        "episode" if watched.episode.is_some() => {
+            // `repairSeriesId()`
+            let series_id = watched
+                .episode
+                .as_ref()
+                .and_then(|episode| episode.series_id)
+                .unwrap_or(0);
+            if series_id != 0 && progress.series_id != Some(series_id) {
+                update!(ViewerWatchProgress::query().filter(ViewerWatchProgress::id.eq(progress.id)) {
+                    series_id: Some(series_id),
+                    updated_at: Some(now),
+                })
+                .await?;
+                progress.series_id = Some(series_id);
+                progress.updated_at = Some(now);
+            }
+        }
+        "vod" if watched.channel.is_none() => {
+            let Some(Replacement::Channel(found)) = find_replacement(progress, user_id).await? else {
+                return Ok(());
+            };
+            if conflicts(progress, found).await? {
+                return Ok(());
+            }
+            update!(ViewerWatchProgress::query().filter(ViewerWatchProgress::id.eq(progress.id)) {
+                stream_id: Some(found),
+                updated_at: Some(now),
+            })
+            .await?;
+            progress.stream_id = Some(found);
+            progress.updated_at = Some(now);
+            watched.load_items().await?;
+        }
+        "episode" => {
+            let Some(Replacement::Episode(found)) = find_replacement(progress, user_id).await? else {
                 return Ok(());
             };
             if conflicts(progress, found.id).await? {
@@ -848,6 +877,90 @@ async fn ensure_linked(watched: &mut Watched, user_id: i64, now: Timestamp) -> l
         _ => {}
     }
     Ok(())
+}
+
+/// What a relink sweep found (`preview()`) or did (`pruneOrphaned()`).
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct RelinkCounts {
+    pub checked: usize,
+    pub backfilled: usize,
+    pub relinked: usize,
+    pub deleted: usize,
+}
+
+/// `resolveOrphanAction()`: what a sweep does with a row `ensure_linked()` couldn't fix.
+async fn orphan_action(progress: &ViewerWatchProgress, user_id: i64) -> laravel::Result<&'static str> {
+    Ok(match find_replacement(progress, user_id).await? {
+        Some(found) if conflicts(progress, found.id()).await? => "delete",
+        Some(_) => "relink",
+        None if progress.stream_id.is_none() => "keep",
+        None => "delete",
+    })
+}
+
+/// `WatchProgressLinker::pruneOrphaned()` (or, without `apply`, `preview()`) over the movie and
+/// episode rows of the viewers given, each with its playlist's owner: backfill the TMDB id of a
+/// row that resolves, relink a stale one, and delete one that can't be relinked (keeping a row
+/// added by hand for a title not in the library yet).
+pub async fn relink_watch_progress(
+    viewers: &std::collections::HashMap<i64, i64>,
+    apply: bool,
+    now: Timestamp,
+    timezone: &laravel::time::tz::TimeZone,
+) -> laravel::Result<RelinkCounts> {
+    let mut counts = RelinkCounts::default();
+    let ids: Vec<i64> = viewers.keys().copied().collect();
+    let mut after = 0;
+    loop {
+        // Keyset pages rather than every row at once (`cursor()`)
+        let page = ViewerWatchProgress::query()
+            .filter(
+                ViewerWatchProgress::content_type.is_in(vec!["vod", "episode"])
+                    & ViewerWatchProgress::playlist_viewer_id.is_in(ids.clone())
+                    & ViewerWatchProgress::id.gt(after),
+            )
+            .order_by(ViewerWatchProgress::id.asc())
+            .limit(500)
+            .get()
+            .await?;
+        let Some(last) = page.last() else {
+            break;
+        };
+        after = last.id;
+        for progress in page {
+            counts.checked += 1;
+            let Some(&user_id) = viewers.get(&progress.playlist_viewer_id) else {
+                continue;
+            };
+            let missing_tmdb = progress.tmdb_id.is_none_or(|id| id == 0);
+            let mut watched = Watched::load(progress).await?;
+            if watched.resolvable() {
+                if missing_tmdb && (!apply || backfill_tmdb_id(&watched.progress, now, timezone).await?.0.is_some()) {
+                    counts.backfilled += 1;
+                }
+                continue;
+            }
+            if !apply {
+                match orphan_action(&watched.progress, user_id).await? {
+                    "relink" => counts.relinked += 1,
+                    "delete" => counts.deleted += 1,
+                    _ => {}
+                }
+                continue;
+            }
+            ensure_linked(&mut watched, user_id, now).await?;
+            if watched.resolvable() {
+                counts.relinked += 1;
+            } else if orphan_action(&watched.progress, user_id).await? != "keep" {
+                ViewerWatchProgress::query()
+                    .filter(ViewerWatchProgress::id.eq(watched.progress.id))
+                    .delete()
+                    .await?;
+                counts.deleted += 1;
+            }
+        }
+    }
+    Ok(counts)
 }
 
 /// `conflictsWithExistingRow()`: the viewer already has a row for that item.
