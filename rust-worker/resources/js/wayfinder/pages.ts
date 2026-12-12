@@ -320,7 +320,7 @@ diff: Array<DiffBadge>, tmdb_params: Array<[string, string]>, };
  * The icons actions may show (Lucide's, in `components/resource/icons.ts`). Add one in both
  * places.
  */
-export type Icon = "archive-restore" | "arrow-down-a-z" | "arrow-left" | "arrow-left-right" | "arrow-up-right" | "ban" | "bookmark" | "bell-ring" | "calendar-clock" | "calendar-days" | "check" | "circle-check" | "circle-help" | "circle-minus" | "circle-play" | "circle-stop" | "circle-x" | "clipboard-copy" | "clock" | "copy" | "cpu" | "database-backup" | "download" | "ellipsis" | "eraser" | "external-link" | "eye" | "eye-off" | "file-down" | "file-text" | "film" | "fingerprint" | "funnel" | "globe" | "id-card" | "image" | "hard-drive" | "hash" | "history" | "key-round" | "layers" | "languages" | "layout-grid" | "link" | "list" | "lock-open" | "mail" | "message-square" | "pencil" | "plus" | "qr-code" | "refresh-cw" | "repeat" | "rocket" | "rotate-ccw" | "scroll-text" | "search" | "send" | "server" | "settings" | "shield-alert" | "shield-check" | "shrink" | "signal" | "smartphone" | "sparkles" | "square-plus" | "tag" | "trash2" | "triangle-alert" | "trophy" | "tv" | "undo2" | "unlink" | "upload" | "user" | "user-plus" | "venetian-mask" | "video" | "wifi" | "x" | "zap";
+export type Icon = "archive-restore" | "arrow-down-a-z" | "arrow-left" | "arrow-left-right" | "arrow-up-right" | "ban" | "bookmark" | "bell-ring" | "calendar-clock" | "calendar-days" | "check" | "circle-check" | "circle-help" | "circle-minus" | "circle-play" | "circle-stop" | "circle-x" | "clipboard-copy" | "clock" | "copy" | "cpu" | "database-backup" | "download" | "ellipsis" | "eraser" | "external-link" | "eye" | "eye-off" | "file-down" | "file-text" | "film" | "fingerprint" | "funnel" | "globe" | "id-card" | "image" | "hard-drive" | "hash" | "history" | "key-round" | "layers" | "languages" | "layout-grid" | "link" | "list" | "lock-open" | "mail" | "message-square" | "pencil" | "plus" | "qr-code" | "refresh-cw" | "repeat" | "rocket" | "rotate-ccw" | "scissors" | "scroll-text" | "search" | "send" | "server" | "settings" | "shield-alert" | "shield-check" | "shrink" | "signal" | "smartphone" | "sparkles" | "square-plus" | "tag" | "trash2" | "triangle-alert" | "trophy" | "tv" | "undo2" | "unlink" | "upload" | "user" | "user-plus" | "venetian-mask" | "video" | "wifi" | "x" | "zap";
 
 /**
  * What a field takes.
@@ -485,6 +485,11 @@ export type OptionsVariant = { when: Array<Condition>, options: Array<Choice>, }
  * Which page of rows the table shows.
  */
 export type Pagination = { page: number, per_page: number, total: number, last_page: number, };
+
+/**
+ * The infolist's entries, formatted.
+ */
+export type RecordingDetails = { title: string, subtitle: string | null, status: string, status_tone: Tone, post_processing_step: string | null, channel: string | null, playlist: string | null, season: number | null, episode: number | null, description: string | null, scheduled_start: string, scheduled_end: string, actual_start: string | null, actual_end: string | null, duration: string, file_size: string, file_path: string, error_message: string | null, series_poster: string | null, episode_cover: string | null, programme_icon: string | null, channel_icon: string | null, };
 
 /**
  * The regex tester (`RegexTesterAction`): a panel that tries a pattern on sample values from
@@ -763,6 +768,29 @@ export type CustomPlaylistsEdit = {
 /** The custom playlists. */
 export type CustomPlaylistsIndex = {
     table: Table;
+};
+
+/** A rule's form page. */
+export type DvrRecordingRulesEdit = {
+    title: string;
+    actions: Array<Action>;
+    form: Form;
+};
+
+/** The rules. */
+export type DvrRecordingRulesIndex = {
+    table: Table;
+};
+
+/** The recordings. */
+export type DvrRecordingsIndex = {
+    table: Table;
+};
+
+/** The recording's page. */
+export type DvrRecordingsShow = {
+    recording: RecordingDetails;
+    actions: Array<Action>;
 };
 
 /** A group's form page. */
@@ -1080,6 +1108,10 @@ export type PagePropsByComponent = {
     'channels/Index': ChannelsIndex;
     'custom-playlists/Edit': CustomPlaylistsEdit;
     'custom-playlists/Index': CustomPlaylistsIndex;
+    'dvr-recording-rules/Edit': DvrRecordingRulesEdit;
+    'dvr-recording-rules/Index': DvrRecordingRulesIndex;
+    'dvr-recordings/Index': DvrRecordingsIndex;
+    'dvr-recordings/Show': DvrRecordingsShow;
     'dynamic-groups/Edit': DynamicGroupsEdit;
     'dynamic-groups/Index': DynamicGroupsIndex;
     'dynamic-groups/Show': DynamicGroupsShow;

@@ -197,7 +197,7 @@ impl Scheduler<'_> {
     }
 
     /// `owner()`: the setting's playlist, else custom playlist, else merged playlist.
-    async fn owner(setting: &DvrSetting) -> laravel::Result<Option<Playlist>> {
+    pub(crate) async fn owner(setting: &DvrSetting) -> laravel::Result<Option<Playlist>> {
         for (kind, id) in [
             (Kind::Standard, setting.playlist_id),
             (Kind::Custom, setting.custom_playlist_id),

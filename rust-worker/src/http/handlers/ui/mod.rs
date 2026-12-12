@@ -7,6 +7,7 @@ mod admin;
 mod build;
 mod content;
 mod dashboard;
+mod dvr;
 mod epg;
 mod lang;
 mod media;
@@ -42,6 +43,7 @@ pub fn routes(route: &mut Router) {
             content::routes(route);
             tools::routes(route);
             epg::routes(route);
+            dvr::routes(route);
             playlists::routes(route);
             media::routes(route);
             proxy::routes(route);

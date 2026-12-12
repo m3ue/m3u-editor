@@ -710,6 +710,7 @@ pub enum Icon {
     Repeat,
     Rocket,
     RotateCcw,
+    Scissors,
     ScrollText,
     Search,
     Send,

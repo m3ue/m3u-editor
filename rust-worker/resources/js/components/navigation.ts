@@ -169,10 +169,11 @@ export const navigation: NavSection[] = [
             {
                 title: 'Recordings',
                 href: '/dvr-recordings',
+                ported: true,
                 icon: Video,
                 tabs: [
-                    { title: 'Recordings', href: '/dvr-recordings' },
-                    { title: 'Recording Rules', href: '/dvr-recording-rules' },
+                    { title: 'Recordings', href: '/dvr-recordings', ported: true },
+                    { title: 'Recording Rules', href: '/dvr-recording-rules', ported: true },
                     { title: 'Browse Shows', href: '/browse-shows' },
                 ],
             },
