@@ -9,7 +9,7 @@ use laravel::prelude::*;
 use laravel::validation::Sometimes;
 use serde_json::{Value, json};
 
-use super::{Changes, SettingsPage, admin, stored};
+use super::{Changes, ENV_HINT, SettingsPage, admin, stored};
 use crate::http::handlers::ui::resource::{
     Action, Field, FieldAction, Form, FormSection, FormTab, Icon, Method, persistent_toast, toast,
 };
@@ -18,8 +18,6 @@ use crate::proxy::stream_profile::StreamProfile;
 use crate::proxy::{client, failover, streams};
 use crate::support::json as php;
 use crate::support::settings::GeneralSettings;
-
-const ENV_HINT: &str = "Already set by environment variable!";
 
 /// An `env()` value that's set, not empty and not `null`.
 fn env_set(value: Option<String>) -> Option<String> {

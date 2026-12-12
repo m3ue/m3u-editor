@@ -259,7 +259,7 @@ export const settingsPages: (NavPage & { slug: string })[] = [
     { slug: 'navigation', title: 'Navigation', href: '/settings/navigation' },
     { slug: 'proxy', title: 'Proxy', href: '/settings/proxy', ported: true },
     { slug: 'tv-app', title: 'TV App', href: '/settings/tv-app', ported: true },
-    { slug: 'sync', title: 'Sync Options', href: '/settings/sync' },
+    { slug: 'sync', title: 'Sync Options', href: '/settings/sync', ported: true },
     { slug: 'assets', title: 'Assets', href: '/settings/assets' },
     { slug: 'backups', title: 'Backups', href: '/settings/backups' },
     { slug: 'smtp', title: 'SMTP', href: '/settings/smtp' },

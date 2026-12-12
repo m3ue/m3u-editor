@@ -393,3 +393,69 @@ async fn admins_manage_the_tv_app_settings(app: Application) -> laravel::Result<
     queue.assert_pushed_where::<app::jobs::InstallM3uTvWebApp>(|job| job.user_id == admin.id);
     Ok(())
 }
+
+#[laravel::test]
+async fn admins_edit_the_sync_options(app: Application) -> laravel::Result<()> {
+    let admin = user("admin@example.com", true).await?;
+    let member = user("member@example.com", false).await?;
+    let stream_file_setting = |owner: i64, kind: &'static str| {
+        Values::new()
+            .set("user_id", owner)
+            .set("name", format!("{kind} files"))
+            .set("type", kind)
+            .set("created_at", laravel::now())
+            .set("updated_at", laravel::now())
+    };
+    let mine: i64 = db::table("stream_file_settings")
+        .insert_get_id(stream_file_setting(admin.id, "series"), "id")
+        .await?;
+    let vod: i64 = db::table("stream_file_settings")
+        .insert_get_id(stream_file_setting(admin.id, "vod"), "id")
+        .await?;
+
+    app.get("/settings/sync").acting_as(&member).await.assert_forbidden();
+    app.get("/settings/sync")
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("settings/Edit")
+        .equals("form.values.provider_max_concurrent_requests", 2)
+        .equals("form.values.invalidate_import_group_threshold", 50)
+        .equals(
+            "form.tabs.0.sections.2.fields.0.input.options.0.value",
+            mine.to_string().as_str(),
+        )
+        .equals(
+            "form.tabs.0.sections.3.fields.0.input.options.0.value",
+            vod.to_string().as_str(),
+        );
+
+    app.put("/settings/sync")
+        .acting_as(&admin)
+        .json(json!({"provider_max_concurrent_requests": 0, "provider_request_delay_ms": 50}))
+        .await
+        .assert_invalid(&["provider_max_concurrent_requests", "provider_request_delay_ms"]);
+    app.put("/settings/sync")
+        .acting_as(&admin)
+        .json(json!({
+            "enable_provider_request_delay": true,
+            "provider_max_concurrent_requests": 1,
+            "provider_request_delay_ms": 1500,
+            "invalidate_import": true,
+            "invalidate_import_threshold": 250,
+            "default_series_stream_file_setting_id": mine.to_string(),
+            // A VOD setting isn't a series one
+            "default_vod_stream_file_setting_id": mine.to_string(),
+        }))
+        .await
+        .assert_redirect();
+    assert_eq!(stored("provider_request_delay_ms").await?, Some(json!(1500)));
+    assert_eq!(stored("invalidate_import_threshold").await?, Some(json!(250)));
+    assert_eq!(
+        stored("default_series_stream_file_setting_id").await?,
+        Some(json!(mine))
+    );
+    assert_eq!(stored("default_vod_stream_file_setting_id").await?, Some(Value::Null));
+    Ok(())
+}

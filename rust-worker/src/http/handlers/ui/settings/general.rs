@@ -10,7 +10,7 @@ use laravel::time::tz::TimeZone;
 use laravel::validation::{Field as InputField, RuleError, Sometimes, ValidationRule};
 use serde_json::{Value, json};
 
-use super::{Changes, SettingsPage, admin, stored};
+use super::{Changes, ENV_HINT, SettingsPage, admin, stored};
 use crate::http::handlers::ui::resource::{Action, Field, Form, FormSection, FormTab, Icon, Method};
 use crate::models::User;
 use crate::notifications::Notification;
@@ -60,7 +60,6 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<laravel::inertia
     let env_wan = editor.show_wan_details();
     let env_timezone = editor.timezone_override().map(str::to_owned);
     let env_domains = editor.allowed_playlist_domains();
-    let env_hint = "Already set by environment variable!";
 
     let mut values = BTreeMap::new();
     for (name, default) in [
@@ -119,7 +118,7 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<laravel::inertia
 
     let locked = |field: Field, by_env: bool| {
         if by_env {
-            field.disabled(true).hint(env_hint)
+            field.disabled(true).hint(ENV_HINT)
         } else {
             field
         }

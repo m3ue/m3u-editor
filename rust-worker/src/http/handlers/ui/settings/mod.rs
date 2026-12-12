@@ -3,6 +3,7 @@
 
 mod general;
 mod proxy;
+mod sync;
 mod tv_app;
 
 use laravel::auth::Authenticated;
@@ -29,6 +30,8 @@ pub(super) fn routes(route: &mut Router) {
     route.post("/settings/proxy/test-resolver", proxy::test_resolver);
     route.post("/settings/proxy/clear-failed-playlists", proxy::clear_failed_playlists);
     route.post("/settings/proxy/test-webhooks", proxy::test_webhooks);
+    route.get("/settings/sync", sync::show);
+    route.put("/settings/sync", sync::update);
     route.get("/settings/tv-app", tv_app::show);
     route.put("/settings/tv-app", tv_app::update);
     route.post("/settings/tv-app/notify", tv_app::notify);
@@ -51,6 +54,9 @@ pub struct SettingsPage {
     /// The cluster's pages left out of its navigation (`shouldRegisterNavigation()`).
     hidden_pages: Vec<String>,
 }
+
+/// The hint on a field the environment sets (and locks).
+const ENV_HINT: &str = "Already set by environment variable!";
 
 /// The pages the cluster's navigation leaves out: Proxy while the proxy integration is off.
 fn hidden_pages() -> Vec<String> {
