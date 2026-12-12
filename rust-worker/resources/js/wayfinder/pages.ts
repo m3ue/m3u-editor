@@ -1131,6 +1131,12 @@ export type ProxyMonitor = {
     privacy_mode: boolean;
 };
 
+/** The props of the page `queue-monitor/Index`. */
+export type QueueMonitorIndex = {
+    stats: Array<Stat>;
+    table: Table;
+};
+
 /** The page. */
 export type ReleaseLogsIndex = {
     actions: Array<Action>;
@@ -1339,6 +1345,7 @@ export type PagePropsByComponent = {
     'post-processes/Index': PostProcessesIndex;
     'profile/Edit': ProfileEdit;
     'proxy/Monitor': ProxyMonitor;
+    'queue-monitor/Index': QueueMonitorIndex;
     'release-logs/Index': ReleaseLogsIndex;
     'series/Edit': SeriesEdit;
     'series/Index': SeriesIndex;

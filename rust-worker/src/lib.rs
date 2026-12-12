@@ -7,6 +7,7 @@ pub mod dvr;
 pub mod epg;
 pub mod http;
 pub mod jobs;
+pub mod listeners;
 pub mod mail;
 pub mod media;
 pub mod models;
