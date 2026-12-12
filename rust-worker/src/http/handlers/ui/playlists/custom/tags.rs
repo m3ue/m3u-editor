@@ -13,7 +13,7 @@ use crate::custom_playlist::auto_sync::{attach_tag, create_tag, rename_tag};
 use crate::custom_playlist::duplicate::tags_of;
 use crate::http::handlers::ui::resource::list::Selected;
 use crate::http::handlers::ui::resource::{
-    Action, Column, Field, Icon, Listing, Row, SortKey, Table, TableQuery, TableTab, Variant, toast,
+    Action, Column, Field, Icon, Listing, Row, SortKey, Table, TableQuery, Variant, toast,
 };
 use crate::models::User;
 use crate::support::lang;
@@ -58,12 +58,7 @@ struct Tag {
 }
 
 /// The tab's tags, paged, searched and sorted in memory (a playlist has few).
-pub(super) async fn table(
-    playlist: &CombinedPlaylist,
-    kind: TagKind,
-    query: &TableQuery,
-    tabs: Vec<TableTab>,
-) -> laravel::Result<Table> {
+pub(super) async fn table(playlist: &CombinedPlaylist, kind: TagKind, query: &TableQuery) -> laravel::Result<Table> {
     let items = tags_of(playlist.id, &kind.tag_type(playlist))
         .await?
         .into_iter()
@@ -93,7 +88,7 @@ pub(super) async fn table(
     };
     Ok(Table {
         active_tab: Some(kind.slug().to_owned()),
-        tabs,
+        tabs: Vec::new(),
         columns: vec![Column::text_input("name", "Name", format!("{base}/{{key}}")).sortable()],
         rows,
         search: query.search().map(str::to_owned),

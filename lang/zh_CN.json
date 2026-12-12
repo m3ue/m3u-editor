@@ -3271,7 +3271,6 @@
     "Group sort order": "分组排序",
     "Group/category removal threshold": "组/分类删除阈值",
     "Groups": "分组",
-    "Groups & Categories": "分组和分类",
     "Groups Reclassified": "分组已重新归类",
     "Groups and Streams to Import": "要导入的分组和串流",
     "Groups and categories are listed per source playlist. A selection only allows that group from the playlist it was picked from, so a same-named group in another source stays filtered out unless you select it too.": "分组和分类按来源播放列表分别列出。所做的选择只允许来自其所选播放列表的该分组，因此其他来源中的同名分组仍会被过滤，除非你也选择它。",

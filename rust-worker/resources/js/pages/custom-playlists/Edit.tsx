@@ -3,12 +3,14 @@ import { Head } from '@inertiajs/react';
 import { HeaderActions } from '@/components/resource/action-button';
 import { DataTable } from '@/components/resource/data-table';
 import { ResourceForm } from '@/components/resource/resource-form';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent } from '@/components/ui/card';
 import { PageHeader } from '@/layouts/app-layout';
-import { __ } from '@/lib/i18n';
 import { type PageProps } from '@/wayfinder/pages';
 
-/** A custom playlist's create and edit page: its form, then (once saved) its groups and categories. */
+/**
+ * A custom playlist's create and edit page: its form, then (once saved) its live channels, VOD,
+ * series, groups and categories, a tab each.
+ */
 export default function Edit({ title, actions, form, table }: PageProps<'custom-playlists/Edit'>) {
     return (
         <>
@@ -18,9 +20,6 @@ export default function Edit({ title, actions, form, table }: PageProps<'custom-
                 <ResourceForm form={form} />
                 {table && (
                     <Card className="min-w-0">
-                        <CardHeader>
-                            <CardTitle>{__('Groups & Categories')}</CardTitle>
-                        </CardHeader>
                         <CardContent className="min-w-0">
                             <DataTable table={table} />
                         </CardContent>

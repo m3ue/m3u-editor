@@ -15,9 +15,13 @@ use super::super::combined::{self, CombinedPlaylist, Kind};
 use super::KIND;
 use super::tags::{self, TagKind};
 use crate::custom_playlist::duplicate::tags_of;
+use crate::http::handlers::ui::content::channels::{self, ChannelQuery};
+use crate::http::handlers::ui::content::custom_playlist::{CustomScope, Members};
+use crate::http::handlers::ui::content::series::{self, SeriesQuery};
+use crate::http::handlers::ui::content::vods::{self, VodQuery};
 use crate::http::handlers::ui::resource::list::fresh_timestamp;
 use crate::http::handlers::ui::resource::{
-    self, Action, Choice, Field, Form, FormSection, FormTab, Icon, Table, TableQuery, TableTab, toast,
+    Action, Choice, Field, Form, FormSection, FormTab, Icon, Table, TableTab, toast,
 };
 use crate::models::User;
 use crate::support::lang;
@@ -31,31 +35,6 @@ pub struct Edit {
     form: Form,
     /// The groups and categories (none while creating).
     table: Option<Table>,
-}
-
-/// The edit page's table: its tab and its search, sort and page.
-#[laravel::query]
-#[derive(Clone, Debug, Default)]
-pub struct EditQuery {
-    search: Option<String>,
-    sort: Option<String>,
-    direction: Option<resource::Direction>,
-    #[default = 1]
-    #[validate(min_value(1))]
-    page: usize,
-    #[serde(rename = "activeTab")]
-    active_tab: Option<String>,
-}
-
-impl EditQuery {
-    fn table(&self) -> TableQuery {
-        TableQuery {
-            search: self.search.clone(),
-            sort: self.sort.clone(),
-            direction: self.direction,
-            page: self.page,
-        }
-    }
 }
 
 /// The Processing tab: configs that run after each sync (`processing_config`).
@@ -248,31 +227,94 @@ pub async fn store(Authenticated(user): Authenticated<User>, request: Request) -
     Ok(Redirect::to(format!("{}/{id}/edit", KIND.path())))
 }
 
-pub async fn edit(
-    Authenticated(user): Authenticated<User>,
-    Params(id): Params<i64>,
-    Query(query): Query<EditQuery>,
-) -> laravel::Result<laravel::inertia::Page> {
-    let playlist = combined::find(KIND, &user, id).await?;
-    let kind = query
-        .active_tab
-        .as_deref()
-        .and_then(TagKind::parse)
-        .unwrap_or(TagKind::Groups);
+/// The playlist's channels of a kind (`$ownerRecord->channels()->where('is_vod', ...)`).
+async fn channel_count(playlist_id: i64, vod: bool) -> laravel::Result<i64> {
+    Ok(db::table("channel_custom_playlist")
+        .join(
+            "channels",
+            col("channels.id").eq(col("channel_custom_playlist.channel_id")),
+        )
+        .filter(col("channel_custom_playlist.custom_playlist_id").eq(playlist_id) & col("channels.is_vod").eq(vod))
+        .count()
+        .await? as i64)
+}
+
+/// The relation managers below the form, each a tab of the table: Live Channels, VOD Channels,
+/// Series, Groups and Categories.
+async fn relation_table(
+    user: &User,
+    playlist: &CombinedPlaylist,
+    (live, vod, shows): (&ChannelQuery, &VodQuery, &SeriesQuery),
+    root: &str,
+) -> laravel::Result<Table> {
     let tabs = vec![
         TableTab::new(
+            "live",
+            &lang::trans("Live Channels", &[]),
+            Some(Icon::Film),
+            Some(channel_count(playlist.id, false).await?),
+        ),
+        TableTab::new(
+            "vod",
+            &lang::trans("VOD Channels", &[]),
+            Some(Icon::Film),
+            Some(channel_count(playlist.id, true).await?),
+        ),
+        TableTab::new(
+            "series",
+            &lang::trans("Series", &[]),
+            Some(Icon::Video),
+            Some(
+                db::table("series_custom_playlist")
+                    .filter(col("custom_playlist_id").eq(playlist.id))
+                    .count()
+                    .await? as i64,
+            ),
+        ),
+        TableTab::new(
             "groups",
-            "Groups",
+            &lang::trans("Groups", &[]),
             None,
-            Some(tags::count(&playlist, TagKind::Groups).await?),
+            Some(tags::count(playlist, TagKind::Groups).await?),
         ),
         TableTab::new(
             "categories",
-            "Categories",
+            &lang::trans("Categories", &[]),
             None,
-            Some(tags::count(&playlist, TagKind::Categories).await?),
+            Some(tags::count(playlist, TagKind::Categories).await?),
         ),
     ];
+    let active = live
+        .active_tab()
+        .filter(|tab| tabs.iter().any(|offered| offered.name == *tab))
+        .unwrap_or("live")
+        .to_owned();
+    let scope = |members| CustomScope {
+        id: playlist.id,
+        uuid: playlist.uuid.clone(),
+        members,
+    };
+    let mut table = match (active.as_str(), TagKind::parse(&active)) {
+        (_, Some(kind)) => tags::table(playlist, kind, &live.table()).await?,
+        ("vod", None) => vods::custom_playlist_table(user, &scope(Members::Vod), vod, root).await?,
+        ("series", None) => series::custom_playlist_table(user, &scope(Members::Series), shows, root).await?,
+        _ => channels::custom_playlist_table(user, &scope(Members::Live), live, root).await?,
+    };
+    table.tabs = tabs;
+    table.active_tab = Some(active);
+    Ok(table)
+}
+
+pub async fn edit(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+    Query(live): Query<ChannelQuery>,
+    Query(vod): Query<VodQuery>,
+    Query(shows): Query<SeriesQuery>,
+    request: Request,
+) -> laravel::Result<laravel::inertia::Page> {
+    let playlist = combined::find(KIND, &user, id).await?;
+    let root = crate::http::base_url::root_url(&request);
     Ok(Edit {
         title: playlist.name.clone(),
         actions: vec![
@@ -281,7 +323,7 @@ pub async fn edit(
                 .confirm("Delete", Some("Are you sure you would like to do this?"), "Delete"),
         ],
         form: combined::form(KIND, &playlist, &user, processing(&playlist).await?).await?,
-        table: Some(tags::table(&playlist, kind, &query.table(), tabs).await?),
+        table: Some(relation_table(&user, &playlist, (&live, &vod, &shows), &root).await?),
     }
     .render())
 }

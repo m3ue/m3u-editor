@@ -4,6 +4,7 @@
 //! `CategoriesRelationManager`) in `tags`.
 
 pub(super) mod form;
+mod items;
 mod tags;
 
 use laravel::auth::Authenticated;
@@ -39,6 +40,7 @@ pub(super) fn routes(route: &mut Router) {
     route.delete("/custom-playlists/{record}/tags/{kind}", tags::destroy_selected);
     route.put("/custom-playlists/{record}/tags/{kind}/{tag}", tags::rename);
     route.delete("/custom-playlists/{record}/tags/{kind}/{tag}", tags::destroy);
+    items::routes(route);
 }
 
 /// The custom playlists.

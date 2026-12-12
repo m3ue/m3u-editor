@@ -3,7 +3,7 @@
 //! EPG map and Find & Replace actions.
 
 pub(super) mod actions;
-pub(super) mod form;
+pub(in crate::http::handlers::ui) mod form;
 
 use std::collections::HashMap;
 
@@ -16,6 +16,7 @@ use laravel::validation::Sometimes;
 use laravel_rust_wayfinder::Page;
 use serde_json::Value;
 
+use super::custom_playlist::CustomScope;
 use super::find_replace::{self, FindReplaceForm};
 use super::merge::{self, Content, MergeForm, UnmergePlaylistForm};
 use crate::http::handlers::ui::resource::list::{fresh_timestamp, since};
@@ -108,10 +109,17 @@ pub struct ChannelQuery {
     epg: Option<String>,
     aed: Option<String>,
     probe: Option<String>,
+    /// A custom playlist's Custom Group filter.
+    custom_group: Option<String>,
 }
 
 impl ChannelQuery {
-    pub(in crate::http::handlers::ui::content) fn table(&self) -> TableQuery {
+    /// The tab picked (`activeTab`).
+    pub(in crate::http::handlers::ui) fn active_tab(&self) -> Option<&str> {
+        self.active_tab.as_deref()
+    }
+
+    pub(in crate::http::handlers::ui) fn table(&self) -> TableQuery {
         TableQuery {
             search: self.search.clone(),
             sort: self.sort.clone(),
@@ -240,9 +248,30 @@ pub(super) fn status_filtered(records: db::Builder<Channel>, tab: &str) -> db::B
     }
 }
 
+/// Which channels a table lists.
+enum Listed<'a> {
+    /// The user's, one tab per playlist.
+    All,
+    /// A group's, by status.
+    Group(i64),
+    /// A custom playlist's.
+    Custom(&'a CustomScope),
+}
+
 /// The table (`setupTable()`), on its playlist's tab (`getTabs()`).
 async fn table(user: &User, query: &ChannelQuery, root_url: &str) -> laravel::Result<Table> {
-    table_in(user, query, root_url, None).await
+    table_in(user, query, root_url, Listed::All).await
+}
+
+/// A custom playlist's live channels (`ChannelsRelationManager`), with the group and playlist
+/// columns, the pivot's cells and the relation's actions.
+pub(in crate::http::handlers::ui) async fn custom_playlist_table(
+    user: &User,
+    scope: &CustomScope,
+    query: &ChannelQuery,
+    root_url: &str,
+) -> laravel::Result<Table> {
+    table_in(user, query, root_url, Listed::Custom(scope)).await
 }
 
 /// A group's channels (`ChannelsRelationManager`): the status tabs instead of the playlists',
@@ -253,13 +282,23 @@ pub(in crate::http::handlers::ui::content) async fn group_table(
     query: &ChannelQuery,
     root_url: &str,
 ) -> laravel::Result<Table> {
-    table_in(user, query, root_url, Some(group_id)).await
+    table_in(user, query, root_url, Listed::Group(group_id)).await
 }
 
-async fn table_in(user: &User, query: &ChannelQuery, root_url: &str, group: Option<i64>) -> laravel::Result<Table> {
+async fn table_in(user: &User, query: &ChannelQuery, root_url: &str, listed: Listed<'_>) -> laravel::Result<Table> {
     let playlists = playlists(user).await?;
-    let (tabs, active_tab) = match group {
-        Some(group_id) => {
+    let group = match listed {
+        Listed::Group(group_id) => Some(group_id),
+        _ => None,
+    };
+    let custom = match listed {
+        Listed::Custom(scope) => Some(scope),
+        _ => None,
+    };
+    let (tabs, active_tab) = match (group, custom) {
+        // The custom playlist's tabs are the edit page's relations
+        (_, Some(_)) => (Vec::new(), String::new()),
+        (Some(group_id), _) => {
             status_tabs(
                 || owned(user).filter(Channel::group_id.eq(group_id)),
                 false,
@@ -267,7 +306,7 @@ async fn table_in(user: &User, query: &ChannelQuery, root_url: &str, group: Opti
             )
             .await?
         }
-        None => {
+        (None, None) => {
             let mut tabs = Vec::with_capacity(playlists.len() + 1);
             let mut total = 0;
             for playlist in &playlists {
@@ -290,11 +329,15 @@ async fn table_in(user: &User, query: &ChannelQuery, root_url: &str, group: Opti
         }
     };
 
-    let filters = filters(query);
-    let mut records = owned(user)
-        .with(Channel::playlist)
-        .with_count(Channel::failovers)
-        .order_by(Channel::sort.asc());
+    let mut filters = filters(query);
+    let mut records = owned(user).with(Channel::playlist).with_count(Channel::failovers);
+    records = match custom {
+        Some(scope) => {
+            filters.push(scope.filter(query.custom_group.clone()).await?);
+            scope.filtered(scope.ordered(scope.members(records)), query.custom_group.as_deref())
+        }
+        None => records.order_by(Channel::sort.asc()),
+    };
     if let Some(group_id) = group {
         records = status_filtered(records.filter(Channel::group_id.eq(group_id)), &active_tab);
     } else if let Some(playlist_id) = active_tab
@@ -331,17 +374,27 @@ async fn table_in(user: &User, query: &ChannelQuery, root_url: &str, group: Opti
                     .select_column(AedProfile::id),
             ),
         );
+        if let Some(scope) = custom {
+            terms.push(scope.searched(search));
+        }
         records = records.filter(db::any(terms));
         page_query.search = None;
     }
-    let sortable = [SORTABLE, SORTED_BY_QUERY].concat();
+    let mut sortable = [SORTABLE, SORTED_BY_QUERY].concat();
+    if custom.is_some() {
+        sortable.push("custom_group");
+    }
     let sort = page_query.sort(&sortable);
-    if let Some(sort) = sort
-        .as_ref()
-        .filter(|sort| SORTED_BY_QUERY.contains(&sort.column.as_str()))
-    {
-        records = sorted(records.unordered(), &sort.column, sort.direction);
-        page_query.sort = None;
+    if let Some(sort) = sort.as_ref() {
+        let asc = sort.direction == resource::Direction::Asc;
+        let by_pivot = custom.and_then(|scope| scope.sorted(records.clone().unordered(), &sort.column, asc));
+        if let Some(by_pivot) = by_pivot {
+            records = by_pivot;
+            page_query.sort = None;
+        } else if SORTED_BY_QUERY.contains(&sort.column.as_str()) {
+            records = sorted(records.unordered(), &sort.column, sort.direction);
+            page_query.sort = None;
+        }
     }
     let (records, plain_sort, pagination) = resource::paginate(records, &page_query, &[], SORTABLE, "id").await?;
     let sort = sort.or(plain_sort);
@@ -389,6 +442,13 @@ async fn table_in(user: &User, query: &ChannelQuery, root_url: &str, group: Opti
         .map(|playlist| (playlist.id, playlist))
         .collect();
     let proxy_column = user.can_use_proxy();
+    let memberships = match custom {
+        Some(scope) => {
+            let ids: Vec<i64> = records.iter().map(|channel| channel.id).collect();
+            scope.memberships(&ids).await?
+        }
+        None => HashMap::new(),
+    };
 
     let mut rows = Vec::with_capacity(records.len());
     for channel in &records {
@@ -471,6 +531,14 @@ async fn table_in(user: &User, query: &ChannelQuery, root_url: &str, group: Opti
         if let Some(description) = info_description(channel) {
             row = row.description("info", description);
         }
+        if let Some(scope) = custom {
+            row = scope.row(
+                row,
+                memberships.get(&channel.id),
+                channel.sort.as_ref().map(|sort| decimal(sort).to_string()),
+                channel_number_label(channel),
+            );
+        }
 
         // The scrubber's last result (`resolveScrubberStatus()`)
         let ago = channel.last_scrubbed_at.map(|at| since(at, now, &timezone));
@@ -529,26 +597,36 @@ async fn table_in(user: &User, query: &ChannelQuery, root_url: &str, group: Opti
     Ok(Table {
         tabs,
         active_tab: Some(active_tab),
-        columns: scoped_columns(columns(proxy_column), group.is_some()),
+        columns: match custom {
+            Some(scope) => scope.columns(columns(proxy_column)),
+            None => scoped_columns(columns(proxy_column), group.is_some()),
+        },
         rows,
         search: query.search.clone().filter(|search| !search.trim().is_empty()),
         searchable: true,
         sort,
         pagination,
-        header_actions: if group.is_some() {
-            Vec::new()
-        } else {
-            header_actions(user, &playlist_choices).await?
+        header_actions: match (group, custom) {
+            (_, Some(scope)) => scope.header_actions(),
+            (Some(_), None) => Vec::new(),
+            (None, None) => header_actions(user, &playlist_choices).await?,
         },
-        row_actions: vec![
-            Action::visit("edit", "Edit", format!("{PATH}/{{key}}/edit"))
-                .icon(Icon::Pencil)
-                .icon_only(),
-            Action::delete("delete", "Delete", format!("{PATH}/{{key}}"))
-                .icon_only()
-                .confirm("Delete", Some("Are you sure you would like to do this?"), "Delete"),
-        ],
-        bulk_actions: actions::bulk_actions(user).await?,
+        row_actions: custom
+            .map(|scope| scope.detach_action())
+            .into_iter()
+            .chain([
+                Action::visit("edit", "Edit", format!("{PATH}/{{key}}/edit"))
+                    .icon(Icon::Pencil)
+                    .icon_only(),
+                Action::delete("delete", "Delete", format!("{PATH}/{{key}}"))
+                    .icon_only()
+                    .confirm("Delete", Some("Are you sure you would like to do this?"), "Delete"),
+            ])
+            .collect(),
+        bulk_actions: match custom {
+            Some(scope) => scope.bulk_actions(actions::bulk_actions(user).await?).await?,
+            None => actions::bulk_actions(user).await?,
+        },
         empty: "No channels".to_owned(),
         record_action: None,
         poll: None,
@@ -900,7 +978,7 @@ pub struct Cells {
 }
 
 /// `numeric` (and `min:0` when `at_least_zero`): the value as a number, else the message.
-pub(super) fn numeric(value: &str, label: &str, at_least_zero: bool) -> Result<f64, String> {
+pub(in crate::http::handlers::ui) fn numeric(value: &str, label: &str, at_least_zero: bool) -> Result<f64, String> {
     let attribute = lang::get(label);
     let number = value
         .trim()
@@ -1024,7 +1102,7 @@ pub(super) async fn update_cells(channel: &Channel, input: Cells, vod: bool) -> 
 }
 
 /// `ChannelNumber::PATTERN`: `^\d{1,9}(\.\d{1,4})?$`.
-fn valid_channel_number(value: &str) -> bool {
+pub(in crate::http::handlers::ui) fn valid_channel_number(value: &str) -> bool {
     let digits =
         |part: &str, max: usize| (1..=max).contains(&part.len()) && part.bytes().all(|byte| byte.is_ascii_digit());
     match value.split_once('.') {

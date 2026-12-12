@@ -188,8 +188,8 @@ const INFO: &[(&str, &str, &str, &str, Input)] = &[
     ),
 ];
 
-pub async fn create(user: Authenticated<User>) -> laravel::Result<Response> {
-    form::create_page(&user, Kind::Vod).await
+pub async fn create(user: Authenticated<User>, Query(query): Query<form::CreateQuery>) -> laravel::Result<Response> {
+    form::create_page(&user, Kind::Vod, query).await
 }
 
 pub async fn edit(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Response> {

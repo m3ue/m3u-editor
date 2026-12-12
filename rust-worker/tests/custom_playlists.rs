@@ -79,7 +79,7 @@ async fn a_custom_playlist_is_created_edited_and_deleted(app: Application) -> la
         .assert_ok()
         .assert_inertia()
         .equals("form.values.name", "Favorites")
-        .equals("table.active_tab", "groups")
+        .equals("table.active_tab", "live")
         .equals("table.pagination.total", 0);
 
     // The Processing tab keeps only each action's own keys
@@ -157,12 +157,12 @@ async fn groups_and_categories_are_created_renamed_and_deleted(app: Application)
             .await?,
         1
     );
-    app.get(format!("/custom-playlists/{id}/edit"))
+    app.get(format!("/custom-playlists/{id}/edit?activeTab=groups"))
         .acting_as(&alice)
         .await
         .assert_inertia()
-        .equals("table.tabs.0.badge", 1)
-        .equals("table.tabs.1.badge", 1)
+        .equals("table.tabs.3.badge", 1)
+        .equals("table.tabs.4.badge", 1)
         .equals("table.rows.0.cells.name", "Sports");
 
     app.put(format!("/custom-playlists/{id}/tags/groups/{group}"))
@@ -241,5 +241,241 @@ async fn pooled_sources_hold_the_proxy_on(app: Application) -> laravel::Result<(
         .await?
         .or_abort(404)?;
     assert!(proxy);
+    Ok(())
+}
+
+async fn live_channel(owner: &User, title: &str, is_vod: bool) -> laravel::Result<i64> {
+    db::table("channels")
+        .insert_get_id(
+            Values::new()
+                .set("name", title)
+                .set("title", title)
+                .set("user_id", owner.id)
+                .set("is_vod", is_vod)
+                .set("enabled", true),
+            "id",
+        )
+        .await
+}
+
+#[laravel::test]
+async fn channels_are_attached_numbered_grouped_and_detached(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let bob = user("bob@example.com").await?;
+    let (id, uuid) = custom_playlist(&alice, "Mine").await?;
+    let news = live_channel(&alice, "News", false).await?;
+    let sports = live_channel(&alice, "Sports", false).await?;
+    let movie = live_channel(&alice, "Movie", true).await?;
+    let theirs = live_channel(&bob, "Theirs", false).await?;
+
+    // Only the user's channels of the relation's kind, not yet attached
+    app.get(format!("/custom-playlists/{id}/items/live/attach-options?search=s"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_json_count(2);
+    app.post(format!("/custom-playlists/{id}/items/live/attach"))
+        .acting_as(&alice)
+        .json(json!({"record_ids": [news.to_string(), sports.to_string(), movie.to_string(), theirs.to_string()]}))
+        .await
+        .assert_redirect();
+    let attached: Vec<i64> = db::table("channel_custom_playlist")
+        .filter(col("custom_playlist_id").eq(id))
+        .order_by(col("channel_id").asc())
+        .pluck("channel_id")
+        .await?;
+    assert_eq!(attached, vec![news, sports]);
+    app.get(format!("/custom-playlists/{id}/items/live/attach-options?search=s"))
+        .acting_as(&alice)
+        .await
+        .assert_json_count(0);
+
+    // The pivot's channel number, a sub-channel, and sort order
+    app.put(format!("/custom-playlists/{id}/items/live/{news}/pivot"))
+        .acting_as(&alice)
+        .json(json!({"channel": "5.1", "sort": "2"}))
+        .await
+        .assert_redirect();
+    app.put(format!("/custom-playlists/{id}/items/live/{news}/pivot"))
+        .acting_as(&alice)
+        .json(json!({"channel": "five"}))
+        .await
+        .assert_invalid(&["channel"]);
+    app.put(format!("/custom-playlists/{id}/items/live/{theirs}/pivot"))
+        .acting_as(&alice)
+        .json(json!({"sort": "1"}))
+        .await
+        .assert_not_found();
+    let (number, minor): (Option<i32>, Option<i16>) = db::table("channel_custom_playlist")
+        .select(["channel_number", "channel_minor"])
+        .filter(col("custom_playlist_id").eq(id) & col("channel_id").eq(news))
+        .first()
+        .await?
+        .or_abort(404)?;
+    assert_eq!((number, minor), (Some(5), Some(1)));
+
+    // A group of the playlist's, on one channel
+    app.post(format!("/custom-playlists/{id}/tags/groups"))
+        .acting_as(&alice)
+        .json(json!({"name": "Headlines"}))
+        .await
+        .assert_redirect();
+    let tag: i64 = db::table("tags")
+        .filter(col("type").eq(uuid.as_str()))
+        .value("id")
+        .await?
+        .or_abort(404)?;
+    db::table("taggables")
+        .insert(
+            Values::new()
+                .set("tag_id", tag)
+                .set("taggable_type", "App\\Models\\Channel")
+                .set("taggable_id", news),
+        )
+        .await?;
+
+    app.get(format!(
+        "/custom-playlists/{id}/edit?activeTab=live&sort=channel&direction=asc"
+    ))
+    .acting_as(&alice)
+    .await
+    .assert_ok()
+    .assert_inertia()
+    .equals("table.active_tab", "live")
+    .equals("table.tabs.0.badge", 2)
+    .equals("table.pagination.total", 2)
+    .equals("table.rows.0.cells.channel", "5.1")
+    .equals("table.rows.0.cells.custom_group.0", "Headlines");
+    app.get(format!(
+        "/custom-playlists/{id}/edit?activeTab=live&custom_group=Headlines"
+    ))
+    .acting_as(&alice)
+    .await
+    .assert_inertia()
+    .equals("table.pagination.total", 1)
+    .equals("table.rows.0.cells.info", "News");
+    app.get(format!(
+        "/custom-playlists/{id}/edit?activeTab=live&custom_group=__uncategorized"
+    ))
+    .acting_as(&alice)
+    .await
+    .assert_inertia()
+    .equals("table.pagination.total", 1)
+    .equals("table.rows.0.cells.info", "Sports");
+    app.get(format!("/custom-playlists/{id}/edit?activeTab=live&search=headl"))
+        .acting_as(&alice)
+        .await
+        .assert_inertia()
+        .equals("table.pagination.total", 1);
+
+    // Renumbered inside the playlist only
+    app.post(format!("/custom-playlists/{id}/items/live/recount"))
+        .acting_as(&alice)
+        .json(json!({"keys": [news.to_string(), sports.to_string()], "start": 100}))
+        .await
+        .assert_redirect();
+    let numbers: Vec<Option<i32>> = db::table("channel_custom_playlist")
+        .filter(col("custom_playlist_id").eq(id))
+        .order_by(col("channel_id").asc())
+        .pluck("channel_number")
+        .await?;
+    assert!(numbers.iter().all(|number| number.is_some_and(|number| number >= 100)));
+    let own: Option<i32> = db::table("channels")
+        .filter(col("id").eq(news))
+        .value("channel")
+        .await?
+        .flatten();
+    assert_eq!(own, None);
+
+    // Detached, and off the playlist's groups
+    app.delete(format!("/custom-playlists/{id}/items/live/{news}"))
+        .acting_as(&alice)
+        .await
+        .assert_redirect();
+    assert_eq!(
+        db::table("channel_custom_playlist")
+            .filter(col("custom_playlist_id").eq(id))
+            .pluck::<i64>("channel_id")
+            .await?,
+        vec![sports]
+    );
+    assert_eq!(
+        db::table("taggables")
+            .filter(col("taggable_id").eq(news) & col("tag_id").eq(tag))
+            .count()
+            .await?,
+        0
+    );
+    Ok(())
+}
+
+#[laravel::test]
+async fn series_are_attached_sorted_and_detached(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let (id, _) = custom_playlist(&alice, "Mine").await?;
+    let source = db::table("playlists")
+        .insert_get_id(
+            Values::new()
+                .set("name", "Provider")
+                .set("uuid", laravel::str::uuid().to_string())
+                .set("user_id", alice.id),
+            "id",
+        )
+        .await?;
+    let series = db::table("series")
+        .insert_get_id(
+            Values::new()
+                .set("name", "Drama Show")
+                .set("import_batch_no", "manual")
+                .set("playlist_id", source)
+                .set("user_id", alice.id)
+                .set("enabled", true),
+            "id",
+        )
+        .await?;
+
+    app.get(format!(
+        "/custom-playlists/{id}/items/series/attach-options?search=drama"
+    ))
+    .acting_as(&alice)
+    .await
+    .assert_ok()
+    .assert_json_count(1);
+    app.post(format!("/custom-playlists/{id}/items/series/attach"))
+        .acting_as(&alice)
+        .json(json!({"record_ids": [series.to_string()]}))
+        .await
+        .assert_redirect();
+    app.put(format!("/custom-playlists/{id}/items/series/{series}/pivot"))
+        .acting_as(&alice)
+        .json(json!({"sort": "3"}))
+        .await
+        .assert_redirect();
+    app.get(format!("/custom-playlists/{id}/edit?activeTab=series"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("table.active_tab", "series")
+        .equals("table.pagination.total", 1)
+        .equals("table.rows.0.cells.sort", "3");
+    // Renumbering is the channels' only
+    app.post(format!("/custom-playlists/{id}/items/series/recount"))
+        .acting_as(&alice)
+        .json(json!({"keys": [series.to_string()], "start": 1}))
+        .await
+        .assert_not_found();
+
+    app.delete(format!("/custom-playlists/{id}/items/series/{series}"))
+        .acting_as(&alice)
+        .await
+        .assert_redirect();
+    assert_eq!(
+        db::table("series_custom_playlist")
+            .filter(col("custom_playlist_id").eq(id))
+            .count()
+            .await?,
+        0
+    );
     Ok(())
 }

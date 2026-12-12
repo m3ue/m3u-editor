@@ -7,7 +7,8 @@
 mod add_to;
 mod cached_downloads;
 mod categories;
-mod channels;
+pub(super) mod channels;
+pub(super) mod custom_playlist;
 mod dynamic_groups;
 pub(super) mod find_replace;
 mod groups;

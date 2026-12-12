@@ -100,7 +100,7 @@ fn truthy(value: &Option<String>) -> bool {
 }
 
 /// `title_custom ?: title`, then `[playlist]` (`getEffectivePlaylist()`).
-async fn channel_label(channel: &Channel) -> laravel::Result<String> {
+pub(in crate::http::handlers::ui) async fn channel_label(channel: &Channel) -> laravel::Result<String> {
     let title = filled(&channel.title_custom)
         .or_else(|| channel.title.clone())
         .unwrap_or_default();
@@ -122,15 +122,36 @@ async fn effective_playlist_name(channel: &Channel) -> laravel::Result<String> {
 }
 
 /// The create page (`CreateAction` "Create Custom Channel").
-pub async fn create(user: Authenticated<User>) -> laravel::Result<Response> {
-    create_page(&user, Kind::Live).await
+/// The create page's query: a custom playlist's "Create Custom Channel" picks it.
+#[laravel::query]
+pub struct CreateQuery {
+    custom_playlist: Option<i64>,
 }
 
-pub(in crate::http::handlers::ui::content) async fn create_page(user: &User, kind: Kind) -> laravel::Result<Response> {
+pub async fn create(user: Authenticated<User>, Query(query): Query<CreateQuery>) -> laravel::Result<Response> {
+    create_page(&user, Kind::Live, query).await
+}
+
+pub(in crate::http::handlers::ui::content) async fn create_page(
+    user: &User,
+    kind: Kind,
+    query: CreateQuery,
+) -> laravel::Result<Response> {
+    let mut form = form(user, kind, None).await?;
+    // `getForm(customPlaylist: $ownerRecord)`: the user's custom playlist, picked
+    if let Some(id) = query.custom_playlist
+        && OutputCustomPlaylist::query()
+            .filter(OutputCustomPlaylist::id.eq(id) & OutputCustomPlaylist::user_id.eq(user.id))
+            .exists()
+            .await?
+    {
+        form.values
+            .insert("custom_playlist_id".to_owned(), json!(id.to_string()));
+    }
     Ok(Edit {
         title: lang::get("New Custom Channel"),
         actions: Vec::new(),
-        form: form(user, kind, None).await?,
+        form,
     }
     .render()
     .into_response())

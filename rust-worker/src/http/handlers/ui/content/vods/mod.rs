@@ -19,6 +19,7 @@ use super::channels::{
     Cells, Flags, LogoType, channel_number_label, limit, scoped_columns, stats_empty, status_filtered, status_tabs,
     update_cells, update_flags, update_logo_type,
 };
+use super::custom_playlist::CustomScope;
 use super::find_replace;
 use super::merge::{self, Content, MergeForm, UnmergePlaylistForm};
 use crate::http::handlers::ui::resource::list::since;
@@ -107,6 +108,8 @@ pub struct VodQuery {
     tmdb: Option<String>,
     epg: Option<String>,
     probe: Option<String>,
+    /// A custom playlist's Custom Group filter.
+    custom_group: Option<String>,
 }
 
 impl VodQuery {
@@ -186,7 +189,7 @@ fn release_date(channel: &Channel) -> String {
 
 /// The table (`setupTable()`), on its playlist's tab (`getTabs()`).
 async fn table(user: &User, query: &VodQuery, root_url: &str) -> laravel::Result<Table> {
-    table_in(user, query, root_url, None, None, false).await
+    table_in(user, query, root_url, None, None, false, None).await
 }
 
 /// A VOD group's channels (`VodRelationManager`): the status tabs instead of the playlists',
@@ -197,7 +200,7 @@ pub(in crate::http::handlers::ui::content) async fn group_table(
     query: &VodQuery,
     root_url: &str,
 ) -> laravel::Result<Table> {
-    table_in(user, query, root_url, Some(group_id), None, false).await
+    table_in(user, query, root_url, Some(group_id), None, false, None).await
 }
 
 /// A media server's movies (`MoviesRelationManager`): its playlist's VOD channels, without the
@@ -208,7 +211,7 @@ pub(in crate::http::handlers::ui) async fn playlist_table(
     query: &VodQuery,
     root_url: &str,
 ) -> laravel::Result<Table> {
-    table_in(user, query, root_url, None, Some(playlist_id), false).await
+    table_in(user, query, root_url, None, Some(playlist_id), false, None).await
 }
 
 /// The AIOStreams-added titles of a playlist (`AioStreamsMoviesRelationManager`): its custom
@@ -219,7 +222,18 @@ pub(in crate::http::handlers::ui) async fn aio_table(
     query: &VodQuery,
     root_url: &str,
 ) -> laravel::Result<Table> {
-    table_in(user, query, root_url, None, Some(playlist_id), true).await
+    table_in(user, query, root_url, None, Some(playlist_id), true, None).await
+}
+
+/// A custom playlist's VOD (`VodRelationManager`), with the group and playlist columns, the
+/// pivot's cells and the relation's actions.
+pub(in crate::http::handlers::ui) async fn custom_playlist_table(
+    user: &User,
+    scope: &CustomScope,
+    query: &VodQuery,
+    root_url: &str,
+) -> laravel::Result<Table> {
+    table_in(user, query, root_url, None, None, false, Some(scope)).await
 }
 
 async fn table_in(
@@ -229,6 +243,7 @@ async fn table_in(
     group: Option<i64>,
     playlist: Option<i64>,
     aio: bool,
+    custom: Option<&CustomScope>,
 ) -> laravel::Result<Table> {
     let playlists = Playlist::query()
         .filter(Playlist::user_id.eq(user.id))
@@ -236,6 +251,8 @@ async fn table_in(
         .get()
         .await?;
     let (tabs, active_tab) = match group {
+        // The custom playlist's tabs are the edit page's relations
+        None if custom.is_some() => (Vec::new(), String::new()),
         None if playlist.is_some() => (Vec::new(), "all".to_owned()),
         Some(group_id) => {
             status_tabs(
@@ -268,14 +285,19 @@ async fn table_in(
         }
     };
 
-    let mut records = owned(user)
-        .with(Channel::playlist)
-        .with_count(Channel::failovers)
-        .order_by(if aio {
+    let mut filters = filters(query);
+    let mut records = owned(user).with(Channel::playlist).with_count(Channel::failovers);
+    records = match custom {
+        Some(scope) => {
+            filters.push(scope.filter(query.custom_group.clone()).await?);
+            scope.filtered(scope.ordered(scope.members(records)), query.custom_group.as_deref())
+        }
+        None => records.order_by(if aio {
             Channel::created_at.desc()
         } else {
             Channel::sort.asc()
-        });
+        }),
+    };
     if aio {
         records = records.filter(Channel::is_custom.eq(true));
     }
@@ -293,17 +315,28 @@ async fn table_in(
 
     let mut page_query = query.table();
     if let Some(search) = page_query.search() {
-        records = records.filter(db::any(SEARCHABLE.iter().map(|column| col(*column).contains(search))));
+        let mut terms: Vec<db::Condition> = SEARCHABLE.iter().map(|column| col(*column).contains(search)).collect();
+        if let Some(scope) = custom {
+            terms.push(scope.searched(search));
+        }
+        records = records.filter(db::any(terms));
         page_query.search = None;
     }
-    let sortable = [SORTABLE, SORTED_BY_QUERY].concat();
+    let mut sortable = [SORTABLE, SORTED_BY_QUERY].concat();
+    if custom.is_some() {
+        sortable.push("custom_group");
+    }
     let sort = page_query.sort(&sortable);
-    if let Some(sort) = sort
-        .as_ref()
-        .filter(|sort| SORTED_BY_QUERY.contains(&sort.column.as_str()))
-    {
-        records = sorted(records.unordered(), &sort.column, sort.direction);
-        page_query.sort = None;
+    if let Some(sort) = sort.as_ref() {
+        let asc = sort.direction == resource::Direction::Asc;
+        let by_pivot = custom.and_then(|scope| scope.sorted(records.clone().unordered(), &sort.column, asc));
+        if let Some(by_pivot) = by_pivot {
+            records = by_pivot;
+            page_query.sort = None;
+        } else if SORTED_BY_QUERY.contains(&sort.column.as_str()) {
+            records = sorted(records.unordered(), &sort.column, sort.direction);
+            page_query.sort = None;
+        }
     }
     let (records, plain_sort, pagination) = resource::paginate(records, &page_query, &[], SORTABLE, "id").await?;
     let sort = sort.or(plain_sort);
@@ -328,6 +361,13 @@ async fn table_in(
         .map(|playlist| (playlist.id, playlist))
         .collect();
     let proxy_column = user.can_use_proxy();
+    let memberships = match custom {
+        Some(scope) => {
+            let ids: Vec<i64> = records.iter().map(|channel| channel.id).collect();
+            scope.memberships(&ids).await?
+        }
+        None => HashMap::new(),
+    };
 
     let mut rows = Vec::with_capacity(records.len());
     for channel in &records {
@@ -392,6 +432,14 @@ async fn table_in(
             .actions(actions::offered(channel));
         if let Some(description) = info_description(channel) {
             row = row.description("info", description);
+        }
+        if let Some(scope) = custom {
+            row = scope.row(
+                row,
+                memberships.get(&channel.id),
+                channel.sort.as_ref().map(|sort| decimal(sort).to_string()),
+                channel.channel.map(|number| number.to_string()),
+            );
         }
         if channel.dvr_recording_id.is_some() {
             row = row.tooltip("dvr_source", lang::get("Added to the library from a DVR recording"));
@@ -470,7 +518,9 @@ async fn table_in(
     Ok(Table {
         tabs,
         active_tab: Some(active_tab),
-        columns: if playlist.is_some() {
+        columns: if let Some(scope) = custom {
+            scope.columns(columns(proxy_column))
+        } else if playlist.is_some() {
             columns(proxy_column)
                 .into_iter()
                 .filter(|column| column.name != "playlist")
@@ -483,17 +533,26 @@ async fn table_in(
         searchable: true,
         sort,
         pagination,
-        header_actions: if group.is_some() || playlist.is_some() {
+        header_actions: if let Some(scope) = custom {
+            scope.header_actions()
+        } else if group.is_some() || playlist.is_some() {
             Vec::new()
         } else {
             header_actions(user, &playlist_choices).await?
         },
-        row_actions: actions::row_actions(),
-        bulk_actions: actions::bulk_actions(user).await?,
+        row_actions: custom
+            .map(|scope| scope.detach_action())
+            .into_iter()
+            .chain(actions::row_actions())
+            .collect(),
+        bulk_actions: match custom {
+            Some(scope) => scope.bulk_actions(actions::bulk_actions(user).await?).await?,
+            None => actions::bulk_actions(user).await?,
+        },
         empty: "No VOD channels".to_owned(),
         record_action: None,
         poll: None,
-        filters: filters(query),
+        filters,
     })
 }
 
