@@ -76,6 +76,11 @@ const REFRESH_DELAY_SECONDS: i64 = 30;
 /// `queueRefresh()`, which fetches the members once per delay however many saves come in.
 pub async fn rules_saved(playlist_id: i64) -> laravel::Result<()> {
     refresh(playlist_id, None, &HashMap::new()).await?;
+    queue_refresh(playlist_id).await
+}
+
+/// `SyncDynamicGroups::queueRefresh()`: a refresh in a while, once however many saves ask.
+pub async fn queue_refresh(playlist_id: i64) -> laravel::Result<()> {
     let key = format!("dynamic-groups:refresh:{playlist_id}");
     if crate::support::php_cache::add_number(&key, 1, REFRESH_DELAY_SECONDS).await {
         crate::jobs::RefreshDynamicGroups { playlist_id }
@@ -83,6 +88,82 @@ pub async fn rules_saved(playlist_id: i64) -> laravel::Result<()> {
             .delay(REFRESH_DELAY_SECONDS.seconds())
             .await?;
     }
+    Ok(())
+}
+
+/// `materializeRule()`: the rule's row created, or updated with its params, order and switch,
+/// without TMDB (a new group starts empty, an edited one keeps its members until the refresh);
+/// a disabled rule's members cleared. None for a rule without a valid type, source and name.
+pub async fn materialize_rule(
+    playlist: &Playlist,
+    rule: &Map<String, Value>,
+    sort_order: i64,
+) -> laravel::Result<Option<i64>> {
+    let (kind, source, name) = identity(rule);
+    if !is_valid(&kind, &source, &name) {
+        return Ok(None);
+    }
+    let settings = GeneralSettings::load().await?;
+    let enabled = rule.get("enabled").is_some_and(php_json::truthy);
+    let ids = HashMap::new();
+    let group = Materialize {
+        playlist,
+        settings: &settings,
+        rules: &[],
+        kind: &kind,
+        source: &source,
+        name: &name,
+        params: params(rule),
+        sort_order,
+        enabled,
+        run_id: None,
+        ids: &ids,
+    };
+    let id = group.update_or_create(None).await?;
+    if !enabled {
+        db::table("dynamic_group_items")
+            .filter(col("dynamic_group_id").eq(id))
+            .delete()
+            .await?;
+    }
+    Ok(Some(id))
+}
+
+/// `DynamicGroup::removeRuleFromPlaylistConfig()` (its `deleted` hook): every rule of the
+/// playlist's config the group was made from dropped, saved quietly (no playlist events).
+pub async fn remove_rule(playlist_id: i64, group: (&str, &str, &str)) -> laravel::Result<()> {
+    let config = db::table("playlists")
+        .filter(col("id").eq(playlist_id))
+        .value::<Option<Value>>("dynamic_groups_config")
+        .await?
+        .flatten();
+    let rules: Vec<Value> = match config {
+        Some(Value::Array(rules)) => rules,
+        Some(Value::Object(rules)) => rules.into_iter().map(|(_, rule)| rule).collect(),
+        _ => return Ok(()),
+    };
+    let count = rules.len();
+    let kept: Vec<Value> = rules
+        .into_iter()
+        .filter(|rule| {
+            let Value::Object(rule) = rule else {
+                return true;
+            };
+            let (kind, source, name) = identity(rule);
+            (kind.as_str(), source.as_str(), name.as_str()) != group
+        })
+        .collect();
+    if kept.len() == count {
+        return Ok(());
+    }
+    db::table("playlists")
+        .filter(col("id").eq(playlist_id))
+        .update(
+            Values::new()
+                .set("dynamic_groups_config", Value::Array(kept))
+                .set("updated_at", now().await?),
+        )
+        .await?;
     Ok(())
 }
 

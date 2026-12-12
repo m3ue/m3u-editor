@@ -1,11 +1,13 @@
 //! The playlists' content: Groups and VOD Groups (`groups/`), Categories (`categories/`), Live
-//! Channels (`channels/`), VOD (`vods/`) and Series (`series/`), with the Find & Replace forms, the
-//! "Add to" actions (custom playlist, bouquet), Merge Same ID and the TMDB actions the content
-//! tables share (`find_replace`, `add_to`, `merge`, `tmdb`).
+//! Channels (`channels/`), VOD (`vods/`), Series (`series/`) and their Dynamic Groups
+//! (`dynamic_groups/`), with the Find & Replace forms, the "Add to" actions (custom playlist,
+//! bouquet), Merge Same ID and the TMDB actions the content tables share (`find_replace`,
+//! `add_to`, `merge`, `tmdb`).
 
 mod add_to;
 mod categories;
 mod channels;
+mod dynamic_groups;
 pub(super) mod find_replace;
 mod groups;
 pub(super) mod merge;
@@ -17,6 +19,7 @@ use laravel::prelude::*;
 
 /// The content pages.
 pub(super) fn routes(route: &mut Router) {
+    dynamic_groups::routes(route);
     route.get("/channels", channels::index);
     route.post("/channels/merge", channels::merge);
     route.post("/channels/unmerge", channels::unmerge);

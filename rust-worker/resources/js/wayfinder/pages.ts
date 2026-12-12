@@ -115,6 +115,13 @@ export type Condition = { field: string, value: JsonValue, };
  */
 export type Confirm = { title: string, description: string | null, submit_label: string, };
 
+export type DiffBadge = { label: string, tone: Tone, };
+
+/**
+ * An item the last sync added or removed, linked to its page while it's still there.
+ */
+export type DiffItem = { title: string, url: string | null, };
+
 export type Direction = "asc" | "desc";
 
 /**
@@ -297,10 +304,19 @@ export type FormTab = {
 name: string, label: string, icon: Icon | null, sections: Array<FormSection>, };
 
 /**
+ * The infolist's details.
+ */
+export type GroupSummary = { id: number, name: string, kind: string, playlist: string | null, source: string, last_synced: string | null, 
+/**
+ * "Since previous sync": `baseline`, or `+n` and `-n`.
+ */
+diff: Array<DiffBadge>, tmdb_params: Array<[string, string]>, };
+
+/**
  * The icons actions may show (Lucide's, in `components/resource/icons.ts`). Add one in both
  * places.
  */
-export type Icon = "archive-restore" | "arrow-down-a-z" | "arrow-left-right" | "arrow-up-right" | "ban" | "bookmark" | "bell-ring" | "calendar-clock" | "calendar-days" | "check" | "circle-check" | "circle-help" | "circle-minus" | "circle-play" | "circle-x" | "clipboard-copy" | "clock" | "copy" | "cpu" | "database-backup" | "download" | "ellipsis" | "eraser" | "external-link" | "eye" | "file-down" | "file-text" | "film" | "fingerprint" | "globe" | "id-card" | "image" | "hard-drive" | "hash" | "history" | "key-round" | "layers" | "layout-grid" | "link" | "list" | "lock-open" | "mail" | "message-square" | "pencil" | "plus" | "qr-code" | "refresh-cw" | "repeat" | "rocket" | "rotate-ccw" | "scroll-text" | "search" | "send" | "settings" | "shield-alert" | "shield-check" | "shrink" | "signal" | "smartphone" | "sparkles" | "square-plus" | "tag" | "trash2" | "triangle-alert" | "trophy" | "tv" | "undo2" | "unlink" | "upload" | "user-plus" | "venetian-mask" | "video" | "wifi" | "x" | "zap";
+export type Icon = "archive-restore" | "arrow-down-a-z" | "arrow-left" | "arrow-left-right" | "arrow-up-right" | "ban" | "bookmark" | "bell-ring" | "calendar-clock" | "calendar-days" | "check" | "circle-check" | "circle-help" | "circle-minus" | "circle-play" | "circle-x" | "clipboard-copy" | "clock" | "copy" | "cpu" | "database-backup" | "download" | "ellipsis" | "eraser" | "external-link" | "eye" | "file-down" | "file-text" | "film" | "fingerprint" | "globe" | "id-card" | "image" | "hard-drive" | "hash" | "history" | "key-round" | "layers" | "layout-grid" | "link" | "list" | "lock-open" | "mail" | "message-square" | "pencil" | "plus" | "qr-code" | "refresh-cw" | "repeat" | "rocket" | "rotate-ccw" | "scroll-text" | "search" | "send" | "settings" | "shield-alert" | "shield-check" | "shrink" | "signal" | "smartphone" | "sparkles" | "square-plus" | "tag" | "trash2" | "triangle-alert" | "trophy" | "tv" | "undo2" | "unlink" | "upload" | "user-plus" | "venetian-mask" | "video" | "wifi" | "x" | "zap";
 
 /**
  * What a field takes.
@@ -700,6 +716,30 @@ export type ChannelsIndex = {
     table: Table;
 };
 
+/** A group's form page. */
+export type DynamicGroupsEdit = {
+    title: string;
+    actions: Array<Action>;
+    form: Form;
+};
+
+/** A listing. */
+export type DynamicGroupsIndex = {
+    title: string;
+    subheading: string;
+    table: Table;
+};
+
+/** The group's page. */
+export type DynamicGroupsShow = {
+    group: GroupSummary;
+    actions: Array<Action>;
+    added: Array<DiffItem>;
+    removed: Array<DiffItem>;
+    members_label: string;
+    table: Table;
+};
+
 /** The EPG channels. */
 export type EpgChannelsIndex = {
     table: Table;
@@ -939,6 +979,9 @@ export type PagePropsByComponent = {
     'categories/Index': CategoriesIndex;
     'channels/Edit': ChannelsEdit;
     'channels/Index': ChannelsIndex;
+    'dynamic-groups/Edit': DynamicGroupsEdit;
+    'dynamic-groups/Index': DynamicGroupsIndex;
+    'dynamic-groups/Show': DynamicGroupsShow;
     'epg-channels/Index': EpgChannelsIndex;
     'epg-maps/Index': EpgMapsIndex;
     'epg-maps/Show': EpgMapsShow;

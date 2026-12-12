@@ -4,7 +4,7 @@
 //! Its create and edit form is `form`'s, whose tabs are the modules beside it, and Migrate
 //! Provider is `migrate_provider`'s.
 
-pub(super) mod dynamic_groups;
+pub(in crate::http::handlers::ui) mod dynamic_groups;
 pub(super) mod form;
 pub(super) mod migrate_provider;
 pub(crate) mod output;
@@ -809,7 +809,7 @@ pub(super) fn record_path(playlist: &Playlist) -> String {
 
 /// An unsaved source with the create form's defaults (`PlaylistResource::getFormSteps()`'s
 /// `default()`s over the table's own).
-pub(super) async fn new_source(user: &User) -> laravel::Result<Playlist> {
+pub(in crate::http::handlers::ui) async fn new_source(user: &User) -> laravel::Result<Playlist> {
     let settings = GeneralSettings::load().await?;
     Ok(Playlist {
         id: 0,

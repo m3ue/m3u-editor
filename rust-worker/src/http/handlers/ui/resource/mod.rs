@@ -655,6 +655,7 @@ pub enum Method {
 pub enum Icon {
     ArchiveRestore,
     ArrowDownAZ,
+    ArrowLeft,
     ArrowLeftRight,
     ArrowUpRight,
     Ban,

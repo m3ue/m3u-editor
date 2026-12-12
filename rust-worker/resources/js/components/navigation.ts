@@ -114,7 +114,7 @@ export const navigation: NavSection[] = [
                 tabs: [
                     { title: 'Movies', href: '/vods', ported: true },
                     { title: 'Groups', href: '/vod-groups', ported: true },
-                    { title: 'Dynamic Groups', href: '/vod-dynamic-groups' },
+                    { title: 'Dynamic Groups', href: '/vod-dynamic-groups', ported: true },
                 ],
             },
             {
@@ -125,7 +125,7 @@ export const navigation: NavSection[] = [
                 tabs: [
                     { title: 'Series', href: '/series', ported: true },
                     { title: 'Categories', href: '/categories', ported: true },
-                    { title: 'Dynamic Groups', href: '/series-dynamic-groups' },
+                    { title: 'Dynamic Groups', href: '/series-dynamic-groups', ported: true },
                 ],
             },
             { title: 'Cached Downloads', href: '/cached-downloads', icon: CloudDownload },

@@ -16,12 +16,12 @@ use crate::support::settings::GeneralSettings;
 use crate::support::{json as php_json, lang};
 
 /// `config('feature.playlist_tmdb_dynamic_groups')`.
-pub(super) fn enabled() -> bool {
+pub(in crate::http::handlers::ui) fn enabled() -> bool {
     crate::config::editor().tmdb_dynamic_groups_enabled()
 }
 
 /// `DynamicGroupResource::sourceLabelFor()`: a content type's TMDB lists.
-fn sources(kind: &str) -> &'static [(&'static str, &'static str)] {
+pub(in crate::http::handlers::ui) fn sources(kind: &str) -> &'static [(&'static str, &'static str)] {
     if kind == "series" {
         &[
             ("trending", "Trending"),
@@ -57,6 +57,51 @@ async fn caching_enabled() -> laravel::Result<bool> {
 }
 
 pub(super) async fn section(playlist: &Playlist) -> laravel::Result<FormSection> {
+    let fields = rule_fields(playlist).await?;
+    let rules = Field::repeater("dynamic_groups_config", "Dynamic Groups Configuration", fields, 12)
+        .repeater_items("Add dynamic group", &["name", "type", "source"], "New rule", new_rule())
+        .item_label_joined()
+        .reorderable()
+        .disabled_by("enabled")
+        .column_span_full();
+
+    Ok(FormSection::new(
+        Some("Dynamic Groups (TMDB)"),
+        vec![
+            Field::toggle("reclassify_vod_groups_to_tmdb_genres", "Auto-reclassify VOD groups to TMDB genres on sync")
+                .info("After each sync, route each enabled VOD channel out of any group that doesn't match a TMDB genre into its own genre group (or \"Uncategorized\" if no genre data). Groups referenced by an Auto-Add to Custom Playlist rule, or merged groups, are never touched."),
+            Field::toggle("reclassify_series_categories_to_tmdb_genres", "Auto-reclassify Series categories to TMDB genres on sync")
+                .info("After each sync, route each enabled series out of any category that doesn't match a TMDB genre into its own genre category (or \"Uncategorized\" if no genre data). Categories referenced by an Auto-Add to Custom Playlist rule, or merged categories, are never touched. Independent of the VOD toggle, turn this on/off separately if genre-based categorization doesn't fit how you organize series."),
+            rules,
+        ],
+    )
+    .description("Per-playlist virtual groups computed from TMDB list endpoints (Trending, Popular, In Theatres, Coming Soon, Top <Genre>, by TV Network, by Streaming Service). Categories are prepended to the Xtream VOD/series category lists. Requires the TMDB API key in Settings → TMDB Integration.")
+    .columns(2))
+}
+
+/// A new rule's values.
+pub(in crate::http::handlers::ui) fn new_rule() -> BTreeMap<String, Value> {
+    BTreeMap::from([
+        ("enabled".to_owned(), json!(true)),
+        ("type".to_owned(), json!("")),
+        ("source".to_owned(), json!("")),
+        ("genre_id".to_owned(), json!("")),
+        ("network_id".to_owned(), json!("")),
+        ("provider_id".to_owned(), json!("")),
+        ("region".to_owned(), json!("")),
+        ("time_window".to_owned(), json!("week")),
+        ("pages".to_owned(), json!("3")),
+        ("name".to_owned(), json!("")),
+        ("cache_enabled".to_owned(), json!(false)),
+        ("cache_never_expire".to_owned(), json!(false)),
+        ("cache_keep_days".to_owned(), json!(0)),
+        ("cache_max_items".to_owned(), json!(20)),
+    ])
+}
+
+/// A rule's fields (`getDynamicGroupRuleSchema()`), their lookups and preview the playlist's
+/// (a new one's, `create`, has no preview).
+pub(in crate::http::handlers::ui) async fn rule_fields(playlist: &Playlist) -> laravel::Result<Vec<Field>> {
     let caching = caching_enabled().await?;
     let pages: Vec<Choice> = (1..=MAX_PAGES)
         .map(|pages| {
@@ -190,49 +235,11 @@ pub(super) async fn section(playlist: &Playlist) -> laravel::Result<FormSection>
         );
     }
 
-    let rules = Field::repeater("dynamic_groups_config", "Dynamic Groups Configuration", fields, 12)
-        .repeater_items(
-            "Add dynamic group",
-            &["name", "type", "source"],
-            "New rule",
-            BTreeMap::from([
-                ("enabled".to_owned(), json!(true)),
-                ("type".to_owned(), json!("")),
-                ("source".to_owned(), json!("")),
-                ("genre_id".to_owned(), json!("")),
-                ("network_id".to_owned(), json!("")),
-                ("provider_id".to_owned(), json!("")),
-                ("region".to_owned(), json!("")),
-                ("time_window".to_owned(), json!("week")),
-                ("pages".to_owned(), json!("3")),
-                ("name".to_owned(), json!("")),
-                ("cache_enabled".to_owned(), json!(false)),
-                ("cache_never_expire".to_owned(), json!(false)),
-                ("cache_keep_days".to_owned(), json!(0)),
-                ("cache_max_items".to_owned(), json!(20)),
-            ]),
-        )
-        .item_label_joined()
-        .reorderable()
-        .disabled_by("enabled")
-        .column_span_full();
-
-    Ok(FormSection::new(
-        Some("Dynamic Groups (TMDB)"),
-        vec![
-            Field::toggle("reclassify_vod_groups_to_tmdb_genres", "Auto-reclassify VOD groups to TMDB genres on sync")
-                .info("After each sync, route each enabled VOD channel out of any group that doesn't match a TMDB genre into its own genre group (or \"Uncategorized\" if no genre data). Groups referenced by an Auto-Add to Custom Playlist rule, or merged groups, are never touched."),
-            Field::toggle("reclassify_series_categories_to_tmdb_genres", "Auto-reclassify Series categories to TMDB genres on sync")
-                .info("After each sync, route each enabled series out of any category that doesn't match a TMDB genre into its own genre category (or \"Uncategorized\" if no genre data). Categories referenced by an Auto-Add to Custom Playlist rule, or merged categories, are never touched. Independent of the VOD toggle, turn this on/off separately if genre-based categorization doesn't fit how you organize series."),
-            rules,
-        ],
-    )
-    .description("Per-playlist virtual groups computed from TMDB list endpoints (Trending, Popular, In Theatres, Coming Soon, Top <Genre>, by TV Network, by Streaming Service). Categories are prepended to the Xtream VOD/series category lists. Requires the TMDB API key in Settings → TMDB Integration.")
-    .columns(2))
+    Ok(fields)
 }
 
 /// The rules as stored (a list, or the panel's UUID-keyed object).
-fn stored_rules(playlist: &Playlist) -> Vec<Map<String, Value>> {
+pub(in crate::http::handlers::ui) fn stored_rules(playlist: &Playlist) -> Vec<Map<String, Value>> {
     let rules: Vec<Value> = match playlist.dynamic_groups_config.clone() {
         Some(Value::Array(rules)) => rules,
         Some(Value::Object(rules)) => rules.into_iter().map(|(_, rule)| rule).collect(),
@@ -252,38 +259,7 @@ fn stored_rules(playlist: &Playlist) -> Vec<Map<String, Value>> {
 pub(super) fn values(playlist: &Playlist) -> Vec<(String, Value)> {
     let rules: Vec<Value> = stored_rules(playlist)
         .into_iter()
-        .map(|rule| {
-            let params = rule.get("tmdb_params").cloned().unwrap_or(Value::Null);
-            let text = |value: Option<&Value>, default: &str| {
-                value
-                    .filter(|value| !value.is_null())
-                    .map_or_else(|| default.to_owned(), php_json::to_string)
-            };
-            let param = |name: &str, default: &str| text(params.get(name), default);
-            let mut card = rule.clone();
-            card.remove("tmdb_params");
-            for (name, value) in [
-                ("enabled", json!(rule.get("enabled").is_none_or(php_json::truthy))),
-                ("type", json!(text(rule.get("type"), ""))),
-                ("source", json!(text(rule.get("source"), ""))),
-                ("name", json!(text(rule.get("name"), ""))),
-                ("genre_id", json!(param("genre_id", ""))),
-                ("network_id", json!(param("network_id", ""))),
-                ("provider_id", json!(param("provider_id", ""))),
-                ("region", json!(param("region", ""))),
-                ("time_window", json!(param("time_window", "week"))),
-                ("pages", json!(param("pages", "3"))),
-            ] {
-                card.insert(name.to_owned(), value);
-            }
-            // The number fields edit numbers
-            for name in ["cache_keep_days", "cache_max_items"] {
-                if let Some(number) = rule.get(name).filter(|value| !value.is_null()) {
-                    card.insert(name.to_owned(), json!(php_json::int(number)));
-                }
-            }
-            Value::Object(card)
-        })
+        .map(|rule| Value::Object(card(&rule)))
         .collect();
     vec![
         (
@@ -298,8 +274,44 @@ pub(super) fn values(playlist: &Playlist) -> Vec<(String, Value)> {
     ]
 }
 
-/// A dynamic group rule.
+/// A stored rule as its card's values: its `tmdb_params` as fields (ids as text), its cache
+/// options as stored.
+pub(in crate::http::handlers::ui) fn card(rule: &Map<String, Value>) -> Map<String, Value> {
+    let params = rule.get("tmdb_params").cloned().unwrap_or(Value::Null);
+    let text = |value: Option<&Value>, default: &str| {
+        value
+            .filter(|value| !value.is_null())
+            .map_or_else(|| default.to_owned(), php_json::to_string)
+    };
+    let param = |name: &str, default: &str| text(params.get(name), default);
+    let mut card = rule.clone();
+    card.remove("tmdb_params");
+    for (name, value) in [
+        ("enabled", json!(rule.get("enabled").is_none_or(php_json::truthy))),
+        ("type", json!(text(rule.get("type"), ""))),
+        ("source", json!(text(rule.get("source"), ""))),
+        ("name", json!(text(rule.get("name"), ""))),
+        ("genre_id", json!(param("genre_id", ""))),
+        ("network_id", json!(param("network_id", ""))),
+        ("provider_id", json!(param("provider_id", ""))),
+        ("region", json!(param("region", ""))),
+        ("time_window", json!(param("time_window", "week"))),
+        ("pages", json!(param("pages", "3"))),
+    ] {
+        card.insert(name.to_owned(), value);
+    }
+    // The number fields edit numbers
+    for name in ["cache_keep_days", "cache_max_items"] {
+        if let Some(number) = rule.get(name).filter(|value| !value.is_null()) {
+            card.insert(name.to_owned(), json!(php_json::int(number)));
+        }
+    }
+    card
+}
+
+/// A dynamic group rule (a Processing tab card, or the Dynamic Groups listings' form).
 #[laravel::input]
+#[validate(authenticated)]
 pub struct DynamicGroupRule {
     enabled: Option<bool>,
     #[validate(required, one_of("vod", "series"), label = "Content Type")]
@@ -323,6 +335,8 @@ pub struct DynamicGroupRule {
     cache_keep_days: Option<i64>,
     #[validate(min_value(1), label = "Top N members")]
     cache_max_items: Option<i64>,
+    /// The Dynamic Groups listings' form picks the playlist the rule goes into.
+    playlist_id: Option<String>,
 }
 
 fn filled(value: &Option<String>) -> Option<&str> {
@@ -330,6 +344,17 @@ fn filled(value: &Option<String>) -> Option<&str> {
 }
 
 impl DynamicGroupRule {
+    /// The playlist picked on the Dynamic Groups listings' form.
+    pub(in crate::http::handlers::ui) fn playlist_id(&self) -> Option<i64> {
+        filled(&self.playlist_id).and_then(|id| id.parse().ok())
+    }
+
+    /// The rule as a listing's type (its Content Type isn't offered there).
+    pub(in crate::http::handlers::ui) fn of_type(mut self, kind: &str) -> Self {
+        self.r#type = Some(kind.to_owned());
+        self
+    }
+
     fn kind(&self) -> &str {
         self.r#type.as_deref().unwrap_or_default()
     }
@@ -342,6 +367,14 @@ impl DynamicGroupRule {
 /// Each rule's source is one of its content type's, the source's own option is picked, and no
 /// two rules share a content type, source and category name (they'd fill the same group).
 pub(super) fn check(rules: &[DynamicGroupRule]) -> laravel::Result<()> {
+    check_at(rules, |index, field| format!("dynamic_groups_config.{index}.{field}"))
+}
+
+/// `check()`, its errors at `path(index, field)`.
+pub(in crate::http::handlers::ui) fn check_at(
+    rules: &[DynamicGroupRule],
+    path: impl Fn(usize, &str) -> String,
+) -> laravel::Result<()> {
     let required = |label: &str| {
         lang::trans(
             "The :attribute field is required.",
@@ -350,7 +383,7 @@ pub(super) fn check(rules: &[DynamicGroupRule]) -> laravel::Result<()> {
     };
     let mut errors = InvalidInput::new();
     for (index, rule) in rules.iter().enumerate() {
-        let path = |field: &str| format!("dynamic_groups_config.{index}.{field}");
+        let path = |field: &str| path(index, field);
         if !sources(rule.kind()).iter().any(|(source, _)| *source == rule.source()) {
             errors.add(
                 path("source"),
@@ -398,7 +431,7 @@ pub(super) fn check(rules: &[DynamicGroupRule]) -> laravel::Result<()> {
 /// The rules as stored, in order: `tmdb_params` holds the fields its source shows, and the
 /// cache options are saved while caching is on and the rule caches (with caching off, as the
 /// card kept them).
-pub(super) async fn stored(rules: &[DynamicGroupRule]) -> laravel::Result<Value> {
+pub(in crate::http::handlers::ui) async fn stored(rules: &[DynamicGroupRule]) -> laravel::Result<Value> {
     let caching = caching_enabled().await?;
     Ok(rules
         .iter()
@@ -572,6 +605,7 @@ pub async fn preview(
         cache_never_expire: None,
         cache_keep_days: None,
         cache_max_items: None,
+        playlist_id: None,
     };
     let kind = rule.kind().to_owned();
     if !["vod", "series"].contains(&kind.as_str()) || rule.source().is_empty() {

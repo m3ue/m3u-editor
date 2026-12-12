@@ -1,6 +1,7 @@
 import {
     ArchiveRestore,
     ArrowDownAZ,
+    ArrowLeft,
     ArrowLeftRight,
     ArrowUpRight,
     Ban,
@@ -83,6 +84,7 @@ import { type Icon } from '@/wayfinder/pages';
 export const icons: Record<Icon, LucideIcon> = {
     'archive-restore': ArchiveRestore,
     'arrow-down-a-z': ArrowDownAZ,
+    'arrow-left': ArrowLeft,
     'arrow-left-right': ArrowLeftRight,
     'arrow-up-right': ArrowUpRight,
     ban: Ban,

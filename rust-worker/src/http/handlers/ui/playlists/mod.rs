@@ -3,7 +3,7 @@
 //! `tabs`).
 
 mod default_auth;
-pub(super) mod sources;
+pub(in crate::http::handlers::ui) mod sources;
 mod stream_file_settings;
 mod tabs;
 
