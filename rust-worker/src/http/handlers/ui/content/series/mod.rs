@@ -110,7 +110,7 @@ pub async fn index(
     request: Request,
 ) -> laravel::Result<laravel::inertia::Page> {
     let root_url = crate::http::base_url::root_url(&request);
-    let table = table_in(&user, &query, &root_url, None, None).await?;
+    let table = table_in(&user, &query, &root_url, None, None, false).await?;
     Ok(Index {
         subheading: lang::get(
             "Only enabled series will be automatically updated on Playlist sync, this includes fetching episodes and metadata. You can also manually sync series to update episodes and metadata.",
@@ -155,7 +155,7 @@ pub(in crate::http::handlers::ui::content) async fn category_table(
     query: &SeriesQuery,
     root_url: &str,
 ) -> laravel::Result<Table> {
-    table_in(user, query, root_url, Some(category), None).await
+    table_in(user, query, root_url, Some(category), None, false).await
 }
 
 /// A media server's series (`SeriesRelationManager` on an integration): its playlist's
@@ -166,7 +166,18 @@ pub(in crate::http::handlers::ui) async fn playlist_table(
     query: &SeriesQuery,
     root_url: &str,
 ) -> laravel::Result<Table> {
-    table_in(user, query, root_url, None, Some(playlist_id)).await
+    table_in(user, query, root_url, None, Some(playlist_id), false).await
+}
+
+/// The AIOStreams-added titles of a playlist (`AioStreamsSeriesRelationManager`): its custom
+/// ones, newest first.
+pub(in crate::http::handlers::ui) async fn aio_table(
+    user: &User,
+    playlist_id: i64,
+    query: &SeriesQuery,
+    root_url: &str,
+) -> laravel::Result<Table> {
+    table_in(user, query, root_url, None, Some(playlist_id), true).await
 }
 
 /// The table, on its playlist's tab, or one category's or playlist's.
@@ -176,6 +187,7 @@ async fn table_in(
     root_url: &str,
     category: Option<i64>,
     playlist: Option<i64>,
+    aio: bool,
 ) -> laravel::Result<Table> {
     let playlists = Playlist::query()
         .filter(Playlist::user_id.eq(user.id))
@@ -219,7 +231,14 @@ async fn table_in(
             Series::probed_episodes,
             Series::probe_failed_episodes,
         ))
-        .order_by(Series::sort.asc());
+        .order_by(if aio {
+            Series::created_at.desc()
+        } else {
+            Series::sort.asc()
+        });
+    if aio {
+        records = records.filter(Series::is_custom.eq(true));
+    }
     if let Some(playlist_id) = active_tab
         .strip_prefix("playlist_")
         .and_then(|id| id.parse::<i64>().ok())

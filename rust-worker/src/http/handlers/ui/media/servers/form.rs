@@ -13,7 +13,7 @@ use laravel::validation::{Sometimes, invalid};
 use laravel_rust_wayfinder::Page;
 use serde_json::{Value, json};
 
-use super::{PATH, find, header_offered, plex, row_menu, scalar, timezone, type_options};
+use super::{PATH, aio, find, header_offered, plex, row_menu, scalar, timezone, type_options};
 use crate::http::handlers::ui::content::series::{SeriesQuery, playlist_table as series_table};
 use crate::http::handlers::ui::content::vods::{VodQuery, playlist_table as vod_table};
 use crate::http::handlers::ui::resource::list::{fresh_timestamp, since};
@@ -110,23 +110,29 @@ async fn relation_table(
     series: &SeriesQuery,
     root: &str,
 ) -> laravel::Result<Option<Table>> {
-    let Some(playlist) = server.playlist_id.filter(|_| server.kind != "aiostreams") else {
+    let Some(playlist) = server.playlist_id else {
         return Ok(None);
     };
-    let movie_count = Channel::query()
-        .filter(Channel::playlist_id.eq(playlist) & Channel::is_vod.eq(true))
-        .count()
-        .await? as i64;
-    let series_count = Series::query().filter(Series::playlist_id.eq(playlist)).count().await? as i64;
+    // AIOStreams lists only the titles added from its catalog (`AioStreams*RelationManager`)
+    let aio = server.kind == "aiostreams";
+    let mut movie_count = Channel::query().filter(Channel::playlist_id.eq(playlist) & Channel::is_vod.eq(true));
+    let mut series_count = Series::query().filter(Series::playlist_id.eq(playlist));
+    if aio {
+        movie_count = movie_count.filter(Channel::is_custom.eq(true));
+        series_count = series_count.filter(Series::is_custom.eq(true));
+    }
+    let movie_count = movie_count.count().await? as i64;
+    let series_count = series_count.count().await? as i64;
     let active = if movies.active_tab() == Some("series") {
         "series"
     } else {
         "movies"
     };
-    let mut table = if active == "series" {
-        series_table(user, playlist, series, root).await?
-    } else {
-        vod_table(user, playlist, movies, root).await?
+    let mut table = match (active, aio) {
+        ("series", true) => aio::series_table(user, playlist, series, root).await?,
+        ("series", false) => series_table(user, playlist, series, root).await?,
+        (_, true) => aio::movies_table(user, playlist, movies, root).await?,
+        (_, false) => vod_table(user, playlist, movies, root).await?,
     };
     table.tabs = vec![
         TableTab::new(

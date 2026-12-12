@@ -477,7 +477,7 @@ export const tones: Record<Tone, string> = {
 
 function ToneBadge({ column, value }: { column: Column; value: string }) {
     return (
-        <Badge variant="secondary" className={tones[column.colors[value] ?? 'gray']}>
+        <Badge variant="secondary" className={tones[column.colors[value] ?? column.colors['*'] ?? 'gray']}>
             {__(value)}
         </Badge>
     );

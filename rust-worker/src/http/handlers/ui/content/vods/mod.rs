@@ -186,7 +186,7 @@ fn release_date(channel: &Channel) -> String {
 
 /// The table (`setupTable()`), on its playlist's tab (`getTabs()`).
 async fn table(user: &User, query: &VodQuery, root_url: &str) -> laravel::Result<Table> {
-    table_in(user, query, root_url, None, None).await
+    table_in(user, query, root_url, None, None, false).await
 }
 
 /// A VOD group's channels (`VodRelationManager`): the status tabs instead of the playlists',
@@ -197,7 +197,7 @@ pub(in crate::http::handlers::ui::content) async fn group_table(
     query: &VodQuery,
     root_url: &str,
 ) -> laravel::Result<Table> {
-    table_in(user, query, root_url, Some(group_id), None).await
+    table_in(user, query, root_url, Some(group_id), None, false).await
 }
 
 /// A media server's movies (`MoviesRelationManager`): its playlist's VOD channels, without the
@@ -208,7 +208,18 @@ pub(in crate::http::handlers::ui) async fn playlist_table(
     query: &VodQuery,
     root_url: &str,
 ) -> laravel::Result<Table> {
-    table_in(user, query, root_url, None, Some(playlist_id)).await
+    table_in(user, query, root_url, None, Some(playlist_id), false).await
+}
+
+/// The AIOStreams-added titles of a playlist (`AioStreamsMoviesRelationManager`): its custom
+/// ones, newest first.
+pub(in crate::http::handlers::ui) async fn aio_table(
+    user: &User,
+    playlist_id: i64,
+    query: &VodQuery,
+    root_url: &str,
+) -> laravel::Result<Table> {
+    table_in(user, query, root_url, None, Some(playlist_id), true).await
 }
 
 async fn table_in(
@@ -217,6 +228,7 @@ async fn table_in(
     root_url: &str,
     group: Option<i64>,
     playlist: Option<i64>,
+    aio: bool,
 ) -> laravel::Result<Table> {
     let playlists = Playlist::query()
         .filter(Playlist::user_id.eq(user.id))
@@ -259,7 +271,14 @@ async fn table_in(
     let mut records = owned(user)
         .with(Channel::playlist)
         .with_count(Channel::failovers)
-        .order_by(Channel::sort.asc());
+        .order_by(if aio {
+            Channel::created_at.desc()
+        } else {
+            Channel::sort.asc()
+        });
+    if aio {
+        records = records.filter(Channel::is_custom.eq(true));
+    }
     if let Some(group_id) = group {
         records = status_filtered(records.filter(Channel::group_id.eq(group_id)), &active_tab);
     } else if let Some(playlist_id) = playlist {

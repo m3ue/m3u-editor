@@ -257,7 +257,7 @@ impl Column {
         self
     }
 
-    /// A badge's color for each of its values.
+    /// A badge's color for each of its values (`*` for any other value).
     pub fn colors(mut self, colors: &[(&str, Tone)]) -> Self {
         self.colors = colors
             .iter()

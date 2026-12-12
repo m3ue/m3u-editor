@@ -1,7 +1,7 @@
 //! Media Servers: the list, its Enabled switch, and the sync, reset, flush, cleanup and delete
 //! actions.
 
-use app::jobs::StartMediaServerSync;
+use app::jobs::{ResolveAioStreamsChannel, ResolveAioStreamsEpisode, StartMediaServerSync};
 use app::models::User;
 use laravel::db::{self, Values, col};
 use laravel::queue;
@@ -663,5 +663,107 @@ async fn a_media_servers_movies_and_series(app: Application) -> laravel::Result<
         .equals("table.active_tab", "series")
         .has_count("table.rows", 1)
         .equals("table.rows.0.cells.name", "Show");
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_aiostreams_servers_titles_and_rescans(app: Application) -> laravel::Result<()> {
+    let queue = queue::fake();
+    let alice = user("alice@example.com").await?;
+    let library = playlist(&alice, "AIOStreams").await?;
+    let aio = server(&alice, "Addon", "aiostreams", Values::new().set("playlist_id", library)).await?;
+    let profile = insert(
+        "aio_streams_match_profiles",
+        Values::new().set("name", "4K").set("user_id", alice.id),
+    )
+    .await?;
+    let mut movies = Vec::new();
+    for (title, custom) in [("Heat", true), ("Synced", false)] {
+        movies.push(
+            insert(
+                "channels",
+                Values::new()
+                    .set("title", title)
+                    .set("name", title)
+                    .set("url", format!("http://provider.test/{title}.mkv"))
+                    .set("is_vod", true)
+                    .set("is_custom", custom)
+                    .set("aio_resolution_status", "resolved")
+                    .set("movie_data", json!({"aiostreams": {"manual_keys": ["a"], "kept": 1}}))
+                    .set("user_id", alice.id)
+                    .set("playlist_id", library),
+            )
+            .await?,
+        );
+    }
+    let show = series(&alice, library, Values::new().set("is_custom", true)).await?;
+    let first = season(&alice, library, show, 1).await?;
+    let aired = episode(&alice, library, show, first).await?;
+    let upcoming = episode(&alice, library, show, first).await?;
+    db::table("episodes")
+        .filter(col("id").eq(aired))
+        .update(Values::new().set("aio_resolution_status", "resolved"))
+        .await?;
+    db::table("episodes")
+        .filter(col("id").eq(upcoming))
+        .update(Values::new().set("aio_resolution_status", "scheduled"))
+        .await?;
+
+    app.get(format!("/media-server-integrations/{aio}/edit"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("table.tabs.0.badge", 1)
+        .equals("table.tabs.1.badge", 1)
+        .has_count("table.rows", 1)
+        .equals("table.rows.0.cells.info", "Heat")
+        .equals("table.rows.0.cells.aio_resolution_status", "Resolved")
+        .equals("table.rows.0.descriptions.aio_resolution_status", "Manually selected")
+        .equals("table.rows.0.actions.0", "rescan");
+
+    app.get(format!("/media-server-integrations/{aio}/edit?activeTab=series"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("table.rows.0.cells.resolved_episodes_count", 1)
+        .equals("table.rows.0.cells.scheduled_episodes_count", 1)
+        .equals("table.rows.0.cells.failed_episodes_count", 0);
+
+    app.post(format!("/media-server-integrations/aio-movies/{}/rescan", movies[0]))
+        .acting_as(&alice)
+        .json(json!({"profile_id": profile.to_string()}))
+        .await
+        .assert_redirect();
+    assert_eq!(
+        value::<String>("channels", movies[0], "aio_resolution_status").await?,
+        "pending"
+    );
+    assert_eq!(
+        value::<i64>("channels", movies[0], "aio_match_profile_id").await?,
+        profile
+    );
+    assert_eq!(
+        value::<serde_json::Value>("channels", movies[0], "movie_data").await?,
+        json!({"aiostreams": {"kept": 1}})
+    );
+    queue.assert_pushed_where::<ResolveAioStreamsChannel>(|job| job.channel_id == movies[0]);
+
+    app.post("/media-server-integrations/aio-series/rescan")
+        .acting_as(&alice)
+        .json(json!({"keys": [show.to_string()]}))
+        .await
+        .assert_redirect();
+    assert_eq!(
+        value::<String>("episodes", aired, "aio_resolution_status").await?,
+        "pending"
+    );
+    assert_eq!(
+        value::<String>("episodes", upcoming, "aio_resolution_status").await?,
+        "scheduled"
+    );
+    queue.assert_pushed_where::<ResolveAioStreamsEpisode>(|job| job.episode_id == aired);
+    queue.assert_not_pushed_where::<ResolveAioStreamsEpisode>(|job| job.episode_id == upcoming);
     Ok(())
 }
