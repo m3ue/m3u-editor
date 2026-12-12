@@ -28,7 +28,7 @@ use crate::http::handlers::ui::resource::{
     toast,
 };
 use crate::media::vod_metadata::Xtream;
-use crate::models::{MediaServerIntegration, Network, Playlist, PlaylistAuth, User};
+use crate::models::{MediaServerIntegration, Network, Playlist, User};
 use crate::playlist::{actions, xtream_account, xtream_connection};
 use crate::proxy::playlist::Pool;
 use crate::proxy::profiles::PlaylistProfile;
@@ -819,41 +819,12 @@ async fn pool_status(playlist: &Playlist) -> laravel::Result<String> {
     Ok(text)
 }
 
-/// The Playlist Auths the source may have: those assigned to it ("(currently assigned)"),
-/// then the owner's that no playlist has. Also the assigned ones' ids.
 async fn auth_choices(playlist: &Playlist) -> laravel::Result<(Vec<Choice>, Vec<String>)> {
-    let assigned_ids = assigned_auth_ids(playlist.id).await?;
-    let taken: Vec<i64> = db::table("authenticatables").pluck("playlist_auth_id").await?;
-    let assigned = PlaylistAuth::query()
-        .filter(PlaylistAuth::id.is_in(assigned_ids.clone()))
-        .order_by(PlaylistAuth::id.asc())
-        .get()
-        .await?;
-    let unassigned = PlaylistAuth::query()
-        .filter(PlaylistAuth::user_id.eq(playlist.user_id) & PlaylistAuth::id.is_not_in(taken))
-        .order_by(PlaylistAuth::id.asc())
-        .get()
-        .await?;
-    let name = |auth: &PlaylistAuth| auth.name.clone().unwrap_or_default();
-    let choices = assigned
-        .iter()
-        .map(|auth| Choice::new(&auth.id.to_string(), &format!("{} (currently assigned)", name(auth))))
-        .chain(
-            unassigned
-                .iter()
-                .map(|auth| Choice::new(&auth.id.to_string(), &name(auth))),
-        )
-        .collect();
-    Ok((choices, assigned_ids.iter().map(i64::to_string).collect()))
+    default_auth::auth_choices("playlist", playlist.id, playlist.user_id).await
 }
 
-/// The Playlist Auths assigned to the source (`playlistAuths()`).
 async fn assigned_auth_ids(playlist_id: i64) -> laravel::Result<Vec<i64>> {
-    db::table("authenticatables")
-        .filter(col("authenticatable_type").eq("playlist") & col("authenticatable_id").eq(playlist_id))
-        .order_by(col("playlist_auth_id").asc())
-        .pluck("playlist_auth_id")
-        .await
+    default_auth::assigned_auth_ids("playlist", playlist_id).await
 }
 
 /// `Rule::unique('playlist_aliases', 'uuid')`: no alias has the UUID.

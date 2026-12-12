@@ -848,6 +848,20 @@ export type MergedEpgsShow = {
     viewer: Viewer;
 };
 
+/** The create and edit page. */
+export type MergedPlaylistsEdit = {
+    title: string;
+    actions: Array<Action>;
+    form: Form;
+    /** The source playlists (none while creating). */
+    table: Table | null;
+};
+
+/** The merged playlists. */
+export type MergedPlaylistsIndex = {
+    table: Table;
+};
+
 /** The profile form. */
 export type ProfileEdit = {
     name: string;
@@ -1003,6 +1017,8 @@ export type PagePropsByComponent = {
     'media-server-integrations/Index': MediaServerIntegrationsIndex;
     'merged-epgs/Index': MergedEpgsIndex;
     'merged-epgs/Show': MergedEpgsShow;
+    'merged-playlists/Edit': MergedPlaylistsEdit;
+    'merged-playlists/Index': MergedPlaylistsIndex;
     'profile/Edit': ProfileEdit;
     'proxy/Monitor': ProxyMonitor;
     'series/Edit': SeriesEdit;

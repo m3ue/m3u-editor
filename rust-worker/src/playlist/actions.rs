@@ -580,6 +580,18 @@ pub async fn copy_changes(source: &Playlist, target: &Playlist, choices: &CopyCh
 /// (`clearAssignment()`), and the newly picked are assigned here (`assignTo()`), leaving
 /// any other playlist they had.
 pub async fn assign_auths(playlist_id: i64, current: &[i64], picked: &[i64], now: Timestamp) -> laravel::Result<()> {
+    assign_auths_to("playlist", playlist_id, current, picked, now).await
+}
+
+/// `assign_auths()` for a playlist of any kind, by its morph alias (`playlist`,
+/// `custom_playlist`, `merged_playlist`).
+pub async fn assign_auths_to(
+    morph: &str,
+    id: i64,
+    current: &[i64],
+    picked: &[i64],
+    now: Timestamp,
+) -> laravel::Result<()> {
     for auth in current.iter().filter(|auth| !picked.contains(auth)) {
         db::table("authenticatables")
             .filter(col("playlist_auth_id").eq(*auth))
@@ -595,12 +607,42 @@ pub async fn assign_auths(playlist_id: i64, current: &[i64], picked: &[i64], now
             .insert(
                 Values::new()
                     .set("playlist_auth_id", *auth)
-                    .set("authenticatable_type", "playlist")
-                    .set("authenticatable_id", playlist_id)
+                    .set("authenticatable_type", morph)
+                    .set("authenticatable_id", id)
                     .set("created_at", now)
                     .set("updated_at", now),
             )
             .await?;
+    }
+    Ok(())
+}
+
+/// The DVR recordings of the playlist's `dvr_settings` row (by its owner column), each through
+/// its own delete so its files go too, not just the foreign key's cascade
+/// (`$playlist->dvrSetting?->recordings->each->delete()`).
+pub async fn delete_dvr_recordings(owner_column: &str, id: i64) -> laravel::Result<()> {
+    let dvr_setting = db::table("dvr_settings")
+        .filter(col(owner_column).eq(id))
+        .value::<i64>("id")
+        .await?;
+    let Some(dvr_setting) = dvr_setting else {
+        return Ok(());
+    };
+    let settings = GeneralSettings::load().await?;
+    let clock = crate::dvr::actions::Clock {
+        now: crate::support::app_time::instant(),
+        timezone: settings.timezone(),
+        settings: &settings,
+    };
+    let recordings: Vec<crate::dvr::actions::Target> = crate::dvr::actions::Target::query()
+        .filter(col("dvr_setting_id").eq(dvr_setting))
+        .get()
+        .await?;
+    for mut recording in recordings {
+        // The model's delete releases nothing on the proxy (`releaseProxyResources()`
+        // is the DVR actions' own step)
+        recording.proxy_network_id = None;
+        crate::dvr::actions::delete(&clock, &recording).await?;
     }
     Ok(())
 }
@@ -617,29 +659,7 @@ pub async fn delete(playlist: &Playlist) -> laravel::Result<()> {
         let _ = disk.delete(&uploads).await;
     }
 
-    // Each recording through its own delete, so its files go too (not just the cascade)
-    let dvr_setting = db::table("dvr_settings")
-        .filter(col("playlist_id").eq(playlist.id))
-        .value::<i64>("id")
-        .await?;
-    if let Some(dvr_setting) = dvr_setting {
-        let settings = GeneralSettings::load().await?;
-        let clock = crate::dvr::actions::Clock {
-            now: crate::support::app_time::instant(),
-            timezone: settings.timezone(),
-            settings: &settings,
-        };
-        let recordings: Vec<crate::dvr::actions::Target> = crate::dvr::actions::Target::query()
-            .filter(col("dvr_setting_id").eq(dvr_setting))
-            .get()
-            .await?;
-        for mut recording in recordings {
-            // The model's delete releases nothing on the proxy (`releaseProxyResources()`
-            // is the DVR actions' own step)
-            recording.proxy_network_id = None;
-            crate::dvr::actions::delete(&clock, &recording).await?;
-        }
-    }
+    delete_dvr_recordings("playlist_id", playlist.id).await?;
 
     db::table("playlist_viewers")
         .filter(col("viewerable_type").eq("playlist") & col("viewerable_id").eq(playlist.id))

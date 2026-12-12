@@ -1,0 +1,215 @@
+//! Merged Playlists: the list with its counts, the create and edit form, the source playlists'
+//! attach, content types and detach, and the delete.
+
+use app::models::User;
+use laravel::db::{self, Values, col};
+use laravel::testing::prelude::*;
+use serde_json::json;
+
+async fn user(email: &str) -> laravel::Result<User> {
+    let id: i64 = db::table("users")
+        .insert_get_id(
+            Values::new()
+                .set("name", email)
+                .set("email", email)
+                .set("password", "unused")
+                .set("is_admin", false)
+                .set("created_at", laravel::now())
+                .set("updated_at", laravel::now()),
+            "id",
+        )
+        .await?;
+    User::query().filter(col("id").eq(id)).first().await?.or_abort(404)
+}
+
+async fn source(owner: &User, name: &str) -> laravel::Result<i64> {
+    db::table("playlists")
+        .insert_get_id(
+            Values::new()
+                .set("name", name)
+                .set("uuid", laravel::str::uuid().to_string())
+                .set("user_id", owner.id),
+            "id",
+        )
+        .await
+}
+
+async fn channel(playlist_id: i64, owner: &User, name: &str, is_vod: bool, enabled: bool) -> laravel::Result<()> {
+    db::table("channels")
+        .insert(
+            Values::new()
+                .set("name", name)
+                .set("title", name)
+                .set("playlist_id", playlist_id)
+                .set("user_id", owner.id)
+                .set("is_vod", is_vod)
+                .set("enabled", enabled),
+        )
+        .await?;
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_merged_playlist_is_created_edited_and_deleted(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let bob = user("bob@example.com").await?;
+
+    app.get("/merged-playlists/create")
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("merged-playlists/Edit")
+        .equals("form.values.streams", 1)
+        .equals("form.values.id_channel_by", "stream_id");
+    app.post("/merged-playlists")
+        .acting_as(&alice)
+        .json(json!({
+            "name": "Everything",
+            "user_agent": "VLC",
+            "hdhr_enabled": true,
+            "m3u_enabled": true,
+            "xapi_enabled": true,
+            "xmltv_enabled": true,
+            "streams": 2,
+            "available_streams": 0,
+            "id_channel_by": "stream_id",
+        }))
+        .await
+        .assert_redirect();
+    let (id, uuid): (i64, String) = db::table("merged_playlists")
+        .select(["id", "uuid"])
+        .filter(col("user_id").eq(alice.id))
+        .first()
+        .await?
+        .or_abort(404)?;
+    assert_eq!(uuid.len(), 36);
+
+    // Someone else's is out of reach
+    app.get(format!("/merged-playlists/{id}/edit"))
+        .acting_as(&bob)
+        .await
+        .assert_not_found();
+    app.get(format!("/merged-playlists/{id}/edit"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("form.values.name", "Everything")
+        .equals("form.values.streams", 2)
+        .equals("table.pagination.total", 0);
+
+    app.put(format!("/merged-playlists/{id}"))
+        .acting_as(&alice)
+        .json(json!({"name": "All of it", "uuid": "all-of-it", "short_urls_enabled": false}))
+        .await
+        .assert_redirect();
+    let (name, uuid): (String, String) = db::table("merged_playlists")
+        .select(["name", "uuid"])
+        .filter(col("id").eq(id))
+        .first()
+        .await?
+        .or_abort(404)?;
+    assert_eq!((name.as_str(), uuid.as_str()), ("All of it", "all-of-it"));
+
+    // An identifier another playlist has is refused
+    let taken = source(&alice, "Taken").await?;
+    let taken_uuid: String = db::table("playlists")
+        .filter(col("id").eq(taken))
+        .value("uuid")
+        .await?
+        .or_abort(404)?;
+    app.put(format!("/merged-playlists/{id}"))
+        .acting_as(&alice)
+        .json(json!({"uuid": taken_uuid}))
+        .await
+        .assert_invalid(&["uuid"]);
+
+    app.delete(format!("/merged-playlists/{id}?to=index"))
+        .acting_as(&alice)
+        .await
+        .assert_redirect_to("/merged-playlists");
+    assert_eq!(db::table("merged_playlists").filter(col("id").eq(id)).count().await?, 0);
+    Ok(())
+}
+
+#[laravel::test]
+async fn sources_are_attached_toggled_and_detached(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let bob = user("bob@example.com").await?;
+    let first = source(&alice, "First").await?;
+    let second = source(&alice, "Second").await?;
+    let theirs = source(&bob, "Theirs").await?;
+    channel(first, &alice, "News", false, true).await?;
+    channel(first, &alice, "Sports", false, false).await?;
+    channel(second, &alice, "Movie", true, true).await?;
+    let id: i64 = db::table("merged_playlists")
+        .insert_get_id(
+            Values::new()
+                .set("name", "Merged")
+                .set("uuid", laravel::str::uuid().to_string())
+                .set("user_id", alice.id),
+            "id",
+        )
+        .await?;
+
+    for playlist_id in [first, second] {
+        app.post(format!("/merged-playlists/{id}/playlists"))
+            .acting_as(&alice)
+            .json(json!({"playlist_id": playlist_id.to_string(), "include_live": true, "include_vod": true, "include_series": true, "only_unmatched": false}))
+            .await
+            .assert_redirect();
+    }
+    // Only the owner's playlists, once each
+    app.post(format!("/merged-playlists/{id}/playlists"))
+        .acting_as(&alice)
+        .json(json!({"playlist_id": theirs.to_string()}))
+        .await
+        .assert_invalid(&["playlist_id"]);
+    app.post(format!("/merged-playlists/{id}/playlists"))
+        .acting_as(&alice)
+        .json(json!({"playlist_id": first.to_string()}))
+        .await
+        .assert_invalid(&["playlist_id"]);
+
+    app.get("/merged-playlists")
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("merged-playlists/Index")
+        .equals("table.rows.0.cells.live_channels_count", 2)
+        .equals("table.rows.0.descriptions.live_channels_count", "Enabled: 1")
+        .equals("table.rows.0.cells.vod_channels_count", 1);
+
+    // The second source stops contributing VOD
+    app.put(format!("/merged-playlists/{id}/playlists/{second}"))
+        .acting_as(&alice)
+        .json(json!({"include_live": true, "include_vod": false, "include_series": true, "only_unmatched": false}))
+        .await
+        .assert_redirect();
+    app.get("/merged-playlists")
+        .acting_as(&alice)
+        .await
+        .assert_inertia()
+        .equals("table.rows.0.cells.vod_channels_count", 0);
+    app.get(format!("/merged-playlists/{id}/edit"))
+        .acting_as(&alice)
+        .await
+        .assert_inertia()
+        .equals("table.pagination.total", 2);
+
+    app.delete(format!("/merged-playlists/{id}/playlists"))
+        .acting_as(&alice)
+        .json(json!({"keys": [first.to_string(), second.to_string()]}))
+        .await
+        .assert_redirect();
+    assert_eq!(
+        db::table("merged_playlist_playlist")
+            .filter(col("merged_playlist_id").eq(id))
+            .count()
+            .await?,
+        0
+    );
+    Ok(())
+}

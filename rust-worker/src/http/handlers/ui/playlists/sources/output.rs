@@ -21,14 +21,14 @@ pub(crate) const RETENTION_MODES: [(&str, &str); 3] = [
 ];
 
 /// The Dummy EPG Title Source fields.
-const TITLE_SOURCES: [(&str, &str); 4] = [
+pub(crate) const TITLE_SOURCES: [(&str, &str); 4] = [
     ("stream_id", "TVG ID / Stream ID"),
     ("name", "Channel Name"),
     ("title", "Channel Title"),
     ("number", "Channel Number"),
 ];
 
-fn pairs(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+pub(crate) fn pairs(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
     pairs
         .iter()
         .map(|(value, label)| ((*value).to_owned(), (*label).to_owned()))
@@ -36,7 +36,7 @@ fn pairs(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
 }
 
 /// `config('app.disable_m3u_xtream_format')`: the toggle is locked on.
-fn xtream_format_locked() -> bool {
+pub(crate) fn xtream_format_locked() -> bool {
     crate::playlist::output::m3u::xtream_format_disabled_globally()
 }
 
@@ -307,7 +307,7 @@ pub(super) async fn tab(playlist: &Playlist, user: &User, settings: &GeneralSett
 }
 
 /// A JSON repeater's items as stored (a list, or the panel's UUID-keyed object).
-fn items(value: Option<&Value>) -> Vec<Value> {
+pub(crate) fn items(value: Option<&Value>) -> Vec<Value> {
     crate::playlist::output::items(value)
         .into_iter()
         .filter(Value::is_object)
@@ -391,16 +391,16 @@ pub(super) fn values(playlist: &Playlist) -> Vec<(String, Value)> {
 #[laravel::input]
 pub struct Header {
     #[validate(required, label = "Header")]
-    header: Option<String>,
+    pub(crate) header: Option<String>,
     #[validate(required, label = "Value")]
-    value: Option<String>,
+    pub(crate) value: Option<String>,
 }
 
 /// A dummy EPG title source.
 #[laravel::input]
 pub struct TitleSource {
     #[validate(required, one_of("stream_id", "name", "title", "number"), label = "Field")]
-    method: Option<String>,
+    pub(crate) method: Option<String>,
 }
 
 /// The Output tab's fields, each kept when the form didn't draw it.
@@ -457,7 +457,7 @@ pub struct OutputForm {
 }
 
 /// A picked stream profile's id, which must be the user's (the select offered only those).
-async fn profile_id(
+pub(crate) async fn profile_id(
     errors: &mut InvalidInput,
     field: &str,
     picked: &Sometimes<Option<String>>,

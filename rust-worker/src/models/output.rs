@@ -79,6 +79,9 @@ pub struct OutputCustomPlaylist {
     pub xapi_enabled: Option<bool>,
     pub internal_auth_secret: Option<String>,
     pub aiostreams_integration_id: Option<i64>,
+    pub available_streams: i32,
+    pub created_at: Option<Timestamp>,
+    pub updated_at: Option<Timestamp>,
 }
 
 /// The editor's `merged_playlists` table, as the outputs read it.
@@ -113,6 +116,9 @@ pub struct OutputMergedPlaylist {
     pub xapi_enabled: Option<bool>,
     pub internal_auth_secret: Option<String>,
     pub aiostreams_integration_id: Option<i64>,
+    pub available_streams: i32,
+    pub created_at: Option<Timestamp>,
+    pub updated_at: Option<Timestamp>,
 }
 
 /// The editor's `playlist_aliases` table, as the outputs read it.

@@ -2,7 +2,9 @@
 //! File Settings (`stream_file_settings`), and what the playlist forms share (`default_auth`,
 //! `tabs`).
 
+mod combined;
 mod default_auth;
+mod merged;
 pub(in crate::http::handlers::ui) mod sources;
 mod stream_file_settings;
 mod tabs;
@@ -103,6 +105,7 @@ pub(super) fn routes(route: &mut Router) {
         "/playlists/{record}/dynamic-groups/providers",
         sources::dynamic_groups::providers,
     );
+    merged::routes(route);
     stream_file_settings::routes(route);
     // make:resource adds routes above this line
 }

@@ -259,7 +259,7 @@ fn relation(playlist: &Playlist) -> Relation {
 /// `MergedPlaylist::channels()`' rules: each source's live / VOD toggles, and its
 /// `only_unmatched` movies hidden while an enabled provider movie in the merge serves them
 /// (`onlyUnmatchedChannels()`).
-fn merged_channel_rules() -> Condition {
+pub(crate) fn merged_channel_rules() -> Condition {
     ((col("channels.is_vod").eq(false) & col("merged_playlist_playlist.include_live").eq(true))
         | (col("channels.is_vod").eq(true) & col("merged_playlist_playlist.include_vod").eq(true)))
         & only_unmatched_channels()
