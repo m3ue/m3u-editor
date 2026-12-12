@@ -7,6 +7,7 @@ mod admin;
 mod build;
 mod content;
 mod dashboard;
+mod devices;
 mod dvr;
 mod epg;
 mod lang;
@@ -49,6 +50,7 @@ pub fn routes(route: &mut Router) {
             proxy::routes(route);
             settings::routes(route);
             networks::routes(route);
+            devices::routes(route);
             // make:resource adds domains above this line
         });
     });

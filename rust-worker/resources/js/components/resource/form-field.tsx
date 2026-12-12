@@ -704,6 +704,9 @@ export function FormField({
                     reorderable={field.input.reorderable}
                     itemLabelJoined={field.input.item_label_joined}
                     disabledBy={field.input.disabled_by}
+                    fixed={field.input.fixed}
+                    addable={isVisible({ visible_when: field.input.addable_when }, context ?? {})}
+                    keptWhen={field.input.kept_when}
                     context={context ?? {}}
                     errors={errors ?? {}}
                     running={running}

@@ -22,6 +22,7 @@ import {
     Merge,
     MonitorSmartphone,
     Network,
+    QrCode,
     Radio,
     Rss,
     Send,
@@ -51,6 +52,8 @@ export type NavPage = {
 export type NavItem = NavPage & {
     icon: LucideIcon;
     adminOnly?: boolean;
+    /** Shown to everyone but admins, who reach it from another entry. */
+    nonAdminOnly?: boolean;
     /** Hidden with `AUTO_LOGIN` on, where everyone is one user. */
     hiddenWithAutoLogin?: boolean;
     tabs?: NavPage[];
@@ -149,6 +152,8 @@ export const navigation: NavSection[] = [
                     { title: 'Playlist Viewers', href: '/playlist-viewers', ported: true },
                 ],
             },
+            // Admins reach it through Devices
+            { title: 'Device Pairing', href: '/devices/pairing', ported: true, icon: QrCode, nonAdminOnly: true },
         ],
     },
     {
@@ -252,7 +257,19 @@ export const navigation: NavSection[] = [
         icon: ShieldCheck,
         items: [
             { title: 'Users', href: '/users', ported: true, icon: Users, adminOnly: true, hiddenWithAutoLogin: true },
-            { title: 'Devices', href: '/devices', icon: MonitorSmartphone, adminOnly: true },
+            {
+                title: 'Devices',
+                href: '/devices',
+                ported: true,
+                icon: MonitorSmartphone,
+                adminOnly: true,
+                tabs: [
+                    { title: 'Registered Devices', href: '/devices/registered', ported: true },
+                    { title: 'Device Pairing', href: '/devices/pairing', ported: true },
+                    { title: 'Settings Profiles', href: '/devices/profiles', ported: true },
+                    { title: 'Home Screens', href: '/devices/home-screens', ported: true },
+                ],
+            },
             { title: 'Settings', href: '/settings', ported: true, icon: Cog, adminOnly: true },
         ],
     },
@@ -297,7 +314,10 @@ export function visibleNavigation(isAdmin: boolean, autoLogin: boolean): NavSect
         .map((section) => ({
             ...section,
             items: section.items.filter(
-                (item) => (isAdmin || !item.adminOnly) && !(autoLogin && item.hiddenWithAutoLogin),
+                (item) =>
+                    (isAdmin || !item.adminOnly) &&
+                    !(isAdmin && item.nonAdminOnly) &&
+                    !(autoLogin && item.hiddenWithAutoLogin),
             ),
         }))
         .filter((section) => section.items.length > 0);

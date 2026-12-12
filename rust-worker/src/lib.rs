@@ -18,6 +18,7 @@ pub mod proxy;
 pub mod sports;
 pub mod support;
 pub mod testing;
+pub mod tv_devices;
 pub mod tv_notifications;
 pub mod tv_web_app;
 pub mod xtream;

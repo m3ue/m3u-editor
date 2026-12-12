@@ -76,6 +76,9 @@ export function RepeaterInput({
     reorderable,
     itemLabelJoined,
     disabledBy,
+    fixed,
+    addable,
+    keptWhen,
     context,
     errors,
     running,
@@ -96,6 +99,12 @@ export function RepeaterInput({
     reorderable: boolean;
     itemLabelJoined: boolean;
     disabledBy: string | null;
+    /** Cards can't be added or removed (Filament's `addable(false)` and `deletable(false)`). */
+    fixed: boolean;
+    /** Whether the add button shows now (its `addable_when` conditions hold). */
+    addable: boolean;
+    /** A card whose own values hold every one of these can't be removed. */
+    keptWhen: FieldDefinition['visible_when'];
     context: Record<string, unknown>;
     /** The form's errors, by path (`profiles.2.username`). */
     errors: Record<string, string | undefined>;
@@ -266,15 +275,17 @@ export function RepeaterInput({
                                             </Button>
                                         </>
                                     )}
-                                    <Button
-                                        type="button"
-                                        variant="ghost"
-                                        size="icon-sm"
-                                        aria-label={__('Remove')}
-                                        onClick={() => remove(index)}
-                                    >
-                                        <Trash2 />
-                                    </Button>
+                                    {!fixed && !(keptWhen.length > 0 && isVisible({ visible_when: keptWhen }, item)) && (
+                                        <Button
+                                            type="button"
+                                            variant="ghost"
+                                            size="icon-sm"
+                                            aria-label={__('Remove')}
+                                            onClick={() => remove(index)}
+                                        >
+                                            <Trash2 />
+                                        </Button>
+                                    )}
                                 </CardAction>
                             </CardHeader>
                             <CollapsibleContent>
@@ -301,17 +312,19 @@ export function RepeaterInput({
                     </Collapsible>
                 );
             })}
-            <div>
-                <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => onChange([...value, { ...(itemDefaults as RepeaterItem) }])}
-                >
-                    <Plus />
-                    {__(addLabel)}
-                </Button>
-            </div>
+            {!fixed && addable && (
+                <div>
+                    <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => onChange([...value, { ...(itemDefaults as RepeaterItem) }])}
+                    >
+                        <Plus />
+                        {__(addLabel)}
+                    </Button>
+                </div>
+            )}
         </div>
     );
 }

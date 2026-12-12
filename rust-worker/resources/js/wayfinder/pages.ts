@@ -353,7 +353,20 @@ item_label_joined: boolean,
 /**
  * A toggle that marks a card "(disabled)" in its title while off.
  */
-disabled_by: string | null, } | { "type": "list", default: Array<string>, placeholder: string | null, max_items: number | null, add_label: string, item_action: FieldAction | null, } | { "type": "multi_select", options: Array<Choice>, default: Array<string>, 
+disabled_by: string | null, 
+/**
+ * Whether cards can be added and removed (Filament's `addable()` and `deletable()`).
+ */
+fixed: boolean, 
+/**
+ * Shows the add button only while every condition holds in the form (or the card
+ * the repeater sits in): Filament's `addable(fn (Get $get) => ...)`.
+ */
+addable_when: Array<Condition>, 
+/**
+ * Keeps a card whose own values hold every condition from being removed.
+ */
+kept_when: Array<Condition>, } | { "type": "list", default: Array<string>, placeholder: string | null, max_items: number | null, add_label: string, item_action: FieldAction | null, } | { "type": "multi_select", options: Array<Choice>, default: Array<string>, 
 /**
  * A "Clear all" beside the label, confirmed with this question.
  */
@@ -675,6 +688,11 @@ enabled: boolean,
  */
 pending: boolean, };
 
+/**
+ * One upload in the Logs page's picker.
+ */
+export type Upload = { id: number, label: string, };
+
 export type Variant = "default" | "secondary" | "outline" | "ghost" | "destructive";
 
 /**
@@ -815,6 +833,49 @@ export type CustomPlaylistsEdit = {
 
 /** The custom playlists. */
 export type CustomPlaylistsIndex = {
+    table: Table;
+};
+
+/** The create and edit page. */
+export type DevicesHomeScreenForm = {
+    title: string;
+    actions: Array<Action>;
+    form: Form;
+};
+
+/** The list. */
+export type DevicesHomeScreens = {
+    table: Table;
+};
+
+/** A device's diagnostic logs (the panel's Logs slide-over). */
+export type DevicesLogs = {
+    title: string;
+    uploads: Array<Upload>;
+    selected: number | null;
+    content: string | null;
+    download_url: string | null;
+};
+
+/** The page. */
+export type DevicesPairing = {
+    form: Form;
+};
+
+/** The create and edit page. */
+export type DevicesProfileForm = {
+    title: string;
+    actions: Array<Action>;
+    form: Form;
+};
+
+/** The list. */
+export type DevicesProfiles = {
+    table: Table;
+};
+
+/** The page. */
+export type DevicesRegistered = {
     table: Table;
 };
 
@@ -1207,6 +1268,13 @@ export type PagePropsByComponent = {
     'channels/Index': ChannelsIndex;
     'custom-playlists/Edit': CustomPlaylistsEdit;
     'custom-playlists/Index': CustomPlaylistsIndex;
+    'devices/HomeScreenForm': DevicesHomeScreenForm;
+    'devices/HomeScreens': DevicesHomeScreens;
+    'devices/Logs': DevicesLogs;
+    'devices/Pairing': DevicesPairing;
+    'devices/ProfileForm': DevicesProfileForm;
+    'devices/Profiles': DevicesProfiles;
+    'devices/Registered': DevicesRegistered;
     'dvr-recording-rules/Edit': DvrRecordingRulesEdit;
     'dvr-recording-rules/Index': DvrRecordingRulesIndex;
     'dvr-recordings/Index': DvrRecordingsIndex;

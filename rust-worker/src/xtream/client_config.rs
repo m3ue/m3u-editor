@@ -6,9 +6,12 @@ use laravel::model::model;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
-use super::Login;
+use super::{AuthMethod, Context, Login, categories};
+use crate::http::input::Input;
 use crate::playlist::output::{Kind, Playlist};
+use crate::support::app_time;
 use crate::support::json::{self, json_encode_ascii};
+use crate::support::settings::GeneralSettings;
 
 /// `TvClientSettings::API_VERSION`.
 const API_VERSION: i64 = 1;
@@ -206,8 +209,12 @@ fn php_array(map: Map<String, Value>) -> Value {
 
 /// `TvClientProfile::managedSettings()`: `TvClientSettings::normalize()` of its settings.
 fn managed_settings(profile: &TvClientProfile) -> Map<String, Value> {
+    normalize_settings(profile.settings.as_ref())
+}
+
+/// `TvClientSettings::normalize()`: the settings whose mode and value are valid.
+pub fn normalize_settings(settings: Option<&Value>) -> Map<String, Value> {
     let mut normalized = Map::new();
-    let settings = profile.settings.as_ref();
     for (key, definition) in DEFINITIONS {
         let Some(Value::Object(entry)) = settings.and_then(|settings| settings.get(*key)) else {
             continue;
@@ -271,7 +278,7 @@ fn to_bool(value: &Value) -> bool {
 
 /// `TvHomeScreenLayout::SECTIONS`: each section's custom row kind, category type and
 /// default `home`.
-const SECTIONS: &[(&str, Option<&str>, bool)] = &[
+pub const SECTIONS: &[(&str, Option<&str>, bool)] = &[
     ("live_tv", Some("category"), true),
     ("sports", Some("sports_fixtures"), true),
     ("movies", Some("category"), true),
@@ -282,7 +289,7 @@ const SECTIONS: &[(&str, Option<&str>, bool)] = &[
 ];
 
 /// `TvHomeScreen::layout()`: `TvHomeScreenLayout::normalize()` of the sections.
-fn layout(sections: Option<&Value>) -> Vec<Value> {
+pub fn layout(sections: Option<&Value>) -> Vec<Value> {
     let mut normalized: Vec<(String, Value)> = Vec::new();
     for section in php_values(sections) {
         let Some(key) = section.get("section").and_then(Value::as_str) else {
@@ -482,4 +489,76 @@ fn php_values(value: Option<&Value>) -> Vec<Value> {
         Some(Value::Object(map)) => map.values().cloned().collect(),
         _ => Vec::new(),
     }
+}
+
+/// `TvHomeScreenCategories::for()`: the categories a playlist's app sees, for picking Home
+/// screen rows. Answers `get_*_categories` as the playlist itself (`handleAs()` with
+/// `owner_auth`, or `alias_auth` for an alias), so Custom, Merged and Alias playlists and
+/// Dynamic Groups come back with exactly the ids the app gets.
+pub async fn home_screen_categories(
+    playlist: Playlist,
+    category_type: &str,
+    root_url: String,
+) -> laravel::Result<Vec<(String, String)>> {
+    let action = match category_type {
+        "live" => "get_live_categories",
+        "vod" => "get_vod_categories",
+        "series" => "get_series_categories",
+        _ => return Ok(Vec::new()),
+    };
+    let settings = GeneralSettings::load().await?;
+    let timezone = settings.timezone();
+    let environment = crate::playlist::output::m3u::Environment::new(root_url.clone(), settings.clone());
+    let method = if playlist.kind == Kind::Alias {
+        AuthMethod::AliasAuth
+    } else {
+        AuthMethod::OwnerAuth
+    };
+    let context = Context {
+        login: Login {
+            playlist,
+            method,
+            username: String::new(),
+            password: String::new(),
+            playlist_auth: None,
+        },
+        input: Input::new(&format!("action={action}"), None, &[], true),
+        settings,
+        timezone,
+        now: app_time::instant(),
+        root_url,
+        base_url: environment.base_url,
+    };
+    let reply = match category_type {
+        "live" => categories::channel_categories(&context, false).await,
+        "vod" => categories::channel_categories(&context, true).await,
+        _ => categories::series_categories(&context).await,
+    };
+    let reply = match reply {
+        Ok(reply) if reply.status == 200 => reply,
+        Ok(_) => return Ok(Vec::new()),
+        Err(error) => {
+            laravel::report(error);
+            return Ok(Vec::new());
+        }
+    };
+
+    let mut options: Vec<(String, String)> = Vec::new();
+    for category in reply.body.as_array().into_iter().flatten() {
+        let Some(category) = category.as_object() else { continue };
+        let id = category.get("category_id").map(json::to_string).unwrap_or_default();
+        // `all` is the placeholder a playlist without categories returns.
+        if id.is_empty() || id == "all" {
+            continue;
+        }
+        let name = category
+            .get("category_name")
+            .map(json::to_string)
+            .unwrap_or_else(|| id.clone());
+        match options.iter_mut().find(|(key, _)| *key == id) {
+            Some(existing) => existing.1 = name,
+            None => options.push((id, name)),
+        }
+    }
+    Ok(options)
 }

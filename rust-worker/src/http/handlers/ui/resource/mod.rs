@@ -1296,6 +1296,13 @@ pub enum Input {
         item_label_joined: bool,
         /// A toggle that marks a card "(disabled)" in its title while off.
         disabled_by: Option<String>,
+        /// Whether cards can be added and removed (Filament's `addable()` and `deletable()`).
+        fixed: bool,
+        /// Shows the add button only while every condition holds in the form (or the card
+        /// the repeater sits in): Filament's `addable(fn (Get $get) => ...)`.
+        addable_when: Vec<Condition>,
+        /// Keeps a card whose own values hold every condition from being removed.
+        kept_when: Vec<Condition>,
     },
     /// A list of text values the user adds, removes and reorders (Filament's `simple()`
     /// repeater), with an optional action on each item.
@@ -2045,8 +2052,42 @@ impl Field {
                 reorderable: false,
                 item_label_joined: false,
                 disabled_by: None,
+                fixed: false,
+                addable_when: Vec::new(),
+                kept_when: Vec::new(),
             },
         )
+    }
+
+    /// A repeater whose cards can't be added or removed, only edited (and reordered).
+    pub fn fixed(mut self) -> Self {
+        if let Input::Repeater { fixed, .. } = &mut self.input {
+            *fixed = true;
+        }
+        self
+    }
+
+    /// Shows a repeater's add button only while `field` holds `value` (or, given a list, any
+    /// of its values) in the form, or in the card the repeater sits in.
+    pub fn addable_when(mut self, field: &str, value: Value) -> Self {
+        if let Input::Repeater { addable_when, .. } = &mut self.input {
+            addable_when.push(Condition {
+                field: field.to_owned(),
+                value,
+            });
+        }
+        self
+    }
+
+    /// Keeps a repeater's card from being removed while its own `field` holds `value`.
+    pub fn kept_when(mut self, field: &str, value: Value) -> Self {
+        if let Input::Repeater { kept_when, .. } = &mut self.input {
+            kept_when.push(Condition {
+                field: field.to_owned(),
+                value,
+            });
+        }
+        self
     }
 
     /// A repeater's add button, the fields its cards are titled by (the first filled) and

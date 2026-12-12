@@ -3,7 +3,7 @@
 
 pub mod aiostreams;
 mod categories;
-mod client_config;
+pub mod client_config;
 mod dvr;
 pub use dvr::{SavingFields, normalize_series_title, saving_rule, used_bytes};
 pub use library::{ProxyUrls, channel_proxy_url, get_base_url};

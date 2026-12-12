@@ -375,6 +375,14 @@ pub mod rate_limiter {
         }
     }
 
+    /// `RateLimiter::clear()`: the attempts and their timer forgotten.
+    pub async fn clear(name: &str) {
+        if let Ok(mut connection) = redis::connection(CONNECTION) {
+            let _: Result<(), _> =
+                AsyncCommands::del(&mut connection, &[key(name), key(&format!("{name}:timer"))]).await;
+        }
+    }
+
     /// `RateLimiter::availableIn()`: seconds until the timer runs out.
     pub async fn available_in(name: &str, now: Timestamp) -> i64 {
         let available_at = integer(&format!("{name}:timer")).await.unwrap_or(0);

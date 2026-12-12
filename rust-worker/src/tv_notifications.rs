@@ -498,28 +498,97 @@ mod tests {
     }
 }
 
-#[derive(db::FromRow)]
-struct SignedInDevice {
-    notifiable_type: Option<String>,
-    notifiable_id: Option<i64>,
-}
-
 /// `TvClientConfigService::notifyPlaylistAuthChanged()`: tells the devices signed in with the
 /// auth to refetch their client config (`TvClientConfigUpdatedEvent`, on each device's
 /// `tv.{type}.{uuid}.{auth}` channel). A failed broadcast is only logged.
 pub async fn notify_playlist_auth_changed(playlist_auth_id: i64) -> laravel::Result<()> {
-    let devices: Vec<SignedInDevice> = db::table("tv_devices")
-        .select(["notifiable_type", "notifiable_id"])
-        .filter(col("revoked_at").is_null() & col("playlist_auth_id").eq(playlist_auth_id))
+    broadcast_config_updated(col("playlist_auth_id").eq(playlist_auth_id)).await
+}
+
+#[derive(db::FromRow)]
+struct ConfigDevice {
+    notifiable_type: Option<String>,
+    notifiable_id: Option<i64>,
+    playlist_auth_id: Option<i64>,
+}
+
+/// `TvClientConfigService::notifyProfileChanged()`: tells the devices signed in with the
+/// profile's Playlist Auths to refetch their client config, and, for the owner's default
+/// profile (`was_or_is_default`), the devices on the owner's playlists signed in without an
+/// auth or with an auth that has no profile of its own (`scopeDefaultProfileDevices()`).
+pub async fn notify_profile_changed(profile_id: i64, owner_id: i64, was_or_is_default: bool) -> laravel::Result<()> {
+    let auth_ids: Vec<i64> = db::table("playlist_auths")
+        .filter(col("tv_client_profile_id").eq(profile_id))
+        .pluck("id")
+        .await?;
+    let mut scope = Vec::new();
+    if !auth_ids.is_empty() {
+        scope.push(col("playlist_auth_id").is_in(auth_ids));
+    }
+    if was_or_is_default {
+        let unprofiled: Vec<i64> = db::table("playlist_auths")
+            .filter(col("tv_client_profile_id").is_null())
+            .pluck("id")
+            .await?;
+        let without_profile = if unprofiled.is_empty() {
+            col("playlist_auth_id").is_null()
+        } else {
+            col("playlist_auth_id").is_null() | col("playlist_auth_id").is_in(unprofiled)
+        };
+        let mut owned = Vec::new();
+        for kind in [Kind::Standard, Kind::Custom, Kind::Merged, Kind::Alias] {
+            let ids: Vec<i64> = db::table(kind.table())
+                .filter(col("user_id").eq(owner_id))
+                .pluck("id")
+                .await?;
+            if !ids.is_empty() {
+                owned.push(col("notifiable_type").eq(kind.morph()) & col("notifiable_id").is_in(ids));
+            }
+        }
+        if !owned.is_empty() {
+            scope.push(db::any(owned) & without_profile);
+        }
+    }
+    if scope.is_empty() {
+        return Ok(());
+    }
+    broadcast_config_updated(db::any(scope)).await
+}
+
+/// `TvClientConfigService::notifyPlaylists()`: tells the devices signed in to these playlists
+/// to refetch their client config (a Home screen saved or deleted).
+pub async fn notify_playlists(playlists: &[(Kind, i64)]) -> laravel::Result<()> {
+    if playlists.is_empty() {
+        return Ok(());
+    }
+    let scope: Vec<db::Condition> = playlists
+        .iter()
+        .map(|(kind, id)| col("notifiable_type").eq(kind.morph()) & col("notifiable_id").eq(*id))
+        .collect();
+    broadcast_config_updated(db::any(scope)).await
+}
+
+/// `broadcastTo()`: `client_config.updated` on each unrevoked matching device's channel.
+async fn broadcast_config_updated(scope: db::Condition) -> laravel::Result<()> {
+    let devices: Vec<ConfigDevice> = db::table("tv_devices")
+        .select(["notifiable_type", "notifiable_id", "playlist_auth_id"])
+        .filter(col("revoked_at").is_null() & scope)
         .get()
         .await?;
-    let mut channels = Vec::new();
+    let mut channels: Vec<String> = Vec::new();
     for device in devices {
         let (Some(morph), Some(id)) = (device.notifiable_type, device.notifiable_id) else {
             continue;
         };
-        if let Some(recipient) = Recipient::find(&morph, id).await? {
-            let channel = format!("tv.{}.{}.{playlist_auth_id}", recipient.kind.morph(), recipient.uuid);
+        let Some(recipient) = Recipient::find(&morph, id).await? else {
+            continue;
+        };
+        let (morph, uuid) = (recipient.kind.morph(), recipient.uuid);
+        let wanted = match device.playlist_auth_id {
+            Some(auth) => vec![format!("tv.{morph}.{uuid}.{auth}")],
+            None => vec![format!("tv.{morph}.{uuid}"), format!("tv.{morph}-admin.{uuid}")],
+        };
+        for channel in wanted {
             if !channels.contains(&channel) {
                 channels.push(channel);
             }
