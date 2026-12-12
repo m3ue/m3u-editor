@@ -622,3 +622,46 @@ async fn managing_a_plex_server(app: Application) -> laravel::Result<()> {
     );
     Ok(())
 }
+
+#[laravel::test]
+async fn a_media_servers_movies_and_series(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let library = playlist(&alice, "Library").await?;
+    let other = playlist(&alice, "Other").await?;
+    let den = server(&alice, "Den", "jellyfin", Values::new().set("playlist_id", library)).await?;
+    for (playlist, title) in [(library, "Heat"), (other, "Ronin")] {
+        insert(
+            "channels",
+            Values::new()
+                .set("title", title)
+                .set("name", title)
+                .set("url", format!("http://provider.test/{title}.mkv"))
+                .set("is_vod", true)
+                .set("user_id", alice.id)
+                .set("playlist_id", playlist),
+        )
+        .await?;
+    }
+    series(&alice, library, Values::new()).await?;
+
+    app.get(format!("/media-server-integrations/{den}/edit"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("table.active_tab", "movies")
+        .equals("table.tabs.0.badge", 1)
+        .equals("table.tabs.1.badge", 1)
+        .has_count("table.rows", 1)
+        .equals("table.rows.0.cells.info", "Heat");
+
+    app.get(format!("/media-server-integrations/{den}/edit?activeTab=series"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("table.active_tab", "series")
+        .has_count("table.rows", 1)
+        .equals("table.rows.0.cells.name", "Show");
+    Ok(())
+}

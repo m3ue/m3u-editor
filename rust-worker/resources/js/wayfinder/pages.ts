@@ -670,6 +670,8 @@ export type MediaServerIntegrationsEdit = {
     title: string;
     actions: Array<Action>;
     form: Form;
+    /** The server's movies or series (its relation managers), under tabs of their own. */
+    table: Table | null;
 };
 
 /** The media servers. */

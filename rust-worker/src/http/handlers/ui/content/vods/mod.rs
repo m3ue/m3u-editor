@@ -110,6 +110,11 @@ pub struct VodQuery {
 }
 
 impl VodQuery {
+    /// The tab picked (`activeTab`).
+    pub(in crate::http::handlers::ui) fn active_tab(&self) -> Option<&str> {
+        self.active_tab.as_deref()
+    }
+
     pub(in crate::http::handlers::ui::content) fn table(&self) -> TableQuery {
         TableQuery {
             search: self.search.clone(),
@@ -181,7 +186,7 @@ fn release_date(channel: &Channel) -> String {
 
 /// The table (`setupTable()`), on its playlist's tab (`getTabs()`).
 async fn table(user: &User, query: &VodQuery, root_url: &str) -> laravel::Result<Table> {
-    table_in(user, query, root_url, None).await
+    table_in(user, query, root_url, None, None).await
 }
 
 /// A VOD group's channels (`VodRelationManager`): the status tabs instead of the playlists',
@@ -192,16 +197,34 @@ pub(in crate::http::handlers::ui::content) async fn group_table(
     query: &VodQuery,
     root_url: &str,
 ) -> laravel::Result<Table> {
-    table_in(user, query, root_url, Some(group_id)).await
+    table_in(user, query, root_url, Some(group_id), None).await
 }
 
-async fn table_in(user: &User, query: &VodQuery, root_url: &str, group: Option<i64>) -> laravel::Result<Table> {
+/// A media server's movies (`MoviesRelationManager`): its playlist's VOD channels, without the
+/// playlist column, tabs or the page's header actions.
+pub(in crate::http::handlers::ui) async fn playlist_table(
+    user: &User,
+    playlist_id: i64,
+    query: &VodQuery,
+    root_url: &str,
+) -> laravel::Result<Table> {
+    table_in(user, query, root_url, None, Some(playlist_id)).await
+}
+
+async fn table_in(
+    user: &User,
+    query: &VodQuery,
+    root_url: &str,
+    group: Option<i64>,
+    playlist: Option<i64>,
+) -> laravel::Result<Table> {
     let playlists = Playlist::query()
         .filter(Playlist::user_id.eq(user.id))
         .order_by(Playlist::name.asc())
         .get()
         .await?;
     let (tabs, active_tab) = match group {
+        None if playlist.is_some() => (Vec::new(), "all".to_owned()),
         Some(group_id) => {
             status_tabs(
                 || owned(user).filter(Channel::group_id.eq(group_id)),
@@ -239,6 +262,8 @@ async fn table_in(user: &User, query: &VodQuery, root_url: &str, group: Option<i
         .order_by(Channel::sort.asc());
     if let Some(group_id) = group {
         records = status_filtered(records.filter(Channel::group_id.eq(group_id)), &active_tab);
+    } else if let Some(playlist_id) = playlist {
+        records = records.filter(Channel::playlist_id.eq(playlist_id));
     } else if let Some(playlist_id) = active_tab
         .strip_prefix("playlist_")
         .and_then(|id| id.parse::<i64>().ok())
@@ -426,13 +451,20 @@ async fn table_in(user: &User, query: &VodQuery, root_url: &str, group: Option<i
     Ok(Table {
         tabs,
         active_tab: Some(active_tab),
-        columns: scoped_columns(columns(proxy_column), group.is_some()),
+        columns: if playlist.is_some() {
+            columns(proxy_column)
+                .into_iter()
+                .filter(|column| column.name != "playlist")
+                .collect()
+        } else {
+            scoped_columns(columns(proxy_column), group.is_some())
+        },
         rows,
         search: query.search.clone().filter(|search| !search.trim().is_empty()),
         searchable: true,
         sort,
         pagination,
-        header_actions: if group.is_some() {
+        header_actions: if group.is_some() || playlist.is_some() {
             Vec::new()
         } else {
             header_actions(user, &playlist_choices).await?

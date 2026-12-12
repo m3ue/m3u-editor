@@ -14,13 +14,16 @@ use laravel_rust_wayfinder::Page;
 use serde_json::{Value, json};
 
 use super::{PATH, find, header_offered, plex, row_menu, scalar, timezone, type_options};
+use crate::http::handlers::ui::content::series::{SeriesQuery, playlist_table as series_table};
+use crate::http::handlers::ui::content::vods::{VodQuery, playlist_table as vod_table};
 use crate::http::handlers::ui::resource::list::{fresh_timestamp, since};
 use crate::http::handlers::ui::resource::{
     Action, Choice, Field, FieldAction, Form, FormSection, FormTab, Icon, Method, Tone, fill_form, toast,
 };
+use crate::http::handlers::ui::resource::{Table, TableTab};
 use crate::media::server_actions;
 use crate::media::server_sync::{self, FormConnection, Login};
-use crate::models::{AioStreamsMatchProfile, MediaServerIntegration, PlaylistRequestSetting, User};
+use crate::models::{AioStreamsMatchProfile, Channel, MediaServerIntegration, PlaylistRequestSetting, Series, User};
 use crate::support::lang;
 use crate::support::settings::GeneralSettings;
 
@@ -40,6 +43,8 @@ pub struct Edit {
     title: String,
     actions: Vec<Action>,
     form: Form,
+    /// The server's movies or series (its relation managers), under tabs of their own.
+    table: Option<Table>,
 }
 
 /// The server a field route serves: the one being edited, or none for `create`.
@@ -52,7 +57,13 @@ async fn find_or_new(user: &User, record: &str) -> laravel::Result<Option<MediaS
 }
 
 /// The edit page.
-pub async fn edit(user: Authenticated<User>, Params(id): Params<i64>, request: Request) -> laravel::Result<Response> {
+pub async fn edit(
+    user: Authenticated<User>,
+    Params(id): Params<i64>,
+    Query(movies): Query<VodQuery>,
+    Query(series): Query<SeriesQuery>,
+    request: Request,
+) -> laravel::Result<Response> {
     let server = find(&user, id).await?;
     let root = crate::http::base_url::root_url(&request);
     let mut actions = header_actions(&server);
@@ -79,13 +90,60 @@ pub async fn edit(user: Authenticated<User>, Params(id): Params<i64>, request: R
         "plex_management_enabled".to_owned(),
         json!(plex.is_some_and(|plex| plex.plex_management_enabled)),
     );
+    let table = relation_table(&user, &server, &movies, &series, &root).await?;
     Ok(Edit {
         title: server.name.clone(),
         actions,
         form,
+        table,
     }
     .render()
     .into_response())
+}
+
+/// The Movies and Series relation managers (not AIOStreams', whose content is added on
+/// demand): the playlist's VOD channels or series, on a tab each with its count.
+async fn relation_table(
+    user: &User,
+    server: &MediaServerIntegration,
+    movies: &VodQuery,
+    series: &SeriesQuery,
+    root: &str,
+) -> laravel::Result<Option<Table>> {
+    let Some(playlist) = server.playlist_id.filter(|_| server.kind != "aiostreams") else {
+        return Ok(None);
+    };
+    let movie_count = Channel::query()
+        .filter(Channel::playlist_id.eq(playlist) & Channel::is_vod.eq(true))
+        .count()
+        .await? as i64;
+    let series_count = Series::query().filter(Series::playlist_id.eq(playlist)).count().await? as i64;
+    let active = if movies.active_tab() == Some("series") {
+        "series"
+    } else {
+        "movies"
+    };
+    let mut table = if active == "series" {
+        series_table(user, playlist, series, root).await?
+    } else {
+        vod_table(user, playlist, movies, root).await?
+    };
+    table.tabs = vec![
+        TableTab::new(
+            "movies",
+            &lang::trans("Movies", &[]),
+            Some(Icon::Film),
+            Some(movie_count),
+        ),
+        TableTab::new(
+            "series",
+            &lang::trans("Series", &[]),
+            Some(Icon::Video),
+            Some(series_count),
+        ),
+    ];
+    table.active_tab = Some(active.to_owned());
+    Ok(Some(table))
 }
 
 /// The create page (`CreateMediaServerIntegration`).
@@ -94,6 +152,7 @@ pub async fn create(user: Authenticated<User>) -> laravel::Result<Response> {
         title: lang::trans("New media server", &[]),
         actions: Vec::new(),
         form: form(&user, None).await?,
+        table: None,
     }
     .render()
     .into_response())

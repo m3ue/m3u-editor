@@ -9,9 +9,9 @@ mod channels;
 pub(super) mod find_replace;
 mod groups;
 pub(super) mod merge;
-mod series;
+pub(super) mod series;
 mod tmdb;
-mod vods;
+pub(super) mod vods;
 
 use laravel::prelude::*;
 

@@ -110,7 +110,7 @@ pub async fn index(
     request: Request,
 ) -> laravel::Result<laravel::inertia::Page> {
     let root_url = crate::http::base_url::root_url(&request);
-    let table = table_in(&user, &query, &root_url, None).await?;
+    let table = table_in(&user, &query, &root_url, None, None).await?;
     Ok(Index {
         subheading: lang::get(
             "Only enabled series will be automatically updated on Playlist sync, this includes fetching episodes and metadata. You can also manually sync series to update episodes and metadata.",
@@ -155,11 +155,28 @@ pub(in crate::http::handlers::ui::content) async fn category_table(
     query: &SeriesQuery,
     root_url: &str,
 ) -> laravel::Result<Table> {
-    table_in(user, query, root_url, Some(category)).await
+    table_in(user, query, root_url, Some(category), None).await
 }
 
-/// The table, on its playlist's tab, or one category's.
-async fn table_in(user: &User, query: &SeriesQuery, root_url: &str, category: Option<i64>) -> laravel::Result<Table> {
+/// A media server's series (`SeriesRelationManager` on an integration): its playlist's
+/// series, without the playlist column, tabs or the page's header actions.
+pub(in crate::http::handlers::ui) async fn playlist_table(
+    user: &User,
+    playlist_id: i64,
+    query: &SeriesQuery,
+    root_url: &str,
+) -> laravel::Result<Table> {
+    table_in(user, query, root_url, None, Some(playlist_id)).await
+}
+
+/// The table, on its playlist's tab, or one category's or playlist's.
+async fn table_in(
+    user: &User,
+    query: &SeriesQuery,
+    root_url: &str,
+    category: Option<i64>,
+    playlist: Option<i64>,
+) -> laravel::Result<Table> {
     let playlists = Playlist::query()
         .filter(Playlist::user_id.eq(user.id))
         .order_by(Playlist::name.asc())
@@ -168,7 +185,7 @@ async fn table_in(user: &User, query: &SeriesQuery, root_url: &str, category: Op
     let mut tabs = Vec::with_capacity(playlists.len() + 1);
     let mut total = 0;
     // A category's series draw no tabs
-    for playlist in playlists.iter().filter(|_| category.is_none()) {
+    for playlist in playlists.iter().filter(|_| category.is_none() && playlist.is_none()) {
         let count = owned(user).filter(Series::playlist_id.eq(playlist.id)).count().await? as i64;
         total += count;
         tabs.push(TableTab::new(
@@ -179,10 +196,10 @@ async fn table_in(user: &User, query: &SeriesQuery, root_url: &str, category: Op
         ));
     }
     tabs.insert(0, TableTab::new("all", &lang::get("All Playlists"), None, Some(total)));
-    if category.is_some() {
+    if category.is_some() || playlist.is_some() {
         tabs.clear();
     }
-    let active_tab = match category {
+    let active_tab = match category.or(playlist) {
         Some(_) => "all".to_owned(),
         None => query
             .active_tab
@@ -211,6 +228,9 @@ async fn table_in(user: &User, query: &SeriesQuery, root_url: &str, category: Op
     }
     if let Some(category) = category {
         records = records.filter(Series::category_id.eq(category));
+    }
+    if let Some(playlist_id) = playlist {
+        records = records.filter(Series::playlist_id.eq(playlist_id));
     }
     records = filtered(records, query);
 
@@ -309,10 +329,13 @@ async fn table_in(user: &User, query: &SeriesQuery, root_url: &str, category: Op
         .iter()
         .map(|playlist| (playlist.id.to_string(), playlist.name.clone()))
         .collect();
-    let scoped = category.is_some();
+    let scoped = category.is_some() || playlist.is_some();
     let mut columns = columns();
-    if scoped {
+    if category.is_some() {
         columns.retain(|column| column.name != "category" && column.name != "playlist");
+    }
+    if playlist.is_some() {
+        columns.retain(|column| column.name != "playlist");
     }
     Ok(Table {
         active_tab: (!scoped).then_some(active_tab),
