@@ -1,4 +1,4 @@
-import { CircleHelp, ExternalLink, Eye, EyeOff, Info, TriangleAlert, WandSparkles, X } from 'lucide-react';
+import { Check, CircleHelp, Copy, ExternalLink, Eye, EyeOff, Info, TriangleAlert, WandSparkles, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
@@ -792,7 +792,7 @@ export function FormField({
                 field.input.type === 'date' ||
                 field.input.type === 'datetime' ||
                 field.input.type === 'cron') &&
-                (field.suffix || (onAction && field.actions.length > 0) || inlineTester ? (
+                (field.suffix || field.copyable || (onAction && field.actions.length > 0) || inlineTester ? (
                     <InputGroup>
                         <InputGroupInput
                             id={id}
@@ -800,10 +800,12 @@ export function FormField({
                             value={text}
                             placeholder={placeholder}
                             required={field.required}
+                            readOnly={locked}
                             onChange={(event) => onChange(event.target.value)}
                         />
                         <InputGroupAddon align="inline-end">
                             {field.suffix && <InputGroupText>{field.suffix}</InputGroupText>}
+                            {field.copyable && text !== '' && <CopyButton text={text} />}
                             {onAction &&
                                 field.actions.map((action) => (
                                     <FieldActionButton
@@ -823,6 +825,7 @@ export function FormField({
                         value={text}
                         placeholder={placeholder}
                         required={field.required}
+                        readOnly={locked}
                         onChange={(event) => onChange(event.target.value)}
                     />
                 ))}
@@ -912,5 +915,27 @@ function FilePreview({ value, fallback, onRemove }: { value: FieldValue; fallbac
                 </Button>
             )}
         </div>
+    );
+}
+
+/** A button that copies a field's value (the `copy-to-clipboard` hint). */
+function CopyButton({ text }: { text: string }) {
+    const [copied, setCopied] = useState(false);
+    useEffect(() => {
+        if (!copied) return;
+        const timer = window.setTimeout(() => setCopied(false), 1500);
+        return () => window.clearTimeout(timer);
+    }, [copied]);
+
+    return (
+        <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            aria-label={__('Copy')}
+            onClick={() => void navigator.clipboard.writeText(text).then(() => setCopied(true))}
+        >
+            {copied ? <Check /> : <Copy />}
+        </Button>
     );
 }

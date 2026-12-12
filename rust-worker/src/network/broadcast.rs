@@ -1807,14 +1807,19 @@ impl Broadcaster {
 /// `getMediaServerItemId()`: the media server id in the content's info, else an episode's
 /// source id, else the VOD's movie data id.
 fn media_server_item_id(content: &Content) -> Option<String> {
-    if let Some(id) = content.info.get("media_server_id").filter(|id| !id.is_null()) {
+    item_id_of(&content.info, content.source_episode_id, &content.movie_data)
+}
+
+/// `Network::mediaServerItemIdFor()` of a content's `info`, its episode source id and its VOD
+/// movie data.
+pub fn item_id_of(info: &Value, source_episode_id: Option<i64>, movie_data: &Value) -> Option<String> {
+    if let Some(id) = info.get("media_server_id").filter(|id| !id.is_null()) {
         return Some(php::to_string(id));
     }
-    if let Some(id) = content.source_episode_id.filter(|id| *id != 0) {
+    if let Some(id) = source_episode_id.filter(|id| *id != 0) {
         return Some(id.to_string());
     }
-    content
-        .movie_data
+    movie_data
         .pointer("/movie_data/id")
         .filter(|id| !id.is_null())
         .map(php::to_string)

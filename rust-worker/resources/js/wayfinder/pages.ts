@@ -239,7 +239,11 @@ actions: Array<FieldAction>,
 /**
  * The regex tester beside it (`RegexTesterAction`).
  */
-regex_tester: RegexTester | null, };
+regex_tester: RegexTester | null, 
+/**
+ * A button beside a text input that copies its value (the `copy-to-clipboard` hint).
+ */
+copyable: boolean, };
 
 /**
  * A button beside a field (or on each item of a list) that posts some of the form's values
@@ -316,7 +320,7 @@ diff: Array<DiffBadge>, tmdb_params: Array<[string, string]>, };
  * The icons actions may show (Lucide's, in `components/resource/icons.ts`). Add one in both
  * places.
  */
-export type Icon = "archive-restore" | "arrow-down-a-z" | "arrow-left" | "arrow-left-right" | "arrow-up-right" | "ban" | "bookmark" | "bell-ring" | "calendar-clock" | "calendar-days" | "check" | "circle-check" | "circle-help" | "circle-minus" | "circle-play" | "circle-x" | "clipboard-copy" | "clock" | "copy" | "cpu" | "database-backup" | "download" | "ellipsis" | "eraser" | "external-link" | "eye" | "file-down" | "file-text" | "film" | "fingerprint" | "funnel" | "globe" | "id-card" | "image" | "hard-drive" | "hash" | "history" | "key-round" | "layers" | "layout-grid" | "link" | "list" | "lock-open" | "mail" | "message-square" | "pencil" | "plus" | "qr-code" | "refresh-cw" | "repeat" | "rocket" | "rotate-ccw" | "scroll-text" | "search" | "send" | "server" | "settings" | "shield-alert" | "shield-check" | "shrink" | "signal" | "smartphone" | "sparkles" | "square-plus" | "tag" | "trash2" | "triangle-alert" | "trophy" | "tv" | "undo2" | "unlink" | "upload" | "user-plus" | "venetian-mask" | "video" | "wifi" | "x" | "zap";
+export type Icon = "archive-restore" | "arrow-down-a-z" | "arrow-left" | "arrow-left-right" | "arrow-up-right" | "ban" | "bookmark" | "bell-ring" | "calendar-clock" | "calendar-days" | "check" | "circle-check" | "circle-help" | "circle-minus" | "circle-play" | "circle-stop" | "circle-x" | "clipboard-copy" | "clock" | "copy" | "cpu" | "database-backup" | "download" | "ellipsis" | "eraser" | "external-link" | "eye" | "file-down" | "file-text" | "film" | "fingerprint" | "funnel" | "globe" | "id-card" | "image" | "hard-drive" | "hash" | "history" | "key-round" | "layers" | "languages" | "layout-grid" | "link" | "list" | "lock-open" | "mail" | "message-square" | "pencil" | "plus" | "qr-code" | "refresh-cw" | "repeat" | "rocket" | "rotate-ccw" | "scroll-text" | "search" | "send" | "server" | "settings" | "shield-alert" | "shield-check" | "shrink" | "signal" | "smartphone" | "sparkles" | "square-plus" | "tag" | "trash2" | "triangle-alert" | "trophy" | "tv" | "undo2" | "unlink" | "upload" | "user-plus" | "venetian-mask" | "video" | "wifi" | "x" | "zap";
 
 /**
  * What a field takes.
@@ -888,6 +892,20 @@ export type MergedPlaylistsIndex = {
     table: Table;
 };
 
+/** The create and edit page. */
+export type NetworksEdit = {
+    title: string;
+    actions: Array<Action>;
+    form: Form;
+    /** The network's content (`NetworkContentRelationManager`), once it's saved. */
+    table: Table | null;
+};
+
+/** The page. */
+export type NetworksIndex = {
+    table: Table;
+};
+
 /** The profile form. */
 export type ProfileEdit = {
     name: string;
@@ -1049,6 +1067,8 @@ export type PagePropsByComponent = {
     'merged-epgs/Show': MergedEpgsShow;
     'merged-playlists/Edit': MergedPlaylistsEdit;
     'merged-playlists/Index': MergedPlaylistsIndex;
+    'networks/Edit': NetworksEdit;
+    'networks/Index': NetworksIndex;
     'profile/Edit': ProfileEdit;
     'proxy/Monitor': ProxyMonitor;
     'series/Edit': SeriesEdit;

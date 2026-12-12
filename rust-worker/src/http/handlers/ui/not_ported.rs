@@ -27,6 +27,7 @@ const PORTED: &[&str] = &[
     "media-server-integrations",
     "merged-epgs",
     "merged-playlists",
+    "networks",
     "personal-access-tokens",
     "playlists",
     "series",

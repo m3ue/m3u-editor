@@ -138,7 +138,7 @@ export const navigation: NavSection[] = [
             { title: 'Custom Playlists', href: '/custom-playlists', icon: Sparkles, ported: true },
             { title: 'Merged Playlists', href: '/merged-playlists', icon: Merge, ported: true },
             { title: 'Playlist Aliases', href: '/aliases', icon: Link, ported: true },
-            { title: 'Networks', href: '/networks', icon: Rss },
+            { title: 'Networks', href: '/networks', icon: Rss, ported: true },
             {
                 title: 'Access',
                 href: '/playlist-auths',

@@ -670,6 +670,7 @@ pub enum Icon {
     CircleHelp,
     CircleMinus,
     CirclePlay,
+    CircleStop,
     CircleX,
     ClipboardCopy,
     Clock,
@@ -694,6 +695,7 @@ pub enum Icon {
     History,
     KeyRound,
     Layers,
+    Languages,
     LayoutGrid,
     Link,
     List,
@@ -907,6 +909,8 @@ pub struct Field {
     pub actions: Vec<FieldAction>,
     /// The regex tester beside it (`RegexTesterAction`).
     pub regex_tester: Option<RegexTester>,
+    /// A button beside a text input that copies its value (the `copy-to-clipboard` hint).
+    pub copyable: bool,
 }
 
 /// A stats widget's card (Filament's `StatsOverviewWidget\Stat`): its value, with a line of
@@ -1506,7 +1510,14 @@ impl Field {
             column_span: ColumnSpan::One,
             actions: Vec::new(),
             regex_tester: None,
+            copyable: false,
         }
+    }
+
+    /// A button beside the text input that copies its value.
+    pub fn copyable(mut self) -> Self {
+        self.copyable = true;
+        self
     }
 
     /// The regex tester beside it.

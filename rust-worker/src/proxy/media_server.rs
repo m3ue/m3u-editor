@@ -366,6 +366,90 @@ impl Integration {
         })
     }
 
+    /// `getAvailableTracks()`: the item's embedded audio and text subtitle tracks, each keyed
+    /// `"{position}:{id}"` (its place among the container's streams of that type, as FFmpeg's
+    /// `0:a:N` counts them, then the server's own index). External streams take no place, and
+    /// bitmap subtitles take one but aren't offered. Other servers have none to list.
+    pub async fn available_tracks(&self, item_id: &str) -> Tracks {
+        let mut tracks = Tracks::default();
+        let mut positions = [0usize; 2];
+        match self.kind.as_str() {
+            "emby" | "jellyfin" => {
+                let Some(item) = self.emby_item_with_streams(item_id).await else {
+                    return tracks;
+                };
+                for stream in streams_of(item.get("MediaStreams")) {
+                    let slot = match php::to_string(stream.get("Type").unwrap_or(&Value::Null))
+                        .to_lowercase()
+                        .as_str()
+                    {
+                        "audio" => 0,
+                        "subtitle" => 1,
+                        _ => continue,
+                    };
+                    if stream.get("IsExternal").is_some_and(php::truthy) {
+                        continue;
+                    }
+                    let position = positions[slot];
+                    positions[slot] += 1;
+                    if slot == 1 && !stream.get("IsTextSubtitleStream").is_some_and(php::truthy) {
+                        continue;
+                    }
+                    let language = stream
+                        .get("Language")
+                        .filter(|value| !value.is_null())
+                        .map(php::to_string);
+                    let label = ["DisplayTitle", "Title"]
+                        .iter()
+                        .find_map(|key| stream.get(*key).filter(|value| !value.is_null()).map(php::to_string))
+                        .or_else(|| language.clone())
+                        .unwrap_or_else(|| "Unknown".to_owned());
+                    let index = php::to_string(stream.get("Index").unwrap_or(&Value::Null));
+                    tracks.push(slot, format!("{position}:{index}"), label);
+                }
+            }
+            "plex" => {
+                let Ok(response) = self
+                    .client(client::get(format!("{}/library/metadata/{item_id}", self.base_url())))
+                    .await
+                else {
+                    return tracks;
+                };
+                if !response.successful() {
+                    return tracks;
+                }
+                let data = response.json::<Value>().unwrap_or(Value::Null);
+                for stream in streams_of(data.pointer("/MediaContainer/Metadata/0/Media/0/Part/0/Stream")) {
+                    let slot = match stream.get("streamType").map(php::int) {
+                        Some(2) => 0,
+                        Some(3) => 1,
+                        _ => continue,
+                    };
+                    let text = |key: &str| stream.get(key).filter(|value| !value.is_null()).map(php::to_string);
+                    let language = text("language").or_else(|| text("languageCode"));
+                    let label = text("extendedDisplayTitle")
+                        .or_else(|| text("displayTitle"))
+                        .or_else(|| text("title"))
+                        .or_else(|| language.clone())
+                        .unwrap_or_else(|| "Unknown".to_owned());
+                    if text("key").is_some_and(|key| !key.is_empty()) || label.to_lowercase().contains("external") {
+                        continue;
+                    }
+                    let position = positions[slot];
+                    positions[slot] += 1;
+                    let codec = text("codec").unwrap_or_default().to_lowercase();
+                    if slot == 1 && !["srt", "subrip", "ass", "ssa", "webvtt", "text"].contains(&codec.as_str()) {
+                        continue;
+                    }
+                    let id = stream.get("id").map(php::int).unwrap_or(0);
+                    tracks.push(slot, format!("{position}:{id}"), label);
+                }
+            }
+            _ => {}
+        }
+        tracks
+    }
+
     /// `getStreamByteSize()`: Emby and Jellyfin's static stream size (a HEAD) and the item's
     /// runtime, remembered per item and server for the life of the process.
     pub async fn stream_byte_size(&self, item_id: &str) -> Option<ByteSize> {
@@ -583,6 +667,20 @@ pub struct SubtitleInfo {
 }
 
 /// What `getStreamByteSize()` returns.
+/// An item's audio and subtitle tracks (`getAvailableTracks()`), each a value and its label.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Tracks {
+    pub audio: Vec<(String, String)>,
+    pub subtitle: Vec<(String, String)>,
+}
+
+impl Tracks {
+    fn push(&mut self, slot: usize, index: String, label: String) {
+        let list = if slot == 0 { &mut self.audio } else { &mut self.subtitle };
+        list.push((index, label));
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ByteSize {
     pub bytes: i64,

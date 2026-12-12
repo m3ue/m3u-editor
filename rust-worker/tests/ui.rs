@@ -180,8 +180,8 @@ async fn pages_not_ported_yet_say_so(app: Application) -> laravel::Result<()> {
     for page in [
         "/aed-profiles",
         "/playlist-auths/12/edit?tab=output",
-        "/networks/4/edit",
-        "/networks/create",
+        "/dvr-recording-rules/4/edit",
+        "/dvr-recording-rules/create",
     ] {
         app.get(page)
             .acting_as(&user)

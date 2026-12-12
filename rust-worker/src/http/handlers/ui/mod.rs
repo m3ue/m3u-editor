@@ -10,6 +10,7 @@ mod dashboard;
 mod epg;
 mod lang;
 mod media;
+mod networks;
 mod not_ported;
 mod playlists;
 mod proxy;
@@ -45,6 +46,7 @@ pub fn routes(route: &mut Router) {
             media::routes(route);
             proxy::routes(route);
             settings::routes(route);
+            networks::routes(route);
             // make:resource adds domains above this line
         });
     });

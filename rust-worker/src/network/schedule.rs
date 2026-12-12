@@ -674,7 +674,7 @@ static HOURS_MINUTES_SECONDS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(
 static MINUTES_SECONDS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\d+):(\d+)\n?$").unwrap());
 
 /// `parseDuration()`: a number of seconds, or `HH:MM:SS` / `MM:SS`.
-fn parse_duration(duration: Option<&Value>) -> i64 {
+pub(crate) fn parse_duration(duration: Option<&Value>) -> i64 {
     let Some(duration) = duration else {
         return 0;
     };
