@@ -1790,10 +1790,9 @@ pub async fn test_xtream(
         return Ok(Redirect::back());
     };
     test_connection(
-        url,
-        username,
-        password,
-        &input,
+        (url, username, password),
+        input.user_agent.clone(),
+        input.disable_ssl_verification,
         "No valid response from the Xtream API. Check your URL, username, and password.",
     )
     .await?;
@@ -1826,10 +1825,9 @@ pub async fn test_fallback_url(
         return Ok(Redirect::back());
     };
     test_connection(
-        url,
-        username,
-        password,
-        &input,
+        (url, username, password),
+        input.user_agent.clone(),
+        input.disable_ssl_verification,
         "No valid response from the Xtream API. Check the URL and credentials.",
     )
     .await?;
@@ -1838,20 +1836,13 @@ pub async fn test_fallback_url(
 
 /// `XtreamService::make(xtream_config: ..)->withRequestSettings(..)->userInfo(timeout: 10)`,
 /// told in a toast: the account's details (kept until closed), or why it failed.
-async fn test_connection(
-    url: String,
-    username: String,
-    password: String,
-    input: &ConnectionTest,
+pub(in crate::http::handlers::ui::playlists) async fn test_connection(
+    (url, username, password): (String, String, String),
+    user_agent: Option<String>,
+    disable_ssl_verification: Option<bool>,
     no_response: &str,
 ) -> laravel::Result<()> {
-    let xtream = form_connection(
-        url.clone(),
-        username,
-        password,
-        input.user_agent.clone(),
-        input.disable_ssl_verification,
-    );
+    let xtream = form_connection(url.clone(), username, password, user_agent, disable_ssl_verification);
     let limited = xtream_connection::is_rate_limited(&xtream).await;
     let outcome = xtream_account::user_info(xtream.clone(), 10, limited).await;
     if outcome.cooldown_started {

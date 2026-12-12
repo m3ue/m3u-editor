@@ -168,6 +168,14 @@ export function effectsOf(
 }
 
 /** A number field's text as a number (or null when empty). */
+/** The HTML input type of a text-like field. */
+function inputType(type: string): string {
+    if (type === 'email' || type === 'date') {
+        return type;
+    }
+    return type === 'datetime' ? 'datetime-local' : 'text';
+}
+
 function asNumber(value: unknown): unknown {
     if (typeof value === 'number') {
         return value;
@@ -779,12 +787,16 @@ export function FormField({
                     onChange={(event) => onChange(event.target.files?.[0] ?? null)}
                 />
             )}
-            {(field.input.type === 'text' || field.input.type === 'email' || field.input.type === 'date' || field.input.type === 'cron') &&
+            {(field.input.type === 'text' ||
+                field.input.type === 'email' ||
+                field.input.type === 'date' ||
+                field.input.type === 'datetime' ||
+                field.input.type === 'cron') &&
                 (field.suffix || (onAction && field.actions.length > 0) || inlineTester ? (
                     <InputGroup>
                         <InputGroupInput
                             id={id}
-                            type={field.input.type === 'email' || field.input.type === 'date' ? field.input.type : 'text'}
+                            type={inputType(field.input.type)}
                             value={text}
                             placeholder={placeholder}
                             required={field.required}
@@ -807,7 +819,7 @@ export function FormField({
                 ) : (
                     <Input
                         id={id}
-                        type={field.input.type === 'email' || field.input.type === 'date' ? field.input.type : 'text'}
+                        type={inputType(field.input.type)}
                         value={text}
                         placeholder={placeholder}
                         required={field.required}

@@ -489,7 +489,10 @@ fn picker(
 }
 
 /// The custom names of the playlist's imported groups of `kind`, by their provider name.
-async fn group_names(playlist_id: i64, kind: &str) -> laravel::Result<BTreeMap<String, String>> {
+pub(in crate::http::handlers::ui::playlists) async fn group_names(
+    playlist_id: i64,
+    kind: &str,
+) -> laravel::Result<BTreeMap<String, String>> {
     Ok(Group::query()
         .filter(Group::playlist_id.eq(playlist_id) & Group::kind.eq(kind) & Group::deleted_at.is_null())
         .get()
@@ -500,7 +503,9 @@ async fn group_names(playlist_id: i64, kind: &str) -> laravel::Result<BTreeMap<S
 }
 
 /// The custom names of the playlist's imported categories, by their provider name.
-async fn category_names(playlist_id: i64) -> laravel::Result<BTreeMap<String, String>> {
+pub(in crate::http::handlers::ui::playlists) async fn category_names(
+    playlist_id: i64,
+) -> laravel::Result<BTreeMap<String, String>> {
     Ok(Category::query()
         .filter(Category::playlist_id.eq(playlist_id))
         .get()
@@ -511,7 +516,7 @@ async fn category_names(playlist_id: i64) -> laravel::Result<BTreeMap<String, St
 }
 
 /// `SourceGroup::labelWithProviderName()`: a renamed group's custom name, with the provider's.
-fn label_for(name: &str, custom: &BTreeMap<String, String>) -> String {
+pub(in crate::http::handlers::ui::playlists) fn label_for(name: &str, custom: &BTreeMap<String, String>) -> String {
     match custom.get(name) {
         Some(custom) if !custom.is_empty() && custom != name => {
             let custom: &str = custom;

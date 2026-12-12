@@ -130,8 +130,8 @@ enum Cursor {
     Unsorted(Option<i64>),
 }
 
-/// One page of enabled series after the cursor.
-async fn page(playlist: &Playlist, cursor: &Cursor) -> laravel::Result<Vec<OutputSeries>> {
+/// The playlist's enabled series (an alias's filtered), without columns or ordering.
+pub async fn scope(playlist: &Playlist) -> laravel::Result<Builder> {
     let alias = playlist.alias.as_ref();
     let merged = match playlist.kind {
         Kind::Merged => Some(playlist.id),
@@ -144,7 +144,7 @@ async fn page(playlist: &Playlist, cursor: &Cursor) -> laravel::Result<Vec<Outpu
         _ => None,
     };
 
-    let series = db::table("series").select(OutputSeries::COLUMNS);
+    let series = db::table("series");
     let owned = if let Some(id) = custom {
         series
             .join(
@@ -171,7 +171,12 @@ async fn page(playlist: &Playlist, cursor: &Cursor) -> laravel::Result<Vec<Outpu
         Some(alias) => alias.series_condition().await?,
         None => None,
     };
-    let enabled = owned.filter(alias_condition).filter(col("series.enabled").eq(true));
+    Ok(owned.filter(alias_condition).filter(col("series.enabled").eq(true)))
+}
+
+/// One page of enabled series after the cursor.
+async fn page(playlist: &Playlist, cursor: &Cursor) -> laravel::Result<Vec<OutputSeries>> {
+    let enabled = scope(playlist).await?.select(OutputSeries::COLUMNS);
     let paged = match cursor.clone() {
         Cursor::Sorted(after) => enabled
             .filter(col("series.sort").is_not_null())

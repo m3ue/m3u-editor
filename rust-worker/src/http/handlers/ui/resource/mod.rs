@@ -685,6 +685,7 @@ pub enum Icon {
     FileText,
     Film,
     Fingerprint,
+    Funnel,
     Globe,
     IdCard,
     Image,
@@ -709,6 +710,7 @@ pub enum Icon {
     ScrollText,
     Search,
     Send,
+    Server,
     Settings,
     ShieldAlert,
     ShieldCheck,
@@ -1167,6 +1169,11 @@ pub enum Input {
     Date {
         default: Option<String>,
     },
+    /// A date and time (Filament's `DateTimePicker` without seconds), sent as
+    /// `YYYY-MM-DDTHH:MM`.
+    Datetime {
+        default: Option<String>,
+    },
     Textarea {
         default: Option<String>,
     },
@@ -1616,6 +1623,10 @@ impl Field {
 
     pub fn date(name: &str, label: &str) -> Self {
         Self::new(name, label, Input::Date { default: None })
+    }
+
+    pub fn datetime(name: &str, label: &str) -> Self {
+        Self::new(name, label, Input::Datetime { default: None })
     }
 
     pub fn textarea(name: &str, label: &str) -> Self {
@@ -2101,6 +2112,7 @@ impl Field {
             Input::Text { default }
             | Input::Email { default }
             | Input::Date { default }
+            | Input::Datetime { default }
             | Input::Textarea { default }
             | Input::Select { default, .. }
             | Input::Buttons { default, .. }

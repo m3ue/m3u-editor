@@ -12,6 +12,7 @@ use crate::models::User;
 /// The paths whose list page the UI serves (`make:resource` adds them). Their other pages
 /// (create, edit, view) and the editor's routes under them stay here.
 const PORTED: &[&str] = &[
+    "aliases",
     "assets",
     "cached-downloads",
     "categories",

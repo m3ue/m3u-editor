@@ -2,6 +2,7 @@
 //! File Settings (`stream_file_settings`), and what the playlist forms share (`default_auth`,
 //! `tabs`).
 
+mod aliases;
 mod combined;
 mod custom;
 mod default_auth;
@@ -106,6 +107,7 @@ pub(super) fn routes(route: &mut Router) {
         "/playlists/{record}/dynamic-groups/providers",
         sources::dynamic_groups::providers,
     );
+    aliases::routes(route);
     custom::routes(route);
     merged::routes(route);
     stream_file_settings::routes(route);
