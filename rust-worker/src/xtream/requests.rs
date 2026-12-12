@@ -903,6 +903,42 @@ async fn complete(
     Ok(completed)
 }
 
+/// `approveRequest()` and `rejectRequest()`: a pending request reviewed, when it still was
+/// pending, then the change broadcast and the requester notified.
+pub(crate) async fn review(
+    request: &MediaRequest,
+    approved: bool,
+    reviewer_id: i64,
+    integration_name: Option<&str>,
+    timezone: &TimeZone,
+) -> laravel::Result<()> {
+    let now = app_time::to_second(app_time::now(timezone));
+    let updated = laravel::model::update!(MediaRequest::query()
+        .filter(MediaRequest::id.eq(request.id) & MediaRequest::status.eq("pending")) {
+        status: if approved { "approved" } else { "rejected" },
+        reviewed_at: Some(now),
+        reviewed_by_user_id: Some(reviewer_id),
+        updated_at: Some(now),
+    })
+    .await?;
+    if updated != 1 {
+        return Ok(());
+    }
+    let Some(reviewed) = MediaRequest::query()
+        .filter(MediaRequest::id.eq(request.id))
+        .first()
+        .await?
+    else {
+        return Ok(());
+    };
+    let (title, status) = if approved {
+        ("Request Approved", "success")
+    } else {
+        ("Request Rejected", "warning")
+    };
+    announce_transition(&reviewed, integration_name, title, status, timezone).await
+}
+
 /// `ContentRequestService::announceTransition()`: `MediaRequestStatusEvent` on the requesting
 /// Playlist Auth's channel, and a TV notification for it.
 async fn announce_transition(

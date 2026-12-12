@@ -7,6 +7,7 @@ import {
     Clapperboard,
     CloudDownload,
     Cog,
+    Download,
     FileClock,
     Film,
     HardDrive,
@@ -134,6 +135,7 @@ export const navigation: NavSection[] = [
             },
             { title: 'Sports', href: '/sports-games', icon: Trophy, ported: true },
             { title: 'Cached Downloads', href: '/cached-downloads', icon: CloudDownload, ported: true },
+            { title: 'Download Queue', href: '/download-queue', icon: Download, ported: true },
         ],
     },
     {

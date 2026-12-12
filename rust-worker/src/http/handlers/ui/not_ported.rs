@@ -23,6 +23,7 @@ const PORTED: &[&str] = &[
     "channels",
     "custom-playlists",
     "devices",
+    "download-queue",
     "dvr-recording-rules",
     "dvr-recordings",
     "dynamic-groups",

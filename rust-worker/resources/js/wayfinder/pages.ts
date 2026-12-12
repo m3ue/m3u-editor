@@ -531,6 +531,28 @@ export type Pagination = { page: number, per_page: number, total: number, last_p
 export type Person = { name: string, photo: string | null, bio: string | null, };
 
 /**
+ * An integration's card.
+ */
+export type QueueGroup = { id: number, name: string, type: string, items: Array<QueueItem>, 
+/**
+ * The live queue didn't answer and nothing was recorded for it.
+ */
+error: boolean, };
+
+/**
+ * A row of a card.
+ */
+export type QueueItem = { title: string, status: string, progress: number, quality: string | null, protocol: string | null, indexer: string | null, episode: string | null, size: number, formatted_size: string, time_left: string | null, 
+/**
+ * `webhook`, `snapshot`, `live` or `media_request`.
+ */
+source: string, 
+/**
+ * How long ago the last event was.
+ */
+last_event: string | null, event_id: number | null, media_request_id: number | null, requested_by: string | null, can_dismiss: boolean, };
+
+/**
  * The infolist's entries, formatted.
  */
 export type RecordingDetails = { title: string, subtitle: string | null, status: string, status_tone: Tone, post_processing_step: string | null, channel: string | null, playlist: string | null, season: number | null, episode: number | null, description: string | null, scheduled_start: string, scheduled_end: string, actual_start: string | null, actual_end: string | null, duration: string, file_size: string, file_path: string, error_message: string | null, series_poster: string | null, episode_cover: string | null, programme_icon: string | null, channel_icon: string | null, };
@@ -939,6 +961,12 @@ export type DevicesProfiles = {
 /** The page. */
 export type DevicesRegistered = {
     table: Table;
+};
+
+/** The props of the page `download-queue/Index`. */
+export type DownloadQueueIndex = {
+    title: string;
+    groups: Array<QueueGroup>;
 };
 
 /** A rule's form page. */
@@ -1384,6 +1412,7 @@ export type PagePropsByComponent = {
     'devices/ProfileForm': DevicesProfileForm;
     'devices/Profiles': DevicesProfiles;
     'devices/Registered': DevicesRegistered;
+    'download-queue/Index': DownloadQueueIndex;
     'dvr-recording-rules/Edit': DvrRecordingRulesEdit;
     'dvr-recording-rules/Index': DvrRecordingRulesIndex;
     'dvr-recordings/Index': DvrRecordingsIndex;

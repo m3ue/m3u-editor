@@ -16,7 +16,7 @@ mod info;
 pub mod library;
 pub mod login;
 mod panel;
-mod requests;
+pub(crate) mod requests;
 mod series_info;
 pub(crate) mod sports;
 mod stream_stats;

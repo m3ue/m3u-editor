@@ -1,11 +1,13 @@
-//! The media libraries: Media Servers (`servers/`).
+//! The media libraries: Media Servers (`servers/`) and the Download Queue (`download_queue`).
 
+mod download_queue;
 mod servers;
 
 use laravel::prelude::*;
 
 /// The domain's pages.
 pub(super) fn routes(route: &mut Router) {
+    download_queue::routes(route);
     route.get("/media-server-integrations", servers::index);
     servers::aio::routes(route);
     servers::emby::routes(route);

@@ -62,11 +62,16 @@ impl MediaRequest {
 pub struct ArrQueueEvent {
     pub id: i64,
     pub arr_integration_id: i64,
+    pub user_id: i64,
+    pub download_id: Option<String>,
     pub external_id: Option<String>,
     pub title: String,
+    pub event_type: String,
     pub status: String,
     pub quality: Option<String>,
     pub size: i64,
     pub progress: i16,
     pub last_event_at: Timestamp,
+    pub created_at: Option<Timestamp>,
+    pub updated_at: Option<Timestamp>,
 }

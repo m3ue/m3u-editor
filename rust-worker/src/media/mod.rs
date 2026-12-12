@@ -8,6 +8,7 @@ pub mod aiostreams_pending;
 pub mod aiostreams_quality;
 pub mod arr;
 pub mod arr_failback;
+pub mod arr_queue;
 pub mod assets;
 pub mod cached_content;
 pub mod cached_content_attempt;

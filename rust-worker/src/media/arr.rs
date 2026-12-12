@@ -33,6 +33,15 @@ pub struct Exists {
     pub has_file: bool,
 }
 
+/// What `request_episode()` did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EpisodeRequested {
+    /// The series was in the library: the episode searched (its Sonarr id).
+    Searched(i64),
+    /// The series was just added, its episode left to `RequestArrEpisode`.
+    SeriesAdded { series_id: i64, title: String },
+}
+
 /// `$series['seasonNumber' => ['episodeNumber' => hasFile]]` (`fetchEpisodeData()['status']`).
 pub type EpisodeStatus = BTreeMap<i64, BTreeMap<i64, bool>>;
 
@@ -296,6 +305,118 @@ impl<'a> Arr<'a> {
         self.logged(unmonitored.await, "unmonitor episode")
     }
 
+    /// Sonarr's `requestEpisode()` (through `safeCall()`): the series added with every season
+    /// unmonitored when the library hasn't it, then the episode monitored and searched. A series
+    /// just added hands the episode to `RequestArrEpisode`, as Sonarr indexes its episodes a
+    /// moment later. The error's message on failure.
+    pub async fn request_episode(
+        &self,
+        tvdb_id: i64,
+        season: i64,
+        episode: i64,
+        quality_profile_id: Option<i64>,
+        root_folder_path: Option<String>,
+    ) -> Result<EpisodeRequested, String> {
+        let requested = async {
+            let lookup = Self::json(
+                self.client()?
+                    .get("/series/lookup")
+                    .query([("term", format!("tvdb:{tvdb_id}"))]),
+            )
+            .await?;
+            let Some(series) = items(&lookup).into_iter().next() else {
+                return Err(laravel::Error::msg("Series not found via TVDB lookup."));
+            };
+            let series_title = get(&series, "title").map_or_else(|| "Unknown".to_owned(), php::to_string);
+            if let Some(series_id) = get(&series, "id").map(php::int).filter(|id| *id != 0) {
+                return self
+                    .monitor_and_search_episode(series_id, season, episode)
+                    .await
+                    .map(EpisodeRequested::Searched)
+                    .map_err(laravel::Error::msg);
+            }
+            let seasons: Vec<Value> = items(&field(&series, "seasons"))
+                .iter()
+                .map(
+                    |item| json!({ "seasonNumber": get(item, "seasonNumber").map_or(0, php::int), "monitored": false }),
+                )
+                .collect();
+            let added = Self::json(self.client()?.post("/series").json(json!({
+                "tvdbId": tvdb_id,
+                "title": field(&series, "title"),
+                "titleSlug": field(&series, "titleSlug"),
+                "qualityProfileId": quality_profile_id.or(self.integration.quality_profile_id.map(i64::from)),
+                "rootFolderPath": root_folder_path.or_else(|| self.integration.root_folder_path.clone()),
+                "monitored": true,
+                "seasons": seasons,
+                "addOptions": { "searchForMissingEpisodes": false },
+            })))
+            .await?;
+            Ok(EpisodeRequested::SeriesAdded {
+                series_id: get(&added, "id").map_or(0, php::int),
+                title: series_title,
+            })
+        };
+        requested.await.map_err(|error| {
+            tracing::warn!(
+                integration_id = self.integration.id,
+                "ArrService: request episode S{season}E{episode} failed: {error}"
+            );
+            error.to_string()
+        })
+    }
+
+    /// Sonarr's `monitorAndSearchEpisode()` (through `safeCall()`): the episode monitored and an
+    /// `EpisodeSearch` sent, in one attempt. Its Sonarr id, or why not (one not indexed yet
+    /// included, so `RequestArrEpisode` tries again).
+    pub async fn monitor_and_search_episode(&self, series_id: i64, season: i64, episode: i64) -> Result<i64, String> {
+        let searched = async {
+            let Some(episode_id) = self.resolve_episode_id(series_id, season, episode).await? else {
+                return Err(laravel::Error::msg(format!(
+                    "Episode S{season}E{episode} not yet indexed."
+                )));
+            };
+            self.client()?
+                .put("/episode/monitor")
+                .json(json!({"episodeIds": [episode_id], "monitored": true}))
+                .send()
+                .await?;
+            self.client()?
+                .post("/command")
+                .json(json!({"name": "EpisodeSearch", "episodeIds": [episode_id]}))
+                .send()
+                .await?;
+            Ok(episode_id)
+        };
+        searched.await.map_err(|error| {
+            tracing::warn!(
+                integration_id = self.integration.id,
+                "ArrService: monitor and search episode S{season}E{episode} failed: {error}"
+            );
+            error.to_string()
+        })
+    }
+
+    /// `resolveEpisodeId()`, one attempt: the episode's Sonarr id, `None` when it isn't indexed.
+    async fn resolve_episode_id(&self, series_id: i64, season: i64, episode: i64) -> laravel::Result<Option<i64>> {
+        let response = self
+            .client()?
+            .get("/episode")
+            .query([("seriesId", series_id), ("seasonNumber", season)])
+            .send()
+            .await;
+        let Ok(response) = response else {
+            return Ok(None);
+        };
+        let body: Value = serde_json::from_slice(response.bytes())
+            .map(php::decoded_as_array)
+            .unwrap_or(Value::Null);
+        Ok(items(&body)
+            .iter()
+            .find(|item| get(item, "episodeNumber").is_some_and(|number| php::int(number) == episode))
+            .and_then(|item| get(item, "id").map(php::int)))
+    }
+
     /// `safeCall()`'s logging: whether the call worked.
     fn logged(&self, outcome: laravel::Result<()>, operation: &str) -> bool {
         match outcome {
@@ -312,6 +433,12 @@ impl<'a> Arr<'a> {
 
     /// `fetchQueue()`: the download queue (5 seconds, one attempt, empty on an error status).
     pub async fn queue(&self) -> laravel::Result<Vec<Value>> {
+        Ok(self.live_queue().await?.unwrap_or_default())
+    }
+
+    /// The download queue as the Download Queue polls it: `None` when the server answered
+    /// with an error status (`ArrQueueMonitor::loadQueues()`'s pooled request).
+    pub async fn live_queue(&self) -> laravel::Result<Option<Vec<Value>>> {
         let request = match self.kind {
             Kind::Radarr => self.base()?.get("/queue").query([("includeMovie", "true")]),
             Kind::Sonarr => self
@@ -321,15 +448,17 @@ impl<'a> Arr<'a> {
         };
         let response = request.timeout(5.seconds()).send().await?;
         if !response.status().is_success() {
-            return Ok(Vec::new());
+            return Ok(None);
         }
         let body: Value = serde_json::from_slice(response.bytes())
             .map(php::decoded_as_array)
             .unwrap_or(Value::Null);
-        Ok(items(&field(&body, "records"))
-            .iter()
-            .map(|record| queue_record(record, self.kind))
-            .collect())
+        Ok(Some(
+            items(&field(&body, "records"))
+                .iter()
+                .map(|record| queue_record(record, self.kind))
+                .collect(),
+        ))
     }
 }
 
@@ -437,15 +566,28 @@ fn queue_record(record: &Value, kind: Kind) -> Value {
     let quality = get(record, "quality")
         .and_then(|quality| get(quality, "quality"))
         .map_or(Value::Null, |quality| field(quality, "name"));
+    let episode = get(record, "episode").map(|episode| {
+        let number = |key: &str| format!("{:02}", get(episode, key).map_or(0, php::int));
+        let label = format!("S{}E{}", number("seasonNumber"), number("episodeNumber"));
+        match get(episode, "title").filter(|title| php::truthy(title)) {
+            Some(title) => format!("{label} · {}", php::to_string(title)),
+            None => label,
+        }
+    });
     json!({
+        "id": field(record, "id"),
+        "downloadId": field(record, "downloadId"),
         "externalId": field(&title, external_key),
         "title": get(&title, "title").or_else(|| get(record, "title")).cloned().unwrap_or(json!("Unknown")),
         "status": get(record, "status").cloned().unwrap_or(json!("unknown")),
         "progress": progress.clamp(0, 100),
         "size": size,
+        "sizeLeft": size_left,
         "timeLeft": field(record, "timeleft"),
         "quality": quality,
         "protocol": field(record, "protocol"),
+        "indexer": field(record, "indexer"),
+        "episode": episode,
         "trackedDownloadState": field(record, "trackedDownloadState"),
         // Sonarr's, for matching a queued episode
         "seasonNumber": get(record, "episode").and_then(|episode| get(episode, "seasonNumber")).map_or(Value::Null, |number| json!(php::int(number))),
