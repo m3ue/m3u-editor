@@ -1,9 +1,11 @@
-//! The old panel's Tools: Assets, Post Processing, Channel Scrubbers and Release Logs.
+//! The old panel's Tools: Assets, Post Processing, Channel Scrubbers, Release Logs and System
+//! Health.
 
 mod assets;
 mod channel_scrubbers;
 mod post_processes;
 mod release_logs;
+mod system_health;
 
 use laravel::prelude::*;
 
@@ -21,4 +23,5 @@ pub(super) fn routes(route: &mut Router) {
     channel_scrubbers::routes(route);
     route.get("/release-logs", release_logs::index);
     route.post("/release-logs/refresh", release_logs::refresh);
+    system_health::routes(route);
 }

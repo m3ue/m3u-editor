@@ -31,6 +31,7 @@ pub mod prune;
 pub mod settings;
 pub mod storage;
 pub mod strings;
+pub mod system_health;
 pub mod update_check;
 pub mod url;
 pub mod version;

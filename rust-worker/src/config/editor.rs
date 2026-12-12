@@ -327,6 +327,27 @@ pub struct Editor {
     #[env("ALLOWED_PLAYLIST_DOMAINS")]
     pub allowed_playlist_domains: Option<String>,
 
+    /// `env('NGINX_ENABLED', true)`: whether the container runs its own nginx.
+    #[env("NGINX_ENABLED")]
+    pub nginx_enabled: Option<String>,
+
+    /// `env('NETWORK_BROADCAST_ENABLED', false)`: whether the network broadcast worker runs.
+    #[env("NETWORK_BROADCAST_ENABLED")]
+    pub network_broadcast_enabled: Option<String>,
+
+    /// `env('GIT_COMMIT')` (`config('dev.git.commit')`): the build's commit, without a
+    /// `.git-info` file.
+    #[env("GIT_COMMIT")]
+    pub git_commit: Option<String>,
+
+    /// `env('REDIS_HOST', '127.0.0.1')` and `env('REDIS_SERVER_PORT')`, as System Health shows
+    /// them (the connection itself is `config::redis`'s).
+    #[env("REDIS_HOST")]
+    pub redis_host: Option<String>,
+
+    #[env("REDIS_SERVER_PORT")]
+    pub redis_server_port: Option<String>,
+
     /// `env('SHOW_WAN_DETAILS')`: shows the server's WAN address in the top bar, over the
     /// `output_wan_address` setting.
     #[env("SHOW_WAN_DETAILS")]
@@ -649,6 +670,16 @@ impl Editor {
     /// `config('dev.show_wan_details')` as a bool: `None` when unset.
     pub fn show_wan_details(&self) -> Option<bool> {
         Self::env_value(self.show_wan_details.as_deref()).map(crate::xtream::features::php_env_truthy)
+    }
+
+    /// `config('app.nginx_enabled')`: on unless set false.
+    pub fn nginx_enabled(&self) -> bool {
+        Self::env_value(self.nginx_enabled.as_deref()).is_none_or(crate::xtream::features::php_env_truthy)
+    }
+
+    /// `config('app.network_broadcast_enabled')`: off unless set true.
+    pub fn network_broadcast_enabled(&self) -> bool {
+        Self::env_value(self.network_broadcast_enabled.as_deref()).is_some_and(crate::xtream::features::php_env_truthy)
     }
 
     /// `config('dev.timezone')` (`TZ`): `None` when unset or empty.

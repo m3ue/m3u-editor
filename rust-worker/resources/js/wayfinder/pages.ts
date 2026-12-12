@@ -328,6 +328,11 @@ export type GroupSummary = { id: number, name: string, kind: string, playlist: s
 diff: Array<DiffBadge>, tmdb_params: Array<[string, string]>, };
 
 /**
+ * A section of the report (Filament's `Section`).
+ */
+export type HealthSection = { title: string, description: string | null, icon: Icon, collapsed: boolean, details: Array<Detail>, };
+
+/**
  * The icons actions may show (Lucide's, in `components/resource/icons.ts`). Add one in both
  * places.
  */
@@ -1187,6 +1192,13 @@ export type StreamProfilesIndex = {
     table: Table;
 };
 
+/** The props of the page `system-health/Index`. */
+export type SystemHealthIndex = {
+    subheading: string;
+    actions: Array<Action>;
+    sections: Array<HealthSection>;
+};
+
 /** The users. */
 export type UsersIndex = {
     table: Table;
@@ -1317,6 +1329,7 @@ export type PagePropsByComponent = {
     'stream-file-settings/Index': StreamFileSettingsIndex;
     'stream-profiles/Edit': StreamProfilesEdit;
     'stream-profiles/Index': StreamProfilesIndex;
+    'system-health/Index': SystemHealthIndex;
     'users/Index': UsersIndex;
     'vod-groups/Index': VodGroupsIndex;
     'vods/Index': VodsIndex;

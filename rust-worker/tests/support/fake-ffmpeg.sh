@@ -2,6 +2,11 @@
 # A stand-in ffmpeg for the DVR tests (DVR_FFMPEG_PATH): joins the files its concat list
 # (`-i <list>`) names into the output (the last argument), writing its arguments beside the
 # output. A list naming a "broken" segment fails, as ffmpeg would on a segment it can't read.
+# `-version` (System Health) prints a version line and writes nothing.
+if [ "$1" = "-version" ]; then
+    echo "ffmpeg version 7.1-fake Copyright (c) the FFmpeg developers"
+    exit 0
+fi
 list=""
 previous=""
 for argument in "$@"; do

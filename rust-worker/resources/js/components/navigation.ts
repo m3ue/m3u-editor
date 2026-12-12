@@ -248,7 +248,7 @@ export const navigation: NavSection[] = [
                     { title: 'Release Logs', href: '/release-logs', ported: true },
                 ],
             },
-            { title: 'System Health', href: '/system-health', icon: HeartPulse },
+            { title: 'System Health', href: '/system-health', icon: HeartPulse, ported: true },
             { title: 'Backup & Restore', href: '/backups', ported: true, icon: HardDrive, adminOnly: true },
         ],
     },

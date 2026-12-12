@@ -44,6 +44,7 @@ const PORTED: &[&str] = &[
     "settings",
     "stream-file-settings",
     "stream-profiles",
+    "system-health",
     "users",
     "vod-dynamic-groups",
     "vod-groups",
