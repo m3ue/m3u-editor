@@ -263,7 +263,7 @@ export function DataTable({ table }: { table: Table }) {
                                         <TableCell key={column.name}>
                                             <Cell column={column} row={row} />
                                             {row.descriptions[column.name] && (
-                                                <div className="text-xs text-muted-foreground">
+                                                <div className="max-w-xl min-w-64 text-xs whitespace-normal text-muted-foreground">
                                                     {row.descriptions[column.name]}
                                                 </div>
                                             )}
