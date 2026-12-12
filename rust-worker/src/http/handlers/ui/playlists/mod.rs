@@ -9,6 +9,7 @@ mod custom;
 mod default_auth;
 mod merged;
 pub(in crate::http::handlers::ui) mod sources;
+mod sports;
 mod stream_file_settings;
 mod tabs;
 mod viewers;
@@ -113,6 +114,7 @@ pub(super) fn routes(route: &mut Router) {
     auths::routes(route);
     custom::routes(route);
     merged::routes(route);
+    sports::routes(route);
     stream_file_settings::routes(route);
     viewers::routes(route);
     // make:resource adds routes above this line

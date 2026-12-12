@@ -46,17 +46,11 @@ fn class(playlist: &Playlist) -> &'static str {
     }
 }
 
-/// `channelsFor()`: by `{league_id}:{fixture_id}`, each game's channels, strongest first.
-pub async fn channels_for(
-    sports: &Sports,
-    playlist: &Playlist,
-    league_ids: &[String],
-    from: Timestamp,
-    to: Timestamp,
-) -> laravel::Result<Value> {
+/// `cacheKey()`: a run's key, shared with the editor.
+fn cache_key(playlist: &Playlist, league_ids: &[String], from: Timestamp, to: Timestamp) -> String {
     let mut sorted = league_ids.to_vec();
     sorted.sort();
-    let key = format!(
+    format!(
         "sports:channels:{}",
         crate::support::hash::sha1(&format!(
             "{}|{}|{}|{}|{}",
@@ -66,7 +60,23 @@ pub async fn channels_for(
             from.as_second(),
             to.as_second()
         ))
-    );
+    )
+}
+
+/// `forget()`: the run for these games, so the next one matches again.
+pub async fn forget(playlist: &Playlist, league_ids: &[String], from: Timestamp, to: Timestamp) {
+    php_cache::pull(&cache_key(playlist, league_ids, from, to)).await;
+}
+
+/// `channelsFor()`: by `{league_id}:{fixture_id}`, each game's channels, strongest first.
+pub async fn channels_for(
+    sports: &Sports,
+    playlist: &Playlist,
+    league_ids: &[String],
+    from: Timestamp,
+    to: Timestamp,
+) -> laravel::Result<Value> {
+    let key = cache_key(playlist, league_ids, from, to);
     let found = match php_cache::get(&key).await {
         Some(cached) => cached,
         None => {

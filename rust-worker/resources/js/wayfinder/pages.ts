@@ -608,6 +608,11 @@ export type ShowCard = { title: string, next_air_date_human: string | null, is_n
 export type Sort = { column: string, direction: Direction, };
 
 /**
+ * A league the page can pick.
+ */
+export type SportsLeague = { id: string, name: string, abbreviation: string, sport_name: string, };
+
+/**
  * A stats widget's card (Filament's `StatsOverviewWidget\Stat`): its value, with a line of
  * description and an icon below it.
  */
@@ -1223,6 +1228,23 @@ export type SourcesMigrateProvider = {
     table: Table;
 };
 
+/** The props of the page `sports-games/Index`. */
+export type SportsGamesIndex = {
+    /** The user's playlists, by name. */
+    playlists: Array<Choice>;
+    playlist_id: number | null;
+    /** The day shown, `Y-m-d` in the app's time zone, and the reach around today. */
+    day: string;
+    today: string;
+    min_day: string;
+    max_day: string;
+    /** The leagues Sports serves, and the picked ones it still serves (at most [`MAX_LEAGUES`]). */
+    leagues: Array<SportsLeague>;
+    league_ids: Array<string>;
+    max_leagues: number;
+    columns: Array<TableSelectColumn>;
+};
+
 /** A setting's form page. */
 export type StreamFileSettingsEdit = {
     title: string;
@@ -1383,6 +1405,7 @@ export type PagePropsByComponent = {
     'sources/Edit': SourcesEdit;
     'sources/Index': SourcesIndex;
     'sources/MigrateProvider': SourcesMigrateProvider;
+    'sports-games/Index': SportsGamesIndex;
     'stream-file-settings/Edit': StreamFileSettingsEdit;
     'stream-file-settings/Index': StreamFileSettingsIndex;
     'stream-profiles/Edit': StreamProfilesEdit;

@@ -45,6 +45,7 @@ const PORTED: &[&str] = &[
     "series",
     "series-dynamic-groups",
     "settings",
+    "sports-games",
     "stream-file-settings",
     "stream-profiles",
     "system-health",

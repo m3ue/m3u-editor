@@ -26,3 +26,33 @@ export function __(key: string, replace: Record<string, string | number> = {}): 
     }
     return line;
 }
+
+/**
+ * `trans_choice($key, $count, $replace)`: the line's `|`-separated form for `count` (an explicit
+ * `{n}` or `[a,b]` range first, else singular for one and plural otherwise), with `:count` added.
+ */
+export function trans_choice(key: string, count: number, replace: Record<string, string | number> = {}): string {
+    const segments = (lines[key] ?? key).split('|');
+    let picked: string | undefined;
+    for (const segment of segments) {
+        const exact = segment.match(/^\s*\{(\d+)\}\s*/);
+        const range = segment.match(/^\s*\[(\d+|\*),\s*(\d+|\*)\]\s*/);
+        if (exact && Number(exact[1]) === count) {
+            picked = segment.slice(exact[0].length);
+        } else if (range && (range[1] === '*' || count >= Number(range[1])) && (range[2] === '*' || count <= Number(range[2]))) {
+            picked = segment.slice(range[0].length);
+        }
+        if (picked !== undefined) {
+            break;
+        }
+    }
+    if (picked === undefined) {
+        const plain = segments.map((segment) => segment.replace(/^\s*(\{\d+\}|\[(\d+|\*),\s*(\d+|\*)\])\s*/, ''));
+        picked = plain[count === 1 ? 0 : Math.min(1, plain.length - 1)];
+    }
+    let line = picked;
+    for (const [name, value] of Object.entries({ ...replace, count }).sort(([a], [b]) => b.length - a.length)) {
+        line = line.replaceAll(`:${name}`, String(value));
+    }
+    return line;
+}
