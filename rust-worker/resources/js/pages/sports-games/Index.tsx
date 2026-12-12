@@ -6,7 +6,7 @@ import { TableSelect } from '@/components/resource/table-select';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '@/components/ui/input-group';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
@@ -710,7 +710,7 @@ export default function Index({
                 <p className="text-sm text-muted-foreground">{__('Scores and stats for each game, and the channels in this playlist showing it.')}</p>
                 <div className="grid gap-4 md:grid-cols-3">
                     <div className="grid content-start gap-1.5">
-                        <div className="flex items-center justify-between gap-2">
+                        <div className="flex h-6 items-center justify-between gap-2">
                             <Label>{__('Playlist')}</Label>
                             {watchableGames && (
                                 <Button
@@ -745,7 +745,7 @@ export default function Index({
                         </Select>
                     </div>
                     <div className="grid content-start gap-1.5">
-                        <div className="flex items-center justify-between gap-2">
+                        <div className="flex h-6 items-center justify-between gap-2">
                             <Label htmlFor="day">{__('Date')}</Label>
                             {day !== today && (
                                 <Button variant="ghost" size="xs" onClick={() => visit({ day: today })}>
@@ -754,37 +754,40 @@ export default function Index({
                                 </Button>
                             )}
                         </div>
-                        <div className="flex gap-1">
-                            <Button
-                                variant="outline"
-                                size="icon"
-                                aria-label={__('Previous day')}
-                                disabled={day <= min_day}
-                                onClick={() => visit({ day: shiftDay(day, -1) })}
-                            >
-                                <ChevronLeft />
-                            </Button>
-                            <Input
+                        <InputGroup>
+                            <InputGroupAddon>
+                                <InputGroupButton
+                                    size="icon-xs"
+                                    aria-label={__('Previous day')}
+                                    disabled={day <= min_day}
+                                    onClick={() => visit({ day: shiftDay(day, -1) })}
+                                >
+                                    <ChevronLeft />
+                                </InputGroupButton>
+                            </InputGroupAddon>
+                            <InputGroupInput
                                 id="day"
                                 type="date"
+                                className="text-center"
                                 value={day}
                                 min={min_day}
                                 max={max_day}
                                 onChange={(event) => event.target.value !== '' && visit({ day: event.target.value })}
                             />
-                            <Button
-                                variant="outline"
-                                size="icon"
-                                aria-label={__('Next day')}
-                                disabled={day >= max_day}
-                                onClick={() => visit({ day: shiftDay(day, 1) })}
-                            >
-                                <ChevronRight />
-                            </Button>
-                        </div>
+                            <InputGroupAddon align="inline-end">
+                                <InputGroupButton
+                                    size="icon-xs"
+                                    aria-label={__('Next day')}
+                                    disabled={day >= max_day}
+                                    onClick={() => visit({ day: shiftDay(day, 1) })}
+                                >
+                                    <ChevronRight />
+                                </InputGroupButton>
+                            </InputGroupAddon>
+                        </InputGroup>
                     </div>
                     <div className="grid content-start gap-1.5">
-                        <div className="flex items-center justify-between gap-2">
+                        <div className="flex h-6 items-center justify-between gap-2">
                             <Label htmlFor="leagues">{__('Leagues')}</Label>
                             {league_ids.length > 0 && (
                                 <Button variant="ghost" size="xs" onClick={() => pickLeagues([])}>
@@ -802,6 +805,7 @@ export default function Index({
                             heading={__('Select leagues')}
                             value={league_ids}
                             onChange={pickLeagues}
+                            summary={(count) => trans_choice('{1} :count league selected|[2,*] :count leagues selected', count, { count })}
                         />
                     </div>
                 </div>

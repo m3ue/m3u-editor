@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, Search, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, Search, SquarePen, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
 import { Badge } from '@/components/ui/badge';
@@ -41,6 +41,7 @@ export function TableSelect({
     heading,
     value,
     onChange,
+    summary,
 }: {
     id: string;
     url: string;
@@ -50,6 +51,8 @@ export function TableSelect({
     heading: string;
     value: string[];
     onChange: (value: string[]) => void;
+    /** Draws one full-width button reading this summary of the picks, in place of their badges. */
+    summary?: (count: number) => string;
 }) {
     const [open, setOpen] = useState(false);
     // The labels of values seen in the table, for the badges of ones picked there
@@ -58,7 +61,20 @@ export function TableSelect({
 
     return (
         <div className="grid gap-2">
-            {value.length > 0 && (
+            {summary ? (
+                <Button
+                    id={id}
+                    type="button"
+                    variant="outline"
+                    className="w-full"
+                    title={value.map(labelOf).join(', ')}
+                    onClick={() => setOpen(true)}
+                >
+                    {value.length > 0 ? summary(value.length) : __(button)}
+                    <SquarePen />
+                </Button>
+            ) : null}
+            {!summary && value.length > 0 && (
                 <div className="flex max-h-40 flex-wrap gap-1 overflow-y-auto">
                     {value.map((item) => (
                         <Badge key={item} variant="secondary" className="gap-1">
@@ -75,10 +91,12 @@ export function TableSelect({
                     ))}
                 </div>
             )}
-            <Button id={id} type="button" variant="outline" className="w-fit" onClick={() => setOpen(true)}>
-                {__(button)}
-                {value.length > 0 && <Badge variant="secondary">{value.length.toLocaleString()}</Badge>}
-            </Button>
+            {!summary && (
+                <Button id={id} type="button" variant="outline" className="w-fit" onClick={() => setOpen(true)}>
+                    {__(button)}
+                    {value.length > 0 && <Badge variant="secondary">{value.length.toLocaleString()}</Badge>}
+                </Button>
+            )}
             {open && (
                 <TableSelectDialog
                     url={url}
