@@ -2,6 +2,7 @@
 //! password, and two-factor authentication, which Fortify's routes save.
 
 use laravel::auth::Authenticated;
+use laravel::prelude::*;
 use laravel_fortify::{Features, TwoFactorAuthenticatable};
 use laravel_rust_wayfinder::{Page, typescript};
 use serde::Serialize;
@@ -43,4 +44,25 @@ pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<l
         two_factor,
     }
     .render())
+}
+
+/// The language the user picked.
+#[laravel::input]
+#[validate(anyone)]
+pub struct LocaleInput {
+    #[validate(required, one_of("en", "fr", "de", "es", "zh_CN"), label = "Language")]
+    locale: String,
+}
+
+/// The user menu's language switcher: the pick is kept on the user (`PersistUserLocale`).
+pub async fn update_locale(
+    Authenticated(user): Authenticated<User>,
+    Valid(input): Valid<LocaleInput>,
+) -> laravel::Result<Redirect> {
+    let mut user = user;
+    laravel::model::update!(user {
+        locale: Some(input.locale)
+    })
+    .await?;
+    Ok(Redirect::back())
 }

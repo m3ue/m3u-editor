@@ -8,4 +8,5 @@ use laravel::prelude::*;
 /// The account's pages.
 pub(super) fn routes(route: &mut Router) {
     route.get("/profile", profile::show);
+    route.post("/profile/locale", profile::update_locale);
 }

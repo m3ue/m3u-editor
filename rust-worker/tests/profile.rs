@@ -216,3 +216,27 @@ async fn a_moved_panel_secret_is_read_as_confirmed(app: Application) -> laravel:
     assert_eq!(key.json()["secretKey"], "JBSWY3DPEHPK3PXP");
     Ok(())
 }
+
+#[laravel::test]
+async fn the_user_menu_switches_the_language(app: Application) -> laravel::Result<()> {
+    let user = user("taylor@example.com", Values::new()).await?;
+
+    app.post("/profile/locale")
+        .acting_as(&user)
+        .json(serde_json::json!({"locale": "tlh"}))
+        .await
+        .assert_invalid(&["locale"]);
+    app.post("/profile/locale")
+        .acting_as(&user)
+        .json(serde_json::json!({"locale": "de"}))
+        .await
+        .assert_redirect();
+    let user = reload(user.id).await?;
+    assert_eq!(user.locale.as_deref(), Some("de"));
+    app.get("/profile")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .equals("locale", "de");
+    Ok(())
+}

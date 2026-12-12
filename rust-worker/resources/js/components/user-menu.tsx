@@ -1,5 +1,5 @@
-import { Link, usePage } from '@inertiajs/react';
-import { ChevronsUpDown, KeyRound, LogOut, Monitor, Moon, Sun, UserRound } from 'lucide-react';
+import { Link, router, usePage } from '@inertiajs/react';
+import { ChevronsUpDown, KeyRound, Languages, LogOut, Monitor, Moon, Sun, UserRound } from 'lucide-react';
 import { useState } from 'react';
 
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
@@ -11,11 +11,23 @@ import {
     DropdownMenuRadioGroup,
     DropdownMenuRadioItem,
     DropdownMenuSeparator,
+    DropdownMenuSub,
+    DropdownMenuSubContent,
+    DropdownMenuSubTrigger,
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem, useSidebar } from '@/components/ui/sidebar';
 import { __ } from '@/lib/i18n';
 import { applyTheme, currentTheme, type Theme } from '@/lib/theme';
+
+/** The languages the editor is translated into, each named in itself. */
+const languages = [
+    { code: 'en', name: 'English' },
+    { code: 'fr', name: 'Français' },
+    { code: 'de', name: 'Deutsch' },
+    { code: 'es', name: 'Español' },
+    { code: 'zh_CN', name: '简体中文' },
+];
 
 function initials(name: string): string {
     return name
@@ -27,7 +39,7 @@ function initials(name: string): string {
 }
 
 export function UserMenu() {
-    const { user } = usePage().props;
+    const { user, locale, auto_login } = usePage().props;
     const { isMobile } = useSidebar();
     const [theme, setTheme] = useState<Theme>(currentTheme);
 
@@ -99,12 +111,38 @@ export function UserMenu() {
                             </DropdownMenuRadioItem>
                         </DropdownMenuRadioGroup>
                         <DropdownMenuSeparator />
-                        <DropdownMenuItem asChild>
-                            <Link href="/logout" method="post" as="button" className="w-full">
-                                <LogOut />
-                                {__('Sign out')}
-                            </Link>
-                        </DropdownMenuItem>
+                        <DropdownMenuSub>
+                            <DropdownMenuSubTrigger>
+                                <Languages />
+                                {__('Language')}
+                            </DropdownMenuSubTrigger>
+                            <DropdownMenuSubContent>
+                                <DropdownMenuRadioGroup
+                                    value={locale}
+                                    onValueChange={(code) =>
+                                        // The strings load once, at boot
+                                        router.post('/profile/locale', { locale: code }, { onSuccess: () => window.location.reload() })
+                                    }
+                                >
+                                    {languages.map((language) => (
+                                        <DropdownMenuRadioItem key={language.code} value={language.code}>
+                                            {language.name}
+                                        </DropdownMenuRadioItem>
+                                    ))}
+                                </DropdownMenuRadioGroup>
+                            </DropdownMenuSubContent>
+                        </DropdownMenuSub>
+                        {!auto_login && (
+                            <>
+                                <DropdownMenuSeparator />
+                                <DropdownMenuItem asChild>
+                                    <Link href="/logout" method="post" as="button" className="w-full">
+                                        <LogOut />
+                                        {__('Sign out')}
+                                    </Link>
+                                </DropdownMenuItem>
+                            </>
+                        )}
                     </DropdownMenuContent>
                 </DropdownMenu>
             </SidebarMenuItem>

@@ -11,4 +11,12 @@ export const show = $action<void, ['get', 'head']>({
     segments: ['profile'],
 });
 
-export default { show };
+/** `POST /profile/locale`: `app::http::handlers::ui::account::profile::update_locale` */
+export const updateLocale = $action<void, ['post']>({
+    handler: 'app::http::handlers::ui::account::profile::update_locale',
+    methods: ['post'],
+    uri: '/profile/locale',
+    segments: ['profile', 'locale'],
+});
+
+export default { show, updateLocale };
