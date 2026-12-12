@@ -13,7 +13,7 @@ use laravel::validation::{Sometimes, invalid};
 use laravel_rust_wayfinder::Page;
 use serde_json::{Value, json};
 
-use super::{PATH, aio, find, header_offered, plex, row_menu, scalar, timezone, type_options};
+use super::{PATH, aio, emby, find, header_offered, plex, row_menu, scalar, timezone, type_options};
 use crate::http::handlers::ui::content::series::{SeriesQuery, playlist_table as series_table};
 use crate::http::handlers::ui::content::vods::{VodQuery, playlist_table as vod_table};
 use crate::http::handlers::ui::resource::list::{fresh_timestamp, since};
@@ -101,8 +101,8 @@ pub async fn edit(
     .into_response())
 }
 
-/// The Movies and Series relation managers (not AIOStreams', whose content is added on
-/// demand): the playlist's VOD channels or series, on a tab each with its count.
+/// The relation managers: the playlist's Movies and Series (an AIOStreams server's added
+/// titles), and an Emby server's Managed Libraries, on a tab each with its count.
 async fn relation_table(
     user: &User,
     server: &MediaServerIntegration,
@@ -110,44 +110,59 @@ async fn relation_table(
     series: &SeriesQuery,
     root: &str,
 ) -> laravel::Result<Option<Table>> {
-    let Some(playlist) = server.playlist_id else {
-        return Ok(None);
-    };
+    let libraries = emby::offered(user, server);
     // AIOStreams lists only the titles added from its catalog (`AioStreams*RelationManager`)
     let aio = server.kind == "aiostreams";
-    let mut movie_count = Channel::query().filter(Channel::playlist_id.eq(playlist) & Channel::is_vod.eq(true));
-    let mut series_count = Series::query().filter(Series::playlist_id.eq(playlist));
-    if aio {
-        movie_count = movie_count.filter(Channel::is_custom.eq(true));
-        series_count = series_count.filter(Series::is_custom.eq(true));
-    }
-    let movie_count = movie_count.count().await? as i64;
-    let series_count = series_count.count().await? as i64;
-    let active = if movies.active_tab() == Some("series") {
-        "series"
-    } else {
-        "movies"
+    let counts = match server.playlist_id {
+        Some(playlist) => {
+            let mut movie_count = Channel::query().filter(Channel::playlist_id.eq(playlist) & Channel::is_vod.eq(true));
+            let mut series_count = Series::query().filter(Series::playlist_id.eq(playlist));
+            if aio {
+                movie_count = movie_count.filter(Channel::is_custom.eq(true));
+                series_count = series_count.filter(Series::is_custom.eq(true));
+            }
+            Some((movie_count.count().await? as i64, series_count.count().await? as i64))
+        }
+        None => None,
     };
-    let mut table = match (active, aio) {
-        ("series", true) => aio::series_table(user, playlist, series, root).await?,
-        ("series", false) => series_table(user, playlist, series, root).await?,
-        (_, true) => aio::movies_table(user, playlist, movies, root).await?,
-        (_, false) => vod_table(user, playlist, movies, root).await?,
-    };
-    table.tabs = vec![
-        TableTab::new(
+    let mut tabs = Vec::new();
+    if let Some((movie_count, series_count)) = counts {
+        tabs.push(TableTab::new(
             "movies",
             &lang::trans("Movies", &[]),
             Some(Icon::Film),
             Some(movie_count),
-        ),
-        TableTab::new(
+        ));
+        tabs.push(TableTab::new(
             "series",
             &lang::trans("Series", &[]),
             Some(Icon::Video),
             Some(series_count),
-        ),
-    ];
+        ));
+    }
+    if libraries {
+        tabs.push(TableTab::new(
+            "libraries",
+            &lang::trans("Managed Libraries", &[]),
+            Some(Icon::Layers),
+            Some(emby::count(server.id).await?),
+        ));
+    }
+    let active = match (movies.active_tab(), server.playlist_id) {
+        (Some("libraries"), _) | (_, None) if libraries => "libraries",
+        (Some("series"), Some(_)) => "series",
+        (_, Some(_)) => "movies",
+        (_, None) => return Ok(None),
+    };
+    let mut table = match (active, server.playlist_id, aio) {
+        ("libraries", _, _) => emby::table(server, &movies.table()).await?,
+        ("series", Some(playlist), true) => aio::series_table(user, playlist, series, root).await?,
+        ("series", Some(playlist), false) => series_table(user, playlist, series, root).await?,
+        (_, Some(playlist), true) => aio::movies_table(user, playlist, movies, root).await?,
+        (_, Some(playlist), false) => vod_table(user, playlist, movies, root).await?,
+        (_, None, _) => return Ok(None),
+    };
+    table.tabs = tabs;
     table.active_tab = Some(active.to_owned());
     Ok(Some(table))
 }
@@ -992,7 +1007,7 @@ async fn profile(user: &User, field: &str, value: Option<String>) -> laravel::Re
         .exists()
         .await?;
     if !owned {
-        invalid!(field => lang::trans("The selected :attribute is invalid.", &[("attribute", &lang::trans(if field.contains("movie") { "Movies" } else { "Series" }, &[]))]));
+        invalid!(field.to_owned() => lang::trans("The selected :attribute is invalid.", &[("attribute", &lang::trans(if field.contains("movie") { "Movies" } else { "Series" }, &[]))]));
     }
     Ok(Some(id))
 }

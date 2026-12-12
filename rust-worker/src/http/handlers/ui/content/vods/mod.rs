@@ -115,7 +115,7 @@ impl VodQuery {
         self.active_tab.as_deref()
     }
 
-    pub(in crate::http::handlers::ui::content) fn table(&self) -> TableQuery {
+    pub(in crate::http::handlers::ui) fn table(&self) -> TableQuery {
         TableQuery {
             search: self.search.clone(),
             sort: self.sort.clone(),

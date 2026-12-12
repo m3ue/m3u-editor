@@ -158,7 +158,7 @@ pub async fn register_publisher(context: &Context) -> laravel::Result<Reply> {
 }
 
 /// A plain `json` column keeps its text, so it is written as PHP's `json_encode()` text.
-fn json_column(value: &Value) -> Raw {
+pub fn json_column(value: &Value) -> Raw {
     let encoded = php::json_encode_ascii(value);
     db::raw!("{encoded}::json")
 }
@@ -174,7 +174,7 @@ fn items(value: Option<&Value>) -> Vec<Value> {
 
 /// `getEmbyPublisherWritablePaths()`: the managed setup's root, then up to 50 registered
 /// paths, each once and only when safe.
-fn writable_paths(managed_root: Option<&str>, registered: &[Value]) -> Vec<String> {
+pub fn writable_paths(managed_root: Option<&str>, registered: &[Value]) -> Vec<String> {
     let mut paths: Vec<String> = Vec::new();
     let mut add = |path: &str| {
         if is_safe_writable_path(path) && !paths.iter().any(|existing| existing == path) {
@@ -195,10 +195,16 @@ fn writable_paths(managed_root: Option<&str>, registered: &[Value]) -> Vec<Strin
 /// `MediaServerIntegration::isSafeWritablePath()`: an absolute Unix path, drive path or UNC
 /// share, without traversal, doubled separators or characters Windows rejects.
 pub fn is_safe_writable_path(path: &str) -> bool {
+    parse_remote_absolute_path(path).is_some()
+}
+
+/// `parseRemoteAbsolutePath()`: a safe path's style (Windows or not) and its segments, a
+/// Windows path's lowercased (a drive's letter and colon first).
+pub fn parse_remote_absolute_path(path: &str) -> Option<(bool, Vec<String>)> {
     let has_control = path.bytes().any(|byte| byte < 0x20 || byte == 0x7F);
     let has_scheme = Pattern::compile("/^[A-Za-z][A-Za-z0-9+.-]*:\\/\\//").is_ok_and(|scheme| scheme.is_match(path));
     if path.is_empty() || path.len() > 1024 || php_trim(path) != path || has_control || has_scheme {
-        return false;
+        return None;
     }
     let separator = |character: char| character == '/' || character == '\\';
     let doubled = |text: &str| {
@@ -207,23 +213,30 @@ pub fn is_safe_writable_path(path: &str) -> bool {
             .any(|pair| separator(pair[0] as char) && separator(pair[1] as char))
     };
     let traversal = |segments: &[&str]| segments.iter().any(|segment| matches!(*segment, "." | ".."));
+    let lowered = |segments: &[&str]| {
+        segments
+            .iter()
+            .map(|segment| segment.to_lowercase())
+            .collect::<Vec<_>>()
+    };
     if path.starts_with("\\\\") || path.starts_with("//") {
         if path.chars().take(3).filter(|character| separator(*character)).count() == 3 {
-            return false;
+            return None;
         }
         let body = &path[2..];
         if body.is_empty() || doubled(body) {
-            return false;
+            return None;
         }
         let body = body.trim_end_matches(separator);
         let segments: Vec<&str> = body.split(separator).collect();
-        return segments.len() >= 2 && !traversal(&segments) && !invalid_windows_segment(&segments);
+        return (segments.len() >= 2 && !traversal(&segments) && !invalid_windows_segment(&segments))
+            .then(|| (true, lowered(&segments)));
     }
     let bytes = path.as_bytes();
     if bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && separator(bytes[2] as char) {
         let body = &path[3..];
         if doubled(body) {
-            return false;
+            return None;
         }
         let body = body.trim_end_matches(separator);
         let segments: Vec<&str> = if body.is_empty() {
@@ -231,10 +244,15 @@ pub fn is_safe_writable_path(path: &str) -> bool {
         } else {
             body.split(separator).collect()
         };
-        return !traversal(&segments) && !invalid_windows_segment(&segments);
+        if traversal(&segments) || invalid_windows_segment(&segments) {
+            return None;
+        }
+        let mut parsed = vec![path[..2].to_lowercase()];
+        parsed.extend(lowered(&segments));
+        return Some((true, parsed));
     }
     if !path.starts_with('/') || path.contains('\\') || path.contains("//") {
-        return false;
+        return None;
     }
     let body = path.trim_matches('/');
     let segments: Vec<&str> = if body.is_empty() {
@@ -242,7 +260,22 @@ pub fn is_safe_writable_path(path: &str) -> bool {
     } else {
         body.split('/').collect()
     };
-    !traversal(&segments)
+    (!traversal(&segments)).then(|| (false, segments.iter().map(|segment| (*segment).to_owned()).collect()))
+}
+
+/// `MediaServerIntegration::isPathWithinWritableRoot()`: the path is the root or inside it.
+pub fn is_path_within_writable_root(path: &str, root: &str) -> bool {
+    match (parse_remote_absolute_path(path), parse_remote_absolute_path(root)) {
+        (Some((path_windows, path)), Some((root_windows, root))) => {
+            path_windows == root_windows && root.len() <= path.len() && path[..root.len()] == root[..]
+        }
+        _ => false,
+    }
+}
+
+/// `isPathWithinAnyWritableRoot()`.
+pub fn is_path_within_any_writable_root(path: &str, roots: &[String]) -> bool {
+    roots.iter().any(|root| is_path_within_writable_root(path, root))
 }
 
 /// `hasInvalidWindowsSegment()`.
@@ -282,6 +315,29 @@ pub async fn catalog(context: &Context) -> laravel::Result<Reply> {
         Ok(catalog) => Reply::ok(catalog),
         Err(Fatal) => Reply::server_error(),
     })
+}
+
+/// `EmbyPublicationCatalogService::buildMapping($mapping)['revision']`, for the UI's publish
+/// and reconcile. `None` where PHP would throw.
+pub async fn mapping_revision(
+    mapping: &EmbyLibraryMapping,
+    settings: &crate::support::settings::GeneralSettings,
+) -> laravel::Result<Option<String>> {
+    let timezone = app_time::timezone(Some(&settings.timezone_name()));
+    let mut builder = Builder {
+        user_id: mapping.user_id,
+        now: app_time::to_second(app_time::wall_clock(app_time::instant(), &timezone)),
+        timezone,
+        base_url: base_url(settings),
+        playlists: HashMap::new(),
+        custom_playlists: HashMap::new(),
+        users: HashMap::new(),
+    };
+    Ok(builder
+        .build_mapping(mapping)
+        .await?
+        .ok()
+        .map(|catalog| php::to_string(&catalog["revision"])))
 }
 
 /// `Channel::getProxyUrl()` without credentials for a channel's columns (`url`, `url_custom`,
@@ -1721,7 +1777,7 @@ fn disambiguate_folders(mut items: Vec<Map<String, Value>>) -> Vec<Map<String, V
 
 /// `EmbyLibraryMapping::redactSummary()`: URLs and secrets masked, control characters
 /// spaced, at most 500 columns.
-fn redact_summary(summary: Option<&str>) -> Option<String> {
+pub fn redact_summary(summary: Option<&str>) -> Option<String> {
     let summary = summary.filter(|summary| !php_trim(summary).is_empty())?;
     let replace = |pattern: &str, subject: String, replacement: &str| {
         Pattern::compile(pattern)

@@ -396,7 +396,11 @@ export function FormField({
         const toggle = (option: string, on: boolean) =>
             onChange(on ? [...checked, option] : checked.filter((item) => item !== option));
         const source = field.input.options_field ? (context ?? {})[field.input.options_field] : undefined;
-        const options = field.input.options_field ? (Array.isArray(source) ? (source as Choice[]) : []) : field.input.options;
+        const options = field.input.options_field
+            ? Array.isArray(source)
+                ? (source as Choice[])
+                : []
+            : optionsFor(field, field.input.options, context ?? {});
         const values = options.map((option) => option.value);
         const allChecked = values.every((option) => checked.includes(option));
 

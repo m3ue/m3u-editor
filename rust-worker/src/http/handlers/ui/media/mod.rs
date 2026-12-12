@@ -8,6 +8,7 @@ use laravel::prelude::*;
 pub(super) fn routes(route: &mut Router) {
     route.get("/media-server-integrations", servers::index);
     servers::aio::routes(route);
+    servers::emby::routes(route);
     route.post("/media-server-integrations", servers::form::store);
     route.get("/media-server-integrations/create", servers::form::create);
     route.get("/media-server-integrations/{record}/edit", servers::form::edit);

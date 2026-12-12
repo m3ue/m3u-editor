@@ -13,7 +13,7 @@ pub(crate) mod epg;
 mod favorites;
 pub mod features;
 mod info;
-mod library;
+pub mod library;
 pub mod login;
 mod panel;
 mod requests;

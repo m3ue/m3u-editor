@@ -12,6 +12,7 @@ pub mod cached_content;
 pub mod cached_content_attempt;
 pub mod cached_content_dispatch;
 pub mod cached_content_retention;
+pub mod emby_managed;
 pub mod dynamic_groups;
 pub mod library_refresh;
 pub mod logo_cache;

@@ -28,6 +28,8 @@ pub struct EmbyLibraryMapping {
     pub status: String,
     pub status_summary: Option<String>,
     pub error_summary: Option<String>,
+    pub library_create_requested_at: Option<Timestamp>,
+    pub created_at: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,
 }
 
@@ -44,4 +46,22 @@ pub struct PublishingIntegration {
     pub emby_publisher_writable_paths: Option<Value>,
     pub emby_publisher_capabilities_updated_at: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,
+}
+
+/// An Emby integration's managed setup (`EmbyManagedSetupService`) and the libraries its
+/// mappings may publish into.
+#[model(table = "media_server_integrations")]
+pub struct ManagedSetup {
+    pub id: i64,
+    pub user_id: i64,
+    #[column("type")]
+    pub kind: String,
+    pub auth_method: String,
+    pub available_libraries: Option<laravel::db::Json<Value>>,
+    pub emby_managed_setup_root: Option<String>,
+    pub emby_managed_setup_binding_id: Option<i64>,
+    pub emby_managed_setup_capability_version: Option<i16>,
+    pub emby_managed_setup_contract_version: Option<i16>,
+    /// A plain `json` column, written as PHP's `json_encode()` text.
+    pub emby_publisher_writable_paths: Option<Value>,
 }

@@ -92,7 +92,7 @@ pub use channel::{Channel, ChannelPolicy};
 pub use channel_failover::ChannelFailover;
 pub use channel_scrubber::{ChannelScrubber, ChannelScrubberLog, ChannelScrubberLogChannel};
 pub use dvr_recording::{DVR_SERIES_MODES, DvrRecording, DvrRecordingRule, DvrSetting};
-pub use emby_library_mapping::{EmbyLibraryMapping, PublishingIntegration};
+pub use emby_library_mapping::{EmbyLibraryMapping, ManagedSetup, PublishingIntegration};
 pub use epg::{Epg, EpgPolicy};
 pub use epg_channel::{EpgChannel, EpgChannelCustom, EpgMap, EpgMapCandidate, EpgMapPolicy};
 pub use epg_programme::EpgProgramme;
