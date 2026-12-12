@@ -197,10 +197,11 @@ export const navigation: NavSection[] = [
             {
                 title: 'Watch History',
                 href: '/watch-history',
+                ported: true,
                 icon: History,
                 tabs: [
-                    { title: 'Watch History', href: '/watch-history' },
-                    { title: 'Watch Tracking', href: '/watch-history-integrations' },
+                    { title: 'Watch History', href: '/watch-history', ported: true },
+                    { title: 'Watch Tracking', href: '/watch-history-integrations', ported: true },
                 ],
             },
         ],

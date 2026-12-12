@@ -121,6 +121,11 @@ export type Confirm = { title: string, description: string | null, submit_label:
  */
 export type Detail = { label: string, value: JsonValue, tone: Tone | null, };
 
+/**
+ * A titled group of a page's details.
+ */
+export type DetailSection = { label: string, details: Array<Detail>, };
+
 export type DiffBadge = { label: string, tone: Tone, };
 
 /**
@@ -1138,6 +1143,30 @@ export type VodsIndex = {
     table: Table;
 };
 
+/** The page. */
+export type WatchHistoryIndex = {
+    table: Table;
+};
+
+/** A session's page. */
+export type WatchHistoryShow = {
+    title: string;
+    actions: Array<Action>;
+    sections: Array<DetailSection>;
+};
+
+/** The sign-in page. */
+export type WatchTrackingConnect = {
+    title: string;
+    actions: Array<Action>;
+    form: Form;
+};
+
+/** The page. */
+export type WatchTrackingIndex = {
+    table: Table;
+};
+
 /** The props every page gets. */
 export type SharedData = {
     /** The product's name. */
@@ -1223,6 +1252,10 @@ export type PagePropsByComponent = {
     'users/Index': UsersIndex;
     'vod-groups/Index': VodGroupsIndex;
     'vods/Index': VodsIndex;
+    'watch-history/Index': WatchHistoryIndex;
+    'watch-history/Show': WatchHistoryShow;
+    'watch-tracking/Connect': WatchTrackingConnect;
+    'watch-tracking/Index': WatchTrackingIndex;
 };
 
 /** The props of the page `Component`, such as `PageProps<'users/Index'>`. */

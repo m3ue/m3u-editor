@@ -47,6 +47,8 @@ const PORTED: &[&str] = &[
     "vod-dynamic-groups",
     "vod-groups",
     "vods",
+    "watch-history",
+    "watch-history-integrations",
 ];
 
 /// The ported paths whose record page (`/{path}/{record}`, Filament's view page) the UI serves too.
@@ -57,6 +59,7 @@ const RECORD_PORTED: &[&str] = &[
     "epg-maps",
     "epgs",
     "merged-epgs",
+    "watch-history",
 ];
 
 /// The first path segment of every page of the editor's Filament panel (`php artisan

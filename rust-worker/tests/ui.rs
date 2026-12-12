@@ -179,9 +179,9 @@ async fn pages_not_ported_yet_say_so(app: Application) -> laravel::Result<()> {
     // Three segments too, which the Xtream stream route would otherwise take
     for page in [
         "/log-viewer",
-        "/watch-history/12/edit?tab=output",
-        "/watch-history/4/edit",
-        "/watch-history/create",
+        "/devices/12/edit?tab=output",
+        "/devices/4/edit",
+        "/devices/create",
     ] {
         app.get(page)
             .acting_as(&user)

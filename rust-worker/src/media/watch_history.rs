@@ -1,7 +1,7 @@
 //! Watch history accounts (Trakt, SIMKL and MDBList): scrobbling a viewer's progress as it's
 //! recorded (`WatchHistoryScrobbler`), and reading or adding an account's history
 //! (`WatchHistoryClient` and its three services). Signing in, testing and revoking an account
-//! are panel actions and stay with the panel.
+//! are the Watch Tracking page's (`ui::proxy::watch_tracking`).
 
 use laravel::crypt;
 use laravel::http::client::{self, PendingRequest, Response};
@@ -853,6 +853,320 @@ impl Client {
         let added = &data[added_key];
         Ok(int_or_zero(added.get("movies")) + int_or_zero(added.get("episodes")))
     }
+
+    /// `startDeviceAuth()`: a code the user enters at the service's link. Pass its
+    /// `device_code` and `code_verifier` back to `poll_device_auth` until it's approved.
+    pub async fn start_device_auth(&self) -> Result<DeviceAuth> {
+        let client_id = self.client_id();
+        let (pkce, path, body, fallback_url, fallback_expiry) = match self.provider {
+            WatchHistoryProvider::Trakt => {
+                let (verifier, challenge) = pkce_pair();
+                (
+                    verifier,
+                    "/oauth/device/code",
+                    Body::Json(json!({
+                        "client_id": client_id,
+                        "code_challenge": challenge,
+                        "code_challenge_method": "S256",
+                    })),
+                    "https://trakt.tv/activate",
+                    600,
+                )
+            }
+            WatchHistoryProvider::Simkl => {
+                let (verifier, challenge) = pkce_pair();
+                (
+                    verifier,
+                    "/oauth2/device",
+                    Body::Form(vec![
+                        ("client_id", client_id),
+                        ("scope", "media:read media:write".to_owned()),
+                        ("code_challenge", challenge),
+                        ("code_challenge_method", "S256".to_owned()),
+                    ]),
+                    "https://simkl.com/pin",
+                    900,
+                )
+            }
+            WatchHistoryProvider::Mdblist => {
+                if client_id.is_empty() {
+                    return Err(Failure::new(
+                        lang::get(
+                            "No MDBList client id is configured. Set MDBLIST_CLIENT_ID to the client id of an MDBList \"Device Code App\".",
+                        ),
+                        None,
+                    )
+                    .into());
+                }
+                // The device flow doesn't use PKCE
+                (
+                    String::new(),
+                    "/oauth/device-authorization/",
+                    Body::Form(vec![("client_id", client_id), ("scope", "write".to_owned())]),
+                    "https://mdblist.com/oauth/device/",
+                    300,
+                )
+            }
+        };
+        let response = self.send(true, path, None, &body).await?;
+        if !response.successful() {
+            return Err(Failure::new(
+                lang::trans(
+                    &format!("{} did not start the sign-in (HTTP :status).", self.label()),
+                    &[("status", &response.status().as_u16())],
+                ),
+                None,
+            )
+            .into());
+        }
+        let data: Value = response.json().unwrap_or(Value::Null);
+        let text = |key: &str| data.get(key).map(php::to_string).unwrap_or_default();
+        // `$response->json('a') ?: $response->json('b') ?: 'fallback'`
+        let first_truthy = |keys: &[&str], fallback: &str| {
+            keys.iter()
+                .filter_map(|key| data.get(*key))
+                .find(|value| php::truthy(value))
+                .map_or_else(|| fallback.to_owned(), php::to_string)
+        };
+        let verification_url = match self.provider {
+            WatchHistoryProvider::Trakt => first_truthy(&["verification_url"], fallback_url),
+            _ => first_truthy(&["verification_uri_complete", "verification_uri"], fallback_url),
+        };
+        let number = |key: &str, fallback: i64| {
+            data.get(key)
+                .filter(|value| php::truthy(value))
+                .map_or(fallback, php::int)
+        };
+        Ok(DeviceAuth {
+            device_code: text("device_code"),
+            user_code: text("user_code"),
+            verification_url,
+            expires_in: number("expires_in", fallback_expiry),
+            interval: number("interval", 5),
+            code_verifier: pkce,
+        })
+    }
+
+    /// `pollDeviceAuth()`: whether the user approved the code yet. On approval the tokens
+    /// and the account name are saved.
+    pub async fn poll_device_auth(&mut self, device_code: &str, code_verifier: &str) -> Result<DeviceAuthStatus> {
+        let client_id = self.client_id();
+        let device_grant = "urn:ietf:params:oauth:grant-type:device_code".to_owned();
+        let (path, body) = match self.provider {
+            WatchHistoryProvider::Trakt => (
+                "/oauth/device/token",
+                Body::Json(json!({
+                    "code": device_code,
+                    "client_id": client_id,
+                    "code_verifier": code_verifier,
+                })),
+            ),
+            WatchHistoryProvider::Simkl => (
+                "/oauth2/token",
+                Body::Form(vec![
+                    ("grant_type", device_grant),
+                    ("client_id", client_id),
+                    ("device_code", device_code.to_owned()),
+                    ("code_verifier", code_verifier.to_owned()),
+                ]),
+            ),
+            WatchHistoryProvider::Mdblist => (
+                "/oauth/token/",
+                Body::Form(vec![
+                    ("grant_type", device_grant),
+                    ("client_id", client_id),
+                    ("device_code", device_code.to_owned()),
+                ]),
+            ),
+        };
+        let response = self.send(true, path, None, &body).await?;
+        if response.successful() {
+            let data: Value = response.json().unwrap_or(Value::Null);
+            self.save_tokens(&data).await?;
+            self.save_account_name().await?;
+            return Ok(DeviceAuthStatus::Connected);
+        }
+        Ok(match self.provider {
+            WatchHistoryProvider::Trakt => match response.status().as_u16() {
+                400 => DeviceAuthStatus::Pending,
+                429 => DeviceAuthStatus::SlowDown,
+                418 => DeviceAuthStatus::Denied,
+                _ => DeviceAuthStatus::Expired,
+            },
+            _ => {
+                let error = response
+                    .json::<Value>()
+                    .ok()
+                    .and_then(|body| body.get("error").map(php::to_string))
+                    .unwrap_or_default();
+                match error.as_str() {
+                    "authorization_pending" => DeviceAuthStatus::Pending,
+                    "slow_down" => DeviceAuthStatus::SlowDown,
+                    "access_denied" => DeviceAuthStatus::Denied,
+                    _ => DeviceAuthStatus::Expired,
+                }
+            }
+        })
+    }
+
+    /// `revoke()`: the tokens invalidated at the service. Best effort: the local copy is
+    /// cleared either way, so a failure is ignored.
+    pub async fn revoke(&self) {
+        let token = match self.provider {
+            WatchHistoryProvider::Simkl => self
+                .refresh_token()
+                .ok()
+                .flatten()
+                .or_else(|| self.access_token().ok().flatten()),
+            _ => self.access_token().ok().flatten(),
+        };
+        let Some(token) = token.filter(|token| !token.is_empty()) else {
+            return;
+        };
+        let client_id = self.client_id();
+        let (path, body) = match self.provider {
+            WatchHistoryProvider::Trakt => (
+                "/oauth/revoke",
+                Body::Json(json!({ "token": token, "client_id": client_id })),
+            ),
+            WatchHistoryProvider::Simkl => (
+                "/oauth2/revoke",
+                Body::Form(vec![("client_id", client_id), ("token", token)]),
+            ),
+            WatchHistoryProvider::Mdblist => {
+                if client_id.is_empty() {
+                    return;
+                }
+                (
+                    "/oauth/revoke_token/",
+                    Body::Form(vec![("client_id", client_id), ("token", token)]),
+                )
+            }
+        };
+        let _ = self.send(true, path, None, &body).await;
+    }
+
+    /// `fetchAccountName()`: the signed-in account's name, `None` when the service didn't say.
+    async fn fetch_account_name(&mut self) -> Result<Option<String>> {
+        let path = match self.provider {
+            WatchHistoryProvider::Mdblist => "/user",
+            _ => "/users/settings",
+        };
+        let response = self.authorized(false, path, Body::Query(Vec::new())).await?;
+        if !response.successful() {
+            return Ok(None);
+        }
+        let data: Value = response.json().unwrap_or(Value::Null);
+        let keys: &[&str] = match self.provider {
+            WatchHistoryProvider::Trakt => &["/user/username", "/user/name"],
+            WatchHistoryProvider::Simkl => &["/user/name"],
+            WatchHistoryProvider::Mdblist => &["/username", "/name"],
+        };
+        Ok(keys
+            .iter()
+            .filter_map(|key| data.pointer(key))
+            .find(|value| php::truthy(value))
+            .map(php::to_string))
+    }
+
+    /// `saveAccountName()`: best effort, after a sign-in.
+    async fn save_account_name(&mut self) -> laravel::Result<()> {
+        let name = match self.fetch_account_name().await {
+            Ok(name) => name,
+            Err(Error::Remote(_)) => return Ok(()),
+            Err(Error::App(error)) => return Err(error),
+        };
+        if let Some(name) = name.filter(|name| !name.trim().is_empty()) {
+            update!(WatchHistoryIntegration::query().filter(WatchHistoryIntegration::id.eq(self.integration.id)) {
+                account_name: Some(name.clone()),
+                updated_at: Some(self.now()),
+            })
+            .await?;
+            self.integration.account_name = Some(name);
+        }
+        Ok(())
+    }
+
+    /// `testConnection()`: the saved sign-in still works (reading the account, which also
+    /// refreshes an expiring token). The account name, saved.
+    pub async fn test_connection(&mut self) -> Result<String> {
+        let name = self.fetch_account_name().await?.filter(|name| !name.trim().is_empty());
+        let Some(name) = name else {
+            return Err(Failure::new(
+                lang::trans(
+                    ":provider did not return the account. Try again later.",
+                    &[("provider", &self.label())],
+                ),
+                None,
+            )
+            .into());
+        };
+        update!(WatchHistoryIntegration::query().filter(WatchHistoryIntegration::id.eq(self.integration.id)) {
+            account_name: Some(name.clone()),
+            last_error: None,
+            updated_at: Some(self.now()),
+        })
+        .await?;
+        self.integration.account_name = Some(name.clone());
+        self.integration.last_error = None;
+        Ok(name)
+    }
+
+    /// `WatchHistoryIntegration::disconnect()`: signed out, keeping the row and its
+    /// Playlist Auths for a reconnect.
+    pub async fn disconnect(&mut self) -> laravel::Result<()> {
+        update!(WatchHistoryIntegration::query().filter(WatchHistoryIntegration::id.eq(self.integration.id)) {
+            access_token: None,
+            refresh_token: None,
+            token_expires_at: None,
+            account_name: None,
+            last_error: None,
+            updated_at: Some(self.now()),
+        })
+        .await?;
+        self.integration.access_token = None;
+        self.integration.refresh_token = None;
+        self.integration.token_expires_at = None;
+        self.integration.account_name = None;
+        self.integration.last_error = None;
+        Ok(())
+    }
+}
+
+/// A started device sign-in (`startDeviceAuth()`'s array).
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct DeviceAuth {
+    pub device_code: String,
+    pub user_code: String,
+    pub verification_url: String,
+    pub expires_in: i64,
+    pub interval: i64,
+    pub code_verifier: String,
+}
+
+/// `pollDeviceAuth()`'s answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeviceAuthStatus {
+    Connected,
+    Pending,
+    SlowDown,
+    Expired,
+    Denied,
+}
+
+/// `pkcePair()`: a 64 character verifier and its S256 challenge (unpadded base64url).
+fn pkce_pair() -> (String, String) {
+    let verifier = laravel::str::random(64);
+    (verifier.clone(), pkce_challenge(&verifier))
+}
+
+fn pkce_challenge(verifier: &str) -> String {
+    use sha2::{Digest, Sha256};
+    crate::support::hash::base64_encode(&Sha256::digest(verifier.as_bytes()))
+        .replace('+', "-")
+        .replace('/', "_")
+        .trim_end_matches('=')
+        .to_owned()
 }
 
 /// `round($value, 2)`.
@@ -1647,4 +1961,21 @@ async fn library_lookup<'a>(
         }
     }
     Ok(library)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pkce_challenges_are_unpadded_base64url_sha256() {
+        // RFC 7636, appendix B
+        assert_eq!(
+            pkce_challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
+            "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+        );
+        let (verifier, challenge) = pkce_pair();
+        assert_eq!(verifier.len(), 64);
+        assert_eq!(challenge, pkce_challenge(&verifier));
+    }
 }
