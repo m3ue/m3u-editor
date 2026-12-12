@@ -812,3 +812,58 @@ fn log_result(status: &str, channel: &Channel) {
         .unwrap_or_else(|| format!("#{}", channel.id));
     tracing::info!("[{status:^15}] {name}");
 }
+
+/// `RunChannelScrubbers` for one scrubber: processing again from no progress, and queued. A
+/// run skips a scrubber already pending or processing; a restart doesn't.
+pub async fn queue_run(scrubber: &ChannelScrubber, restart: bool, now: Timestamp) -> laravel::Result<bool> {
+    if !restart && matches!(scrubber.status.as_str(), "processing" | "pending") {
+        return Ok(false);
+    }
+    let mut values = Values::new();
+    let mut dirty = false;
+    if scrubber.status != "processing" {
+        values = values.set("status", "processing");
+        dirty = true;
+    }
+    if scrubber.progress != 0.0 {
+        values = values.set("progress", 0.0);
+        dirty = true;
+    }
+    if dirty {
+        ChannelScrubber::query()
+            .filter(ChannelScrubber::id.eq(scrubber.id))
+            .update_values(values.set("updated_at", now))
+            .await?;
+    }
+    crate::jobs::ProcessChannelScrubber {
+        channel_scrubber_id: scrubber.id,
+    }
+    .dispatch()
+    .await?;
+    Ok(true)
+}
+
+/// `CancelChannelScrubbers` for one scrubber: cancelled, with no progress and not processing.
+pub async fn cancel(scrubber: &ChannelScrubber, now: Timestamp) -> laravel::Result<()> {
+    let mut values = Values::new();
+    let mut dirty = false;
+    if scrubber.status != "cancelled" {
+        values = values.set("status", "cancelled");
+        dirty = true;
+    }
+    if scrubber.progress != 0.0 {
+        values = values.set("progress", 0.0);
+        dirty = true;
+    }
+    if scrubber.processing {
+        values = values.set("processing", false);
+        dirty = true;
+    }
+    if dirty {
+        ChannelScrubber::query()
+            .filter(ChannelScrubber::id.eq(scrubber.id))
+            .update_values(values.set("updated_at", now))
+            .await?;
+    }
+    Ok(())
+}

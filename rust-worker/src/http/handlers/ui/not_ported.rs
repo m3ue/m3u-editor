@@ -17,6 +17,7 @@ const PORTED: &[&str] = &[
     "assets",
     "cached-downloads",
     "categories",
+    "channel-scrubbers",
     "channels",
     "custom-playlists",
     "dvr-recording-rules",
@@ -35,6 +36,7 @@ const PORTED: &[&str] = &[
     "playlist-auths",
     "playlist-viewers",
     "playlists",
+    "post-processes",
     "series",
     "series-dynamic-groups",
     "settings",
@@ -47,7 +49,14 @@ const PORTED: &[&str] = &[
 ];
 
 /// The ported paths whose record page (`/{path}/{record}`, Filament's view page) the UI serves too.
-const RECORD_PORTED: &[&str] = &["dvr-recordings", "dynamic-groups", "epg-maps", "epgs", "merged-epgs"];
+const RECORD_PORTED: &[&str] = &[
+    "channel-scrubbers",
+    "dvr-recordings",
+    "dynamic-groups",
+    "epg-maps",
+    "epgs",
+    "merged-epgs",
+];
 
 /// The first path segment of every page of the editor's Filament panel (`php artisan
 /// route:list`, `filament.admin.*`), less the ones the UI serves in full.

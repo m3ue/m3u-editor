@@ -24,6 +24,9 @@ pub struct ChannelScrubber {
     pub rebuild_failovers_after_scan: bool,
     pub channel_count: i64,
     pub dead_count: i64,
+    pub sync_time: Option<f64>,
+    pub last_run_at: Option<Timestamp>,
+    pub created_at: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,
 }
 
@@ -37,8 +40,16 @@ impl crate::models::Keyed for ChannelScrubber {
 #[model]
 pub struct ChannelScrubberLog {
     pub id: i64,
+    pub channel_scrubber_id: i64,
+    pub user_id: i64,
+    pub playlist_id: Option<i64>,
+    pub status: String,
+    pub channel_count: i64,
+    pub dead_count: i64,
     pub disabled_count: i64,
     pub live_count: i64,
+    pub runtime: Option<f64>,
+    pub created_at: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,
 }
 

@@ -1,6 +1,8 @@
-//! The old panel's Tools: Assets.
+//! The old panel's Tools: Assets, Post Processing and Channel Scrubbers.
 
 mod assets;
+mod channel_scrubbers;
+mod post_processes;
 
 use laravel::prelude::*;
 
@@ -14,4 +16,6 @@ pub(super) fn routes(route: &mut Router) {
     route.delete("/assets/logo-cache", assets::clear_logo_cache);
     route.delete("/assets/{record}", assets::destroy);
     route.get("/assets/{record}/preview", assets::preview);
+    post_processes::routes(route);
+    channel_scrubbers::routes(route);
 }

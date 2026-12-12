@@ -491,10 +491,6 @@ impl Changes {
         self.set_if(current != status, "status", status.to_owned())
     }
 
-    fn zero(self, column: &'static str, current: f64) -> Self {
-        self.set_if(current != 0.0, column, 0.0)
-    }
-
     fn set_if(mut self, changed: bool, column: &str, value: impl laravel::db::IntoExpr) -> Self {
         if changed {
             self.values = self.values.set(column, value);

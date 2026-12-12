@@ -212,10 +212,11 @@ export const navigation: NavSection[] = [
             {
                 title: 'Automation',
                 href: '/post-processes',
+                ported: true,
                 icon: Workflow,
                 tabs: [
-                    { title: 'Post Processing', href: '/post-processes' },
-                    { title: 'Channel Scrubbers', href: '/channel-scrubbers' },
+                    { title: 'Post Processing', href: '/post-processes', ported: true },
+                    { title: 'Channel Scrubbers', href: '/channel-scrubbers', ported: true },
                 ],
             },
             { title: 'Assets', href: '/assets', ported: true, icon: Image },

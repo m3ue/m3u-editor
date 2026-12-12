@@ -115,6 +115,12 @@ export type Condition = { field: string, value: JsonValue, };
  */
 export type Confirm = { title: string, description: string | null, submit_label: string, };
 
+/**
+ * An infolist entry on a record's page (Filament's `TextEntry`, a badge with `tone`, or a
+ * boolean `IconEntry` when its value is a bool).
+ */
+export type Detail = { label: string, value: JsonValue, tone: Tone | null, };
+
 export type DiffBadge = { label: string, tone: Tone, };
 
 /**
@@ -743,6 +749,34 @@ export type CategoriesIndex = {
     table: Table;
 };
 
+/** A scrubber's form page. */
+export type ChannelScrubbersEdit = {
+    title: string;
+    actions: Array<Action>;
+    form: Form;
+};
+
+/** The scrubbers. */
+export type ChannelScrubbersIndex = {
+    table: Table;
+};
+
+/** A run log's page. */
+export type ChannelScrubbersLog = {
+    title: string;
+    actions: Array<Action>;
+    details: Array<Detail>;
+    table: Table;
+};
+
+/** The scrubber's page. */
+export type ChannelScrubbersShow = {
+    title: string;
+    actions: Array<Action>;
+    details: Array<Detail>;
+    table: Table;
+};
+
 /** A channel's form page. */
 export type ChannelsEdit = {
     title: string;
@@ -963,6 +997,20 @@ export type PlaylistViewersIndex = {
     table: Table;
 };
 
+/** A post process's form page. */
+export type PostProcessesEdit = {
+    title: string;
+    actions: Array<Action>;
+    form: Form;
+    /** What it's assigned to, or its logs, once it's saved. */
+    table: Table | null;
+};
+
+/** The post processes. */
+export type PostProcessesIndex = {
+    table: Table;
+};
+
 /** The profile form. */
 export type ProfileEdit = {
     name: string;
@@ -1104,6 +1152,10 @@ export type PagePropsByComponent = {
     'backups/Index': BackupsIndex;
     'cached-downloads/Index': CachedDownloadsIndex;
     'categories/Index': CategoriesIndex;
+    'channel-scrubbers/Edit': ChannelScrubbersEdit;
+    'channel-scrubbers/Index': ChannelScrubbersIndex;
+    'channel-scrubbers/Log': ChannelScrubbersLog;
+    'channel-scrubbers/Show': ChannelScrubbersShow;
     'channels/Edit': ChannelsEdit;
     'channels/Index': ChannelsIndex;
     'custom-playlists/Edit': CustomPlaylistsEdit;
@@ -1135,6 +1187,8 @@ export type PagePropsByComponent = {
     'playlist-auths/Edit': PlaylistAuthsEdit;
     'playlist-auths/Index': PlaylistAuthsIndex;
     'playlist-viewers/Index': PlaylistViewersIndex;
+    'post-processes/Edit': PostProcessesEdit;
+    'post-processes/Index': PostProcessesIndex;
     'profile/Edit': ProfileEdit;
     'proxy/Monitor': ProxyMonitor;
     'series/Edit': SeriesEdit;

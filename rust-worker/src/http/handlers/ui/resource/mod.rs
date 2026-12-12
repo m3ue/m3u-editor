@@ -927,6 +927,42 @@ pub struct Stat {
     pub icon: Icon,
 }
 
+/// An infolist entry on a record's page (Filament's `TextEntry`, a badge with `tone`, or a
+/// boolean `IconEntry` when its value is a bool).
+#[typescript]
+#[derive(Clone, Debug, Serialize)]
+pub struct Detail {
+    pub label: String,
+    pub value: Value,
+    pub tone: Option<Tone>,
+}
+
+impl Detail {
+    pub fn text(label: &str, value: impl Into<String>) -> Self {
+        Self {
+            label: label.to_owned(),
+            value: Value::String(value.into()),
+            tone: None,
+        }
+    }
+
+    pub fn badge(label: &str, value: impl Into<String>, tone: Tone) -> Self {
+        Self {
+            label: label.to_owned(),
+            value: Value::String(value.into()),
+            tone: Some(tone),
+        }
+    }
+
+    pub fn boolean(label: &str, value: bool) -> Self {
+        Self {
+            label: label.to_owned(),
+            value: Value::Bool(value),
+            tone: None,
+        }
+    }
+}
+
 /// What a `Field::preview` opens: its heading, then whichever it has of a badged summary, a
 /// notice, and lists of items.
 #[derive(Clone, Debug, Default, Serialize)]
