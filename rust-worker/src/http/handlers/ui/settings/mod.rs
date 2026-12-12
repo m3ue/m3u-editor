@@ -1,6 +1,7 @@
 //! Settings (the old panel's Settings cluster, for admins): each page a form over the
 //! `general` settings (`GeneralSettings`), saved with Filament's `SettingsPage` notification.
 
+mod assets;
 mod general;
 mod proxy;
 mod sync;
@@ -32,6 +33,13 @@ pub(super) fn routes(route: &mut Router) {
     route.post("/settings/proxy/test-webhooks", proxy::test_webhooks);
     route.get("/settings/sync", sync::show);
     route.put("/settings/sync", sync::update);
+    route.get("/settings/assets", assets::show);
+    route.put("/settings/assets", assets::update);
+    route.post(
+        "/settings/assets/clear-expired-logo-cache",
+        assets::clear_expired_logo_cache,
+    );
+    route.post("/settings/assets/clear-logo-cache", assets::clear_logo_cache);
     route.get("/settings/tv-app", tv_app::show);
     route.put("/settings/tv-app", tv_app::update);
     route.post("/settings/tv-app/notify", tv_app::notify);

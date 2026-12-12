@@ -1268,9 +1268,13 @@ pub enum Input {
         options: Vec<Choice>,
         default: Option<String>,
     },
-    /// A file, of the types `accept` lists (`.zip`, `application/zip`).
+    /// A file, of the types `accept` lists (`.zip`, `application/zip`). The form's value is the
+    /// stored file's URL, if any. `preview` draws it as an image, else the default image it
+    /// names, with a button that removes it, posting `remove_{name}` (Filament's image
+    /// `FileUpload`, `openable()`).
     File {
         accept: Vec<String>,
+        preview: Option<String>,
     },
     /// A checkbox per option, posted as a list of the checked values. `bulk_toggleable` adds
     /// "Select all" and "Deselect all" (Filament's `bulkToggleable()`).
@@ -1992,7 +1996,16 @@ impl Field {
 
     pub fn file(name: &str, label: &str, accept: &[&str]) -> Self {
         let accept = accept.iter().map(|kind| (*kind).to_owned()).collect();
-        Self::new(name, label, Input::File { accept })
+        Self::new(name, label, Input::File { accept, preview: None })
+    }
+
+    /// Draws a file field's stored file as an image, or `default` while there's none, and lets
+    /// it be removed.
+    pub fn image_preview(mut self, default: &str) -> Self {
+        if let Input::File { preview, .. } = &mut self.input {
+            *preview = Some(default.to_owned());
+        }
+        self
     }
 
     pub fn help(mut self, help: &str) -> Self {

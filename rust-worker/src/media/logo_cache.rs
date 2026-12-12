@@ -37,6 +37,29 @@ pub enum ImageProfile {
 }
 
 impl ImageProfile {
+    /// `ImageProfile::cases()`.
+    pub const ALL: [Self; 4] = [Self::Poster, Self::Backdrop, Self::TitleLogo, Self::Photo];
+
+    /// `getLabel()`.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Poster => "Poster",
+            Self::Backdrop => "Backdrop",
+            Self::TitleLogo => "Title logo",
+            Self::Photo => "Cast photo",
+        }
+    }
+
+    /// `getDescription()`.
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::Poster => "VOD and series covers, season covers and episode images.",
+            Self::Backdrop => "Background art on detail screens and landscape programme art.",
+            Self::TitleLogo => "Transparent title logos shown on detail screens.",
+            Self::Photo => "Cast and crew headshots.",
+        }
+    }
+
     /// `ImageProfile::tryFrom()`.
     pub fn from_name(name: &str) -> Option<Self> {
         Some(match name {
@@ -57,7 +80,8 @@ impl ImageProfile {
         }
     }
 
-    fn setting_key(self) -> &'static str {
+    /// `settingKey()`: the setting holding its saved max width.
+    pub fn setting_key(self) -> &'static str {
         match self {
             Self::Poster => "image_poster_width",
             Self::Backdrop => "image_backdrop_width",
@@ -66,7 +90,8 @@ impl ImageProfile {
         }
     }
 
-    fn env_key(self) -> &'static str {
+    /// The environment variable that overrides the saved width (`configKey()`).
+    pub fn env_key(self) -> &'static str {
         match self {
             Self::Poster => "PROXY_IMAGE_RESIZE_POSTER_WIDTH",
             Self::Backdrop => "PROXY_IMAGE_RESIZE_BACKDROP_WIDTH",
@@ -151,6 +176,18 @@ fn quality(settings: &GeneralSettings) -> Option<u8> {
         .or_else(|| settings.value("image_quality").map(php::int))
         .unwrap_or(0);
     (quality > 0).then(|| quality.min(100) as u8)
+}
+
+/// `LogoProxyController::clearCache()` (`app:logo-cleanup --force --all`): every cached logo
+/// deleted, permanent or not. Returns how many files it deleted.
+pub fn clear_all() -> usize {
+    let Ok(entries) = std::fs::read_dir(disk().join(CACHE_DIRECTORY)) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .filter(|entry| entry.path().is_file() && std::fs::remove_file(entry.path()).is_ok())
+        .count()
 }
 
 /// `LogoProxyController::clearExpiredCache()` (the daily `app:logo-cleanup --force`): unless

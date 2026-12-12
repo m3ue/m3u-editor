@@ -1,5 +1,5 @@
 import { CircleHelp, ExternalLink, Eye, EyeOff, Info, TriangleAlert, WandSparkles, X } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import {
@@ -163,8 +163,11 @@ export function payload(fields: FieldDefinition[], data: Record<string, unknown>
         if (field && (!isVisible(field, data) || showsOnly.has(field.input.type))) {
             continue;
         }
-        // No file picked: the stored one stays
+        // No file picked: the stored one stays, unless it was removed
         if (field?.input.type === 'file' && !(value instanceof File)) {
+            if (field.input.preview !== null && value === '') {
+                sent[`remove_${name}`] = true;
+            }
             continue;
         }
         if (field?.input.type === 'number') {
@@ -713,6 +716,9 @@ export function FormField({
                     )}
                 </div>
             )}
+            {field.input.type === 'file' && field.input.preview !== null && (
+                <FilePreview value={value} fallback={field.input.preview} onRemove={() => onChange('')} />
+            )}
             {field.input.type === 'file' && (
                 <Input
                     id={id}
@@ -819,5 +825,29 @@ export function FormField({
             {help}
             {invalid}
         </Field>
+    );
+}
+
+/**
+ * A file field's image: the picked file, else the stored one (with a button that removes it),
+ * else the default.
+ */
+function FilePreview({ value, fallback, onRemove }: { value: FieldValue; fallback: string; onRemove: () => void }) {
+    const picked = useMemo(() => (value instanceof File ? URL.createObjectURL(value) : null), [value]);
+    useEffect(() => () => (picked ? URL.revokeObjectURL(picked) : undefined), [picked]);
+    const stored = typeof value === 'string' && value !== '' ? value : null;
+    const source = picked ?? stored ?? fallback;
+
+    return (
+        <div className="flex items-start gap-2">
+            <a href={source} target="_blank" rel="noreferrer" className="shrink-0">
+                <img src={source} alt="" className="h-20 max-w-40 rounded-md border bg-muted object-contain" />
+            </a>
+            {stored && !picked && (
+                <Button type="button" variant="ghost" size="icon-sm" aria-label={__('Remove')} onClick={onRemove}>
+                    <X />
+                </Button>
+            )}
+        </div>
     );
 }

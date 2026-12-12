@@ -459,3 +459,89 @@ async fn admins_edit_the_sync_options(app: Application) -> laravel::Result<()> {
     assert_eq!(stored("default_vod_stream_file_setting_id").await?, Some(Value::Null));
     Ok(())
 }
+
+/// A 1x1 PNG.
+const PNG: &[u8] = &[
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196,
+    137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 218, 99, 100, 96, 248, 95, 15, 0, 2, 135, 1, 128, 235, 71, 186, 146, 0, 0,
+    0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+];
+
+#[laravel::test]
+async fn admins_edit_the_asset_settings(app: Application) -> laravel::Result<()> {
+    let admin = user("admin@example.com", true).await?;
+    let member = user("member@example.com", false).await?;
+    setting("logo_placeholder_url", json!("assets/placeholders/old.png"), false).await?;
+    setting(
+        "episode_placeholder_url",
+        json!("assets/placeholders/episode.png"),
+        false,
+    )
+    .await?;
+    setting("image_poster_width", json!(600), false).await?;
+
+    app.get("/settings/assets").acting_as(&member).await.assert_forbidden();
+    app.get("/settings/assets")
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("settings/Edit")
+        .equals(
+            "form.values.logo_placeholder_url",
+            "/storage/assets/placeholders/old.png",
+        )
+        .equals("form.values.image_poster_width", 600)
+        .equals("form.values.image_optimization_enabled", true);
+
+    app.put("/settings/assets")
+        .acting_as(&admin)
+        .json(json!({"image_poster_width": 5000, "image_quality": 0}))
+        .await
+        .assert_invalid(&["image_poster_width", "image_quality"]);
+    // A text file named as an image isn't one
+    app.post("/settings/assets")
+        .acting_as(&admin)
+        .attach(
+            "logo_placeholder_url",
+            laravel::http::client::Attachment::from_data(b"not an image".to_vec(), "logo.png"),
+        )
+        .form([("_method", "PUT")])
+        .await
+        .assert_invalid(&["logo_placeholder_url"]);
+
+    app.post("/settings/assets")
+        .acting_as(&admin)
+        .attach(
+            "logo_placeholder_url",
+            laravel::http::client::Attachment::from_data(PNG.to_vec(), "logo.png"),
+        )
+        .form([
+            ("_method", "PUT"),
+            ("logo_repository_enabled", "1"),
+            ("image_poster_width", "720"),
+            ("remove_episode_placeholder_url", "1"),
+        ])
+        .await
+        .assert_redirect();
+    assert_eq!(stored("logo_repository_enabled").await?, Some(json!(true)));
+    assert_eq!(stored("image_poster_width").await?, Some(json!(720)));
+    assert_eq!(stored("episode_placeholder_url").await?, Some(Value::Null));
+    let path = stored("logo_placeholder_url")
+        .await?
+        .and_then(|path| path.as_str().map(str::to_owned));
+    let path = path.expect("a stored placeholder");
+    assert!(path.starts_with("assets/placeholders/"), "{path}");
+    assert!(laravel::storage::disk("public")?.exists(&path).await?);
+    laravel::storage::disk("public")?.delete(&path).await?;
+
+    app.post("/settings/assets/clear-logo-cache")
+        .acting_as(&member)
+        .await
+        .assert_forbidden();
+    app.post("/settings/assets/clear-expired-logo-cache")
+        .acting_as(&admin)
+        .await
+        .assert_redirect();
+    Ok(())
+}
