@@ -189,8 +189,8 @@ fn columns() -> Vec<Column> {
         Column::text("category", "Category").toggleable(),
         Column::text("season", "Season #").sortable(),
         Column::text("episode_num", "Ep #").sortable(),
-        Column::badge("duration", "Duration"),
-        Column::badge("rating", "Rating"),
+        Column::badge("duration", "Duration").colors(&[("*", Tone::Primary)]),
+        Column::badge("rating", "Rating").colors(&[("*", Tone::Success)]),
         Column::text("release_date", "Release Date"),
         Column::toggle("probe_enabled", "Probe Enabled", &flags)
             .sortable()

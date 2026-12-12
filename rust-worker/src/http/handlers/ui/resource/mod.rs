@@ -141,6 +141,8 @@ pub struct StateIcon {
 #[serde(rename_all = "snake_case")]
 pub enum Tone {
     Gray,
+    /// The app's brand color (Filament's `primary`).
+    Primary,
     Info,
     Success,
     Warning,

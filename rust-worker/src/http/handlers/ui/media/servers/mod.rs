@@ -231,7 +231,7 @@ fn columns(library_names: &[String]) -> Vec<Column> {
             ("Emby", Tone::Success),
             ("Jellyfin (and compatible APIs)", Tone::Info),
             ("Plex", Tone::Warning),
-            ("WebDAV", Tone::Info),
+            ("WebDAV", Tone::Primary),
         ]),
         Column::text("host", "Server").toggleable(),
         Column::badge("libraries", "Libraries")

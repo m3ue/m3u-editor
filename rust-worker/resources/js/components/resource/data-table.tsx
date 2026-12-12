@@ -469,6 +469,7 @@ function ColumnHeader({ table, column }: { table: Table; column: Column }) {
 /** A badge's classes for its color. */
 export const tones: Record<Tone, string> = {
     gray: '',
+    primary: 'bg-primary/10 text-primary',
     info: 'bg-sky-500/10 text-sky-700 dark:text-sky-400',
     success: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400',
     warning: 'bg-amber-500/10 text-amber-700 dark:text-amber-400',
@@ -505,6 +506,7 @@ function Cell({ column, row }: { column: Column; row: Row }) {
 /** The icon cells' colors. */
 const iconTones: Record<Tone, string> = {
     gray: 'text-muted-foreground',
+    primary: 'text-primary',
     info: 'text-sky-600 dark:text-sky-400',
     success: 'text-emerald-600 dark:text-emerald-400',
     warning: 'text-amber-600 dark:text-amber-400',

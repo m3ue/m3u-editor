@@ -683,7 +683,7 @@ pub async fn index(
             Column::text("title", "Title"),
             Column::badge("content_type", "Type").colors(&[
                 (vod.as_str(), Tone::Info),
-                (episode.as_str(), Tone::Warning),
+                (episode.as_str(), Tone::Primary),
                 ("*", Tone::Gray),
             ]),
             Column::badge("managed_by", "Source").colors(&[(manual.as_str(), Tone::Gray), (auto.as_str(), Tone::Warning)]),

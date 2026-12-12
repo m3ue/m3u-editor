@@ -631,7 +631,7 @@ export type TableTab = { name: string, label: string, icon: Icon | null, badge: 
 /**
  * A badge's color.
  */
-export type Tone = "gray" | "info" | "success" | "warning" | "danger";
+export type Tone = "gray" | "primary" | "info" | "success" | "warning" | "danger";
 
 /**
  * Where the user's two-factor authentication stands.
