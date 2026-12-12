@@ -2173,6 +2173,7 @@
     ":count devices signed out": ":count devices signed out",
     ":count enabled": ":count enabled",
     ":count entry matched|:count entries matched": ":count entry matched|:count entries matched",
+    ":count episode added - resolving streams, check back shortly|:count episodes added - resolving streams, check back shortly": ":count episode added - resolving streams, check back shortly|:count episodes added - resolving streams, check back shortly",
     ":count episode(s) rescanning, check back shortly": ":count episode(s) rescanning, check back shortly",
     ":count episode(s) reused stream info from a probed episode of the same season or series.": ":count episode(s) reused stream info from a probed episode of the same season or series.",
     ":count episode(s) were reactivated.": ":count episode(s) were reactivated.",

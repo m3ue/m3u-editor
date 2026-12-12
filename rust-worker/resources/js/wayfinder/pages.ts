@@ -42,6 +42,13 @@ disabled: boolean, };
 export type AuthUser = { id: number, name: string, email: string, avatar_url: string | null, is_admin: boolean, };
 
 /**
+ * One of the integration's enabled catalogs.
+ */
+export type BrowseCatalog = { id: string, kind: string, name: string, searchable: boolean, };
+
+export type BrowseServer = { id: number, name: string, edit_url: string, };
+
+/**
  * A select's option.
  */
 export type Choice = { value: string, label: string, description: string | null, icon: Icon | null, };
@@ -665,6 +672,18 @@ export type GroupsIndex = {
     table: Table;
 };
 
+/** The props of the page `media-server-integrations/Browse`. */
+export type MediaServerIntegrationsBrowse = {
+    server: BrowseServer;
+    catalogs: Array<BrowseCatalog>;
+    /** The user's match profiles, for "Add to Library" (none skips the profile question). */
+    profiles: Array<[string, string]>;
+    /** `AddAioStreamsItemsToLibrary::MAX_ITEMS`. */
+    max_items: number;
+    /** `AddAioStreamsItemsToLibrary::MAX_SERIES_WITH_LATEST_SEASON`. */
+    max_series_with_latest_season: number;
+};
+
 /** A media server's form page. */
 export type MediaServerIntegrationsEdit = {
     title: string;
@@ -792,6 +811,7 @@ export type PagePropsByComponent = {
     'epgs/Show': EpgsShow;
     'groups/Edit': GroupsEdit;
     'groups/Index': GroupsIndex;
+    'media-server-integrations/Browse': MediaServerIntegrationsBrowse;
     'media-server-integrations/Edit': MediaServerIntegrationsEdit;
     'media-server-integrations/Index': MediaServerIntegrationsIndex;
     'merged-epgs/Index': MergedEpgsIndex;

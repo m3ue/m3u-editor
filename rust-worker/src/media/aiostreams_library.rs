@@ -1,7 +1,7 @@
 //! The editor's `AioStreamsLibraryService`: the library rows for AIOStreams titles, a custom
 //! VOD channel per movie, a custom series per show and season and episode rows on demand.
-//! The panel's single "Add to Library" buttons still use the PHP service; the bulk add
-//! (`AddAioStreamsItemsToLibrary`) runs here.
+//! The browse page's "Add to Library" buttons and its bulk add (`AddAioStreamsItemsToLibrary`)
+//! run here.
 
 use laravel::db::{self, Values, col};
 use laravel::time::Timestamp;
@@ -381,14 +381,14 @@ impl Library {
     }
 
     /// `hasEpisodeAired()`: no known release date counts as aired.
-    fn has_aired(&self, video: &Map<String, Value>) -> bool {
+    pub fn has_aired(&self, video: &Map<String, Value>) -> bool {
         self.air_date(Some(video))
             .is_none_or(|at| at.timestamp() < app_time::instant())
     }
 
     /// `parseAirDate()`: `Carbon::parse()` of its release date, `None` when missing or
     /// unparseable.
-    fn air_date(&self, video: Option<&Map<String, Value>>) -> Option<laravel::time::ZonedDateTime> {
+    pub fn air_date(&self, video: Option<&Map<String, Value>>) -> Option<laravel::time::ZonedDateTime> {
         let video = video?;
         let released = video
             .get("released")

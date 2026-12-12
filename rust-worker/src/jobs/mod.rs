@@ -46,9 +46,10 @@ mod watch_history;
 mod xtream_account;
 
 pub use aiostreams::{
-    AddAioStreamsItemsToLibrary, BulkAdded as AioStreamsBulkAdded, NotifyAioStreamsResolutionComplete,
-    ResolveAioStreamsChannel, ResolveAioStreamsEpisode, Resolved as AioStreamsResolved,
-    queue_resolution as queue_aiostreams_resolution,
+    ADD_MAX_ITEMS as AIOSTREAMS_ADD_MAX_ITEMS,
+    ADD_MAX_SERIES_WITH_LATEST_SEASON as AIOSTREAMS_ADD_MAX_SERIES_WITH_LATEST_SEASON, AddAioStreamsItemsToLibrary,
+    BulkAdded as AioStreamsBulkAdded, NotifyAioStreamsResolutionComplete, ResolveAioStreamsChannel,
+    ResolveAioStreamsEpisode, Resolved as AioStreamsResolved, queue_resolution as queue_aiostreams_resolution,
 };
 pub use alerts::{SendAlertEmail, SendChatAlert};
 pub use backups::{BackupBeforePlaylistImport, CreateBackup, Prune as BackupPrune, RestoreBackup};

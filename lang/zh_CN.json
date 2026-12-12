@@ -1161,6 +1161,7 @@
     ":count devices signed out": "已注销 :count 台设备",
     ":count enabled": "已启用 :count 个",
     ":count entry matched|:count entries matched": "匹配到 :count 个条目|匹配到 :count 个条目",
+    ":count episode added - resolving streams, check back shortly|:count episodes added - resolving streams, check back shortly": "已添加 :count 集 - 正在解析流，请稍后查看|已添加 :count 集 - 正在解析流，请稍后查看",
     ":count episode(s) rescanning, check back shortly": "正在重新扫描 :count 个剧集，请稍后再查看",
     ":count episode(s) reused stream info from a probed episode of the same season or series.": ":count 集复用了同一季或同一剧集中已探测剧集的流信息。",
     ":count episode(s) were reactivated.": "已重新激活 :count 个剧集。",

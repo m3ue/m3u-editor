@@ -24,7 +24,7 @@ const MOVIES: &str = "/media-server-integrations/aio-movies";
 const SERIES: &str = "/media-server-integrations/aio-series";
 
 /// `AioStreamsMatchProfileResource::profileOptions()`.
-async fn profile_options(user: &User) -> laravel::Result<Vec<(String, String)>> {
+pub(super) async fn profile_options(user: &User) -> laravel::Result<Vec<(String, String)>> {
     Ok(AioStreamsMatchProfile::query()
         .filter(AioStreamsMatchProfile::user_id.eq(user.id))
         .order_by(AioStreamsMatchProfile::name.asc())
@@ -277,7 +277,12 @@ fn title_of(channel: &Channel) -> String {
         .unwrap_or_default()
 }
 
-async fn notify(channel_ids: Vec<i64>, episode_ids: Vec<i64>, user_id: i64, context: String) -> laravel::Result<()> {
+pub(super) async fn notify(
+    channel_ids: Vec<i64>,
+    episode_ids: Vec<i64>,
+    user_id: i64,
+    context: String,
+) -> laravel::Result<()> {
     NotifyAioStreamsResolutionComplete {
         channel_ids,
         episode_ids,

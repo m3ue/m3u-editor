@@ -1161,6 +1161,7 @@
     ":count devices signed out": ":count appareils déconnectés",
     ":count enabled": ":count activés",
     ":count entry matched|:count entries matched": ":count entrée correspondante|:count entrées correspondantes",
+    ":count episode added - resolving streams, check back shortly|:count episodes added - resolving streams, check back shortly": ":count épisode ajouté - résolution des flux, revenez bientôt|:count épisodes ajoutés - résolution des flux, revenez bientôt",
     ":count episode(s) rescanning, check back shortly": ":count épisode(s) en cours de réanalyse, revenez dans un instant",
     ":count episode(s) reused stream info from a probed episode of the same season or series.": ":count épisode(s) ont réutilisé les informations de flux d'un épisode sondé de la même saison ou série.",
     ":count episode(s) were reactivated.": ":count épisode(s) ont été réactivé(s).",

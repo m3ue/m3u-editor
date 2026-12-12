@@ -1161,6 +1161,7 @@
     ":count devices signed out": ":count dispositivos con la sesión cerrada",
     ":count enabled": ":count habilitados",
     ":count entry matched|:count entries matched": ":count entrada coincidente|:count entradas coincidentes",
+    ":count episode added - resolving streams, check back shortly|:count episodes added - resolving streams, check back shortly": ":count episodio añadido - resolviendo streams, vuelve a comprobarlo en breve|:count episodios añadidos - resolviendo streams, vuelve a comprobarlo en breve",
     ":count episode(s) rescanning, check back shortly": ":count episodio(s) volviendo a escanearse, vuelve a comprobar en breve",
     ":count episode(s) reused stream info from a probed episode of the same season or series.": ":count episodio(s) reutilizaron la información de transmisión de un episodio analizado de la misma temporada o serie.",
     ":count episode(s) were reactivated.": "Se reactivaron :count episodio(s).",

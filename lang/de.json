@@ -1161,6 +1161,7 @@
     ":count devices signed out": ":count Geräte abgemeldet",
     ":count enabled": ":count aktiviert",
     ":count entry matched|:count entries matched": ":count Eintrag zugeordnet|:count Einträge zugeordnet",
+    ":count episode added - resolving streams, check back shortly|:count episodes added - resolving streams, check back shortly": ":count Folge hinzugefügt - Streams werden aufgelöst, schauen Sie gleich wieder vorbei|:count Folgen hinzugefügt - Streams werden aufgelöst, schauen Sie gleich wieder vorbei",
     ":count episode(s) rescanning, check back shortly": ":count Folge(n) werden erneut gescannt, schau gleich noch einmal nach",
     ":count episode(s) reused stream info from a probed episode of the same season or series.": ":count Folge(n) haben die Stream-Informationen einer analysierten Folge derselben Staffel oder Serie übernommen.",
     ":count episode(s) were reactivated.": ":count Episode(n) wurden reaktiviert.",

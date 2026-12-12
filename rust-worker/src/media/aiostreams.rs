@@ -147,6 +147,42 @@ impl<'a> AioStreams<'a> {
         rate_limiter::hit(&key, 60, self.now).await;
     }
 
+    /// `fetchCatalog()`: a catalog page (its `skip` offset and extras such as `search`), or
+    /// `None` when the request failed (PHP's `MediaServerException`).
+    pub async fn fetch_catalog(
+        &self,
+        kind: &str,
+        catalog_id: &str,
+        skip: i64,
+        extra: &[(&str, &str)],
+    ) -> Option<Value> {
+        let mut parts = Vec::new();
+        if skip > 0 {
+            parts.push(format!("skip={skip}"));
+        }
+        for (key, value) in extra {
+            parts.push(format!("{key}={}", crate::support::url::rawurlencode(value)));
+        }
+        let mut path = format!("catalog/{kind}/{catalog_id}");
+        if !parts.is_empty() {
+            path.push('/');
+            path.push_str(&parts.join("&"));
+        }
+        self.wait_for_rate_limit().await;
+        // `retry(2, 1000)`: a second try a second later
+        for attempt in 0..2 {
+            if attempt > 0 {
+                laravel::task::sleep(std::time::Duration::from_secs(1)).await;
+            }
+            if let Ok(answer) = get(&format!("{}/{path}.json", self.base_url), 20).await
+                && answer.successful()
+            {
+                return Some(if answer.json.is_null() { json!({}) } else { answer.json });
+            }
+        }
+        None
+    }
+
     /// `fetchStreams()`: the streams the instance offers for an item, or `None` when the
     /// request failed (PHP's `MediaServerException`, which every caller treats as no streams).
     /// Deliberately no retry: the callers' own retries surface failures.

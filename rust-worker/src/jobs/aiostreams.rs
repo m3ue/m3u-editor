@@ -371,10 +371,10 @@ pub async fn queue_resolution(kind: &str, id: i64) -> laravel::Result<()> {
 }
 
 /// `MAX_ITEMS`: one bulk add can't queue thousands of meta lookups (and resolves).
-const ADD_MAX_ITEMS: usize = 100;
+pub const ADD_MAX_ITEMS: usize = 100;
 /// `MAX_SERIES_WITH_LATEST_SEASON`: each such series adds a season of stream lookups that
 /// share the integration's rate limit with the meta lookups.
-const ADD_MAX_SERIES_WITH_LATEST_SEASON: usize = 10;
+pub const ADD_MAX_SERIES_WITH_LATEST_SEASON: usize = 10;
 
 /// The editor's `AddAioStreamsItemsToLibrary`: the AIOStreams browse page's bulk "Add to
 /// Library". Each title's meta is fetched (rate limited) and added as the single-title
