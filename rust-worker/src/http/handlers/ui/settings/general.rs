@@ -230,6 +230,7 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<laravel::inertia
         title: "General".into(),
         page: "general".into(),
         form,
+        hidden_pages: super::hidden_pages(),
         header_actions: vec![
             Action::post("test_websocket", "Test WebSocket", "/settings/general/test-websocket")
                 .icon(Icon::Signal)

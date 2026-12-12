@@ -128,3 +128,140 @@ async fn admins_edit_the_general_settings(app: Application) -> laravel::Result<(
         .assert_forbidden();
     Ok(())
 }
+
+/// The Proxy page a test's redirect goes back to, with the toast it flashed.
+async fn proxy_page_after(
+    app: &Application,
+    user: &User,
+    response: &laravel::testing::TestResponse,
+) -> laravel::inertia::AssertablePage {
+    response.assert_redirect();
+    app.get("/settings/proxy")
+        .acting_as(user)
+        .with_cookies_from(response)
+        .await
+        .assert_ok()
+        .assert_inertia()
+}
+
+#[laravel::test]
+async fn admins_edit_the_proxy_settings(app: Application) -> laravel::Result<()> {
+    let admin = user("admin@example.com", true).await?;
+    let member = user("member@example.com", false).await?;
+    let mine: i64 = db::table("stream_profiles")
+        .insert_get_id(
+            Values::new()
+                .set("user_id", admin.id)
+                .set("name", "Mine")
+                .set("args", "-c copy")
+                .set("format", "ts")
+                .set("created_at", laravel::now())
+                .set("updated_at", laravel::now()),
+            "id",
+        )
+        .await?;
+    let theirs: i64 = db::table("stream_profiles")
+        .insert_get_id(
+            Values::new()
+                .set("user_id", member.id)
+                .set("name", "Theirs")
+                .set("args", "-c copy")
+                .set("format", "ts")
+                .set("created_at", laravel::now())
+                .set("updated_at", laravel::now()),
+            "id",
+        )
+        .await?;
+    setting("default_stream_profile_id", json!(mine), false).await?;
+
+    app.get("/settings/proxy").acting_as(&member).await.assert_forbidden();
+    app.get("/settings/proxy")
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("settings/Edit")
+        .equals("form.values.default_stream_profile_id", mine.to_string().as_str())
+        .equals("form.values.silence_threshold_db", -50.0)
+        .equals("form.values.proxy_normalization_encoder", "cpu")
+        .equals("header_actions.0.name", "test_connection");
+
+    // Advanced failover needs the Resolver URL
+    app.put("/settings/proxy")
+        .acting_as(&admin)
+        .json(json!({"enable_failover_resolver": true, "failover_resolver_url": ""}))
+        .await
+        .assert_invalid(&["failover_resolver_url"]);
+    // Watch history needs webhooks that reach the editor
+    app.put("/settings/proxy")
+        .acting_as(&admin)
+        .json(json!({"proxy_track_watch_history": true, "proxy_watch_history_retention_days": 30}))
+        .await
+        .assert_invalid(&["proxy_track_watch_history"]);
+
+    app.put("/settings/proxy")
+        .acting_as(&admin)
+        .json(json!({
+            "url_override": "",
+            "enable_failover_resolver": true,
+            "failover_resolver_url": "http://editor.test:36400",
+            "silence_threshold_db": -42.5,
+            "proxy_normalization_encoder": "qsv",
+            "default_stream_profile_id": theirs.to_string(),
+            "default_vod_stream_profile_id": mine.to_string(),
+            "max_concurrent_floating_players": null,
+        }))
+        .await
+        .assert_redirect();
+    assert_eq!(stored("silence_threshold_db").await?, Some(json!(-42.5)));
+    assert_eq!(stored("proxy_normalization_encoder").await?, Some(json!("qsv")));
+    assert_eq!(
+        stored("failover_resolver_url").await?,
+        Some(json!("http://editor.test:36400"))
+    );
+    assert_eq!(stored("default_stream_profile_id").await?, Some(Value::Null));
+    assert_eq!(stored("default_vod_stream_profile_id").await?, Some(json!(mine)));
+
+    // The resolver and webhook tests ask the proxy
+    let webhook = "http://editor.test:36400/api/m3u-proxy/webhooks";
+    let http = laravel::http::client::fake()
+        .with(
+            "*/test-connection",
+            json!({"success": true, "message": "ok", "url_tested": "http://editor.test:36400/up"}),
+        )
+        .with("*/webhooks/test*", json!({"success": true}))
+        .with("*/webhooks", json!({"webhooks": [{"url": webhook}]}))
+        .prevent_stray_requests();
+    let response = app
+        .post("/settings/proxy/test-resolver")
+        .acting_as(&admin)
+        .from("/settings/proxy")
+        .json(json!({"failover_resolver_url": "http://editor.test:36400/"}))
+        .await;
+    proxy_page_after(&app, &admin, &response)
+        .await
+        .flash("toast.message", "Connection Successful");
+    let response = app
+        .post("/settings/proxy/test-webhooks")
+        .acting_as(&admin)
+        .from("/settings/proxy")
+        .await;
+    proxy_page_after(&app, &admin, &response)
+        .await
+        .flash("toast.message", "Webhooks are working");
+    assert!(
+        http.sent()
+            .iter()
+            .any(|request| request.url().contains("/webhooks/test?webhook_url="))
+    );
+
+    // Now watch history can be turned on
+    app.put("/settings/proxy")
+        .acting_as(&admin)
+        .json(json!({"proxy_track_watch_history": true, "proxy_watch_history_retention_days": 14}))
+        .await
+        .assert_redirect();
+    assert_eq!(stored("proxy_track_watch_history").await?, Some(json!(true)));
+    assert_eq!(stored("proxy_watch_history_retention_days").await?, Some(json!(14)));
+    Ok(())
+}

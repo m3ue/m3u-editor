@@ -238,7 +238,11 @@ sends: Array<string>,
 /**
  * The values other fields must hold for it to show.
  */
-visible_when: Array<Condition>, };
+visible_when: Array<Condition>, 
+/**
+ * The dialog that asks before it posts (Filament's `requiresConfirmation()`).
+ */
+confirm: Confirm | null, };
 
 /**
  * A link beside a field's label, opened in a new tab.
@@ -288,7 +292,7 @@ export type Icon = "archive-restore" | "arrow-down-a-z" | "arrow-left-right" | "
 /**
  * What a field takes.
  */
-export type Input = { "type": "text", default: string | null, } | { "type": "email", default: string | null, } | { "type": "date", default: string | null, } | { "type": "textarea", default: string | null, } | { "type": "password", generate: boolean, url_safe: boolean, } | { "type": "toggle", default: boolean, } | { "type": "number", default: number | null, min: number | null, max: number | null, } | { "type": "cron", default: string | null, presets: Array<Choice>, } | { "type": "display", content: string, } | { "type": "select", options: Array<Choice>, default: string | null, } | { "type": "callout", title: string | null, description: string, tone: Tone, } | { "type": "actions", actions: Array<FieldAction>, } | { "type": "preview", url: string, sends: Array<string>, tooltip: string | null, } | { "type": "repeater", fields: Array<Field>, columns: number, add_label: string, item_label: Array<string>, new_item_label: string, item_defaults: { [key in string]: JsonValue }, item_action: FieldAction | null, 
+export type Input = { "type": "text", default: string | null, } | { "type": "email", default: string | null, } | { "type": "date", default: string | null, } | { "type": "textarea", default: string | null, } | { "type": "password", generate: boolean, url_safe: boolean, } | { "type": "toggle", default: boolean, } | { "type": "number", default: number | null, min: number | null, max: number | null, step: number | null, } | { "type": "cron", default: string | null, presets: Array<Choice>, } | { "type": "display", content: string, } | { "type": "select", options: Array<Choice>, default: string | null, } | { "type": "callout", title: string | null, description: string, tone: Tone, } | { "type": "actions", actions: Array<FieldAction>, } | { "type": "preview", url: string, sends: Array<string>, tooltip: string | null, } | { "type": "repeater", fields: Array<Field>, columns: number, add_label: string, item_label: Array<string>, new_item_label: string, item_defaults: { [key in string]: JsonValue }, item_action: FieldAction | null, 
 /**
  * Whether its cards can be reordered (by dragging, or with their arrows).
  */
@@ -808,6 +812,8 @@ export type SettingsEdit = {
     page: string;
     form: Form;
     header_actions: Array<Action>;
+    /** The cluster's pages left out of its navigation (`shouldRegisterNavigation()`). */
+    hidden_pages: Array<string>;
 };
 
 /** A source's form page. */

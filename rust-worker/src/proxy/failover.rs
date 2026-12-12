@@ -297,3 +297,14 @@ async fn resolve_aio_later(kind: &str, id: i64) {
         tracing::warn!(kind, id, error = %error, "Could not queue the AIOStreams re-resolution");
     }
 }
+
+/// "Clear failed playlists": forgets every playlist marked invalid for failover
+/// (`Redis::hlen()`, then `Redis::del()`), returning how many there were.
+pub async fn clear_invalid_playlists() -> laravel::Result<i64> {
+    let connection = redis::default_connection()?;
+    let count: i64 = connection
+        .eval("local count = redis.call('hlen', KEYS[1]) if count > 0 then redis.call('del', KEYS[1]) end return count")
+        .key(invalid_key())
+        .await?;
+    Ok(count)
+}

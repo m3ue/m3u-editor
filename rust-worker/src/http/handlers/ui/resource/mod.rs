@@ -989,6 +989,8 @@ pub struct FieldAction {
     pub sends: Vec<String>,
     /// The values other fields must hold for it to show.
     pub visible_when: Vec<Condition>,
+    /// The dialog that asks before it posts (Filament's `requiresConfirmation()`).
+    pub confirm: Option<Confirm>,
 }
 
 impl FieldAction {
@@ -1001,7 +1003,18 @@ impl FieldAction {
             url: url.into(),
             sends: Vec::new(),
             visible_when: Vec::new(),
+            confirm: None,
         }
+    }
+
+    /// Asks first, in a dialog.
+    pub fn confirm(mut self, title: &str, description: Option<&str>, submit_label: &str) -> Self {
+        self.confirm = Some(Confirm {
+            title: title.to_owned(),
+            description: description.map(str::to_owned),
+            submit_label: submit_label.to_owned(),
+        });
+        self
     }
 
     /// Shown only while `field` holds `value`.
@@ -1122,11 +1135,13 @@ pub enum Input {
     Toggle {
         default: bool,
     },
-    /// A whole number, between `min` and `max` when they're set.
+    /// A number, between `min` and `max` when they're set: a whole one unless `step` allows
+    /// fractions (Filament's `step()`).
     Number {
         default: Option<i64>,
         min: Option<i64>,
         max: Option<i64>,
+        step: Option<f64>,
     },
     /// A cron expression, with the cron helper (`CronHelperAction`): its presets, and the
     /// description and next runs it fetches from `/cron-helper`.
@@ -1463,8 +1478,17 @@ impl Field {
                 default: None,
                 min,
                 max,
+                step: None,
             },
         )
+    }
+
+    /// A number input's step (`0.1` takes fractions); whole numbers by default.
+    pub fn step(mut self, value: f64) -> Self {
+        if let Input::Number { step, .. } = &mut self.input {
+            *step = Some(value);
+        }
+        self
     }
 
     /// A cron expression, with the cron helper beside its label.

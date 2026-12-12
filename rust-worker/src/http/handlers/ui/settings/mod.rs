@@ -2,6 +2,7 @@
 //! `general` settings (`GeneralSettings`), saved with Filament's `SettingsPage` notification.
 
 mod general;
+mod proxy;
 
 use laravel::auth::Authenticated;
 use laravel::prelude::*;
@@ -20,6 +21,13 @@ pub(super) fn routes(route: &mut Router) {
     route.get("/settings/general", general::show);
     route.put("/settings/general", general::update);
     route.post("/settings/general/test-websocket", general::test_websocket);
+    route.get("/settings/proxy", proxy::show);
+    route.put("/settings/proxy", proxy::update);
+    route.post("/settings/proxy/test-connection", proxy::test_connection);
+    route.post("/settings/proxy/api-key", proxy::api_key);
+    route.post("/settings/proxy/test-resolver", proxy::test_resolver);
+    route.post("/settings/proxy/clear-failed-playlists", proxy::clear_failed_playlists);
+    route.post("/settings/proxy/test-webhooks", proxy::test_webhooks);
 }
 
 /// A Settings page: its form, and the actions in its header. `page` is its slug, which the
@@ -31,6 +39,17 @@ pub struct SettingsPage {
     page: String,
     form: Form,
     header_actions: Vec<Action>,
+    /// The cluster's pages left out of its navigation (`shouldRegisterNavigation()`).
+    hidden_pages: Vec<String>,
+}
+
+/// The pages the cluster's navigation leaves out: Proxy while the proxy integration is off.
+fn hidden_pages() -> Vec<String> {
+    let mut hidden = Vec::new();
+    if !crate::xtream::features::proxy_integration_enabled() {
+        hidden.push("proxy".to_owned());
+    }
+    hidden
 }
 
 /// The cluster's landing page is its first page.

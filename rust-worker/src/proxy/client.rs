@@ -583,3 +583,142 @@ pub async fn proxy_request(method: Method, path: &str, data: Option<&Value>) -> 
     };
     Ok(pending.await?)
 }
+
+/// Why a call to the proxy didn't answer 2xx.
+enum Failure {
+    Status(u16),
+    Connection(String),
+}
+
+/// A 2xx answer, else the status it answered or why it couldn't be reached.
+fn answered(result: Result<client::Response, client::Error>) -> Result<client::Response, Failure> {
+    match result {
+        Ok(response) if response.successful() => Ok(response),
+        Ok(response) => Err(Failure::Status(response.status().as_u16())),
+        Err(client::Error::Status(response)) => Err(Failure::Status(response.status().as_u16())),
+        Err(error) => Err(Failure::Connection(error.to_string())),
+    }
+}
+
+/// What `testResolver()` found: whether the proxy reached the editor, its message, and the
+/// URL it tried.
+pub struct ResolverTest {
+    pub success: bool,
+    pub message: String,
+    pub url_tested: Option<String>,
+}
+
+/// `testResolver($url)`: asks the proxy (`POST /test-connection`) to reach the editor's
+/// health check at `url`.
+pub async fn test_resolver(url: &str) -> ResolverTest {
+    let failed = |message: String| ResolverTest {
+        success: false,
+        message,
+        url_tested: None,
+    };
+    let Some(endpoint) = endpoint("/test-connection") else {
+        return failed("M3U Proxy base URL is not configured".into());
+    };
+    let response = request(client::post(endpoint), 15)
+        .json(serde_json::json!({"url": format!("{url}/up")}))
+        .await;
+    match answered(response) {
+        Ok(response) => {
+            let data = response.json::<Value>().unwrap_or(Value::Null);
+            ResolverTest {
+                success: data.get("success").is_some_and(json::truthy),
+                message: data
+                    .get("message")
+                    .map_or_else(|| "Unknown response from proxy".into(), json::to_string),
+                url_tested: data.get("url_tested").map(json::to_string),
+            }
+        }
+        Err(Failure::Status(status)) => failed(format!("Proxy returned status {status}")),
+        Err(Failure::Connection(error)) => {
+            tracing::warn!("Failed to test resolver URL");
+            failed(format!("Unable to connect to proxy: {error}"))
+        }
+    }
+}
+
+/// What `checkWebhook()` found: whether the proxy's webhooks reach the editor, and why not.
+pub struct WebhookCheck {
+    pub ok: bool,
+    pub message: String,
+}
+
+/// `checkWebhook()`: the editor's webhook (`webhook_url`) is registered with the proxy
+/// (registering it once if it isn't), and the proxy delivers a test event to it. The URL
+/// carries the proxy's token, so it's never logged or shown.
+pub async fn check_webhook(webhook_url: Option<&str>) -> WebhookCheck {
+    use crate::support::lang;
+    let fail = |message: String| WebhookCheck { ok: false, message };
+    let (Some(webhook_url), Some(webhooks)) = (webhook_url, endpoint("/webhooks")) else {
+        return fail(lang::trans(
+            "Set the Resolver URL under Settings > Proxy > Failover & Recovery, the address the proxy uses to reach M3U Editor. Webhooks are sent there.",
+            &[],
+        ));
+    };
+    let unreachable = || fail(lang::trans("M3U Editor could not reach the proxy.", &[]));
+
+    let mut registered_once = false;
+    loop {
+        let listed = match answered(request(client::get(webhooks.clone()), 5).await) {
+            Ok(response) => response,
+            Err(Failure::Status(status)) => {
+                return fail(lang::trans(
+                    "The proxy answered HTTP :status when listing webhooks.",
+                    &[("status", &status)],
+                ));
+            }
+            Err(_) => return unreachable(),
+        };
+        let body = listed.json::<Value>().unwrap_or(Value::Null);
+        let registered = body.get("webhooks").and_then(Value::as_array).is_some_and(|webhooks| {
+            webhooks
+                .iter()
+                .any(|webhook| webhook.get("url").and_then(Value::as_str) == Some(webhook_url))
+        });
+        if registered {
+            break;
+        }
+        if registered_once {
+            return fail(lang::trans(
+                "The webhook isn't registered with the proxy, and registering it failed. Check the proxy's logs.",
+                &[],
+            ));
+        }
+        // `Artisan::call('m3u-proxy:register-webhook')`, whose failure is only logged
+        if let Err(error) = register_webhook(webhook_url).await {
+            tracing::warn!("Failed to register the m3u-proxy webhook: {error}");
+        }
+        registered_once = true;
+    }
+
+    let test = request(client::post(format!("{webhooks}/test")), 20)
+        .query([("webhook_url", webhook_url)])
+        .await;
+    match answered(test) {
+        Ok(_) => WebhookCheck {
+            ok: true,
+            message: lang::trans("The proxy delivered a test event to M3U Editor.", &[]),
+        },
+        Err(Failure::Status(502)) => {
+            let parts = crate::support::php_url::parts(webhook_url);
+            let host = format!(
+                "{}{}",
+                parts.host.unwrap_or_default(),
+                parts.port.map(|port| format!(":{port}")).unwrap_or_default()
+            );
+            fail(lang::trans(
+                "The proxy couldn't deliver a test event to M3U Editor at :host. Check that the proxy can reach that address, and that both use the same API token.",
+                &[("host", &host)],
+            ))
+        }
+        Err(Failure::Status(status)) => fail(lang::trans(
+            "The proxy answered HTTP :status when sending a test event.",
+            &[("status", &status)],
+        )),
+        Err(_) => unreachable(),
+    }
+}

@@ -747,8 +747,8 @@ export function FormField({
                 <Input
                     id={id}
                     type="number"
-                    inputMode="numeric"
-                    step={1}
+                    inputMode={field.input.step !== null && field.input.step < 1 ? 'decimal' : 'numeric'}
+                    step={field.input.step ?? 1}
                     min={field.input.min ?? undefined}
                     max={field.input.max ?? undefined}
                     value={text}

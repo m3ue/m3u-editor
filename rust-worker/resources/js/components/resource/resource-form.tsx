@@ -1,6 +1,16 @@
 import { router, useForm, usePage } from '@inertiajs/react';
 import { type FormEvent, useState } from 'react';
 
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { FieldGroup } from '@/components/ui/field';
@@ -118,6 +128,18 @@ export function ResourceForm({ form }: { form: Form }) {
         });
     };
 
+    /** An action that asks first (`FieldAction::confirm`), while its dialog is open. */
+    const [confirming, setConfirming] = useState<{ action: FieldAction; value?: unknown; index?: number } | null>(
+        null,
+    );
+    const requestAction = (action: FieldAction, value?: unknown, index?: number) => {
+        if (action.confirm) {
+            setConfirming({ action, value, index });
+        } else {
+            runAction(action, value, index);
+        }
+    };
+
     const submit = (event: FormEvent) => {
         event.preventDefault();
         // A file goes as multipart, which browsers only POST: the method rides along as `_method`
@@ -191,7 +213,7 @@ export function ResourceForm({ form }: { form: Form }) {
                                                         running={running}
                                                         context={state.data}
                                                         errors={errors}
-                                                        onAction={runAction}
+                                                        onAction={requestAction}
                                                         onChange={(value, others) =>
                                                             state.setData((current) => ({
                                                                 ...current,
@@ -219,6 +241,29 @@ export function ResourceForm({ form }: { form: Form }) {
                     {__('Cancel')}
                 </Button>
             </div>
+            <AlertDialog open={confirming !== null} onOpenChange={(open) => !open && setConfirming(null)}>
+                <AlertDialogContent>
+                    <AlertDialogHeader>
+                        <AlertDialogTitle>{__(confirming?.action.confirm?.title ?? '')}</AlertDialogTitle>
+                        {confirming?.action.confirm?.description && (
+                            <AlertDialogDescription>{__(confirming.action.confirm.description)}</AlertDialogDescription>
+                        )}
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                        <AlertDialogCancel>{__('Cancel')}</AlertDialogCancel>
+                        <AlertDialogAction
+                            onClick={() => {
+                                if (confirming) {
+                                    runAction(confirming.action, confirming.value, confirming.index);
+                                }
+                                setConfirming(null);
+                            }}
+                        >
+                            {__(confirming?.action.confirm?.submit_label ?? 'Confirm')}
+                        </AlertDialogAction>
+                    </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
         </form>
     );
 }
