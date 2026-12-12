@@ -4,6 +4,7 @@
 //! bouquet), Merge Same ID and the TMDB actions the content tables share (`find_replace`,
 //! `add_to`, `merge`, `tmdb`).
 
+mod actor_filmography;
 mod add_to;
 mod cached_downloads;
 mod categories;
@@ -21,6 +22,7 @@ use laravel::prelude::*;
 
 /// The content pages.
 pub(super) fn routes(route: &mut Router) {
+    actor_filmography::routes(route);
     cached_downloads::routes(route);
     dynamic_groups::routes(route);
     route.get("/channels", channels::index);

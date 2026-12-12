@@ -116,6 +116,11 @@ export type Condition = { field: string, value: JsonValue, };
 export type Confirm = { title: string, description: string | null, submit_label: string, };
 
 /**
+ * A credit (`getPersonCombinedCredits()`), with its page in the playlist when it has one.
+ */
+export type Credit = { tmdb_id: number, title: string, media_type: string, character: string | null, year: string | null, poster_url: string | null, url: string | null, };
+
+/**
  * An infolist entry on a record's page (Filament's `TextEntry`, a badge with `tone`, or a
  * boolean `IconEntry` when its value is a bool).
  */
@@ -521,6 +526,11 @@ export type OptionsVariant = { when: Array<Condition>, options: Array<Choice>, }
 export type Pagination = { page: number, per_page: number, total: number, last_page: number, };
 
 /**
+ * The actor (`getPersonDetails()`).
+ */
+export type Person = { name: string, photo: string | null, bio: string | null, };
+
+/**
  * The infolist's entries, formatted.
  */
 export type RecordingDetails = { title: string, subtitle: string | null, status: string, status_tone: Tone, post_processing_step: string | null, channel: string | null, playlist: string | null, season: number | null, episode: number | null, description: string | null, scheduled_start: string, scheduled_end: string, actual_start: string | null, actual_end: string | null, duration: string, file_size: string, file_path: string, error_message: string | null, series_poster: string | null, episode_cover: string | null, programme_icon: string | null, channel_icon: string | null, };
@@ -733,6 +743,14 @@ export type Dashboard = {
 
 /** A page the UI doesn't have yet. */
 export type NotPorted = {
+};
+
+/** The props of the page `actor-filmography/Index`. */
+export type ActorFilmographyIndex = {
+    title: string;
+    name: string;
+    person: Person | null;
+    filmography: Array<Credit>;
 };
 
 /** A profile's form page. */
@@ -1337,6 +1355,7 @@ export type SharedData = {
 export type PagePropsByComponent = {
     'Dashboard': Dashboard;
     'NotPorted': NotPorted;
+    'actor-filmography/Index': ActorFilmographyIndex;
     'aed-profiles/Edit': AedProfilesEdit;
     'aed-profiles/Index': AedProfilesIndex;
     'aliases/Edit': AliasesEdit;
