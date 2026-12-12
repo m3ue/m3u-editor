@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use super::{PATH, channel_number_label, numeric, valid_channel_number};
 use crate::http::handlers::ui::resource::list::fresh_timestamp;
-use crate::http::handlers::ui::resource::{Action, Choice, Field, Form, FormSection, FormTab, Method, toast};
+use crate::http::handlers::ui::resource::{Action, Choice, Field, Form, FormSection, FormTab, Icon, Method, toast};
 use crate::jobs::SyncPlexDvr;
 use crate::models::{AedProfile, Channel, ChannelFailover, EpgChannel, Group, OutputCustomPlaylist, Playlist, User};
 use crate::playlist::groups::decimal;
@@ -172,6 +172,7 @@ pub(in crate::http::handlers::ui::content) async fn edit_page(
     let channel = find(user, kind, id).await?;
     let mut actions = Vec::new();
     if kind.vod() {
+        actions.push(Action::visit("view", "View VOD", format!("{}/{}", kind.path(), channel.id)).icon(Icon::Eye));
         actions.push(
             Action::delete("delete", "Delete", format!("{}/{}?to=index", kind.path(), channel.id)).confirm(
                 "Delete",

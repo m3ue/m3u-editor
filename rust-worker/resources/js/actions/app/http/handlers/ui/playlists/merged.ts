@@ -43,4 +43,12 @@ export const link = $action<{ record: $Value; kind: $Value } | [record: $Value, 
     segments: ['merged-playlists', ['', { name: 'record' }], 'links', ['', { name: 'kind' }]],
 });
 
-export default { destroy, destroySelected, flags, index, link };
+/** `GET|HEAD /merged-playlists/{record}`: `app::http::handlers::ui::playlists::merged::show` */
+export const show = $action<{ record: $Value } | [record: $Value] | $Value, ['get', 'head']>({
+    handler: 'app::http::handlers::ui::playlists::merged::show',
+    methods: ['get', 'head'],
+    uri: '/merged-playlists/{record}',
+    segments: ['merged-playlists', ['', { name: 'record' }]],
+});
+
+export default { destroy, destroySelected, flags, index, link, show };

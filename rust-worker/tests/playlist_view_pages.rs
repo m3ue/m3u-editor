@@ -1,0 +1,187 @@
+//! The view pages of Sources, Merged and Custom Playlists, Series and VOD.
+
+use app::models::User;
+use laravel::db::{self, Values, col};
+use laravel::testing::prelude::*;
+use serde_json::json;
+
+async fn user(email: &str) -> laravel::Result<User> {
+    let id: i64 = db::table("users")
+        .insert_get_id(
+            Values::new()
+                .set("name", email)
+                .set("email", email)
+                .set("password", "unused")
+                .set("created_at", laravel::now())
+                .set("updated_at", laravel::now()),
+            "id",
+        )
+        .await?;
+    User::query().filter(col("id").eq(id)).first().await?.or_abort(404)
+}
+
+async fn insert(table: &str, values: Values) -> laravel::Result<i64> {
+    db::table(table).insert_get_id(values, "id").await
+}
+
+async fn playlist(table: &str, owner: &User, name: &str) -> laravel::Result<i64> {
+    insert(
+        table,
+        Values::new()
+            .set("name", name)
+            .set("uuid", laravel::str::uuid().to_string())
+            .set("user_id", owner.id),
+    )
+    .await
+}
+
+async fn channel(owner: &User, playlist: i64, title: &str, vod: bool, enabled: bool) -> laravel::Result<i64> {
+    insert(
+        "channels",
+        Values::new()
+            .set("title", title)
+            .set("name", title)
+            .set("url", format!("http://provider.test/{title}"))
+            .set("is_vod", vod)
+            .set("enabled", enabled)
+            .set("user_id", owner.id)
+            .set("playlist_id", playlist),
+    )
+    .await
+}
+
+#[laravel::test]
+async fn playlists_have_view_pages(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let bob = user("bob@example.com").await?;
+    let source = playlist("playlists", &alice, "Provider").await?;
+    channel(&alice, source, "News", false, true).await?;
+    channel(&alice, source, "Sports", false, false).await?;
+    channel(&alice, source, "Heat", true, true).await?;
+    let custom = playlist("custom_playlists", &alice, "Favorites").await?;
+    let merged = playlist("merged_playlists", &alice, "Everything").await?;
+    db::table("merged_playlist_playlist")
+        .insert(
+            Values::new()
+                .set("merged_playlist_id", merged)
+                .set("playlist_id", source),
+        )
+        .await?;
+
+    let page = app.get(format!("/playlists/{source}")).acting_as(&alice).await;
+    page.assert_ok()
+        .assert_inertia()
+        .component("playlists/Show")
+        .equals("title", "Provider")
+        .equals("stats.0.value", "2")
+        .equals("stats.0.description", "Enabled: 1")
+        .equals("stats.1.value", "1")
+        .has_count("links", 4);
+    page.assert_inertia().equals(
+        "viewer.groups_api_url",
+        json!(format!("/api/epg/playlist/{}/groups", uuid("playlists", source).await?)),
+    );
+    app.get(format!("/playlists/{source}"))
+        .acting_as(&bob)
+        .await
+        .assert_not_found();
+
+    app.get(format!("/custom-playlists/{custom}"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("playlists/Show")
+        .equals("title", "Favorites");
+    app.get(format!("/merged-playlists/{merged}"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("title", "Everything")
+        .equals("stats.0.value", "2");
+    app.get(format!("/merged-playlists/{merged}"))
+        .acting_as(&bob)
+        .await
+        .assert_not_found();
+    Ok(())
+}
+
+async fn uuid(table: &str, id: i64) -> laravel::Result<String> {
+    db::table(table)
+        .filter(col("id").eq(id))
+        .value("uuid")
+        .await?
+        .or_abort(404)
+}
+
+#[laravel::test]
+async fn series_and_vod_have_view_pages(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com").await?;
+    let bob = user("bob@example.com").await?;
+    let source = playlist("playlists", &alice, "Provider").await?;
+    let series = insert(
+        "series",
+        Values::new()
+            .set("name", "The Show")
+            .set("import_batch_no", "batch")
+            .set("user_id", alice.id)
+            .set("playlist_id", source)
+            .set("enabled", true)
+            .set("genre", "Drama")
+            .set("tmdb_id", "1399")
+            .set("backdrop_path", json!(["https://image.test/backdrop.jpg"])),
+    )
+    .await?;
+    let vod = channel(&alice, source, "Heat", true, false).await?;
+    db::table("channels")
+        .filter(col("id").eq(vod))
+        .update(Values::new().set(
+            "info",
+            json!({"plot": "A heist.", "duration_secs": 10200, "releasedate": "1995-12-15"}),
+        ))
+        .await?;
+
+    app.get(format!("/series/{series}"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("media/Show")
+        .equals("media.name", "The Show")
+        .equals("media.backdrop", "https://image.test/backdrop.jpg")
+        .equals("media.badges.0", "Drama")
+        .equals("media.links.0", json!(["TMDB", "https://www.themoviedb.org/tv/1399"]))
+        .has_count("table.rows", 0);
+    app.get(format!("/series/{series}"))
+        .acting_as(&bob)
+        .await
+        .assert_not_found();
+
+    app.post(format!("/series/{series}/toggle-enabled"))
+        .acting_as(&alice)
+        .await
+        .assert_redirect();
+    let enabled: Option<bool> = db::table("series")
+        .filter(col("id").eq(series))
+        .value("enabled")
+        .await?
+        .flatten();
+    assert_eq!(enabled, Some(false));
+
+    app.get(format!("/vods/{vod}"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("media/Show")
+        .equals("media.plot", "A heist.")
+        .equals("media.badges", json!(["1995", "2h 50m"]))
+        .equals("media.enabled", false)
+        .equals("table", json!(null));
+    app.post(format!("/vods/{vod}/toggle-enabled"))
+        .acting_as(&bob)
+        .await
+        .assert_not_found();
+    Ok(())
+}

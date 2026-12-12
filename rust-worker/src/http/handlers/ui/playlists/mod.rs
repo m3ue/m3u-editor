@@ -12,6 +12,7 @@ pub(in crate::http::handlers::ui) mod sources;
 mod sports;
 mod stream_file_settings;
 mod tabs;
+mod view;
 mod viewers;
 
 use laravel::prelude::*;
@@ -70,6 +71,7 @@ pub(super) fn routes(route: &mut Router) {
     );
     route.get("/playlists/create", sources::form::create);
     route.post("/playlists", sources::form::store);
+    route.get("/playlists/{record}", sources::show);
     route.get("/playlists/{record}/edit", sources::form::edit);
     route.put("/playlists/{record}", sources::form::update);
     route.post("/playlists/{record}/test-xtream", sources::form::test_xtream);

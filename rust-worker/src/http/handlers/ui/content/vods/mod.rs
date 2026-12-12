@@ -137,7 +137,7 @@ fn owned(user: &User) -> db::Builder<Channel> {
 }
 
 /// The user's VOD channel.
-async fn find(user: &User, id: i64) -> laravel::Result<Channel> {
+pub(super) async fn find(user: &User, id: i64) -> laravel::Result<Channel> {
     owned(user).filter(Channel::id.eq(id)).first().await?.or_abort(404)
 }
 

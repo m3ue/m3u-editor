@@ -757,7 +757,7 @@ export function FormField({
                             <SelectValue placeholder={placeholder ?? __('Select an option')} />
                         </SelectTrigger>
                         <SelectContent>
-                            {(remoteOptions ?? optionsFor(field, field.input.options, context ?? {})).map((option) => (
+                            {selectOptions(field.input.options_field, context, remoteOptions ?? optionsFor(field, field.input.options, context ?? {})).map((option) => (
                                 <SelectItem key={option.value} value={option.value}>
                                     {__(option.label)}
                                 </SelectItem>
@@ -922,7 +922,7 @@ function FilePreview({ value, fallback, onRemove }: { value: FieldValue; fallbac
 }
 
 /** A button that copies a field's value (the `copy-to-clipboard` hint). */
-function CopyButton({ text }: { text: string }) {
+export function CopyButton({ text }: { text: string }) {
     const [copied, setCopied] = useState(false);
     useEffect(() => {
         if (!copied) return;
@@ -941,4 +941,10 @@ function CopyButton({ text }: { text: string }) {
             {copied ? <Check /> : <Copy />}
         </Button>
     );
+}
+
+/** A select's options: another field's list of choices once it holds some, else its own. */
+function selectOptions(optionsField: string | null, context: Record<string, unknown> | undefined, own: Choice[]): Choice[] {
+    const source = optionsField ? (context ?? {})[optionsField] : undefined;
+    return Array.isArray(source) && source.length > 0 ? (source as Choice[]) : own;
 }

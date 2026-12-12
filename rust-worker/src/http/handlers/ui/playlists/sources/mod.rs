@@ -1355,3 +1355,52 @@ pub async fn destroy_selected(user: Authenticated<User>, Valid(input): Valid<Sel
     toast("success", "Deleted", None)?;
     Ok(Redirect::back())
 }
+
+/// The source's view page (`ViewPlaylist`): Edit Playlist and its actions menu, its counts.
+pub async fn show(
+    user: Authenticated<User>,
+    Params(id): Params<i64>,
+    request: Request,
+) -> laravel::Result<laravel::inertia::Page> {
+    find(&user, id).await?;
+    let playlist = Playlist::query()
+        .filter(Playlist::id.eq(id))
+        .with_count((
+            Playlist::groups,
+            Playlist::series,
+            Playlist::enabled_series,
+            Playlist::live_channels,
+            Playlist::enabled_live_channels,
+            Playlist::vod_channels,
+            Playlist::enabled_vod_channels,
+        ))
+        .first()
+        .await?
+        .or_abort(404)?;
+    let stats = vec![
+        super::view::count(
+            "Live Channels",
+            playlist.live_channels.count(),
+            Some(playlist.enabled_live_channels.count()),
+            Icon::Tv,
+        ),
+        super::view::count(
+            "VOD",
+            playlist.vod_channels.count(),
+            Some(playlist.enabled_vod_channels.count()),
+            Icon::Film,
+        ),
+        super::view::count(
+            "Series",
+            playlist.series.count(),
+            Some(playlist.enabled_series.count()),
+            Icon::Video,
+        ),
+        super::view::count("Groups", playlist.groups.count(), None, Icon::Layers),
+    ];
+    let actions = vec![
+        Action::visit("edit", "Edit Playlist", format!("/playlists/{id}/edit")).icon(Icon::Pencil),
+        header_actions(&playlist),
+    ];
+    super::view::render(Kind::Standard, id, playlist.name.clone(), stats, actions, &request).await
+}

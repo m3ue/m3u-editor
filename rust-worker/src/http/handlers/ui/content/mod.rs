@@ -10,6 +10,7 @@ mod cached_downloads;
 mod categories;
 pub(super) mod channels;
 pub(super) mod custom_playlist;
+mod detail;
 mod dynamic_groups;
 mod easy_editor;
 pub(super) mod find_replace;
@@ -25,6 +26,7 @@ use laravel::prelude::*;
 pub(super) fn routes(route: &mut Router) {
     actor_filmography::routes(route);
     cached_downloads::routes(route);
+    detail::routes(route);
     dynamic_groups::routes(route);
     easy_editor::routes(route);
     route.get("/channels", channels::index);

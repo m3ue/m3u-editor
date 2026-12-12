@@ -204,8 +204,8 @@ async fn links_go_to_the_sources_urls(app: Application) -> laravel::Result<()> {
         .acting_as(&alice)
         .await
         .assert_not_found();
-    // A source's other pages aren't here yet
-    app.get(format!("/playlists/{news}"))
+    // Its sync logs aren't here yet
+    app.get(format!("/playlists/{news}/sync-runs"))
         .acting_as(&alice)
         .await
         .assert_inertia()

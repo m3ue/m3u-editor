@@ -13,7 +13,11 @@ pub struct ArrIntegration {
     /// Encrypted (the editor's `encrypted` cast).
     pub api_key: Option<String>,
     pub quality_profile_id: Option<i32>,
+    pub quality_profile_name: Option<String>,
     pub root_folder_path: Option<String>,
+    /// The editor's wall clock.
+    pub last_test_at: Option<laravel::time::civil::DateTime>,
+    pub webhook_secret: Option<String>,
     /// "Use for caching".
     #[default]
     pub cache_enabled: bool,

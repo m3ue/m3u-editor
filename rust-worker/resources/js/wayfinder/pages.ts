@@ -62,6 +62,8 @@ recurrence_mode: string, gap_seconds: number, edit_url: string,
  */
 settings_url: string, };
 
+export type CastMember = { name: string, character: string | null, photo: string | null, };
+
 /**
  * A select's option.
  */
@@ -356,7 +358,12 @@ export type Icon = "archive-restore" | "arrow-down-a-z" | "arrow-left" | "arrow-
 /**
  * What a field takes.
  */
-export type Input = { "type": "text", default: string | null, } | { "type": "email", default: string | null, } | { "type": "date", default: string | null, } | { "type": "datetime", default: string | null, } | { "type": "textarea", default: string | null, } | { "type": "password", generate: boolean, url_safe: boolean, } | { "type": "toggle", default: boolean, } | { "type": "number", default: number | null, min: number | null, max: number | null, step: number | null, } | { "type": "cron", default: string | null, presets: Array<Choice>, } | { "type": "display", content: string, } | { "type": "image", url: string | null, empty: string, } | { "type": "select", options: Array<Choice>, default: string | null, } | { "type": "callout", title: string | null, description: string, tone: Tone, 
+export type Input = { "type": "text", default: string | null, } | { "type": "email", default: string | null, } | { "type": "date", default: string | null, } | { "type": "datetime", default: string | null, } | { "type": "textarea", default: string | null, } | { "type": "password", generate: boolean, url_safe: boolean, } | { "type": "toggle", default: boolean, } | { "type": "number", default: number | null, min: number | null, max: number | null, step: number | null, } | { "type": "cron", default: string | null, presets: Array<Choice>, } | { "type": "display", content: string, } | { "type": "image", url: string | null, empty: string, } | { "type": "select", options: Array<Choice>, default: string | null, 
+/**
+ * Another field whose value (a list of [`Choice`]) replaces the options once it holds
+ * some (`options_from_field()`).
+ */
+options_field: string | null, } | { "type": "callout", title: string | null, description: string, tone: Tone, 
 /**
  * A snippet drawn as code below the description (`callout_code()`).
  */
@@ -460,6 +467,27 @@ subheading: string | null,
 active: boolean, };
 
 /**
+ * What the hero shows.
+ */
+export type MediaDetail = { 
+/**
+ * `series` or `vod`.
+ */
+kind: string, name: string, poster: string | null, backdrop: string | null, clear_logo: string | null, 
+/**
+ * The release date, genre, rating, duration and such, in order.
+ */
+badges: Array<string>, enabled: boolean, plot: string | null, director: string | null, cast: string | null, 
+/**
+ * TMDB, TVDB, IMDb and trailer links: (label, url).
+ */
+links: Array<[string, string]>, 
+/**
+ * `metadata.cast_list` / `info.cast_list`: name, character and photo.
+ */
+cast_list: Array<CastMember>, };
+
+/**
  * How many of a merged EPG's source EPGs there are, and how many are cached.
  */
 export type MergedSources = { total: number, cached: number, };
@@ -539,6 +567,16 @@ export type Pagination = { page: number, per_page: number, total: number, last_p
  * The actor (`getPersonDetails()`).
  */
 export type Person = { name: string, photo: string | null, bio: string | null, };
+
+/**
+ * One of the playlist's output URLs.
+ */
+export type PlaylistLink = { label: string, url: string, };
+
+/**
+ * The guide viewer over the playlist's channels (read only).
+ */
+export type PlaylistViewer = { api_url: string, groups_api_url: string | null, channel_url: string | null, };
 
 /**
  * An integration's card.
@@ -766,6 +804,11 @@ export type Viewer = { api_url: string, groups_api_url: string | null,
  */
 channel_url: string | null, };
 
+/**
+ * What an Xtream API client signs in with.
+ */
+export type XtreamLogin = { url: string, username: string, password: string, };
+
 /** The signed-in user's home: what they have, at a glance. */
 export type Dashboard = {
     playlists: number;
@@ -797,6 +840,18 @@ export type AedProfilesIndex = {
     table: Table;
 };
 
+/** The props of the page `aiostreams-profiles/Edit`. */
+export type AiostreamsProfilesEdit = {
+    title: string;
+    actions: Array<Action>;
+    form: Form;
+};
+
+/** The props of the page `aiostreams-profiles/Index`. */
+export type AiostreamsProfilesIndex = {
+    table: Table;
+};
+
 /** The create and edit page. */
 export type AliasesEdit = {
     title: string;
@@ -811,6 +866,18 @@ export type AliasesIndex = {
 
 /** The user's tokens. */
 export type ApiTokensIndex = {
+    table: Table;
+};
+
+/** The props of the page `arr-integrations/Edit`. */
+export type ArrIntegrationsEdit = {
+    title: string;
+    actions: Array<Action>;
+    form: Form;
+};
+
+/** The props of the page `arr-integrations/Index`. */
+export type ArrIntegrationsIndex = {
     table: Table;
 };
 
@@ -1143,6 +1210,15 @@ export type MediaServerIntegrationsIndex = {
     table: Table;
 };
 
+/** The props of the page `media/Show`. */
+export type MediaShow = {
+    title: string;
+    actions: Array<Action>;
+    media: MediaDetail;
+    /** A series' episodes (named `table`, as the episodes table reloads it). */
+    table: Table | null;
+};
+
 /** The merged EPGs. */
 export type MergedEpgsIndex = {
     table: Table;
@@ -1212,6 +1288,16 @@ export type PlaylistViewersShow = {
     table: Table;
 };
 
+/** The props of the page `playlists/Show`. */
+export type PlaylistsShow = {
+    title: string;
+    actions: Array<Action>;
+    stats: Array<Stat>;
+    links: Array<PlaylistLink>;
+    xtream: XtreamLogin | null;
+    viewer: PlaylistViewer;
+};
+
 /** A post process's form page. */
 export type PostProcessesEdit = {
     title: string;
@@ -1259,6 +1345,15 @@ export type ReleaseLogsIndex = {
     filter: string;
     /** Each filter's release count: `all`, then the kinds. */
     counts: Array<[string, number]>;
+};
+
+/** The props of the page `request-content/Index`. */
+export type RequestContentIndex = {
+    title: string;
+    /** How many enabled servers the search covers. */
+    servers: number;
+    /** The Sonarr & Radarr page, to add one when there are none. */
+    servers_url: string;
 };
 
 /** A series' edit page. */
@@ -1421,9 +1516,13 @@ export type PagePropsByComponent = {
     'actor-filmography/Index': ActorFilmographyIndex;
     'aed-profiles/Edit': AedProfilesEdit;
     'aed-profiles/Index': AedProfilesIndex;
+    'aiostreams-profiles/Edit': AiostreamsProfilesEdit;
+    'aiostreams-profiles/Index': AiostreamsProfilesIndex;
     'aliases/Edit': AliasesEdit;
     'aliases/Index': AliasesIndex;
     'api-tokens/Index': ApiTokensIndex;
+    'arr-integrations/Edit': ArrIntegrationsEdit;
+    'arr-integrations/Index': ArrIntegrationsIndex;
     'assets/Index': AssetsIndex;
     'auth/ConfirmPassword': AuthConfirmPassword;
     'auth/Login': AuthLogin;
@@ -1468,6 +1567,7 @@ export type PagePropsByComponent = {
     'media-server-integrations/Browse': MediaServerIntegrationsBrowse;
     'media-server-integrations/Edit': MediaServerIntegrationsEdit;
     'media-server-integrations/Index': MediaServerIntegrationsIndex;
+    'media/Show': MediaShow;
     'merged-epgs/Index': MergedEpgsIndex;
     'merged-epgs/Show': MergedEpgsShow;
     'merged-playlists/Edit': MergedPlaylistsEdit;
@@ -1479,12 +1579,14 @@ export type PagePropsByComponent = {
     'playlist-auths/Index': PlaylistAuthsIndex;
     'playlist-viewers/Index': PlaylistViewersIndex;
     'playlist-viewers/Show': PlaylistViewersShow;
+    'playlists/Show': PlaylistsShow;
     'post-processes/Edit': PostProcessesEdit;
     'post-processes/Index': PostProcessesIndex;
     'profile/Edit': ProfileEdit;
     'proxy/Monitor': ProxyMonitor;
     'queue-monitor/Index': QueueMonitorIndex;
     'release-logs/Index': ReleaseLogsIndex;
+    'request-content/Index': RequestContentIndex;
     'series/Edit': SeriesEdit;
     'series/Index': SeriesIndex;
     'settings/Edit': SettingsEdit;

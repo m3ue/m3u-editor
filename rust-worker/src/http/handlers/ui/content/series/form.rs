@@ -39,6 +39,7 @@ pub struct Edit {
 fn header_actions(series: &Series) -> Vec<Action> {
     let one = format!("{PATH}/{}", series.id);
     vec![
+        Action::visit("view", "View Series", one.clone()).icon(Icon::Eye),
         Action::group(
             "actions",
             "Actions",

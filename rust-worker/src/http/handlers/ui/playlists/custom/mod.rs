@@ -30,6 +30,7 @@ pub(super) fn routes(route: &mut Router) {
     route.delete("/custom-playlists", destroy_selected);
     route.get("/custom-playlists/create", form::create);
     route.post("/custom-playlists", form::store);
+    route.get("/custom-playlists/{record}", show);
     route.get("/custom-playlists/{record}/edit", form::edit);
     route.put("/custom-playlists/{record}", form::update);
     route.delete("/custom-playlists/{record}", destroy);
@@ -370,4 +371,21 @@ pub async fn destroy_selected(
     }
     toast("success", "Deleted", None)?;
     Ok(Redirect::back())
+}
+
+/// The custom playlist's view page (`ViewCustomPlaylist`): Edit and its counts.
+pub async fn show(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+    request: Request,
+) -> laravel::Result<laravel::inertia::Page> {
+    let playlist = combined::find(KIND, &user, id).await?;
+    let [live, enabled_live, vod, enabled_vod, series, enabled_series] = counts(playlist.id).await?;
+    let stats = vec![
+        super::view::count("Live Channels", live, Some(enabled_live), Icon::Tv),
+        super::view::count("VOD", vod, Some(enabled_vod), Icon::Film),
+        super::view::count("Series", series, Some(enabled_series), Icon::Video),
+    ];
+    let actions = vec![Action::visit("edit", "Edit", format!("/custom-playlists/{id}/edit")).icon(Icon::Pencil)];
+    super::view::render(KIND.output(), id, playlist.name.clone(), stats, actions, &request).await
 }

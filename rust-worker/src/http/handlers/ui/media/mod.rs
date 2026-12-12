@@ -1,6 +1,9 @@
 //! The media libraries: Media Servers (`servers/`) and the Download Queue (`download_queue`).
 
+mod aio_profiles;
+mod arr;
 mod download_queue;
+mod request_content;
 mod servers;
 
 use laravel::prelude::*;
@@ -8,6 +11,9 @@ use laravel::prelude::*;
 /// The domain's pages.
 pub(super) fn routes(route: &mut Router) {
     download_queue::routes(route);
+    aio_profiles::routes(route);
+    arr::routes(route);
+    request_content::routes(route);
     route.get("/media-server-integrations", servers::index);
     servers::aio::routes(route);
     servers::emby::routes(route);

@@ -1,17 +1,19 @@
 import { router, usePage } from '@inertiajs/react';
 import { VenetianMask } from 'lucide-react';
-import { type ReactNode, useEffect } from 'react';
+import { Fragment, type ReactNode, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
 import { AppSidebar } from '@/components/app-sidebar';
 import { ForcePasswordChange } from '@/components/force-password-change';
 import { NavLink } from '@/components/nav-link';
-import { isActive, isCurrent, navigation } from '@/components/navigation';
+import { isActive, isCurrent, navigation, type NavPage } from '@/components/navigation';
+import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from '@/components/ui/breadcrumb';
 import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
 import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { __ } from '@/lib/i18n';
+import { cn } from '@/lib/utils';
 
 /** The app shell: the sidebar, a header with the page's title and actions, and its content. */
 export default function AppLayout({ children }: { children: ReactNode }) {
@@ -22,9 +24,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
             toast[flash.toast.type](__(flash.toast.message), {
                 description: flash.toast.description ? __(flash.toast.description) : undefined,
                 // A persistent toast (a connection test's details) stays until it's closed, its lines kept
-                ...(flash.toast.persistent
-                    ? { duration: Infinity, closeButton: true, classNames: { description: 'whitespace-pre-line' } }
-                    : {}),
+                ...(flash.toast.persistent ? { duration: Infinity, closeButton: true, classNames: { description: 'whitespace-pre-line' } } : {}),
             });
         }
     }, [flash]);
@@ -67,31 +67,127 @@ export function PageHeader({ title, actions }: { title: string; actions?: ReactN
         <header className="sticky top-0 z-10 flex h-14 shrink-0 items-center gap-2 border-b bg-background/80 px-4 backdrop-blur">
             <SidebarTrigger className="-ml-1" />
             <Separator orientation="vertical" className="mr-2 data-vertical:h-4 data-vertical:self-center" />
-            <h1 className="min-w-0 truncate text-base font-semibold">{title}</h1>
             <PageTabs />
+            <PageTitle title={title} />
             <div className="ml-auto flex shrink-0 items-center gap-2">{actions}</div>
         </header>
     );
 }
 
+/**
+ * The resource a page under a sidebar entry belongs to (Filament's breadcrumbs): the entry, and
+ * the tab when it's another page, for a page below them (a record's view, edit or create page).
+ * None on the entry's own pages.
+ */
+function breadcrumbs(url: string): { trail: NavPage[]; editing: boolean } {
+    const path = url.split('?')[0];
+    const pages = navigation
+        .flatMap((section) => section.items)
+        .flatMap((item) => [
+            { page: item as NavPage, parent: undefined as NavPage | undefined },
+            ...(item.tabs ?? []).map((tab) => ({ page: tab, parent: item as NavPage })),
+        ])
+        .filter(({ page }) => page.href !== '/' && isCurrent(path, page.href))
+        .sort((left, right) => right.page.href.length - left.page.href.length);
+    const match = pages[0];
+    if (!match || path === match.page.href || pages.some(({ page }) => page.href === path)) {
+        return { trail: [], editing: false };
+    }
+    const trail = match.parent && match.parent.title !== match.page.title ? [match.parent, match.page] : [match.page];
+    return { trail, editing: path.endsWith('/edit') };
+}
+
+/** The page's title, after the resource's breadcrumbs on a page below a sidebar entry. */
+function PageTitle({ title }: { title: string }) {
+    const { url } = usePage();
+    const { trail, editing } = breadcrumbs(url);
+
+    if (trail.length === 0) {
+        return <h1 className="min-w-0 truncate text-base font-semibold">{title}</h1>;
+    }
+
+    return (
+        <Breadcrumb className="min-w-0">
+            <BreadcrumbList className="flex-nowrap">
+                {trail.map((page) => (
+                    <Fragment key={page.href}>
+                        <BreadcrumbItem className="hidden shrink-0 sm:inline-flex">
+                            <BreadcrumbLink asChild>
+                                <NavLink href={page.href}>{__(page.title)}</NavLink>
+                            </BreadcrumbLink>
+                        </BreadcrumbItem>
+                        <BreadcrumbSeparator className="hidden sm:inline-flex" />
+                    </Fragment>
+                ))}
+                <BreadcrumbItem className="min-w-0">
+                    <h1 className="min-w-0 truncate">
+                        <BreadcrumbPage className="text-base font-semibold">{title}</BreadcrumbPage>
+                    </h1>
+                </BreadcrumbItem>
+                {editing && (
+                    <>
+                        <BreadcrumbSeparator className="hidden sm:inline-flex" />
+                        <BreadcrumbItem className="hidden shrink-0 sm:inline-flex">
+                            <BreadcrumbPage className="text-muted-foreground">{__('Edit')}</BreadcrumbPage>
+                        </BreadcrumbItem>
+                    </>
+                )}
+            </BreadcrumbList>
+        </Breadcrumb>
+    );
+}
+
 /** The current sidebar entry's tabs (Live TV: Channels and Groups), when it has them. */
+/**
+ * The tab the last page's header showed. Each page draws its own header, so the tabs mount
+ * fresh on every visit: they start from the last page's tab and open out the new one.
+ */
+let previousTab: string | undefined;
+
 function PageTabs() {
     const { url } = usePage();
     const item = navigation.flatMap((section) => section.items).find((entry) => entry.tabs && isActive(url, entry));
-    const current = item?.tabs?.find((tab) => isCurrent(url, tab.href));
+    // The deepest tab the page is under (Media Servers' tabs sit below its own path)
+    const current = item?.tabs?.filter((tab) => isCurrent(url, tab.href)).sort((left, right) => right.href.length - left.href.length)[0];
+    const [shown, setShown] = useState(() => (item?.tabs?.some((tab) => tab.href === previousTab) ? previousTab : current?.href));
+
+    useEffect(() => {
+        previousTab = current?.href;
+        // A frame later, so the starting widths are drawn before the transition
+        const frame = requestAnimationFrame(() => setShown(current?.href));
+        return () => cancelAnimationFrame(frame);
+    }, [current?.href]);
 
     if (!item?.tabs || !current) {
         return null;
     }
 
     return (
-        <Tabs value={current.href} className="ml-4 hidden md:flex">
-            <TabsList>
-                {item.tabs.map((tab) => (
-                    <TabsTrigger key={tab.href} value={tab.href} asChild>
-                        <NavLink href={tab.href}>{__(tab.title)}</NavLink>
-                    </TabsTrigger>
-                ))}
+        <Tabs value={shown ?? current.href} className="mr-2 shrink-0 md:mr-3">
+            <TabsList className="gap-1">
+                {item.tabs.map((tab) => {
+                    const open = tab.href === shown;
+                    const Icon = tab.icon;
+                    const title = __(tab.title);
+                    return (
+                        <TabsTrigger key={tab.href} value={tab.href} asChild className="flex-none gap-0 px-2 sm:px-2">
+                            <NavLink href={tab.href} aria-label={title} title={open ? undefined : title}>
+                                {Icon ? <Icon /> : title}
+                                {Icon && (
+                                    // The picked tab's label opens out beside its icon (icons alone on mobile)
+                                    <span
+                                        className={cn(
+                                            'grid transition-[grid-template-columns,opacity] duration-300 ease-out max-md:hidden',
+                                            open ? 'grid-cols-[1fr] opacity-100' : 'grid-cols-[0fr] opacity-0',
+                                        )}
+                                    >
+                                        <span className="overflow-hidden pl-1.5">{title}</span>
+                                    </span>
+                                )}
+                            </NavLink>
+                        </TabsTrigger>
+                    );
+                })}
             </TabsList>
         </Tabs>
     );

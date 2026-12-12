@@ -30,6 +30,7 @@ pub(super) fn routes(route: &mut Router) {
     route.delete("/merged-playlists", destroy_selected);
     route.get("/merged-playlists/create", form::create);
     route.post("/merged-playlists", form::store);
+    route.get("/merged-playlists/{record}", show);
     route.get("/merged-playlists/{record}/edit", form::edit);
     route.put("/merged-playlists/{record}", form::update);
     route.delete("/merged-playlists/{record}", destroy);
@@ -284,4 +285,22 @@ pub async fn destroy_selected(
     }
     toast("success", "Deleted", None)?;
     Ok(Redirect::back())
+}
+
+/// The merged playlist's view page (`ViewMergedPlaylist`): Edit and its counts.
+pub async fn show(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+    request: Request,
+) -> laravel::Result<laravel::inertia::Page> {
+    let playlist = combined::find(KIND, &user, id).await?;
+    let counts = counts(playlist.id).await?;
+    let stats = vec![
+        super::view::count("Live Channels", counts.live, Some(counts.enabled_live), Icon::Tv),
+        super::view::count("VOD", counts.vod, Some(counts.enabled_vod), Icon::Film),
+        super::view::count("Series", counts.series, Some(counts.enabled_series), Icon::Video),
+        super::view::count("Groups", counts.groups, None, Icon::Layers),
+    ];
+    let actions = vec![Action::visit("edit", "Edit", format!("/merged-playlists/{id}/edit")).icon(Icon::Pencil)];
+    super::view::render(KIND.output(), id, playlist.name.clone(), stats, actions, &request).await
 }

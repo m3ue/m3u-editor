@@ -147,4 +147,12 @@ export const resetSelected = $action<void, ['post']>({
     segments: ['playlists', 'reset'],
 });
 
-export default { copyChanges, destroy, destroySelected, duplicate, fetchTmdbSeries, fetchTmdbVod, flags, index, link, mergeWithLocalMedia, process, processSelected, processSeries, processVod, purgeSeries, reset, resetProcessing, resetSelected };
+/** `GET|HEAD /playlists/{record}`: `app::http::handlers::ui::playlists::sources::show` */
+export const show = $action<{ record: $Value } | [record: $Value] | $Value, ['get', 'head']>({
+    handler: 'app::http::handlers::ui::playlists::sources::show',
+    methods: ['get', 'head'],
+    uri: '/playlists/{record}',
+    segments: ['playlists', ['', { name: 'record' }]],
+});
+
+export default { copyChanges, destroy, destroySelected, duplicate, fetchTmdbSeries, fetchTmdbVod, flags, index, link, mergeWithLocalMedia, process, processSelected, processSeries, processVod, purgeSeries, reset, resetProcessing, resetSelected, show };

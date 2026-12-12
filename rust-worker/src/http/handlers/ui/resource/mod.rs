@@ -1259,6 +1259,9 @@ pub enum Input {
     Select {
         options: Vec<Choice>,
         default: Option<String>,
+        /// Another field whose value (a list of [`Choice`]) replaces the options once it holds
+        /// some (`options_from_field()`).
+        options_field: Option<String>,
     },
     /// A boxed message (Filament's `Callout`), its lines kept.
     Callout {
@@ -1717,7 +1720,15 @@ impl Field {
                 icon: None,
             })
             .collect();
-        Self::new(name, label, Input::Select { options, default: None })
+        Self::new(
+            name,
+            label,
+            Input::Select {
+                options,
+                default: None,
+                options_field: None,
+            },
+        )
     }
 
     /// A value kept and posted, not drawn (Filament's `Hidden`).
@@ -2232,10 +2243,15 @@ impl Field {
         self
     }
 
-    /// A checkbox field's options, read from another field's value (a list of [`Choice`]).
+    /// A checkbox field's options, read from another field's value (a list of [`Choice`]); a
+    /// select's, once that value holds some (its own options until then, such as the saved
+    /// value alone before a connection test lists the rest).
     pub fn options_from_field(mut self, field: &str) -> Self {
-        if let Input::Checkboxes { options_field, .. } = &mut self.input {
-            *options_field = Some(field.to_owned());
+        match &mut self.input {
+            Input::Checkboxes { options_field, .. } | Input::Select { options_field, .. } => {
+                *options_field = Some(field.to_owned());
+            }
+            _ => {}
         }
         self
     }

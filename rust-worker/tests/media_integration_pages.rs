@@ -1,0 +1,343 @@
+//! The Media Servers cluster's Sonarr & Radarr, AIOStreams Profiles and Request Content pages.
+
+use app::models::User;
+use laravel::crypt;
+use laravel::db::{self, Values, col};
+use laravel::http::client;
+use laravel::testing::prelude::*;
+use serde_json::{Value, json};
+
+async fn user(email: &str, permissions: Value) -> laravel::Result<User> {
+    let id: i64 = db::table("users")
+        .insert_get_id(
+            Values::new()
+                .set("name", email)
+                .set("email", email)
+                .set("password", "unused")
+                .set("is_admin", false)
+                .set("permissions", permissions)
+                .set("created_at", laravel::now())
+                .set("updated_at", laravel::now()),
+            "id",
+        )
+        .await?;
+    User::query().filter(col("id").eq(id)).first().await?.or_abort(404)
+}
+
+async fn arr(owner: &User, kind: &str) -> laravel::Result<i64> {
+    db::table("arr_integrations")
+        .insert_get_id(
+            Values::new()
+                .set("name", format!("My {kind}"))
+                .set("type", kind)
+                .set("url", format!("http://{kind}.test"))
+                .set("api_key", crypt::encrypt_string("arr-key")?)
+                .set("user_id", owner.id)
+                .set("enabled", true)
+                .set("quality_profile_id", 1)
+                .set("root_folder_path", "/media"),
+            "id",
+        )
+        .await
+}
+
+#[laravel::test]
+async fn sonarr_and_radarr_servers_are_added_discovered_and_edited(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com", json!(["use_integrations"])).await?;
+    let bob = user("bob@example.com", json!([])).await?;
+    let http = client::fake()
+        .with("radarr.test/api/v3/system/status", json!({"version": "5.1.0"}))
+        .with(
+            "radarr.test/api/v3/qualityprofile",
+            json!([{"id": 4, "name": "HD-1080p"}, {"id": 6, "name": "Ultra-HD"}]),
+        )
+        .with("radarr.test/api/v3/rootfolder", json!([{"path": "/movies"}]));
+
+    app.get("/media-server-integrations/arr")
+        .acting_as(&bob)
+        .await
+        .assert_forbidden();
+    app.get("/media-server-integrations/arr/create")
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("arr-integrations/Edit");
+
+    // Discover fills the profile and folder options, and picks the first of each
+    app.post("/media-server-integrations/arr/create/discover")
+        .acting_as(&alice)
+        .json(json!({"type": "radarr", "url": "http://radarr.test", "api_key": "arr-key"}))
+        .await
+        .assert_redirect();
+    http.assert_sent(|request| {
+        request.url() == "http://radarr.test/api/v3/qualityprofile" && request.header("X-Api-Key") == Some("arr-key")
+    });
+
+    // The API key is required on create
+    app.post("/media-server-integrations/arr")
+        .acting_as(&alice)
+        .json(json!({"name": "Movies", "type": "radarr", "url": "http://radarr.test"}))
+        .await
+        .assert_invalid(&["api_key"]);
+    app.post("/media-server-integrations/arr")
+        .acting_as(&alice)
+        .json(json!({
+            "name": "Movies",
+            "type": "radarr",
+            "url": "http://radarr.test",
+            "api_key": "arr-key",
+            "quality_profile_id": "6",
+            "quality_profiles_options": [{"value": "4", "label": "HD-1080p"}, {"value": "6", "label": "Ultra-HD"}],
+            "root_folder_path": "/movies",
+        }))
+        .await
+        .assert_redirect();
+    let (id, name, secret): (i64, Option<String>, Option<String>) = db::table("arr_integrations")
+        .select(["id", "quality_profile_name", "webhook_secret"])
+        .filter(col("user_id").eq(alice.id))
+        .first()
+        .await?
+        .or_abort(404)?;
+    assert_eq!(name.as_deref(), Some("Ultra-HD"));
+    assert!(secret.is_some_and(|secret| !secret.is_empty()));
+
+    app.get("/media-server-integrations/arr")
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("arr-integrations/Index")
+        .equals("table.rows.0.cells.name", "Movies")
+        .equals("table.rows.0.cells.type", "Radarr")
+        .equals("table.rows.0.cells.quality_profile_name", "Ultra-HD");
+
+    // A blank key on edit keeps the saved one
+    let saved: Option<String> = db::table("arr_integrations")
+        .filter(col("id").eq(id))
+        .value("api_key")
+        .await?
+        .flatten();
+    app.put(format!("/media-server-integrations/arr/{id}"))
+        .acting_as(&alice)
+        .json(json!({"name": "Films", "url": "http://radarr.test", "api_key": "", "quality_profile_id": 6, "root_folder_path": "/movies"}))
+        .await
+        .assert_redirect();
+    let (renamed, key, profile): (String, Option<String>, Option<String>) = db::table("arr_integrations")
+        .select(["name", "api_key", "quality_profile_name"])
+        .filter(col("id").eq(id))
+        .first()
+        .await?
+        .or_abort(404)?;
+    assert_eq!(renamed, "Films");
+    assert_eq!(key, saved);
+    assert_eq!(profile.as_deref(), Some("Ultra-HD"));
+
+    app.delete(format!("/media-server-integrations/arr/{id}?to=index"))
+        .acting_as(&alice)
+        .await
+        .assert_redirect_to("/media-server-integrations/arr");
+    assert_eq!(db::table("arr_integrations").filter(col("id").eq(id)).count().await?, 0);
+    Ok(())
+}
+
+#[laravel::test]
+async fn aiostreams_profiles_are_created_summarized_and_edited(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com", json!(["use_integrations"])).await?;
+    let bob = user("bob@example.com", json!(["use_integrations"])).await?;
+    const PATH: &str = "/media-server-integrations/aiostreams-profiles";
+
+    app.get(format!("{PATH}/create"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("aiostreams-profiles/Edit")
+        .equals("form.values.prefer_cached", true)
+        .equals("form.values.when_no_match", "best_available");
+
+    app.post(PATH)
+        .acting_as(&alice)
+        .json(json!({"name": "", "max_candidates": 30}))
+        .await
+        .assert_invalid(&["name", "max_candidates"]);
+    app.post(PATH)
+        .acting_as(&alice)
+        .json(json!({
+            "name": "4K English",
+            "description": "Falls back to 1080p",
+            "resolutions": ["2160", "1080", "2160", "999"],
+            "languages": ["en", "original"],
+            "excluded_keywords": [" CAM ", ""],
+            "max_audio_channels": "5.1",
+            "min_size_gb": 1.5,
+            "prefer_cached": true,
+            "when_no_match": "leave_unresolved",
+        }))
+        .await
+        .assert_redirect();
+    let (id, rules): (i64, Value) = db::table("aio_streams_match_profiles")
+        .select(["id", "rules"])
+        .filter(col("user_id").eq(alice.id))
+        .first()
+        .await?
+        .or_abort(404)?;
+    assert_eq!(rules["resolutions"], json!(["2160", "1080"]));
+    assert_eq!(rules["languages"], json!(["en", "original"]));
+    assert_eq!(rules["excluded_keywords"], json!(["CAM"]));
+    assert_eq!(rules["max_audio_channels"], json!("5.1"));
+    assert_eq!(rules["min_size_gb"], json!(1.5));
+    assert_eq!(rules["when_no_match"], json!("leave_unresolved"));
+
+    app.get(PATH)
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("aiostreams-profiles/Index")
+        .equals("table.rows.0.cells.name", "4K English")
+        .equals(
+            "table.rows.0.cells.summary",
+            "4K (2160p) > 1080p · English > Original audio (no language tag) · Excludes: CAM",
+        );
+    app.get(PATH)
+        .acting_as(&bob)
+        .await
+        .assert_inertia()
+        .has_count("table.rows", 0);
+    app.get(format!("{PATH}/{id}/edit"))
+        .acting_as(&bob)
+        .await
+        .assert_not_found();
+
+    // A save keeps the rules the form doesn't edit
+    db::table("aio_streams_match_profiles")
+        .filter(col("id").eq(id))
+        .update(Values::new().set(
+            "rules",
+            db::raw!("'{{\"resolutions\":[\"2160\"],\"future_rule\":7}}'::json"),
+        ))
+        .await?;
+    app.get(format!("{PATH}/{id}/edit"))
+        .acting_as(&alice)
+        .await
+        .assert_inertia()
+        .equals("form.values.resolutions", json!(["2160"]))
+        .equals("form.values.prefer_cached", true);
+    app.put(format!("{PATH}/{id}"))
+        .acting_as(&alice)
+        .json(json!({"name": "Renamed", "resolutions": ["720"]}))
+        .await
+        .assert_redirect();
+    let rules: Value = db::table("aio_streams_match_profiles")
+        .filter(col("id").eq(id))
+        .value("rules")
+        .await?
+        .or_abort(404)?;
+    assert_eq!(rules["future_rule"], json!(7));
+    assert_eq!(rules["resolutions"], json!(["720"]));
+    assert_eq!(rules["prefer_cached"], json!(false));
+
+    app.get(PATH)
+        .acting_as(&alice)
+        .await
+        .assert_inertia()
+        .equals("table.rows.0.cells.summary", "720p");
+    app.delete(PATH)
+        .acting_as(&alice)
+        .json(json!({"keys": [id.to_string()]}))
+        .await
+        .assert_redirect();
+    assert_eq!(db::table("aio_streams_match_profiles").count().await?, 0);
+    Ok(())
+}
+
+#[laravel::test]
+async fn content_is_searched_and_requested_across_servers(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com", json!(["use_integrations"])).await?;
+    let radarr = arr(&alice, "radarr").await?;
+    let sonarr = arr(&alice, "sonarr").await?;
+    let http = client::fake()
+        .with(
+            "radarr.test/api/v3/movie/lookup*",
+            json!([{"tmdbId": 949, "title": "Heat", "titleSlug": "heat-949", "year": 1995}]),
+        )
+        .with(
+            "sonarr.test/api/v3/series/lookup*",
+            json!([{"tvdbId": 81189, "title": "Heat Wave", "titleSlug": "heat-wave", "seasons": [{"seasonNumber": 0}, {"seasonNumber": 1}, {"seasonNumber": 2}]}]),
+        )
+        .with("radarr.test/api/v3/movie", json!({"id": 3}))
+        .with("sonarr.test/api/v3/series", json!({"id": 5}));
+
+    app.get("/media-server-integrations/request-content")
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("request-content/Index")
+        .equals("servers", 2);
+
+    let found = app
+        .get("/media-server-integrations/request-content/search?q=heat")
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .json();
+    let results = found.as_array().cloned().unwrap_or_default();
+    assert_eq!(results.len(), 2);
+    let movie = results
+        .iter()
+        .find(|result| result["integrationId"] == json!(radarr))
+        .cloned()
+        .unwrap_or_default();
+    let series = results
+        .iter()
+        .find(|result| result["integrationId"] == json!(sonarr))
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(movie["title"], json!("Heat"));
+    assert_eq!(series["integrationType"], json!("sonarr"));
+
+    app.post("/media-server-integrations/request-content/request")
+        .acting_as(&alice)
+        .json(json!({"integration_id": radarr, "item": movie}))
+        .await
+        .assert_ok()
+        .assert_json_path("success", true);
+    http.assert_sent(|request| {
+        let body: Value = serde_json::from_slice(request.body()).unwrap_or_default();
+        request.method() == "POST" && request.url() == "http://radarr.test/api/v3/movie" && body["tmdbId"] == json!(949)
+    });
+
+    // No season picked is refused before anything is sent
+    app.post("/media-server-integrations/request-content/request")
+        .acting_as(&alice)
+        .json(json!({"integration_id": sonarr, "item": series, "seasons": []}))
+        .await
+        .assert_json_path("success", false);
+    app.post("/media-server-integrations/request-content/request")
+        .acting_as(&alice)
+        .json(json!({"integration_id": sonarr, "item": series, "seasons": [2]}))
+        .await
+        .assert_json_path("success", true);
+    http.assert_sent(|request| {
+        let body: Value = serde_json::from_slice(request.body()).unwrap_or_default();
+        request.method() == "POST"
+            && request.url() == "http://sonarr.test/api/v3/series"
+            && body["seasons"]
+                == json!([
+                    {"seasonNumber": 0, "monitored": false},
+                    {"seasonNumber": 1, "monitored": false},
+                    {"seasonNumber": 2, "monitored": true},
+                ])
+    });
+
+    // Someone else's server isn't searched or used
+    let bob = user("bob@example.com", json!(["use_integrations"])).await?;
+    app.post("/media-server-integrations/request-content/request")
+        .acting_as(&bob)
+        .json(json!({"integration_id": radarr, "item": movie}))
+        .await
+        .assert_not_found();
+    Ok(())
+}

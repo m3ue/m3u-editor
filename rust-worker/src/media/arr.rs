@@ -13,6 +13,16 @@ use crate::media::tmdb::matching::empty;
 use crate::models::ArrIntegration;
 use crate::support::{json as php, numbers};
 
+/// The connection events the webhook turns on (`BaseArrService::WEBHOOK_EVENTS`).
+const WEBHOOK_EVENTS: [&str; 6] = [
+    "onGrab",
+    "onDownload",
+    "onUpgrade",
+    "onMovieAdded",
+    "onSeriesAdd",
+    "onManualInteractionRequired",
+];
+
 /// Which Arr an integration is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -227,6 +237,176 @@ impl<'a> Arr<'a> {
             Ok(response) => Err(format!("Server returned status: {}", response.status().as_u16())),
             Err(error) => Err(error.to_string()),
         }
+    }
+
+    /// `testConnection()` with the version `/system/status` reports (`unknown` when it has none).
+    pub async fn status(&self) -> Result<String, String> {
+        let request = self.client().map_err(|error| error.to_string())?;
+        match request.get("/system/status").send().await {
+            Ok(response) if response.successful() => {
+                let body: Value = serde_json::from_slice(response.bytes()).unwrap_or(Value::Null);
+                Ok(body
+                    .get("version")
+                    .and_then(Value::as_str)
+                    .unwrap_or("unknown")
+                    .to_owned())
+            }
+            Ok(response) => Err(format!("Server returned status: {}", response.status().as_u16())),
+            Err(error) => Err(error.to_string()),
+        }
+    }
+
+    /// `fetchQualityProfiles()`: id and name (`Unnamed` without one), none on an error.
+    pub async fn quality_profiles(&self) -> Vec<(i64, String)> {
+        let Ok(request) = self.client() else {
+            return Vec::new();
+        };
+        let Ok(body) = Self::json(request.get("/qualityprofile")).await else {
+            return Vec::new();
+        };
+        items(&body)
+            .iter()
+            .map(|profile| {
+                (
+                    get(profile, "id").map_or(0, php::int),
+                    get(profile, "name")
+                        .and_then(Value::as_str)
+                        .unwrap_or("Unnamed")
+                        .to_owned(),
+                )
+            })
+            .collect()
+    }
+
+    /// `fetchRootFolders()`: the folders' paths, none on an error.
+    pub async fn root_folders(&self) -> Vec<String> {
+        let Ok(request) = self.client() else {
+            return Vec::new();
+        };
+        let Ok(body) = Self::json(request.get("/rootfolder")).await else {
+            return Vec::new();
+        };
+        items(&body)
+            .iter()
+            .map(|folder| {
+                get(folder, "path")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned()
+            })
+            .collect()
+    }
+
+    /// `testWebhook()`: the arr sends its test event to `url`, or says why it can't.
+    pub async fn test_webhook(&self, url: &str) -> Result<(), String> {
+        let existing = self.find_webhook(url).await.map_err(|error| error.to_string())?;
+        let resource = self
+            .webhook_resource(url, existing)
+            .await
+            .map_err(|error| error.to_string())?;
+        let request = self.base().map_err(|error| error.to_string())?;
+        Self::webhook_call(request.timeout(30.seconds()).post("/notification/test").json(resource)).await
+    }
+
+    /// `registerWebhook()`: the arr's Webhook connection for `url`, made or updated.
+    pub async fn register_webhook(&self, url: &str) -> Result<(), String> {
+        let existing = self.find_webhook(url).await.map_err(|error| error.to_string())?;
+        let id = existing.as_ref().and_then(|existing| get(existing, "id").map(php::int));
+        let resource = self
+            .webhook_resource(url, existing)
+            .await
+            .map_err(|error| error.to_string())?;
+        let request = self.base().map_err(|error| error.to_string())?.timeout(30.seconds());
+        let request = match id {
+            Some(id) => request.put(format!("/notification/{id}")),
+            None => request.post("/notification"),
+        };
+        Self::webhook_call(request.json(resource)).await
+    }
+
+    /// `findWebhook()`: the Webhook connection whose URL ends with `url`'s path (which holds
+    /// the secret), so one saved with an older host still counts.
+    async fn find_webhook(&self, url: &str) -> laravel::Result<Option<Value>> {
+        let path = crate::support::url::path(url);
+        let response = self.client()?.get("/notification").send().await?;
+        if !response.successful() {
+            return Err(laravel::Error::msg(format!("HTTP {}", response.status().as_u16())));
+        }
+        let body: Value = serde_json::from_slice(response.bytes()).unwrap_or(Value::Null);
+        Ok(items(&body).into_iter().find(|connection| {
+            get(connection, "implementation").and_then(Value::as_str) == Some("Webhook")
+                && items(&field(connection, "fields")).iter().any(|field| {
+                    get(field, "name").and_then(Value::as_str) == Some("url")
+                        && get(field, "value")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .ends_with(&path)
+                })
+        }))
+    }
+
+    /// `webhookResource()`: a Webhook connection (the arr's template, or `existing`) pointed at
+    /// `url` with the handled events on. A new one is named after its secret, as names must be
+    /// unique.
+    async fn webhook_resource(&self, url: &str, existing: Option<Value>) -> laravel::Result<Value> {
+        let mut resource = match existing {
+            Some(existing) => existing,
+            None => {
+                let response = self.client()?.get("/notification/schema").send().await?;
+                let body: Value = serde_json::from_slice(response.bytes()).unwrap_or(Value::Null);
+                let mut template = items(&body)
+                    .into_iter()
+                    .find(|schema| get(schema, "implementation").and_then(Value::as_str) == Some("Webhook"))
+                    .ok_or_else(|| laravel::Error::msg("This server does not support webhook connections."))?;
+                let path = crate::support::url::path(url);
+                let secret: String = path.rsplit('/').next().unwrap_or_default().chars().take(8).collect();
+                if let Some(template) = template.as_object_mut() {
+                    template.insert("name".into(), json!(format!("m3u editor ({secret})")));
+                }
+                template
+            }
+        };
+        if let Some(object) = resource.as_object_mut() {
+            let fields: Vec<Value> = items(&object.get("fields").cloned().unwrap_or(Value::Null))
+                .into_iter()
+                .map(|mut field| {
+                    if get(&field, "name").and_then(Value::as_str) == Some("url")
+                        && let Some(field) = field.as_object_mut()
+                    {
+                        field.insert("value".into(), json!(url));
+                    }
+                    field
+                })
+                .collect();
+            object.insert("fields".into(), Value::Array(fields));
+            for event in WEBHOOK_EVENTS {
+                if object.contains_key(event) {
+                    object.insert(event.to_owned(), Value::Bool(true));
+                }
+            }
+        }
+        Ok(resource)
+    }
+
+    /// `webhookCall()`: one attempt (the arr sends its test event on every try), with the
+    /// arr's own error messages on failure.
+    async fn webhook_call(request: PendingRequest) -> Result<(), String> {
+        let response = request.send().await.map_err(|error| error.to_string())?;
+        if response.successful() {
+            return Ok(());
+        }
+        let body: Value = serde_json::from_slice(response.bytes()).unwrap_or(Value::Null);
+        let error = items(&body)
+            .iter()
+            .filter_map(|item| get(item, "errorMessage").and_then(Value::as_str))
+            .filter(|message| !message.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        Err(if error.is_empty() {
+            format!("HTTP {}", response.status().as_u16())
+        } else {
+            error
+        })
     }
 
     /// Radarr's `fetchMovie()`: the library movie, `None` when Radarr has no such id.

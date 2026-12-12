@@ -71,6 +71,16 @@ pub fn host(url: &str) -> Option<String> {
     (!host.is_empty()).then(|| host.to_string())
 }
 
+/// `parse_url($url, PHP_URL_PATH)`, empty without one.
+pub fn path(url: &str) -> String {
+    let rest = match url.find("://") {
+        Some(at) => &url[at + 3..],
+        None => url.strip_prefix("//").unwrap_or(url),
+    };
+    let rest = &rest[..rest.find(['?', '#']).unwrap_or(rest.len())];
+    rest.find('/').map(|at| rest[at..].to_owned()).unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
