@@ -415,6 +415,11 @@ export type JsonValue = number | string | boolean | Array<JsonValue> | { [key in
 export type LabelVariant = { when: Array<Condition>, label: string, };
 
 /**
+ * An entry of a log file.
+ */
+export type LogEntry = { date: string, env: string, level: string, message: string, context: string, stack: string, };
+
+/**
  * The last mapping run (`infolist()`) and the candidate build.
  */
 export type MapSummary = { id: number, name: string, status: string, 
@@ -993,6 +998,21 @@ export type GroupsIndex = {
     table: Table;
 };
 
+/** The props of the page `log-viewer/Index`. */
+export type LogViewerIndex = {
+    actions: Array<Action>;
+    /** The log files' names, newest first. */
+    files: Array<string>;
+    file: string;
+    level: string;
+    search: string;
+    per_page: number;
+    page: number;
+    entries: Array<LogEntry>;
+    total: number;
+    pages: number;
+};
+
 /** The props of the page `media-server-integrations/Browse`. */
 export type MediaServerIntegrationsBrowse = {
     server: BrowseServer;
@@ -1302,6 +1322,7 @@ export type PagePropsByComponent = {
     'epgs/Show': EpgsShow;
     'groups/Edit': GroupsEdit;
     'groups/Index': GroupsIndex;
+    'log-viewer/Index': LogViewerIndex;
     'media-server-integrations/Browse': MediaServerIntegrationsBrowse;
     'media-server-integrations/Edit': MediaServerIntegrationsEdit;
     'media-server-integrations/Index': MediaServerIntegrationsIndex;

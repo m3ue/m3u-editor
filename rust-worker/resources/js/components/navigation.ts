@@ -243,7 +243,7 @@ export const navigation: NavSection[] = [
                 href: '/log-viewer',
                 icon: FileClock,
                 tabs: [
-                    { title: 'Debug Logs', href: '/log-viewer' },
+                    { title: 'Debug Logs', href: '/log-viewer', ported: true },
                     { title: 'Job Monitor', href: '/queue-monitor/queue-monitors' },
                     { title: 'Release Logs', href: '/release-logs', ported: true },
                 ],

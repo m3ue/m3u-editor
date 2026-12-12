@@ -1,8 +1,9 @@
-//! The old panel's Tools: Assets, Post Processing, Channel Scrubbers, Release Logs and System
-//! Health.
+//! The old panel's Tools: Assets, Post Processing, Channel Scrubbers, Release Logs, System
+//! Health and Debug Logs.
 
 mod assets;
 mod channel_scrubbers;
+mod log_viewer;
 mod post_processes;
 mod release_logs;
 mod system_health;
@@ -24,4 +25,5 @@ pub(super) fn routes(route: &mut Router) {
     route.get("/release-logs", release_logs::index);
     route.post("/release-logs/refresh", release_logs::refresh);
     system_health::routes(route);
+    log_viewer::routes(route);
 }

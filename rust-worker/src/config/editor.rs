@@ -340,6 +340,11 @@ pub struct Editor {
     #[env("GIT_COMMIT")]
     pub git_commit: Option<String>,
 
+    /// `env('LOG_DIR', storage_path('logs'))` (`config('app.log.dir')`): where Debug Logs
+    /// reads the editor's log files.
+    #[env("LOG_DIR")]
+    pub log_dir: Option<String>,
+
     /// `env('REDIS_HOST', '127.0.0.1')` and `env('REDIS_SERVER_PORT')`, as System Health shows
     /// them (the connection itself is `config::redis`'s).
     #[env("REDIS_HOST")]
@@ -670,6 +675,14 @@ impl Editor {
     /// `config('dev.show_wan_details')` as a bool: `None` when unset.
     pub fn show_wan_details(&self) -> Option<bool> {
         Self::env_value(self.show_wan_details.as_deref()).map(crate::xtream::features::php_env_truthy)
+    }
+
+    /// `config('app.log.dir')`: `LOG_DIR`, else the editor's `storage/logs`.
+    pub fn log_dir(&self) -> std::path::PathBuf {
+        Self::env_value(self.log_dir.as_deref()).map_or_else(
+            || crate::support::version::base_path().join("storage/logs"),
+            std::path::PathBuf::from,
+        )
     }
 
     /// `config('app.nginx_enabled')`: on unless set false.
