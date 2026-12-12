@@ -799,6 +799,17 @@ export type SeriesIndex = {
     table: Table;
 };
 
+/**
+ * A Settings page: its form, and the actions in its header. `page` is its slug, which the
+ * cluster's navigation marks.
+ */
+export type SettingsEdit = {
+    title: string;
+    page: string;
+    form: Form;
+    header_actions: Array<Action>;
+};
+
 /** A source's form page. */
 export type SourcesEdit = {
     title: string;
@@ -880,6 +891,7 @@ export type PagePropsByComponent = {
     'proxy/Monitor': ProxyMonitor;
     'series/Edit': SeriesEdit;
     'series/Index': SeriesIndex;
+    'settings/Edit': SettingsEdit;
     'sources/Edit': SourcesEdit;
     'sources/Index': SourcesIndex;
     'sources/MigrateProvider': SourcesMigrateProvider;

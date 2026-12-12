@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use laravel::db::{self, col};
+use laravel::db::{self, Values, col};
 use laravel::time::tz::TimeZone;
 use serde_json::Value;
 
@@ -26,6 +26,34 @@ impl GeneralSettings {
             .get()
             .await?;
         Ok(Self(rows.into_iter().map(|row| (row.name, row.payload)).collect()))
+    }
+
+    /// `GeneralSettings::save()`: writes each property's payload (Spatie's upsert on `group`
+    /// and `name`, without timestamps), skipping the locked ones as Spatie does.
+    pub async fn save(values: Vec<(String, Value)>) -> laravel::Result<()> {
+        if values.is_empty() {
+            return Ok(());
+        }
+        let locked: Vec<String> = db::table("settings")
+            .filter(col("group").eq("general") & col("locked").eq(true))
+            .pluck("name")
+            .await?;
+        let rows: Vec<Values> = values
+            .into_iter()
+            .filter(|(name, _)| !locked.contains(name))
+            .map(|(name, payload)| {
+                Values::new()
+                    .set("group", "general")
+                    .set("name", name)
+                    .set("payload", payload)
+            })
+            .collect();
+        if !rows.is_empty() {
+            db::table("settings")
+                .upsert(rows, ["group", "name"], ["payload"])
+                .await?;
+        }
+        Ok(())
     }
 
     /// A property's value: `None` for a missing row (the class default applies) or `null`.

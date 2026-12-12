@@ -1,0 +1,375 @@
+//! Settings > General (`ManageGeneralSettings`): layout and display options, the allowed
+//! playlist domains and the Xtream API panel's details.
+
+use std::collections::BTreeMap;
+
+use laravel::auth::Authenticated;
+use laravel::prelude::*;
+use laravel::time::Timestamp;
+use laravel::time::tz::TimeZone;
+use laravel::validation::{Field as InputField, RuleError, Sometimes, ValidationRule};
+use serde_json::{Value, json};
+
+use super::{Changes, SettingsPage, admin, stored};
+use crate::http::handlers::ui::resource::{Action, Field, Form, FormSection, FormTab, Icon, Method};
+use crate::models::User;
+use crate::notifications::Notification;
+use crate::support::settings::GeneralSettings;
+use crate::support::{lang, php_date_format};
+
+/// The preset date formats (`DATE_FORMAT_PRESETS`), with their labels.
+const DATE_FORMAT_PRESETS: &[(&str, &str)] = &[
+    ("Y-m-d H:i:s", "Default"),
+    ("d/m/Y H:i", "Short"),
+    ("D, d M Y H:i:s", "Long"),
+    ("M j, Y g:i A", "Human Readable"),
+    ("g:i A m/d/Y", "12-Hour AM/PM"),
+];
+const DEFAULT_DATE_FORMAT: &str = "Y-m-d H:i:s";
+const CUSTOM: &str = "__custom__";
+
+/// The page content widths (Filament's `Width` values) and their labels.
+const CONTENT_WIDTHS: &[(&str, &str)] = &[
+    ("screen-md", "Medium"),
+    ("screen-lg", "Large"),
+    ("screen-xl", "XL"),
+    ("screen-2xl", "2XL"),
+    ("full", "Full"),
+];
+
+/// The date the format previews show (`mktime(14, 30, 0, 1, 15, 2024)`).
+fn preview(format: &str) -> String {
+    // 2024-01-15 14:30:00 UTC
+    let at = Timestamp::from_second(1_705_329_000)
+        .expect("a valid instant")
+        .to_zoned_datetime(TimeZone::UTC);
+    php_date_format::format(&at, format)
+}
+
+fn options(items: &[(&str, &str)]) -> Vec<(String, String)> {
+    items
+        .iter()
+        .map(|(value, label)| ((*value).to_owned(), (*label).to_owned()))
+        .collect()
+}
+
+pub async fn show(user: Authenticated<User>) -> laravel::Result<laravel::inertia::Page> {
+    admin(&user)?;
+    let settings = GeneralSettings::load().await?;
+    let editor = crate::config::editor();
+    let env_wan = editor.show_wan_details();
+    let env_timezone = editor.timezone_override().map(str::to_owned);
+    let env_domains = editor.allowed_playlist_domains();
+    let env_hint = "Already set by environment variable!";
+
+    let mut values = BTreeMap::new();
+    for (name, default) in [
+        ("navigation_position", json!("left")),
+        ("content_width", json!("screen-xl")),
+        ("show_breadcrumbs", json!(true)),
+        ("show_queue_indicator", json!(true)),
+        ("output_wan_address", json!(false)),
+        ("privacy_mode", json!(false)),
+        ("suppress_success_notifications", json!(false)),
+        ("app_timezone", Value::Null),
+        ("allowed_urls", json!([])),
+        ("app_output_enabled", json!(true)),
+        ("xtream_api_message", json!("")),
+    ] {
+        values.insert(name.to_owned(), stored(&settings, name, default));
+    }
+    // `mutateFormDataBeforeFill()`: a format that isn't a preset is a custom one
+    let date_format = settings.string("date_format");
+    match date_format.as_deref() {
+        Some(format) if !DATE_FORMAT_PRESETS.iter().any(|(preset, _)| *preset == format) => {
+            values.insert("date_format_preset".into(), json!(CUSTOM));
+            values.insert("date_format_custom".into(), json!(format));
+        }
+        format => {
+            values.insert(
+                "date_format_preset".into(),
+                json!(format.unwrap_or(DEFAULT_DATE_FORMAT)),
+            );
+        }
+    }
+    let details = settings.value("xtream_api_details");
+    for (field, key) in [("xtream_http_port", "http_port"), ("xtream_https_port", "https_port")] {
+        let port = details
+            .and_then(|details| details.get(key))
+            .cloned()
+            .unwrap_or(Value::Null);
+        values.insert(field.to_owned(), port);
+    }
+    // The environment's values win, and show as they are
+    if let Some(wan) = env_wan {
+        values.insert("output_wan_address".into(), json!(wan));
+    }
+    if let Some(zone) = &env_timezone {
+        values.insert("app_timezone".into(), json!(zone));
+    }
+    if let Some(domains) = &env_domains {
+        values.insert("allowed_urls".into(), json!(domains));
+    }
+
+    let mut date_formats: Vec<(String, String)> = DATE_FORMAT_PRESETS
+        .iter()
+        .map(|(format, label)| ((*format).to_owned(), format!("{label} - {}", preview(format))))
+        .collect();
+    date_formats.push((CUSTOM.to_owned(), "Custom...".to_owned()));
+
+    let locked = |field: Field, by_env: bool| {
+        if by_env {
+            field.disabled(true).hint(env_hint)
+        } else {
+            field
+        }
+    };
+
+    let form = Form {
+        url: "/settings/general".into(),
+        method: Method::Put,
+        tabs: vec![FormTab::new(
+            "general",
+            "General",
+            vec![
+                FormSection::new(
+                    Some("Layout"),
+                    vec![
+                        Field::select("navigation_position", "Navigation position", options(&[("left", "Left"), ("top", "Top")]))
+                            .help("Choose the position of primary navigation"),
+                        Field::select("content_width", "Max width of the page content", options(CONTENT_WIDTHS)),
+                        Field::toggle("show_breadcrumbs", "Show breadcrumbs").help("Show breadcrumbs under the page titles"),
+                    ],
+                )
+                .columns(2),
+                FormSection::new(
+                    Some("Top bar"),
+                    vec![
+                        Field::toggle("show_queue_indicator", "Show queue indicator")
+                            .help("Show the live queue status indicator in the top navigation bar"),
+                        locked(
+                            Field::toggle("output_wan_address", "Output WAN address in menu")
+                                .help("Show the WAN address of this server in the top navigation bar."),
+                            env_wan.is_some(),
+                        ),
+                    ],
+                )
+                .columns(2),
+                FormSection::new(
+                    Some("Privacy & notifications"),
+                    vec![
+                        Field::toggle("privacy_mode", "Privacy mode")
+                            .help("Blur URLs and credentials across the app. Hover over a value to reveal it."),
+                        Field::toggle("suppress_success_notifications", "Suppress success notifications").help(
+                            "Hide success and informational notifications from background tasks (errors and warnings are always shown).",
+                        ),
+                    ],
+                )
+                .columns(2),
+                FormSection::new(
+                    Some("Date & time"),
+                    vec![
+                        locked(
+                            Field::text("app_timezone", "Application Timezone")
+                                .placeholder("UTC")
+                                .help("Leave empty to use the server default (UTC). Applies to all dates and times in the app.")
+                                .link("Accepted Values", "https://www.php.net/manual/en/timezones.php"),
+                            env_timezone.is_some(),
+                        ),
+                        Field::select("date_format_preset", "Date Format", date_formats)
+                            .required()
+                            .default(DEFAULT_DATE_FORMAT)
+                            .help("Format applied to dates throughout the application (e.g. next sync, last synced)."),
+                        Field::text("date_format_custom", "Custom Date Format String")
+                            .placeholder("e.g. d/m/Y H:i:s")
+                            .help("Enter a PHP date format string. See the link above for accepted characters.")
+                            .link("PHP Date Formats", "https://www.php.net/manual/en/datetime.format.php")
+                            .visible_when_equals("date_format_preset", CUSTOM),
+                    ],
+                )
+                .columns(2),
+                FormSection::new(
+                    Some("Allowed Playlist Domains"),
+                    vec![
+                        locked(
+                            Field::tags("allowed_urls", "Allowed domains", &[])
+                                .placeholder(if env_domains.is_some() { "" } else { "*.example.com*" })
+                                .help("When set, playlist URLs must match one of these domains. Wildcards are supported, e.g. *.example.com*.")
+                                .column_span_full(),
+                            env_domains.is_some(),
+                        ),
+                    ],
+                )
+                .description("Restrict playlist URLs to specific domains. Leave empty to allow all domains."),
+                FormSection::new(
+                    Some("Xtream API Panel Settings"),
+                    vec![
+                        Field::toggle("app_output_enabled", "Enhanced output enabled")
+                            .help("When enabled, the application will output additional Xtream API fields for the M3U TV app.")
+                            .link("TV App settings", "/settings/tv-app")
+                            .column_span_full(),
+                        Field::number("xtream_http_port", "HTTP Port", None, None)
+                            .placeholder(editor.app_port.as_deref().unwrap_or("36400"))
+                            .help("Returned as \"server_info.http_port\" in \"player_api.php\" responses. Leave empty to use APP_PORT (default)."),
+                        Field::number("xtream_https_port", "HTTPS Port", None, None)
+                            .placeholder("443")
+                            .help("Returned as \"server_info.https_port\" in \"player_api.php\" responses. Leave empty to use 443 (default)."),
+                        Field::textarea("xtream_api_message", "Xtream API panel message")
+                            .help("Returned as \"user_info.message\" in \"player_api.php\" responses.")
+                            .column_span_full(),
+                    ],
+                )
+                .columns(2),
+            ],
+        )],
+        values,
+        submit_label: "Save changes".into(),
+    };
+
+    Ok(SettingsPage {
+        title: "General".into(),
+        page: "general".into(),
+        form,
+        header_actions: vec![
+            Action::post("test_websocket", "Test WebSocket", "/settings/general/test-websocket")
+                .icon(Icon::Signal)
+                .confirm("Test WebSocket", None, "Submit")
+                .field(
+                    Field::text("message", "Message")
+                        .required()
+                        .default("Testing WebSocket connection")
+                        .help("Sent through the WebSocket server as a pop-up notification. If nothing appears, check your WebSocket configuration."),
+                ),
+        ],
+    }
+    .render())
+}
+
+/// `ValidDateFormat`: a PHP date format of at most 100 characters, with at least one of its
+/// format characters. An empty one is left to the save, which falls back to the default.
+pub struct ValidDateFormat;
+
+impl ValidationRule for ValidDateFormat {
+    async fn validate(&self, field: &InputField<'_>) -> Result<(), RuleError> {
+        let Some(format) = field
+            .value
+            .and_then(|value| value.as_str())
+            .filter(|format| !format.is_empty())
+        else {
+            return Ok(());
+        };
+        if format.len() > 100 {
+            return Err(field.reject("The :attribute must not exceed 100 characters."));
+        }
+        if !format
+            .chars()
+            .any(|char| "YymdjnJDlNwzWFMtLoGgHhisaABZUcru".contains(char))
+        {
+            return Err(field.reject(
+                "The :attribute must contain at least one valid PHP date format character (e.g. Y, m, d, H, i, s).",
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// The page's fields, each sent unless it's hidden.
+#[laravel::input]
+#[validate(anyone)]
+pub struct GeneralForm {
+    #[validate(one_of("left", "top"), label = "Navigation position")]
+    navigation_position: Sometimes<Option<String>>,
+    #[validate(
+        one_of("screen-md", "screen-lg", "screen-xl", "screen-2xl", "full"),
+        label = "Max width of the page content"
+    )]
+    content_width: Sometimes<Option<String>>,
+    show_breadcrumbs: Sometimes<bool>,
+    show_queue_indicator: Sometimes<bool>,
+    output_wan_address: Sometimes<bool>,
+    privacy_mode: Sometimes<bool>,
+    suppress_success_notifications: Sometimes<bool>,
+    app_timezone: Sometimes<Option<String>>,
+    date_format_preset: Sometimes<Option<String>>,
+    #[validate(ValidDateFormat, label = "Custom Date Format String")]
+    date_format_custom: Sometimes<Option<String>>,
+    allowed_urls: Sometimes<Vec<String>>,
+    app_output_enabled: Sometimes<bool>,
+    xtream_http_port: Sometimes<Option<i64>>,
+    xtream_https_port: Sometimes<Option<i64>>,
+    xtream_api_message: Sometimes<Option<String>>,
+}
+
+pub async fn update(user: Authenticated<User>, Valid(input): Valid<GeneralForm>) -> laravel::Result<Redirect> {
+    admin(&user)?;
+    let editor = crate::config::editor();
+    let mut changes = Changes::default();
+    changes.put("navigation_position", &input.navigation_position);
+    changes.put("content_width", &input.content_width);
+    changes.put("show_breadcrumbs", &input.show_breadcrumbs);
+    changes.put("show_queue_indicator", &input.show_queue_indicator);
+    changes.put("privacy_mode", &input.privacy_mode);
+    changes.put("suppress_success_notifications", &input.suppress_success_notifications);
+    changes.put("app_output_enabled", &input.app_output_enabled);
+    changes.put("xtream_api_message", &input.xtream_api_message);
+    // A value the environment sets isn't saved (`dehydrated()`)
+    if editor.show_wan_details().is_none() {
+        changes.put("output_wan_address", &input.output_wan_address);
+    }
+    if editor.timezone_override().is_none() {
+        changes.put("app_timezone", &input.app_timezone);
+    }
+    if editor.allowed_playlist_domains().is_none() {
+        changes.put("allowed_urls", &input.allowed_urls);
+    }
+    // `mutateFormDataBeforeSave()`: the preset, or the custom format (else the default)
+    if let Sometimes::Present(preset) = &input.date_format_preset {
+        let format = match preset.as_deref() {
+            Some(CUSTOM) => input
+                .date_format_custom
+                .present()
+                .cloned()
+                .flatten()
+                .filter(|format| !format.is_empty())
+                .unwrap_or_else(|| DEFAULT_DATE_FORMAT.to_owned()),
+            Some(preset) if DATE_FORMAT_PRESETS.iter().any(|(format, _)| *format == preset) => preset.to_owned(),
+            _ => DEFAULT_DATE_FORMAT.to_owned(),
+        };
+        changes.set("date_format", json!(format));
+    }
+    if !input.xtream_http_port.is_missing() || !input.xtream_https_port.is_missing() {
+        let port = |value: &Sometimes<Option<i64>>| json!(value.present().copied().flatten());
+        changes.set(
+            "xtream_api_details",
+            json!({
+                "http_port": port(&input.xtream_http_port),
+                "https_port": port(&input.xtream_https_port),
+            }),
+        );
+    }
+    changes.save().await?;
+    Ok(Redirect::back())
+}
+
+/// The message the "Test WebSocket" action sends.
+#[laravel::input]
+#[validate(anyone)]
+pub struct TestWebSocket {
+    #[validate(required, label = "Message")]
+    message: String,
+}
+
+/// "Test WebSocket": a persistent notification broadcast to the admin, through Reverb.
+pub async fn test_websocket(
+    user: Authenticated<User>,
+    Valid(input): Valid<TestWebSocket>,
+) -> laravel::Result<Redirect> {
+    admin(&user)?;
+    Notification::success()
+        .title(lang::trans("WebSocket Connection Test", &[]))
+        .body(input.message)
+        .persistent()
+        .broadcast(user.id)
+        .await;
+    Ok(Redirect::back())
+}

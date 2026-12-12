@@ -14,6 +14,7 @@ mod not_ported;
 mod playlists;
 mod proxy;
 pub mod resource;
+mod settings;
 
 use laravel::auth::Authenticate;
 use laravel::inertia::{self, Props, RootPage};
@@ -41,6 +42,7 @@ pub fn routes(route: &mut Router) {
             playlists::routes(route);
             media::routes(route);
             proxy::routes(route);
+            settings::routes(route);
             // make:resource adds domains above this line
         });
     });

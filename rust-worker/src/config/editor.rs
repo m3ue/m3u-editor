@@ -323,6 +323,11 @@ pub struct Editor {
     #[env("ALLOWED_PLAYLIST_DOMAINS")]
     pub allowed_playlist_domains: Option<String>,
 
+    /// `env('SHOW_WAN_DETAILS')`: shows the server's WAN address in the top bar, over the
+    /// `output_wan_address` setting.
+    #[env("SHOW_WAN_DETAILS")]
+    pub show_wan_details: Option<String>,
+
     /// `env('AUTO_RETRY_503_ENABLED', true)`: a sync the provider answered 5xx retries later.
     #[env("AUTO_RETRY_503_ENABLED")]
     pub auto_retry_503_enabled: Option<String>,
@@ -635,6 +640,16 @@ impl Editor {
         Self::env_value(self.allowed_playlist_domains.as_deref())
             .filter(|domains| !domains.is_empty())
             .map(|domains| domains.split(',').map(|domain| domain.trim().to_owned()).collect())
+    }
+
+    /// `config('dev.show_wan_details')` as a bool: `None` when unset.
+    pub fn show_wan_details(&self) -> Option<bool> {
+        Self::env_value(self.show_wan_details.as_deref()).map(crate::xtream::features::php_env_truthy)
+    }
+
+    /// `config('dev.timezone')` (`TZ`): `None` when unset or empty.
+    pub fn timezone_override(&self) -> Option<&str> {
+        Self::env_value(self.tz.as_deref()).filter(|zone| !zone.is_empty())
     }
 
     /// An `env()` value, `None` when unset or `null`.

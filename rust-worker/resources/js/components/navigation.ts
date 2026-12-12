@@ -248,9 +248,26 @@ export const navigation: NavSection[] = [
         items: [
             { title: 'Users', href: '/users', ported: true, icon: Users, adminOnly: true, hiddenWithAutoLogin: true },
             { title: 'Devices', href: '/devices', icon: MonitorSmartphone, adminOnly: true },
-            { title: 'Settings', href: '/settings', icon: Cog, adminOnly: true },
+            { title: 'Settings', href: '/settings', ported: true, icon: Cog, adminOnly: true },
         ],
     },
+];
+
+/** The Settings pages (the old panel's Settings cluster), in its order. */
+export const settingsPages: (NavPage & { slug: string })[] = [
+    { slug: 'general', title: 'General', href: '/settings/general', ported: true },
+    { slug: 'navigation', title: 'Navigation', href: '/settings/navigation' },
+    { slug: 'proxy', title: 'Proxy', href: '/settings/proxy' },
+    { slug: 'tv-app', title: 'TV App', href: '/settings/tv-app' },
+    { slug: 'sync', title: 'Sync Options', href: '/settings/sync' },
+    { slug: 'assets', title: 'Assets', href: '/settings/assets' },
+    { slug: 'backups', title: 'Backups', href: '/settings/backups' },
+    { slug: 'smtp', title: 'SMTP', href: '/settings/smtp' },
+    { slug: 'api', title: 'API', href: '/settings/api' },
+    { slug: 'cache', title: 'Cache', href: '/settings/cache' },
+    { slug: 'integrations', title: 'Integrations', href: '/settings/integrations' },
+    { slug: 'ai-copilot', title: 'AI Copilot', href: '/settings/ai-copilot' },
+    { slug: 'alerts', title: 'Alerts', href: '/settings/alerts' },
 ];
 
 /** Pages that belong in the user menu rather than the sidebar. */

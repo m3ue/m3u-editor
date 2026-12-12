@@ -23,6 +23,7 @@ const PORTED: &[&str] = &[
     "merged-epgs",
     "playlists",
     "series",
+    "settings",
     "users",
     "vod-groups",
     "vods",

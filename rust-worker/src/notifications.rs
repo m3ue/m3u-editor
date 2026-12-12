@@ -51,6 +51,7 @@ pub struct Notification {
     body: Option<String>,
     icon: Option<String>,
     color: Option<String>,
+    persistent: bool,
 }
 
 impl Notification {
@@ -99,6 +100,12 @@ impl Notification {
         self
     }
 
+    /// `->persistent()`: the toast stays until it's closed.
+    pub fn persistent(mut self) -> Self {
+        self.persistent = true;
+        self
+    }
+
     /// `toArray()` without its `id`, with the given `duration`.
     fn message(&self, duration: Value) -> Value {
         let status = self.status.map(Status::name);
@@ -122,7 +129,11 @@ impl Notification {
     /// the notification's data with its id and type. A failed broadcast is only logged, as
     /// PHP's queued one never fails the job that sent it.
     pub async fn broadcast(&self, user_id: i64) -> &Self {
-        let mut payload = self.message(json!(6000));
+        let mut payload = self.message(if self.persistent {
+            json!("persistent")
+        } else {
+            json!(6000)
+        });
         payload["id"] = json!(str::uuid().to_string());
         payload["type"] = json!("Filament\\Notifications\\BroadcastNotification");
         if let Err(error) = broadcast::private(format!("App.Models.User.{user_id}"))
