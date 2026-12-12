@@ -2,7 +2,7 @@
 //! the Enabled switch (re-enabling one schedules it at once) and the deletes. The create and
 //! edit form, with the series rule's upcoming airings, is in `form`.
 
-mod form;
+pub(super) mod form;
 
 use std::collections::HashMap;
 

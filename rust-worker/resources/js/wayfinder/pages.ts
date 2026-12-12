@@ -598,6 +598,11 @@ selectable: boolean,
 overrides: { [key in string]: Action }, };
 
 /**
+ * A show's card.
+ */
+export type ShowCard = { title: string, next_air_date_human: string | null, is_new: boolean, premiere: boolean, previously_shown: boolean, epg_icon: string | null, has_series_rule: boolean, has_once_rule: boolean, airing_count: number, category: string | null, };
+
+/**
  * The table's order.
  */
 export type Sort = { column: string, direction: Direction, };
@@ -777,6 +782,30 @@ export type AuthTwoFactorChallenge = {
 /** The backups. */
 export type BackupsIndex = {
     table: Table;
+};
+
+/** The props of the page `browse-shows/Index`. */
+export type BrowseShowsIndex = {
+    /** The user's enabled DVR settings, by their playlist's name. */
+    settings: Array<Choice>;
+    /** The picked setting's playlist's channel groups. */
+    groups: Array<Choice>;
+    dvr_setting_id: number | null;
+    keyword: string;
+    category: string;
+    description_keyword: string;
+    group_id: number | null;
+    channel_id: number | null;
+    /** The picked Channel filter's label. */
+    channel_label: string | null;
+    days: number;
+    searched: boolean;
+    page: number;
+    shows: Array<ShowCard>;
+    total: number;
+    pages: number;
+    /** No timezone is set, so airings show in UTC (`getTimezoneNotSetProperty()`). */
+    timezone_not_set: boolean;
 };
 
 /** The downloads. */
@@ -1296,6 +1325,7 @@ export type PagePropsByComponent = {
     'auth/Login': AuthLogin;
     'auth/TwoFactorChallenge': AuthTwoFactorChallenge;
     'backups/Index': BackupsIndex;
+    'browse-shows/Index': BrowseShowsIndex;
     'cached-downloads/Index': CachedDownloadsIndex;
     'categories/Index': CategoriesIndex;
     'channel-scrubbers/Edit': ChannelScrubbersEdit;

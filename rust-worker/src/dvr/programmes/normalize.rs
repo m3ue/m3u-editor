@@ -43,7 +43,7 @@ pub fn normalize_title(title: &str) -> (String, bool) {
 }
 
 /// `EpgProgrammeNormalizer::cleanForSearch()`
-fn clean_for_search(title: &str) -> String {
+pub(crate) fn clean_for_search(title: &str) -> String {
     let title = strings::trim(title);
     if title.is_empty() {
         return String::new();

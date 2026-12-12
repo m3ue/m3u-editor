@@ -16,4 +16,6 @@ pub mod recorder;
 pub mod recording;
 pub mod retention;
 pub mod scheduler;
+pub mod browse;
+pub mod show_metadata;
 pub mod tick;

@@ -15,6 +15,7 @@ const PORTED: &[&str] = &[
     "aed-profiles",
     "aliases",
     "assets",
+    "browse-shows",
     "cached-downloads",
     "categories",
     "channel-scrubbers",

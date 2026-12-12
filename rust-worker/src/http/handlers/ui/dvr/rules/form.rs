@@ -38,7 +38,7 @@ pub struct Edit {
 const ORIGINAL_SOURCE: &str = "0";
 
 /// The largest padding either way (`DvrPaddingFields::MAX_SECONDS`).
-const MAX_PADDING: i64 = 86_400;
+pub(in crate::http::handlers::ui::dvr) const MAX_PADDING: i64 = 86_400;
 
 /// The fields the airings preview sends.
 const PREVIEWED: [&str; 6] = [
@@ -51,7 +51,9 @@ const PREVIEWED: [&str; 6] = [
 ];
 
 /// The user's enabled DVR settings, by their playlist's name (`DVR #id` without one).
-async fn settings_options(user: &User) -> laravel::Result<Vec<(String, String)>> {
+pub(in crate::http::handlers::ui::dvr) async fn settings_options(
+    user: &User,
+) -> laravel::Result<Vec<(String, String)>> {
     let settings: Vec<i64> = DvrSetting::query()
         .filter(DvrSetting::user_id.eq(user.id) & DvrSetting::enabled.eq(true))
         .order_by(DvrSetting::id.asc())
@@ -107,7 +109,11 @@ fn padding_parts(seconds: Option<i32>) -> (Option<i64>, &'static str, &'static s
 }
 
 /// `DvrPaddingFields::toSeconds()`: none without an amount.
-fn padding_seconds(amount: Option<i64>, unit: Option<&str>, direction: Option<&str>) -> Option<i64> {
+pub(in crate::http::handlers::ui::dvr) fn padding_seconds(
+    amount: Option<i64>,
+    unit: Option<&str>,
+    direction: Option<&str>,
+) -> Option<i64> {
     let seconds = amount? * if unit == Some("min") { 60 } else { 1 };
     Some(if direction == Some("trim") { -seconds } else { seconds })
 }
