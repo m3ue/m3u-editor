@@ -8,13 +8,12 @@ use laravel::http::{HeaderValue, UploadedFile, header};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
-use laravel_rust_wayfinder::{Page, typescript};
-use serde::Serialize;
+use laravel_rust_wayfinder::Page;
 use serde_json::json;
 
 use crate::http::handlers::ui::resource::list::Selected;
 use crate::http::handlers::ui::resource::{
-    self, Action, Choice, Column, Field, Icon, Row, Table, TableFilter, Tone, Variant, toast,
+    self, Action, Choice, Column, Field, Icon, Row, Stat, Table, TableFilter, Tone, Variant, toast,
 };
 use crate::media::assets;
 use crate::models::{Asset, User};
@@ -34,16 +33,6 @@ const SORTABLE: &[&str] = &["name", "source", "disk", "extension", "size_bytes",
 pub struct Index {
     stats: Vec<Stat>,
     table: Table,
-}
-
-/// One of `AssetStatsOverview`'s cards.
-#[typescript]
-#[derive(Serialize)]
-pub struct Stat {
-    label: String,
-    value: String,
-    description: String,
-    icon: Icon,
 }
 
 /// `canAccess()`: admins and users who may use the tools.

@@ -21,6 +21,7 @@ pub struct CachedContentFile {
     pub episode_number: Option<i32>,
     pub content_fingerprint: String,
     pub title: Option<String>,
+    pub quality: Option<String>,
     /// What releases an automatic copy: `dynamic_group` or `playback_prefetch` (`None` for a
     /// manual one, kept until deleted).
     pub managed_by: Option<String>,
@@ -42,4 +43,5 @@ pub struct CachedContentFile {
     pub failure_count: i32,
     pub created_at: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,
+    pub last_played_at: Option<Timestamp>,
 }

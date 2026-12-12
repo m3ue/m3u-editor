@@ -223,7 +223,7 @@ pub async fn fall_back(row: &CachedContentFile, now: Timestamp) -> laravel::Resu
 
 /// `unmonitor()`: stop the Arr looking for the title, its library files untouched. Failures
 /// are logged: the row is already handled.
-async fn unmonitor(row: &CachedContentFile) {
+pub async fn unmonitor(row: &CachedContentFile) {
     if let Err(error) = try_unmonitor(row).await {
         tracing::warn!(row_id = row.id, "ArrCacheFailback: unmonitor failed: {error}");
     }

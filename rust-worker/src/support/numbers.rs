@@ -228,9 +228,30 @@ pub fn format_bytes(bytes: i64) -> String {
     format!("{} {}", float_to_string(round(value, 2)), UNITS[unit])
 }
 
+/// Laravel's `Number::fileSize($bytes, precision: $precision)`: 1024-based units, each step
+/// while the next is above 0.9, to `precision` decimals ("1.5 GB").
+pub fn file_size(bytes: i64, precision: usize) -> String {
+    const UNITS: [&str; 9] = ["B", "KB", "MB", "GB", "TB", "PB", "EB", "ZB", "YB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value / 1024.0 > 0.9 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    format!("{} {}", number_format(value, precision), UNITS[unit])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn file_sizes_as_laravel_formats_them() {
+        assert_eq!(file_size(0, 1), "0.0 B");
+        assert_eq!(file_size(1_536, 1), "1.5 KB");
+        assert_eq!(file_size(1_000, 1), "1.0 KB");
+        assert_eq!(file_size(5 * 1_073_741_824, 1), "5.0 GB");
+    }
 
     #[test]
     fn round_matches_php_84() {

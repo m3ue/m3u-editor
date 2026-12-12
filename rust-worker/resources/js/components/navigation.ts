@@ -128,7 +128,7 @@ export const navigation: NavSection[] = [
                     { title: 'Dynamic Groups', href: '/series-dynamic-groups', ported: true },
                 ],
             },
-            { title: 'Cached Downloads', href: '/cached-downloads', icon: CloudDownload },
+            { title: 'Cached Downloads', href: '/cached-downloads', icon: CloudDownload, ported: true },
         ],
     },
     {

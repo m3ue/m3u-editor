@@ -77,7 +77,7 @@ pub fn lock_key(playlist_id: Option<i64>) -> String {
 }
 
 /// `CachedContentFile::cancellationCacheKey()`.
-fn cancellation_key(id: i64) -> String {
+pub(crate) fn cancellation_key(id: i64) -> String {
     format!("cached-content:cancel:{id}")
 }
 

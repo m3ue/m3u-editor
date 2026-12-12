@@ -551,7 +551,8 @@ overrides: { [key in string]: Action }, };
 export type Sort = { column: string, direction: Direction, };
 
 /**
- * One of `AssetStatsOverview`'s cards.
+ * A stats widget's card (Filament's `StatsOverviewWidget\Stat`): its value, with a line of
+ * description and an icon below it.
  */
 export type Stat = { label: string, value: string, description: string, icon: Icon, };
 
@@ -694,6 +695,12 @@ export type AuthTwoFactorChallenge = {
 
 /** The backups. */
 export type BackupsIndex = {
+    table: Table;
+};
+
+/** The downloads. */
+export type CachedDownloadsIndex = {
+    stats: Array<Stat>;
     table: Table;
 };
 
@@ -976,6 +983,7 @@ export type PagePropsByComponent = {
     'auth/Login': AuthLogin;
     'auth/TwoFactorChallenge': AuthTwoFactorChallenge;
     'backups/Index': BackupsIndex;
+    'cached-downloads/Index': CachedDownloadsIndex;
     'categories/Index': CategoriesIndex;
     'channels/Edit': ChannelsEdit;
     'channels/Index': ChannelsIndex;

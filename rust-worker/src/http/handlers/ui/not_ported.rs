@@ -13,6 +13,7 @@ use crate::models::User;
 /// (create, edit, view) and the editor's routes under them stay here.
 const PORTED: &[&str] = &[
     "assets",
+    "cached-downloads",
     "categories",
     "channels",
     "dynamic-groups",

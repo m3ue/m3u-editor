@@ -157,6 +157,67 @@ impl CacheSettings {
     }
 }
 
+/// `canCache()` past the movie check: on a playlist, with a source that isn't an HLS manifest.
+fn source_cacheable(playlist_id: Option<i64>, url: &str) -> bool {
+    if playlist_id.is_none() || url.is_empty() {
+        return false;
+    }
+    !php_url::path(url).unwrap_or_default().to_lowercase().ends_with(".m3u8")
+}
+
+/// `requeue()` for the Cached Downloads' Retry: while caching is on and the row's movie or
+/// episode can still be cached, its file removed, the row back to Pending and queued again.
+pub async fn retry(file: &CachedContentFile, timezone: &TimeZone) -> laravel::Result<bool> {
+    if !cached::is_enabled(&GeneralSettings::load().await?) {
+        return Ok(false);
+    }
+    let cacheable = match file.cacheable_type.as_str() {
+        "App\\Models\\Channel" => StreamChannel::find(file.cacheable_id, false)
+            .await?
+            .is_some_and(|channel| Member::Channel(&channel).can_cache()),
+        "App\\Models\\Episode" => StreamEpisode::find(file.cacheable_id).await?.is_some_and(|episode| {
+            source_cacheable(
+                Some(episode.row.playlist_id).filter(|id| *id != 0),
+                &episode.row.url.clone().unwrap_or_default(),
+            )
+        }),
+        _ => false,
+    };
+    if !cacheable {
+        return Ok(false);
+    }
+    reset_and_queue(file, Some(app_time::to_second(app_time::now(timezone)))).await?;
+    Ok(true)
+}
+
+/// `requeue()`'s reset: whatever is left of the file deleted (`deleteStoredFile()`), the row
+/// back to Pending, and its download queued.
+async fn reset_and_queue(file: &CachedContentFile, now: Option<laravel::time::Timestamp>) -> laravel::Result<()> {
+    if let Some(path) = file
+        .file_path
+        .as_deref()
+        .filter(|path| !path.is_empty() && *path != "0")
+        && let Some(root) = storage::disk_root(file.disk.as_deref().filter(|disk| !disk.is_empty()).unwrap_or("cache"))
+    {
+        let _ = std::fs::remove_file(root.join(path));
+    }
+    update!(CachedContentFile::query().filter(CachedContentFile::id.eq(file.id)) {
+        status: "pending".to_owned(),
+        file_path: None,
+        file_size_bytes: None,
+        failure_count: 0,
+        last_failed_at: None,
+        last_error_message: None,
+        bytes_downloaded: None,
+        bytes_expected: None,
+        bytes_per_second: None,
+        last_progress_at: None,
+        updated_at: now,
+    })
+    .await?;
+    DownloadCachedContentFile::queue(Attempt::first(file.id), 0).await
+}
+
 /// A member movie, or an episode of a member series.
 pub(crate) enum Member<'a> {
     Channel(&'a StreamChannel),
@@ -215,17 +276,7 @@ impl Member<'_> {
         {
             return false;
         }
-        if self.playlist_id().is_none() {
-            return false;
-        }
-        let url = self.source_url();
-        if url.is_empty() {
-            return false;
-        }
-        !php_url::path(&url)
-            .unwrap_or_default()
-            .to_lowercase()
-            .ends_with(".m3u8")
+        source_cacheable(self.playlist_id(), &self.source_url())
     }
 
     /// `$item->cachedContentFile()->first()`.
@@ -677,31 +728,7 @@ impl Run<'_> {
 
     /// `requeue()`: a Completed row whose file is missing back to Pending, and queued again.
     async fn requeue(&self, file: &CachedContentFile) -> laravel::Result<()> {
-        // `deleteStoredFile()`: whatever is left of it
-        if let Some(path) = file
-            .file_path
-            .as_deref()
-            .filter(|path| !path.is_empty() && *path != "0")
-            && let Some(root) =
-                storage::disk_root(file.disk.as_deref().filter(|disk| !disk.is_empty()).unwrap_or("cache"))
-        {
-            let _ = std::fs::remove_file(root.join(path));
-        }
-        update!(CachedContentFile::query().filter(CachedContentFile::id.eq(file.id)) {
-            status: "pending".to_owned(),
-            file_path: None,
-            file_size_bytes: None,
-            failure_count: 0,
-            last_failed_at: None,
-            last_error_message: None,
-            bytes_downloaded: None,
-            bytes_expected: None,
-            bytes_per_second: None,
-            last_progress_at: None,
-            updated_at: self.now(),
-        })
-        .await?;
-        DownloadCachedContentFile::queue(Attempt::first(file.id), 0).await
+        reset_and_queue(file, self.now()).await
     }
 
     /// `CachedContentArrService::request($item, automatic: true)`: `None` when the provider

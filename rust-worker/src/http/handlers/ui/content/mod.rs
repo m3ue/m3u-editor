@@ -5,6 +5,7 @@
 //! `add_to`, `merge`, `tmdb`).
 
 mod add_to;
+mod cached_downloads;
 mod categories;
 mod channels;
 mod dynamic_groups;
@@ -19,6 +20,7 @@ use laravel::prelude::*;
 
 /// The content pages.
 pub(super) fn routes(route: &mut Router) {
+    cached_downloads::routes(route);
     dynamic_groups::routes(route);
     route.get("/channels", channels::index);
     route.post("/channels/merge", channels::merge);

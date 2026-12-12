@@ -905,6 +905,17 @@ pub struct Field {
     pub regex_tester: Option<RegexTester>,
 }
 
+/// A stats widget's card (Filament's `StatsOverviewWidget\Stat`): its value, with a line of
+/// description and an icon below it.
+#[typescript]
+#[derive(Clone, Debug, Serialize)]
+pub struct Stat {
+    pub label: String,
+    pub value: String,
+    pub description: String,
+    pub icon: Icon,
+}
+
 /// What a `Field::preview` opens: its heading, then whichever it has of a badged summary, a
 /// notice, and lists of items.
 #[derive(Clone, Debug, Default, Serialize)]
