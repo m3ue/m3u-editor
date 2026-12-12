@@ -672,6 +672,18 @@ export type Dashboard = {
 export type NotPorted = {
 };
 
+/** A profile's form page. */
+export type AedProfilesEdit = {
+    title: string;
+    actions: Array<Action>;
+    form: Form;
+};
+
+/** The profiles. */
+export type AedProfilesIndex = {
+    table: Table;
+};
+
 /** The create and edit page. */
 export type AliasesEdit = {
     title: string;
@@ -1052,6 +1064,8 @@ export type SharedData = {
 export type PagePropsByComponent = {
     'Dashboard': Dashboard;
     'NotPorted': NotPorted;
+    'aed-profiles/Edit': AedProfilesEdit;
+    'aed-profiles/Index': AedProfilesIndex;
     'aliases/Edit': AliasesEdit;
     'aliases/Index': AliasesIndex;
     'api-tokens/Index': ApiTokensIndex;

@@ -58,16 +58,20 @@ impl RefreshSportsAedProfile {
 impl RefreshSportsAedProfile {
     /// The profile's refresh queued, unless one is already queued or running.
     pub async fn queue(profile_id: i64) -> laravel::Result<()> {
+        Self::queue_with(profile_id, false).await
+    }
+
+    /// A manual refresh (the AED Profiles' Refresh Games), which refetches the games.
+    pub async fn queue_forced(profile_id: i64) -> laravel::Result<()> {
+        Self::queue_with(profile_id, true).await
+    }
+
+    async fn queue_with(profile_id: i64, force: bool) -> laravel::Result<()> {
         if CacheLock::try_acquire(&unique_lock(profile_id), UNIQUE_SECONDS)
             .await
             .is_some()
         {
-            Self {
-                profile_id,
-                force: false,
-            }
-            .dispatch()
-            .await?;
+            Self { profile_id, force }.dispatch().await?;
         }
         Ok(())
     }

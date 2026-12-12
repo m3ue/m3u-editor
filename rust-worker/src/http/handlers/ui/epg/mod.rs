@@ -1,6 +1,7 @@
-//! The guide's pages: EPGs (`epgs`, with their form and view page), Merged EPGs, EPG Maps and
-//! EPG Channels.
+//! The guide's pages: EPGs (`epgs`, with their form and view page), Merged EPGs, EPG Maps,
+//! EPG Channels and AED Profiles.
 
+mod aed_profiles;
 mod channels;
 mod epgs;
 pub(super) mod maps;
@@ -10,6 +11,7 @@ use laravel::prelude::*;
 
 /// The guide's pages.
 pub(super) fn routes(route: &mut Router) {
+    aed_profiles::routes(route);
     route.get("/epgs", epgs::index);
     route.post("/epgs/process", epgs::process_selected);
     route.post("/epgs/cache", epgs::cache_selected);

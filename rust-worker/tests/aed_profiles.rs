@@ -1,0 +1,149 @@
+//! AED Profiles: the list with its channel counts, the create and edit form, Test Extraction,
+//! Copy to User and the deletes.
+
+use app::models::User;
+use laravel::db::{self, Values, col};
+use laravel::testing::prelude::*;
+use serde_json::json;
+
+async fn user(email: &str, is_admin: bool) -> laravel::Result<User> {
+    let id: i64 = db::table("users")
+        .insert_get_id(
+            Values::new()
+                .set("name", email)
+                .set("email", email)
+                .set("password", "unused")
+                .set("is_admin", is_admin)
+                .set("permissions", json!([]))
+                .set("created_at", laravel::now())
+                .set("updated_at", laravel::now()),
+            "id",
+        )
+        .await?;
+    User::query().filter(col("id").eq(id)).first().await?.or_abort(404)
+}
+
+#[laravel::test]
+async fn an_aed_profile_is_created_tested_copied_and_deleted(app: Application) -> laravel::Result<()> {
+    let alice = user("alice@example.com", true).await?;
+    let bob = user("bob@example.com", false).await?;
+
+    app.get("/aed-profiles/create")
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("aed-profiles/Edit")
+        .equals("form.values.title_format", "{title}")
+        .equals("form.values.event_duration_minutes", 180);
+
+    // A duration past a day is refused
+    app.post("/aed-profiles")
+        .acting_as(&alice)
+        .json(json!({"name": "Sports", "event_duration_minutes": 2000}))
+        .await
+        .assert_invalid(&["event_duration_minutes"]);
+
+    app.post("/aed-profiles")
+        .acting_as(&alice)
+        .json(json!({
+            "name": "Sports",
+            "title_regex": "^(?<title>.+?) \\d",
+            "time_regex": "(?<time>\\d{1,2}:\\d{2})",
+            "time_format": "H:i",
+            "source_timezone": "UTC",
+            "output_timezone": "UTC",
+            "event_duration_minutes": 120,
+            "title_format": "{title}",
+        }))
+        .await
+        .assert_redirect();
+    let profile: i64 = db::table("aed_profiles")
+        .filter(col("name").eq("Sports"))
+        .value("id")
+        .await?
+        .or_abort(404)?;
+
+    app.get("/aed-profiles")
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("aed-profiles/Index")
+        .equals("table.rows.0.cells.name", "Sports")
+        .equals("table.rows.0.cells.channels_count", 0)
+        .equals("table.rows.0.cells.event_duration_minutes", 120);
+    app.get("/aed-profiles")
+        .acting_as(&bob)
+        .await
+        .assert_inertia()
+        .has_count("table.rows", 0);
+    app.get(format!("/aed-profiles/{profile}/edit"))
+        .acting_as(&bob)
+        .await
+        .assert_not_found();
+
+    app.put(format!("/aed-profiles/{profile}"))
+        .acting_as(&alice)
+        .json(json!({"name": "Games", "event_duration_minutes": 90, "output_timezone": "America/New_York"}))
+        .await
+        .assert_redirect();
+    let (name, duration, output): (String, i16, String) = db::table("aed_profiles")
+        .select(["name", "event_duration_minutes", "output_timezone"])
+        .filter(col("id").eq(profile))
+        .first()
+        .await?
+        .or_abort(404)?;
+    assert_eq!(
+        (name.as_str(), duration, output.as_str()),
+        ("Games", 90, "America/New_York")
+    );
+
+    // Test Extraction reads the form's patterns, not the saved ones
+    app.get(
+        "/aed-profiles/test?title_regex=%5E(%3F%3Ctitle%3E.%2B%3F)%20%5Cd&samples=Lakers%20vs%20Celtics%207%3A30%0A%0A",
+    )
+    .acting_as(&alice)
+    .await
+    .assert_ok()
+    .assert_json_path("summary", "1 of 1 titles matched")
+    .assert_json_path("lists.0.items.0", "[Match] Lakers vs Celtics 7:30 => Lakers vs Celtics");
+    app.get("/aed-profiles/test").acting_as(&alice).await.assert_json_path(
+        "notice",
+        "Select a group or channel, or paste titles into the box above.",
+    );
+
+    // Copy to User is for admins
+    app.post(format!("/aed-profiles/{profile}/copy"))
+        .acting_as(&alice)
+        .json(json!({"user_ids": [bob.id.to_string()]}))
+        .await
+        .assert_redirect();
+    let copies: Vec<i64> = db::table("aed_profiles")
+        .filter(col("user_id").eq(bob.id) & col("name").eq("Games"))
+        .pluck("id")
+        .await?;
+    assert_eq!(copies.len(), 1);
+
+    // Refresh Games needs sports matching on
+    app.post(format!("/aed-profiles/{profile}/refresh-games"))
+        .acting_as(&alice)
+        .await
+        .assert_unprocessable();
+
+    app.delete(format!("/aed-profiles/{profile}"))
+        .acting_as(&bob)
+        .await
+        .assert_not_found();
+    app.delete("/aed-profiles")
+        .acting_as(&bob)
+        .json(json!({"keys": [copies[0].to_string()]}))
+        .await
+        .assert_redirect();
+    app.delete(format!("/aed-profiles/{profile}"))
+        .acting_as(&alice)
+        .await
+        .assert_redirect_to("/aed-profiles");
+    assert!(!db::table("aed_profiles").exists().await?);
+    Ok(())
+}
