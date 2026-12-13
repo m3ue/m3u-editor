@@ -1299,6 +1299,19 @@ export type GuestLive = {
     username: string;
 };
 
+/** The props of the page `guest/RequestContent`. */
+export type GuestRequestContent = {
+    shell: GuestShell;
+    /** The playlist the requests add to, for the section's description. */
+    playlist: string;
+    /** How many servers the search covers. */
+    servers: number;
+    /** Whether TMDB is set up, so the page browses its titles before a search. */
+    tmdb: boolean;
+    /** Whether the login is a Playlist Auth's, which lists its own requests. */
+    tracks_requests: boolean;
+};
+
 /** A rule's create and edit page (the panel's slide-overs). */
 export type GuestRuleForm = {
     shell: GuestShell;
@@ -1779,6 +1792,7 @@ export type PagePropsByComponent = {
     'guest/Dvr': GuestDvr;
     'guest/List': GuestList;
     'guest/Live': GuestLive;
+    'guest/RequestContent': GuestRequestContent;
     'guest/RuleForm': GuestRuleForm;
     'guest/Show': GuestShow;
     'log-viewer/Index': LogViewerIndex;

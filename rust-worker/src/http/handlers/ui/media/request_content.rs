@@ -9,6 +9,7 @@
 use std::collections::BTreeMap;
 
 use laravel::auth::Authenticated;
+use laravel::model::create;
 use laravel::prelude::*;
 use laravel_rust_wayfinder::Page;
 use serde::Serialize;
@@ -16,7 +17,7 @@ use serde_json::{Map, Value, json};
 
 use crate::media::arr::Arr;
 use crate::media::tmdb::client::Client as TmdbClient;
-use crate::models::{ArrIntegration, User};
+use crate::models::{ArrIntegration, MediaRequest, User};
 use crate::support::lang;
 use crate::support::settings::GeneralSettings;
 
@@ -93,11 +94,18 @@ pub async fn search(
     Query(query): Query<SearchQuery>,
 ) -> laravel::Result<Json<Vec<SearchResult>>> {
     access(&user)?;
+    Ok(Json(search_in(&integrations(&user).await?, &query).await))
+}
+
+/// The search over these servers.
+pub(in crate::http::handlers::ui) async fn search_in(
+    servers: &[ArrIntegration],
+    query: &SearchQuery,
+) -> Vec<SearchResult> {
     let term = query.q.trim().to_owned();
     if term.chars().count() < 2 {
-        return Ok(Json(Vec::new()));
+        return Vec::new();
     }
-    let servers = integrations(&user).await?;
     let found = futures_util::future::join_all(servers.iter().map(|integration| {
         let term = term.clone();
         async move {
@@ -118,20 +126,18 @@ pub async fn search(
         }
     }))
     .await;
-    Ok(Json(
-        servers
-            .iter()
-            .zip(found)
-            .flat_map(|(integration, items)| {
-                items.into_iter().map(|item| SearchResult {
-                    item,
-                    integration_id: integration.id,
-                    integration_name: integration.name.clone().unwrap_or_default(),
-                    integration_type: integration.r#type.clone().unwrap_or_default(),
-                })
+    servers
+        .iter()
+        .zip(found)
+        .flat_map(|(integration, items)| {
+            items.into_iter().map(|item| SearchResult {
+                item,
+                integration_id: integration.id,
+                integration_name: integration.name.clone().unwrap_or_default(),
+                integration_type: integration.r#type.clone().unwrap_or_default(),
             })
-            .collect(),
-    ))
+        })
+        .collect()
 }
 
 #[laravel::input]
@@ -158,9 +164,18 @@ pub async fn request(
     Valid(input): Valid<RequestInput>,
 ) -> laravel::Result<Json<RequestOutcome>> {
     access(&user)?;
-    let Some(integration) = integrations(&user)
-        .await?
-        .into_iter()
+    Ok(Json(request_on(&integrations(&user).await?, &input, None).await?))
+}
+
+/// The request on one of these servers. A guest's Playlist Auth that isn't auto-approved
+/// (`pending_for`) holds it for the owner's approval instead (`queueGuestRequest()`).
+pub(in crate::http::handlers::ui) async fn request_on(
+    servers: &[ArrIntegration],
+    input: &RequestInput,
+    pending_for: Option<i64>,
+) -> laravel::Result<RequestOutcome> {
+    let Some(integration) = servers
+        .iter()
         .find(|integration| integration.id == input.integration_id)
     else {
         return Err(laravel::abort(404));
@@ -178,39 +193,41 @@ pub async fn request(
     payload.insert("title".into(), field("title"));
     payload.insert("titleSlug".into(), field("titleSlug"));
     payload.insert("images".into(), item.get("images").cloned().unwrap_or(json!([])));
+    payload.insert("qualityProfileId".into(), json!(integration.quality_profile_id));
+    payload.insert("rootFolderPath".into(), json!(integration.root_folder_path));
     payload.insert("searchForMissingEpisodes".into(), json!(true));
     payload.insert("searchForMovie".into(), json!(true));
+    let external_key = if sonarr { "tvdbId" } else { "tmdbId" };
+    payload.insert(external_key.into(), field(external_key));
     let mut picked = 0;
-    if sonarr {
-        payload.insert("tvdbId".into(), field("tvdbId"));
-        if let Some(chosen) = &input.seasons {
-            let seasons: Vec<Value> = item
-                .get("seasons")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .map(|season| {
-                    let number = crate::support::json::int(season.get("seasonNumber").unwrap_or(&Value::Null));
-                    json!({ "seasonNumber": number, "monitored": chosen.contains(&number) })
-                })
-                .collect();
-            picked = seasons
-                .iter()
-                .filter(|season| season["monitored"] == json!(true))
-                .count();
-            if picked == 0 {
-                return Ok(Json(RequestOutcome {
-                    success: false,
-                    message: lang::get("Please select at least one season to request."),
-                }));
-            }
-            payload.insert("seasons".into(), Value::Array(seasons));
+    if sonarr && let Some(chosen) = &input.seasons {
+        let seasons: Vec<Value> = item
+            .get("seasons")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .map(|season| {
+                let number = crate::support::json::int(season.get("seasonNumber").unwrap_or(&Value::Null));
+                json!({ "seasonNumber": number, "monitored": chosen.contains(&number) })
+            })
+            .collect();
+        picked = seasons
+            .iter()
+            .filter(|season| season["monitored"] == json!(true))
+            .count();
+        if picked == 0 {
+            return Ok(RequestOutcome {
+                success: false,
+                message: lang::get("Please select at least one season to request."),
+            });
         }
-    } else {
-        payload.insert("tmdbId".into(), field("tmdbId"));
+        payload.insert("seasons".into(), Value::Array(seasons));
     }
-    let added = Arr::make(&integration)?.add(&payload).await;
-    Ok(Json(match added {
+    if let Some(playlist_auth_id) = pending_for {
+        return hold(integration, playlist_auth_id, &payload, sonarr).await;
+    }
+    let added = Arr::make(integration)?.add(&payload).await;
+    Ok(match added {
         Some(_) if sonarr && input.seasons.is_some() => RequestOutcome {
             success: true,
             message: lang::trans(
@@ -229,11 +246,59 @@ pub async fn request(
             success: false,
             message: lang::get("Request Failed"),
         },
-    }))
+    })
+}
+
+/// `queueGuestRequest()`: a pending `media_requests` row the owner approves from the
+/// Download Queue.
+async fn hold(
+    integration: &ArrIntegration,
+    playlist_auth_id: i64,
+    payload: &Map<String, Value>,
+    sonarr: bool,
+) -> laravel::Result<RequestOutcome> {
+    let title = payload
+        .get("title")
+        .filter(|title| !title.is_null())
+        .map_or_else(|| "Unknown".to_owned(), crate::support::json::to_string);
+    let external_key = if sonarr { "tvdbId" } else { "tmdbId" };
+    let external_id = payload
+        .get(external_key)
+        .filter(|id| !id.is_null())
+        .map(crate::support::json::to_string)
+        .unwrap_or_default();
+    let now = crate::http::handlers::ui::resource::list::fresh_timestamp().await?;
+    let created = create!(MediaRequest {
+        playlist_auth_id: Some(playlist_auth_id),
+        arr_integration_id: integration.id,
+        title: title.clone(),
+        external_id: Some(external_id),
+        request_type: if sonarr { "series" } else { "movie" },
+        payload: Value::Object(payload.clone()),
+        status: "pending",
+        requested_at: now,
+        created_at: Some(now),
+        updated_at: Some(now),
+    })
+    .await;
+    match created {
+        Ok(_) => Ok(RequestOutcome {
+            success: true,
+            message: lang::trans(
+                ":title has been submitted and is awaiting admin approval.",
+                &[("title", &title)],
+            ),
+        }),
+        Err(error) if laravel::db::is_unique_violation(&error) => Ok(RequestOutcome {
+            success: false,
+            message: lang::get("This title has already been requested."),
+        }),
+        Err(error) => Err(error),
+    }
 }
 
 /// The TMDB client, when TMDB is set up (`TmdbService::isConfigured()`).
-async fn tmdb() -> laravel::Result<Option<TmdbClient>> {
+pub(in crate::http::handlers::ui) async fn tmdb() -> laravel::Result<Option<TmdbClient>> {
     let settings = GeneralSettings::load().await?;
     Ok(crate::media::on_demand::tmdb_config(&settings).map(TmdbClient::new))
 }
@@ -250,10 +315,17 @@ pub struct DiscoverRow {
 /// with whether a server has it (`existsInLibrary`) and has its files (`isDownloaded`).
 pub async fn discover(Authenticated(user): Authenticated<User>) -> laravel::Result<Json<Vec<DiscoverRow>>> {
     access(&user)?;
+    Ok(Json(discover_for(&integrations(&user).await?).await?))
+}
+
+/// The rows, marked against these servers' libraries.
+pub(in crate::http::handlers::ui) async fn discover_for(
+    servers: &[ArrIntegration],
+) -> laravel::Result<Vec<DiscoverRow>> {
     let Some(client) = tmdb().await? else {
-        return Ok(Json(Vec::new()));
+        return Ok(Vec::new());
     };
-    let library = library_tmdb_ids(&integrations(&user).await?).await;
+    let library = library_tmdb_ids(servers).await;
     let mut rows = Vec::new();
     for (key, label) in [
         ("trending", "Trending This Week"),
@@ -280,7 +352,7 @@ pub async fn discover(Authenticated(user): Authenticated<User>) -> laravel::Resu
             });
         }
     }
-    Ok(Json(rows))
+    Ok(rows)
 }
 
 /// `loadLibraryTmdbIds()`: every server's library by TMDB id, each cached for 5 minutes
@@ -332,15 +404,22 @@ pub async fn resolve(
     Query(query): Query<ResolveQuery>,
 ) -> laravel::Result<Json<Vec<SearchResult>>> {
     access(&user)?;
+    Ok(Json(resolve_in(&integrations(&user).await?, &query).await?))
+}
+
+/// The title as these servers' lookups find it.
+pub(in crate::http::handlers::ui) async fn resolve_in(
+    servers: &[ArrIntegration],
+    query: &ResolveQuery,
+) -> laravel::Result<Vec<SearchResult>> {
     let movie = query.media_type == "movie";
     let wanted = if movie { "radarr" } else { "sonarr" };
-    let servers: Vec<ArrIntegration> = integrations(&user)
-        .await?
-        .into_iter()
+    let servers: Vec<&ArrIntegration> = servers
+        .iter()
         .filter(|integration| integration.r#type.as_deref() == Some(wanted))
         .collect();
     if servers.is_empty() {
-        return Ok(Json(Vec::new()));
+        return Ok(Vec::new());
     }
     let title = query.title.as_deref().filter(|title| !title.is_empty());
     let tvdb_id = if movie {
@@ -361,7 +440,7 @@ pub async fn resolve(
     };
 
     let mut candidates = Vec::new();
-    for integration in &servers {
+    for integration in servers {
         let Ok(arr) = Arr::make(integration) else { continue };
         let exact = if movie {
             Some(format!("tmdb:{}", query.tmdb_id))
@@ -406,5 +485,5 @@ pub async fn resolve(
             });
         }
     }
-    Ok(Json(candidates))
+    Ok(candidates)
 }

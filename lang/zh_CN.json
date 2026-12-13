@@ -6775,6 +6775,7 @@
     "This should be the LAN address of the editor for the proxy to access. The resolver URL is used for advanced failover logic, webhook registration for pooled providers, and Network Broadcasting features. This URL should point to the m3u-editor instance that the proxy can access.": "这应该是编辑器的LAN地址，供代理访问。解析器 URL 用于高级故障转移逻辑、池提供程序的 Webhook 注册以及网络广播功能。此 URL 应指向代理可以访问的 m3u-editor 实例。",
     "This source has no playable URL": "此来源没有可播放的 URL",
     "This source is already published to an Emby library of this type.": "此来源已发布到此类型的 Emby 库中。",
+    "This title has already been requested.": "该内容已被请求。",
     "This title is available in your library.": "此标题已在您的媒体库中。",
     "This title is monitored and searching for releases.": "此标题正在被监控并搜索版本。",
     "This title must be added to the library before triggering a search.": "在触发搜索之前，必须将该标题添加到库中。",

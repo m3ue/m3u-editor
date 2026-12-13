@@ -5,6 +5,7 @@
 
 mod content;
 mod dvr;
+mod request_content;
 pub(crate) mod session;
 
 use laravel::db::{self, col};
@@ -25,6 +26,7 @@ pub(super) fn routes(route: &mut Router) {
     route.post("/playlist/v/{uuid}/logout", logout);
     content::routes(route);
     dvr::routes(route);
+    request_content::routes(route);
 }
 
 /// The guest layout's header: the playlist and the pages the login reaches.

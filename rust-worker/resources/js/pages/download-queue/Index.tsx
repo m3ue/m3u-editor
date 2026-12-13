@@ -34,7 +34,7 @@ const badges: Record<string, [Tone, string]> = {
     error: ['danger', 'Failed'],
 };
 
-const bars: Record<Tone, string> = {
+export const bars: Record<Tone, string> = {
     gray: 'bg-muted-foreground/50',
     primary: 'bg-primary',
     info: 'bg-sky-500',
@@ -43,7 +43,7 @@ const bars: Record<Tone, string> = {
     danger: 'bg-destructive',
 };
 
-function badge(status: string): [Tone, string] {
+export function badge(status: string): [Tone, string] {
     const known = badges[status.toLowerCase()];
     return known ?? ['gray', status.charAt(0).toUpperCase() + status.slice(1)];
 }

@@ -16,7 +16,7 @@ import { fetchJson } from '@/lib/http';
 import { __ } from '@/lib/i18n';
 import { type PageProps } from '@/wayfinder/pages';
 
-const base = '/media-server-integrations/request-content';
+const adminBase = '/media-server-integrations/request-content';
 
 /** A search result: the server's lookup item and the server that found it. */
 interface Result {
@@ -84,6 +84,36 @@ interface Outcome {
 }
 
 export default function Index({ title, servers, servers_url, tmdb }: PageProps<'request-content/Index'>) {
+    return (
+        <>
+            <Head title={__('Request Content')} />
+            <PageHeader title={title} />
+            <div className="grid gap-4 p-4">
+                <p className="text-sm text-muted-foreground">
+                    {__('Search your Sonarr (TV) and Radarr (Movies) servers and submit download requests for content not already in your library.')}
+                </p>
+                {servers === 0 ? (
+                    <Card>
+                        <CardContent className="flex flex-col items-start gap-3">
+                            <p className="text-sm">{__('Add a Sonarr or Radarr server to enable content requesting.')}</p>
+                            <Button asChild variant="outline">
+                                <Link href={servers_url}>{__('Sonarr & Radarr')}</Link>
+                            </Button>
+                        </CardContent>
+                    </Card>
+                ) : (
+                    <RequestContent base={adminBase} tmdb={tmdb} />
+                )}
+            </div>
+        </>
+    );
+}
+
+/**
+ * The search, TMDB's browse rows and the requests over the servers `base`'s routes reach (the
+ * main UI's, or a playlist viewer's). `onRequested` runs after a request goes through.
+ */
+export function RequestContent({ base, tmdb, onRequested }: { base: string; tmdb: boolean; onRequested?: () => void }) {
     const [term, setTerm] = useState('');
     const [results, setResults] = useState<Result[] | null>(null);
     const [searching, setSearching] = useState(false);
@@ -95,13 +125,13 @@ export default function Index({ title, servers, servers_url, tmdb }: PageProps<'
 
     // TMDB's titles to browse before a search
     useEffect(() => {
-        if (!tmdb || servers === 0) {
+        if (!tmdb) {
             return;
         }
         fetchJson(`${base}/discover`)
             .then(async (response) => setDiscover(response.ok ? ((await response.json()) as DiscoverRow[]) : []))
             .catch(() => setDiscover([]));
-    }, [tmdb, servers]);
+    }, [base, tmdb]);
 
     function open(detail: TitleDetail, candidates: Result[] | null) {
         setOpened({ detail, candidates });
@@ -164,6 +194,7 @@ export default function Index({ title, servers, servers_url, tmdb }: PageProps<'
             if (response.ok && outcome?.success) {
                 toast.success(__('Request Submitted'), { description: outcome.message });
                 setRequested((current) => new Set(current).add(key));
+                onRequested?.();
             } else {
                 toast.error(__('Request Failed'), { description: outcome?.message });
             }
@@ -188,108 +219,88 @@ export default function Index({ title, servers, servers_url, tmdb }: PageProps<'
 
     return (
         <>
-            <Head title={__('Request Content')} />
-            <PageHeader title={title} />
-            <div className="grid gap-4 p-4">
-                <p className="text-sm text-muted-foreground">
-                    {__('Search your Sonarr (TV) and Radarr (Movies) servers and submit download requests for content not already in your library.')}
-                </p>
-                {servers === 0 ? (
-                    <Card>
-                        <CardContent className="flex flex-col items-start gap-3">
-                            <p className="text-sm">{__('Add a Sonarr or Radarr server to enable content requesting.')}</p>
-                            <Button asChild variant="outline">
-                                <Link href={servers_url}>{__('Sonarr & Radarr')}</Link>
-                            </Button>
-                        </CardContent>
-                    </Card>
-                ) : (
-                    <>
-                        <form onSubmit={search} className="flex gap-2">
-                            <Input
-                                value={term}
-                                onChange={(event) => setTerm(event.target.value)}
-                                placeholder={__('Search movies & TV series...')}
-                                className="max-w-xl"
-                            />
-                            <Button type="submit" disabled={searching}>
-                                {searching ? <Spinner /> : <Search />}
-                                {__('Search')}
-                            </Button>
-                            {results !== null ? (
-                                <Button type="button" variant="ghost" onClick={clearSearch}>
-                                    <X />
-                                    {__('Clear')}
-                                </Button>
-                            ) : null}
-                        </form>
-                        {results === null && tmdb ? (
-                            discover === null ? (
-                                <div className="flex justify-center py-8">
-                                    <Spinner className="size-5" />
-                                </div>
-                            ) : (
-                                discover.map((row) => (
-                                    <TitleSection
-                                        key={row.key}
-                                        title={row.label}
-                                        icon={row.key === 'popular_tv' ? <Tv /> : row.key === 'trending' ? <TrendingUp /> : <Film />}
-                                        count={row.items.length}
-                                    >
-                                        <TitleGrid>
-                                            {row.items.map((item) => (
-                                                <TitleCard
-                                                    key={`${row.key}-${item.media_type}-${item.tmdb_id}`}
-                                                    title={item.title}
-                                                    year={item.year}
-                                                    poster={item.poster_url}
-                                                    series={item.media_type === 'tv'}
-                                                    rating={item.vote_average}
-                                                    description={item.overview}
-                                                    badges={
-                                                        item.isDownloaded ? (
-                                                            <TitleCardBadge>{__('Downloaded')}</TitleCardBadge>
-                                                        ) : item.existsInLibrary ? (
-                                                            <TitleCardBadge>{__('In library')}</TitleCardBadge>
-                                                        ) : null
-                                                    }
-                                                    onOpen={() => pick(item)}
-                                                />
-                                            ))}
-                                        </TitleGrid>
-                                    </TitleSection>
-                                ))
-                            )
-                        ) : null}
-                        {results !== null && results.length === 0 && !searching && (
-                            <p className="text-sm text-muted-foreground">{__('No results found')}</p>
-                        )}
-                        {results !== null && results.length > 0 ? (
-                            <TitleGrid>
-                                {results.map((result) => (
-                                    <TitleCard
-                                        key={resultKey(result)}
-                                        title={result.title}
-                                        year={result.year}
-                                        poster={result.poster}
-                                        series={result.integrationType === 'sonarr'}
-                                        rating={result.rating?.value}
-                                        description={result.overview}
-                                        badges={
-                                            <>
-                                                <TitleCardBadge>{result.integrationName}</TitleCardBadge>
-                                                {result.existsInLibrary || requested.has(resultKey(result)) ? (
+            <div className="grid gap-4">
+                <form onSubmit={search} className="flex gap-2">
+                    <Input
+                        value={term}
+                        onChange={(event) => setTerm(event.target.value)}
+                        placeholder={__('Search movies & TV series...')}
+                        className="max-w-xl"
+                    />
+                    <Button type="submit" disabled={searching}>
+                        {searching ? <Spinner /> : <Search />}
+                        {__('Search')}
+                    </Button>
+                    {results !== null ? (
+                        <Button type="button" variant="ghost" onClick={clearSearch}>
+                            <X />
+                            {__('Clear')}
+                        </Button>
+                    ) : null}
+                </form>
+                {results === null && tmdb ? (
+                    discover === null ? (
+                        <div className="flex justify-center py-8">
+                            <Spinner className="size-5" />
+                        </div>
+                    ) : (
+                        discover.map((row) => (
+                            <TitleSection
+                                key={row.key}
+                                title={row.label}
+                                icon={row.key === 'popular_tv' ? <Tv /> : row.key === 'trending' ? <TrendingUp /> : <Film />}
+                                count={row.items.length}
+                            >
+                                <TitleGrid>
+                                    {row.items.map((item) => (
+                                        <TitleCard
+                                            key={`${row.key}-${item.media_type}-${item.tmdb_id}`}
+                                            title={item.title}
+                                            year={item.year}
+                                            poster={item.poster_url}
+                                            series={item.media_type === 'tv'}
+                                            rating={item.vote_average}
+                                            description={item.overview}
+                                            badges={
+                                                item.isDownloaded ? (
+                                                    <TitleCardBadge>{__('Downloaded')}</TitleCardBadge>
+                                                ) : item.existsInLibrary ? (
                                                     <TitleCardBadge>{__('In library')}</TitleCardBadge>
-                                                ) : null}
-                                            </>
-                                        }
-                                        onOpen={() => open(resultDetail(result), [result])}
-                                    />
-                                ))}
-                            </TitleGrid>
-                        ) : null}
-                    </>
-                )}
+                                                ) : null
+                                            }
+                                            onOpen={() => pick(item)}
+                                        />
+                                    ))}
+                                </TitleGrid>
+                            </TitleSection>
+                        ))
+                    )
+                ) : null}
+                {results !== null && results.length === 0 && !searching && <p className="text-sm text-muted-foreground">{__('No results found')}</p>}
+                {results !== null && results.length > 0 ? (
+                    <TitleGrid>
+                        {results.map((result) => (
+                            <TitleCard
+                                key={resultKey(result)}
+                                title={result.title}
+                                year={result.year}
+                                poster={result.poster}
+                                series={result.integrationType === 'sonarr'}
+                                rating={result.rating?.value}
+                                description={result.overview}
+                                badges={
+                                    <>
+                                        <TitleCardBadge>{result.integrationName}</TitleCardBadge>
+                                        {result.existsInLibrary || requested.has(resultKey(result)) ? (
+                                            <TitleCardBadge>{__('In library')}</TitleCardBadge>
+                                        ) : null}
+                                    </>
+                                }
+                                onOpen={() => open(resultDetail(result), [result])}
+                            />
+                        ))}
+                    </TitleGrid>
+                ) : null}
             </div>
             <TitleDetailSheet open={opened !== null} onClose={() => setOpened(null)} detail={opened?.detail ?? null}>
                 {candidates === null || candidates === undefined ? (

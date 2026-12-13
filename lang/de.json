@@ -6775,6 +6775,7 @@
     "This should be the LAN address of the editor for the proxy to access. The resolver URL is used for advanced failover logic, webhook registration for pooled providers, and Network Broadcasting features. This URL should point to the m3u-editor instance that the proxy can access.": "Dies sollte die LAN-Adresse des Editors sein, auf die der Proxy zugreifen kann. Die Resolver-URL wird für erweiterte Failover-Logik, Webhook-Registrierung für gepoolte Anbieter und Network Broadcasting-Funktionen verwendet. Diese URL sollte auf die m3u-editor-Instanz verweisen, auf die der Proxy zugreifen kann.",
     "This source has no playable URL": "Diese Quelle hat keine abspielbare URL",
     "This source is already published to an Emby library of this type.": "Diese Quelle wird bereits in einer Emby-Bibliothek dieses Typs veröffentlicht.",
+    "This title has already been requested.": "Dieser Titel wurde bereits angefragt.",
     "This title is available in your library.": "Dieser Titel ist in Ihrer Bibliothek verfügbar.",
     "This title is monitored and searching for releases.": "Dieser Titel wird überwacht und nach Veröffentlichungen gesucht.",
     "This title must be added to the library before triggering a search.": "Dieser Titel muss der Bibliothek hinzugefügt werden, bevor eine Suche ausgelöst wird.",

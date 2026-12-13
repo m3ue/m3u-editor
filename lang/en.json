@@ -7795,6 +7795,7 @@
     "This should be the LAN address of the editor for the proxy to access. The resolver URL is used for advanced failover logic, webhook registration for pooled providers, and Network Broadcasting features. This URL should point to the m3u-editor instance that the proxy can access.": "This should be the LAN address of the editor for the proxy to access. The resolver URL is used for advanced failover logic, webhook registration for pooled providers, and Network Broadcasting features. This URL should point to the m3u-editor instance that the proxy can access.",
     "This source has no playable URL": "This source has no playable URL",
     "This source is already published to an Emby library of this type.": "This source is already published to an Emby library of this type.",
+    "This title has already been requested.": "This title has already been requested.",
     "This title is available in your library.": "This title is available in your library.",
     "This title is monitored and searching for releases.": "This title is monitored and searching for releases.",
     "This title must be added to the library before triggering a search.": "This title must be added to the library before triggering a search.",
