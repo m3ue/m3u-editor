@@ -1,15 +1,16 @@
-import { Head, Link } from '@inertiajs/react';
+import { Head, Link, usePage } from '@inertiajs/react';
 import {
     ArrowUpCircle,
+    ArrowUpRight,
     CircleCheck,
     Clock,
     Clapperboard,
     Download,
-    ExternalLink,
     Film,
     Inbox,
     type LucideIcon,
     ListVideo,
+    NotebookText,
     Radio,
     RefreshCw,
     Settings,
@@ -20,18 +21,17 @@ import {
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { PageHeader } from '@/layouts/app-layout';
 import { __ } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { type AttentionItem, type EditorVersion, type PageProps, type TvVersion } from '@/wayfinder/pages';
 
-const statIcons: Record<string, LucideIcon> = {
-    sources: ListVideo,
-    live: Radio,
-    vod: Film,
-    series: Clapperboard,
-    epgs: Tv,
+const statStyles: Record<string, { icon: LucideIcon; tint: string }> = {
+    sources: { icon: ListVideo, tint: 'bg-sky-500/10 text-sky-500' },
+    live: { icon: Radio, tint: 'bg-rose-500/10 text-rose-500' },
+    vod: { icon: Film, tint: 'bg-violet-500/10 text-violet-500' },
+    series: { icon: Clapperboard, tint: 'bg-amber-500/10 text-amber-500' },
+    epgs: { icon: Tv, tint: 'bg-emerald-500/10 text-emerald-500' },
 };
 
 const attentionIcons: Record<string, LucideIcon> = {
@@ -42,163 +42,194 @@ const attentionIcons: Record<string, LucideIcon> = {
     plugins: ShieldAlert,
 };
 
-/** The dashboard: the user's content at a glance, what needs a look, and the versions. */
+/** The dashboard: a greeting with what needs a look, the user's content at a glance, and the apps' versions. */
 export default function Dashboard({ stats, attention, editor, tv }: PageProps<'Dashboard'>) {
+    const { user } = usePage().props;
+
     return (
         <>
             <Head title={__('Dashboard')} />
             <PageHeader title={__('Dashboard')} />
-            <div className="grid gap-4 p-4">
-                <Card className="py-0">
-                    <div className="grid grid-cols-2 divide-y sm:grid-cols-5 sm:divide-x sm:divide-y-0">
-                        {stats.map((stat) => {
-                            const Icon = statIcons[stat.key] ?? ListVideo;
-                            return (
-                                <Link
-                                    key={stat.key}
-                                    href={stat.url}
-                                    className="group flex flex-col gap-1 p-4 transition-colors first:rounded-t-xl hover:bg-muted/50 sm:first:rounded-l-xl sm:first:rounded-tr-none sm:last:rounded-r-xl"
-                                >
-                                    <span className="flex items-center gap-2 text-sm text-muted-foreground">
-                                        <Icon className="size-4" />
-                                        {stat.label}
-                                    </span>
-                                    <span className="text-2xl font-semibold tabular-nums">{stat.value.toLocaleString()}</span>
-                                </Link>
-                            );
-                        })}
-                    </div>
-                </Card>
-                <div className={cn('grid gap-4', attention && 'lg:grid-cols-2')}>
+            <div className="mx-auto grid w-full max-w-7xl gap-6 p-4 md:p-6">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                    <h2 className="text-2xl font-semibold tracking-tight">{greeting(user?.name ?? '')}</h2>
                     {attention && <Attention items={attention} />}
-                    <Versions editor={editor} tv={tv} />
+                </div>
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+                    {stats.map((stat) => {
+                        const style = statStyles[stat.key] ?? statStyles.sources;
+                        const Icon = style.icon;
+                        return (
+                            <Link
+                                key={stat.key}
+                                href={stat.url}
+                                className="group flex flex-col gap-4 rounded-2xl border bg-card p-4 transition-all hover:-translate-y-0.5 hover:border-foreground/20 hover:shadow-lg"
+                            >
+                                <div className="flex items-center justify-between">
+                                    <span className={cn('flex size-9 items-center justify-center rounded-xl', style.tint)}>
+                                        <Icon className="size-4.5" />
+                                    </span>
+                                    <ArrowUpRight className="size-4 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
+                                </div>
+                                <div>
+                                    <div className="text-3xl font-semibold tracking-tight tabular-nums">{stat.value.toLocaleString()}</div>
+                                    <div className="text-sm text-muted-foreground">{stat.label}</div>
+                                </div>
+                            </Link>
+                        );
+                    })}
+                </div>
+                <div className={cn('grid gap-3', editor && 'md:grid-cols-2')}>
+                    {editor && <EditorTile editor={editor} />}
+                    <TvTile tv={tv} />
                 </div>
             </div>
         </>
     );
 }
 
-/** What needs a look, or a quiet all-clear. */
+function greeting(name: string) {
+    const hour = new Date().getHours();
+    if (hour < 12) return __('Good morning, :name', { name });
+    if (hour < 18) return __('Good afternoon, :name', { name });
+    return __('Good evening, :name', { name });
+}
+
+/** What needs a look as small pills, or a quiet all-clear. */
 function Attention({ items }: { items: AttentionItem[] }) {
+    if (items.length === 0) {
+        return (
+            <span className="flex items-center gap-2 rounded-full border bg-card px-3 py-1.5 text-xs text-muted-foreground">
+                <span className="size-2 rounded-full bg-emerald-500 shadow-[0_0_8px] shadow-emerald-500/60" />
+                {__('Everything looks good.')}
+            </span>
+        );
+    }
+
     return (
-        <Card>
-            <CardHeader>
-                <CardTitle className="text-base">{__('Status')}</CardTitle>
-            </CardHeader>
-            <CardContent>
-                {items.length === 0 ? (
-                    <p className="flex items-center gap-2 text-sm text-muted-foreground">
-                        <CircleCheck className="size-4 text-emerald-500" />
-                        {__('Everything looks good.')}
-                    </p>
-                ) : (
-                    <ul className="-mx-2 grid gap-1">
-                        {items.map((item) => {
-                            const Icon = attentionIcons[item.key] ?? ShieldAlert;
-                            return (
-                                <li key={item.key}>
-                                    <Link
-                                        href={item.url}
-                                        className="flex items-center gap-3 rounded-md px-2 py-1.5 text-sm transition-colors hover:bg-muted/50"
-                                    >
-                                        <Icon className={cn('size-4 shrink-0', item.tone === 'danger' ? 'text-destructive' : 'text-amber-500')} />
-                                        {item.label}
-                                    </Link>
-                                </li>
-                            );
-                        })}
-                    </ul>
-                )}
-            </CardContent>
-        </Card>
+        <div className="flex flex-wrap gap-2">
+            {items.map((item) => {
+                const Icon = attentionIcons[item.key] ?? ShieldAlert;
+                return (
+                    <Link
+                        key={item.key}
+                        href={item.url}
+                        className={cn(
+                            'flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs transition-colors',
+                            item.tone === 'danger'
+                                ? 'border-destructive/30 bg-destructive/10 text-destructive hover:bg-destructive/15'
+                                : 'border-amber-500/30 bg-amber-500/10 text-amber-600 hover:bg-amber-500/15 dark:text-amber-400',
+                        )}
+                    >
+                        <Icon className="size-3.5" />
+                        {item.label}
+                    </Link>
+                );
+            })}
+        </div>
     );
 }
 
-/** The editor's version (admins) and the M3U TV app's, each with where to go next. */
-function Versions({ editor, tv }: { editor: EditorVersion | null; tv: TvVersion }) {
+/** The editor: its installed version and branch, whether an update is out, and its release notes. */
+function EditorTile({ editor }: { editor: EditorVersion }) {
     return (
-        <Card>
-            <CardHeader>
-                <CardTitle className="text-base">{__('Versions')}</CardTitle>
-            </CardHeader>
-            <CardContent className="grid gap-4">
-                {editor && (
-                    <VersionRow
-                        icon={<img src="/logo.svg" alt="" className="size-5" />}
-                        name={__('M3U Editor')}
-                        detail={[`v${editor.installed}`, editor.branch].filter(Boolean).join(' · ')}
-                        status={
-                            editor.update_available ? (
-                                <Badge>
-                                    <ArrowUpCircle />
-                                    {__(':version available', { version: `v${editor.latest}` })}
-                                </Badge>
-                            ) : editor.latest ? (
-                                <Badge variant="secondary">
-                                    <CircleCheck />
-                                    {__('Up to date')}
-                                </Badge>
-                            ) : null
-                        }
-                        actions={
-                            <Button variant="ghost" size="sm" asChild>
-                                <Link href={editor.releases_url}>{__('Release notes')}</Link>
-                            </Button>
-                        }
-                    />
-                )}
-                <VersionRow
-                    icon={<Tv className="size-5 text-muted-foreground" />}
-                    name={__('M3U TV')}
-                    detail={tv.latest ? __('Latest version: :version', { version: `v${tv.latest}` }) : __('Desktop, mobile and TV apps')}
-                    actions={
-                        <>
-                            {tv.settings_url && (
-                                <Button variant="ghost" size="icon" className="size-8" asChild>
-                                    <Link href={tv.settings_url} aria-label={__('Settings')}>
-                                        <Settings />
-                                    </Link>
-                                </Button>
-                            )}
-                            <Button variant="outline" size="sm" asChild>
-                                <a href={tv.download_url} target="_blank" rel="noreferrer">
-                                    <Download />
-                                    {__('Get the app')}
-                                    <ExternalLink className="text-muted-foreground" />
-                                </a>
-                            </Button>
-                        </>
-                    }
-                />
-            </CardContent>
-        </Card>
+        <AppTile
+            glow="var(--m3u-gradient)"
+            logo="/logo.svg"
+            name={__('M3U Editor')}
+            version={`v${editor.installed}`}
+            detail={editor.branch}
+            status={
+                editor.update_available ? (
+                    <Badge>
+                        <ArrowUpCircle />
+                        {__(':version available', { version: `v${editor.latest}` })}
+                    </Badge>
+                ) : editor.latest ? (
+                    <Badge variant="secondary">
+                        <CircleCheck className="text-emerald-500" />
+                        {__('Up to date')}
+                    </Badge>
+                ) : null
+            }
+        >
+            <Button variant="outline" size="sm" asChild>
+                <Link href={editor.releases_url}>
+                    <NotebookText />
+                    {__('Release notes')}
+                </Link>
+            </Button>
+        </AppTile>
     );
 }
 
-function VersionRow({
-    icon,
+/** M3U TV: its latest release, where to get it, and (admins) its settings. */
+function TvTile({ tv }: { tv: TvVersion }) {
+    return (
+        <AppTile
+            glow="linear-gradient(135deg, #ff2d55 0%, #ff3b30 100%)"
+            logo="/m3u-tv-logo.png"
+            name={__('M3U TV')}
+            version={tv.latest ? `v${tv.latest}` : null}
+            detail={__('Desktop, mobile and TV apps')}
+        >
+            <Button variant="outline" size="sm" asChild>
+                <a href={tv.download_url} target="_blank" rel="noreferrer">
+                    <Download />
+                    {__('Get the app')}
+                </a>
+            </Button>
+            {tv.settings_url && (
+                <Button variant="ghost" size="sm" asChild>
+                    <Link href={tv.settings_url}>
+                        <Settings />
+                        {__('Settings')}
+                    </Link>
+                </Button>
+            )}
+        </AppTile>
+    );
+}
+
+/** An app's card: its logo over a soft glow of its colors, name, version and status, and its actions. */
+function AppTile({
+    glow,
+    logo,
     name,
+    version,
     detail,
     status,
-    actions,
+    children,
 }: {
-    icon: React.ReactNode;
+    glow: string;
+    logo: string;
     name: string;
-    detail: string;
+    version: string | null;
+    detail?: string | null;
     status?: React.ReactNode;
-    actions: React.ReactNode;
+    children: React.ReactNode;
 }) {
     return (
-        <div className="flex flex-wrap items-center gap-3">
-            <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border bg-muted/40">{icon}</div>
-            <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2 text-sm font-medium">
-                    {name}
-                    {status}
+        <div className="relative overflow-hidden rounded-2xl border bg-card p-5">
+            <div
+                aria-hidden
+                className="pointer-events-none absolute -top-24 -right-16 size-64 rounded-full opacity-20 blur-3xl"
+                style={{ background: glow }}
+            />
+            <div className="relative flex items-start gap-4">
+                <img src={logo} alt="" className="size-12 shrink-0 rounded-xl" />
+                <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold">{name}</span>
+                        {status}
+                    </div>
+                    <div className="mt-0.5 flex flex-wrap items-baseline gap-x-2 text-sm text-muted-foreground">
+                        {version && <span className="font-mono text-foreground/80">{version}</span>}
+                        {detail && <span className="truncate">{detail}</span>}
+                    </div>
                 </div>
-                <p className="truncate text-xs text-muted-foreground">{detail}</p>
             </div>
-            <div className="flex items-center gap-1">{actions}</div>
+            <div className="relative mt-5 flex flex-wrap items-center gap-2">{children}</div>
         </div>
     );
 }

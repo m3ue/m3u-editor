@@ -215,7 +215,7 @@ pub fn configure(config: &mut Config) {
         routes of the API, it will only be shown once."
         .to_owned();
     openapi.ui_title = Some("m3u editor API".to_owned());
-    openapi.elements.logo = "/logo.png".to_owned();
+    openapi.elements.logo = "/logo.svg".to_owned();
     openapi.elements.try_it_credentials_policy = "omit".to_owned();
 }
 
