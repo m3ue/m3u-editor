@@ -298,6 +298,7 @@ async fn editing_a_map_saves_its_groups_switches_and_settings(app: Application) 
             "playlist_id": provider.to_string(),
             "group_ids": [news.to_string()],
             "override": true,
+            "advanced": true,
             "remove_quality_indicators": true,
             "quality_indicators": ["raw"],
             "similarity_threshold": 60,
@@ -307,6 +308,19 @@ async fn editing_a_map_saves_its_groups_switches_and_settings(app: Application) 
     assert!(column::<bool>(mapped, "override").await?);
     assert_eq!(column::<Value>(mapped, "group_ids").await?, json!([news]));
     let settings = column::<Value>(mapped, "settings").await?;
+    assert_eq!(settings["quality_indicators"], json!(["raw"]));
+    assert_eq!(settings["similarity_threshold"], json!(60));
+
+    // With the advanced settings hidden (not sent), the map keeps them, and its form starts with
+    // them shown
+    app.put(format!("/epg-maps/{mapped}"))
+        .acting_as(&alice)
+        .from("/epg-maps")
+        .json(json!({"playlist_id": provider.to_string(), "use_regex": true}))
+        .await
+        .assert_redirect_to("/epg-maps");
+    let settings = column::<Value>(mapped, "settings").await?;
+    assert_eq!(settings["use_regex"], json!(true));
     assert_eq!(settings["quality_indicators"], json!(["raw"]));
     assert_eq!(settings["similarity_threshold"], json!(60));
 

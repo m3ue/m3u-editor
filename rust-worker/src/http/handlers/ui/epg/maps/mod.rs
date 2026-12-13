@@ -131,7 +131,17 @@ pub async fn index(
         searchable: true,
         sort,
         pagination,
-        header_actions: header_actions(&epgs, &playlists, trigram),
+        header_actions: header_actions(&epgs, &playlists, trigram)
+            .into_iter()
+            .map(|action| {
+                // This page's create action: the header draws it as its plus
+                if action.name == "map" {
+                    Action { name: "create".to_owned(), ..action }.icon(Icon::Plus)
+                } else {
+                    action
+                }
+            })
+            .collect(),
         row_actions: vec![
             Action::delete("delete", "Delete", "/epg-maps/{key}")
                 .icon_only()
@@ -333,7 +343,7 @@ pub(crate) async fn map_selected(user: &User, ids: Vec<i64>, input: &MapSettings
         group_ids: None,
         r#override: input.r#override,
         recurring: false,
-        settings: input.settings().await?,
+        settings: input.settings(None).await?,
     };
     let name = format!("{} custom channel mapping", epg.name);
     let uuid = strings::ordered_uuid(app_time::instant());
@@ -387,42 +397,54 @@ fn settings_fields_for(action: Action, trigram: bool) -> Action {
                 .regex_tester(RegexTester::new("u", "epg_channels").visible_when_equals("use_regex", true)),
         )
         .field(
+            Field::toggle("advanced", "Show advanced settings")
+                .help("Matching options most setups can leave at their defaults."),
+        )
+        .field(
             Field::toggle("skip_missing", "Skip channels without EPG ID")
+                .visible_when("advanced")
                 .help("When enabled, channels that do not have \"epg_channel_id\" or \"tvg-id\" will be skipped during the mapping process. Disable this to attempt to match all channels, even those without an EPG ID."),
         )
         .field(
             Field::toggle("prioritize_name_match", "Prioritize name/display name matching")
+                .visible_when("advanced")
                 .help("When enabled, exact matches on channel name/display name will be prioritized over channel_id matches. Enable this if your EPG has duplicate channel_ids for different quality versions (e.g., BBCOHD for \"BBC One HD\", \"BBC One HD²\", etc.). Disable if your EPG uses unique channel_ids."),
         )
         .field(
             Field::toggle("set_epg_icon", "Set preferred icon to EPG")
+                .visible_when("advanced")
                 .help("When enabled, matched channels will have their preferred icon set to \"EPG\" instead of \"Channel\". This uses the EPG channel icon as the preferred logo source."),
         )
         .field(
             Field::toggle("remove_quality_indicators", "Remove quality indicators")
+                .visible_when("advanced")
                 .help("When enabled, quality indicators (HD, FHD, UHD, 4K, 720p, 1080p, etc.) will be removed during fuzzy matching. Disable this if channels have similar names but different quality levels (e.g., \"Sport HD\" vs \"Sport FHD\")."),
         )
         .field(
             Field::tags("quality_indicators", "Custom quality indicators", &QUALITY_SUGGESTIONS)
                 .placeholder("e.g. raw, hevc, h265")
+                .visible_when("advanced")
                 .visible_when("remove_quality_indicators")
                 .help("Override the default quality indicator list. Press [tab] or [return] to add. Leave empty to use the built-in defaults (hd, fhd, uhd, 4k, 8k, sd, 720p, 1080p, etc.)."),
         )
-        .field(trigram_field(trigram))
+        .field(trigram_field(trigram).visible_when("advanced"))
         .field(
             Field::number("similarity_threshold", "Minimum Similarity (%)", Some(0), Some(100))
                 .default("70")
                 .suffix("%")
+                .visible_when("advanced")
                 .help("Minimum similarity percentage required for a match (0-100). Higher = stricter matching. Default: 70%"),
         )
         .field(
             Field::number("fuzzy_max_distance", "Maximum Fuzzy Distance", Some(0), Some(100))
                 .default("25")
+                .visible_when("advanced")
                 .help("Maximum Levenshtein distance allowed for fuzzy matching. Lower = stricter matching. Default: 25"),
         )
         .field(
             Field::number("exact_match_distance", "Exact Match Distance", Some(0), Some(50))
                 .default("8")
+                .visible_when("advanced")
                 .help("Maximum distance for exact matches. Lower = stricter exact matching. Default: 8"),
         )
 }
@@ -473,6 +495,7 @@ fn form_values(map: &EpgMap) -> Vec<(String, Value)> {
         ),
         ("override".to_owned(), json!(map.r#override)),
         ("recurring".to_owned(), json!(map.recurring)),
+        ("advanced".to_owned(), json!(advanced_customized(&settings))),
     ];
     for name in [
         "use_regex",
@@ -507,6 +530,40 @@ fn form_values(map: &EpgMap) -> Vec<(String, Value)> {
         }
     }
     values
+}
+
+/// The advanced settings with what a new map saves while they're hidden (the form's defaults;
+/// the custom quality indicators are only saved while their switch is on).
+fn advanced_defaults() -> [(&'static str, Option<Value>); 9] {
+    [
+        ("skip_missing", Some(json!(false))),
+        ("prioritize_name_match", Some(json!(false))),
+        ("set_epg_icon", Some(json!(false))),
+        ("remove_quality_indicators", Some(json!(false))),
+        ("quality_indicators", None),
+        ("trigram_matching_enabled", Some(json!(false))),
+        ("similarity_threshold", Some(json!(70))),
+        ("fuzzy_max_distance", Some(json!(25))),
+        ("exact_match_distance", Some(json!(8))),
+    ]
+}
+
+/// Whether a map's advanced settings differ from the defaults, so its edit form starts with them
+/// shown.
+fn advanced_customized(settings: &Value) -> bool {
+    advanced_defaults().iter().any(|(name, default)| {
+        let Some(value) = settings.get(*name).filter(|value| !value.is_null()) else {
+            return false;
+        };
+        match (default, value) {
+            (Some(default), Value::String(text)) => {
+                text.trim().parse::<i64>().map(Value::from).ok().as_ref() != Some(default)
+            }
+            (Some(default), value) => value != default,
+            (None, Value::Array(items)) => !items.is_empty(),
+            (None, _) => false,
+        }
+    })
 }
 
 /// PHP's truthiness of a stored setting.
@@ -587,6 +644,9 @@ pub struct MapSettings {
     r#override: bool,
     #[serde(default)]
     recurring: bool,
+    /// "Show advanced settings": off, the advanced settings aren't sent, and keep `stored`.
+    #[serde(default)]
+    advanced: bool,
     #[serde(default)]
     use_regex: bool,
     #[serde(default)]
@@ -618,11 +678,25 @@ impl MapSettings {
     }
 
     /// The `settings` the form saves (Filament's dehydrated `settings.*` fields: a hidden or
-    /// disabled one is left out).
-    async fn settings(&self) -> laravel::Result<Value> {
+    /// disabled one is left out). With the advanced settings hidden, those keep the map's
+    /// `stored` values, else the defaults.
+    async fn settings(&self, stored: Option<&Value>) -> laravel::Result<Value> {
         let mut settings = Map::new();
         settings.insert("use_regex".into(), json!(self.use_regex));
         settings.insert("exclude_prefixes".into(), json!(self.exclude_prefixes));
+        if !self.advanced {
+            let stored = stored.and_then(Value::as_object);
+            for (name, default) in advanced_defaults() {
+                let kept = stored.and_then(|stored| stored.get(name)).cloned();
+                if let Some(value) = kept.or(default) {
+                    settings.insert(name.into(), value);
+                }
+            }
+            if !trigram_available().await? {
+                settings.remove("trigram_matching_enabled");
+            }
+            return Ok(Value::Object(settings));
+        }
         settings.insert("skip_missing".into(), json!(self.skip_missing));
         settings.insert("prioritize_name_match".into(), json!(self.prioritize_name_match));
         settings.insert("set_epg_icon".into(), json!(self.set_epg_icon));
@@ -691,7 +765,7 @@ pub async fn store(user: Authenticated<User>, Valid(input): Valid<MapSettings>) 
         group_ids: input.owned_groups(&user, Some(playlist.id)).await?,
         r#override: input.r#override,
         recurring: input.recurring,
-        settings: input.settings().await?,
+        settings: input.settings(None).await?,
     };
     let name = format!("{} -> {} mapping", epg.name, playlist.name);
     let uuid = strings::ordered_uuid(app_time::instant());
@@ -737,7 +811,7 @@ pub async fn update(
 ) -> laravel::Result<Redirect> {
     let map = find(&user, id).await?;
     let groups = input.owned_groups(&user, map.playlist_id).await?;
-    let settings = input.settings().await?;
+    let settings = input.settings(map.settings.as_ref()).await?;
     let changes = BTreeMap::from([
         ("group_ids", (map.group_ids.clone(), groups.map(|ids| json!(ids)))),
         ("settings", (map.settings.clone(), Some(settings))),
