@@ -11,8 +11,8 @@ import { type PageProps } from '@/wayfinder/pages';
 export default function Index({ table }: PageProps<'backups/Index'>) {
     return (
         <>
-            <Head title={__('Manage Backups')} />
-            <PageHeader title={__('Manage Backups')} actions={<HeaderActions actions={table.header_actions} />} />
+            <Head title={__('Backup & Restore')} />
+            <PageHeader title={__('Backup & Restore')} actions={<HeaderActions actions={table.header_actions} />} />
             <div className="grid gap-4 p-4">
                 <Alert>
                     <Info />

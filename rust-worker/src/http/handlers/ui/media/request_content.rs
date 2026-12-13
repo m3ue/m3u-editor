@@ -77,7 +77,7 @@ pub struct Index {
 pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<laravel::inertia::Page> {
     access(&user)?;
     Ok(Index {
-        title: lang::get("Search & Request Movies / TV Shows"),
+        title: lang::get("Request Content"),
         servers: integrations(&user).await?.len(),
         servers_url: "/media-server-integrations/arr".to_owned(),
         tmdb: tmdb().await?.is_some(),

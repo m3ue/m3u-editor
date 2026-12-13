@@ -10,8 +10,8 @@ import { type PageProps } from '@/wayfinder/pages';
 export default function Index({ subheading, table }: PageProps<'channels/Index'>) {
     return (
         <>
-            <Head title={__('Live Channels')} />
-            <PageHeader title={__('Live Channels')} actions={<HeaderActions actions={table.header_actions} />} />
+            <Head title={__('Channels')} />
+            <PageHeader title={__('Channels')} actions={<HeaderActions actions={table.header_actions} />} />
             <div className="grid gap-4 p-4">
                 <p className="text-sm text-muted-foreground">{subheading}</p>
                 <DataTable table={table} />

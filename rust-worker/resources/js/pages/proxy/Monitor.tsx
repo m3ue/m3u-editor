@@ -511,9 +511,9 @@ export default function Monitor({ monitor, privacy_mode }: Props) {
 
     return (
         <>
-            <Head title={__('M3U Proxy Stream Monitor')} />
+            <Head title={__('Stream Monitor')} />
             <PageHeader
-                title={__('M3U Proxy Stream Monitor')}
+                title={__('Stream Monitor')}
                 actions={
                     <HeaderIconButton label={__('Refresh')} onClick={refresh} disabled={refreshing}>
                         <RefreshCw className={cn(refreshing && 'animate-spin')} />

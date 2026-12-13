@@ -10,8 +10,8 @@ import { type PageProps } from '@/wayfinder/pages';
 export default function Index({ subheading, table }: PageProps<'vods/Index'>) {
     return (
         <>
-            <Head title={__('VOD Channels')} />
-            <PageHeader title={__('VOD Channels')} actions={<HeaderActions actions={table.header_actions} />} />
+            <Head title={__('Movies')} />
+            <PageHeader title={__('Movies')} actions={<HeaderActions actions={table.header_actions} />} />
             <div className="grid gap-4 p-4">
                 <p className="text-sm text-muted-foreground">{subheading}</p>
                 <DataTable table={table} />

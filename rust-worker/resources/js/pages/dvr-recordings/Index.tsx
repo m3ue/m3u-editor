@@ -9,8 +9,8 @@ import { type PageProps } from '@/wayfinder/pages';
 export default function Index({ table }: PageProps<'dvr-recordings/Index'>) {
     return (
         <>
-            <Head title={__('DVR Recordings')} />
-            <PageHeader title={__('DVR Recordings')} />
+            <Head title={__('Recordings')} />
+            <PageHeader title={__('Recordings')} />
             <div className="grid gap-4 p-4">
                 <DataTable table={table} />
             </div>
