@@ -1,10 +1,10 @@
 import { Head } from '@inertiajs/react';
 
 import { HeaderActions } from '@/components/resource/action-button';
+import { RecordTabs } from '@/components/resource/record-tabs';
 import { DataTable } from '@/components/resource/data-table';
 import { DetailList } from '@/components/resource/details';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { PageHeader } from '@/layouts/app-layout';
 import { __ } from '@/lib/i18n';
 import { type PageProps } from '@/wayfinder/pages';
@@ -15,30 +15,25 @@ export default function Show({ title, actions, details, table }: PageProps<'chan
         <>
             <Head title={title} />
             <PageHeader title={title} actions={<HeaderActions actions={actions} />} />
-            <div className="grid gap-4 p-4">
-                <Card>
-                    <Collapsible>
-                        <CardHeader>
-                            <CollapsibleTrigger className="text-left">
-                                <CardTitle>{__('Scrubber Details')}</CardTitle>
-                            </CollapsibleTrigger>
-                        </CardHeader>
-                        <CollapsibleContent>
-                            <CardContent>
-                                <DetailList details={details} />
-                            </CardContent>
-                        </CollapsibleContent>
-                    </Collapsible>
-                </Card>
-                <Card className="min-w-0">
-                    <CardHeader>
-                        <CardTitle>{__('Run Logs')}</CardTitle>
-                    </CardHeader>
-                    <CardContent className="min-w-0">
-                        <DataTable table={table} />
-                    </CardContent>
-                </Card>
-            </div>
+            <RecordTabs
+                tabs={[
+                    { value: 'logs', label: 'Run Logs', count: table.pagination.total, content: <DataTable table={table} /> },
+                    {
+                        value: 'details',
+                        label: 'Details',
+                        content: (
+                            <Card>
+                                <CardHeader>
+                                    <CardTitle>{__('Scrubber Details')}</CardTitle>
+                                </CardHeader>
+                                <CardContent>
+                                    <DetailList details={details} />
+                                </CardContent>
+                            </Card>
+                        ),
+                    },
+                ]}
+            />
         </>
     );
 }

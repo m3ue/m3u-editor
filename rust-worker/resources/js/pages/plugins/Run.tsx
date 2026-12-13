@@ -3,6 +3,7 @@ import { ArrowLeft } from 'lucide-react';
 import { useEffect } from 'react';
 
 import { HeaderActions, HeaderIconButton } from '@/components/resource/action-button';
+import { RecordTabs } from '@/components/resource/record-tabs';
 import { DataTable } from '@/components/resource/data-table';
 import { DetailList } from '@/components/resource/details';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -38,48 +39,51 @@ export default function Run({ title, back, actions, details, payload, result, ac
                     </>
                 }
             />
-            <div className="grid gap-4 p-4">
-                <Card>
-                    <CardHeader>
-                        <CardTitle>{__('Run Details')}</CardTitle>
-                    </CardHeader>
-                    <CardContent>
-                        <DetailList details={details} />
-                    </CardContent>
-                </Card>
-                {(payload || result) && (
-                    <div className="grid gap-4 lg:grid-cols-2">
-                        {payload && (
-                            <Card className="min-w-0">
-                                <CardHeader>
-                                    <CardTitle>{__('Payload')}</CardTitle>
-                                </CardHeader>
-                                <CardContent>
-                                    <pre className="max-h-96 overflow-auto rounded-md bg-muted p-3 font-mono text-xs">{payload}</pre>
-                                </CardContent>
-                            </Card>
-                        )}
-                        {result && (
-                            <Card className="min-w-0">
-                                <CardHeader>
-                                    <CardTitle>{__('Result')}</CardTitle>
-                                </CardHeader>
-                                <CardContent>
-                                    <pre className="max-h-96 overflow-auto rounded-md bg-muted p-3 font-mono text-xs">{result}</pre>
-                                </CardContent>
-                            </Card>
-                        )}
-                    </div>
-                )}
-                <Card className="min-w-0">
-                    <CardHeader>
-                        <CardTitle>{__('Log')}</CardTitle>
-                    </CardHeader>
-                    <CardContent className="min-w-0">
-                        <DataTable table={table} />
-                    </CardContent>
-                </Card>
-            </div>
+            <RecordTabs
+                tabs={[
+                    {
+                        value: 'details',
+                        label: 'Details',
+                        content: (
+                            <>
+                                <Card>
+                                    <CardHeader>
+                                        <CardTitle>{__('Run Details')}</CardTitle>
+                                    </CardHeader>
+                                    <CardContent>
+                                        <DetailList details={details} />
+                                    </CardContent>
+                                </Card>
+                                {(payload || result) && (
+                                    <div className="grid gap-4 lg:grid-cols-2">
+                                        {payload && (
+                                            <Card className="min-w-0">
+                                                <CardHeader>
+                                                    <CardTitle>{__('Payload')}</CardTitle>
+                                                </CardHeader>
+                                                <CardContent>
+                                                    <pre className="max-h-96 overflow-auto rounded-md bg-muted p-3 font-mono text-xs">{payload}</pre>
+                                                </CardContent>
+                                            </Card>
+                                        )}
+                                        {result && (
+                                            <Card className="min-w-0">
+                                                <CardHeader>
+                                                    <CardTitle>{__('Result')}</CardTitle>
+                                                </CardHeader>
+                                                <CardContent>
+                                                    <pre className="max-h-96 overflow-auto rounded-md bg-muted p-3 font-mono text-xs">{result}</pre>
+                                                </CardContent>
+                                            </Card>
+                                        )}
+                                    </div>
+                                )}
+                            </>
+                        ),
+                    },
+                    { value: 'log', label: 'Log', count: table.pagination.total, content: <DataTable table={table} /> },
+                ]}
+            />
         </>
     );
 }

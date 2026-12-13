@@ -1,6 +1,7 @@
 import { Head } from '@inertiajs/react';
 
 import { HeaderActions } from '@/components/resource/action-button';
+import { RecordTabs } from '@/components/resource/record-tabs';
 import { DataTable } from '@/components/resource/data-table';
 import { DetailList } from '@/components/resource/details';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -14,24 +15,25 @@ export default function Log({ title, actions, details, table }: PageProps<'chann
         <>
             <Head title={title} />
             <PageHeader title={title} actions={<HeaderActions actions={actions} />} />
-            <div className="grid gap-4 p-4">
-                <Card>
-                    <CardHeader>
-                        <CardTitle>{__('Run Summary')}</CardTitle>
-                    </CardHeader>
-                    <CardContent>
-                        <DetailList details={details} />
-                    </CardContent>
-                </Card>
-                <Card className="min-w-0">
-                    <CardHeader>
-                        <CardTitle>{__('Dead Channels')}</CardTitle>
-                    </CardHeader>
-                    <CardContent className="min-w-0">
-                        <DataTable table={table} />
-                    </CardContent>
-                </Card>
-            </div>
+            <RecordTabs
+                tabs={[
+                    { value: 'dead', label: 'Dead Channels', count: table.pagination.total, content: <DataTable table={table} /> },
+                    {
+                        value: 'summary',
+                        label: 'Run Summary',
+                        content: (
+                            <Card>
+                                <CardHeader>
+                                    <CardTitle>{__('Run Summary')}</CardTitle>
+                                </CardHeader>
+                                <CardContent>
+                                    <DetailList details={details} />
+                                </CardContent>
+                            </Card>
+                        ),
+                    },
+                ]}
+            />
         </>
     );
 }

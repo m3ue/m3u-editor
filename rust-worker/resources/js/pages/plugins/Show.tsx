@@ -1,6 +1,7 @@
 import { Head } from '@inertiajs/react';
 
 import { HeaderActions } from '@/components/resource/action-button';
+import { RecordTabs } from '@/components/resource/record-tabs';
 import { DataTable } from '@/components/resource/data-table';
 import { DetailList } from '@/components/resource/details';
 import { ResourceForm } from '@/components/resource/resource-form';
@@ -15,35 +16,38 @@ export default function Show({ title, description, actions, details, settings, t
         <>
             <Head title={title} />
             <PageHeader title={title} actions={<HeaderActions actions={actions} />} />
-            <div className="grid gap-4 p-4">
-                <Card>
-                    <CardHeader>
-                        <CardTitle>{__('Plugin Details')}</CardTitle>
-                        {description && <CardDescription>{description}</CardDescription>}
-                    </CardHeader>
-                    <CardContent>
-                        <DetailList details={details} />
-                    </CardContent>
-                </Card>
-                {settings && (
-                    <Card>
-                        <CardHeader>
-                            <CardTitle>{__('Settings')}</CardTitle>
-                        </CardHeader>
-                        <CardContent>
-                            <ResourceForm form={settings} />
-                        </CardContent>
-                    </Card>
-                )}
-                <Card className="min-w-0">
-                    <CardHeader>
-                        <CardTitle>{__('Runs')}</CardTitle>
-                    </CardHeader>
-                    <CardContent className="min-w-0">
-                        <DataTable table={table} />
-                    </CardContent>
-                </Card>
-            </div>
+            <RecordTabs
+                tabs={[
+                    {
+                        value: 'details',
+                        label: 'Details',
+                        content: (
+                            <>
+                                <Card>
+                                    <CardHeader>
+                                        <CardTitle>{__('Plugin Details')}</CardTitle>
+                                        {description && <CardDescription>{description}</CardDescription>}
+                                    </CardHeader>
+                                    <CardContent>
+                                        <DetailList details={details} />
+                                    </CardContent>
+                                </Card>
+                                {settings && (
+                                    <Card>
+                                        <CardHeader>
+                                            <CardTitle>{__('Settings')}</CardTitle>
+                                        </CardHeader>
+                                        <CardContent>
+                                            <ResourceForm form={settings} />
+                                        </CardContent>
+                                    </Card>
+                                )}
+                            </>
+                        ),
+                    },
+                    { value: 'runs', label: 'Runs', count: table.pagination.total, content: <DataTable table={table} /> },
+                ]}
+            />
         </>
     );
 }

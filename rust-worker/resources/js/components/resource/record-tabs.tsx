@@ -1,0 +1,69 @@
+import { usePage } from '@inertiajs/react';
+import { type ReactNode, useState } from 'react';
+
+import { Badge } from '@/components/ui/badge';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { __ } from '@/lib/i18n';
+
+export interface RecordTab {
+    /** Its key in the URL's `?view=`. */
+    value: string;
+    label: string;
+    /** A count beside the label (a related table's total). */
+    count?: number | null;
+    content: ReactNode;
+}
+
+/** The tab the URL's `?view=` names, else `fallback`. */
+function viewFromUrl(url: string, tabs: RecordTab[], fallback: string): string {
+    const named = new URL(url, 'http://localhost').searchParams.get('view');
+    return tabs.some((tab) => tab.value === named) ? named! : fallback;
+}
+
+/**
+ * A record page's sections (its form, details and related tables, Filament's relation managers),
+ * a tab each under the header instead of one long page, kept in the URL's `?view=`. Every tab
+ * stays mounted, so an unsaved form keeps its edits while another tab is open. A record with a
+ * single section draws it without a tab list.
+ */
+export function RecordTabs({ tabs, defaultValue }: { tabs: (RecordTab | null | false | undefined)[]; defaultValue?: string }) {
+    const shown = tabs.filter((tab): tab is RecordTab => Boolean(tab));
+    const { url } = usePage();
+    const fallback = shown.some((tab) => tab.value === defaultValue) ? defaultValue! : (shown[0]?.value ?? '');
+    const [view, setView] = useState(() => viewFromUrl(url, shown, fallback));
+
+    if (shown.length <= 1) {
+        return <div className="grid min-w-0 gap-4 p-4">{shown[0]?.content}</div>;
+    }
+
+    const select = (value: string) => {
+        setView(value);
+        const next = new URL(window.location.href);
+        next.searchParams.set('view', value);
+        window.history.replaceState(window.history.state, '', next);
+    };
+
+    return (
+        <Tabs value={view} onValueChange={select} className="min-w-0 gap-0">
+            <div className="sticky top-0 z-10 border-b bg-background/95 px-4 backdrop-blur supports-[backdrop-filter]:bg-background/80">
+                <TabsList variant="line" className="h-11">
+                    {shown.map((tab) => (
+                        <TabsTrigger key={tab.value} value={tab.value} className="gap-2">
+                            {__(tab.label)}
+                            {tab.count !== undefined && tab.count !== null && (
+                                <Badge variant="secondary" className="h-5 min-w-5 rounded-full px-1.5 font-normal tabular-nums">
+                                    {tab.count.toLocaleString()}
+                                </Badge>
+                            )}
+                        </TabsTrigger>
+                    ))}
+                </TabsList>
+            </div>
+            {shown.map((tab) => (
+                <TabsContent key={tab.value} value={tab.value} forceMount className="grid min-w-0 gap-4 p-4 data-[state=inactive]:hidden">
+                    {tab.content}
+                </TabsContent>
+            ))}
+        </Tabs>
+    );
+}

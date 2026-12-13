@@ -2,6 +2,7 @@ import { Head, Link } from '@inertiajs/react';
 
 import { HeaderActions } from '@/components/resource/action-button';
 import { DataTable, tones } from '@/components/resource/data-table';
+import { RecordTabs } from '@/components/resource/record-tabs';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
@@ -53,59 +54,64 @@ export default function Show({ group, actions, added, removed, members_label, ta
         <>
             <Head title={__('View Dynamic Group')} />
             <PageHeader title={group.name} actions={<HeaderActions actions={actions} />} />
-            <div className="grid gap-4 p-4">
-                <Card>
-                    <CardHeader>
-                        <CardTitle>{__('Details')}</CardTitle>
-                    </CardHeader>
-                    <CardContent className="grid gap-4">
-                        <dl className="grid gap-4 sm:grid-cols-2">
-                            <Entry label="Name">{group.name}</Entry>
-                            <Entry label="Type">
-                                <Badge variant="secondary">{group.kind}</Badge>
-                            </Entry>
-                            <Entry label="Playlist">{group.playlist ? <Badge variant="secondary">{group.playlist}</Badge> : '-'}</Entry>
-                            <Entry label="Source">
-                                <Badge variant="secondary">{group.source}</Badge>
-                            </Entry>
-                            <Entry label="Last synced">{group.last_synced ?? __('Never')}</Entry>
-                            <Entry label="Since previous sync">
-                                {group.diff.length === 0
-                                    ? '-'
-                                    : group.diff.map((badge) => (
-                                          <Badge key={badge.label} variant="secondary" className={`mr-1 ${tones[badge.tone]}`}>
-                                              {badge.label}
-                                          </Badge>
-                                      ))}
-                            </Entry>
-                        </dl>
-                        <Entry label="TMDB Params">
-                            {group.tmdb_params.length === 0 ? (
-                                '-'
-                            ) : (
-                                <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 font-normal">
-                                    {group.tmdb_params.map(([key, value]) => (
-                                        <div key={key} className="contents">
-                                            <dt className="font-mono text-muted-foreground">{key}</dt>
-                                            <dd>{value}</dd>
-                                        </div>
-                                    ))}
-                                </dl>
-                            )}
-                        </Entry>
-                    </CardContent>
-                </Card>
-                <Changes title="Added since previous sync" items={added} />
-                <Changes title="Removed since previous sync" items={removed} />
-                <Card>
-                    <CardHeader>
-                        <CardTitle>{members_label}</CardTitle>
-                    </CardHeader>
-                    <CardContent>
-                        <DataTable table={table} />
-                    </CardContent>
-                </Card>
-            </div>
+            <RecordTabs
+                tabs={[
+                    { value: 'members', label: members_label, count: table.pagination.total, content: <DataTable table={table} /> },
+                    {
+                        value: 'details',
+                        label: 'Details',
+                        content: (
+                            <>
+                                <Card>
+                                    <CardHeader>
+                                        <CardTitle>{__('Details')}</CardTitle>
+                                    </CardHeader>
+                                    <CardContent className="grid gap-4">
+                                        <dl className="grid gap-4 sm:grid-cols-2">
+                                            <Entry label="Name">{group.name}</Entry>
+                                            <Entry label="Type">
+                                                <Badge variant="secondary">{group.kind}</Badge>
+                                            </Entry>
+                                            <Entry label="Playlist">
+                                                {group.playlist ? <Badge variant="secondary">{group.playlist}</Badge> : '-'}
+                                            </Entry>
+                                            <Entry label="Source">
+                                                <Badge variant="secondary">{group.source}</Badge>
+                                            </Entry>
+                                            <Entry label="Last synced">{group.last_synced ?? __('Never')}</Entry>
+                                            <Entry label="Since previous sync">
+                                                {group.diff.length === 0
+                                                    ? '-'
+                                                    : group.diff.map((badge) => (
+                                                          <Badge key={badge.label} variant="secondary" className={`mr-1 ${tones[badge.tone]}`}>
+                                                              {badge.label}
+                                                          </Badge>
+                                                      ))}
+                                            </Entry>
+                                        </dl>
+                                        <Entry label="TMDB Params">
+                                            {group.tmdb_params.length === 0 ? (
+                                                '-'
+                                            ) : (
+                                                <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 font-normal">
+                                                    {group.tmdb_params.map(([key, value]) => (
+                                                        <div key={key} className="contents">
+                                                            <dt className="font-mono text-muted-foreground">{key}</dt>
+                                                            <dd>{value}</dd>
+                                                        </div>
+                                                    ))}
+                                                </dl>
+                                            )}
+                                        </Entry>
+                                    </CardContent>
+                                </Card>
+                                <Changes title="Added since previous sync" items={added} />
+                                <Changes title="Removed since previous sync" items={removed} />
+                            </>
+                        ),
+                    },
+                ]}
+            />
         </>
     );
 }
