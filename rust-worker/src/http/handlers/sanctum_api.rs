@@ -33,6 +33,7 @@ mod checks;
 mod custom_writes;
 mod failover_writes;
 mod group_writes;
+mod playlist_writes;
 mod proxy_status;
 mod writes;
 
@@ -52,6 +53,23 @@ pub(super) fn routes(router: &mut Router) {
     router.get(
         "/playlist/{uuid}/stats",
         |Params(uuid): Params<String>, request: Request| guarded(request, Action::PlaylistStats(uuid)),
+    );
+    router.patch(
+        "/playlist/{uuid}",
+        |Params(uuid): Params<String>, request: Request| guarded(request, Action::PlaylistUpdate(uuid)),
+    );
+    router.post(
+        "/playlist/{uuid}/merge-channels",
+        |Params(uuid): Params<String>, request: Request| guarded(request, Action::PlaylistMerge(uuid)),
+    );
+    // Public, by the playlist's or EPG's UUID
+    router.get(
+        "/playlist/{uuid}/sync",
+        |Params(uuid): Params<String>, request: Request| playlist_writes::sync_playlist(request, uuid),
+    );
+    router.get(
+        "/epg/{uuid}/sync",
+        |Params(uuid): Params<String>, request: Request| playlist_writes::sync_epg(request, uuid),
     );
     router.get(
         "/custom-playlist/{uuid}/channels",
@@ -201,6 +219,8 @@ enum Action {
     Groups,
     Group(i64),
     PlaylistStats(String),
+    PlaylistUpdate(String),
+    PlaylistMerge(String),
     CustomChannels(String),
     CustomGroups(String),
     ChannelUpdate(i64),
@@ -318,6 +338,8 @@ async fn guarded(request: Request, action: Action) -> laravel::Result<Response> 
         Action::Groups => group_index(&call).await,
         Action::Group(id) => group_show(&call, id).await,
         Action::PlaylistStats(uuid) => playlist_stats(&call, &uuid).await,
+        Action::PlaylistUpdate(uuid) => playlist_writes::update(&call, &uuid).await,
+        Action::PlaylistMerge(uuid) => playlist_writes::merge_channels(&call, &uuid).await,
         Action::CustomChannels(uuid) => custom_channels(&call, &uuid).await,
         Action::CustomGroups(uuid) => custom_groups(&call, &uuid).await,
         Action::ChannelUpdate(id) => writes::channel_update(&call, id).await,

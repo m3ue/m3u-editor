@@ -119,6 +119,16 @@ async fn start_processing(
 /// "Sync and Process" (`ProcessPlaylists`): a media server playlist's library sync, else the
 /// playlist's import.
 pub async fn process(playlist: &Playlist, now: Timestamp) -> laravel::Result<Processing> {
+    process_as(playlist, true, "filament_refresh", now).await
+}
+
+/// [`process`], with the import's `force` and the sync run's `trigger` (the API's sync).
+pub async fn process_as(
+    playlist: &Playlist,
+    force: bool,
+    trigger: &str,
+    now: Timestamp,
+) -> laravel::Result<Processing> {
     let (source_type, resync_attempt) = db::table("playlists")
         .select(["source_type", "resync_attempt"])
         .filter(col("id").eq(playlist.id))
@@ -154,12 +164,12 @@ pub async fn process(playlist: &Playlist, now: Timestamp) -> laravel::Result<Pro
         playlist_id: playlist.id,
         user_id: playlist.user_id,
         updated_at,
-        trigger: "filament_refresh",
+        trigger,
     };
     let sync_run_id = sync_pipeline::start_import(&started, now).await?;
     crate::jobs::ProcessPlaylistImport {
         playlist_id: playlist.id,
-        force: true,
+        force,
         is_new: false,
         sync_run_id: Some(sync_run_id),
         queued_at: crate::support::app_time::instant().as_microsecond() as f64 / 1_000_000.0,

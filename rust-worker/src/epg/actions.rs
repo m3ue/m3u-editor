@@ -215,6 +215,11 @@ async fn rename_maps(before: &Epg, name: &str, now: Timestamp) -> laravel::Resul
 /// attempts back to 0, then a forced import. The caller skips a SchedulesDirect EPG while
 /// SchedulesDirect is off.
 pub async fn process(epg: &Epg, now: Timestamp) -> laravel::Result<()> {
+    process_as(epg, true, now).await
+}
+
+/// [`process`], with the import's `force` (the API's sync).
+pub async fn process_as(epg: &Epg, force: bool, now: Timestamp) -> laravel::Result<()> {
     Changes::default()
         .set_if(epg.status != "processing", "status", "processing")
         .zero("progress", epg.progress)
@@ -223,7 +228,7 @@ pub async fn process(epg: &Epg, now: Timestamp) -> laravel::Result<()> {
         .set_if(epg.resync_attempt != 0, "resync_attempt", 0)
         .save(epg, now)
         .await?;
-    ProcessEpgImport::new(epg.id, true).dispatch().await?;
+    ProcessEpgImport::new(epg.id, force).dispatch().await?;
     Ok(())
 }
 
