@@ -319,7 +319,7 @@ async fn table_in(user: &User, query: &ChannelQuery, root_url: &str, listed: Lis
                     Some(count),
                 ));
             }
-            tabs.insert(0, TableTab::new("all", &lang::get("All Playlists"), None, Some(total)));
+            tabs.insert(0, TableTab::new("all", &lang::get("All Sources"), None, Some(total)));
             let active_tab = query
                 .active_tab
                 .clone()
@@ -471,7 +471,7 @@ async fn table_in(user: &User, query: &ChannelQuery, root_url: &str, listed: Lis
             .tooltip(
                 "sort",
                 if auto_sorted {
-                    "Playlist auto-sort enabled; any changes will be overwritten on next sync"
+                    "Source auto-sort enabled; any changes will be overwritten on next sync"
                 } else {
                     "Channel sort order"
                 },
@@ -1064,10 +1064,7 @@ pub(super) async fn update_cells(channel: &Channel, input: Cells, vod: bool) -> 
             laravel::validation::invalid!(channel => lang::get("Use a whole number, or a sub-channel like 5.1."));
         }
         let (major, minor) = channel_number(number.map(Value::String).as_ref());
-        let current = (
-            channel.channel.map(i64::from),
-            channel.channel_minor.map(i64::from),
-        );
+        let current = (channel.channel.map(i64::from), channel.channel_minor.map(i64::from));
         if (major, minor) != current {
             values = values.set("channel", major).set("channel_minor", minor);
             dirty = true;

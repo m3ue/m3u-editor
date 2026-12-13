@@ -131,88 +131,84 @@ pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<l
 async fn attention(user: &User) -> laravel::Result<Vec<AttentionItem>> {
     let user_id = user.id;
     let key = format!("rust.dashboard_attention_{user_id}");
-    laravel::cache::remember(
-        &key,
-        1.minutes(),
-        async move || {
-            let timezone = app_time::timezone(None);
-            let ago = |hours: i64| app_time::column(app_time::instant() - hours.hours(), &timezone);
-            let mut items = Vec::new();
-            let mut item = |key: &str, count: u64, label: &str, tone: &str, url: &str| {
-                if count > 0 {
-                    let count = i64::try_from(count).unwrap_or(i64::MAX);
-                    items.push(AttentionItem {
-                        key: key.to_owned(),
-                        label: lang::choice(label, count, &[("count", &count)]),
-                        tone: tone.to_owned(),
-                        url: url.to_owned(),
-                    });
-                }
-            };
-
-            let failed_syncs = db::table("sync_runs")
-                .filter(col("user_id").eq(user_id) & col("status").eq("failed") & col("created_at").ge(ago(24)))
-                .count()
-                .await?;
-            item(
-                "syncs",
-                failed_syncs,
-                ":count playlist sync failed in the last 24h|:count playlist syncs failed in the last 24h",
-                "danger",
-                "/playlists",
-            );
-            let failed_recordings = db::table("dvr_recordings")
-                .filter(col("user_id").eq(user_id) & col("status").eq("failed") & col("updated_at").ge(ago(24)))
-                .count()
-                .await?;
-            item(
-                "recordings",
-                failed_recordings,
-                ":count DVR recording failed in the last 24h|:count DVR recordings failed in the last 24h",
-                "danger",
-                "/dvr-recordings",
-            );
-            let stale = db::table("playlists")
-                .filter(
-                    col("user_id").eq(user_id)
-                        & col("auto_sync").eq(true)
-                        & (col("synced").is_null() | col("synced").lt(ago(48))),
-                )
-                .count()
-                .await?;
-            item(
-                "stale",
-                stale,
-                ":count auto-sync playlist has not synced in 48h+|:count auto-sync playlists have not synced in 48h+",
-                "warning",
-                "/playlists",
-            );
-            let requests = db::table("media_requests")
-                .filter(col("status").eq("pending"))
-                .count()
-                .await?;
-            item(
-                "requests",
-                requests,
-                ":count media request awaiting review|:count media requests awaiting review",
-                "warning",
-                "/media-server-integrations/download-queue",
-            );
-            if crate::config::editor().plugins_enabled() {
-                let plugins = db::table("extension_plugins")
-                    .filter(col("trust_state").eq("pending_review"))
-                    .count()
-                    .await?;
-                item(
-                    "plugins",
-                    plugins,
-                    ":count plugin pending trust review|:count plugins pending trust review",
-                    "warning",
-                    "/plugins",
-                );
+    laravel::cache::remember(&key, 1.minutes(), async move || {
+        let timezone = app_time::timezone(None);
+        let ago = |hours: i64| app_time::column(app_time::instant() - hours.hours(), &timezone);
+        let mut items = Vec::new();
+        let mut item = |key: &str, count: u64, label: &str, tone: &str, url: &str| {
+            if count > 0 {
+                let count = i64::try_from(count).unwrap_or(i64::MAX);
+                items.push(AttentionItem {
+                    key: key.to_owned(),
+                    label: lang::choice(label, count, &[("count", &count)]),
+                    tone: tone.to_owned(),
+                    url: url.to_owned(),
+                });
             }
-            laravel::Result::Ok(items)
-        },
-    )
+        };
+
+        let failed_syncs = db::table("sync_runs")
+            .filter(col("user_id").eq(user_id) & col("status").eq("failed") & col("created_at").ge(ago(24)))
+            .count()
+            .await?;
+        item(
+            "syncs",
+            failed_syncs,
+            ":count source sync failed in the last 24h|:count source syncs failed in the last 24h",
+            "danger",
+            "/playlists",
+        );
+        let failed_recordings = db::table("dvr_recordings")
+            .filter(col("user_id").eq(user_id) & col("status").eq("failed") & col("updated_at").ge(ago(24)))
+            .count()
+            .await?;
+        item(
+            "recordings",
+            failed_recordings,
+            ":count DVR recording failed in the last 24h|:count DVR recordings failed in the last 24h",
+            "danger",
+            "/dvr-recordings",
+        );
+        let stale = db::table("playlists")
+            .filter(
+                col("user_id").eq(user_id)
+                    & col("auto_sync").eq(true)
+                    & (col("synced").is_null() | col("synced").lt(ago(48))),
+            )
+            .count()
+            .await?;
+        item(
+            "stale",
+            stale,
+            ":count auto-sync source has not synced in 48h+|:count auto-sync sources have not synced in 48h+",
+            "warning",
+            "/playlists",
+        );
+        let requests = db::table("media_requests")
+            .filter(col("status").eq("pending"))
+            .count()
+            .await?;
+        item(
+            "requests",
+            requests,
+            ":count media request awaiting review|:count media requests awaiting review",
+            "warning",
+            "/media-server-integrations/download-queue",
+        );
+        if crate::config::editor().plugins_enabled() {
+            let plugins = db::table("extension_plugins")
+                .filter(col("trust_state").eq("pending_review"))
+                .count()
+                .await?;
+            item(
+                "plugins",
+                plugins,
+                ":count plugin pending trust review|:count plugins pending trust review",
+                "warning",
+                "/plugins",
+            );
+        }
+        laravel::Result::Ok(items)
+    })
     .await
 }

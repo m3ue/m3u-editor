@@ -275,7 +275,7 @@ async fn table_in(
                     Some(count),
                 ));
             }
-            tabs.insert(0, TableTab::new("all", &lang::get("All Playlists"), None, Some(total)));
+            tabs.insert(0, TableTab::new("all", &lang::get("All Sources"), None, Some(total)));
             let active_tab = query
                 .active_tab
                 .clone()
@@ -394,7 +394,7 @@ async fn table_in(
             .tooltip(
                 "sort",
                 if auto_sorted {
-                    "Playlist auto-sort enabled; any changes will be overwritten on next sync"
+                    "Source auto-sort enabled; any changes will be overwritten on next sync"
                 } else {
                     "Channel sort order"
                 },
@@ -855,24 +855,24 @@ async fn header_actions(user: &User, playlists: &[(String, String)]) -> laravel:
             .icon(Icon::Download)
             .confirm(
                 "Fetch Provider Metadata",
-                Some("Fetch and process VOD metadata for the selected Playlist? Only enabled VOD channels will be processed."),
+                Some("Fetch and process VOD metadata for the selected Source? Only enabled VOD channels will be processed."),
                 "Yes, process now",
             )
             .field(Field::toggle("overwrite_existing", "Overwrite Existing Metadata").help(
                 "Overwrite existing metadata? If disabled, it will only fetch and process metadata if it does not already exist.",
             ))
-            .field(playlist_field("Select the Playlist you would like to fetch VOD metadata for.", playlists)),
+            .field(playlist_field("Select the Source you would like to fetch VOD metadata for.", playlists)),
         Action::post("fetch_tmdb_ids", "Fetch TMDB Metadata", format!("{PATH}/fetch-tmdb"))
             .icon(Icon::Search)
             .confirm(
                 "Fetch TMDB Metadata",
-                Some("Search TMDB for matching movies and fetch full metadata (plot, artwork, cast, genres) plus TMDB and IMDB IDs for all VOD channels in the selected playlist? This also enables Trash Guides compatibility for Radarr."),
+                Some("Search TMDB for matching movies and fetch full metadata (plot, artwork, cast, genres) plus TMDB and IMDB IDs for all VOD channels in the selected source? This also enables Trash Guides compatibility for Radarr."),
                 "Yes, fetch metadata now",
             )
             .field(Field::toggle("overwrite_existing", "Overwrite Existing Metadata").help(
                 "Overwrite existing TMDB metadata? If disabled, only items missing metadata are fetched.",
             ))
-            .field(playlist_field("Select the Playlist you would like to fetch TMDB IDs for.", playlists)),
+            .field(playlist_field("Select the Source you would like to fetch TMDB IDs for.", playlists)),
         Action::post("sync", "Sync VOD .strm files", format!("{PATH}/sync-strm"))
             .icon(Icon::FileDown)
             .confirm(
@@ -880,16 +880,16 @@ async fn header_actions(user: &User, playlists: &[(String, String)]) -> laravel:
                 Some("Sync selected VOD .strm files now? This will generate .strm files for the selected VOD channels at the path set for the channels."),
                 "Yes, sync now",
             )
-            .field(playlist_field("Select the Playlist you would like to fetch VOD metadata for.", playlists)),
+            .field(playlist_field("Select the Source you would like to fetch VOD metadata for.", playlists)),
         Action::post("sort_release_date", "Sort by Release Date", format!("{PATH}/sort-release-date"))
             .icon(Icon::CalendarDays)
             .confirm(
                 "Sort by Release Date",
-                Some("Sort all VOD channels in the selected playlist by release date? This will update the sort order within each group."),
+                Some("Sort all VOD channels in the selected source by release date? This will update the sort order within each group."),
                 "Yes, sort now",
             )
             .field(playlist_field(
-                "Select the Playlist you would like to sort VOD channels by release date for.",
+                "Select the Source you would like to sort VOD channels by release date for.",
                 playlists,
             ))
             .field(
@@ -1003,7 +1003,7 @@ pub async fn process_metadata(
     .await?;
     toast(
         "success",
-        "Fetching VOD metadata for playlist",
+        "Fetching VOD metadata for source",
         Some(&lang::get(
             "The VOD metadata fetching and processing has been started. You will be notified when it is complete.",
         )),
@@ -1028,7 +1028,7 @@ pub async fn fetch_tmdb(user: Authenticated<User>, Valid(input): Valid<PlaylistF
         toast(
             "warning",
             "No VOD channels found",
-            Some(&lang::get("No enabled VOD channels found in the selected playlist.")),
+            Some(&lang::get("No enabled VOD channels found in the selected source.")),
         )?;
         return Ok(Redirect::back());
     }

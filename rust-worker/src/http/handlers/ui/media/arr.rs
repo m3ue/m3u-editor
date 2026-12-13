@@ -341,7 +341,7 @@ async fn form(request: &Request, integration: Option<&ArrIntegration>) -> larave
                 .visible_when_equals("type", "radarr")
                 .column_span_full(),
             Field::toggle("cache_failback", "Fail back to the provider")
-                .help("Download from the playlist provider instead when a title sent here fails or stalls.")
+                .help("Download from the provider instead when a title sent here fails or stalls.")
                 .info("Kicks in when a movie or episode fails to download, or still isn't downloaded or downloading after 24 hours. The title is then unmonitored here. Nothing is ever deleted from the arr.")
                 .visible_when("cache_enabled")
                 .column_span_full(),

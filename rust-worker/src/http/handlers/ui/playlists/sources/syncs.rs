@@ -183,7 +183,7 @@ fn timeline(run: &SyncRun) -> Vec<TimelinePhase> {
 }
 
 fn back_to_playlist(playlist: &Playlist) -> Action {
-    Action::visit("back", "Back to Playlist", format!("/playlists/{}", playlist.id))
+    Action::visit("back", "Back to Source", format!("/playlists/{}", playlist.id))
         .icon(Icon::ArrowLeft)
         .variant(Variant::Outline)
 }
@@ -432,7 +432,7 @@ pub async fn statuses(
         .collect();
     let mut columns = vec![
         Column::text("created_at", "Synced").sortable().toggleable(),
-        Column::text("name", "Playlist Name").sortable().toggleable(),
+        Column::text("name", "Source Name").sortable().toggleable(),
         Column::badge("status", "Status").colors(&status_tones()).toggleable(),
     ];
     columns.extend(
@@ -668,7 +668,7 @@ pub async fn status(
             ),
         ],
         details: vec![
-            Detail::text("Playlist name", status.name.clone()),
+            Detail::text("Source name", status.name.clone()),
             Detail::text("Sync time", text(stat("time_rounded"), "-")),
             Detail::text("Synced at", date(status.created_at, &format)),
             Detail::badge("Status", state, status_tone),

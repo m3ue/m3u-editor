@@ -175,7 +175,7 @@ pub async fn index(
                 .icon(Icon::RefreshCw)
                 .confirm(
                     "Process selected",
-                    Some("Process the selected playlist(s) now?"),
+                    Some("Process the selected source(s) now?"),
                     "Yes, process now",
                 ),
             Action::post("reset", "Reset status", "/playlists/reset")
@@ -183,7 +183,7 @@ pub async fn index(
                 .confirm(
                     "Reset status",
                     Some(
-                        "Reset status for the selected Playlists so they can be processed again. Only perform this action if you are having problems with the playlist syncing.",
+                        "Reset status for the selected Sources so they can be processed again. Only perform this action if you are having problems with the source syncing.",
                     ),
                     "Yes, reset now",
                 ),
@@ -323,7 +323,7 @@ async fn row(
     Ok(row)
 }
 
-/// The "Playlist Actions" a source offers, as each action's `hidden()` and `visible()` leave it.
+/// The "Source Actions" a source offers, as each action's `hidden()` and `visible()` leave it.
 fn offered_actions(playlist: &Playlist) -> Vec<&'static str> {
     let source = playlist.source_type.as_deref().unwrap_or_default();
     let network = playlist.is_network_playlist;
@@ -378,7 +378,7 @@ fn disabled_actions(processing: bool) -> Vec<&'static str> {
     disabled
 }
 
-/// The edit page's "Playlist Actions" (`getHeaderActions()`): the list's menu for the source,
+/// The edit page's "Source Actions" (`getHeaderActions()`): the list's menu for the source,
 /// less its own links (the public URL, sync logs and runs, purge), and a delete that goes back
 /// to the list.
 pub(super) fn header_actions(playlist: &Playlist) -> Action {
@@ -415,7 +415,7 @@ pub(super) fn header_actions(playlist: &Playlist) -> Action {
     group
 }
 
-/// The "Playlist Actions" menu (`getPlaylistActionSchema()`), less what isn't ported yet.
+/// The "Source Actions" menu (`getPlaylistActionSchema()`), less what isn't ported yet.
 fn playlist_actions(copy_targets: Vec<(String, String)>) -> Action {
     let metadata = |name: &str, label: &str, url: &str, help: &str, description: &str| {
         Action::post(name, label, url)
@@ -436,7 +436,7 @@ fn playlist_actions(copy_targets: Vec<(String, String)>) -> Action {
         vec![
             Action::post("process", "Sync and Process", "/playlists/{key}/process")
                 .icon(Icon::RefreshCw)
-                .confirm("Sync and Process", Some("Process playlist now?"), "Yes, sync now"),
+                .confirm("Sync and Process", Some("Process source now?"), "Yes, sync now"),
             Action::post("sync_media", "Sync and Process", "/playlists/{key}/process")
                 .icon(Icon::RefreshCw)
                 .confirm(
@@ -458,28 +458,28 @@ fn playlist_actions(copy_targets: Vec<(String, String)>) -> Action {
                 "Fetch Provider Series Metadata",
                 "/playlists/{key}/process-series",
                 "Overwrite existing metadata? Episodes and seasons will always be fetched/updated.",
-                "Fetch Series metadata for this playlist now? Only enabled Series will be included.",
+                "Fetch Series metadata for this source now? Only enabled Series will be included.",
             ),
             metadata(
                 "process_vod",
                 "Fetch Provider VOD Metadata",
                 "/playlists/{key}/process-vod",
                 "Overwrite existing metadata? If disabled, it will only fetch and process metadata if it does not already exist.",
-                "Fetch VOD metadata for this playlist now? Only enabled VOD channels will be included.",
+                "Fetch VOD metadata for this source now? Only enabled VOD channels will be included.",
             ),
             tmdb_fetch(
                 "fetch_tmdb_series",
                 "Fetch TMDB Series Metadata",
                 "/playlists/{key}/fetch-tmdb-series",
                 "Overwrite existing TMDB metadata? If disabled, only series missing metadata are fetched.",
-                "Search TMDB for matching TV series and fetch full metadata (plot, artwork, cast, genres, seasons and episodes) plus TMDB, TVDB and IMDB IDs for the enabled series in this playlist? This also enables Trash Guides compatibility for Sonarr.",
+                "Search TMDB for matching TV series and fetch full metadata (plot, artwork, cast, genres, seasons and episodes) plus TMDB, TVDB and IMDB IDs for the enabled series in this source? This also enables Trash Guides compatibility for Sonarr.",
             ),
             tmdb_fetch(
                 "fetch_tmdb_vod",
                 "Fetch TMDB VOD Metadata",
                 "/playlists/{key}/fetch-tmdb-vod",
                 "Overwrite existing TMDB metadata? If disabled, only items missing metadata are fetched.",
-                "Search TMDB for matching movies and fetch full metadata (plot, artwork, cast, genres) plus TMDB and IMDB IDs for the enabled VOD channels in this playlist? This also enables Trash Guides compatibility for Radarr.",
+                "Search TMDB for matching movies and fetch full metadata (plot, artwork, cast, genres) plus TMDB and IMDB IDs for the enabled VOD channels in this source? This also enables Trash Guides compatibility for Radarr.",
             ),
             Action::post(
                 "create_merged_with_local_media",
@@ -511,15 +511,15 @@ fn playlist_actions(copy_targets: Vec<(String, String)>) -> Action {
         ],
     );
     let management = Action::section(
-        "Playlist Management",
+        "Source Management",
         vec![
             Action::post("duplicate", "Duplicate", "/playlists/{key}/duplicate")
                 .icon(Icon::Copy)
-                .confirm("Duplicate", Some("Duplicate playlist now?"), "Yes, duplicate now")
+                .confirm("Duplicate", Some("Duplicate source now?"), "Yes, duplicate now")
                 .field(
-                    Field::text("name", "Playlist name")
+                    Field::text("name", "Source name")
                         .required()
-                        .help("This will be the name of the duplicated playlist."),
+                        .help("This will be the name of the duplicated source."),
                 ),
             copy_changes_action(copy_targets),
             Action::visit(
@@ -541,7 +541,7 @@ fn playlist_actions(copy_targets: Vec<(String, String)>) -> Action {
                 .confirm(
                     "Reset status",
                     Some(
-                        "Reset playlist status so it can be processed again. Only perform this action if you are having problems with the playlist syncing.",
+                        "Reset source status so it can be processed again. Only perform this action if you are having problems with the source syncing.",
                     ),
                     "Yes, reset now",
                 ),
@@ -550,7 +550,7 @@ fn playlist_actions(copy_targets: Vec<(String, String)>) -> Action {
                 .variant(Variant::Destructive)
                 .confirm(
                     "Purge Series",
-                    Some("This action will permanently delete all series associated with the playlist. Proceed with caution."),
+                    Some("This action will permanently delete all series associated with the source. Proceed with caution."),
                     "Purge now",
                 ),
             Action::delete("delete", "Delete", "/playlists/{key}").confirm(
@@ -562,7 +562,7 @@ fn playlist_actions(copy_targets: Vec<(String, String)>) -> Action {
     );
     Action::group(
         "actions",
-        "Playlist Actions",
+        "Source Actions",
         [processing, downloads, management, reset].concat(),
     )
     .icon(Icon::Ellipsis)
@@ -960,9 +960,9 @@ pub async fn process(user: Authenticated<User>, Params(id): Params<i64>) -> lara
     } else {
         toast(
             "success",
-            "Playlist is processing",
+            "Source is processing",
             Some(&lang::trans(
-                "Playlist is being processed in the background. Depending on the size of your playlist, this may take a while. You will be notified on completion.",
+                "Source is being processed in the background. Depending on the size of your source, this may take a while. You will be notified on completion.",
                 &[],
             )),
         )?;
@@ -978,9 +978,9 @@ pub async fn process_selected(user: Authenticated<User>, Valid(input): Valid<Sel
     }
     toast(
         "success",
-        "Selected playlists are processing",
+        "Selected sources are processing",
         Some(&lang::trans(
-            "The selected playlists are being processed in the background. Depending on the size of your playlist, this may take a while.",
+            "The selected sources are being processed in the background. Depending on the size of your source, this may take a while.",
             &[],
         )),
     )?;
@@ -993,8 +993,8 @@ pub async fn reset(user: Authenticated<User>, Params(id): Params<i64>) -> larave
     actions::reset(&playlist, fresh_timestamp().await?).await?;
     toast(
         "success",
-        "Playlist status reset",
-        Some(&lang::trans("Playlist status has been reset.", &[])),
+        "Source status reset",
+        Some(&lang::trans("Source status has been reset.", &[])),
     )?;
     Ok(Redirect::back())
 }
@@ -1007,8 +1007,8 @@ pub async fn reset_selected(user: Authenticated<User>, Valid(input): Valid<Selec
     }
     toast(
         "success",
-        "Playlist status reset",
-        Some(&lang::trans("Status has been reset for the selected Playlists.", &[])),
+        "Source status reset",
+        Some(&lang::trans("Status has been reset for the selected Sources.", &[])),
     )?;
     Ok(Redirect::back())
 }
@@ -1021,7 +1021,7 @@ pub async fn reset_processing(user: Authenticated<User>, Params(id): Params<i64>
         "success",
         "Processing state reset",
         Some(&lang::trans(
-            "The playlist is no longer processing. You can now run new syncs.",
+            "The source is no longer processing. You can now run new syncs.",
             &[],
         )),
     )?;
@@ -1045,9 +1045,9 @@ pub async fn process_series(
     actions::fetch_metadata(&playlist, true, input.overwrite_existing, fresh_timestamp().await?).await?;
     toast(
         "success",
-        "Playlist is fetching metadata for Series",
+        "Source is fetching metadata for Series",
         Some(&lang::trans(
-            "Playlist Series are being processed in the background. Depending on the number of enabled Series, this may take a while. You will be notified on completion.",
+            "Source Series are being processed in the background. Depending on the number of enabled Series, this may take a while. You will be notified on completion.",
             &[],
         )),
     )?;
@@ -1064,9 +1064,9 @@ pub async fn process_vod(
     actions::fetch_metadata(&playlist, false, input.overwrite_existing, fresh_timestamp().await?).await?;
     toast(
         "success",
-        "Playlist is fetching metadata for VOD channels",
+        "Source is fetching metadata for VOD channels",
         Some(&lang::trans(
-            "Playlist VOD channels are being processed in the background. Depending on the number of enabled VOD channels, this may take a while. You will be notified on completion.",
+            "Source VOD channels are being processed in the background. Depending on the number of enabled VOD channels, this may take a while. You will be notified on completion.",
             &[],
         )),
     )?;
@@ -1124,9 +1124,9 @@ async fn fetch_tmdb(user: &User, id: i64, is_vod: bool, overwrite_existing: bool
     .dispatch()
     .await?;
     let body = if is_vod {
-        "Only enabled VOD channels in this playlist will be processed. You will be notified when it is complete."
+        "Only enabled VOD channels in this source will be processed. You will be notified when it is complete."
     } else {
-        "Only enabled series in this playlist will be processed. You will be notified when it is complete."
+        "Only enabled series in this source will be processed. You will be notified when it is complete."
     };
     toast("success", "TMDB metadata fetch started", Some(&lang::trans(body, &[])))?;
     Ok(Redirect::back())
@@ -1188,9 +1188,9 @@ pub async fn duplicate(
     actions::duplicate(&playlist, input.name).await?;
     toast(
         "success",
-        "Playlist is being duplicated",
+        "Source is being duplicated",
         Some(&lang::trans(
-            "Playlist is being duplicated in the background. You will be notified on completion.",
+            "Source is being duplicated in the background. You will be notified on completion.",
             &[],
         )),
     )?;
@@ -1258,9 +1258,9 @@ pub async fn copy_changes(
     .await?;
     toast(
         "success",
-        "Playlist settings are being copied",
+        "Source settings are being copied",
         Some(&lang::trans(
-            "Playlist settings are being copied in the background. You will be notified on completion.",
+            "Source settings are being copied in the background. You will be notified on completion.",
             &[],
         )),
     )?;
@@ -1397,7 +1397,7 @@ pub async fn show(
         super::view::count("Groups", playlist.groups.count(), None, Icon::Layers),
     ];
     let actions = vec![
-        Action::visit("edit", "Edit Playlist", format!("/playlists/{id}/edit")).icon(Icon::Pencil),
+        Action::visit("edit", "Edit Source", format!("/playlists/{id}/edit")).icon(Icon::Pencil),
         header_actions(&playlist),
     ];
     super::view::render(Kind::Standard, id, playlist.name.clone(), stats, actions, &request).await

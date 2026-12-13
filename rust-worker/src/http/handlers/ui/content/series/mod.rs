@@ -116,7 +116,7 @@ pub async fn index(
     let table = table_in(&user, &query, &root_url, None, None, false, None).await?;
     Ok(Index {
         subheading: lang::get(
-            "Only enabled series will be automatically updated on Playlist sync, this includes fetching episodes and metadata. You can also manually sync series to update episodes and metadata.",
+            "Only enabled series will be automatically updated on Source sync, this includes fetching episodes and metadata. You can also manually sync series to update episodes and metadata.",
         ),
         table,
     }
@@ -225,7 +225,7 @@ async fn table_in(
             Some(count),
         ));
     }
-    tabs.insert(0, TableTab::new("all", &lang::get("All Playlists"), None, Some(total)));
+    tabs.insert(0, TableTab::new("all", &lang::get("All Sources"), None, Some(total)));
     if category.is_some() || playlist.is_some() || custom.is_some() {
         tabs.clear();
     }
@@ -356,7 +356,7 @@ async fn table_in(
             .tooltip(
                 "sort",
                 if auto_sorted {
-                    "Playlist auto-sort enabled; any changes will be overwritten on next sync"
+                    "Source auto-sort enabled; any changes will be overwritten on next sync"
                 } else {
                     "Channel sort order"
                 },
@@ -625,10 +625,10 @@ fn sorted(records: db::Builder<Series>, column: &str, direction: resource::Direc
     records.order_by(if asc { expression.asc() } else { expression.desc() })
 }
 
-/// "All Playlists" (on), else one playlist.
+/// "All Sources" (on), else one playlist.
 fn scope_fields(action: Action, help: &str, playlist_help: &str, playlists: &[(String, String)]) -> Action {
     action
-        .field(Field::toggle("all_playlists", "All Playlists").on().help(help))
+        .field(Field::toggle("all_playlists", "All Sources").on().help(help))
         .field(
             Field::select("playlist", "Playlist", playlists.to_vec())
                 .required()
@@ -641,14 +641,14 @@ fn scope_fields(action: Action, help: &str, playlist_help: &str, playlists: &[(S
 /// Metadata, Sync Series .strm files, Sort by Date, and Find & Replace. "Add Series" comes
 /// with the form.
 async fn header_actions(user: &User, playlists: &[(String, String)]) -> laravel::Result<Vec<Action>> {
-    const ALL_HELP: &str = "Fetch metadata for all enabled Playlist Series? If disabled, it will only be fetched for Series of the selected Playlist.";
+    const ALL_HELP: &str = "Fetch metadata for all enabled Source Series? If disabled, it will only be fetched for Series of the selected Source.";
     let actions = vec![
         merge::merge_action(
             user,
             format!("{PATH}/merge"),
             Content::Series,
             &lang::get(
-                "Link the same series across playlists, then link their episodes as failovers. Series are matched by TMDB ID (or TVDB ID when TMDB is missing), and episodes by TMDB ID or season and episode number.",
+                "Link the same series across sources, then link their episodes as failovers. Series are matched by TMDB ID (or TVDB ID when TMDB is missing), and episodes by TMDB ID or season and episode number.",
             ),
         )
         .await?,
@@ -665,7 +665,7 @@ async fn header_actions(user: &User, playlists: &[(String, String)]) -> laravel:
                     "Overwrite existing metadata? Episodes and seasons will always be fetched/updated.",
                 )),
             ALL_HELP,
-            "Select the Playlist you would like to fetch Series metadata for.",
+            "Select the Source you would like to fetch Series metadata for.",
             playlists,
         ),
         scope_fields(
@@ -680,7 +680,7 @@ async fn header_actions(user: &User, playlists: &[(String, String)]) -> laravel:
                     "Overwrite existing TMDB metadata? If disabled, only series missing metadata are fetched.",
                 )),
             ALL_HELP,
-            "Select the Playlist you would like to fetch TMDB IDs for.",
+            "Select the Source you would like to fetch TMDB IDs for.",
             playlists,
         ),
         scope_fields(
@@ -691,8 +691,8 @@ async fn header_actions(user: &User, playlists: &[(String, String)]) -> laravel:
                     Some("Sync .strm files now? This will generate .strm files for enabled series."),
                     "Yes, sync now",
                 ),
-            "Sync stream files for all enabled Playlist Series? If disabled, it will only sync for Series of the selected Playlist.",
-            "Select the Playlist you would like to sync Series stream files for.",
+            "Sync stream files for all enabled Source Series? If disabled, it will only sync for Series of the selected Source.",
+            "Select the Source you would like to sync Series stream files for.",
             playlists,
         ),
         // `SortSeriesByDateAction::forPlaylist()`
@@ -700,13 +700,13 @@ async fn header_actions(user: &User, playlists: &[(String, String)]) -> laravel:
             .icon(Icon::CalendarDays)
             .confirm(
                 "Sort by Date",
-                Some("Sort all Series in the selected playlist by date? This will update the sort order within each category."),
+                Some("Sort all Series in the selected source by date? This will update the sort order within each category."),
                 "Yes, sort now",
             )
             .field(
                 Field::select("playlist", "Playlist", playlists.to_vec())
                     .required()
-                    .help("Select the Playlist you would like to sort Series by date for."),
+                    .help("Select the Source you would like to sort Series by date for."),
             )
             .field(
                 Field::select(
@@ -796,7 +796,7 @@ impl PlaylistForm {
             .or_abort(404)
     }
 
-    /// None for "All Playlists", else the picked playlist's id.
+    /// None for "All Sources", else the picked playlist's id.
     async fn scope(&self, user: &User) -> laravel::Result<Option<i64>> {
         if self.all_playlists {
             return Ok(None);
@@ -910,9 +910,9 @@ pub async fn sort_date(user: Authenticated<User>, Valid(input): Valid<PlaylistFo
             "Series Sorted by Release Date"
         },
         Some(&lang::get(if recent {
-            "Series have been sorted by most recent activity across the playlist."
+            "Series have been sorted by most recent activity across the source."
         } else {
-            "Series have been sorted by release date across the playlist."
+            "Series have been sorted by release date across the source."
         })),
     )?;
     Ok(Redirect::back())

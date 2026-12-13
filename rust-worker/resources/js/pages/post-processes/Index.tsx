@@ -13,7 +13,7 @@ export default function Index({ table }: PageProps<'post-processes/Index'>) {
             <Head title={__('Post Processing')} />
             <PageHeader title={__('Post Processing')} actions={<HeaderActions actions={table.header_actions} />} />
             <div className="grid gap-4 p-4">
-                <p className="text-sm text-muted-foreground">{__('Call webhooks, or run local scripts, after playlist sync completion.')}</p>
+                <p className="text-sm text-muted-foreground">{__('Call webhooks, or run local scripts, after source sync completion.')}</p>
                 <DataTable table={table} />
             </div>
         </>

@@ -196,29 +196,29 @@ pub async fn show(user: Authenticated<User>, request: Request) -> laravel::Resul
                 )
                 .description("Configure how the proxy handles stream failures, including advanced resolver logic and fail conditions."),
                 FormSection::new(
-                    Some("Playlist fail conditions"),
+                    Some("Source fail conditions"),
                     vec![
-                        Field::toggle("failover_fail_conditions_enabled", "Enable playlist fail conditions")
-                            .info("When enabled, playlists returning specific HTTP status codes will be temporarily marked as invalid during failover resolution. This enables account-level failover by skipping all channels from a failing playlist/account.")
-                            .help("Mark playlists as temporarily unavailable when specific HTTP errors are encountered during failover.")
+                        Field::toggle("failover_fail_conditions_enabled", "Enable source fail conditions")
+                            .info("When enabled, sources returning specific HTTP status codes will be temporarily marked as invalid during failover resolution. This enables account-level failover by skipping all channels from a failing source/account.")
+                            .help("Mark sources as temporarily unavailable when specific HTTP errors are encountered during failover.")
                             .column_span_full(),
                         Field::tags("failover_fail_conditions", "HTTP status codes", &[])
                             .placeholder("e.g. 403, 404, 502, 503")
-                            .help("Playlists that return these codes are temporarily skipped during failover.")
+                            .help("Sources that return these codes are temporarily skipped during failover.")
                             .visible_when("failover_fail_conditions_enabled")
                             .column_span_full(),
                         Field::number("failover_fail_conditions_timeout", "Invalid timeout (minutes)", Some(1), None)
-                            .help("How long (in minutes) a playlist remains marked as invalid before being retried.")
+                            .help("How long (in minutes) a source remains marked as invalid before being retried.")
                             .visible_when("failover_fail_conditions_enabled")
                             .column_span_full(),
                         Field::buttons_row(
                             "clear_failed_playlists",
                             vec![
-                                FieldAction::new("clear_failed_playlists", "Clear failed playlists", "/settings/proxy/clear-failed-playlists")
+                                FieldAction::new("clear_failed_playlists", "Clear failed sources", "/settings/proxy/clear-failed-playlists")
                                     .icon(Icon::RefreshCw)
                                     .confirm(
-                                        "Clear failed playlists",
-                                        Some("This will clear all playlists currently marked as invalid, allowing them to be used for failover again immediately."),
+                                        "Clear failed sources",
+                                        Some("This will clear all sources currently marked as invalid, allowing them to be used for failover again immediately."),
                                         "Clear all",
                                     ),
                             ],
@@ -635,16 +635,16 @@ pub async fn test_resolver(user: Authenticated<User>, Valid(input): Valid<Resolv
     Ok(Redirect::back())
 }
 
-/// "Clear failed playlists": every playlist marked invalid for failover is eligible again.
+/// "Clear failed sources": every playlist marked invalid for failover is eligible again.
 pub async fn clear_failed_playlists(user: Authenticated<User>) -> laravel::Result<Redirect> {
     access(&user)?;
     let count = failover::clear_invalid_playlists().await?;
     let body = if count > 0 {
-        format!("Cleared {count} invalid playlist(s). They are now eligible for failover again.")
+        format!("Cleared {count} invalid source(s). They are now eligible for failover again.")
     } else {
-        "No invalid playlists found.".to_owned()
+        "No invalid sources found.".to_owned()
     };
-    toast("success", "Failed playlists cleared", Some(&body))?;
+    toast("success", "Failed sources cleared", Some(&body))?;
     Ok(Redirect::back())
 }
 

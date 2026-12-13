@@ -234,7 +234,7 @@ async fn running_the_header_actions(app: Application) -> laravel::Result<()> {
         .await
         .assert_redirect();
     queue.assert_pushed::<ProcessSeriesMetadata>();
-    // A playlist is required when "All Playlists" is off
+    // A playlist is required when "All Sources" is off
     app.post("/series/sync-strm")
         .acting_as(&alice)
         .json(json!({"all_playlists": false}))

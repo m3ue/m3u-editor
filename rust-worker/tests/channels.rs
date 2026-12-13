@@ -143,7 +143,7 @@ async fn lists_the_live_channels_with_their_filters(app: Application) -> laravel
         // The playlist's auto sort overwrites the order
         .equals(
             "table.rows.0.tooltips.sort",
-            "Playlist auto-sort enabled; any changes will be overwritten on next sync",
+            "Source auto-sort enabled; any changes will be overwritten on next sync",
         )
         .equals("table.rows.1.cells.info", "Sports HD")
         .equals("table.rows.1.cells.stream_stats_probed_at", "failed")

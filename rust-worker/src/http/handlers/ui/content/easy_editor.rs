@@ -506,7 +506,7 @@ pub async fn move_channel(
     if channel.playlist_id != group.playlist_id {
         toast(
             "warning",
-            "Cannot move a channel to a group in a different playlist",
+            "Cannot move a channel to a group in a different source",
             None,
         )?;
         return Ok(Redirect::back());

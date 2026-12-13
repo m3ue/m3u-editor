@@ -68,7 +68,7 @@ async fn form(user: &User, kind: Kind, group: Option<(&DynamicGroup, &Playlist)>
                 .collect();
             (
                 Field::select("playlist_id", "Playlist", playlists).required().help(
-                    "The Dynamic Group rule will be appended to this playlist's Dynamic Groups (TMDB) configuration.",
+                    "The Dynamic Group rule will be appended to this source's Dynamic Groups (TMDB) configuration.",
                 ),
                 sources::new_source(user).await?,
             )
@@ -197,7 +197,7 @@ async fn save(
             Some(index) => Some(index),
             None => {
                 return Ok(Err(fail(&lang::get(
-                    "This group's rule is no longer in the playlist's Dynamic Groups (TMDB) configuration.",
+                    "This group's rule is no longer in the source's Dynamic Groups (TMDB) configuration.",
                 ))?));
             }
         },
@@ -227,7 +227,7 @@ async fn save(
     };
     if duplicates_rule || duplicates_row {
         return Ok(Err(fail(&lang::get(
-            "This playlist already has a dynamic group with this name and source.",
+            "This source already has a dynamic group with this name and source.",
         ))?));
     }
 

@@ -63,7 +63,7 @@ async fn form(user: &User, scrubber: Option<&ChannelScrubber>) -> laravel::Resul
                     .required()
                     .help("Select the playlist whose channels you want to scrub."),
                 Field::toggle("recurring", "Recurring")
-                    .help("Automatically run this scrubber after each playlist sync."),
+                    .help("Automatically run this scrubber after each source sync."),
             ],
         )
         .columns(2),
@@ -117,7 +117,7 @@ async fn form(user: &User, scrubber: Option<&ChannelScrubber>) -> laravel::Resul
                     .visible_when("enable_live"),
                 Field::toggle("rebuild_failovers_after_scan", "Rebuild failovers after scan")
                     .info("After a successful scrubber scan, dispatch the playlist native auto-merge job so failovers can be rebuilt using fresh scan results.")
-                    .help("Runs native auto-merge after this scrubber completes when playlist auto-merge is enabled.")
+                    .help("Runs native auto-merge after this scrubber completes when source auto-merge is enabled.")
                     .hidden_when_all(&[("playlist_id", json!(without_merge))])
                     .column_span_full(),
             ],

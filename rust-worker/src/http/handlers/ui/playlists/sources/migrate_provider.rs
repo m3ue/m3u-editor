@@ -134,9 +134,9 @@ pub async fn show(
                 FormSection::new(
                     Some("Configure"),
                     vec![
-                        Field::select("target_playlist_id", "Replacement playlist", targets)
+                        Field::select("target_playlist_id", "Replacement source", targets)
                             .required()
-                            .help("The working playlist whose channels should receive this lineup.")
+                            .help("The working source whose channels should receive this lineup.")
                             .column_span_full(),
                         Field::checkboxes(
                             "passes",
@@ -180,7 +180,7 @@ pub async fn show(
                         ),
                     ],
                 )
-                .description("Choose the replacement playlist and what to carry across, then build the preview.")
+                .description("Choose the replacement source and what to carry across, then build the preview.")
                 .columns(2),
             ],
         )],
@@ -196,7 +196,7 @@ pub async fn show(
     Ok(MigrateProviderPage {
         title: lang::trans("Migrate Provider", &[]),
         subheading: lang::trans(
-            "Move the curated Live TV lineup from \":name\" onto a working replacement playlist. The replacement keeps its own stream URLs and provider identity.",
+            "Move the curated Live TV lineup from \":name\" onto a working replacement source. The replacement keeps its own stream URLs and provider identity.",
             &[("name", &playlist.name)],
         ),
         form,
@@ -334,7 +334,7 @@ async fn table(playlist: &Playlist, review: Option<&Review>, query: &ReviewQuery
     let apply_description = format!(
         "{} {}",
         lang::trans(
-            "Only the rows marked \"Include\" that point at a replacement channel are migrated. Their settings are copied onto the replacement playlist and the source playlist is left unchanged, so existing clients must be switched to the replacement playlist's URLs to use the new provider.",
+            "Only the rows marked \"Include\" that point at a replacement channel are migrated. Their settings are copied onto the replacement source and the original source is left unchanged, so existing clients must be switched to the replacement source's URLs to use the new provider.",
             &[],
         ),
         if migrate_custom {
@@ -409,7 +409,7 @@ async fn table(playlist: &Playlist, review: Option<&Review>, query: &ReviewQuery
             Action::post("exclude", "Exclude selected", format!("{base}/exclude")).icon(Icon::X),
         ],
         empty: lang::trans(
-            "No preview is available yet. Choose a replacement playlist and build the preview to see how the lineup will migrate.",
+            "No preview is available yet. Choose a replacement source and build the preview to see how the lineup will migrate.",
             &[],
         ),
         record_action: None,
@@ -485,7 +485,7 @@ fn target_channels(target_id: i64) -> db::Builder {
 #[laravel::input]
 #[validate(anyone)]
 pub struct Configure {
-    #[validate(required, label = "Replacement playlist")]
+    #[validate(required, label = "Replacement source")]
     target_playlist_id: Option<String>,
     #[serde(default)]
     #[validate(required, label = "Match passes (in order)")]

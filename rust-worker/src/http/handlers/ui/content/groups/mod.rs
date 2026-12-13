@@ -501,7 +501,7 @@ async fn header_actions(kind: Kind, user: &User, playlists: &[(String, String)])
     .await?;
     let reset = find_replace::header_reset_action(
         &format!("{path}/find-replace-reset"),
-        "Reset group names back to their original imported values. This will undo any find & replace changes for the selected playlist.",
+        "Reset group names back to their original imported values. This will undo any find & replace changes for the selected source.",
         playlists,
         &[],
     );

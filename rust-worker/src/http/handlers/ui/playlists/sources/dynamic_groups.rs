@@ -9,7 +9,9 @@ use laravel::prelude::*;
 use laravel::validation::InvalidInput;
 use serde_json::{Map, Value, json};
 
-use crate::http::handlers::ui::resource::{Choice, Field, FormSection, PreviewBadge, PreviewList, PreviewPanel, Tone, natural};
+use crate::http::handlers::ui::resource::{
+    Choice, Field, FormSection, PreviewBadge, PreviewList, PreviewPanel, Tone, natural,
+};
 use crate::media::tmdb::client::{MAX_PAGES, TV_NETWORKS};
 use crate::models::Playlist;
 use crate::support::settings::GeneralSettings;
@@ -588,7 +590,7 @@ pub async fn preview(
         }))
     };
     if playlist.id == 0 {
-        return notice("Save the playlist before previewing dynamic groups.");
+        return notice("Save the source before previewing dynamic groups.");
     }
     let rule = DynamicGroupRule {
         enabled: None,
@@ -666,9 +668,9 @@ pub async fn preview(
     if matched.is_empty() {
         notice = Some(lang::trans(
             if kind == "series" {
-                "Entries match by TMDB ID. If your series are missing TMDB IDs, run a playlist sync with TMDB matching enabled first."
+                "Entries match by TMDB ID. If your series are missing TMDB IDs, run a source sync with TMDB matching enabled first."
             } else {
-                "Entries match by TMDB ID. If your VOD channels are missing TMDB IDs, run a playlist sync with TMDB matching enabled first."
+                "Entries match by TMDB ID. If your VOD channels are missing TMDB IDs, run a source sync with TMDB matching enabled first."
             },
             &[],
         ));

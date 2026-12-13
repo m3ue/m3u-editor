@@ -189,7 +189,7 @@ async fn index(
         .await?;
     let mut tabs = vec![TableTab::new(
         "all",
-        &lang::get("All Playlists"),
+        &lang::get("All Sources"),
         None,
         Some(counts.values().sum()),
     )];

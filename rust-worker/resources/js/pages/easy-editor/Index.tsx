@@ -121,7 +121,7 @@ export default function EasyEditor({
                 ) : (
                     <Card>
                         <CardContent className="text-sm text-muted-foreground">
-                            {__('Create a playlist first, then come back here to edit its groups and channels.')}
+                            {__('Create a source first, then come back here to edit its groups and channels.')}
                         </CardContent>
                     </Card>
                 )}

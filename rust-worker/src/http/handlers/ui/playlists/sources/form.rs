@@ -71,7 +71,7 @@ pub async fn edit(user: Authenticated<User>, Params(id): Params<i64>) -> laravel
     Ok(Edit {
         title: playlist.name.clone(),
         actions: vec![
-            Action::visit("view", "View Playlist", format!("/playlists/{}", playlist.id)).icon(Icon::Eye),
+            Action::visit("view", "View Source", format!("/playlists/{}", playlist.id)).icon(Icon::Eye),
             super::header_actions(&playlist),
         ],
         form: form(&playlist, &settings, &user).await?,
@@ -105,7 +105,7 @@ async fn form(playlist: &Playlist, settings: &GeneralSettings, user: &User) -> l
     let name = Field::text("name", "Name")
         .required()
         .column_span_full()
-        .help("Enter the name of the playlist. Internal use only.");
+        .help("Enter the name of the source. Internal use only.");
     // The short URL and identifier are `hiddenOn('create')`
     let general_fields = if creating {
         vec![name]
@@ -164,9 +164,9 @@ async fn form(playlist: &Playlist, settings: &GeneralSettings, user: &User) -> l
         vec![FormSection::new(
             Some("Scheduling"),
             vec![
-                Field::toggle("auto_sync", "Automatically sync playlist")
+                Field::toggle("auto_sync", "Automatically sync source")
                     .on()
-                    .help("When enabled, the playlist will be automatically re-synced at the specified interval."),
+                    .help("When enabled, the source will be automatically re-synced at the specified interval."),
                 Field::toggle("backup_before_sync", "Backup Before Sync")
                     .help("When enabled, a backup will be created before syncing."),
                 Field::cron("sync_interval", "Sync Schedule")
@@ -384,7 +384,7 @@ async fn type_tab(playlist: &Playlist, user: &User) -> laravel::Result<FormTab> 
     let mut source = vec![
         Field::buttons(
             "xtream",
-            "Playlist type",
+            "Source type",
             vec![
                 Choice::new("0", "m3u8 url or local file").icon(Icon::Link),
                 Choice::new("1", "Xtream API").icon(Icon::Zap),
@@ -473,7 +473,7 @@ async fn type_tab(playlist: &Playlist, user: &User) -> laravel::Result<FormTab> 
                     )
                     .required()
                     .default("ts")
-                    .hint("This is the format that will be used for the imported streams. If you change this later, the playlist will need to be synced for the changes to be applied."),
+                    .hint("This is the format that will be used for the imported streams. If you change this later, the source will need to be synced for the changes to be applied."),
                     Field::checkboxes(
                         "xtream_import_options",
                         "Groups and Streams to Import",
@@ -875,7 +875,7 @@ pub struct SourceForm {
     default_auth_mode: Sometimes<String>,
     #[validate(required, UrlSafeCredential, label = "Custom Password")]
     default_auth_password: Sometimes<String>,
-    #[validate(one_of("0", "1"), label = "Playlist type")]
+    #[validate(one_of("0", "1"), label = "Source type")]
     xtream: Sometimes<String>,
     #[validate(required, max_length(4000), url, UrlIsAllowed, label = "Xtream API URL")]
     xtream_url: Sometimes<String>,
@@ -1101,7 +1101,7 @@ async fn check_auto_merge(input: &SourceForm, user_id: i64) -> laravel::Result<(
         && !id.is_empty()
         && !playlists.contains(id)
     {
-        invalid!(preferred_playlist_id => lang::trans("The selected :attribute is invalid.", &[("attribute", &lang::trans("Preferred Playlist (optional)", &[]))]));
+        invalid!(preferred_playlist_id => lang::trans("The selected :attribute is invalid.", &[("attribute", &lang::trans("Preferred Source (optional)", &[]))]));
     }
     if let Sometimes::Present(items) = &input.failover_playlists {
         let mut seen = Vec::new();
@@ -1109,7 +1109,7 @@ async fn check_auto_merge(input: &SourceForm, user_id: i64) -> laravel::Result<(
             let Some(id) = item.playlist_failover_id.as_ref() else {
                 continue;
             };
-            let attribute = lang::trans("Failover Playlist", &[]);
+            let attribute = lang::trans("Failover Source", &[]);
             if !playlists.contains(id) {
                 invalid!(format!("failover_playlists.{index}.playlist_failover_id") => lang::trans("The selected :attribute is invalid.", &[("attribute", &attribute)]));
             }

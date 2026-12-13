@@ -16,7 +16,7 @@ use crate::support::settings::GeneralSettings;
 
 /// `PRIORITY_ATTRIBUTES`: what the merge may rank a master by.
 pub(crate) const PRIORITY_ATTRIBUTES: [(&str, &str); 6] = [
-    ("playlist_priority", "📋 Playlist Priority (from failover list order)"),
+    ("playlist_priority", "📋 Source Priority (from failover list order)"),
     ("group_priority", "📁 Group Priority (from weights above)"),
     ("catchup_support", "⏪ Catch-up/Replay Support"),
     ("resolution", "📺 Resolution (requires stream analysis)"),
@@ -65,7 +65,7 @@ pub(crate) async fn merge_group_choices(user_id: Option<i64>) -> laravel::Result
 /// A failover playlist (Filament's simple repeater's item).
 #[laravel::input]
 pub struct FailoverPlaylist {
-    #[validate(required, label = "Failover Playlist")]
+    #[validate(required, label = "Failover Source")]
     pub(crate) playlist_failover_id: Option<String>,
 }
 
@@ -195,27 +195,27 @@ pub async fn merge_action(
         .icon(Icon::Shrink)
         .confirm(label, Some(description), "Merge now")
         .field(
-            Field::select("playlist_id", "Preferred Playlist", playlists.clone())
+            Field::select("playlist_id", "Preferred Source", playlists.clone())
                 .required()
                 .column_span_full()
-                .help("Select a playlist to prioritize as the master during the merge process."),
+                .help("Select a source to prioritize as the master during the merge process."),
         )
         .field(
             Field::repeater(
                 "failover_playlists",
-                "Failover Playlists",
-                vec![Field::select("playlist_failover_id", "Failover Playlists", playlists).required()],
+                "Failover Sources",
+                vec![Field::select("playlist_failover_id", "Failover Sources", playlists).required()],
                 1,
             )
             .repeater_items(
-                "Add failover playlist",
+                "Add failover source",
                 &["playlist_failover_id"],
-                "Failover Playlists",
+                "Failover Sources",
                 BTreeMap::new(),
             )
             .reorderable()
             .column_span_full()
-            .help("Select one or more playlists to use as failover source(s)."),
+            .help("Select one or more sources to use as failovers."),
         );
     if content == Content::Vod {
         action = action.field(
@@ -373,9 +373,9 @@ pub fn failover_default() -> Value {
 #[laravel::input]
 #[validate(anyone)]
 pub struct MergeForm {
-    #[validate(required, label = "Preferred Playlist")]
+    #[validate(required, label = "Preferred Source")]
     playlist_id: String,
-    #[validate(required, min_items(1), label = "Failover Playlists")]
+    #[validate(required, min_items(1), label = "Failover Sources")]
     failover_playlists: Vec<FailoverPlaylist>,
     #[validate(one_of("stream_id", "tmdb_id"))]
     merge_key: Option<String>,
@@ -460,7 +460,7 @@ pub async fn merge(user: &User, form: &MergeForm, content: Content, group: Optio
         {
             laravel::validation::invalid!(format!("failover_playlists.{index}.playlist_failover_id") => lang::trans(
                 "The :attribute field has a duplicate value.",
-                &[("attribute", &lang::get("Failover Playlists"))],
+                &[("attribute", &lang::get("Failover Sources"))],
             ));
         }
     }
@@ -602,8 +602,8 @@ pub async fn unmerge_action(user: &User, url: impl Into<String>, content: Conten
                 "Unmerge now",
             )
             .field(
-                Field::select("playlist_id", "Unmerge Playlist Episodes", playlists)
-                    .help("Playlist to unmerge episodes from (or leave empty to unmerge all)."),
+                Field::select("playlist_id", "Unmerge Source Episodes", playlists)
+                    .help("Source to unmerge episodes from (or leave empty to unmerge all)."),
             )
             .field(
                 Field::toggle("reactivate_channels", "Reactivate disabled episodes")
@@ -618,8 +618,8 @@ pub async fn unmerge_action(user: &User, url: impl Into<String>, content: Conten
             "Unmerge now",
         )
         .field(
-            Field::select("playlist_id", "Unmerge Playlist", playlists)
-                .help("Playlist to unmerge channels from (or leave empty to unmerge all)."),
+            Field::select("playlist_id", "Unmerge Source", playlists)
+                .help("Source to unmerge channels from (or leave empty to unmerge all)."),
         )
         .field(
             Field::toggle("reactivate_channels", "Reactivate disabled channels")

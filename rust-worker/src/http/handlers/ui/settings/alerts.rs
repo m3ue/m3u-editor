@@ -234,11 +234,11 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<laravel::inertia
                         Field::toggle("alerts_on_job_failed", "Notify on queued job failures")
                             .help("Sends an alert whenever a queued job (import, sync, probe, etc.) fails permanently after all retry attempts.")
                             .hidden_when_all(&no_channel),
-                        Field::toggle("alerts_on_import_failed", "Notify on playlist import failures")
-                            .help("Sends an alert when a playlist sync fails entirely, e.g. all provider URLs were unreachable.")
+                        Field::toggle("alerts_on_import_failed", "Notify on source import failures")
+                            .help("Sends an alert when a source sync fails entirely, e.g. all provider URLs were unreachable.")
                             .hidden_when_all(&no_channel),
-                        Field::toggle("alerts_on_sync_invalidated", "Notify on invalidated playlist syncs")
-                            .help("Sends an alert when a playlist sync is canceled because it would have removed more channels, groups or series than the invalidation threshold allows.")
+                        Field::toggle("alerts_on_sync_invalidated", "Notify on invalidated source syncs")
+                            .help("Sends an alert when a source sync is canceled because it would have removed more channels, groups or series than the invalidation threshold allows.")
                             .hidden_when_all(&no_channel),
                         Field::toggle("alerts_on_subscription_expiring", "Notify on expiring subscriptions")
                             .help("Creates an in-app notification and forwards it to enabled alert channels when an Xtream subscription is close to expiring."),

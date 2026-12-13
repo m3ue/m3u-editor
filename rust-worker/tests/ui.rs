@@ -204,7 +204,7 @@ async fn the_dashboard_counts_the_user_s_own_records(app: Application) -> larave
         .assert_inertia()
         .has_count("attention", 1)
         .equals("attention.0.key", "stale")
-        .equals("attention.0.label", "2 auto-sync playlists have not synced in 48h+")
+        .equals("attention.0.label", "2 auto-sync sources have not synced in 48h+")
         .equals("editor.latest", "9.9.9")
         .equals("editor.update_available", true)
         .equals("tv.settings_url", "/settings/tv-app");

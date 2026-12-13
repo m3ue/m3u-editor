@@ -186,7 +186,7 @@ pub async fn index(
                 .toggleable()
                 .sortable(),
             Column::toggle("recurring", "Recurring", "/channel-scrubbers/{key}/flags")
-                .tooltip("Run automatically after each playlist sync.")
+                .tooltip("Run automatically after each source sync.")
                 .toggleable()
                 .sortable(),
             Column::text("sync_time", "Sync Time").toggleable().sortable(),

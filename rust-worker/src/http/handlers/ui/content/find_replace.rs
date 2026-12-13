@@ -98,7 +98,7 @@ fn column_field(label: &str, columns: &[(&str, &str)]) -> Field {
     Field::select("column", label, options).required().default(columns[0].0)
 }
 
-/// The playlist scope of a header action: "All Playlists" (`all_on` by default), else one.
+/// The playlist scope of a header action: "All Sources" (`all_on` by default), else one.
 fn playlist_fields(
     action: Action,
     playlists: &[(String, String)],
@@ -106,7 +106,7 @@ fn playlist_fields(
     help: &str,
     playlist_help: &str,
 ) -> Action {
-    let mut all = Field::toggle("all_playlists", "All Playlists").help(help);
+    let mut all = Field::toggle("all_playlists", "All Sources").help(help);
     if all_on {
         all = all.on();
     }
@@ -174,8 +174,8 @@ pub async fn header_action(
         action,
         playlists,
         true,
-        "Apply find and replace to all playlists? If disabled, it will only apply to the selected playlist.",
-        "Select the playlist you would like to apply changes to.",
+        "Apply find and replace to all sources? If disabled, it will only apply to the selected source.",
+        "Select the source you would like to apply changes to.",
     )
     .field(use_regex_field());
     if !columns.is_empty() {
@@ -230,8 +230,8 @@ pub fn header_reset_action(
             .confirm("Undo Find & Replace", Some(description), "Reset now"),
         playlists,
         false,
-        "Apply reset to all playlists? If disabled, it will only apply to the selected playlist.",
-        "Select the playlist you would like to apply the reset to.",
+        "Apply reset to all sources? If disabled, it will only apply to the selected source.",
+        "Select the source you would like to apply the reset to.",
     );
     if !columns.is_empty() {
         action = action.field(column_field("Column to reset", columns));
@@ -267,7 +267,7 @@ impl FindReplaceForm {
         Ok(find)
     }
 
-    /// A header action's playlist: none for "All Playlists" (or a bulk action), else the user's
+    /// A header action's playlist: none for "All Sources" (or a bulk action), else the user's
     /// chosen one.
     pub async fn playlist_id(&self, user: &User) -> laravel::Result<Option<i64>> {
         if !self.keys.is_empty() || self.all_playlists != Some(false) {

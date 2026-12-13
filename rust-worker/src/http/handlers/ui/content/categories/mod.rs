@@ -78,7 +78,7 @@ pub async fn index(
     let table = table(&user, &query).await?;
     Ok(Index {
         subheading: lang::get(
-            "Manage series categories. Only enabled series will be automatically updated on Playlist sync, this includes fetching episodes and metadata. You can also manually sync series to update episodes and metadata.",
+            "Manage series categories. Only enabled series will be automatically updated on Source sync, this includes fetching episodes and metadata. You can also manually sync series to update episodes and metadata.",
         ),
         table,
     }
@@ -348,7 +348,7 @@ async fn header_actions(user: &User, playlists: &[(String, String)]) -> laravel:
     .await?;
     let reset = find_replace::header_reset_action(
         &format!("{PATH}/find-replace-reset"),
-        "Reset category names back to their original imported values. This will undo any find & replace changes for the selected playlist.",
+        "Reset category names back to their original imported values. This will undo any find & replace changes for the selected source.",
         playlists,
         &[],
     );

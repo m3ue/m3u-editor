@@ -50,7 +50,7 @@ pub(super) async fn bulk_actions(user: &User) -> laravel::Result<Vec<Action>> {
                 Field::select("playlist", "Playlist", playlists)
                     .required()
                     .sets_on_change(None, &[("group", serde_json::Value::Null)])
-                    .help("Select a playlist - only VODs in the selected playlist will be moved. Any VODs selected from another playlist will be ignored."),
+                    .help("Select a source - only VODs in the selected source will be moved. Any VODs selected from another source will be ignored."),
             )
             .field(
                 Field::select("group", "Group", Vec::<(String, String)>::new())

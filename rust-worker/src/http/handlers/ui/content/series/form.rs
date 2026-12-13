@@ -248,7 +248,7 @@ async fn form(user: &User, series: &Series) -> laravel::Result<Form> {
                     .placeholder("Add failover series"),
                 ],
             )
-            .description("The same series in other playlists, tried in order when an episode fails. Episodes are linked by TMDB ID, or by season and episode number."),
+            .description("The same series in other sources, tried in order when an episode fails. Episodes are linked by TMDB ID, or by season and episode number."),
         );
     }
 

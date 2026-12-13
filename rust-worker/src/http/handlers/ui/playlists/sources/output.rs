@@ -44,7 +44,7 @@ pub(super) async fn tab(playlist: &Playlist, user: &User, settings: &GeneralSett
     let toggle = |name: &str, label: &str| Field::toggle(name, label);
     let sync_logs_off = crate::config::editor().sync_logs_disabled();
     let mut sync_logs = toggle("sync_logs_enabled", "Enable Sync Logs")
-        .help("Retain logs of playlist syncs. This is useful for debugging and tracking changes to the playlist. This can lead to increased sync time and storage usage depending on the size of the playlist.")
+        .help("Retain logs of source syncs. This is useful for debugging and tracking changes to the source. This can lead to increased sync time and storage usage depending on the size of the source.")
         .disabled(sync_logs_off);
     if sync_logs_off {
         sync_logs = sync_logs.hint("Sync logs disabled globally in settings");
@@ -76,13 +76,13 @@ pub(super) async fn tab(playlist: &Playlist, user: &User, settings: &GeneralSett
             vec![
                 sync_logs,
                 toggle("auto_sort", "Channel Auto Sort")
-                    .info("You will need to re-sync your playlist, or wait for the next scheduled sync, if changing this. This will overwrite any existing channel sort order customization for this playlist.")
+                    .info("You will need to re-sync your source, or wait for the next scheduled sync, if changing this. This will overwrite any existing channel sort order customization for this source.")
                     .help("Automatically assign Channel sort number based on playlist order"),
                 toggle("auto_sort_groups", "Group Auto Sort")
-                    .info("You will need to re-sync your playlist, or wait for the next scheduled sync, if changing this. This will overwrite any existing group sort order customization for this playlist.")
+                    .info("You will need to re-sync your source, or wait for the next scheduled sync, if changing this. This will overwrite any existing group sort order customization for this source.")
                     .help("Automatically assign Group sort number based on playlist order"),
                 toggle("auto_sort_categories", "Category Auto Sort")
-                    .info("You will need to re-sync your playlist, or wait for the next scheduled sync, if changing this. This will overwrite any existing series category sort order customization for this playlist.")
+                    .info("You will need to re-sync your source, or wait for the next scheduled sync, if changing this. This will overwrite any existing series category sort order customization for this source.")
                     .help("Automatically assign Series Category sort number based on provider order"),
                 toggle("disable_catchup", "Disable catch-up")
                     .info("When enabled, catch-up attributes will be stripped from M3U output and Xtream API responses (tv_archive, tv_archive_duration, has_archive).")
@@ -137,7 +137,7 @@ pub(super) async fn tab(playlist: &Playlist, user: &User, settings: &GeneralSett
             .action(
                 FieldAction::new(
                     "get_provider_value",
-                    "Get from playlist status",
+                    "Get from source status",
                     format!("{}/provider-timezone", super::record_path(playlist)),
                 )
                 .icon(Icon::Clock),
@@ -608,7 +608,7 @@ pub(super) async fn apply(input: OutputForm, user: &User, after: &mut Playlist) 
     Ok(())
 }
 
-/// "Get from playlist status" beside the Provider Timezone: the timezone the provider last
+/// "Get from source status" beside the Provider Timezone: the timezone the provider last
 /// reported, filled into the form (saved with it).
 pub async fn provider_timezone(
     user: laravel::auth::Authenticated<User>,
@@ -629,7 +629,7 @@ pub async fn provider_timezone(
                 "success",
                 "Current Provider Timezone",
                 Some(&lang::trans(
-                    "Provider timezone retrieved from playlist status: :timezone. Press save changes to apply this value, or you can manually enter a different timezone if needed.",
+                    "Provider timezone retrieved from source status: :timezone. Press save changes to apply this value, or you can manually enter a different timezone if needed.",
                     &[("timezone", &timezone)],
                 )),
             )?;
@@ -638,7 +638,7 @@ pub async fn provider_timezone(
             "error",
             "Provider Timezone Not Found",
             Some(
-                "Provider timezone not found in playlist status. Make sure the playlist is connected and has synced at least once to retrieve this information.",
+                "Provider timezone not found in source status. Make sure the source is connected and has synced at least once to retrieve this information.",
             ),
         )?,
     }

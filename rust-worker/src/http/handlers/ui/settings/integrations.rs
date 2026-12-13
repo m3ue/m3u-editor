@@ -118,7 +118,7 @@ fn tmdb_tab() -> FormTab {
                     )
                     .column_span_full(),
                     Field::toggle("tmdb_auto_lookup_on_import", "Auto-lookup on metadata fetch")
-                        .help("Look up TMDB IDs when fetching metadata. May slow imports for large playlists."),
+                        .help("Look up TMDB IDs when fetching metadata. May slow imports for large sources."),
                     Field::toggle("tmdb_auto_create_groups", "Auto-create groups/categories from TMDB genres")
                         .help("Create groups (VOD) and categories (Series) from TMDB genres. When off, only existing ones are used."),
                     Field::toggle("tmdb_auto_enrich_on_fetch", "Auto-enrichment on request")

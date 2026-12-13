@@ -228,7 +228,7 @@ fn live_switches(aio: bool) -> Vec<FormSection> {
                 .help(if aio {
                     "AIOStreams-added channels cannot be probed."
                 } else {
-                    "Allow probing this channel when running playlist channel probe jobs."
+                    "Allow probing this channel when running source channel probe jobs."
                 }),
         ],
     )
@@ -378,7 +378,7 @@ async fn form(user: &User, kind: Kind, channel: Option<&Channel>) -> laravel::Re
         urls.push(
             Field::text("url", "Provider URL")
                 .disabled(true)
-                .info("The original URL from the playlist provider. This is read-only and cannot be modified. This URL is automatically updated on Playlist sync."),
+                .info("The original URL from the provider. This is read-only and cannot be modified. This URL is automatically updated on Source sync."),
         );
         urls.push(
             Field::text("url_custom", "URL Override")
@@ -393,7 +393,7 @@ async fn form(user: &User, kind: Kind, channel: Option<&Channel>) -> laravel::Re
             Field::text("logo_internal", "Provider Logo")
                 .note("tvg-logo")
                 .disabled(true)
-                .info("The original logo from the playlist provider. This is read-only and cannot be modified. This URL is automatically updated on Playlist sync."),
+                .info("The original logo from the provider. This is read-only and cannot be modified. This URL is automatically updated on Source sync."),
         );
         urls.push(
             Field::text("logo", "Logo Override")

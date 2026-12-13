@@ -69,22 +69,22 @@ pub(super) async fn tab(playlist: &Playlist) -> laravel::Result<FormTab> {
 
     let mut sections = vec![
         FormSection::new(
-            Some("Playlist Processing"),
+            Some("Source Processing"),
             vec![
                 xtream_only(
                     Field::toggle("import_via_category", "Fetch by category")
-                        .info("This may slow down the import process but can help with larger playlists that time out when fetching all items at once.")
-                        .help("When enabled, the playlist will fetch items by category."),
+                        .info("This may slow down the import process but can help with larger sources that time out when fetching all items at once.")
+                        .help("When enabled, the source will fetch items by category."),
                 ),
-                Field::toggle("preprocess", "Preprocess playlist").help(
-                    "When enabled, the playlist will be preprocessed before importing. You can then select which groups you would like to import.",
+                Field::toggle("preprocess", "Preprocess source").help(
+                    "When enabled, the source will be preprocessed before importing. You can then select which groups you would like to import.",
                 ),
                 Field::toggle("use_regex", "Use regex for filtering")
                     .visible_when("preprocess")
                     .help("When enabled, groups will be included based on regex pattern match instead of prefix."),
             ],
         )
-        .description("Processing settings for the playlist")
+        .description("Processing settings for the source")
         .columns(2),
         FormSection::new(
             Some("Live channel processing"),
@@ -98,7 +98,7 @@ pub(super) async fn tab(playlist: &Playlist) -> laravel::Result<FormTab> {
                     ("Select live groups", "Search live groups"),
                 )
                 .clearable("Are you sure you want to clear all selected live groups?")
-                .help("NOTE: If the list is empty, sync the playlist and check again once complete."),
+                .help("NOTE: If the list is empty, sync the source and check again once complete."),
                 prefixes("included_group_prefixes", "Live group prefixes to import", "groups"),
             ],
         )
@@ -116,7 +116,7 @@ pub(super) async fn tab(playlist: &Playlist) -> laravel::Result<FormTab> {
                     ("Select VOD groups", "Search VOD groups"),
                 )
                 .clearable("Are you sure you want to clear all selected VOD groups?")
-                .help("NOTE: If the list is empty, sync the playlist and check again once complete."),
+                .help("NOTE: If the list is empty, sync the source and check again once complete."),
                 prefixes("included_vod_group_prefixes", "VOD group prefixes to import", "vod_groups"),
             ],
         )
@@ -135,7 +135,7 @@ pub(super) async fn tab(playlist: &Playlist) -> laravel::Result<FormTab> {
                     ("Select categories", "Search categories"),
                 )
                 .clearable("Are you sure you want to clear all selected categories?")
-                .help("NOTE: If the list is empty, sync the playlist and check again once complete."),
+                .help("NOTE: If the list is empty, sync the source and check again once complete."),
                 prefixes("included_category_prefixes", "Category prefixes to import", "categories"),
             ],
         )
@@ -170,7 +170,7 @@ pub(super) async fn tab(playlist: &Playlist) -> laravel::Result<FormTab> {
                     .help("Keeps stored details, artwork and episode data (manual edits or TMDB) on existing series during provider syncs. The provider only fills blank fields."),
             ],
         )
-        .description("Processing options for playlist series")
+        .description("Processing options for source series")
         .visible_when_equals("xtream", "1")
         .columns(3),
         FormSection::new(
@@ -191,7 +191,7 @@ pub(super) async fn tab(playlist: &Playlist) -> laravel::Result<FormTab> {
                     .help("Keeps stored details, rating, year and added date (manual edits or TMDB) on existing movies during provider syncs."),
             ],
         )
-        .description("Processing options for playlist VOD")
+        .description("Processing options for source VOD")
         .visible_when_equals("xtream", "1")
         .columns(3),
     ];
@@ -310,7 +310,7 @@ fn probing_section() -> FormSection {
             ),
         ],
     )
-    .description("Configure automatic stream probing after each playlist sync.")
+    .description("Configure automatic stream probing after each source sync.")
     .columns(2)
 }
 
@@ -968,11 +968,11 @@ pub(super) async fn rules_sections(playlist: &Playlist) -> laravel::Result<Vec<F
 
     Ok(vec![
         FormSection::new(Some("Find & Replace Rules"), vec![find_replace])
-            .description("Define find & replace rules that automatically run after each playlist sync. Rules execute in order."),
+            .description("Define find & replace rules that automatically run after each source sync. Rules execute in order."),
         FormSection::new(Some("Auto Enable/Disable Rules"), vec![enable_rules])
-            .description(r#"Automatically enable or disable channels whose title or name matches a regex pattern, re-evaluated after each playlist sync. Rules run in order and the last matching rule wins; channels matching no rule keep their current state. Useful for event channels that providers rename between syncs (e.g. disable "NO EVENT" placeholders)."#),
+            .description(r#"Automatically enable or disable channels whose title or name matches a regex pattern, re-evaluated after each source sync. Rules run in order and the last matching rule wins; channels matching no rule keep their current state. Useful for event channels that providers rename between syncs (e.g. disable "NO EVENT" placeholders)."#),
         FormSection::new(Some("Sort Alpha Configs"), vec![sort_alpha])
-            .description("Define sort configurations that automatically run after each playlist sync. Configurations execute in order."),
+            .description("Define sort configurations that automatically run after each source sync. Configurations execute in order."),
     ])
 }
 
@@ -1208,28 +1208,28 @@ async fn auto_merge_sections(playlist: &Playlist) -> laravel::Result<Vec<FormSec
                     .help("Match series by TMDB or TVDB ID, then link their episodes."),
             ],
         )
-        .description("After each sync, link duplicates across your playlists as failovers. Turn on each type of content you want merged.")
+        .description("After each sync, link duplicates across your sources as failovers. Turn on each type of content you want merged.")
         .columns(3),
         FormSection::new(
             Some("Merge sources"),
             vec![
-                Field::select("preferred_playlist_id", "Preferred Playlist (optional)", pairs(&playlists))
+                Field::select("preferred_playlist_id", "Preferred Source (optional)", pairs(&playlists))
                     .placeholder("Use this playlist only")
                     .column_span_full()
-                    .help("If set, channels, movies, and series from this playlist are preferred as master during merge. Leave empty to prefer this playlist."),
+                    .help("If set, channels, movies, and series from this source are preferred as master during merge. Leave empty to prefer this source."),
                 Field::repeater(
                     "failover_playlists",
-                    "Additional Failover Playlists (optional)",
+                    "Additional Failover Sources (optional)",
                     vec![
-                        Field::select("playlist_failover_id", "Failover Playlist", pairs(&playlists))
+                        Field::select("playlist_failover_id", "Failover Source", pairs(&playlists))
                             .required(),
                     ],
                     1,
                 )
-                .repeater_items("Add failover playlist", &["playlist_failover_id"], "Failover Playlist", BTreeMap::new())
+                .repeater_items("Add failover source", &["playlist_failover_id"], "Failover Source", BTreeMap::new())
                 .reorderable()
                 .column_span_full()
-                .help("Playlists to take failovers from, in order. Leave empty to only merge duplicates within this playlist."),
+                .help("Sources to take failovers from, in order. Leave empty to only merge duplicates within this source."),
             ],
         )
         .hidden_when_all(&merges_nothing),

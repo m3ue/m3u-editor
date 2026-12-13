@@ -104,7 +104,7 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<laravel::inertia
     let mut cooldown = Field::number("failed_retry_cooldown_minutes", "Failed sync retry cooldown", Some(1), None)
         .placeholder("15")
         .suffix("minutes")
-        .info("Playlists only retry when \"Auto resync on failure\" is enabled on the playlist, up to its max retry attempts. Invalidated playlist syncs always wait for the next scheduled sync.")
+        .info("Sources only retry when \"Auto resync on failure\" is enabled on the source, up to its max retry attempts. Invalidated source syncs always wait for the next scheduled sync.")
         .help("Minutes to wait before automatically retrying a failed playlist or EPG sync.");
     if overrides.cooldown.is_some() {
         cooldown = cooldown.disabled(true).hint(ENV_HINT);
