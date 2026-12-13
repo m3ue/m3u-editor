@@ -2,7 +2,10 @@
 //! the header's merge, metadata, TMDB, .strm sync, date sort and Find & Replace actions, the
 //! bulk and row actions, and the edit page with its episodes.
 
-use app::jobs::{FindAndReplace, MergePlaylistSeries, ProbeVodStreams, ProcessSeriesMetadata, RunFollowUps, Unmerge};
+use app::jobs::{
+    CacheNow, FindAndReplace, MergePlaylistSeries, ProbeVodStreams, ProcessSeriesMetadata, QueueCachedContentDownloads,
+    RunFollowUps, Unmerge,
+};
 use app::models::User;
 use laravel::db::{self, Values, col};
 use laravel::queue;
@@ -713,5 +716,134 @@ async fn listing_a_series_episodes(app: Application) -> laravel::Result<()> {
         .await
         .assert_redirect();
     assert_eq!(column::<bool>("episodes", second, "enabled").await?, Some(true));
+    Ok(())
+}
+
+#[laravel::test]
+async fn caching_a_series_its_seasons_and_episodes(app: Application) -> laravel::Result<()> {
+    let queue = queue::fake().only::<CacheNow>().only::<QueueCachedContentDownloads>();
+    let alice = user("alice@example.com").await?;
+    let provider = playlist(&alice, "Provider").await?;
+    let drama = series(&alice, provider, "Drama", Values::new()).await?;
+    let empty = series(&alice, provider, "Empty", Values::new()).await?;
+    let pilot = episode(
+        &alice,
+        provider,
+        drama,
+        Values::new()
+            .set("season", 1)
+            .set("episode_num", 1)
+            .set("url", "http://provider.test/drama/1.mkv"),
+    )
+    .await?;
+    episode(
+        &alice,
+        provider,
+        drama,
+        Values::new()
+            .set("season", 2)
+            .set("episode_num", 1)
+            .set("url", "http://provider.test/drama/2.m3u8"),
+    )
+    .await?;
+
+    // Nothing to cache while caching is off
+    app.get("/series?sort=name&direction=asc")
+        .acting_as(&alice)
+        .await
+        .assert_inertia()
+        .equals(
+            "table.rows.0.actions",
+            json!([
+                "move",
+                "fetch_tmdb_ids",
+                "process",
+                "sync",
+                "probe",
+                "delete",
+                "edit",
+                "view"
+            ]),
+        );
+    db::table("settings")
+        .insert(
+            Values::new()
+                .set("group", "general")
+                .set("name", "enable_cache")
+                .set("payload", db::raw!("'true'::json")),
+        )
+        .await?;
+    app.get("/series?sort=name&direction=asc")
+        .acting_as(&alice)
+        .await
+        .assert_inertia()
+        .equals("table.rows.0.key", drama.to_string())
+        .equals(
+            "table.rows.0.actions",
+            json!([
+                "move",
+                "fetch_tmdb_ids",
+                "process",
+                "sync",
+                "probe",
+                "cache_seasons",
+                "cache_all_episodes",
+                "delete",
+                "edit",
+                "view"
+            ]),
+        )
+        .equals(
+            "table.rows.0.overrides.cache_seasons.fields.0.input.options.1.label",
+            "Season 2 (1 episode)",
+        )
+        // A series without episodes can't be cached yet
+        .equals("table.rows.1.key", empty.to_string())
+        .equals("table.rows.1.disabled", json!(["cache_seasons", "cache_all_episodes"]));
+
+    app.post(format!("/series/{drama}/cache-seasons"))
+        .acting_as(&alice)
+        .json(json!({"seasons": ["2"]}))
+        .await
+        .assert_redirect();
+    queue.assert_pushed_where::<QueueCachedContentDownloads>(|job| {
+        job.kind == "series" && job.ids == vec![drama] && job.seasons == Some(vec![2])
+    });
+    app.post(format!("/series/{drama}/cache-all"))
+        .acting_as(&alice)
+        .await
+        .assert_redirect();
+    app.post("/series/cache-all")
+        .acting_as(&alice)
+        .json(json!({"keys": [drama.to_string(), empty.to_string()]}))
+        .await
+        .assert_redirect();
+    queue.assert_pushed_times::<QueueCachedContentDownloads>(3);
+
+    // The episodes: Cache Now only where the source can be cached (not a manifest)
+    app.get(format!("/series/{drama}/edit"))
+        .acting_as(&alice)
+        .await
+        .assert_inertia()
+        .equals("table.rows.0.actions", json!(["cache_now"]))
+        .equals("table.rows.1.actions", json!([]))
+        .equals("actions.1.name", "cache_seasons");
+    app.post(format!("/episodes/{pilot}/cache-now"))
+        .acting_as(&alice)
+        .await
+        .assert_redirect();
+    queue.assert_pushed_where::<CacheNow>(|job| job.kind == "episode" && job.id == pilot);
+    app.post("/episodes/cache-now")
+        .acting_as(&alice)
+        .json(json!({"keys": [pilot.to_string()]}))
+        .await
+        .assert_redirect();
+    queue.assert_pushed_where::<QueueCachedContentDownloads>(|job| job.kind == "episodes" && job.ids == vec![pilot]);
+
+    let bob = user("bob@example.com").await?;
+    app.post(format!("/episodes/{pilot}/cache-now"))
+        .acting_as(&bob)
+        .await
+        .assert_not_found();
     Ok(())
 }

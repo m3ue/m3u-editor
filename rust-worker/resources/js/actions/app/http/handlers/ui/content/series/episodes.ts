@@ -3,6 +3,22 @@
 
 import { action as $action, type ParamValue as $Value } from '../../../../../../../wayfinder';
 
+/** `POST /episodes/{record}/cache-now`: `app::http::handlers::ui::content::series::episodes::cache_now` */
+export const cacheNow = $action<{ record: $Value } | [record: $Value] | $Value, ['post']>({
+    handler: 'app::http::handlers::ui::content::series::episodes::cache_now',
+    methods: ['post'],
+    uri: '/episodes/{record}/cache-now',
+    segments: ['episodes', ['', { name: 'record' }], 'cache-now'],
+});
+
+/** `POST /episodes/cache-now`: `app::http::handlers::ui::content::series::episodes::cache_selected` */
+export const cacheSelected = $action<void, ['post']>({
+    handler: 'app::http::handlers::ui::content::series::episodes::cache_selected',
+    methods: ['post'],
+    uri: '/episodes/cache-now',
+    segments: ['episodes', 'cache-now'],
+});
+
 /** `POST /episodes/disable`: `app::http::handlers::ui::content::series::episodes::disable` */
 export const disable = $action<void, ['post']>({
     handler: 'app::http::handlers::ui::content::series::episodes::disable',
@@ -51,4 +67,4 @@ export const probe = $action<void, ['post']>({
     segments: ['episodes', 'probe'],
 });
 
-export default { disable, disableProbing, enable, enableProbing, flags, probe };
+export default { cacheNow, cacheSelected, disable, disableProbing, enable, enableProbing, flags, probe };

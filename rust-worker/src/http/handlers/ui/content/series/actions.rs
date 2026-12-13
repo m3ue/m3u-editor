@@ -16,7 +16,7 @@ use crate::http::handlers::ui::content::find_replace::{self, FindReplaceForm};
 use crate::http::handlers::ui::content::tmdb;
 use crate::http::handlers::ui::resource::list::{AfterDelete, Selected, fresh_timestamp};
 use crate::http::handlers::ui::resource::{Action, Choice, Field, Icon, Variant, toast};
-use crate::jobs::{ProcessSeriesMetadata, RunFollowUps};
+use crate::jobs::{ProcessSeriesMetadata, QueueCachedContentDownloads, RunFollowUps};
 use crate::media::logo_cache;
 use crate::models::{Category, Episode, Series, User};
 use crate::playlist::find_replace::{Options, Scope};
@@ -25,8 +25,7 @@ use crate::support::lang;
 
 const PROBE: &str = "Probe all episodes of this series with ffprobe to collect stream metadata (codec, resolution, bitrate, HDR). This data enables Trash Guide naming with stream-stat-based detection.";
 
-/// The row's menu (`getTableActions()`'s `ActionGroup`). Manual TMDB Search and the cache
-/// actions come later.
+/// The row's menu (`getTableActions()`'s `ActionGroup`). Manual TMDB Search comes later.
 pub(super) fn row_actions() -> Vec<Action> {
     let one = format!("{PATH}/{{key}}");
     vec![
@@ -83,6 +82,8 @@ pub(super) fn row_actions() -> Vec<Action> {
                 Action::post("probe", "Probe Episode Streams", format!("{one}/probe"))
                     .icon(Icon::Signal)
                     .confirm("Probe Episode Streams", Some(PROBE), "Start probing"),
+                cache_seasons_action("{key}", "", Vec::new()),
+                cache_all_action(""),
                 Action::delete("delete", "Delete", one.clone()).confirm(
                     "Delete",
                     Some("Are you sure you want to delete this series? This will delete all episodes and seasons for this series. This action cannot be undone."),
@@ -97,8 +98,157 @@ pub(super) fn row_actions() -> Vec<Action> {
     ]
 }
 
+/// "Cache seasons" on one series (`getCacheSeasonsAction()`): its seasons, each with its
+/// episode count, to pick from, its confirmation naming `name`.
+pub(in crate::http::handlers::ui::content) fn cache_seasons_action(
+    key: &str,
+    name: &str,
+    seasons: Vec<(String, String, Option<String>)>,
+) -> Action {
+    Action::post("cache_seasons", "Cache seasons", format!("{PATH}/{key}/cache-seasons"))
+        .icon(Icon::Download)
+        .confirm(
+            "Cache seasons",
+            Some(&lang::trans(
+                "Queue background downloads of every episode in the selected seasons of \":name\" to local storage, or request them from Sonarr if Sonarr is set up for caching. Episodes that are already cached or queued are skipped.",
+                &[("name", &name)],
+            )),
+            "Cache seasons",
+        )
+        .field(Field::checkboxes("seasons", "Seasons", seasons).required())
+}
+
+/// Cache seasons for a series' page header (`EditSeries` and `ViewSeries`): while caching is
+/// on and the series is on a playlist with episodes to cache.
+pub(in crate::http::handlers::ui::content) async fn cache_seasons_header(
+    series: &Series,
+) -> laravel::Result<Option<Action>> {
+    if series.playlist_id.is_none()
+        || !crate::proxy::cached::is_enabled(&crate::support::settings::GeneralSettings::load().await?)
+    {
+        return Ok(None);
+    }
+    let seasons = season_choices(&[series.id])
+        .await?
+        .remove(&series.id)
+        .unwrap_or_default();
+    if seasons.is_empty() {
+        return Ok(None);
+    }
+    let name = series.name.clone().unwrap_or_default();
+    Ok(Some(cache_seasons_action(&series.id.to_string(), &name, seasons)))
+}
+
+/// "Cache all episodes" on one series (`getCacheAllEpisodesAction()`), its confirmation naming
+/// `name`.
+pub(in crate::http::handlers::ui::content) fn cache_all_action(name: &str) -> Action {
+    Action::post("cache_all_episodes", "Cache all episodes", format!("{PATH}/{{key}}/cache-all"))
+        .icon(Icon::Download)
+        .confirm(
+            "Cache all episodes?",
+            Some(&lang::trans(
+                "Queue background downloads of every episode of \":name\" to local storage, or add the series to Sonarr if Sonarr is set up for caching. Episodes that are already cached or queued are skipped.",
+                &[("name", &name)],
+            )),
+            "Cache all episodes",
+        )
+}
+
+/// Each series' seasons with their episode counts, as Cache seasons offers them.
+pub(in crate::http::handlers::ui::content) async fn season_choices(
+    series_ids: &[i64],
+) -> laravel::Result<BTreeMap<i64, Vec<(String, String, Option<String>)>>> {
+    let mut choices: BTreeMap<i64, Vec<(String, String, Option<String>)>> = BTreeMap::new();
+    if series_ids.is_empty() {
+        return Ok(choices);
+    }
+    let rows: Vec<(i64, i32, i64)> = db::table("episodes")
+        .select([
+            db::col("series_id").into(),
+            db::col("season").into(),
+            db::raw!("COUNT(*)").alias("episode_count"),
+        ] as [db::Selection; 3])
+        .filter(
+            db::col("series_id").is_in(series_ids.to_vec())
+                & db::col("season").is_not_null()
+                & db::col("is_aio_failover_clone").eq(false),
+        )
+        .group_by(["series_id", "season"])
+        .order_by(db::col("series_id").asc())
+        .order_by(db::col("season").asc())
+        .get()
+        .await?;
+    for (series_id, season, count) in rows {
+        let label = lang::choice(
+            "Season :season (:count episode)|Season :season (:count episodes)",
+            count,
+            &[("season", &season), ("count", &count)],
+        );
+        choices
+            .entry(series_id)
+            .or_default()
+            .push((season.to_string(), label, None));
+    }
+    Ok(choices)
+}
+
+/// "Cache all episodes" (`QueueCacheDownloads`, `series`).
+pub async fn cache_all(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Redirect> {
+    let series = find(&user, id).await?;
+    queue_cache(&user, vec![series.id], None).await
+}
+
+#[laravel::input]
+#[validate(anyone)]
+pub struct SeasonsForm {
+    #[validate(required, min_items(1))]
+    seasons: Vec<String>,
+}
+
+/// "Cache seasons": only the picked seasons' episodes.
+pub async fn cache_seasons(
+    user: Authenticated<User>,
+    Params(id): Params<i64>,
+    Valid(input): Valid<SeasonsForm>,
+) -> laravel::Result<Redirect> {
+    let series = find(&user, id).await?;
+    let seasons = input
+        .seasons
+        .iter()
+        .map(|season| crate::support::numbers::int(season))
+        .collect();
+    queue_cache(&user, vec![series.id], Some(seasons)).await
+}
+
+/// "Cache all episodes" on the selection.
+pub async fn cache_all_selected(user: Authenticated<User>, Valid(input): Valid<Selected>) -> laravel::Result<Redirect> {
+    let ids = ids(&user, &input.keys).await?;
+    queue_cache(&user, ids, None).await
+}
+
+/// The series' episodes queued in the background, which sends one summary.
+async fn queue_cache(user: &User, ids: Vec<i64>, seasons: Option<Vec<i64>>) -> laravel::Result<Redirect> {
+    QueueCachedContentDownloads {
+        kind: "series".to_owned(),
+        ids,
+        user_id: user.id,
+        seasons,
+    }
+    .dispatch()
+    .await?;
+    toast(
+        "success",
+        "Caching started",
+        Some(&lang::get(
+            "Cache downloads are being queued in the background. You will be notified once the process is complete.",
+        )),
+    )?;
+    Ok(Redirect::back())
+}
+
 /// The bulk actions, a menu per section (`BulkModalActionGroup::section()`).
 pub(super) async fn bulk_actions(user: &User) -> laravel::Result<Vec<Action>> {
+    let caching = crate::proxy::cached::is_enabled(&crate::support::settings::GeneralSettings::load().await?);
     let url = |path: &str| format!("{PATH}/{path}");
     let playlist_and_groups = vec![
         add_to::custom_playlist_action(
@@ -232,14 +382,31 @@ pub(super) async fn bulk_actions(user: &User) -> laravel::Result<Vec<Action>> {
             "Delete",
         ),
     ];
-    Ok(vec![
+    Ok([
         Action::group("playlist_groups", "Playlist & Groups", playlist_and_groups),
         Action::group("poster", "Poster", poster),
         Action::group("metadata", "Series Metadata", metadata),
         Action::group("find_replace", "Find & Replace", find_replace),
         Action::group("probing", "Probing", probing),
-        Action::group("enable_disable", "Enable / Disable", enabling),
-    ])
+    ]
+    .into_iter()
+    .chain(caching.then(|| {
+        Action::group(
+            "caching",
+            "Caching",
+            vec![
+                Action::post("cache_all_episodes", "Cache all episodes", url("cache-all"))
+                    .icon(Icon::Download)
+                    .confirm(
+                        "Cache all episodes from selected series?",
+                        Some("Queue background downloads of every episode of every selected series to local storage, or add each series to Sonarr if Sonarr is set up for caching. Episodes that are already cached, queued, or have no cacheable source URL are skipped."),
+                        "Cache all episodes",
+                    ),
+            ],
+        )
+    }))
+    .chain([Action::group("enable_disable", "Enable / Disable", enabling)])
+    .collect())
 }
 
 /// The selected series that are the user's, in id order.
@@ -416,7 +583,11 @@ pub struct MetadataForm {
 }
 
 /// `ProcessSeries` over the series (the row's doesn't sync its stream files).
-pub(super) async fn process_series(ids: Vec<i64>, overwrite_existing: bool, sync_stream_files: bool) -> laravel::Result<()> {
+pub(super) async fn process_series(
+    ids: Vec<i64>,
+    overwrite_existing: bool,
+    sync_stream_files: bool,
+) -> laravel::Result<()> {
     if ids.is_empty() {
         return Ok(());
     }

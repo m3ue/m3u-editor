@@ -90,6 +90,7 @@ pub(super) fn routes(route: &mut Router) {
     route.post("/series/enable-probing", series::actions::enable_probing);
     route.post("/series/disable-probing", series::actions::disable_probing);
     route.post("/series/probe", series::actions::probe_selected);
+    route.post("/series/cache-all", series::actions::cache_all_selected);
     route.post("/series/enable", series::actions::enable);
     route.post("/series/disable", series::actions::disable);
     route.delete("/series", series::actions::destroy_selected);
@@ -99,6 +100,8 @@ pub(super) fn routes(route: &mut Router) {
     route.post("/series/{record}/process", series::actions::process);
     route.post("/series/{record}/sync-strm", series::actions::sync_strm);
     route.post("/series/{record}/probe", series::actions::probe);
+    route.post("/series/{record}/cache-all", series::actions::cache_all);
+    route.post("/series/{record}/cache-seasons", series::actions::cache_seasons);
     route.delete("/series/{record}", series::actions::destroy);
     route.get("/series/{record}/edit", series::form::edit);
     route.post("/episodes/enable", series::episodes::enable);
@@ -106,6 +109,8 @@ pub(super) fn routes(route: &mut Router) {
     route.post("/episodes/enable-probing", series::episodes::enable_probing);
     route.post("/episodes/disable-probing", series::episodes::disable_probing);
     route.post("/episodes/probe", series::episodes::probe);
+    route.post("/episodes/cache-now", series::episodes::cache_selected);
+    route.post("/episodes/{record}/cache-now", series::episodes::cache_now);
     route.put("/episodes/{record}/flags", series::episodes::flags);
     route.put("/series/{record}", series::form::update);
     route.get("/series/{record}/failover-series", series::form::failover_series);

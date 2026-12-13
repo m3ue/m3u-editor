@@ -231,9 +231,11 @@ pub async fn show_series(
     let (mut media, seasons) = series_media(&record, &environment).await?;
     media.link_cast("/actor-filmography", record.playlist_id);
     let enabled = media.enabled;
+    let mut actions = header("series", record.id, enabled);
+    actions.extend(super::series::actions::cache_seasons_header(&record).await?);
     Ok(Show {
         title: media.name.clone(),
-        actions: header("series", record.id, enabled),
+        actions,
         media,
         seasons,
     }

@@ -3,6 +3,30 @@
 
 import { action as $action, type ParamValue as $Value } from '../../../../../../../wayfinder';
 
+/** `POST /series/{record}/cache-all`: `app::http::handlers::ui::content::series::actions::cache_all` */
+export const cacheAll = $action<{ record: $Value } | [record: $Value] | $Value, ['post']>({
+    handler: 'app::http::handlers::ui::content::series::actions::cache_all',
+    methods: ['post'],
+    uri: '/series/{record}/cache-all',
+    segments: ['series', ['', { name: 'record' }], 'cache-all'],
+});
+
+/** `POST /series/cache-all`: `app::http::handlers::ui::content::series::actions::cache_all_selected` */
+export const cacheAllSelected = $action<void, ['post']>({
+    handler: 'app::http::handlers::ui::content::series::actions::cache_all_selected',
+    methods: ['post'],
+    uri: '/series/cache-all',
+    segments: ['series', 'cache-all'],
+});
+
+/** `POST /series/{record}/cache-seasons`: `app::http::handlers::ui::content::series::actions::cache_seasons` */
+export const cacheSeasons = $action<{ record: $Value } | [record: $Value] | $Value, ['post']>({
+    handler: 'app::http::handlers::ui::content::series::actions::cache_seasons',
+    methods: ['post'],
+    uri: '/series/{record}/cache-seasons',
+    segments: ['series', ['', { name: 'record' }], 'cache-seasons'],
+});
+
 /** `POST /series/custom-playlist`: `app::http::handlers::ui::content::series::actions::custom_playlist` */
 export const customPlaylist = $action<void, ['post']>({
     handler: 'app::http::handlers::ui::content::series::actions::custom_playlist',
@@ -179,4 +203,4 @@ export const syncStrmSelected = $action<void, ['post']>({
     segments: ['series', 'sync-strm-selected'],
 });
 
-export default { customPlaylist, destroy, destroySelected, disable, disableProbing, enable, enableProbing, fetchTmdb, fetchTmdbSelected, findReplaceSelected, moveOne, moveSelected, moveTargets, poster, probe, probeSelected, process, processSelected, refreshPosterCache, seriesMoveTargets, syncStrm, syncStrmSelected };
+export default { cacheAll, cacheAllSelected, cacheSeasons, customPlaylist, destroy, destroySelected, disable, disableProbing, enable, enableProbing, fetchTmdb, fetchTmdbSelected, findReplaceSelected, moveOne, moveSelected, moveTargets, poster, probe, probeSelected, process, processSelected, refreshPosterCache, seriesMoveTargets, syncStrm, syncStrmSelected };

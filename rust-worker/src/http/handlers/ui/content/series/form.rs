@@ -34,12 +34,13 @@ pub struct Edit {
     table: Table,
 }
 
-/// The header's menu (`EditSeries::getHeaderActions()`). View Series and Cache seasons come
-/// later.
-fn header_actions(series: &Series) -> Vec<Action> {
+/// The header's menu (`EditSeries::getHeaderActions()`), with Cache seasons while caching is
+/// on and the series has episodes to cache.
+async fn header_actions(series: &Series) -> laravel::Result<Vec<Action>> {
     let one = format!("{PATH}/{}", series.id);
-    vec![
-        Action::visit("view", "View Series", one.clone()).icon(Icon::Eye),
+    let mut actions = vec![Action::visit("view", "View Series", one.clone()).icon(Icon::Eye)];
+    actions.extend(super::actions::cache_seasons_header(series).await?);
+    actions.push(
         Action::group(
             "actions",
             "Actions",
@@ -80,7 +81,8 @@ fn header_actions(series: &Series) -> Vec<Action> {
             ],
         )
         .icon(Icon::Ellipsis),
-    ]
+    );
+    Ok(actions)
 }
 
 /// The edit page, with the series' episodes below the form.
@@ -94,7 +96,7 @@ pub async fn edit(
     let root_url = crate::http::base_url::root_url(&request);
     Ok(Edit {
         title: series.name.clone().unwrap_or_default(),
-        actions: header_actions(&series),
+        actions: header_actions(&series).await?,
         form: form(&user, &series).await?,
         table: super::episodes::table(&user, &series, &query, &root_url).await?,
     }

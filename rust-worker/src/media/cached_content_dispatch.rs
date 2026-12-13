@@ -181,6 +181,12 @@ pub fn can_cache_channel(is_vod: bool, playlist_id: Option<i64>, url_custom: Opt
     is_vod && source_cacheable(playlist_id, source)
 }
 
+/// `canCache()` for an episode's columns: on a playlist, with a source that isn't an HLS
+/// manifest.
+pub fn can_cache_episode(playlist_id: i64, url: Option<&str>) -> bool {
+    source_cacheable(Some(playlist_id).filter(|id| *id != 0), url.unwrap_or_default())
+}
+
 /// `requeue()` for the Cached Downloads' Retry: while caching is on and the row's movie or
 /// episode can still be cached, its file removed, the row back to Pending and queued again.
 pub async fn retry(file: &CachedContentFile, timezone: &TimeZone) -> laravel::Result<bool> {

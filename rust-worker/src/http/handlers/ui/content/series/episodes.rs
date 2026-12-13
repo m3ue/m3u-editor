@@ -14,6 +14,8 @@ use crate::http::handlers::ui::content::channels::stats_empty;
 
 use crate::http::handlers::ui::resource::list::{Selected, fresh_timestamp, since};
 use crate::http::handlers::ui::resource::{self, Action, Column, Icon, Row, Table, TableQuery, Tone, Variant, toast};
+use crate::jobs::{CacheNow, QueueCachedContentDownloads};
+use crate::media::cached_content_dispatch;
 use crate::media::logos::Logos;
 use crate::models::{Category, Episode, Series, User};
 use crate::playlist::output::m3u::Environment;
@@ -96,6 +98,7 @@ pub(super) async fn table(user: &User, series: &Series, query: &TableQuery, root
         None => None,
     };
 
+    let caching = crate::proxy::cached::is_enabled(&settings);
     let mut rows = Vec::with_capacity(records.len());
     for episode in &records {
         let title = episode.title.clone().unwrap_or_default();
@@ -119,6 +122,11 @@ pub(super) async fn table(user: &User, series: &Series, query: &TableQuery, root
             .cell("rating", info(episode, "rating"))
             .cell("release_date", released(info(episode, "release_date")))
             .cell("probe_enabled", episode.probe_enabled);
+        if caching && cached_content_dispatch::can_cache_episode(episode.playlist_id, episode.url.as_deref()) {
+            row = row
+                .actions(&["cache_now"])
+                .action(cache_now_action(&episode_title(episode)));
+        }
         if let Some(plot) = plot {
             row = row.tooltip("plot", plot);
         }
@@ -169,8 +177,8 @@ pub(super) async fn table(user: &User, series: &Series, query: &TableQuery, root
         sort,
         pagination,
         header_actions: Vec::new(),
-        row_actions: Vec::new(),
-        bulk_actions: bulk_actions(),
+        row_actions: vec![cache_now_action("")],
+        bulk_actions: bulk_actions(caching),
         empty: "No episodes".to_owned(),
         record_action: None,
         poll: None,
@@ -210,10 +218,42 @@ fn columns() -> Vec<Column> {
     ]
 }
 
-/// The bulk actions (`toolbarActions()`). Cache selected episodes comes later.
-fn bulk_actions() -> Vec<Action> {
+/// "Cache Now" on one episode, its confirmation naming it (its title, else its number).
+fn cache_now_action(title: &str) -> Action {
+    Action::post("cache_now", "Cache Now", format!("{PATH}/{{key}}/cache-now"))
+        .icon(Icon::Download)
+        .icon_only()
+        .confirm(
+            "Cache this episode?",
+            Some(&lang::trans(
+                "Dispatch a background job to download \":title\" to local storage for offline playback, or request it from Sonarr if Sonarr is set up for caching.",
+                &[("title", &title)],
+            )),
+            "Cache now",
+        )
+}
+
+/// `$record->title ?: __('Episode :seasonx:episode')`.
+fn episode_title(episode: &Episode) -> String {
+    episode
+        .title
+        .clone()
+        .filter(|title| !title.is_empty() && title != "0")
+        .unwrap_or_else(|| {
+            lang::trans(
+                "Episode :seasonx:episode",
+                &[
+                    ("season", &episode.season.unwrap_or(0)),
+                    ("episode", &episode.episode_num.unwrap_or(0)),
+                ],
+            )
+        })
+}
+
+/// The bulk actions (`toolbarActions()`), with Cache selected episodes while caching is on.
+fn bulk_actions(caching: bool) -> Vec<Action> {
     let url = |path: &str| format!("{PATH}/{path}");
-    vec![Action::group(
+    let mut actions = vec![Action::group(
         "actions",
         "Actions",
         vec![
@@ -254,7 +294,61 @@ fn bulk_actions() -> Vec<Action> {
                     "Start probing",
                 ),
         ],
-    )]
+    )];
+    if caching {
+        actions.push(Action::group(
+            "caching",
+            "Caching",
+            vec![
+                Action::post("cache_selected", "Cache selected episodes", url("cache-now"))
+                    .icon(Icon::Download)
+                    .confirm(
+                        "Cache selected episodes?",
+                        Some("Queue background downloads of the selected episodes to local storage, or request them from Sonarr if Sonarr is set up for caching. Episodes that are already cached, queued, or have no cacheable source URL are skipped."),
+                        "Cache episodes",
+                    ),
+            ],
+        ));
+    }
+    actions
+}
+
+/// "Cache Now" on one episode (`CacheNow`, queued).
+pub async fn cache_now(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Redirect> {
+    let episode = owned(&user).filter(Episode::id.eq(id)).first().await?.or_abort(404)?;
+    CacheNow {
+        kind: "episode".to_owned(),
+        id: episode.id,
+        user_id: user.id,
+    }
+    .dispatch()
+    .await?;
+    caching_started()
+}
+
+/// "Cache selected episodes" (`QueueCacheDownloads`, `episodes`).
+pub async fn cache_selected(user: Authenticated<User>, Valid(input): Valid<Selected>) -> laravel::Result<Redirect> {
+    let ids = ids(&user, &input.keys).await?;
+    QueueCachedContentDownloads {
+        kind: "episodes".to_owned(),
+        ids,
+        user_id: user.id,
+        seasons: None,
+    }
+    .dispatch()
+    .await?;
+    caching_started()
+}
+
+fn caching_started() -> laravel::Result<Redirect> {
+    toast(
+        "success",
+        "Caching started",
+        Some(&lang::get(
+            "Cache downloads are being queued in the background. You will be notified once the process is complete.",
+        )),
+    )?;
+    Ok(Redirect::back())
 }
 
 /// The selected keys that are the user's episodes.

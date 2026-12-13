@@ -324,8 +324,20 @@ async fn table_in(
         None => std::collections::HashMap::new(),
     };
 
+    let caching = crate::proxy::cached::is_enabled(&GeneralSettings::load().await?);
+    let seasons = if caching {
+        let ids: Vec<i64> = records.iter().map(|series| series.id).collect();
+        actions::season_choices(&ids).await?
+    } else {
+        Default::default()
+    };
     let mut rows = Vec::with_capacity(records.len());
     for series in &records {
+        let mut offered = vec!["move", "fetch_tmdb_ids", "process", "sync", "probe"];
+        if caching && series.playlist_id.is_some() {
+            offered.extend(["cache_seasons", "cache_all_episodes"]);
+        }
+        offered.extend(["delete", "edit", "view"]);
         let playlist = series.playlist.as_ref();
         let auto_sorted = !series.is_custom.unwrap_or(false) && playlist.is_some_and(|playlist| playlist.auto_sort);
         let ids = ids_tooltip(series);
@@ -377,7 +389,21 @@ async fn table_in(
             .cell("playlist", playlist.map(|playlist| playlist.name.clone()))
             .cell("created_at", formatted(series.created_at))
             .cell("updated_at", formatted(series.updated_at))
-            .actions(&["move", "fetch_tmdb_ids", "process", "sync", "probe", "delete", "edit", "view"]);
+            .actions(&offered);
+        if caching && series.playlist_id.is_some() {
+            let name = series.name.clone().unwrap_or_default();
+            row = row
+                .action(actions::cache_seasons_action(
+                    "{key}",
+                    &name,
+                    seasons.get(&series.id).cloned().unwrap_or_default(),
+                ))
+                .action(actions::cache_all_action(&name));
+            // `hasEpisodesToCache()`
+            if series.episodes.count() == 0 {
+                row = row.disable("cache_seasons").disable("cache_all_episodes");
+            }
+        }
         if let Some(plot) = plot(series) {
             row = row.description("name", plot);
         }
