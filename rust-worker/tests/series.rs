@@ -4,7 +4,7 @@
 
 use app::jobs::{
     CacheNow, FindAndReplace, MergePlaylistSeries, ProbeVodStreams, ProcessSeriesMetadata, QueueCachedContentDownloads,
-    RunFollowUps, Unmerge,
+    RunFollowUps, SyncXtreamSeries, Unmerge,
 };
 use app::models::User;
 use laravel::db::{self, Values, col};
@@ -847,5 +847,98 @@ async fn caching_a_series_its_seasons_and_episodes(app: Application) -> laravel:
         .acting_as(&bob)
         .await
         .assert_not_found();
+    Ok(())
+}
+
+#[laravel::test]
+async fn adding_series_from_a_provider_category(app: Application) -> laravel::Result<()> {
+    let queue = queue::fake().only::<SyncXtreamSeries>();
+    let _http = laravel::http::client::fake()
+        .with(
+            "http://provider.test/player_api.php?*action=get_series_categories*",
+            json!([
+                {"category_id": "7", "category_name": "Drama | HD"},
+                {"category_id": "8", "category_name": "Comedy"},
+            ]),
+        )
+        .with(
+            "http://provider.test/player_api.php?*action=get_series&category_id=7*",
+            json!([{"series_id": 101, "name": "The Show"}, {"series_id": 102, "name": "Other Show"}]),
+        )
+        .prevent_stray_requests();
+    let alice = user("alice@example.com").await?;
+    let provider = insert(
+        "playlists",
+        Values::new()
+            .set("name", "Provider")
+            .set("uuid", laravel::str::uuid())
+            .set("user_id", alice.id)
+            .set("xtream", true)
+            .set(
+                "xtream_config",
+                json!({"url": "http://provider.test", "username": "u", "password": "p"}),
+            ),
+    )
+    .await?;
+    let plain = playlist(&alice, "M3U").await?;
+
+    app.get(format!("/series/add/categories?playlist={provider}"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_json_path("0.value", "7")
+        .assert_json_path("0.label", "Drama | HD");
+    app.get(format!("/series/add/series?playlist={provider}&category=7"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_json_path("1.value", "102")
+        .assert_json_path("1.label", "Other Show");
+    // A source that isn't Xtream lists nothing
+    app.get(format!("/series/add/categories?playlist={plain}"))
+        .acting_as(&alice)
+        .await
+        .assert_ok()
+        .assert_json(json!([]));
+
+    app.post("/series/add")
+        .acting_as(&alice)
+        .json(json!({"playlist": provider, "category": 7, "series": ["101"], "import_all": false}))
+        .await
+        .assert_redirect();
+    let pushed = queue.pushed::<SyncXtreamSeries>();
+    assert_eq!(pushed.len(), 1);
+    let options = &pushed[0].options;
+    assert_eq!(options.source_category_id, 7);
+    assert_eq!(options.series, vec![json!("101")]);
+    let (name, source_category): (String, i32) = (
+        db::table("categories")
+            .filter(col("id").eq(options.category_id))
+            .value("name")
+            .await?
+            .or_abort(404)?,
+        db::table("categories")
+            .filter(col("id").eq(options.category_id))
+            .value("source_category_id")
+            .await?
+            .or_abort(404)?,
+    );
+    assert_eq!((name.as_str(), source_category), ("Drama - HD", 7));
+
+    // The category is reused, and a source that isn't Xtream is refused
+    app.post("/series/add")
+        .acting_as(&alice)
+        .json(json!({"playlist": provider, "category": 7, "import_all": true}))
+        .await
+        .assert_redirect();
+    assert_eq!(
+        queue.pushed::<SyncXtreamSeries>()[1].options.category_id,
+        options.category_id
+    );
+    app.post("/series/add")
+        .acting_as(&alice)
+        .json(json!({"playlist": plain, "category": 7}))
+        .await
+        .assert_invalid(&["playlist"]);
     Ok(())
 }

@@ -1,8 +1,9 @@
 //! Series (`SeriesResource`): the user's series, one tab per playlist, with their sort order
 //! and switch, the status, ID and probe filters, and the header's merge, metadata, TMDB,
-//! .strm sync, date sort and Find & Replace actions.
+//! .strm sync, date sort and Find & Replace actions, and Add Series.
 
 pub(super) mod actions;
+pub(super) mod add;
 pub(super) mod episodes;
 pub(super) mod form;
 
@@ -448,6 +449,11 @@ async fn table_in(
         .iter()
         .map(|playlist| (playlist.id.to_string(), playlist.name.clone()))
         .collect();
+    let xtream_choices: Vec<(String, String)> = playlists
+        .iter()
+        .filter(|playlist| playlist.xtream)
+        .map(|playlist| (playlist.id.to_string(), playlist.name.clone()))
+        .collect();
     let scoped = category.is_some() || playlist.is_some();
     let mut columns = match custom {
         Some(scope) => scope.columns(columns()),
@@ -473,7 +479,7 @@ async fn table_in(
         } else if scoped {
             Vec::new()
         } else {
-            header_actions(user, &playlist_choices).await?
+            header_actions(user, &playlist_choices, &xtream_choices).await?
         },
         row_actions: custom
             .map(|scope| scope.detach_action())
@@ -661,9 +667,13 @@ fn scope_fields(action: Action, help: &str, playlist_help: &str, playlists: &[(S
 }
 
 /// `getHeaderActions()`'s menu: Merge and Unmerge Series, Fetch Provider Metadata, Fetch TMDB
-/// Metadata, Sync Series .strm files, Sort by Date, and Find & Replace. "Add Series" comes
-/// with the form.
-async fn header_actions(user: &User, playlists: &[(String, String)]) -> laravel::Result<Vec<Action>> {
+/// Metadata, Sync Series .strm files, Sort by Date, and Find & Replace, then "Add Series" while
+/// the user has an Xtream source.
+async fn header_actions(
+    user: &User,
+    playlists: &[(String, String)],
+    xtream_sources: &[(String, String)],
+) -> laravel::Result<Vec<Action>> {
     const ALL_HELP: &str = "Fetch metadata for all enabled Source Series? If disabled, it will only be fetched for Series of the selected Source.";
     let actions = vec![
         merge::merge_action(
@@ -758,7 +768,11 @@ async fn header_actions(user: &User, playlists: &[(String, String)]) -> laravel:
             ),
         find_replace::series_header_action(user, &format!("{PATH}/find-replace"), &format!("{PATH}/search")).await?,
     ];
-    Ok(vec![Action::group("actions", "Actions", actions)])
+    let mut header = vec![Action::group("actions", "Actions", actions)];
+    if !xtream_sources.is_empty() {
+        header.push(add::action(xtream_sources));
+    }
+    Ok(header)
 }
 
 /// "Merge Series" (`MergeItems` with `MergeEpisodes`).

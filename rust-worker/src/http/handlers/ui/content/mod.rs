@@ -70,6 +70,9 @@ pub(super) fn routes(route: &mut Router) {
     route.post("/channels/enable", channels::actions::enable);
     route.post("/channels/disable", channels::actions::disable);
     route.get("/series", series::index);
+    route.post("/series/add", series::add::add);
+    route.get("/series/add/categories", series::add::categories);
+    route.get("/series/add/series", series::add::series);
     route.post("/series/merge", series::merge);
     route.post("/series/unmerge", series::unmerge);
     route.post("/series/process-metadata", series::process_metadata);

@@ -148,6 +148,12 @@ impl Session {
         )
     }
 
+    /// `makeUrl($action)`: an action without a parameter (a category listing).
+    pub(crate) fn listing_url(&self, action: &str) -> String {
+        let url = self.action_url(action, "", "");
+        url.strip_suffix("&=").unwrap_or(&url).to_owned()
+    }
+
     fn vod_info_url(&self, vod_id: &str) -> String {
         self.action_url("get_vod_info", "vod_id", vod_id)
     }

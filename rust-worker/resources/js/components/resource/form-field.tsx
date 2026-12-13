@@ -393,7 +393,7 @@ export function FormField({
             ? Array.isArray(source)
                 ? (source as Choice[])
                 : []
-            : optionsFor(field, field.input.options, context ?? {});
+            : (remoteOptions ?? optionsFor(field, field.input.options, context ?? {}));
         const values = options.map((option) => option.value);
         const allChecked = values.every((option) => checked.includes(option));
 
@@ -473,7 +473,7 @@ export function FormField({
                 {labelRow}
                 <MultiSelect
                     id={id}
-                    options={optionsFor(field, field.input.options, context ?? {})}
+                    options={remoteOptions ?? optionsFor(field, field.input.options, context ?? {})}
                     value={Array.isArray(value) ? (value as string[]) : []}
                     placeholder={placeholder}
                     reorderable={field.input.reorderable}
