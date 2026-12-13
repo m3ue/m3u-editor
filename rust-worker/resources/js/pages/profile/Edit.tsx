@@ -24,6 +24,7 @@ import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/c
 import { Input } from '@/components/ui/input';
 import { PageHeader } from '@/layouts/app-layout';
 import { fetchJson } from '@/lib/http';
+import { copyText } from '@/lib/clipboard';
 import { __ } from '@/lib/i18n';
 
 /** The signed-in user's profile: their name and email, their password, and two-factor authentication. */
@@ -60,14 +61,7 @@ function ProfileInformation({ name, email }: { name: string; email: string }) {
                                 </Field>
                                 <Field data-invalid={!!errors.email}>
                                     <FieldLabel htmlFor="email">{__('Email address')}</FieldLabel>
-                                    <Input
-                                        id="email"
-                                        name="email"
-                                        type="email"
-                                        defaultValue={email}
-                                        autoComplete="email"
-                                        required
-                                    />
+                                    <Input id="email" name="email" type="email" defaultValue={email} autoComplete="email" required />
                                     {errors.email && <FieldError>{errors.email}</FieldError>}
                                 </Field>
                             </FieldGroup>
@@ -87,13 +81,7 @@ function ProfileInformation({ name, email }: { name: string; email: string }) {
 function UpdatePassword() {
     return (
         <Card>
-            <Form
-                action="/user/password"
-                method="put"
-                options={{ preserveScroll: true }}
-                resetOnSuccess
-                resetOnError
-            >
+            <Form action="/user/password" method="put" options={{ preserveScroll: true }} resetOnSuccess resetOnError>
                 {({ errors, processing }) => (
                     <>
                         <CardHeader>
@@ -128,10 +116,7 @@ function TwoFactorAuthentication({ enabled, pending }: { enabled: boolean; pendi
     const [disabling, setDisabling] = useState(false);
 
     const loadSetup = useCallback(async () => {
-        const [qr, secret] = await Promise.all([
-            fetchJson('/user/two-factor-qr-code'),
-            fetchJson('/user/two-factor-secret-key'),
-        ]);
+        const [qr, secret] = await Promise.all([fetchJson('/user/two-factor-qr-code'), fetchJson('/user/two-factor-secret-key')]);
         if (qr.ok && secret.ok) {
             const { svg } = (await qr.json()) as { svg: string };
             const { secretKey } = (await secret.json()) as { secretKey: string };
@@ -162,17 +147,14 @@ function TwoFactorAuthentication({ enabled, pending }: { enabled: boolean; pendi
             preserveScroll: true,
             onSuccess,
             onError: (errors) => {
-                const bag = (errors as Record<string, unknown>).confirmTwoFactorAuthentication as
-                    | Record<string, string>
-                    | undefined;
+                const bag = (errors as Record<string, unknown>).confirmTwoFactorAuthentication as Record<string, string> | undefined;
                 setCodeError(errors.code ?? bag?.code ?? null);
             },
             onFinish: () => setProcessing(false),
         });
     };
 
-    const enable = () =>
-        confirming(() => visit('post', '/user/two-factor-authentication', {}, () => void loadSetup()));
+    const enable = () => confirming(() => visit('post', '/user/two-factor-authentication', {}, () => void loadSetup()));
     const confirm = () =>
         confirming(() =>
             visit('post', '/user/confirmed-two-factor-authentication', { code }, () => {
@@ -190,8 +172,7 @@ function TwoFactorAuthentication({ enabled, pending }: { enabled: boolean; pendi
             }),
         );
     const showCodes = () => confirming(() => void loadCodes());
-    const regenerate = () =>
-        confirming(() => visit('post', '/user/two-factor-recovery-codes', {}, () => void loadCodes()));
+    const regenerate = () => confirming(() => visit('post', '/user/two-factor-recovery-codes', {}, () => void loadCodes()));
 
     return (
         <Card>
@@ -210,17 +191,13 @@ function TwoFactorAuthentication({ enabled, pending }: { enabled: boolean; pendi
                         </Badge>
                     )}
                 </CardTitle>
-                <CardDescription>
-                    {__('Ask for a code from an authenticator app when signing in, as well as the password.')}
-                </CardDescription>
+                <CardDescription>{__('Ask for a code from an authenticator app when signing in, as well as the password.')}</CardDescription>
             </CardHeader>
             <CardContent className="grid gap-4">
                 {pending && setup && (
                     <div className="grid gap-4">
                         <p className="text-sm">
-                            {__(
-                                'Scan this QR code with your authenticator app, or enter the setup key, then enter the code it shows.',
-                            )}
+                            {__('Scan this QR code with your authenticator app, or enter the setup key, then enter the code it shows.')}
                         </p>
                         <div
                             className="w-fit rounded-md bg-white p-2"
@@ -235,8 +212,7 @@ function TwoFactorAuthentication({ enabled, pending }: { enabled: boolean; pendi
                                 variant="ghost"
                                 aria-label={__('Copy')}
                                 onClick={() => {
-                                    void navigator.clipboard.writeText(setup.secretKey);
-                                    toast.success(__('Copied'));
+                                    void copyText(setup.secretKey).then((copied) => copied && toast.success(__('Copied')));
                                 }}
                             >
                                 <Copy />
@@ -265,9 +241,7 @@ function TwoFactorAuthentication({ enabled, pending }: { enabled: boolean; pendi
                 {codes && (
                     <div className="grid gap-2">
                         <FieldDescription>
-                            {__(
-                                'Store these recovery codes somewhere safe. Each one signs you in once if you lose your authenticator app.',
-                            )}
+                            {__('Store these recovery codes somewhere safe. Each one signs you in once if you lose your authenticator app.')}
                         </FieldDescription>
                         <div className="grid grid-cols-2 gap-1 rounded-md bg-muted p-3 font-mono text-sm">
                             {codes.map((recoveryCode) => (

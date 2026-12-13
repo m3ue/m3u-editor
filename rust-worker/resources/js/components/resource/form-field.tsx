@@ -15,29 +15,16 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
-import {
-    Field,
-    FieldContent,
-    FieldDescription,
-    FieldError,
-    FieldLabel,
-    FieldLegend,
-    FieldSet,
-} from '@/components/ui/field';
+import { Field, FieldContent, FieldDescription, FieldError, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field';
 import { DatePicker } from '@/components/date-picker';
 import { Input } from '@/components/ui/input';
-import {
-    InputGroup,
-    InputGroupAddon,
-    InputGroupButton,
-    InputGroupInput,
-    InputGroupText,
-} from '@/components/ui/input-group';
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput, InputGroupText } from '@/components/ui/input-group';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Spinner } from '@/components/ui/spinner';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { copyText } from '@/lib/clipboard';
 import { __ } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { type Choice, type FieldAction, type Field as FieldDefinition } from '@/wayfinder/pages';
@@ -129,10 +116,7 @@ function conditionHolds(condition: { field: string; value: unknown }, data: Reco
 }
 
 /** The first variant whose fields all hold their values. */
-function variantFor<T extends { when: { field: string; value: unknown }[] }>(
-    variants: T[],
-    data: Record<string, unknown>,
-): T | undefined {
+function variantFor<T extends { when: { field: string; value: unknown }[] }>(variants: T[], data: Record<string, unknown>): T | undefined {
     return variants.find((variant) => variant.when.every((condition) => conditionHolds(condition, data)));
 }
 
@@ -142,11 +126,7 @@ export function optionsFor(field: FieldDefinition, own: Choice[], data: Record<s
 }
 
 /** What a field's change sets on the other fields (its `effects` that hold, in order). */
-export function effectsOf(
-    field: FieldDefinition,
-    value: unknown,
-    current: Record<string, unknown> = {},
-): Record<string, unknown> {
+export function effectsOf(field: FieldDefinition, value: unknown, current: Record<string, unknown> = {}): Record<string, unknown> {
     const set: Record<string, unknown> = {};
     for (const effect of field.effects) {
         if (effect.when !== null && effect.when !== value) {
@@ -204,13 +184,9 @@ export function payload(fields: FieldDefinition[], data: Record<string, unknown>
             sent[name] = asNumber(value);
         } else if (field?.input.type === 'repeater' && Array.isArray(value)) {
             // Each card's numbers as numbers
-            const numbers = new Set(
-                field.input.fields.filter((item) => item.input.type === 'number').map((item) => item.name),
-            );
+            const numbers = new Set(field.input.fields.filter((item) => item.input.type === 'number').map((item) => item.name));
             sent[name] = (value as RepeaterItem[]).map((item) =>
-                Object.fromEntries(
-                    Object.entries(item).map(([key, entry]) => [key, numbers.has(key) ? asNumber(entry) : entry]),
-                ),
+                Object.fromEntries(Object.entries(item).map(([key, entry]) => [key, numbers.has(key) ? asNumber(entry) : entry])),
             );
         } else {
             sent[name] = value;
@@ -224,15 +200,9 @@ function generatePassword(length = 16): string {
     const letters = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
     const numbers = '0123456789';
     const symbols = '~!#$%^&*()-_.,<>?/\\{}[]|:;';
-    const pick = (set: string, count: number) =>
-        Array.from(crypto.getRandomValues(new Uint32Array(count)), (n) => set[n % set.length]);
+    const pick = (set: string, count: number) => Array.from(crypto.getRandomValues(new Uint32Array(count)), (n) => set[n % set.length]);
     // One of each kind, then any, shuffled
-    const chars = [
-        ...pick(letters, 1),
-        ...pick(numbers, 1),
-        ...pick(symbols, 1),
-        ...pick(letters + numbers + symbols, length - 3),
-    ];
+    const chars = [...pick(letters, 1), ...pick(numbers, 1), ...pick(symbols, 1), ...pick(letters + numbers + symbols, length - 3)];
     const order = crypto.getRandomValues(new Uint32Array(chars.length));
     return chars
         .map((char, index) => [order[index], char] as const)
@@ -334,11 +304,7 @@ export function FormField({
     );
     const note = field.note && <span className="text-xs text-muted-foreground">{__(field.note)}</span>;
     const helper = field.input.type === 'cron' && (
-        <CronHelper
-            value={typeof value === 'string' ? value : ''}
-            presets={field.input.presets}
-            onApply={(expression) => onChange(expression)}
-        />
+        <CronHelper value={typeof value === 'string' ? value : ''} presets={field.input.presets} onApply={(expression) => onChange(expression)} />
     );
     const link = field.link && (
         <a
@@ -359,9 +325,7 @@ export function FormField({
                 pattern={typeof value === 'string' ? value : ''}
                 context={context ?? {}}
                 inline={inline}
-                onApply={(pattern, replacement) =>
-                    onChange(pattern, tester.replacement_field ? { [tester.replacement_field]: replacement } : {})
-                }
+                onApply={(pattern, replacement) => onChange(pattern, tester.replacement_field ? { [tester.replacement_field]: replacement } : {})}
             />
         );
     const inlineTester = field.input.type === 'text' && testerPanel(true);
@@ -388,20 +352,14 @@ export function FormField({
     const help = helpText && <FieldDescription>{__(helpText)}</FieldDescription>;
     const locked =
         field.disabled ||
-        (field.disabled_when.length > 0 &&
-            field.disabled_when.every((condition) => (context ?? {})[condition.field] === condition.value));
+        (field.disabled_when.length > 0 && field.disabled_when.every((condition) => (context ?? {})[condition.field] === condition.value));
     const invalid = error && <FieldError>{error}</FieldError>;
     const text = typeof value === 'string' ? value : '';
 
     if (field.input.type === 'toggle') {
         return (
             <Field orientation="horizontal" data-invalid={!!error}>
-                <Switch
-                    id={id}
-                    checked={value === true}
-                    disabled={locked}
-                    onCheckedChange={(checked) => onChange(checked)}
-                />
+                <Switch id={id} checked={value === true} disabled={locked} onCheckedChange={(checked) => onChange(checked)} />
                 <FieldContent>
                     {info || hint || link ? (
                         <div className="flex items-center gap-1.5">
@@ -426,8 +384,7 @@ export function FormField({
 
     if (field.input.type === 'checkboxes') {
         const checked = Array.isArray(value) ? (value as string[]) : [];
-        const toggle = (option: string, on: boolean) =>
-            onChange(on ? [...checked, option] : checked.filter((item) => item !== option));
+        const toggle = (option: string, on: boolean) => onChange(on ? [...checked, option] : checked.filter((item) => item !== option));
         const source = field.input.options_field ? (context ?? {})[field.input.options_field] : undefined;
         const options = field.input.options_field
             ? Array.isArray(source)
@@ -444,13 +401,7 @@ export function FormField({
                         {label}
                     </FieldLegend>
                     {field.input.bulk_toggleable && (
-                        <Button
-                            type="button"
-                            variant="link"
-                            size="xs"
-                            className="h-auto px-0"
-                            onClick={() => onChange(allChecked ? [] : values)}
-                        >
+                        <Button type="button" variant="link" size="xs" className="h-auto px-0" onClick={() => onChange(allChecked ? [] : values)}>
                             {allChecked ? __('Deselect all') : __('Select all')}
                         </Button>
                     )}
@@ -720,15 +671,9 @@ export function FormField({
             <Field>
                 <FieldLabel>{label}</FieldLabel>
                 {field.input.url ? (
-                    <img
-                        src={field.input.url}
-                        alt={label}
-                        className="max-h-80 w-auto self-start rounded-lg border bg-background object-contain"
-                    />
+                    <img src={field.input.url} alt={label} className="max-h-80 w-auto self-start rounded-lg border bg-background object-contain" />
                 ) : (
-                    <p className="rounded-lg border border-dashed p-6 text-sm text-muted-foreground">
-                        {__(field.input.empty)}
-                    </p>
+                    <p className="rounded-lg border border-dashed p-6 text-sm text-muted-foreground">{__(field.input.empty)}</p>
                 )}
                 {help}
             </Field>
@@ -755,7 +700,11 @@ export function FormField({
                             <SelectValue placeholder={placeholder ?? __('Select an option')} />
                         </SelectTrigger>
                         <SelectContent>
-                            {selectOptions(field.input.options_field, context, remoteOptions ?? optionsFor(field, field.input.options, context ?? {})).map((option) => (
+                            {selectOptions(
+                                field.input.options_field,
+                                context,
+                                remoteOptions ?? optionsFor(field, field.input.options, context ?? {}),
+                            ).map((option) => (
                                 <SelectItem key={option.value} value={option.value}>
                                     {__(option.label)}
                                 </SelectItem>
@@ -764,13 +713,7 @@ export function FormField({
                     </Select>
                     {/* An optional select can go back to none (its placeholder) */}
                     {!field.required && text !== '' && (
-                        <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-sm"
-                            aria-label={__('Clear')}
-                            onClick={() => onChange('')}
-                        >
+                        <Button type="button" variant="ghost" size="icon-sm" aria-label={__('Clear')} onClick={() => onChange('')}>
                             <X />
                         </Button>
                     )}
@@ -852,12 +795,7 @@ export function FormField({
                 />
             )}
             {field.input.type === 'textarea' && (
-                <Textarea
-                    id={id}
-                    value={text}
-                    required={field.required}
-                    onChange={(event) => onChange(event.target.value)}
-                />
+                <Textarea id={id} value={text} required={field.required} onChange={(event) => onChange(event.target.value)} />
             )}
             {field.input.type === 'password' && (
                 <InputGroup>
@@ -883,9 +821,7 @@ export function FormField({
                                 aria-label={__('Generate password')}
                                 onClick={() => {
                                     onChange(
-                                        field.input.type === 'password' && field.input.url_safe
-                                            ? generateUrlSafePassword()
-                                            : generatePassword(),
+                                        field.input.type === 'password' && field.input.url_safe ? generateUrlSafePassword() : generatePassword(),
                                     );
                                     setRevealed(true);
                                 }}
@@ -936,13 +872,7 @@ export function CopyButton({ text }: { text: string }) {
     }, [copied]);
 
     return (
-        <Button
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            aria-label={__('Copy')}
-            onClick={() => void navigator.clipboard.writeText(text).then(() => setCopied(true))}
-        >
+        <Button type="button" variant="ghost" size="icon-xs" aria-label={__('Copy')} onClick={() => void copyText(text).then(setCopied)}>
             {copied ? <Check /> : <Copy />}
         </Button>
     );
