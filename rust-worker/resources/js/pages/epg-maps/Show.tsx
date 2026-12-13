@@ -143,7 +143,7 @@ export default function Show({ map, actions, relation, candidate_count, mapped_c
                     </CardContent>
                 </Card>
                 <Tabs value={relation} onValueChange={(name) => router.visit(relations.find((offered) => offered.name === name)!.path)}>
-                    <TabsList>
+                    <TabsList className="self-center">
                         {relations.map(({ name, label, icon: Icon, count }) => (
                             <TabsTrigger key={name} value={name}>
                                 <Icon />

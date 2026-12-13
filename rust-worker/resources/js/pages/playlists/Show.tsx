@@ -33,7 +33,7 @@ export default function Show({ title, actions, stats, links, xtream, viewer }: P
             <PageHeader title={title} actions={<HeaderActions actions={actions} />} />
             <div className="grid gap-4 p-4">
                 <Tabs defaultValue="details">
-                    <TabsList>
+                    <TabsList className="self-center">
                         <TabsTrigger value="details">{__('Details')}</TabsTrigger>
                         <TabsTrigger value="links">{__('Links')}</TabsTrigger>
                         {xtream && <TabsTrigger value="xtream">{__('Xtream API')}</TabsTrigger>}
