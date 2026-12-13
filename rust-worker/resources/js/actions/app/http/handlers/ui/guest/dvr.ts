@@ -11,6 +11,62 @@ export const airings = $action<{ uuid: $Value; record: $Value } | [uuid: $Value,
     segments: ['playlist', 'v', ['', { name: 'uuid' }], 'dvr-rules', ['', { name: 'record' }], 'airings'],
 });
 
+/** `GET|HEAD /playlist/v/{uuid}/browse-shows/channels`: `app::http::handlers::ui::guest::dvr::browse_channels` */
+export const browseChannels = $action<{ uuid: $Value } | [uuid: $Value] | $Value, ['get', 'head']>({
+    handler: 'app::http::handlers::ui::guest::dvr::browse_channels',
+    methods: ['get', 'head'],
+    uri: '/playlist/v/{uuid}/browse-shows/channels',
+    segments: ['playlist', 'v', ['', { name: 'uuid' }], 'browse-shows', 'channels'],
+});
+
+/** `POST /playlist/v/{uuid}/browse-shows/posters`: `app::http::handlers::ui::guest::dvr::browse_posters` */
+export const browsePosters = $action<{ uuid: $Value } | [uuid: $Value] | $Value, ['post']>({
+    handler: 'app::http::handlers::ui::guest::dvr::browse_posters',
+    methods: ['post'],
+    uri: '/playlist/v/{uuid}/browse-shows/posters',
+    segments: ['playlist', 'v', ['', { name: 'uuid' }], 'browse-shows', 'posters'],
+});
+
+/** `POST /playlist/v/{uuid}/browse-shows/record-next`: `app::http::handlers::ui::guest::dvr::browse_record_next` */
+export const browseRecordNext = $action<{ uuid: $Value } | [uuid: $Value] | $Value, ['post']>({
+    handler: 'app::http::handlers::ui::guest::dvr::browse_record_next',
+    methods: ['post'],
+    uri: '/playlist/v/{uuid}/browse-shows/record-next',
+    segments: ['playlist', 'v', ['', { name: 'uuid' }], 'browse-shows', 'record-next'],
+});
+
+/** `POST /playlist/v/{uuid}/browse-shows/record-once`: `app::http::handlers::ui::guest::dvr::browse_record_once` */
+export const browseRecordOnce = $action<{ uuid: $Value } | [uuid: $Value] | $Value, ['post']>({
+    handler: 'app::http::handlers::ui::guest::dvr::browse_record_once',
+    methods: ['post'],
+    uri: '/playlist/v/{uuid}/browse-shows/record-once',
+    segments: ['playlist', 'v', ['', { name: 'uuid' }], 'browse-shows', 'record-once'],
+});
+
+/** `POST /playlist/v/{uuid}/browse-shows/record-series`: `app::http::handlers::ui::guest::dvr::browse_record_series` */
+export const browseRecordSeries = $action<{ uuid: $Value } | [uuid: $Value] | $Value, ['post']>({
+    handler: 'app::http::handlers::ui::guest::dvr::browse_record_series',
+    methods: ['post'],
+    uri: '/playlist/v/{uuid}/browse-shows/record-series',
+    segments: ['playlist', 'v', ['', { name: 'uuid' }], 'browse-shows', 'record-series'],
+});
+
+/** `GET|HEAD /playlist/v/{uuid}/browse-shows/show`: `app::http::handlers::ui::guest::dvr::browse_show` */
+export const browseShow = $action<{ uuid: $Value } | [uuid: $Value] | $Value, ['get', 'head']>({
+    handler: 'app::http::handlers::ui::guest::dvr::browse_show',
+    methods: ['get', 'head'],
+    uri: '/playlist/v/{uuid}/browse-shows/show',
+    segments: ['playlist', 'v', ['', { name: 'uuid' }], 'browse-shows', 'show'],
+});
+
+/** `GET|HEAD /playlist/v/{uuid}/browse-shows`: `app::http::handlers::ui::guest::dvr::browse_shows` */
+export const browseShows = $action<{ uuid: $Value } | [uuid: $Value] | $Value, ['get', 'head']>({
+    handler: 'app::http::handlers::ui::guest::dvr::browse_shows',
+    methods: ['get', 'head'],
+    uri: '/playlist/v/{uuid}/browse-shows',
+    segments: ['playlist', 'v', ['', { name: 'uuid' }], 'browse-shows'],
+});
+
 /** `POST /playlist/v/{uuid}/dvr/{record}/cancel`: `app::http::handlers::ui::guest::dvr::cancel` */
 export const cancel = $action<{ uuid: $Value; record: $Value } | [uuid: $Value, record: $Value], ['post']>({
     handler: 'app::http::handlers::ui::guest::dvr::cancel',
@@ -115,4 +171,4 @@ export const update = $action<{ uuid: $Value; record: $Value } | [uuid: $Value, 
     segments: ['playlist', 'v', ['', { name: 'uuid' }], 'dvr-rules', ['', { name: 'record' }]],
 });
 
-export default { airings, cancel, comskip, create, destroy, edit, enabled, newRuleChannels, recording, recordings, ruleChannels, rules, store, update };
+export default { airings, browseChannels, browsePosters, browseRecordNext, browseRecordOnce, browseRecordSeries, browseShow, browseShows, cancel, comskip, create, destroy, edit, enabled, newRuleChannels, recording, recordings, ruleChannels, rules, store, update };

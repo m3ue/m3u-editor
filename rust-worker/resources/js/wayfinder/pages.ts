@@ -52,6 +52,35 @@ export type BrowseCatalog = { id: string, kind: string, name: string, searchable
 
 export type BrowseServer = { id: number, name: string, edit_url: string, };
 
+/**
+ * What the page draws, for the main UI's page and the playlist viewer's.
+ */
+export type BrowseState = { 
+/**
+ * Where its routes are: `/browse-shows`, or the playlist viewer's.
+ */
+base: string, 
+/**
+ * The DVR setting is the playlist's own, so there's no picker (the playlist viewer's).
+ */
+fixed_setting: boolean, 
+/**
+ * The user's enabled DVR settings, by their playlist's name.
+ */
+settings: Array<Choice>, 
+/**
+ * The picked setting's playlist's channel groups.
+ */
+groups: Array<Choice>, dvr_setting_id: number | null, keyword: string, category: string, description_keyword: string, group_id: number | null, channel_id: number | null, 
+/**
+ * The picked Channel filter's label.
+ */
+channel_label: string | null, days: number, searched: boolean, page: number, shows: Array<ShowCard>, total: number, pages: number, 
+/**
+ * No timezone is set, so airings show in UTC (`getTimezoneNotSetProperty()`).
+ */
+timezone_not_set: boolean, };
+
 export type BuilderNetwork = { id: number, name: string, schedule_type: string, schedule_window_days: number, 
 /**
  * `per_day` or `weekly`.
@@ -988,26 +1017,7 @@ export type BouquetsIndex = {
 
 /** The props of the page `browse-shows/Index`. */
 export type BrowseShowsIndex = {
-    /** The user's enabled DVR settings, by their playlist's name. */
-    settings: Array<Choice>;
-    /** The picked setting's playlist's channel groups. */
-    groups: Array<Choice>;
-    dvr_setting_id: number | null;
-    keyword: string;
-    category: string;
-    description_keyword: string;
-    group_id: number | null;
-    channel_id: number | null;
-    /** The picked Channel filter's label. */
-    channel_label: string | null;
-    days: number;
-    searched: boolean;
-    page: number;
-    shows: Array<ShowCard>;
-    total: number;
-    pages: number;
-    /** No timezone is set, so airings show in UTC (`getTimezoneNotSetProperty()`). */
-    timezone_not_set: boolean;
+    browse: BrowseState;
 };
 
 /** The downloads. */
@@ -1246,6 +1256,15 @@ export type GroupsEdit = {
 export type GroupsIndex = {
     subheading: string;
     table: Table;
+};
+
+/**
+ * Browse Shows (`GuestBrowseShows`): the main UI's page over the playlist's own DVR setting,
+ * its rules made for the session.
+ */
+export type GuestBrowseShows = {
+    shell: GuestShell;
+    browse: BrowseState;
 };
 
 /** A recording's page (`ViewGuestDvrRecording`). */
@@ -1755,6 +1774,7 @@ export type PagePropsByComponent = {
     'epgs/Show': EpgsShow;
     'groups/Edit': GroupsEdit;
     'groups/Index': GroupsIndex;
+    'guest/BrowseShows': GuestBrowseShows;
     'guest/Details': GuestDetails;
     'guest/Dvr': GuestDvr;
     'guest/List': GuestList;

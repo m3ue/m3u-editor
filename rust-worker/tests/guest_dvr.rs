@@ -6,6 +6,8 @@ use laravel::testing::prelude::*;
 
 struct Fixture {
     uuid: String,
+    user_id: i64,
+    playlist_id: i64,
     setting_id: i64,
     viewer_id: i64,
     mine: i64,
@@ -91,6 +93,8 @@ async fn fixture() -> laravel::Result<Fixture> {
     }
     Ok(Fixture {
         uuid,
+        user_id,
+        playlist_id,
         setting_id,
         viewer_id: auths[0],
         mine: recordings[0],
@@ -227,5 +231,69 @@ async fn a_playlist_auth_keeps_its_own_recording_rules(app: Application) -> lara
         .count()
         .await?;
     assert_eq!(left, 0);
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_playlist_auth_browses_the_guide_and_records_for_itself(app: Application) -> laravel::Result<()> {
+    let _queue = laravel::queue::fake().only::<app::jobs::DvrSchedulerTick>();
+    let fixture = fixture().await?;
+    db::table("channels")
+        .insert(
+            Values::new()
+                .set("title", "News HD")
+                .set("name", "News HD")
+                .set("stream_id", "news.us")
+                .set("enabled", true)
+                .set("user_id", fixture.user_id)
+                .set("playlist_id", fixture.playlist_id)
+                .set("import_batch_no", "browse"),
+        )
+        .await?;
+    let epg: i64 = db::table("epgs")
+        .insert_get_id(Values::new().set("name", "Guide").set("user_id", fixture.user_id), "id")
+        .await?;
+    let start = laravel::now().timestamp() + std::time::Duration::from_secs(3600);
+    db::table("epg_programmes")
+        .insert(
+            Values::new()
+                .set("epg_id", epg)
+                .set("epg_channel_id", "news.us")
+                .set("title", "Evening News")
+                .set("start_time", start)
+                .set("end_time", start + std::time::Duration::from_secs(3600)),
+        )
+        .await?;
+    let base = format!("/playlist/v/{}/browse-shows", fixture.uuid);
+    let signed_in = app
+        .post(format!("/playlist/v/{}/login", fixture.uuid))
+        .form([("username", "viewer"), ("password", "secret")])
+        .await;
+
+    app.get(format!("{base}?searched=1"))
+        .with_cookies_from(&signed_in)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("guest/BrowseShows")
+        .equals("browse.fixed_setting", true)
+        .equals("browse.base", base.clone())
+        .equals("browse.dvr_setting_id", fixture.setting_id)
+        .equals("browse.total", 1)
+        .equals("browse.shows.0.title", "Evening News");
+
+    app.post(format!("{base}/record-series"))
+        .with_cookies_from(&signed_in)
+        .json(serde_json::json!({"title": "Evening News", "defaults": true}))
+        .await
+        .assert_redirect();
+    let (auth_id, setting_id): (Option<i64>, i64) = db::table("dvr_recording_rules")
+        .select(["playlist_auth_id", "dvr_setting_id"])
+        .filter(col("series_title").eq("Evening News"))
+        .first()
+        .await?
+        .expect("the series rule was made");
+    assert_eq!(auth_id, Some(fixture.viewer_id));
+    assert_eq!(setting_id, fixture.setting_id);
     Ok(())
 }

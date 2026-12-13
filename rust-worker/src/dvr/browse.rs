@@ -56,6 +56,8 @@ pub struct Browse {
     pub setting: Option<DvrSetting>,
     pub owner: Option<Playlist>,
     pub timezone: TimeZone,
+    /// The playlist viewer's Playlist Auth the rules made here belong to (`GuestBrowseShows`).
+    pub playlist_auth_id: Option<i64>,
 }
 
 /// A show's card.
@@ -184,6 +186,7 @@ impl Browse {
             setting,
             owner,
             timezone,
+            playlist_auth_id: None,
         })
     }
 
@@ -691,6 +694,7 @@ impl Browse {
         create_rule(
             Values::new()
                 .set("user_id", self.user_id)
+                .set("playlist_auth_id", self.playlist_auth_id)
                 .set("dvr_setting_id", setting.id)
                 .set("type", "once")
                 .set("programme_id", programme_id.to_string())
@@ -716,6 +720,7 @@ impl Browse {
         create_rule(
             Values::new()
                 .set("user_id", self.user_id)
+                .set("playlist_auth_id", self.playlist_auth_id)
                 .set("dvr_setting_id", setting.id)
                 .set("type", "series")
                 .set("series_title", title)

@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use laravel::auth::Authenticated;
 use laravel::prelude::*;
-use laravel_rust_wayfinder::Page;
+use laravel_rust_wayfinder::{Page, typescript};
 use serde::Serialize;
 
 use crate::dvr::browse::{Browse, Filters, PER_PAGE, Recorded, SeriesOptions, ShowCard, ShowDetail};
@@ -35,6 +35,17 @@ const DAYS: [i64; 3] = [7, 14, 30];
 #[derive(Page)]
 #[page("browse-shows/Index")]
 pub struct BrowseShows {
+    browse: BrowseState,
+}
+
+/// What the page draws, for the main UI's page and the playlist viewer's.
+#[typescript]
+#[derive(Serialize)]
+pub struct BrowseState {
+    /// Where its routes are: `/browse-shows`, or the playlist viewer's.
+    base: String,
+    /// The DVR setting is the playlist's own, so there's no picker (the playlist viewer's).
+    fixed_setting: bool,
     /// The user's enabled DVR settings, by their playlist's name.
     settings: Vec<Choice>,
     /// The picked setting's playlist's channel groups.
@@ -81,7 +92,7 @@ pub struct BrowseQuery {
 }
 
 impl BrowseQuery {
-    fn filters(&self) -> Filters {
+    pub(in crate::http::handlers::ui) fn filters(&self) -> Filters {
         let text = |value: &Option<String>| value.as_deref().map(str::trim).unwrap_or_default().to_owned();
         Filters {
             keyword: text(&self.keyword),
@@ -115,6 +126,25 @@ pub async fn index(
 ) -> laravel::Result<laravel::inertia::Page> {
     access(&user)?;
     let browse = browse(&user, &query).await?;
+    let settings: Vec<Choice> = settings_options(&user)
+        .await?
+        .into_iter()
+        .map(|(value, label)| Choice::new(&value, &label))
+        .collect();
+    Ok(BrowseShows {
+        browse: state(&browse, &query, "/browse-shows", Some(settings)).await?,
+    }
+    .render())
+}
+
+/// The page's state over the setting: `settings` to pick from, else the fixed setting of the
+/// playlist viewer (which has no timezone notice).
+pub(in crate::http::handlers::ui) async fn state(
+    browse: &Browse,
+    query: &BrowseQuery,
+    base: &str,
+    settings: Option<Vec<Choice>>,
+) -> laravel::Result<BrowseState> {
     let filters = query.filters();
     let searched = query.searched.as_deref().is_some_and(|searched| searched == "1");
     let (shows, total) = if searched {
@@ -132,16 +162,15 @@ pub async fn index(
         Some(id) => Browse::channel_name(id).await?,
         None => None,
     };
-    let settings = GeneralSettings::load().await?;
+    let general = GeneralSettings::load().await?;
     let editor = crate::config::editor();
-    let timezone_not_set = editor.tz.as_deref().is_none_or(str::is_empty)
-        && settings.string("app_timezone").is_none_or(|zone| zone.is_empty());
-    Ok(BrowseShows {
-        settings: settings_options(&user)
-            .await?
-            .into_iter()
-            .map(|(value, label)| Choice::new(&value, &label))
-            .collect(),
+    let timezone_not_set = settings.is_some()
+        && editor.tz.as_deref().is_none_or(str::is_empty)
+        && general.string("app_timezone").is_none_or(|zone| zone.is_empty());
+    Ok(BrowseState {
+        base: base.to_owned(),
+        fixed_setting: settings.is_none(),
+        settings: settings.unwrap_or_default(),
         groups,
         dvr_setting_id: browse.setting.as_ref().map(|setting| setting.id),
         keyword: filters.keyword,
@@ -157,8 +186,7 @@ pub async fn index(
         total,
         pages: total.div_ceil(PER_PAGE),
         timezone_not_set,
-    }
-    .render())
+    })
 }
 
 #[laravel::input]
@@ -173,8 +201,12 @@ pub async fn posters(
     Valid(input): Valid<PosterLookup>,
 ) -> laravel::Result<Json<HashMap<String, Option<String>>>> {
     access(&user)?;
+    Ok(Json(poster_urls(input).await))
+}
+
+pub(in crate::http::handlers::ui) async fn poster_urls(input: PosterLookup) -> HashMap<String, Option<String>> {
     let titles: Vec<String> = input.titles.into_iter().take(PER_PAGE).collect();
-    Ok(Json(crate::dvr::show_metadata::resolve_posters(&titles).await))
+    crate::dvr::show_metadata::resolve_posters(&titles).await
 }
 
 /// A show's details (`openShowDetail()`), with the channel its first airing is on.
@@ -191,14 +223,21 @@ pub async fn show(
 ) -> laravel::Result<Json<ShowAnswer>> {
     access(&user)?;
     let browse = browse(&user, &query).await?;
+    Ok(Json(show_answer(&browse, &query).await?))
+}
+
+pub(in crate::http::handlers::ui) async fn show_answer(
+    browse: &Browse,
+    query: &BrowseQuery,
+) -> laravel::Result<ShowAnswer> {
     let filters = query.filters();
     let title = query.title.clone().unwrap_or_default();
     let source = browse.source_channel(&filters, &title).await?;
-    Ok(Json(ShowAnswer {
+    Ok(ShowAnswer {
         show: browse.detail(&filters, &title).await?,
         source_channel_id: source.as_ref().map(|(id, _)| *id),
         source_channel_name: source.and_then(|(_, name)| name),
-    }))
+    })
 }
 
 /// The Channel pickers' search (`getSearchResultsUsing()`).
@@ -208,6 +247,13 @@ pub async fn channels(
 ) -> laravel::Result<Json<Vec<Choice>>> {
     access(&user)?;
     let browse = browse(&user, &query).await?;
+    Ok(Json(channel_choices(&browse, &query).await?))
+}
+
+pub(in crate::http::handlers::ui) async fn channel_choices(
+    browse: &Browse,
+    query: &BrowseQuery,
+) -> laravel::Result<Vec<Choice>> {
     let series = query.series.as_deref() == Some("1");
     let found = browse
         .search_channels(
@@ -216,12 +262,10 @@ pub async fn channels(
             if series { 48 } else { 50 },
         )
         .await?;
-    Ok(Json(
-        found
-            .into_iter()
-            .map(|(id, label)| Choice::new(&id.to_string(), &label))
-            .collect(),
-    ))
+    Ok(found
+        .into_iter()
+        .map(|(id, label)| Choice::new(&id.to_string(), &label))
+        .collect())
 }
 
 /// The toast a rule's making ends with.
@@ -263,6 +307,13 @@ pub async fn record_once(
 ) -> laravel::Result<Redirect> {
     access(&user)?;
     let browse = browse(&user, &query).await?;
+    record_once_with(&browse, input).await
+}
+
+pub(in crate::http::handlers::ui) async fn record_once_with(
+    browse: &Browse,
+    input: RecordOnce,
+) -> laravel::Result<Redirect> {
     recorded(browse.record_once(input.programme_id).await?, "once")
 }
 
@@ -281,6 +332,14 @@ pub async fn record_next(
 ) -> laravel::Result<Redirect> {
     access(&user)?;
     let browse = browse(&user, &query).await?;
+    record_next_with(&browse, &query, input).await
+}
+
+pub(in crate::http::handlers::ui) async fn record_next_with(
+    browse: &Browse,
+    query: &BrowseQuery,
+    input: RecordTitle,
+) -> laravel::Result<Redirect> {
     if browse.setting.is_none() {
         return recorded(Recorded::NoSetting, "once");
     }
@@ -327,6 +386,14 @@ pub async fn record_series(
 ) -> laravel::Result<Redirect> {
     access(&user)?;
     let browse = browse(&user, &query).await?;
+    record_series_with(&browse, &query, input).await
+}
+
+pub(in crate::http::handlers::ui) async fn record_series_with(
+    browse: &Browse,
+    query: &BrowseQuery,
+    input: RecordSeries,
+) -> laravel::Result<Redirect> {
     let filters = query.filters();
     if input.defaults.unwrap_or(false) {
         return recorded(browse.record_series_defaults(&filters, &input.title).await?, "series");

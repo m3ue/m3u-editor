@@ -15,7 +15,7 @@ import {
     Star,
     TriangleAlert,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { createContext, useContext, useEffect, useState } from 'react';
 
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
@@ -33,7 +33,10 @@ import { PageHeader } from '@/layouts/app-layout';
 import { fetchJson } from '@/lib/http';
 import { __ } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
-import { type Choice, type PageProps, type ShowCard } from '@/wayfinder/pages';
+import { type BrowseState, type Choice, type PageProps, type ShowCard } from '@/wayfinder/pages';
+
+/** Where the page's routes are: `/browse-shows`, or the playlist viewer's. */
+const Base = createContext('/browse-shows');
 
 /** A show's upcoming airing (`crate::dvr::browse::Airing`). */
 type Airing = {
@@ -139,6 +142,7 @@ function ChannelPicker({
     const [term, setTerm] = useState('');
     const [results, setResults] = useState<Choice[]>([]);
     const [loading, setLoading] = useState(false);
+    const base = useContext(Base);
 
     useEffect(() => {
         if (!open || term.trim() === '') {
@@ -149,7 +153,7 @@ function ChannelPicker({
         setLoading(true);
         const timer = setTimeout(async () => {
             const query = queryOf(filters, { search: term, ...(series ? { series: 1 } : {}) });
-            const response = await fetchJson(`/browse-shows/channels?${query}`);
+            const response = await fetchJson(`${base}/channels?${query}`);
             const found = response.ok ? ((await response.json()) as Choice[]) : [];
             if (current) {
                 setResults(found);
@@ -401,6 +405,7 @@ function ShowSheet({
     onClose: () => void;
     record: (path: string, data: Record<string, unknown>) => void;
 }) {
+    const base = useContext(Base);
     const [answer, setAnswer] = useState<ShowAnswer | null>(null);
     const [loading, setLoading] = useState(false);
     const [series, setSeries] = useState<SeriesForm>(blankSeries);
@@ -419,7 +424,7 @@ function ShowSheet({
         }
         let current = true;
         setLoading(true);
-        fetchJson(`/browse-shows/show?${queryOf(filters, { title })}`).then(async (response) => {
+        fetchJson(`${base}/show?${queryOf(filters, { title })}`).then(async (response) => {
             const found = response.ok ? ((await response.json()) as ShowAnswer) : null;
             if (current) {
                 setAnswer(found);
@@ -687,8 +692,21 @@ function Pager({ page, pages, onPage }: { page: number; pages: number; onPage: (
 }
 
 /** Browse Shows (`BrowseShows`): the guide's upcoming shows, searched, with recording rules made from them. */
-export default function Index(props: PageProps<'browse-shows/Index'>) {
-    const { settings, groups, channel_label, searched, page, shows, total, pages, timezone_not_set } = props;
+export default function Index({ browse }: PageProps<'browse-shows/Index'>) {
+    return (
+        <>
+            <Head title={__('Browse Shows')} />
+            <PageHeader title={__('Browse Shows')} />
+            <div className="p-4">
+                <BrowseShows state={browse} />
+            </div>
+        </>
+    );
+}
+
+/** The page's search, shows and show sheet, for the main UI's page and the playlist viewer's. */
+export function BrowseShows({ state: props }: { state: BrowseState }) {
+    const { base, fixed_setting, settings, groups, channel_label, searched, page, shows, total, pages, timezone_not_set } = props;
     const current: Filters = {
         dvr_setting_id: props.dvr_setting_id,
         keyword: props.keyword,
@@ -716,15 +734,13 @@ export default function Index(props: PageProps<'browse-shows/Index'>) {
         }
         let live = true;
         setPostersLoaded(false);
-        fetchJson('/browse-shows/posters', { method: 'POST', body: JSON.stringify({ titles: shows.map((show) => show.title) }) }).then(
-            async (response) => {
-                const found = response.ok ? ((await response.json()) as Record<string, string | null>) : {};
-                if (live) {
-                    setPosters(found);
-                    setPostersLoaded(true);
-                }
-            },
-        );
+        fetchJson(`${base}/posters`, { method: 'POST', body: JSON.stringify({ titles: shows.map((show) => show.title) }) }).then(async (response) => {
+            const found = response.ok ? ((await response.json()) as Record<string, string | null>) : {};
+            if (live) {
+                setPosters(found);
+                setPostersLoaded(true);
+            }
+        });
         return () => {
             live = false;
         };
@@ -732,7 +748,7 @@ export default function Index(props: PageProps<'browse-shows/Index'>) {
     }, [titles]);
 
     const visit = (search: Filters, toPage: number) => {
-        router.get(`/browse-shows?${queryOf(search, { searched: 1, page: toPage })}`, undefined, {
+        router.get(`${base}?${queryOf(search, { searched: 1, page: toPage })}`, undefined, {
             preserveState: true,
             preserveScroll: toPage === page,
             onStart: () => setSearching(true),
@@ -743,7 +759,7 @@ export default function Index(props: PageProps<'browse-shows/Index'>) {
     // The record actions post with the page's own search, so the shows (and their badges) reload
     const record = (path: string, data: Record<string, unknown>) => {
         const query = queryOf(current, searched ? { searched: 1, page } : {});
-        router.post(`/browse-shows/${path}?${query}`, data as never, {
+        router.post(`${base}/${path}?${query}`, data as never, {
             preserveState: true,
             preserveScroll: true,
             onSuccess: () => setReload((count) => count + 1),
@@ -754,10 +770,8 @@ export default function Index(props: PageProps<'browse-shows/Index'>) {
     const to = Math.min(page * 20, total);
 
     return (
-        <>
-            <Head title={__('Browse Shows')} />
-            <PageHeader title={__('Browse Shows')} />
-            <div className="grid gap-4 p-4">
+        <Base.Provider value={base}>
+            <div className="grid gap-4">
                 {timezone_not_set && (
                     <Alert className="border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100">
                         <TriangleAlert />
@@ -788,20 +802,22 @@ export default function Index(props: PageProps<'browse-shows/Index'>) {
                     }}
                 >
                     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                        <div className="grid gap-1.5">
-                            <Label>{__('DVR Setting (Playlist)')}</Label>
-                            <ChoiceSelect
-                                value={filters.dvr_setting_id === null ? '' : String(filters.dvr_setting_id)}
-                                options={settings}
-                                placeholder={__('No DVR settings configured')}
-                                onChange={(picked) => {
-                                    // A new setting: its own groups and channels
-                                    set({ dvr_setting_id: picked === '' ? null : Number(picked), group_id: null, channel_id: null });
-                                    setChannelLabel(null);
-                                    router.reload({ data: { dvr_setting_id: picked }, only: ['groups', 'dvr_setting_id'] });
-                                }}
-                            />
-                        </div>
+                        {!fixed_setting && (
+                            <div className="grid gap-1.5">
+                                <Label>{__('DVR Setting (Playlist)')}</Label>
+                                <ChoiceSelect
+                                    value={filters.dvr_setting_id === null ? '' : String(filters.dvr_setting_id)}
+                                    options={settings}
+                                    placeholder={__('No DVR settings configured')}
+                                    onChange={(picked) => {
+                                        // A new setting: its own groups and channels
+                                        set({ dvr_setting_id: picked === '' ? null : Number(picked), group_id: null, channel_id: null });
+                                        setChannelLabel(null);
+                                        router.reload({ data: { dvr_setting_id: picked }, only: ['browse'] });
+                                    }}
+                                />
+                            </div>
+                        )}
                         <div className="grid gap-1.5">
                             <Label htmlFor="keyword">{__('Title Keyword')}</Label>
                             <Input
@@ -911,6 +927,6 @@ export default function Index(props: PageProps<'browse-shows/Index'>) {
                     ))}
             </div>
             <ShowSheet title={opened} filters={current} reload={reload} onClose={() => setOpened(null)} record={record} />
-        </>
+        </Base.Provider>
     );
 }

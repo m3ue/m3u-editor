@@ -17,6 +17,10 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::{Guest, GuestShell};
+use crate::dvr::browse::Browse;
+use crate::http::handlers::ui::dvr::browse::{
+    self, BrowseQuery, BrowseState, PosterLookup, RecordOnce, RecordSeries, RecordTitle,
+};
 use crate::http::handlers::ui::dvr::recordings::{Recording, STATUSES, duration, names, status_colors, status_label};
 use crate::http::handlers::ui::dvr::rules::form::{
     AiringsQuery, MAX_PADDING, ORIGINAL_SOURCE, airings_preview, channel_choices, clock_settings, message,
@@ -50,6 +54,13 @@ pub(super) fn routes(route: &mut Router) {
     route.put("/playlist/v/{uuid}/dvr-rules/{record}", update);
     route.put("/playlist/v/{uuid}/dvr-rules/{record}/enabled", enabled);
     route.delete("/playlist/v/{uuid}/dvr-rules/{record}", destroy);
+    route.get("/playlist/v/{uuid}/browse-shows", browse_shows);
+    route.post("/playlist/v/{uuid}/browse-shows/posters", browse_posters);
+    route.get("/playlist/v/{uuid}/browse-shows/show", browse_show);
+    route.get("/playlist/v/{uuid}/browse-shows/channels", browse_channels);
+    route.post("/playlist/v/{uuid}/browse-shows/record-once", browse_record_once);
+    route.post("/playlist/v/{uuid}/browse-shows/record-next", browse_record_next);
+    route.post("/playlist/v/{uuid}/browse-shows/record-series", browse_record_series);
 }
 
 /// `getDvrSetting()`: the playlist's (an alias's target's) own DVR setting.
@@ -1142,4 +1153,100 @@ async fn destroy(Params((uuid, id)): Params<(String, i64)>, session: Session) ->
     crate::dvr::actions::delete_rule(rule.id).await?;
     toast("success", "Deleted", None)?;
     Ok(Redirect::to(guest.path("dvr-rules")).into_response())
+}
+
+/// Browse Shows (`GuestBrowseShows`): the main UI's page over the playlist's own DVR setting,
+/// its rules made for the session.
+#[derive(Page)]
+#[page("guest/BrowseShows")]
+pub struct GuestBrowseShows {
+    shell: GuestShell,
+    browse: BrowseState,
+}
+
+/// The guide browser over the setting, making rules for the session's Playlist Auth.
+async fn browser(setting: &DvrSetting, login: &Login) -> laravel::Result<Browse> {
+    let timezone = GeneralSettings::load().await?.timezone();
+    let mut browse = Browse::new(setting.user_id, Some(setting.id), timezone).await?;
+    browse.playlist_auth_id = login.playlist_auth.as_ref().map(|auth| auth.id);
+    Ok(browse)
+}
+
+async fn browse_shows(
+    Params(uuid): Params<String>,
+    session: Session,
+    Query(query): Query<BrowseQuery>,
+) -> laravel::Result<Response> {
+    let (guest, login, setting) = dvr_guest!(session, uuid);
+    let browse = browser(&setting, &login).await?;
+    let state = browse::state(&browse, &query, &guest.path("browse-shows"), None).await?;
+    Ok(GuestBrowseShows {
+        shell: guest.shell().await?,
+        browse: state,
+    }
+    .render()
+    .into_response())
+}
+
+async fn browse_posters(
+    Params(uuid): Params<String>,
+    session: Session,
+    Valid(input): Valid<PosterLookup>,
+) -> laravel::Result<Response> {
+    dvr_guest!(session, uuid);
+    Ok(Json(browse::poster_urls(input).await).into_response())
+}
+
+async fn browse_show(
+    Params(uuid): Params<String>,
+    session: Session,
+    Query(query): Query<BrowseQuery>,
+) -> laravel::Result<Response> {
+    let (_, login, setting) = dvr_guest!(session, uuid);
+    let browse = browser(&setting, &login).await?;
+    Ok(Json(browse::show_answer(&browse, &query).await?).into_response())
+}
+
+async fn browse_channels(
+    Params(uuid): Params<String>,
+    session: Session,
+    Query(query): Query<BrowseQuery>,
+) -> laravel::Result<Response> {
+    let (_, login, setting) = dvr_guest!(session, uuid);
+    let browse = browser(&setting, &login).await?;
+    Ok(Json(browse::channel_choices(&browse, &query).await?).into_response())
+}
+
+async fn browse_record_once(
+    Params(uuid): Params<String>,
+    session: Session,
+    Valid(input): Valid<RecordOnce>,
+) -> laravel::Result<Response> {
+    let (_, login, setting) = dvr_guest!(session, uuid);
+    let browse = browser(&setting, &login).await?;
+    Ok(browse::record_once_with(&browse, input).await?.into_response())
+}
+
+async fn browse_record_next(
+    Params(uuid): Params<String>,
+    session: Session,
+    Query(query): Query<BrowseQuery>,
+    Valid(input): Valid<RecordTitle>,
+) -> laravel::Result<Response> {
+    let (_, login, setting) = dvr_guest!(session, uuid);
+    let browse = browser(&setting, &login).await?;
+    Ok(browse::record_next_with(&browse, &query, input).await?.into_response())
+}
+
+async fn browse_record_series(
+    Params(uuid): Params<String>,
+    session: Session,
+    Query(query): Query<BrowseQuery>,
+    Valid(input): Valid<RecordSeries>,
+) -> laravel::Result<Response> {
+    let (_, login, setting) = dvr_guest!(session, uuid);
+    let browse = browser(&setting, &login).await?;
+    Ok(browse::record_series_with(&browse, &query, input)
+        .await?
+        .into_response())
 }

@@ -115,27 +115,27 @@ async fn shows_are_browsed_and_recorded(app: Application) -> laravel::Result<()>
         .assert_ok()
         .assert_inertia()
         .component("browse-shows/Index")
-        .equals("dvr_setting_id", setting)
-        .equals("settings.0.label", "Provider")
-        .equals("days", 14)
-        .has_count("shows", 0);
+        .equals("browse.dvr_setting_id", setting)
+        .equals("browse.settings.0.label", "Provider")
+        .equals("browse.days", 14)
+        .has_count("browse.shows", 0);
 
     app.get("/browse-shows?searched=1")
         .acting_as(&bob)
         .await
         .assert_ok()
         .assert_inertia()
-        .equals("total", 2)
-        .equals("shows.0.title", "Evening News")
-        .equals("shows.0.airing_count", 2)
-        .equals("shows.0.has_series_rule", false)
-        .equals("shows.1.title", "Morning Show");
+        .equals("browse.total", 2)
+        .equals("browse.shows.0.title", "Evening News")
+        .equals("browse.shows.0.airing_count", 2)
+        .equals("browse.shows.0.has_series_rule", false)
+        .equals("browse.shows.1.title", "Morning Show");
     app.get("/browse-shows?searched=1&keyword=morning")
         .acting_as(&bob)
         .await
         .assert_inertia()
-        .equals("total", 1)
-        .equals("shows.0.title", "Morning Show");
+        .equals("browse.total", 1)
+        .equals("browse.shows.0.title", "Morning Show");
 
     app.get("/browse-shows/show?title=Evening%20News")
         .acting_as(&bob)
@@ -243,8 +243,8 @@ async fn shows_are_browsed_and_recorded(app: Application) -> laravel::Result<()>
         .acting_as(&bob)
         .await
         .assert_inertia()
-        .equals("shows.0.has_series_rule", true)
-        .equals("shows.0.has_once_rule", true);
+        .equals("browse.shows.0.has_series_rule", true)
+        .equals("browse.shows.0.has_once_rule", true);
     queue.assert_pushed::<DvrSchedulerTick>();
     Ok(())
 }

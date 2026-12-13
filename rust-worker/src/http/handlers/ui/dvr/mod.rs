@@ -1,7 +1,7 @@
 //! The DVR's pages: Browse Shows (`browse`), Recordings (`recordings`, with the recording's page) and Recording Rules
 //! (`rules`, with their form).
 
-mod browse;
+pub(super) mod browse;
 pub(super) mod recordings;
 pub(super) mod rules;
 
