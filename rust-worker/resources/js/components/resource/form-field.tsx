@@ -24,6 +24,7 @@ import {
     FieldLegend,
     FieldSet,
 } from '@/components/ui/field';
+import { DatePicker } from '@/components/date-picker';
 import { Input } from '@/components/ui/input';
 import {
     InputGroup,
@@ -170,10 +171,7 @@ export function effectsOf(
 /** A number field's text as a number (or null when empty). */
 /** The HTML input type of a text-like field. */
 function inputType(type: string): string {
-    if (type === 'email' || type === 'date') {
-        return type;
-    }
-    return type === 'datetime' ? 'datetime-local' : 'text';
+    return type === 'email' ? type : 'text';
 }
 
 function asNumber(value: unknown): unknown {
@@ -790,11 +788,18 @@ export function FormField({
                     onChange={(event) => onChange(event.target.files?.[0] ?? null)}
                 />
             )}
-            {(field.input.type === 'text' ||
-                field.input.type === 'email' ||
-                field.input.type === 'date' ||
-                field.input.type === 'datetime' ||
-                field.input.type === 'cron') &&
+            {(field.input.type === 'date' || field.input.type === 'datetime') && (
+                <DatePicker
+                    id={id}
+                    value={text}
+                    time={field.input.type === 'datetime'}
+                    clearable={!field.required && !locked}
+                    disabled={locked}
+                    placeholder={placeholder}
+                    onChange={onChange}
+                />
+            )}
+            {(field.input.type === 'text' || field.input.type === 'email' || field.input.type === 'cron') &&
                 (field.suffix || field.copyable || (onAction && field.actions.length > 0) || inlineTester ? (
                     <InputGroup>
                         <InputGroupInput

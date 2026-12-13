@@ -2,11 +2,11 @@ import { Head, router } from '@inertiajs/react';
 import { ArrowLeftRight, Calendar, ChevronLeft, ChevronRight, Flag, Monitor, MonitorOff, RefreshCw, Scale, ShieldCheck, User, X } from 'lucide-react';
 import { type CSSProperties, useCallback, useEffect, useMemo, useState } from 'react';
 
+import { DatePicker } from '@/components/date-picker';
 import { TableSelect } from '@/components/resource/table-select';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '@/components/ui/input-group';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
@@ -754,37 +754,37 @@ export default function Index({
                                 </Button>
                             )}
                         </div>
-                        <InputGroup>
-                            <InputGroupAddon>
-                                <InputGroupButton
-                                    size="icon-xs"
-                                    aria-label={__('Previous day')}
-                                    disabled={day <= min_day}
-                                    onClick={() => visit({ day: shiftDay(day, -1) })}
-                                >
-                                    <ChevronLeft />
-                                </InputGroupButton>
-                            </InputGroupAddon>
-                            <InputGroupInput
+                        <div className="flex">
+                            <Button
+                                variant="outline"
+                                size="icon"
+                                className="rounded-r-none"
+                                aria-label={__('Previous day')}
+                                disabled={day <= min_day}
+                                onClick={() => visit({ day: shiftDay(day, -1) })}
+                            >
+                                <ChevronLeft />
+                            </Button>
+                            <DatePicker
                                 id="day"
-                                type="date"
-                                className="text-center"
+                                className="min-w-0 flex-1"
+                                triggerClassName="justify-center rounded-none border-x-0"
                                 value={day}
                                 min={min_day}
                                 max={max_day}
-                                onChange={(event) => event.target.value !== '' && visit({ day: event.target.value })}
+                                onChange={(picked) => picked !== '' && visit({ day: picked })}
                             />
-                            <InputGroupAddon align="inline-end">
-                                <InputGroupButton
-                                    size="icon-xs"
-                                    aria-label={__('Next day')}
-                                    disabled={day >= max_day}
-                                    onClick={() => visit({ day: shiftDay(day, 1) })}
-                                >
-                                    <ChevronRight />
-                                </InputGroupButton>
-                            </InputGroupAddon>
-                        </InputGroup>
+                            <Button
+                                variant="outline"
+                                size="icon"
+                                className="rounded-l-none"
+                                aria-label={__('Next day')}
+                                disabled={day >= max_day}
+                                onClick={() => visit({ day: shiftDay(day, 1) })}
+                            >
+                                <ChevronRight />
+                            </Button>
+                        </div>
                     </div>
                     <div className="grid content-start gap-1.5">
                         <div className="flex h-6 items-center justify-between gap-2">
