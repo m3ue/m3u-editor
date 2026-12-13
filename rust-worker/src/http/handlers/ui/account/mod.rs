@@ -3,6 +3,7 @@
 
 mod api_tokens;
 pub(crate) mod auth;
+mod notifications;
 pub(crate) mod oidc;
 mod profile;
 pub(super) mod table_preferences;
@@ -11,6 +12,11 @@ use laravel::prelude::*;
 
 /// The account's pages.
 pub(super) fn routes(route: &mut Router) {
+    route.get("/notifications", notifications::index);
+    route.post("/notifications/read", notifications::read_all);
+    route.delete("/notifications", notifications::clear);
+    route.post("/notifications/{record}/read", notifications::read);
+    route.delete("/notifications/{record}", notifications::destroy);
     route.get("/profile", profile::show);
     route.post("/profile/locale", profile::update_locale);
     route.put("/table-preferences", table_preferences::save);

@@ -7,6 +7,7 @@ import { AppFooter } from '@/components/app-footer';
 import { AppSidebar } from '@/components/app-sidebar';
 import { ForcePasswordChange } from '@/components/force-password-change';
 import { NavLink } from '@/components/nav-link';
+import { NotificationsBell, NotificationsProvider } from '@/components/notifications';
 import { QueueIndicator } from '@/components/queue-indicator';
 import { isActive, isCurrent, navigation, type NavPage } from '@/components/navigation';
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from '@/components/ui/breadcrumb';
@@ -33,21 +34,23 @@ export default function AppLayout({ children }: { children: ReactNode }) {
     }, [flash]);
 
     return (
-        <SidebarProvider>
-            <AppSidebar />
-            {/*
-             * On desktop the inset is a fixed rounded card that scrolls inside, so the sticky header keeps its corners.
-             * It never scrolls sideways (wide tables scroll in their own wrappers), so an icon a browser extension
-             * pins beside an input near its edge can't widen the page.
-             */}
-            <SidebarInset className="md:h-[calc(100svh-1rem)] md:overflow-x-hidden md:overflow-y-auto">
-                <ImpersonationBanner />
-                {children}
-                <AppFooter />
-            </SidebarInset>
-            <ForcePasswordChange />
-            <QueueIndicator />
-        </SidebarProvider>
+        <NotificationsProvider>
+            <SidebarProvider>
+                <AppSidebar />
+                {/*
+                 * On desktop the inset is a fixed rounded card that scrolls inside, so the sticky header keeps its corners.
+                 * It never scrolls sideways (wide tables scroll in their own wrappers), so an icon a browser extension
+                 * pins beside an input near its edge can't widen the page.
+                 */}
+                <SidebarInset className="md:h-[calc(100svh-1rem)] md:overflow-x-hidden md:overflow-y-auto">
+                    <ImpersonationBanner />
+                    {children}
+                    <AppFooter />
+                </SidebarInset>
+                <ForcePasswordChange />
+                <QueueIndicator />
+            </SidebarProvider>
+        </NotificationsProvider>
     );
 }
 
@@ -78,7 +81,10 @@ export function PageHeader({ title, actions }: { title: string; actions?: ReactN
             <Separator orientation="vertical" className="mr-2 data-vertical:h-4 data-vertical:self-center" />
             <PageTabs />
             <PageTitle title={title} />
-            <div className="ml-auto flex shrink-0 items-center gap-2">{actions}</div>
+            <div className="ml-auto flex shrink-0 items-center gap-2">
+                {actions}
+                <NotificationsBell />
+            </div>
         </header>
     );
 }

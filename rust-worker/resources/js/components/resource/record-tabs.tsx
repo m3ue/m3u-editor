@@ -54,7 +54,7 @@ export function RecordTabs({ tabs, defaultValue }: { tabs: (RecordTab | null | f
 
     return (
         <Tabs value={view} onValueChange={select} className="min-w-0 gap-0">
-            <div className="sticky top-0 z-10 border-b bg-background/95 px-4 backdrop-blur supports-[backdrop-filter]:bg-background/80">
+            <div className="sticky top-14 z-[9] border-b bg-background/95 px-4 backdrop-blur supports-[backdrop-filter]:bg-background/80">
                 <TabsList variant="line" className="h-11">
                     {shown.map((tab) => (
                         <TabsTrigger key={tab.value} value={tab.value} className="gap-2">
