@@ -132,17 +132,12 @@ pub(super) async fn m3u_playlist(Params(uuid): Params<String>, request: Request)
 /// A network playlist's M3U (`generateNetworkPlaylist()`): its enabled networks. Neither the
 /// M3U switch nor any login applies.
 async fn network_playlist(playlist: Playlist, environment: Environment) -> laravel::Result<Response> {
-    // Every column, as the relation selects them (name ties keep the order rows come back in)
-    let networks: Vec<NetworkRow> = db::table("networks")
-        .filter(
-            col("networks.network_playlist_id").eq(playlist.id)
-                & col("networks.network_playlist_id").is_not_null()
-                & col("enabled").eq(true),
-        )
-        .order_by(col("channel_number").asc())
-        .order_by(col("name").asc())
-        .get()
-        .await?;
+    let networks = NetworkRow::listed(
+        col("networks.network_playlist_id").eq(playlist.id)
+            & col("networks.network_playlist_id").is_not_null()
+            & col("enabled").eq(true),
+    )
+    .await?;
 
     if networks.is_empty() {
         let mut response = Response::new("#EXTM3U\n# No networks assigned to this playlist\n");
@@ -154,33 +149,8 @@ async fn network_playlist(playlist: Playlist, environment: Environment) -> larav
 
     let root = environment.root_url.clone();
     let mut body = format!("#EXTM3U x-tvg-url=\"{root}/{}/epg.xml\"\n", playlist.uuid);
-    for network in networks {
-        let uuid = network.uuid.map(|uuid| uuid.to_string()).unwrap_or_default();
-        // Network::getStreamUrlAttribute(): HLS while broadcasting (started, with a process)
-        // or asked to, else TS
-        let broadcasting = network.broadcast_started_at.is_some() && network.broadcast_pid.is_some();
-        let stream_url = if network.broadcast_enabled.unwrap_or(false)
-            && (broadcasting || network.broadcast_requested.unwrap_or(false))
-        {
-            format!("{root}/network/{uuid}/live.m3u8")
-        } else {
-            format!("{root}/network/{uuid}/stream.ts")
-        };
-        let number = network
-            .channel_number
-            .map_or_else(|| network.id.to_string(), |number| number.to_string());
-        let logo = network
-            .logo
-            .unwrap_or_else(|| format!("{}/placeholder.png", environment.base_url));
-        let group = network
-            .group_name
-            .filter(|group| m3u::php_truthy(group))
-            .unwrap_or_else(|| "Networks".into());
-        let name = network.name;
-        body.push_str(&format!(
-            "#EXTINF:-1 tvg-chno=\"{number}\" tvg-id=\"network-{}\" tvg-name=\"{name}\" tvg-logo=\"{logo}\" group-title=\"{group}\",{name}\n{stream_url}\n",
-            network.id
-        ));
+    for network in &networks {
+        body.push_str(&network.entry(&root, &environment.base_url, false));
     }
     let disposition = format!("inline; filename=\"{}.m3u\"", playlist.name);
     let streamed = Streamed::new(futures_util::stream::once(async move { body }))
@@ -193,18 +163,65 @@ async fn network_playlist(playlist: Playlist, environment: Environment) -> larav
     Ok(response)
 }
 
+/// A network as its M3U entry reads it.
 #[derive(db::FromRow)]
-struct NetworkRow {
-    id: i64,
-    name: String,
-    channel_number: Option<i32>,
+pub(super) struct NetworkRow {
+    pub(super) id: i64,
+    pub(super) name: String,
+    pub(super) channel_number: Option<i32>,
     logo: Option<String>,
     group_name: Option<String>,
-    uuid: Option<laravel::str::Uuid>,
+    pub(super) uuid: Option<laravel::str::Uuid>,
     broadcast_enabled: Option<bool>,
     broadcast_started_at: Option<laravel::time::Timestamp>,
     broadcast_pid: Option<i64>,
     broadcast_requested: Option<bool>,
+}
+
+impl NetworkRow {
+    /// The networks matching the condition, by channel number then name. Every column, as the
+    /// relation selects them (name ties keep the order rows come back in).
+    pub(super) async fn listed(condition: laravel::db::Condition) -> laravel::Result<Vec<Self>> {
+        db::table("networks")
+            .filter(condition)
+            .order_by(col("channel_number").asc())
+            .order_by(col("name").asc())
+            .get()
+            .await
+    }
+
+    /// Its `#EXTINF` line and stream URL. `base_url` is for the placeholder logo, which an
+    /// empty logo gets too when `empty_logo_is_missing` (`?:` rather than `??`).
+    pub(super) fn entry(&self, root: &str, base_url: &str, empty_logo_is_missing: bool) -> String {
+        let uuid = self.uuid.map(|uuid| uuid.to_string()).unwrap_or_default();
+        // Network::getStreamUrlAttribute(): HLS while broadcasting (started, with a process)
+        // or asked to, else TS
+        let broadcasting = self.broadcast_started_at.is_some() && self.broadcast_pid.is_some();
+        let stream_url =
+            if self.broadcast_enabled.unwrap_or(false) && (broadcasting || self.broadcast_requested.unwrap_or(false)) {
+                format!("{root}/network/{uuid}/live.m3u8")
+            } else {
+                format!("{root}/network/{uuid}/stream.ts")
+            };
+        let number = self
+            .channel_number
+            .map_or_else(|| self.id.to_string(), |number| number.to_string());
+        let logo = self
+            .logo
+            .clone()
+            .filter(|logo| !empty_logo_is_missing || m3u::php_truthy(logo))
+            .unwrap_or_else(|| format!("{base_url}/placeholder.png"));
+        let group = self
+            .group_name
+            .clone()
+            .filter(|group| m3u::php_truthy(group))
+            .unwrap_or_else(|| "Networks".into());
+        let name = &self.name;
+        format!(
+            "#EXTINF:-1 tvg-chno=\"{number}\" tvg-id=\"network-{}\" tvg-name=\"{name}\" tvg-logo=\"{logo}\" group-title=\"{group}\",{name}\n{stream_url}\n",
+            self.id
+        )
+    }
 }
 
 /// The playlist for an HDHomeRun request, once its output is on.
@@ -247,7 +264,8 @@ async fn hdhr_overview(uuid: String, path: Option<(String, String)>, request: Re
     }
     let Some(output::urls::Urls { hdhr, epg, .. }) = output::urls::urls(&playlist, &environment.root_url, now).await?
     else {
-        return Ok(crate::http::response::editor(&request));
+        // `getUrls()` throws for a playlist it has no URLs for
+        return Ok(crate::http::exceptions::server_error(&request));
     };
     let body = include_str!("hdhr.blade.php")
         .replacen("{{ $playlist->name }}", &xml::escape_html(&playlist.name), 1)

@@ -13,7 +13,8 @@ use regex::Regex;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncSeekExt as _};
 
-use crate::http::response::{editor, php_json};
+use crate::http::exceptions;
+use crate::http::response::php_json;
 use crate::http::signature::valid_relative;
 use crate::proxy::media_server::Integration;
 use crate::proxy::upstream::{aio_item_data, aiostreams_live_cache_key, php_base64_decode};
@@ -58,7 +59,7 @@ fn int_param(value: &str) -> Option<i64> {
 /// instead, if any.
 fn rejected(request: &Request, ignore: &[&str]) -> Option<Response> {
     if !valid_relative(request, ignore) {
-        return Some(editor(request));
+        return Some(exceptions::invalid_signature(request));
     }
     let requested = request
         .uri()
@@ -75,6 +76,15 @@ fn rejected(request: &Request, ignore: &[&str]) -> Option<Response> {
         ));
     }
     None
+}
+
+/// An `int` route parameter that isn't one: a TypeError (a 500) once the signature passed.
+fn type_error(request: &Request, ignore: &[&str]) -> Response {
+    if valid_relative(request, ignore) {
+        exceptions::server_error(request)
+    } else {
+        exceptions::invalid_signature(request)
+    }
 }
 
 fn error(status: u16, message: &str) -> Response {
@@ -134,13 +144,15 @@ fn relay(upstream: client::StreamedResponse) -> Streamed {
 
 /// `proxyStream()`: an Emby/Jellyfin/Plex item through its direct URL, Range included.
 async fn media_stream(request: Request, integration_id: String, segment: String) -> laravel::Result<Response> {
-    let (Some(integration_id), Some((item, container))) = (
-        int_param(&integration_id),
-        segment
-            .split_once('.')
-            .filter(|(item, container)| !item.is_empty() && !container.is_empty()),
-    ) else {
-        return Ok(editor(&request));
+    // `{itemId}.{container}`
+    let Some((item, container)) = segment
+        .split_once('.')
+        .filter(|(item, container)| !item.is_empty() && !container.is_empty())
+    else {
+        return Ok(exceptions::route_not_found(&request));
+    };
+    let Some(integration_id) = int_param(&integration_id) else {
+        return Ok(type_error(&request, &[]));
     };
     if let Some(response) = rejected(&request, &[]) {
         return Ok(response);
@@ -231,7 +243,7 @@ fn local_range(range: &str, size: u64) -> Option<Result<(u64, u64), ()>> {
 /// `streamLocalMedia()`: a file under one of the integration's paths.
 async fn local_media(request: Request, integration_id: String, item: String) -> laravel::Result<Response> {
     let Some(integration_id) = int_param(&integration_id) else {
-        return Ok(editor(&request));
+        return Ok(type_error(&request, &[]));
     };
     if let Some(response) = rejected(&request, &[]) {
         return Ok(response);
@@ -331,7 +343,7 @@ pub(crate) fn serve_local_file(
 /// `streamWebDavMedia()`: the file from the WebDAV server, with its size from a HEAD.
 async fn webdav_media(request: Request, integration_id: String, item: String) -> laravel::Result<Response> {
     let Some(integration_id) = int_param(&integration_id) else {
-        return Ok(editor(&request));
+        return Ok(type_error(&request, &[]));
     };
     if let Some(response) = rejected(&request, &[]) {
         return Ok(response);
@@ -449,14 +461,11 @@ async fn aiostreams_media(
     item: String,
 ) -> laravel::Result<Response> {
     if !matches!(kind.as_str(), "channel" | "episode" | "live") {
-        return Ok(editor(&request));
+        return Ok(exceptions::route_not_found(&request));
     }
-    let Some(integration_id) = int_param(&integration_id) else {
-        return Ok(editor(&request));
-    };
     let item_id = if kind == "live" { Some(0) } else { int_param(&item) };
-    let Some(item_id) = item_id else {
-        return Ok(editor(&request));
+    let (Some(integration_id), Some(item_id)) = (int_param(&integration_id), item_id) else {
+        return Ok(type_error(&request, &["proxy", "client_id"]));
     };
     if let Some(response) = rejected(&request, &["proxy", "client_id"]) {
         return Ok(response);

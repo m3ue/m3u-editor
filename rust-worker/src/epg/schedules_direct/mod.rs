@@ -8,6 +8,7 @@ pub mod account;
 mod artwork;
 pub mod cache;
 mod client;
+pub mod image;
 mod sync;
 
 use std::fmt;

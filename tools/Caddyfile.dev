@@ -75,15 +75,15 @@
 		import rust @files
 
 		# Artwork
-		@artwork path_regexp ^/(?:logo-proxy/[^/]+(?:/[^/]+)?|media-server/[^/]+/image/[^/]+(?:/[^/]+)?|logo-repository(?:/index\.json|/logos/[^/]+)?)$
+		@artwork path_regexp ^/(?:logo-proxy/[^/]+(?:/[^/]+)?|media-server/[^/]+/image/[^/]+(?:/[^/]+)?|logo-repository(?:/index\.json|/logos/[^/]+)?|schedules-direct/[^/]+/image/[^/]+)$
 		import rust @artwork
 
 		# Short URLs, the M3U TV web app, AIOStreams addon routes
 		@short path_regexp ^/(?:s/[^/]+(?:/.*)?|m3u-tv(?:/.*)?|[^/]+/[^/]+/aiostreams/[^/]+/(?:catalog|meta|stream)/[^/]+/[^/]+)$
 		import rust @short
 
-		# Carve-outs: PHP's own paths the stream and DVR patterns below would otherwise take
-		@php_carveouts path_regexp ^/(?:(?:filament|playlist|logo-repository|dvr|network|livewire-[^/]*)/[^/]+/[0-9]+(?:\.[^/]*)?|dvr/artwork/.*)$
+		# Carve-outs: PHP's own paths the stream pattern below would otherwise take
+		@php_carveouts path_regexp ^/(?:(?:filament|playlist|logo-repository|dvr|network|livewire-[^/]*)/[^/]+/[0-9]+(?:\.[^/]*)?)$
 		php_server @php_carveouts
 
 		# Xtream streams, timeshift, the TS stream proxy
@@ -101,16 +101,17 @@
 		@media path_regexp ^/(?:recordings(?:/.*)?|series-rules(?:/.*)?|media-server/[^/]+/stream/[^/]+|(?:local|webdav)-media/[^/]+/stream/[^/]+|aiostreams-media/[^/]+/[^/]+/[^/]+/stream|cached-content/[^/]+/[^/]+/[^/]+|dvr/(?:signed/[^/]+(?:/live\.m3u8)?|[^/]+/[^/]+/[^/]+(?:/(?:live\.m3u8|edl))?))$
 		import rust @media
 
-		# A network's live HLS broadcast
-		@network_hls path_regexp ^/network/[^/]+/(?:live\.m3u8|live[0-9]+\.ts|hls-variant/live[^/]*\.(?:ts|vtt|m3u8))$
+		# A network's live HLS broadcast, stream, now playing and M3U, and a media server's networks
+		@network_hls path_regexp ^/(?:network/[^/]+/(?:live\.m3u8|live[0-9]+\.ts|hls-variant/live[^/]*\.(?:ts|vtt|m3u8)|stream\.(?:ts|mp4|mkv|avi|webm|mov)|now-playing|playlist\.m3u)|media-integration/[^/]+/networks/(?:playlist\.m3u|epg\.xml))$
 		import rust @network_hls
 
-		# The UI: the dashboard, signing in and out, its translations, and the panel's paths
+		# The UI: the dashboard, signing in and out, its translations (and the shortcuts: /pdt,
+		# /horizon, /webhook/test), and the panel's paths
 		# (ported pages, or a redirect to the same page under /prev). Keep the panel's paths in
 		# step with PANEL_PATHS in rust-worker/src/http/ui/prev.rs.
 		@ui_exact path / /{$LOGIN_PATH:login}
 		import rust @ui_exact
-		@ui path_regexp ^/(?:logout|handoff/[^/]+|lang/[A-Za-z_]+\.json)$
+		@ui path_regexp ^/(?:logout|handoff/[^/]+|lang/[A-Za-z_]+\.json|pdt|horizon(?:/.*)?|webhook/test)$
 		import rust @ui
 		@ui_pages path_regexp ^/(?:actor-filmography|aed-profiles|aliases|assets|backups|browse-shows|cached-downloads|categories|channel-scrubbers|channels|create-plugin|custom-playlists|devices|download-queue|dvr-recording-rules|dvr-recordings|dynamic-groups|easy-editor|epg-channels|epg-maps|epgs|groups|log-viewer|m3u-proxy-stream-monitor|media-server-integrations|merged-epgs|merged-playlists|networks|personal-access-tokens|playlist-auths|playlist-viewers|playlists|plugin-install-reviews|plugins|plugins-dashboard|post-processes|profile|queue-monitor|release-logs|series|series-dynamic-groups|settings|sports-games|stream-file-settings|stream-profiles|system-health|users|vod-dynamic-groups|vod-groups|vods|watch-history|watch-history-integrations)(?:/.*)?$
 		import rust @ui_pages

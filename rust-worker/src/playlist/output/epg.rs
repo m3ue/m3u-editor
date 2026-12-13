@@ -2,63 +2,69 @@
 //! channel (once per tvg-id), then the mapped EPGs' cached programmes, the dummy programmes
 //! and the network schedules.
 //!
-//! Some guides still come from the editor, which the request hands back to before sending
-//! anything ([`Plan::Editor`]): channels with an AED profile (its event extraction and sports
-//! matching are the editor's), and EPGs without a usable programme cache, which the editor
-//! reads from the source XMLTV file instead.
+//! A channel with an AED profile gets its event's programmes (`AedExtractorService`), and an
+//! EPG without a usable programme cache is read from its source XMLTV file instead.
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use futures_util::StreamExt;
 use laravel::db::{self, col};
 use laravel::str::Uuid;
 use laravel::time::civil::DateTime;
 use laravel::time::tz::TimeZone;
-use laravel::time::{Timestamp, ZonedDateTime};
+use laravel::time::{Span, Timestamp, ZonedDateTime};
 use serde_json::Value;
 use tokio::sync::mpsc;
 
 use super::channels::{self, OutputChannel, Vod};
 use super::m3u::{self, Environment, php_truthy};
 use super::numbering::{Number, Sequence};
+use super::xmltv_file::{self, EpgFile};
 use super::{DummyEpg, Playlist};
+use crate::epg::aed::{AedProfile, Extractor, post_event_title, pre_event_title};
 use crate::epg::artwork;
 use crate::epg::store::{self, CachedEpg, Store, StoredProgramme};
 use crate::models::{Network, NetworkProgramme};
 use crate::support::app_time;
 use crate::support::{json, numbers, strings, xml};
 
-/// How the guide is made.
-pub enum Plan {
-    /// The editor makes it (see the module docs).
-    Editor,
-    Generate(Box<Prepared>),
-}
-
 /// A channel's place under a mapped EPG channel.
 #[derive(Debug, Clone)]
-struct Mapped {
-    tvg_id: String,
-    tvg_shift: i64,
+pub(super) struct Mapped {
+    pub(super) tvg_id: String,
+    pub(super) tvg_shift: i64,
 }
 
-/// A channel that gets dummy programmes.
+/// A channel that gets dummy programmes, or its AED profile's event.
 #[derive(Debug)]
 struct DummyChannel {
     tvg_id: String,
     title: String,
     group: String,
+    /// `title_custom ?? title`, which the AED profile reads its event from.
+    raw_title: String,
+    aed_profile_id: Option<i64>,
 }
 
 /// An EPG the guide reads programmes from, with its store open.
 struct MappedEpg {
     is_schedules_direct: bool,
     uuid: String,
-    store: Store,
+    source: Source,
     /// Its channels' mappings, keyed by EPG channel id, each list in channel order.
     mappings: HashMap<String, Vec<Mapped>>,
     channel_ids: Vec<String>,
+}
+
+/// Where an EPG's programmes come from.
+enum Source {
+    /// Its programme cache.
+    Store(Store),
+    /// Its XMLTV file, without a usable cache (`processEpgWithXmlReader()`).
+    File(PathBuf),
+    /// Neither.
+    Nothing,
 }
 
 /// Everything decided before the first byte goes out.
@@ -71,12 +77,14 @@ pub struct Prepared {
     channels_xml: String,
     epgs: Vec<MappedEpg>,
     dummy_channels: Vec<DummyChannel>,
+    /// The dummy channels' AED profiles.
+    aed_profiles: Vec<AedProfile>,
     /// Network id to its channel's tvg-id, in first-seen order.
     networks: Vec<(i64, String)>,
 }
 
 /// Builds the `<channel>` section and works out where the programmes come from.
-pub async fn prepare(playlist: &Playlist, environment: Environment, disk: &Path) -> laravel::Result<Plan> {
+pub async fn prepare(playlist: &Playlist, environment: Environment, disk: &Path) -> laravel::Result<Box<Prepared>> {
     let timezone = environment.settings.timezone();
     let now = app_time::instant();
     let override_profiles: HashSet<i64> = db::table("aed_profiles")
@@ -198,6 +206,8 @@ pub async fn prepare(playlist: &Playlist, environment: Environment, disk: &Path)
                     .clone()
                     .or_else(|| channel.group_internal.clone())
                     .unwrap_or_default(),
+                raw_title: raw_title.clone().unwrap_or_default(),
+                aed_profile_id: aed_profile,
             });
 
             channels_xml.push_str(&format!(
@@ -213,39 +223,68 @@ pub async fn prepare(playlist: &Playlist, environment: Environment, disk: &Path)
         }
     }
 
-    // A channel whose AED profile exists gets the editor's event programmes
-    if !aed_profiles.is_empty() {
-        let found: Vec<i64> = db::table("aed_profiles")
-            .filter(col("id").is_in(aed_profiles.iter().copied()))
-            .pluck("id")
-            .await?;
-        if !found.is_empty() {
-            return Ok(Plan::Editor);
-        }
-    }
+    let aed_profiles = if aed_profiles.is_empty() {
+        Vec::new()
+    } else {
+        AedProfile::find_many(aed_profiles.into_iter().collect(), None).await?
+    };
 
     // The EPGs (in the database's order), each with a usable programme store
     let mut epgs = Vec::new();
     if !epg_channels.is_empty() {
         let ids: Vec<i64> = epg_channels.iter().map(|(id, _)| *id).collect();
         // Not the `Epg` model: the import saves that whole, and these columns are the editor's
-        let rows: Vec<(i64, CachedEpg, bool, Option<String>)> = db::table("epgs")
-            .select(["id", "uuid", "is_cached", "processing_phase", "status", "source_type"])
+        type Row = (
+            i64,
+            Uuid,
+            Option<bool>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            String,
+            i64,
+            Option<String>,
+            Option<String>,
+        );
+        let rows: Vec<(i64, CachedEpg, bool, Option<String>, EpgFile)> = db::table("epgs")
+            .select([
+                "id",
+                "uuid",
+                "is_cached",
+                "processing_phase",
+                "status",
+                "source_type",
+                "name",
+                "user_id",
+                "url",
+                "uploads",
+            ])
             .filter(col("id").is_in(ids))
-            .get::<(i64, Uuid, Option<bool>, Option<String>, Option<String>, Option<String>)>()
+            .get::<Row>()
             .await?
             .into_iter()
-            .map(|(id, uuid, is_cached, processing_phase, status, source_type)| {
-                let epg = CachedEpg {
-                    uuid: Some(uuid.to_string()),
-                    processing_phase,
-                    status,
-                };
-                (id, epg, is_cached.unwrap_or(false), source_type)
-            })
+            .map(
+                |(id, uuid, is_cached, processing_phase, status, source_type, name, user_id, url, uploads)| {
+                    let epg = CachedEpg {
+                        uuid: Some(uuid.to_string()),
+                        processing_phase,
+                        status,
+                    };
+                    let file = EpgFile {
+                        name,
+                        user_id,
+                        url,
+                        uploads,
+                        // `Epg::getFilePathAttribute()`
+                        file_path: Some(format!("epg/{uuid}/epg.xml")),
+                        is_schedules_direct: source_type.as_deref() == Some("schedules_direct"),
+                    };
+                    (id, epg, is_cached.unwrap_or(false), source_type, file)
+                },
+            )
             .collect();
 
-        for (id, epg, is_cached, source_type) in rows {
+        for (id, epg, is_cached, source_type, file) in rows {
             let Some((_, list)) = epg_channels.iter().find(|(epg_id, _)| *epg_id == id) else {
                 continue;
             };
@@ -253,8 +292,12 @@ pub async fn prepare(playlist: &Playlist, environment: Environment, disk: &Path)
             let store = (is_cached && store::is_valid(disk, &epg))
                 .then(|| Store::open(disk, &uuid))
                 .flatten();
-            let Some(store) = store else {
-                return Ok(Plan::Editor);
+            let source = match store {
+                Some(store) => Source::Store(store),
+                None => match xmltv_file::locate(&file, &playlist.name, disk).await? {
+                    Some(path) => Source::File(path),
+                    None => Source::Nothing,
+                },
             };
             let mut mappings: HashMap<String, Vec<Mapped>> = HashMap::new();
             let mut channel_ids = Vec::new();
@@ -267,14 +310,14 @@ pub async fn prepare(playlist: &Playlist, environment: Environment, disk: &Path)
             epgs.push(MappedEpg {
                 is_schedules_direct: source_type.as_deref() == Some("schedules_direct"),
                 uuid,
-                store,
+                source,
                 mappings,
                 channel_ids,
             });
         }
     }
 
-    Ok(Plan::Generate(Box::new(Prepared {
+    Ok(Box::new(Prepared {
         environment,
         timezone,
         now,
@@ -283,8 +326,9 @@ pub async fn prepare(playlist: &Playlist, environment: Environment, disk: &Path)
         channels_xml,
         epgs,
         dummy_channels,
+        aed_profiles,
         networks,
-    })))
+    }))
 }
 
 /// The `<channel>` icon of a mapped channel: its logo override, else the EPG's or its own.
@@ -342,6 +386,7 @@ pub async fn write(prepared: Prepared, sender: mpsc::Sender<String>) -> laravel:
         channels_xml,
         epgs,
         dummy_channels,
+        aed_profiles,
         networks,
     } = prepared;
     let send = |chunk: String| {
@@ -367,8 +412,9 @@ pub async fn write(prepared: Prepared, sender: mpsc::Sender<String>) -> laravel:
         let sender = sender.clone();
         let environment = environment.clone();
         let window = window.clone();
+        let timezone = timezone.clone();
         laravel::task::spawn_blocking(move || {
-            programmes(&epg, &window, &environment, logo_proxy, |chunk| {
+            programmes(&epg, &window, &environment, logo_proxy, &timezone, |chunk| {
                 sender
                     .blocking_send(chunk)
                     .map_err(|_| laravel::Error::msg("the EPG response closed"))
@@ -380,9 +426,32 @@ pub async fn write(prepared: Prepared, sender: mpsc::Sender<String>) -> laravel:
 
     if !dummy_channels.is_empty() {
         let slots = dummy_slots(&dummy, now, &timezone)?;
+        let extractor = (!aed_profiles.is_empty()).then(|| {
+            Extractor::new(now).with_sports(crate::sports::aed::SportsAed::new(
+                &environment.settings,
+                now,
+                timezone.clone(),
+                environment.clone(),
+            ))
+        });
         for channel in &dummy_channels {
             let tvg_id = xml::escape(&channel.tvg_id);
             let group = xml::escape(&channel.group);
+            let profile = channel
+                .aed_profile_id
+                .and_then(|id| aed_profiles.iter().find(|profile| profile.id == id));
+            if let (Some(profile), Some(extractor)) = (profile, extractor.as_ref()) {
+                let aed = AedChannel {
+                    tvg_id: &tvg_id,
+                    group: dummy.category.then_some(group.as_str()),
+                    raw_title: &channel.raw_title,
+                    days: profile.dummy_epg_days.map_or(dummy.days, i64::from),
+                };
+                if let Some(buffer) = aed.programmes(profile, extractor, now, &timezone).await? {
+                    send(buffer).await?;
+                }
+                continue;
+            }
             let mut buffer = String::new();
             for (start, stop) in &slots {
                 buffer.push_str(&format!(
@@ -436,18 +505,22 @@ fn programmes(
     dates: &[String],
     environment: &Environment,
     logo_proxy: bool,
+    timezone: &TimeZone,
     mut send: impl FnMut(String) -> laravel::Result<()>,
 ) -> laravel::Result<()> {
-    let order = epg
-        .store
+    let store = match &epg.source {
+        Source::Store(store) => store,
+        Source::File(path) => return xmltv_file::programmes(path, &epg.mappings, timezone, send),
+        Source::Nothing => return Ok(()),
+    };
+    let order = store
         .channel_order(dates, &epg.channel_ids)
         .map_err(|error| laravel::Error::msg(error.to_string()))?;
     for channel_id in order {
         let Some(mappings) = epg.mappings.get(&channel_id) else {
             continue;
         };
-        let rows = epg
-            .store
+        let rows = store
             .programmes(&channel_id, dates)
             .map_err(|error| laravel::Error::msg(error.to_string()))?;
         let mut buffer = String::new();
@@ -691,6 +764,119 @@ fn dummy_slots(dummy: &DummyEpg, now: Timestamp, timezone: &TimeZone) -> laravel
             (format_time(start, timezone), format_time(start + length, timezone))
         })
         .collect())
+}
+
+/// A dummy channel whose AED profile names its event.
+struct AedChannel<'a> {
+    /// Escaped.
+    tvg_id: &'a str,
+    /// The escaped group, when the playlist puts it in the category.
+    group: Option<&'a str>,
+    raw_title: &'a str,
+    days: i64,
+}
+
+impl AedChannel<'_> {
+    /// The AED path of `EpgGenerateController`'s dummy programmes: padding, the event and its
+    /// aftermath when the title gives a time, else the event in event-long slots. `None` when
+    /// the profile resolves no event.
+    async fn programmes(
+        &self,
+        profile: &AedProfile,
+        extractor: &Extractor,
+        now: Timestamp,
+        timezone: &TimeZone,
+    ) -> laravel::Result<Option<String>> {
+        let Some(event) = extractor.resolve(profile, self.raw_title, self.days).await? else {
+            return Ok(None);
+        };
+        let icon = event
+            .icon
+            .clone()
+            .or_else(|| profile.logo_url.clone())
+            .filter(|url| php_truthy(url))
+            .map(|url| xml::escape(&url));
+        let category = event
+            .category
+            .clone()
+            .or_else(|| profile.category.clone())
+            .filter(|name| php_truthy(name))
+            .map(|name| xml::escape(&name))
+            .or_else(|| self.group.map(str::to_owned));
+        let title = xml::escape(&event.title);
+        let desc = event
+            .description
+            .as_deref()
+            .filter(|desc| php_truthy(desc))
+            .map_or_else(|| title.clone(), xml::escape);
+        let slot = Span::new().minutes(i64::from(profile.event_duration_minutes));
+        let error = |error: laravel::time::Error| laravel::Error::msg(error.to_string());
+        let add = |at: &ZonedDateTime| at.checked_add(slot).map_err(error);
+        let window_start = now.to_zoned_datetime(timezone.clone()).start_of_day().map_err(error)?;
+
+        let mut buffer = String::new();
+        let mut emit = |title: &str, desc: &str, start: &ZonedDateTime, stop: &ZonedDateTime| {
+            buffer.push_str(&format!(
+                "  <programme channel=\"{}\" start=\"{}\" stop=\"{}\">\n    <title>{title}</title>\n",
+                self.tvg_id,
+                start.strftime("%Y%m%d%H%M%S %z"),
+                stop.strftime("%Y%m%d%H%M%S %z"),
+            ));
+            if let Some(icon) = &icon {
+                buffer.push_str(&format!("    <icon src=\"{icon}\"/>\n"));
+            }
+            buffer.push_str(&format!("    <desc>{desc}</desc>\n"));
+            if let Some(category) = &category {
+                buffer.push_str(&format!("    <category lang=\"en\">{category}</category>\n"));
+            }
+            buffer.push_str("  </programme>\n");
+        };
+
+        let (Some(start), Some(end)) = (event.start.clone().filter(|_| event.has_time()), event.end.clone()) else {
+            if profile.event_duration_minutes == 0 {
+                return Err(laravel::Error::msg("Division by zero"));
+            }
+            let iterations = ((self.days * 24 * 60) as f64 / f64::from(profile.event_duration_minutes)) as i64;
+            let mut cursor = window_start;
+            for _ in 0..iterations.max(0) {
+                let slot_end = add(&cursor)?;
+                emit(&title, &desc, &cursor, &slot_end);
+                cursor = slot_end;
+            }
+            return Ok(Some(buffer));
+        };
+
+        let window_end = window_start.checked_add(Span::new().days(self.days)).map_err(error)?;
+        // Padding up to the event, capped at the window's end so a far-off event can't make
+        // months of it
+        let pre_event_end = if start < window_end {
+            start.clone()
+        } else {
+            window_end.clone()
+        };
+        let mut cursor = window_start;
+        while cursor < pre_event_end {
+            let slot_end = add(&cursor)?.min(pre_event_end.clone());
+            if let Some(pre_title) = pre_event_title(profile, self.raw_title, &event, &cursor) {
+                let pre_title = xml::escape(&pre_title);
+                emit(&pre_title, &pre_title, &cursor, &slot_end);
+            }
+            cursor = slot_end;
+        }
+        if start < window_end {
+            emit(&title, &desc, &start, &end);
+        }
+        if let Some(post_title) = post_event_title(profile, self.raw_title, &event) {
+            let post_title = xml::escape(&post_title);
+            let mut cursor = end;
+            while cursor < window_end {
+                let slot_end = add(&cursor)?.min(window_end.clone());
+                emit(&post_title, &post_title, &cursor, &slot_end);
+                cursor = slot_end;
+            }
+        }
+        Ok(Some(buffer))
+    }
 }
 
 /// `format('YmdHis O')` of an instant in a timezone.

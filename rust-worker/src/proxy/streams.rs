@@ -598,6 +598,29 @@ async fn create_stream(
         })
 }
 
+/// `createDirectStreamUrl()`: the URL registered with the proxy as a plain stream (no
+/// failovers), served `raw` from the proxy's public address.
+pub async fn direct_stream_url(
+    request: &StreamRequest,
+    url: &str,
+    headers: &[Value],
+    metadata: Map<String, Value>,
+) -> laravel::Result<String> {
+    let proxy = Settings::load(&request.settings);
+    let stream_id = create_stream(
+        url,
+        &Failovers::Urls(Vec::new()),
+        None,
+        headers,
+        metadata,
+        false,
+        &request.settings,
+        &proxy,
+    )
+    .await?;
+    Ok(proxy_url(request, &proxy, &stream_id, "raw", None))
+}
+
 /// `createTranscodedStream()`.
 #[allow(clippy::too_many_arguments)]
 async fn create_transcoded_stream(

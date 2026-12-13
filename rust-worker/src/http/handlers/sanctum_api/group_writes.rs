@@ -10,7 +10,7 @@ use serde_json::{Map, Value, json};
 use super::writes::{Field, answer, boolean, fresh_timestamp, integer, numeric, refuse, string, unprocessable};
 use crate::http::response::php_json;
 
-use super::{Call, GroupRow, Refused, group_resource, group_row, not_found, rules, validated};
+use super::{Call, GroupRow, Refused, group_resource, group_row, not_found, validated};
 use crate::models::{Channel, Group};
 use crate::playlist::output::{self, Kind};
 

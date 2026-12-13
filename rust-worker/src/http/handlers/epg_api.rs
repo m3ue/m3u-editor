@@ -2,26 +2,25 @@
 //! programmes (`/api/epg/{uuid}/data`), a playlist's group tabs
 //! (`/api/epg/playlist/{uuid}/groups`) and its guide (`/api/epg/playlist/{uuid}/data`).
 //!
-//! A playlist guide only embeds playable stream URLs for a caller the editor can verify (a
-//! panel session that owns the playlist, or credentials that resolve to it). Those requests,
-//! and network playlists' guides, go back to the editor; everyone else gets the metadata-only
-//! guide served here.
+//! A playlist guide only embeds playable stream URLs for a caller it can verify (a signed-in
+//! owner, or credentials that log in to it); everyone else gets the metadata-only guide. Its
+//! route is in the UI's `web` group for the session (`ui::routes`).
 
 use std::collections::HashMap;
 
-use laravel::http::header;
 use laravel::prelude::*;
 use laravel::time::civil::{self, Date};
 use laravel::time::tz::TimeZone;
 use laravel::time::{Span, Timestamp, ZonedDateTime};
 use serde_json::{Map, Value, json};
 
-use crate::http::input::Input;
-use crate::http::response::{editor, php_json};
-use crate::http::middleware::throttle::throttle;
 use crate::epg::aed::{AedProfile, Extractor};
 use crate::epg::store::{self, ProgrammeCache};
-use crate::models::Epg;
+use crate::http::exceptions;
+use crate::http::input::Input;
+use crate::http::middleware::throttle::throttle;
+use crate::http::response::php_json;
+use crate::models::{Epg, NetworkProgramme};
 use crate::playlist::output::channels::{self, OutputChannel, Vod};
 use crate::playlist::output::m3u::{self, Environment};
 use crate::playlist::output::numbering::{self, Number, Sequence};
@@ -41,10 +40,6 @@ pub(super) fn routes(router: &mut Router) {
     router.get(
         "/api/epg/playlist/{uuid}/groups",
         |Params(uuid): Params<String>, request: Request| playlist_groups(uuid, request),
-    );
-    router.get(
-        "/api/epg/playlist/{uuid}/data",
-        |Params(uuid): Params<String>, request: Request| playlist_data(uuid, request),
     );
 }
 
@@ -299,16 +294,18 @@ async fn epg_data(uuid: String, request: Request) -> laravel::Result<Response> {
     let settings = GeneralSettings::load().await?;
     let timezone = settings.timezone();
     let now = app_time::instant();
-    // Everything that goes back to the editor is decided before the throttle counts
-    let Ok(Some(epg)) = find_epg(&uuid).await else {
-        return Ok(editor(&request));
-    };
-    let (Ok(paging), Some((start, end))) = (Paging::read(&input), date_range(&input, now, &timezone)) else {
-        return Ok(editor(&request));
-    };
     if let Some(response) = limited(&request).await {
         return Ok(response);
     }
+    // `firstOrFail()`: a uuid Postgres can't read fails the query
+    let epg = match find_epg(&uuid).await {
+        Ok(Some(epg)) => epg,
+        Ok(None) => return Ok(exceptions::model_not_found(&request, "Epg", &[])),
+        Err(_) => return Ok(exceptions::server_error(&request)),
+    };
+    let (Ok(paging), Some((start, end))) = (Paging::read(&input), date_range(&input, now, &timezone)) else {
+        return Ok(exceptions::server_error(&request));
+    };
     if !epg.is_cached && !epg.is_merged {
         return Ok(php_json(
             500,
@@ -484,19 +481,6 @@ async fn playlist_groups(uuid: String, request: Request) -> laravel::Result<Resp
 // `getDataForPlaylist()`
 // ---------------------------------------------------------------------------------------
 
-/// Whether the editor might know the caller: `AUTO_LOGIN` signs every request in, any cookie
-/// may carry a panel session, and credentials may resolve to the playlist. Each of those can
-/// make the guide playable, which only the editor builds.
-fn caller_may_be_verified(request: &Request, input: &Input) -> bool {
-    let auto_login = crate::config::editor()
-        .auto_login
-        .as_deref()
-        .is_some_and(crate::xtream::features::php_env_truthy);
-    let has_cookie = request.headers().contains_key(header::COOKIE);
-    let truthy = |key: &str| input.get(key).is_some_and(php::truthy);
-    auto_login || has_cookie || (truthy("username") && truthy("password"))
-}
-
 /// `htmlspecialchars($text)`: ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML401.
 fn html_escape(text: &str) -> String {
     let mut escaped = String::with_capacity(text.len());
@@ -580,45 +564,38 @@ struct DummyChannel {
     group: Option<String>,
 }
 
-async fn playlist_data(uuid: String, request: Request) -> laravel::Result<Response> {
-    let input = super::xtream::input(&request);
-    if caller_may_be_verified(&request, &input) {
-        return Ok(editor(&request));
-    }
-    let settings = GeneralSettings::load().await?;
-    let timezone = settings.timezone();
-    let now = app_time::instant();
-    let playlist = output::resolve(&uuid).await?;
-    if playlist
-        .as_ref()
-        .is_some_and(|playlist| playlist.kind == Kind::Standard && playlist.is_network_playlist)
-    {
-        return Ok(editor(&request));
-    }
-    let paging = Paging::read(&input);
-    let group = scalar(&input, "group");
-    let dates = date_range(&input, now, &timezone);
-    // A playlist that isn't found answers before the paging and dates are read
-    let (Ok(paging), Ok(group), Some((start, end))) = (paging, group, dates) else {
-        if playlist.is_none() {
-            if let Some(response) = limited(&request).await {
-                return Ok(response);
-            }
-            return Ok(php_json(404, &json!({ "Error": "Playlist Not Found" })));
-        }
-        return Ok(editor(&request));
-    };
-    let Some(playlist) = playlist else {
-        if let Some(response) = limited(&request).await {
-            return Ok(response);
-        }
-        return Ok(php_json(404, &json!({ "Error": "Playlist Not Found" })));
-    };
-    let group = group.filter(|group| php::truthy(group)).map(php::to_string);
+/// `getDataForPlaylist()`, in the `web` group (the editor gives the route `StartSession`), so
+/// a signed-in owner gets playable URLs.
+pub(crate) async fn playlist_data(Params(uuid): Params<String>, request: Request) -> laravel::Result<Response> {
     if let Some(response) = limited(&request).await {
         return Ok(response);
     }
+    let input = super::xtream::input(&request);
+    let settings = GeneralSettings::load().await?;
+    let timezone = settings.timezone();
+    let now = app_time::instant();
+    let Some(playlist) = output::resolve(&uuid).await? else {
+        return Ok(php_json(404, &json!({ "Error": "Playlist Not Found" })));
+    };
     let root_url = crate::http::root_url(&request);
+    let paging = Paging::read(&input);
+    let dates = date_range(&input, now, &timezone);
+    if playlist.kind == Kind::Standard && playlist.is_network_playlist {
+        // `parseDateRange()` throws before the `try`; a search that isn't text throws in it
+        let (Ok(paging), Some((start, end))) = (paging, dates) else {
+            return Ok(exceptions::server_error(&request));
+        };
+        return Ok(php_json(
+            200,
+            &network_guide(&playlist, &paging, start, end, now, &timezone, &root_url).await?,
+        ));
+    }
+    let viewer = viewer(&request, &input, &playlist, now, &timezone).await?;
+    let group = scalar(&input, "group");
+    let (Ok(paging), Ok(group), Some((start, end))) = (paging, group, dates) else {
+        return Ok(exceptions::server_error(&request));
+    };
+    let group = group.filter(|group| php::truthy(group)).map(php::to_string);
     let environment = Environment::new(root_url.clone(), settings.clone());
     match guide(
         &playlist,
@@ -631,6 +608,7 @@ async fn playlist_data(uuid: String, request: Request) -> laravel::Result<Respon
         &timezone,
         &environment,
         &settings,
+        viewer,
     )
     .await?
     {
@@ -639,8 +617,343 @@ async fn playlist_data(uuid: String, request: Request) -> laravel::Result<Respon
     }
 }
 
-/// The metadata-only guide (`$isPlayable` false). `None` where the controller's `catch`
-/// answers with its 500.
+/// The credentials a verified caller's stream URLs embed: a signed-in owner's (its name and
+/// the playlist's internal password), else request credentials that log in to this very
+/// playlist. Anyone else gets the metadata-only guide.
+async fn viewer(
+    request: &Request,
+    input: &Input,
+    playlist: &Playlist,
+    now: Timestamp,
+    timezone: &TimeZone,
+) -> laravel::Result<Option<(String, String)>> {
+    let user: Option<crate::models::User> = request.user().await.ok().flatten();
+    if let Some(user) = user.filter(|user| user.id == playlist.user_id) {
+        let password = crate::xtream::login::internal_auth_password(
+            &playlist.uuid,
+            match playlist.default_auth_mode {
+                output::DefaultAuthMode::Disabled => Some("disabled"),
+                output::DefaultAuthMode::Custom => Some("custom"),
+                output::DefaultAuthMode::Uuid => None,
+            },
+            playlist.internal_auth_secret.as_deref(),
+        );
+        return Ok(Some((user.name, password)));
+    }
+    let text = |key: &str| input.get(key).filter(|value| php::truthy(value)).map(php::to_string);
+    let (Some(username), Some(password)) = (text("username"), text("password")) else {
+        return Ok(None);
+    };
+    let login = crate::xtream::login::credentials(&username, &password, app_time::wall_clock(now, timezone)).await?;
+    Ok(login
+        .filter(|login| login.playlist.kind == playlist.kind && login.playlist.id == playlist.id)
+        .map(|login| (login.username, login.password)))
+}
+
+/// What a page's playable URLs need: the viewer's credentials, each channel's own stream
+/// profile, its playlist's Xtream output and the in-app default profiles.
+struct Player {
+    username: String,
+    password: String,
+    channel_profiles: HashMap<i64, i64>,
+    xtream_outputs: HashMap<i64, Option<String>>,
+    default_live: Option<i64>,
+    default_vod: Option<i64>,
+}
+
+impl Player {
+    async fn load(
+        credentials: (String, String),
+        page: &[OutputChannel],
+        settings: &GeneralSettings,
+    ) -> laravel::Result<Self> {
+        let ids: Vec<i64> = page.iter().map(|channel| channel.id).collect();
+        let channel_profiles = db::table("channels")
+            .select(["id", "stream_profile_id"])
+            .filter(col("id").is_in(ids) & col("stream_profile_id").is_not_null())
+            .get::<(i64, i64)>()
+            .await?
+            .into_iter()
+            .collect();
+        let playlist_ids: Vec<i64> = page.iter().filter_map(|channel| channel.playlist_id).collect();
+        let xtream_outputs = db::table("playlists")
+            .select(["id", "xtream", "xtream_config"])
+            .filter(col("id").is_in(playlist_ids))
+            .get::<(i64, bool, Option<Value>)>()
+            .await?
+            .into_iter()
+            .map(|(id, xtream, config)| {
+                // `$playlist->xtream_config['output'] ?? 'ts'`, for Xtream playlists only
+                let output = xtream.then(|| {
+                    config
+                        .as_ref()
+                        .and_then(|config| config.get("output"))
+                        .filter(|output| !output.is_null())
+                        .map_or_else(|| "ts".to_owned(), php::to_string)
+                });
+                (id, output)
+            })
+            .collect();
+        let profile_id = |key: &str| settings.value(key).filter(|id| php::truthy(id)).map(php::int);
+        Ok(Self {
+            username: credentials.0,
+            password: credentials.1,
+            channel_profiles,
+            xtream_outputs,
+            default_live: profile_id("default_stream_profile_id"),
+            default_vod: profile_id("default_vod_stream_profile_id"),
+        })
+    }
+
+    /// `getFloatingPlayerAttributes()`'s url and format: `getProxyUrl()` for the in-app
+    /// player, with the channel's profile (else the in-app default) deciding the format.
+    async fn url(&self, channel: &OutputChannel) -> laravel::Result<(String, String)> {
+        let profile_id = self.channel_profiles.get(&channel.id).copied().or(if channel.is_vod {
+            self.default_vod
+        } else {
+            self.default_live
+        });
+        let profile = crate::proxy::stream_profile::unwrap(
+            crate::proxy::stream_profile::StreamProfile::find_some(profile_id).await?,
+            channel.stream_stats.as_ref(),
+        )
+        .await?;
+        let profile_format = match &profile {
+            Some(profile) => profile.format.clone(),
+            None if channel.is_vod => Some(channel.container_extension.clone().unwrap_or_else(|| "mkv".into())),
+            None => None,
+        };
+
+        let original = channel
+            .url_custom
+            .clone()
+            .or_else(|| channel.url.clone())
+            .unwrap_or_default();
+        let path = php_url::path(&original).unwrap_or_default();
+        let detected = if path.ends_with(".m3u8") {
+            "m3u8".to_owned()
+        } else if path.ends_with(".mpd") {
+            "mpd".to_owned()
+        } else if path.ends_with(".ts") {
+            "ts".to_owned()
+        } else if channel.is_vod {
+            channel.container_extension.clone().unwrap_or_else(|| "mkv".into())
+        } else if let Some(Some(output)) = channel.playlist_id.and_then(|id| self.xtream_outputs.get(&id)) {
+            output.clone()
+        } else {
+            channel.container_extension.clone().unwrap_or_else(|| "ts".into())
+        };
+        let format = profile_format
+            .filter(|format| php::truthy(&json!(format)))
+            .unwrap_or(detected);
+        let kind = if channel.is_vod { "movie" } else { "live" };
+        let path = format!(
+            "/{kind}/{}/{}/{}.{format}",
+            crate::support::url::urlencode(&self.username),
+            crate::support::url::urlencode(&self.password),
+            channel.id
+        );
+        Ok((format!("{}?proxy=true&player=true", path.trim_end_matches('.')), format))
+    }
+}
+
+/// `getDataForNetworkPlaylist()`: the playlist's enabled networks as channels, with their
+/// scheduled programmes.
+async fn network_guide(
+    playlist: &Playlist,
+    paging: &Paging,
+    start: Date,
+    end: Date,
+    now: Timestamp,
+    timezone: &TimeZone,
+    root_url: &str,
+) -> laravel::Result<Value> {
+    let networks = db::table("networks")
+        .filter(col("network_playlist_id").eq(playlist.id) & col("enabled").eq(true))
+        .when_some(paging.search.clone(), |query, search| {
+            query.filter(db::expr(db::raw!("LOWER(name)")).like_case_sensitive(format!("%{search}%")))
+        });
+    let total = i64::try_from(networks.clone().count().await?).unwrap_or(i64::MAX);
+    let page = paging
+        .window(
+            networks
+                .select([
+                    "id",
+                    "name",
+                    "channel_number",
+                    "group_name",
+                    "logo",
+                    "uuid",
+                    "broadcast_enabled",
+                    "broadcast_requested",
+                    "broadcast_started_at",
+                    "broadcast_pid",
+                ])
+                .order_by(col("channel_number").asc())
+                .order_by(col("name").asc()),
+        )
+        .get::<GuideNetwork>()
+        .await?;
+
+    // `Carbon::parse($date)->startOfDay()` and `endOfDay()`, bound as wall-clock text
+    let from = start.to_datetime(civil::Time::midnight());
+    let until = end.to_datetime(civil::Time::new(23, 59, 59, 0).unwrap_or(civil::Time::midnight()));
+    let wall = |at: civil::DateTime| at.to_zoned_datetime(timezone.clone()).ok().map(|at| iso8601(&at));
+    let mut channels: Vec<(Key, Value)> = Vec::new();
+    let mut programmes: Vec<(Key, Value)> = Vec::new();
+    for network in &page {
+        let number = network.channel_number.map_or(network.id, i64::from);
+        let uuid = network.uuid.map(|uuid| uuid.to_string()).unwrap_or_default();
+        let broadcasting = network.broadcast_started_at.is_some() && network.broadcast_pid.is_some();
+        let url = if network.broadcast_enabled && (broadcasting || network.broadcast_requested) {
+            format!("{root_url}/network/{uuid}/live.m3u8")
+        } else {
+            format!("{root_url}/network/{uuid}/stream.ts")
+        };
+        // `broadcast_initial_offset` isn't a column (it's `..._seconds`), so it's always 0
+        let offset = match network.broadcast_started_at.filter(|_| broadcasting) {
+            Some(started) => {
+                let started_at = started.to_zoned_datetime(timezone.clone())?;
+                let elapsed = now.as_duration().as_secs_f64() - started_at.timestamp().as_duration().as_secs_f64();
+                json!({
+                    "started_at": iso8601(&started_at),
+                    "initial_offset": 0,
+                    "broadcast_elapsed": elapsed as i64,
+                    "actual_media_position": elapsed as i64,
+                })
+            }
+            None => Value::Null,
+        };
+        let group = network
+            .group_name
+            .clone()
+            .filter(|name| !name.is_empty() && name != "0")
+            .unwrap_or_else(|| "Networks".into());
+        channels.push((
+            Key::Int(network.id),
+            json!({
+                "id": number,
+                "database_id": null,
+                "url": url,
+                "format": "hls",
+                "tvg_id": format!("network_{}", network.id),
+                "display_name": network.name,
+                "title": network.name,
+                "channel_number": number,
+                "group": group,
+                "icon": network.logo.clone().unwrap_or_else(|| format!("{root_url}/placeholder.png")),
+                "has_epg": true,
+                "epg_channel_id": format!("network_{}", network.id),
+                "tvg_shift": 0,
+                "sort_index": number,
+                "is_network": true,
+                "is_broadcasting": broadcasting,
+                "broadcast_offset": offset,
+            }),
+        ));
+
+        let rows = NetworkProgramme::query()
+            .filter(
+                NetworkProgramme::network_id.eq(network.id)
+                    & NetworkProgramme::end_time.ge(from)
+                    & NetworkProgramme::start_time.le(until),
+            )
+            .order_by(NetworkProgramme::start_time.asc())
+            .get()
+            .await?;
+        let contents = network_contents(&rows).await?;
+        let mut made = Vec::new();
+        for programme in rows {
+            let content = contents.get(&(programme.contentable_type.clone(), programme.contentable_id));
+            let (title, icon) = match content {
+                Some((title, icon)) => (title.clone().unwrap_or_else(|| "Unknown Program".into()), icon.clone()),
+                None => ("Unknown Program".to_owned(), None),
+            };
+            made.push(json!({
+                "start": wall(programme.start_time),
+                "stop": wall(programme.end_time),
+                "title": title,
+                "desc": "",
+                "icon": icon,
+                "category": "Network Content",
+            }));
+        }
+        programmes.push((Key::Int(network.id), Value::Array(made)));
+    }
+
+    let returned = channels.len();
+    let pagination = paging.pagination(paging.skip.saturating_add(paging.per_page), total, returned);
+    Ok(json!({
+        "playlist": {
+            "id": playlist.id,
+            "name": playlist.name,
+            "uuid": playlist.uuid,
+            "type": super::dispatcharr::class_name(playlist.kind),
+            "is_network_playlist": true,
+        },
+        "date_range": { "start": ymd(start), "end": ymd(end) },
+        "pagination": pagination,
+        "channels": php_keyed(channels),
+        "programmes": php_keyed(programmes),
+        "cache_info": { "cached": false, "epg_count": 0, "channels_with_epg": returned },
+    }))
+}
+
+/// A network as its guide reads it.
+#[derive(laravel::db::FromRow)]
+struct GuideNetwork {
+    id: i64,
+    name: String,
+    channel_number: Option<i32>,
+    group_name: Option<String>,
+    logo: Option<String>,
+    uuid: Option<Uuid>,
+    broadcast_enabled: bool,
+    broadcast_requested: bool,
+    broadcast_started_at: Option<civil::DateTime>,
+    broadcast_pid: Option<i32>,
+}
+
+/// The programmes' contentables (`morphTo`, failover clones hidden): a movie's title (else
+/// name) and logo, an episode's title. Neither has an overview, description or poster.
+async fn network_contents(
+    programmes: &[NetworkProgramme],
+) -> laravel::Result<HashMap<(String, i64), (Option<String>, Option<String>)>> {
+    let ids = |class: &str| -> Vec<i64> {
+        programmes
+            .iter()
+            .filter(|programme| programme.contentable_type == class)
+            .map(|programme| programme.contentable_id)
+            .collect()
+    };
+    let mut found = HashMap::new();
+    let movies = ids("App\\Models\\Channel");
+    if !movies.is_empty() {
+        for (id, title, name, logo) in db::table("channels")
+            .select(["id", "title", "name", "logo"])
+            .filter(col("id").is_in(movies) & col("is_aio_failover_clone").eq(false))
+            .get::<(i64, Option<String>, Option<String>, Option<String>)>()
+            .await?
+        {
+            found.insert(("App\\Models\\Channel".to_owned(), id), (title.or(name), logo));
+        }
+    }
+    let episodes = ids("App\\Models\\Episode");
+    if !episodes.is_empty() {
+        for (id, title) in db::table("episodes")
+            .select(["id", "title"])
+            .filter(col("id").is_in(episodes) & col("is_aio_failover_clone").eq(false))
+            .get::<(i64, Option<String>)>()
+            .await?
+        {
+            found.insert(("App\\Models\\Episode".to_owned(), id), (title, None));
+        }
+    }
+    Ok(found)
+}
+
+/// The guide, with playable URLs for a verified `viewer`. `None` where the controller's
+/// `catch` answers with its 500.
 #[allow(clippy::too_many_arguments)]
 async fn guide(
     playlist: &Playlist,
@@ -653,6 +966,7 @@ async fn guide(
     timezone: &TimeZone,
     environment: &Environment,
     settings: &GeneralSettings,
+    viewer: Option<(String, String)>,
 ) -> laravel::Result<Option<Value>> {
     let vod = input.boolean("vod");
     let custom = channels::is_custom_context(playlist);
@@ -670,6 +984,11 @@ async fn guide(
         )
         .get()
         .await?;
+    let playable = viewer.is_some();
+    let player = match viewer {
+        Some(credentials) => Some(Player::load(credentials, &page, settings).await?),
+        None => None,
+    };
 
     // Each page numbered as in the full output
     let page_numbers = if numbering::is_positional(playlist)
@@ -782,6 +1101,13 @@ async fn guide(
         if has_epg {
             with_epg += 1;
         }
+        let (url, format) = match &player {
+            Some(player) => {
+                let (url, format) = player.url(channel).await?;
+                (json!(url), json!(format))
+            }
+            None => (Value::Null, Value::Null),
+        };
         let title = channel.name_custom.clone().or_else(|| channel.name.clone());
         let display_title = channel
             .title_custom
@@ -797,8 +1123,8 @@ async fn guide(
                 "stream_id": channel.id,
                 "content_type": if channel.is_vod { "vod" } else { "live" },
                 "playlist_id": playlist.id,
-                "url": null,
-                "format": null,
+                "url": url,
+                "format": format,
                 "tvg_id": tvg_id(channel, playlist.numbering.id_channel_by, number.as_ref()),
                 "display_name": channel.title_custom.clone().or_else(|| channel.title.clone()),
                 "display_title": display_title,
@@ -810,7 +1136,7 @@ async fn guide(
                 "epg_channel_id": channel.epg_channel_id,
                 "tvg_shift": tvg_shift,
                 "sort_index": paging.skip + index as i64,
-                "playable": false,
+                "playable": playable,
             }),
         ));
     }
@@ -956,7 +1282,7 @@ async fn guide(
             "type": super::dispatcharr::class_name(playlist.kind),
         }),
     );
-    body.insert("playable".into(), json!(false));
+    body.insert("playable".into(), json!(playable));
     body.insert("date_range".into(), json!({ "start": ymd(start), "end": ymd(end) }));
     body.insert(
         "pagination".into(),

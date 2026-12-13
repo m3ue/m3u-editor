@@ -1066,6 +1066,10 @@ async fn leaves_out_logos_that_cannot_be_fetched(_app: Application) -> laravel::
     // Literal public addresses, so the private-network guard needs no DNS lookup
     let dead = "https://93.184.215.14/dead-provider-logo.jpg";
     let icon = "https://93.184.215.15/station-logo.png";
+    // The cached logos outlive a run, and a cached copy isn't fetched again
+    for logo in [dead, icon] {
+        app::media::logo_cache::clear_by_source_key(&app::media::logo_cache::source_key_for_url(logo));
+    }
     let http = client::fake()
         .with(dead, 403)
         .with(

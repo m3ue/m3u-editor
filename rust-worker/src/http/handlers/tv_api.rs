@@ -10,19 +10,20 @@ use laravel::time::civil::DateTime;
 use laravel::time::tz::TimeZone;
 use serde_json::{Map, Value, json};
 
+use crate::http::exceptions;
 use crate::http::input::Input;
-use crate::http::response::{editor, php_json};
 use crate::http::middleware::throttle::throttle;
+use crate::http::response::php_json;
+use crate::http::validation;
 use crate::playlist::output::channels;
 use crate::playlist::output::{Kind, Playlist};
 use crate::support::eloquent::{self, Cast, Shape};
 use crate::support::settings::GeneralSettings;
 use crate::support::{app_time, json as php};
 use crate::xtream::login::{self, AuthMethod};
-use crate::xtream::validation::{Rule, failing_fields};
 
-/// `TvDeviceLog::MAX_BYTES` and `KEEP_PER_DEVICE`.
-const LOG_MAX_BYTES: f64 = 1_048_576.0;
+/// The log's rules, with `TvDeviceLog::MAX_BYTES`, and `KEEP_PER_DEVICE`.
+const LOG_RULES: &str = "required|string|max:1048576";
 const LOGS_KEPT: usize = 10;
 
 const NOTIFICATION: Shape = Shape {
@@ -91,7 +92,7 @@ struct Auth {
 }
 
 async fn resolve_auth(username: &str, password: &str) -> laravel::Result<Option<Auth>> {
-    if username.is_empty() || password.is_empty() {
+    if missing(username) || missing(password) {
         return Ok(None);
     }
     let settings = GeneralSettings::load().await?;
@@ -120,6 +121,21 @@ async fn resolve_auth(username: &str, password: &str) -> laravel::Result<Option<
         playlist_auth_id,
         channel,
     }))
+}
+
+/// PHP's falsy text: empty or `"0"`.
+fn missing(text: &str) -> bool {
+    text.is_empty() || text == "0"
+}
+
+/// `resolveAuth()`'s 401 for a login it can't resolve.
+fn unauthorized(request: &Request, username: &str, password: &str) -> Response {
+    let message = if missing(username) || missing(password) {
+        "Missing credentials."
+    } else {
+        "Invalid credentials."
+    };
+    exceptions::abort(request, 401, message)
 }
 
 async fn user_is_admin(user_id: i64) -> laravel::Result<bool> {
@@ -176,7 +192,7 @@ async fn notifications(request: Request, username: String, password: String) -> 
         return Ok(response);
     }
     let Some(auth) = resolve_auth(&username, &password).await? else {
-        return Ok(editor(&request));
+        return Ok(unauthorized(&request, &username, &password));
     };
     let settings = GeneralSettings::load().await?;
     let timezone = settings.timezone();
@@ -375,9 +391,8 @@ async fn mark_read(request: Request, username: String, password: String, id: Str
         return Ok(response);
     }
     let Some(auth) = resolve_auth(&username, &password).await? else {
-        return Ok(editor(&request));
+        return Ok(unauthorized(&request, &username, &password));
     };
-    // `tv_notifications.id` is a Postgres uuid: anything else fails the query, as in PHP
     // `tv_notifications.id` is a Postgres uuid: anything else fails the query, as in PHP, so
     // the cast stays in the SQL
     let owner_scope = match auth.playlist_auth_id {
@@ -391,8 +406,11 @@ async fn mark_read(request: Request, username: String, password: String, id: Str
         .filter(owner_scope)
         .first::<(laravel::str::Uuid, Option<i64>)>()
         .await;
-    let Ok(Some((notification_id, owner))) = found else {
-        return Ok(editor(&request));
+    // `firstOrFail()`; an id that isn't a uuid fails the query
+    let (notification_id, owner) = match found {
+        Ok(Some(found)) => found,
+        Ok(None) => return Ok(exceptions::model_not_found(&request, "TvNotification", &[])),
+        Err(_) => return Ok(exceptions::server_error(&request)),
     };
     let stamp = stamp(&GeneralSettings::load().await?.timezone());
     match (auth.playlist_auth_id, owner) {
@@ -429,7 +447,7 @@ async fn broadcasting_auth(request: Request, username: String, password: String)
         return Ok(response);
     }
     let Some(auth) = resolve_auth(&username, &password).await? else {
-        return Ok(editor(&request));
+        return Ok(unauthorized(&request, &username, &password));
     };
     let input = input(&request);
     let channel_name = input
@@ -437,7 +455,7 @@ async fn broadcasting_auth(request: Request, username: String, password: String)
         .filter(|value| !value.is_null())
         .map(php::to_string);
     if channel_name.as_deref() != Some(auth.channel.as_str()) {
-        return Ok(editor(&request));
+        return Ok(exceptions::abort(&request, 403, "Forbidden channel."));
     }
     let socket_id = input.get("socket_id").map(php::to_string).unwrap_or_default();
     let secret = crate::config::editor().reverb_app_secret.unwrap_or_default();
@@ -457,23 +475,22 @@ async fn register_push_token(request: Request, username: String, password: Strin
         return Ok(response);
     }
     let Some(auth) = resolve_auth(&username, &password).await? else {
-        return Ok(editor(&request));
+        return Ok(unauthorized(&request, &username, &password));
     };
     let input = input(&request);
-    let failing = failing_fields(
-        &input,
+    if let Err(errors) = validation::check(
+        input.all(),
         &[
-            ("token", &[Rule::Required, Rule::String, Rule::Max(4096.0)]),
-            (
-                "platform",
-                &[Rule::Required, Rule::String, Rule::In(&["ios", "android"])],
-            ),
-            ("device_id", &[Rule::Nullable, Rule::String, Rule::Max(128.0)]),
-            ("device_name", &[Rule::Nullable, Rule::String, Rule::Max(250.0)]),
+            ("token", "required|string|max:4096"),
+            ("platform", "required|string|in:ios,android"),
+            ("device_id", "nullable|string|max:128"),
+            ("device_name", "nullable|string|max:250"),
         ],
-    );
-    if !failing.is_empty() {
-        return Ok(editor(&request));
+        0,
+    )
+    .await?
+    {
+        return Ok(errors.response(&request));
     }
     let token = input.string("token").unwrap_or_default();
     let platform = input.string("platform").unwrap_or_default();
@@ -539,11 +556,11 @@ async fn unregister_push_token(request: Request, username: String, password: Str
         return Ok(response);
     }
     let Some(auth) = resolve_auth(&username, &password).await? else {
-        return Ok(editor(&request));
+        return Ok(unauthorized(&request, &username, &password));
     };
     let input = input(&request);
-    if !failing_fields(&input, &[("token", &[Rule::Required, Rule::String, Rule::Max(4096.0)])]).is_empty() {
-        return Ok(editor(&request));
+    if let Err(errors) = validation::check(input.all(), &[("token", "required|string|max:4096")], 0).await? {
+        return Ok(errors.response(&request));
     }
     db::table("push_device_tokens")
         .filter(
@@ -564,39 +581,24 @@ async fn stop_player_stream(request: Request, username: String, password: String
         return Ok(response);
     }
     let Some(auth) = resolve_auth(&username, &password).await? else {
-        return Ok(editor(&request));
+        return Ok(unauthorized(&request, &username, &password));
     };
     let input = input(&request);
+    if let Err(errors) = validation::check(
+        input.all(),
+        &[
+            ("type", "required|string|in:live,vod,catchup,series"),
+            ("stream_id", "required_unless:type,series|integer"),
+            ("episode_id", "required_if:type,series|integer"),
+            ("client_id", "required|string|max:128|regex:/^[\\w-]+$/"),
+        ],
+        0,
+    )
+    .await?
+    {
+        return Ok(errors.response(&request));
+    }
     let is_series = input.get("type").and_then(Value::as_str) == Some("series");
-    let mut rules: Vec<(&str, &[Rule])> = vec![
-        (
-            "type",
-            &[
-                Rule::Required,
-                Rule::String,
-                Rule::In(&["live", "vod", "catchup", "series"]),
-            ],
-        ),
-        (
-            "client_id",
-            &[
-                Rule::Required,
-                Rule::String,
-                Rule::Max(128.0),
-                Rule::Regex("/^[\\w-]+$/"),
-            ],
-        ),
-    ];
-    if is_series {
-        rules.push(("stream_id", &[Rule::Integer]));
-        rules.push(("episode_id", &[Rule::Required, Rule::Integer]));
-    } else {
-        rules.push(("stream_id", &[Rule::Required, Rule::Integer]));
-        rules.push(("episode_id", &[Rule::Integer]));
-    }
-    if !failing_fields(&input, &rules).is_empty() {
-        return Ok(editor(&request));
-    }
     let (field, id) = if is_series {
         ("requested_episode_id", input.get("episode_id").map_or(0, php::int))
     } else {
@@ -643,20 +645,15 @@ async fn upload_logs(request: Request, username: String, password: String) -> la
         return Ok(response);
     }
     let Some(auth) = resolve_auth(&username, &password).await? else {
-        return Ok(editor(&request));
+        return Ok(unauthorized(&request, &username, &password));
     };
     let input = input(&request);
-    if !failing_fields(
-        &input,
-        &[("log", &[Rule::Required, Rule::String, Rule::Max(LOG_MAX_BYTES)])],
-    )
-    .is_empty()
-    {
-        return Ok(editor(&request));
+    if let Err(errors) = validation::check(input.all(), &[("log", LOG_RULES)], 0).await? {
+        return Ok(errors.response(&request));
     }
     let timezone = GeneralSettings::load().await?.timezone();
     if touch_device(&request, &auth, &timezone).await? {
-        return Ok(editor(&request));
+        return Ok(exceptions::abort(&request, 403, "Device access revoked."));
     }
     let device_id = query(&request).get("device_id").map(php::to_string).unwrap_or_default();
     let device = db::table("tv_devices")
@@ -665,7 +662,7 @@ async fn upload_logs(request: Request, username: String, password: String) -> la
         .first::<(i64, Option<String>)>()
         .await?;
     let Some((device_id, app_version)) = device else {
-        return Ok(editor(&request));
+        return Ok(exceptions::abort(&request, 422, "Missing or unknown device_id."));
     };
     let log = input.string("log").unwrap_or_default();
     let stamp = stamp(&timezone);

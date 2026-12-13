@@ -102,7 +102,10 @@ async fn answers_without_a_token_and_for_other_methods_in_json(app: Application)
         .assert_json(json!({
             "message": "The GET method is not supported for route channel/abc. Supported methods: PATCH.",
         }));
+    // A missing route is Laravel's page, or JSON when the request asks for it
+    app.get("/group/abc").await.assert_not_found();
     app.get("/group/abc")
+        .header("Accept", "application/json")
         .await
         .assert_not_found()
         .assert_json(json!({ "message": "The route group/abc could not be found." }));

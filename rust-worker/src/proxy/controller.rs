@@ -28,8 +28,8 @@ pub enum Played {
     Unavailable(&'static str),
     /// An uncaught exception (a 500).
     Error(laravel::Error),
-    /// `findOrFail()` found nothing (a 404).
-    NotFound,
+    /// `findOrFail($id)` found nothing (a 404): the model and the id.
+    NotFound(&'static str, i64),
 }
 
 impl From<Failure> for Played {
@@ -147,7 +147,7 @@ async fn prefer_media_episode(
 pub async fn channel(mut request: StreamRequest, call: ProxyCall, player: bool) -> Played {
     let outcome = async {
         let Some(channel) = StreamChannel::find(call.id, false).await? else {
-            return Ok::<_, laravel::Error>(Played::NotFound);
+            return Ok::<_, laravel::Error>(Played::NotFound("Channel", call.id));
         };
         let (channel, uuid) = prefer_media_channel(&mut request, channel, call.uuid.clone()).await?;
         let fallback = channel.effective_playlist().await?;
@@ -213,7 +213,7 @@ pub async fn channel(mut request: StreamRequest, call: ProxyCall, player: bool) 
 pub async fn episode(mut request: StreamRequest, call: ProxyCall, player: bool) -> Played {
     let outcome = async {
         let Some(episode) = StreamEpisode::find(call.id).await? else {
-            return Ok::<_, laravel::Error>(Played::NotFound);
+            return Ok::<_, laravel::Error>(Played::NotFound("Episode", call.id));
         };
         let (episode, uuid) = prefer_media_episode(&mut request, episode, call.uuid.clone()).await?;
         let fallback = episode.playlist().await?;

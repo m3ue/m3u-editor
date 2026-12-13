@@ -6,14 +6,15 @@ use laravel::db::{self, col};
 use laravel::prelude::*;
 use serde_json::{Map, Value, json};
 
+use crate::http::exceptions;
 use crate::http::input::Input;
-use crate::http::response::{editor, php_json};
+use crate::http::response::php_json;
 use crate::proxy::failover::{self, Lookup};
 use crate::proxy::history::Recorder;
 use crate::proxy::profiles::{self, PlaylistProfile};
+use crate::support::hash;
 use crate::support::json as php;
 use crate::support::settings::GeneralSettings;
-use crate::support::{app_time, hash, php_cache::rate_limiter};
 use crate::xtream::features::php_env_truthy;
 
 pub(super) fn routes(router: &mut Router) {
@@ -60,7 +61,7 @@ impl Callback {
 }
 
 /// `VerifyM3uProxyCallback` then `ThrottleM3uProxyCallback`: `None` lets the request through.
-/// A throttled request goes back to the editor, whose throttle answers it the same way.
+/// A throttled request gets the throttle's 429.
 pub(super) async fn guard(request: &Request, callback: Callback) -> Option<Response> {
     let editor_config = crate::config::editor();
     match editor_config
@@ -117,11 +118,7 @@ pub(super) async fn guard(request: &Request, callback: Callback) -> Option<Respo
         // `ThrottleRequests::resolveRequestSignature()`: the route's (empty) domain and the IP
         (hash::sha1(&format!("|{ip}")), 120)
     };
-    if rate_limiter::too_many_attempts(&key, limit).await {
-        return Some(editor(request));
-    }
-    rate_limiter::hit(&key, 60, app_time::instant()).await;
-    None
+    crate::http::middleware::throttle::throttle_key(request, &key, limit, 60).await
 }
 
 /// `hash_equals()`.
@@ -140,7 +137,7 @@ fn input(request: &Request) -> Input {
 }
 
 /// `resolveFailoverUrl()`: the next failover for the proxy to try. Input the PHP method's
-/// typed parameters reject (an uncaught `TypeError`) goes back to the editor.
+/// typed parameters reject is an uncaught `TypeError`, a 500.
 async fn failover_resolver(request: Request) -> laravel::Result<Response> {
     if let Some(response) = guard(&request, Callback::Resolver).await {
         return Ok(response);
@@ -164,7 +161,7 @@ async fn failover_resolver(request: Request) -> laravel::Result<Response> {
         current_url.and_then(string_param),
         index.map_or(Some(0), int_param),
     ) else {
-        return Ok(editor(&request));
+        return Ok(exceptions::server_error(&request));
     };
     let status_code = input.get("status_code").filter(|code| php::truthy(code)).map(php::int);
     let lookup = Lookup {
@@ -240,7 +237,7 @@ async fn webhook(request: Request) -> laravel::Result<Response> {
     if let Some(profile_id) = metadata.get("provider_profile_id").filter(|value| !value.is_null()) {
         // The PHP method's `string` parameters reject a missing event type or stream id
         let (Some(event_type), Some(stream_id)) = (event_type.as_deref(), stream_id.as_deref()) else {
-            return Ok(editor(&request));
+            return Ok(exceptions::server_error(&request));
         };
         track_profile_connection(event_type, stream_id, profile_id).await;
     }
@@ -324,7 +321,7 @@ async fn broadcast_callback(request: Request) -> laravel::Result<Response> {
         .value::<i64>("id")
         .await;
     let Ok(found) = found else {
-        return Ok(editor(&request));
+        return Ok(exceptions::server_error(&request));
     };
     let Some(id) = found else {
         tracing::warn!("Broadcast callback for unknown network");

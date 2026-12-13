@@ -9,7 +9,8 @@ use laravel::prelude::*;
 use serde_json::{Map, Value, json};
 use sha2::Sha256;
 
-use crate::http::response::{editor, php_json};
+use crate::http::exceptions;
+use crate::http::response::php_json;
 use crate::playlist::output::channels;
 use crate::playlist::output::{self, Kind, Playlist, alias, numbering};
 use crate::support::settings::GeneralSettings;
@@ -48,11 +49,13 @@ fn detail(status: u16, message: &str) -> Response {
 /// refresh token.
 async fn token(request: Request) -> laravel::Result<Response> {
     let input = super::xtream::input(&request);
-    let (Some(Value::String(username)), Some(Value::String(password))) = (
-        input.get("username").filter(|value| php::filled(value)),
-        input.get("password").filter(|value| php::filled(value)),
-    ) else {
-        return Ok(editor(&request));
+    let rules = [("username", "required|string"), ("password", "required|string")];
+    if let Err(errors) = crate::http::validation::check(input.all(), &rules, 0).await? {
+        return Ok(errors.response(&request));
+    }
+    let (Some(Value::String(username)), Some(Value::String(password))) = (input.get("username"), input.get("password"))
+    else {
+        return Ok(exceptions::server_error(&request));
     };
     let timezone = GeneralSettings::load().await?.timezone();
     let now = app_time::wall_clock(app_time::instant(), &timezone);
@@ -69,8 +72,11 @@ async fn token(request: Request) -> laravel::Result<Response> {
 /// `refresh()`: a valid, unexpired refresh token traded for a new pair.
 async fn refresh(request: Request) -> laravel::Result<Response> {
     let input = super::xtream::input(&request);
-    let Some(Value::String(refresh)) = input.get("refresh").filter(|value| php::filled(value)) else {
-        return Ok(editor(&request));
+    if let Err(errors) = crate::http::validation::check(input.all(), &[("refresh", "required|string")], 0).await? {
+        return Ok(errors.response(&request));
+    }
+    let Some(Value::String(refresh)) = input.get("refresh") else {
+        return Ok(exceptions::server_error(&request));
     };
     let Some(mut payload) = verify_token(refresh) else {
         return Ok(detail(401, "Token is invalid or expired"));
@@ -92,8 +98,8 @@ fn token_pair(request: &Request, payload: Map<String, Value>) -> Response {
         create_token(&refresh_payload, REFRESH_TTL),
     ) {
         (Some(access), Some(refresh)) => php_json(200, &json!({ "access": access, "refresh": refresh })),
-        // The signer rejects an app key shorter than 256 bits: the editor's error
-        _ => editor(request),
+        // The signer rejects an app key shorter than 256 bits: the editor's 500
+        _ => exceptions::server_error(request),
     }
 }
 
@@ -205,8 +211,8 @@ async fn profiles(request: Request) -> laravel::Result<Response> {
                         .and_then(|alias| alias.merged_groups_condition()),
                 )
         }
-        // An alias without a target has no groups query: the editor's error
-        _ => return Ok(editor(&request)),
+        // An alias without a target has no groups query: the editor's 500
+        _ => return Ok(exceptions::server_error(&request)),
     };
     let live_channels = db::table("channels").filter(
         col("groups.id").eq(col("channels.group_id"))
@@ -436,7 +442,7 @@ async fn vod_channel(
 /// `vodMovieDetail()`: a movie's id and UUID.
 async fn movie_detail(request: Request, segment: String) -> laravel::Result<Response> {
     let Some(stream_id) = stream_id(&segment) else {
-        return Ok(editor(&request));
+        return Ok(exceptions::route_not_found(&request));
     };
     let playlist = playlist_or_respond!(request);
     match vod_channel(&playlist, stream_id).await? {
@@ -448,7 +454,7 @@ async fn movie_detail(request: Request, segment: String) -> laravel::Result<Resp
 /// `vodMovieProviders()`: the movie's one provider stream (none when not found).
 async fn movie_providers(request: Request, segment: String) -> laravel::Result<Response> {
     let Some(stream_id) = stream_id(&segment) else {
-        return Ok(editor(&request));
+        return Ok(exceptions::route_not_found(&request));
     };
     let playlist = playlist_or_respond!(request);
     match vod_channel(&playlist, stream_id).await? {

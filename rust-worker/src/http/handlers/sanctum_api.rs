@@ -22,6 +22,7 @@ use serde_json::{Map, Value, json};
 use crate::http::input::Input;
 use crate::http::response::php_json;
 use crate::http::sanctum::{self, Lookup};
+use crate::http::validation::integer;
 use crate::models::{Channel, EpgChannel, Group, Series, Tag};
 use crate::playlist::output::channels;
 use crate::playlist::output::{self, Kind, Playlist};
@@ -35,7 +36,6 @@ mod failover_writes;
 mod group_writes;
 mod playlist_writes;
 mod proxy_status;
-mod rules;
 mod writes;
 
 pub(super) fn routes(router: &mut Router) {
@@ -259,11 +259,7 @@ fn method_not_allowed(method: &str, path: &str, allowed: &str) -> Response {
 /// The 404 of a path no route matches (the editor registers the proxy routes only while the
 /// proxy integration is on, and its `{id}`s take digits only).
 fn route_not_found(request: &Request) -> Response {
-    let path = request.uri().path().trim_start_matches('/');
-    super::xtream::pretty_json(
-        404,
-        &json!({ "message": format!("The route {path} could not be found.") }),
-    )
+    crate::http::exceptions::route_not_found(request)
 }
 
 /// `auth:sanctum`'s 401.
@@ -449,18 +445,6 @@ fn trimmed(text: &str) -> &str {
     let padding =
         |character: char| character.is_whitespace() || matches!(character, '\u{FEFF}' | '\u{200B}' | '\u{200E}');
     text.trim_matches(padding)
-}
-
-/// The `integer` rule (`FILTER_VALIDATE_INT`) and the value's `(int)` cast.
-fn integer(text: &str) -> Option<i64> {
-    let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
-    if digits.is_empty()
-        || !digits.bytes().all(|byte| byte.is_ascii_digit())
-        || (digits.len() > 1 && digits.starts_with('0'))
-    {
-        return None;
-    }
-    text.trim_start_matches('+').parse().ok()
 }
 
 /// `filter_var($value, FILTER_VALIDATE_BOOLEAN)`.
@@ -835,9 +819,9 @@ fn server_error() -> Response {
 /// `$request->validate()` of the action's rules: the input as they read it, or the 422.
 macro_rules! validated {
     ($call:expr, $rules:expr) => {
-        match rules::check($call.input.all(), $rules, $call.user_id).await? {
+        match crate::http::validation::check($call.input.all(), $rules, $call.user_id).await? {
             Ok(input) => input,
-            Err(response) => return Ok(response),
+            Err(errors) => return Ok(errors.response($call.request)),
         }
     };
 }

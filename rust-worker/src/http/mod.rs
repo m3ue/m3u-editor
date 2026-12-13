@@ -3,6 +3,7 @@
 //! request still goes to PHP-FPM.
 
 mod base_url;
+pub(crate) mod exceptions;
 pub mod handlers;
 pub mod input;
 mod middleware;
@@ -10,6 +11,7 @@ mod query;
 mod response;
 mod sanctum;
 mod signature;
+pub(crate) mod validation;
 
 pub(crate) use base_url::{root_url, scheme_and_host};
 

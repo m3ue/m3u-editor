@@ -9,10 +9,11 @@ use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
 use serde_json::{Map, Value, json};
 
-use crate::http::response::{editor, php_json, redirect};
-use crate::http::sanctum::{self, Lookup};
 use crate::dvr::actions::{self, Clock, Target};
 use crate::dvr::scheduler::Scheduler;
+use crate::http::exceptions;
+use crate::http::response::{php_json, redirect};
+use crate::http::sanctum::{self, Lookup};
 use crate::models::{DvrRecording, DvrRecordingRule, DvrSetting};
 use crate::playlist::output::channels;
 use crate::playlist::output::{self, Kind};
@@ -57,7 +58,7 @@ pub(super) fn routes(router: &mut Router) {
         |Params((id, path)): Params<(String, String)>, request: Request| async move {
             match record_id(&id) {
                 Some(id) => guarded(request, "view", Action::Hls(id, path)).await,
-                None => Ok(editor(&request)),
+                None => Ok(exceptions::route_not_found(&request)),
             }
         },
     );
@@ -113,7 +114,7 @@ fn record_id(segment: &str) -> Option<i64> {
 async fn with_id(request: Request, id: String, ability: &str, action: fn(i64) -> Action) -> laravel::Result<Response> {
     match record_id(&id) {
         Some(id) => guarded(request, ability, action(id)).await,
-        None => Ok(editor(&request)),
+        None => Ok(exceptions::route_not_found(&request)),
     }
 }
 
@@ -211,7 +212,9 @@ fn plain_text_token(request: &Request) -> Option<Value> {
     if let Some(bearer) = super::dispatcharr::bearer_token(request) {
         return Some(Value::from(bearer));
     }
-    crate::http::query::Query::from_request(request).get("token").map(Value::from)
+    crate::http::query::Query::from_request(request)
+        .get("token")
+        .map(Value::from)
 }
 
 /// `DispatcharrDvrAuthMiddleware::handle()`, then the controller action.
@@ -223,7 +226,8 @@ async fn guarded(request: Request, ability: &str, action: Action) -> laravel::Re
     let token = match sanctum::find_token(&token).await? {
         Lookup::Found(token) => token,
         Lookup::Invalid => return Ok(detail(401, "Invalid token.")),
-        Lookup::Error => return Ok(editor(&request)),
+        // A token id that isn't a number fails the editor's query
+        Lookup::Error => return Ok(exceptions::server_error(&request)),
     };
     let settings = GeneralSettings::load().await?;
     let timezone = settings.timezone();
@@ -690,8 +694,9 @@ async fn store(call: &Call<'_>) -> laravel::Result<Response> {
     let channel = call.input.get("channel");
     let start = call.input.get("start_time");
     let end = call.input.get("end_time");
+    // `Carbon::parse()` throws on text it can't read
     let (Ok(start_at), Ok(end_at)) = (date_value(call, start), date_value(call, end)) else {
-        return Ok(editor(call.request));
+        return Ok(exceptions::server_error(call.request));
     };
     let mut errors = Map::new();
     let mut fail = |field: &str, message: String| {
@@ -739,7 +744,7 @@ async fn store(call: &Call<'_>) -> laravel::Result<Response> {
         return Ok(php_json(400, &Value::Object(errors)));
     }
     let (Some(start_at), Some(end_at)) = (start_at, end_at) else {
-        return Ok(editor(call.request));
+        return Ok(exceptions::server_error(call.request));
     };
 
     let channel_id = php::int(channel.unwrap_or(&Value::Null));
@@ -895,8 +900,9 @@ async fn extend(call: &Call<'_>, id: i64) -> laravel::Result<Response> {
     if status != "scheduled" {
         return Ok(failure(400, "Recording has already finished"));
     }
+    // `$recording->scheduled_end->addMinutes()` on a null end throws
     let Some(end) = row.scheduled_end else {
-        return Ok(editor(call.request));
+        return Ok(exceptions::server_error(call.request));
     };
     let new_end = end
         .to_zoned_datetime(call.timezone.clone())
@@ -1046,7 +1052,10 @@ async fn hls(call: &Call<'_>, id: i64, path: &str) -> laravel::Result<Response> 
             ),
             None => file_path(id).trim_end_matches('/').to_owned(),
         };
-        return Ok(redirect(&format!("{}{target}", crate::http::root_url(call.request)), None));
+        return Ok(redirect(
+            &format!("{}{target}", crate::http::root_url(call.request)),
+            None,
+        ));
     }
     Ok(not_found())
 }

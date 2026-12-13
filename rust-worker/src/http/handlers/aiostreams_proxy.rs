@@ -4,7 +4,6 @@
 use laravel::prelude::*;
 use serde_json::Value;
 
-use crate::http::response::editor;
 use super::xtream::reply_response;
 use crate::support::settings::GeneralSettings;
 use crate::support::{app_time, json as php};
@@ -45,10 +44,10 @@ async fn handle(
             .then(|| integration.parse::<i64>().ok())
             .flatten(),
     ) else {
-        return Ok(editor(&request));
+        return Ok(crate::http::exceptions::route_not_found(&request));
     };
     if !matches!(action.as_str(), "catalog" | "meta" | "stream") {
-        return Ok(editor(&request));
+        return Ok(crate::http::exceptions::route_not_found(&request));
     }
 
     let settings = GeneralSettings::load().await?;

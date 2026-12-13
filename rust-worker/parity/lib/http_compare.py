@@ -10,7 +10,9 @@ marked `@jwt-out` with the tokens it issued replaced by their claims without `ia
 (the real clock, to the microsecond), and one marked `@distinct` (a provider's call log)
 with each call kept once, in first-call order (lookups the editors cache for a few real
 seconds may or may not repeat), and one marked `@timing` with its measured durations
-(`*_ms` fields, the real clock) masked. A
+(`*_ms` fields, the real clock) masked, and one marked `@ui` (a redirect into the panel) with
+the panel's `/prev` prefix taken out of PHP's response (the worker's UI serves those pages at
+the root). A
 request marked `@editor` in the requests file is one the worker hands back to the editor
 (an X-Accel-Redirect to nginx's internal /@php location, which runs PHP for it): it passes
 when the worker's response does exactly that. Unmarked requests must never be handed back.
@@ -86,6 +88,7 @@ def main() -> int:
     expires = set()
     images = set()
     devices = set()
+    panel = set()
     tokens_out = set()
     distinct = set()
     timing = set()
@@ -107,6 +110,8 @@ def main() -> int:
             images.add(f"{fields[0]}.txt")
         if not line.startswith("#") and "@device" in fields[2:]:
             devices.add(f"{fields[0]}.txt")
+        if not line.startswith("#") and "@ui" in fields[2:]:
+            panel.add(f"{fields[0]}.txt")
         if not line.startswith("#") and "@jwt-out" in fields[2:]:
             tokens_out.add(f"{fields[0]}.txt")
         if not line.startswith("#") and "@distinct" in fields[2:]:
@@ -143,6 +148,8 @@ def main() -> int:
             left, right = distinct_calls(left), distinct_calls(right)
         if name in timing:
             left, right = TIMING.sub(rb'"\1":<ms>', left), TIMING.sub(rb'"\1":<ms>', right)
+        if name in panel:
+            left = re.sub(rb"(https?://[^/\s'\"]+)/prev/", rb"\1/", left)
         if name in devices:
             left, right = DEVICE_CODE.sub(b'"device_code":"<code>"', left), DEVICE_CODE.sub(b'"device_code":"<code>"', right)
             left, right = USER_CODE.sub(b"<user-code>", left), USER_CODE.sub(b"<user-code>", right)

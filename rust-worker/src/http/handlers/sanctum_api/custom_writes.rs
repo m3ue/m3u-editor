@@ -9,7 +9,7 @@ use laravel::prelude::*;
 use serde_json::{Map, Value, json};
 
 use super::writes::{Field, answer, fresh_timestamp, integer, numeric, refuse, string, unprocessable};
-use super::{Call, Refused, not_found, owned_custom_playlist, rules, validated};
+use super::{Call, Refused, not_found, owned_custom_playlist, validated};
 use crate::custom_playlist::items::Request;
 use crate::http::response::php_json;
 use crate::jobs::{AddItemsToCustomPlaylist, DetachItemsFromCustomPlaylist};

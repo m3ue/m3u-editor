@@ -6,7 +6,7 @@ pub(crate) mod account;
 mod admin;
 mod build;
 mod content;
-mod dashboard;
+pub(crate) mod dashboard;
 mod devices;
 mod dvr;
 mod epg;
@@ -34,6 +34,11 @@ use crate::models::User;
 /// own pages' routes.
 pub fn routes(route: &mut Router) {
     route.get("/handoff/{token}", account::auth::from_panel);
+    // The EPG viewer's playlist guide, for the session that may make it playable
+    route.get(
+        "/api/epg/playlist/{uuid}/data",
+        crate::http::handlers::epg_api::playlist_data,
+    );
     route.get("/build/{*path}", build::show);
     route.get("/lang/{file}", lang::show);
     route.middleware(account::auth::hide_sign_in).group(|route| {

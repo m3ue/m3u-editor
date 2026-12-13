@@ -14,7 +14,7 @@ use laravel::time::ToSpan;
 use serde_json::{Map, Value, json};
 
 use super::writes::{answer, refuse};
-use super::{Call, Refused, forbidden, not_found, route_not_found, rules, validated};
+use super::{Call, Refused, forbidden, not_found, route_not_found, validated};
 use crate::http::response::php_json;
 use crate::playlist::output;
 use crate::playlist::stream_probe::probe_stream_stats;

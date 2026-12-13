@@ -8,7 +8,8 @@ use laravel::http::{HeaderValue, header};
 use laravel::prelude::*;
 use std::sync::LazyLock;
 
-use crate::http::response::{editor, php_text, redirect};
+use crate::http::exceptions;
+use crate::http::response::{php_text, redirect};
 use crate::models::BroadcastNetwork;
 use crate::network::broadcast::Broadcaster;
 use crate::support::php_cache::CacheLock;
@@ -37,8 +38,8 @@ pub(super) fn routes(router: &mut Router) {
     );
 }
 
-/// `Network::resolveRouteBinding()`: a uuid, else the id. `None` hands the request back to the
-/// editor for its 404 page.
+/// `Network::resolveRouteBinding()`: a uuid, else the id (`None` is
+/// [`super::network::binding_missed`]).
 async fn bound(value: &str) -> laravel::Result<Option<BroadcastNetwork>> {
     let is_uuid = value.len() == 36
         && value.char_indices().all(|(index, character)| match index {
@@ -69,7 +70,7 @@ fn wants_on_demand(network: &BroadcastNetwork) -> bool {
 /// master playlist). An on-demand broadcast cold-starts first, one request at a time.
 async fn playlist(value: String, request: Request) -> laravel::Result<Response> {
     let Some(mut network) = bound(&value).await? else {
-        return Ok(editor(&request));
+        return Ok(super::network::binding_missed(&request, &value));
     };
     if !network.broadcast_enabled {
         return Ok(php_text(404, "Broadcast not enabled for this network"));
@@ -129,11 +130,26 @@ async fn playlist(value: String, request: Request) -> laravel::Result<Response> 
 
 /// `segment()`: the proxy's segment, an on-demand broadcast's viewer noted (and started).
 async fn segment(value: String, file: String, request: Request) -> laravel::Result<Response> {
+    // The routes registered before `{segment}.ts`: the stream, what's on and the M3U
+    let container = file
+        .strip_prefix("stream.")
+        .filter(|container| matches!(*container, "ts" | "mp4" | "mkv" | "avi" | "webm" | "mov"));
+    if container.is_some() || file == "now-playing" || file == "playlist.m3u" {
+        let Some(network) = bound(&value).await? else {
+            return Ok(super::network::binding_missed(&request, &value));
+        };
+        return match container {
+            Some(container) => super::network_playlist::stream(&request, &network, container).await,
+            None if file == "now-playing" => super::network_playlist::now_playing(&request, &network).await,
+            None => super::network_playlist::single(&request, &network).await,
+        };
+    }
+    // Another file falls through to the Xtream stream route (`/{username}/{password}/{stream}`)
     let Some(segment) = file.strip_suffix(".ts").filter(|segment| SEGMENT.is_match(segment)) else {
-        return Ok(editor(&request));
+        return super::stream::direct_route(request).await;
     };
     let Some(mut network) = bound(&value).await? else {
-        return Ok(editor(&request));
+        return Ok(super::network::binding_missed(&request, &value));
     };
     if !network.broadcast_enabled {
         return Ok(php_text(404, "Broadcast not enabled for this network"));
@@ -156,10 +172,10 @@ async fn segment(value: String, file: String, request: Request) -> laravel::Resu
 /// a segment redirected to the proxy.
 async fn variant(value: String, filename: String, request: Request) -> laravel::Result<Response> {
     if !VARIANT.is_match(&filename) {
-        return Ok(editor(&request));
+        return Ok(exceptions::route_not_found(&request));
     }
     let Some(mut network) = bound(&value).await? else {
-        return Ok(editor(&request));
+        return Ok(super::network::binding_missed(&request, &value));
     };
     if !network.broadcast_enabled {
         return Ok(php_text(404, "Broadcast not enabled for this network"));

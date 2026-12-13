@@ -7,14 +7,16 @@ use std::io::Write;
 use flate2::Compression;
 use flate2::write::GzEncoder;
 use futures_util::StreamExt;
+use laravel::db::{self, col};
 use laravel::http::Streamed;
 use laravel::prelude::*;
 use laravel::storage::{self, Bytes};
 use serde::Serialize;
 use tokio::sync::mpsc;
 
-use crate::http::response::{editor, php_json};
-use crate::playlist::output::epg::{self, Plan, Prepared};
+use crate::http::exceptions;
+use crate::http::response::php_json;
+use crate::playlist::output::epg::{self, Prepared};
 use crate::playlist::output::m3u::Environment;
 use crate::playlist::output::{self, Kind, Playlist};
 use crate::support::settings::GeneralSettings;
@@ -32,6 +34,60 @@ pub(super) fn routes(router: &mut Router) {
         "/{uuid}/epg.xml.gz",
         |Params(uuid): Params<String>, request: Request| guide(uuid, true, request),
     );
+    // `{record}`, as the EPG pages under `/epgs` name it
+    router.get(
+        "/epgs/{record}/epg.xml",
+        |Params(uuid): Params<String>, request: Request| epg_file(uuid, request),
+    );
+}
+
+/// `EpgFileController`: an EPG's source file as it was downloaded or uploaded.
+async fn epg_file(uuid: String, request: Request) -> laravel::Result<Response> {
+    // The uuid column can't hold anything else: a query error
+    let Ok(parsed) = laravel::str::Uuid::try_parse(&uuid) else {
+        return Ok(exceptions::server_error(&request));
+    };
+    let row = db::table("epgs")
+        .select(["name", "url", "uploads"])
+        .filter(col("uuid").eq(parsed))
+        .first::<(String, Option<String>, Option<String>)>()
+        .await?;
+    let Some((name, url, uploads)) = row else {
+        return Ok(exceptions::model_not_found(&request, "Epg", &[]));
+    };
+    let disk = support_storage::local_disk();
+    // `Epg::getFilePathAttribute()`
+    let file_path = disk.join(format!("epg/{parsed}/epg.xml"));
+    let url = url.filter(|url| !url.is_empty());
+    let path = match (url, uploads.filter(|uploads| !uploads.is_empty())) {
+        (Some(url), _) if url.starts_with("http") => file_path,
+        (_, Some(uploads)) if disk.join(&uploads).exists() => disk.join(uploads),
+        (Some(url), _) => std::path::PathBuf::from(url),
+        // A SchedulesDirect EPG's generated file
+        _ => file_path,
+    };
+    if !path.is_file() {
+        return Ok(exceptions::abort(&request, 404, ""));
+    }
+    let streamed = Streamed::channel(move |sender| async move {
+        use tokio::io::AsyncReadExt;
+        let mut file = tokio::fs::File::open(&path).await?;
+        let mut buffer = vec![0u8; 8192];
+        loop {
+            let read = file.read(&mut buffer).await?;
+            if read == 0 {
+                return Ok(());
+            }
+            sender.send(buffer[..read].to_vec()).await?;
+        }
+    })
+    .content_type("application/xml")
+    .with_header("Access-Control-Allow-Origin", "*")
+    .with_header(
+        "Content-Disposition",
+        format!("attachment; filename={}.xml", strings::slug(&name)),
+    );
+    Ok(Response::new(streamed))
 }
 
 #[derive(Serialize)]
@@ -70,10 +126,8 @@ pub(super) async fn guide(uuid: String, compressed: bool, request: Request) -> l
 
     let settings = GeneralSettings::load().await?;
     let environment = Environment::new(crate::http::root_url(&request), settings);
-    match epg::prepare(&playlist, environment, &support_storage::local_disk()).await? {
-        Plan::Editor => Ok(editor(&request)),
-        Plan::Generate(prepared) => Ok(generate(*prepared, path, &playlist, compressed)),
-    }
+    let prepared = epg::prepare(&playlist, environment, &support_storage::local_disk()).await?;
+    Ok(generate(*prepared, path, &playlist, compressed))
 }
 
 /// `isCacheValid()`: the file exists and was written within the last six hours.

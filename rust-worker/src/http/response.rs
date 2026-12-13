@@ -17,6 +17,23 @@ pub(crate) fn php_json(status: u16, data: &impl Serialize) -> Response {
     response
 }
 
+/// `JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES`, as Laravel renders an exception.
+pub(crate) fn pretty_json(status: u16, body: &serde_json::Value) -> Response {
+    let mut out = Vec::new();
+    let mut serializer =
+        serde_json::Serializer::with_formatter(&mut out, serde_json::ser::PrettyFormatter::with_indent(b"    "));
+    if serde::Serialize::serialize(body, &mut serializer).is_err() {
+        out = b"{}".to_vec();
+    }
+    let mut response =
+        Response::new(out).with_status(StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR));
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        header::HeaderValue::from_static("application/json"),
+    );
+    response
+}
+
 /// `response($text, $status)`: a plain body as Laravel sends it, as HTML.
 pub(crate) fn php_text(status: u16, body: &str) -> Response {
     let mut response = Response::new(body.to_owned())

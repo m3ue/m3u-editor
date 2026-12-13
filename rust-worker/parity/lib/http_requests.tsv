@@ -94,7 +94,7 @@ hdhr-overview-merged	/00000000-0000-4000-9000-000000000016/hdhr
 hdhr-overview-alias	/00000000-0000-4000-9000-000000000017/hdhr?username=alias%20user&password=alias%2Fpass
 hdhr-overview-alias-expired	/00000000-0000-4000-9000-000000000018/hdhr/late/alias
 hdhr-overview-alias-custom	/00000000-0000-4000-9000-000000000019/hdhr
-hdhr-overview-alias-merged	/00000000-0000-4000-9000-000000000020/hdhr	@editor
+hdhr-overview-alias-merged	/00000000-0000-4000-9000-000000000020/hdhr
 hdhr-overview-forwarded	/00000000-0000-4000-9000-000000000008/hdhr?username=Parity&password=owner%20pass%2F1	X-Forwarded-Host: tv.example.com	X-Forwarded-Proto: https	X-Forwarded-Prefix: /editor
 m3u-forwarded-proxy	/00000000-0000-4000-9000-000000000004/playlist.m3u	Host: 10.0.0.5:36400	X-Forwarded-Host: tv.example.com	X-Forwarded-Proto: https	X-Forwarded-Prefix: /m3u/
 lineup-forwarded-port	/00000000-0000-4000-9000-000000000004/hdhr/lineup.json	X-Forwarded-Host: tv.example.com:9000	X-Forwarded-Port: 8443
@@ -120,8 +120,8 @@ epg-alias	/00000000-0000-4000-9000-000000000017/epg.xml
 epg-alias-custom	/00000000-0000-4000-9000-000000000019/epg.xml
 epg-alias-custom-planted-gz	/00000000-0000-4000-9000-000000000019/epg.xml.gz
 epg-alias-merged	/00000000-0000-4000-9000-000000000020/epg.xml
-epg-uncached	/00000000-0000-4000-9000-000000000022/epg.xml	@editor
-epg-aed	/00000000-0000-4000-9000-000000000023/epg.xml	@editor
+epg-uncached	/00000000-0000-4000-9000-000000000022/epg.xml
+epg-aed	/00000000-0000-4000-9000-000000000023/epg.xml
 epg-dummy	/00000000-0000-4000-9000-000000000024/epg.xml
 epg-dummy-gz	/00000000-0000-4000-9000-000000000024/epg.xml.gz
 epg-dummy-stream	/00000000-0000-4000-9000-000000000025/epg.xml	Host: 10.0.0.5:36400	X-Forwarded-Host: tv.example.com	X-Forwarded-Proto: https
@@ -137,14 +137,14 @@ epgapi-data-range	/api/epg/00000000-0000-4000-9000-000000000021/data?start_date=
 epgapi-data-offset	/api/epg/00000000-0000-4000-9000-000000000021/data?start_date=2026-12-01T23:30:00%2B05:00&per_page=2
 epgapi-data-unlimited	/api/epg/00000000-0000-4000-9000-000000000021/data?per_page=-1&search=numeric
 epgapi-data-none	/api/epg/00000000-0000-4000-9000-000000000021/data?per_page=0&start_date=2026-12-02
-epgapi-data-bad-date	/api/epg/00000000-0000-4000-9000-000000000021/data?start_date=whenever	@editor
+epgapi-data-bad-date	/api/epg/00000000-0000-4000-9000-000000000021/data?start_date=whenever
 epgapi-data-sd	/api/epg/00000000-0000-4000-9200-000000000001/data
 epgapi-data-uncached	/api/epg/00000000-0000-4000-9200-000000000002/data
 epgapi-data-merged	/api/epg/00000000-0000-4000-9200-000000000010/data?per_page=6
 epgapi-data-merged-search	/api/epg/00000000-0000-4000-9200-000000000010/data?search=SD
 epgapi-data-merged-empty	/api/epg/00000000-0000-4000-9200-000000000011/data
-epgapi-data-missing	/api/epg/00000000-0000-4000-9200-0000000000ff/data	@editor
-epgapi-data-not-uuid	/api/epg/abc/data	@editor
+epgapi-data-missing	/api/epg/00000000-0000-4000-9200-0000000000ff/data
+epgapi-data-not-uuid	/api/epg/abc/data
 epgapi-groups	/api/epg/playlist/00000000-0000-4000-9000-000000000001/groups
 epgapi-groups-vod	/api/epg/playlist/00000000-0000-4000-9000-000000000016/groups?vod=1
 epgapi-groups-custom	/api/epg/playlist/00000000-0000-4000-9000-000000000014/groups
@@ -166,10 +166,10 @@ epgapi-playlist-dummy	/api/epg/playlist/00000000-0000-4000-9000-000000000024/dat
 epgapi-playlist-dummy-search	/api/epg/playlist/00000000-0000-4000-9000-000000000024/data?per_page=2&search=named
 epgapi-playlist-dummy-stream	/api/epg/playlist/00000000-0000-4000-9000-000000000025/data?per_page=3	Host: 10.0.0.5:36400	X-Forwarded-Host: tv.example.com
 epgapi-playlist-one-credential	/api/epg/playlist/00000000-0000-4000-9000-000000000001/data?per_page=2&username=Parity
-epgapi-playlist-credentials	/api/epg/playlist/00000000-0000-4000-9000-000000000001/data?username=Parity&password=00000000-0000-4000-9000-000000000001	@editor
-epgapi-playlist-cookie	/api/epg/playlist/00000000-0000-4000-9000-000000000001/data	Cookie: m3u_editor_session=abc	@editor
-epgapi-playlist-network	/api/epg/playlist/00000000-0000-4000-9000-000000000012/data	@editor
-epgapi-playlist-bad-date	/api/epg/playlist/00000000-0000-4000-9000-000000000001/data?end_date=nope	@editor
+epgapi-playlist-credentials	/api/epg/playlist/00000000-0000-4000-9000-000000000001/data?username=Parity&password=00000000-0000-4000-9000-000000000001
+epgapi-playlist-cookie	/api/epg/playlist/00000000-0000-4000-9000-000000000001/data	Cookie: m3u_editor_session=abc
+epgapi-playlist-network	/api/epg/playlist/00000000-0000-4000-9000-000000000012/data
+epgapi-playlist-bad-date	/api/epg/playlist/00000000-0000-4000-9000-000000000001/data?end_date=nope
 epgapi-playlist-missing	/api/epg/playlist/00000000-0000-4000-9000-0000000000ff/data
 epgapi-playlist-missing-bad-date	/api/epg/playlist/00000000-0000-4000-9000-0000000000ff/data?end_date=nope
 # The token API (the `auth:sanctum` routes): the owner's token (9001, also in its id form) and
@@ -477,9 +477,29 @@ network-epg-gz	/network/00000000-0000-4000-9100-000000000001/epg.xml.gz
 network-epg-id	/network/777/epg.xml
 network-epg-id-gz	/network/777/epg.xml.gz
 network-epg-https	/network/00000000-0000-4000-9100-000000000777/epg.xml	Host: editor.test	X-Forwarded-Proto: https
-network-epg-missing	/network/00000000-0000-4000-9100-000000000999/epg.xml	@editor
-network-epg-disabled	/network/778/epg.xml	@editor
-network-epg-malformed	/network/abc/epg.xml	@editor
+network-epg-missing	/network/00000000-0000-4000-9100-000000000999/epg.xml
+network-epg-disabled	/network/778/epg.xml
+network-epg-malformed	/network/abc/epg.xml
+network-m3u	/network/00000000-0000-4000-9100-000000000000/playlist.m3u
+network-m3u-id	/network/777/playlist.m3u
+network-m3u-disabled	/network/778/playlist.m3u
+network-m3u-missing	/network/00000000-0000-4000-9100-000000000999/playlist.m3u
+network-m3u-malformed	/network/abc/playlist.m3u
+network-now-playing-disabled	/network/778/now-playing
+network-now-playing-missing	/network/779999/now-playing
+network-now-playing-off-air	/network/00000000-0000-4000-9100-000000000000/now-playing
+network-stream-disabled	/network/778/stream.ts
+network-stream-idle	/network/777/stream.mkv
+network-stream-unscheduled	/network/00000000-0000-4000-9100-000000000001/stream.ts
+network-stream-bad-container	/network/777/stream.flv
+networks-user-m3u	/networks/1/playlist.m3u
+networks-user-epg	/networks/1/epg.xml
+networks-user-missing	/networks/999999/playlist.m3u
+networks-user-none	/networks/999999/epg.xml
+networks-user-malformed	/networks/abc/playlist.m3u
+media-integration-networks-none	/media-integration/{sql:select id from media_server_integrations where name = 'Parity Emby'}/networks/playlist.m3u
+media-integration-networks-epg-none	/media-integration/{sql:select id from media_server_integrations where name = 'Parity Emby'}/networks/epg.xml
+media-integration-networks-missing	/media-integration/999999/networks/playlist.m3u
 # Xtream API: logins (owner, Playlist Auth, alias, expired, disabled output), validation,
 # POST bodies, and the panel's account and server details
 xt-panel	/player_api.php?username=Parity&password=00000000-0000-4000-9000-000000000001
@@ -980,7 +1000,7 @@ stream-direct-live-mediaflow	/Parity/00000000-0000-4000-9000-000000000009/995011
 stream-direct-catchup-shift	/live/Parity/00000000-0000-4000-9000-000000000009/995010.m3u8?utc=1764590400&lutc=1764594000
 stream-direct-catchup-linked	/live/Parity/00000000-0000-4000-9000-000000000009/995012.ts?utc=1764590400&lutc=1764597600
 stream-direct-timeshift	/timeshift/Parity/00000000-0000-4000-9000-000000000009/30/2026-12-01:12-30-00/995011.ts
-stream-direct-timeshift-bad-duration	/timeshift/Parity/00000000-0000-4000-9000-000000000009/half/2026-12-01:12-30-00/995011.ts	@editor
+stream-direct-timeshift-bad-duration	/timeshift/Parity/00000000-0000-4000-9000-000000000009/half/2026-12-01:12-30-00/995011.ts
 stream-direct-episode	/series/Parity/00000000-0000-4000-9000-000000000001/996002.mkv
 stream-direct-episode-foreign	/series/Parity/00000000-0000-4000-9000-000000000009/996002.mkv
 stream-direct-unknown	/Parity/00000000-0000-4000-9000-000000000009/999999999.ts
@@ -995,9 +1015,9 @@ stream-network-missing	/live/Parity/00000000-0000-4000-9000-000000000012/995011.
 stream-aio-invalid	/movie/proxied/guest/aio-1-abc.mkv
 stream-aio-unauthorized	/movie/proxied/guest/aio-2-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.mkv
 stream-aio-unknown-token	/series/xtream/x%20pass/aio-2-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.mkv
-media-stream-bad-signature	/media-server/1/stream/abc.mkv?v=1&signature=bad	@editor
-media-image-handed-back	/media-server/1/image/abc/Primary?v=1&signature=bad	@editor
-media-aio-live-bad-signature	/aiostreams-media/2/live/tok/stream?v=1&signature=bad&client_id=x	@editor
+media-stream-bad-signature	/media-server/1/stream/abc.mkv?v=1&signature=bad
+media-image-handed-back	/media-server/1/image/abc/Primary?v=1&signature=bad
+media-aio-live-bad-signature	/aiostreams-media/2/live/tok/stream?v=1&signature=bad&client_id=x
 # The m3u-proxy callbacks (token parity-token): webhooks (watch history sessions read back),
 # the failover resolver (995031 fails over to 995032 on the limited playlist, then 995033),
 # the network broadcast callback and the DVR callback (recordings 990020-990022)
@@ -1010,7 +1030,7 @@ cb-webhook-connect-episode	POST /api/m3u-proxy/webhooks	Content-Type: applicatio
 cb-webhook-connect-network	POST /api/m3u-proxy/webhooks	Content-Type: application/json	X-API-Token: parity-token	@body {"event_type":"client_connected","stream_id":"s4","data":{"client_id":"c4","metadata":{"type":"network","id":1}}}
 cb-webhook-disconnect	POST /api/m3u-proxy/webhooks	Content-Type: application/json	X-API-Token: parity-token	@body {"event_type":"client_disconnected","stream_id":"other","data":{"client_id":"c1","bytes_served":"4096","type":"channel","id":995011,"playlist_uuid":"00000000-0000-4000-9000-000000000009"}}
 cb-webhook-stopped	POST /api/m3u-proxy/webhooks	Content-Type: application/json	X-API-Token: parity-token	@body {"event_type":"stream_stopped","stream_id":"s2","data":{"metadata":{"provider_profile_id":999999}}}
-cb-webhook-profile-no-event	POST /api/m3u-proxy/webhooks	Content-Type: application/json	X-API-Token: parity-token	@body {"stream_id":"s3","data":{"metadata":{"provider_profile_id":999999}}}	@editor
+cb-webhook-profile-no-event	POST /api/m3u-proxy/webhooks	Content-Type: application/json	X-API-Token: parity-token	@body {"stream_id":"s3","data":{"metadata":{"provider_profile_id":999999}}}
 cb-webhook-form	POST /api/m3u-proxy/webhooks	Content-Type: application/x-www-form-urlencoded	X-API-Token: parity-token	@body event_type=stream_started&stream_id=s9
 cb-sessions	SQL select id, user_id, playlist_auth_id, playlist_viewer_id, playlist_type, playlist_id, content_type, channel_id, episode_id, series_id, title, episode_title, season_number, episode_number, year, tmdb_id, imdb_id, thumbnail_url, programme_title, proxy_stream_id, proxy_client_id, username, ip_address, user_agent, is_transcoded, is_timeshift, stream_profile_id, provider_profile_id, media_info, metadata, started_at, last_seen_at, ended_at, duration_seconds, bytes_served, end_reason, created_at, updated_at from stream_watch_sessions order by id
 cb-failover-missing	POST /api/m3u-proxy/failover-resolver	Content-Type: application/json	X-API-Token: parity-token	@body {"metadata":{"id":995031}}
@@ -1020,12 +1040,12 @@ cb-failover-exhausted	POST /api/m3u-proxy/failover-resolver	Content-Type: applic
 cb-failover-fail-condition	POST /api/m3u-proxy/failover-resolver	Content-Type: application/json	X-API-Token: parity-token	@body {"current_url":"http://provider.test/x.ts","metadata":{"id":995031,"playlist_uuid":"00000000-0000-4000-9000-000000000026"},"current_failover_index":0,"status_code":502}
 cb-failover-after-condition	POST /api/m3u-proxy/failover-resolver	Content-Type: application/json	X-API-Token: parity-token	@body {"current_url":"http://provider.test/x.ts","metadata":{"id":995031,"playlist_uuid":"00000000-0000-4000-9000-000000000005"},"current_failover_index":0}
 cb-failover-unknown	POST /api/m3u-proxy/failover-resolver	Content-Type: application/json	X-API-Token: parity-token	@body {"current_url":"http://provider.test/x.ts","metadata":{"id":999999999,"playlist_uuid":"x"}}
-cb-failover-no-uuid	POST /api/m3u-proxy/failover-resolver	Content-Type: application/json	X-API-Token: parity-token	@body {"current_url":"http://provider.test/x.ts","metadata":{"id":995031}}	@editor
+cb-failover-no-uuid	POST /api/m3u-proxy/failover-resolver	Content-Type: application/json	X-API-Token: parity-token	@body {"current_url":"http://provider.test/x.ts","metadata":{"id":995031}}
 cb-failover-episode	POST /api/m3u-proxy/failover-resolver	Content-Type: application/json	X-API-Token: parity-token	@body {"current_url":"http://provider.test/x.ts","metadata":{"id":996001,"type":"episode","playlist_uuid":"00000000-0000-4000-9000-000000000005"}}
 cb-failover-episode-unknown	POST /api/m3u-proxy/failover-resolver	Content-Type: application/json	X-API-Token: parity-token	@body {"current_url":"http://provider.test/x.ts","metadata":{"id":999999999,"type":"episode","playlist_uuid":"00000000-0000-4000-9000-000000000005"}}
 cb-broadcast-missing	POST /api/m3u-proxy/broadcast/callback	Content-Type: application/json	X-API-Token: parity-token	@body {"event":"programme_ended"}
 cb-broadcast-unknown	POST /api/m3u-proxy/broadcast/callback	Content-Type: application/json	X-API-Token: parity-token	@body {"network_id":"00000000-0000-4000-9100-000000000099","event":"programme_ended"}
-cb-broadcast-bad-uuid	POST /api/m3u-proxy/broadcast/callback	Content-Type: application/json	X-API-Token: parity-token	@body {"network_id":"nope","event":"programme_ended"}	@editor
+cb-broadcast-bad-uuid	POST /api/m3u-proxy/broadcast/callback	Content-Type: application/json	X-API-Token: parity-token	@body {"network_id":"nope","event":"programme_ended"}
 cb-broadcast-ended	POST /api/m3u-proxy/broadcast/callback	Content-Type: application/json	X-API-Token: parity-token	@body {"network_id":"00000000-0000-4000-9100-000000000001","event":"programme_ended","data":{"final_segment_number":20}}
 cb-broadcast-other-event	POST /api/m3u-proxy/broadcast/callback	Content-Type: application/json	X-API-Token: parity-token	@body {"network_id":"00000000-0000-4000-9100-000000000001","event":"heartbeat"}
 cb-dvr-missing	POST /api/dvr/callback	Content-Type: application/json	X-API-Token: parity-token	@body {"network_id":"net-20"}
@@ -1034,7 +1054,7 @@ cb-dvr-ended-again	POST /api/dvr/callback	Content-Type: application/json	X-API-T
 cb-dvr-failed	POST /api/dvr/callback	Content-Type: application/json	X-API-Token: parity-token	@body {"network_id":"00000000-0000-4000-9300-000000000021","event":"broadcast_failed","data":{"error":"boom"}}
 cb-dvr-failed-terminal	POST /api/dvr/callback	Content-Type: application/json	X-API-Token: parity-token	@body {"network_id":"x","event":"broadcast_failed","data":{"recording_db_id":990022}}
 cb-dvr-not-found	POST /api/dvr/callback	Content-Type: application/json	X-API-Token: parity-token	@body {"network_id":"00000000-0000-4000-9300-000000000099","event":"programme_ended"}
-cb-dvr-bad-network	POST /api/dvr/callback	Content-Type: application/json	X-API-Token: parity-token	@body {"network_id":"net-x","event":"programme_ended"}	@editor
+cb-dvr-bad-network	POST /api/dvr/callback	Content-Type: application/json	X-API-Token: parity-token	@body {"network_id":"net-x","event":"programme_ended"}
 cb-dvr-unhandled	POST /api/dvr/callback	Content-Type: application/json	X-API-Token: parity-token	@body {"network_id":"net-20","event":"weird","data":{"recording_db_id":990020}}
 cb-dvr-rows	SQL select id, status, actual_end is not null, error_message, proxy_network_id, updated_at from dvr_recordings where id >= 990020 order by id
 cb-dvr-rules	SQL select count(*) from dvr_recording_rules where type = 'manual'
@@ -1062,7 +1082,7 @@ img-media-broken	/media-server/990100/image/broken/Primary?v=1	@sign
 img-media-disabled	/media-server/990101/image/item1?v=1	@sign
 img-media-unknown	/media-server/999999/image/item1?v=1	@sign
 img-media-stale	/media-server/990100/image/item1?v=7	@sign
-img-media-unsigned	/media-server/990100/image/item1?v=1	@editor
+img-media-unsigned	/media-server/990100/image/item1?v=1
 img-repository	/logo-repository
 img-repository-json	/logo-repository/index.json
 img-repository-file	/logo-repository/logos/plain-live.png
@@ -1071,10 +1091,10 @@ img-repository-file	/logo-repository/logos/plain-live.png
 short-forward	/s/parity1
 short-forward-query	/s/parity1?x=1&y[]=2&y[]=3
 short-forward-path	/s/parity1/hdhr/device.xml
-short-used	/s/parity2	@editor
-short-deactivated	/s/parity3	@editor
-short-missing	/s/nothing	@editor
-short-bad-key	/s/bad_key	@editor
+short-used	/s/parity2
+short-deactivated	/s/parity3
+short-missing	/s/nothing
+short-bad-key	/s/bad_key
 short-own-query-path	/s/parity4/sub/file.xml?z=1
 short-visits	SQL select short_url_id, visited_at, ip_address, referer_url, created_at from short_url_visits order by id
 webapp-not-installed	/m3u-tv/
@@ -1086,10 +1106,10 @@ cc-suffix	/cached-content/Parity/00000000-0000-4000-9000-000000000009/00000000-0
 cc-open-ended	/cached-content/Parity/00000000-0000-4000-9000-000000000009/00000000-0000-4000-9400-000000000001.mp4	Range: bytes=995-
 cc-unsatisfiable	/cached-content/Parity/00000000-0000-4000-9000-000000000009/00000000-0000-4000-9400-000000000001.mp4	Range: bytes=5000-
 cc-malformed-range	/cached-content/Parity/00000000-0000-4000-9000-000000000009/00000000-0000-4000-9400-000000000001.mp4	Range: bytes=a-b
-cc-downloading	/cached-content/Parity/00000000-0000-4000-9000-000000000009/00000000-0000-4000-9400-000000000002.mp4	@editor
-cc-bad-login	/cached-content/Parity/wrong/00000000-0000-4000-9400-000000000001.mp4	@editor
-cc-bad-uuid	/cached-content/Parity/00000000-0000-4000-9000-000000000009/not-a-uuid.mp4	@editor
-cc-unknown	/cached-content/Parity/00000000-0000-4000-9000-000000000009/00000000-0000-4000-9400-000000000099.mp4	@editor
+cc-downloading	/cached-content/Parity/00000000-0000-4000-9000-000000000009/00000000-0000-4000-9400-000000000002.mp4
+cc-bad-login	/cached-content/Parity/wrong/00000000-0000-4000-9400-000000000001.mp4
+cc-bad-uuid	/cached-content/Parity/00000000-0000-4000-9000-000000000009/not-a-uuid.mp4
+cc-unknown	/cached-content/Parity/00000000-0000-4000-9000-000000000009/00000000-0000-4000-9400-000000000099.mp4
 # DVR streams: the completed recording 24 (file and cuts), recording 2's live playlist (the
 # proxy's, segments made absolute), recording 23's gone broadcast, signed URLs
 dvr-file-owner	/dvr/Parity/00000000-0000-4000-9000-000000000009/00000000-0000-4000-9300-000000000024.mkv
@@ -1100,14 +1120,14 @@ dvr-edl	/dvr/Parity/00000000-0000-4000-9000-000000000009/00000000-0000-4000-9300
 dvr-edl-live	/dvr/Parity/00000000-0000-4000-9000-000000000009/00000000-0000-4000-9300-000000000002/edl
 dvr-live-owner	/dvr/Parity/00000000-0000-4000-9000-000000000009/00000000-0000-4000-9300-000000000002/live.m3u8
 dvr-live-via-stream	/dvr/xtream/x%20pass/00000000-0000-4000-9300-000000000002.ts
-dvr-live-not-live	/dvr/Parity/00000000-0000-4000-9000-000000000009/00000000-0000-4000-9300-000000000024/live.m3u8	@editor
-dvr-live-gone	/dvr/Parity/00000000-0000-4000-9000-000000000009/00000000-0000-4000-9300-000000000023/live.m3u8	@editor
-dvr-bad-login	/dvr/Parity/00000000-0000-4000-9000-000000000009-x/00000000-0000-4000-9300-000000000024.mkv	@editor
-dvr-bad-uuid	/dvr/Parity/00000000-0000-4000-9000-000000000009/nope.mkv	@editor
-dvr-unknown	/dvr/Parity/00000000-0000-4000-9000-000000000009/00000000-0000-4000-9300-000000000099.mkv	@editor
+dvr-live-not-live	/dvr/Parity/00000000-0000-4000-9000-000000000009/00000000-0000-4000-9300-000000000024/live.m3u8
+dvr-live-gone	/dvr/Parity/00000000-0000-4000-9000-000000000009/00000000-0000-4000-9300-000000000023/live.m3u8
+dvr-bad-login	/dvr/Parity/00000000-0000-4000-9000-000000000009-x/00000000-0000-4000-9300-000000000024.mkv
+dvr-bad-uuid	/dvr/Parity/00000000-0000-4000-9000-000000000009/nope.mkv
+dvr-unknown	/dvr/Parity/00000000-0000-4000-9000-000000000009/00000000-0000-4000-9300-000000000099.mkv
 dvr-signed-file	/dvr/signed/00000000-0000-4000-9300-000000000024.mkv	@sign
 dvr-signed-live	/dvr/signed/00000000-0000-4000-9300-000000000002/live.m3u8?client_id=abc	@sign
-dvr-signed-bad	/dvr/signed/00000000-0000-4000-9300-000000000024.mkv?signature=nope	@editor
+dvr-signed-bad	/dvr/signed/00000000-0000-4000-9300-000000000024.mkv?signature=nope
 # The AIOStreams proxy routes (integration 2, for the xtream login's playlist): catalogs, meta
 # and streams as Stremio JSON, stream candidates as signed live proxy URLs
 aio-proxy-catalog	/xtream/x%20pass/aiostreams/2/catalog/movie/top.json
@@ -1124,7 +1144,7 @@ aio-proxy-streams-tmdb	/xtream/x%20pass/aiostreams/2/stream/series/tmdb:1399:1:1
 aio-proxy-streams-broken	/xtream/x%20pass/aiostreams/2/stream/movie/tt9999999.json
 aio-proxy-other-integration	/xtream/x%20pass/aiostreams/3/meta/movie/tt1000002.json
 aio-proxy-bad-login	/xtream/nope/aiostreams/2/meta/movie/tt1000002.json
-aio-proxy-not-numeric	/xtream/x%20pass/aiostreams/two/meta/movie/tt1000002.json	@editor
+aio-proxy-not-numeric	/xtream/x%20pass/aiostreams/two/meta/movie/tt1000002.json
 # The TV app's API (owner and guest of playlist 27, stops through the auths playlist): notifications and the
 # device registry, read receipts, Reverb auth, push tokens, stopping a stream, log uploads
 tv-notifications-owner	/api/tv/Parity/00000000-0000-4000-9000-000000000027/notifications?device_id=tv-1&device_name=Shield&platform=android&app_version=1.4.0
@@ -1132,27 +1152,27 @@ tv-notifications-owner-again	/api/tv/Parity/00000000-0000-4000-9000-000000000027
 tv-notifications-guest	/api/tv/tvguest/tv%20pass/notifications?device_id=tv-2&platform=ios
 tv-notifications-guest-channels	/api/tv/tvguest/tv%20pass/notifications?channels[]=dvr
 tv-notifications-revoked	/api/tv/Parity/00000000-0000-4000-9000-000000000027/notifications?device_id=revoked-tv
-tv-notifications-bad-login	/api/tv/Parity/00000000-0000-4000-9000-000000000027-x/notifications	@editor
+tv-notifications-bad-login	/api/tv/Parity/00000000-0000-4000-9000-000000000027-x/notifications
 tv-read-owner	POST /api/tv/Parity/00000000-0000-4000-9000-000000000027/notifications/00000000-0000-4000-9500-000000000001/read
 tv-read-guest-broadcast	POST /api/tv/tvguest/tv%20pass/notifications/00000000-0000-4000-9500-000000000004/read
 tv-read-guest-broadcast-again	POST /api/tv/tvguest/tv%20pass/notifications/00000000-0000-4000-9500-000000000004/read
 tv-read-guest-own	POST /api/tv/tvguest/tv%20pass/notifications/00000000-0000-4000-9500-000000000005/read
-tv-read-admin-only-as-guest	POST /api/tv/tvguest/tv%20pass/notifications/00000000-0000-4000-9500-000000000002/read	@editor
-tv-read-not-uuid	POST /api/tv/tvguest/tv%20pass/notifications/nope/read	@editor
+tv-read-admin-only-as-guest	POST /api/tv/tvguest/tv%20pass/notifications/00000000-0000-4000-9500-000000000002/read
+tv-read-not-uuid	POST /api/tv/tvguest/tv%20pass/notifications/nope/read
 tv-notifications-guest-after	/api/tv/tvguest/tv%20pass/notifications
 tv-broadcast-auth	POST /api/tv/tvguest/tv%20pass/broadcasting/auth	Content-Type: application/json	@body {"socket_id":"1234.5678","channel_name":"private-tv.playlist.00000000-0000-4000-9000-000000000027.12"}
 tv-push-subscribe	POST /api/tv/tvguest/tv%20pass/push/subscribe	Content-Type: application/json	@body {"token":"tok-1","platform":"android","device_id":"tv-2","device_name":"Phone"}
 tv-push-subscribe-again	POST /api/tv/Parity/00000000-0000-4000-9000-000000000027/push/subscribe	Content-Type: application/json	@body {"token":"tok-1","platform":"ios"}
-tv-push-subscribe-invalid	POST /api/tv/Parity/00000000-0000-4000-9000-000000000027/push/subscribe	Content-Type: application/json	@body {"token":"tok-2","platform":"web"}	@editor
+tv-push-subscribe-invalid	POST /api/tv/Parity/00000000-0000-4000-9000-000000000027/push/subscribe	Content-Type: application/json	@body {"token":"tok-2","platform":"web"}
 tv-push-unsubscribe	DELETE /api/tv/Parity/00000000-0000-4000-9000-000000000027/push/unsubscribe	Content-Type: application/json	@body {"token":"tok-1"}
 tv-stop-stream	POST /api/tv/Parity/00000000-0000-4000-9000-000000000009/player-stream/stop	Content-Type: application/json	@body {"type":"live","stream_id":995011,"client_id":"tv-client"}
 tv-stop-stream-foreign	POST /api/tv/Parity/00000000-0000-4000-9000-000000000009/player-stream/stop	Content-Type: application/json	@body {"type":"vod","stream_id":1,"client_id":"tv-client"}
 tv-stop-stream-series	POST /api/tv/Parity/00000000-0000-4000-9000-000000000009/player-stream/stop	Content-Type: application/json	@body {"type":"series","episode_id":996002,"client_id":"tv-client"}
-tv-stop-stream-invalid	POST /api/tv/Parity/00000000-0000-4000-9000-000000000009/player-stream/stop	Content-Type: application/json	@body {"type":"live","client_id":"bad id"}	@editor
+tv-stop-stream-invalid	POST /api/tv/Parity/00000000-0000-4000-9000-000000000009/player-stream/stop	Content-Type: application/json	@body {"type":"live","client_id":"bad id"}
 tv-stop-log	/m3u-proxy-api/_log	@provider
 tv-logs	POST /api/tv/Parity/00000000-0000-4000-9000-000000000027/logs?device_id=tv-1	Content-Type: application/json	@body {"log":"line one\nline two"}
 tv-logs-unknown-device	POST /api/tv/Parity/00000000-0000-4000-9000-000000000027/logs?device_id=nobody-yet	Content-Type: application/json	@body {"log":"x"}
-tv-logs-revoked	POST /api/tv/Parity/00000000-0000-4000-9000-000000000027/logs?device_id=revoked-tv	Content-Type: application/json	@body {"log":"x"}	@editor
+tv-logs-revoked	POST /api/tv/Parity/00000000-0000-4000-9000-000000000027/logs?device_id=revoked-tv	Content-Type: application/json	@body {"log":"x"}
 tv-rows	SQL select device_id, notifiable_type, notifiable_id, playlist_auth_id, device_name, platform, app_version, last_ip, last_seen_at, created_at from tv_devices order by device_id
 tv-push-rows	SQL select notifiable_type, notifiable_id, token, platform, playlist_auth_id, device_id, device_name, last_seen_at from push_device_tokens order by id
 tv-read-rows	SQL select tv_notification_id, playlist_auth_id, read_at from tv_notification_reads order by id
@@ -1171,9 +1191,9 @@ device-poll-legacy	POST /api/device/token	Content-Type: application/json	@body {
 device-poll-missing	POST /api/device/token	Content-Type: application/json	@body {"device_code":"device-missing"}
 device-poll-consumed	POST /api/device/token	Content-Type: application/json	@body {"device_code":"device-consumed"}
 device-poll-form	POST /api/device/token	Content-Type: application/x-www-form-urlencoded	@body device_code=nope
-device-poll-no-code	POST /api/device/token	Content-Type: application/json	@body {}	@editor
+device-poll-no-code	POST /api/device/token	Content-Type: application/json	@body {}
 device-rows	SQL select case when device_code like 'device-%' then device_code else 'new' end, length(device_code), user_code ~ '^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$', status, playlist_auth_id, requested_ip, poll_attempts, last_polled_at, interval_seconds, expires_at, consumed_at, created_at, updated_at from device_authorizations order by 1
-arr-unknown-secret	POST /api/webhooks/arr/nope	Content-Type: application/json	@body {"eventType":"Test"}	@editor
+arr-unknown-secret	POST /api/webhooks/arr/nope	Content-Type: application/json	@body {"eventType":"Test"}
 arr-test	POST /api/webhooks/arr/parity-radarr-hook	Content-Type: application/json	@body {"eventType":"Test"}
 arr-movie-added	POST /api/webhooks/arr/parity-radarr-hook	Content-Type: application/json	@body {"eventType":"MovieAdded","movie":{"title":"Added Movie","tmdbId":3002}}
 arr-movie-added-again	POST /api/webhooks/arr/parity-radarr-hook	Content-Type: application/json	@body {"eventType":"MovieAdded","movie":{"title":"Added Movie","tmdbId":3002}}
@@ -1194,14 +1214,14 @@ dsp-login	POST /api/accounts/token/	Content-Type: application/json	@body {"usern
 dsp-login-guest	POST /api/accounts/token	Content-Type: application/json	@body {"username":"xtream","password":"x pass"}	@jwt-out
 dsp-login-alias	POST /api/accounts/token/	Content-Type: application/x-www-form-urlencoded	@body username=alias%20user&password=alias%2Fpass	@jwt-out
 dsp-login-bad	POST /api/accounts/token/	Content-Type: application/json	@body {"username":"Parity","password":"nope"}
-dsp-login-missing	POST /api/accounts/token/	Content-Type: application/json	@body {"username":"Parity"}	@editor
-dsp-login-array	POST /api/accounts/token/	Content-Type: application/json	@body {"username":["Parity"],"password":"x"}	@editor
+dsp-login-missing	POST /api/accounts/token/	Content-Type: application/json	@body {"username":"Parity"}
+dsp-login-array	POST /api/accounts/token/	Content-Type: application/json	@body {"username":["Parity"],"password":"x"}
 dsp-refresh	POST /api/accounts/token/refresh/	Content-Type: application/json	@body {"refresh":"{JWT}"}	@jwt {"iat":1764599025,"exp":4102444800,"playlist_id":"id:playlists:00000000-0000-4000-9000-000000000029","playlist_type":"App\\Models\\Playlist","user_id":1,"type":"refresh","foo":["bar"],"nbf":1,"sub":"x"}	@jwt-out
 dsp-refresh-access	POST /api/accounts/token/refresh	Content-Type: application/json	@body {"refresh":"{JWT}"}	@jwt {"iat":1764599025,"exp":4102444800,"playlist_id":"id:playlists:00000000-0000-4000-9000-000000000029","playlist_type":"App\\Models\\Playlist","user_id":1}
 dsp-refresh-expired	POST /api/accounts/token/refresh/	Content-Type: application/json	@body {"refresh":"{JWT}"}	@jwt {"exp":1000,"type":"refresh","playlist_id":1}
 dsp-refresh-string-exp	POST /api/accounts/token/refresh/	Content-Type: application/json	@body {"refresh":"{JWT}"}	@jwt {"exp":"4102444800.5","iat":"x","type":"refresh"}
 dsp-refresh-garbage	POST /api/accounts/token/refresh/	Content-Type: application/json	@body {"refresh":"a.b.c"}
-dsp-refresh-missing	POST /api/accounts/token/refresh/	Content-Type: application/json	@body {}	@editor
+dsp-refresh-missing	POST /api/accounts/token/refresh/	Content-Type: application/json	@body {}
 dsp-profiles-no-auth	/api/channels/profiles/
 dsp-profiles-bad-token	/api/channels/profiles/	Authorization: Bearer abc.def.ghi
 dsp-profiles-expired	/api/channels/profiles/	Authorization: Bearer {JWT}	@jwt {"exp":1000,"playlist_id":1,"playlist_type":"App\\Models\\Playlist"}
@@ -1234,19 +1254,19 @@ dsp-movie-custom	/api/vod/movies/9201/	Authorization: Bearer {JWT}	@jwt {"iat":1
 dsp-movie-providers	/api/vod/movies/9201/providers/	Authorization: Bearer {JWT}	@jwt {"iat":1764599025,"exp":4102444800,"playlist_id":"id:playlists:00000000-0000-4000-9000-000000000029","playlist_type":"App\\Models\\Playlist","user_id":1}
 dsp-movie-providers-missing	/api/vod/movies/9202/providers	Authorization: Bearer {JWT}	@jwt {"iat":1764599025,"exp":4102444800,"playlist_id":"id:playlists:00000000-0000-4000-9000-000000000029","playlist_type":"App\\Models\\Playlist","user_id":1}
 dsp-movie-no-auth	/api/vod/movies/9201/
-dsp-movie-not-number	/api/vod/movies/abc/	Authorization: Bearer {JWT}	@jwt {"iat":1764599025,"exp":4102444800,"playlist_id":"id:playlists:00000000-0000-4000-9000-000000000029","playlist_type":"App\\Models\\Playlist","user_id":1}	@editor
+dsp-movie-not-number	/api/vod/movies/abc/	Authorization: Bearer {JWT}	@jwt {"iat":1764599025,"exp":4102444800,"playlist_id":"id:playlists:00000000-0000-4000-9000-000000000029","playlist_type":"App\\Models\\Playlist","user_id":1}
 dsp-stream-own	/proxy/ts/stream/00000000-0000-4000-9600-000000000001
 dsp-stream-token	/proxy/ts/stream/00000000-0000-4000-9600-000000000003	Authorization: Bearer {JWT}	@jwt {"iat":1764599025,"exp":4102444800,"playlist_id":"id:custom_playlists:00000000-0000-4000-9000-000000000028","playlist_type":"App\\Models\\CustomPlaylist","user_id":1}
 dsp-stream-proxied	/proxy/ts/stream/00000000-0000-4000-9600-000000000002?client_id=dsp-1&username=someone	Authorization: Bearer {JWT}	@jwt {"iat":1764599025,"exp":4102444800,"playlist_id":"id:playlists:00000000-0000-4000-9000-000000000005","playlist_type":"App\\Models\\Playlist","user_id":1}
 dsp-stream-expired-token	/proxy/ts/stream/00000000-0000-4000-9600-000000000001	Authorization: Bearer {JWT}	@jwt {"exp":1000,"playlist_id":"id:playlists:00000000-0000-4000-9000-000000000005","playlist_type":"App\\Models\\Playlist"}
 dsp-stream-disabled	/proxy/ts/stream/00000000-0000-4000-9600-000000000005
 dsp-stream-unknown	/proxy/ts/stream/00000000-0000-4000-9600-999999999999
-dsp-stream-not-uuid	/proxy/ts/stream/nope	@editor
+dsp-stream-not-uuid	/proxy/ts/stream/nope
 dvrapi-no-token	/recordings
 dvrapi-bad-token	/recordings	X-API-Key: nope
 dvrapi-expired	/recordings	Authorization: Bearer parity-dvr-expired
 dvrapi-playlist-token	/recordings	X-API-Key: parity-dvr-playlist
-dvrapi-bad-id	/recordings	Authorization: Bearer abc|parity-dvr-all	@editor
+dvrapi-bad-id	/recordings	Authorization: Bearer abc|parity-dvr-all
 dvrapi-wrong-secret	/recordings	Authorization: Bearer 9001|nope
 dvrapi-other-user	/recordings	X-API-Key: parity-dvr-other
 dvrapi-view-only-write	POST /recordings	X-API-Key: parity-dvr-view	Content-Type: application/json	@body {}
@@ -1257,10 +1277,10 @@ dvrapi-show	/recordings/995541	Authorization: Bearer 9001|parity-dvr-all
 dvrapi-show-live	/recordings/995542/	X-API-Key: parity-dvr-all
 dvrapi-show-missing	/recordings/999	X-API-Key: parity-dvr-all
 dvrapi-show-stopped	/recordings/995547	X-API-Key: parity-dvr-all
-dvrapi-show-not-number	/recordings/abc	X-API-Key: parity-dvr-all	@editor
+dvrapi-show-not-number	/recordings/abc	X-API-Key: parity-dvr-all
 dvrapi-file	/recordings/995541/file/	X-API-Key: parity-dvr-all
 dvrapi-file-range	/recordings/995541/file	X-API-Key: parity-dvr-all	Range: bytes=0-9
-dvrapi-file-missing	/recordings/995546/file	X-API-Key: parity-dvr-all	@editor
+dvrapi-file-missing	/recordings/995546/file	X-API-Key: parity-dvr-all
 dvrapi-hls-live	/recordings/995542/hls/index.m3u8	X-API-Key: parity-dvr-all
 dvrapi-hls-done-query	/recordings/995541/hls/index.m3u8?token=parity-dvr-all
 dvrapi-hls-done	/recordings/995541/hls/a/b.m3u8	X-API-Key: parity-dvr-all
@@ -1269,7 +1289,7 @@ dvrapi-hls-scheduled	/recordings/995543/hls/index.m3u8	X-API-Key: parity-dvr-all
 dvrapi-store-empty	POST /recordings	X-API-Key: parity-dvr-all	Content-Type: application/json	@body {}
 dvrapi-store-types	POST /recordings	X-API-Key: parity-dvr-all	Content-Type: application/json	@body {"channel":"abc","start_time":["x"],"end_time":true,"custom_properties":"x"}
 dvrapi-store-order	POST /recordings	X-API-Key: parity-dvr-all	Content-Type: application/json	@body {"channel":6060,"start_time":"2026-12-02T10:00:00Z","end_time":"2026-12-02T09:00:00Z"}
-dvrapi-store-unparsed	POST /recordings	X-API-Key: parity-dvr-all	Content-Type: application/json	@body {"channel":6060,"start_time":"11/02/2026","end_time":"2026-11-02T09:00:00Z"}	@editor
+dvrapi-store-unparsed	POST /recordings	X-API-Key: parity-dvr-all	Content-Type: application/json	@body {"channel":6060,"start_time":"11/02/2026","end_time":"2026-11-02T09:00:00Z"}
 dvrapi-store-unknown-channel	POST /recordings	X-API-Key: parity-dvr-all	Content-Type: application/json	@body {"channel":999999,"start_time":"2026-12-03T10:00:00Z","end_time":"2026-12-03T11:00:00Z"}
 dvrapi-store-past	POST /recordings	X-API-Key: parity-dvr-all	Content-Type: application/json	@body {"channel":6060,"start_time":"2026-11-03T10:00:00Z","end_time":"2026-11-03T11:00:00Z"}
 dvrapi-store	POST /recordings/	X-API-Key: parity-dvr-all	Content-Type: application/json	@body {"channel":"6060","start_time":"2026-12-03T10:00:00+02:00","end_time":"2026-12-03T11:00:00+02:00","custom_properties":{"program":{"title":"  API Show "}}}	@uuid
@@ -1816,3 +1836,19 @@ stream-profiles-generate-unsigned	POST /internal/panel/stream-profiles/generate-
 stream-profiles-before	SQL select p.name, p.backend, p.format, p.description, p.args from stream_profiles p join users u on u.id = p.user_id where u.email = 'proxy@parity.test' order by p.id
 stream-profiles-generate	POST /internal/panel/stream-profiles/generate-defaults	Accept: application/json	Content-Type: application/json	@body {}	@panel email:proxy@parity.test
 stream-profiles-after	SQL select p.name, p.backend, p.format, p.description, p.args from stream_profiles p join users u on u.id = p.user_id where u.email = 'proxy@parity.test' order by p.id
+# The editor's small routes, the EPG file, generated DVR artwork and SchedulesDirect images
+epg-file-missing	/epgs/00000000-0000-4000-9000-000000000999/epg.xml
+epg-file-malformed	/epgs/abc/epg.xml
+epg-file-uncached	/epgs/{sql:select uuid from epgs where id = (select epg_id from epg_channels where id = (select epg_channel_id from channels where id = 990010))}/epg.xml
+pdt	/pdt?code=AB12%20CD34	@ui
+pdt-empty	/pdt?code=	@ui
+horizon	/horizon	@ui
+horizon-path	/horizon/dashboard/jobs	@ui
+webhook-test-get	/webhook/test?a=1&b[]=2
+webhook-test-empty	/webhook/test
+webhook-test-post	POST /webhook/test	Content-Type: application/json	@body {"event":"test","n":3}
+dvr-artwork-unsigned	/dvr/artwork/poster/aHR0cDovL2xvZ29zLnRlc3QvYS5wbmc.jpg
+dvr-artwork-bad-kind	/dvr/artwork/banner/aHR0cDovL2xvZ29zLnRlc3QvYS5wbmc.jpg
+sd-image-missing-epg	/schedules-direct/00000000-0000-4000-9000-000000000999/image/abc123
+sd-image-not-sd	/schedules-direct/{sql:select uuid from epgs where id = (select epg_id from epg_channels where id = (select epg_channel_id from channels where id = 990010))}/image/abc123
+sd-image-malformed	/schedules-direct/abc/image/abc123

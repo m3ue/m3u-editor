@@ -21,6 +21,7 @@ pub mod network_guard;
 pub mod numbers;
 pub mod pcre;
 pub mod php_cache;
+pub mod php_date;
 pub mod php_date_format;
 pub mod php_datetime;
 pub mod php_serialize;

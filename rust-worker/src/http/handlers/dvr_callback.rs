@@ -7,7 +7,8 @@ use laravel::time::tz::TimeZone;
 use serde_json::{Map, Value, json};
 
 use super::proxy_callback::{Callback, guard};
-use crate::http::response::{editor, php_json};
+use crate::http::exceptions;
+use crate::http::response::php_json;
 use crate::jobs::PostProcessDvrRecording;
 use crate::models::{DvrRecording, DvrRecordingRule};
 use crate::support::app_time;
@@ -44,7 +45,7 @@ async fn handle(request: Request) -> laravel::Result<Response> {
     if let Some(id) = data.get("recording_db_id").filter(|value| php::truthy(value)) {
         let Some(id) = id.as_i64().or_else(|| id.as_str().and_then(|text| text.parse().ok())) else {
             // Not an id the bigint column takes: the editor's query fails
-            return Ok(editor(&request));
+            return Ok(exceptions::server_error(&request));
         };
         recording = DvrRecording::query().find(id).await?;
     }
@@ -59,7 +60,7 @@ async fn handle(request: Request) -> laravel::Result<Response> {
             .await;
         match found {
             Ok(found) => recording = found,
-            Err(_) => return Ok(editor(&request)),
+            Err(_) => return Ok(exceptions::server_error(&request)),
         }
     }
     let Some(recording) = recording else {

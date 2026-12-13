@@ -10,6 +10,7 @@ pub mod m3u;
 pub mod numbering;
 pub mod series;
 pub mod urls;
+mod xmltv_file;
 
 use laravel::time::Timestamp;
 use serde_json::Value;

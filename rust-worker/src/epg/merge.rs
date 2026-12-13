@@ -131,7 +131,12 @@ impl Merge {
 /// `XMLReader::readOuterXml()` of an element whose start the caller just read: libxml's
 /// serialization of it (double-quoted attributes, `<x/>` for an element without children,
 /// text re-escaped). False when the subtree breaks off or is malformed.
-fn outer_xml<R: BufRead>(reader: &mut Reader<R>, start: &BytesStart<'_>, empty: bool, out: &mut String) -> bool {
+pub(crate) fn outer_xml<R: BufRead>(
+    reader: &mut Reader<R>,
+    start: &BytesStart<'_>,
+    empty: bool,
+    out: &mut String,
+) -> bool {
     open_tag(start, out);
     if empty {
         out.push_str("/>");
@@ -224,7 +229,7 @@ fn outer_xml<R: BufRead>(reader: &mut Reader<R>, start: &BytesStart<'_>, empty: 
     }
 }
 
-fn open_tag(element: &BytesStart<'_>, out: &mut String) {
+pub(crate) fn open_tag(element: &BytesStart<'_>, out: &mut String) {
     out.push('<');
     out.push_str(element.name().as_ref());
     for attribute in element.attributes().with_checks(false).flatten() {
@@ -241,7 +246,7 @@ fn open_tag(element: &BytesStart<'_>, out: &mut String) {
 }
 
 /// libxml's escaping of text content.
-fn text_escape(text: &str, out: &mut String) {
+pub(crate) fn text_escape(text: &str, out: &mut String) {
     for character in text.chars() {
         match character {
             '<' => out.push_str("&lt;"),
@@ -254,7 +259,7 @@ fn text_escape(text: &str, out: &mut String) {
 }
 
 /// libxml's escaping of an attribute value.
-fn attribute_escape(value: &str) -> String {
+pub(crate) fn attribute_escape(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for character in value.chars() {
         match character {

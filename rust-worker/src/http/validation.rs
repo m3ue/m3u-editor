@@ -1,5 +1,5 @@
-//! The token API's request validation: the controllers' `$request->validate([...])` rules, as
-//! Laravel's validator reads them, answered as its 422 JSON. A passing input comes back with
+//! Request validation: the controllers' `$request->validate([...])` rules, as Laravel's
+//! validator reads them, answered as its `ValidationException` renders. A passing input comes back with
 //! each value as its rules read it (an `integer` field's `"5"` as `5`, a `boolean` field's
 //! `"1"` as `true`), so the handlers read typed JSON whether the request sent JSON, a form or
 //! a query string.
@@ -8,16 +8,16 @@ use laravel::db::{self, col};
 use laravel::prelude::*;
 use serde_json::{Map, Number, Value, json};
 
-use crate::http::response::php_json;
+use crate::http::response::{expects_json, php_json, redirect};
 
 /// A field's rules: a path (`ids.*` for each item of a list) and its rules, `|`-separated as
 /// the controller writes them. `exists:{table}` is `Rule::exists($table, 'id')` scoped to the
 /// caller's `user_id`.
-pub(super) type Rules<'a> = &'a [(&'a str, &'a str)];
+pub(crate) type Rules<'a> = &'a [(&'a str, &'a str)];
 
 /// The failed fields' messages, in rule order, as Laravel's `MessageBag`.
 #[derive(Default)]
-struct Errors(Vec<(String, Vec<String>)>);
+pub(crate) struct Errors(Vec<(String, Vec<String>)>);
 
 impl Errors {
     fn add(&mut self, field: &str, message: String) {
@@ -31,8 +31,21 @@ impl Errors {
         self.0.iter().any(|(name, _)| name == field)
     }
 
+    /// The failed validation as Laravel renders it: the 422 JSON for a request that wants JSON,
+    /// else `redirect()->back()`, to the `Referer` or the root URL (these routes have no session).
+    pub(crate) fn response(self, request: &Request) -> Response {
+        if expects_json(request) {
+            return self.json();
+        }
+        let back = request
+            .header("referer")
+            .filter(|referer| !referer.is_empty())
+            .map_or_else(|| crate::http::root_url(request), str::to_owned);
+        redirect(&back, None)
+    }
+
     /// `ValidationException::summarize()` with the errors, as a 422.
-    fn response(self) -> Response {
+    fn json(self) -> Response {
         let count: usize = self.0.iter().map(|(_, messages)| messages.len()).sum();
         let first = self
             .0
@@ -55,12 +68,12 @@ impl Errors {
 }
 
 /// Validates `input` for the caller: `Ok` with the input as its rules read it, or `Err` with
-/// the 422.
-pub(super) async fn check(
+/// the failures.
+pub(crate) async fn check(
     input: &Map<String, Value>,
     rules: Rules<'_>,
     user_id: i64,
-) -> laravel::Result<Result<Map<String, Value>, Response>> {
+) -> laravel::Result<Result<Map<String, Value>, Errors>> {
     let mut errors = Errors::default();
     let mut normalized = Value::Object(input.clone());
     for (pattern, rule_text) in rules {
@@ -81,7 +94,7 @@ pub(super) async fn check(
             _ => Map::new(),
         }))
     } else {
-        Ok(Err(errors.response()))
+        Ok(Err(errors))
     }
 }
 
@@ -181,14 +194,14 @@ fn as_integer(value: &Value) -> Option<i64> {
                 .filter(|float| float.fract() == 0.0 && float.abs() < 9.2e18)
                 .map(|float| float as i64)
         }),
-        Value::String(text) => super::integer(text.trim()),
+        Value::String(text) => integer(text.trim()),
         Value::Bool(true) => Some(1),
         _ => None,
     }
 }
 
 /// `is_numeric()`: the number it reads, when it reads one.
-pub(super) fn as_number(value: &Value) -> Option<Number> {
+pub(crate) fn as_number(value: &Value) -> Option<Number> {
     match value {
         Value::Number(number) => Some(number.clone()),
         Value::String(text) => {
@@ -263,7 +276,10 @@ async fn validate_attribute(
     let mut integer_failed = false;
     for rule in rules {
         let (rule, argument) = rule.split_once(':').unwrap_or((rule, ""));
-        let implicit = matches!(rule, "required" | "required_without");
+        let implicit = matches!(
+            rule,
+            "required" | "required_without" | "required_if" | "required_unless"
+        );
         if !implicit {
             // Non-implicit rules skip a missing field, blank text and a nullable field's null
             match value {
@@ -289,6 +305,28 @@ async fn validate_attribute(
                             .collect::<Vec<_>>()
                             .join(" / ")
                     )
+                })
+            }
+            // `type,series`: required while the other field is (or, for `required_unless`, isn't)
+            // one of the values
+            "required_if" | "required_unless" => {
+                let (other, values) = argument.split_once(',').unwrap_or((argument, ""));
+                let values: Vec<&str> = values.split(',').collect();
+                let matched = input
+                    .get(other)
+                    .and_then(scalar_text)
+                    .is_some_and(|text| values.contains(&text.as_str()));
+                let applies = if rule == "required_if" { matched } else { !matched };
+                (applies && !filled(value)).then(|| {
+                    if rule == "required_if" {
+                        format!("The {name} field is required when {} is {}.", label(other, other), values.join(", "))
+                    } else {
+                        format!(
+                            "The {name} field is required unless {} is in {}.",
+                            label(other, other),
+                            values.join(", ")
+                        )
+                    }
                 })
             }
             "string" => (!value_ref.is_string()).then(|| format!("The {name} field must be a string.")),
@@ -322,6 +360,18 @@ async fn validate_attribute(
             "in" => {
                 let valid = scalar_text(value_ref).is_some_and(|text| argument.split(',').any(|choice| choice == text));
                 (!valid).then(|| format!("The selected {name} is invalid."))
+            }
+            // `preg_match()` of the delimited pattern, on text or a number
+            "regex" => {
+                let text = match value_ref {
+                    Value::String(text) => Some(text.clone()),
+                    Value::Number(number) => Some(number.to_string()),
+                    _ => None,
+                };
+                let matches = text.is_some_and(|text| {
+                    crate::support::pcre::Pattern::compile(argument).is_ok_and(|pattern| pattern.is_match(&text))
+                });
+                (!matches).then(|| format!("The {name} field format is invalid."))
             }
             "min" | "max" => size_failure(rule, argument, value_ref, numeric, &name),
             // `collect($value)->duplicates()` on a list (the bulk failovers' own closure)
@@ -437,6 +487,18 @@ fn is_url(text: &str) -> bool {
     known && crate::support::php_url::is_valid(text)
 }
 
+/// The `integer` rule (`FILTER_VALIDATE_INT`) and the value's `(int)` cast.
+pub(crate) fn integer(text: &str) -> Option<i64> {
+    let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
+    if digits.is_empty()
+        || !digits.bytes().all(|byte| byte.is_ascii_digit())
+        || (digits.len() > 1 && digits.starts_with('0'))
+    {
+        return None;
+    }
+    text.trim_start_matches('+').parse().ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -471,7 +533,7 @@ mod tests {
         errors.add("name", "The name field is required.".into());
         errors.add("type", "The selected type is invalid.".into());
         errors.add("type", "Another.".into());
-        let response = errors.response();
+        let response = errors.json();
         assert_eq!(response.status(), 422);
     }
 }

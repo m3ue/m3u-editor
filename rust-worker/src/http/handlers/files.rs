@@ -12,7 +12,8 @@ use regex::Regex;
 use serde_json::{Map, Value};
 
 use super::media_proxy::serve_local_file;
-use crate::http::response::{editor, redirect};
+use crate::http::exceptions;
+use crate::http::response::redirect;
 use crate::playlist::output::Kind;
 use crate::support::settings::GeneralSettings;
 use crate::support::{app_time, php_url};
@@ -58,7 +59,7 @@ struct ShortUrl {
 async fn short_url(request: Request, key: String, path: Option<String>) -> laravel::Result<Response> {
     static KEY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9\-]+$").unwrap());
     if !KEY.is_match(&key) {
-        return Ok(editor(&request));
+        return Ok(exceptions::route_not_found(&request));
     }
     let url = db::table("short_urls")
         .select([
@@ -77,7 +78,11 @@ async fn short_url(request: Request, key: String, path: Option<String>) -> larav
         .first::<ShortUrl>()
         .await?;
     let Some(url) = url else {
-        return Ok(editor(&request));
+        return Ok(exceptions::model_not_found(
+            &request,
+            "AshAllenDesign\\ShortURL\\Models\\ShortURL",
+            &[],
+        ));
     };
 
     let timezone = GeneralSettings::load().await?.timezone();
@@ -91,7 +96,7 @@ async fn short_url(request: Request, key: String, path: Option<String>) -> larav
         || url.activated_at.is_some_and(|at| now < at)
         || url.deactivated_at.is_some_and(|at| now > at)
     {
-        return Ok(editor(&request));
+        return Ok(exceptions::abort(&request, 404, ""));
     }
 
     // `recordVisit()`: tracking is off unless a URL was made with it (the editor never does),
@@ -216,10 +221,10 @@ async fn web_app(request: Request, path: String) -> laravel::Result<Response> {
     let relative = path.trim_matches('/');
     let relative = if relative.is_empty() { "index.html" } else { relative };
     let (Ok(root_real), Ok(file)) = (std::fs::canonicalize(&root), std::fs::canonicalize(root.join(relative))) else {
-        return Ok(editor(&request));
+        return Ok(exceptions::abort(&request, 404, ""));
     };
     if !file.is_file() || !file.starts_with(&root_real) || file == root_real {
-        return Ok(editor(&request));
+        return Ok(exceptions::abort(&request, 404, ""));
     }
 
     let name = file.file_name().and_then(|name| name.to_str()).unwrap_or("").to_owned();
@@ -278,15 +283,15 @@ async fn cached_content(
     // `{uuid}.{format?}`: the uuid runs up to the first dot
     let uuid = file.split_once('.').map_or(file.as_str(), |(uuid, _)| uuid).to_owned();
     if uuid.is_empty() {
-        return Ok(editor(&request));
+        return Ok(exceptions::route_not_found(&request));
     }
     let now = app_time::instant();
     let Some(playlist) = crate::xtream::login::resolve_credentials(&username, &password, now).await? else {
-        return Ok(editor(&request));
+        return Ok(exceptions::abort(&request, 401, "Invalid credentials"));
     };
     let settings = GeneralSettings::load().await?;
     if !crate::proxy::cached::is_enabled(&settings) || playlist.kind != Kind::Standard {
-        return Ok(editor(&request));
+        return Ok(exceptions::abort(&request, 404, "Cached file not found"));
     }
     // `uuid` is a Postgres uuid: one that isn't fails the query, as in PHP
     let owner = db::table("playlists")
@@ -302,23 +307,24 @@ async fn cached_content(
         .first::<(Option<String>, Option<String>)>()
         .await;
     let Ok(found) = found else {
-        return Ok(editor(&request));
+        return Ok(exceptions::server_error(&request));
     };
     let Some((disk, file_path)) = found else {
-        return Ok(editor(&request));
+        return Ok(exceptions::abort(&request, 404, "Cached file not found"));
     };
     let Some(file_path) = file_path.filter(|path| !path.is_empty() && path != "0") else {
-        return Ok(editor(&request));
+        return Ok(exceptions::abort(&request, 404, "Cached file not found"));
     };
     let Some(root) =
         crate::support::storage::disk_root(disk.as_deref().filter(|disk| !disk.is_empty()).unwrap_or("cache"))
     else {
-        return Ok(editor(&request));
+        // `Storage::disk()` of a disk the editor doesn't have throws
+        return Ok(exceptions::server_error(&request));
     };
     let full = root.join(&file_path);
     let size = std::fs::metadata(&full).map(|meta| meta.len()).unwrap_or(0);
     if size < 1 {
-        return Ok(editor(&request));
+        return Ok(exceptions::abort(&request, 404, "Cached file not found on disk"));
     }
     let mime = match php_url::extension(&file_path).to_lowercase().as_str() {
         "mp4" | "m4v" => "video/mp4",

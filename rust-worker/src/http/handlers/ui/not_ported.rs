@@ -6,7 +6,6 @@ use laravel::auth::Auth;
 use laravel::prelude::*;
 use laravel_rust_wayfinder::Page;
 
-use crate::http::response;
 use crate::models::User;
 
 /// The paths whose list page the UI serves (`make:resource` adds them). Their other pages
@@ -157,19 +156,9 @@ pub fn routes(route: &mut Router) {
 #[page("NotPorted")]
 pub struct NotPorted {}
 
-/// Shows a signed-in user that the page isn't available yet; guests sign in first. The editor's
-/// own routes under these paths (a preview, EPG and network files), open to anyone, go back to
-/// PHP as they are.
+/// Shows a signed-in user that the page isn't available yet; guests sign in first.
 async fn show(auth: Auth<User>, request: Request) -> laravel::Result<Response> {
     let path = request.uri().path();
-    let segments: Vec<&str> = path.trim_start_matches('/').split('/').collect();
-    let editor_route = matches!(
-        segments.as_slice(),
-        ["epgs", _, "epg.xml"] | ["networks", _, "epg.xml" | "playlist.m3u"]
-    );
-    if editor_route {
-        return Ok(response::editor(&request));
-    }
     if auth.user().await?.is_none() {
         if !crate::config::redirect_guest_to_login() {
             return Ok(Redirect::to("/not-found").into_response());

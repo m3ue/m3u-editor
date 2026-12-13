@@ -102,6 +102,10 @@ pub fn configure() -> ApplicationBuilder {
 /// `HORIZON_CACHE_MAX_PROCESSES`, and the download one goes when `CACHED_CONTENT_ENABLED` is
 /// false.
 fn supervisors(horizon: &mut laravel_horizon::HorizonConfig) {
+    // `config/horizon.php`'s path, which leaves `/horizon` to the queue monitor's redirect
+    if std::env::var("HORIZON_PATH").is_err() {
+        horizon.path = "laravel-horizon".to_owned();
+    }
     // The crate's stock `production` and `local` supervisors work `default`, the PHP queue
     horizon.defaults.clear();
     horizon.environments.clear();

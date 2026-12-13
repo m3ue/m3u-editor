@@ -255,12 +255,9 @@ impl Client {
         }
     }
 
-    /// `throwTokenExpired()`: the token dropped from every EPG that stored it, for one
-    /// controlled login and retry.
-    pub(super) async fn token_expired(&mut self, token: Option<&str>, body: &Value, endpoint: &str) -> SdError {
-        let stored_expiry = self.epg.sd_token_expires_at;
+    /// `forgetToken()`: the token dropped from every EPG that stored it.
+    pub(super) async fn forget_token(&mut self, token: Option<&str>) {
         if let Some(token) = token.filter(|token| !token.is_empty() && *token != "0") {
-            // `forgetToken()`
             let _ = Epg::query()
                 .filter(col("sd_token").eq(token))
                 .update_values(
@@ -275,6 +272,13 @@ impl Client {
             self.epg.sd_token = None;
             self.epg.sd_token_expires_at = None;
         }
+    }
+
+    /// `throwTokenExpired()`: the token dropped from every EPG that stored it, for one
+    /// controlled login and retry.
+    pub(super) async fn token_expired(&mut self, token: Option<&str>, body: &Value, endpoint: &str) -> SdError {
+        let stored_expiry = self.epg.sd_token_expires_at;
+        self.forget_token(token).await;
         tracing::warn!(
             endpoint,
             epg_id = self.epg.id,
@@ -542,7 +546,7 @@ impl Client {
     }
 
     /// `rejectLogin()`: a permanent rejection recorded on the account.
-    async fn reject_login(&mut self, code: i64, data: &Map<String, Value>) -> Result<SdError, SdError> {
+    pub(super) async fn reject_login(&mut self, code: i64, data: &Map<String, Value>) -> Result<SdError, SdError> {
         let message = permanent_login_error_message(code, data);
         // `blockAccount()`: a bad username or password only blocks the rows sending it
         let mut rows = self.account();

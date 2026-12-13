@@ -365,6 +365,10 @@ mod tests {
                 routing.api(|route: &mut Router| {
                     route.post("/update", |Valid(_input): Valid<Update>| async { "ok" });
                 });
+                // The UI's home page, which the authentication pages need a route for
+                routing.web(|route: &mut Router| {
+                    route.get("/", crate::http::handlers::ui::dashboard::show);
+                });
             })
             .create();
         for values in [

@@ -9,7 +9,7 @@ use laravel::db::col;
 use laravel::http::{HeaderValue, Streamed, header};
 use laravel::prelude::*;
 
-use crate::http::response::editor;
+use crate::http::exceptions;
 use crate::network::epg::{Guide, GuideNetwork, networks};
 use crate::playlist::output::Playlist;
 use crate::playlist::output::epg::yesterday;
@@ -26,7 +26,7 @@ pub(super) fn routes(router: &mut Router) {
     );
 }
 
-async fn guide(request: &Request) -> laravel::Result<Guide> {
+pub(super) async fn guide(request: &Request) -> laravel::Result<Guide> {
     let settings = GeneralSettings::load().await?;
     Ok(Guide {
         root_url: crate::http::root_url(request),
@@ -35,9 +35,20 @@ async fn guide(request: &Request) -> laravel::Result<Guide> {
     })
 }
 
-/// `show()` and `compressed()`: an enabled network's guide. A network that isn't found or
-/// is disabled goes back to the editor, which renders its 404 page (as it does its error
-/// for an id that isn't a number).
+/// `Network::resolveRouteBinding()` finding nothing: a uuid's `firstOrFail()`, an id's
+/// implicit binding (its 404 names the id), or a query error for anything else (the id
+/// column can't hold it).
+pub(super) fn binding_missed(request: &Request, value: &str) -> Response {
+    if value.len() == 36 && laravel::str::Uuid::try_parse(value).is_ok() {
+        exceptions::model_not_found(request, "Network", &[])
+    } else if !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()) {
+        exceptions::model_not_found(request, "Network", &[value])
+    } else {
+        exceptions::server_error(request)
+    }
+}
+
+/// `show()` and `compressed()`: an enabled network's guide.
 async fn network_guide(value: String, compressed: bool, request: Request) -> laravel::Result<Response> {
     // `Network::resolveRouteBinding()`: a uuid, else the id
     let is_uuid = value.len() == 36
@@ -54,11 +65,14 @@ async fn network_guide(value: String, compressed: bool, request: Request) -> lar
     {
         networks(col("id").eq(id)).await?
     } else {
-        return Ok(editor(&request));
+        return Ok(binding_missed(&request, &value));
     };
-    let Some(network) = found.into_iter().next().filter(|network| network.enabled) else {
-        return Ok(editor(&request));
+    let Some(network) = found.into_iter().next() else {
+        return Ok(binding_missed(&request, &value));
     };
+    if !network.enabled {
+        return Ok(exceptions::abort(&request, 404, "Network is disabled"));
+    }
 
     let guide = guide(&request).await?;
     if compressed {
@@ -143,7 +157,7 @@ pub(super) async fn playlist_guide(playlist: &Playlist, request: &Request) -> la
 }
 
 /// The guide headers: shown inline under the network's (unescaped) name.
-fn set_headers(response: &mut Response, content_type: &'static str, filename: &str) {
+pub(super) fn set_headers(response: &mut Response, content_type: &'static str, filename: &str) {
     let headers = response.headers_mut();
     headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
     if let Ok(value) = HeaderValue::from_bytes(format!("inline; filename=\"{filename}\"").as_bytes()) {

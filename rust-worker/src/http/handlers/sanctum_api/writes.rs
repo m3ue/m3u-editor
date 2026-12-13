@@ -8,7 +8,7 @@ use laravel::prelude::*;
 use laravel::time::civil::DateTime;
 use serde_json::{Map, Number, Value, json};
 
-use super::{Call, Refused, forbidden, not_found, rules, validated};
+use super::{Call, Refused, forbidden, not_found, validated};
 use crate::http::response::php_json;
 use crate::models::{Channel, Group};
 use crate::playlist::output;
@@ -66,7 +66,7 @@ pub(super) fn numeric(input: &Map<String, Value>, key: &str) -> Result<Field<(Nu
             };
             Ok(Some(Some((number.clone(), text))))
         }
-        Some(value @ Value::String(text)) => match super::rules::as_number(value) {
+        Some(value @ Value::String(text)) => match crate::http::validation::as_number(value) {
             Some(number) => Ok(Some(Some((number, text.trim().to_owned())))),
             None => refuse(),
         },

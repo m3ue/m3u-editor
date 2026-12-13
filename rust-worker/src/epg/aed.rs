@@ -102,7 +102,7 @@ pub struct AedEvent {
 }
 
 impl AedEvent {
-    fn has_time(&self) -> bool {
+    pub fn has_time(&self) -> bool {
         self.start.is_some() && self.end.is_some()
     }
 }
@@ -435,7 +435,7 @@ pub(crate) fn replace_each(template: &str, pairs: &[(&str, &str)]) -> String {
 }
 
 /// `preEventTitle()`.
-fn pre_event_title(
+pub fn pre_event_title(
     profile: &AedProfile,
     channel_title: &str,
     event: &AedEvent,
@@ -460,7 +460,7 @@ fn pre_event_title(
 }
 
 /// `postEventTitle()`.
-fn post_event_title(profile: &AedProfile, channel_title: &str, event: &AedEvent) -> Option<String> {
+pub fn post_event_title(profile: &AedProfile, channel_title: &str, event: &AedEvent) -> Option<String> {
     let format = filled(&profile.post_event_format)?;
     let (date, time) = date_and_time(event.start.as_ref());
     Some(replace_each(

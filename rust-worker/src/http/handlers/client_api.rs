@@ -10,8 +10,9 @@ use laravel::time::civil::DateTime;
 use laravel::time::tz::TimeZone;
 use serde_json::{Map, Value, json};
 
-use crate::http::response::{editor, php_json};
+use crate::http::exceptions;
 use crate::http::middleware::throttle::throttle;
+use crate::http::response::php_json;
 use crate::models::{ArrIntegration, PlaylistAuth};
 use crate::support::settings::GeneralSettings;
 use crate::support::{app_time, json as php};
@@ -78,7 +79,7 @@ async fn request_code(request: Request) -> laravel::Result<Response> {
     }
     let settings = GeneralSettings::load().await?;
     if !pairing_enabled(&settings) {
-        return Ok(editor(&request));
+        return Ok(exceptions::abort(&request, 404, ""));
     }
     let timezone = settings.timezone();
     let device_code = unique_code("device_code", || random_string(DEVICE_CODE_ALPHABET, 64)).await?;
@@ -131,11 +132,14 @@ async fn poll(request: Request) -> laravel::Result<Response> {
     }
     let settings = GeneralSettings::load().await?;
     if !pairing_enabled(&settings) {
-        return Ok(editor(&request));
+        return Ok(exceptions::abort(&request, 404, ""));
     }
     let input = super::xtream::input(&request);
-    let Some(Value::String(device_code)) = input.get("device_code").filter(|code| php::filled(code)) else {
-        return Ok(editor(&request));
+    if let Err(errors) = crate::http::validation::check(input.all(), &[("device_code", "required|string")], 0).await? {
+        return Ok(errors.response(&request));
+    }
+    let Some(Value::String(device_code)) = input.get("device_code") else {
+        return Ok(exceptions::server_error(&request));
     };
     let timezone = settings.timezone();
     let pairings = db::table("device_authorizations");
@@ -263,11 +267,12 @@ async fn arr_webhook(request: Request, secret: String) -> laravel::Result<Respon
         return Ok(response);
     }
     let integration = ArrIntegration::query()
-        .filter(col("webhook_secret").eq(secret))
+        .filter(col("webhook_secret").eq(secret.as_str()))
         .first()
         .await?;
+    // The route's `{integration:webhook_secret}` binding
     let Some(integration) = integration else {
-        return Ok(editor(&request));
+        return Ok(exceptions::model_not_found(&request, "ArrIntegration", &[&secret]));
     };
     let input = super::xtream::input(&request);
     let event_type = input

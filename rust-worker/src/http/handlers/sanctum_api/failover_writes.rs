@@ -6,7 +6,7 @@ use laravel::prelude::*;
 use serde_json::{Value, json};
 
 use super::writes::{answer, boolean, fresh_timestamp, refuse, unprocessable};
-use super::{Call, Refused, failover_resources, not_found, rules, validated};
+use super::{Call, Refused, failover_resources, not_found, validated};
 use crate::http::response::php_json;
 use crate::models::{Channel, ChannelFailover};
 

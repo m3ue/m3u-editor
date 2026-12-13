@@ -14,8 +14,11 @@ use regex::Regex;
 use serde_json::{Value, json};
 
 use super::media_proxy::serve_local_file;
-use crate::http::response::{editor, php_json};
+use crate::dvr::artwork;
+use crate::http::exceptions;
+use crate::http::response::php_json;
 use crate::http::signature::valid_relative;
+use crate::media::logo_cache;
 use crate::models::PlaylistAuth;
 use crate::support::settings::GeneralSettings;
 use crate::support::{app_time, php_url, storage};
@@ -164,7 +167,7 @@ fn uuid_of(file: &str) -> &str {
     file.split_once('.').map_or(file, |(uuid, _)| uuid)
 }
 
-/// A credentialed lookup: the recording, or the editor's own error response.
+/// A credentialed lookup: the recording, or the editor's error response.
 async fn credentialed(
     request: &Request,
     username: &str,
@@ -172,21 +175,31 @@ async fn credentialed(
     uuid: &str,
     live_only: bool,
 ) -> laravel::Result<Result<Recording, Response>> {
-    // `/dvr/artwork/{kind}/{logo}.jpg` is the editor's
-    if username == "artwork" || uuid.is_empty() {
-        return Ok(Err(editor(request)));
+    if uuid.is_empty() {
+        return Ok(Err(exceptions::route_not_found(request)));
     }
     let Some(viewer) = resolve_viewer(username, password).await? else {
-        return Ok(Err(editor(request)));
+        return Ok(Err(exceptions::abort(request, 401, "Invalid credentials")));
     };
     match find(uuid, Some(&viewer), live_only).await? {
         Ok(Some(recording)) if granted(&recording, Some(&viewer)) => Ok(Ok(recording)),
-        _ => Ok(Err(editor(request))),
+        Ok(_) => Ok(Err(exceptions::abort(request, 404, not_found(live_only)))),
+        Err(()) => Ok(Err(exceptions::server_error(request))),
     }
 }
 
-/// `stream()`.
+/// `stream()`, unless the path is `/dvr/artwork/{kind}/{logo}.jpg`, which is matched first.
 async fn stream(request: Request, username: String, password: String, file: String) -> laravel::Result<Response> {
+    if username == "artwork"
+        && matches!(password.as_str(), artwork::POSTER | artwork::BACKDROP)
+        && let Some(logo) = file.strip_suffix(".jpg")
+        && !logo.is_empty()
+        && logo
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+    {
+        return serve_artwork(&request, &password, logo).await;
+    }
     match credentialed(&request, &username, &password, uuid_of(&file), false).await? {
         Ok(recording) => serve_recording(&request, &recording).await,
         Err(response) => Ok(response),
@@ -201,29 +214,59 @@ async fn live(request: Request, username: String, password: String, uuid: String
     }
 }
 
+/// `DvrArtworkController`: the generated poster or backdrop for a channel logo.
+async fn serve_artwork(request: &Request, kind: &str, logo: &str) -> laravel::Result<Response> {
+    if !valid_relative(request, &[]) {
+        return Ok(exceptions::invalid_signature(request));
+    }
+    let Some(logo_url) = artwork::decode_logo_parameter(logo) else {
+        return Ok(exceptions::abort(request, 404, ""));
+    };
+    let settings = GeneralSettings::load().await?;
+    let timezone = settings.timezone();
+    let file = artwork::cached_file(&settings, &timezone, kind, &logo_url).await?;
+    Ok(logo_cache::stream_response(
+        &file,
+        Some("image/jpeg"),
+        logo_cache::DEFAULT_MAX_AGE,
+        &[],
+    ))
+}
+
 /// `signedStream()`.
 async fn signed_stream(request: Request, file: String) -> laravel::Result<Response> {
     if !valid_relative(&request, &["client_id"]) {
-        return Ok(editor(&request));
+        return Ok(exceptions::invalid_signature(&request));
     }
     let uuid = uuid_of(&file);
     if uuid.is_empty() {
-        return Ok(editor(&request));
+        return Ok(exceptions::route_not_found(&request));
     }
     match find(uuid, None, false).await? {
         Ok(Some(recording)) if granted(&recording, None) => serve_recording(&request, &recording).await,
-        _ => Ok(editor(&request)),
+        Ok(_) => Ok(exceptions::abort(&request, 404, not_found(false))),
+        Err(()) => Ok(exceptions::server_error(&request)),
     }
 }
 
 /// `signedHlsPlaylist()`.
 async fn signed_live(request: Request, uuid: String) -> laravel::Result<Response> {
     if !valid_relative(&request, &["client_id"]) {
-        return Ok(editor(&request));
+        return Ok(exceptions::invalid_signature(&request));
     }
     match find(&uuid, None, true).await? {
         Ok(Some(recording)) if granted(&recording, None) => serve_live_playlist(&request, &recording).await,
-        _ => Ok(editor(&request)),
+        Ok(_) => Ok(exceptions::abort(&request, 404, not_found(true))),
+        Err(()) => Ok(exceptions::server_error(&request)),
+    }
+}
+
+/// The 404's message for a recording the lookup didn't find.
+fn not_found(live_only: bool) -> &'static str {
+    if live_only {
+        "Recording not found or not in progress"
+    } else {
+        "Recording not found"
     }
 }
 
@@ -233,13 +276,17 @@ pub(super) async fn serve_recording(request: &Request, recording: &Recording) ->
     if recording.serves_live_playlist() {
         return serve_live_playlist(request, recording).await;
     }
-    let (Some(file), Some(root)) = (recording.file(), recording.disk_root()) else {
-        return Ok(editor(request));
+    let Some(file) = recording.file() else {
+        return Ok(exceptions::abort(request, 404, "Recording file not available"));
+    };
+    // `Storage::disk()` of a disk the editor doesn't have throws
+    let Some(root) = recording.disk_root() else {
+        return Ok(exceptions::server_error(request));
     };
     let full = root.join(file);
     let size = std::fs::metadata(&full).map(|meta| meta.len()).unwrap_or(0);
     if !full.is_file() || size < 1 {
-        return Ok(editor(request));
+        return Ok(exceptions::abort(request, 404, "Recording file not found on disk"));
     }
     let mime = match php_url::extension(file).to_lowercase().as_str() {
         "mp4" => "video/mp4",
@@ -256,6 +303,11 @@ pub(super) async fn serve_recording(request: &Request, recording: &Recording) ->
     ))
 }
 
+/// `serveLivePlaylist()`'s 503 (its `abort()` for a failed fetch is caught and becomes this).
+fn unavailable(request: &Request) -> Response {
+    exceptions::abort(request, 503, "Broadcast not available")
+}
+
 /// `serveLivePlaylist()`: the proxy's playlist for the broadcast, its segment names made
 /// absolute URLs on the proxy's public address. Any failure is the editor's 503.
 pub(super) async fn serve_live_playlist(request: &Request, recording: &Recording) -> laravel::Result<Response> {
@@ -263,7 +315,7 @@ pub(super) async fn serve_live_playlist(request: &Request, recording: &Recording
     let network = recording.proxy_network_id.clone().unwrap_or_default();
     let encoded = crate::support::url::rawurlencode(&network);
     let Some(base) = crate::proxy::client::api_base_url() else {
-        return Ok(editor(request));
+        return Ok(unavailable(request));
     };
     let mut fetch = client::get(format!("{base}/broadcast/{encoded}/live.m3u8")).timeout(10.seconds());
     if let Some(token) = crate::proxy::client::api_token() {
@@ -271,13 +323,16 @@ pub(super) async fn serve_live_playlist(request: &Request, recording: &Recording
     }
     let body = match fetch.await {
         Ok(response) if response.successful() => response.text().into_owned(),
-        _ => return Ok(editor(request)),
+        _ => return Ok(unavailable(request)),
     };
     let settings = GeneralSettings::load().await?;
     let root_url = crate::http::root_url(request);
     let environment = crate::playlist::output::m3u::Environment::new(root_url, settings.clone());
-    let public =
-        crate::proxy::streams::proxy_public_url(&crate::http::scheme_and_host(request), &environment.base_url, &settings);
+    let public = crate::proxy::streams::proxy_public_url(
+        &crate::http::scheme_and_host(request),
+        &environment.base_url,
+        &settings,
+    );
     let segment_base = format!("{}/broadcast/{encoded}/segment/", public.trim_end_matches('/'));
     let playlist = SEGMENT.replace_all(&body, |captures: &regex::Captures<'_>| {
         format!("{segment_base}{}", &captures[1])

@@ -375,7 +375,7 @@ fn clear_by_url(url: &str) -> usize {
 
 /// `clearBySourceKey()`: the original's file, every size variant, the metadata and the legacy
 /// extensionless file.
-fn clear_by_source_key(key: &str) -> usize {
+pub fn clear_by_source_key(key: &str) -> usize {
     let delete = |file: &str| usize::from(std::fs::remove_file(disk().join(file)).is_ok());
     let mut cleared = find_cache_file(key).map_or(0, |file| delete(&file));
     let variant_prefix = format!("{}@w", cache_key_for_url(key));
@@ -401,6 +401,23 @@ fn clear_by_source_key(key: &str) -> usize {
         cleared += delete(&legacy);
     }
     cleared
+}
+
+/// `isOlderThan()`: whether the cached copy predates the source's `updated_at` (unix
+/// seconds), going by its recorded version, else when it was cached.
+pub fn is_older_than(key: &str, source_updated_at: i64) -> bool {
+    let meta = read_metadata(key).unwrap_or_default();
+    let cached = meta
+        .get("source_updated_at")
+        .filter(|value| !value.is_null())
+        .map(|value| Some(crate::support::numbers::int(&php::to_string(value))))
+        .or_else(|| {
+            meta.get("cached_at").filter(|value| !value.is_null()).map(|value| {
+                crate::support::carbon::parse_iso(&php::to_string(value)).map(|at| at.timestamp().as_second())
+            })
+        })
+        .flatten();
+    cached.is_none_or(|cached| cached < source_updated_at)
 }
 
 /// `sourceKeyForUrl()`: media server and Schedules Direct proxy URLs are keyed by what they

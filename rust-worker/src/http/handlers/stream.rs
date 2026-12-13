@@ -4,11 +4,11 @@
 //! then redirects to the proxy, a cached copy, or the provider.
 
 use laravel::db::{self, col};
-use laravel::http::{HeaderValue, header};
 use laravel::prelude::*;
 use serde_json::{Value, json};
 
-use crate::http::response::{editor, expects_json, php_json, redirect};
+use crate::http::exceptions;
+use crate::http::response::{php_json, redirect};
 use crate::models::{OutputPlaylistAlias, PlaylistAuth};
 use crate::playlist::output::channels;
 use crate::playlist::output::m3u::Environment;
@@ -89,7 +89,7 @@ fn split_stream(segment: &str) -> Option<(String, Option<String>)> {
 }
 
 /// The request's context for the proxy path, before the routes add their fields.
-async fn stream_request(request: &Request) -> laravel::Result<StreamRequest> {
+pub(super) async fn stream_request(request: &Request) -> laravel::Result<StreamRequest> {
     let settings = GeneralSettings::load().await?;
     let root_url = crate::http::root_url(request);
     let environment = Environment::new(root_url.clone(), settings.clone());
@@ -111,54 +111,16 @@ fn error(status: u16, message: &str) -> Response {
     php_json(status, &json!({ "error": message }))
 }
 
-/// The page the editor renders for `abort(503)` on these routes (its maintenance view), or
-/// Laravel's JSON for a client that wants JSON.
-fn unavailable(request: &Request, message: &str) -> Response {
-    if expects_json(request) {
-        // Laravel renders an HTTP exception's JSON pretty-printed
-        return super::xtream::pretty_json(503, &json!({ "message": message }));
-    }
-    let logo = format!("{}/logo.png", crate::http::root_url(request));
-    let body = MAINTENANCE_VIEW.replace("{{logo}}", &logo.replace('&', "&amp;").replace('"', "&quot;"));
-    let mut response = Response::new(body).with_status(StatusCode::SERVICE_UNAVAILABLE);
-    response.headers_mut().insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static("text/html; charset=utf-8"),
-    );
-    response
-}
-
-/// `resources/views/errors/503.blade.php`.
-const MAINTENANCE_VIEW: &str = r#"<!DOCTYPE html>
-<html>
-<head>
-    <title>Maintenence mode</title>
-    <link href="https://unpkg.com/tailwindcss@^2/dist/tailwind.min.css" rel="stylesheet" />
-</head>
-<body>
-    <div class="flex h-screen items-center justify-center bg-gray-900">
-        <div class="text-center">
-            <img src="{{logo}}" alt="Logo" class="mx-auto mb-6 w-14" />
-            <p class="m-6 text-xl font-medium text-gray-500">
-                App is currently in maintenence mode, please check back shortly...
-            </p>
-        </div>
-    </div>
-</body>
-</html>
-"#;
-
-/// A stream request's end, as a response. An uncaught error goes back to the editor, which
-/// renders its own error page for the same request.
+/// A stream request's end, as a response: an uncaught error is the editor's 500.
 fn respond(request: &Request, played: Played) -> Response {
     match played {
         Played::Redirect { url, max_age } => redirect(&url, max_age),
         Played::Json(status, body) => php_json(status, &body),
-        Played::Unavailable(message) => unavailable(request, message),
-        Played::NotFound => editor(request),
+        Played::Unavailable(message) => exceptions::abort(request, 503, message),
+        Played::NotFound(model, id) => exceptions::model_not_found(request, model, &[&id.to_string()]),
         Played::Error(error) => {
             tracing::error!("Stream request failed: {error}");
-            editor(request)
+            exceptions::server_error(request)
         }
     }
 }
@@ -503,7 +465,7 @@ async fn entry(
     kind: Kind_,
 ) -> laravel::Result<Response> {
     let Some((stream_id, format)) = split_stream(&segment) else {
-        return Ok(editor(&request));
+        return Ok(exceptions::route_not_found(&request));
     };
     match kind {
         Kind_::Live => live(&request, &username, &password, &stream_id).await,
@@ -641,7 +603,8 @@ async fn vod(
     let (channel, streaming) = match media_source::resolve_channel(&channel).await? {
         Some(media) => match media.effective_playlist().await? {
             Some(media_playlist) => (media, media_playlist),
-            None => return Ok(editor(request)),
+            // A media copy without a playlist: the editor's call on null throws
+            None => return Ok(exceptions::server_error(request)),
         },
         None => (channel, Streaming::load(playlist).await?),
     };
@@ -707,7 +670,8 @@ async fn series(
     let (episode, streaming) = match media_source::resolve_episode(&episode).await? {
         Some(media) => match media.playlist().await? {
             Some(media_playlist) => (media, media_playlist),
-            None => return Ok(editor(request)),
+            // A media copy without a playlist: the editor's call on null throws
+            None => return Ok(exceptions::server_error(request)),
         },
         None => (episode, Streaming::load(playlist).await?),
     };
@@ -729,11 +693,11 @@ async fn timeshift_entry(
     segment: String,
 ) -> laravel::Result<Response> {
     let Some((stream_id, _format)) = split_stream(&segment) else {
-        return Ok(editor(&request));
+        return Ok(exceptions::route_not_found(&request));
     };
-    // `int $duration`: anything else is a TypeError the editor renders
+    // `int $duration`: anything else is a TypeError
     let Some(duration) = numbers::numeric(&duration).filter(|value| value.fract() == 0.0) else {
-        return Ok(editor(&request));
+        return Ok(exceptions::server_error(&request));
     };
     if !is_numeric(&stream_id) {
         return Ok(error(400, "Invalid stream ID"));
@@ -880,7 +844,7 @@ async fn dispatcharr_stream(request: Request, uuid: String) -> laravel::Result<R
             part.len() == length && part.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
         });
     if !is_uuid {
-        return Ok(editor(&request));
+        return Ok(exceptions::route_not_found(&request));
     }
     let channel = db::table("channels")
         .select(["id", "enabled", "playlist_id"])
@@ -930,7 +894,7 @@ async fn dispatcharr_stream(request: Request, uuid: String) -> laravel::Result<R
         return Ok(respond(&request, controller::channel(stream, call, false).await));
     }
     let Some(channel) = StreamChannel::find(channel_id, false).await? else {
-        return Ok(editor(&request));
+        return Ok(exceptions::server_error(&request));
     };
     let url = source::channel_url(&channel, &playlist).await?;
     Ok(redirect(&url, None))

@@ -225,10 +225,13 @@ impl Clock<'_> {
         if let Ok(local) = text.parse::<DateTime>() {
             return local.to_zoned_datetime(self.timezone.clone()).ok();
         }
-        let date = text.parse::<Date>().ok()?;
-        date.to_datetime(civil::Time::midnight())
-            .to_zoned_datetime(self.timezone.clone())
-            .ok()
+        if let Ok(date) = text.parse::<Date>() {
+            return date
+                .to_datetime(civil::Time::midnight())
+                .to_zoned_datetime(self.timezone.clone())
+                .ok();
+        }
+        crate::support::php_date::parse(text, &self.now(), self.timezone)
     }
 }
 

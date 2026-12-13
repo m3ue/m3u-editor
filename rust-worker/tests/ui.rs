@@ -191,13 +191,16 @@ async fn pages_not_ported_yet_say_so(app: Application) -> laravel::Result<()> {
             .component("NotPorted");
     }
 
-    // The editor's own routes under those paths go back to PHP, for guests too
+    // The editor's own routes under those paths are answered here, for guests too: an id
+    // that can't be one is the query error PHP's binding hits
     app.get("/epgs/abc/epg.xml")
         .await
-        .assert_header("x-accel-redirect", "/@php");
+        .assert_status(500)
+        .assert_header_missing("x-accel-redirect");
     app.get("/networks/abc/playlist.m3u")
         .await
-        .assert_header("x-accel-redirect", "/@php");
+        .assert_status(500)
+        .assert_header_missing("x-accel-redirect");
     Ok(())
 }
 

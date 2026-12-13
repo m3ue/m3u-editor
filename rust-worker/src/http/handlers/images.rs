@@ -15,7 +15,8 @@ use quick_xml::{Reader, Writer};
 use regex::Regex;
 use serde_json::{Value, json};
 
-use crate::http::response::{editor, php_json, redirect};
+use crate::http::exceptions;
+use crate::http::response::{php_json, redirect};
 use crate::http::signature::valid_relative;
 use crate::media::logo_cache::{self, Cache, ImageProfile, MAX_IMAGE_BYTES};
 use crate::media::logos::Logos;
@@ -35,6 +36,12 @@ const TRANSPARENT_PNG: &str =
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
 
 pub(super) fn routes(router: &mut Router) {
+    router.get(
+        "/schedules-direct/{epg}/image/{hash}",
+        |Params((epg, image_hash)): Params<(String, String)>, request: Request| {
+            schedules_direct_image(request, epg, image_hash)
+        },
+    );
     router.get(
         "/logo-proxy/{encoded}",
         |Params(encoded): Params<String>, request: Request| serve_logo(request, encoded),
@@ -296,7 +303,7 @@ async fn media_server_image(
     image_type: String,
 ) -> laravel::Result<Response> {
     if !valid_relative(&request, &[]) {
-        return Ok(editor(&request));
+        return Ok(exceptions::invalid_signature(&request));
     }
     let requested = query(&request).get("v").map_or(0, php::int);
     let current = crate::config::editor().media_server_url_version();
@@ -311,7 +318,8 @@ async fn media_server_image(
         .filter(|number| number.fract() == 0.0)
         .map(|number| number as i64)
     else {
-        return Ok(editor(&request));
+        // `int $integrationId`: a TypeError
+        return Ok(exceptions::server_error(&request));
     };
     match media_server_image_inner(integration_id, &item_id, &image_type).await {
         Ok(response) => Ok(response),
@@ -485,7 +493,7 @@ async fn repository_enabled() -> laravel::Result<GeneralSettings> {
 async fn logo_repository(request: Request) -> laravel::Result<Response> {
     let settings = repository_enabled().await?;
     if !settings.bool("logo_repository_enabled", true) {
-        return Ok(editor(&request));
+        return Ok(exceptions::abort(&request, 404, ""));
     }
     let root_url = crate::http::root_url(&request);
     let logos = build_index(&root_url, &settings).await?;
@@ -505,7 +513,7 @@ async fn logo_repository(request: Request) -> laravel::Result<Response> {
 async fn logo_repository_file(request: Request, filename: String) -> laravel::Result<Response> {
     let settings = repository_enabled().await?;
     if !settings.bool("logo_repository_enabled", true) {
-        return Ok(editor(&request));
+        return Ok(exceptions::abort(&request, 404, ""));
     }
     let root_url = crate::http::root_url(&request);
     let index = build_index(&root_url, &settings).await?;
@@ -522,7 +530,7 @@ async fn logo_repository_file(request: Request, filename: String) -> laravel::Re
         });
     match entry {
         Some(entry) => Ok(redirect(&php::to_string(&entry["logo"]), None)),
-        None => Ok(editor(&request)),
+        None => Ok(exceptions::abort(&request, 404, "")),
     }
 }
 
@@ -623,4 +631,24 @@ fn normalize_slug(value: &str) -> String {
         .to_lowercase()
         .replace('&', " and ");
     NON_ALNUM.replace_all(&value, "-").trim_matches('-').to_owned()
+}
+
+/// `SchedulesDirectImageProxyController::proxyImage()`.
+async fn schedules_direct_image(request: Request, epg: String, image_hash: String) -> laravel::Result<Response> {
+    use crate::epg::schedules_direct::image::{self, Answer};
+    let settings = GeneralSettings::load().await?;
+    let timezone = settings.timezone();
+    let input = crate::http::input::Input::new(request.uri().query().unwrap_or(""), None, &[], true);
+    let version = input.get("v").filter(|value| value.is_string()).map(php::to_string);
+    Ok(
+        match image::proxy(&settings, &timezone, &epg, &image_hash, version.as_deref()).await? {
+            Answer::Image(file, content_type) => logo_cache::stream_response(
+                &file,
+                content_type.as_deref(),
+                86_400,
+                &[("X-Proxied-From", "SchedulesDirect".to_owned())],
+            ),
+            Answer::Json(status, body) => php_json(status, &body),
+        },
+    )
 }
