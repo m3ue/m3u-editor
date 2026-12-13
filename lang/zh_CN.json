@@ -7669,6 +7669,7 @@
     "Your Unsloth Studio API key (starts with sk-unsloth-), created in Studio under Settings > API. Leave blank if keyless API access is enabled in Studio.": "您的 Unsloth Studio API 密钥 (以 sk-unsloth- 开头)，在 Studio 的 设置 > API 中创建。如果 Studio 中已启用免密钥 API 访问，请留空。",
     "Your channel import has completed and :count row imported.|Your channel import has completed and :count rows imported.": "频道导入已完成，共导入 :count 行。|频道导入已完成，共导入 :count 行。",
     "Your m3u proxy API key": "您的 M3U 代理 API 密钥",
+    "Your playlists, guides and library, all in one place.": "您的播放列表、节目指南和媒体库，尽在一处。",
     "Your preferences have been saved successfully.": "您的首选项已成功保存。",
     "Z to A or 9 to 0": "Z 到 A 或 9 到 0",
     "^(.*?)\\\\s*\\\\[DAZN\\\\]": "^(.*?)\\\\s*\\\\[DAZN\\\\]",

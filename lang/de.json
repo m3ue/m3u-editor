@@ -7669,6 +7669,7 @@
     "Your Unsloth Studio API key (starts with sk-unsloth-), created in Studio under Settings > API. Leave blank if keyless API access is enabled in Studio.": "Ihr Unsloth Studio API-Schlüssel (beginnt mit sk-unsloth-), erstellt in Studio unter Einstellungen > API. Leer lassen, wenn der schlüssellose API-Zugriff in Studio aktiviert ist.",
     "Your channel import has completed and :count row imported.|Your channel import has completed and :count rows imported.": "Ihr Kanalimport ist abgeschlossen, :count Zeile wurde importiert.|Ihr Kanalimport ist abgeschlossen, :count Zeilen wurden importiert.",
     "Your m3u proxy API key": "Ihr m3u-Proxy-API-Schlüssel",
+    "Your playlists, guides and library, all in one place.": "Ihre Playlists, Programmführer und Mediathek an einem Ort.",
     "Your preferences have been saved successfully.": "Ihre Einstellungen wurden erfolgreich gespeichert.",
     "Z to A or 9 to 0": "Z bis A oder 9 bis 0",
     "^(.*?)\\\\s*\\\\[DAZN\\\\]": "^(.*?)\\\\s*\\\\[DAZN\\\\]",

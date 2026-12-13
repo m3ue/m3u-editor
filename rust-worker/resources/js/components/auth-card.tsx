@@ -1,19 +1,36 @@
 import { type KeyboardEvent, type ReactNode } from 'react';
 
+import { SignalArtwork } from '@/components/signal-artwork';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { __ } from '@/lib/i18n';
 
-/** A guest page's card (sign-in, the two-factor challenge): the logo, a title, and its form. */
+/**
+ * A guest page (sign-in, the two-factor challenge): the artwork beside its card on a wide screen,
+ * or behind it on a narrow one, and the card with the logo, a title, and its form.
+ */
 export function AuthCard({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
     return (
-        <div className="flex min-h-svh items-center justify-center bg-muted/40 p-6">
-            <Card className="w-full max-w-sm">
-                <CardHeader className="items-center text-center">
-                    <img src="/logo.svg" alt="" className="mx-auto mb-2 size-12" />
-                    <CardTitle className="text-xl">{title}</CardTitle>
-                    <CardDescription>{description ?? 'M3U Editor'}</CardDescription>
-                </CardHeader>
-                <CardContent>{children}</CardContent>
-            </Card>
+        <div className="relative grid min-h-svh lg:grid-cols-[1.15fr_1fr]">
+            <div className="absolute inset-0 lg:relative lg:m-3 lg:overflow-hidden lg:rounded-3xl">
+                <SignalArtwork />
+                <div className="absolute bottom-8 left-8 hidden max-w-sm text-white lg:block">
+                    <div className="flex items-center gap-3">
+                        <img src="/logo.svg" alt="" className="size-10" />
+                        <span className="text-2xl font-semibold tracking-tight">{__('M3U Editor')}</span>
+                    </div>
+                    <p className="mt-3 text-sm text-white/70">{__('Your playlists, guides and library, all in one place.')}</p>
+                </div>
+            </div>
+            <div className="relative flex items-center justify-center p-6">
+                <Card className="w-full max-w-sm bg-card/90 backdrop-blur lg:border-0 lg:bg-transparent lg:shadow-none lg:backdrop-blur-none">
+                    <CardHeader className="items-center text-center">
+                        <img src="/logo.svg" alt="" className="mx-auto mb-2 size-12" />
+                        <CardTitle className="text-xl">{title}</CardTitle>
+                        <CardDescription>{description ?? 'M3U Editor'}</CardDescription>
+                    </CardHeader>
+                    <CardContent>{children}</CardContent>
+                </Card>
+            </div>
         </div>
     );
 }
