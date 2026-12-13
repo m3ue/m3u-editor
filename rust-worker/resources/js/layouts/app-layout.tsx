@@ -34,8 +34,12 @@ export default function AppLayout({ children }: { children: ReactNode }) {
     return (
         <SidebarProvider>
             <AppSidebar />
-            {/* On desktop the inset is a fixed rounded card that scrolls inside, so the sticky header keeps its corners */}
-            <SidebarInset className="md:h-[calc(100svh-1rem)] md:overflow-y-auto">
+            {/*
+             * On desktop the inset is a fixed rounded card that scrolls inside, so the sticky header keeps its corners.
+             * It never scrolls sideways (wide tables scroll in their own wrappers), so an icon a browser extension
+             * pins beside an input near its edge can't widen the page.
+             */}
+            <SidebarInset className="md:h-[calc(100svh-1rem)] md:overflow-x-hidden md:overflow-y-auto">
                 <ImpersonationBanner />
                 {children}
             </SidebarInset>
