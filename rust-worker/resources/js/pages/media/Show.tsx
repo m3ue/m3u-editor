@@ -116,7 +116,7 @@ export default function Show({ title, actions, media, seasons }: PageProps<'medi
                         </CardHeader>
                         <CardContent className="min-w-0">
                             <Tabs defaultValue={String(seasons[0].number)}>
-                                <TabsList className="max-w-full justify-start overflow-x-auto">
+                                <TabsList className="max-w-full justify-start overflow-x-auto overflow-y-hidden">
                                     {seasons.map((season) => (
                                         <TabsTrigger key={season.number} value={String(season.number)} className="flex-none">
                                             {season.name}
