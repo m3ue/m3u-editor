@@ -12,6 +12,7 @@ use laravel_rust_wayfinder::{Page, typescript};
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::http::handlers::ui::media::request_content;
 use crate::media::on_demand::tmdb_config;
 use crate::media::tmdb::people;
 use crate::models::{Playlist, User};
@@ -51,6 +52,9 @@ pub struct ActorFilmography {
     name: String,
     person: Option<Person>,
     filmography: Vec<Credit>,
+    /// The Request Content routes a credit the playlist lacks opens its request sheet over,
+    /// when the user may request it.
+    request_url: Option<String>,
 }
 
 #[laravel::query]
@@ -118,6 +122,7 @@ pub async fn index(
         name,
         person,
         filmography,
+        request_url: request_content::request_base(&user).await?,
     }
     .render())
 }

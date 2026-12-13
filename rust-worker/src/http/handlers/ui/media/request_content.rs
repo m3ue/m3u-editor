@@ -53,6 +53,15 @@ async fn integrations(user: &User) -> laravel::Result<Vec<ArrIntegration>> {
         .await
 }
 
+/// Where a page may open a title's request sheet: these routes, when the user may request and
+/// has a server to request on (Actor Filmography's `request-from-discover`).
+pub(in crate::http::handlers::ui) async fn request_base(user: &User) -> laravel::Result<Option<String>> {
+    if !user.has_permission("use_integrations") || integrations(user).await?.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(PATH.to_owned()))
+}
+
 #[derive(Page)]
 #[page("request-content/Index")]
 pub struct Index {

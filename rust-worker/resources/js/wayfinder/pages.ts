@@ -894,6 +894,11 @@ export type ActorFilmographyIndex = {
     name: string;
     person: Person | null;
     filmography: Array<Credit>;
+    /**
+     * The Request Content routes a credit the playlist lacks opens its request sheet over,
+     * when the user may request it.
+     */
+    request_url: string | null;
 };
 
 /** A profile's form page. */

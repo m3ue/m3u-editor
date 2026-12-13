@@ -1,5 +1,5 @@
 //! Actor Filmography: an actor's TMDB details and credits, found by name, and the credits a
-//! playlist has, each linking to its page.
+//! playlist has, each linking to its page, and the request sheet the others open.
 
 use app::models::User;
 use laravel::db::{self, Values, col};
@@ -77,7 +77,9 @@ async fn an_actor_s_credits_are_listed_and_scoped_to_a_playlist(app: Application
         .equals("person.photo", "https://image.tmdb.org/t/p/w185/tom.jpg")
         .has_count("filmography", 2)
         .equals("filmography.0.title", "Band of Brothers")
-        .equals("filmography.0.url", serde_json::Value::Null);
+        .equals("filmography.0.url", serde_json::Value::Null)
+        // Without a server to request on, a credit opens nothing
+        .equals("request_url", serde_json::Value::Null);
 
     // Scoped to the playlist, only what it has, opening its page
     app.get(format!("/actor-filmography?personId=31&playlistId={playlist}"))
@@ -92,5 +94,32 @@ async fn an_actor_s_credits_are_listed_and_scoped_to_a_playlist(app: Application
         .await
         .assert_inertia()
         .has_count("filmography", 2);
+
+    // A credit opens its request sheet for a user who may request and has a server
+    db::table("users")
+        .filter(col("id").eq(eve.id))
+        .update(Values::new().set("is_admin", true))
+        .await?;
+    let eve = User::query()
+        .filter(col("id").eq(eve.id))
+        .first()
+        .await?
+        .or_abort(404)?;
+    db::table("arr_integrations")
+        .insert(
+            Values::new()
+                .set("name", "Radarr")
+                .set("type", "radarr")
+                .set("url", "http://radarr.test")
+                .set("api_key", laravel::crypt::encrypt_string("arr-key")?)
+                .set("user_id", eve.id)
+                .set("enabled", true),
+        )
+        .await?;
+    app.get("/actor-filmography?personId=31")
+        .acting_as(&eve)
+        .await
+        .assert_inertia()
+        .equals("request_url", "/media-server-integrations/request-content");
     Ok(())
 }

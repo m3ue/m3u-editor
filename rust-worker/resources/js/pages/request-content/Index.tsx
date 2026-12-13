@@ -38,7 +38,7 @@ interface Result {
 }
 
 /** A TMDB title in a browse row. */
-interface DiscoverItem {
+export interface DiscoverItem {
     tmdb_id: number;
     title: string;
     media_type: 'movie' | 'tv';
@@ -112,28 +112,19 @@ export default function Index({ title, servers, servers_url, tmdb }: PageProps<'
 }
 
 /**
- * The search, TMDB's browse rows and the requests over the servers `base`'s routes reach (the
- * main UI's, or a playlist viewer's). `onRequested` runs after a request goes through.
+ * A title's request sheet: the servers' matches for it, each requestable (a series' picked
+ * seasons) with its server actions. `pick` opens it for a TMDB title, resolving the matches;
+ * `open` for matches already found. `onRequested` runs after a request goes through, and
+ * `onLibrary` when a server action adds the title.
  */
-export function RequestContent({ base, tmdb, onRequested }: { base: string; tmdb: boolean; onRequested?: () => void }) {
-    const [term, setTerm] = useState('');
-    const [results, setResults] = useState<Result[] | null>(null);
-    const [searching, setSearching] = useState(false);
+export function useRequestSheet(
+    base: string,
+    { onRequested, onLibrary }: { onRequested?: () => void; onLibrary?: (key: string, libraryId: number) => void } = {},
+) {
     const [requesting, setRequesting] = useState<string | null>(null);
     const [requested, setRequested] = useState<Set<string>>(new Set());
     const [seasonPicks, setSeasonPicks] = useState<Record<string, Set<number>>>({});
-    const [discover, setDiscover] = useState<DiscoverRow[] | null>(null);
     const [opened, setOpened] = useState<Opened | null>(null);
-
-    // TMDB's titles to browse before a search
-    useEffect(() => {
-        if (!tmdb) {
-            return;
-        }
-        fetchJson(`${base}/discover`)
-            .then(async (response) => setDiscover(response.ok ? ((await response.json()) as DiscoverRow[]) : []))
-            .catch(() => setDiscover([]));
-    }, [base, tmdb]);
 
     function open(detail: TitleDetail, candidates: Result[] | null) {
         setOpened({ detail, candidates });
@@ -144,7 +135,7 @@ export function RequestContent({ base, tmdb, onRequested }: { base: string; tmdb
         setSeasonPicks(picks);
     }
 
-    /** A browsed title's sheet, with the servers' own lookups of it. */
+    /** A TMDB title's sheet, with the servers' own lookups of it. */
     async function pick(item: DiscoverItem) {
         const detail: TitleDetail = {
             title: item.title,
@@ -161,26 +152,6 @@ export function RequestContent({ base, tmdb, onRequested }: { base: string; tmdb
         const found = response?.ok ? ((await response.json()) as Result[]) : [];
         setOpened((current) => (current?.detail === detail ? { detail, candidates: found } : current));
         setSeasonPicks(Object.fromEntries(found.map((candidate) => [resultKey(candidate), allSeasons(candidate)])));
-    }
-
-    function clearSearch() {
-        setTerm('');
-        setResults(null);
-    }
-
-    async function search(event: FormEvent) {
-        event.preventDefault();
-        if (term.trim().length < 2) {
-            setResults(null);
-            return;
-        }
-        setSearching(true);
-        try {
-            const response = await fetchJson(`${base}/search?${new URLSearchParams({ q: term.trim() })}`);
-            setResults(response.ok ? ((await response.json()) as Result[]) : []);
-        } finally {
-            setSearching(false);
-        }
     }
 
     async function request(item: Result) {
@@ -221,10 +192,117 @@ export function RequestContent({ base, tmdb, onRequested }: { base: string; tmdb
     function inLibraryNow(key: string, libraryId: number) {
         const mark = (result: Result) => (resultKey(result) === key ? { ...result, libraryId, existsInLibrary: true } : result);
         setOpened((current) => (current?.candidates ? { ...current, candidates: current.candidates.map(mark) } : current));
-        setResults((current) => current?.map(mark) ?? current);
+        onLibrary?.(key, libraryId);
     }
 
     const candidates = opened?.candidates;
+
+    const sheet = (
+        <TitleDetailSheet open={opened !== null} onClose={() => setOpened(null)} detail={opened?.detail ?? null}>
+            {candidates === null || candidates === undefined ? (
+                <div className="flex justify-center py-4">
+                    <Spinner className="size-5" />
+                </div>
+            ) : candidates.length === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                    {__('Could not find this title on your Sonarr/Radarr servers. Try searching for it directly.')}
+                </p>
+            ) : (
+                candidates.map((candidate) => {
+                    const key = resultKey(candidate);
+                    const sonarr = candidate.integrationType === 'sonarr';
+                    const inLibrary = candidate.existsInLibrary || requested.has(key);
+                    const picks = seasonPicks[key] ?? new Set<number>();
+                    return (
+                        <div key={key} className="space-y-3 rounded-lg border p-3">
+                            <div className="flex items-center justify-between gap-2">
+                                <div className="flex min-w-0 items-center gap-2">
+                                    <Badge variant="secondary">{candidate.integrationName}</Badge>
+                                    {inLibrary ? <Badge>{__('In library')}</Badge> : null}
+                                </div>
+                                <Button
+                                    size="sm"
+                                    disabled={inLibrary || requesting !== null || (sonarr && picks.size === 0)}
+                                    onClick={() => request(candidate)}
+                                >
+                                    {requesting === key ? <Spinner /> : <Send />}
+                                    {__('Request')}
+                                </Button>
+                            </div>
+                            <ArrServerActions base={base} item={candidate} onLibrary={(libraryId) => inLibraryNow(key, libraryId)} />
+                            {sonarr && !inLibrary && (candidate.seasons ?? []).length > 0 ? (
+                                <div className="space-y-2">
+                                    <p className="text-xs text-muted-foreground">{__('Pick the seasons to request.')}</p>
+                                    <div className="grid max-h-56 grid-cols-2 gap-2 overflow-y-auto">
+                                        {(candidate.seasons ?? []).map(({ seasonNumber }) => (
+                                            <Label key={seasonNumber} className="flex items-center gap-2 font-normal">
+                                                <Checkbox
+                                                    checked={picks.has(seasonNumber)}
+                                                    onCheckedChange={(checked) => toggleSeason(key, seasonNumber, checked === true)}
+                                                />
+                                                {seasonNumber === 0 ? __('Specials') : __('Season :n', { n: seasonNumber })}
+                                            </Label>
+                                        ))}
+                                    </div>
+                                </div>
+                            ) : null}
+                        </div>
+                    );
+                })
+            )}
+        </TitleDetailSheet>
+    );
+
+    return { open, pick, requested, sheet };
+}
+
+/**
+ * The search, TMDB's browse rows and the requests over the servers `base`'s routes reach.
+ * `onRequested` runs after a request goes through.
+ */
+export function RequestContent({ base, tmdb, onRequested }: { base: string; tmdb: boolean; onRequested?: () => void }) {
+    const [term, setTerm] = useState('');
+    const [results, setResults] = useState<Result[] | null>(null);
+    const [searching, setSearching] = useState(false);
+    const [discover, setDiscover] = useState<DiscoverRow[] | null>(null);
+    const { open, pick, requested, sheet } = useRequestSheet(base, {
+        onRequested,
+        onLibrary: (key, libraryId) =>
+            setResults(
+                (current) =>
+                    current?.map((result) => (resultKey(result) === key ? { ...result, libraryId, existsInLibrary: true } : result)) ?? current,
+            ),
+    });
+
+    // TMDB's titles to browse before a search
+    useEffect(() => {
+        if (!tmdb) {
+            return;
+        }
+        fetchJson(`${base}/discover`)
+            .then(async (response) => setDiscover(response.ok ? ((await response.json()) as DiscoverRow[]) : []))
+            .catch(() => setDiscover([]));
+    }, [base, tmdb]);
+
+    function clearSearch() {
+        setTerm('');
+        setResults(null);
+    }
+
+    async function search(event: FormEvent) {
+        event.preventDefault();
+        if (term.trim().length < 2) {
+            setResults(null);
+            return;
+        }
+        setSearching(true);
+        try {
+            const response = await fetchJson(`${base}/search?${new URLSearchParams({ q: term.trim() })}`);
+            setResults(response.ok ? ((await response.json()) as Result[]) : []);
+        } finally {
+            setSearching(false);
+        }
+    }
 
     return (
         <>
@@ -317,59 +395,7 @@ export function RequestContent({ base, tmdb, onRequested }: { base: string; tmdb
                     </TitleGrid>
                 ) : null}
             </div>
-            <TitleDetailSheet open={opened !== null} onClose={() => setOpened(null)} detail={opened?.detail ?? null}>
-                {candidates === null || candidates === undefined ? (
-                    <div className="flex justify-center py-4">
-                        <Spinner className="size-5" />
-                    </div>
-                ) : candidates.length === 0 ? (
-                    <p className="text-sm text-muted-foreground">
-                        {__('Could not find this title on your Sonarr/Radarr servers. Try searching for it directly.')}
-                    </p>
-                ) : (
-                    candidates.map((candidate) => {
-                        const key = resultKey(candidate);
-                        const sonarr = candidate.integrationType === 'sonarr';
-                        const inLibrary = candidate.existsInLibrary || requested.has(key);
-                        const picks = seasonPicks[key] ?? new Set<number>();
-                        return (
-                            <div key={key} className="space-y-3 rounded-lg border p-3">
-                                <div className="flex items-center justify-between gap-2">
-                                    <div className="flex min-w-0 items-center gap-2">
-                                        <Badge variant="secondary">{candidate.integrationName}</Badge>
-                                        {inLibrary ? <Badge>{__('In library')}</Badge> : null}
-                                    </div>
-                                    <Button
-                                        size="sm"
-                                        disabled={inLibrary || requesting !== null || (sonarr && picks.size === 0)}
-                                        onClick={() => request(candidate)}
-                                    >
-                                        {requesting === key ? <Spinner /> : <Send />}
-                                        {__('Request')}
-                                    </Button>
-                                </div>
-                                <ArrServerActions base={base} item={candidate} onLibrary={(libraryId) => inLibraryNow(key, libraryId)} />
-                                {sonarr && !inLibrary && (candidate.seasons ?? []).length > 0 ? (
-                                    <div className="space-y-2">
-                                        <p className="text-xs text-muted-foreground">{__('Pick the seasons to request.')}</p>
-                                        <div className="grid max-h-56 grid-cols-2 gap-2 overflow-y-auto">
-                                            {(candidate.seasons ?? []).map(({ seasonNumber }) => (
-                                                <Label key={seasonNumber} className="flex items-center gap-2 font-normal">
-                                                    <Checkbox
-                                                        checked={picks.has(seasonNumber)}
-                                                        onCheckedChange={(checked) => toggleSeason(key, seasonNumber, checked === true)}
-                                                    />
-                                                    {seasonNumber === 0 ? __('Specials') : __('Season :n', { n: seasonNumber })}
-                                                </Label>
-                                            ))}
-                                        </div>
-                                    </div>
-                                ) : null}
-                            </div>
-                        );
-                    })
-                )}
-            </TitleDetailSheet>
+            {sheet}
         </>
     );
 }
